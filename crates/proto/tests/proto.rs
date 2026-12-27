@@ -298,6 +298,24 @@ fn pacer_is_silent_with_the_receiver() {
 }
 
 #[test]
+fn pacer_follows_a_receiver_that_started_again() {
+    let mut p = Pacer::new(RESERVE_US);
+    let mut v = Vsync {
+        session: 1, seq: 30_000, time_us: 500_000_000, period_ns: 20_000_000, shown_frame: 9, missing_lines: 0, mode: Mode::Hdmi480p60,
+        lower_field: false, ready_us: 0, audio: None,
+    };
+    p.report(&v, 1_000_000);
+    // Overtaken: changes nothing.
+    (v.seq, v.time_us) = (29_998, 499_960_000);
+    p.report(&v, 1_001_000);
+    assert_eq!(p.next(1_001_000).map(|s| s.seq), Some(30_000));
+    // A new kernel in RAM: its clock goes on, its count starts over.
+    (v.seq, v.time_us) = (3, 501_500_000);
+    p.report(&v, 2_500_000);
+    assert_eq!(p.next(2_500_000).map(|s| s.seq), Some(3));
+}
+
+#[test]
 fn blocks_survive_shuffling_and_duplicates() {
     let mut rng = Rng(1);
     let mut a = Assembler::<4, 40_000>::new();

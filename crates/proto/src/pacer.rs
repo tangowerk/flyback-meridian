@@ -7,6 +7,8 @@ use crate::{Mode, Vsync};
 pub const RESERVE_US: u32 = 1500;
 /// Without a report for this long nothing can be said.
 const SILENCE_US: u64 = 250_000;
+/// A report further back than this isn't an overtaken one: the receiver started again, and its clock went on.
+pub const OVERTAKEN: i32 = 60;
 /// Frames whose application time is remembered, and how many of them have to be in time.
 const APPS: usize = 64;
 const APPS_IN_TIME: usize = 52;
@@ -92,7 +94,11 @@ impl Pacer {
     pub fn report(&mut self, v: &Vsync, now: u64) {
         let offset = now as i64 - v.time_us as i64;
         match self.last {
-            Some(last) if last.mode == v.mode && (offset - self.offset).abs() < 1_000_000 => {
+            Some(last)
+                if last.mode == v.mode
+                    && (offset - self.offset).abs() < 1_000_000
+                    && v.seq.wrapping_sub(last.seq) as i32 > -OVERTAKEN =>
+            {
                 if v.seq.wrapping_sub(last.seq) as i32 <= 0 {
                     return; // overtaken
                 }

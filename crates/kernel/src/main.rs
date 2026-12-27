@@ -17,6 +17,7 @@ mod mmu;
 mod net;
 mod ota;
 mod pattern;
+mod pcie;
 mod picture;
 mod restart;
 mod scart;
@@ -24,6 +25,8 @@ mod sd;
 mod status;
 mod time;
 mod uart;
+mod usb;
+mod xhci;
 
 use core::arch::{asm, global_asm};
 use core::panic::PanicInfo;

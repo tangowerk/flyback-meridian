@@ -227,6 +227,7 @@ dependencies = [
  "luneo-beam-intro",
  "luneo-beam-proto",
  "luneo-beam-update",
+ "luneo-beam-usb",
  "smoltcp",
 ]
 
@@ -240,6 +241,10 @@ version = "0.1.0"
 dependencies = [
  "ed25519-dalek",
 ]
+
+[[package]]
+name = "luneo-beam-usb"
+version = "0.1.0"
 
 [[package]]
 name = "managed"

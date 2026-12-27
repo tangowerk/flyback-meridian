@@ -1,4 +1,4 @@
-//! Identity map of the first 4 GiB in 2 MiB blocks, caches on. Without it all memory counts as device memory:
+//! Identity map of the first 4 GiB in 2 MiB blocks, caches on, and of the window to PCIe. Without it all memory counts as device memory:
 //! slow, and unaligned access faults.
 
 use core::arch::asm;
@@ -9,11 +9,17 @@ const BLOCK: usize = 2 << 20;
 /// Everything from here to 4 GiB is peripherals (GENET, PCIe, GIC, the BCM2835 block).
 const DEVICES: usize = 0xFC00_0000;
 const LINE: usize = 64;
+/// Where the CPU sees the first GiB behind the PCIe bridge.
+pub const PCIE: usize = 0x6_0000_0000;
+/// One block of RAM that nothing else uses, past the caches: for what the USB controller and we both write all the time.
+pub const SHARED: usize = 0x0E00_0000;
+pub const SHARED_LEN: usize = BLOCK;
 
 // MAIR indices
 const DEVICE: u64 = 0;
 const CACHED: u64 = 1;
-const MAIR: u64 = 0x04 | 0xFF << 8;
+const UNCACHED: u64 = 2;
+const MAIR: u64 = 0x04 | 0xFF << 8 | 0x44 << 16;
 
 const VALID: u64 = 1;
 const TABLE: u64 = 3;
@@ -37,7 +43,11 @@ unsafe extern "C" {
 }
 
 fn block(address: usize, kind: u64) -> u64 {
-    let attributes = if kind == CACHED { INNER_SHAREABLE } else { NEVER_EXECUTE };
+    let attributes = match kind {
+        CACHED => INNER_SHAREABLE,
+        UNCACHED => INNER_SHAREABLE | NEVER_EXECUTE,
+        _ => NEVER_EXECUTE,
+    };
     address as u64 | attributes | ACCESSED | kind << 2 | VALID
 }
 
@@ -50,18 +60,27 @@ pub unsafe fn init() {
         let level2 = TABLES.level2.get() as *mut u64;
         for i in 0..2048 {
             let address = i * BLOCK;
-            level2.add(i).write_volatile(block(address, if address >= DEVICES { DEVICE } else { CACHED }));
+            let kind = match address {
+                DEVICES.. => DEVICE,
+                SHARED => UNCACHED,
+                _ => CACHED,
+            };
+            level2.add(i).write_volatile(block(address, kind));
         }
         for i in 0..4 {
             level1.add(i).write_volatile(level2.add(i * 512) as u64 | TABLE);
         }
+        level1.add(PCIE >> 30).write_volatile(block(PCIE, DEVICE));
         // All writes so far went to RAM; drop whatever stale lines the caches hold over our memory.
         let (start, end) = (addr_of!(__image_start) as usize, addr_of!(__image_end) as usize);
         for line in (start..end).step_by(LINE) {
             asm!("dc ivac, {}", in(reg) line, options(nostack));
         }
-        // 4 KiB granule, 32 bit addresses, inner shareable write-back table walks, no TTBR1.
-        let tcr: u64 = 32 | 1 << 8 | 1 << 10 | 3 << 12 | 1 << 23;
+        for line in (SHARED..SHARED + SHARED_LEN).step_by(LINE) {
+            asm!("dc ivac, {}", in(reg) line, options(nostack));
+        }
+        // 4 KiB granule, 36 bit addresses, inner shareable write-back table walks, no TTBR1.
+        let tcr: u64 = 28 | 1 << 8 | 1 << 10 | 3 << 12 | 1 << 23 | 1 << 32;
         asm!(
             "msr mair_el1, {mair}",
             "msr tcr_el1, {tcr}",

@@ -1,0 +1,557 @@
+//! The USB host controller (xHCI): commands, transfers and their answers.
+//!
+//! Numbers and names follow the xHCI specification 1.0. All it shares with the controller lies in uncached memory, and
+//! no interrupt is used: `poll` looks for answers.
+
+use crate::{mmu, time};
+use core::arch::asm;
+use core::ptr::{read_volatile, write_bytes, write_volatile};
+
+// Operational registers
+const USB_COMMAND: usize = 0x00;
+const USB_STATUS: usize = 0x04;
+const PAGE_SIZE: usize = 0x08;
+const COMMAND_RING: usize = 0x18;
+const CONTEXTS: usize = 0x30;
+const CONFIGURE: usize = 0x38;
+const PORTS: usize = 0x400;
+// The first interrupter, in the runtime registers
+const EVENT_SEGMENTS: usize = 0x28;
+const EVENT_TABLE: usize = 0x30;
+const EVENT_NEXT: usize = 0x38;
+
+const RUN: u32 = 1;
+const RESET: u32 = 1 << 1;
+/// Halted, or an error of the controller or of its access to memory.
+const FAILED: u32 = 1 | 1 << 2 | 1 << 12;
+const NOT_READY: u32 = 1 << 11;
+
+const PORT_CONNECTED: u32 = 1;
+const PORT_RESET: u32 = 1 << 4;
+const PORT_POWER: u32 = 1 << 9;
+
+// Kinds of entries in the rings, at their place
+pub const NORMAL: u32 = 1 << 10;
+const SETUP: u32 = 2 << 10;
+const DATA: u32 = 3 << 10;
+const STATUS: u32 = 4 << 10;
+const LINK: u32 = 6 << 10;
+const ENABLE_SLOT: u32 = 9 << 10;
+const DISABLE_SLOT: u32 = 10 << 10;
+const ADDRESS: u32 = 11 << 10;
+const CONFIGURE_ENDPOINTS: u32 = 12 << 10;
+const EVALUATE: u32 = 13 << 10;
+const TRANSFER_EVENT: u32 = 32;
+const COMMAND_EVENT: u32 = 33;
+
+const CYCLE: u32 = 1;
+const SWITCH_CYCLE: u32 = 1 << 1;
+const REPORT_SHORT: u32 = 1 << 2;
+const REPORT: u32 = 1 << 5;
+const IMMEDIATE: u32 = 1 << 6;
+const IN: u32 = 1 << 16;
+
+const SUCCESS: u8 = 1;
+const SHORT_PACKET: u8 = 13;
+
+const SLOTS: usize = 8;
+const ENDPOINTS: usize = 32;
+const ENTRY: usize = 16;
+const RING_LEN: usize = 32;
+const EVENTS: usize = 256;
+const CONTEXT: usize = 32;
+/// Input control, slot, endpoints.
+const INPUT_CONTEXT: usize = 33 * CONTEXT;
+
+const COMMAND_US: u64 = 1_000_000;
+const CONTROL_US: u64 = 1_000_000;
+
+/// Speeds as the controller numbers them.
+pub const FULL: u32 = 1;
+pub const HIGH: u32 = 3;
+
+#[derive(Debug)]
+#[allow(dead_code)] // read by Debug
+pub enum Error {
+    Bridge(crate::pcie::Error),
+    /// What didn't answer in time.
+    Timeout(&'static str),
+    Unsupported(&'static str, u32),
+    /// The controller's completion code: 4 no answer from the device, 6 it refused.
+    Command(u8),
+    Transfer(u8),
+    Halted(u32),
+}
+
+/// Rings and buffers in the shared memory; given out once, all taken back with the next start.
+struct Memory(usize);
+
+impl Memory {
+    /// Zeros that cross no boundary that the controller minds: it is aligned to its size, rounded up to a power of two.
+    fn take(&mut self, len: usize) -> usize {
+        let address = self.0.next_multiple_of(len.next_power_of_two().max(64));
+        self.0 = address + len;
+        assert!(self.0 <= mmu::SHARED + mmu::SHARED_LEN);
+        // SAFETY: inside the shared block, which only this module uses.
+        unsafe { write_bytes(address as *mut u8, 0, len) };
+        address
+    }
+}
+
+fn get(address: usize) -> u32 {
+    // SAFETY: registers of the controller or shared memory; the callers' addresses come from `Memory` or the controller.
+    unsafe { read_volatile(address as *const u32) }
+}
+
+fn put(address: usize, value: u32) {
+    // SAFETY: as above.
+    unsafe { write_volatile(address as *mut u32, value) }
+}
+
+fn put64(address: usize, value: usize) {
+    put(address, value as u32);
+    put(address + 4, (value >> 32) as u32);
+}
+
+/// What was written before is in memory before what follows.
+fn barrier() {
+    // SAFETY: only waits.
+    unsafe { asm!("dsb sy", options(nostack)) };
+}
+
+/// A ring we fill, in one segment that leads back to its start.
+#[derive(Clone, Copy)]
+pub struct Ring {
+    base: usize,
+    index: usize,
+    cycle: u32,
+}
+
+impl Ring {
+    fn new(memory: usize) -> Self {
+        // SAFETY: a ring's memory, see `Memory`.
+        unsafe { write_bytes(memory as *mut u8, 0, RING_LEN * ENTRY) };
+        Self { base: memory, index: 0, cycle: CYCLE }
+    }
+
+    fn push(&mut self, parameter: u64, status: u32, control: u32) {
+        self.write(parameter, status, control);
+        self.index += 1;
+        if self.index == RING_LEN - 1 {
+            self.write(self.base as u64, 0, LINK | SWITCH_CYCLE);
+            self.index = 0;
+            self.cycle ^= CYCLE;
+        }
+    }
+
+    fn write(&self, parameter: u64, status: u32, control: u32) {
+        let at = self.base + self.index * ENTRY;
+        put64(at, parameter as usize);
+        put(at + 8, status);
+        barrier();
+        put(at + 12, control | self.cycle);
+        barrier();
+    }
+}
+
+/// How a transfer ended.
+#[derive(Clone, Copy)]
+pub struct Done {
+    code: u8,
+    /// Bytes that didn't come.
+    missing: usize,
+}
+
+impl Done {
+    /// How many bytes of `wanted` came.
+    pub fn len(self, wanted: usize) -> Result<usize, Error> {
+        match self.code {
+            SUCCESS | SHORT_PACKET => Ok(wanted.saturating_sub(self.missing)),
+            code => Err(Error::Transfer(code)),
+        }
+    }
+}
+
+/// A device the controller knows. Its memory is used again for the next one in the same place.
+#[derive(Clone, Copy)]
+pub struct Slot {
+    pub id: u8,
+    pub speed: u32,
+    /// The word of the slot context that says where it is, without the number of endpoints.
+    route: u32,
+    context: usize,
+    control: Ring,
+    /// For the data of control transfers.
+    buffer: usize,
+}
+
+pub const BUFFER: usize = 1024;
+
+/// Memory for one device, kept while the controller runs.
+#[derive(Clone, Copy)]
+pub struct Place {
+    context: usize,
+    control: usize,
+    buffer: usize,
+    pub sources: [SourceMemory; 4],
+}
+
+#[derive(Clone, Copy)]
+pub struct SourceMemory {
+    ring: usize,
+    buffer: usize,
+}
+
+/// Where a device is plugged in.
+#[derive(Clone, Copy)]
+pub enum Position {
+    Root,
+    /// Behind a hub at the root: its slot and the port.
+    Hub { slot: u8, port: u8 },
+}
+
+/// An interrupt endpoint that sends to us.
+#[derive(Clone, Copy)]
+pub struct Receiver {
+    slot: u8,
+    index: usize,
+    ring: Ring,
+    buffer: usize,
+    max_packet: usize,
+}
+
+pub struct Endpoint {
+    pub number: u8,
+    pub max_packet: u16,
+    /// 2^n times 125 us between two questions.
+    pub interval: u32,
+    pub memory: SourceMemory,
+}
+
+pub struct Xhci {
+    operational: usize,
+    runtime: usize,
+    doorbells: usize,
+    ports: usize,
+    memory: Memory,
+    contexts: usize,
+    input: usize,
+    commands: Ring,
+    events: usize,
+    next_event: usize,
+    event_cycle: u32,
+    command: Option<(u8, u8)>,
+    done: [[Option<Done>; ENDPOINTS]; SLOTS + 1],
+}
+
+impl Xhci {
+    /// Takes over the controller at `base`, fresh from its reset.
+    pub async fn start(base: usize) -> Result<Self, Error> {
+        let first = get(base);
+        let (limits, limits2, abilities) = (get(base + 4), get(base + 8), get(base + 0x10));
+        if first >> 16 != 0x100 {
+            return Err(Error::Unsupported("version", first >> 16));
+        }
+        if abilities & 1 << 2 != 0 {
+            return Err(Error::Unsupported("context size", abilities));
+        }
+        let operational = base + (first & 0xFF) as usize;
+        let answer = time::until(1_000_000, || (get(operational + USB_STATUS) & NOT_READY == 0).then_some(())).await;
+        answer.ok_or(Error::Timeout("controller"))?;
+        put(operational + USB_COMMAND, RESET);
+        let done = || get(operational + USB_COMMAND) & RESET == 0 && get(operational + USB_STATUS) & NOT_READY == 0;
+        time::until(1_000_000, || done().then_some(())).await.ok_or(Error::Timeout("controller reset"))?;
+        if get(operational + PAGE_SIZE) & 1 == 0 {
+            return Err(Error::Unsupported("page size", get(operational + PAGE_SIZE)));
+        }
+
+        let mut memory = Memory(mmu::SHARED);
+        let contexts = memory.take(256 * 8);
+        let input = memory.take(INPUT_CONTEXT);
+        let commands = Ring::new(memory.take(RING_LEN * ENTRY));
+        let events = memory.take(EVENTS * ENTRY);
+        let table = memory.take(ENTRY);
+        // Pages the controller wants for itself.
+        let pages = (limits2 >> 27 & 0x1F | (limits2 >> 21 & 0x1F) << 5) as usize;
+        if pages > 128 {
+            return Err(Error::Unsupported("scratchpad", pages as u32));
+        }
+        if pages > 0 {
+            let list = memory.take(pages * 8);
+            for i in 0..pages {
+                put64(list + i * 8, memory.take(4096));
+            }
+            put64(contexts, list);
+        }
+
+        let xhci = Self {
+            operational,
+            runtime: base + (get(base + 0x18) & !0x1F) as usize,
+            doorbells: base + (get(base + 0x14) & !3) as usize,
+            ports: (limits >> 24) as usize,
+            memory,
+            contexts,
+            input,
+            commands,
+            events,
+            next_event: 0,
+            event_cycle: CYCLE,
+            command: None,
+            done: [[None; ENDPOINTS]; SLOTS + 1],
+        };
+        put(operational + CONFIGURE, (SLOTS as u32).min(limits & 0xFF));
+        put64(operational + CONTEXTS, contexts);
+        put64(operational + COMMAND_RING, commands.base | CYCLE as usize);
+        put64(table, events);
+        put(table + 8, EVENTS as u32);
+        barrier();
+        put(xhci.runtime + EVENT_SEGMENTS, 1);
+        put64(xhci.runtime + EVENT_NEXT, events);
+        put64(xhci.runtime + EVENT_TABLE, table);
+        put(operational + USB_COMMAND, RUN);
+        time::until(100_000, || (get(operational + USB_STATUS) & 1 == 0).then_some(())).await.ok_or(Error::Timeout("run"))?;
+        Ok(xhci)
+    }
+
+    pub fn place(&mut self) -> Place {
+        let mut ring = || SourceMemory { ring: self.memory.take(RING_LEN * ENTRY), buffer: self.memory.take(64) };
+        let sources = [ring(), ring(), ring(), ring()];
+        Place {
+            context: self.memory.take(32 * CONTEXT),
+            control: self.memory.take(RING_LEN * ENTRY),
+            buffer: self.memory.take(BUFFER),
+            sources,
+        }
+    }
+
+    /// Whether the controller still runs. Reads a register, so not in every turn.
+    pub fn check(&self) -> Result<(), Error> {
+        let status = get(self.operational + USB_STATUS);
+        if status & FAILED != 0 { Err(Error::Halted(status)) } else { Ok(()) }
+    }
+
+    /// Takes in the controller's answers. Costs one look into memory if there are none.
+    pub fn poll(&mut self) {
+        let before = self.next_event;
+        loop {
+            let at = self.events + self.next_event * ENTRY;
+            let control = get(at + 12);
+            if control & CYCLE != self.event_cycle {
+                break;
+            }
+            barrier(); // the rest of the entry is at least as new
+            let status = get(at + 8);
+            let (code, slot) = ((status >> 24) as u8, (control >> 24) as u8);
+            match control >> 10 & 0x3F {
+                COMMAND_EVENT => self.command = Some((code, slot)),
+                TRANSFER_EVENT if slot as usize <= SLOTS => {
+                    let done = Done { code, missing: (status & 0xFF_FFFF) as usize };
+                    self.done[slot as usize][(control >> 16 & 0x1F) as usize] = Some(done);
+                }
+                _ => {} // ports: they are asked
+            }
+            self.next_event = (self.next_event + 1) % EVENTS;
+            if self.next_event == 0 {
+                self.event_cycle ^= CYCLE;
+            }
+        }
+        if self.next_event != before {
+            put64(self.runtime + EVENT_NEXT, (self.events + self.next_event * ENTRY) | 1 << 3);
+        }
+    }
+
+    fn ring_doorbell(&self, slot: u8, target: u32) {
+        barrier();
+        put(self.doorbells + slot as usize * 4, target);
+    }
+
+    /// Runs one command, returns the slot it was about.
+    async fn command(&mut self, parameter: usize, control: u32) -> Result<u8, Error> {
+        self.command = None;
+        self.commands.push(parameter as u64, 0, control);
+        self.ring_doorbell(0, 0);
+        let answer = time::until(COMMAND_US, || {
+            self.poll();
+            self.command.take()
+        });
+        match answer.await.ok_or(Error::Timeout("command"))? {
+            (SUCCESS, slot) => Ok(slot),
+            (code, _) => Err(Error::Command(code)),
+        }
+    }
+
+    /// The first USB 2 port with something in it, and its number from 1.
+    pub fn connected(&self) -> Option<u8> {
+        (1..=self.ports as u8).find(|&port| {
+            let status = get(self.port(port));
+            status & PORT_CONNECTED != 0 && status >> 10 & 0xF <= HIGH
+        })
+    }
+
+    fn port(&self, port: u8) -> usize {
+        self.operational + PORTS + (port as usize - 1) * 16
+    }
+
+    /// Resets the device at a port of the controller itself, returns its speed.
+    pub async fn reset_port(&mut self, port: u8) -> Result<u32, Error> {
+        let register = self.port(port);
+        // The other bits would clear or switch something.
+        put(register, get(register) & PORT_POWER | PORT_RESET);
+        time::until(500_000, || (get(register) & PORT_RESET == 0).then_some(())).await.ok_or(Error::Timeout("port reset"))?;
+        time::pause(100_000).await;
+        Ok(get(register) >> 10 & 0xF)
+    }
+
+    fn clear_input(&self) {
+        // SAFETY: our own memory; the controller reads it only during a command.
+        unsafe { write_bytes(self.input as *mut u8, 0, INPUT_CONTEXT) };
+    }
+
+    /// Makes a freshly reset device known and gives it its address.
+    pub async fn attach(&mut self, place: &Place, root: u8, position: Position, speed: u32) -> Result<Slot, Error> {
+        let id = self.command(0, ENABLE_SLOT).await?;
+        if id == 0 || id as usize > SLOTS {
+            return Err(Error::Unsupported("slot", id as u32));
+        }
+        self.done[id as usize] = [None; ENDPOINTS];
+        // SAFETY: memory of this place, whose former device is gone.
+        unsafe { write_bytes(place.context as *mut u8, 0, 32 * CONTEXT) };
+        put64(self.contexts + id as usize * 8, place.context);
+        let (string, translator) = match position {
+            Position::Root => (0, 0),
+            // The hub speaks fast to us and slowly to the device.
+            Position::Hub { slot, port } if speed < HIGH => (port as u32, slot as u32 | (port as u32) << 8),
+            Position::Hub { port, .. } => (port as u32, 0),
+        };
+        let route = string | speed << 20;
+        let control = Ring::new(place.control);
+        self.clear_input();
+        put(self.input + 4, 0b11);
+        let slot = self.input + CONTEXT;
+        put(slot, route | 1 << 27);
+        put(slot + 4, (root as u32) << 16);
+        put(slot + 8, translator);
+        self.control_context(control.base, if speed == HIGH { 64 } else { 8 });
+        let device = Slot { id, speed, route, context: place.context, control, buffer: place.buffer };
+        if let Err(e) = self.command(self.input, ADDRESS | (id as u32) << 24).await {
+            let _ = self.detach(id).await;
+            return Err(e);
+        }
+        time::pause(10_000).await;
+        Ok(device)
+    }
+
+    fn control_context(&self, ring: usize, max_packet: u32) {
+        let endpoint = self.input + 2 * CONTEXT;
+        put(endpoint + 4, 3 << 1 | 4 << 3 | max_packet << 16);
+        put64(endpoint + 8, ring | CYCLE as usize);
+        put(endpoint + 16, 8);
+    }
+
+    /// Frees a slot, whatever its device was doing.
+    pub async fn detach(&mut self, slot: u8) -> Result<(), Error> {
+        self.command(0, DISABLE_SLOT | (slot as u32) << 24).await?;
+        put64(self.contexts + slot as usize * 8, 0);
+        Ok(())
+    }
+
+    /// Slow devices say only in their first descriptor how much the control endpoint takes at once.
+    pub async fn set_control_packet(&mut self, device: &Slot, max_packet: u8) -> Result<(), Error> {
+        self.clear_input();
+        put(self.input + 4, 0b10);
+        self.control_context(device.control.base, max_packet as u32);
+        self.command(self.input, EVALUATE | (device.id as u32) << 24).await.map(|_| ())
+    }
+
+    /// Tells the controller that this device is a hub. `think`: how long it takes from fast to slow, as it says itself.
+    pub async fn set_hub(&mut self, device: &Slot, ports: u8, think: u32) -> Result<(), Error> {
+        self.clear_input();
+        put(self.input + 4, 1);
+        let slot = self.input + CONTEXT;
+        for at in (0..16).step_by(4) {
+            put(slot + at, get(device.context + at));
+        }
+        put(slot, get(slot) | 1 << 26);
+        put(slot + 4, get(slot + 4) & 0xFF_FFFF | (ports as u32) << 24);
+        put(slot + 8, get(slot + 8) & !(3 << 16) | think << 16);
+        put(slot + 12, 0);
+        self.command(self.input, CONFIGURE_ENDPOINTS | (device.id as u32) << 24).await.map(|_| ())
+    }
+
+    /// Opens interrupt endpoints; their first transfers are under way afterwards only with `receive`.
+    pub async fn open(&mut self, device: &Slot, endpoints: &[Endpoint]) -> Result<[Option<Receiver>; 4], Error> {
+        self.clear_input();
+        let mut out = [None; 4];
+        let (mut add, mut last) = (1, 1);
+        for (endpoint, out) in endpoints.iter().zip(&mut out) {
+            let index = endpoint.number as usize * 2 + 1;
+            (add, last) = (add | 1 << index, last.max(index));
+            let ring = Ring::new(endpoint.memory.ring);
+            let max_packet = endpoint.max_packet.min(64) as u32;
+            let context = self.input + (1 + index) * CONTEXT;
+            put(context, endpoint.interval << 16);
+            put(context + 4, 3 << 1 | 7 << 3 | max_packet << 16);
+            put64(context + 8, ring.base | CYCLE as usize);
+            put(context + 16, max_packet | max_packet << 16);
+            let buffer = endpoint.memory.buffer;
+            *out = Some(Receiver { slot: device.id, index, ring, buffer, max_packet: max_packet as usize });
+        }
+        put(self.input + 4, add);
+        let slot = self.input + CONTEXT;
+        for at in (4..12).step_by(4) {
+            put(slot + at, get(device.context + at));
+        }
+        put(slot, device.route | (last as u32) << 27);
+        self.command(self.input, CONFIGURE_ENDPOINTS | (device.id as u32) << 24).await?;
+        Ok(out)
+    }
+
+    /// Asks for the next report.
+    pub fn receive(&mut self, from: &mut Receiver) {
+        self.done[from.slot as usize][from.index] = None;
+        from.ring.push(from.buffer as u64, from.max_packet as u32, NORMAL | REPORT | REPORT_SHORT);
+        self.ring_doorbell(from.slot, from.index as u32);
+    }
+
+    /// The report asked for, once it is there: its length.
+    pub fn received(&mut self, from: &Receiver, data: &mut [u8; 64]) -> Option<Result<usize, Error>> {
+        let done = self.done[from.slot as usize][from.index].take()?;
+        let len = done.len(from.max_packet);
+        if let Ok(len) = len {
+            copy(from.buffer, &mut data[..len]);
+        }
+        Some(len)
+    }
+
+    /// A request on the control endpoint. The answer goes to `answer`; what the device leaves out stays zero.
+    pub async fn control(&mut self, device: &mut Slot, setup: [u8; 8], answer: &mut [u8]) -> Result<(), Error> {
+        let len = answer.len();
+        assert!(len <= BUFFER && len == u16::from_le_bytes([setup[6], setup[7]]) as usize);
+        // SAFETY: this device's buffer; no transfer is under way.
+        unsafe { write_bytes(device.buffer as *mut u8, 0, len) };
+        let kind = if len > 0 { 3 << 16 } else { 0 };
+        self.done[device.id as usize][1] = None;
+        device.control.push(u64::from_le_bytes(setup), 8, SETUP | IMMEDIATE | kind);
+        if len > 0 {
+            device.control.push(device.buffer as u64, len as u32, DATA | IN);
+        }
+        device.control.push(0, 0, STATUS | REPORT | if len > 0 { 0 } else { IN });
+        self.ring_doorbell(device.id, 1);
+        let id = device.id as usize;
+        let done = time::until(CONTROL_US, || {
+            self.poll();
+            self.done[id][1].take()
+        });
+        done.await.ok_or(Error::Timeout("device"))?.len(0)?;
+        copy(device.buffer, answer);
+        Ok(())
+    }
+}
+
+/// Out of the shared memory, byte by byte: a compiler's copy might use accesses it doesn't allow.
+fn copy(from: usize, to: &mut [u8]) {
+    for (i, b) in to.iter_mut().enumerate() {
+        // SAFETY: a buffer in the shared memory, at least as long as `to`.
+        *b = unsafe { read_volatile((from + i) as *const u8) };
+    }
+}

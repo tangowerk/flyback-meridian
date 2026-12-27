@@ -2,7 +2,8 @@
 //!
 //! No pairing yet: any host in the network can send a picture.
 
-use crate::{audio::Audio, display::Display, eth::Ethernet, global::Global, led, load::Loader, ota::Ota, picture::Picture, println, restart::{self, Start}, status::{self, Status}, time, uart};
+use crate::{audio::Audio, display::Display, eth::Ethernet, global::Global, led, load::Loader, ota::Ota, picture::Picture, println, restart::{self, Start}, status::{self, Status}, time, uart, usb};
+use core::{future::Future, pin::pin, task::{Context, Waker}};
 use luneo_beam_proto::{MAX_PACKET, PORT, Packet, VSYNC_LEN, Vsync};
 use smoltcp::iface::{Config, Interface, PollIngressSingleResult, SocketSet, SocketStorage};
 use smoltcp::socket::{dhcpv4, tcp, udp};
@@ -64,6 +65,8 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
     let mut dropped = 0;
     let mut audio_missing = 0;
     let mut longest = 0;
+    let mut usb = pin!(usb::run());
+    let mut usb_longest = 0;
     let mut last_turn = time::micros();
     loop {
         let turn = time::micros();
@@ -175,7 +178,8 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
             seconds = up / 1_000_000;
             let frames = status.take_frames();
             if seconds <= 3 || seconds.is_multiple_of(60) {
-                println!("up {seconds} s, start screen {frames} frames/s, longest turn {longest} us");
+                println!("up {seconds} s, start screen {frames} frames/s, longest turn {longest} us, usb {usb_longest} us");
+                usb_longest = 0;
             }
             if interface.ipv4_addr().is_none() && seconds.is_multiple_of(10) {
                 eth.log_counters();
@@ -198,6 +202,9 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
             }
             longest = 0;
         }
+        let before = time::micros();
+        let _ = usb.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+        usb_longest = usb_longest.max(time::micros() - before);
         uart::poll();
         loader.poll();
     }
