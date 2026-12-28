@@ -1,6 +1,6 @@
 //! What every system has to do, whatever it is. A new one gets here with its line in `samples`.
 
-use luneo_beam_emu::{Emulator, Error, Input, Pad, Progress, System, sum};
+use luneo_beam_emu::{Crew, Emulator, Error, Game, Input, Job, Mouse, Pad, Progress, System, sum};
 use luneo_beam_emu_check::{roms, samples};
 use luneo_beam_home::{Answer, Fault, Kind};
 use std::task::Poll;
@@ -39,6 +39,7 @@ fn running() -> impl Iterator<Item = (String, Emulator)> {
 fn held(i: u32) -> Input {
     let mut input = Input { pads: [Pad(1 << (i / 4 % 12)), Pad(1 << (i / 3 % 12))], ..Input::default() };
     input.keys.set(0x04 + (i / 2 % 30) as u8, i % 7 < 4);
+    input.mouse = Mouse { x: (i % 11) as i16 - 5, y: (i % 5) as i16 - 2, left: i % 9 == 0, right: i % 13 == 0, middle: i % 17 == 0 };
     input
 }
 
@@ -267,6 +268,73 @@ fn what_a_game_writes_is_kept_where_there_is_a_disk() {
             }
         }
     }
+}
+
+/// Every job on a thread of its own, and the later ones first.
+struct Threads;
+
+impl Crew for Threads {
+    fn hands(&self) -> usize {
+        4
+    }
+
+    fn work(&self, jobs: &mut [Job]) {
+        std::thread::scope(|s| jobs.iter_mut().rev().for_each(|job| _ = s.spawn(|| job())));
+    }
+}
+
+#[test]
+fn a_crew_changes_nothing() {
+    for ((name, mut one), (_, mut other)) in games().zip(games()) {
+        let mut sound = [Vec::new(), Vec::new()];
+        for i in 0..100 {
+            one.run_frame(&held(i), &mut sound[0]);
+            other.run_frame_with(&held(i), &mut sound[1], &Threads);
+            assert!(picture(&one) == picture(&other), "{name}: picture {i}");
+        }
+        assert!(sound[0] == sound[1] && one.save_state() == other.save_state(), "{name}");
+    }
+}
+
+/// Two games of a system that has disks are taken for two disks of one.
+#[test]
+fn disks_can_be_changed() {
+    let mut tried = 0;
+    for &system in System::ALL {
+        for ending in system.endings().iter().filter(|e| e.disk) {
+            let all: Vec<_> = samples(system).into_iter().filter(|(name, _)| name.to_uppercase().ends_with(ending.name)).collect();
+            let name = format!("a.{}", ending.name);
+            // One that is changed in some place is another disk.
+            let mut last = all.last().expect("a game with this ending").1.clone();
+            let n = last.len();
+            last[n - 1] ^= 1;
+            let disks = [&all[0].1[..], &last];
+            let start = |disks: &[&[u8]], first, changes| Emulator::load_game(system, &Game { name: &name, disks, first }, &roms(), RATE, changes).unwrap();
+            let mut e = start(&disks, 0, None);
+            assert_eq!(e.disk(), Some(0), "{name}");
+            e.run_frame(&held(1), &mut Vec::new());
+            assert!(e.insert(1) && e.disk() == Some(1), "{name}");
+            assert!(!e.insert(2) && e.disk() == Some(1), "{name}: there is no third one");
+            (0..30).for_each(|i| e.run_frame(&held(i), &mut Vec::new()));
+            // A state knows which one is in the drive, and goes on the same way.
+            let state = e.save_state();
+            let mut other = start(&disks, 0, None);
+            other.load_state(&state).unwrap();
+            assert_eq!(other.disk(), Some(1), "{name}");
+            assert_eq!(play(&mut other, 30..60), play(&mut e, 30..60), "{name}");
+            // What is on them outlives the state, and it begins with the first one.
+            if e.has_disk() {
+                assert_eq!(start(&disks, 0, Emulator::changes_in(system, &state)).disk(), Some(0), "{name}");
+            }
+            // A state from before the second disk was there.
+            let alone = start(&disks[..1], 0, None).save_state();
+            other.load_state(&alone).unwrap();
+            assert_eq!(other.disk(), Some(0), "{name}: a state of the first disk alone");
+            assert!(start(&disks, 1, None).disk() == Some(1), "{name}");
+            tried += 1;
+        }
+    }
+    assert!(tried > 1);
 }
 
 #[test]

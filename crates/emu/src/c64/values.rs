@@ -93,6 +93,6 @@ impl Values for C64 {
     }
 
     fn disk(&mut self) -> Option<&mut dyn Files> {
-        matches!(self.game, Game::Disk(_)).then_some(self)
+        matches!(self.game, Game::Disks(_)).then_some(self)
     }
 }

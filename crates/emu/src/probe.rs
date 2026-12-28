@@ -1,14 +1,15 @@
 //! A made-up system, to test that everything around a machine works with more than one. Never in a kernel for people.
 //!
 //! Its games are `PRB1` and four bytes: the first colour, red, green, blue, and one that nobody reads. A sprite goes where the first
-//! pad says, the bar at the bottom shows the second one, a tone sounds while a button or a key is held. `SELECT` switches between 240
-//! and 224 lines, as the machines after the C64 can do while a game runs.
+//! pad or the mouse says, the bar at the bottom shows the second one, a tone sounds while a button or a key is held. `SELECT` switches between 240
+//! and 224 lines, as the machines after the C64 can do while a game runs. Another disk brings another colour. A part of its memory is
+//! computed by all processors there are.
 
 use alloc::{boxed::Box, vec, vec::Vec};
 
 use crate::inside::{Value, Values};
 use crate::state::{self, Reader};
-use crate::{Error, Input, Inside, Machine, Pad, Progress, Video, sum};
+use crate::{Alone, Crew, Error, Game, Input, Job, Inside, Machine, Pad, Progress, Video, sum};
 
 const STATE: &[u8; 4] = b"PRB1";
 /// The NES's: 60.0988 pictures a second.
@@ -21,6 +22,8 @@ const SPRITE: u16 = 16;
 #[derive(Clone)]
 pub struct Probe {
     id: u64,
+    /// The colours of its disks.
+    disks: Vec<[u8; 3]>,
     chips: Chips,
     memory: Vec<u8>,
     rate: u32,
@@ -35,6 +38,9 @@ pub struct Chips {
     pads: [u16; 2],
     key: u8,
     small: bool,
+    disk: u8,
+    /// Buttons of the mouse.
+    mouse: u8,
     frames: u32,
     /// Where the tone is, of 0x1_0000.
     phase: u16,
@@ -43,14 +49,29 @@ pub struct Chips {
 }
 
 impl Probe {
-    pub fn load(data: &[u8]) -> Result<Self, Error> {
-        let Some(&[red, green, blue, _]) = data.strip_prefix(STATE) else { return Err(Error::Game("not a game for the probe".into())) };
-        let chips = Chips { colour: [red, green, blue], x: 120, y: 100, ..Chips::default() };
-        Ok(Self { id: sum(data), chips, memory: vec![0; MEMORY], rate: 0 })
+    pub fn load(game: &Game) -> Result<Self, Error> {
+        let colour = |data: &&[u8]| match data.strip_prefix(STATE) {
+            Some(&[red, green, blue, _]) => Ok([red, green, blue]),
+            _ => Err(Error::Game("not a game for the probe".into())),
+        };
+        let disks = game.disks.iter().map(colour).collect::<Result<Vec<_>, _>>()?;
+        let chips = Chips { colour: *disks.get(game.first).ok_or(Error::Game("no disk".into()))?, disk: game.first as u8, x: 120, y: 100, ..Chips::default() };
+        Ok(Self { id: sum(game.data()), disks, chips, memory: vec![0; MEMORY], rate: 0 })
     }
 
     fn height(&self) -> usize {
         if self.chips.small { 224 } else { 240 }
+    }
+}
+
+/// Something that takes a moment and depends on everything before.
+fn stir(part: &mut [u8], seed: u32) {
+    let mut n = seed | 1;
+    for _ in 0..8 {
+        for b in part.iter_mut() {
+            n = n.wrapping_mul(0x9E37_79B1).rotate_left(5) ^ *b as u32;
+            *b = n as u8;
+        }
     }
 }
 
@@ -60,14 +81,25 @@ impl Machine for Probe {
     }
 
     fn run_frame(&mut self, input: &Input, sound: &mut Vec<[i16; 2]>) {
+        self.run_frame_with(input, sound, &Alone);
+    }
+
+    fn run_frame_with(&mut self, input: &Input, sound: &mut Vec<[i16; 2]>, crew: &dyn Crew) {
+        // The upper half; the lower one can be written by hand.
+        let mut parts: Vec<_> = self.memory[MEMORY / 2..].chunks_mut(MEMORY / 8).zip(self.chips.frames..).map(|(part, seed)| move || stir(part, seed)).collect();
+        crew.work(&mut parts.iter_mut().map(|p| p as Job).collect::<Vec<_>>());
+        drop(parts);
         let c = &mut self.chips;
         let [first, second] = input.pads;
         let step = |now: u16, less, more| now.saturating_add(2 * first.has(more) as u16).saturating_sub(2 * first.has(less) as u16);
-        (c.x, c.y) = (step(c.x, Pad::LEFT, Pad::RIGHT).min(WIDTH as u16 - SPRITE), step(c.y, Pad::UP, Pad::DOWN).min(200));
+        (c.x, c.y) = (step(c.x, Pad::LEFT, Pad::RIGHT), step(c.y, Pad::UP, Pad::DOWN));
+        let m = input.mouse;
+        (c.x, c.y) = (c.x.saturating_add_signed(m.x).min(WIDTH as u16 - SPRITE), c.y.saturating_add_signed(m.y).min(200));
+        c.mouse = m.left as u8 | (m.right as u8) << 1 | (m.middle as u8) << 2;
         c.small ^= first.has(Pad::SELECT) && !Pad(c.pads[0]).has(Pad::SELECT);
         c.pads = [first.0, second.0];
         c.key = (0..=u8::MAX).find(|k| input.keys.has(*k)).unwrap_or(0);
-        self.memory[c.frames as usize % MEMORY] = c.key ^ first.0 as u8;
+        self.memory[c.frames as usize % (MEMORY / 2)] = c.key ^ first.0 as u8;
         c.frames = c.frames.wrapping_add(1);
 
         let all = c.rest as u64 + self.rate as u64 * TICKS as u64;
@@ -91,7 +123,7 @@ impl Machine for Probe {
         out.fill(u32::from_be_bytes([0, red, green, blue]));
         if (c.y as usize..(c.y + SPRITE) as usize).contains(&y) {
             // Every button has a colour of its own.
-            out[c.x as usize..][..SPRITE as usize].fill(0xFF_FFFF ^ ((c.pads[0] as u32 >> 4) * 0x01_0305));
+            out[c.x as usize..][..SPRITE as usize].fill(0xFF_FFFF ^ ((c.pads[0] as u32 >> 4) * 0x01_0305) ^ c.mouse as u32 * 0x10_0000);
         }
         if y >= self.height() - 8 {
             out.iter_mut().enumerate().filter(|(x, _)| c.pads[1] >> (x / 16) & 1 != 0).for_each(|(_, p)| *p = 0xFF_FFFF);
@@ -106,12 +138,22 @@ impl Machine for Probe {
         &Progress::Running
     }
 
+    fn disk(&self) -> Option<usize> {
+        Some(self.chips.disk.into())
+    }
+
+    fn insert(&mut self, disk: usize) -> bool {
+        let Some(&colour) = self.disks.get(disk) else { return false };
+        (self.chips.colour, self.chips.disk) = (colour, disk as u8);
+        true
+    }
+
     fn save_state(&mut self) -> Vec<u8> {
         let c = &self.chips;
         let mut out = state::begin(STATE, self.id);
         out.extend(c.colour);
         [c.x, c.y, c.pads[0], c.pads[1], c.phase].iter().for_each(|n| out.extend(n.to_le_bytes()));
-        out.extend([c.key, c.small as u8]);
+        out.extend([c.key, c.small as u8, c.disk, c.mouse]);
         [c.frames, c.rest].iter().for_each(|n| out.extend(n.to_le_bytes()));
         out.extend(&self.memory);
         state::finish(out)
@@ -122,7 +164,8 @@ impl Machine for Probe {
         let mut c = Chips { colour: [r.byte()?, r.byte()?, r.byte()?], ..Chips::default() };
         let mut short = || Ok::<_, Error>(u16::from_le_bytes([r.byte()?, r.byte()?]));
         (c.x, c.y, c.pads, c.phase) = (short()?, short()?, [short()?, short()?], short()?);
-        (c.key, c.small, c.frames, c.rest) = (r.byte()?, r.byte()? != 0, r.number()?, r.number()?);
+        (c.key, c.small, c.disk, c.mouse) = (r.byte()?, r.byte()? != 0, r.byte()?, r.byte()?);
+        (c.frames, c.rest) = (r.number()?, r.number()?);
         if c.x > WIDTH as u16 - SPRITE || c.y > 200 || r.0.len() != MEMORY {
             return Err(Error::State);
         }

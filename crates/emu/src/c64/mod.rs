@@ -13,7 +13,7 @@ use badline_core::drive::{DosRom, MechConfig};
 use badline_core::media::{Disk, FluxTrack, crt::Crt};
 
 use crate::state::{self, Reader};
-use crate::{Error, Input, Inside, Machine, Pad, Progress, Roms, System, Video, has_ending, sum};
+use crate::{Error, Game as Files, Input, Inside, Machine, Pad, Progress, Roms, System, Video, has_ending, sum};
 
 /// Pictures until BASIC must have said READY, and until a program must have been loaded: 10 s and 10 min.
 const READY_LIMIT: u32 = 500;
@@ -26,10 +26,20 @@ const TAKEN_OVER: u32 = 50;
 const STATE: &[u8; 4] = b"LBS2";
 #[derive(Clone)]
 enum Game {
-    /// The disk as in its image; its tracks are shared with the drive until they are written.
-    Disk(Disk),
+    Disks(Disks),
     Program(Arc<[u8]>),
     Cartridge,
+}
+
+/// The disks of a game. Tracks are shared between all copies of a disk until one is written.
+#[derive(Clone)]
+struct Disks {
+    /// As in the files, with the sums of these.
+    images: Arc<[(Disk, u64)]>,
+    /// The one in the drive.
+    inside: usize,
+    /// The others as the game left them. `None`: as in the image, or in the drive.
+    away: Vec<Option<Disk>>,
 }
 
 /// The way to a running game: what a person would do at the keyboard.
@@ -62,7 +72,8 @@ pub struct C64 {
 }
 
 impl C64 {
-    pub fn load(name: &str, data: &[u8], roms: &Roms, changes: Option<&[u8]>) -> Result<C64, Error> {
+    pub fn load(files: &Files, roms: &Roms, changes: Option<&[u8]>) -> Result<C64, Error> {
+        let (name, data) = (files.name, files.data());
         // The caller has checked that they are there.
         let rom = |i: usize| roms.get(&System::C64.roms()[i]).unwrap_or_default();
         let mut core = Core::new(CoreRoms::new(rom(0), rom(1), rom(2)).map_err(Error::Game)?);
@@ -74,15 +85,18 @@ impl C64 {
             stage = Stage::Over;
             Game::Cartridge
         } else if has_ending(name, "d64") {
-            let image = Disk::from_image(data).map_err(Error::Game)?;
-            let mut disk = image.clone();
+            let images = files.disks.iter().map(|data| Ok((Disk::from_image(data).map_err(Error::Game)?, sum(data)))).collect::<Result<Arc<_>, Error>>()?;
+            let mut disks = Disks { away: vec![None; images.len()], images, inside: files.first };
             if let Some(changes) = changes {
-                disk::apply(&mut disk, changes, id).ok_or(Error::Changes)?;
+                disk::apply_all(&mut disks, changes).ok_or(Error::Changes)?;
+                // It starts from the beginning.
+                disks.inside = files.first;
             }
+            let disk = disks.take(files.first);
             core.set_drive(8, Some(DosRom::new(rom(3)).map_err(Error::Game)?));
             core.set_drive_config(8, MechConfig::ideal());
             core.attach_disk(8, Some(disk));
-            Game::Disk(image)
+            Game::Disks(disks)
         } else {
             if data.len() < 3 || data.len() - 2 + u16::from_le_bytes([data[0], data[1]]) as usize > 0x1_0000 {
                 return Err(Error::Game("not a program".to_string()));
@@ -185,6 +199,13 @@ impl C64 {
     }
 }
 
+impl Disks {
+    /// Out of the box, for the drive.
+    fn take(&mut self, disk: usize) -> Disk {
+        self.away[disk].take().unwrap_or_else(|| self.images[disk].0.clone())
+    }
+}
+
 /// Puts back what was taken out of the disk in the drive.
 fn put_tracks(core: &mut Core, tracks: Vec<FluxTrack>) {
     if let Some(disk) = core.disk_mut(8) {
@@ -271,10 +292,10 @@ impl Machine for C64 {
         // The tracks are 3.5 MB that don't pack, and nearly all of them are those of the image.
         let mut tracks = Vec::new();
         let mut changes = Vec::new();
-        if let Game::Disk(image) = &self.game
+        if let Game::Disks(disks) = &self.game
             && let Some(disk) = self.core.disk_mut(8)
         {
-            changes = disk::changes(image, disk, self.id);
+            changes = disk::all_changes(disks, disk);
             let empty = vec![FluxTrack::default(); disk.tracks.len()];
             tracks = core::mem::replace(&mut disk.tracks, empty);
         }
@@ -312,10 +333,11 @@ impl Machine for C64 {
         let (typing, failed) = (text()?.to_vec(), String::from_utf8_lossy(text()?).into_owned());
         // Only now, so that a bad state changes nothing.
         let mut core = Core::from_state(rest.0).map_err(|_| Error::State)?;
-        if let Game::Disk(image) = &self.game {
-            let mut disk = image.clone();
-            disk::apply(&mut disk, changes, self.id).ok_or(Error::State)?;
-            put_tracks(&mut core, disk.tracks);
+        if let Game::Disks(now) = &mut self.game {
+            let mut disks = Disks { images: now.images.clone(), inside: now.inside, away: vec![None; now.images.len()] };
+            disk::apply_all(&mut disks, changes).ok_or(Error::State)?;
+            put_tracks(&mut core, disks.take(disks.inside).tracks);
+            *now = disks;
         }
         self.core = core;
         (self.stage, self.waited, self.outside, self.typing, self.loaded) = (stage, waited, outside, typing, true);
@@ -329,7 +351,24 @@ impl Machine for C64 {
     }
 
     fn has_disk(&self) -> bool {
-        matches!(self.game, Game::Disk(_))
+        matches!(self.game, Game::Disks(_))
+    }
+
+    fn disk(&self) -> Option<usize> {
+        if let Game::Disks(disks) = &self.game { Some(disks.inside) } else { None }
+    }
+
+    fn insert(&mut self, disk: usize) -> bool {
+        let Game::Disks(disks) = &mut self.game else { return false };
+        let Some(before) = self.core.disk_mut(8).filter(|_| disk < disks.images.len()) else { return false };
+        // The next look only sees what is written to the new one.
+        self.loaded |= before.dirty;
+        disks.away[disks.inside] = Some(before.clone());
+        let next = disks.take(disk);
+        disks.inside = disk;
+        self.core.insert_disk(8, Some(next));
+        self.seen = Default::default();
+        true
     }
 
     fn inside(&mut self) -> &mut dyn Inside {
@@ -341,14 +380,14 @@ impl Machine for C64 {
     }
 
     fn save_changes(&mut self) -> Option<Vec<u8>> {
-        let Game::Disk(image) = &self.game else { return None };
+        let Game::Disks(disks) = &self.game else { return None };
         if !self.loaded && !self.core.drive(8).is_some_and(|d| d.bus.mech.modified() || d.bus.mech.changing()) {
             return None;
         }
         let disk = self.core.disk_mut(8)?;
         disk.dirty = false;
         self.loaded = false;
-        Some(disk::changes(image, disk, self.id))
+        Some(disk::all_changes(disks, disk))
     }
 }
 

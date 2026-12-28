@@ -1,7 +1,7 @@
 //! What crates/emu promises, with our own free ROMs and programs.
 
 use badline_core::media::crt::{Chip, ChipKind, Crt};
-use luneo_beam_emu::{Emulator, Error, Input, Pad, Progress, Roms, System};
+use luneo_beam_emu::{Emulator, Error, Game, Input, Pad, Progress, Roms, System};
 use luneo_beam_emu_check::{DOS, KERNAL, PROBE, image, roms};
 
 const RATE: u32 = 48_000;
@@ -270,6 +270,52 @@ fn writes_stay_apart_from_the_image() {
     }
     let other = luneo_beam_emu_check::image(3001);
     assert_eq!(Emulator::load(System::C64, "probe.d64", &other, &roms(), RATE, Some(&changes)).err(), Some(Error::Changes));
+}
+
+#[test]
+fn every_disk_keeps_what_was_written_to_it() {
+    let images = [luneo_beam_emu_check::image(3000), luneo_beam_emu_check::image(5000)];
+    let disks = images.each_ref().map(|d| &d[..]);
+    let load = |changes: Option<&[u8]>| Emulator::load_game(System::C64, &Game { name: "a.d64", disks: &disks, first: 0 }, &roms(), RATE, changes).unwrap();
+    let size = |e: &mut Emulator| loop {
+        if let std::task::Poll::Ready(list) = e.inside().list("disk") {
+            break list.unwrap()[0].size;
+        }
+    };
+    let mut write = Input::default();
+    write.keys.set(0x1a, true);
+    let mut e = started(load(None));
+    e.save_changes();
+    assert_eq!(size(&mut e), 3000);
+    run(&mut e, 200, &write);
+    assert!(e.insert(1));
+    assert_eq!(size(&mut e), 5000);
+    let first = e.save_changes().expect("the disk that is out has something new");
+    assert!(first.len() > 1000);
+    // The new one takes a while to be there, and until then nobody knows.
+    run(&mut e, 200, &Input::default());
+    e.save_changes();
+    assert_eq!(e.save_changes(), None);
+    run(&mut e, 200, &write);
+    let both = e.save_changes().expect("written to the second one, too");
+    assert!(both.len() > first.len() + 1000, "{} {}", both.len(), first.len());
+
+    // All of it comes back, with either disk in the drive.
+    let state = e.save_state();
+    assert_eq!(Emulator::changes_in(System::C64, &state), Some(&both[..]));
+    let mut other = load(None);
+    other.load_state(&state).unwrap();
+    assert!(other.save_changes().unwrap() == both && size(&mut other) == 5000);
+    assert!(other.insert(0) && size(&mut other) == 3000);
+    let mut again = load(Some(&both));
+    assert_eq!(size(&mut again), 3000);
+    assert!(again.insert(1) && again.save_state().len() > both.len());
+    assert!(again.save_changes().unwrap() == both);
+
+    for bad in [&both[..both.len() - 1], &both[..10], &both[..20], b"LBDS"] {
+        let game = Game { name: "a.d64", disks: &disks, first: 0 };
+        assert_eq!(Emulator::load_game(System::C64, &game, &roms(), RATE, Some(bad)).err(), Some(Error::Changes));
+    }
 }
 
 #[test]

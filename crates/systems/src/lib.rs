@@ -101,7 +101,7 @@ systems! {
         state_kb: 256,
     };
     #[cfg(feature = "probe")]
-    Probe: About { name: "PROBE", folder: "probe", endings: &[Ending { name: "PRB", disk: false }], roms: &[], state_kb: 16 };
+    Probe: About { name: "PROBE", folder: "probe", endings: &[Ending { name: "PRB", disk: true }], roms: &[], state_kb: 16 };
 }
 
 impl System {

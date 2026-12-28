@@ -32,6 +32,7 @@
 extern crate alloc;
 
 mod c64;
+mod crew;
 mod input;
 mod inside;
 #[cfg(feature = "probe")]
@@ -45,7 +46,8 @@ use core::ops::{Deref, DerefMut};
 
 use luneo_beam_systems::has_ending;
 
-pub use input::{Input, Keys, Pad};
+pub use crew::{Alone, Crew, Job};
+pub use input::{Input, Keys, Mouse, Pad};
 pub use inside::Inside;
 pub use luneo_beam_systems::{Rom, System};
 pub use rom::Roms;
@@ -108,6 +110,12 @@ pub trait Machine: Send {
     /// because sound left lying is made up for later, by every copy of the machine again.
     fn run_frame(&mut self, input: &Input, sound: &mut Vec<[i16; 2]>);
 
+    /// The same with others that help. For machines that take longer than one processor has time; the result is the same.
+    fn run_frame_with(&mut self, input: &Input, sound: &mut Vec<[i16; 2]>, crew: &dyn Crew) {
+        let _ = crew;
+        self.run_frame(input, sound);
+    }
+
     /// Writes line `y` of the last picture as 0x00RRGGBB to the start of `out`.
     fn line(&self, y: usize, out: &mut [u32]);
 
@@ -129,7 +137,19 @@ pub trait Machine: Send {
         false
     }
 
-    /// All that differs on the game's disk from its image, for [`Emulator::load`] next time. `None` if nothing was
+    /// Which of the game's disks is in the drive, from 0. `None`: the system has none.
+    fn disk(&self) -> Option<usize> {
+        None
+    }
+
+    /// Takes the disk out and puts this one in, as a person would: the system may take a while to see it. What was written to the other
+    /// one stays. Between two pictures, and quick. False: there is no such disk.
+    fn insert(&mut self, disk: usize) -> bool {
+        let _ = disk;
+        false
+    }
+
+    /// All that differs on the game's disks from their images, for [`Emulator::load`] next time. `None` if nothing was
     /// written since the last call and no state was loaded; quick then.
     fn save_changes(&mut self) -> Option<Vec<u8>> {
         None
@@ -142,7 +162,25 @@ pub trait Machine: Send {
     fn copy(&self) -> Box<dyn Machine>;
 }
 
-type Load = fn(name: &str, data: &[u8], roms: &Roms, changes: Option<&[u8]>) -> Result<Box<dyn Machine>, Error>;
+/// What a game consists of.
+#[derive(Clone, Copy, Debug)]
+pub struct Game<'a> {
+    /// Of the file it starts with. Only the ending says something.
+    pub name: &'a str,
+    /// Its disks in their order, or its only file.
+    pub disks: &'a [&'a [u8]],
+    /// The one it starts with, and whose sum its states go by.
+    pub first: usize,
+}
+
+impl<'a> Game<'a> {
+    /// The file it starts with.
+    pub fn data(&self) -> &'a [u8] {
+        self.disks.get(self.first).copied().unwrap_or_default()
+    }
+}
+
+type Load = fn(game: &Game, roms: &Roms, changes: Option<&[u8]>) -> Result<Box<dyn Machine>, Error>;
 
 /// What this crate has to know of a system to begin with it.
 struct Core {
@@ -153,9 +191,9 @@ struct Core {
 
 fn core(system: System) -> Core {
     match system {
-        System::C64 => Core { load: |name, data, roms, changes| Ok(Box::new(c64::C64::load(name, data, roms, changes)?)), changes_in: c64::changes_in },
+        System::C64 => Core { load: |game, roms, changes| Ok(Box::new(c64::C64::load(game, roms, changes)?)), changes_in: c64::changes_in },
         #[cfg(feature = "probe")]
-        System::Probe => Core { load: |_, data, _, _| Ok(Box::new(probe::Probe::load(data)?)), changes_in: |_| None },
+        System::Probe => Core { load: |game, _, _| Ok(Box::new(probe::Probe::load(game)?)), changes_in: |_| None },
     }
 }
 
@@ -175,6 +213,12 @@ impl Emulator {
     /// Switches the system on with a game in it, which starts by itself ([`Machine::progress`]).
     /// `changes`: from [`Machine::save_changes`]; without them the disk is as in its image.
     pub fn load(system: System, name: &str, data: &[u8], roms: &Roms, sound_rate: u32, changes: Option<&[u8]>) -> Result<Emulator, Error> {
+        Self::load_game(system, &Game { name, disks: &[data], first: 0 }, roms, sound_rate, changes)
+    }
+
+    /// The same for a game with several disks.
+    pub fn load_game(system: System, game: &Game, roms: &Roms, sound_rate: u32, changes: Option<&[u8]>) -> Result<Emulator, Error> {
+        let name = game.name;
         if !system.can_load(name) {
             return Err(Error::Ending);
         }
@@ -182,7 +226,7 @@ impl Emulator {
         if !missing.is_empty() {
             return Err(Error::Roms(missing));
         }
-        let mut emulator = Emulator { system, machine: (core(system).load)(name, data, roms, changes)? };
+        let mut emulator = Emulator { system, machine: (core(system).load)(game, roms, changes)? };
         emulator.set_sound_rate(sound_rate);
         Ok(emulator)
     }

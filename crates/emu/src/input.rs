@@ -5,6 +5,18 @@
 pub struct Input {
     pub pads: [Pad; 2],
     pub keys: Keys,
+    pub mouse: Mouse,
+}
+
+/// A mouse, also a controller's right stick and the pointer of a remote. A system without one doesn't look at it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Mouse {
+    /// How far it went during the picture, in its own steps; right and down are positive.
+    pub x: i16,
+    pub y: i16,
+    pub left: bool,
+    pub right: bool,
+    pub middle: bool,
 }
 
 /// Buttons of a joystick or pad, combined with `|`. The four on the right are named by their place, as makers call them differently:
