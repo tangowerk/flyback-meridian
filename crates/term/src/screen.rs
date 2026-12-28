@@ -21,7 +21,7 @@ pub struct Screen {
     keys: Vec<u64>,
     /// Cursor, signs of work and pointer, above everything else, with their keys.
     over: Vec<(Element, u64)>,
-    /// Letters in the frame without that of the cursor.
+    /// Letters in the frame without those of the cursors.
     letters: usize,
     /// Pictures on the screen and the numbers they got. They are kept, so that no other one can be at the same place in memory.
     known: Vec<(Arc<Picture>, u64)>,
@@ -171,14 +171,17 @@ impl Screen {
         self.over.clear();
         self.frame.letters.truncate(self.letters);
         let mut over: Vec<Element> = Vec::new();
-        if let Some((x, y, under)) = self.frame.cursor {
-            let on = typing && (now_us / BLINK_US).is_multiple_of(2);
-            if on || !typing {
-                over.push(Element { x, y, width: cell, height: letter, colour: colour(if typing { Ink::Normal } else { Ink::Shade }), kind: Kind::Fill });
+        // In the line, and in a text that is written: one of them has the keys.
+        for (cursor, active) in [(self.frame.cursor, typing), (self.frame.writing, true)] {
+            let Some((x, y, under)) = cursor else { continue };
+            let on = active && (now_us / BLINK_US).is_multiple_of(2);
+            if on || !active {
+                over.push(Element { x, y, width: cell, height: letter, colour: colour(if active { Ink::Normal } else { Ink::Shade }), kind: Kind::Fill });
             }
             if on && under != font::SPACE {
+                let start = self.frame.letters.len();
                 self.frame.letters.push(under);
-                over.push(Element { x, y, width: cell, height: letter, colour: GROUND, kind: Kind::Letters { start: self.letters, len: 1 } });
+                over.push(Element { x, y, width: cell, height: letter, colour: GROUND, kind: Kind::Letters { start, len: 1 } });
             }
         }
         for &(x, y) in &self.frame.busy {

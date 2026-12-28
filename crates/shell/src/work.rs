@@ -68,6 +68,8 @@ pub struct Port {
     pub reads: Vec<String>,
     /// A file that is only written in part: it goes away if the command ends now.
     pub unfinished: Option<String>,
+    /// The text that `edit` has open.
+    pub page: Option<crate::page::Page>,
 }
 
 impl Port {

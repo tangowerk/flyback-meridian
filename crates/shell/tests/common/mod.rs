@@ -239,6 +239,21 @@ impl World for Fake {
         Poll::Ready(Ok(()))
     }
 
+    fn replace(&mut self, from: &str, to: &str) -> Answer<()> {
+        slowly!(self, "replace {from} {to}");
+        let new = self.node(from)?.clone();
+        assert!(!to.starts_with("/c64") && new.kind != Kind::Folder, "only files on the card");
+        if self.node(to).is_ok_and(|n| n.kind == Kind::Folder) {
+            return Poll::Ready(Err(Fault::IsAFolder));
+        }
+        self.nodes.remove(&key(from));
+        match self.nodes.get_mut(&key(to)) {
+            Some(old) => old.data = new.data,
+            None => self.put(to, Kind::File, &new.data),
+        }
+        Poll::Ready(Ok(()))
+    }
+
     fn room(&mut self, path: &str) -> Answer<(u64, u64)> {
         slowly!(self, "room {path}");
         Poll::Ready(self.folder(path).map(|()| (self.room as u64, 30 << 30)))
@@ -380,6 +395,7 @@ impl Desk {
             Part::Buttons(names) => names[f.choice].clone(),
             Part::Slider { name, value, .. } => format!("{name} {value}"),
             Part::Guest { title, .. } => title.clone(),
+            Part::Page(_) => "the text".into(),
             Part::Text(_) => panic!("text has the focus"),
         })
     }
@@ -403,6 +419,10 @@ pub fn parts(parts: &[Part], columns: usize) -> String {
                 }
             }
             Part::Slider { name, value, min, max } => all.push(format!("{name} {min}--{value}--{max}")),
+            Part::Page(page) => {
+                all.extend(page.rows.iter().map(|r| format!("|{}", flat(&r.line))));
+                all.extend(page.status.iter().map(|l| format!("={}", flat(l))));
+            }
             Part::Buttons(names) => all.push(format!("<{}>", names.join("> <"))),
             Part::Guest { title, still, lines } => {
                 let words = lines.iter().map(flat).collect::<Vec<_>>().join(" / ");

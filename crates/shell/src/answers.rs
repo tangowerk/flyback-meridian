@@ -5,7 +5,7 @@ use crate::{
     work::{Out, Target},
 };
 use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
-use luneo_beam_home::{Block, Guest, Ink, Line, Part, Picture, Place, Transcript, World, grid_columns};
+use luneo_beam_home::{Block, Guest, Ink, Line, Page, Part, Picture, Place, Transcript, World, grid_columns};
 
 #[derive(Clone, Debug)]
 pub enum Means {
@@ -15,6 +15,8 @@ pub enum Means {
     Setting(String),
     /// Buttons that a command waits for.
     Answer,
+    /// A text that was edited: its path.
+    Page(String),
     /// `live`: the guest that is there now, otherwise a picture of it. `path`: what was started.
     Guest { path: Option<String>, live: bool },
 }
@@ -84,6 +86,7 @@ impl Answers {
             Part::Items { items, large } => items.len().div_ceil(grid_columns(items, *large, columns)) * if *large { 8 } else { 1 },
             Part::Slider { .. } | Part::Buttons(_) => 2,
             Part::Guest { .. } => 16,
+            Part::Page(page) => page.rows.len() + page.status.len() + 2,
         };
         self.transcript.blocks.iter().map(|b| 2 + b.parts.iter().map(part).sum::<usize>()).sum()
     }
@@ -199,6 +202,30 @@ impl Answers {
         }
     }
 
+    /// What is in sight of the text that the command of a block has open. It takes the place of a question that was answered.
+    pub fn page(&mut self, id: u32, page: Page, path: &str) {
+        let Some(block) = self.index(id) else { return };
+        let is_open = |p: &Part| matches!(p, Part::Page(Page { open: true, .. }));
+        let part = match self.transcript.blocks[block].parts.iter().rposition(is_open) {
+            Some(part) => part,
+            None => {
+                self.add(id, Part::Page(Page::default()), Means::Page(path.into()));
+                self.transcript.blocks[block].parts.len() - 1
+            }
+        };
+        let (open, asked) = (page.open, self.is_question());
+        let b = &mut self.change().blocks[block];
+        // The page says itself how it goes on.
+        b.busy = false;
+        b.parts[part] = Part::Page(page);
+        if !asked {
+            b.parts.truncate(part + 1);
+            self.live[block].means.truncate(part + 1);
+            self.set_focus(open.then_some(Place { block, part, choice: 0 }));
+            self.set_back(0);
+        }
+    }
+
     /// The command of a block ended.
     pub fn finish(&mut self, id: u32, lead: bool, idle: bool) {
         let Some(i) = self.index(id) else { return };
@@ -213,7 +240,7 @@ impl Answers {
         }
     }
 
-    fn question(&self) -> Option<Place> {
+    pub fn question(&self) -> Option<Place> {
         let find = |l: &Live| l.means.iter().position(|m| matches!(m, Means::Answer));
         self.live.iter().enumerate().rev().find_map(|(block, l)| find(l).map(|part| Place { block, part, choice: 0 }))
     }
@@ -458,6 +485,7 @@ impl Answers {
                 Part::Text(lines) => lines.len(),
                 Part::Items { items, .. } => items.iter().map(|i| if i.picture.is_some() { PICTURE } else { 1 }).sum(),
                 Part::Guest { still: Some(_), .. } => PICTURE,
+                Part::Page(page) => page.rows.len(),
                 _ => 1,
             };
             1 + b.parts.iter().map(part).sum::<usize>()

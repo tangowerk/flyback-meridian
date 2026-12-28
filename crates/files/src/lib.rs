@@ -4,7 +4,7 @@
 //! the answer is there. The power may go after every block. What an operation needs is written first where nobody sees it, then one
 //! block makes it count, then what isn't used any more is given back. So at worst some clusters are lost; other files never change.
 //! Moving to another folder needs two such blocks: for a moment the file has two names, and a mark that keeps its contents
-//! from being given back with one of them.
+//! from being given back with one of them. The same mark helps when a file takes the place of another one.
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -52,6 +52,7 @@ pub(crate) enum Request {
     MakeFolder(String),
     Remove(String),
     Rename(String, String),
+    Replace(String, String),
     Room,
     Tidy,
 }
@@ -147,6 +148,12 @@ impl<D: BlockDevice + 'static> Files<D> {
     /// Within one folder or to another one.
     pub fn rename(&mut self, from: &str, to: &str) -> Answer<(), D::Error> {
         self.change(|r| matches!(r, Request::Rename(a, b) if a == from && b == to), || Request::Rename(from.into(), to.into()))
+    }
+
+    /// Like `rename`, but a file that is at `to` makes way. Whenever the power goes, `to` has either all of its old contents or all of the
+    /// new ones; `from` may be left over.
+    pub fn replace(&mut self, from: &str, to: &str) -> Answer<(), D::Error> {
+        self.change(|r| matches!(r, Request::Replace(a, b) if a == from && b == to), || Request::Replace(from.into(), to.into()))
     }
 
     /// Free and all bytes. The first time the whole table is read, which takes up to some seconds.

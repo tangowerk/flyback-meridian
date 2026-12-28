@@ -53,6 +53,7 @@ impl<D: BlockDevice> Core<D> {
             Request::MakeFolder(path) => self.make_folder(shape, &path).await?,
             Request::Remove(path) => self.remove(shape, &path).await?,
             Request::Rename(from, to) => self.rename(shape, &from, &to).await?,
+            Request::Replace(from, to) => self.replace(shape, &from, &to).await?,
             Request::Room => {
                 let free = self.count(shape).await?;
                 let size = shape.cluster_size() as u64;
@@ -297,6 +298,37 @@ impl<D: BlockDevice> Core<D> {
         self.cross_out(item.place).await?;
         if item.flags & TWIN == 0 {
             self.give_back(shape, item.cluster).await?;
+        }
+        Ok(Done::Nothing)
+    }
+
+    async fn replace(&self, shape: &Shape, from: &str, to: &str) -> Result<Done, D::Error> {
+        self.open.take();
+        let (from_folder, new) = self.item(shape, from).await?;
+        let (folder, name) = name::split(to).ok_or(Fault::IsAFolder)?;
+        let folder = self.folder(shape, folder).await?;
+        let Some(old) = self.find_in(shape, folder, name).await? else { return self.rename(shape, from, to).await };
+        if new.is_folder() || old.is_folder() {
+            return Err(Fault::IsAFolder.into());
+        }
+        self.may_change(from_folder, &new.name, Some(&new))?;
+        self.may_change(folder, name, Some(&old))?;
+        if new.place == old.place {
+            return Ok(Done::Nothing);
+        }
+        // For a moment two names have the same contents: neither may give them back.
+        let marked = new.cluster != 0;
+        if marked {
+            self.set_flags(new.place.block, new.place.index, new.flags | TWIN).await?;
+        }
+        let flags = old.flags & !TWIN;
+        self.change(old.place, if marked { flags | TWIN } else { flags }, new.cluster, new.size).await?;
+        self.cross_out(new.place).await?;
+        if marked && new.flags & TWIN == 0 {
+            self.set_flags(old.place.block, old.place.index, flags).await?;
+        }
+        if old.flags & TWIN == 0 {
+            self.give_back(shape, old.cluster).await?;
         }
         Ok(Done::Nothing)
     }

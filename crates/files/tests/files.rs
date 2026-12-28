@@ -288,6 +288,8 @@ enum Action {
     Folder(String),
     Remove(String),
     Rename(String, String),
+    /// To one that is there.
+    Replace(String, String),
 }
 
 fn act(card: &Card, files: &mut Files<Card>, tree: &Tree, action: &Action) -> Outcome<()> {
@@ -302,6 +304,7 @@ fn act(card: &Card, files: &mut Files<Card>, tree: &Tree, action: &Action) -> Ou
         Action::Folder(path) => wait(card, || files.make_folder(path)),
         Action::Remove(path) => wait(card, || files.remove(path)),
         Action::Rename(from, to) => wait(card, || files.rename(from, to)),
+        Action::Replace(from, to) => wait(card, || files.replace(from, to)),
     }
 }
 
@@ -322,6 +325,10 @@ fn expect(tree: &Tree, action: &Action) -> Tree {
             let moved: Vec<String> = tree.keys().filter(|k| *k == from || k.starts_with(&format!("{from}/"))).cloned().collect();
             let moved: Vec<_> = moved.into_iter().map(|k| (format!("{to}{}", &k[from.len()..]), tree.remove(&k).unwrap())).collect();
             tree.extend(moved);
+        }
+        Action::Replace(from, to) => {
+            let content = tree.remove(from).unwrap();
+            tree.insert(to.clone(), content);
         }
     }
     tree
@@ -344,7 +351,7 @@ fn act_and_cut(image: &Image, slow: &Image, files: &mut Files<Card>, tree: &mut 
         let what = format!("{what}, {} of {last} blocks, block {block}", i + 1);
         let (now, _) = look(&slow.card).unwrap_or_else(|e| panic!("{what}: {e}"));
         let both: Tree = match action {
-            Action::Rename(..) => tree.iter().chain(&after).map(|(k, v)| (k.clone(), v.clone())).collect(),
+            Action::Rename(..) | Action::Replace(..) => tree.iter().chain(&after).map(|(k, v)| (k.clone(), v.clone())).collect(),
             _ => Tree::new(),
         };
         // In the middle of the old contents, which are being written over: nobody promised more.
@@ -356,7 +363,8 @@ fn act_and_cut(image: &Image, slow: &Image, files: &mut Files<Card>, tree: &mut 
                 let known = ["FATs differ", "Using first FAT", "Free cluster summary wrong", "unused cluster", "Leaving filesystem unchanged", "(No action)", "Not auto-correcting", "Reclaim", "Reclaiming", "Orphaned long", "Long filename fragment", "(Maybe", "Not auto-correcting", "Delete LFN", "Leave it", "1) ", "2) ", "Use first", "Use second", "Auto-deleting", "Auto-correcting", "Correct", "Don't correct", "Unattended"];
                 let own = match action {
                     Action::More(path, _) | Action::Over(path, ..) | Action::Write(path, _) => line.trim().to_lowercase() == path.to_lowercase() || line.contains("cluster chain length") || line.contains("Truncating file"),
-                    Action::Rename(from, to) => now == both && (line.contains(from) || line.contains(to) || line.contains("share clusters") || line.contains("Truncating") || line.contains("cluster chain length") || line.trim() == "and"),
+                    // It looks behind the end of a folder, too, and has its own way to write names: any two may share what is moved.
+                    Action::Rename(..) | Action::Replace(..) => line.starts_with('/') || ["share clusters", "Truncating", "cluster chain length", "Invalid '..' entry"].iter().any(|k| line.contains(k)) || line.trim() == "and",
                     _ => false,
                 };
                 assert!(own || known.iter().any(|k| line.contains(k)), "{what}: fsck.fat: {line}");
@@ -441,7 +449,7 @@ fn something(random: &mut Random, tree: &Tree, cluster: usize) -> Option<Action>
         3 => cluster + random.below(1000),
         _ => random.below(3000),
     };
-    Some(match random.below(12) {
+    Some(match random.below(13) {
         0..4 => {
             let (path, size) = (new(random)?, size(random));
             Action::Write(path, random.data(size))
@@ -464,6 +472,10 @@ fn something(random: &mut Random, tree: &Tree, cluster: usize) -> Option<Action>
         9 => {
             let path = all.get(random.below(all.len().max(1)))?.to_string();
             (!tree.keys().any(|k| k.starts_with(&format!("{path}/")))).then_some(Action::Remove(path))?
+        }
+        10 => {
+            let (from, to) = (files.get(random.below(files.len().max(1)))?.to_string(), files[random.below(files.len())].to_string());
+            (from != to).then_some(Action::Replace(from, to))?
         }
         _ => {
             let (from, to) = (all.get(random.below(all.len().max(1)))?.to_string(), new(random)?);
@@ -623,18 +635,27 @@ fn lists_and_faults() {
     for to in ["/games/z/y", "/Games/x", "/GAMES~1/x"] {
         assert!(wait(card, || f.rename("/games", to)).is_err(), "{to}");
     }
+    assert_eq!(wait(card, || f.replace("/games/A.prg", "/games/z")), Err(Fault::IsAFolder));
+    assert_eq!(wait(card, || f.replace("/games", "/games/A.prg")), Err(Fault::IsAFolder));
+    assert_eq!(wait(card, || f.replace("/games/nothing", "/games/A.prg")), Err(Fault::NotFound));
+    assert_eq!(wait(card, || f.replace("/games/A.prg", "/games/a.PRG")), Ok(()));
     // What the Pi starts from.
     for path in ["/config.txt", "/CONFIG.TXT", "/kernel8.img", "/start4.elf"] {
         assert_eq!(wait(card, || f.remove(path)), Err(Fault::ReadOnly), "{path}");
         assert_eq!(wait(card, || f.write(path, 0, b"")), Err(Fault::ReadOnly), "{path}");
         assert_eq!(wait(card, || f.write(path, 4, b"x")), Err(Fault::ReadOnly), "{path}");
         assert_eq!(wait(card, || f.rename(path, "/x")), Err(Fault::ReadOnly), "{path}");
+        assert_eq!(wait(card, || f.replace("/games/A.prg", path)), Err(Fault::ReadOnly), "{path}");
     }
     assert_eq!(wait(card, || f.rename("/games/A.prg", "/kernel7.img")), Err(Fault::ReadOnly));
     assert_eq!(card.writes.borrow().len(), written);
     // Elsewhere such names are like all others.
     wait(card, || f.write("/games/config.txt", 0, b"x")).unwrap();
     wait(card, || f.remove("/games/config.txt")).unwrap();
+    // Without one that makes way it is another name.
+    wait(card, || f.write("/games/new", 0, b"new")).unwrap();
+    wait(card, || f.replace("/games/new", "/Saves/x")).unwrap();
+    assert_eq!((wait(card, || f.find("/Saves/x")).unwrap().entry.size, wait(card, || f.find("/games/new"))), (3, Err(Fault::NotFound)));
     // Only letters change.
     wait(card, || f.rename("/games/A.prg", "/games/a.PRG")).unwrap();
     wait(card, || f.rename("/games", "/Games")).unwrap();
@@ -731,6 +752,36 @@ fn a_card_started_again() {
         if steps > 60 {
             break;
         }
+    }
+}
+
+/// As an editor saves: the new text beside the old one, then in its place.
+#[test]
+fn a_file_makes_way_for_another() {
+    let image = Image::new("way", KINDS[1]);
+    let (old, new) = (vec![1; 9_000], vec![2; 30_000]);
+    for steps in 0..60 {
+        let mut files = image.files();
+        wait(&image.card, || files.write("/a.sh", 0, &old)).unwrap();
+        wait(&image.card, || files.write("/a.sh.new", 0, &new)).unwrap();
+        let mut done = false;
+        for _ in 0..steps {
+            done = done || files.replace("/a.sh.new", "/a.sh").is_ready();
+        }
+        let (tree, _) = look(&image.card).unwrap();
+        let now = tree["/a.sh"].as_ref().unwrap();
+        assert!(*now == new || *now == old && tree["/a.sh.new"].as_ref() == Some(&new), "{steps}");
+        // The card is started again.
+        files.renew(image.card.clone());
+        if !done {
+            wait(&image.card, || files.replace("/a.sh.new", "/a.sh")).unwrap();
+        }
+        let (tree, _) = look(&image.card).unwrap();
+        assert!(tree["/a.sh"].as_ref() == Some(&new) && tree.len() <= 2, "{steps}");
+        assert!(steps > 0 || !done);
+        assert!(steps < 59 || done);
+        let _ = wait(&image.card, || files.remove("/a.sh.new"));
+        wait(&image.card, || files.remove("/a.sh")).unwrap();
     }
 }
 

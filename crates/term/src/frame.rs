@@ -48,6 +48,23 @@ impl Bar {
     }
 }
 
+/// Where the letters of a text are, and how far they are apart.
+#[derive(Clone, Copy)]
+pub struct Grid {
+    pub x: i32,
+    pub y: i32,
+    pub cell: i32,
+    pub pitch: i32,
+    pub rows: usize,
+}
+
+impl Grid {
+    fn at(&self, x: i32, y: i32) -> Option<(usize, usize)> {
+        let row = usize::try_from((y - self.y).div_euclid(self.pitch.max(1))).ok()?;
+        (row < self.rows).then(|| (row, ((x - self.x) / self.cell.max(1)).max(0) as usize))
+    }
+}
+
 pub struct Spot {
     pub x: i32,
     pub y: i32,
@@ -55,6 +72,7 @@ pub struct Spot {
     pub height: i32,
     pub place: Place,
     pub bar: Option<Bar>,
+    pub grid: Option<Grid>,
 }
 
 /// What is under the pointer.
@@ -63,6 +81,8 @@ pub struct Hit {
     pub place: Place,
     /// Of a slider: what it would be set to by a click here.
     pub value: Option<i32>,
+    /// Of a text that is written: the row and column here.
+    pub letter: Option<(usize, usize)>,
 }
 
 #[derive(Default)]
@@ -75,6 +95,8 @@ pub struct Frame {
     /// Signs of work: they move.
     pub busy: Vec<(i32, i32)>,
     pub cursor: Option<(i32, i32, u8)>,
+    /// The one in a text that is written.
+    pub writing: Option<(i32, i32, u8)>,
 }
 
 pub fn mix(hash: u64, value: u64) -> u64 {
@@ -88,12 +110,12 @@ impl Frame {
         self.pictures.clear();
         self.spots.clear();
         self.busy.clear();
-        self.cursor = None;
+        (self.cursor, self.writing) = (None, None);
     }
 
     pub fn hit(&self, x: i32, y: i32) -> Option<Hit> {
         let inside = |s: &&Spot| (s.x..s.x + s.width).contains(&x) && (s.y..s.y + s.height).contains(&y);
-        self.spots.iter().rev().find(inside).map(|s| Hit { place: s.place, value: s.bar.map(|b| b.value(x)) })
+        self.spots.iter().rev().find(inside).map(|s| Hit { place: s.place, value: s.bar.map(|b| b.value(x)), letter: s.grid.and_then(|g| g.at(x, y)) })
     }
 
     /// The same for elements that look the same, wherever they are from top to bottom.

@@ -39,6 +39,11 @@ impl Home {
         self.screen.geometry().columns
     }
 
+    /// Lines of text between the margins.
+    pub fn rows(&self) -> usize {
+        self.screen.geometry().rows
+    }
+
     /// In pixels.
     pub fn size(&self) -> (i32, i32) {
         (self.mode.width() as i32, self.mode.height() as i32)

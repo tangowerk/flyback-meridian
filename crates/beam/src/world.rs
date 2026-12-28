@@ -106,6 +106,8 @@ pub trait World {
     fn remove(&mut self, path: &str) -> Answer<()>;
     /// Within one folder or to another one on the same card.
     fn rename(&mut self, from: &str, to: &str) -> Answer<()>;
+    /// Like `rename`, but a file that is at `to` makes way. Whenever the power goes, all of the old one or all of the new one is there.
+    fn replace(&mut self, from: &str, to: &str) -> Answer<()>;
     /// Free and all bytes of what `path` lies on.
     fn room(&mut self, path: &str) -> Answer<(u64, u64)>;
 

@@ -313,6 +313,17 @@ impl World for Turn<'_> {
         }
     }
 
+    fn replace(&mut self, from: &str, to: &str) -> Answer<()> {
+        match (self.place(from), self.place(to)) {
+            (Place::Card, Place::Card) => {
+                ready!(self.change(from, |t| t.replace(from, to)))?;
+                self.shelf.changed(to);
+                Poll::Ready(Ok(()))
+            }
+            _ => Poll::Ready(Err(Fault::ReadOnly)),
+        }
+    }
+
     fn room(&mut self, path: &str) -> Answer<(u64, u64)> {
         match self.place(path) {
             Place::Guest(path) if self.play.sum().is_some() => self.inside(|i, m| i.room(m, path)),
@@ -457,6 +468,7 @@ impl Test {
             "folder" => w.make_folder(path).map(small),
             "remove" => w.remove(path).map(small),
             "rename" => w.rename(path, a).map(small),
+            "replace" => w.replace(path, a).map(small),
             "room" => w.room(path).map_ok(|r| format!("{r:?}")),
             "start" => w.start(path).map(small),
             "guest" => Poll::Ready(Ok(format!("{:?} {:?}", w.guest(), w.guest_picture().map(|p| (p.width, p.height))))),
