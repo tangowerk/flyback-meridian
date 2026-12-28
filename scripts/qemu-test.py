@@ -887,9 +887,8 @@ def test_states():
 WORLD_CARD = ROOT / "target/test-world-card.img"
 
 
-def world(again, qmp_path, wait, port):
-    """Files, the game as a folder, its states: what the shell will ask for. `again`: after a power cut."""
-    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+def asker(wait, port):
+    """Two functions that ask the kernel's world something: whether the answer begins like this, and that it does."""
     asked = collections.Counter()
 
     def answered(line, want, timeout=20):
@@ -902,6 +901,14 @@ def world(again, qmp_path, wait, port):
 
     def ask(line, want):
         assert answered(line, want), f"{line}: not {want}"
+
+    return answered, ask
+
+
+def world(again, qmp_path, wait, port):
+    """Files, the game as a folder, its states: what the shell will ask for. `again`: after a power cut."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
 
     def until(what, good):
         end = time.monotonic() + 15
@@ -993,6 +1000,114 @@ def test_world():
         log = run("world again" if again else "world", "keys", "ready", functools.partial(world, again), extra)
         assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log and "not noted" not in log
         check_card(WORLD_CARD)
+
+
+SYSTEMS_CARD = ROOT / "target/test-systems-card.img"
+
+
+def systems(again, qmp_path, wait, port):
+    """The C64 and the made-up system (crates/emu/src/probe.rs) on one card. `again`: after a power cut."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    _, ask = asker(wait, port)
+
+    def until(what, good):
+        end = time.monotonic() + 15
+        while True:
+            screenshot(qmp_path, "qemu-systems")
+            _, size, _, data = (ROOT / "target/qemu-systems.ppm").read_bytes().split(b"\n", 3)
+            width, height = map(int, size.split())
+            # The dither changes the lowest bits.
+            pixel = lambda x, y: tuple(b & 0xF0 for b in data[(y * width + x) * 3:][:3])
+            if good(width, height, pixel):
+                return
+            assert time.monotonic() < end, f"{what}: {width}x{height}, {pixel(0, 0)}"
+            time.sleep(0.2)
+
+    def sprite_at(left, top):
+        """Of the made-up system: 16x16, white, on the first game's colour."""
+        def good(width, height, pixel):
+            return (width, height) == (256, 240) and all(
+                min(pixel(x, y)) >= 0xE0 if inside else abs(pixel(x, y)[2] - 0xC0) <= 0x10 and pixel(x, y)[0] < 0x60
+                for x, y, inside in ((left + 1, top + 1, True), (left + 14, top + 14, True), (left - 2, top + 8, False), (left + 18, top + 8, False), (left + 8, top - 2, False), (left + 8, top + 18, False)))
+        return good
+
+    c64 = lambda what: until(what, lambda width, height, _: (width, height) == (384, 272) and sprite(qmp_path, "qemu-systems") == (168, 145))
+    if again:
+        ask("last|", 'Ok("(\\"One\\", \\"/games/probe/One.prb\\")")')
+        ask("list|/", 'Ok("games:Folder:0 | probe:Folder:0 | ')
+        ask("list|/c64", "Err(NotFound)")
+        ask("start|/probe/states/last", 'Ok("done")')
+        assert wait("goes on"), "didn't go on"
+        ask("freeze|", 'Ok("done")')
+        ask("read|/probe/video/red", 'Ok("2 \\"99')
+        return
+    # From the list, where both are.
+    press("m0")
+    assert wait("3 games and 4 ROMs read in"), "list not read"
+    press("O", "o")
+    assert wait("(PROBE, 1 files, 8 bytes)") and wait("of 256x240"), "the made-up system doesn't start"
+    until("its picture", sprite_at(120, 100))
+    ask("guest|", 'Ok("Some(Guest { title: \\"One\\", folder: \\"/probe\\", frozen: false')
+    ask("freeze|", 'Ok("done")')
+    ask("list|/", 'Ok("games:Folder:0 | probe:Folder:0 | ')
+    ask("list|/c64", "Err(NotFound)")
+    ask("list|/probe", 'Ok("states:Folder:0 | video:Folder:0 | memory:File:2048")')
+    ask("read|/probe/disk", "Err(NotFound)")
+    ask("write|/probe/video/x|0|40", 'Ok("done")')
+    ask("go on|", 'Ok("done")')
+    until("moved by a value", sprite_at(40, 100))
+    # Keys as a pad: up.
+    press(*["=52"] * 5)
+    until("moved by keys", lambda *a: not sprite_at(40, 100)(*a))
+    ask("write|/probe/video/red|0|99", 'Ok("done")')
+    # Another size in the middle of the game: the last of 224 lines has to be at the bottom of the screen.
+    ask("write|/probe/video/small|0|1", 'Ok("done")')
+    ask("read|/probe/video/lines", 'Ok("3 \\"224')
+    ask("guest|", 'Ok("Some(Guest { title: \\"One\\"')
+    until("fewer lines", lambda width, height, pixel: (width, height) == (256, 240) and abs(pixel(128, 239)[2] - 0xC0) <= 0x10)
+    ask("write|/probe/video/small|0|0", 'Ok("done")')
+
+    # The other system in its place, and back: everybody has folders and states of their own.
+    ask("start|/games/c64/Probe.prg", 'Ok("done")')
+    c64("the C64")
+    ask("list|/saves", 'Ok("C64:Folder:0 | PROBE:Folder:0 | last.txt:File:')
+    ask("freeze|", 'Ok("done")')
+    ask("list|/probe", "Err(NotFound)")
+    ask("list|/c64", 'Ok("cpu:Folder:0 | sound:Folder:0 | states:Folder:0 | video:Folder:0 | memory:File:65536")')
+    ask("go on|", 'Ok("done")')
+    ask("start|/games/probe/One.prb", 'Ok("done")')
+    assert wait("goes on"), "the made-up system didn't go on"
+    ask("read|/probe/video/red", 'Ok("2 \\"99')
+    # Its states with the menu, too.
+    press("m2", "@0.3", "o")
+    assert wait("S1: ") and wait("KB written"), "not saved"
+    ask("write|/probe/video/red|0|7", 'Ok("done")')
+    ask("start|/probe/states/1", 'Ok("done")')
+    time.sleep(0.5)
+    ask("read|/probe/video/red", 'Ok("2 \\"99')
+    # A file outside the folders of games is known by its ending.
+    ask("start|/Loose.prb", 'Ok("done")')
+    ask("read|/probe/video/red", 'Ok("2 \\"32')
+    ask("start|/games/probe/One.prb", 'Ok("done")')
+    ask("freeze|", 'Ok("done")')
+    time.sleep(3)
+
+
+def test_systems():
+    fill_states(SYSTEMS_CARD)
+    with tempfile.TemporaryDirectory() as tmp:
+        (one := pathlib.Path(tmp, "games/probe/One.prb")).parent.mkdir(parents=True)
+        one.write_bytes(b"PRB1\x40\x80\xc0\0")
+        (loose := pathlib.Path(tmp, "Loose.prb")).write_bytes(b"PRB1\x20\x10\x80\0")
+        # The folder games is there already.
+        subprocess.run(["mcopy", "-s", "-i", f"{SYSTEMS_CARD}@@1048576", one.parent, "::games/"], check=True)
+        subprocess.run(["mcopy", "-i", f"{SYSTEMS_CARD}@@1048576", loose, "::"], check=True)
+    extra = ("-drive", f"if=sd,format=raw,file={SYSTEMS_CARD}")
+    for again in (False, True):
+        log = run("systems again" if again else "systems", "systems", "ready", functools.partial(systems, again), extra)
+        assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log and "not noted" not in log
+        check_card(SYSTEMS_CARD)
 
 
 SHELL_CARD = ROOT / "target/test-shell-card.img"
@@ -1204,6 +1319,7 @@ build("short-trial", "qemu-card,short-trial")
 build("fault", "fault-test")
 build("keys", "test-keys,qemu-card")
 build("home", "home-test")
+build("systems", "test-keys,qemu-card,probe")
 
 
 def test_updates():
@@ -1259,7 +1375,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_shell, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_systems, test_shell, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 # QEMU's timing suffers when more of them run than there are processors, so other checkouts wait for their turn.
 turn = open(pathlib.Path(tempfile.gettempdir()) / f"luneo-beam-qemu-{os.getuid()}.lock", "w")
