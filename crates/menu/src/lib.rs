@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod button;
+mod games;
 mod image;
 mod menu;
 mod settings;

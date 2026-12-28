@@ -1,7 +1,9 @@
 //! The menu itself: what each key does on each page, and what that looks like.
 
+use crate::games::List;
 use crate::view::{ACCENT, DIM, LETTER, LIGHT, LINE, MARKED, PANEL, Text, View, WHITE};
 use crate::{Button, Image, Settings, Tone};
+use luneo_beam_games::{GameId, Library, State, System};
 use luneo_beam_gpu::{Control, Effect};
 use luneo_beam_proto::{Mode, Place, Remote, SceneNames, Shape};
 
@@ -40,6 +42,9 @@ pub enum Action {
     Sound(Option<Tone>),
     Restart,
     PreviousKernel,
+    Play(GameId),
+    /// Read the list of games from the card, from the beginning.
+    ReadGames,
 }
 
 /// What the kernel knows.
@@ -55,12 +60,15 @@ pub struct Facts<'a> {
     /// What the digits do at the sender, by name; nothing while it is locked.
     pub scenes: SceneNames<'a>,
     pub locked: bool,
+    pub games: &'a Library,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Page {
     Closed,
     Main,
+    /// Opened over the picture, without the main page before it.
+    Games { alone: bool },
     Mode,
     Trial { mode: Mode, until: u64 },
     /// With the image for it, or over the running picture.
@@ -93,10 +101,12 @@ enum Note {
     /// Not further in this direction.
     Limit,
     Scene(u8),
+    NoEmulator(System),
 }
 
 #[derive(Clone, Copy)]
 enum Entry {
+    Games,
     Mode,
     Position,
     Shape,
@@ -108,7 +118,9 @@ enum Entry {
     Effects,
 }
 
-const MAIN: [(Entry, &str); 9] = [
+/// The digits are the places in the list, from 0.
+const MAIN: [(Entry, &str); 10] = [
+    (Entry::Games, "Games"),
     (Entry::Mode, "Mode"),
     (Entry::Position, "Geometry"),
     (Entry::Shape, "Shape"),
@@ -130,6 +142,9 @@ pub struct Menu {
     /// The marked row, and that of the main page.
     row: usize,
     main_row: usize,
+    games: List,
+    /// The key that is being handled repeats.
+    repeated: bool,
     image: usize,
     tone: Option<Tone>,
     note: Option<(Note, u64)>,
@@ -164,7 +179,7 @@ fn modes(facts: &Facts) -> impl Iterator<Item = (&'static str, Mode)> + use<> {
 impl Menu {
     pub fn new(settings: Settings) -> Self {
         Self {
-            settings, muted: false, page: Page::Closed, row: 0, main_row: 0, image: 0, tone: None, note: None, held: None,
+            settings, muted: false, page: Page::Closed, row: 0, main_row: 0, games: List::default(), repeated: false, image: 0, tone: None, note: None, held: None,
             last_key: 0, changed: None, lag: Lag::default(), told: None, shaped: 0, scene: (0, 0),
         }
     }
@@ -242,12 +257,15 @@ impl Menu {
         }
         if let Some((button, at)) = self.held.filter(|(_, at)| now >= *at) {
             self.held = Some((button, (at + REPEAT_US.1).max(now)));
-            return self.press(button, now, facts);
+            self.repeated = true;
+            let action = self.press(button, now, facts);
+            self.repeated = false;
+            return action;
         }
         match self.page {
             Page::Trial { until, .. } if now >= until => self.leave_trial(facts),
             Page::Position { trial: Some(Trial { until, .. }), .. } if now >= until => self.leave_size(now),
-            Page::Main | Page::Mode | Page::System | Page::Sure { .. } if now >= self.last_key + IDLE_US => {
+            Page::Main | Page::Games { .. } | Page::Mode | Page::System | Page::Sure { .. } if now >= self.last_key + IDLE_US => {
                 self.page = Page::Closed;
                 None
             }
@@ -265,6 +283,12 @@ impl Menu {
 
     fn main(&mut self) {
         self.open(Page::Main, self.main_row);
+    }
+
+    /// The list is read the first time somebody wants to see it, and again after an error.
+    fn games_page(&mut self, alone: bool, facts: &Facts) -> Option<Action> {
+        self.page = Page::Games { alone };
+        matches!(facts.games.state(), State::New | State::Failed).then_some(Action::ReadGames)
     }
 
     fn mode_page(&mut self, mode: Mode, facts: &Facts) {
@@ -329,9 +353,11 @@ impl Menu {
                 self.open(Page::Details, 0);
                 return action;
             }
+            Button::Letter(_) if !matches!(self.page, Page::Games { .. }) => return None,
             _ => {}
         }
         match self.page {
+            Page::Closed if button == Button::Ok => self.games_page(true, facts),
             Page::Closed => {
                 if let Button::Digit(n @ 1..) = button {
                     self.note = Some((Note::Scene(n), now + NOTE_US));
@@ -341,17 +367,36 @@ impl Menu {
                 }
                 None
             }
-            Page::Main => match self.choose(button, MAIN.len())? {
+            Page::Main => match self.choose_main(button)? {
                 Pick::Row(row) => {
                     self.main_row = row;
-                    self.enter(MAIN[row].0, now, facts);
-                    None
+                    self.enter(MAIN[row].0, now, facts)
                 }
                 Pick::Back => {
                     self.page = Page::Closed;
                     None
                 }
                 Pick::Side(_) => None,
+            },
+            Page::Games { alone } => match button {
+                Button::Ok => {
+                    let game = facts.games.game(self.games.marked(facts.games)?)?;
+                    self.note = Some((Note::NoEmulator(game.system), now + NOTE_US));
+                    Some(Action::Play(game.id))
+                }
+                Button::Digit(0) => Some(Action::ReadGames),
+                Button::Back if alone => {
+                    self.page = Page::Closed;
+                    None
+                }
+                Button::Back => {
+                    self.main();
+                    None
+                }
+                _ => {
+                    self.games.key(button, self.repeated, (facts.mode.width(), facts.mode.height()), facts.games);
+                    None
+                }
             },
             Page::Mode => match self.choose(button, modes(facts).count())? {
                 Pick::Row(row) => {
@@ -521,8 +566,9 @@ impl Menu {
         }
     }
 
-    fn enter(&mut self, entry: Entry, now: u64, facts: &Facts) {
+    fn enter(&mut self, entry: Entry, now: u64, facts: &Facts) -> Option<Action> {
         match entry {
+            Entry::Games => return self.games_page(false, facts),
             Entry::Mode => self.mode_page(facts.mode, facts),
             Entry::Position => self.open(Page::Position { edges: true, size: false, trial: None }, 0),
             Entry::Shape => self.open(Page::Shape { image: true }, 0),
@@ -539,6 +585,7 @@ impl Menu {
             Entry::System => self.open(Page::System, 0),
             Entry::Effects => self.open(Page::Effects, 0),
         }
+        None
     }
 
     /// Changes the marked value; `by` 0: back to nothing.
@@ -612,6 +659,15 @@ impl Menu {
         self.changed = Some(now);
     }
 
+    /// The main page counts from 0: the games came first, and every other page kept its digit.
+    fn choose_main(&mut self, button: Button) -> Option<Pick> {
+        if let Button::Digit(n) = button {
+            self.row = (n as usize).min(MAIN.len() - 1);
+            return Some(Pick::Row(self.row));
+        }
+        self.choose(button, MAIN.len())
+    }
+
     /// Moves the mark of a list of `count` rows.
     fn choose(&mut self, button: Button, count: usize) -> Option<Pick> {
         match button {
@@ -655,6 +711,7 @@ impl Menu {
                     }
                 }
             }
+            Page::Games { .. } => self.games.view(&mut v, facts.games),
             Page::Mode => {
                 let hint = if facts.sender { "Closing: PC's mode back" } else { "OK try    Back" };
                 let mut p = Panel::new(&mut v, "MODE", modes(facts).count(), hint);
@@ -876,12 +933,14 @@ impl Menu {
                 "" => core::fmt::write(&mut text, format_args!("Scene {n} isn't set")),
                 name => core::fmt::write(&mut text, format_args!("{n} {name}")),
             },
+            Note::NoEmulator(system) => core::fmt::write(&mut text, format_args!("No emulator for {} yet", system.name())),
             Note::Limit => core::fmt::write(&mut text, format_args!("No further")),
             Note::Failed => core::fmt::write(&mut text, format_args!("That didn't work")),
         };
         let text = core::str::from_utf8(text.bytes()).unwrap_or("");
         let width = text.len() as i32 * LETTER + 16;
-        v.fill((w - width) / 2, y, width, 16, PANEL);
+        // Over a page its lines would show through.
+        v.fill((w - width) / 2, y, width, 16, if self.is_open() { PANEL | 0xFF00_0000 } else { PANEL });
         v.text((w - width) / 2 + 8, y + 4, WHITE, format_args!("{text}"));
     }
 }
@@ -975,11 +1034,16 @@ impl<'a> Panel<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::games::tests::library;
 
     const S: u64 = 1_000_000;
 
     fn facts(mode: &str) -> Facts<'static> {
-        Facts { mode: Mode::from_name(mode).unwrap(), tv: true, sender: false, status: "480i60", details: "Mode\t480i60\nUp\t1 s", scenes: SceneNames::new(["", "", "Games", "", "", "", "", "", ""]), locked: false }
+        static GAMES: std::sync::LazyLock<&Library> = std::sync::LazyLock::new(|| {
+            let names: Vec<_> = (0..90).map(|i| format!("Game {i:02}, a title longer than any screen is wide, and then some.prg")).collect();
+            library(names.iter().map(String::as_str).chain(["Boxes (Disk 1 of 2).d64", "Boxes (Disk 2 of 2).d64"]))
+        });
+        Facts { games: *GAMES, mode: Mode::from_name(mode).unwrap(), tv: true, sender: false, status: "480i60", details: "Mode\t480i60\nUp\t1 s", scenes: SceneNames::new(["", "", "Games", "", "", "", "", "", ""]), locked: false }
     }
 
     fn menu() -> Menu {
@@ -1035,7 +1099,7 @@ mod tests {
     fn a_mode_on_trial_goes_back_by_itself() {
         let (mut m, f) = (menu(), facts("480i60"));
         let mode = Mode::from_name("240p60").unwrap();
-        assert_eq!(press(&mut m, S, &f, &[Main, Ok, Digit(1)]), Some(Action::Try(mode)));
+        assert_eq!(press(&mut m, S, &f, &[Main, Digit(1), Digit(1)]), Some(Action::Try(mode)));
         let f = facts("240p60");
         assert_eq!(m.tick(15 * S, &f), None);
         assert_eq!(m.tick(16 * S, &f), Some(Action::Revert));
@@ -1044,12 +1108,12 @@ mod tests {
         // Every other way out goes back too, but for OK.
         for (button, action) in [(Back, Some(Action::Revert)), (Main, Some(Action::Revert)), (Home, Some(Action::Revert)), (Ok, None)] {
             let mut m = menu();
-            press(&mut m, S, &facts("480i60"), &[Main, Ok, Digit(1)]);
+            press(&mut m, S, &facts("480i60"), &[Main, Digit(1), Digit(1)]);
             assert_eq!(press(&mut m, 2 * S, &f, &[button]), action, "{button:?}");
             assert_eq!(m.tick(40 * S, &f), None);
         }
         // The one that is on already needs no trial.
-        assert_eq!(press(&mut menu(), S, &f, &[Main, Ok, Ok]), None);
+        assert_eq!(press(&mut menu(), S, &f, &[Main, Digit(1), Ok]), None);
     }
 
     #[test]
@@ -1090,7 +1154,7 @@ mod tests {
         assert_eq!(m.unsaved(5 * S).map(|s| s.volume), Some(90));
         m.tick(5 * S, &f);
         assert!(m.view((720, 480), 5 * S, 0, &f).is_empty());
-        press(&mut m, S, &f, &[Up, Down, Ok, Back, Digit(3), PageUp]);
+        press(&mut m, S, &f, &[Up, Down, Back, Digit(3), Letter(b'A'), PageUp]);
         assert!(!m.is_open());
     }
 
@@ -1129,7 +1193,7 @@ mod tests {
 
     #[test]
     fn lists_close_by_themselves_and_pages_to_look_at_stay() {
-        for (n, open) in [(1, false), (3, true), (4, true), (7, true), (8, false), (9, true)] {
+        for (n, open) in [(0, false), (1, false), (3, true), (4, true), (7, true), (8, false), (9, true)] {
             let (mut m, f) = (menu(), facts("480i60"));
             press(&mut m, S, &f, &[Main, Digit(n)]);
             m.tick(100 * S, &f);
@@ -1206,10 +1270,39 @@ mod tests {
         assert_eq!((m.settings.effect, m.view((720, 480), S, 0, &f).look), (Effect::Tube, None));
     }
 
+    #[test]
+    fn games_are_chosen_from_the_main_page_and_without_it() {
+        let (mut m, mut f) = (menu(), facts("480i60"));
+        let play = |place: usize| Some(Action::Play(f.games.get(place).unwrap().id));
+        assert_eq!(press(&mut m, S, &f, &[Main, Digit(0), Ok]), play(0));
+        assert_eq!((f.games.get(0).unwrap().title, f.games.get(0).unwrap().disks), ("Boxes", 2));
+        assert_eq!(press(&mut m, S, &f, &[Down, Letter(b'G'), Ok]), play(2));
+        // Back on the main page, where the mark is still on the games; the list remembers its own.
+        assert_eq!(press(&mut m, S, &f, &[Back, Ok, Ok]), play(2));
+        press(&mut m, S, &f, &[Back, Back]);
+        assert!(!m.is_open());
+        assert_eq!(press(&mut m, S, &f, &[Ok, Up, Ok]), play(1));
+        press(&mut m, S, &f, &[Back]);
+        assert!(!m.is_open());
+        assert_eq!(press(&mut m, S, &f, &[Ok, Digit(0)]), Some(Action::ReadGames));
+        // Held keys stop at the end of the list.
+        m.key(Up, true, 2 * S, &f);
+        (3..9).for_each(|t| _ = m.tick(t * S, &f));
+        assert_eq!(press(&mut m, 9 * S, &f, &[Ok]), play(0));
+        // The first time nothing is there yet.
+        static NEW: Library = Library::new();
+        f.games = &NEW;
+        for keys in [&[Ok][..], &[Main, Ok], &[Main, Digit(0)]] {
+            let mut m = menu();
+            assert_eq!(press(&mut m, S, &f, keys), Some(Action::ReadGames));
+            assert_eq!(press(&mut m, S, &f, &[Ok, Down, Left, Letter(b'A'), Ok]), None);
+        }
+    }
+
     /// Any keys on any page in any mode: nothing panics, and all fits on the screen.
     #[test]
     fn random_keys() {
-        let all = [Up, Down, Left, Right, Ok, Back, Main, Home, Status, PageUp, PageDown, Digit(0), Digit(3), Digit(9), VolumeUp, VolumeDown, Mute];
+        let all = [Up, Down, Left, Right, Ok, Back, Main, Home, Status, PageUp, PageDown, Letter(b'B'), Digit(0), Digit(3), Digit(9), VolumeUp, VolumeDown, Mute];
         let (mut m, mut seed, mut now) = (menu(), 1u32, S);
         for i in 0..30_000 {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);

@@ -216,6 +216,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
+name = "luneo-beam-games"
+version = "0.1.0"
+dependencies = [
+ "embedded-sdmmc",
+]
+
+[[package]]
 name = "luneo-beam-gpu"
 version = "0.1.0"
 
@@ -228,6 +235,7 @@ name = "luneo-beam-kernel"
 version = "0.1.0"
 dependencies = [
  "embedded-sdmmc",
+ "luneo-beam-games",
  "luneo-beam-gpu",
  "luneo-beam-intro",
  "luneo-beam-menu",
@@ -241,6 +249,7 @@ dependencies = [
 name = "luneo-beam-menu"
 version = "0.1.0"
 dependencies = [
+ "luneo-beam-games",
  "luneo-beam-gpu",
  "luneo-beam-proto",
  "luneo-beam-usb",

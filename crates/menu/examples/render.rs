@@ -3,7 +3,8 @@
 use luneo_beam_gpu::{demo, plain};
 use luneo_beam_menu::{Button, Facts, Menu, Settings};
 use luneo_beam_proto::{Mode, SceneNames};
-use std::io::Write;
+use luneo_beam_games::Library;
+use std::{io::Write, sync::Mutex};
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -12,15 +13,36 @@ fn main() {
     let size @ (w, h) = (mode.width(), mode.height());
     let details = "Mode\t576i50\nRate\t50.00 Hz\nLines\t15.625 kHz\nAddress\t192.0.2.7\nLink\t1000 Mbit/s\nSender\t192.0.2.1\nFrames\t50/s, 0 torn\n\
                    Lost\t0 packets\nSound\t0 missing\nLoop\t2.2 ms\nRemote\t1915:1025\nKernel\t2026-12-28 01:15\nRunning\t0d 01:02:03 52 C";
-    let facts = Facts { mode, tv: true, sender: true, status: "576i50 50.00 Hz, 50/s, 0 lost", details, scenes: SceneNames::new(["Games", "", "", "", "", "", "", "", ""]), locked: false };
+    // Made up, and many: for a long list.
+    static GAMES: Mutex<Library> = Mutex::new(Library::new());
+    static OTHER: Mutex<Library> = Mutex::new(Library::new());
+    let mut games = GAMES.lock().unwrap();
+    let words = ["Amber", "Borrowed", "Copper", "Distant", "Electric", "Frozen", "Gravel", "Hollow", "Iron", "Lunar", "Narrow", "Orbit", "Paper", "Quiet", "Silver", "Tidal", "Violet"];
+    let things = ["Harbour", "Lantern", "Maze", "Tower", "Runner", "Garden"];
+    let made: Vec<String> = words.iter().flat_map(|w| things.iter().enumerate().map(move |(i, t)| format!("{w}_{t}.{}", ["prg", "crt", "d64"][i % 3]))).collect();
+    let more = ["Boxes (Disk 1 of 3).d64", "Boxes (Disk 2 of 3).d64", "Boxes (Disk 3 of 3).d64", "Amber Alley_s1.d64", "Amber Alley_s2.d64", "Müllers Mühle.prg", "Demos/Moving Lines.prg",
+        "The Extraordinarily Long Journey of the Lighthouse Keeper and the Seven Seas (1987)(Example Software) (Disk 1 of 2).d64",
+        "The Extraordinarily Long Journey of the Lighthouse Keeper and the Seven Seas (1987)(Example Software) (Disk 2 of 2).d64"];
+    games.fill(made.iter().map(String::as_str).chain(more));
+    let facts = Facts { games: &games, mode, tv: true, sender: true, status: "576i50 50.00 Hz, 50/s, 0 lost", details, scenes: SceneNames::new(["Games", "", "", "", "", "", "", "", ""]), locked: false };
     use Button::*;
     let pages: &[(&str, &[Button])] = &[
-        ("main", &[Main, Down]), ("mode", &[Main, Ok]), ("trial", &[Main, Ok, Digit(2)]), ("position", &[Main, Digit(2), Right, Right, Up]),
+        ("main", &[Main, Down, Down]), ("mode", &[Main, Digit(1)]), ("trial", &[Main, Digit(1), Digit(2)]), ("position", &[Main, Digit(2), Right, Right, Up]),
         ("shape", &[Main, Digit(3), Right, Right, Right, Down, Down, Down, Down, Right, Right, Right, Right, Right, Right, Right, Right]), ("scene", &[Digit(1)]), ("card", &[Main, Digit(4)]), ("bars", &[Main, Digit(4), Ok]), ("grid", &[Main, Digit(4), Digit(3)]), ("greys", &[Main, Digit(4), Digit(4)]),
         ("lines", &[Main, Digit(4), Digit(5)]), ("motion", &[Main, Digit(4), Left, Left]), ("size", &[Main, Digit(2), Ok, Left, Down]), ("edges", &[Main, Digit(4), Left]), ("sound", &[Main, Digit(5), Digit(4)]), ("lag", &[Main, Digit(6), Ok]),
         ("details", &[Home]), ("effects", &[Main, Digit(9), Right, Down]), ("system", &[Main, Digit(8)]), ("sure", &[Main, Digit(8), Digit(3)]), ("volume", &[VolumeDown, VolumeDown]), ("status", &[Status]),
+        ("games", &[Ok, Down, Down]), ("games-long", &[Ok, Letter(b'T')]), ("games-end", &[Ok, Up]), ("games-play", &[Ok, Letter(b'M'), Ok]), ("games-none", &[Ok]), ("games-new", &[Ok]), ("games-failed", &[Ok]),
     ];
     for (name, buttons) in pages {
+        let mut other = OTHER.lock().unwrap();
+        match *name {
+            "games-none" => other.fill([].into_iter()),
+            "games-new" => other.read(),
+            "games-failed" => other.fail(),
+            _ => {}
+        }
+        let games: &Library = if matches!(*name, "games-none" | "games-new" | "games-failed") { &other } else { &games };
+        let facts = Facts { games, ..facts };
         let mut menu = Menu::new(Settings::default());
         for &b in *buttons {
             menu.key(b, true, 1_000_000, &facts);

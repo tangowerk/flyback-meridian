@@ -1,0 +1,10 @@
+[package]
+name = "luneo-beam-games"
+description = "The games and ROMs on the SD card of the luneo-beam receiver"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+embedded-sdmmc = { version = "0.10.0", default-features = false }

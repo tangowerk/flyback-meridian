@@ -1,9 +1,10 @@
 //! The menu on the screen: keys in, settings to the card, the pages of `luneo-beam-menu` over the picture.
 
-use crate::{audio::Audio, card, display::Display, picture::Picture, println, restart, scart, time};
+use crate::{audio::Audio, card::{self, Shelf}, display::Display, picture::Picture, println, restart, scart, time};
 use crate::v3d::{Gpu, Progress};
 use core::cell::Cell;
 use core::fmt::Write;
+use luneo_beam_games::GameId;
 use luneo_beam_gpu::{demo, plain};
 use luneo_beam_menu::{Action, Button, Facts, Menu, Settings, Text, View};
 use luneo_beam_proto::{Desk, KeptNames, Mode, Remote, dither};
@@ -154,7 +155,10 @@ impl Osd {
     }
 
     /// Call in every turn of the main loop.
-    pub fn poll(&mut self, keys: &Keys, report: &Report, sender: bool, display: &mut Display, picture: &mut Picture, audio: &mut Audio) {
+    #[expect(clippy::too_many_arguments, reason = "all of them belong to the main loop")]
+    pub fn poll(&mut self, keys: &Keys, report: &Report, sender: bool, display: &mut Display, picture: &mut Picture, audio: &mut Audio, shelf: &mut Shelf) {
+        shelf.poll();
+        let shelf = &*shelf;
         let now = time::micros();
         #[cfg(feature = "test-keys")]
         if display.has_hardware() {
@@ -170,19 +174,20 @@ impl Osd {
             details: text(report.details.bytes()),
             scenes: scenes.names(),
             locked: self.locked,
+            games: shelf.library(),
         };
         let was_open = self.menu.is_open();
         for (button, down) in keys.take().into_iter().flatten() {
             let action = self.menu.key(button, down, now, &facts);
             self.refresh = 0;
-            self.act(action, display, picture, audio);
+            self.act(action, display, picture, audio, shelf);
             facts.mode = display.mode();
         }
         let action = self.menu.tick(now, &facts);
         if action.is_some() {
             self.refresh = 0;
         }
-        self.act(action, display, picture, audio);
+        self.act(action, display, picture, audio, shelf);
         facts.mode = display.mode();
         if was_open && !self.menu.is_open() && sender {
             picture.release(display, audio);
@@ -203,7 +208,7 @@ impl Osd {
         }
     }
 
-    fn act(&mut self, action: Option<Action>, display: &mut Display, picture: &mut Picture, audio: &mut Audio) {
+    fn act(&mut self, action: Option<Action>, display: &mut Display, picture: &mut Picture, audio: &mut Audio, shelf: &Shelf) {
         let Some(action) = action else { return };
         match action {
             Action::Try(mode) => {
@@ -232,6 +237,8 @@ impl Osd {
             Action::Volume => audio.set_volume(if self.menu.muted { 0 } else { self.menu.settings.volume }),
             Action::Sound(tone) => audio.tone(tone),
             Action::Restart => restart::restart(),
+            Action::ReadGames => shelf.read(),
+            Action::Play(game) => play(shelf, game),
             Action::PreviousKernel => match card::previous().and_then(|()| restart::request_trial().map_err(card::Error::Restart)) {
                 Ok(()) => restart::restart(),
                 Err(e) => {
@@ -323,6 +330,14 @@ impl Osd {
     }
 }
 
+/// There is no emulator yet.
+fn play(shelf: &Shelf, id: GameId) {
+    let Some(game) = shelf.library().game(id) else { return };
+    println!("play {:?} ({}, {} files, {} bytes)", game.title, game.system.name(), game.disks, shelf.library().disks(id).map(|d| d.stored.size).sum::<u32>());
+    #[cfg(feature = "test-keys")]
+    shelf.try_loading(id);
+}
+
 /// A page for the diagnostics, line by line.
 pub fn line(report: &mut Report, name: &str, value: core::fmt::Arguments) {
     // Never fails: what doesn't fit is cut off.
@@ -346,6 +361,9 @@ pub fn test_key(keys: &Keys, data: &[u8]) -> bool {
         b'+' => Button::VolumeUp,
         b'-' => Button::VolumeDown,
         b'x' => Button::Mute,
+        b'<' => Button::PageUp,
+        b'>' => Button::PageDown,
+        b'A'..=b'Z' => Button::Letter(letter),
         b'0'..=b'9' => Button::Digit(letter - b'0'),
         b'p' => {
             keys.points.set(true);

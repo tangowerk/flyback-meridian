@@ -2,7 +2,11 @@
 //! the firmware reads instead of config.txt after a restart with a flag. Only a kernel that works then puts itself
 //! into config.txt, in one write of a single sector. Until then every other start brings the old one back.
 
-use crate::sd::{self, Card};
+use crate::{global::Global, println, sd::{self, Card}, time};
+use core::cell::Cell;
+#[cfg(feature = "test-keys")]
+use luneo_beam_games::{GameId, Stored};
+use luneo_beam_games::{Files, Library, Load, State};
 use luneo_beam_menu::{FILE_LEN, Settings};
 use luneo_beam_proto as proto;
 use embedded_sdmmc::{Mode, TimeSource, Timestamp, VolumeIdx, VolumeManager};
@@ -230,4 +234,160 @@ pub fn start_mode(trial: bool) -> Result<Option<proto::Mode>, Error> {
 /// The build that always starts.
 pub fn build() -> Result<u64, Error> {
     with_card(|root| Ok(config::build(Config::read(root, CONFIG)?.text())))
+}
+
+/// Reading for games goes on for this long in a turn of the main loop, and then for the block that has begun (0.3 ms): the
+/// sound has 4 ms.
+const PIECE_US: u64 = 1000;
+
+static LIBRARY: Global<Library> = Global::new(Library::new());
+
+/// The games on the card, and the card for reading them, a piece in every turn of the main loop.
+pub struct Shelf {
+    library: &'static mut Library,
+    /// While the card answers.
+    files: Option<Files<Card>>,
+    /// Somebody wants the list from the beginning.
+    wanted: Cell<bool>,
+    /// When the reading began, and how long the longest piece took.
+    began: u64,
+    longest: u64,
+    #[cfg(feature = "test-keys")]
+    trial: Trial,
+}
+
+impl Shelf {
+    /// # Safety
+    /// Once.
+    pub unsafe fn new() -> Self {
+        Self {
+            // SAFETY: the caller calls once.
+            library: unsafe { LIBRARY.get() },
+            files: None, wanted: Cell::new(false), began: 0, longest: 0,
+            #[cfg(feature = "test-keys")]
+            trial: Trial { game: Cell::new(None), load: None, began: 0, turns: 0 },
+        }
+    }
+
+    pub fn library(&self) -> &Library {
+        self.library
+    }
+
+    /// Reads the list from the card, from the next turn on.
+    pub fn read(&self) {
+        self.wanted.set(true);
+    }
+
+    /// Call in every turn of the main loop.
+    pub fn poll(&mut self) {
+        if self.wanted.take() {
+            (self.began, self.longest) = (time::micros(), 0);
+            self.library.read();
+            // Whoever asks may have put another card in.
+            self.files = None;
+        }
+        if self.library.state() == State::Reading {
+            let start = time::micros();
+            while self.library.state() == State::Reading && time::micros() < start + PIECE_US {
+                if let Err(e) = self.step() {
+                    self.library.fail();
+                    println!("games not read: {e:?}");
+                }
+            }
+            self.longest = self.longest.max(time::micros() - start);
+            if self.library.state() == State::Ready {
+                let l = &self.library;
+                println!(
+                    "{} games and {} ROMs read in {} ms, longest piece {} us{}, {} damaged folders",
+                    l.len(), l.roms().count(), (time::micros() - self.began) / 1000, self.longest, if l.is_full() { ", no room for more" } else { "" }, l.damaged(),
+                );
+            }
+        }
+        #[cfg(feature = "test-keys")]
+        self.poll_trial();
+    }
+
+    fn files(&mut self) -> Result<&mut Files<Card>, GamesError> {
+        if self.files.is_none() {
+            use luneo_beam_games::Error::Card as NoCard;
+            let files = match Files::new(Card::started().map_err(NoCard)?) {
+                // Another card, that nobody has started yet.
+                Err(NoCard(_)) => Files::new(Card::new().map_err(NoCard)?),
+                files => files,
+            };
+            self.files = Some(files?);
+        }
+        Ok(self.files.as_mut().expect("just made"))
+    }
+
+    fn step(&mut self) -> Result<(), GamesError> {
+        self.files()?;
+        let Some(files) = &mut self.files else { return Ok(()) };
+        let done = self.library.step(files);
+        self.forget_after(done)
+    }
+
+    /// Reads on for a piece of time, into the same buffer every time. `Ok(true)`: the file is complete, in the first
+    /// `load.len()` bytes. One file at a time; the list may be read meanwhile.
+    #[cfg_attr(not(feature = "test-keys"), expect(dead_code, reason = "the emulator comes later"))]
+    pub fn load(&mut self, load: &mut Load, buffer: &mut [u8]) -> Result<bool, GamesError> {
+        let start = time::micros();
+        let files = self.files()?;
+        let mut done = Ok(false);
+        while matches!(done, Ok(false)) && time::micros() < start + PIECE_US {
+            done = load.step(files, buffer);
+        }
+        self.forget_after(done)
+    }
+
+    /// The next one who needs the card starts it again.
+    fn forget_after<T>(&mut self, done: Result<T, GamesError>) -> Result<T, GamesError> {
+        if let Err(luneo_beam_games::Error::Card(_)) = done {
+            self.files = None;
+        }
+        done
+    }
+}
+
+pub type GamesError = luneo_beam_games::Error<sd::Error>;
+
+/// Loads the files of a game that is played, to see that they arrive.
+#[cfg(feature = "test-keys")]
+struct Trial {
+    game: Cell<Option<GameId>>,
+    load: Option<(GameId, usize, Load)>,
+    began: u64,
+    turns: u32,
+}
+
+#[cfg(feature = "test-keys")]
+static BUFFER: Global<[u8; 2 << 20]> = Global::new([0; 2 << 20]);
+
+#[cfg(feature = "test-keys")]
+impl Shelf {
+    pub fn try_loading(&self, game: GameId) {
+        self.trial.game.set(Some(game));
+    }
+
+    fn poll_trial(&mut self) {
+        let file = |library: &Library, id, i| library.disks(id).nth(i).map(|d| d.stored).map(|s: Stored| (id, i, Load::new(s)));
+        if let Some(id) = self.trial.game.take() {
+            self.trial.load = file(self.library, id, 0);
+            (self.trial.began, self.trial.turns) = (time::micros(), 0);
+        }
+        let Some((id, i, mut load)) = self.trial.load.take() else { return };
+        // SAFETY: the only place that uses it, and never twice at the same time.
+        let buffer = unsafe { BUFFER.get() };
+        self.trial.turns += 1;
+        match self.load(&mut load, buffer) {
+            Ok(false) => self.trial.load = Some((id, i, load)),
+            Ok(true) => {
+                let (a, b) = buffer[..load.len()].iter().fold((1u32, 0u32), |(a, b), &x| ((a + x as u32) % 65521, (b + a + x as u32) % 65521));
+                println!("loaded {} bytes in {} us, {} turns, sum {:08x}", load.len(), time::micros() - self.trial.began, self.trial.turns, b << 16 | a);
+                self.trial.load = file(self.library, id, i + 1);
+                (self.trial.began, self.trial.turns) = (time::micros(), 0);
+            }
+            Err(e) => println!("not loaded: {e:?}"),
+        }
+    }
 }

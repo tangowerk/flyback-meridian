@@ -18,6 +18,8 @@ pub enum Button {
     PageUp,
     PageDown,
     Digit(u8),
+    /// Of a keyboard, as a capital.
+    Letter(u8),
     VolumeUp,
     VolumeDown,
     Mute,
@@ -41,6 +43,7 @@ impl Button {
             Key::Keyboard(0x4B) => Self::PageUp,
             Key::Keyboard(0x4E) => Self::PageDown,
             Key::Keyboard(usage @ 0x1E..=0x27) => Self::Digit((usage - 0x1D) % 10),
+            Key::Keyboard(usage @ 0x04..=0x1D) => Self::Letter(usage - 0x04 + b'A'),
             Key::Consumer(0xE9) => Self::VolumeUp,
             Key::Consumer(0xEA) => Self::VolumeDown,
             Key::Consumer(0xE2) => Self::Mute,
@@ -50,6 +53,6 @@ impl Button {
 
     /// Whether holding it down repeats it.
     pub fn repeats(self) -> bool {
-        matches!(self, Self::Up | Self::Down | Self::Left | Self::Right | Self::VolumeUp | Self::VolumeDown)
+        matches!(self, Self::Up | Self::Down | Self::Left | Self::Right | Self::PageUp | Self::PageDown | Self::VolumeUp | Self::VolumeDown)
     }
 }
