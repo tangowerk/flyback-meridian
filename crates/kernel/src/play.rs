@@ -4,7 +4,7 @@
 //! before the vsync after it. The machine travels between the cores in a box, so only one of them has it at a time.
 
 use crate::v3d::{Gpu, Progress as Drawn};
-use crate::{audio::Audio, card::{Shelf, User}, cores, date, display::Display, osd::Keys, picture::Picture, println, time};
+use crate::{audio::Audio, card::{Shelf, User}, cores, date, display::Display, heap, osd::Keys, picture::Picture, println, time};
 use alloc::{boxed::Box, format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::cell::{Cell, RefCell, UnsafeCell};
 use core::task::Poll;
@@ -30,6 +30,7 @@ const KEEP_US: u64 = 60_000_000;
 
 /// The machine and all that core 1 needs for its work.
 struct Bench {
+    /// Core 1 leaves it as it is: after a crash it still belongs to the kernel.
     order: Order,
     machine: Option<Emulator>,
     input: Input,
@@ -41,6 +42,8 @@ struct Bench {
     picture: Vec<u32>,
     /// Of the picture: it may change from one to the next.
     video: Option<Video>,
+    /// How the machine is after that, so that core 0 needn't ask it.
+    now: Now,
     /// Pictures computed, and the time all of them took.
     count: u32,
     took: u64,
@@ -50,6 +53,15 @@ struct Bench {
     resumed: bool,
     /// Whether its disk isn't as in the image.
     changed: bool,
+}
+
+#[derive(Default)]
+struct Now {
+    starting: bool,
+    /// It says that it can't go on.
+    failed: Option<String>,
+    disk: Option<usize>,
+    has_disk: bool,
 }
 
 enum Order {
@@ -108,24 +120,26 @@ impl Bench {
         let start = time::micros();
         (self.count, self.error) = (0, None);
         self.sound.clear();
-        match core::mem::replace(&mut self.order, Order::Picture) {
+        match &self.order {
             Order::Load(start) => {
                 self.changed = start.changes.is_some();
                 match start.work() {
                     Ok((machine, resumed)) => (self.machine, self.resumed) = (Some(machine), resumed),
                     Err(e) => self.error = Some(e),
                 }
+                self.look();
                 return;
             }
             Order::Restore(state) => {
-                self.error = self.machine.as_mut().and_then(|m| m.load_state(&state).err());
+                self.error = self.machine.as_mut().and_then(|m| m.load_state(state).err());
+                self.look();
                 return;
             }
             Order::Keep(keep, head) => {
-                self.draw();
                 if let Some(machine) = &mut self.machine {
+                    self.video = Some(draw(machine, &mut self.picture));
                     let state = machine.save_state();
-                    self.kept = Some((keep, pack(&head, &self.picture, machine.video().width, &state)));
+                    self.kept = Some((*keep, heap::for_kernel(|| pack(head, &self.picture, machine.video().width, &state))));
                 }
                 self.took = time::micros() - start;
                 return;
@@ -142,19 +156,34 @@ impl Bench {
                 break;
             }
         }
-        self.draw();
+        self.video = Some(draw(machine, &mut self.picture));
+        self.look();
         self.took = time::micros() - start;
     }
 
-    fn draw(&mut self) {
+    fn look(&mut self) {
         let Some(machine) = &self.machine else { return };
-        let video = machine.video();
-        self.video = Some(video);
-        self.picture.resize(video.width * video.height, 0);
-        for (y, line) in self.picture.chunks_exact_mut(video.width).enumerate() {
-            machine.line(y, line);
-        }
+        let progress = machine.progress();
+        self.now.starting = *progress == Progress::Starting;
+        self.now.failed = match progress {
+            Progress::Failed(why) => Some(heap::for_kernel(|| why.clone())),
+            _ => None,
+        };
+        (self.now.disk, self.now.has_disk) = (machine.disk(), machine.has_disk());
     }
+}
+
+/// The kernel keeps the picture.
+fn draw(machine: &Emulator, picture: &mut Vec<u32>) -> Video {
+    let video = machine.video();
+    let size = video.width * video.height;
+    if picture.len() != size {
+        heap::for_kernel(|| picture.resize(size, 0));
+    }
+    for (y, line) in picture.chunks_exact_mut(video.width).enumerate() {
+        machine.line(y, line);
+    }
+    video
 }
 
 /// Where the bench lies while core 1 works at it.
@@ -166,11 +195,12 @@ static SHARED: Shared = Shared(UnsafeCell::new(None));
 fn give(bench: Box<Bench>) {
     // A piece of the memory test after the start, a few milliseconds.
     while cores::busy() {
+        cores::check();
         core::hint::spin_loop();
     }
     // SAFETY: see Shared.
     unsafe { *SHARED.0.get() = Some(bench) };
-    cores::run(|| {
+    cores::run_guest(|| {
         // SAFETY: see Shared.
         if let Some(bench) = unsafe { &mut *SHARED.0.get() } {
             bench.work();
@@ -178,13 +208,31 @@ fn give(bench: Box<Bench>) {
     });
 }
 
-/// `None`: core 1 still works.
+/// `None`: core 1 still works, or its machine has crashed.
 fn take() -> Option<Box<Bench>> {
-    if cores::busy() {
+    if cores::busy() || cores::has_failed() {
         return None;
     }
     // SAFETY: see Shared.
-    unsafe { (*SHARED.0.get()).take() }
+    let mut bench = unsafe { (*SHARED.0.get()).take() }?;
+    bench.order = Order::Picture;
+    Some(bench)
+}
+
+/// What is left on the bench after a crash. The machine may be in the middle of anything: nothing of it is looked at or given back, its memory
+/// is wiped. The rest was the kernel's all along.
+fn clear_away(bench: Option<Box<Bench>>) {
+    let lent = cores::was_lent();
+    // SAFETY: see Shared; the other cores have been stopped.
+    for bench in [bench, unsafe { (*SHARED.0.get()).take() }].into_iter().flatten() {
+        let Bench { order, machine, error, sound, picture, kept, now, .. } = *bench;
+        core::mem::forget((machine, error, sound, kept, now));
+        // It only changes its place and size in `for_kernel`.
+        if lent { core::mem::forget(picture) } else { drop(picture) }
+        drop(order);
+    }
+    // SAFETY: only the bench has something of it (`for_kernel` for all that leaves it), and the other cores have nothing to do.
+    unsafe { heap::wipe() };
 }
 
 /// What the game is loaded from.
@@ -257,6 +305,8 @@ pub enum Event {
     Started(bool),
     /// It didn't start, or its system says that it can't go on.
     Failed(String),
+    /// Its machine is gone; the state before is still on the card.
+    Crashed(String),
     Ended,
     /// The state of this number can't be loaded; the game goes on.
     NotLoaded(u8),
@@ -336,6 +386,8 @@ pub struct Play {
     disks: usize,
     disk: Option<usize>,
     insert: Option<usize>,
+    /// Why the last one crashed, for the shell.
+    crash: Option<String>,
 }
 
 /// What is known and wanted of the states of the game.
@@ -457,7 +509,7 @@ impl Play {
         Self {
             stage: Stage::Idle, wanted: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Vec::new(), size: (0, 0), fresh: false, drawing: Drawing::None,
             pace: Pace { machine: 1, display: 1, locked: false, behind: 0, due: false, vsyncs: 0 }, before: None, hands: Hands::default(), failed: false, began: 0, stats: Stats::default(), memory: Memory::default(),
-            mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), disks: 0, disk: None, insert: None,
+            mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), disks: 0, disk: None, insert: None, crash: None,
         }
     }
 
@@ -607,13 +659,42 @@ impl Play {
         if self.bench.is_none() {
             self.bench = take();
         }
-        match self.bench.as_mut().and_then(|b| b.machine.as_mut()) {
-            Some(machine) => ask(machine.inside()),
+        match self.ask(true, |machine| ask(machine.inside())) {
+            Some(answer) => answer,
+            None if cores::has_failed() => Poll::Ready(Err(Fault::NoGuest)),
             None => {
                 self.asked = true;
                 Poll::Pending
             }
         }
+    }
+
+    /// Something of the machine at once, if core 0 has it. The machine computes on core 1 also for this: here a crash would take all along.
+    fn ask<T>(&mut self, keep: bool, ask: impl FnOnce(&mut Emulator) -> T) -> Option<T> {
+        let machine = self.bench.as_mut()?.machine.as_mut()?;
+        cores::ask(keep, || ask(machine))
+    }
+
+    /// Why the last game crashed, once.
+    pub fn take_crash(&mut self) -> Option<String> {
+        self.crash.take()
+    }
+
+    /// Core 0 has stopped it. Its picture and the TV set are given back as at every end, only without a last state.
+    fn crashed(&mut self, why: String, audio: &mut Audio) -> Event {
+        let used = heap::guest_used();
+        clear_away(self.bench.take());
+        println!("game: {} crashed: {why}; {} KB of memory wiped, {} KB are the kernel's", self.title, used >> 10, heap::kernel_used() >> 10);
+        audio.silence();
+        (self.memory.keep, self.memory.restore, self.memory.loading, self.insert) = (None, None, None, None);
+        self.memory.last = true;
+        if matches!(self.stage, Stage::Building) {
+            self.result = Some(Err(format!("crashed: {why}")));
+        } else {
+            self.crash = Some(why.clone());
+        }
+        self.stage = Stage::Ending;
+        Event::Crashed(why)
     }
 
     /// The disk in the drive, from 0, and how many the running game has; `None` if there is nothing to change.
@@ -631,13 +712,18 @@ impl Play {
     }
 
     fn change_disk(&mut self) {
-        let Some(machine) = self.bench.as_mut().and_then(|b| b.machine.as_mut()) else { return };
+        if self.bench.as_ref().is_none_or(|b| b.machine.is_none()) {
+            return;
+        }
         if let Some(disk) = self.insert.take() {
             let begin = time::micros();
-            let done = machine.insert(disk);
+            let Some((done, now)) = self.ask(false, |machine| (machine.insert(disk), machine.disk())) else { return };
+            if let Some(bench) = &mut self.bench {
+                bench.now.disk = now;
+            }
             println!("disk {} of {} {} after {} us", disk + 1, self.disks, if done { "is in the drive" } else { "doesn't go in" }, time::micros() - begin);
         }
-        self.disk = machine.disk();
+        self.disk = self.bench.as_ref().and_then(|b| b.now.disk);
     }
 
     /// The game that was played last. It may be read from the card first: ask again.
@@ -740,6 +826,10 @@ impl Play {
             self.bench = take();
         }
         self.change_disk();
+        // Last, so that nothing below meets a machine that has just crashed.
+        if let Some(why) = cores::take_failure() {
+            return Some(self.crashed(why, audio));
+        }
         match &mut self.stage {
             Stage::Idle => {
                 self.frozen = false;
@@ -784,7 +874,7 @@ impl Play {
                     #[cfg(not(feature = "test-keys"))]
                     println!("{} bytes from the card after {ms} ms", data.len());
                     give(Box::new(Bench {
-                        order: Order::Load(Box::new(Start { system, name, disks, first, roms, state, changes })), machine: None, input: Input::default(), rate: SAMPLE_RATE, error: None, sound: Vec::new(),
+                        order: Order::Load(Box::new(Start { system, name, disks, first, roms, state, changes })), machine: None, now: Now::default(), input: Input::default(), rate: SAMPLE_RATE, error: None, sound: Vec::new(),
                         picture: Vec::new(), video: None, count: 0, took: 0, kept: None, resumed: false, changed: false,
                     }));
                     self.stage = Stage::Building;
@@ -799,9 +889,8 @@ impl Play {
                     return self.fail(e.to_string(), display, picture, audio);
                 }
                 let (resumed, changed) = (bench.resumed, bench.changed);
-                let machine = bench.machine.as_ref()?;
-                let video = machine.video();
-                self.memory.disk = machine.has_disk();
+                let video = bench.machine.as_ref()?.video();
+                self.memory.disk = bench.now.has_disk;
                 self.follow(video);
                 let mode = match tv {
                     true => Scart::fitting(video.width as u16, video.height as u16, (1_000_000_000_000 / self.pace.machine) as u32).map(Mode::Scart),
@@ -868,6 +957,9 @@ impl Play {
                     return None;
                 }
                 (self.bench, self.drawing, self.stage) = (None, Drawing::None, Stage::Idle);
+                if heap::guest_used() != 0 {
+                    println!("{} bytes of the game's memory never came back", heap::guest_used());
+                }
                 // The next one takes over the TV set.
                 if self.wanted.is_some() { None } else { self.leave(display, picture, audio) }
             }
@@ -889,7 +981,7 @@ impl Play {
         let m = &mut self.memory;
         let opened = paused && !core::mem::replace(&mut m.paused, paused);
         m.paused = paused;
-        let starting = self.bench.as_ref().and_then(|b| b.machine.as_ref()).is_some_and(|e| *e.progress() == Progress::Starting);
+        let starting = self.bench.as_ref().is_some_and(|b| b.now.starting);
         if m.keep.is_none() && m.restore.is_none() && (opened || !paused && time::micros() > m.since + KEEP_US) {
             // Nobody wants to go on from there.
             if starting {
@@ -926,12 +1018,18 @@ impl Play {
         let Some(mut bench) = self.bench.take() else { return false };
         let Some(machine) = &bench.machine else { return false };
         // Nobody wants to go on from there.
-        let starting = *machine.progress() == Progress::Starting;
+        let starting = bench.now.starting;
         if let Some((keep, file)) = bench.kept.take() {
             if self.memory.last
                 && let Some(new_disk) = self.memory.new_disk.take()
             {
-                let changes = unpack(&file).and_then(|(_, state)| Emulator::changes_in(machine.system(), &state).map(<[u8]>::to_vec));
+                let (system, state) = (machine.system(), unpack(&file));
+                let changes = state.and_then(|(_, state)| cores::ask(true, || Emulator::changes_in(system, &state).map(<[u8]>::to_vec))?);
+                if cores::has_failed() {
+                    // The next turn clears it away.
+                    self.bench = Some(bench);
+                    return true;
+                }
                 self.memory.reset = Some(changes.filter(|_| !new_disk));
                 if starting {
                     return false;
@@ -1061,10 +1159,7 @@ impl Play {
             // Now and then from here on.
             self.stats.pictures = if pictures == 500 { 0 } else { 501 };
         }
-        let failed = match bench.machine.as_ref()?.progress() {
-            Progress::Failed(why) if !self.failed => Some(why.clone()),
-            _ => None,
-        };
+        let failed = bench.now.failed.take().filter(|_| !self.failed);
         if let Some(video) = video {
             self.follow(video);
         }

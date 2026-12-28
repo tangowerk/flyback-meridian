@@ -40,6 +40,27 @@ static TABLES: Tables = Tables { level2: UnsafeCell::new([[0; 512]; 4]), level1:
 unsafe extern "C" {
     static __image_start: u8;
     static __image_end: u8;
+    static __stacks: u8;
+}
+
+/// The 2 MB below each core's stack, link.ld.
+fn guards() -> impl Iterator<Item = usize> {
+    (0..4).map(|core| addr_of!(__stacks) as usize + core * 3 * BLOCK)
+}
+
+/// Whether somebody who touched this address had used up a stack.
+pub fn is_guard(address: usize) -> bool {
+    guards().any(|start| (start..start + BLOCK).contains(&address))
+}
+
+/// Before another kernel takes the place of all this, its guards included.
+pub fn open_guards() {
+    for start in guards() {
+        // SAFETY: plain RAM, which nothing here uses; an entry that wasn't valid isn't in any buffer.
+        unsafe { (TABLES.level2.get() as *mut u64).add(start / BLOCK).write_volatile(block(start, CACHED)) };
+    }
+    // SAFETY: a barrier.
+    unsafe { asm!("dsb sy", "isb", options(nostack)) };
 }
 
 fn block(address: usize, kind: u64) -> u64 {
@@ -66,6 +87,9 @@ pub unsafe fn init() {
                 _ => CACHED,
             };
             level2.add(i).write_volatile(block(address, kind));
+        }
+        for start in guards() {
+            level2.add(start / BLOCK).write_volatile(0);
         }
         for i in 0..4 {
             level1.add(i).write_volatile(level2.add(i * 512) as u64 | TABLE);

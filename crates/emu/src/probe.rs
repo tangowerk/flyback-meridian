@@ -1,6 +1,6 @@
 //! A made-up system, to test that everything around a machine works with more than one. Never in a kernel for people.
 //!
-//! Its games are `PRB1` and four bytes: the first colour, red, green, blue, and one that nobody reads. A sprite goes where the first
+//! Its games are `PRB1` and four bytes: the first colour, red, green, blue, and what goes wrong as soon as F7 is held (`Trouble`). A sprite goes where the first
 //! pad or the mouse says, the bar at the bottom shows the second one, a tone sounds while a button or a key is held. `SELECT` switches between 240
 //! and 224 lines, as the machines after the C64 can do while a game runs. Another disk brings another colour. A part of its memory is
 //! computed by all processors there are.
@@ -27,6 +27,68 @@ pub struct Probe {
     chips: Chips,
     memory: Vec<u8>,
     rate: u32,
+    trouble: u8,
+}
+
+/// Ways to crash, for the test that nothing else goes down with a machine.
+mod trouble {
+    pub const PANIC: u8 = 1;
+    pub const HANG: u8 = 2;
+    /// On a core that only helps.
+    pub const HELPER_PANIC: u8 = 3;
+    pub const HELPER_HANG: u8 = 4;
+    pub const STACK: u8 = 5;
+    pub const MEMORY: u8 = 6;
+    /// Not while a picture is made, but when somebody looks into the memory.
+    pub const LOOK: u8 = 7;
+    /// Already when the game is loaded.
+    pub const LOAD: u8 = 8;
+    /// When another disk goes in.
+    pub const INSERT: u8 = 9;
+    /// A helper runs out of stack while it asks for memory, and the first core asks for some all the time, too.
+    pub const HELPER_MEMORY: u8 = 10;
+    pub const KEY: u8 = 0x40;
+
+    pub fn hang() -> ! {
+        loop {
+            core::hint::black_box(());
+        }
+    }
+
+    fn deeper(n: u64) -> u64 {
+        let all = core::hint::black_box([n; 64]);
+        if all[63] == u64::MAX { 0 } else { deeper(n + 1).wrapping_add(all[(n % 64) as usize]) }
+    }
+
+    /// Small steps, so that it may well end in the middle of the memory's own business.
+    fn deeper_with_memory(n: u64) -> u64 {
+        let one = core::hint::black_box((alloc::boxed::Box::new(n), [n; 24]));
+        if *one.0 == u64::MAX { 0 } else { deeper_with_memory(n + 1).wrapping_add(one.1[(n % 24) as usize]) }
+    }
+
+    /// On two cores.
+    pub fn memory_at_once(crew: &dyn crate::Crew) {
+        let mut ask = || loop {
+            drop(core::hint::black_box(alloc::vec![1u8; 100]));
+        };
+        let mut crash = || _ = core::hint::black_box(deeper_with_memory(0));
+        crew.work(&mut [&mut ask, &mut crash]);
+    }
+
+    pub fn make(kind: u8) {
+        match kind {
+            PANIC => panic!("made to"),
+            HANG => hang(),
+            STACK => _ = core::hint::black_box(deeper(0)),
+            MEMORY => {
+                let mut all = alloc::vec::Vec::new();
+                loop {
+                    all.push(core::hint::black_box(alloc::vec![1u8; 1 << 20]));
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -51,12 +113,15 @@ pub struct Chips {
 impl Probe {
     pub fn load(game: &Game) -> Result<Self, Error> {
         let colour = |data: &&[u8]| match data.strip_prefix(STATE) {
-            Some(&[red, green, blue, _]) => Ok([red, green, blue]),
+            Some(&[red, green, blue, trouble]) => Ok(([red, green, blue], trouble)),
             _ => Err(Error::Game("not a game for the probe".into())),
         };
         let disks = game.disks.iter().map(colour).collect::<Result<Vec<_>, _>>()?;
-        let chips = Chips { colour: *disks.get(game.first).ok_or(Error::Game("no disk".into()))?, disk: game.first as u8, x: 120, y: 100, ..Chips::default() };
-        Ok(Self { id: sum(game.data()), disks, chips, memory: vec![0; MEMORY], rate: 0 })
+        let &(colour, trouble) = disks.get(game.first).ok_or(Error::Game("no disk".into()))?;
+        assert!(trouble != trouble::LOAD, "made to");
+        let disks = disks.into_iter().map(|(colour, _)| colour).collect();
+        let chips = Chips { colour, disk: game.first as u8, x: 120, y: 100, ..Chips::default() };
+        Ok(Self { id: sum(game.data()), disks, chips, memory: vec![0; MEMORY], rate: 0, trouble })
     }
 
     fn height(&self) -> usize {
@@ -85,6 +150,25 @@ impl Machine for Probe {
     }
 
     fn run_frame_with(&mut self, input: &Input, sound: &mut Vec<[i16; 2]>, crew: &dyn Crew) {
+        let trouble = if input.keys.has(trouble::KEY) { self.trouble } else { 0 };
+        trouble::make(trouble);
+        if matches!(trouble, trouble::HELPER_PANIC | trouble::HELPER_HANG) {
+            // The first job is for the core that asks, and lasts until the others have theirs.
+            let begun = core::sync::atomic::AtomicBool::new(crew.hands() == 1);
+            let mut wait = || {
+                while !begun.load(core::sync::atomic::Ordering::Relaxed) {
+                    core::hint::spin_loop();
+                }
+            };
+            let mut crash = || {
+                begun.store(true, core::sync::atomic::Ordering::Relaxed);
+                trouble::make(trouble - 2);
+            };
+            crew.work(&mut [&mut wait, &mut crash]);
+        }
+        if trouble == trouble::HELPER_MEMORY {
+            trouble::memory_at_once(crew);
+        }
         // The upper half; the lower one can be written by hand.
         let mut parts: Vec<_> = self.memory[MEMORY / 2..].chunks_mut(MEMORY / 8).zip(self.chips.frames..).map(|(part, seed)| move || stir(part, seed)).collect();
         crew.work(&mut parts.iter_mut().map(|p| p as Job).collect::<Vec<_>>());
@@ -143,6 +227,7 @@ impl Machine for Probe {
     }
 
     fn insert(&mut self, disk: usize) -> bool {
+        assert!(self.trouble != trouble::INSERT, "made to");
         let Some(&colour) = self.disks.get(disk) else { return false };
         (self.chips.colour, self.chips.disk) = (colour, disk as u8);
         true
@@ -207,6 +292,7 @@ impl Values for Probe {
     }
 
     fn look(&mut self, from: usize, out: &mut [u8]) {
+        assert!(self.trouble != trouble::LOOK, "made to");
         out.copy_from_slice(&self.memory[from..][..out.len()]);
     }
 

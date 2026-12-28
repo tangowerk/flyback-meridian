@@ -391,3 +391,18 @@ fn a_guest_that_was_there_before() {
     assert_eq!(d.focus().as_deref(), Some("Galaga"));
     assert!(!d.last().contains("frozen"), "{}", d.last());
 }
+
+#[test]
+fn a_guest_that_crashes() {
+    let mut w = Fake::new();
+    w.slow = 0;
+    assert!(w.start("/games/c64/Galaga.d64").is_ready());
+    w.freeze();
+    let mut d = Desk::new(w, "/", 40);
+    (d.world.guest, d.world.crash) = (None, Some("made to (probe.rs:1)".into()));
+    d.settle();
+    assert!(d.last().contains("crashed: made to (probe.rs:1)") && !d.last().contains("frozen"), "{}", d.last());
+    // The shell is as it was.
+    d.run("echo still here");
+    assert!(d.last().contains("still here"), "{}", d.last());
+}
