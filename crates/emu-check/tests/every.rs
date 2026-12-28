@@ -39,7 +39,7 @@ fn running() -> impl Iterator<Item = (String, Emulator)> {
 fn held(i: u32) -> Input {
     let mut input = Input { pads: [Pad(1 << (i / 4 % 12)), Pad(1 << (i / 3 % 12))], ..Input::default() };
     input.keys.set(0x04 + (i / 2 % 30) as u8, i % 7 < 4);
-    input.mouse = Mouse { x: (i % 11) as i16 - 5, y: (i % 5) as i16 - 2, left: i % 9 == 0, right: i % 13 == 0, middle: i % 17 == 0 };
+    input.mouse = Mouse { x: (i % 11) as i16 - 5, y: (i % 5) as i16 - 2, left: i.is_multiple_of(9), right: i.is_multiple_of(13), middle: i.is_multiple_of(17) };
     input
 }
 
@@ -279,7 +279,7 @@ impl Crew for Threads {
     }
 
     fn work(&self, jobs: &mut [Job]) {
-        std::thread::scope(|s| jobs.iter_mut().rev().for_each(|job| _ = s.spawn(|| job())));
+        std::thread::scope(|s| jobs.iter_mut().rev().for_each(|job| _ = s.spawn(job)));
     }
 }
 

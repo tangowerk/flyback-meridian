@@ -123,7 +123,7 @@ impl Machine for Probe {
         out.fill(u32::from_be_bytes([0, red, green, blue]));
         if (c.y as usize..(c.y + SPRITE) as usize).contains(&y) {
             // Every button has a colour of its own.
-            out[c.x as usize..][..SPRITE as usize].fill(0xFF_FFFF ^ ((c.pads[0] as u32 >> 4) * 0x01_0305) ^ c.mouse as u32 * 0x10_0000);
+            out[c.x as usize..][..SPRITE as usize].fill(0xFF_FFFF ^ ((c.pads[0] as u32 >> 4) * 0x01_0305) ^ (c.mouse as u32 * 0x10_0000));
         }
         if y >= self.height() - 8 {
             out.iter_mut().enumerate().filter(|(x, _)| c.pads[1] >> (x / 16) & 1 != 0).for_each(|(_, p)| *p = 0xFF_FFFF);

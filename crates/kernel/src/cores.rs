@@ -10,7 +10,7 @@ use core::cell::UnsafeCell;
 use core::fmt::Write;
 use core::ptr::{addr_of, read_volatile, write_volatile};
 use core::sync::atomic::{AtomicPtr, AtomicU64, AtomicUsize, Ordering};
-use luneo_beam_emu::{Crew, Job};
+use luneo_beam_emu::{Alone, Crew, Job};
 use luneo_beam_menu::Text;
 
 const CORES: usize = 4;
@@ -134,8 +134,40 @@ pub fn start() -> bool {
         works
     });
     // One without the other isn't worth a case of its own.
-    HELPERS.store(if all[1] && all[2] { 2 } else { 0 }, Ordering::Relaxed);
+    if all == [true; 3] {
+        HELPERS.store(2, Ordering::Relaxed);
+        run(try_helpers);
+        if !wait(100_000, || !busy()) || HELPED.load(Ordering::Relaxed) == 0 {
+            println!("cores 2 and 3 don't help");
+            HELPERS.store(0, Ordering::Relaxed);
+        } else {
+            println!("cores 2 and 3 help: {} us instead of {}", HELPED.load(Ordering::Relaxed), ALONE.load(Ordering::Relaxed));
+        }
+    }
     all[0]
+}
+
+/// How long the same work took with the others and without. 0: something else came out.
+static HELPED: AtomicUsize = AtomicUsize::new(0);
+static ALONE: AtomicUsize = AtomicUsize::new(0);
+
+/// On core 1: many short pieces and a few long ones, as a machine may have them.
+fn try_helpers() {
+    let compute = |crew: &dyn Crew| {
+        let begin = time::micros();
+        let mut sum = 0u32;
+        for round in 0..20 {
+            let mut parts = [round, round + 1, round + 2u32];
+            let mut jobs = parts.each_mut().map(|n: &mut u32| move || (0..3000).for_each(|_| *n = core::hint::black_box(n.wrapping_mul(0x9E37_79B1).rotate_left(7) ^ 5)));
+            let [a, b, c] = &mut jobs;
+            crew.work(&mut [a, b, c]);
+            sum = parts.iter().fold(sum, |s, n| s.rotate_left(3) ^ n);
+        }
+        (sum, (time::micros() - begin) as usize)
+    };
+    let (alone, together) = (compute(&Alone), compute(&Helpers));
+    ALONE.store(alone.1, Ordering::Relaxed);
+    HELPED.store(if alone.0 == together.0 { together.1.max(1) } else { 0 }, Ordering::Relaxed);
 }
 
 /// Whether core 1 does what `run` says.
