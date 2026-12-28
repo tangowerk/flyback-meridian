@@ -1032,7 +1032,7 @@ def systems(again, qmp_path, wait, port):
     """The C64 and the made-up system (crates/emu/src/probe.rs) on one card. `again`: after a power cut."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     press = functools.partial(keys.press, "127.0.0.1", port=port)
-    _, ask = asker(wait, port)
+    answered, ask = asker(wait, port)
 
     def until(what, good):
         end = time.monotonic() + 15
@@ -1133,7 +1133,10 @@ def systems(again, qmp_path, wait, port):
     ask("read|/probe/video/red", 'Ok("2 \\"16')
     ask("insert|2", "Err(NotFound)")
     ask("start|/probe/states/1", 'Ok("done")')
-    ask("disks|", 'Ok("Some((1, 2))")')
+    # Before it is loaded the one of now is kept.
+    end = time.monotonic() + 20
+    while not answered("disks|", 'Ok("Some((1, 2))")', timeout=1):
+        assert time.monotonic() < end, "the state doesn't bring its disk back"
     ask("read|/probe/video/red", 'Ok("2 \\"80')
     # A file outside the folders of games is known by its ending.
     ask("start|/Loose.prb", 'Ok("done")')
