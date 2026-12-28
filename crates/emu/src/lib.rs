@@ -142,9 +142,11 @@ pub trait Machine: Send {
     fn copy(&self) -> Box<dyn Machine>;
 }
 
+type Load = fn(name: &str, data: &[u8], roms: &Roms, changes: Option<&[u8]>) -> Result<Box<dyn Machine>, Error>;
+
 /// What this crate has to know of a system to begin with it.
 struct Core {
-    load: fn(name: &str, data: &[u8], roms: &Roms, changes: Option<&[u8]>) -> Result<Box<dyn Machine>, Error>,
+    load: Load,
     /// See [`Emulator::changes_in`].
     changes_in: fn(state: &[u8]) -> Option<&[u8]>,
 }

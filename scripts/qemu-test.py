@@ -961,6 +961,8 @@ def world(again, qmp_path, wait, port):
     until("goes on", lambda at: at == (168, 145))
     ask("freeze|", 'Ok("done")')
     assert wait("mode 480p60", 2), "the screen is still the game's"
+    # The state from before the change is the last one until this one is there.
+    assert wait("KB written", 2), "no second state"
     ask("list|/c64/states", 'Ok("last, saved:State:')
     ask("read|/c64/states/last", 'Ok("64 \\"LBSAVE1')
     ask("start|/c64/states/last", 'Ok("done")')
