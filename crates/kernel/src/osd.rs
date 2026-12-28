@@ -7,7 +7,7 @@ use core::fmt::Write;
 use luneo_beam_gpu::{demo, plain};
 use luneo_beam_menu::{Action, Button, Facts, Menu, Settings, Text, View};
 use luneo_beam_proto::{Desk, KeptNames, Mode, Remote, dither};
-use luneo_beam_usb::Key;
+use luneo_beam_usb::{Key, Look, Pad, Players, Typed};
 
 /// Drawn per turn of the main loop, as in status.rs.
 const LINES: usize = 32;
@@ -16,9 +16,14 @@ const REFRESH_US: u64 = 200_000;
 /// Longer in the SD card's way than the sound can wait: only in silence.
 const QUIET_US: u64 = 1_000_000;
 
-/// Keys on their way from USB to the menu.
+/// Enough for all that two controllers and a keyboard can change in one turn of the main loop.
+const WAITING: usize = 32;
+
+/// Keys and controllers on their way from USB to the menu, and to a game.
 pub struct Keys {
-    waiting: Cell<[Option<(Button, bool)>; 8]>,
+    waiting: Cell<[Option<(Button, bool)>; WAITING]>,
+    players: Cell<Players>,
+    typed: Cell<Typed>,
     device: Cell<Option<(u16, u16)>>,
     #[cfg(feature = "test-keys")]
     points: Cell<bool>,
@@ -27,15 +32,18 @@ pub struct Keys {
 impl Keys {
     pub const fn new() -> Self {
         Self {
-            waiting: Cell::new([None; 8]), device: Cell::new(None),
+            waiting: Cell::new([None; WAITING]), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None),
             #[cfg(feature = "test-keys")]
             points: Cell::new(false),
         }
     }
 
     pub fn push(&self, key: Key, down: bool) {
+        if let Key::Keyboard(usage) = key {
+            change(&self.typed, |typed| typed.push(usage, down));
+        }
         let Some(button) = Button::from_key(key) else {
-            if down {
+            if down && !matches!(key, Key::Keyboard(_)) {
                 println!("no use for the key {key}");
             }
             return;
@@ -51,8 +59,40 @@ impl Keys {
         self.waiting.set(waiting);
     }
 
-    fn take(&self) -> [Option<(Button, bool)>; 8] {
-        self.waiting.replace([None; 8])
+    fn take(&self) -> [Option<(Button, bool)>; WAITING] {
+        self.waiting.replace([None; WAITING])
+    }
+
+    /// Calls `tell` for every key of the keyboards that went down (true) or up since the last call, by its usage in the HID tables.
+    /// The menu gets its keys all the same.
+    #[allow(dead_code)] // for the emulators
+    pub fn typed(&self, tell: impl FnMut(u8, bool)) {
+        change(&self.typed, |typed| typed.take(tell));
+    }
+
+    /// Call before the first `typed`: what was typed before is not meant for it.
+    #[allow(dead_code)] // for the emulators
+    pub fn forget_typed(&self) {
+        change(&self.typed, Typed::forget);
+    }
+
+    /// What controller 0 or 1 is doing, with every button pressed since the last call. None: not plugged in. Only one may ask.
+    #[allow(dead_code)] // for the emulators
+    pub fn pad(&self, player: usize) -> Option<Look> {
+        change(&self.players, |players| players.look(player))
+    }
+
+    /// A number for a new controller, if there is one left.
+    pub fn plug_pad(&self) -> Option<usize> {
+        change(&self.players, Players::plug)
+    }
+
+    pub fn update_pad(&self, player: usize, pad: Pad) {
+        change(&self.players, |players| players.update(player, pad, |key, down| self.push(key, down)));
+    }
+
+    pub fn unplug_pad(&self, player: usize) {
+        change(&self.players, |players| players.unplug(player, |key, down| self.push(key, down)));
     }
 
     /// Vendor and product of the remote or keyboard.
@@ -63,6 +103,13 @@ impl Keys {
     pub fn device(&self) -> Option<(u16, u16)> {
         self.device.get()
     }
+}
+
+fn change<T: Copy, R>(cell: &Cell<T>, f: impl FnOnce(&mut T) -> R) -> R {
+    let mut value = cell.get();
+    let result = f(&mut value);
+    cell.set(value);
+    result
 }
 
 /// What only the main loop knows, as text.

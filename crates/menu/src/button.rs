@@ -1,6 +1,6 @@
 //! What the keys of remotes and keyboards mean here.
 
-use luneo_beam_usb::Key;
+use luneo_beam_usb::{Key, PadKey};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
@@ -44,6 +44,15 @@ impl Button {
             Key::Consumer(0xE9) => Self::VolumeUp,
             Key::Consumer(0xEA) => Self::VolumeDown,
             Key::Consumer(0xE2) => Self::Mute,
+            Key::Pad(key) => match key {
+                PadKey::Up => Self::Up,
+                PadKey::Down => Self::Down,
+                PadKey::Left => Self::Left,
+                PadKey::Right => Self::Right,
+                PadKey::Ok => Self::Ok,
+                PadKey::Back => Self::Back,
+                PadKey::Main => Self::Main,
+            },
             _ => return None,
         })
     }
@@ -51,5 +60,17 @@ impl Button {
     /// Whether holding it down repeats it.
     pub fn repeats(self) -> bool {
         matches!(self, Self::Up | Self::Down | Self::Left | Self::Right | Self::VolumeUp | Self::VolumeDown)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn controllers_have_the_keys_of_the_menu_only() {
+        let keys = [PadKey::Up, PadKey::Down, PadKey::Left, PadKey::Right, PadKey::Ok, PadKey::Back, PadKey::Main];
+        let wanted = [Button::Up, Button::Down, Button::Left, Button::Right, Button::Ok, Button::Back, Button::Main];
+        assert_eq!(keys.map(|key| Button::from_key(Key::Pad(key))), wanted.map(Some));
     }
 }

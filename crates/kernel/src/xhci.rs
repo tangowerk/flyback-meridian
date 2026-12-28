@@ -6,6 +6,7 @@
 use crate::{mmu, time};
 use core::arch::asm;
 use core::ptr::{read_volatile, write_bytes, write_volatile};
+use luneo_beam_usb::{MAX_TRANSFER, Message, Path};
 
 // Operational registers
 const USB_COMMAND: usize = 0x00;
@@ -31,7 +32,7 @@ const PORT_RESET: u32 = 1 << 4;
 const PORT_POWER: u32 = 1 << 9;
 
 // Kinds of entries in the rings, at their place
-pub const NORMAL: u32 = 1 << 10;
+const NORMAL: u32 = 1 << 10;
 const SETUP: u32 = 2 << 10;
 const DATA: u32 = 3 << 10;
 const STATUS: u32 = 4 << 10;
@@ -41,6 +42,9 @@ const DISABLE_SLOT: u32 = 10 << 10;
 const ADDRESS: u32 = 11 << 10;
 const CONFIGURE_ENDPOINTS: u32 = 12 << 10;
 const EVALUATE: u32 = 13 << 10;
+const RESET_ENDPOINT: u32 = 14 << 10;
+const STOP_ENDPOINT: u32 = 15 << 10;
+const SET_DEQUEUE: u32 = 16 << 10;
 const TRANSFER_EVENT: u32 = 32;
 const COMMAND_EVENT: u32 = 33;
 
@@ -53,9 +57,13 @@ const IN: u32 = 1 << 16;
 
 const SUCCESS: u8 = 1;
 const SHORT_PACKET: u8 = 13;
+/// The endpoint is in no state for the command.
+const WRONG_STATE: u8 = 19;
 
-const SLOTS: usize = 8;
-const ENDPOINTS: usize = 32;
+/// Devices at once, hubs included.
+pub const SLOTS: usize = 8;
+/// Interrupt endpoints of one device.
+pub const PIPES: usize = 6;
 const ENTRY: usize = 16;
 const RING_LEN: usize = 32;
 const EVENTS: usize = 256;
@@ -65,6 +73,8 @@ const INPUT_CONTEXT: usize = 33 * CONTEXT;
 
 const COMMAND_US: u64 = 1_000_000;
 const CONTROL_US: u64 = 1_000_000;
+/// For what a device may leave unanswered. A slow one needs about 100 ms for a long descriptor.
+const TRY_US: u64 = 300_000;
 
 /// Speeds as the controller numbers them.
 pub const FULL: u32 = 1;
@@ -193,42 +203,45 @@ pub struct Place {
     context: usize,
     control: usize,
     buffer: usize,
-    pub sources: [SourceMemory; 4],
+    /// Ring and buffer of each interrupt endpoint.
+    pipes: [(usize, usize); PIPES],
 }
 
+/// An open interrupt endpoint.
 #[derive(Clone, Copy)]
-pub struct SourceMemory {
-    ring: usize,
-    buffer: usize,
-}
-
-/// Where a device is plugged in.
-#[derive(Clone, Copy)]
-pub enum Position {
-    Root,
-    /// Behind a hub at the root: its slot and the port.
-    Hub { slot: u8, port: u8 },
-}
-
-/// An interrupt endpoint that sends to us.
-#[derive(Clone, Copy)]
-pub struct Receiver {
+struct Pipe {
     slot: u8,
     index: usize,
     ring: Ring,
     buffer: usize,
-    max_packet: usize,
+    /// Bytes under way or asked for; 0: nothing is.
+    len: usize,
+    broken: bool,
 }
 
+/// An interrupt endpoint to open.
+#[derive(Clone, Copy)]
 pub struct Endpoint {
-    pub number: u8,
+    /// As the controller numbers them: twice the number, and one more if it sends to us.
+    pub index: usize,
     pub max_packet: u16,
     /// 2^n times 125 us between two questions.
     pub interval: u32,
-    pub memory: SourceMemory,
 }
 
-pub struct Xhci {
+/// Who hears from the interrupt endpoints. That goes on while something else is waited for, such as a new device.
+pub trait Listener {
+    /// A report, at most LONGEST bytes of it; the next one is asked for by itself. After an error nothing more comes from there.
+    fn report(&mut self, slot: u8, index: usize, data: Result<&[u8], Error>);
+    /// The next message for a device that takes some; asked in every turn while none is under way.
+    fn message(&mut self, slot: u8) -> Option<Message>;
+}
+
+/// Nothing of interest comes later in a report.
+const LONGEST: usize = 128;
+
+pub struct Xhci<L> {
+    pub listener: L,
     operational: usize,
     runtime: usize,
     doorbells: usize,
@@ -241,12 +254,14 @@ pub struct Xhci {
     next_event: usize,
     event_cycle: u32,
     command: Option<(u8, u8)>,
-    done: [[Option<Done>; ENDPOINTS]; SLOTS + 1],
+    /// Of the control endpoints.
+    done: [Option<Done>; SLOTS + 1],
+    pipes: [Option<Pipe>; SLOTS * PIPES],
 }
 
-impl Xhci {
+impl<L: Listener> Xhci<L> {
     /// Takes over the controller at `base`, fresh from its reset.
-    pub async fn start(base: usize) -> Result<Self, Error> {
+    pub async fn start(base: usize, listener: L) -> Result<Self, Error> {
         let first = get(base);
         let (limits, limits2, abilities) = (get(base + 4), get(base + 8), get(base + 0x10));
         if first >> 16 != 0x100 {
@@ -285,6 +300,7 @@ impl Xhci {
         }
 
         let xhci = Self {
+            listener,
             operational,
             runtime: base + (get(base + 0x18) & !0x1F) as usize,
             doorbells: base + (get(base + 0x14) & !3) as usize,
@@ -297,7 +313,8 @@ impl Xhci {
             next_event: 0,
             event_cycle: CYCLE,
             command: None,
-            done: [[None; ENDPOINTS]; SLOTS + 1],
+            done: [None; SLOTS + 1],
+            pipes: [None; SLOTS * PIPES],
         };
         put(operational + CONFIGURE, (SLOTS as u32).min(limits & 0xFF));
         put64(operational + CONTEXTS, contexts);
@@ -314,13 +331,12 @@ impl Xhci {
     }
 
     pub fn place(&mut self) -> Place {
-        let mut ring = || SourceMemory { ring: self.memory.take(RING_LEN * ENTRY), buffer: self.memory.take(64) };
-        let sources = [ring(), ring(), ring(), ring()];
+        let pipes = core::array::from_fn(|_| (self.memory.take(RING_LEN * ENTRY), self.memory.take(MAX_TRANSFER)));
         Place {
             context: self.memory.take(32 * CONTEXT),
             control: self.memory.take(RING_LEN * ENTRY),
             buffer: self.memory.take(BUFFER),
-            sources,
+            pipes,
         }
     }
 
@@ -330,7 +346,16 @@ impl Xhci {
         if status & FAILED != 0 { Err(Error::Halted(status)) } else { Ok(()) }
     }
 
-    /// Takes in the controller's answers. Costs one look into memory if there are none.
+    /// Lets time pass and goes on listening.
+    pub async fn pause(&mut self, us: u64) {
+        let _ = time::until::<()>(us, || {
+            self.poll();
+            None
+        })
+        .await;
+    }
+
+    /// Takes in the controller's answers and tells the listener. Costs one look into uncached memory if there are none.
     pub fn poll(&mut self) {
         let before = self.next_event;
         loop {
@@ -346,7 +371,10 @@ impl Xhci {
                 COMMAND_EVENT => self.command = Some((code, slot)),
                 TRANSFER_EVENT if slot as usize <= SLOTS => {
                     let done = Done { code, missing: (status & 0xFF_FFFF) as usize };
-                    self.done[slot as usize][(control >> 16 & 0x1F) as usize] = Some(done);
+                    match (control >> 16 & 0x1F) as usize {
+                        1 => self.done[slot as usize] = Some(done),
+                        index => self.transferred(slot, index, done),
+                    }
                 }
                 _ => {} // ports: they are asked
             }
@@ -357,6 +385,54 @@ impl Xhci {
         }
         if self.next_event != before {
             put64(self.runtime + EVENT_NEXT, (self.events + self.next_event * ENTRY) | 1 << 3);
+        }
+        self.send();
+    }
+
+    /// Something came from an interrupt endpoint, or was sent there.
+    fn transferred(&mut self, slot: u8, index: usize, done: Done) {
+        let Some(pipe) = self.pipes.iter_mut().flatten().find(|p| (p.slot, p.index) == (slot, index)) else { return };
+        let len = core::mem::take(&mut pipe.len);
+        match done.len(len) {
+            Ok(came) if index % 2 == 1 => {
+                let mut data = [0; LONGEST];
+                let data = &mut data[..came.min(LONGEST)];
+                copy(pipe.buffer, data);
+                self.listener.report(slot, index, Ok(data));
+                self.listen(slot, index, len);
+            }
+            Ok(_) => {}
+            Err(e) => {
+                pipe.broken = true;
+                self.listener.report(slot, index, Err(e));
+            }
+        }
+    }
+
+    /// Asks for the next report, of up to `len` bytes; then for one after the other.
+    pub fn listen(&mut self, slot: u8, index: usize, len: usize) {
+        let Some(pipe) = self.pipes.iter_mut().flatten().find(|p| (p.slot, p.index) == (slot, index)) else { return };
+        if pipe.len > 0 || pipe.broken {
+            return;
+        }
+        pipe.len = len.clamp(1, MAX_TRANSFER);
+        pipe.ring.push(pipe.buffer as u64, pipe.len as u32, NORMAL | REPORT | REPORT_SHORT);
+        self.ring_doorbell(slot, index as u32);
+    }
+
+    /// Gives the devices that take messages their next one.
+    fn send(&mut self) {
+        for i in 0..self.pipes.len() {
+            let Some(pipe) = self.pipes[i].as_mut().filter(|p| p.index % 2 == 0 && p.len == 0 && !p.broken) else { continue };
+            let Some(message) = self.listener.message(pipe.slot) else { continue };
+            for (at, &b) in message.bytes().iter().enumerate() {
+                // SAFETY: this pipe's buffer, longer than any message; nothing is under way.
+                unsafe { write_volatile((pipe.buffer + at) as *mut u8, b) };
+            }
+            pipe.len = message.bytes().len();
+            pipe.ring.push(pipe.buffer as u64, pipe.len as u32, NORMAL | REPORT);
+            let (slot, index) = (pipe.slot, pipe.index as u32);
+            self.ring_doorbell(slot, index);
         }
     }
 
@@ -398,7 +474,7 @@ impl Xhci {
         // The other bits would clear or switch something.
         put(register, get(register) & PORT_POWER | PORT_RESET);
         time::until(500_000, || (get(register) & PORT_RESET == 0).then_some(())).await.ok_or(Error::Timeout("port reset"))?;
-        time::pause(100_000).await;
+        self.pause(100_000).await;
         Ok(get(register) >> 10 & 0xF)
     }
 
@@ -408,36 +484,30 @@ impl Xhci {
     }
 
     /// Makes a freshly reset device known and gives it its address.
-    pub async fn attach(&mut self, place: &Place, root: u8, position: Position, speed: u32) -> Result<Slot, Error> {
+    pub async fn attach(&mut self, place: &Place, root: u8, path: &Path, speed: u32) -> Result<Slot, Error> {
         let id = self.command(0, ENABLE_SLOT).await?;
         if id == 0 || id as usize > SLOTS {
             return Err(Error::Unsupported("slot", id as u32));
         }
-        self.done[id as usize] = [None; ENDPOINTS];
+        self.done[id as usize] = None;
         // SAFETY: memory of this place, whose former device is gone.
         unsafe { write_bytes(place.context as *mut u8, 0, 32 * CONTEXT) };
         put64(self.contexts + id as usize * 8, place.context);
-        let (string, translator) = match position {
-            Position::Root => (0, 0),
-            // The hub speaks fast to us and slowly to the device.
-            Position::Hub { slot, port } if speed < HIGH => (port as u32, slot as u32 | (port as u32) << 8),
-            Position::Hub { port, .. } => (port as u32, 0),
-        };
-        let route = string | speed << 20;
+        let route = path.route | speed << 20;
         let control = Ring::new(place.control);
         self.clear_input();
         put(self.input + 4, 0b11);
         let slot = self.input + CONTEXT;
         put(slot, route | 1 << 27);
         put(slot + 4, (root as u32) << 16);
-        put(slot + 8, translator);
+        put(slot + 8, path.translator());
         self.control_context(control.base, if speed == HIGH { 64 } else { 8 });
         let device = Slot { id, speed, route, context: place.context, control, buffer: place.buffer };
         if let Err(e) = self.command(self.input, ADDRESS | (id as u32) << 24).await {
             let _ = self.detach(id).await;
             return Err(e);
         }
-        time::pause(10_000).await;
+        self.pause(10_000).await;
         Ok(device)
     }
 
@@ -450,6 +520,9 @@ impl Xhci {
 
     /// Frees a slot, whatever its device was doing.
     pub async fn detach(&mut self, slot: u8) -> Result<(), Error> {
+        for pipe in &mut self.pipes {
+            pipe.take_if(|p| p.slot == slot);
+        }
         self.command(0, DISABLE_SLOT | (slot as u32) << 24).await?;
         put64(self.contexts + slot as usize * 8, 0);
         Ok(())
@@ -478,23 +551,24 @@ impl Xhci {
         self.command(self.input, CONFIGURE_ENDPOINTS | (device.id as u32) << 24).await.map(|_| ())
     }
 
-    /// Opens interrupt endpoints; their first transfers are under way afterwards only with `receive`.
-    pub async fn open(&mut self, device: &Slot, endpoints: &[Endpoint]) -> Result<[Option<Receiver>; 4], Error> {
+    /// Opens interrupt endpoints, no two with the same index. Reports come only after `listen`; messages are sent from now on.
+    pub async fn open(&mut self, device: &Slot, place: &Place, endpoints: &[Endpoint]) -> Result<(), Error> {
         self.clear_input();
-        let mut out = [None; 4];
         let (mut add, mut last) = (1, 1);
-        for (endpoint, out) in endpoints.iter().zip(&mut out) {
-            let index = endpoint.number as usize * 2 + 1;
+        let mut pipes = [None; PIPES];
+        for ((endpoint, &(ring, buffer)), pipe) in endpoints.iter().zip(&place.pipes).zip(&mut pipes) {
+            let Endpoint { index, max_packet, interval } = *endpoint;
             (add, last) = (add | 1 << index, last.max(index));
-            let ring = Ring::new(endpoint.memory.ring);
-            let max_packet = endpoint.max_packet.min(64) as u32;
+            let ring = Ring::new(ring);
             let context = self.input + (1 + index) * CONTEXT;
-            put(context, endpoint.interval << 16);
-            put(context + 4, 3 << 1 | 7 << 3 | max_packet << 16);
+            // 3 is an interrupt endpoint that takes, 7 one that sends.
+            let kind = if index % 2 == 1 { 7 } else { 3 };
+            let max_packet = max_packet as u32;
+            put(context, interval << 16);
+            put(context + 4, 3 << 1 | kind << 3 | max_packet << 16);
             put64(context + 8, ring.base | CYCLE as usize);
             put(context + 16, max_packet | max_packet << 16);
-            let buffer = endpoint.memory.buffer;
-            *out = Some(Receiver { slot: device.id, index, ring, buffer, max_packet: max_packet as usize });
+            *pipe = Some(Pipe { slot: device.id, index, ring, buffer, len: 0, broken: false });
         }
         put(self.input + 4, add);
         let slot = self.input + CONTEXT;
@@ -503,44 +577,60 @@ impl Xhci {
         }
         put(slot, device.route | (last as u32) << 27);
         self.command(self.input, CONFIGURE_ENDPOINTS | (device.id as u32) << 24).await?;
-        Ok(out)
-    }
-
-    /// Asks for the next report.
-    pub fn receive(&mut self, from: &mut Receiver) {
-        self.done[from.slot as usize][from.index] = None;
-        from.ring.push(from.buffer as u64, from.max_packet as u32, NORMAL | REPORT | REPORT_SHORT);
-        self.ring_doorbell(from.slot, from.index as u32);
-    }
-
-    /// The report asked for, once it is there: its length.
-    pub fn received(&mut self, from: &Receiver, data: &mut [u8; 64]) -> Option<Result<usize, Error>> {
-        let done = self.done[from.slot as usize][from.index].take()?;
-        let len = done.len(from.max_packet);
-        if let Ok(len) = len {
-            copy(from.buffer, &mut data[..len]);
+        let free = self.pipes.iter_mut().filter(|p| p.is_none());
+        for (free, pipe) in free.zip(pipes.into_iter().flatten()) {
+            *free = Some(pipe);
         }
-        Some(len)
+        Ok(())
     }
 
     /// A request on the control endpoint. The answer goes to `answer`; what the device leaves out stays zero.
     pub async fn control(&mut self, device: &mut Slot, setup: [u8; 8], answer: &mut [u8]) -> Result<(), Error> {
+        self.request(device, setup, answer, CONTROL_US).await
+    }
+
+    /// Like `control`, for what not every device knows. False: it refused or didn't answer, and can be asked other things.
+    pub async fn try_control(&mut self, device: &mut Slot, setup: [u8; 8], answer: &mut [u8]) -> Result<bool, Error> {
+        let halted = match self.request(device, setup, answer, TRY_US).await {
+            Ok(()) => return Ok(true),
+            Err(Error::Transfer(_)) => true,
+            Err(_) => false,
+        };
+        let target = 1 << 16 | (device.id as u32) << 24;
+        let halted = halted
+            || match self.command(0, STOP_ENDPOINT | target).await {
+                Err(Error::Command(WRONG_STATE)) => true, // refused in the last moment
+                result => {
+                    result?;
+                    false
+                }
+            };
+        if halted {
+            self.command(0, RESET_ENDPOINT | target).await?;
+        }
+        // Past what is left of the request.
+        let next = device.control.base + device.control.index * ENTRY;
+        self.command(next | device.control.cycle as usize, SET_DEQUEUE | target).await?;
+        Ok(false)
+    }
+
+    async fn request(&mut self, device: &mut Slot, setup: [u8; 8], answer: &mut [u8], us: u64) -> Result<(), Error> {
         let len = answer.len();
         assert!(len <= BUFFER && len == u16::from_le_bytes([setup[6], setup[7]]) as usize);
         // SAFETY: this device's buffer; no transfer is under way.
         unsafe { write_bytes(device.buffer as *mut u8, 0, len) };
         let kind = if len > 0 { 3 << 16 } else { 0 };
-        self.done[device.id as usize][1] = None;
+        let id = device.id as usize;
+        self.done[id] = None;
         device.control.push(u64::from_le_bytes(setup), 8, SETUP | IMMEDIATE | kind);
         if len > 0 {
             device.control.push(device.buffer as u64, len as u32, DATA | IN);
         }
         device.control.push(0, 0, STATUS | REPORT | if len > 0 { 0 } else { IN });
         self.ring_doorbell(device.id, 1);
-        let id = device.id as usize;
-        let done = time::until(CONTROL_US, || {
+        let done = time::until(us, || {
             self.poll();
-            self.done[id][1].take()
+            self.done[id].take()
         });
         done.await.ok_or(Error::Timeout("device"))?.len(0)?;
         copy(device.buffer, answer);
