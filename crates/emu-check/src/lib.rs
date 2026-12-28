@@ -1,0 +1,207 @@
+//! Fixed scenarios and what comes out of them: hashes of picture, sound and memory. expected.txt has those of the
+//! original badline (scripts/badline-hashes.sh); our copy without the standard library has to give the same on the PC
+//! (tests/same.rs) and on the Pi's processor (bare/, scripts/emu-qemu-test.py). All programs and ROMs in it are free: ours
+//! (c64/*.asm), and `heavy` is badline's (MIT OR Apache-2.0).
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+use alloc::{boxed::Box, vec, vec::Vec};
+
+use badline_core::c64::sid::SidModel;
+use badline_core::c64::vic::VicModel;
+use badline_core::c64::{C64, Roms as CoreRoms};
+use badline_core::media::d64;
+use luneo_beam_emu::{Emulator, Input, Machine, Pad, Progress, Roms, System};
+
+pub const KERNAL: &[u8] = include_bytes!("../c64/kernal.bin");
+pub const DOS: &[u8] = include_bytes!("../c64/dos.bin");
+/// Shows both joysticks at $0600 and $0601, the number of pictures at $0608, the keyboard from $0610.
+pub const PROBE: &[u8] = include_bytes!("../c64/probe.prg");
+const HEAVY: &[u8] = include_bytes!("../c64/heavy.prg");
+/// Where HEAVY begins.
+const HEAVY_START: u16 = 2061;
+
+pub const EXPECTED: &str = include_str!("../expected.txt");
+type Scenario = (&'static str, fn() -> u64);
+pub const SCENARIOS: [Scenario; 6] = [
+    ("heavy", heavy),
+    ("ntsc", ntsc),
+    ("sid-6581", || sid(SidModel::Mos6581)),
+    ("sid-8580", || sid(SidModel::Mos8580)),
+    ("program", program),
+    ("disk", disk),
+];
+
+/// The hash in expected.txt.
+pub fn expected(name: &str) -> Option<u64> {
+    EXPECTED.lines().find_map(|l| l.strip_prefix(name)?.strip_prefix(' ')).and_then(|h| u64::from_str_radix(h, 16).ok())
+}
+
+/// FNV-1a.
+pub struct Hash(pub u64);
+
+impl Default for Hash {
+    fn default() -> Self {
+        Hash(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl Hash {
+    pub fn add(&mut self, bytes: impl IntoIterator<Item = u8>) {
+        self.0 = bytes.into_iter().fold(self.0, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+    }
+}
+
+/// Letters that can be told apart, not Commodore's.
+fn letters() -> Vec<u8> {
+    (0..0x1000u32).map(|i| if i / 8 % 128 == 32 { 0 } else { ((i / 8 + 1).wrapping_mul(0x9e37_79b1) >> (i % 8 * 3)) as u8 }).collect()
+}
+
+/// Our free ROMs under the names of the real ones.
+pub fn roms() -> Roms {
+    let mut roms = Roms::default();
+    for (name, data) in [("basic.rom", &[0; 0x2000][..]), ("kernal.rom", KERNAL), ("chargen.rom", &letters()), ("dos1541.rom", DOS)] {
+        assert!(roms.add(name, data), "{name}");
+    }
+    roms
+}
+
+/// A disk with a file of `size` bytes: PROBE and then numbers.
+pub fn image(size: usize) -> Vec<u8> {
+    let mut file = PROBE.to_vec();
+    file.extend((file.len()..size).map(|i| (i * 7 / 8) as u8));
+    d64::build("TEST", b"LB", &[("PROBE", &file)]).expect("fits")
+}
+
+/// Picture, sound and memory of `frames` pictures, with a copy that runs ahead and a state on the way.
+fn core(mut m: Box<C64>, frames: u32, mut each: impl FnMut(&mut C64, u32)) -> u64 {
+    let mut hash = Hash::default();
+    for i in 0..frames {
+        each(&mut m, i);
+        let frame = m.bus.vic.frame;
+        while m.bus.vic.frame == frame {
+            m.tick();
+        }
+        m.sync_drives();
+        let (middle, side) = m.take_audio_stereo();
+        hash.add(middle.iter().chain(&side).flat_map(|s| s.to_bits().to_le_bytes()));
+        hash.add(m.bus.vic.last_frame.iter().copied());
+        if i == frames / 2 {
+            hash.add(m.run_ahead(1).bus.vic.last_frame.iter().copied());
+            let state = m.save_state();
+            *m = C64::from_state(&state).expect("its own state");
+        }
+    }
+    hash.add(m.bus.ram.iter().copied());
+    hash.0
+}
+
+fn powered() -> Box<C64> {
+    Box::new(C64::new(CoreRoms::new(&[0; 0x2000], KERNAL, &letters()).expect("sizes")))
+}
+
+fn heavy_on(model: VicModel) -> u64 {
+    let mut m = powered();
+    m.set_vic_model(model);
+    m.set_audio_rate(48_000);
+    m.run_cycles(200_000);
+    m.load_prg(HEAVY).expect("fits");
+    m.cpu.set_pc(HEAVY_START);
+    core(m, 100, |_, _| {})
+}
+
+/// Sprites in every line, raster interrupts, three voices, a filter that moves.
+fn heavy() -> u64 {
+    heavy_on(VicModel::Mos6569)
+}
+
+fn ntsc() -> u64 {
+    heavy_on(VicModel::Mos6567R8)
+}
+
+/// The sound chip alone goes through all it can: every waveform and mix of them, ring, sync, all filters, all of the filter's
+/// range. Its tables come from the mathematical functions that differ between machines.
+fn sid(model: SidModel) -> u64 {
+    let mut m = powered();
+    m.set_sid_model(model);
+    m.set_audio_rate(44_100);
+    m.run_cycles(200_000);
+    let mut random = 0x1234_5678u32;
+    core(m, 100, |m, i| {
+        for step in 0..8 {
+            let mut next = || {
+                random ^= random << 13;
+                random ^= random >> 17;
+                random ^= random << 5;
+                random as u8
+            };
+            let mut writes = vec![(0xd415, next() & 7), (0xd416, (i * 8 + step) as u8), (0xd417, next()), (0xd418, next() | 8)];
+            for voice in [0xd400, 0xd407, 0xd40e] {
+                writes.extend((0..4).map(|r| (voice + r, next())));
+                writes.extend([(voice + 5, next() & 0x77), (voice + 6, next() | 0x80), (voice + 4, next() & 0xf7 | 1)]);
+            }
+            for (register, value) in writes {
+                badline_core::machine::Machine::poke(m, register, value);
+            }
+            m.run_cycles(1500);
+        }
+    })
+}
+
+/// Pictures, sound, state and copy as the kernel gets them from crates/emu.
+fn emulator(name: &str, data: &[u8], frames: u32, write: bool) -> u64 {
+    let mut e = Emulator::load(System::C64, name, data, &roms(), 48_000, None).expect(name);
+    let mut hash = Hash::default();
+    let mut sound = Vec::new();
+    let mut line = [0; 384];
+    let mut show = |e: &dyn Machine, hash: &mut Hash| {
+        for y in 0..e.video().height {
+            e.line(y, &mut line);
+            hash.add(line.iter().flat_map(|c| c.to_le_bytes()));
+        }
+    };
+    for _ in 0..2000 {
+        if *e.progress() != Progress::Starting {
+            break;
+        }
+        e.run_frame(&Input::default(), &mut sound);
+        // How long it takes is part of it, all of its pictures would take too long.
+        hash.add([1]);
+    }
+    assert_eq!(*e.progress(), Progress::Running);
+    for i in 0..frames {
+        let mut input = held(i);
+        if write && i / 8 == 3 {
+            // PROBE writes to the disk.
+            input = Input::default();
+            input.keys.set(0x1a, true);
+        }
+        e.run_frame(&input, &mut sound);
+        show(&*e, &mut hash);
+        if i % 16 == 8 {
+            show(&*e.ahead(2, &input), &mut hash);
+            let state = e.save_state();
+            e.load_state(&state).expect("its own state");
+        }
+    }
+    hash.add(sound.iter().flatten().flat_map(|s| s.to_le_bytes()));
+    hash.add(e.save_changes().iter().flatten().copied());
+    hash.0
+}
+
+/// Every direction and button in turn, and some keys.
+fn held(i: u32) -> Input {
+    let mut input = Input { pads: [Pad(1 << (i / 4 % 5)), Pad(1 << (i / 3 % 5))], ..Default::default() };
+    input.keys.set(0x04 + (i / 2 % 20) as u8, true);
+    input
+}
+
+fn program() -> u64 {
+    emulator("PROBE.PRG", PROBE, 48, false)
+}
+
+fn disk() -> u64 {
+    emulator("probe.d64", &image(3000), 140, true)
+}

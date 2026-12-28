@@ -1,0 +1,13 @@
+# Made by scripts/sync-badline.sh, don't edit.
+[package]
+name = "badline-core"
+description = "Cycle-exact C64 emulation core: badline's, without the standard library"
+version = "0.0.13"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tangowerk/badline"
+publish = false
+
+[dependencies]
+libm = "0.2"
+lz4_flex = { version = "0.14.2", default-features = false, features = ["alloc", "safe-encode", "safe-decode"] }
