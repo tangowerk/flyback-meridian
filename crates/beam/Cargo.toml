@@ -1,0 +1,7 @@
+[package]
+name = "luneo-beam-home"
+description = "What the shell, the files and the screen of luneo-beam's own system know of each other"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true

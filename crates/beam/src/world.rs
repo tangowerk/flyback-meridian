@@ -1,0 +1,130 @@
+//! Files, guests and settings, as the shell sees them.
+
+use alloc::{string::String, sync::Arc, vec::Vec};
+use core::fmt;
+use core::task::Poll;
+
+/// 0xRRGGBB, line by line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Picture {
+    pub width: usize,
+    pub height: usize,
+    pub pixels: Vec<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Folder,
+    File,
+    /// Can be started: a game for a guest.
+    Game,
+    /// The state of a guest: starting it goes on from there.
+    State,
+    /// A value of a running machine: reading gives it as text, writing changes it.
+    Value,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub name: String,
+    pub kind: Kind,
+    pub size: u64,
+    /// Seconds since 1970, 0: unknown.
+    pub time: u64,
+    pub picture: Option<Arc<Picture>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Fault {
+    NotFound,
+    NotAFolder,
+    IsAFolder,
+    Exists,
+    NotEmpty,
+    ReadOnly,
+    Full,
+    NoCard,
+    BadName,
+    /// Nothing runs that could be looked into, or the thing can't be started.
+    NoGuest,
+    Other(String),
+}
+
+impl fmt::Display for Fault {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(match self {
+            Fault::NotFound => "not found",
+            Fault::NotAFolder => "not a folder",
+            Fault::IsAFolder => "is a folder",
+            Fault::Exists => "exists already",
+            Fault::NotEmpty => "not empty",
+            Fault::ReadOnly => "can't be changed",
+            Fault::Full => "the card is full",
+            Fault::NoCard => "no card",
+            Fault::BadName => "a name can't be like this",
+            Fault::NoGuest => "nothing to start or look into",
+            Fault::Other(why) => why,
+        })
+    }
+}
+
+/// `Pending`: ask the same again in the next turn of the main loop, nothing else in between. An answer may take many turns, but no
+/// turn may take longer than 2 ms: a game's sound has no more in reserve.
+pub type Answer<T> = Poll<Result<T, Fault>>;
+
+/// A machine that runs, or is frozen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Guest {
+    pub title: String,
+    /// Name of its folder: `/c64`.
+    pub folder: String,
+    pub frozen: bool,
+    /// Changes with every new picture.
+    pub frame: u32,
+}
+
+/// Something with a value between two others, for a slider.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Setting {
+    pub value: i32,
+    pub min: i32,
+    pub max: i32,
+}
+
+/// All paths are whole ones, without `.`, `..` or `~`: `/`, `/games/c64/Name.d64`, `/c64/disk/scores.seq`. Letters: upper and lower
+/// case are the same, but kept.
+pub trait World {
+    /// In the order they are to be shown in: folders first, then by name.
+    fn list(&mut self, path: &str) -> Answer<Vec<Entry>>;
+    fn entry(&mut self, path: &str) -> Answer<Entry>;
+    /// How many bytes there were at `from`; 0: the end.
+    fn read(&mut self, path: &str, from: u64, buffer: &mut [u8]) -> Answer<usize>;
+    /// Makes the file if there is none. `from` is 0 (a new file, whatever was there), or where the last writing ended.
+    fn write(&mut self, path: &str, from: u64, data: &[u8]) -> Answer<()>;
+    fn make_folder(&mut self, path: &str) -> Answer<()>;
+    /// A file, or an empty folder.
+    fn remove(&mut self, path: &str) -> Answer<()>;
+    /// Within one folder or to another one on the same card.
+    fn rename(&mut self, from: &str, to: &str) -> Answer<()>;
+    /// Free and all bytes of what `path` lies on.
+    fn room(&mut self, path: &str) -> Answer<(u64, u64)>;
+
+    /// Starts a game or a state, instead of the guest that is there. It fills the screen; the shell comes back when it is frozen or ends.
+    fn start(&mut self, path: &str) -> Answer<()>;
+    fn guest(&self) -> Option<Guest>;
+    /// The guest's last picture.
+    fn guest_picture(&self) -> Option<Arc<Picture>>;
+    /// Lets a frozen guest go on, on the whole screen.
+    fn go_on(&mut self) -> Result<(), Fault>;
+    /// Ends it; its state is kept for the next time.
+    fn end(&mut self) -> Result<(), Fault>;
+    /// The game that was played last, and its path: for the line of a fresh shell.
+    fn last_game(&self) -> Option<(String, String)>;
+
+    /// `volume` and the like; `settings` names them all.
+    fn setting(&self, name: &str) -> Option<Setting>;
+    fn set(&mut self, name: &str, value: i32) -> Result<(), Fault>;
+    fn settings(&self) -> &'static [&'static str];
+    /// Seconds since 1970, 0: unknown.
+    fn now(&self) -> u64;
+}

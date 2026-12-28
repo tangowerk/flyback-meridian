@@ -251,6 +251,10 @@ name = "luneo-beam-gpu"
 version = "0.1.0"
 
 [[package]]
+name = "luneo-beam-home"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-intro"
 version = "0.1.0"
 
