@@ -247,8 +247,8 @@ fn write_report(
     display: &Display, last: &Second, sender: Option<Ipv4Address>, own: Option<Ipv4Address>, mbit: Option<u32>, keys: &Keys, status: &mut Status,
 ) -> Report {
     let mut r = Report::default();
-    let (mode, t) = (display.mode(), display.mode().timing());
-    let mhz = 1_000_000_000_000 / mode.period_ns();
+    let mode = display.mode();
+    let (mhz, hz) = (1_000_000_000_000 / display.period_ns(), 1_000_000_000 / display.line_ns());
     let name = mode.name().unwrap_or("game");
     let _ = write!(r.status, "{name} {}.{:02} Hz {}/s", mhz / 1000, mhz % 1000 / 10, last.frames);
     let line = |r: &mut Report, name: &str, value: core::fmt::Arguments| osd::line(r, name, value);
@@ -257,7 +257,7 @@ fn write_report(
         None => line(&mut r, "Mode", format_args!("{}x{}", mode.width(), mode.height())),
     }
     line(&mut r, "Rate", format_args!("{}.{:03} Hz", mhz / 1000, mhz % 1000));
-    line(&mut r, "Lines", format_args!("{}.{:03} kHz", t.clock_khz / t.h[3] as u32, t.clock_khz % t.h[3] as u32 * 1000 / t.h[3] as u32));
+    line(&mut r, "Lines", format_args!("{}.{:03} kHz", hz / 1000, hz % 1000));
     match own {
         Some(a) => line(&mut r, "Address", format_args!("{a}")),
         None => line(&mut r, "Address", format_args!("none")),

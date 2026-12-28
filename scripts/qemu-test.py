@@ -419,6 +419,13 @@ def menu(qmp_path, wait, port):
     # Position and volume get on the card once the page is left.
     press("m2", "rrd", "b", "b", "---")
     assert wait("settings 1 saved", timeout=8), "not saved"
+    # A size on trial goes back with Back, one with OK gets on the card.
+    press("m2", "o", "l", "@0.3")
+    assert wait("mode 480i60 after", 2), "no new signal for another width"
+    press("b", "@0.3")
+    assert wait("mode 480i60 after", 3), "the old width doesn't come back"
+    press("m", "m2", "o", "l", "@0.3", "d", "@0.3", "o", "bb")
+    assert wait("settings 2 saved", timeout=8), "size not saved"
     # A sender gets its own mode, but not while the menu holds another; then its picture comes back whole.
     sent = ROOT / "target/sent-menu.ppm"
     sent.write_bytes(b"P6\n720 480\n255\n" + bytes(720 * 480 * 3))
@@ -442,8 +449,8 @@ def test_menu():
     log = run("menu", "keys", "ready", menu, ("-drive", f"if=sd,format=raw,file={MENU_CARD}"))
     assert "PANIC" not in log and "EXCEPTION" not in log
     files = f"{MENU_CARD}@@1048576"
-    text = subprocess.run(["mtype", "-i", files, "::BEAM-B.CFG"], check=True, stdout=subprocess.PIPE, text=True).stdout
-    assert "\nvolume 85\n" in text and "\nshift 480i60 2 1\n" in text, text
+    text = subprocess.run(["mtype", "-i", files, "::BEAM-A.CFG"], check=True, stdout=subprocess.PIPE, text=True).stdout
+    assert "\nvolume 85\n" in text and "\nshift 480i60 2 1 -5 -4\n" in text, text
 
 
 def test_key(name):

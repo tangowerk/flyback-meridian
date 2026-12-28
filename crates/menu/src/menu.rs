@@ -2,9 +2,9 @@
 
 use crate::view::{ACCENT, DIM, LETTER, LIGHT, LINE, MARKED, PANEL, Text, View, WHITE};
 use crate::{Button, Image, Settings, Tone};
-use luneo_beam_proto::Mode;
+use luneo_beam_proto::{Mode, Place};
 
-/// A mode on trial goes back after this long without OK: nobody may see it.
+/// A mode or size on trial goes back after this long without OK: nobody may see it.
 const TRIAL_US: u64 = 15_000_000;
 /// A page that only lists closes after this long without a key.
 const IDLE_US: u64 = 60_000_000;
@@ -28,7 +28,7 @@ pub enum Action {
     Try(Mode),
     /// Back to the mode before the trial.
     Revert,
-    /// The place of the picture changed in the settings.
+    /// The place or size of the picture changed in the settings.
     Place,
     /// Volume or mute changed.
     Volume,
@@ -56,7 +56,7 @@ enum Page {
     Mode,
     Trial { mode: Mode, until: u64 },
     /// With the image for it, or over the running picture.
-    Position { edges: bool },
+    Position { edges: bool, size: bool, trial: Option<Trial> },
     Images,
     Sound,
     Lag,
@@ -65,12 +65,22 @@ enum Page {
     Sure { restart: bool },
 }
 
+/// A size nobody has said OK to: the place before, in which mode, and when it comes back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Trial {
+    before: Place,
+    mode: Mode,
+    until: u64,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Note {
     Volume,
     Status,
     Image,
     Failed,
+    /// Not further in this direction.
+    Limit,
 }
 
 #[derive(Clone, Copy)]
@@ -86,7 +96,7 @@ enum Entry {
 
 const MAIN: [(Entry, &str); 7] = [
     (Entry::Mode, "Mode"),
-    (Entry::Position, "Position"),
+    (Entry::Position, "Geometry"),
     (Entry::Images, "Test images"),
     (Entry::Sound, "Sound"),
     (Entry::Lag, "Lag test"),
@@ -179,12 +189,16 @@ impl Menu {
     /// Call often: what time alone brings.
     pub fn tick(&mut self, now: u64, facts: &Facts) -> Option<Action> {
         self.note.take_if(|(_, until)| now >= *until);
+        if let Page::Position { size: true, .. } = self.page {
+            self.held = None; // every step is a new signal
+        }
         if let Some((button, at)) = self.held.filter(|(_, at)| now >= *at) {
             self.held = Some((button, (at + REPEAT_US.1).max(now)));
             return self.press(button, now, facts);
         }
         match self.page {
             Page::Trial { until, .. } if now >= until => self.leave_trial(facts),
+            Page::Position { trial: Some(Trial { until, .. }), .. } if now >= until => self.leave_size(now),
             Page::Main | Page::Mode | Page::System | Page::Sure { .. } if now >= self.last_key + IDLE_US => {
                 self.page = Page::Closed;
                 None
@@ -216,8 +230,20 @@ impl Menu {
         Some(Action::Revert)
     }
 
+    /// Back to the size before the trial, if there is one.
+    fn leave_size(&mut self, now: u64) -> Option<Action> {
+        let Page::Position { trial, .. } = &mut self.page else { return None };
+        let Trial { before, mode, .. } = trial.take()?;
+        self.settings.set_place(mode, before);
+        self.changed = Some(now);
+        Some(Action::Place)
+    }
+
     /// Ends what the page was doing.
-    fn stop(&mut self) -> Option<Action> {
+    fn stop(&mut self, now: u64) -> Option<Action> {
+        if let Page::Position { trial: Some(_), .. } = self.page {
+            return self.leave_size(now);
+        }
         if let Page::Trial { .. } = self.page {
             return Some(Action::Revert);
         }
@@ -241,7 +267,7 @@ impl Menu {
                 return None;
             }
             Button::Main => {
-                let action = self.stop();
+                let action = self.stop(now);
                 if self.is_open() {
                     self.page = Page::Closed;
                 } else {
@@ -251,7 +277,7 @@ impl Menu {
                 return action;
             }
             Button::Home => {
-                let action = self.stop();
+                let action = self.stop(now);
                 self.open(Page::Details, 0);
                 return action;
             }
@@ -291,28 +317,53 @@ impl Menu {
                 Button::Back => self.leave_trial(facts),
                 _ => None,
             },
-            Page::Position { edges } => {
-                let [x, y] = self.settings.shift(facts.mode);
-                let to = match button {
-                    Button::Left => [x.saturating_sub(1), y],
-                    Button::Right => [x.saturating_add(1), y],
-                    Button::Up => [x, y.saturating_sub(1)],
-                    Button::Down => [x, y.saturating_add(1)],
-                    Button::Digit(0) => [0, 0],
-                    Button::Ok => {
-                        self.page = Page::Position { edges: !edges };
+            Page::Position { edges, size, trial } => {
+                let Mode::Scart(signal) = facts.mode else {
+                    self.main();
+                    return None;
+                };
+                let at = self.settings.place(facts.mode);
+                let to = match (button, size) {
+                    (Button::Left, false) => Some(Place { x: at.x.saturating_sub(1), ..at }),
+                    (Button::Right, false) => Some(Place { x: at.x.saturating_add(1), ..at }),
+                    (Button::Up, false) => Some(Place { y: at.y.saturating_sub(1), ..at }),
+                    (Button::Down, false) => Some(Place { y: at.y.saturating_add(1), ..at }),
+                    (Button::Digit(0), false) => Some(Place { x: 0, y: 0, ..at }),
+                    (Button::Left | Button::Right, true) => signal.stretched(at, true, button == Button::Right),
+                    (Button::Up | Button::Down, true) => signal.stretched(at, false, button == Button::Up),
+                    (Button::Digit(0), true) => Some(Place { wide: 0, high: 0, ..at }),
+                    (Button::Digit(5), _) => {
+                        self.page = Page::Position { edges: !edges, size, trial };
                         return None;
                     }
-                    Button::Back => {
-                        self.main();
+                    (Button::Ok, _) => {
+                        // First it keeps a size, then it changes what the arrows do.
+                        self.page = Page::Position { edges, size: if trial.is_some() { size } else { !size }, trial: None };
                         return None;
+                    }
+                    (Button::Back, _) => {
+                        let action = self.leave_size(now);
+                        if action.is_none() {
+                            self.main();
+                        }
+                        return action;
                     }
                     _ => return None,
                 };
-                self.settings.set_shift(facts.mode, to).then(|| {
-                    self.changed = Some(now);
-                    Action::Place
-                })
+                let Some(to) = to.filter(|to| self.settings.set_place(facts.mode, *to)) else {
+                    self.note = Some((Note::Limit, now + NOTE_US));
+                    return None;
+                };
+                if to == at {
+                    return None;
+                }
+                if size {
+                    let before = trial.map_or(at, |t| t.before);
+                    let trial = (to != before).then_some(Trial { before, mode: facts.mode, until: now + TRIAL_US });
+                    self.page = Page::Position { edges, size, trial };
+                }
+                self.changed = Some(now);
+                Some(Action::Place)
             }
             Page::Images => {
                 let count = Image::ALL.len();
@@ -333,7 +384,7 @@ impl Menu {
                 match (pick, self.row) {
                     (Pick::Back, _) => {
                         self.main();
-                        self.stop()
+                        self.stop(now)
                     }
                     (Pick::Side(up), 0) => self.volume(up, now),
                     (Pick::Row(row), _) if row > 0 => {
@@ -387,7 +438,7 @@ impl Menu {
     fn enter(&mut self, entry: Entry, now: u64, facts: &Facts) {
         match entry {
             Entry::Mode => self.mode_page(facts.mode, facts),
-            Entry::Position => self.open(Page::Position { edges: true }, 0),
+            Entry::Position => self.open(Page::Position { edges: true, size: false, trial: None }, 0),
             Entry::Images => {
                 self.page = Page::Images;
                 self.note = Some((Note::Image, now + NOTE_US));
@@ -457,8 +508,8 @@ impl Menu {
                             None => p.value(y, format_args!("{}x{}", facts.mode.width(), facts.mode.height())),
                         },
                         Entry::Position if facts.mode.is_scart() => {
-                            let [x, dy] = self.settings.shift(facts.mode);
-                            p.value(y, format_args!("{x:+} / {dy:+}"));
+                            let at = self.settings.place(facts.mode);
+                            p.value(y, format_args!("{:+} / {:+}", at.x, at.y));
                         }
                         Entry::Sound if self.muted => p.value(y, format_args!("muted")),
                         Entry::Sound => p.value(y, format_args!("{} %", self.settings.volume)),
@@ -489,7 +540,7 @@ impl Menu {
                 v.text(x + 12, y + 24, WHITE, format_args!("Keep this mode?"));
                 v.text(x + 12, y + 38, DIM, format_args!("OK keep    Back"));
             }
-            Page::Position { edges } => {
+            Page::Position { edges, size, trial } => {
                 if edges {
                     v.image = Some((Image::Edges, 0));
                 }
@@ -498,18 +549,37 @@ impl Menu {
                 let (w, h) = v.size();
                 let (x, y) = ((w - WIDTH) / 2 - 6, h / 2 - 40);
                 v.fill(x + 6, y, WIDTH, 80, PANEL);
-                v.text(x + 12, y + 8, ACCENT, format_args!("POSITION"));
+                v.text(x + 12, y + 8, ACCENT, format_args!("{}", if size { "SIZE" } else { "POSITION" }));
                 let right = x + WIDTH;
-                if facts.mode.is_scart() {
-                    let [dx, dy] = self.settings.shift(facts.mode);
-                    v.text_right(right, y + 8, LIGHT, format_args!("{}", facts.mode.name().unwrap_or("game")));
-                    v.text(x + 12, y + 24, WHITE, format_args!("Across {dx:+}"));
-                    v.text_right(right, y + 24, WHITE, format_args!("Down {dy:+}"));
-                    v.text(x + 12, y + 40, LIGHT, format_args!("Equal steps all round"));
-                    v.text(x + 12, y + 54, DIM, format_args!("Arrows move, 0 resets"));
-                    v.text(x + 12, y + 66, DIM, format_args!("OK {}  Back", if edges { "picture" } else { "edges" }));
+                let line = |v: &mut View, down: i32, colour: u32, text: &str| v.text(x + 12, y + down, colour, format_args!("{text}"));
+                if !facts.mode.is_scart() {
+                    line(&mut v, 24, WHITE, "Only over SCART");
+                    line(&mut v, 66, DIM, "Back");
                 } else {
-                    v.text(x + 12, y + 24, WHITE, format_args!("Only over SCART"));
+                    let at = self.settings.place(facts.mode);
+                    v.text_right(right, y + 8, LIGHT, format_args!("{}", facts.mode.name().unwrap_or("game")));
+                    if size {
+                        let percent = |by: i8| (if by < 0 { '-' } else { '+' }, by.unsigned_abs() / 10, by.unsigned_abs() % 10);
+                        let (sign, whole, tenths) = percent(at.wide);
+                        v.text(x + 12, y + 24, WHITE, format_args!("W {sign}{whole}.{tenths}%"));
+                        let (sign, whole, tenths) = percent(at.high);
+                        v.text_right(right, y + 24, WHITE, format_args!("H {sign}{whole}.{tenths}%"));
+                        line(&mut v, 40, LIGHT, "Make the circle round");
+                        line(&mut v, 54, DIM, "Arrows size, 0 resets");
+                    } else {
+                        v.text(x + 12, y + 24, WHITE, format_args!("Across {:+}", at.x));
+                        v.text_right(right, y + 24, WHITE, format_args!("Down {:+}", at.y));
+                        line(&mut v, 40, LIGHT, "Equal steps all round");
+                        line(&mut v, 54, DIM, "Arrows move, 0 resets");
+                    }
+                    match (trial, size) {
+                        (Some(t), _) => {
+                            let left = t.until.saturating_sub(time).div_ceil(1_000_000).min(TRIAL_US / 1_000_000);
+                            v.text(x + 12, y + 66, ACCENT, format_args!("OK keep  Back old  {left}"));
+                        }
+                        (None, true) => _ = line(&mut v, 66, DIM, "OK move  5 picture"),
+                        (None, false) => _ = line(&mut v, 66, DIM, "OK size  5 picture"),
+                    }
                 }
             }
             Page::Images => v.image = Some((Image::ALL[self.image].0, frame)),
@@ -584,6 +654,7 @@ impl Menu {
                 core::fmt::write(&mut text, format_args!("{} {}", self.image + 1, Image::ALL[self.image].1))
             }
             Note::Image => return,
+            Note::Limit => core::fmt::write(&mut text, format_args!("No further")),
             Note::Failed => core::fmt::write(&mut text, format_args!("That didn't work")),
         };
         let text = core::str::from_utf8(text.bytes()).unwrap_or("");
@@ -704,6 +775,40 @@ mod tests {
 
     use Button::*;
 
+    fn at(x: i8, y: i8) -> Place {
+        Place { x, y, ..Place::default() }
+    }
+
+    #[test]
+    fn a_size_on_trial_goes_back_by_itself() {
+        let (mut m, f) = (menu(), facts("480i60"));
+        press(&mut m, S, &f, &[Main, Digit(2), Right, Ok]);
+        let old = m.settings.place(f.mode);
+        assert_eq!(press(&mut m, S, &f, &[Left]), Some(Action::Place));
+        assert_eq!(press(&mut m, 5 * S, &f, &[Down]), Some(Action::Place));
+        let small = m.settings.place(f.mode);
+        assert!(small.wide < 0 && small.high < 0 && small.x == 1, "{small:?}");
+        assert_eq!(m.tick(19 * S, &f), None);
+        assert_eq!(m.tick(20 * S, &f), Some(Action::Place));
+        assert_eq!((m.settings.place(f.mode), m.tick(21 * S, &f)), (old, None));
+        // Every way out does the same, but for OK, which stays on the page.
+        for (button, stays) in [(Back, false), (Main, false), (Home, false), (Ok, true)] {
+            let mut m = menu();
+            press(&mut m, S, &f, &[Main, Digit(2), Right, Ok, Left, Down]);
+            assert_eq!(press(&mut m, 2 * S, &f, &[button]), (!stays).then_some(Action::Place), "{button:?}");
+            assert_eq!(m.settings.place(f.mode), if stays { small } else { old }, "{button:?}");
+            assert_eq!(m.tick(40 * S, &f), None);
+        }
+        // Held keys don't repeat, and the end is one.
+        m.key(Left, true, 30 * S, &f);
+        assert_eq!(m.tick(31 * S, &f), None);
+        let mut steps = 0;
+        while press(&mut m, 32 * S, &f, &[Left]).is_some() {
+            steps += 1;
+        }
+        assert!((3..30).contains(&steps), "{steps}");
+    }
+
     #[test]
     fn a_mode_on_trial_goes_back_by_itself() {
         let (mut m, f) = (menu(), facts("480i60"));
@@ -736,11 +841,11 @@ mod tests {
         assert_eq!(m.tick(S + 480_000, &f), Some(Action::Place));
         m.key(Right, false, S + 490_000, &f);
         assert_eq!(m.tick(2 * S, &f), None);
-        assert_eq!(m.settings.shift(f.mode), [3, 0]);
+        assert_eq!(m.settings.place(f.mode), at(3, 0));
         assert_eq!(m.unsaved(20 * S), None);
         press(&mut m, 20 * S, &f, &[Back]);
         let saved = m.unsaved(20 * S).unwrap();
-        assert_eq!((saved.number, saved.shift(f.mode)), (1, [3, 0]));
+        assert_eq!((saved.number, saved.place(f.mode)), (1, at(3, 0)));
         assert_eq!(m.unsaved(30 * S), None);
         // As far as the signal allows, not further.
         press(&mut m, 30 * S, &f, &[Digit(2)]);
@@ -748,7 +853,7 @@ mod tests {
             press(&mut m, 30 * S, &f, &[Left]);
         }
         let Mode::Scart(s) = f.mode else { panic!() };
-        let [x, _] = m.settings.shift(f.mode);
+        let x = m.settings.place(f.mode).x;
         assert!(s.shifted(x.into(), 0).is_some() && s.shifted(i16::from(x) - 1, 0).is_none(), "{x}");
     }
 

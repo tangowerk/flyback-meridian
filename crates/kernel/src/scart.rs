@@ -2,12 +2,13 @@
 //! no real interlacing.
 //!
 //! Compositor (HVS) channel 0, which the HDMI port used before, feeds pixel valve 0, and that the DPI block. The pixel
-//! clock is the crystal divided by a whole number: exact, without the jitter of a fractional divider.
+//! clock is the crystal divided by a whole number, for a stretched picture a PLL: exact, without the jitter of a
+//! fractional divider.
 
 use crate::fb::Framebuffer;
 use crate::{PERIPHERALS, clock, display, println, time, uart};
 use core::ptr::{read_volatile, write_volatile};
-use luneo_beam_proto::Scart;
+use luneo_beam_proto::{Signal, split};
 
 const HVS: usize = PERIPHERALS + 0x40_0000;
 /// The top bits choose the channel of HDMI 1.
@@ -58,18 +59,26 @@ pub fn present() -> bool {
     display::port().is_some() && read(DPI + 4) == DPI_ID
 }
 
-/// Shows page 0 of `fb`, which must have the mode's size. HDMI goes dark.
-pub fn start(fb: &Framebuffer, hdmi_valve: usize, t: &Scart) {
+/// Shows page 0 of `fb`, which must have the mode's size. HDMI goes dark. False: the signal isn't what it should be, and
+/// the TV set gets none.
+pub fn start(fb: &Framebuffer, hdmi_valve: usize, t: &Signal) -> bool {
     let h = t.h.map(u32::from);
     let interlaced = t.interlaced as u32;
 
+    for pin in PINS.filter(|&pin| is_dpi(pin)) {
+        function(pin, INPUT);
+    }
     halt();
     write(hdmi_valve + 4, read(hdmi_valve + 4) & !RUNNING);
     time::sleep(20_000); // the frame under way
     write(hdmi_valve, read(hdmi_valve) & !1);
     write(HDMI_1, read(HDMI_1) | NO_CHANNEL);
     write(HDMI_0, read(HDMI_0) & !HDMI_0_CHANNEL_0);
-    clock::start(clock::DPI, clock::Source::Crystal, t.divider as u32);
+    if !t.fast {
+        clock::start(clock::DPI, clock::Source::Crystal, t.divider as u32);
+    } else if !split(t.divider).is_some_and(|by| clock::start_fast(clock::DPI, by)) {
+        return false;
+    }
 
     // One plane without scaling, so the pixels of a game stay as they are: format and size, position, alpha, source size, status, address, status, pitch, end.
     let lines = fb.height as u32;
@@ -99,6 +108,10 @@ pub fn start(fb: &Framebuffer, hdmi_valve: usize, t: &Scart) {
     write(PIXEL_VALVE, control | 1);
     write(CHANNEL, 1 << 31 | h[0] << 16 | lines);
     write(VERTICAL_CONTROL, vertical | RUNNING);
+    if !is_right(t) {
+        halt();
+        return false;
+    }
 
     // An adapter on the UART would drive a pin against us; without it and with the HAT nothing holds the pin high.
     let uart = uart::connected();
@@ -110,10 +123,40 @@ pub fn start(fb: &Framebuffer, hdmi_valve: usize, t: &Scart) {
     for pin in PINS.filter(|p| !uart || !UART_PINS.contains(p)) {
         function(pin, DPI_FUNCTION);
     }
+    true
+}
+
+/// Measures the fields before a TV set gets them: a wrong clock could harm it.
+fn is_right(t: &Signal) -> bool {
+    const ENABLE: usize = PIXEL_VALVE + 0x24;
+    const EVENTS: usize = PIXEL_VALVE + 0x28;
+    const FRONT_PORCH: u32 = 1 << 7;
+    write(ENABLE, FRONT_PORCH);
+    let next = || {
+        write(EVENTS, FRONT_PORCH);
+        let end = time::micros() + 60_000;
+        while read(EVENTS) & FRONT_PORCH == 0 {
+            if time::micros() > end {
+                return None;
+            }
+        }
+        Some(time::micros())
+    };
+    // The first field may be shorter.
+    let (Some(_), Some(from), Some(to)) = (next(), next(), next()) else {
+        println!("no fields");
+        return false;
+    };
+    let want = t.period_ns() / 1000;
+    let right = (to - from).abs_diff(want) <= want / 200;
+    if !right {
+        println!("a field takes {} us, not {want}", to - from);
+    }
+    right
 }
 
 /// Sync and porches. While the output runs: only for the same raster, and best right after a vsync.
-pub fn place(t: &Scart) {
+pub fn place(t: &Signal) {
     let [h, v] = [t.h, t.v].map(|t| t.map(u32::from));
     let (front, sync, back) = (v[1] - v[0], v[2] - v[1], v[3] - v[2]);
     for (register, value) in [
@@ -155,6 +198,10 @@ fn halt() {
     write(DPI, 0);
 }
 
+fn is_dpi(pin: u32) -> bool {
+    read(GPIO + (pin / 10 * 4) as usize) >> (pin % 10 * 3) & 0b111 == DPI_FUNCTION
+}
+
 fn function(pin: u32, function: u32) {
     let (register, shift) = (GPIO + (pin / 10 * 4) as usize, pin % 10 * 3);
     write(register, read(register) & !(0b111 << shift) | function << shift);
@@ -176,6 +223,12 @@ pub fn log_colours() {
         }
     }
     let list: [u32; 17] = core::array::from_fn(|i| read(LIST_MEMORY + (LIST_AT as usize + i) * 4));
+    // The check before a signal gets out has to tell the modes apart.
+    for (name, mode) in luneo_beam_proto::Mode::PRESETS {
+        if let luneo_beam_proto::Mode::Scart(t) = mode && matches!(name, "480i60" | "576i50" | "240p60-384") {
+            println!("is it {name}? {}", is_right(&t.plain()));
+        }
+    }
     println!("colours {:?} of 1000, list {list:x?}", on.map(|c| c as u64 * 1000 / n as u64));
 }
 
@@ -194,7 +247,7 @@ impl Watch {
         Self { field: (0, 0, 0), least: u32::MAX, most: 0, until: 0 }
     }
 
-    pub fn poll(&mut self, two_fields_us: u64) {
+    pub fn poll(&mut self, two_fields_us: u64, vsyncs: u32) {
         let now = time::micros();
         let (start, n, on) = &mut self.field;
         *n += 1;
@@ -208,7 +261,7 @@ impl Watch {
             self.field = (now, 0, 0);
         }
         if now >= self.until {
-            println!("red between {} and {} of 1000", self.least, self.most);
+            println!("red between {} and {} of 1000, vsync {vsyncs} at {now} us", self.least, self.most);
             (self.least, self.most, self.until) = (u32::MAX, 0, now + 2_000_000);
         }
     }

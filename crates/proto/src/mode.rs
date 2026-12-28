@@ -142,25 +142,7 @@ impl Scart {
 
     /// Whether a TV set for 50 and 60 Hz can take it. Others could harm it: the receiver refuses them.
     pub fn is_safe(&self) -> bool {
-        let ([h0, h1, h2, h3], [v0, v1, v2, v3]) = (self.h, self.v);
-        if self.divider < 4 || !(160..=Self::MAX_WIDTH).contains(&h0) || h0 % 2 != 0 || !(128..=288).contains(&v0) {
-            return false;
-        }
-        if !(h0 < h1 && h1 < h2 && h2 < h3 && v0 < v1 && v1 < v2 && v2 < v3) {
-            return false;
-        }
-        let ns = |pixels: u16| pixels as u64 * self.divider as u64 * 1_000_000 / (Self::CRYSTAL_HZ as u64 / 1000);
-        let field_ns = Mode::Scart(*self).period_ns();
-        // Line 15.0 to 16.5 kHz, field 47 to 63 Hz.
-        (60_600..=66_700).contains(&ns(h3))
-            && (15_870_000..=21_280_000).contains(&field_ns)
-            // Sync 4.7 us, blanking 10.7 to 12 us in the standards.
-            && (4_000..=5_500).contains(&ns(h2 - h1))
-            && ns(h3 - h0) >= 9_000
-            && ns(h3 - h2) >= 2_000
-            && (2..=6).contains(&(v2 - v1))
-            && v3 - v0 >= 14
-            && v3 - v2 >= 6
+        self.divider >= 4 && self.plain().is_safe()
     }
 
     /// The signal for a picture of this size and rate (in mHz), as near to the rate as whole lines and pixels allow. More
@@ -170,7 +152,7 @@ impl Scart {
         // Most of a line of 52 us, so that little hides behind the edges.
         const SEEN_NS: u64 = 49_000;
         let interlaced = lines > 288;
-        if width % 2 != 0 || !(160..=Self::MAX_WIDTH).contains(&width) || lines > 576 || (interlaced && lines % 2 != 0) || !(47_000..=63_000).contains(&mhz) {
+        if !width.is_multiple_of(2) || !(160..=Self::MAX_WIDTH).contains(&width) || lines > 576 || (interlaced && !lines.is_multiple_of(2)) || !(47_000..=63_000).contains(&mhz) {
             return None;
         }
         let v0 = if interlaced { lines / 2 } else { lines };

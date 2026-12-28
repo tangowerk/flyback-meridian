@@ -2,7 +2,7 @@
 
 use crate::view::Text;
 use core::fmt::Write;
-use luneo_beam_proto::Mode;
+use luneo_beam_proto::{Mode, Place};
 
 pub const FILE_LEN: usize = 512;
 const TITLE: &str = "luneo-beam settings 1";
@@ -16,13 +16,13 @@ pub struct Settings {
     pub volume: u8,
     /// Name of the mode after power on.
     pub start: Option<&'static str>,
-    /// How far the picture is moved to the right and down, for each preset. `None`: as in a similar one.
-    shift: [Option<[i8; 2]>; PRESETS],
+    /// How the picture is moved and stretched, for each preset. `None`: as in a similar one.
+    places: [Option<Place>; PRESETS],
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { number: 0, volume: 100, start: None, shift: [None; PRESETS] }
+        Self { number: 0, volume: 100, start: None, places: [None; PRESETS] }
     }
 }
 
@@ -46,17 +46,17 @@ fn general(mode: Mode) -> Option<usize> {
 
 impl Settings {
     /// Of the picture in this mode.
-    pub fn shift(&self, mode: Mode) -> [i8; 2] {
-        let of = |i: Option<usize>| i.and_then(|i| self.shift[i]);
+    pub fn place(&self, mode: Mode) -> Place {
+        let of = |i: Option<usize>| i.and_then(|i| self.places[i]);
         of(preset(mode)).or_else(|| mode.is_scart().then(|| of(general(mode))).flatten()).unwrap_or_default()
     }
 
     /// False if a TV set couldn't take the signal any more, or for a mode without a place to choose.
-    pub fn set_shift(&mut self, mode: Mode, shift: [i8; 2]) -> bool {
+    pub fn set_place(&mut self, mode: Mode, place: Place) -> bool {
         let (Mode::Scart(s), Some(i)) = (mode, preset(mode)) else { return false };
-        let ok = s.shifted(shift[0].into(), shift[1].into()).is_some();
+        let ok = s.signal(place).is_some();
         if ok {
-            self.shift[i] = Some(shift);
+            self.places[i] = Some(place);
         }
         ok
     }
@@ -68,9 +68,10 @@ impl Settings {
         if let Some(name) = self.start {
             let _ = writeln!(t, "start {name}");
         }
-        for ((name, _), shift) in Mode::PRESETS.iter().zip(self.shift) {
-            if let Some([x, y]) = shift {
-                let _ = writeln!(t, "shift {name} {x} {y}");
+        for ((name, _), place) in Mode::PRESETS.iter().zip(self.places) {
+            // Kernels before the stretching read only the first two numbers.
+            if let Some(Place { x, y, wide, high }) = place {
+                let _ = writeln!(t, "shift {name} {x} {y} {wide} {high}");
             }
         }
         let sum = sum(t.bytes());
@@ -102,7 +103,8 @@ impl Settings {
                 "shift" => {
                     let name = next();
                     if let (Some(mode), Ok(x), Ok(y)) = (Mode::from_name(name), next().parse(), next().parse()) {
-                        s.set_shift(mode, [x, y]);
+                        let (wide, high) = (next().parse().unwrap_or(0), next().parse().unwrap_or(0));
+                        s.set_place(mode, Place { x, y, wide, high });
                     }
                 }
                 _ => {}
@@ -125,22 +127,30 @@ mod tests {
         Mode::from_name(name).unwrap()
     }
 
+    fn at(x: i8, y: i8) -> Place {
+        Place { x, y, ..Place::default() }
+    }
+
     #[test]
     fn come_back_as_written() {
         let mut s = Settings { number: 4_000_000_000, volume: 35, start: Some("240p60-384"), ..Default::default() };
         for (_, m) in Mode::PRESETS {
-            assert_eq!(s.set_shift(m, [-7, -1]), m.is_scart());
+            assert_eq!(s.set_place(m, Place { x: -7, y: -1, wide: -100, high: -23 }), m.is_scart(), "{m}");
         }
         let file = s.write();
         assert!(std::str::from_utf8(&file).unwrap().contains("\nsum "), "it all fits");
         assert_eq!(Settings::read(&file), Some(s));
         assert_eq!(Settings::read(&Settings::default().write()), Some(Settings::default()));
+        // As written before there was a size.
+        let text = format!("{TITLE}\nnumber 3\nvolume 80\nshift 480i60 2 1\n");
+        let old = format!("{text}sum {:08x}\n", sum(text.as_bytes()));
+        assert_eq!(Settings::read(old.as_bytes()).map(|s| s.place(mode("480i60"))), Some(at(2, 1)));
     }
 
     #[test]
     fn a_damaged_file_is_none() {
         let mut s = Settings::default();
-        s.set_shift(mode("480i60"), [3, 1]);
+        s.set_place(mode("480i60"), at(3, 1));
         let file = s.write();
         for len in [0, 10, 40, 60] {
             assert_eq!(Settings::read(&file[..len]), None);
@@ -157,15 +167,15 @@ mod tests {
     #[test]
     fn games_own_modes_follow_the_general_ones() {
         let mut s = Settings::default();
-        assert!(s.set_shift(mode("240p60"), [5, 1]));
-        assert_eq!(s.shift(mode("384x240@59.63")), [5, 1]);
-        assert_eq!(s.shift(mode("240p60-256")), [5, 1]);
-        assert_eq!(s.shift(mode("480i60")), [0, 0]);
-        assert_eq!(s.shift(Mode::Hdmi480p60), [0, 0]);
+        assert!(s.set_place(mode("240p60"), at(5, 1)));
+        assert_eq!(s.place(mode("384x240@59.63")), at(5, 1));
+        assert_eq!(s.place(mode("240p60-256")), at(5, 1));
+        assert_eq!(s.place(mode("480i60")), at(0, 0));
+        assert_eq!(s.place(Mode::Hdmi480p60), at(0, 0));
         // One of its own from then on.
-        assert!(s.set_shift(mode("240p60-256"), [2, 0]));
-        assert_eq!((s.shift(mode("240p60-256")), s.shift(mode("240p60"))), ([2, 0], [5, 1]));
-        assert!(!s.set_shift(mode("240p60"), [127, 0]));
-        assert_eq!(s.shift(mode("240p60")), [5, 1]);
+        assert!(s.set_place(mode("240p60-256"), at(2, 0)));
+        assert_eq!((s.place(mode("240p60-256")), s.place(mode("240p60"))), (at(2, 0), at(5, 1)));
+        assert!(!s.set_place(mode("240p60"), at(127, 0)));
+        assert_eq!(s.place(mode("240p60")), at(5, 1));
     }
 }

@@ -4,6 +4,7 @@ use crate::audio::Audio;
 use crate::display::Display;
 use crate::fb::PAGES;
 use crate::{global::Global, println, time};
+use luneo_beam_menu::Settings;
 use luneo_beam_proto::{Assembler, BlockInfo, Encoding, Error, MAX_BLOCK, Mode, Packet, PixelFormat, dither, lz4};
 
 /// Blocks in flight at the same time.
@@ -123,6 +124,15 @@ impl Picture {
         }
     }
 
+    /// Moves or stretches the picture. True if the signal started anew, with nothing on the screen.
+    pub fn place(&mut self, places: Settings, display: &mut Display, audio: &mut Audio) -> bool {
+        if display.set_places(places) {
+            return false;
+        }
+        self.start_mode(display.mode(), display, audio);
+        true
+    }
+
     fn set_mode(&mut self, mode: Mode, display: &mut Display, audio: &mut Audio) {
         if mode == display.mode() {
             return;
@@ -130,6 +140,10 @@ impl Picture {
         if display.move_picture(mode) {
             return;
         }
+        self.start_mode(mode, display, audio);
+    }
+
+    fn start_mode(&mut self, mode: Mode, display: &mut Display, audio: &mut Audio) {
         audio.silence();
         let start = time::micros();
         let done = display.set_mode(mode);

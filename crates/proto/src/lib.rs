@@ -13,6 +13,7 @@ pub mod lz4;
 mod mode;
 mod pacer;
 mod packet;
+mod signal;
 
 pub use assemble::{Assembler, Block};
 pub use audio::*;
@@ -20,3 +21,4 @@ pub use dither::dither;
 pub use mode::{Mode, Scart, Timing};
 pub use pacer::{OVERTAKEN, Pacer, RESERVE_US, Start};
 pub use packet::*;
+pub use signal::{Place, Signal, split};

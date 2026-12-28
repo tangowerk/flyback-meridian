@@ -9,7 +9,7 @@ use crate::fb::{COLUMNS, Framebuffer, PAGES};
 use crate::{PERIPHERALS, mailbox, mmu, println, scart, time};
 use core::ptr::{read_volatile, write_volatile};
 use luneo_beam_menu::{Settings, mix};
-use luneo_beam_proto::{Mode, Scart};
+use luneo_beam_proto::{Mode, Signal};
 
 const HVS: usize = PERIPHERALS + 0x40_0000;
 const LISTS: usize = HVS + 0x20;
@@ -84,8 +84,12 @@ pub struct Display {
     presented: usize,
     /// Per page: free again from this vsync on.
     free_from: [u32; PAGES],
-    /// How far each mode is moved.
+    /// How each mode is moved and stretched.
     places: Settings,
+    /// What the TV set gets.
+    signal: Option<Signal>,
+    /// The one from the settings didn't work.
+    refused: bool,
     /// The page over the picture.
     overlay: Option<usize>,
     /// The other one is free from this vsync on.
@@ -108,6 +112,8 @@ impl Display {
             presented: 0,
             free_from: [0; PAGES],
             places: Settings::default(),
+            signal: None,
+            refused: false,
             overlay: None,
             overlay_from: 0,
         };
@@ -131,7 +137,11 @@ impl Display {
         // `find` waited for a vsync just now.
         self.time_ns = time::micros() * 1000;
         // Exact: the display's clock and the CPU's timer come from the same crystal.
-        self.period_ns = mode.period_ns();
+        self.signal = match mode {
+            Mode::Scart(standard) if self.refused => Some(standard.plain()),
+            _ => self.signal(mode),
+        };
+        self.period_ns = self.signal.map_or(mode.period_ns(), |s| s.period_ns());
         (self.shown, self.presented, self.overlay) = (0, 0, None);
     }
 
@@ -148,19 +158,44 @@ impl Display {
         self.seq
     }
 
-    /// Moves the picture to where the settings have it.
-    pub fn set_places(&mut self, places: Settings) {
+    /// Of a picture, interlaced of a field.
+    pub fn period_ns(&self) -> u64 {
+        self.period_ns
+    }
+
+    /// Whether the last start of a signal went back to the standard's.
+    pub fn refused(&self) -> bool {
+        self.refused
+    }
+
+    pub fn line_ns(&self) -> u64 {
+        let t = self.mode.timing();
+        self.signal.map_or(t.h[3] as u64 * 1_000_000 / t.clock_khz as u64, |s| s.line_ns())
+    }
+
+    /// Moves the picture to where the settings have it. False: that needs another signal, so set the mode again.
+    pub fn set_places(&mut self, places: Settings) -> bool {
         self.places = places;
-        if let (Some(signal), true) = (self.signal(self.mode), self.hardware.is_some()) {
-            scart::place(&signal);
+        self.follow()
+    }
+
+    fn follow(&mut self) -> bool {
+        let signal = self.signal(self.mode);
+        if let (Some(new), Some(old)) = (signal, self.signal) {
+            if !new.same_raster(&old) {
+                return false;
+            }
+            if self.hardware.is_some() {
+                scart::place(&new);
+            }
         }
+        self.signal = signal;
+        true
     }
 
     /// The signal of a mode over SCART, with the picture in its place.
-    fn signal(&self, mode: Mode) -> Option<Scart> {
-        let Mode::Scart(signal) = mode else { return None };
-        let [x, y] = self.places.shift(mode);
-        Some(signal.shifted(x.into(), y.into()).unwrap_or(signal))
+    fn signal(&self, mode: Mode) -> Option<Signal> {
+        mode.placed(self.places.place(mode))
     }
 
     /// The page over the picture; `None` after every change of the mode, too.
@@ -200,9 +235,10 @@ impl Display {
         if !old.same_raster(&new) {
             return false;
         }
-        self.mode = mode;
-        if let (Some(signal), true) = (self.signal(mode), self.hardware.is_some()) {
-            scart::place(&signal);
+        let before = core::mem::replace(&mut self.mode, mode);
+        if !self.follow() {
+            self.mode = before;
+            return false;
         }
         true
     }
@@ -228,11 +264,18 @@ impl Display {
             self.fb.line(0, y).fill(0);
         }
         self.fb.show_lines(0, 0, self.fb.height);
-        if let (Some((_, hdmi)), Some(signal), true) = (port(), self.signal(mode), scart) {
+        self.refused = false;
+        if let (Some((_, hdmi)), Some(signal), Mode::Scart(standard), true) = (port(), self.signal(mode), mode, scart) {
             if !self.mode.is_scart() {
                 wait_for_firmware(&self.fb);
             }
-            scart::start(&self.fb, hdmi, &signal);
+            self.refused = !scart::start(&self.fb, hdmi, &signal);
+            if self.refused {
+                println!("not this signal: {signal:?}");
+                if !scart::start(&self.fb, hdmi, &standard.plain()) {
+                    println!("and not the standard's");
+                }
+            }
         }
         self.attach(mode);
         // The count goes on, so that the sender sees no jump back.

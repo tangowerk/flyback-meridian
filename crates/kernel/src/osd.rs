@@ -112,7 +112,7 @@ impl Osd {
         let now = time::micros();
         #[cfg(feature = "test-keys")]
         if display.has_hardware() {
-            self.watch.poll(display.mode().period_ns() * 2 / 1000);
+            self.watch.poll(display.period_ns() * 2 / 1000, display.count());
         }
         let text = |t| core::str::from_utf8(t).unwrap_or("");
         let mut facts = Facts {
@@ -168,7 +168,14 @@ impl Osd {
                     self.gone();
                 }
             }
-            Action::Place => display.set_places(self.menu.settings),
+            Action::Place => {
+                if picture.place(self.menu.settings, display, audio) {
+                    self.gone();
+                    if display.refused() {
+                        self.menu.failed(time::micros());
+                    }
+                }
+            }
             Action::Volume => audio.set_volume(if self.menu.muted { 0 } else { self.menu.settings.volume }),
             Action::Sound(tone) => audio.tone(tone),
             Action::Restart => restart::restart(),
