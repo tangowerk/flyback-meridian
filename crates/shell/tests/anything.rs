@@ -1,0 +1,95 @@
+//! Whatever somebody does, and whenever: nothing falls over, and the focus is always on something.
+mod common;
+
+use common::{Desk, Fake};
+use luneo_beam_home::{Kind, Place};
+use luneo_beam_shell::Button;
+
+#[test]
+fn anything() {
+    const LINES: &[&str] = &[
+        "ls", "ls /games/c64", "ls /c64/states", "cat ~/notes.txt", "volume", "set", "rm -r ~/saves", "rm x", "cp /games ~/g", "mv ~/g ~/h", "run /games/c64/gal", "stop", "go", "clear",
+        "help", "cd /games", "cd ..", "ls | sort | head 2", "hex /c64/memory | from $0400 | head 30", "echo a > ~/x", "cat ~/x >> ~/y", "/c64/video/border = 3", "hex /c64/memory", "\"", "a > ", "= 3",
+    ];
+    const BUTTONS: [Button; 8] = [Button::Up, Button::Down, Button::Left, Button::Right, Button::Ok, Button::Back, Button::PageUp, Button::PageDown];
+    let mut random = 1u64;
+    let mut dice = move |n: usize| {
+        random = random.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (random >> 33) as usize % n
+    };
+    for _ in 0..80 {
+        let mut d = Desk::new(Fake::new(), "/", [1, 20, 40, 80][dice(4)]);
+        for _ in 0..600 {
+            match dice(12) {
+                0 | 1 => d.shell.text(&format!("{}\n", LINES[dice(LINES.len())])),
+                2 => d.shell.text(["ä", "ls ", "/", "\"", "r", "k", " ", "~"][dice(8)]),
+                3 | 4 => d.shell.button(BUTTONS[dice(8)], dice(2) == 0),
+                5 | 6 => {
+                    let usage = 0x28 + dice(0x2C) as u8;
+                    d.shell.key(usage, true);
+                    d.shell.key(usage, false);
+                }
+                7 => d.shell.key(0xE0 + dice(8) as u8, dice(2) == 0),
+                8 => {
+                    let place = Place { block: dice(8), part: dice(3), choice: dice(6) };
+                    if dice(2) == 0 { d.shell.click(place) } else { d.shell.drag(place, dice(200) as i32) }
+                }
+                9 => d.shell.wheel(dice(40) as i32 - 20),
+                10 if d.world.guest.is_some() => d.world.freeze(),
+                _ => (0..dice(200)).for_each(|_| d.turn()),
+            }
+            d.turn();
+            let t = d.shell.transcript();
+            assert!(t.cursor <= t.typing.chars().count());
+            if let Some(f) = t.focus {
+                assert!(f.choice < t.blocks[f.block].parts[f.part].choices(), "{f:?}");
+            }
+        }
+        // In the end it still works. Alt or Ctrl may be held.
+        d.shell.release();
+        d.shell.button(Button::Back, true);
+        d.settle();
+        d.shell.click_line(0);
+        d.shell.key(0xE0, true);
+        d.shell.key(6, true);
+        d.shell.key(6, false);
+        d.shell.key(0xE0, false);
+        d.settle();
+        d.shell.click_line(1000);
+        while !d.shell.transcript().typing.is_empty() {
+            d.press(0x2A);
+        }
+        assert_eq!(d.run("echo there"), "there");
+    }
+}
+
+/// The time of a turn, with much to do. `cargo test --release -p luneo-beam-shell -- --ignored --nocapture time`
+#[test]
+#[ignore]
+fn time_of_a_turn() {
+    let mut w = Fake::new();
+    w.slow = 0;
+    w.put("/home/long", Kind::File, "some words in a line\n".repeat(9000).as_bytes());
+    w.put("/home/empty", Kind::File, &b"\n".repeat(9000));
+    w.put("/games/many", Kind::Folder, b"");
+    for i in 0..3000 {
+        w.put(&format!("/games/many/Game number {i} (1987).d64"), Kind::Game, b"");
+    }
+    let mut d = Desk::new(w, "/home", 80);
+    for line in ["pwd", "cat long", "cat empty", "sort long | tail 3", "grep o long | wc", "ls /games/many", "ls /games/many | grep 9", "ls /games/many | sort | head 3", "cat /games/many/G", "clear"] {
+        d.shell.text(line);
+        (0..30).for_each(|_| d.turn());
+        d.shell.text("\n");
+        let mut longest = std::time::Duration::ZERO;
+        let mut at = 0;
+        for turn in 0..3000 {
+            let start = std::time::Instant::now();
+            d.shell.turn(&mut d.world, 80);
+            let took = start.elapsed();
+            if took > longest {
+                (longest, at) = (took, turn);
+            }
+        }
+        println!("{line}: {longest:?} in turn {at}");
+    }
+}

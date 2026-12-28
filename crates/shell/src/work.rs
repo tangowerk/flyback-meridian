@@ -1,0 +1,227 @@
+//! How commands work: each is a future that is polled once a turn. What it wants of the `World` it leaves at the `Port`, one thing at a
+//! time, and what it has to say goes there, too. A question to the `World` is asked until it is answered, even if the command was
+//! stopped in between.
+
+use crate::{path, text};
+use alloc::{boxed::Box, format, rc::Rc, string::String, vec, vec::Vec};
+use core::{
+    cell::RefCell,
+    future::poll_fn,
+    task::Poll::{self, Pending, Ready},
+};
+use luneo_beam_home::{Answer, Entry, Fault, Item, Kind, Line, Picture, World};
+
+/// What is told to a person when something fails.
+pub type Res<T> = Result<T, String>;
+
+type Ask = Box<dyn FnMut(&mut dyn World) -> bool>;
+
+/// What a thing in an answer stands for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    Path(String, Kind),
+    /// A line to run.
+    Line(String),
+}
+
+pub enum Out {
+    Lines(Vec<Line>),
+    Items { items: Vec<Item>, large: bool, targets: Vec<Target> },
+    Slider(String),
+    /// The answer comes to `Port::answer`.
+    Question { text: String, buttons: Vec<String> },
+    /// Names and the lines they run.
+    Buttons(Vec<(String, String)>),
+    /// Instead of the last one.
+    Status(String),
+    Folder(String),
+    Clear,
+    /// A game was started; the last picture of the one before.
+    Started { title: String, path: String, old: Option<alloc::sync::Arc<Picture>> },
+}
+
+#[derive(Default)]
+pub struct Port {
+    ask: Option<Ask>,
+    pub out: Vec<Out>,
+    pub answer: Option<usize>,
+    /// Files that the line reads, so that it doesn't write into them.
+    pub reads: Vec<String>,
+    /// A file that is only written in part: it goes away if the command ends now.
+    pub unfinished: Option<String>,
+}
+
+impl Port {
+    /// Asks the `World` once.
+    pub fn turn(port: &RefCell<Self>, world: &mut dyn World) {
+        let Some(mut ask) = port.borrow_mut().ask.take() else { return };
+        if !ask(world) {
+            port.borrow_mut().ask = Some(ask);
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Ctx {
+    pub port: Rc<RefCell<Port>>,
+    pub folder: String,
+    pub columns: usize,
+}
+
+/// Lets the main loop have a turn.
+pub async fn pause() {
+    let mut waited = false;
+    poll_fn(|_| if core::mem::replace(&mut waited, true) { Ready(()) } else { Pending }).await
+}
+
+pub fn says(path: &str, fault: &Fault) -> String {
+    format!("{}: {fault}", path::shown(path))
+}
+
+/// A file or a folder and where it is.
+#[derive(Clone, Debug)]
+pub struct Found {
+    pub path: String,
+    pub entry: Entry,
+    /// Instead of its size or age.
+    pub note: Option<String>,
+}
+
+impl Found {
+    pub fn new(path: String, entry: Entry) -> Self {
+        Self { path, entry, note: None }
+    }
+
+    pub fn is_folder(&self) -> bool {
+        self.entry.kind == Kind::Folder
+    }
+}
+
+impl Ctx {
+    pub async fn world<T: 'static>(&self, mut f: impl FnMut(&mut dyn World) -> Poll<T> + 'static) -> T {
+        let slot = Rc::new(RefCell::new(None));
+        let put = slot.clone();
+        let mut ask: Option<Ask> = Some(Box::new(move |w| match f(w) {
+            Ready(value) => {
+                *put.borrow_mut() = Some(value);
+                true
+            }
+            Pending => false,
+        }));
+        poll_fn(move |_| {
+            if let Some(value) = slot.borrow_mut().take() {
+                return Ready(value);
+            }
+            let mut port = self.port.borrow_mut();
+            // Somebody else's question may still be open.
+            if port.ask.is_none() && ask.is_some() {
+                port.ask = ask.take();
+            }
+            Pending
+        })
+        .await
+    }
+
+    /// For what is answered at once.
+    pub async fn now<T: 'static>(&self, mut f: impl FnMut(&mut dyn World) -> T + 'static) -> T {
+        self.world(move |w| Ready(f(w))).await
+    }
+
+    async fn with<T: 'static>(&self, path: &str, f: fn(&mut dyn World, &str) -> Answer<T>) -> Result<T, Fault> {
+        let path = String::from(path);
+        self.world(move |w| f(w, &path)).await
+    }
+
+    pub async fn list(&self, path: &str) -> Res<Vec<Entry>> {
+        self.with(path, |w, p| w.list(p)).await.map_err(|f| says(path, &f))
+    }
+
+    /// `None`: there is nothing of this name.
+    pub async fn look(&self, path: &str) -> Res<Option<Found>> {
+        if path == "/" {
+            let entry = Entry { name: "/".into(), kind: Kind::Folder, size: 0, time: 0, picture: None };
+            return Ok(Some(Found::new(path.into(), entry)));
+        }
+        match self.with(path, |w, p| w.entry(p)).await {
+            Ok(entry) => Ok(Some(Found::new(path::join(path::parent(path), &entry.name), entry))),
+            Err(Fault::NotFound) => Ok(None),
+            Err(f) => Err(says(path, &f)),
+        }
+    }
+
+    pub async fn find(&self, path: &str) -> Res<Found> {
+        self.look(path).await?.ok_or_else(|| says(path, &Fault::NotFound))
+    }
+
+    pub async fn read(&self, path: &str, from: u64, len: usize) -> Res<Vec<u8>> {
+        let (p, mut buffer) = (String::from(path), vec![0; len]);
+        let read = self.world(move |w| {
+            w.read(&p, from, &mut buffer).map_ok(|n| {
+                let mut data = core::mem::take(&mut buffer);
+                data.truncate(n);
+                data
+            })
+        });
+        read.await.map_err(|f| says(path, &f))
+    }
+
+    pub async fn write(&self, path: &str, from: u64, data: Vec<u8>) -> Res<()> {
+        let p = String::from(path);
+        self.world(move |w| w.write(&p, from, &data)).await.map_err(|f| says(path, &f))
+    }
+
+    pub async fn make_folder(&self, path: &str) -> Result<(), Fault> {
+        self.with(path, |w, p| w.make_folder(p)).await
+    }
+
+    pub async fn remove(&self, path: &str) -> Res<()> {
+        self.with(path, |w, p| w.remove(p)).await.map_err(|f| says(path, &f))
+    }
+
+    pub async fn rename(&self, from: &str, to: &str) -> Res<()> {
+        let (a, b) = (String::from(from), String::from(to));
+        self.world(move |w| w.rename(&a, &b)).await.map_err(|f| says(from, &f))
+    }
+
+    pub fn whole(&self, typed: &str) -> String {
+        path::whole(&self.folder, typed)
+    }
+
+    pub fn out(&self, out: Out) {
+        self.port.borrow_mut().out.push(out);
+    }
+
+    pub fn status(&self, words: String) {
+        self.out(Out::Status(words));
+    }
+
+    pub fn unfinished(&self, path: Option<&str>) {
+        self.port.borrow_mut().unfinished = path.map(String::from);
+    }
+
+    /// Waits for a person. Going back or another line ends the command instead.
+    pub async fn ask(&self, text: String, buttons: &[&str]) -> usize {
+        self.port.borrow_mut().answer = None;
+        self.out(Out::Question { text, buttons: buttons.iter().map(|b| String::from(*b)).collect() });
+        poll_fn(|_| self.port.borrow_mut().answer.take().map_or(Pending, Ready)).await
+    }
+}
+
+/// One of the things that go through a pipe.
+#[derive(Clone, Debug)]
+pub enum Thing {
+    /// With the address, if it has one.
+    Row(Line, Option<u64>),
+    Entry(Found),
+    Setting(String, i32),
+}
+
+impl Thing {
+    pub fn text(&self) -> String {
+        match self {
+            Thing::Row(line, _) => text::flat(line),
+            Thing::Entry(f) => f.entry.name.clone(),
+            Thing::Setting(name, value) => format!("{name} = {value}"),
+        }
+    }
+}

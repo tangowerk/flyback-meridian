@@ -1,0 +1,10 @@
+[package]
+name = "luneo-beam-shell"
+description = "The shell of luneo-beam's own system: a line to type on, commands, and answers that stay alive"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+luneo-beam-home = { path = "../beam" }

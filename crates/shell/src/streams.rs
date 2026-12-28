@@ -1,0 +1,641 @@
+//! What runs through a pipe, and what stands in it. Each asks the one before it for more, so whoever has enough ends the whole line.
+
+use crate::{
+    path, text,
+    work::{Ctx, Found, Out, Res, Target, Thing, pause, says},
+};
+use alloc::{boxed::Box, collections::VecDeque, format, string::String, vec, vec::Vec};
+use core::{future::Future, mem::take, pin::Pin};
+use luneo_beam_home::{Fault, Icon, Ink, Item, Kind, Line};
+
+pub enum Batch {
+    Bytes(Vec<u8>),
+    Things(Vec<Thing>),
+}
+
+pub type Step<'a> = Pin<Box<dyn Future<Output = Res<Option<Batch>>> + 'a>>;
+
+/// `None`: that was all. Whoever makes something of nothing lets the main loop have a turn for each batch.
+pub trait Stream {
+    fn next(&mut self) -> Step<'_>;
+
+    /// Goes on at this byte, if it can.
+    fn seek(&mut self, _: u64) -> bool {
+        false
+    }
+
+    /// Goes on at this address, if its lines have some.
+    fn address(&mut self, _: u64) -> bool {
+        false
+    }
+}
+
+pub type Input = Box<dyn Stream>;
+
+/// Bytes of text at a time: every one could be a line of its own.
+const TEXT: usize = 4096;
+/// Longer lines are cut.
+const LONGEST: usize = 1000;
+/// Things at a time.
+const SOME: usize = 256;
+const MOST_TO_SORT: usize = 10_000;
+
+/// What is known at once.
+pub struct Fixed(pub VecDeque<Thing>);
+
+impl Fixed {
+    pub fn of(things: impl IntoIterator<Item = Thing>) -> Input {
+        Box::new(Self(things.into_iter().collect()))
+    }
+
+    pub fn row(line: Line) -> Input {
+        Self::of([Thing::Row(line, None)])
+    }
+}
+
+impl Stream for Fixed {
+    fn next(&mut self) -> Step<'_> {
+        Box::pin(async {
+            pause().await;
+            let some: Vec<Thing> = self.0.drain(..self.0.len().min(SOME)).collect();
+            Ok((!some.is_empty()).then_some(Batch::Things(some)))
+        })
+    }
+}
+
+/// The bytes of files, one after the other.
+pub struct Files {
+    ctx: Ctx,
+    paths: VecDeque<String>,
+    from: u64,
+}
+
+impl Files {
+    pub fn of(ctx: &Ctx, files: Vec<Found>) -> Res<Input> {
+        if let Some(f) = files.iter().find(|f| f.is_folder()) {
+            return Err(says(&f.path, &Fault::IsAFolder));
+        }
+        let paths: VecDeque<String> = files.into_iter().map(|f| f.path).collect();
+        ctx.port.borrow_mut().reads.extend(paths.iter().cloned());
+        Ok(Box::new(Self { ctx: ctx.clone(), paths, from: 0 }))
+    }
+}
+
+impl Stream for Files {
+    fn next(&mut self) -> Step<'_> {
+        Box::pin(async {
+            while let Some(path) = self.paths.front() {
+                let data = self.ctx.read(path, self.from, TEXT).await?;
+                if !data.is_empty() {
+                    self.from += data.len() as u64;
+                    return Ok(Some(Batch::Bytes(data)));
+                }
+                self.paths.pop_front();
+                self.from = 0;
+            }
+            Ok(None)
+        })
+    }
+
+    fn seek(&mut self, at: u64) -> bool {
+        if self.paths.len() == 1 {
+            self.from = at;
+        }
+        self.paths.len() == 1
+    }
+}
+
+/// Makes lines of bytes; everything else passes.
+pub struct Lines {
+    input: Input,
+    rest: Vec<u8>,
+    /// Offers this line instead if it isn't text.
+    or_else: Option<(Ctx, String)>,
+}
+
+impl Lines {
+    pub fn on(input: Input) -> Self {
+        Self { input, rest: Vec::new(), or_else: None }
+    }
+
+    fn cut(&mut self, end: bool) -> Vec<Thing> {
+        let (mut rows, mut from, mut i) = (Vec::new(), 0, 0);
+        let bytes = &self.rest;
+        let row = |b: &[u8]| Thing::Row(if b.is_empty() { vec![] } else { text::line(Ink::Normal, text::decode(b)) }, None);
+        while i < bytes.len() && rows.len() < SOME {
+            // Whether a line feed follows isn't known yet.
+            if bytes[i] == b'\r' && i + 1 == bytes.len() && !end {
+                break;
+            }
+            if matches!(bytes[i], b'\n' | b'\r') {
+                rows.push(row(&bytes[from..i]));
+                i += if bytes[i..].starts_with(b"\r\n") { 2 } else { 1 };
+                from = i;
+            } else if i - from >= LONGEST && bytes[i] & 0xC0 != 0x80 {
+                rows.push(row(&bytes[from..i]));
+                from = i;
+            } else {
+                i += 1;
+            }
+        }
+        if end && from < bytes.len() && rows.len() < SOME {
+            rows.push(row(&bytes[from..]));
+            from = bytes.len();
+        }
+        self.rest.drain(..from);
+        rows
+    }
+}
+
+fn is_binary(bytes: &[u8]) -> bool {
+    let start = &bytes[..bytes.len().min(512)];
+    let odd = start.iter().filter(|b| **b < 32 && !matches!(b, b'\t' | b'\n' | b'\r' | 0x0C | 0x1B)).count();
+    start.contains(&0) || odd * 8 > start.len()
+}
+
+impl Stream for Lines {
+    fn next(&mut self) -> Step<'_> {
+        Box::pin(async {
+            loop {
+                // A piece can have more lines than are made at once.
+                let rows = self.cut(false);
+                if !rows.is_empty() {
+                    pause().await;
+                    return Ok(Some(Batch::Things(rows)));
+                }
+                match self.input.next().await? {
+                    Some(Batch::Bytes(bytes)) => {
+                        // Only the start tells.
+                        if let Some((ctx, line)) = self.or_else.take().filter(|_| is_binary(&bytes)) {
+                            ctx.out(Out::Lines(vec![text::line(Ink::Normal, "This isn't a text.")]));
+                            ctx.out(Out::Buttons(vec![("Show its bytes".into(), line)]));
+                            return Ok(None);
+                        }
+                        self.rest.extend(bytes);
+                    }
+                    Some(things) => return Ok(Some(things)),
+                    None => {
+                        let rows = self.cut(true);
+                        return Ok((!rows.is_empty()).then_some(Batch::Things(rows)));
+                    }
+                }
+            }
+        })
+    }
+}
+
+/// The next things of a pipe, bytes as lines.
+async fn things(input: &mut Lines) -> Res<Option<Vec<Thing>>> {
+    Ok(match input.next().await? {
+        Some(Batch::Things(t)) => Some(t),
+        _ => None,
+    })
+}
+
+pub struct Hex {
+    input: Input,
+    rest: Vec<u8>,
+    at: u64,
+    /// Bytes to leave out.
+    skip: u64,
+    width: usize,
+    /// The numbers of a C64's screen as letters, too.
+    screen_codes: bool,
+}
+
+impl Hex {
+    pub fn on(input: Input, columns: usize, screen_codes: bool) -> Input {
+        let width = if columns >= 74 { 16 } else { 8 };
+        Box::new(Self { input, rest: Vec::new(), at: 0, skip: 0, width, screen_codes })
+    }
+
+    fn row(&self, at: u64, bytes: &[u8]) -> Thing {
+        let mut numbers = String::new();
+        for i in 0..self.width {
+            let gap = if i == 0 { "" } else if i == 8 { "  " } else { " " };
+            numbers += gap;
+            numbers += &bytes.get(i).map_or("  ".into(), |b| format!("{b:02x}"));
+        }
+        let letter = |b: &u8| match *b {
+            1..=26 if self.screen_codes => char::from(b + 64),
+            b @ 32..127 => char::from(b),
+            _ => '.',
+        };
+        let wide = if self.width > 8 { "  " } else { " " };
+        let line = vec![
+            text::span(Ink::Dim, format!("{at:04x}{wide}")),
+            text::span(Ink::Normal, numbers),
+            text::span(Ink::Bright, format!("{wide}{}", bytes.iter().map(letter).collect::<String>())),
+        ];
+        Thing::Row(line, Some(at))
+    }
+}
+
+impl Stream for Hex {
+    fn next(&mut self) -> Step<'_> {
+        Box::pin(async {
+            loop {
+                let mut end = false;
+                match self.input.next().await? {
+                    Some(Batch::Bytes(b)) => self.rest.extend(b),
+                    Some(Batch::Things(t)) => t.iter().for_each(|t| self.rest.extend((t.text() + "\n").bytes())),
+                    None => end = true,
+                }
+                let skipped = self.skip.min(self.rest.len() as u64);
+                self.rest.drain(..skipped as usize);
+                self.skip -= skipped;
+                let whole = if end { self.rest.len() } else { self.rest.len() / self.width * self.width };
+                let rows: Vec<Thing> = self.rest[..whole].chunks(self.width).zip(0..).map(|(b, i)| self.row(self.at + i * self.width as u64, b)).collect();
+                self.rest.drain(..whole);
+                self.at += whole as u64;
+                if end || !rows.is_empty() {
+                    return Ok((!rows.is_empty()).then_some(Batch::Things(rows)));
+                }
+            }
+        })
+    }
+
+    fn address(&mut self, at: u64) -> bool {
+        let at = at / self.width as u64 * self.width as u64;
+        self.at = at;
+        if !self.input.seek(at) {
+            self.skip = at;
+        }
+        true
+    }
+}
+
+pub struct Grep {
+    input: Lines,
+    needle: Vec<char>,
+    without: bool,
+}
+
+impl Grep {
+    pub fn on(input: Input, pattern: &str, without: bool) -> Input {
+        Box::new(Self { input: Lines::on(input), needle: pattern.chars().map(path::low).collect(), without })
+    }
+}
+
+impl Stream for Grep {
+    fn next(&mut self) -> Step<'_> {
+        Box::pin(async {
+            while let Some(some) = things(&mut self.input).await? {
+                let hits = some.into_iter().filter_map(|t| {
+                    let line = match &t {
+                        Thing::Row(line, _) => line.clone(),
+                        t => text::line(Ink::Normal, t.text()),
+                    };
+                    match (text::mark(&line, &self.needle), t, self.without) {
+                        (Some(marked), Thing::Row(_, at), false) => Some(Thing::Row(marked, at)),
+                        (Some(_), t, false) | (None, t, true) => Some(t),
+                        _ => None,
+                    }
+                });
+                let hits: Vec<Thing> = hits.collect();
+                if !hits.is_empty() {
+                    return Ok(Some(Batch::Things(hits)));
+                }
+            }
+            Ok(None)
+        })
+    }
+}
+
+/// From a line (the first one is 1) or an address on.
+pub struct From {
+    input: Lines,
+    first: u64,
+    seen: u64,
+}
+
+impl From {
+    pub fn on(mut input: Input, first: u64) -> Input {
+        let first = if input.address(first) { 0 } else { first };
+        Box::new(Self { input: Lines::on(input), first, seen: 0 })
+    }
+}
+
+impl Stream for From {
+    fn next(&mut self) -> Step<'_> {
+        Box::pin(async {
+            while let Some(mut some) = things(&mut self.input).await? {
+                some.retain(|t| {
+                    self.seen += 1;
+                    match t {
+                        Thing::Row(_, Some(at)) => *at >= self.first,
+                        _ => self.seen >= self.first,
+                    }
+                });
+                if !some.is_empty() {
+                    return Ok(Some(Batch::Things(some)));
+                }
+            }
+            Ok(None)
+        })
+    }
+}
+
+pub struct Head {
+    input: Lines,
+    left: usize,
+}
+
+impl Head {
+    pub fn on(input: Input, n: usize) -> Input {
+        Box::new(Self { input: Lines::on(input), left: n })
+    }
+}
+
+impl Stream for Head {
+    fn next(&mut self) -> Step<'_> {
+        Box::pin(async {
+            if self.left == 0 {
+                return Ok(None);
+            }
+            let Some(mut some) = things(&mut self.input).await? else { return Ok(None) };
+            some.truncate(self.left);
+            self.left -= some.len();
+            Ok(Some(Batch::Things(some)))
+        })
+    }
+}
+
+pub struct Tail {
+    input: Lines,
+    n: usize,
+    last: VecDeque<Thing>,
+}
+
+impl Tail {
+    pub fn on(input: Input, n: usize) -> Input {
+        Box::new(Self { input: Lines::on(input), n: n.min(MOST_TO_SORT), last: VecDeque::new() })
+    }
+}
+
+impl Stream for Tail {
+    fn next(&mut self) -> Step<'_> {
+        Box::pin(async {
+            while let Some(some) = things(&mut self.input).await? {
+                self.last.extend(some);
+                self.last.drain(..self.last.len().saturating_sub(self.n));
+            }
+            Fixed(take(&mut self.last)).next().await.map(|first| {
+                let mut all = match first {
+                    Some(Batch::Things(t)) => t,
+                    _ => return None,
+                };
+                all.append(&mut take(&mut self.last).into());
+                Some(Batch::Things(all))
+            })
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum By {
+    Name,
+    Size,
+    Time,
+}
+
+pub struct Sort {
+    input: Lines,
+    by: By,
+    reverse: bool,
+    sorted: Option<VecDeque<Keyed>>,
+}
+
+type Keyed = ((u64, String), Thing);
+
+impl Sort {
+    pub fn on(input: Input, by: By, reverse: bool) -> Input {
+        Box::new(Self { input: Lines::on(input), by, reverse, sorted: None })
+    }
+
+    fn key(&self, thing: &Thing) -> (u64, String) {
+        let number = match (thing, self.by) {
+            (Thing::Entry(f), By::Size) => f.entry.size,
+            // The newest first.
+            (Thing::Entry(f), By::Time) => u64::MAX - f.entry.time,
+            _ => 0,
+        };
+        (number, thing.text().chars().map(path::low).collect())
+    }
+
+    /// In small steps: runs that are sorted, then two of them into one until there is only one.
+    async fn sort(&mut self) -> Res<VecDeque<Keyed>> {
+        let mut runs: VecDeque<VecDeque<Keyed>> = VecDeque::new();
+        let mut n = 0;
+        while let Some(some) = things(&mut self.input).await? {
+            n += some.len();
+            if n > MOST_TO_SORT {
+                return Err(format!("sort: more than {MOST_TO_SORT} lines"));
+            }
+            let mut some = some.into_iter().peekable();
+            while some.peek().is_some() {
+                let mut run: Vec<Keyed> = some.by_ref().take(SOME).map(|t| (self.key(&t), t)).collect();
+                run.sort_by(|a, b| a.0.cmp(&b.0));
+                runs.push_back(run.into());
+                pause().await;
+            }
+        }
+        let mut moved = 0usize;
+        while runs.len() > 1 {
+            let mut next = VecDeque::new();
+            while let Some(mut a) = runs.pop_front() {
+                let mut b = runs.pop_front().unwrap_or_default();
+                let mut both = VecDeque::with_capacity(a.len() + b.len());
+                while let (Some(x), Some(y)) = (a.front(), b.front()) {
+                    let from = if y.0 < x.0 { &mut b } else { &mut a };
+                    both.extend(from.pop_front());
+                    moved += 1;
+                    if moved.is_multiple_of(500) {
+                        pause().await;
+                    }
+                }
+                both.append(&mut a);
+                both.append(&mut b);
+                next.push_back(both);
+            }
+            runs = next;
+            pause().await;
+        }
+        Ok(runs.pop_front().unwrap_or_default())
+    }
+}
+
+impl Stream for Sort {
+    fn next(&mut self) -> Step<'_> {
+        Box::pin(async {
+            if self.sorted.is_none() {
+                self.sorted = Some(self.sort().await?);
+            }
+            pause().await;
+            let Some(sorted) = &mut self.sorted else { return Ok(None) };
+            let mut next = || if self.reverse { sorted.pop_back() } else { sorted.pop_front() };
+            let some: Vec<Thing> = core::iter::from_fn(&mut next).take(SOME).map(|(_, t)| t).collect();
+            Ok((!some.is_empty()).then_some(Batch::Things(some)))
+        })
+    }
+}
+
+/// How much it was, as one line.
+pub async fn count(mut input: Input) -> Res<Line> {
+    let (mut lines, mut words, mut bytes, mut entries, mut size) = (0, 0, 0, 0, 0);
+    let mut in_word = false;
+    let mut open = false;
+    while let Some(batch) = input.next().await? {
+        match batch {
+            Batch::Bytes(b) => {
+                bytes += b.len();
+                for c in &b {
+                    lines += (*c == b'\n') as usize;
+                    let space = c.is_ascii_whitespace();
+                    words += (!space && !in_word) as usize;
+                    in_word = !space;
+                }
+                // The last line counts without its end, too.
+                open = b.last() != Some(&b'\n');
+            }
+            Batch::Things(things) => {
+                for t in things {
+                    if let Thing::Entry(f) = &t {
+                        entries += 1;
+                        size += f.entry.size;
+                        continue;
+                    }
+                    let text = t.text();
+                    lines += 1;
+                    words += text.split_whitespace().count();
+                    bytes += text.len() + 1;
+                }
+            }
+        }
+    }
+    lines += open as usize;
+    if entries > 0 {
+        let things = if entries == 1 { "1 entry".into() } else { format!("{entries} entries") };
+        return Ok(text::line(Ink::Normal, format!("{things}  {}", text::size(size))));
+    }
+    Ok(text::line(Ink::Normal, format!("{}  {}  {}", text::count(lines, "line"), text::count(words, "word"), text::count(bytes, "byte"))))
+}
+
+/// Lines on the screen before it asks whether to go on.
+const PAGE: usize = 500;
+const MOST_ITEMS: usize = 2000;
+/// More would be a long way to go with a pad.
+const MOST_ICONS: usize = 60;
+
+/// The end of a pipe that is the screen.
+pub async fn show(ctx: &Ctx, input: Input, nothing: &str) -> Res<()> {
+    let name = ctx.port.borrow().reads.last().cloned().unwrap_or_default();
+    let typed = crate::parse::quote(&path::typed(&ctx.folder, &name), false);
+    let mut input = Lines { or_else: Some((ctx.clone(), format!("hex {typed}"))), ..Lines::on(input) };
+    let (mut lines, mut any) = (0, false);
+    let mut entries: Vec<Found> = Vec::new();
+    let (mut now, mut more) = (0, 0);
+    while let Some(some) = things(&mut input).await? {
+        any |= !some.is_empty();
+        let mut rows = Vec::new();
+        for t in some {
+            match t {
+                Thing::Entry(_) if entries.len() == MOST_ITEMS => more += 1,
+                Thing::Entry(mut f) => {
+                    if f.note.is_none() {
+                        f.note = Some(match f.entry.kind {
+                            Kind::Folder => String::new(),
+                            Kind::Value => text::decode(&ctx.read(&f.path, 0, 24).await?).trim().into(),
+                            Kind::State => {
+                                if now == 0 {
+                                    now = ctx.now(|w| w.now()).await;
+                                }
+                                text::age(now, f.entry.time)
+                            }
+                            Kind::File | Kind::Game => text::size(f.entry.size),
+                        });
+                    }
+                    entries.push(f);
+                }
+                Thing::Setting(name, _) => ctx.out(Out::Slider(name)),
+                Thing::Row(line, _) => rows.push(text::clean(line)),
+            }
+        }
+        while !rows.is_empty() {
+            if lines == PAGE {
+                if ctx.ask("There is more.".into(), &["More", "Enough"]).await == 1 {
+                    return Ok(());
+                }
+                lines = 0;
+            }
+            let some: Vec<Line> = rows.drain(..rows.len().min(PAGE - lines)).collect();
+            lines += some.len();
+            ctx.out(Out::Lines(some));
+        }
+    }
+    if !any && !nothing.is_empty() {
+        ctx.out(Out::Lines(vec![text::line(Ink::Dim, nothing)]));
+    }
+    if !entries.is_empty() {
+        let icons = |f: &Found| matches!(f.entry.kind, Kind::Game | Kind::State) || f.entry.picture.is_some();
+        let large = entries.len() <= MOST_ICONS && entries.iter().any(icons);
+        let (items, targets) = entries.into_iter().map(item).unzip();
+        ctx.out(Out::Items { items, large, targets });
+    }
+    if more > 0 {
+        ctx.out(Out::Lines(vec![text::line(Ink::Dim, format!("and {more} more: | grep finds them"))]));
+    }
+    Ok(())
+}
+
+fn item(f: Found) -> (Item, Target) {
+    let icon = match f.entry.kind {
+        Kind::Folder => Icon::Folder,
+        Kind::File => Icon::File,
+        Kind::Game => Icon::Game,
+        Kind::State => Icon::Machine,
+        Kind::Value => Icon::Value,
+    };
+    (Item { name: f.entry.name, note: f.note.unwrap_or_default(), icon, picture: f.entry.picture }, Target::Path(f.path, f.entry.kind))
+}
+
+const PIECE: usize = 8192;
+
+/// The end of a pipe that is a file.
+pub async fn store(ctx: &Ctx, mut input: Input, typed: &str, append: bool) -> Res<()> {
+    let target = ctx.whole(typed);
+    let (path, mut at, value) = match ctx.look(&target).await? {
+        Some(f) if f.is_folder() => return Err(says(&f.path, &Fault::IsAFolder)),
+        Some(f) => (f.path, if append { f.entry.size } else { 0 }, f.entry.kind == Kind::Value),
+        None => (target, 0, false),
+    };
+    if ctx.port.borrow().reads.iter().any(|r| path::same(r, &path)) {
+        return Err(format!("{}: is being read by the same line", path::shown(&path)));
+    }
+    let (mut data, mut any, mut end) = (Vec::new(), false, false);
+    while !end {
+        match input.next().await? {
+            Some(Batch::Bytes(b)) => data.extend(b),
+            Some(Batch::Things(t)) => t.iter().for_each(|t| data.extend((t.text() + "\n").bytes())),
+            None => end = true,
+        }
+        if value {
+            if data.len() > PIECE {
+                return Err(format!("{}: too long for a value", path::shown(&path)));
+            }
+            if end {
+                return ctx.write(&path, 0, text::decode(&data).trim().into()).await;
+            }
+        } else if data.len() >= PIECE || end && (!data.is_empty() || !any && !append) {
+            if !append {
+                ctx.unfinished(Some(&path));
+            }
+            let len = data.len() as u64;
+            ctx.write(&path, at, take(&mut data)).await?;
+            at += len;
+            any = true;
+        }
+    }
+    ctx.unfinished(None);
+    Ok(())
+}

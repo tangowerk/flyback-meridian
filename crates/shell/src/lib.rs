@@ -1,0 +1,721 @@
+//! The shell of luneo-beam's own system: a line to type on, commands, and answers that stay alive. It knows files, guests and settings
+//! only as a `World`, and leaves the drawing to whoever takes its `Transcript`. Nothing here waits: `turn` does a small piece.
+#![no_std]
+#![forbid(unsafe_code)]
+extern crate alloc;
+
+mod answers;
+mod commands;
+mod complete;
+mod edit;
+mod keys;
+mod parse;
+mod path;
+mod streams;
+mod text;
+mod work;
+
+use alloc::{
+    boxed::Box,
+    collections::VecDeque,
+    format,
+    rc::Rc,
+    string::String,
+    sync::Arc,
+    vec,
+    vec::Vec,
+};
+use answers::{Answers, Means};
+use complete::Spot;
+use core::{
+    cell::RefCell,
+    future::Future,
+    pin::Pin,
+    task::{Context, Poll, Waker},
+};
+use edit::Editor;
+use keys::{Held, Key, Keyboard};
+use luneo_beam_home::{Entry, Guest, Ink, Kind, Part, Picture, Place, Transcript, World};
+use work::{Ctx, Port, Res, Target};
+
+pub use keys::{Button, Layout};
+
+type Flow<T> = Pin<Box<dyn Future<Output = T>>>;
+
+struct Job {
+    /// The number of its block.
+    id: u32,
+    flow: Flow<Res<()>>,
+    /// Somebody chose their way here: the focus goes on into the answer.
+    lead: bool,
+}
+
+/// A line that waits for the one before it.
+struct Waiting {
+    line: String,
+    /// The thing that was chosen for it.
+    origin: Option<(u32, Place)>,
+    lead: bool,
+}
+
+/// What can only be done once the `World` is there.
+enum Want {
+    Go,
+    Set(String, i32),
+}
+
+const MOST_WAITING: usize = 8;
+/// Lines for a key.
+const PAGE: usize = 10;
+
+/// Start and folder of a listing for the line, and what it said.
+struct Listing {
+    folder: String,
+    entries: Vec<Entry>,
+}
+
+pub struct Shell {
+    answers: Answers,
+    editor: Editor,
+    keyboard: Keyboard,
+    folder: String,
+    columns: usize,
+    port: Rc<RefCell<Port>>,
+    job: Option<Job>,
+    /// Takes away what a stopped command left.
+    tidy: Option<Flow<()>>,
+    waiting: VecDeque<Waiting>,
+    wants: Vec<Want>,
+    listing: Option<Listing>,
+    looking: Option<Flow<Listing>>,
+    /// Tab waits for the listing; true: backwards.
+    tab: Option<bool>,
+    /// Lines that Tab goes through, and the one that is shown.
+    cycle: Option<(Vec<(String, usize)>, usize)>,
+    /// The line with the hint in it.
+    accept: String,
+    /// Lines a pad goes through, and the one that is shown.
+    offers: Option<(Vec<String>, usize)>,
+    settings: &'static [&'static str],
+    guest: Option<Guest>,
+    /// Of the guest when it was frozen: nobody can ask for it any more once it ended.
+    picture: Option<Arc<Picture>>,
+    last_game: Option<(String, String)>,
+    /// Nobody did anything yet.
+    fresh: bool,
+    greeted: bool,
+    /// The last thing anybody did was to go back.
+    went_back: bool,
+}
+
+impl Shell {
+    /// `folder`: the whole path of the folder to begin in.
+    pub fn new(layout: Layout, folder: &str) -> Self {
+        let mut shell = Self {
+            answers: Answers::default(),
+            editor: Editor::default(),
+            keyboard: Keyboard::new(layout),
+            folder: path::whole("/", folder),
+            columns: 40,
+            port: Rc::default(),
+            job: None,
+            tidy: None,
+            waiting: VecDeque::new(),
+            wants: Vec::new(),
+            listing: None,
+            looking: None,
+            tab: None,
+            cycle: None,
+            accept: String::new(),
+            offers: None,
+            settings: &[],
+            guest: None,
+            picture: None,
+            last_game: None,
+            fresh: true,
+            greeted: false,
+            went_back: false,
+        };
+        shell.sync();
+        shell
+    }
+
+    pub fn transcript(&self) -> &Transcript {
+        &self.answers.transcript
+    }
+
+    pub fn layout(&self) -> Layout {
+        self.keyboard.layout
+    }
+
+    pub fn set_layout(&mut self, layout: Layout) {
+        self.keyboard.layout = layout;
+    }
+
+    /// The whole path of the folder one is in.
+    pub fn folder(&self) -> &str {
+        &self.folder
+    }
+
+    /// A command is at work, or waits for an answer.
+    pub fn is_busy(&self) -> bool {
+        self.job.is_some() || self.tidy.is_some() || !self.waiting.is_empty()
+    }
+
+    /// Microseconds that only grow: before keys and `turn`. Repeats what is held.
+    pub fn time(&mut self, now: u64) {
+        match self.keyboard.time(now) {
+            Some(Held::Usage(usage)) => {
+                for key in self.keyboard.press(usage) {
+                    self.press(key);
+                }
+            }
+            Some(Held::Button(button)) => self.push(button),
+            None => (),
+        }
+    }
+
+    /// A key of a USB keyboard by its usage (page 7; modifiers from 0xE0 on).
+    pub fn key(&mut self, usage: u8, down: bool) {
+        for key in self.keyboard.change(usage, down) {
+            self.press(key);
+        }
+    }
+
+    /// A button of a remote or a pad.
+    pub fn button(&mut self, button: Button, down: bool) {
+        if !down {
+            return self.keyboard.let_go(Held::Button(button));
+        }
+        if !matches!(button, Button::Ok | Button::Back) {
+            self.keyboard.hold(Held::Button(button));
+        }
+        self.push(button);
+    }
+
+    /// Nothing is held any more: somebody else gets the keys now.
+    pub fn release(&mut self) {
+        self.keyboard.release();
+    }
+
+    /// Letters from elsewhere. A line end runs the line.
+    pub fn text(&mut self, text: &str) {
+        for c in text.chars() {
+            self.press(if c == '\n' { Key::Enter } else { Key::Char(c) });
+        }
+    }
+
+    /// Chooses the thing and does what it is there for.
+    pub fn click(&mut self, place: Place) {
+        self.touched();
+        if self.answers.choose(place) {
+            // A slider is moved by `drag`.
+            if !matches!(self.answers.means(place), Some(Means::Setting(_))) {
+                self.ok(place);
+            }
+            self.sync();
+        }
+    }
+
+    /// Into the line, in front of this character.
+    pub fn click_line(&mut self, cursor: usize) {
+        self.touched();
+        self.leave();
+        self.editor.cursor = cursor.min(self.editor.text().chars().count());
+        self.sync();
+    }
+
+    /// Moves a slider to a value.
+    pub fn drag(&mut self, place: Place, value: i32) {
+        self.touched();
+        if self.answers.choose(place) {
+            self.slide(place, value);
+            self.sync();
+        }
+    }
+
+    /// Lines back (more than 0) or on.
+    pub fn wheel(&mut self, lines: i32) {
+        self.touched();
+        // The screen would keep the focus in sight.
+        if !self.answers.is_question() {
+            self.answers.set_focus(None);
+        }
+        self.answers.scroll(lines as isize, self.columns);
+    }
+
+    /// How far the screen really was moved back, if it couldn't go as far as the transcript says.
+    pub fn scrolled(&mut self, back: usize) {
+        if back < self.answers.transcript.back {
+            self.answers.set_back(back);
+        }
+    }
+
+    /// Once per turn of the main loop.
+    pub fn turn(&mut self, world: &mut dyn World, columns: usize) {
+        self.columns = columns.max(1);
+        self.greet(world);
+        self.watch(world);
+        for want in core::mem::take(&mut self.wants) {
+            let failed = match &want {
+                Want::Go => world.go_on().err().map(|f| format!("{f}")),
+                Want::Set(name, value) => world.set(name, *value).err().map(|f| format!("{name}: {f}")),
+            };
+            if let Some(why) = failed {
+                self.answers.say(text::line(Ink::Normal, why));
+            }
+        }
+        Port::turn(&self.port, world);
+        let context = &mut Context::from_waker(Waker::noop());
+        if let Some(job) = &mut self.job {
+            let done = job.flow.as_mut().poll(context);
+            self.publish(world);
+            if let Poll::Ready(result) = done {
+                self.finish(result);
+            }
+        }
+        if let Some(flow) = &mut self.tidy
+            && flow.as_mut().poll(context).is_ready()
+        {
+            self.tidy = None;
+        }
+        if self.job.is_none() && self.tidy.is_none() && let Some(next) = self.waiting.pop_front() {
+            self.start(next);
+        }
+        self.look(context);
+        self.answers.refresh(world);
+        self.answers.bound(self.job.as_ref().map(|j| j.id));
+    }
+
+    fn greet(&mut self, world: &mut dyn World) {
+        if !core::mem::replace(&mut self.greeted, true) {
+            self.settings = world.settings();
+            let words = vec![text::span(Ink::Bright, "Beam. "), text::span(Ink::Dim, "help tells what it can do.")];
+            self.answers.say(words);
+        }
+        // The card may take a moment to be read.
+        if self.fresh && self.last_game.is_none() && self.guest.is_none() {
+            self.last_game = world.last_game();
+            if let Some((title, path)) = &self.last_game {
+                let line = commands::line_for(&self.folder, &Target::Path(path.clone(), Kind::Game));
+                self.answers.offer(vec![(format!("Go on with {title}"), line.unwrap_or_default())]);
+            }
+        }
+    }
+
+    /// Sees when a guest is frozen, goes on or ends.
+    fn watch(&mut self, world: &mut dyn World) {
+        let now = world.guest();
+        let state = |g: &Option<Guest>| g.as_ref().map(|g| (g.frozen, g.title.clone()));
+        if state(&now) == state(&self.guest) {
+            return;
+        }
+        // A command that starts one tells itself.
+        if self.job.is_some() && now.as_ref().is_some_and(|g| !g.frozen) {
+            return;
+        }
+        match &now {
+            Some(g) => {
+                let asked = self.answers.is_question();
+                let place = self.answers.guest(g, || world.guest_picture());
+                if g.frozen {
+                    self.picture = world.guest_picture();
+                    if !asked {
+                        self.answers.set_focus(place);
+                    }
+                }
+                self.last_game = world.last_game().or(self.last_game.take());
+            }
+            None => self.answers.guest_ended(world.guest_picture().or(self.picture.take())),
+        }
+        self.guest = now;
+        self.offers = None;
+    }
+
+    /// Puts what a command said into its block.
+    fn publish(&mut self, world: &mut dyn World) {
+        let Some(id) = self.job.as_ref().map(|j| j.id) else { return };
+        let all = core::mem::take(&mut self.port.borrow_mut().out);
+        for out in all {
+            match out {
+                work::Out::Folder(folder) => {
+                    self.folder = folder;
+                    self.sync();
+                }
+                out => self.answers.publish(id, out, world),
+            }
+        }
+    }
+
+    fn finish(&mut self, result: Res<()>) {
+        let Some(job) = self.job.take() else { return };
+        if let Err(why) = result {
+            self.answers.add_line(job.id, text::line(Ink::Normal, why));
+        }
+        self.answers.finish(job.id, job.lead, self.editor.is_empty());
+        self.clean_up();
+        self.listing = None;
+        self.sync();
+    }
+
+    fn clean_up(&mut self) {
+        let mut port = self.port.borrow_mut();
+        port.out.clear();
+        port.reads.clear();
+        port.answer = None;
+        if let Some(path) = port.unfinished.take() {
+            let ctx = Ctx { port: self.port.clone(), folder: String::new(), columns: 0 };
+            self.tidy = Some(Box::pin(async move {
+                // Nobody is there any more to hear that it failed.
+                let _ = ctx.remove(&path).await;
+            }));
+        }
+    }
+
+    /// Ends the command that is at work.
+    fn stop(&mut self) {
+        self.waiting.clear();
+        if let Some(job) = self.job.take() {
+            self.answers.add_line(job.id, text::line(Ink::Dim, "stopped"));
+            self.answers.finish(job.id, false, false);
+            self.answers.set_focus(None);
+            self.clean_up();
+            self.listing = None;
+        }
+    }
+
+    fn submit(&mut self, line: String, origin: Option<Place>, lead: bool) {
+        let line = String::from(line.trim());
+        if line.is_empty() || self.waiting.len() >= MOST_WAITING {
+            return;
+        }
+        self.editor.remember(&line);
+        self.editor.show("");
+        // Whoever types another line doesn't want to answer.
+        if self.answers.is_question() {
+            self.stop();
+        }
+        let origin = origin.and_then(|p| Some((self.answers.id(p.block)?, p)));
+        self.waiting.push_back(Waiting { line, origin, lead });
+        self.leave();
+        self.sync();
+    }
+
+    fn start(&mut self, next: Waiting) {
+        let id = self.answers.begin(&path::shown(&self.folder), &next.line, next.origin);
+        let ctx = Ctx { port: self.port.clone(), folder: self.folder.clone(), columns: self.columns };
+        self.job = Some(Job { id, flow: Box::pin(commands::run(ctx, next.line)), lead: next.lead });
+    }
+
+    /// Before everything that somebody does.
+    fn touched(&mut self) {
+        (self.fresh, self.went_back, self.tab, self.cycle) = (false, false, None, None);
+    }
+
+    /// Back to the line.
+    fn leave(&mut self) {
+        self.answers.set_focus(None);
+        self.answers.set_back(0);
+    }
+
+    fn press(&mut self, key: Key) {
+        let cycle = self.cycle.take();
+        self.touched();
+        match key {
+            Key::Tab { back } if self.answers.transcript.focus.is_some() => self.answers.next_part(back),
+            Key::Tab { .. } if self.editor.is_empty() => self.answers.enter(),
+            Key::Tab { back } => {
+                self.cycle = cycle;
+                self.complete(back);
+            }
+            Key::Enter => self.enter(false),
+            Key::Escape if self.answers.transcript.focus.is_some() && !self.answers.is_question() => self.leave(),
+            Key::Escape => self.back(),
+            Key::Ctrl('c') if self.job.is_some() => self.stop(),
+            Key::Ctrl('c') => {
+                self.leave();
+                self.editor.show("");
+            }
+            Key::Ctrl('l') => self.answers.clear(self.job.as_ref().map(|j| j.id)),
+            Key::PageUp => self.page(true),
+            Key::PageDown => self.page(false),
+            Key::Up { shift: true } if self.answers.transcript.focus.is_none() => self.answers.enter(),
+            Key::Up { .. } if self.answers.transcript.focus.is_none() => self.editor.older(),
+            Key::Down { .. } if self.answers.transcript.focus.is_none() => self.editor.newer(),
+            Key::Up { .. } => self.answers.up(self.columns),
+            Key::Down { .. } => self.answers.down(self.columns),
+            Key::Left { .. } | Key::Right { .. } if self.answers.transcript.focus.is_some() => self.sideways(matches!(key, Key::Right { .. })),
+            Key::Home | Key::End if self.answers.transcript.focus.is_some() => self.answers.far(key == Key::End),
+            Key::Char(c) if self.editor.is_empty() && self.answers.button_for(c).is_some() => {
+                if let Some(place) = self.answers.button_for(c) {
+                    self.ok(place);
+                }
+            }
+            key => {
+                self.leave();
+                self.edit(key);
+            }
+        }
+        self.sync();
+    }
+
+    fn edit(&mut self, key: Key) {
+        let e = &mut self.editor;
+        match key {
+            Key::Char(c) => e.insert(c),
+            Key::Right { .. } | Key::End | Key::Ctrl('e') if e.at_end() && !self.accept.is_empty() => e.show(&self.accept),
+            Key::Left { word } => e.left(word),
+            Key::Right { word } => e.right(word),
+            Key::Home | Key::Ctrl('a') => e.home(),
+            Key::End | Key::Ctrl('e') => e.end(),
+            Key::Backspace { word } => e.delete(|e| e.left(word)),
+            Key::Delete { word } => e.delete(|e| e.right(word)),
+            Key::Ctrl('w') => e.delete(|e| e.left(true)),
+            Key::Ctrl('u') => e.delete(Editor::home),
+            Key::Ctrl('k') => e.delete(Editor::end),
+            _ => (),
+        }
+    }
+
+    fn push(&mut self, button: Button) {
+        let offers = self.offers.take();
+        let on_line = self.answers.transcript.focus.is_none();
+        let empty = self.editor.is_empty() || offers.is_some();
+        if button == Button::Back {
+            self.cycle = None;
+            self.tab = None;
+            self.fresh = false;
+            self.back();
+            return self.sync();
+        }
+        self.touched();
+        match button {
+            Button::Up if on_line => self.answers.enter(),
+            Button::Up => self.answers.up(self.columns),
+            Button::Down if on_line => (),
+            Button::Down => self.answers.down(self.columns),
+            Button::Left | Button::Right if !on_line => self.sideways(button == Button::Right),
+            Button::Left | Button::Right if empty => self.offer(offers, button == Button::Right),
+            Button::Left => self.editor.left(false),
+            Button::Right => self.edit(Key::Right { word: false }),
+            Button::PageUp => self.page(true),
+            Button::PageDown => self.page(false),
+            Button::Ok | Button::Back => self.enter(true),
+        }
+        self.sync();
+    }
+
+    /// `pad`: without letters an empty line has to do something, too.
+    fn enter(&mut self, pad: bool) {
+        match self.answers.transcript.focus {
+            Some(place) => self.ok(place),
+            None if !self.editor.is_empty() => self.submit(self.editor.text(), None, pad),
+            None if self.answers.is_question() => self.answers.focus_question(),
+            None if pad => self.submit("ls".into(), None, true),
+            None => self.answers.set_back(0),
+        }
+    }
+
+    /// For a pad on an empty line: lines that are worth to be run.
+    fn offer(&mut self, offers: Option<(Vec<String>, usize)>, on: bool) {
+        let (all, at) = match offers {
+            Some((all, at)) => {
+                let n = all.len();
+                (all, if on { at + 1 } else { at + n - 1 } % n)
+            }
+            None => {
+                let mut all: Vec<String> = Vec::new();
+                let frozen = self.guest.as_ref().is_some_and(|g| g.frozen);
+                let last = self.last_game.as_ref().filter(|_| !frozen).and_then(|(_, p)| commands::line_for(&self.folder, &Target::Path(p.clone(), Kind::Game)));
+                let home = commands::line_for(&self.folder, &Target::Path(path::HOME.into(), Kind::Folder));
+                let fixed = [frozen.then(|| "go".into()), last, Some("ls".into()), Some("ls /".into()), home];
+                let recent = self.editor.history().take(5).map(String::from);
+                let settings = self.settings.iter().take(3).map(|s| String::from(*s));
+                for line in fixed.into_iter().flatten().chain(settings).chain(["set".into(), "help".into()]).chain(recent) {
+                    if !all.contains(&line) {
+                        all.push(line);
+                    }
+                }
+                let at = if on { 0 } else { all.len() - 1 };
+                (all, at)
+            }
+        };
+        self.editor.show(&all[at]);
+        self.offers = Some((all, at));
+    }
+
+    fn page(&mut self, up: bool) {
+        if self.answers.transcript.focus.is_some() {
+            for _ in 0..4 {
+                // Not down to the line at once.
+                if up { self.answers.up(self.columns) } else { self.answers.down(self.columns) }
+            }
+        } else {
+            self.answers.scroll(if up { PAGE as isize } else { -(PAGE as isize) }, self.columns);
+        }
+    }
+
+    fn sideways(&mut self, right: bool) {
+        let Some(place) = self.answers.transcript.focus else { return };
+        match self.answers.part(place) {
+            Some(&Part::Slider { value, min, max, .. }) => {
+                let step = ((max.saturating_sub(min)) / 20).max(1);
+                self.slide(place, if right { value.saturating_add(step) } else { value.saturating_sub(step) });
+            }
+            _ => self.answers.sideways(right),
+        }
+    }
+
+    fn slide(&mut self, place: Place, value: i32) {
+        if let Some((name, value)) = self.answers.slide(place, value) {
+            // Only where it ends counts.
+            self.wants.retain(|w| !matches!(w, Want::Set(n, _) if *n == name));
+            self.wants.push(Want::Set(name, value));
+        }
+    }
+
+    /// Does what the thing is there for.
+    fn ok(&mut self, place: Place) {
+        let target = match self.answers.means(place) {
+            Some(Means::Targets(all)) => all.get(place.choice).cloned(),
+            Some(Means::Answer) => {
+                self.answers.answered(place);
+                self.port.borrow_mut().answer = Some(place.choice);
+                return;
+            }
+            Some(Means::Setting(_)) => return self.leave(),
+            Some(Means::Guest { live: true, .. }) => {
+                self.wants.push(Want::Go);
+                return;
+            }
+            Some(Means::Guest { path: Some(path), .. }) => Some(Target::Path(path.clone(), Kind::Game)),
+            _ => None,
+        };
+        match target {
+            Some(Target::Path(path, Kind::Value)) => {
+                self.leave();
+                self.editor.show(&format!("{} = ", parse::quote(&path::typed(&self.folder, &path), false)));
+            }
+            Some(target) => {
+                if let Some(line) = commands::line_for(&self.folder, &target) {
+                    // What is on the line stays there.
+                    let typed = (self.editor.text(), self.editor.cursor);
+                    self.submit(line, Some(place), true);
+                    self.editor.set(&typed.0, typed.1);
+                }
+            }
+            None => (),
+        }
+    }
+
+    /// Out of a question, to the thing one came from, to the line, and there the line away.
+    fn back(&mut self) {
+        let again = core::mem::replace(&mut self.went_back, true);
+        match self.answers.transcript.focus {
+            Some(place) if matches!(self.answers.means(place), Some(Means::Answer)) => self.stop(),
+            Some(place) => match self.answers.origin(place.block) {
+                Some(origin) => self.answers.set_focus(Some(origin)),
+                None => self.leave(),
+            },
+            None if !self.editor.is_empty() => self.editor.show(""),
+            None if self.answers.transcript.back > 0 => self.answers.set_back(0),
+            None if self.answers.is_question() => self.stop(),
+            None if !again => {
+                let last = self.answers.transcript.blocks.len().wrapping_sub(1);
+                if let Some(origin) = self.answers.origin(last) {
+                    self.answers.set_focus(Some(origin));
+                }
+            }
+            None => (),
+        }
+    }
+
+    fn spot(&self) -> Option<Spot> {
+        let before: String = self.editor.text().chars().take(self.editor.cursor).collect();
+        complete::spot(&before)
+    }
+
+    fn entries(&self, spot: &Spot) -> Option<&[Entry]> {
+        let folder = spot.folder(&self.folder);
+        self.listing.as_ref().filter(|l| l.folder == folder).map(|l| &l.entries[..])
+    }
+
+    fn complete(&mut self, back: bool) {
+        if let Some((lines, at)) = &mut self.cycle {
+            let n = lines.len();
+            *at = if back { *at + n - 1 } else { *at + 1 } % n;
+            let (line, cursor) = lines[*at].clone();
+            return self.editor.set(&line, cursor);
+        }
+        let Some(spot) = self.spot() else { return };
+        let Some(entries) = self.entries(&spot) else {
+            self.tab = Some(back);
+            return;
+        };
+        let mut lines = spot.lines(&self.editor.text(), self.editor.cursor, self.settings, entries);
+        if lines.is_empty() {
+            return;
+        }
+        let at = if back { lines.len() - 1 } else { 0 };
+        let (line, cursor) = lines[at].clone();
+        self.editor.set(&line, cursor);
+        match lines.len() {
+            // Nothing else to go through: the next Tab begins anew, in the folder.
+            1 => (),
+            // What they have in common is only a step on the way.
+            n if n > 2 && !back && !line.ends_with([' ', '/']) => {
+                lines.remove(0);
+                self.cycle = Some((lines, n - 2));
+            }
+            _ => self.cycle = Some((lines, at)),
+        }
+    }
+
+    /// Fetches the names that Tab and the hint need.
+    fn look(&mut self, context: &mut Context) {
+        if let Some(flow) = &mut self.looking {
+            if let Poll::Ready(listing) = flow.as_mut().poll(context) {
+                self.looking = None;
+                self.listing = Some(listing);
+                if let Some(back) = self.tab.take() {
+                    // Without names there is nothing more to wait for either.
+                    self.complete(back);
+                    self.tab = None;
+                }
+                self.sync();
+            }
+            return;
+        }
+        if self.job.is_some() || !self.waiting.is_empty() || self.editor.is_empty() || self.answers.transcript.focus.is_some() {
+            return;
+        }
+        let Some(spot) = self.spot().filter(|s| self.tab.is_some() || !s.is_empty()) else { return };
+        if self.entries(&spot).is_none() {
+            let folder = spot.folder(&self.folder);
+            let ctx = Ctx { port: self.port.clone(), folder: String::new(), columns: 0 };
+            self.looking = Some(Box::pin(async move {
+                let entries = ctx.list(&folder).await.unwrap_or_default();
+                Listing { folder, entries }
+            }));
+        }
+    }
+
+    fn hint(&self) -> Option<(String, String)> {
+        let line = self.editor.text();
+        if line.is_empty() || !self.editor.at_end() || self.cycle.is_some() || self.offers.is_some() {
+            return None;
+        }
+        let older = self.editor.history().find_map(|h| path::behind(h, &line).filter(|rest| !rest.is_empty()).map(|rest| (rest.into(), h.into())));
+        older.or_else(|| {
+            let spot = self.spot().filter(|s| !s.is_empty())?;
+            spot.hint(&line, self.settings, self.entries(&spot).unwrap_or(&[]))
+        })
+    }
+
+    /// Tells the transcript about the line.
+    fn sync(&mut self) {
+        let (hint, accept) = self.hint().unwrap_or_default();
+        self.accept = accept;
+        self.answers.line(path::shown(&self.folder), self.editor.text(), self.editor.cursor, hint);
+    }
+}

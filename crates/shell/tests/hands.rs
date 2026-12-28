@@ -1,0 +1,336 @@
+//! Keys, buttons and the mouse.
+mod common;
+
+use common::{Desk, Fake};
+use luneo_beam_home::{Kind, Part, Place, World};
+use luneo_beam_shell::{Button, Layout};
+
+const ENTER: u8 = 0x28;
+const ESCAPE: u8 = 0x29;
+const TAB: u8 = 0x2B;
+const RIGHT: u8 = 0x4F;
+const LEFT: u8 = 0x50;
+const DOWN: u8 = 0x51;
+const UP: u8 = 0x52;
+
+fn typing(d: &Desk) -> &str {
+    &d.shell.transcript().typing
+}
+
+fn many(columns: usize) -> Desk {
+    let mut w = Fake::new();
+    for i in 0..8 {
+        w.put(&format!("/home/saves/{i}"), Kind::State, b"");
+    }
+    let mut d = Desk::new(w, "/home/saves", columns);
+    d.run("ls /games/c64");
+    d.run("ls");
+    d
+}
+
+#[test]
+fn a_fresh_shell() {
+    let mut d = Desk::new(Fake::new(), "/", 40);
+    assert_eq!(d.last(), "Beam. help tells what it can do.");
+    assert_eq!(d.focus(), None);
+    d.press(ENTER);
+    assert_eq!(d.shell.transcript().blocks.len(), 1);
+
+    let mut w = Fake::new();
+    w.last = Some(("Giana Sisters".into(), "/games/c64/Giana Sisters.d64".into()));
+    let mut d = Desk::new(w, "/home", 40);
+    assert_eq!(d.last(), "<Go on with Giana Sisters>");
+    d.press(ENTER);
+    assert!(d.world.on_screen);
+    let typed = d.shell.transcript().blocks.last().unwrap().typed.clone();
+    assert_eq!(typed.as_deref(), Some("run \"/games/c64/Giana Sisters.d64\""));
+
+    // Letters go to the line all the same.
+    let mut w = Fake::new();
+    w.last = Some(("Galaga".into(), "/games/c64/Galaga.d64".into()));
+    let mut d = Desk::new(w, "/home", 40);
+    assert_eq!(d.run("pwd"), "/home");
+    assert!(d.focus().is_none() && !d.world.on_screen);
+}
+
+#[test]
+fn the_card_comes_late() {
+    let mut d = Desk::new(Fake::new(), "/", 40);
+    d.world.last = Some(("Galaga".into(), "/games/c64/Galaga.d64".into()));
+    d.settle();
+    assert_eq!(d.focus().as_deref(), Some("Go on with Galaga"));
+}
+
+#[test]
+fn grids() {
+    // 13 columns for an icon, 19 for a picture: 2 and 4 in a row, and 3 and 6.
+    for (columns, pictures, icons) in [(40, 2, 3), (80, 4, 6)] {
+        let mut d = many(columns);
+        d.push(Button::Up);
+        assert_eq!(d.focus().unwrap(), "0");
+        d.push(Button::Right);
+        d.push(Button::Down);
+        assert_eq!(d.focus().unwrap(), (1 + pictures).to_string());
+        d.push(Button::Left);
+        d.push(Button::Up);
+        assert_eq!(d.focus().unwrap(), "0");
+        d.push(Button::Up);
+        // Into the last row of the answer above.
+        assert_eq!(d.focus().unwrap(), if icons == 3 { "Krakout.d64" } else { "Galaga.d64" });
+        d.push(Button::Down);
+        assert_eq!(d.focus().unwrap(), "0");
+        for _ in 0..8 / pictures {
+            d.push(Button::Down);
+        }
+        assert_eq!(d.focus(), None);
+        d.push(Button::Up);
+        d.press(0x4D);
+        assert_eq!(d.focus().unwrap(), "7");
+        d.push(Button::Right);
+        assert_eq!(d.focus().unwrap(), "7");
+        d.press(ESCAPE);
+        assert_eq!(d.focus(), None);
+    }
+}
+
+#[test]
+fn only_a_pad() {
+    let mut d = Desk::new(Fake::new(), "/", 40);
+    d.push(Button::Ok);
+    assert_eq!(d.focus().as_deref(), Some("games"));
+    d.push(Button::Ok);
+    assert_eq!(d.shell.transcript().blocks.last().unwrap().typed.as_deref(), Some("ls games"));
+    assert_eq!(d.focus().as_deref(), Some("c64"));
+    d.push(Button::Ok);
+    d.push(Button::Right);
+    assert_eq!(d.focus().as_deref(), Some("Giana Sisters.d64"));
+    // Back is up again, to where one was, and in the end to the line.
+    d.push(Button::Back);
+    assert_eq!(d.focus().as_deref(), Some("c64"));
+    d.push(Button::Back);
+    assert_eq!(d.focus().as_deref(), Some("games"));
+    d.push(Button::Back);
+    d.push(Button::Back);
+    assert_eq!(d.focus(), None);
+    // Lines to go through.
+    d.push(Button::Right);
+    assert_eq!(typing(&d), "ls");
+    d.push(Button::Right);
+    d.push(Button::Right);
+    assert_eq!(typing(&d), "ls home");
+    d.push(Button::Right);
+    assert_eq!(typing(&d), "volume");
+    d.push(Button::Ok);
+    assert_eq!(d.focus().as_deref(), Some("volume 65"));
+    d.push(Button::Right);
+    assert_eq!((d.focus().as_deref(), d.world.values["volume"].value), (Some("volume 70"), 70));
+    d.push(Button::Ok);
+    d.push(Button::Left);
+    d.push(Button::Back);
+    assert_eq!(typing(&d), "");
+    // A text goes to the end, and back leads to its file.
+    d.run("ls ~");
+    d.push(Button::Up);
+    d.push(Button::Right);
+    d.push(Button::Ok);
+    assert_eq!((d.last().as_str(), d.focus()), ("Schöne Grüße", None));
+    d.push(Button::Back);
+    assert_eq!(d.focus().as_deref(), Some("Ein Brief.txt"));
+}
+
+#[test]
+fn only_a_keyboard() {
+    let mut d = Desk::new(Fake::new(), "/games", 40);
+    d.run("ls");
+    assert_eq!(d.focus(), None);
+    d.press(UP);
+    assert_eq!(typing(&d), "ls");
+    d.press(DOWN);
+    assert_eq!(typing(&d), "");
+    d.press(TAB);
+    assert_eq!(d.focus().as_deref(), Some("c64"));
+    d.press(ENTER);
+    assert_eq!(d.focus().as_deref(), Some("Galaga.d64"));
+    d.press(RIGHT);
+    d.press(ENTER);
+    assert_eq!(d.world.guest.as_ref().unwrap().title, "Giana Sisters");
+    d.world.freeze();
+    d.settle();
+    d.shell.text("l");
+    assert_eq!((d.focus(), typing(&d)), (None, "l"));
+    // What is on the line stays when something is chosen.
+    d.shell.key(0xE1, true);
+    d.press(UP);
+    d.shell.key(0xE1, false);
+    assert_eq!(d.focus().as_deref(), Some("Giana Sisters"));
+    d.press(ENTER);
+    assert!(d.world.on_screen);
+    assert_eq!(typing(&d), "l");
+    // A value is put on the line.
+    d.world.freeze();
+    d.settle();
+    d.press(ESCAPE);
+    d.press(ESCAPE);
+    d.run("ls /c64/video");
+    d.press(TAB);
+    d.press(ENTER);
+    assert_eq!(typing(&d), "/c64/video/border = ");
+    d.run("5");
+    assert_eq!(d.world.data("/c64/video/border"), "5");
+}
+
+#[test]
+fn completion() {
+    let mut d = Desk::new(Fake::new(), "/games/c64", 40);
+    let mut tab = |line: &str, times: usize| {
+        d.shell.text(line);
+        for _ in 0..times {
+            d.press(TAB);
+        }
+        let typed = typing(&d).to_string();
+        d.press(ESCAPE);
+        typed
+    };
+    assert_eq!(tab("gre", 1), "grep ");
+    assert_eq!(tab("vol", 1), "volume ");
+    assert_eq!(tab("run k", 1), "run Krakout.d64 ");
+    assert_eq!(tab("run ü", 1), "run Überfall.d64 ");
+    assert_eq!(tab("run g", 1), "run Galaga.d64 ");
+    assert_eq!(tab("run g", 2), "run \"Giana Sisters.d64\" ");
+    assert_eq!(tab("run g", 3), "run Galaga.d64 ");
+    assert_eq!(tab("cd ../m", 1), "cd \"../My Songs/");
+    assert_eq!(tab("cd ../l", 1), "cd ../l");
+    assert_eq!(tab("ls /g", 2), "ls /games/c64/");
+    assert_eq!(tab("cat ~/ein", 1), "cat \"~/Ein Brief.txt\" ");
+    assert_eq!(tab("nothing/x", 2), "nothing/x");
+    assert_eq!(d.run("cat \"~/Ein Brief.txt\" "), "Schöne Grüße");
+
+    // The hint, and taking it.
+    d.run("clear");
+    d.shell.text("run gia");
+    d.settle();
+    assert_eq!(d.shell.transcript().hint, "na Sisters.d64");
+    d.press(RIGHT);
+    assert_eq!(typing(&d), "run \"Giana Sisters.d64\"");
+    d.press(ESCAPE);
+    d.shell.text("cat");
+    assert_eq!(d.shell.transcript().hint, " \"~/Ein Brief.txt\"");
+    d.press(LEFT);
+    assert_eq!(d.shell.transcript().hint, "");
+}
+
+#[test]
+fn completion_waits_for_a_command() {
+    let mut d = Desk::new(Fake::new(), "/home", 40);
+    d.world.put("/home/big", Kind::File, &[1; 300_000]);
+    d.shell.text("cp big big2\n");
+    (0..10).for_each(|_| d.turn());
+    d.shell.text("cat no");
+    d.press(TAB);
+    assert_eq!(typing(&d), "cat notes.txt ");
+    assert!(d.world.has("/home/big2"));
+}
+
+#[test]
+fn lines_wait_for_each_other() {
+    let mut d = Desk::new(Fake::new(), "/home", 40);
+    d.shell.text("echo a > x\necho b >> x\ncat x\n");
+    d.settle();
+    assert_eq!(d.last(), "a\nb");
+}
+
+#[test]
+fn a_mouse() {
+    let mut d = Desk::new(Fake::new(), "/games", 40);
+    d.run("ls c64");
+    d.run("volume");
+    let blocks = d.shell.transcript().blocks.len();
+    let slider = Place { block: blocks - 1, part: 0, choice: 0 };
+    for value in [10, 20, 300] {
+        d.shell.drag(slider, value);
+    }
+    d.settle();
+    assert_eq!(d.world.values["volume"].value, 100);
+    d.shell.click(slider);
+    d.settle();
+    assert_eq!(d.focus().as_deref(), Some("volume 100"));
+    d.shell.click(Place { block: blocks - 2, part: 0, choice: 3 });
+    d.settle();
+    assert_eq!(d.world.guest.as_ref().unwrap().title, "Krakout");
+    // Nothing is there.
+    d.shell.click(Place { block: 99, part: 0, choice: 0 });
+    d.shell.click(Place { block: 0, part: 0, choice: 0 });
+    d.shell.drag(Place { block: blocks - 2, part: 0, choice: 1 }, 5);
+    d.settle();
+    d.shell.wheel(3);
+    assert_eq!((d.shell.transcript().back, d.focus()), (3, None));
+    d.shell.wheel(1000);
+    assert!(d.shell.transcript().back < 200);
+    d.shell.scrolled(12);
+    d.shell.wheel(-3);
+    assert_eq!(d.shell.transcript().back, 9);
+    d.shell.text("abc");
+    assert_eq!(d.shell.transcript().back, 0);
+    d.shell.click_line(1);
+    d.shell.text("X");
+    assert_eq!(typing(&d), "aXbc");
+}
+
+#[test]
+fn sliders_show_the_truth() {
+    let mut d = Desk::new(Fake::new(), "/", 40);
+    d.run("volume");
+    d.run("volume = 12");
+    let blocks = &d.shell.transcript().blocks;
+    assert!(matches!(blocks[blocks.len() - 2].parts[..], [Part::Slider { value: 12, .. }]));
+}
+
+#[test]
+fn keys_that_are_held() {
+    let mut d = Desk::new(Fake::new(), "/", 40);
+    d.shell.key(4, true);
+    (0..401).for_each(|_| d.turn());
+    assert_eq!(typing(&d), "aa");
+    (0..36).for_each(|_| d.turn());
+    assert_eq!(typing(&d), "aaa");
+    d.shell.release();
+    (0..500).for_each(|_| d.turn());
+    assert_eq!(typing(&d), "aaa");
+    d.shell.set_layout(Layout::Us);
+    d.press(0x1C);
+    assert_eq!(typing(&d), "aaay");
+}
+
+#[test]
+fn questions_wait_while_one_looks_around() {
+    let mut d = Desk::new(Fake::new(), "/home", 40);
+    d.run("ls");
+    d.run("rm notes.txt");
+    d.push(Button::Up);
+    assert_eq!(d.focus().as_deref(), Some("notes.txt"));
+    d.push(Button::Down);
+    assert_eq!(d.focus().as_deref(), Some("Remove"));
+    // Clearing keeps it.
+    d.shell.key(0xE0, true);
+    d.press(0x0F);
+    d.shell.key(0xE0, false);
+    assert_eq!((d.shell.transcript().blocks.len(), d.focus().as_deref()), (1, Some("Remove")));
+    d.shell.text("r");
+    d.settle();
+    assert!(!d.world.has("/home/notes.txt") && !d.shell.is_busy());
+}
+
+#[test]
+fn a_guest_that_was_there_before() {
+    let mut w = Fake::new();
+    w.slow = 0;
+    assert!(w.start("/games/c64/Galaga.d64").is_ready());
+    w.freeze();
+    let mut d = Desk::new(w, "/", 40);
+    assert_eq!((d.last().as_str(), d.focus().as_deref()), ("(Galaga: frozen / Enter goes on)", Some("Galaga")));
+    // It ends by itself.
+    d.world.guest = None;
+    d.settle();
+    assert_eq!(d.focus().as_deref(), Some("Galaga"));
+    assert!(!d.last().contains("frozen"), "{}", d.last());
+}

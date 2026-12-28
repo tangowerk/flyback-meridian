@@ -284,6 +284,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-shell"
+version = "0.1.0"
+dependencies = [
+ "luneo-beam-home",
+]
+
+[[package]]
 name = "luneo-beam-tool"
 version = "0.1.0"
 dependencies = [
