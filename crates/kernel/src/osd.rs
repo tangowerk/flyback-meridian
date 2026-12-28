@@ -13,6 +13,8 @@ use luneo_beam_menu::{Action, Button, Facts, Menu, Running, Settings, Text, View
 use luneo_beam_proto::{Desk, KeptNames, Mode, Remote, dither};
 use luneo_beam_usb::{Key, Look, Pad, Players, Typed};
 
+/// How long a restart by the keyboard waits for the game.
+const RESET_US: u64 = 1_500_000;
 /// Drawn per turn of the main loop, as in status.rs.
 const LINES: usize = 32;
 /// How often what is shown is looked at again without a key: a second counts down.
@@ -43,6 +45,8 @@ pub struct Keys {
     /// The keys belong to the shell, but for a few.
     shell: Cell<bool>,
     mouse: Cell<Mouse>,
+    /// Ctrl+Alt+Del was pressed.
+    reset: Cell<bool>,
     #[cfg(feature = "test-keys")]
     points: Cell<bool>,
     #[cfg(feature = "test-keys")]
@@ -52,7 +56,7 @@ pub struct Keys {
 impl Keys {
     pub const fn new() -> Self {
         Self {
-            waiting: Cell::new([None; WAITING]), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None), game: Cell::new(false), shell: Cell::new(false), mouse: Cell::new(Mouse { x: 0, y: 0, wheel: 0 }),
+            waiting: Cell::new([None; WAITING]), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None), game: Cell::new(false), shell: Cell::new(false), mouse: Cell::new(Mouse { x: 0, y: 0, wheel: 0 }), reset: Cell::new(false),
             #[cfg(feature = "test-keys")]
             points: Cell::new(false),
             #[cfg(feature = "test-keys")]
@@ -70,6 +74,9 @@ impl Keys {
         };
         if let Some(usage) = typed {
             change(&self.typed, |typed| typed.push(usage, down));
+            if down && change(&self.typed, |typed| typed.is_reset()) {
+                self.reset.set(true);
+            }
         }
         // What the menu has seen going down it must see going up.
         let game = self.game.get() && down;
@@ -200,6 +207,8 @@ pub struct Osd {
     /// Names of the sender's scenes, and whether it is locked.
     scenes: KeptNames,
     locked: bool,
+    /// Ctrl+Alt+Del: the restart comes when the game has its state on the card, but not later than this.
+    reset: Option<u64>,
     /// To be done in the next turn.
     later: Option<Action>,
     /// What a remote or a controller has for the shell.
@@ -217,7 +226,7 @@ impl Osd {
         display.set_places(settings);
         let tv = scart::present() || !display.has_hardware();
         Self {
-            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, later: None, for_shell: Vec::new(), replaced: false, beam: Beam::default(),
+            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: None, later: None, for_shell: Vec::new(), replaced: false, beam: Beam::default(),
             #[cfg(feature = "test-keys")]
             test: Default::default(),
             #[cfg(feature = "test-keys")]
@@ -283,6 +292,17 @@ impl Osd {
                 self.menu.tell(format_args!("State {n} not saved: card full or locked?"), now);
             }
             None => {}
+        }
+        if keys.reset.take() && self.reset.is_none() {
+            println!("restart by Ctrl+Alt+Del");
+            self.play.end();
+            self.reset = Some(now + RESET_US);
+        }
+        if self.reset.is_some_and(|end| self.play.is_over() || now > end) {
+            if let Some(settings) = self.menu.unsaved_now() {
+                let _ = card::save(&settings);
+            }
+            self.later = Some(Action::Restart);
         }
         self.act_later(audio, shelf);
         self.play(keys, sender, display, picture, audio, shelf);

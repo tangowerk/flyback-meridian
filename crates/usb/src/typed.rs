@@ -60,11 +60,25 @@ impl Typed {
     pub fn is_held(&self, usage: u8) -> bool {
         is_set(&self.held, usage)
     }
+
+    /// Ctrl, Alt and Del together, of either side and the keypad too.
+    pub fn is_reset(&self) -> bool {
+        [[0xE0, 0xE4], [0xE2, 0xE6], [0x4C, 0x63]].iter().all(|two| two.iter().any(|&k| self.is_held(k)))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn three_keys_reset() {
+        let mut typed = Typed::NONE;
+        for (usage, down, reset) in [(0xE0, true, false), (0x4C, true, false), (0xE6, true, true), (0x4C, false, false), (0x63, true, true), (0xE0, false, false)] {
+            typed.push(usage, down);
+            assert_eq!(typed.is_reset(), reset);
+        }
+    }
 
     fn take(typed: &mut Typed) -> Vec<(u8, bool)> {
         let mut all = Vec::new();

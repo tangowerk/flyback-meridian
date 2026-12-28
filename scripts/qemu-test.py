@@ -1105,6 +1105,9 @@ def shell(again, qmp_path, wait, port):
     press("m9")
     assert wait("mode 480p60", 2), "not frozen by the menu"
     time.sleep(1)
+    # As on a PC, from anywhere; the game keeps its state.
+    press("=4c+e0+e2")
+    assert wait("restart by Ctrl+Alt+Del") and wait("luneo-beam 0", 2, timeout=20), "no restart"
 
 
 def test_shell():

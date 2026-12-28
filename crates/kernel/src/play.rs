@@ -523,6 +523,11 @@ impl Play {
         }
     }
 
+    /// Nothing runs, not even its end.
+    pub fn is_over(&self) -> bool {
+        matches!(self.stage, Stage::Idle)
+    }
+
     pub fn swap_ports(&mut self) {
         self.hands.swapped ^= true;
     }

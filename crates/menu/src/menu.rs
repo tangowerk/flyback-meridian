@@ -277,6 +277,11 @@ impl Menu {
         Some(self.settings)
     }
 
+    /// The same at once: the device is about to restart.
+    pub fn unsaved_now(&mut self) -> Option<Settings> {
+        self.unsaved(u64::MAX)
+    }
+
     /// The mode to try didn't work; the one before is back.
     pub fn failed(&mut self, now: u64) {
         if let Page::Trial { .. } = self.page {
