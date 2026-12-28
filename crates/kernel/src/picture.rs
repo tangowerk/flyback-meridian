@@ -97,6 +97,11 @@ impl Picture {
         self.pages[page] = EMPTY;
     }
 
+    /// The mode the sender wants.
+    pub fn asked(&self) -> Option<Mode> {
+        self.asked
+    }
+
     pub fn page(&self, page: usize) -> Page {
         self.pages[page]
     }
@@ -170,7 +175,7 @@ impl Picture {
                 audio.push(&a);
                 return Some(a.session);
             }
-            Ok(Packet::SetMode(_) | Packet::Audio(_)) => {
+            Ok(Packet::SetMode(_) | Packet::Audio(_) | Packet::Desk(_)) => {
                 self.stats.foreign += 1;
                 return None;
             }

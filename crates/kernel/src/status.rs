@@ -4,7 +4,7 @@
 use crate::{audio::Audio, card, display::Display, mailbox, picture::Picture, time};
 use core::fmt::{self, Write};
 use luneo_beam_intro::{Info, Panel, Scene};
-use luneo_beam_proto::{PORT, dither};
+use luneo_beam_proto::{Mode, PORT, dither};
 use smoltcp::wire::Ipv4Address;
 
 /// In the network too.
@@ -21,8 +21,8 @@ pub struct Status {
     from: u64,
     refresh: u64,
     info: Info,
-    /// The page being drawn: page, next line, frame.
-    drawing: Option<(usize, usize, u32)>,
+    /// The page being drawn: page, next line, frame, and the mode it is for.
+    drawing: Option<(usize, usize, u32, Mode)>,
     /// Drawn since `take_frames`.
     frames: u32,
     last_sender: Option<Ipv4Address>,
@@ -87,13 +87,15 @@ impl Status {
             let _ = write(&mut self.info.panel, self.last_sender, display, now / 1_000_000, build, mbit, address);
             audio.music(true);
         }
-        self.drawing = display.free_page().map(|page| (page, 0, seq));
+        self.drawing = display.free_page().map(|page| (page, 0, seq, display.mode()));
     }
 
     /// Call in every turn of the main loop: draws the next lines.
     pub fn poll(&mut self, display: &mut Display, picture: &mut Picture, audio: &Audio) {
-        let Some((page, first, frame)) = self.drawing else { return };
         let (width, height, mode) = (display.fb.width, display.fb.height, display.mode());
+        // The menu may have changed the mode since: the page is another one then, perhaps a smaller.
+        self.drawing.take_if(|d| d.3 != mode);
+        let Some((page, first, frame, _)) = self.drawing else { return };
         let lines = LINES.min(height - first);
         let scene = Scene::new(&self.info, (width, height), frame, audio.levels());
         for y in first..first + lines {
@@ -105,7 +107,7 @@ impl Status {
             }
         }
         display.fb.show_lines(page, first, lines);
-        self.drawing = Some((page, first + lines, frame));
+        self.drawing = Some((page, first + lines, frame, mode));
         if first + lines == height {
             self.drawing = None;
             self.frames += 1;

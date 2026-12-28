@@ -2,10 +2,13 @@
 
 use crate::view::Text;
 use core::fmt::Write;
-use luneo_beam_proto::{Mode, Place};
+use luneo_beam_proto::{Mode, Place, Shape};
 
-pub const FILE_LEN: usize = 512;
+/// Two halves with a sum each. Kernels from before the shapes read only the first.
+pub const FILE_LEN: usize = 2 * HALF;
+pub const HALF: usize = 512;
 const TITLE: &str = "luneo-beam settings 1";
+const SHAPES: &str = "luneo-beam shapes 1";
 const PRESETS: usize = Mode::PRESETS.len();
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,19 +21,25 @@ pub struct Settings {
     pub start: Option<&'static str>,
     /// How the picture is moved and stretched, for each preset. `None`: as in a similar one.
     places: [Option<Place>; PRESETS],
+    /// The used part of the picture and its bends, for each preset. Computed by the sender.
+    shapes: [Option<Shape>; PRESETS],
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { number: 0, volume: 100, start: None, places: [None; PRESETS] }
+        Self { number: 0, volume: 100, start: None, places: [None; PRESETS], shapes: [None; PRESETS] }
     }
+}
+
+/// The preset with this signal, wherever the picture is.
+fn own(mode: Mode) -> Option<usize> {
+    let Mode::Scart(s) = mode else { return None };
+    Mode::PRESETS.iter().position(|(_, m)| matches!(m, Mode::Scart(p) if p.same_raster(&s)))
 }
 
 /// The preset whose place a mode has: itself, or for the signals made for single games the general one of that kind.
 fn preset(mode: Mode) -> Option<usize> {
-    let Mode::Scart(s) = mode else { return None };
-    let own = Mode::PRESETS.iter().position(|(_, m)| matches!(m, Mode::Scart(p) if p.same_raster(&s)));
-    own.or_else(|| general(mode))
+    own(mode).or_else(|| mode.is_scart().then(|| general(mode)).flatten())
 }
 
 fn general(mode: Mode) -> Option<usize> {
@@ -61,8 +70,19 @@ impl Settings {
         ok
     }
 
+    /// Of the picture in this mode, if one was set. A game's own mode has none: its pixels stay whole.
+    pub fn shape(&self, mode: Mode) -> Option<Shape> {
+        own(mode).and_then(|i| self.shapes[i])
+    }
+
+    /// False for a mode without a shape.
+    pub fn set_shape(&mut self, mode: Mode, shape: Shape) -> bool {
+        let place = own(mode).map(|i| &mut self.shapes[i]);
+        place.map(|p| *p = Some(shape.limited((mode.width(), mode.height())))).is_some()
+    }
+
     pub fn write(&self) -> [u8; FILE_LEN] {
-        let mut t = Text::<FILE_LEN>::new();
+        let mut t = Text::<HALF>::new();
         // Never fails: what doesn't fit is cut off, and all together does fit.
         let _ = writeln!(t, "{TITLE}\nnumber {}\nvolume {}", self.number, self.volume);
         if let Some(name) = self.start {
@@ -74,23 +94,49 @@ impl Settings {
                 let _ = writeln!(t, "shift {name} {x} {y} {wide} {high}");
             }
         }
-        let sum = sum(t.bytes());
-        let _ = writeln!(t, "sum {sum:08x}");
         let mut out = [b'\n'; FILE_LEN];
-        out[..t.bytes().len()].copy_from_slice(t.bytes());
+        close(t, &mut out[..HALF]);
+        let mut t = Text::<HALF>::new();
+        let _ = writeln!(t, "{SHAPES}\nnumber {}", self.number);
+        for ((name, _), shape) in Mode::PRESETS.iter().zip(self.shapes) {
+            if let Some(Shape { left, right, top, bottom, pincushion, trapezoid, slant, bow }) = shape {
+                let _ = writeln!(t, "shape {name} {left} {right} {top} {bottom} {pincushion} {trapezoid} {slant} {bow}");
+            }
+        }
+        close(t, &mut out[HALF..]);
         out
     }
 
     /// `None` if the file was cut off or isn't one of ours. Lines that a later version added are left out.
     pub fn read(data: &[u8]) -> Option<Self> {
-        let text = core::str::from_utf8(data).ok()?;
-        let end = text.rfind("sum ")?;
-        let want = u32::from_str_radix(text[end..].strip_prefix("sum ")?.trim_ascii_end(), 16).ok()?;
-        if want != sum(&data[..end]) || text.lines().next() != Some(TITLE) {
-            return None;
+        let (first, second) = data.split_at_checked(HALF).unwrap_or((data, &[]));
+        let mut s = Self::read_first(first)?;
+        // Without a second half it is from before the shapes; with a wrong one, the power went between the two.
+        if !second.is_empty() {
+            let mut lines = checked(second, SHAPES)?;
+            if lines.next()?.strip_prefix("number ")?.parse() != Ok(s.number) {
+                return None;
+            }
+            lines.for_each(|line| _ = s.read_shape(line));
         }
+        Some(s)
+    }
+
+    fn read_shape(&mut self, line: &str) -> Option<()> {
+        let (name, values) = line.strip_prefix("shape ")?.split_once(' ')?;
+        let mut v = values.split(' ').map(|v| v.parse::<i16>().unwrap_or(0));
+        let mut next = || v.next().unwrap_or(0);
+        let sides = [next(), next(), next(), next()].map(|v| v.clamp(0, 255) as u8);
+        let bends = [next(), next(), next(), next()].map(|v| v.clamp(-127, 127) as i8);
+        let [left, right, top, bottom] = sides;
+        let [pincushion, trapezoid, slant, bow] = bends;
+        self.set_shape(Mode::from_name(name)?, Shape { left, right, top, bottom, pincushion, trapezoid, slant, bow });
+        Some(())
+    }
+
+    fn read_first(data: &[u8]) -> Option<Self> {
         let mut s = Self::default();
-        for line in text[..end].lines().skip(1) {
+        for line in checked(data, TITLE)? {
             let mut words = line.split(' ');
             let mut next = || words.next().unwrap_or("");
             match next() {
@@ -112,6 +158,22 @@ impl Settings {
         }
         Some(s)
     }
+}
+
+/// Adds the sum to a half.
+fn close(mut t: Text<HALF>, out: &mut [u8]) {
+    let sum = sum(t.bytes());
+    let _ = writeln!(t, "sum {sum:08x}");
+    out[..t.bytes().len()].copy_from_slice(t.bytes());
+}
+
+/// The lines of a half between its title and its sum.
+fn checked<'a>(data: &'a [u8], title: &str) -> Option<core::str::Lines<'a>> {
+    let text = core::str::from_utf8(data).ok()?;
+    let end = text.rfind("sum ")?;
+    let want = u32::from_str_radix(text[end..].strip_prefix("sum ")?.trim_ascii_end(), 16).ok()?;
+    let mut lines = text[..end].lines();
+    (want == sum(&data[..end]) && lines.next() == Some(title)).then_some(lines)
 }
 
 /// CRC-32.
@@ -136,9 +198,13 @@ mod tests {
         let mut s = Settings { number: 4_000_000_000, volume: 35, start: Some("240p60-384"), ..Default::default() };
         for (_, m) in Mode::PRESETS {
             assert_eq!(s.set_place(m, Place { x: -7, y: -1, wide: -100, high: -23 }), m.is_scart(), "{m}");
+            let shape = Shape { left: 255, right: 100, top: 255, bottom: 255, pincushion: -80, trapezoid: -80, slant: -80, bow: -80 };
+            assert_eq!(s.set_shape(m, shape), m.is_scart(), "{m}");
         }
         let file = s.write();
-        assert!(std::str::from_utf8(&file).unwrap().contains("\nsum "), "it all fits");
+        assert!(file.chunks(HALF).all(|half| std::str::from_utf8(half).unwrap().contains("\nsum ")), "it all fits");
+        // An older kernel reads the first half, a new one the file of an older kernel.
+        assert_eq!(Settings::read(&file[..HALF]).map(|r| (r.number, r.volume, r.shape(mode("480i60")))), Some((s.number, 35, None)));
         assert_eq!(Settings::read(&file), Some(s));
         assert_eq!(Settings::read(&Settings::default().write()), Some(Settings::default()));
         // As written before there was a size.
@@ -151,7 +217,12 @@ mod tests {
     fn a_damaged_file_is_none() {
         let mut s = Settings::default();
         s.set_place(mode("480i60"), at(3, 1));
+        s.set_shape(mode("480i60"), Shape { left: 58, ..Shape::default() });
         let file = s.write();
+        // The power went after the first half.
+        let mut newer = Settings { number: 2, ..s }.write();
+        newer[HALF..].copy_from_slice(&file[HALF..]);
+        assert_eq!(Settings::read(&newer), None);
         for len in [0, 10, 40, 60] {
             assert_eq!(Settings::read(&file[..len]), None);
         }
@@ -161,7 +232,17 @@ mod tests {
             bad[at] ^= 1;
             assert_eq!(Settings::read(&bad), None, "{at}");
         }
-        assert_eq!(Settings::read(&[0xFF; 512]), None);
+        assert_eq!(Settings::read(&[0xFF; FILE_LEN]), None);
+    }
+
+    #[test]
+    fn only_presets_have_a_shape() {
+        let (mut s, shape) = (Settings::default(), Shape { left: 58, bow: -3, ..Shape::default() });
+        assert!(s.set_shape(mode("240p60"), shape));
+        assert!(!s.set_shape(mode("384x240@59.63"), shape) && !s.set_shape(Mode::Hdmi480p60, shape));
+        assert_eq!((s.shape(mode("240p60")), s.shape(mode("384x240@59.63")), s.shape(mode("240p60-256"))), (Some(shape), None, None));
+        let Mode::Scart(moved) = mode("240p60") else { panic!() };
+        assert_eq!(s.shape(Mode::Scart(moved.shifted(3, 1).unwrap())), Some(shape));
     }
 
     #[test]

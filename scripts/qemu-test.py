@@ -12,6 +12,7 @@ import random
 import re
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -440,8 +441,76 @@ def menu(qmp_path, wait, port):
     press("m")
     assert wait("mode 480p60 after", 3), "the sender's mode doesn't come back"
     assert sender.wait() == 0
-    press("m7", "2", "2")
+    press("m8", "2", "2")
     assert wait("luneo-beam 0", 2, timeout=20), "no restart"
+
+
+def remote(_, wait, port):
+    """What a sender hears of the remote: its shape is taken over once, a scene is called once."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    header = lambda kind: b"LB" + bytes([0, kind]) + b"\x07\0\0\0"
+    # 480i60, as mode.rs has it.
+    mode = bytes([4, 4, 1, 0]) + struct.pack("<8H", 720, 739, 801, 858, 240, 244, 247, 262)
+    names = [b"Games", b"", b"Music"] + [b""] * 6
+
+    def desk(locked, shape):
+        flags = (1 if shape else 0) | (2 if locked else 0)
+        body = b"".join(bytes([len(n)]) + n for n in names)
+        return header(5) + bytes([flags, 0, 0, 0]) + struct.pack("<4B4b", *(shape or [0] * 8)) + body
+
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.settimeout(1)
+        s.connect(("127.0.0.1", port))
+
+        def report(locked=False, shape=(58, 0, 16, 20, 0, 0, 0, -3), seconds=0.5):
+            """The last report after sending for a while: shape, scene, calls."""
+            end, last = time.monotonic() + seconds, None
+            while time.monotonic() < end or last is None:
+                s.send(header(3) + mode)
+                s.send(desk(locked, shape))
+                for _ in range(5):
+                    try:
+                        p = s.recv(2000)
+                    except TimeoutError:
+                        break
+                    if len(p) == 76 and p[44:64] == mode:
+                        last = (struct.unpack("<4B4b", p[68:]) if p[64] & 1 else None, p[65], p[66])
+            return last
+
+        assert report(shape=None) == (None, 0, 0)
+        assert report() == ((58, 0, 16, 20, 0, 0, 0, -3), 0, 0), "shape not taken over"
+        assert report(shape=(9, 9, 9, 9, 0, 0, 0, 0))[0][0] == 58, "taken over twice"
+        press("3")
+        assert report()[1:] == (3, 1), "scene not called"
+        press("2")
+        assert report()[1:] == (3, 1), "a scene without a name was called"
+        report(locked=True)
+        press("3")
+        assert report(locked=True)[1:] == (3, 1), "a scene was called while locked"
+        def saved(what):
+            for _ in range(16):
+                report()  # stays the sender
+                if wait(f"{what} saved", timeout=0.1):
+                    return
+            raise AssertionError(f"{what} not saved")
+
+        saved("settings 1")
+        # On the page with the image nothing changes at the sender until it is left.
+        press("m3", "rr")
+        assert report()[0][0] == 58
+        press("bb")
+        assert report()[0][0] == 60
+        saved("settings 2")
+
+
+def test_remote():
+    card = ROOT / "target/remote-card.img"
+    make_card(card)
+    log = run("remote", "keys", "ready", remote, ("-drive", f"if=sd,format=raw,file={card}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log
+    text = subprocess.run(["mtype", "-i", f"{card}@@1048576", "::BEAM-A.CFG"], check=True, stdout=subprocess.PIPE, text=True).stdout
+    assert "\nshape 480i60 60 0 16 20 0 0 0 -3\n" in text, text
 
 
 def test_menu():
@@ -506,7 +575,7 @@ def test_fault():
     reload_after_fault()
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_remote)
 
 with concurrent.futures.ThreadPoolExecutor() as pool:
     tests = [pool.submit(test) for test in TESTS if not sys.argv[1:] or test.__name__.removeprefix("test_") in sys.argv[1:]]

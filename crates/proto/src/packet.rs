@@ -1,6 +1,6 @@
 //! Packet layouts. Every packet starts with magic "LB", version, type and the session id.
 
-use crate::{Mode, Scart};
+use crate::{Mode, Scart, Shape};
 
 pub const MAGIC: [u8; 2] = *b"LB";
 pub const VERSION: u8 = 0;
@@ -10,7 +10,9 @@ pub const PORT: u16 = 24198;
 pub const MAX_PACKET: usize = 1472;
 pub const HEADER: usize = 8;
 pub const LINES_HEADER: usize = HEADER + 20;
-pub const VSYNC_LEN: usize = HEADER + 36 + MODE;
+/// Receivers from before they had a remote end here.
+const VSYNC_SHORT: usize = HEADER + 36 + MODE;
+pub const VSYNC_LEN: usize = VSYNC_SHORT + 4 + Shape::LEN;
 pub const SET_MODE_LEN: usize = HEADER + MODE;
 /// A mode: number (4: SCART), then for SCART the divider, 1 if interlaced, a zero byte, and the timing.
 const MODE: usize = 20;
@@ -23,11 +25,21 @@ const TYPE_LINES: u8 = 1;
 const TYPE_VSYNC: u8 = 2;
 const TYPE_SET_MODE: u8 = 3;
 const TYPE_AUDIO: u8 = 4;
+const TYPE_DESK: u8 = 5;
+
+/// Scenes, one for each digit of a remote but 0.
+pub const SCENES: usize = 9;
+/// Letters in the name of a scene.
+pub const SCENE_NAME: usize = 24;
+const DESK_NAMES: usize = HEADER + 4 + Shape::LEN;
+pub const MAX_DESK: usize = DESK_NAMES + SCENES * (1 + SCENE_NAME);
 
 pub const AUDIO_HEADER: usize = HEADER + 8;
 /// Samples in the largest audio packet.
 pub const MAX_AUDIO: usize = (MAX_PACKET - AUDIO_HEADER) / 4;
 
+const FLAG_SHAPE: u8 = 1;
+const FLAG_LOCKED: u8 = 2;
 const FLAG_AUDIO: u8 = 1;
 const FLAG_LOWER_FIELD: u8 = 2;
 const FLAG_ODD_FIELD: u8 = 1;
@@ -117,6 +129,72 @@ pub struct Vsync {
     pub ready_us: u32,
     /// While a stream plays.
     pub audio: Option<AudioReport>,
+    /// `None` from a receiver that knows nothing of it.
+    pub remote: Option<Remote>,
+}
+
+/// What was set and pressed at the receiver. In every report, so that none gets lost.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Remote {
+    /// Of the picture in this mode; `None`: nobody has set one.
+    pub shape: Option<Shape>,
+    /// The scene last called, 1 to 9, 0: none since the start; and how many were, wrapping.
+    pub scene: u8,
+    pub calls: u8,
+}
+
+impl Remote {
+    /// The scene that was called since the report `before`.
+    pub fn called_since(&self, before: &Self) -> Option<u8> {
+        (self.calls != before.calls && (1..=SCENES as u8).contains(&self.scene)).then_some(self.scene)
+    }
+}
+
+/// Sender to receiver, now and then: what the receiver shows of the desktop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Desk<'a> {
+    pub session: u32,
+    /// Scenes do nothing now.
+    pub locked: bool,
+    /// For a receiver that has none of its own in the mode the sender asked for.
+    pub shape: Option<Shape>,
+    pub scenes: SceneNames<'a>,
+}
+
+/// Nine names, printable ASCII, empty: not set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SceneNames<'a>([&'a str; SCENES]);
+
+/// The same with letters of its own, for a receiver to keep.
+#[derive(Clone, Copy)]
+pub struct KeptNames([([u8; SCENE_NAME], u8); SCENES]);
+
+impl KeptNames {
+    pub const NONE: Self = Self([([0; SCENE_NAME], 0); SCENES]);
+
+    pub fn keep(&mut self, names: &SceneNames) {
+        for ((letters, len), name) in self.0.iter_mut().zip(names.0) {
+            let n = name.len().min(SCENE_NAME);
+            letters[..n].copy_from_slice(&name.as_bytes()[..n]);
+            *len = n as u8;
+        }
+    }
+
+    pub fn names(&self) -> SceneNames<'_> {
+        SceneNames(core::array::from_fn(|i| core::str::from_utf8(&self.0[i].0[..self.0[i].1 as usize]).unwrap_or("")))
+    }
+}
+
+impl<'a> SceneNames<'a> {
+    /// Other letters become question marks when written, and long names are cut off.
+    pub fn new(names: [&'a str; SCENES]) -> Self {
+        Self(names)
+    }
+
+    /// Of scene 1 to 9.
+    pub fn get(&self, number: u8) -> &'a str {
+        (number as usize).checked_sub(1).and_then(|i| self.0.get(i)).copied().unwrap_or("")
+    }
 }
 
 /// What comes out of the receiver at the vsync. The receiver plays in its own clock, the display's: the sender keeps
@@ -155,6 +233,7 @@ pub enum Packet<'a> {
     Vsync(Vsync),
     SetMode(SetMode),
     Audio(Audio<'a>),
+    Desk(Desk<'a>),
 }
 
 impl<'a> Packet<'a> {
@@ -172,7 +251,7 @@ impl<'a> Packet<'a> {
         match p[3] {
             TYPE_LINES => parse_lines(session, p).map(Packet::Lines),
             TYPE_VSYNC => {
-                if p.len() < VSYNC_LEN {
+                if p.len() < VSYNC_SHORT {
                     return Err(Error::Size);
                 }
                 // The pacer divides by the period.
@@ -191,6 +270,7 @@ impl<'a> Packet<'a> {
                     ready_us: u32_at(p, 32),
                     audio: (p[30] & FLAG_AUDIO != 0)
                         .then(|| AudioReport { position: u32_at(p, 36), missing: u32_at(p, 40) }),
+                    remote: (p.len() >= VSYNC_LEN).then(|| Remote { shape: shape_at(p, VSYNC_SHORT), scene: p[VSYNC_SHORT + 1], calls: p[VSYNC_SHORT + 2] }),
                 }))
             }
             TYPE_SET_MODE => {
@@ -206,9 +286,25 @@ impl<'a> Packet<'a> {
                 }
                 Ok(Packet::Audio(Audio { session, position: u32_at(p, 8), lead: u16_at(p, 12), data }))
             }
+            TYPE_DESK => parse_desk(session, p).map(Packet::Desk),
             t => Err(Error::Type(t)),
         }
     }
+}
+
+fn parse_desk(session: u32, p: &[u8]) -> Result<Desk<'_>, Error> {
+    let mut rest = p.get(DESK_NAMES..).ok_or(Error::Size)?;
+    let mut names = [""; SCENES];
+    for name in &mut names {
+        let (&len, after) = rest.split_first().ok_or(Error::Size)?;
+        let text = after.get(..len as usize).ok_or(Error::Size)?;
+        if text.len() > SCENE_NAME || !text.iter().all(|b| (b' '..=b'~').contains(b)) {
+            return Err(Error::Field);
+        }
+        *name = core::str::from_utf8(text).map_err(|_| Error::Field)?;
+        rest = &after[len as usize..];
+    }
+    Ok(Desk { session, locked: p[HEADER] & FLAG_LOCKED != 0, shape: shape_at(p, HEADER), scenes: SceneNames(names) })
 }
 
 fn parse_lines(session: u32, p: &[u8]) -> Result<Lines<'_>, Error> {
@@ -285,6 +381,9 @@ impl Vsync {
         put(out, 36, &audio.position.to_le_bytes());
         put(out, 40, &audio.missing.to_le_bytes());
         put_mode(out, 44, self.mode);
+        let remote = self.remote.unwrap_or_default();
+        put_shape(out, VSYNC_SHORT, remote.shape);
+        put(out, VSYNC_SHORT + 1, &[remote.scene, remote.calls, 0]);
         Ok(VSYNC_LEN)
     }
 }
@@ -311,6 +410,27 @@ impl SetMode {
     }
 }
 
+impl Desk<'_> {
+    pub fn write(&self, out: &mut [u8]) -> Result<usize, Error> {
+        let out = out.get_mut(..MAX_DESK).ok_or(Error::Size)?;
+        out.fill(0);
+        header(out, TYPE_DESK, self.session);
+        put_shape(out, HEADER, self.shape);
+        out[HEADER] |= if self.locked { FLAG_LOCKED } else { 0 };
+        let mut at = DESK_NAMES;
+        for name in self.scenes.0 {
+            let start = at + 1;
+            at = start;
+            for c in name.chars().take(SCENE_NAME) {
+                out[at] = if (' '..='~').contains(&c) { c as u8 } else { b'?' };
+                at += 1;
+            }
+            out[start - 1] = (at - start) as u8;
+        }
+        Ok(at)
+    }
+}
+
 /// Cuts an encoded block into its fragments. `info.len` is taken from `encoded`.
 pub fn fragments(info: BlockInfo, encoded: &[u8]) -> impl Iterator<Item = Lines<'_>> {
     let info = BlockInfo { len: encoded.len() as u32, ..info };
@@ -326,6 +446,16 @@ fn header(out: &mut [u8], kind: u8, session: u32) {
 
 fn put(out: &mut [u8], at: usize, bytes: &[u8]) {
     out[at..at + bytes.len()].copy_from_slice(bytes);
+}
+
+/// A byte of flags, three others, and the shape.
+fn put_shape(out: &mut [u8], at: usize, shape: Option<Shape>) {
+    out[at] = if shape.is_some() { FLAG_SHAPE } else { 0 };
+    put(out, at + 4, &shape.unwrap_or_default().to_bytes());
+}
+
+fn shape_at(p: &[u8], at: usize) -> Option<Shape> {
+    (p[at] & FLAG_SHAPE != 0).then(|| Shape::from_bytes(core::array::from_fn(|i| p[at + 4 + i])))
 }
 
 fn put_mode(out: &mut [u8], at: usize, mode: Mode) {

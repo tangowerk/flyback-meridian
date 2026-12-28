@@ -105,6 +105,12 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                             continue;
                         }
                         let packet = Packet::parse(data);
+                        if let Ok(Packet::Desk(desk)) = &packet {
+                            if only == Some(desk.session) {
+                                osd.desk(desk, picture.asked(), time::micros());
+                            }
+                            continue;
+                        }
                         let sound = matches!(packet, Ok(Packet::Audio(_)));
                         if sound {
                             osd.sound();
@@ -149,6 +155,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                     lower_field: vsync.lower_field,
                     ready_us,
                     audio: audio.report(),
+                    remote: Some(osd.remote(display.mode())),
                 };
                 let mut packet = [0; VSYNC_LEN];
                 if report.write(&mut packet).is_ok() {

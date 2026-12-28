@@ -60,16 +60,19 @@ fn lines(p: &[u8]) -> Lines<'_> {
 
 #[test]
 fn vsync_layout_and_round_trip() {
-    let v = Vsync { session: 7, seq: 9, time_us: 0x0102_0304_0506_0708, period_ns: 16_683_333, shown_frame: 41, missing_lines: 3, mode: Mode::Hdmi720p50, lower_field: true, ready_us: 5000, audio: Some(AudioReport { position: 77, missing: 2 }) };
+    let v = Vsync { session: 7, seq: 9, time_us: 0x0102_0304_0506_0708, period_ns: 16_683_333, shown_frame: 41, missing_lines: 3, mode: Mode::Hdmi720p50, lower_field: true, ready_us: 5000, audio: Some(AudioReport { position: 77, missing: 2 }), remote: Some(Remote { shape: Some(Shape { left: 58, bow: -3, ..Shape::default() }), scene: 3, calls: 200 }) };
     let mut p = [0xff; VSYNC_LEN];
-    assert_eq!(v.write(&mut p), Ok(64));
+    assert_eq!(v.write(&mut p), Ok(76));
     assert_eq!(p[..12], [b'L', b'B', 0, 2, 7, 0, 0, 0, 9, 0, 0, 0]);
     assert_eq!(p[12..20], [8, 7, 6, 5, 4, 3, 2, 1]);
     assert_eq!(Packet::parse(&p), Ok(Packet::Vsync(v)));
     assert_eq!(p[28..32], [3, 0, 3, 0]);
-    assert_eq!(p[44..], [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(p[44..64], [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     assert_eq!(p[36..44], [77, 0, 0, 0, 2, 0, 0, 0]);
-    let silent = Vsync { audio: None, ..v };
+    assert_eq!(p[64..], [1, 3, 200, 0, 58, 0, 0, 0, 0, 0, 0, 253]);
+    // As a receiver sends it that has no remote.
+    assert_eq!(Packet::parse(&p[..64]), Ok(Packet::Vsync(Vsync { remote: None, ..v })));
+    let silent = Vsync { audio: None, remote: Some(Remote::default()), ..v };
     let mut q = [0xff; VSYNC_LEN];
     silent.write(&mut q).unwrap();
     assert_eq!(Packet::parse(&q), Ok(Packet::Vsync(silent)));
@@ -189,7 +192,7 @@ fn pace(period_ns: u32, work: usize, spread: usize, lost_percent: usize, hiccup:
         }
         let v = Vsync {
             session: 1, seq, time_us: at as u64, period_ns, shown_frame: 0, missing_lines: 0,
-            mode: Mode::Hdmi480p60, lower_field: false, ready_us, audio: None,
+            mode: Mode::Hdmi480p60, lower_field: false, ready_us, audio: None, remote: None,
         };
         let arrival = local(at) + 100 + rng.below(60) as u64 + if rng.below(50) == 0 { 700 } else { 0 };
         if rng.below(100) >= lost_percent {
@@ -244,7 +247,7 @@ fn pace_app_for(app: impl Fn(u32) -> u32, frames: u32) -> (u32, u32) {
         let at = seq as u64 * period;
         let v = Vsync {
             session: 1, seq, time_us: at, period_ns: 16_641_000, shown_frame: 0, missing_lines: 0, mode: Mode::Hdmi480p60,
-            lower_field: false, ready_us: ready, audio: None,
+            lower_field: false, ready_us: ready, audio: None, remote: None,
         };
         pacer.report(&v, at);
         let start = pacer.next(at).unwrap();
@@ -288,7 +291,7 @@ fn pacer_is_silent_with_the_receiver() {
     assert_eq!(p.next(0), None);
     let v = Vsync {
         session: 1, seq: u32::MAX, time_us: 77, period_ns: 20_000_000, shown_frame: 0, missing_lines: 0, mode: Mode::Hdmi480p60,
-        lower_field: false, ready_us: 0, audio: None,
+        lower_field: false, ready_us: 0, audio: None, remote: None,
     };
     p.report(&v, 1_000_000);
     assert_eq!(p.next(1_000_000), Some(Start { at_us: 1_000_000, seq: u32::MAX }));
@@ -302,7 +305,7 @@ fn pacer_follows_a_receiver_that_started_again() {
     let mut p = Pacer::new(RESERVE_US);
     let mut v = Vsync {
         session: 1, seq: 30_000, time_us: 500_000_000, period_ns: 20_000_000, shown_frame: 9, missing_lines: 0, mode: Mode::Hdmi480p60,
-        lower_field: false, ready_us: 0, audio: None,
+        lower_field: false, ready_us: 0, audio: None, remote: None,
     };
     p.report(&v, 1_000_000);
     // Overtaken: changes nothing.
@@ -590,4 +593,39 @@ fn full_scale_square_waves_stay_stable() {
     let quiet: Vec<_> = (0..100).flat_map(|_| m.push([0; 2])).collect();
     let mean = quiet.iter().map(|q| q[0] as f64).sum::<f64>() / quiet.len() as f64;
     assert!((mean - 312.5).abs() < 0.05 && quiet.iter().all(|q| (308..=317).contains(&q[0])), "{mean}");
+}
+
+#[test]
+fn desk_round_trip() {
+    let names = ["Games", "", "A name of 24 letters now", "", "~", "", "", "", "Off"];
+    let desk = Desk { session: 5, locked: true, shape: Some(Shape { top: 16, slant: -1, ..Shape::default() }), scenes: SceneNames::new(names) };
+    let mut p = [0xff; MAX_DESK];
+    let n = desk.write(&mut p).unwrap();
+    assert_eq!(Packet::parse(&p[..n]), Ok(Packet::Desk(desk)));
+    assert_eq!((desk.scenes.get(3), desk.scenes.get(0), desk.scenes.get(10)), (names[2], "", ""));
+    let mut kept = KeptNames::NONE;
+    kept.keep(&desk.scenes);
+    assert_eq!(kept.names(), desk.scenes);
+    for len in 0..n {
+        assert!(Packet::parse(&p[..len]).is_err(), "{len}");
+    }
+    // Other letters and long names are made to fit.
+    let odd = Desk { locked: false, shape: None, scenes: SceneNames::new(["Müsik"; SCENES].map(|n| n)), ..desk };
+    let n = odd.write(&mut p).unwrap();
+    let Ok(Packet::Desk(d)) = Packet::parse(&p[..n]) else { panic!() };
+    assert_eq!((d.scenes.get(9), d.locked, d.shape), ("M?sik", false, None));
+    let long = Desk { scenes: SceneNames::new(["0123456789012345678901234567"; SCENES]), ..desk };
+    let n = long.write(&mut p).unwrap();
+    let Ok(Packet::Desk(d)) = Packet::parse(&p[..n]) else { panic!() };
+    assert_eq!((n, d.scenes.get(1).len()), (MAX_DESK, SCENE_NAME));
+}
+
+#[test]
+fn a_scene_is_called_once() {
+    let r = |scene, calls| Remote { shape: None, scene, calls };
+    assert_eq!(r(3, 1).called_since(&r(0, 0)), Some(3));
+    assert_eq!(r(3, 1).called_since(&r(3, 1)), None);
+    assert_eq!(r(3, 0).called_since(&r(3, 255)), Some(3));
+    // The receiver started again.
+    assert_eq!(r(0, 0).called_since(&r(3, 9)), None);
 }

@@ -1,7 +1,7 @@
 //! Writes the pages of the menu as pictures: render DIR [MODE]
 
 use luneo_beam_menu::{Button, Facts, Menu, Settings};
-use luneo_beam_proto::Mode;
+use luneo_beam_proto::{Mode, SceneNames};
 use std::io::Write;
 
 fn main() {
@@ -11,13 +11,13 @@ fn main() {
     let size @ (w, h) = (mode.width(), mode.height());
     let details = "Mode\t576i50\nRate\t50.00 Hz\nLines\t15.625 kHz\nAddress\t192.0.2.7\nLink\t1000 Mbit/s\nSender\t192.0.2.1\nFrames\t50/s, 0 torn\n\
                    Lost\t0 packets\nSound\t0 missing\nLoop\t2.2 ms\nRemote\t1915:1025\nKernel\t2026-12-28 01:15\nRunning\t0d 01:02:03 52 C";
-    let facts = Facts { mode, tv: true, sender: true, status: "576i50 50.00 Hz, 50/s, 0 lost", details };
+    let facts = Facts { mode, tv: true, sender: true, status: "576i50 50.00 Hz, 50/s, 0 lost", details, scenes: SceneNames::new(["Games", "", "", "", "", "", "", "", ""]), locked: false };
     use Button::*;
     let pages: &[(&str, &[Button])] = &[
         ("main", &[Main, Down]), ("mode", &[Main, Ok]), ("trial", &[Main, Ok, Digit(2)]), ("position", &[Main, Digit(2), Right, Right, Up]),
-        ("card", &[Main, Digit(3)]), ("bars", &[Main, Digit(3), Ok]), ("grid", &[Main, Digit(3), Digit(3)]), ("greys", &[Main, Digit(3), Digit(4)]),
-        ("lines", &[Main, Digit(3), Digit(5)]), ("motion", &[Main, Digit(3), Left, Left]), ("size", &[Main, Digit(2), Ok, Left, Down]), ("edges", &[Main, Digit(3), Left]), ("sound", &[Main, Digit(4), Digit(4)]), ("lag", &[Main, Digit(5), Ok]),
-        ("details", &[Home]), ("system", &[Main, Digit(7)]), ("sure", &[Main, Digit(7), Digit(3)]), ("volume", &[VolumeDown, VolumeDown]), ("status", &[Status]),
+        ("shape", &[Main, Digit(3), Right, Right, Right, Down, Down, Down, Down, Right, Right, Right, Right, Right, Right, Right, Right]), ("scene", &[Digit(1)]), ("card", &[Main, Digit(4)]), ("bars", &[Main, Digit(4), Ok]), ("grid", &[Main, Digit(4), Digit(3)]), ("greys", &[Main, Digit(4), Digit(4)]),
+        ("lines", &[Main, Digit(4), Digit(5)]), ("motion", &[Main, Digit(4), Left, Left]), ("size", &[Main, Digit(2), Ok, Left, Down]), ("edges", &[Main, Digit(4), Left]), ("sound", &[Main, Digit(5), Digit(4)]), ("lag", &[Main, Digit(6), Ok]),
+        ("details", &[Home]), ("system", &[Main, Digit(8)]), ("sure", &[Main, Digit(8), Digit(3)]), ("volume", &[VolumeDown, VolumeDown]), ("status", &[Status]),
     ];
     for (name, buttons) in pages {
         let mut menu = Menu::new(Settings::default());

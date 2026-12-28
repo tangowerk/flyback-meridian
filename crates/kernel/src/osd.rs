@@ -4,7 +4,7 @@ use crate::{audio::Audio, card, display::Display, picture::Picture, println, res
 use core::cell::Cell;
 use core::fmt::Write;
 use luneo_beam_menu::{Action, Button, Facts, Menu, Settings, Text, View};
-use luneo_beam_proto::{Mode, dither};
+use luneo_beam_proto::{Desk, KeptNames, Mode, Remote, dither};
 use luneo_beam_usb::Key;
 
 /// Drawn per turn of the main loop, as in status.rs.
@@ -79,6 +79,9 @@ pub struct Osd {
     watch: scart::Watch,
     /// Whether modes over SCART are possible. Asking the hardware takes too long for every turn.
     tv: bool,
+    /// Names of the sender's scenes, and whether it is locked.
+    scenes: KeptNames,
+    locked: bool,
 }
 
 impl Osd {
@@ -87,7 +90,7 @@ impl Osd {
         display.set_places(settings);
         let tv = scart::present() || !display.has_hardware();
         Self {
-            menu: Menu::new(settings), drawing: None, shown: None, refresh: 0, before: None, heard: 0, tv,
+            menu: Menu::new(settings), drawing: None, shown: None, refresh: 0, before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false,
             #[cfg(feature = "test-keys")]
             watch: scart::Watch::new(),
         }
@@ -103,6 +106,20 @@ impl Osd {
         self.shown.is_some()
     }
 
+    /// What the sender says of itself.
+    pub fn desk(&mut self, desk: &Desk, mode: Option<Mode>, now: u64) {
+        self.scenes.keep(&desk.scenes);
+        self.locked = desk.locked;
+        if let (Some(mode), Some(shape)) = (mode, desk.shape) {
+            self.menu.adopt(mode, shape, now);
+        }
+    }
+
+    /// What the sender should know of the menu.
+    pub fn remote(&mut self, mode: Mode) -> Remote {
+        self.menu.remote(time::micros(), mode)
+    }
+
     pub fn sound(&mut self) {
         self.heard = time::micros();
     }
@@ -115,12 +132,15 @@ impl Osd {
             self.watch.poll(display.period_ns() * 2 / 1000, display.count());
         }
         let text = |t| core::str::from_utf8(t).unwrap_or("");
+        let scenes = self.scenes;
         let mut facts = Facts {
             mode: display.mode(),
             tv: self.tv,
             sender,
             status: text(report.status.bytes()),
             details: text(report.details.bytes()),
+            scenes: scenes.names(),
+            locked: self.locked,
         };
         let was_open = self.menu.is_open();
         for (button, down) in keys.take().into_iter().flatten() {

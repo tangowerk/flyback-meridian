@@ -2,7 +2,7 @@
 
 use crate::view::{ACCENT, DIM, LETTER, LIGHT, LINE, MARKED, PANEL, Text, View, WHITE};
 use crate::{Button, Image, Settings, Tone};
-use luneo_beam_proto::{Mode, Place};
+use luneo_beam_proto::{Mode, Place, Remote, SceneNames, Shape};
 
 /// A mode or size on trial goes back after this long without OK: nobody may see it.
 const TRIAL_US: u64 = 15_000_000;
@@ -14,6 +14,8 @@ const STATUS_US: u64 = 5_000_000;
 const REPEAT_US: (u64, u64) = (400_000, 80_000);
 /// After the last change, so that not every step is written to the card.
 const SAVE_US: u64 = 3_000_000;
+/// A side of the picture that moved is told to the sender after this long: its screen gets another size.
+const SETTLE_US: u64 = 700_000;
 const VOLUME_STEP: u8 = 5;
 /// Of the lag test, and how long the mark is on its way.
 const BEAT_US: u64 = 1_500_000;
@@ -47,6 +49,9 @@ pub struct Facts<'a> {
     pub status: &'a str,
     /// Lines of a name, a tab and a value.
     pub details: &'a str,
+    /// What the digits do at the sender, by name; nothing while it is locked.
+    pub scenes: SceneNames<'a>,
+    pub locked: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +62,8 @@ enum Page {
     Trial { mode: Mode, until: u64 },
     /// With the image for it, or over the running picture.
     Position { edges: bool, size: bool, trial: Option<Trial> },
+    /// The same choice.
+    Shape { image: bool },
     Images,
     Sound,
     Lag,
@@ -81,12 +88,14 @@ enum Note {
     Failed,
     /// Not further in this direction.
     Limit,
+    Scene(u8),
 }
 
 #[derive(Clone, Copy)]
 enum Entry {
     Mode,
     Position,
+    Shape,
     Images,
     Sound,
     Lag,
@@ -94,15 +103,17 @@ enum Entry {
     System,
 }
 
-const MAIN: [(Entry, &str); 7] = [
+const MAIN: [(Entry, &str); 8] = [
     (Entry::Mode, "Mode"),
     (Entry::Position, "Geometry"),
+    (Entry::Shape, "Shape"),
     (Entry::Images, "Test images"),
     (Entry::Sound, "Sound"),
     (Entry::Lag, "Lag test"),
     (Entry::Details, "Diagnostics"),
     (Entry::System, "System"),
 ];
+const SHAPES: [&str; 8] = ["Left", "Right", "Top", "Bottom", "Pincushion", "Trapezoid", "Slant", "Bow"];
 const TONES: [(Tone, &str); 4] =
     [(Tone::Left, "Left"), (Tone::Right, "Right"), (Tone::Both, "Both"), (Tone::Sweep, "Sweep 40-15000 Hz")];
 
@@ -121,6 +132,12 @@ pub struct Menu {
     /// When the settings changed, while they aren't saved.
     changed: Option<u64>,
     lag: Lag,
+    /// What the sender knows of the shape, and in which mode.
+    told: Option<(Mode, Option<Shape>)>,
+    /// When the shape last changed.
+    shaped: u64,
+    /// The scene last called, and how many were.
+    scene: (u8, u8),
 }
 
 /// Taps against a mark that arrives every `BEAT_US`.
@@ -142,7 +159,7 @@ impl Menu {
     pub fn new(settings: Settings) -> Self {
         Self {
             settings, muted: false, page: Page::Closed, row: 0, main_row: 0, image: 0, tone: None, note: None, held: None,
-            last_key: 0, changed: None, lag: Lag::default(),
+            last_key: 0, changed: None, lag: Lag::default(), told: None, shaped: 0, scene: (0, 0),
         }
     }
 
@@ -160,9 +177,34 @@ impl Menu {
         }
     }
 
+    /// For the next report to the sender. While the image for the shape is on the screen the sender's picture can't be
+    /// seen: its windows needn't follow every step.
+    pub fn remote(&mut self, now: u64, mode: Mode) -> Remote {
+        let shape = self.settings.shape(mode);
+        let told = self.told.filter(|(m, _)| *m == mode);
+        let sides = |s: Option<Shape>| s.map(|s| (s.left, s.right, s.top, s.bottom)).unwrap_or_default();
+        let wait = match self.page {
+            Page::Shape { image: true } => true,
+            Page::Shape { image: false } => told.is_some_and(|(_, t)| sides(t) != sides(shape)) && now < self.shaped + SETTLE_US,
+            _ => false,
+        };
+        if !wait || told.is_none() {
+            self.told = Some((mode, shape));
+        }
+        let (scene, calls) = self.scene;
+        Remote { shape: self.told.and_then(|(_, s)| s), scene, calls }
+    }
+
+    /// Takes over the sender's shape if none was set here.
+    pub fn adopt(&mut self, mode: Mode, shape: Shape, now: u64) {
+        if self.settings.shape(mode).is_none() && self.settings.set_shape(mode, shape) {
+            self.changed = Some(now);
+        }
+    }
+
     /// The settings to write, once, when somebody is done changing them.
     pub fn unsaved(&mut self, now: u64) -> Option<Settings> {
-        let busy = matches!(self.page, Page::Position { .. } | Page::Trial { .. });
+        let busy = matches!(self.page, Page::Position { .. } | Page::Shape { .. } | Page::Trial { .. });
         self.changed.take_if(|at| !busy && now >= *at + SAVE_US)?;
         self.settings.number = self.settings.number.wrapping_add(1);
         Some(self.settings)
@@ -284,7 +326,15 @@ impl Menu {
             _ => {}
         }
         match self.page {
-            Page::Closed => None,
+            Page::Closed => {
+                if let Button::Digit(n @ 1..) = button {
+                    self.note = Some((Note::Scene(n), now + NOTE_US));
+                    if facts.sender && !facts.locked && !facts.scenes.get(n).is_empty() {
+                        self.scene = (n, self.scene.1.wrapping_add(1));
+                    }
+                }
+                None
+            }
             Page::Main => match self.choose(button, MAIN.len())? {
                 Pick::Row(row) => {
                     self.main_row = row;
@@ -365,6 +415,19 @@ impl Menu {
                 self.changed = Some(now);
                 Some(Action::Place)
             }
+            Page::Shape { image } => {
+                match button {
+                    Button::Digit(5) => self.page = Page::Shape { image: !image },
+                    Button::Digit(0) => self.shape(0, now, facts),
+                    Button::Digit(_) => {}
+                    _ => match self.choose(button, SHAPES.len())? {
+                        Pick::Back => self.main(),
+                        Pick::Side(more) => self.shape(if more { 1 } else { -1 }, now, facts),
+                        Pick::Row(_) => {}
+                    },
+                }
+                None
+            }
             Page::Images => {
                 let count = Image::ALL.len();
                 match button {
@@ -439,6 +502,7 @@ impl Menu {
         match entry {
             Entry::Mode => self.mode_page(facts.mode, facts),
             Entry::Position => self.open(Page::Position { edges: true, size: false, trial: None }, 0),
+            Entry::Shape => self.open(Page::Shape { image: true }, 0),
             Entry::Images => {
                 self.page = Page::Images;
                 self.note = Some((Note::Image, now + NOTE_US));
@@ -451,6 +515,31 @@ impl Menu {
             Entry::Details => self.page = Page::Details,
             Entry::System => self.open(Page::System, 0),
         }
+    }
+
+    /// Changes the marked value; `by` 0: back to nothing.
+    fn shape(&mut self, by: i16, now: u64, facts: &Facts) {
+        let old = self.settings.shape(facts.mode).unwrap_or_default();
+        let mut new = old;
+        let side = |v: &mut u8| *v = if by == 0 { 0 } else { (*v as i16 + by).clamp(0, 255) as u8 };
+        let bend = |v: &mut i8| *v = if by == 0 { 0 } else { (*v as i16 + by).clamp(-127, 127) as i8 };
+        match self.row {
+            0 => side(&mut new.left),
+            1 => side(&mut new.right),
+            2 => side(&mut new.top),
+            3 => side(&mut new.bottom),
+            4 => bend(&mut new.pincushion),
+            5 => bend(&mut new.trapezoid),
+            6 => bend(&mut new.slant),
+            _ => bend(&mut new.bow),
+        }
+        if !self.settings.set_shape(facts.mode, new) {
+            return;
+        }
+        if by != 0 && self.settings.shape(facts.mode) == Some(old) {
+            self.note = Some((Note::Limit, now + NOTE_US));
+        }
+        (self.changed, self.shaped) = (Some(now), now);
     }
 
     fn volume(&mut self, up: bool, now: u64) -> Option<Action> {
@@ -582,6 +671,7 @@ impl Menu {
                     }
                 }
             }
+            Page::Shape { image } => self.shape_view(&mut v, image, facts),
             Page::Images => v.image = Some((Image::ALL[self.image].0, frame)),
             Page::Sound => {
                 let mut p = Panel::new(&mut v, "SOUND", 1 + TONES.len(), "OK play    Back");
@@ -629,6 +719,43 @@ impl Menu {
         v
     }
 
+    fn shape_view(&self, v: &mut View, image: bool, facts: &Facts) {
+        // As narrow as the numbers allow: the sides are what matters.
+        const WIDTH: i32 = 156;
+        const ROW: i32 = 11;
+        let shape = self.settings.shape(facts.mode);
+        let s = shape.unwrap_or_default();
+        if image {
+            v.image = Some((Image::Shape(s), 0));
+        }
+        let (w, h) = v.size();
+        let height = SHAPES.len() as i32 * ROW + 54;
+        let (x, y) = ((w - WIDTH) / 2, (h - height) / 2);
+        v.fill(x, y, WIDTH, height, PANEL);
+        v.text(x + 8, y + 7, ACCENT, format_args!("SHAPE"));
+        v.text_right(x + WIDTH - 8, y + 7, LIGHT, format_args!("{}", facts.mode.name().unwrap_or("")));
+        if !self.settings.clone().set_shape(facts.mode, s) {
+            let why = if facts.mode.is_scart() { "Not in this mode" } else { "Only over SCART" };
+            v.text(x + 8, y + 24, WHITE, format_args!("{why}"));
+            v.text(x + 8, y + height - 14, DIM, format_args!("Back"));
+            return;
+        }
+        let values = [s.left.into(), s.right.into(), s.top.into(), s.bottom.into(), s.pincushion as i16, s.trapezoid.into(), s.slant.into(), s.bow.into()];
+        for (i, (name, value)) in SHAPES.iter().zip(values).enumerate() {
+            let (y, marked) = (y + 20 + i as i32 * ROW, i == self.row);
+            if marked {
+                v.fill(x + 4, y, WIDTH - 8, ROW, MARKED);
+            }
+            v.text(x + 8, y + 2, if marked { WHITE } else { LIGHT }, format_args!("{name}"));
+            match i {
+                0..4 => v.text_right(x + WIDTH - 8, y + 2, ACCENT, format_args!("{value}")),
+                _ => v.text_right(x + WIDTH - 8, y + 2, ACCENT, format_args!("{value:+}")),
+            }
+        }
+        v.text(x + 8, y + height - 28, DIM, format_args!("Left/right change"));
+        v.text(x + 8, y + height - 15, DIM, format_args!("0 none  5 picture"));
+    }
+
     fn show_note(&self, note: Note, v: &mut View, facts: &Facts) {
         let (w, h) = v.size();
         let y = h - h / 10 - 16;
@@ -654,6 +781,12 @@ impl Menu {
                 core::fmt::write(&mut text, format_args!("{} {}", self.image + 1, Image::ALL[self.image].1))
             }
             Note::Image => return,
+            Note::Scene(_) if !facts.sender => core::fmt::write(&mut text, format_args!("luneo isn't there")),
+            Note::Scene(_) if facts.locked => core::fmt::write(&mut text, format_args!("luneo is locked")),
+            Note::Scene(n) => match facts.scenes.get(n) {
+                "" => core::fmt::write(&mut text, format_args!("Scene {n} isn't set")),
+                name => core::fmt::write(&mut text, format_args!("{n} {name}")),
+            },
             Note::Limit => core::fmt::write(&mut text, format_args!("No further")),
             Note::Failed => core::fmt::write(&mut text, format_args!("That didn't work")),
         };
@@ -757,7 +890,7 @@ mod tests {
     const S: u64 = 1_000_000;
 
     fn facts(mode: &str) -> Facts<'static> {
-        Facts { mode: Mode::from_name(mode).unwrap(), tv: true, sender: false, status: "480i60", details: "Mode\t480i60\nUp\t1 s" }
+        Facts { mode: Mode::from_name(mode).unwrap(), tv: true, sender: false, status: "480i60", details: "Mode\t480i60\nUp\t1 s", scenes: SceneNames::new(["", "", "Games", "", "", "", "", "", ""]), locked: false }
     }
 
     fn menu() -> Menu {
@@ -875,20 +1008,20 @@ mod tests {
     #[test]
     fn tones_end_with_their_page() {
         let (mut m, f) = (menu(), facts("480i60"));
-        assert_eq!(press(&mut m, S, &f, &[Main, Digit(4), Digit(3)]), Some(Action::Sound(Some(Tone::Right))));
+        assert_eq!(press(&mut m, S, &f, &[Main, Digit(5), Digit(3)]), Some(Action::Sound(Some(Tone::Right))));
         assert_eq!(press(&mut m, S, &f, &[Ok]), Some(Action::Sound(None)));
         assert_eq!(press(&mut m, S, &f, &[Ok]), Some(Action::Sound(Some(Tone::Right))));
         assert_eq!(press(&mut m, S, &f, &[Main]), Some(Action::Sound(None)));
-        assert_eq!(press(&mut m, S, &f, &[Main, Digit(4), Down, Ok, Back]), Some(Action::Sound(None)));
+        assert_eq!(press(&mut m, S, &f, &[Main, Digit(5), Down, Ok, Back]), Some(Action::Sound(None)));
     }
 
     #[test]
     fn restarts_ask_first() {
         let (mut m, f) = (menu(), facts("480i60"));
-        assert_eq!(press(&mut m, S, &f, &[Main, Digit(7), Digit(2), Ok]), None);
+        assert_eq!(press(&mut m, S, &f, &[Main, Digit(8), Digit(2), Ok]), None);
         assert_eq!(press(&mut m, S, &f, &[Ok, Down, Ok]), Some(Action::Restart));
-        assert_eq!(press(&mut m, S, &f, &[Main, Digit(7), Digit(3), Down, Ok]), Some(Action::PreviousKernel));
-        press(&mut m, S, &f, &[Main, Digit(7), Left]);
+        assert_eq!(press(&mut m, S, &f, &[Main, Digit(8), Digit(3), Down, Ok]), Some(Action::PreviousKernel));
+        press(&mut m, S, &f, &[Main, Digit(8), Left]);
         assert_eq!(m.settings.start, Some("240p60-384"));
         press(&mut m, S, &f, &[Right]);
         assert_eq!(m.settings.start, Some("240p60"));
@@ -897,7 +1030,7 @@ mod tests {
     #[test]
     fn lag_counts_to_the_nearest_beat() {
         let (mut m, f) = (menu(), facts("480i60"));
-        press(&mut m, S, &f, &[Main, Digit(5)]);
+        press(&mut m, S, &f, &[Main, Digit(6)]);
         assert_eq!(m.tick(S + BEAT_US, &f), Some(Action::Sound(Some(Tone::Beep))));
         assert_eq!(m.tick(S + BEAT_US + 1000, &f), None);
         press(&mut m, S + BEAT_US + 30_000, &f, &[Ok]);
@@ -907,12 +1040,58 @@ mod tests {
 
     #[test]
     fn lists_close_by_themselves_and_pages_to_look_at_stay() {
-        for (n, open) in [(1, false), (3, true), (6, true), (7, false)] {
+        for (n, open) in [(1, false), (3, true), (4, true), (7, true), (8, false)] {
             let (mut m, f) = (menu(), facts("480i60"));
             press(&mut m, S, &f, &[Main, Digit(n)]);
             m.tick(100 * S, &f);
             assert_eq!(m.is_open(), open, "{n}");
         }
+    }
+
+    #[test]
+    fn scenes_are_called_with_the_menu_closed() {
+        let (mut m, mut f) = (menu(), facts("480i60"));
+        // Nobody there, not set, locked: only a note.
+        press(&mut m, S, &f, &[Digit(3)]);
+        f.sender = true;
+        press(&mut m, S, &f, &[Digit(4), Digit(0)]);
+        f.locked = true;
+        press(&mut m, S, &f, &[Digit(3)]);
+        assert_eq!(m.remote(S, f.mode), Remote::default());
+        f.locked = false;
+        press(&mut m, S, &f, &[Digit(3)]);
+        let once = m.remote(S, f.mode);
+        assert_eq!((once.scene, once.calls, m.is_open()), (3, 1, false));
+        assert!(!m.view((720, 480), S, 0, &f).is_empty());
+        // A held key is one call, and in the menu it is none.
+        m.key(Digit(3), true, 2 * S, &f);
+        m.tick(4 * S, &f);
+        press(&mut m, 5 * S, &f, &[Main, Digit(3), Digit(3)]);
+        assert_eq!(m.remote(5 * S, f.mode).calls, 2);
+    }
+
+    #[test]
+    fn the_sender_hears_of_the_shape_when_its_picture_shows_it() {
+        let (mut m, f) = (menu(), facts("480i60"));
+        assert_eq!(m.remote(S, f.mode).shape, None);
+        m.adopt(f.mode, Shape { left: 58, ..Shape::default() }, S);
+        m.adopt(f.mode, Shape { left: 9, ..Shape::default() }, S);
+        let shape = |m: &mut Menu, now| m.remote(now, f.mode).shape.unwrap();
+        assert_eq!(shape(&mut m, S).left, 58);
+        press(&mut m, S, &f, &[Main, Digit(3), Right, Right]);
+        assert_eq!((shape(&mut m, 9 * S).left, m.settings.shape(f.mode).unwrap().left), (58, 60));
+        // Over the picture: the bends at once, the sides when they rest.
+        press(&mut m, 9 * S, &f, &[Digit(5)]);
+        assert_eq!(shape(&mut m, 9 * S).left, 60);
+        press(&mut m, 10 * S, &f, &[Left]);
+        assert_eq!((shape(&mut m, 10 * S).left, shape(&mut m, 11 * S).left), (60, 59));
+        press(&mut m, 12 * S, &f, &[Up, Left]);
+        assert_eq!(shape(&mut m, 12 * S).bow, -1);
+        assert_eq!(m.unsaved(30 * S), None);
+        // Nothing is a choice too: it isn't taken over again.
+        press(&mut m, 30 * S, &f, &[Digit(0), Down, Digit(0), Back]);
+        m.adopt(f.mode, Shape { left: 58, ..Shape::default() }, 30 * S);
+        assert_eq!((shape(&mut m, 30 * S), m.unsaved(34 * S).unwrap().shape(f.mode)), (Shape::default(), Some(Shape::default())));
     }
 
     /// Any keys on any page in any mode: nothing panics, and all fits on the screen.

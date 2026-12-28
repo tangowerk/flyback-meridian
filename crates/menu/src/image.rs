@@ -1,6 +1,7 @@
 //! Test images.
 
 use crate::view::{FONT, scale};
+use luneo_beam_proto::Shape;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Image {
@@ -16,6 +17,8 @@ pub enum Image {
     Black,
     Motion,
     Edges,
+    /// The used part of the picture with its bends, as a frame and squares.
+    Shape(Shape),
 }
 
 const BARS: [u32; 8] = [0xFFFFFF, 0xC0C000, 0x00C0C0, 0x00C000, 0xC000C0, 0xC00000, 0x0000C0, 0x000000];
@@ -47,6 +50,9 @@ impl Image {
     pub fn draw(self, (width, height): (usize, usize), y: usize, frame: u32, line: &mut [u32]) {
         // Interlaced lines come in pairs, one per field, or they would flicker.
         let thick = (1 + (width >= 640) as usize, 1 + (height >= 480) as usize);
+        if let Self::Shape(shape) = self {
+            return bent(shape, (width, height), thick, y, line);
+        }
         let colour = |x: usize| match self {
             Self::Card => card((width, height), thick, x, y),
             Self::Bars => BARS[x * 8 / width],
@@ -73,6 +79,7 @@ impl Image {
             Self::Green => 0x00FF00,
             Self::Blue => 0x0000FF,
             Self::Black => 0,
+            Self::Shape(_) => 0,
             Self::Edges => edges((width, height), thick, x, y),
             Self::Motion => {
                 let band = y * 4 / height;
@@ -85,6 +92,22 @@ impl Image {
         for (x, p) in line.iter_mut().enumerate() {
             *p = colour(x) | OPAQUE;
         }
+    }
+}
+
+/// What lies outside the shape stays black.
+fn bent(shape: Shape, size: (usize, usize), thick: (usize, usize), y: usize, line: &mut [u32]) {
+    line.fill(OPAQUE);
+    let [left, top, width, height] = shape.area(size);
+    let Some(y) = y.checked_sub(top).filter(|y| *y < height) else { return };
+    let (from, to) = shape.ends(y, (width, height));
+    let step = width as f32 / (to - from);
+    let rim = y < thick.1 * 2 || y >= height - thick.1 * 2;
+    for (x, p) in line[left..left + width].iter_mut().enumerate().take((to + 0.5) as usize).skip((from + 0.5) as usize) {
+        // The place in the straight picture.
+        let x = (((x as f32 + 0.5 - from) * step).max(0.0) as usize).min(width - 1);
+        let frame = rim || x < thick.0 * 2 || x >= width - thick.0 * 2;
+        *p = if frame { 0xFFE6_8E0D } else if grid((width, height), thick, x, y) { 0xFFC0_C0C0 } else { 0xFF10_1010 };
     }
 }
 
@@ -212,6 +235,19 @@ mod tests {
                 assert!(left.iter().all(|d| d * 100 / w == n) && left.len() >= w / 100, "{w}x{h} {n}: {left:?}");
             }
         }
+    }
+
+    #[test]
+    fn the_shape_shows_its_frame_at_the_ends() {
+        let shape = Shape { left: 40, right: 10, top: 16, bottom: 20, pincushion: 20, ..Shape::default() };
+        let mut line = vec![0; 720];
+        let mut at = |y: usize| {
+            Image::Shape(shape).draw((720, 480), y, 0, &mut line);
+            let lit = |p: &u32| *p != OPAQUE;
+            line.iter().position(lit).map(|l| (l, line.iter().rposition(lit).unwrap(), line[l]))
+        };
+        assert_eq!((at(15), at(460)), (None, None));
+        assert_eq!((at(16), at(238)), (Some((50, 699, 0xFFE6_8E0D)), Some((40, 709, 0xFFE6_8E0D))));
     }
 
     #[test]
