@@ -2,7 +2,7 @@
 //! the firmware reads instead of config.txt after a restart with a flag. Only a kernel that works then puts itself
 //! into config.txt, in one write of a single sector. Until then every other start brings the old one back.
 
-use crate::{global::Global, println, sd::{self, Card}, time};
+use crate::{global::Global, println, restart, sd::{self, Card}, time};
 use core::cell::Cell;
 use luneo_beam_games::{Files, Library, Load, State};
 use luneo_beam_menu::{FILE_LEN, Settings};
@@ -102,9 +102,15 @@ fn verify(root: &Directory, name: &str, mut want: &[u8]) -> Result<(), Error> {
 
 fn replace(root: &Directory, name: &str, data: &[u8]) -> Result<(), Error> {
     let file = root.open_file_in_dir(name, Mode::ReadWriteCreateOrTruncate)?;
-    file.write(data)?;
+    // A kernel takes longer than the watchdog waits, a piece never does.
+    for piece in data.chunks(32 << 10) {
+        file.write(piece)?;
+        restart::watchdog();
+    }
     file.close()?;
-    verify(root, name, data)
+    verify(root, name, data)?;
+    restart::watchdog();
+    Ok(())
 }
 
 /// Writes the kernel into the unused place and a tryboot.txt that starts it.

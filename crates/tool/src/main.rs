@@ -162,7 +162,7 @@ fn exchange(address: &str, package: &[u8]) -> Result<String> {
     let to = address.to_socket_addrs()?.next().ok_or("unknown address")?;
     let mut stream = TcpStream::connect_timeout(&to, Duration::from_secs(3))?;
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;
-    stream.set_read_timeout(Some(Duration::from_secs(if package.is_empty() { 3 } else { 30 })))?;
+    stream.set_read_timeout(Some(Duration::from_secs(if package.is_empty() { 3 } else { 120 })))?;
     stream.write_all(&(package.len() as u32).to_le_bytes())?;
     stream.write_all(package)?;
     let mut answer = String::new();
