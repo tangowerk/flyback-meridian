@@ -1079,7 +1079,8 @@ def shell(again, qmp_path, wait, port):
     # The first key only ends the start screen.
     time.sleep(1)
     press("=2c")
-    time.sleep(1)
+    assert wait("post: over"), "the start was never told to its end"
+    time.sleep(0.5)
     look("fresh-again" if again else "fresh")
     if again:
         press(ENTER)

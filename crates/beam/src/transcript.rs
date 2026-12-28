@@ -137,6 +137,8 @@ pub struct Transcript {
     pub focus: Option<Place>,
     /// Lines the screen was moved back, 0: the end is in sight.
     pub back: usize,
+    /// The system still tells how its start went: no line to type in yet.
+    pub starting: bool,
     /// Grows with every change, so that nobody draws the same again.
     pub version: u32,
 }

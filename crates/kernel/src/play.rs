@@ -157,7 +157,10 @@ unsafe impl Sync for Shared {}
 static SHARED: Shared = Shared(UnsafeCell::new(None));
 
 fn give(bench: Box<Bench>) {
-    assert!(!cores::busy());
+    // A piece of the memory test after the start, a few milliseconds.
+    while cores::busy() {
+        core::hint::spin_loop();
+    }
     // SAFETY: see Shared.
     unsafe { *SHARED.0.get() = Some(bench) };
     cores::run(|| {

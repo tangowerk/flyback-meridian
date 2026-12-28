@@ -28,6 +28,7 @@ mod pattern;
 mod pcie;
 mod picture;
 mod play;
+mod post;
 mod restart;
 mod scart;
 mod sd;

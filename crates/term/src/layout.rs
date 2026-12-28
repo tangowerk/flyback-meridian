@@ -544,6 +544,9 @@ impl Pen<'_> {
 
     /// The line that is being typed. Returns its height.
     pub fn typing(&mut self, t: &Transcript, y: i32) -> i32 {
+        if t.starting {
+            return 0;
+        }
         let mut text: Vec<Letter> = prompt(&t.folder).collect();
         let before = text.len();
         text.extend(letters(&t.typing, Ink::Bright));

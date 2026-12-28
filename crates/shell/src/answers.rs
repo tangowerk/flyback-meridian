@@ -114,6 +114,18 @@ impl Answers {
         self.push(Block { parts: vec![Part::Text(vec![line])], ..Block::default() }, None);
     }
 
+    /// The next line of how the start went, all in one block.
+    pub fn report(&mut self, line: Line) {
+        match self.live.last().map(|l| l.id) {
+            Some(id) => self.add_line(id, line),
+            None => self.say(line),
+        }
+    }
+
+    pub fn starting(&mut self, starting: bool) {
+        self.change().starting = starting;
+    }
+
     /// Buttons with lines behind them, for Enter on the empty line.
     pub fn offer(&mut self, lines: Vec<(String, String)>) {
         let id = self.push(Block::default(), None);

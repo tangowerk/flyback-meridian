@@ -1,7 +1,7 @@
 //! The shell on the screen and at the keys, whenever neither a game nor a sender has them. Before it comes the start screen, and
 //! after a long time without a key again: a tube doesn't like the same letters for hours.
 
-use crate::{audio::Audio, card::Shelf, display::Display, home::Home, osd::{Keys, Mouse, Osd}, picture::Picture, println, status::Status, time};
+use crate::{audio::Audio, card::Shelf, display::Display, home::Home, osd::{Keys, Mouse, Osd}, picture::Picture, post::{Facts, Post}, println, status::Status, time};
 use luneo_beam_home::World;
 use luneo_beam_menu::Button;
 use luneo_beam_shell::{Button as shell, Layout, Shell};
@@ -15,6 +15,9 @@ const POINTER_US: u64 = 4_000_000;
 pub struct Front {
     shell: Shell,
     home: Home,
+    post: Post,
+    /// Somebody pressed a key in the shell: no need to tell about the start any longer.
+    hurry: bool,
     /// The shell instead of the start screen.
     awake: bool,
     /// It was there once.
@@ -37,8 +40,10 @@ pub struct Front {
 
 impl Front {
     pub fn new(display: &Display) -> Self {
+        let mut shell = Shell::new(Layout::German, "/");
+        shell.wait();
         Self {
-            shell: Shell::new(Layout::German, "/"), home: Home::new(display.mode(), false), awake: false, started: false, wanted: false, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None,
+            shell, post: Post::default(), hurry: false, home: Home::new(display.mode(), false), awake: false, started: false, wanted: false, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None,
             longest: 0, logged: time::micros(),
         }
     }
@@ -50,13 +55,19 @@ impl Front {
 
     /// Call in every turn of the main loop, after the menu.
     #[expect(clippy::too_many_arguments, reason = "all of them belong to the main loop")]
-    pub fn poll(&mut self, keys: &Keys, sender: bool, osd: &mut Osd, status: &mut Status, display: &mut Display, picture: &mut Picture, audio: &mut Audio, shelf: &mut Shelf) {
+    pub fn poll(&mut self, facts: Facts, keys: &Keys, sender: bool, osd: &mut Osd, status: &mut Status, display: &mut Display, picture: &mut Picture, audio: &mut Audio, shelf: &mut Shelf) {
         let now = time::micros();
         let free = !sender && !picture.playing;
         self.shell.time(now);
-        self.keys(keys, free, osd, now);
         if picture.playing {
+            self.post.skip(&mut self.shell);
             self.used = now;
+        }
+        self.keys(keys, free, osd, now);
+        if self.shown {
+            self.post.poll(self.hurry, now, facts, keys, display, status, shelf, &mut self.shell);
+        } else {
+            self.post.prepare(free, shelf);
         }
         let idle = now - self.used;
         self.started |= picture.playing || idle > INTRO_US;
@@ -126,6 +137,7 @@ impl Front {
         keys.typed(|usage, down| {
             used = true;
             if awake {
+                self.hurry |= down;
                 self.shell.key(usage, down);
             }
         });
@@ -135,6 +147,7 @@ impl Front {
         if !awake {
             return;
         }
+        self.hurry |= buttons.iter().any(|b| b.1);
         self.mouse(mouse, now);
         for (button, down) in buttons {
             // A remote's OK is the button of its mouse, too.

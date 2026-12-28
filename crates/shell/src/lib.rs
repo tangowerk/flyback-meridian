@@ -220,6 +220,22 @@ impl Shell {
         self.keyboard.release();
     }
 
+    /// Before the first `turn`: the start is told first with `report`, until `begin`. Nothing may be typed before that.
+    pub fn wait(&mut self) {
+        self.answers.starting(true);
+    }
+
+    /// Something that was looked at in the start, and whether it is as it should be.
+    pub fn report(&mut self, name: &str, value: &str, good: bool) {
+        let ink = if good { Ink::Normal } else { Ink::Bright };
+        let value = if good { value.into() } else { format!("{value} !") };
+        self.answers.report(vec![text::span(Ink::Dim, format!("{name:<12}")), text::span(ink, value)]);
+    }
+
+    pub fn begin(&mut self) {
+        self.answers.starting(false);
+    }
+
     /// Letters from elsewhere. A line end runs the line.
     pub fn text(&mut self, text: &str) {
         for c in text.chars() {
@@ -302,6 +318,9 @@ impl Shell {
     /// Once per turn of the main loop.
     pub fn turn(&mut self, world: &mut dyn World, columns: usize) {
         self.columns = columns.max(1);
+        if self.transcript().starting {
+            return;
+        }
         self.greet(world);
         self.watch(world);
         for want in core::mem::take(&mut self.wants) {
@@ -546,6 +565,10 @@ impl Shell {
     }
 
     fn press(&mut self, key: Key) {
+        // Any key ends the report of the start; only letters are meant for the line.
+        if self.transcript().starting && !matches!(key, Key::Char(c) if c != ' ') {
+            return;
+        }
         let cycle = self.cycle.take();
         self.touched();
         if self.is_writing() {
@@ -608,6 +631,9 @@ impl Shell {
     }
 
     fn push(&mut self, button: Button) {
+        if self.transcript().starting {
+            return;
+        }
         if self.is_writing() {
             self.touched();
             return self.write_button(button);

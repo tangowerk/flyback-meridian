@@ -3,7 +3,7 @@ mod common;
 
 use common::{Desk, Fake};
 use luneo_beam_home::{Kind, Part, Place, World};
-use luneo_beam_shell::{Button, Layout};
+use luneo_beam_shell::{Button, Layout, Shell};
 
 const ENTER: u8 = 0x28;
 const ESCAPE: u8 = 0x29;
@@ -51,6 +51,30 @@ fn a_fresh_shell() {
     let mut d = Desk::new(w, "/home", 40);
     assert_eq!(d.run("pwd"), "/home");
     assert!(d.focus().is_none() && !d.world.on_screen);
+}
+
+#[test]
+fn the_start_is_told_first() {
+    let mut w = Fake::new();
+    w.last = Some(("Galaga".into(), "/games/c64/Galaga.d64".into()));
+    let mut shell = Shell::new(Layout::German, "/");
+    shell.wait();
+    shell.report("Memory", "948 MB", true);
+    shell.turn(&mut w, 40);
+    shell.report("Network", "no cable", false);
+    // Keys that only want to get on do nothing else.
+    shell.text("\n ");
+    shell.button(Button::Ok, true);
+    shell.turn(&mut w, 40);
+    assert_eq!(shell.transcript().blocks.len(), 1);
+    let Part::Text(lines) = &shell.transcript().blocks[0].parts[0] else { panic!() };
+    let lines: Vec<String> = lines.iter().map(|l| l.iter().map(|s| s.text.as_str()).collect()).collect();
+    assert_eq!(lines, ["Memory      948 MB", "Network     no cable !"]);
+    shell.begin();
+    shell.turn(&mut w, 40);
+    // The report, the greeting, and the game to go on with.
+    assert_eq!(shell.transcript().blocks.len(), 3);
+    assert!(shell.transcript().focus.is_some() && !shell.transcript().starting);
 }
 
 #[test]

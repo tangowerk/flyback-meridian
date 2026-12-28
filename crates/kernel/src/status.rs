@@ -2,7 +2,9 @@
 //! (crates/intro).
 
 use crate::{audio::Audio, card, display::Display, mailbox, picture::Picture, println, time};
+use alloc::{format, string::String};
 use core::fmt::{self, Write};
+use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use luneo_beam_intro::{Info, Panel, Scene};
 use luneo_beam_proto::{Mode, PORT, VERSION, dither};
 use smoltcp::wire::Ipv4Address;
@@ -27,8 +29,6 @@ pub struct Status {
     drawing: Option<(usize, usize, u32, Mode)>,
     /// Drawn since `take_frames`.
     frames: u32,
-    /// It was on the screen once.
-    seen: bool,
     last_sender: Option<Ipv4Address>,
     /// The version of a sender that isn't ours, and until when it counts.
     other: Option<(u8, u64)>,
@@ -36,9 +36,27 @@ pub struct Status {
     build: Option<u64>,
 }
 
+/// Milliseconds from the reset to the first start screen.
+static SEEN: AtomicU32 = AtomicU32::new(0);
+
+pub fn seen() -> u32 {
+    SEEN.load(Relaxed)
+}
+
+/// Date and time for people, of seconds since 1970.
+pub fn when(seconds: u64) -> String {
+    let (y, m, d) = date(seconds / 86_400);
+    format!("{y}-{m:02}-{d:02} {:02}:{:02}", seconds / 3600 % 24, seconds / 60 % 60)
+}
+
 impl Status {
     pub fn new() -> Self {
-        Self { from: 0, refresh: 0, info: Info { state: "", panel: Panel::new() }, drawing: None, frames: 0, seen: false, last_sender: None, other: None, build: card::build().ok() }
+        Self { from: 0, refresh: 0, info: Info { state: "", panel: Panel::new() }, drawing: None, frames: 0, last_sender: None, other: None, build: card::build().ok() }
+    }
+
+    /// When the kernel on the card was built.
+    pub fn build(&self) -> Option<String> {
+        self.build.filter(|&b| b > 0).map(when)
     }
 
     /// Drawn since the last call.
@@ -148,8 +166,9 @@ impl Status {
             self.frames += 1;
             picture.forget(page);
             display.present(page);
-            if !core::mem::replace(&mut self.seen, true) {
-                println!("start screen {} ms after the reset", time::since_reset() / 1000);
+            if seen() == 0 {
+                SEEN.store((time::since_reset() / 1000) as u32, Relaxed);
+                println!("start screen {} ms after the reset", seen());
             }
         }
     }
