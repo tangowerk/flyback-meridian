@@ -1,8 +1,10 @@
 //! The menu on the screen: keys in, settings to the card, the pages of `luneo-beam-menu` over the picture.
 
 use crate::{audio::Audio, card, display::Display, picture::Picture, println, restart, scart, time};
+use crate::v3d::{Gpu, Progress};
 use core::cell::Cell;
 use core::fmt::Write;
+use luneo_beam_gpu::{demo, plain};
 use luneo_beam_menu::{Action, Button, Facts, Menu, Settings, Text, View};
 use luneo_beam_proto::{Desk, KeptNames, Mode, Remote, dither};
 use luneo_beam_usb::Key;
@@ -18,11 +20,17 @@ const QUIET_US: u64 = 1_000_000;
 pub struct Keys {
     waiting: Cell<[Option<(Button, bool)>; 8]>,
     device: Cell<Option<(u16, u16)>>,
+    #[cfg(feature = "test-keys")]
+    points: Cell<bool>,
 }
 
 impl Keys {
     pub const fn new() -> Self {
-        Self { waiting: Cell::new([None; 8]), device: Cell::new(None) }
+        Self {
+            waiting: Cell::new([None; 8]), device: Cell::new(None),
+            #[cfg(feature = "test-keys")]
+            points: Cell::new(false),
+        }
     }
 
     pub fn push(&self, key: Key, down: bool) {
@@ -64,10 +72,31 @@ pub struct Report {
     pub details: Text<512>,
 }
 
+/// What is under the page's own texts and lines.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Below {
+    Nothing,
+    /// The graphics chip draws there.
+    Waiting,
+    /// It has drawn.
+    There,
+    /// The CPU draws it, without an effect.
+    Plain,
+}
+
+struct Drawing {
+    page: usize,
+    /// The next one.
+    line: usize,
+    view: View,
+    below: Below,
+}
+
 pub struct Osd {
     menu: Menu,
-    /// The page being drawn: which, the next line, what.
-    drawing: Option<(usize, usize, View)>,
+    gpu: Gpu,
+    /// The page being drawn.
+    drawing: Option<Drawing>,
     /// The page on the screen, if any.
     shown: Option<usize>,
     refresh: u64,
@@ -90,7 +119,7 @@ impl Osd {
         display.set_places(settings);
         let tv = scart::present() || !display.has_hardware();
         Self {
-            menu: Menu::new(settings), drawing: None, shown: None, refresh: 0, before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false,
+            menu: Menu::new(settings), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false,
             #[cfg(feature = "test-keys")]
             watch: scart::Watch::new(),
         }
@@ -168,6 +197,10 @@ impl Osd {
             }
         }
         self.draw(display, &facts);
+        #[cfg(feature = "test-keys")]
+        if keys.points.take() {
+            self.log_page(display);
+        }
     }
 
     fn act(&mut self, action: Option<Action>, display: &mut Display, picture: &mut Picture, audio: &mut Audio) {
@@ -214,10 +247,31 @@ impl Osd {
         (self.drawing, self.shown, self.refresh) = (None, None, 0);
     }
 
+    /// Points of the page over the picture, for comparing with what a PC draws, and how long the chip took.
+    #[cfg(feature = "test-keys")]
+    pub fn log_page(&self, display: &mut Display) {
+        let (Some(page), (w, h)) = (self.shown, (display.fb.width, display.fb.height)) else { return };
+        println!("page {w}x{h}, the graphics chip took {} us", self.gpu.took());
+        for j in 0..36 {
+            crate::uart::print(format_args!("POINTS {j} "));
+            let y = j * h / 36 + j % 5;
+            for i in 0..64 {
+                let p = display.overlay_line(page, y)[i * w / 64 + i % 7] & 0xFF_FFFF;
+                crate::uart::print(format_args!("{p:06x}"));
+            }
+            println!();
+        }
+    }
+
     fn draw(&mut self, display: &mut Display, facts: &Facts) {
         let size = (display.fb.width, display.fb.height);
         if display.overlay().is_none() && self.shown.is_some() {
             self.gone(); // another mode came from the sender
+        }
+        // It may still be drawing to a page nobody wants any more.
+        let progress = self.gpu.poll();
+        if progress == Progress::Busy {
+            return;
         }
         let now = time::micros();
         if self.drawing.is_none() && display.overlay_is_shown() && (now >= self.refresh || self.menu.moves()) {
@@ -230,14 +284,30 @@ impl Osd {
                 }
                 return;
             }
-            self.drawing = Some((1 - self.shown.unwrap_or(1), 0, view));
+            let page = 1 - self.shown.unwrap_or(1);
+            let below = match view.look {
+                None => Below::Nothing,
+                // Without the display's hardware there is no such chip either: QEMU.
+                Some(look) if display.has_hardware() && self.gpu.start(look, (demo::WIDTH, demo::HEIGHT), size, display.overlay_page(page), demo::line) => Below::Waiting,
+                Some(_) => Below::Plain,
+            };
+            self.drawing = Some(Drawing { page, line: 0, view, below });
+            if below == Below::Waiting {
+                return;
+            }
         }
-        self.drawing.take_if(|(_, _, view)| !view.fits(size));
-        let Some((page, first, view)) = &mut self.drawing else { return };
+        self.drawing.take_if(|d| !d.view.fits(size));
+        let Some(Drawing { page, line: first, view, below }) = &mut self.drawing else { return };
+        if *below == Below::Waiting {
+            *below = if progress == Progress::Done { Below::There } else { Below::Plain };
+        }
         let last = (*first + LINES).min(size.1);
         let six_bits = facts.mode.is_scart();
         for y in *first..last {
             let line = display.overlay_line(*page, y);
+            if *below == Below::Plain {
+                plain((demo::WIDTH, demo::HEIGHT), size, y, line, &mut [0; demo::WIDTH], demo::line);
+            }
             view.draw(y, line);
             if six_bits {
                 dither(line, y, facts.mode.timing().interlaced);
@@ -277,6 +347,10 @@ pub fn test_key(keys: &Keys, data: &[u8]) -> bool {
         b'-' => Button::VolumeDown,
         b'x' => Button::Mute,
         b'0'..=b'9' => Button::Digit(letter - b'0'),
+        b'p' => {
+            keys.points.set(true);
+            return true;
+        }
         b'?' => {
             scart::log_colours();
             return true;

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Presses keys on a receiver whose kernel has the feature test-keys: scripts/keys.py ADDRESS KEYS...
 
-Letters: u d l r arrows, o OK, b back, m menu, h home, s status, + - x volume and mute, 0-9, ? logs the colours at the pins; a number after @ waits that many seconds.
+Letters: u d l r arrows, o OK, b back, m menu, h home, s status, + - x volume and mute, 0-9, ? logs the colours at the pins, p points of the menu's page; a number after @ waits that many seconds.
 """
 import socket
 import sys

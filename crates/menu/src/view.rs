@@ -5,6 +5,7 @@
 
 use crate::Image;
 use core::fmt;
+use luneo_beam_gpu::Look;
 
 pub(crate) static FONT: &[u8; 95 * 8] = include_bytes!("../../intro/src/font8x8.bin");
 pub const LETTER: i32 = 8;
@@ -71,6 +72,8 @@ pub struct View {
     scale: (usize, usize),
     /// Below everything else, and its frame number for what moves.
     pub image: Option<(Image, u32)>,
+    /// The demo picture with this effect is below everything else: whoever draws has to put it there first.
+    pub look: Option<Look>,
     items: [Item; ITEMS],
     count: usize,
     text: Text<1536>,
@@ -79,7 +82,7 @@ pub struct View {
 impl View {
     pub fn new(size: (usize, usize)) -> Self {
         let nothing = Item { x: 0, y: 0, colour: 0, kind: Kind::Fill { width: 0, height: 0 } };
-        Self { size, scale: scale(size), image: None, items: [nothing; ITEMS], count: 0, text: Text::new() }
+        Self { size, scale: scale(size), image: None, look: None, items: [nothing; ITEMS], count: 0, text: Text::new() }
     }
 
     /// Whether it was made for a screen of this size.
@@ -93,7 +96,7 @@ impl View {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.image.is_none() && self.count == 0
+        self.image.is_none() && self.look.is_none() && self.count == 0
     }
 
     fn push(&mut self, item: Item) {
@@ -124,9 +127,11 @@ impl View {
         }
     }
 
+    /// Draws line `y`. With a `look` the picture is already in `line`.
     pub fn draw(&self, y: usize, line: &mut [u32]) {
         match self.image {
             Some((image, frame)) => image.draw(self.size, y, frame, line),
+            None if self.look.is_some() => {}
             None => line.fill(0),
         }
         let row = (y / self.scale.1) as i32;

@@ -27,6 +27,7 @@ mod status;
 mod time;
 mod uart;
 mod usb;
+mod v3d;
 mod xhci;
 
 use core::arch::{asm, global_asm};

@@ -500,6 +500,12 @@ def menu(qmp_path, wait, port):
     press("d")
     _, _, at = picture()
     assert at(62, 92) != amber and at(62, 124) == amber
+    # Effects need the graphics chip, which QEMU doesn't have: the demo picture without one.
+    press("b", "m9", "r")
+    _, _, at = picture()
+    seen = [at(*p) for p in [(700, 240), (610, 470), (540, 396), (62, 92)]]
+    assert seen[:3] == [b"\0\0\0", b"\x70\x6d\xeb", b"\xff\xff\xff"], seen
+    press("l", "b")
     # A trial goes back by itself, one with OK stays.
     press("bm1", "1")
     assert wait("mode 240p60 after"), "no trial"

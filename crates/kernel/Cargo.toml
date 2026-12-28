@@ -10,6 +10,7 @@ publish = false
 
 [dependencies]
 embedded-sdmmc = { version = "0.10.0", default-features = false }
+luneo-beam-gpu = { path = "../gpu" }
 luneo-beam-intro = { path = "../intro" }
 luneo-beam-menu = { path = "../menu" }
 luneo-beam-proto = { path = "../proto" }

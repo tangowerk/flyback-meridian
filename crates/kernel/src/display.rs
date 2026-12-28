@@ -208,6 +208,12 @@ impl Display {
         self.seq.wrapping_sub(self.overlay_from) as i32 >= 0
     }
 
+    /// Address of a page over the picture and bytes from line to line, for the graphics chip.
+    pub fn overlay_page(&self, page: usize) -> (usize, usize) {
+        assert!(page < 2 && self.fb.width * self.fb.height * 4 <= OVERLAY_PAGE);
+        (OVERLAY + page * OVERLAY_PAGE, self.fb.width * 4)
+    }
+
     pub fn overlay_line(&mut self, page: usize, y: usize) -> &mut [u32] {
         let width = self.fb.width;
         assert!(page < 2 && y < self.fb.height && width * self.fb.height * 4 <= OVERLAY_PAGE);

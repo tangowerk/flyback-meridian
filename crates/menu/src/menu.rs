@@ -2,6 +2,7 @@
 
 use crate::view::{ACCENT, DIM, LETTER, LIGHT, LINE, MARKED, PANEL, Text, View, WHITE};
 use crate::{Button, Image, Settings, Tone};
+use luneo_beam_gpu::{Control, Effect};
 use luneo_beam_proto::{Mode, Place, Remote, SceneNames, Shape};
 
 /// A mode or size on trial goes back after this long without OK: nobody may see it.
@@ -17,6 +18,8 @@ const SAVE_US: u64 = 3_000_000;
 /// A side of the picture that moved is told to the sender after this long: its screen gets another size.
 const SETTLE_US: u64 = 700_000;
 const VOLUME_STEP: u8 = 5;
+/// Of an effect's controls, in percent.
+const CONTROL_STEP: u8 = 5;
 /// Of the lag test, and how long the mark is on its way.
 const BEAT_US: u64 = 1_500_000;
 
@@ -68,6 +71,7 @@ enum Page {
     Sound,
     Lag,
     Details,
+    Effects,
     System,
     Sure { restart: bool },
 }
@@ -101,9 +105,10 @@ enum Entry {
     Lag,
     Details,
     System,
+    Effects,
 }
 
-const MAIN: [(Entry, &str); 8] = [
+const MAIN: [(Entry, &str); 9] = [
     (Entry::Mode, "Mode"),
     (Entry::Position, "Geometry"),
     (Entry::Shape, "Shape"),
@@ -112,6 +117,7 @@ const MAIN: [(Entry, &str); 8] = [
     (Entry::Lag, "Lag test"),
     (Entry::Details, "Diagnostics"),
     (Entry::System, "System"),
+    (Entry::Effects, "Effects"),
 ];
 const SHAPES: [&str; 8] = ["Left", "Right", "Top", "Bottom", "Pincushion", "Trapezoid", "Slant", "Bow"];
 const TONES: [(Tone, &str); 4] =
@@ -204,7 +210,7 @@ impl Menu {
 
     /// The settings to write, once, when somebody is done changing them.
     pub fn unsaved(&mut self, now: u64) -> Option<Settings> {
-        let busy = matches!(self.page, Page::Position { .. } | Page::Shape { .. } | Page::Trial { .. });
+        let busy = matches!(self.page, Page::Position { .. } | Page::Shape { .. } | Page::Trial { .. } | Page::Effects);
         self.changed.take_if(|at| !busy && now >= *at + SAVE_US)?;
         self.settings.number = self.settings.number.wrapping_add(1);
         Some(self.settings)
@@ -473,6 +479,23 @@ impl Menu {
                 }
                 None
             }
+            Page::Effects => {
+                let look = self.settings.look();
+                // A mode set by the sender may have come meanwhile.
+                let rows = if facts.mode.is_scart() { 1 } else { 1 + look.effect.controls().len() };
+                self.row = self.row.min(rows - 1);
+                match button {
+                    Button::Digit(0) => self.effect(None, now, facts),
+                    Button::Digit(_) => {}
+                    _ => match self.choose(button, rows)? {
+                        Pick::Back => self.main(),
+                        Pick::Side(up) => self.effect(Some(up), now, facts),
+                        Pick::Row(0) => self.effect(Some(true), now, facts),
+                        Pick::Row(_) => {}
+                    },
+                }
+                None
+            }
             Page::System => {
                 let pick = self.choose(button, 3)?;
                 match (pick, self.row) {
@@ -514,6 +537,7 @@ impl Menu {
             }
             Entry::Details => self.page = Page::Details,
             Entry::System => self.open(Page::System, 0),
+            Entry::Effects => self.open(Page::Effects, 0),
         }
     }
 
@@ -540,6 +564,30 @@ impl Menu {
             self.note = Some((Note::Limit, now + NOTE_US));
         }
         (self.changed, self.shaped) = (Some(now), now);
+    }
+
+    /// Changes the effect or the marked control; `None`: back to the standard.
+    fn effect(&mut self, up: Option<bool>, now: u64, facts: &Facts) {
+        if facts.mode.is_scart() {
+            return;
+        }
+        let mut look = self.settings.look();
+        let control = self.row.checked_sub(1).map(|i| look.effect.controls()[i] as usize);
+        match (control, up) {
+            (None, None) => look = look.effect.standard(),
+            (Some(c), None) => look.controls[c] = look.effect.standard().controls[c],
+            (None, Some(up)) => {
+                let count = Effect::ALL.len();
+                self.settings.effect = Effect::ALL[(look.effect as usize + if up { 1 } else { count - 1 }) % count];
+                look = self.settings.look();
+            }
+            (Some(c), Some(up)) => {
+                let v = &mut look.controls[c];
+                *v = if up { (*v + CONTROL_STEP).min(100) } else { v.saturating_sub(CONTROL_STEP) };
+            }
+        }
+        self.settings.set_look(look);
+        self.changed = Some(now);
     }
 
     fn volume(&mut self, up: bool, now: u64) -> Option<Action> {
@@ -600,6 +648,7 @@ impl Menu {
                             let at = self.settings.place(facts.mode);
                             p.value(y, format_args!("{:+} / {:+}", at.x, at.y));
                         }
+                        Entry::Effects if !facts.mode.is_scart() => p.value(y, format_args!("{}", self.settings.effect.name())),
                         Entry::Sound if self.muted => p.value(y, format_args!("muted")),
                         Entry::Sound => p.value(y, format_args!("{} %", self.settings.volume)),
                         _ => {}
@@ -699,6 +748,7 @@ impl Menu {
                     v.text(x + 8 + 9 * LETTER, y, WHITE, format_args!("{value}"));
                 }
             }
+            Page::Effects => self.effects_view(&mut v, facts),
             Page::System => {
                 let mut p = Panel::new(&mut v, "SYSTEM", 3, "Left/right change  Back");
                 let y = p.row(0, self.row == 0, "Start");
@@ -754,6 +804,45 @@ impl Menu {
         }
         v.text(x + 8, y + height - 28, DIM, format_args!("Left/right change"));
         v.text(x + 8, y + height - 15, DIM, format_args!("0 none  5 picture"));
+    }
+
+    fn effects_view(&self, v: &mut View, facts: &Facts) {
+        // Narrow, in the corner: the picture is what matters.
+        const WIDTH: i32 = 148;
+        const ROW: i32 = 11;
+        let look = self.settings.look();
+        let controls = if facts.mode.is_scart() { &[] } else { look.effect.controls() };
+        let height = 54 + ROW * (1 + Control::ALL.len() as i32);
+        let (x, y) = (12, 12);
+        v.fill(x, y, WIDTH, height, PANEL);
+        v.text(x + 8, y + 7, ACCENT, format_args!("EFFECTS"));
+        if facts.mode.is_scart() {
+            v.text(x + 8, y + 24, WHITE, format_args!("Only over HDMI:"));
+            v.text(x + 8, y + 36, WHITE, format_args!("a TV set has it"));
+            v.text(x + 8, y + 48, WHITE, format_args!("all by itself"));
+            v.text(x + 8, y + height - 14, DIM, format_args!("Back"));
+            return;
+        }
+        v.look = Some(look);
+        for i in 0..=controls.len() {
+            let (y, marked) = (y + 20 + i as i32 * ROW, i == self.row);
+            if marked {
+                v.fill(x + 4, y, WIDTH - 8, ROW, MARKED);
+            }
+            let colour = if marked { WHITE } else { LIGHT };
+            match i.checked_sub(1).map(|i| controls[i]) {
+                None => {
+                    v.text(x + 8, y + 2, colour, format_args!("Effect"));
+                    v.text_right(x + WIDTH - 8, y + 2, ACCENT, format_args!("{}", look.effect.name()));
+                }
+                Some(c) => {
+                    v.text(x + 8, y + 2, colour, format_args!("{}", c.name()));
+                    v.text_right(x + WIDTH - 8, y + 2, ACCENT, format_args!("{}", look.controls[c as usize]));
+                }
+            }
+        }
+        v.text(x + 8, y + height - 28, DIM, format_args!("Left/right change"));
+        v.text(x + 8, y + height - 15, DIM, format_args!("0 standard  Back"));
     }
 
     fn show_note(&self, note: Note, v: &mut View, facts: &Facts) {
@@ -1040,7 +1129,7 @@ mod tests {
 
     #[test]
     fn lists_close_by_themselves_and_pages_to_look_at_stay() {
-        for (n, open) in [(1, false), (3, true), (4, true), (7, true), (8, false)] {
+        for (n, open) in [(1, false), (3, true), (4, true), (7, true), (8, false), (9, true)] {
             let (mut m, f) = (menu(), facts("480i60"));
             press(&mut m, S, &f, &[Main, Digit(n)]);
             m.tick(100 * S, &f);
@@ -1092,6 +1181,29 @@ mod tests {
         press(&mut m, 30 * S, &f, &[Digit(0), Down, Digit(0), Back]);
         m.adopt(f.mode, Shape { left: 58, ..Shape::default() }, 30 * S);
         assert_eq!((shape(&mut m, 30 * S), m.unsaved(34 * S).unwrap().shape(f.mode)), (Shape::default(), Some(Shape::default())));
+    }
+
+    #[test]
+    fn effects_are_chosen_over_hdmi_and_saved_after_leaving() {
+        let (mut m, f) = (menu(), facts("720p50"));
+        press(&mut m, S, &f, &[Main, Digit(9), Right, Down, Left]);
+        let tube = m.settings.look();
+        assert_eq!((tube.effect, tube.controls[0]), (Effect::Tube, Effect::Tube.standard().controls[0] - CONTROL_STEP));
+        assert_eq!(m.view((1280, 720), S, 0, &f).look, Some(tube));
+        // Each effect keeps its own controls.
+        press(&mut m, S, &f, &[Up, Right, Left]);
+        assert_eq!((m.settings.look(), m.unsaved(20 * S)), (tube, None));
+        // From the last row of many to an effect with fewer.
+        press(&mut m, S, &f, &[Up]);
+        m.settings.effect = Effect::Off;
+        press(&mut m, S, &f, &[Left]);
+        assert_eq!(m.settings.effect, Effect::Soft);
+        press(&mut m, S, &f, &[Right, Right, Digit(0), Back]);
+        assert_eq!((m.settings.look(), m.unsaved(20 * S).unwrap().effect), (Effect::Tube.standard(), Effect::Tube));
+        // Nothing to choose on a TV set.
+        let f = facts("480i60");
+        press(&mut m, 30 * S, &f, &[Digit(9), Right, Digit(0)]);
+        assert_eq!((m.settings.effect, m.view((720, 480), S, 0, &f).look), (Effect::Tube, None));
     }
 
     /// Any keys on any page in any mode: nothing panics, and all fits on the screen.

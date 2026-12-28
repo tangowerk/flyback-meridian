@@ -1,5 +1,6 @@
 //! Writes the pages of the menu as pictures: render DIR [MODE]
 
+use luneo_beam_gpu::{demo, plain};
 use luneo_beam_menu::{Button, Facts, Menu, Settings};
 use luneo_beam_proto::{Mode, SceneNames};
 use std::io::Write;
@@ -17,7 +18,7 @@ fn main() {
         ("main", &[Main, Down]), ("mode", &[Main, Ok]), ("trial", &[Main, Ok, Digit(2)]), ("position", &[Main, Digit(2), Right, Right, Up]),
         ("shape", &[Main, Digit(3), Right, Right, Right, Down, Down, Down, Down, Right, Right, Right, Right, Right, Right, Right, Right]), ("scene", &[Digit(1)]), ("card", &[Main, Digit(4)]), ("bars", &[Main, Digit(4), Ok]), ("grid", &[Main, Digit(4), Digit(3)]), ("greys", &[Main, Digit(4), Digit(4)]),
         ("lines", &[Main, Digit(4), Digit(5)]), ("motion", &[Main, Digit(4), Left, Left]), ("size", &[Main, Digit(2), Ok, Left, Down]), ("edges", &[Main, Digit(4), Left]), ("sound", &[Main, Digit(5), Digit(4)]), ("lag", &[Main, Digit(6), Ok]),
-        ("details", &[Home]), ("system", &[Main, Digit(8)]), ("sure", &[Main, Digit(8), Digit(3)]), ("volume", &[VolumeDown, VolumeDown]), ("status", &[Status]),
+        ("details", &[Home]), ("effects", &[Main, Digit(9), Right, Down]), ("system", &[Main, Digit(8)]), ("sure", &[Main, Digit(8), Digit(3)]), ("volume", &[VolumeDown, VolumeDown]), ("status", &[Status]),
     ];
     for (name, buttons) in pages {
         let mut menu = Menu::new(Settings::default());
@@ -30,6 +31,10 @@ fn main() {
         let (mut line, mut out) = (vec![0u32; w], Vec::new());
         let (scale, wide) = (1 + (h < 400) as usize, 768);
         for y in 0..h {
+            // Without the effect, which only a graphics chip draws.
+            if view.look.is_some() {
+                plain((demo::WIDTH, demo::HEIGHT), size, y, &mut line, &mut [0; demo::WIDTH], demo::line);
+            }
             view.draw(y, &mut line);
             let row: Vec<u8> = (0..wide).flat_map(|x| {
                 let x = x * w / wide;

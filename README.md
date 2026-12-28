@@ -13,6 +13,8 @@ the kernel is all that runs.
   could harm a TV set is refused, and each one is measured before it gets to the pins.
 - **Sound** from the Pi's jack, in the display's clock.
 - **A menu on the TV set** for a wireless remote in the Pi: modes on trial, position, size, shape of the picture, test images and tones.
+- **Effects** over HDMI, drawn by the Pi's graphics chip: tube, monitor, scanlines, soft, each with controls. For the emulators to come; today the
+  menu shows them with a demo picture. The shaders are compiled on a PC (`tools/shaders`), the chip needs no driver but ours.
 - **Updates over the network**, signed. A new kernel starts on trial; if it doesn't work, the old one comes back.
 
 **Status: early (0.1).** It runs daily with one Raspberry Pi 4, one Pi2SCART HAT and one TV set. Today it needs a sender: that is

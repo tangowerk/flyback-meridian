@@ -114,6 +114,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
+name = "luneo-beam-gpu"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-intro"
 version = "0.1.0"
 
@@ -121,6 +125,7 @@ version = "0.1.0"
 name = "luneo-beam-menu"
 version = "0.1.0"
 dependencies = [
+ "luneo-beam-gpu",
  "luneo-beam-proto",
  "luneo-beam-usb",
 ]

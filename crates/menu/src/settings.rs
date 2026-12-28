@@ -2,6 +2,7 @@
 
 use crate::view::Text;
 use core::fmt::Write;
+use luneo_beam_gpu::{Effect, Look};
 use luneo_beam_proto::{Mode, Place, Shape};
 
 /// Two halves with a sum each. Kernels from before the shapes read only the first.
@@ -9,6 +10,7 @@ pub const FILE_LEN: usize = 2 * HALF;
 pub const HALF: usize = 512;
 const TITLE: &str = "luneo-beam settings 1";
 const SHAPES: &str = "luneo-beam shapes 1";
+const EFFECTS: usize = Effect::ALL.len();
 const PRESETS: usize = Mode::PRESETS.len();
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,6 +21,10 @@ pub struct Settings {
     pub volume: u8,
     /// Name of the mode after power on.
     pub start: Option<&'static str>,
+    /// What pictures over HDMI go through.
+    pub effect: Effect,
+    /// How each effect is set, in the order of `Effect::ALL`.
+    looks: [Look; EFFECTS],
     /// How the picture is moved and stretched, for each preset. `None`: as in a similar one.
     places: [Option<Place>; PRESETS],
     /// The used part of the picture and its bends, for each preset. Computed by the sender.
@@ -27,7 +33,8 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { number: 0, volume: 100, start: None, places: [None; PRESETS], shapes: [None; PRESETS] }
+        let looks = Effect::ALL.map(Effect::standard);
+        Self { number: 0, volume: 100, start: None, effect: Effect::Off, looks, places: [None; PRESETS], shapes: [None; PRESETS] }
     }
 }
 
@@ -54,6 +61,16 @@ fn general(mode: Mode) -> Option<usize> {
 }
 
 impl Settings {
+    pub fn look(&self) -> Look {
+        self.looks[self.effect as usize]
+    }
+
+    /// Sets the effect and how it looks.
+    pub fn set_look(&mut self, look: Look) {
+        self.effect = look.effect;
+        self.looks[look.effect as usize] = look;
+    }
+
     /// Of the picture in this mode.
     pub fn place(&self, mode: Mode) -> Place {
         let of = |i: Option<usize>| i.and_then(|i| self.places[i]);
@@ -87,6 +104,14 @@ impl Settings {
         let _ = writeln!(t, "{TITLE}\nnumber {}\nvolume {}", self.number, self.volume);
         if let Some(name) = self.start {
             let _ = writeln!(t, "start {name}");
+        }
+        if self.effect != Effect::Off {
+            let _ = writeln!(t, "effect {}", self.effect.name());
+        }
+        for look in self.looks.iter().filter(|l| **l != l.effect.standard()) {
+            let _ = write!(t, "{}", look.effect.name());
+            look.controls.iter().for_each(|c| _ = write!(t, " {c}"));
+            let _ = writeln!(t);
         }
         for ((name, _), place) in Mode::PRESETS.iter().zip(self.places) {
             // Kernels before the stretching read only the first two numbers.
@@ -140,6 +165,7 @@ impl Settings {
             let mut words = line.split(' ');
             let mut next = || words.next().unwrap_or("");
             match next() {
+                "effect" => s.effect = Effect::from_name(next()).unwrap_or_default(),
                 "number" => s.number = next().parse().ok()?,
                 "volume" => s.volume = next().parse::<u8>().ok()?.min(100),
                 "start" => {
@@ -153,7 +179,13 @@ impl Settings {
                         s.set_place(mode, Place { x, y, wide, high });
                     }
                 }
-                _ => {}
+                // An effect and its controls; or something of a later version.
+                word => {
+                    if let Some(effect) = Effect::from_name(word) {
+                        let controls = effect.standard().controls.map(|c| next().parse().map_or(c, |v: u8| v.min(100)));
+                        s.looks[effect as usize] = Look { effect, controls };
+                    }
+                }
             }
         }
         Some(s)
@@ -196,6 +228,9 @@ mod tests {
     #[test]
     fn come_back_as_written() {
         let mut s = Settings { number: 4_000_000_000, volume: 35, start: Some("240p60-384"), ..Default::default() };
+        for effect in Effect::ALL.into_iter().skip(1) {
+            s.set_look(Look { effect, controls: [100; 6] });
+        }
         for (_, m) in Mode::PRESETS {
             assert_eq!(s.set_place(m, Place { x: -7, y: -1, wide: -100, high: -23 }), m.is_scart(), "{m}");
             let shape = Shape { left: 255, right: 100, top: 255, bottom: 255, pincushion: -80, trapezoid: -80, slant: -80, bow: -80 };
