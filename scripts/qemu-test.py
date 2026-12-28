@@ -1086,6 +1086,11 @@ def shell(again, qmp_path, wait, port):
         until("goes on", lambda at: at == (168, 145))
         return
     line("ls")
+    # A sender of another version is only told of on the start screen, which doesn't come back for it.
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        for _ in range(24):
+            s.sendto(bytes([76, 66, 0, 3]) + b"\x07\0\0\0" + bytes(20), ("127.0.0.1", port))
+            time.sleep(0.5)
     line("ls games/c64")
     line("mkdir /home")
     line("echo Hallo Welt > /home/a b.txt".replace("a b", "gruss"))
