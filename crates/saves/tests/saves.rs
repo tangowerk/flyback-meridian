@@ -95,7 +95,7 @@ fn a_head(state: usize) -> Head {
 }
 
 fn a_file(len: usize) -> (Vec<u8>, Vec<u8>) {
-    let state: Vec<u8> = (0..len).map(|i| (i * i / 7) as u8).collect();
+    let state: Vec<u8> = (0..len as u64).map(|i| (i.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56) as u8 ^ (i * i / 7) as u8).collect();
     let picture: Vec<u32> = (0..384 * 272).map(|i| if i % 384 < 192 { 0xFF_0000 } else { 0x00_80FF }).collect();
     (pack(&a_head(len), &picture, 384, &state), state)
 }
@@ -108,10 +108,33 @@ fn a_state_comes_back() {
         assert_eq!(head(&file[..BLOCK]), Some(a_head(len)));
         // What is left of a longer one doesn't count.
         file.extend([9; 1000]);
-        assert_eq!(unpack(&file), Some((a_head(len), &state[..])));
+        assert_eq!(unpack(&file), Some((a_head(len), state.as_slice().into())));
         let small = thumb(&file[..HEAD * BLOCK]).unwrap();
         assert_eq!((small[0], small[95], small[96 * 67], small[96 * 68 - 1]), (0xFF_0000, 0x00_82FF, 0xFF_0000, 0x00_82FF));
     }
+}
+
+#[test]
+fn what_packs_well_is_packed() {
+    let state: Vec<u8> = (0..1 << 20).map(|i: u32| if i % 4096 < 600 { (i.wrapping_mul(0x9E37_79B1) >> 24) as u8 } else { 0 }).collect();
+    let file = pack(&a_head(0), &[], 384, &state);
+    assert!(file.len() < 300_000 && file.starts_with(b"LBSAVE2") && a_file(5000).0.starts_with(b"LBSAVE1"), "{}", file.len());
+    let known = head(&file).unwrap();
+    assert_eq!(known.blocks() * BLOCK, file.len());
+    assert_eq!(unpack(&file), Some((known, state.into())));
+    let mut bad = file.clone();
+    bad[HEAD * BLOCK + 1000] ^= 1;
+    assert!(unpack(&bad).is_none());
+}
+
+/// Written by the version before there were packed ones: 40 bytes of numbers, no title.
+#[test]
+fn files_from_before_are_read() {
+    let mut old = a_file(5000).0;
+    // It had zeros where the size of a packed one is now.
+    assert_eq!(old[52..56], [0; 4]);
+    old.truncate(HEAD * BLOCK + 5000);
+    assert_eq!(unpack(&old).unwrap().1.len(), 5000);
 }
 
 #[test]
@@ -157,7 +180,7 @@ fn a_file_gets_room_once() {
     assert!(end.len() > 1, "{written:?}");
     write(&card, &room, &file);
     let back = read(&card, &name);
-    assert_eq!((back.len(), unpack(&back).unwrap().1), ((blocks + 10) * BLOCK, &state[..]));
+    assert_eq!((back.len(), unpack(&back).unwrap().1), ((blocks + 10) * BLOCK, state.as_slice().into()));
 
     // Whoever only reads writes, too: embedded-sdmmc does so when it closes a volume.
     card.1.take();

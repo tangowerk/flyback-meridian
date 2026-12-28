@@ -321,9 +321,6 @@ struct Save {
     asked: Option<u8>,
 }
 
-/// Room for a state that nobody has seen yet: the largest so far has 130 KB.
-pub const USUAL: usize = (256 << 10) / BLOCK;
-
 impl Shelf {
     /// # Safety
     /// Once.

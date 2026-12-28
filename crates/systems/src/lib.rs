@@ -14,6 +14,9 @@ pub struct About {
     /// The files it can load. Never put in another order.
     pub endings: &'static [Ending],
     pub roms: &'static [Rom],
+    /// What a state takes on the card, rather more than less, packed: a game gets this room before it starts, as it takes longer than
+    /// the sound can wait. More is no fault, only a gap once.
+    pub state_kb: usize,
 }
 
 /// A kind of file, by its ending.
@@ -95,9 +98,10 @@ systems! {
                 only: &["d64"],
             },
         ],
+        state_kb: 256,
     };
     #[cfg(feature = "probe")]
-    Probe: About { name: "PROBE", folder: "probe", endings: &[Ending { name: "PRB", disk: false }], roms: &[] };
+    Probe: About { name: "PROBE", folder: "probe", endings: &[Ending { name: "PRB", disk: false }], roms: &[], state_kb: 16 };
 }
 
 impl System {

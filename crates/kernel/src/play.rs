@@ -4,7 +4,7 @@
 //! before the vsync after it. The machine travels between the cores in a box, so only one of them has it at a time.
 
 use crate::v3d::{Gpu, Progress as Drawn};
-use crate::{audio::Audio, card::{Shelf, USUAL, User}, cores, date, display::Display, osd::Keys, picture::Picture, println, time};
+use crate::{audio::Audio, card::{Shelf, User}, cores, date, display::Display, osd::Keys, picture::Picture, println, time};
 use alloc::{boxed::Box, format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::cell::{Cell, RefCell, UnsafeCell};
 use core::task::Poll;
@@ -14,7 +14,7 @@ use luneo_beam_gpu::{Look, plain};
 use luneo_beam_home::{Answer, Fault};
 use luneo_beam_menu::{Saved, States};
 use luneo_beam_proto::{Mode, SAMPLE_RATE, Sample, Scart, dither};
-use luneo_beam_saves::{Head, OWN, Slot, head, pack, thumb, unpack};
+use luneo_beam_saves::{BLOCK, Head, OWN, Slot, head, pack, thumb, unpack};
 use luneo_beam_usb::Buttons;
 
 /// Drawn per turn of the main loop: with the graphics chip's help or not, sound and network never wait for a whole picture.
@@ -373,7 +373,8 @@ impl Memory {
     }
 
     /// Reads what there is of the game in `data`. Returns the state to go on from.
-    fn read(&mut self, folder: &'static str, data: &[u8], shelf: &mut Shelf) -> Option<Vec<u8>> {
+    fn read(&mut self, system: System, data: &[u8], shelf: &mut Shelf) -> Option<Vec<u8>> {
+        let (folder, room) = (system.name(), (system.about().state_kb << 10) / BLOCK);
         let (game, before) = (emu::sum(data), core::mem::take(self));
         *self = Self { game, folder, ..Self::default() };
         if before.game == game {
@@ -399,12 +400,12 @@ impl Memory {
         let state = [self.auto, 1 - self.auto].into_iter().filter(|n| autos[*n as usize].is_some()).find_map(|n| {
             let file = shelf.states(folder, &[self.file_name(Slot::Auto(n))], true).pop()??;
             self.auto = n;
-            Some(unpack(&file)?.1.to_vec())
+            Some(unpack(&file)?.1.into_owned())
         });
         println!("{} states of the game {game:016x} looked at in {} us", files.iter().flatten().count(), time::micros() - begin);
         // Now, as it takes longer than the sound of a game can wait.
         for n in 0..2 {
-            if let Err(e) = shelf.room(folder, &self.file_name(Slot::Auto(n)), USUAL) {
+            if let Err(e) = shelf.room(folder, &self.file_name(Slot::Auto(n)), room) {
                 println!("no room for states: {e:?}");
             }
         }
@@ -492,7 +493,7 @@ impl Play {
             0 => self.memory.undo.clone(),
             n => shelf.states(self.memory.folder, &[self.memory.file_name(Slot::Own(n))], true).pop()?,
         }?;
-        let state = unpack(&file).filter(|(h, _)| h.game == self.memory.game)?.1.to_vec();
+        let state = unpack(&file).filter(|(h, _)| h.game == self.memory.game)?.1.into_owned();
         (self.memory.restore, self.memory.keep) = (Some((n, state)), Some(Keep::Undo));
         Some(())
     }
@@ -503,7 +504,7 @@ impl Play {
             return self.load(n, shelf).is_some();
         }
         let file = shelf.states(self.memory.folder, &[self.memory.file_name(slot)], true).pop().flatten();
-        let state = file.as_deref().and_then(unpack).filter(|(h, _)| h.game == self.memory.game).map(|(_, state)| state.to_vec());
+        let state = file.as_deref().and_then(unpack).filter(|(h, _)| h.game == self.memory.game).map(|(_, state)| state.into_owned());
         let Some(state) = state else { return false };
         (self.memory.restore, self.memory.keep) = (Some((0, state)), Some(Keep::Undo));
         true
@@ -726,13 +727,13 @@ impl Play {
                     audio.silence();
                     let folder = system.name();
                     self.system = system;
-                    let state = self.memory.read(folder, &data, shelf);
+                    let state = self.memory.read(system, &data, shelf);
                     let from = self.from.take().map(|slot| (self.memory.file_name(slot), self.memory.game));
                     let (state, changes) = match (from, self.memory.reset.take()) {
                         (Some((name, game)), _) => {
                             let file = shelf.states(folder, &[name], true).pop().flatten();
                             match file.as_deref().and_then(unpack).filter(|(h, _)| h.game == game) {
-                                Some((_, state)) => (Some(state.to_vec()), None),
+                                Some((_, state)) => (Some(state.into_owned()), None),
                                 None => return self.fail("the state can't be read, or is of another game".to_string(), display, picture, audio),
                             }
                         }
@@ -892,7 +893,7 @@ impl Play {
             if self.memory.last
                 && let Some(new_disk) = self.memory.new_disk.take()
             {
-                let changes = unpack(&file).and_then(|(_, state)| Emulator::changes_in(machine.system(), state)).map(<[u8]>::to_vec);
+                let changes = unpack(&file).and_then(|(_, state)| Emulator::changes_in(machine.system(), &state).map(<[u8]>::to_vec));
                 self.memory.reset = Some(changes.filter(|_| !new_disk));
                 if starting {
                     return false;
