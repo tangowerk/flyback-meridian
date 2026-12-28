@@ -87,6 +87,8 @@ pub struct Port {
     pub heard: Heard,
     /// Errors of it that the screen has.
     pub complaints: usize,
+    /// Scripts that run, the innermost last: they may want something to be done when they are stopped.
+    pub scripts: Vec<crate::script::Env>,
     /// The text that `edit` has open.
     pub page: Option<crate::page::Page>,
 }

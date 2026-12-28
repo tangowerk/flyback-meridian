@@ -575,6 +575,7 @@ impl Shell {
         (port.code, port.line, port.shown) = (None, None, 0);
         (port.enough, port.reading, port.leaving, port.open) = (false, false, false, false);
         port.page = None;
+        port.scripts.clear();
         if core::mem::take(&mut port.pairing) {
             self.wants.push(Want::Shut);
         }
@@ -605,9 +606,14 @@ impl Shell {
         self.waiting.clear();
         if let Some(job) = self.job.take() {
             self.answers.add_line(job.id, text::line(Ink::Dim, "stopped"));
-            self.answers.finish(job.id, false, false);
-            self.answers.set_focus(None);
+            let last = script::stopped(&self.port);
             self.clean_up();
+            match last {
+                // Stopped once more, that ends, too.
+                Some(flow) => self.job = Some(Job { id: job.id, flow, lead: false, elsewhere: false }),
+                None => self.answers.finish(job.id, false, false),
+            }
+            self.answers.set_focus(None);
             self.listing = None;
         }
     }

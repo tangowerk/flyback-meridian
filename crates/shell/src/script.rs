@@ -62,6 +62,15 @@ pub struct State {
     sure: bool,
     steps: u32,
     seed: u32,
+    /// What is to be done at the end; `None`: only scripts and `( )` have one.
+    traps: Option<Traps>,
+}
+
+#[derive(Clone, Default)]
+struct Traps {
+    exit: Option<Rc<List>>,
+    /// When somebody stops it.
+    stop: Option<Rc<List>>,
 }
 
 impl State {
@@ -140,6 +149,13 @@ type Going = Pin<Box<dyn Future<Output = Flow>>>;
 
 /// A typed line, from beginning to end.
 pub async fn line(ctx: Ctx, state: Rc<RefCell<State>>, line: String) -> Res<()> {
+    let mut line = line;
+    if let Some(end) = syntax::waits(&line) {
+        ctx.out(Out::Lines(vec![text::line(Ink::Dim, format!("The text, line by line. {end} ends it."))]));
+        while syntax::waits(&line).is_some() && line.len() < LARGEST {
+            line = format!("{line}\n{}", ctx.ask_line().await);
+        }
+    }
     let list = syntax::parse(&line, true)?;
     let talks = matches!(&list[..], [c] if c.rest.is_empty() && c.first.stages.iter().all(|s| matches!(s.command, Command::Simple { .. })));
     {
@@ -207,7 +223,7 @@ impl Env {
 
     /// Changes in there stay in there.
     fn apart(&self) -> Self {
-        let state = Rc::new(RefCell::new(self.state.borrow().clone()));
+        let state = Rc::new(RefCell::new(State { traps: None, ..self.state.borrow().clone() }));
         Self { state, apart: true, talks: false, ..self.clone() }
     }
 
@@ -503,6 +519,7 @@ async fn ways(env: &mut Env, all: &[Redirect]) -> Res<Ways> {
                 let ctx = env.ctx();
                 ways.input = Some(if name == NULL { Fixed::of([]) } else { Files::of(&ctx, vec![ctx.find(&ctx.whole(&name)).await?])? });
             }
+            Redirect::Here(word) => ways.input = Some(tools::raw(one(env, word).await?)),
             Redirect::Out(word, append) => {
                 // Two files get something: the last one all, the others are only made.
                 let old = ways.out.replace((one(env, word).await?, *append));
@@ -617,7 +634,7 @@ async fn inside(env: &Env, command: &Command) -> Res<Flow> {
         Command::Sub(list) => {
             let inner = env.apart();
             let state = inner.state.clone();
-            run(inner, list.clone()).await;
+            run_to_end(inner, list.clone()).await;
             env.status(state.borrow().status);
         }
         Command::If { arms, or_else } => {
@@ -768,7 +785,27 @@ async fn command(env: &Env, first: &str, words: Vec<parse::Word>, input: Option<
         let going = |env: Env| call(env, f, args(&words));
         return through(env.with_input(input), out, going).await;
     }
-    let (env, input) = if first == "read" || first == "." { (&env.with_input(input), None) } else { (env, input) };
+    if first == "eval" || first == "." {
+        let list = if first == "eval" {
+            Rc::new(syntax::parse(&args(&words).join(" "), true)?)
+        } else {
+            let name = &words.get(1).ok_or(". which file?")?.text;
+            let file = script_file(env, name).await?.ok_or_else(|| says(&env.ctx().whole(name), &Fault::NotFound))?;
+            load(env, &file).await?
+        };
+        if list.is_empty() {
+            env.status(0);
+        }
+        let ends = first == ".";
+        let going = |env| -> Going {
+            Box::pin(async move {
+                let flow = run(env, list).await;
+                if ends && flow == Flow::Return { Flow::Next } else { flow }
+            })
+        };
+        return through(env.with_input(input), out, going).await;
+    }
+    let (env, input) = if first == "read" { (&env.with_input(input), None) } else { (env, input) };
     if let Some(flow) = quick(env, first, &words).await? {
         if let Some((file, append)) = out {
             store(env, Fixed::of([]), &file, append).await?;
@@ -881,6 +918,56 @@ async fn load(env: &Env, path: &str) -> Res<Rc<List>> {
     Ok(Rc::new(list))
 }
 
+/// A script or `( )`, and what it wanted to be done at its end.
+fn run_to_end(env: Env, list: Rc<List>) -> Going {
+    Box::pin(async move {
+        env.state.borrow_mut().traps = Some(Traps::default());
+        env.port.borrow_mut().scripts.push(env.clone());
+        run(env.clone(), list).await;
+        env.port.borrow_mut().scripts.retain(|e| !Rc::ptr_eq(&e.state, &env.state));
+        at_exit(&env).await;
+        Flow::Next
+    })
+}
+
+async fn at_exit(env: &Env) {
+    let Some(list) = env.state.borrow_mut().traps.take().and_then(|t| t.exit) else { return };
+    let status = {
+        let mut s = env.state.borrow_mut();
+        (s.fatal, s.fails) = (false, false);
+        s.status
+    };
+    // How the script went stays, unless it says `exit` once more.
+    if run(env.clone(), list).await != Flow::Exit {
+        env.status(status);
+    }
+}
+
+/// Somebody stopped it all: what the scripts wanted to be done then, the innermost first. `None`: nothing.
+pub fn stopped(port: &Rc<RefCell<Port>>) -> Option<Pin<Box<dyn Future<Output = Res<()>>>>> {
+    let mut all = take(&mut port.borrow_mut().scripts);
+    all.retain(|e| e.state.borrow().traps.as_ref().is_some_and(|t| t.exit.is_some() || t.stop.is_some()));
+    if all.is_empty() {
+        return None;
+    }
+    Some(Box::pin(async move {
+        while let Some(env) = all.pop() {
+            // Whoever took its words isn't there any more.
+            let env = Env { sink: None, input: Some(Rc::default()), errors: Errors::Screen, talks: false, depth: 0, ..env };
+            let list = env.state.borrow().traps.as_ref().and_then(|t| t.stop.clone());
+            {
+                let mut s = env.state.borrow_mut();
+                (s.status, s.fatal, s.fails) = (130, false, false);
+            }
+            if let Some(list) = list {
+                run(env.clone(), list).await;
+            }
+            at_exit(&env).await;
+        }
+        Ok(())
+    }))
+}
+
 /// Runs a file. It has values of its own, and only gets those that are exported.
 fn script(env: Env, path: String, args: Vec<String>) -> Going {
     Box::pin(async move {
@@ -898,7 +985,7 @@ fn script(env: Env, path: String, args: Vec<String>) -> Going {
             State { folder: s.folder.clone(), vars, exported: s.exported.clone(), name: path, args, settings: s.settings, sure: true, seed, ..State::default() }
         };
         let state = Rc::new(RefCell::new(state));
-        run(Env { state: state.clone(), apart: true, talks: false, asked: false, ..env.clone() }, list).await;
+        run_to_end(Env { state: state.clone(), apart: true, talks: false, asked: false, ..env.clone() }, list).await;
         env.status(state.borrow().status);
         Flow::Next
     })
@@ -981,12 +1068,21 @@ async fn quick(env: &Env, first: &str, words: &[parse::Word]) -> Res<Option<Flow
                 }
             }
         }
-        "." => {
-            let name = args.first().ok_or(". which file?")?;
-            let file = script_file(env, name).await?.ok_or_else(|| says(&env.ctx().whole(name), &Fault::NotFound))?;
-            let list = load(env, &file).await?;
-            flow = run(env.clone(), list).await;
-            return Ok(Some(if flow == Flow::Return { Flow::Next } else { flow }));
+        "trap" => {
+            let (what, when) = args.split_first().filter(|(_, w)| !w.is_empty()).ok_or("trap: what and when? Use: trap 'rm x' EXIT")?;
+            // Nothing can be left out here: whoever stops it always does.
+            let list = if matches!(*what, "-" | "") { None } else { Some(Rc::new(syntax::parse(what, true)?)) };
+            let mut s = env.state.borrow_mut();
+            let traps = s.traps.as_mut().ok_or("trap: only in a script or in ( )")?;
+            for when in when {
+                match when.strip_prefix("SIG").unwrap_or(when) {
+                    "EXIT" | "0" => traps.exit.clone_from(&list),
+                    "INT" | "2" => traps.stop.clone_from(&list),
+                    // Never sent here.
+                    "HUP" | "1" | "QUIT" | "3" | "TERM" | "15" => (),
+                    _ => return Err(format!("trap: {when} isn't known, only EXIT and INT")),
+                }
+            }
         }
         "sleep" => {
             let time = args.first().and_then(|a| expand::seconds(a)).ok_or("sleep: how many seconds?")?;
@@ -1029,6 +1125,8 @@ pub const QUICK: &[(&str, &str, &str)] = &[
     ("read", "read [-p text] name ...", "takes a line, from the pipe or typed"),
     ("sleep", "sleep seconds", "waits"),
     ("set", "set -e, set -u, set -- a b", "ends at an error, at a name without value; new $1 $2"),
+    ("eval", "eval text", "runs a text as a line"),
+    ("trap", "trap 'commands' EXIT INT", "at the end of a script, or when it is stopped"),
     ("local", "local name[=value]", "a value only of this function"),
     ("export", "export name[=value]", "a value that scripts get, too"),
     ("unset", "unset name", "forgets a value or a function"),

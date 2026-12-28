@@ -47,6 +47,8 @@ pub struct Function {
 #[derive(Debug)]
 pub enum Redirect {
     In(Word),
+    /// `<<`: the text itself.
+    Here(Word),
     Out(Word, bool),
     Error(Word, bool),
     /// `2>&1`
@@ -84,10 +86,20 @@ struct Parser {
     depth: usize,
     /// A typed line: a quote that is still open ends with it.
     typed: bool,
+    /// Where the line ends whose `<<` were read last, and where it goes on behind their texts.
+    here: Option<(usize, usize)>,
+    /// The word that would end a text of `<<`, if it never came.
+    waits: Option<String>,
+}
+
+/// The word that a typed line still waits for, to end a text of `<<`.
+pub fn waits(text: &str) -> Option<String> {
+    let mut p = Parser::new(text, true);
+    p.list().err().and(p.waits)
 }
 
 pub fn parse(text: &str, typed: bool) -> Result<List, String> {
-    let mut p = Parser { chars: text.chars().filter(|c| *c != '\r').collect(), at: 0, depth: 0, typed };
+    let mut p = Parser::new(text, typed);
     let list = p.list()?;
     match p.peek() {
         None => Ok(list),
@@ -131,6 +143,14 @@ fn push(word: &mut Word, c: char, quoted: bool) {
 }
 
 impl Parser {
+    fn new(text: &str, typed: bool) -> Self {
+        Self::within(text.chars().filter(|c| *c != '\r').collect(), 0, typed)
+    }
+
+    fn within(chars: Vec<char>, depth: usize, typed: bool) -> Self {
+        Self { chars, at: 0, depth, typed, here: None, waits: None }
+    }
+
     fn peek(&self) -> Option<char> {
         self.chars.get(self.at).copied()
     }
@@ -175,7 +195,7 @@ impl Parser {
     fn lines(&mut self) {
         self.blanks();
         while self.peek() == Some('\n') {
-            self.at += 1;
+            self.at = self.here.filter(|h| h.0 == self.at).map_or(self.at + 1, |h| h.1);
             self.blanks();
         }
     }
@@ -433,8 +453,8 @@ impl Parser {
         let out = self.peek() == Some('1') && self.ahead(1) == Some('>');
         self.at += (error || out) as usize;
         if self.eat("<") {
-            if self.peek() == Some('<') {
-                return Err(self.says("<< isn't there yet"));
+            if self.eat("<") {
+                return self.here().map(Some);
             }
             self.blanks();
             return Ok(Some(Redirect::In(self.file("<")?)));
@@ -453,6 +473,47 @@ impl Parser {
         self.blanks();
         let file = self.file(">")?;
         Ok(Some(if error { Redirect::Error(file, append) } else { Redirect::Out(file, append) }))
+    }
+
+    /// Behind `<<`: the text begins in the next line, or behind that of the `<<` before.
+    fn here(&mut self) -> Result<Redirect, String> {
+        let tabs = self.eat("-");
+        self.blanks();
+        let (mut end, mut plain) = (String::new(), true);
+        for piece in self.file("<<")? {
+            let Piece::Text { text, quoted } = piece else { return Err(self.says("<<: only a plain word can end the text")) };
+            end += &text;
+            plain &= !quoted;
+        }
+        let line = self.chars[self.at..].iter().position(|c| *c == '\n').map_or(self.chars.len(), |i| self.at + i);
+        let mut at = self.here.filter(|h| h.0 == line).map_or(line + 1, |h| h.1);
+        let mut text = Vec::new();
+        loop {
+            let Some(rest) = self.chars.get(at..).filter(|r| !r.is_empty()) else {
+                self.waits = Some(end.clone());
+                return Err(self.says(&format!("<<: {end} is missing")));
+            };
+            let len = rest.iter().position(|c| *c == '\n').unwrap_or(rest.len());
+            let mut found = &rest[..len];
+            while let Some(('\t', behind)) = found.split_first().filter(|_| tabs) {
+                found = behind;
+            }
+            at = (at + len + 1).min(self.chars.len());
+            if found.iter().copied().eq(end.chars()) {
+                break;
+            }
+            text.extend(found);
+            text.push('\n');
+        }
+        self.here = Some((line, at));
+        if !plain {
+            return Ok(Redirect::Here(vec![Piece::Text { text: text.into_iter().collect(), quoted: true }]));
+        }
+        self.deeper()?;
+        let mut word = Vec::new();
+        Self::within(text, self.depth, true).quoted_up_to(None, &mut word)?;
+        self.depth -= 1;
+        Ok(Redirect::Here(word))
     }
 
     fn file(&mut self, sign: &str) -> Result<Word, String> {
@@ -559,6 +620,11 @@ impl Parser {
 
     /// Behind a `"`, up to the next one.
     fn quoted(&mut self, word: &mut Word) -> Result<(), String> {
+        self.quoted_up_to(Some('"'), word)
+    }
+
+    /// `None`: all there is.
+    fn quoted_up_to(&mut self, end: Option<char>, word: &mut Word) -> Result<(), String> {
         let line = self.at;
         // Also if there is nothing in it.
         word.push(Piece::Text { text: String::new(), quoted: true });
@@ -569,11 +635,11 @@ impl Parser {
                     self.at = line;
                     return Err(self.says("a \" isn't closed"));
                 }
-                Some('"') => {
+                c if c == end => {
                     self.at += 1;
                     return Ok(());
                 }
-                Some('\\') if self.ahead(1).is_some_and(|c| "$`\"\\\n".contains(c)) => {
+                Some('\\') if self.ahead(1).is_some_and(|c| "$`\\\n".contains(c) || Some(c) == end) => {
                     if let Some(c) = self.ahead(1).filter(|c| *c != '\n') {
                         push(word, c, true);
                     }
@@ -595,7 +661,7 @@ impl Parser {
         let text: String = rest[..end].iter().collect();
         self.at += end + 2;
         self.deeper()?;
-        let mut inner = Parser { chars: text.chars().collect(), at: 0, depth: self.depth, typed: self.typed };
+        let mut inner = Parser::within(text.chars().collect(), self.depth, self.typed);
         let list = inner.list()?;
         self.depth -= 1;
         if inner.peek().is_some() {
@@ -629,7 +695,7 @@ impl Parser {
                 return Err(self.says("$((: )) is missing"));
             }
             self.deeper()?;
-            let mut inner = Parser { chars: inner, at: 0, depth: self.depth, typed: true };
+            let mut inner = Parser::within(inner, self.depth, true);
             let mut math = Vec::new();
             inner.quoted(&mut math)?;
             self.depth -= 1;
@@ -724,7 +790,7 @@ mod tests {
             "", "ls", "ls | wc; pwd", "a && b || c", "! a | b", "x=1 y=2 cmd z=3", "if a; then b; elif c; then d; else e; fi", "for f in a b *; do echo $f; done",
             "for f\ndo\n x\ndone", "for f in\ndo x; done", "while read x; do y; done < in > out", "until a\ndo b\ndone", "case $x in a|b) c;; (*) d; esac", "case x in\nesac",
             "f() { a; }", "fn f(a, b) {\n a\n}\nf 1 2", "( cd x; ls )", "echo \"a $(ls \"$x\" | wc) $((1 + (2)))\"", "echo ${a:-b c} ${#a} ${a##*/} ${a%.*} $# ${#} $@",
-            "a 2>/dev/null >x 2>&1", "echo hi >&2", "# only words", "a # b", "a \\\n b", "`ls`", "echo a}b {c", "echo done if", "> new", "echo 'a\nb'", "a |\nb &&\nc",
+            "a 2>/dev/null >x 2>&1", "echo hi >&2", "# only words", "a # b", "a \\\n b", "`ls`", "echo a}b {c", "echo done if", "> new", "echo 'a\nb'", "a |\nb &&\nc", "cat <<E\nif \" $x\nE", "cat <<A <<-'B' | b\n1\nA\n2\n\tB\nc", "x=$(cat <<E\na)\nE\n)\ny", "while a; do b <<E\n1\nE\ndone",
         ] {
             assert!(parse(text, false).is_ok(), "{text}: {:?}", parse(text, false));
         }
@@ -737,7 +803,7 @@ mod tests {
             ("for 1 in a; do b; done", "line 1: for: a name is missing"), ("while a; do done", "line 1: while: a command is missing"), ("a &", "line 1: &: one thing at a time, nothing goes on in the background"),
             ("a\nb | ", "line 2: a command is missing"), ("| a", "line 1: a command is missing beside |"), ("a | | b", "line 1: a command is missing beside |"), ("echo \"a", "line 1: a \" isn't closed"),
             ("echo $(ls", "line 1: $(: ) is missing"), ("echo $((1 + 2)", "line 1: $((: )) is missing"), ("cat a (1).x", "line 1: ( has to be in quotes here"), ("a >", "line 1: > which file?"),
-            ("case x in a) b", "line 1: case: esac is missing"), ("a)", "line 1: ) without ("), ("echo ${a:-b", "line 1: ${: } is missing"), ("f() a", "line 1: f: { is missing"), ("; a", "line 1: a command is missing before ;"),
+            ("case x in a) b", "line 1: case: esac is missing"), ("a)", "line 1: ) without ("), ("echo ${a:-b", "line 1: ${: } is missing"), ("f() a", "line 1: f: { is missing"), ("cat <<E\na", "line 1: <<: E is missing"), ("cat <<$x\na", "line 1: <<: only a plain word can end the text"), ("cat <<", "line 1: << which file?"), ("cat <<E\n1\n2\nE\nfi", "line 5: fi without if"), ("; a", "line 1: a command is missing before ;"),
         ] {
             assert_eq!(parse(text, false).err().as_deref(), Some(why), "{text}");
         }

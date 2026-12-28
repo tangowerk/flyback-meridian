@@ -196,6 +196,87 @@ fn programs() {
 }
 
 #[test]
+fn texts_in_a_script() {
+    let mut d = desk();
+    script(&mut d, "here.sh", "x=5\ncat <<END | tr a-z A-Z\na $x $((x + 1)) $(echo b) \\$x \"q\" ~\n  END\nEND\necho next\nwhile read a b; do echo \"$b $a\"; done <<-'E O'\n\t1 $x\n\t\t2 y\n\tE O\ncat <<A; cat <<B\n1\nA\n2\nB\n");
+    assert_eq!(d.run("here"), "A 5 6 B $X \"Q\" ~\n  END\nnext\n$x 1\ny 2\n1\n2");
+    script(&mut d, "bad.sh", "echo a\ncat <<END\nb\n");
+    assert_eq!(d.run("bad"), "bad.sh, line 2: <<: END is missing");
+    // Typed: it asks for the lines.
+    assert_eq!(d.run("cat <<END > text"), "The text, line by line. END ends it.");
+    d.run("one $HOME");
+    d.run("");
+    d.run("END");
+    assert_eq!(d.world.data("/home/text"), "one /home\n\n");
+    assert!(!d.shell.is_busy());
+}
+
+#[test]
+fn a_text_as_a_line() {
+    all(&[
+        ("x='echo a; echo $y'; y=3; eval \"$x\"", "a\n3"),
+        ("n=v; eval \"$n=7\"; echo $v; eval \"echo \\$$n\"", "7\n7"),
+        ("eval echo a b > f; cat f", "a b"),
+        ("eval 'if'", "if: a command is missing"),
+        ("false; eval ''; echo $?", "0"),
+        ("for i in 1 2 3; do eval 'if [ $i = 2 ]; then break; fi'; echo $i; done", "1"),
+        ("echo x | eval 'read a; echo $a$a'", "xx"),
+        ("echo 'echo in; return; echo no' > s.sh; . ./s.sh > f; echo out; cat f", "out\nin"),
+    ]);
+}
+
+#[test]
+fn what_is_done_at_the_end() {
+    let mut d = desk();
+    script(&mut d, "t.sh", "trap 'echo end $?; rm -f tmp' EXIT\necho x > tmp\necho a\n[ \"$1\" ] && exit 3\nfalse\n");
+    assert_eq!(d.run("t; echo $?"), "a\nend 1\n1");
+    assert_eq!(d.run("t x; echo $?"), "a\nend 3\n3");
+    assert!(!d.world.has("/home/tmp"));
+    all(&[
+        ("( trap 'echo end' EXIT; echo a ); echo b", "a\nend\nb"),
+        ("( trap 'echo end; exit 4' 0; exit 2 ); echo $?", "end\n4"),
+        ("( trap 'echo end' EXIT; trap - EXIT; echo a )", "a"),
+        ("( trap 'echo end' EXIT; ( echo in ) ) | cat", "in\nend"),
+        ("( set -e; trap 'echo end' EXIT; false; echo no ); echo $?", "end\n1"),
+        ("trap 'echo end' EXIT", "trap: only in a script or in ( )"),
+        ("( trap 'x' USR1 )", "trap: USR1 isn't known, only EXIT and INT"),
+        ("( trap )", "trap: what and when? Use: trap 'rm x' EXIT"),
+    ]);
+}
+
+fn ctrl_c(d: &mut Desk) {
+    for (key, down) in [(0xE0, true), (6, true), (6, false), (0xE0, false)] {
+        d.shell.key(key, down);
+    }
+    d.settle();
+}
+
+#[test]
+fn what_is_done_when_stopped() {
+    let mut d = desk();
+    script(&mut d, "inner.sh", "trap 'echo inner; rm tmp' EXIT\necho x > tmp\nwhile true; do sleep 1; done\n");
+    script(&mut d, "outer.sh", "trap 'echo outer; while true; do sleep 1; done' INT\ntrap 'echo never' EXIT\ninner\necho no\n");
+    for (line, said) in [("inner", "stopped\ninner"), ("inner | cat", "stopped\ninner"), ("( inner ) > x", "stopped\ninner")] {
+        d.shell.text(&format!("{line}\n"));
+        (0..500).for_each(|_| d.turn());
+        assert!(d.world.has("/home/tmp") && d.shell.is_busy());
+        ctrl_c(&mut d);
+        assert_eq!(d.last(), said, "{line}");
+        assert!(!d.world.has("/home/tmp") && !d.world.has("/home/x") && !d.shell.is_busy());
+    }
+    // One that never ends can be stopped, too.
+    d.shell.text("outer\n");
+    (0..500).for_each(|_| d.turn());
+    ctrl_c(&mut d);
+    assert_eq!(d.last(), "stopped\ninner\nouter");
+    assert!(d.shell.is_busy());
+    ctrl_c(&mut d);
+    assert_eq!(d.last(), "stopped\ninner\nouter\nstopped");
+    assert!(!d.shell.is_busy());
+    assert_eq!(d.run("echo ok"), "ok");
+}
+
+#[test]
 fn a_game_in_between() {
     let mut d = desk();
     script(&mut d, "play.sh", "echo before\nrun /games/c64/galaga.d64\necho after\n");
