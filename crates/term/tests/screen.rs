@@ -1,0 +1,264 @@
+//! What a page needs: everything can be hit, and drawing only the lines that changed gives the same as drawing all.
+
+use luneo_beam_home::{Block, Icon, Ink, Item, Part, Picture, Place, Span, Transcript, grid_columns};
+use luneo_beam_proto::Mode;
+use luneo_beam_term::{GROUND, Screen, sample};
+use std::{collections::HashSet, sync::Arc};
+
+const MODES: [&str; 8] = ["576i50", "480i60", "288p50", "240p60", "240p60-256", "240p60-320", "720p50", "160x200@60"];
+
+/// The same numbers every time.
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, sides: usize) -> usize {
+        self.0 = self.0.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(0x1405_7B7E_F767_814F);
+        ((self.0 >> 33) as usize) % sides
+    }
+
+    fn text(&mut self, most: usize) -> String {
+        let letters: Vec<char> = "abc defg hij Äß€ é~|m".chars().collect();
+        (0..self.roll(most + 1)).map(|_| letters[self.roll(letters.len())]).collect()
+    }
+
+    fn line(&mut self) -> Vec<Span> {
+        (0..self.roll(4)).map(|_| Span { ink: [Ink::Shade, Ink::Dim, Ink::Normal, Ink::Bright][self.roll(4)], text: self.text(60) }).collect()
+    }
+
+    fn lines(&mut self) -> Vec<Vec<Span>> {
+        (0..self.roll(5)).map(|_| self.line()).collect()
+    }
+
+    fn picture(&mut self) -> Option<Arc<Picture>> {
+        let n = self.roll(8);
+        (n < 4).then(|| Arc::new(sample::picture(n)))
+    }
+
+    fn part(&mut self) -> Part {
+        match self.roll(6) {
+            0 | 1 => Part::Text(self.lines()),
+            2 => {
+                let large = self.roll(2) == 0;
+                let items = (0..self.roll(9)).map(|_| Item { name: self.text(30), note: self.text(8), icon: [Icon::Folder, Icon::File, Icon::Game, Icon::Machine, Icon::Value][self.roll(5)], picture: self.picture() });
+                Part::Items { items: items.collect(), large }
+            }
+            3 => Part::Slider { name: self.text(20), value: self.roll(200) as i32 - 50, min: 0, max: self.roll(120) as i32 },
+            4 => Part::Buttons((0..self.roll(5)).map(|_| self.text(12)).collect()),
+            _ => Part::Guest { title: self.text(20), still: self.picture(), lines: self.lines() },
+        }
+    }
+
+    fn block(&mut self) -> Block {
+        Block { folder: "~".into(), typed: (self.roll(5) > 0).then(|| self.text(50)), parts: (0..self.roll(4)).map(|_| self.part()).collect(), busy: self.roll(6) == 0 }
+    }
+}
+
+fn places(t: &Transcript) -> Vec<Place> {
+    let parts = t.blocks.iter().enumerate().flat_map(|(block, b)| b.parts.iter().enumerate().map(move |(part, p)| (block, part, p.choices())));
+    parts.flat_map(|(block, part, n)| (0..n).map(move |choice| Place { block, part, choice })).collect()
+}
+
+fn draw(screen: &Screen, width: usize, y: usize) -> Vec<u32> {
+    let mut line = vec![0; width];
+    screen.draw(y, &mut line);
+    line
+}
+
+#[test]
+fn changed_lines_are_enough() {
+    let mut dice = Dice(7);
+    let mut skipped = 0;
+    for name in MODES {
+        let mode = Mode::from_name(name).unwrap();
+        let (w, h) = (mode.width(), mode.height());
+        let mut screen = Screen::new(mode, dice.roll(2) == 0);
+        // As in the receiver: pages take turns, each with keys of its own.
+        let mut pages = vec![(vec![0u64; h], vec![vec![0u32; w]; h]); 3];
+        let mut live = Arc::new(sample::picture(0));
+        let mut t = sample::transcript("guest");
+        let mut now = 0;
+        for i in 0..150 {
+            match dice.roll(12) {
+                0 | 1 => t.blocks.push(dice.block()),
+                2 => t.typing = dice.text(100),
+                3 => t.cursor = dice.roll(100),
+                4 => t.hint = dice.text(20),
+                5 | 6 => {
+                    let all = places(&t);
+                    t.focus = (!all.is_empty() && dice.roll(3) > 0).then(|| all[dice.roll(all.len())]);
+                }
+                7 => t.back = dice.roll(60),
+                8 => screen.pointer = (dice.roll(4) > 0).then(|| (dice.roll(w + 20) as i32 - 10, dice.roll(h + 20) as i32 - 10)),
+                9 => live = Arc::new(sample::picture(dice.roll(4))),
+                10 if t.blocks.len() > 6 => t.blocks.truncate(dice.roll(7)),
+                _ => {}
+            }
+            t.version += 1;
+            now += dice.roll(300_000) as u64;
+            for _ in 0..1 + dice.roll(3) {
+                screen.show(&t, Some((&live, i)), now);
+                let (keys, page) = &mut pages[dice.roll(3)];
+                for y in 0..h {
+                    let line = draw(&screen, w, y);
+                    if keys[y] == screen.key(y) {
+                        skipped += 1;
+                        assert!(page[y] == line, "{name}: line {y} changed without its key, step {i}");
+                    }
+                    (keys[y], page[y]) = (screen.key(y), line);
+                }
+            }
+        }
+    }
+    assert!(skipped > 100_000, "{skipped}");
+}
+
+#[test]
+fn little_is_drawn_for_a_letter() {
+    let mode = Mode::from_name("576i50").unwrap();
+    let mut screen = Screen::new(mode, false);
+    let mut t = sample::transcript("long");
+    let keys = |s: &Screen| (0..576).map(|y| s.key(y)).collect::<Vec<_>>();
+    screen.show(&t, None, 0);
+    let before = keys(&screen);
+    screen.show(&t, None, 100_000);
+    assert_eq!(keys(&screen), before, "nothing happened");
+    let changed = |s: &Screen| before.iter().zip(keys(s)).filter(|(a, b)| **a != *b).count();
+    t.typing.push('x');
+    t.version += 1;
+    screen.show(&t, None, 0);
+    assert_eq!(changed(&screen), 16);
+    t.typing.pop();
+    t.version += 1;
+    screen.show(&t, None, 600_000);
+    assert_eq!(changed(&screen), 16, "the cursor blinks");
+    screen.pointer = Some((300, 200));
+    screen.show(&t, None, 0);
+    assert_eq!(changed(&screen), 22);
+}
+
+#[test]
+fn every_choice_can_be_hit() {
+    let mut dice = Dice(3);
+    for name in MODES {
+        let mode = Mode::from_name(name).unwrap();
+        for large in [false, true] {
+            for page in sample::NAMES.map(sample::transcript).into_iter().chain((0..12).map(|_| Transcript { blocks: vec![dice.block(), dice.block()], ..Transcript::default() })) {
+                let mut t = page;
+                // Each in its turn has the focus, so each has to come in sight, whole if it can.
+                for place in places(&t) {
+                    t.focus = Some(place);
+                    t.version += 1;
+                    let mut screen = Screen::new(mode, large);
+                    screen.show(&t, None, 0);
+                    let (w, h) = (mode.width() as i32, mode.height() as i32);
+                    let hits: Vec<(i32, i32)> = (0..h).step_by(3).flat_map(|y| (0..w).step_by(3).map(move |x| (x, y))).filter(|&(x, y)| screen.hit(x, y).is_some_and(|hit| hit.place == place)).collect();
+                    assert!(!hits.is_empty(), "{name} {large}: {place:?} is nowhere");
+                    // One rectangle: nothing lies over another.
+                    let (xs, ys): (HashSet<i32>, HashSet<i32>) = hits.iter().copied().unzip();
+                    assert_eq!(hits.len(), xs.len() * ys.len(), "{name}: {place:?}");
+                    let slider = matches!(t.blocks[place.block].parts[place.part], Part::Slider { .. });
+                    assert_eq!(screen.hit(hits[0].0, hits[0].1).unwrap().value.is_some(), slider);
+                    assert_eq!(screen.slide(place, 0).is_some(), slider);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn grids_are_as_the_shell_thinks() {
+    // The last one is too small for all of them.
+    for name in &MODES[..7] {
+        let mode = Mode::from_name(name).unwrap();
+        for large in [false, true] {
+            for tiles in [false, true] {
+                let items: Vec<Item> = (0..7).map(|i| Item { name: format!("game {i}"), note: String::new(), icon: Icon::Game, picture: None }).collect();
+                let mut screen = Screen::new(mode, large);
+                let columns = grid_columns(&items, tiles, screen.geometry().columns);
+                let t = Transcript { blocks: vec![Block { parts: vec![Part::Items { items, large: tiles }], ..Block::default() }], ..Transcript::default() };
+                screen.show(&t, None, 0);
+                let middle = |choice: usize| {
+                    let all: Vec<(i32, i32)> = (0..mode.height() as i32).flat_map(|y| (0..mode.width() as i32).map(move |x| (x, y))).filter(|&(x, y)| screen.hit(x, y).is_some_and(|h| h.place.choice == choice)).collect();
+                    (all[0].1, all[0].0)
+                };
+                for i in 1..7 {
+                    assert_eq!(middle(i).0 == middle(i - 1).0, i % columns != 0, "{name}: {i} of {columns} in a row");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn back_ends_at_the_beginning() {
+    let mode = Mode::from_name("576i50").unwrap();
+    let mut screen = Screen::new(mode, false);
+    screen.smooth = false;
+    let mut t = sample::transcript("long");
+    let most = screen.most_back(&t);
+    let mut page = |back| {
+        t.back = back;
+        t.version += 1;
+        screen.show(&t, None, 0);
+        (0..576).map(|y| screen.key(y)).collect::<Vec<_>>()
+    };
+    assert!(most > 50);
+    assert_eq!(page(most), page(usize::MAX));
+    assert_ne!(page(most - 1), page(most));
+    assert_ne!(page(1), page(0));
+}
+
+#[test]
+fn scrolling_ends() {
+    let mode = Mode::from_name("576i50").unwrap();
+    let (mut screen, mut jump) = (Screen::new(mode, false), Screen::new(mode, false));
+    jump.smooth = false;
+    let mut t = sample::transcript("long");
+    screen.show(&t, None, 0);
+    t.blocks.push(Block { typed: Some("ls".into()), parts: vec![Part::Text(vec![Vec::new(); 5])], ..Block::default() });
+    t.version += 1;
+    screen.show(&t, None, 0);
+    assert!(screen.moves());
+    let steps = (0..100).take_while(|_| { screen.show(&t, None, 0); screen.moves() }).count();
+    assert!((3..25).contains(&steps), "{steps}");
+    jump.show(&t, None, 0);
+    assert!((0..576).all(|y| draw(&screen, 720, y) == draw(&jump, 720, y)));
+}
+
+/// Nothing here may end in a panic.
+#[test]
+fn absurd_input() {
+    let long = "x".repeat(30_000);
+    let bad = |width, height, n| Some(Arc::new(Picture { width, height, pixels: vec![1; n] }));
+    let item = |name: &str, picture| Item { name: name.into(), note: long.clone(), icon: Icon::File, picture };
+    let mut t = Transcript { folder: long.clone(), typing: long.clone(), cursor: usize::MAX, hint: long.clone(), focus: Some(Place { block: 9, part: 9, choice: 9 }), back: usize::MAX, ..Transcript::default() };
+    t.blocks = vec![
+        Block { folder: long.clone(), typed: Some(long.clone()), parts: vec![], busy: true },
+        Block { parts: vec![
+            Part::Text(vec![]), Part::Text(vec![vec![]; 5000]), Part::Text(vec![vec![Span { ink: Ink::Dim, text: "\n\t\u{7}\u{1F600}".repeat(99) }]]), Part::Items { items: vec![], large: true }, Part::Items { items: vec![], large: false },
+            Part::Items { items: vec![item(&long, None), item("", bad(0, 0, 0)), item("", bad(9, 9, 3)), item("", bad(usize::MAX, usize::MAX, 1)), item("", bad(5000, 1, 5000)), item("", bad(1, 5000, 5000))], large: true },
+            Part::Items { items: vec![item(&long, None)], large: false }, Part::Buttons(vec![]), Part::Buttons(vec![long.clone(), String::new()]), Part::Slider { name: long.clone(), value: i32::MAX, min: i32::MIN, max: i32::MAX },
+            Part::Slider { name: String::new(), value: 5, min: 9, max: -9 }, Part::Guest { title: long.clone(), still: bad(7, 0, 0), lines: vec![vec![]; 3000] },
+        ], ..Block::default() },
+    ];
+    for name in MODES {
+        let mode = Mode::from_name(name).unwrap();
+        for large in [false, true] {
+            let mut screen = Screen::new(mode, large);
+            let mut line = vec![0; mode.width()];
+            for (back, focus) in places(&t).into_iter().step_by(3).map(|p| (0, Some(p))).chain([(usize::MAX, t.focus), (0, None), (7, None)]) {
+                (t.back, t.focus) = (back, focus);
+                t.version += 1;
+                screen.pointer = Some((i32::MAX, i32::MIN));
+                screen.show(&t, None, u64::MAX);
+                (0..mode.height()).for_each(|y| screen.draw(y, &mut line));
+                screen.draw(usize::MAX, &mut line);
+                screen.draw(3, &mut line[..5]);
+                let _ = (screen.key(usize::MAX), screen.hit(i32::MIN, i32::MAX), screen.most_back(&t));
+            }
+            screen.show(&Transcript { version: t.version + 1, ..Transcript::default() }, None, 0);
+            screen.draw(0, &mut line);
+            assert!(line.iter().all(|&p| p == GROUND));
+        }
+    }
+}

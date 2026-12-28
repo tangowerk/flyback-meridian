@@ -14,10 +14,12 @@ linked_list_allocator = "0.10.6"
 luneo-beam-emu = { path = "../emu" }
 luneo-beam-games = { path = "../games" }
 luneo-beam-gpu = { path = "../gpu" }
+luneo-beam-home = { path = "../beam" }
 luneo-beam-intro = { path = "../intro" }
 luneo-beam-menu = { path = "../menu" }
 luneo-beam-proto = { path = "../proto" }
 luneo-beam-saves = { path = "../saves" }
+luneo-beam-term = { path = "../term" }
 luneo-beam-update = { path = "../update" }
 luneo-beam-usb = { path = "../usb" }
 smoltcp = { version = "0.14", default-features = false, features = [
@@ -27,6 +29,8 @@ smoltcp = { version = "0.14", default-features = false, features = [
 [features]
 # Takes key presses as packets from the network, for tests (scripts/keys.py).
 test-keys = []
+# Shows made-up transcripts of the shell instead of everything else.
+home-test = []
 # Reads an unmapped address after boot, to test the exception report.
 fault-test = []
 # The SD card where QEMU has it.

@@ -112,6 +112,7 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/kernel` | the receiver: ethernet, video, sound, USB, SD card; a workspace of its own |
 | `crates/proto` | the [protocol](docs/protocol.md), for the receiver and for senders |
 | `crates/menu`, `crates/intro` | menu, test images and start screen, plain computation |
+| `crates/beam`, `crates/term` | the own system, in the making: what its parts know of each other, and its screen, plain computation |
 | `crates/games` | the list of games, folders and files on the SD card |
 | `crates/usb`, `crates/update` | key reports, signed updates |
 | `crates/tool` | `beam-update` |

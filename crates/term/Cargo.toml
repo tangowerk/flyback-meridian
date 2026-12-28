@@ -1,0 +1,11 @@
+[package]
+name = "luneo-beam-term"
+description = "The screen of luneo-beam's own system: draws the shell's transcript, in amber"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+luneo-beam-home = { path = "../beam" }
+luneo-beam-proto = { path = "../proto" }
