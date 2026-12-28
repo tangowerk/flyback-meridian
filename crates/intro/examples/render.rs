@@ -7,7 +7,7 @@ fn main() -> std::io::Result<()> {
     let mut panel = Panel::new();
     write!(panel, "Name     luneo-beam\nVersion  0.1.0\nAddress  192.0.2.17\nPort     24198\nLink     1000 Mbit/s\nMode     576i50\n\
                    Last     nobody yet\nBuild    2026-01-01 12:00\nRunning  0d 00:10:23, 54 C").unwrap();
-    let info = Info { state: "READY - WAITING FOR LUNEO", panel };
+    let info = Info { state: "READY - WAITING FOR A PICTURE", panel };
     let start = std::time::Instant::now();
     let mut count = 0;
     for (width, height) in [(720, 576), (256, 240), (1280, 720)] {

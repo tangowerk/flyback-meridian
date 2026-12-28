@@ -5,7 +5,7 @@
 use crate::{audio::Audio, display::Display, eth::Ethernet, global::Global, led, load::Loader, osd::{self, Keys, Osd, Report}, ota::Ota, picture::Picture, println, restart::{self, Start}, status::{self, Status}, time, uart, usb};
 use core::{fmt::Write, future::Future, pin::pin, task::{Context, Waker}};
 use luneo_beam_menu::Settings;
-use luneo_beam_proto::{MAX_PACKET, PORT, Packet, VSYNC_LEN, Vsync};
+use luneo_beam_proto::{Error, MAX_PACKET, PORT, Packet, VERSION, VSYNC_LEN, Vsync, hello};
 use smoltcp::iface::{Config, Interface, PollIngressSingleResult, SocketSet, SocketStorage};
 use smoltcp::socket::{dhcpv4, tcp, udp};
 use smoltcp::time::{Duration, Instant};
@@ -18,6 +18,9 @@ const HOST_NAME: DhcpOption = DhcpOption { kind: 12, data: status::NAME.as_bytes
 const LINK_CHECK_US: u64 = 250_000;
 /// A sender that is silent for this long gets no more vsync reports.
 const SENDER_TIMEOUT_US: u64 = 1_000_000;
+
+/// How often a sender of another version gets an answer.
+const HELLO_US: u64 = 500_000;
 
 /// How often the texts of the menu are written while they are on the screen.
 const REPORT_US: u64 = 500_000;
@@ -72,6 +75,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
     let start = time::micros();
     let mut next_link_check = 0;
     let mut sender = None;
+    let mut next_hello = 0;
     let (mut shown_ready, mut least_ready, mut repeated, mut period_ns) = (0, u32::MAX, 0, 0);
     let mut status = Status::new();
     let mut seconds = 0;
@@ -105,6 +109,18 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                             continue;
                         }
                         let packet = Packet::parse(data);
+                        if let Err(Error::Version(theirs)) = packet {
+                            // One that sends in our version has the display, and the other one nothing to say.
+                            if only.is_none() && time::micros() >= next_hello {
+                                next_hello = time::micros() + HELLO_US;
+                                if status.version(theirs) {
+                                    println!("a sender at {} speaks version {theirs} of the protocol, this receiver {VERSION}", from.endpoint);
+                                }
+                                let session = luneo_beam_proto::session(data).unwrap_or(0);
+                                let _ = socket.send_slice(&hello(session), from.endpoint);
+                            }
+                            continue;
+                        }
                         if let Ok(Packet::Desk(desk)) = &packet {
                             if only == Some(desk.session) {
                                 osd.desk(desk, picture.asked(), time::micros());

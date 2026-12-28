@@ -23,6 +23,25 @@ pub const MAX_KERNEL: usize = 8 << 20;
 pub const MAX_CONFIG: usize = 512;
 pub const MAX_PACKAGE: usize = HEADER + MAX_KERNEL + MAX_CONFIG + SIGNATURE;
 
+/// A public key as `beam-update keygen` writes it: 64 hexadecimal digits, space around them doesn't matter.
+pub fn public_key(text: &[u8]) -> Option<[u8; 32]> {
+    let digits: &[u8; 64] = text.trim_ascii().try_into().ok()?;
+    let mut key = [0; 32];
+    for (byte, pair) in key.iter_mut().zip(digits.as_chunks::<2>().0) {
+        let digit = |c: u8| (c as char).to_digit(16);
+        *byte = (digit(pair[0])? << 4 | digit(pair[1])?) as u8;
+    }
+    Some(key)
+}
+
+/// The build in a package, unchecked. `None`: not a package.
+pub fn build(package: &[u8]) -> Option<u64> {
+    if package.len() < HEADER + SIGNATURE || package[..4] != *MAGIC || package[4] != FORMAT {
+        return None;
+    }
+    package[8..16].try_into().ok().map(u64::from_le_bytes)
+}
+
 pub const LOG_REQUEST: u32 = u32::MAX;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

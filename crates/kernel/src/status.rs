@@ -4,7 +4,7 @@
 use crate::{audio::Audio, card, display::Display, mailbox, picture::Picture, time};
 use core::fmt::{self, Write};
 use luneo_beam_intro::{Info, Panel, Scene};
-use luneo_beam_proto::{Mode, PORT, dither};
+use luneo_beam_proto::{Mode, PORT, VERSION, dither};
 use smoltcp::wire::Ipv4Address;
 
 /// In the network too.
@@ -13,6 +13,8 @@ pub const NAME: &str = "luneo-beam";
 /// After a sender its last picture stays for this long: it may come back.
 const PATIENCE_US: u64 = 5_000_000;
 const REFRESH_US: u64 = 1_000_000;
+/// How long the start screen speaks of a sender of another version after its last packet.
+const MISMATCH_US: u64 = 5_000_000;
 /// Drawn per turn of the main loop, so that sound and network never wait for a whole picture.
 const LINES: usize = 32;
 
@@ -26,13 +28,15 @@ pub struct Status {
     /// Drawn since `take_frames`.
     frames: u32,
     last_sender: Option<Ipv4Address>,
+    /// The version of a sender that isn't ours, and until when it counts.
+    other: Option<(u8, u64)>,
     /// Build on the card, 0: none. Read at the start, as that takes milliseconds.
     build: Option<u64>,
 }
 
 impl Status {
     pub fn new() -> Self {
-        Self { from: 0, refresh: 0, info: Info { state: "", panel: Panel::new() }, drawing: None, frames: 0, last_sender: None, build: card::build().ok() }
+        Self { from: 0, refresh: 0, info: Info { state: "", panel: Panel::new() }, drawing: None, frames: 0, last_sender: None, other: None, build: card::build().ok() }
     }
 
     /// Drawn since the last call.
@@ -46,6 +50,17 @@ impl Status {
         self.from = time::micros() + PATIENCE_US;
         (self.refresh, self.drawing) = (0, None);
         audio.music(false);
+    }
+
+    /// Somebody sends in this other version of the protocol. Returns whether that is news.
+    pub fn version(&mut self, theirs: u8) -> bool {
+        let now = time::micros();
+        let news = self.other.is_none_or(|(v, until)| v != theirs || now > until);
+        self.other = Some((theirs, now + MISMATCH_US));
+        if news {
+            self.refresh = 0;
+        }
+        news
     }
 
     pub fn last_sender(&self) -> Option<Ipv4Address> {
@@ -77,10 +92,13 @@ impl Status {
         if now >= self.refresh {
             self.refresh = now + REFRESH_US;
             let build = *self.build.get_or_insert_with(|| card::build().unwrap_or(0));
+            self.other = self.other.filter(|(_, until)| now < *until);
             self.info.state = match (mbit, address) {
+                _ if self.other.is_some_and(|(v, _)| v < VERSION) => "THE SENDER NEEDS AN UPDATE",
+                _ if self.other.is_some() => "THIS RECEIVER NEEDS AN UPDATE",
                 (None, _) => "NO NETWORK CABLE",
                 (_, None) => "WAITING FOR AN ADDRESS",
-                _ => "READY - WAITING FOR LUNEO",
+                _ => "READY - WAITING FOR A PICTURE",
             };
             self.info.panel = Panel::new();
             // Never fails: what doesn't fit is cut off.

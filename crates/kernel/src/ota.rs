@@ -7,6 +7,7 @@ use core::fmt::Write;
 use luneo_beam_update::{Action, HEADER, LOG_REQUEST, MAX_PACKAGE, Update, VerifyingKey};
 use smoltcp::socket::tcp;
 
+/// For a card without a key of its own.
 const KEY: &[u8; 32] = include_bytes!(concat!(env!("OUT_DIR"), "/update.key"));
 const SILENCE_US: u64 = 5_000_000;
 /// Time for the answer to reach the sender before the network goes down.
@@ -173,7 +174,8 @@ impl Ota {
     }
 
     fn check(&mut self, len: usize) -> Result<&'static str, &'static str> {
-        let key = VerifyingKey::from_bytes(KEY).map_err(|_| "this receiver has no valid key")?;
+        let key = card::update_key().map_err(|()| "update.pub on the card is no key")?.unwrap_or(*KEY);
+        let key = VerifyingKey::from_bytes(&key).map_err(|_| "this receiver has no valid key")?;
         let update = Update::open(load::staging(len), &key).map_err(|e| match e {
             luneo_beam_update::Error::Signature => "wrong signature",
             _ => "not a package this receiver knows",

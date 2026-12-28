@@ -1,0 +1,18 @@
+[workspace]
+resolver = "3"
+members = ["crates/intro", "crates/menu", "crates/proto", "crates/tool", "crates/update", "crates/usb"]
+# Only builds for aarch64-unknown-none, with a profile of its own (scripts/build.sh).
+exclude = ["crates/kernel"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/tangowerk/luneo-beam"
+
+# Signatures are very slow without.
+[profile.dev.package.curve25519-dalek]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3

@@ -3,7 +3,9 @@
 //! beam-update keygen KEYFILE [PUBFILE]              new key pair; without PUBFILE the public key is printed
 //! beam-update run|install --key KEYFILE ADDRESS[:PORT] [--kernel target/kernel8.img] [--config FILE]
 //!             [--start MODE] [--no-wait]
-//!
+//! beam-update pack --key KEYFILE FILE [--kernel ...] [--config FILE] [--start MODE]
+//!                                                   signs an update for `send` and writes it to FILE
+//! beam-update send FILE ADDRESS[:PORT] [--no-wait]  installs an update that somebody else has signed
 //! beam-update status ADDRESS[:PORT]                 how the receiver was started, and the build on its card
 //! beam-update log ADDRESS[:PORT]                    the receiver's log, also of the start before (after a crash)
 //!
@@ -34,6 +36,9 @@ fn run() -> Result<()> {
         ["keygen", key, public] => keygen(key, Some(public)),
         ["run", ..] => send(Action::Run, &args[1..]),
         ["install", ..] => send(Action::Install, &args[1..]),
+        ["pack", ..] => pack(&args[1..]),
+        ["send", file, address] => send_file(file, address, true),
+        ["send", file, address, "--no-wait"] => send_file(file, address, false),
         ["status", address] => {
             println!("{}", exchange(&with_port(address), &[])?);
             Ok(())
@@ -43,7 +48,7 @@ fn run() -> Result<()> {
             Ok(())
         }
         _ => Err("usage: beam-update keygen KEYFILE [PUBFILE] | status ADDRESS | log ADDRESS | run|install --key KEYFILE ADDRESS [--kernel FILE] \
-                  [--config FILE] [--start MODE] [--no-wait]"
+                  [--config FILE] [--start MODE] [--no-wait] | pack --key KEYFILE FILE [...] | send FILE ADDRESS [--no-wait]"
             .into()),
     }
 }
@@ -62,7 +67,38 @@ fn keygen(path: &str, public: Option<&str>) -> Result<()> {
     Ok(())
 }
 
+/// A signed package, its build, and what else was said.
+struct Made {
+    package: Vec<u8>,
+    build: u64,
+    /// The argument without a name: an address or a file.
+    target: String,
+    wait: bool,
+}
+
 fn send(action: Action, args: &[String]) -> Result<()> {
+    let made = make(action, args)?;
+    let address = with_port(&made.target);
+    println!("{}", exchange(&address, &made.package)?);
+    if action == Action::Install && made.wait { wait_for(&address, made.build) } else { Ok(()) }
+}
+
+fn pack(args: &[String]) -> Result<()> {
+    let made = make(Action::Install, args)?;
+    std::fs::write(&made.target, &made.package).map_err(|e| format!("{}: {e}", made.target))?;
+    println!("{}: build {}, {} bytes", made.target, made.build, made.package.len());
+    Ok(())
+}
+
+fn send_file(file: &str, address: &str, wait: bool) -> Result<()> {
+    let package = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
+    let build = luneo_beam_update::build(&package).ok_or_else(|| format!("{file} is no update"))?;
+    let address = with_port(address);
+    println!("{}", exchange(&address, &package)?);
+    if wait { wait_for(&address, build) } else { Ok(()) }
+}
+
+fn make(action: Action, args: &[String]) -> Result<Made> {
     let (mut address, mut key, mut config) = (None, None, None);
     let (mut wait, mut start) = (true, None);
     let mut kernel = "target/kernel8.img".to_string();
@@ -84,8 +120,7 @@ fn send(action: Action, args: &[String]) -> Result<()> {
             _ => return Err(format!("unknown argument {arg}").into()),
         }
     }
-    let address = address.ok_or("needs the receiver's address")?;
-    let address = with_port(&address);
+    let target = address.ok_or("needs an address, or a file for pack")?;
     let key = read_key(&key.ok_or("needs --key")?)?;
     let kernel = std::fs::read(&kernel).map_err(|e| format!("{kernel}: {e}"))?;
     let config = config.map(std::fs::read).transpose()?.unwrap_or_default();
@@ -94,9 +129,7 @@ fn send(action: Action, args: &[String]) -> Result<()> {
     let mut package = vec![0; update.package_len()];
     update.write(&key, &mut package);
     Update::open(&package, &key.verifying_key()).map_err(|e| format!("the receiver would refuse this: {e:?}"))?;
-
-    println!("{}", exchange(&address, &package)?);
-    if action == Action::Install && wait { wait_for(&address, build) } else { Ok(()) }
+    Ok(Made { package, build, target, wait })
 }
 
 /// Until the receiver runs this build for good, or an old one again.

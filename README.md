@@ -3,39 +3,93 @@
 **Bare-metal gigabit ethernet 15 kHz RGB scanout engine.**\
 No OS. No scaler. No codec. Just phosphor.
 
-Turns a Raspberry Pi 4 into a network display for luneo: CRTs at 15 kHz RGB
-over SCART (Pi2SCART) and HDMI displays. Bare metal Rust, no operating system.
+luneo-beam turns a Raspberry Pi 4 into a screen in the network for a CRT TV set: pictures arrive over gigabit ethernet and leave as
+15 kHz RGB over SCART, with exactly the pixels and the refresh rate of the machine they come from. It also drives HDMI displays. Bare metal Rust:
+the kernel is all that runs.
 
-Early development: the kernel gets an address by DHCP and shows pictures sent to UDP port 24198. No pairing yet: any
-host in the network can send. Frames change in the vsync, and the sender gets a report of every vsync to render on. luneo's compositor
-sends to it as to any other screen (`[[beam]]` in luneo.toml) while Setup → Features → Beam is on.
+- **The TV set is the clock.** The receiver reports every vertical sync and the sender draws on it: no tearing, no drift, no frames
+  dropped to make up for a rate that doesn't fit.
+- **Real modes**: 240p, 288p, 480i and 576i, with 256, 320, 384 or 720 pixels a line, and free timings for everything else (arcade boards). A signal that
+  could harm a TV set is refused, and each one is measured before it gets to the pins.
+- **Sound** from the Pi's jack, in the display's clock.
+- **A menu on the TV set** for a wireless remote in the Pi: modes on trial, position, size, shape of the picture, test images and tones.
+- **Updates over the network**, signed. A new kernel starts on trial; if it doesn't work, the old one comes back.
 
-- `crates/proto`: the wire protocol (`no_std`, no allocation), used by sender and receiver
-- `crates/kernel`: the receiver, `kernel8.img`; a workspace of its own, the other crates belong to luneo's
-- `crates/tool`, `crates/update`: signed updates over the network; `crates/intro`: the start screen
+**Status: early (0.1).** It runs daily with one Raspberry Pi 4, one Pi2SCART HAT and one TV set. Today it needs a sender: that is
+[luneo](https://github.com/tangowerk/luneo), a desktop for Arch Linux, for which the TV set is one more monitor and a screen for
+retro games. Emulators that run on the Pi itself are the plan.
+
+## What you need
+
+- A Raspberry Pi 4 Model B and an SD card. Other models don't work.
+- For a CRT: a [Pi2SCART](https://arcadeforge.net) HAT and a TV set that takes RGB over SCART. Other HATs with the same wiring (vga666, RGB666 on GPIO 2-21)
+  are untested.
+- Gigabit ethernet with DHCP. There is no Wi-Fi.
+- As a remote, a keyboard or a wireless remote with a USB receiver. One was tested (1915:1025).
+
+## Install
+
+1. Get `luneo-beam.img.zip` from the [releases](https://github.com/tangowerk/luneo-beam/releases), unpack it and write `luneo-beam.img` to the SD card,
+   with the Raspberry Pi Imager ("Use custom") or `dd`. This deletes everything on the card.
+2. The image starts with 480p over HDMI, on the port next to USB-C. **For SCART** open `config.txt` on the card and change the line
+   `# start 480p60` to `# start 576i50` (PAL) or `# start 480i60` (NTSC). It is a comment for the Raspberry Pi and a setting for luneo-beam.
+3. Put the card in, connect the network, switch on. The start screen shows the address.
+4. In luneo, enter it in `~/.config/luneo/luneo.toml`; it appears as a monitor:
+
+   ```toml
+   [[beam]]
+   name = "tv"
+   address = "luneo-beam"   # or the address on the start screen
+   mode = "576i50"
+   ```
+
+If the start screen says that one side needs an update, luneo and luneo-beam speak different versions of the
+[protocol](docs/protocol.md): bring the one it names up to date.
+
+### Updates
 
 ```sh
-cargo test -p luneo-beam-proto -p luneo-beam-update   # tests on the host
-# in apps/beam:
-scripts/build.sh         # target/kernel8.img (needs the aarch64-unknown-none target and llvm-tools)
-scripts/qemu-test.py     # boots the kernel in QEMU (raspi4b), checks log, DHCP and received pictures
-cargo run --release -p luneo-beam-proto --example send -- ADDRESS   # sends a moving test picture, options in the source
-cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-256 --late   # the pixels of a console over SCART, low latency
+beam-update send luneo-beam.update ADDRESS   # from the release
+beam-update log ADDRESS                      # what the receiver has to say, also after a crash
 ```
 
-`scripts/load.py` starts a new kernel over the UART on a running receiver and prints its log, no card swap needed.
+`beam-update` is built with `cargo build --release -p luneo-beam-tool`. The receiver only takes updates signed with the key in `update.pub` on its card.
+In the image that is the project's. For kernels of your own put your own there (`beam-update keygen my.key update.pub`); an empty file refuses all updates.
 
-`scripts/sdcard.sh` builds `target/luneo-beam.img` for the SD card (downloads the Raspberry Pi firmware). `START=576i50`
-makes it start with SCART instead of HDMI; later `scripts/ota.sh install ADDRESS --start MODE` changes that. Log: GPIO
-14/15, 115200 8N1, 3.3 V. The green LED blinks once a second while the kernel runs.
+### Safety
 
-License: GPL-3.0-only
+There is no pairing and no encryption: anybody in the network can send a picture while nobody else does, and read the log. Use it at home, not in
+a network with strangers.
 
-## Remote
+## The menu
 
-A wireless remote or keyboard with a USB receiver in the Pi operates it without the PC. The menu key (F1 on a keyboard) opens a
-menu over the picture: try all TV modes (without OK the old one is back after 15 s), move the picture (steps at all four edges show how
-many percent the TV set hides) and stretch it, straighten its sides and leave black margins (Shape), test images, test sounds,
-lag test, diagnostics, start mode, restart. In lists the digits jump. Volume and mute work any time, home shows the
-diagnostics, the voice key a short line about the picture. With the menu closed the digits 1 to 9 call scenes: what each does is set in luneo
-(Setup → Monitors), the receiver only sends the number. Settings are kept on the SD card. Tested with one remote (1915:1025).
+The menu key (F1 on a keyboard) opens it over the picture. A mode is on trial for 15 seconds: without OK the old one comes back. *Geometry* moves and
+stretches the picture, with an image that shows how many percent the TV set hides; *Shape* straightens its sides. Then there are test images, test
+tones, a lag test, diagnostics, the start mode and a restart. In lists the digits jump. Volume and mute work any time. With the menu closed the digits 1 to 9 call scenes:
+what they do is up to the sender. Settings are kept on the card.
+
+## Build
+
+Needs Rust with the target `aarch64-unknown-none` and the component `llvm-tools`; for the card image curl, mtools, dosfstools and sfdisk; for the tests QEMU 9
+or later and dtc.
+
+```sh
+cargo test                  # on the host
+scripts/build.sh            # target/kernel8.img
+scripts/qemu-test.py        # boots it in QEMU: network, pictures, modes, menu, updates (no video signal there)
+scripts/sdcard.sh           # target/luneo-beam.img; START=576i50 for SCART
+scripts/ota.sh run ADDRESS  # starts a new kernel on a running receiver until the next restart; install: for good
+cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-256   # a moving test picture
+```
+
+| | |
+|---|---|
+| `crates/kernel` | the receiver: ethernet, video, sound, USB, SD card; a workspace of its own |
+| `crates/proto` | the [protocol](docs/protocol.md), for the receiver and for senders |
+| `crates/menu`, `crates/intro` | menu, test images and start screen, plain computation |
+| `crates/usb`, `crates/update` | key reports, signed updates |
+| `crates/tool` | `beam-update` |
+
+## License
+
+GPL-3.0-only. The card image also has the Raspberry Pi's boot firmware in it, under its own license (`LICENCE.broadcom` on the card): only for use with a Raspberry Pi.

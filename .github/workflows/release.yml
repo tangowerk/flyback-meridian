@@ -1,0 +1,28 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - run: pacman -Syu --noconfirm --needed git github-cli
+      - uses: actions/checkout@v4
+      - name: Same version everywhere
+        run: |
+          for f in Cargo.toml crates/kernel/Cargo.toml; do
+            grep -qx "version = \"${GITHUB_REF_NAME#v}\"" "$f" || { echo "$f has another version" >&2; exit 1; }
+          done
+      - run: scripts/ci.sh image out
+      # A draft: it is tried on a real Raspberry Pi, signed and published by scripts/publish.sh.
+      - name: Draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" out/luneo-beam.img.zip out/kernel8.img out/sha256sums.txt --draft \
+            --repo "$GITHUB_REPOSITORY" --title "luneo-beam ${GITHUB_REF_NAME#v}" --notes-file "docs/release-notes/$GITHUB_REF_NAME.md"

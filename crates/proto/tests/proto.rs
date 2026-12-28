@@ -63,7 +63,7 @@ fn vsync_layout_and_round_trip() {
     let v = Vsync { session: 7, seq: 9, time_us: 0x0102_0304_0506_0708, period_ns: 16_683_333, shown_frame: 41, missing_lines: 3, mode: Mode::Hdmi720p50, lower_field: true, ready_us: 5000, audio: Some(AudioReport { position: 77, missing: 2 }), remote: Some(Remote { shape: Some(Shape { left: 58, bow: -3, ..Shape::default() }), scene: 3, calls: 200 }) };
     let mut p = [0xff; VSYNC_LEN];
     assert_eq!(v.write(&mut p), Ok(76));
-    assert_eq!(p[..12], [b'L', b'B', 0, 2, 7, 0, 0, 0, 9, 0, 0, 0]);
+    assert_eq!(p[..12], [b'L', b'B', 1, 2, 7, 0, 0, 0, 9, 0, 0, 0]);
     assert_eq!(p[12..20], [8, 7, 6, 5, 4, 3, 2, 1]);
     assert_eq!(Packet::parse(&p), Ok(Packet::Vsync(v)));
     assert_eq!(p[28..32], [3, 0, 3, 0]);
@@ -97,7 +97,7 @@ fn set_mode_layout_and_round_trip() {
     for (name, mode) in Mode::PRESETS {
         let mut p = [0xff; SET_MODE_LEN];
         assert_eq!(SetMode { session: 7, mode }.write(&mut p), Ok(28));
-        assert_eq!(p[..8], [b'L', b'B', 0, 3, 7, 0, 0, 0]);
+        assert_eq!(p[..8], [b'L', b'B', 1, 3, 7, 0, 0, 0]);
         assert_eq!(Packet::parse(&p), Ok(Packet::SetMode(SetMode { session: 7, mode })));
         assert_eq!(Packet::parse(&p[..27]), Err(Error::Size));
         assert_eq!((mode.name(), Mode::from_name(name)), (Some(name), Some(mode)));
@@ -479,7 +479,7 @@ fn audio_layout_and_round_trip() {
     let a = Audio { session: 7, position: 0x0102_0304, lead: 960, data: &data };
     let mut p = [0xff; 24];
     assert_eq!(a.write(&mut p), Ok(24));
-    assert_eq!(p[..16], [b'L', b'B', 0, 4, 7, 0, 0, 0, 4, 3, 2, 1, 0xC0, 3, 0, 0]);
+    assert_eq!(p[..16], [b'L', b'B', 1, 4, 7, 0, 0, 0, 4, 3, 2, 1, 0xC0, 3, 0, 0]);
     assert_eq!(Packet::parse(&p), Ok(Packet::Audio(a)));
     for len in [15, 16, 18, 23] {
         assert_eq!(Packet::parse(&p[..len]), Err(Error::Size), "{len}");
@@ -628,4 +628,16 @@ fn a_scene_is_called_once() {
     assert_eq!(r(3, 0).called_since(&r(3, 255)), Some(3));
     // The receiver started again.
     assert_eq!(r(0, 0).called_since(&r(3, 9)), None);
+}
+
+#[test]
+fn versions_meet() {
+    // What both sides must be able to read whatever the other one speaks.
+    let answer = luneo_beam_proto::hello(0x0403_0201);
+    assert_eq!(answer, [b'L', b'B', luneo_beam_proto::VERSION, 0, 1, 2, 3, 4]);
+    assert_eq!(Packet::parse(&answer), Ok(Packet::Hello));
+    let other = [b'L', b'B', 200, 77, 1, 2, 3, 4, 99];
+    assert_eq!((luneo_beam_proto::version(&other), luneo_beam_proto::session(&other)), (Some(200), Some(0x0403_0201)));
+    assert_eq!(Packet::parse(&other), Err(Error::Version(200)));
+    assert_eq!((luneo_beam_proto::version(b"LB\x01"), luneo_beam_proto::version(b"XB\x01\0\0\0\0\0")), (None, None));
 }

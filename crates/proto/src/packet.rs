@@ -1,9 +1,11 @@
-//! Packet layouts. Every packet starts with magic "LB", version, type and the session id.
+//! Packet layouts. Every packet starts with magic "LB", version, type and the session id; these eight bytes are the same in
+//! every version of the protocol. The rules for changes are in docs/protocol.md.
 
 use crate::{Mode, Scart, Shape};
 
 pub const MAGIC: [u8; 2] = *b"LB";
-pub const VERSION: u8 = 0;
+/// Sender and receiver must have the same. A number of its own, not the crate's.
+pub const VERSION: u8 = 1;
 /// UDP port of the receiver; updates come to the same port over TCP.
 pub const PORT: u16 = 24198;
 /// Largest UDP payload on a 1500 byte MTU (IPv4).
@@ -21,6 +23,7 @@ pub const MAX_BLOCK: usize = 64 * 1024;
 /// Payload of every fragment of a block except the last, which holds the rest.
 pub const FRAGMENT: usize = MAX_PACKET - LINES_HEADER;
 
+const TYPE_HELLO: u8 = 0;
 const TYPE_LINES: u8 = 1;
 const TYPE_VSYNC: u8 = 2;
 const TYPE_SET_MODE: u8 = 3;
@@ -108,7 +111,7 @@ pub struct Lines<'a> {
     pub data: &'a [u8],
 }
 
-/// Receiver to sender at every vertical sync: the clock luneo renders on. The sync is the moment after the last visible
+/// Receiver to sender at every vertical sync: the clock the sender renders on. The sync is the moment after the last visible
 /// line, when the receiver picks the next frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Vsync {
@@ -234,6 +237,25 @@ pub enum Packet<'a> {
     SetMode(SetMode),
     Audio(Audio<'a>),
     Desk(Desk<'a>),
+    /// Only says who speaks which version. Its answer to a sender of another one is all a receiver has for it.
+    Hello,
+}
+
+/// Which version a packet of ours or of any other version has. `None`: not from luneo-beam or a sender to it.
+pub fn version(p: &[u8]) -> Option<u8> {
+    (p.len() >= HEADER && p[..2] == MAGIC).then(|| p[2])
+}
+
+/// The answer to a packet of another version: a sender learns from it which one the receiver speaks.
+pub fn hello(session: u32) -> [u8; HEADER] {
+    let mut p = [0; HEADER];
+    header(&mut p, TYPE_HELLO, session);
+    p
+}
+
+/// The session a packet of any version belongs to, for the answer.
+pub fn session(p: &[u8]) -> Option<u32> {
+    version(p).map(|_| u32_at(p, 4))
 }
 
 impl<'a> Packet<'a> {
@@ -249,6 +271,7 @@ impl<'a> Packet<'a> {
         }
         let session = u32_at(p, 4);
         match p[3] {
+            TYPE_HELLO => Ok(Packet::Hello),
             TYPE_LINES => parse_lines(session, p).map(Packet::Lines),
             TYPE_VSYNC => {
                 if p.len() < VSYNC_SHORT {

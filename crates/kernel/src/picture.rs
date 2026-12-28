@@ -175,7 +175,7 @@ impl Picture {
                 audio.push(&a);
                 return Some(a.session);
             }
-            Ok(Packet::SetMode(_) | Packet::Audio(_) | Packet::Desk(_)) => {
+            Ok(Packet::SetMode(_) | Packet::Audio(_) | Packet::Desk(_) | Packet::Hello) => {
                 self.stats.foreign += 1;
                 return None;
             }

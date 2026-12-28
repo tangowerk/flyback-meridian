@@ -12,6 +12,8 @@ const CONFIG: &str = "CONFIG.TXT";
 const TRIAL: &str = "TRYBOOT.TXT";
 /// Written in turn, so that one is whole when the power goes.
 const SETTINGS: [&str; 2] = ["BEAM-A.CFG", "BEAM-B.CFG"];
+/// The public key that updates have to be signed with. The owner of the card may put another one there.
+const KEY: &str = "UPDATE.PUB";
 /// A kernel is larger than this.
 const LEAST_KERNEL: u32 = 64 << 10;
 
@@ -138,6 +140,31 @@ pub fn previous() -> Result<(), Error> {
         let len = config::make(current.text(), other, 0, None, &mut trial).ok_or(Error::Config)?;
         replace(root, TRIAL, &trial[..len])
     })
+}
+
+/// The key on the card. `Ok(None)`: there is no card or no such file, `Err`: the file has no key in it, so no update is right.
+pub fn update_key() -> Result<Option<[u8; 32]>, ()> {
+    let found = with_card(|root| {
+        let file = match root.open_file_in_dir(KEY, Mode::ReadOnly) {
+            Err(embedded_sdmmc::Error::NotFound) => return Ok(None),
+            file => file?,
+        };
+        let mut data = [0; 80];
+        let mut got = 0;
+        while got < data.len() {
+            match file.read(&mut data[got..])? {
+                0 => break,
+                n => got += n,
+            }
+        }
+        Ok(Some(luneo_beam_update::public_key(&data[..got])))
+    });
+    match found {
+        Ok(None) | Err(Error::Card(_)) => Ok(None),
+        Ok(Some(Some(key))) => Ok(Some(key)),
+        // Also if it can't be read: the built-in key must not come in by a fault of the card.
+        Ok(Some(None)) | Err(_) => Err(()),
+    }
 }
 
 /// What was set with the remote; `None` if nothing was.

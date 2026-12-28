@@ -128,6 +128,26 @@ def status_text(name):
     return next((t for t in texts if t.startswith("luneo-beam")), "")
 
 
+STATE = b"\xFF\xE0\x40"
+
+
+def state_text(name):
+    """The blinking line above the status, "" while it is dark. It wanders too."""
+    _, size, _, data = (ROOT / f"target/{name}.ppm").read_bytes().split(b"\n", 3)
+    width, height = map(int, size.split())
+    sx, sy = max(width // 320, 1), max(height // 240, 1)
+    rows = [[data[(y * width + x) * 3:][:3] == STATE for x in range(0, width, sx)] for y in range(0, height // 2, sy)]
+    lit = [y for y, row in enumerate(rows) if any(row)]
+    if not lit:
+        return ""
+    glyphs = {FONT[i * 8:i * 8 + 8]: chr(32 + i) for i in range(95)}
+    left = min(row.index(True) for row in rows if any(row))
+    read = lambda x0, y0: "".join(glyphs.get(bytes(sum(1 << i for i, on in enumerate(row[x:x + 8]) if on) for row in rows[y0:y0 + 8]), "?")
+                                  for x in range(x0, width // sx - 7, 8)).strip()
+    texts = [read(x, y) for x in range(max(left - 7, 0), left + 1) for y in range(max(lit[0] - 7, 0), lit[0] + 1)]
+    return min(texts, key=lambda t: t.count("?"))
+
+
 def shows_status(qmp_path, name, *words):
     """Waits until the status screen has all these words."""
     end = time.monotonic() + 12
@@ -184,7 +204,7 @@ def pictures(qmp_path, wait, port):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         for i in range(200):
             junk = random.Random(i).randbytes(i * 7)
-            s.sendto(junk if i % 2 else b"LB\0\1" + junk, ("127.0.0.1", port))
+            s.sendto(junk if i % 2 else b"LB\1\1" + junk, ("127.0.0.1", port))
     time.sleep(1.2)  # until then the display belongs to the sender before
     out = subprocess.run([ROOT / "target/release/examples/send", f"127.0.0.1:{port}", "--lock", "--seconds", "1", "--tone"],
                          check=True, stdout=subprocess.PIPE, text=True).stdout
@@ -193,6 +213,85 @@ def pictures(qmp_path, wait, port):
     assert re.search(r"audio: at sample \d{4,}, \d+ missing", out), "no sound"
     time.sleep(1.2)
     screenshot(qmp_path)
+
+
+def versions(qmp_path, wait, port):
+    """A sender of another version gets an answer with ours, and the start screen says who needs an update."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.settimeout(1)
+        s.connect(("127.0.0.1", port))
+        for theirs in (0, 2):
+            answers = 0
+            for _ in range(15):
+                s.send(bytes([76, 66, theirs, 3]) + b"\x07\0\0\0" + bytes(20))
+                time.sleep(0.1)
+            s.settimeout(0.3)
+            try:
+                while True:
+                    assert s.recv(100) == b"LB\1\0\x07\0\0\0"
+                    answers += 1
+            except TimeoutError:
+                pass
+            assert 2 <= answers <= 5, f"{answers} answers in 1.5 s"
+            assert wait(f"speaks version {theirs} of the protocol, this receiver 1"), "not in the log"
+            want = "THE SENDER NEEDS AN UPDATE" if theirs == 0 else "THIS RECEIVER NEEDS AN UPDATE"
+            seen, end = set(), time.monotonic() + 4
+            while want not in seen and time.monotonic() < end:
+                s.send(bytes([76, 66, theirs, 3]) + b"\x07\0\0\0" + bytes(20))
+                screenshot(qmp_path, f"qemu-version-{theirs}")
+                seen.add(state_text(f"qemu-version-{theirs}"))
+                time.sleep(0.1)
+            assert want in seen, seen
+            # The answers to these are not for the next round.
+            time.sleep(0.6)
+            try:
+                while s.recv(100):
+                    pass
+            except TimeoutError:
+                pass
+    # One of our version is served all the same.
+    sent = ROOT / "target/sent-versions.ppm"
+    sent.write_bytes(b"P6\n720 480\n255\n" + bytes((30, 60, 90)) * (720 * 480))
+    send(port, "--ppm", sent)
+    assert shows(qmp_path, "qemu-versions", sent), "received picture differs"
+
+
+def test_versions():
+    log = run("versions", "normal", "ready", versions)
+    assert "PANIC" not in log and "EXCEPTION" not in log
+    assert log.count("speaks version") == 2, "said more than once"
+
+
+KEY_CARD = ROOT / "target/test-key-card.img"
+
+
+def test_card_key():
+    """A key on the card counts instead of the built-in one, and a file without a key refuses everything."""
+    def update_with(allowed, refused, why):
+        def go(_, wait, port):
+            assert wait("address 10.0.2.15/24"), "no address from DHCP"
+            for key in refused:
+                assert why in update(port, "run", ROOT / f"target/{key}.key", "card"), f"{key} not refused"
+            if allowed:
+                # Packed and sent apart from each other, as a release is.
+                file = ROOT / "target/test-key.update"
+                tool = ROOT / "target/release/beam-update"
+                subprocess.run([tool, "pack", "--key", ROOT / f"target/{allowed}.key", file, "--kernel", ROOT / "target/test-card.img"], check=True)
+                out = subprocess.run([tool, "send", file, f"127.0.0.1:{port}", "--no-wait"], check=True, stdout=subprocess.PIPE, text=True).stdout
+                assert out.startswith("OK installed"), out
+        return go
+
+    def boot(name, content, *args):
+        make_card(KEY_CARD)
+        source = ROOT / "target/test-key-file"
+        source.write_bytes(content)
+        subprocess.run(["mcopy", "-i", f"{KEY_CARD}@@1048576", source, "::update.pub"], check=True)
+        log = run(name, "card", "ready", update_with(*args), ("-drive", f"if=sd,format=raw,file={KEY_CARD}"))
+        assert "PANIC" not in log and "EXCEPTION" not in log
+
+    boot("key on the card", (ROOT / "target/other.pub").read_bytes(), "other", ["test"], "wrong signature")
+    boot("no key on the card", b"", None, ["test", "other"], "is no key")
 
 
 def dithered(pixels, width, interlaced):
@@ -449,7 +548,7 @@ def remote(_, wait, port):
     """What a sender hears of the remote: its shape is taken over once, a scene is called once."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     press = functools.partial(keys.press, "127.0.0.1", port=port)
-    header = lambda kind: b"LB" + bytes([0, kind]) + b"\x07\0\0\0"
+    header = lambda kind: b"LB" + bytes([1, kind]) + b"\x07\0\0\0"
     # 480i60, as mode.rs has it.
     mode = bytes([4, 4, 1, 0]) + struct.pack("<8H", 720, 739, 801, 858, 240, 244, 247, 262)
     names = [b"Games", b"", b"Music"] + [b""] * 6
@@ -575,9 +674,10 @@ def test_fault():
     reload_after_fault()
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_remote)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_remote, test_versions, test_card_key)
 
-with concurrent.futures.ThreadPoolExecutor() as pool:
+# QEMU's timing suffers when more of them run than there are processors.
+with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(TESTS), os.cpu_count() or 1)) as pool:
     tests = [pool.submit(test) for test in TESTS if not sys.argv[1:] or test.__name__.removeprefix("test_") in sys.argv[1:]]
 failed = [test.exception() for test in tests if test.exception()]
 del os.environ["LUNEO_BEAM_UPDATE_PUB"]
