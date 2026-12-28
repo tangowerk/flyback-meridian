@@ -1,0 +1,5 @@
+crates/badline-core of badline, https://github.com/tangowerk/badline
+commit 25227b2cbfc47f31a4c7fc85ff369c1b9d4a78bc
+version 0.0.13
+Changed only by scripts/sync-badline.sh, which makes this directory again: no standard library.
+MIT OR Apache-2.0, see LICENSE-MIT and LICENSE-APACHE.

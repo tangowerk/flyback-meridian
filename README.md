@@ -90,6 +90,7 @@ or later and dtc.
 cargo test                  # on the host
 scripts/build.sh            # target/kernel8.img
 scripts/qemu-test.py        # boots it in QEMU: network, pictures, modes, menu, updates (no video signal there)
+scripts/emu-qemu-test.py    # the emulators on the Pi's processor in QEMU: the same picture, sound and memory as the originals
 scripts/sdcard.sh           # target/luneo-beam.img; START=576i50 for SCART
 scripts/ota.sh run ADDRESS  # starts a new kernel on a running receiver until the next restart; install: for good
 cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-256   # a moving test picture
@@ -103,7 +104,10 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/games` | the list of games, folders and files on the SD card |
 | `crates/usb`, `crates/update` | key reports, signed updates |
 | `crates/tool` | `beam-update` |
+| `crates/emu` | the emulators to come, behind one interface; not in the kernel yet |
+| `crates/badline-core` | the C64 of [badline](https://github.com/tangowerk/badline) without the standard library, made by `scripts/sync-badline.sh` |
+| `crates/emu-check` | scenarios that must give the same as with the original badline (`scripts/badline-hashes.sh`) |
 
 ## License
 
-GPL-3.0-only. The card image also has the Raspberry Pi's boot firmware in it, under its own license (`LICENCE.broadcom` on the card): only for use with a Raspberry Pi.
+GPL-3.0-only; `crates/badline-core` and `crates/emu-check/c64/heavy.*` are from badline, MIT OR Apache-2.0. The card image also has the Raspberry Pi's boot firmware in it, under its own license (`LICENCE.broadcom` on the card): only for use with a Raspberry Pi.

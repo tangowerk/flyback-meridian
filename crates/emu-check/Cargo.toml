@@ -1,0 +1,12 @@
+[package]
+name = "luneo-beam-emu-check"
+description = "Scenarios that must give the same on every machine as with the original emulators"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+badline-core = { path = "../badline-core" }
+luneo-beam-emu = { path = "../emu" }

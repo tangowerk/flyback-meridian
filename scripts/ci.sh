@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # CI inside an Arch Linux container, as root:
 #   scripts/ci.sh test         tests on the host
-#   scripts/ci.sh qemu         the kernel in QEMU's Raspberry Pi 4
+#   scripts/ci.sh qemu         the kernel in QEMU's Raspberry Pi 4, the emulators on its processor
 #   scripts/ci.sh image DIR    the SD card image and the kernel of a release, with their sums, into DIR
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -25,6 +25,7 @@ test)
     ;;
 qemu)
     scripts/qemu-test.py
+    scripts/emu-qemu-test.py
     ;;
 image)
     out=$(realpath -m "${2:?output directory}")
