@@ -19,8 +19,20 @@ use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 use card::Core;
 use core::pin::Pin;
 use core::task::{Context, Poll, Waker};
-use embedded_sdmmc::BlockDevice;
+use embedded_sdmmc::{Block, BlockDevice, BlockIdx};
 use luneo_beam_home::{Entry, Fault};
+
+/// A card that needn't be waited for while it stores a block, which takes some of them 20 ms now and then.
+pub trait Device: BlockDevice {
+    /// Hands the card one block. Nothing else is asked of it until `stored` says yes, except by somebody new: then it waits.
+    fn begin(&self, block: &Block, at: BlockIdx) -> core::result::Result<(), Self::Error> {
+        self.write(core::slice::from_ref(block), at)
+    }
+
+    fn stored(&self) -> core::result::Result<bool, Self::Error> {
+        Ok(true)
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error<E> {
@@ -77,12 +89,12 @@ enum Job<E> {
 
 /// Nobody else may write to the card's tables and folders while these are in use: they remember some of them. After somebody
 /// did, begin with new ones.
-pub struct Files<D: BlockDevice> {
+pub struct Files<D: Device> {
     core: Rc<Core<D>>,
     job: Option<(Request, Job<D::Error>)>,
 }
 
-impl<D: BlockDevice + 'static> Files<D> {
+impl<D: Device + 'static> Files<D> {
     /// Reads nothing yet.
     pub fn new(device: D) -> Self {
         Self { core: Rc::new(Core::new(device)), job: None }

@@ -1,10 +1,10 @@
 //! Blocks and tables of the card.
 
-use crate::{Error, Result, work::Open};
+use crate::{Device, Error, Result, work::Open};
 use alloc::{boxed::Box, collections::BTreeMap, string::ToString, vec::Vec};
 use core::cell::{Cell, RefCell};
 use core::task::Poll;
-use embedded_sdmmc::{Block, BlockDevice, BlockIdx};
+use embedded_sdmmc::{Block, BlockIdx};
 use luneo_beam_home::Fault;
 
 pub(crate) const BLOCK: usize = 512;
@@ -138,7 +138,7 @@ async fn pause() {
     core::future::poll_fn(|_| if core::mem::replace(&mut turned, true) { Poll::Ready(()) } else { Poll::Pending }).await
 }
 
-impl<D: BlockDevice> Core<D> {
+impl<D: Device> Core<D> {
     pub fn new(device: D) -> Self {
         Self {
             device, shape: Cell::new(None), tables: RefCell::default(), next: Cell::new(2), counted: Cell::new(None), noted: Cell::new(None), more: Cell::new(0), more_now: Cell::new(0),
@@ -164,25 +164,33 @@ impl<D: BlockDevice> Core<D> {
         if self.shape.get().is_some_and(|s| (s.from + 1..s.to).contains(&block)) { Ok(()) } else { Err(damaged().into()) }
     }
 
-    fn put(&self, block: u32, data: &Data) -> Result<(), D::Error> {
+    /// `counts`: the operation counts from when the card has this block, also if it is started anew before it says so.
+    async fn put(&self, block: u32, data: &Data, counts: bool) -> Result<(), D::Error> {
         self.check(block)?;
         let mut out = Block::new();
         out.contents = *data;
-        self.device.write(&[out], BlockIdx(block)).map_err(Error::Card)
+        self.device.begin(&out, BlockIdx(block)).map_err(Error::Card)?;
+        self.committed.set(self.committed.get() || counts);
+        loop {
+            pause().await;
+            match self.device.stored() {
+                Ok(true) => return Ok(()),
+                Ok(false) => (),
+                Err(e) => {
+                    self.committed.set(self.committed.get() && !counts);
+                    return Err(Error::Card(e));
+                }
+            }
+        }
     }
 
     pub async fn write_block(&self, block: u32, data: &Data) -> Result<(), D::Error> {
-        self.put(block, data)?;
-        pause().await;
-        Ok(())
+        self.put(block, data, false).await
     }
 
     /// Writes the block after which the operation counts.
     pub async fn commit(&self, block: u32, data: &Data) -> Result<(), D::Error> {
-        self.put(block, data)?;
-        self.committed.set(true);
-        pause().await;
-        Ok(())
+        self.put(block, data, true).await
     }
 
     /// Forgets what isn't on the card.

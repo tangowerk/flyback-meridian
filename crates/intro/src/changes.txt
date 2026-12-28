@@ -8,6 +8,8 @@
  for keyboard and gamepad
 *Nine places to save a game
  and one step of undo
+*SSH and SFTP from a PC,
+ after ssh pair
 *F11 freezes a game, go
  lets it go on
 *Six looks for HDMI

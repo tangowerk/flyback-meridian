@@ -23,12 +23,24 @@ struct Card {
     file: Rc<File>,
     writes: Writes,
     touched: Rc<RefCell<u32>>,
+    stores: Rc<std::cell::Cell<u32>>,
+    /// How often somebody asked for something before a block was stored.
+    hurried: Rc<std::cell::Cell<u32>>,
+}
+
+impl Card {
+    fn hurry(&self) {
+        if self.stores.replace(0) > 0 {
+            self.hurried.set(self.hurried.get() + 1);
+        }
+    }
 }
 
 impl BlockDevice for Card {
     type Error = std::io::Error;
     fn read(&self, blocks: &mut [Block], start: BlockIdx) -> Result<(), std::io::Error> {
         assert_eq!(blocks.len(), 1);
+        self.hurry();
         *self.touched.borrow_mut() += 1;
         let Some(at) = start.0.checked_sub(START) else {
             blocks[0].contents = [0; 512];
@@ -41,6 +53,7 @@ impl BlockDevice for Card {
     }
     fn write(&self, blocks: &[Block], start: BlockIdx) -> Result<(), std::io::Error> {
         assert_eq!(blocks.len(), 1);
+        self.hurry();
         assert!(start.0 > START);
         *self.touched.borrow_mut() += 1;
         self.writes.borrow_mut().push((start.0, blocks[0].contents));
@@ -48,6 +61,19 @@ impl BlockDevice for Card {
     }
     fn num_blocks(&self) -> Result<BlockCount, std::io::Error> {
         Ok(BlockCount(u32::MAX))
+    }
+}
+
+impl luneo_beam_files::Device for Card {
+    /// Takes its time to store a block.
+    fn begin(&self, block: &Block, at: BlockIdx) -> Result<(), std::io::Error> {
+        self.write(std::slice::from_ref(block), at)?;
+        self.stores.set(3);
+        Ok(())
+    }
+    fn stored(&self) -> Result<bool, std::io::Error> {
+        self.stores.set(self.stores.get().saturating_sub(1));
+        Ok(self.stores.get() == 0)
     }
 }
 
@@ -98,7 +124,7 @@ impl Image {
         file.set_len(blocks as u64 * 512).unwrap();
         let (ok, text) = run(Command::new("mkfs.fat").args(["-F", &kinds.fat.to_string(), "-s", &kinds.per_cluster.to_string(), "-n", "LABEL"]).arg(&path));
         assert!(ok, "{text}");
-        Self { path, card: Card { file: Rc::new(file), writes: Rc::default(), touched: Rc::default() }, kinds, crowded: Cell::new(false) }
+        Self { path, card: Card { file: Rc::new(file), writes: Rc::default(), touched: Rc::default(), stores: Rc::default(), hurried: Rc::default() }, kinds, crowded: Cell::new(false) }
     }
 
     /// Another one with the same contents.
@@ -107,7 +133,7 @@ impl Image {
         let (ok, text) = run(Command::new("cp").args(["--sparse=always", "--reflink=auto"]).args([&self.path, &path]));
         assert!(ok, "{text}");
         let file = File::options().read(true).write(true).open(&path).unwrap();
-        Self { path, card: Card { file: Rc::new(file), writes: Rc::default(), touched: Rc::default() }, kinds: self.kinds, crowded: self.crowded.clone() }
+        Self { path, card: Card { file: Rc::new(file), writes: Rc::default(), touched: Rc::default(), stores: Rc::default(), hurried: Rc::default() }, kinds: self.kinds, crowded: self.crowded.clone() }
     }
 
     /// Leaves only one of so many clusters, here and there.
@@ -703,6 +729,7 @@ fn a_file_is_written_with_few_blocks() {
     let from = wait(&image.card, || files.find("/large")).unwrap().entry.size;
     wait(&image.card, || files.write("/large", from, &[8; 4096])).unwrap();
     assert!(image.card.writes.take().len() <= 8 + 2 * 3 + 1);
+    assert_eq!(image.card.hurried.get(), 0);
 }
 
 #[test]
@@ -810,7 +837,7 @@ fn a_damaged_card_is_no_reason_to_panic() {
                 before.entry(at).or_insert(old[0]);
                 image.card.file.write_all_at(&[random.below(256) as u8], at).unwrap();
             }
-            let card = Card { file: image.card.file.clone(), writes: Rc::default(), touched: Rc::default() };
+            let card = Card { file: image.card.file.clone(), writes: Rc::default(), touched: Rc::default(), stores: Rc::default(), hurried: Rc::default() };
             let mut files = Files::new(card.clone());
             let _ = wait(&card, || files.room());
             for _ in 0..6 {

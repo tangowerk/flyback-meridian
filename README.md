@@ -69,6 +69,18 @@ that starts a game goes on when the game is frozen or ends. Not there: `&`, here
 Pictures from the network are off until somebody wants them: F10 switches them on and off from anywhere (it freezes a game), and the program `receive` shows them until
 Escape. F11 or Back goes from such a picture to the shell. A picture has the screen as long as it is sent, but never takes it from a game. After ten minutes without a key the start screen comes back.
 
+### From a PC
+
+The same shell answers over SSH, with the same picture of it on the screen and in the terminal. Nobody can come in at first, and there are no passwords, only keys (ed25519).
+
+1. Type `ssh pair` at the device. For two minutes it lets one PC ask, and shows the address and the fingerprint of its own key.
+2. On the PC: `ssh ADDRESS`. If you have no key yet: `ssh-keygen -t ed25519`.
+3. The device shows the fingerprint of the PC's key. Say yes there; nobody can do that from elsewhere.
+
+From then on `ssh ADDRESS` gives the shell, `ssh ADDRESS 'ls /games'` the answer of a single line as text with its exit status, and `scp`, `sftp` and file managers (`sftp://ADDRESS/games`) reach the
+files. What the device starts from (files in `/`, `overlays`, `ssh`) can only be read there. A running game goes on meanwhile; `freeze` stops it, `go` lets it go on. There is one shell, so a second PC takes the place of the first
+one; files can be copied beside it. `ssh` alone tells who may come in, `ssh forget 1` takes that back, `ssh off` closes the door until `ssh on`.
+
 ### Games
 
 Copy them to the SD card in a PC, into `games/c64` (D64, PRG, CRT; folders in it are fine). System ROMs belong into `roms/c64`; none are included. *Games* in the
@@ -138,6 +150,7 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/systems` | the one list of systems: names, folders, files, ROMs |
 | `crates/games` | the list of games, folders and files on the SD card |
 | `crates/files` | all files and folders on the card with long names, for reading and changing |
+| `crates/shell`, `crates/remote` | the shell, and the same one over SSH with `sftp` |
 | `crates/usb`, `crates/update` | key reports, signed updates |
 | `crates/tool` | `beam-update` |
 | `crates/emu` | the emulators behind one interface; how to add one is in its `lib.rs` |

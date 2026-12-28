@@ -19,4 +19,4 @@ objcopy=$(rustc --print sysroot)/lib/rustlib/$(rustc --print host-tuple)/bin/llv
 "$objcopy" -O binary target/$target/release/luneo-beam-kernel target/kernel8.img
 ls -l target/kernel8.img
 # Large statics must start as zeros, or the file grows and loading it over the UART takes a minute.
-[ "$(stat -c %s target/kernel8.img)" -lt $((2900000 + song_size)) ] || { echo "kernel8.img is too large" >&2; exit 1; }
+[ "$(stat -c %s target/kernel8.img)" -lt $((2600000 + song_size)) ] || { echo "kernel8.img is too large" >&2; exit 1; }

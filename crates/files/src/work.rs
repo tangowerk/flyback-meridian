@@ -3,9 +3,8 @@
 use crate::card::{BLOCK, Core, Next, Shape, damaged};
 use crate::folder::{ENTRY, FILE, FOLDER, Folder, Item, LOCKED, Survey, TWIN, entry};
 use crate::name::{self, New};
-use crate::{Done, Error, Found, Request, Result};
+use crate::{Device, Done, Error, Found, Request, Result};
 use alloc::{collections::BTreeMap, string::{String, ToString}, vec::Vec};
-use embedded_sdmmc::BlockDevice;
 use luneo_beam_home::{Entry, Fault, Kind};
 
 /// The file that was used last: whoever goes on with it needn't look for it again.
@@ -33,7 +32,7 @@ impl Folder {
     }
 }
 
-impl<D: BlockDevice> Core<D> {
+impl<D: Device> Core<D> {
     pub async fn run(&self, request: Request) -> Result<Done, D::Error> {
         let shape = &self.shape().await?;
         let done = match request {

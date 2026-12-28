@@ -4,6 +4,7 @@ use crate::{PERIPHERALS, mailbox, time};
 use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering::Relaxed};
 use embedded_sdmmc::{Block, BlockCount, BlockDevice, BlockIdx};
+use luneo_beam_files::Device;
 
 // QEMU has the card at the older controller, with the same registers. On a Pi 4 that one serves the wireless chip.
 const BASE: usize = PERIPHERALS + if cfg!(feature = "qemu-card") { 0x30_0000 } else { 0x34_0000 };
@@ -94,6 +95,13 @@ const BLOCKS: u8 = 2;
 static STARTS: AtomicU32 = AtomicU32::new(0);
 /// A `Stream` has begun and not ended.
 static STREAMING: AtomicBool = AtomicBool::new(false);
+/// The card has a block of `Device::begin` and stores it.
+static STORING: AtomicBool = AtomicBool::new(false);
+/// That went wrong, and whoever began it doesn't know yet.
+static LOST: AtomicBool = AtomicBool::new(false);
+/// When it began: the lower half of the timer.
+static SINCE: AtomicU32 = AtomicU32::new(0);
+const STORE_US: u32 = 1_000_000;
 
 pub fn starts() -> u32 {
     STARTS.load(Relaxed)
@@ -117,6 +125,9 @@ impl Card {
     pub fn new() -> Result<Self, Error> {
         STARTED.store(NOT, Relaxed);
         STARTS.fetch_add(1, Relaxed);
+        if STORING.swap(false, Relaxed) {
+            let _ = event(24, TRANSFER_DONE, STORE_US as u64);
+        }
         if STREAMING.swap(false, Relaxed) {
             // It is in the middle of writing, and gets the time to store what it has.
             let _ = command(12, ABORT, 0);
@@ -206,6 +217,10 @@ fn event(index: u32, bits: u32, us: u64) -> Result<(), Error> {
 }
 
 fn command(index: u32, kind: u32, argument: u32) -> Result<u32, Error> {
+    if STORING.swap(false, Relaxed) && event(24, TRANSFER_DONE, STORE_US as u64).is_err() {
+        // Somebody else wants the card first.
+        LOST.store(true, Relaxed);
+    }
     let data = kind & 1 << 21 != 0 || kind == R1_BUSY;
     wait(1_000_000, || read(PRESENT) & (COMMAND_BUSY | if data { DATA_BUSY } else { 0 }) == 0)?;
     write(INTERRUPT, !0);
@@ -231,12 +246,7 @@ impl BlockDevice for Card {
 
     fn write(&self, blocks: &[Block], start: BlockIdx) -> Result<(), Error> {
         for (block, index) in blocks.iter().zip(start.0..) {
-            write(BLOCK_SIZE_COUNT, 1 << 16 | 512);
-            command(24, WRITE, self.address(index))?;
-            event(24, CAN_WRITE, 500_000)?;
-            for word in block.contents.as_chunks().0 {
-                write(DATA, u32::from_le_bytes(*word));
-            }
+            self.hand_over(block, index)?;
             // Until the card has stored it.
             event(24, TRANSFER_DONE, 1_000_000)?;
         }
@@ -248,7 +258,49 @@ impl BlockDevice for Card {
     }
 }
 
+impl Device for Card {
+    fn begin(&self, block: &Block, at: BlockIdx) -> Result<(), Error> {
+        self.hand_over(block, at.0)?;
+        SINCE.store(time::micros() as u32, Relaxed);
+        LOST.store(false, Relaxed);
+        STORING.store(true, Relaxed);
+        Ok(())
+    }
+
+    fn stored(&self) -> Result<bool, Error> {
+        if LOST.swap(false, Relaxed) {
+            return Err(Error::Interrupted);
+        }
+        if !STORING.load(Relaxed) {
+            return Ok(true);
+        }
+        let status = read(INTERRUPT);
+        if status & ERRORS != 0 || (time::micros() as u32).wrapping_sub(SINCE.load(Relaxed)) > STORE_US {
+            STORING.store(false, Relaxed);
+            write(INTERRUPT, !0);
+            let _ = reset_lines();
+            return Err(Error::Command(24, status));
+        }
+        if status & TRANSFER_DONE == 0 {
+            return Ok(false);
+        }
+        write(INTERRUPT, TRANSFER_DONE);
+        STORING.store(false, Relaxed);
+        Ok(true)
+    }
+}
+
 impl Card {
+    fn hand_over(&self, block: &Block, at: u32) -> Result<(), Error> {
+        write(BLOCK_SIZE_COUNT, 1 << 16 | 512);
+        command(24, WRITE, self.address(at))?;
+        event(24, CAN_WRITE, 500_000)?;
+        for word in block.contents.as_chunks().0 {
+            write(DATA, u32::from_le_bytes(*word));
+        }
+        Ok(())
+    }
+
     fn read_blocks(&self, blocks: &mut [Block], start: BlockIdx) -> Result<(), Error> {
         for (block, index) in blocks.iter_mut().zip(start.0..) {
             write(BLOCK_SIZE_COUNT, 1 << 16 | 512);

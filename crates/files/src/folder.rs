@@ -2,9 +2,8 @@
 
 use crate::card::{BLOCK, Core, Data, Next, Shape, damaged, long, short};
 use crate::name::{self, LETTERS, New, Short};
-use crate::Result;
+use crate::{Device, Result};
 use alloc::{collections::BTreeSet, string::String, vec, vec::Vec};
-use embedded_sdmmc::BlockDevice;
 use luneo_beam_home::Fault;
 
 pub(crate) const ENTRY: usize = 32;
@@ -179,7 +178,7 @@ fn set_contents(e: &mut [u8], cluster: u32, size: u32) {
     e[28..32].copy_from_slice(&size.to_le_bytes());
 }
 
-impl<D: BlockDevice> Core<D> {
+impl<D: Device> Core<D> {
     /// The next block of a folder. `None`: there is no more.
     pub async fn next_block(&self, shape: &Shape, walk: &mut Walk) -> Result<Option<u32>, D::Error> {
         if walk.folder.cluster == 0 {

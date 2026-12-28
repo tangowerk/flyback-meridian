@@ -9,8 +9,8 @@ export CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}
 
 deps=(base-devel git rustup)
 case "${1:-}" in
-    test) deps+=(mtools dosfstools) ;;
-    qemu) deps+=(qemu-system-aarch64 python dtc mtools dosfstools) ;;
+    test) deps+=(mtools dosfstools python openssh) ;;
+    qemu) deps+=(qemu-system-aarch64 python openssh dtc mtools dosfstools) ;;
     image) deps+=(mtools dosfstools zip) ;;
     *) sed -n '2,5p' "$0"; exit 2 ;;
 esac
@@ -22,6 +22,7 @@ case "$1" in
 test)
     cargo build --release --workspace --locked
     cargo test --release --workspace --locked
+    scripts/ssh_test.py
     ;;
 qemu)
     scripts/qemu-test.py
