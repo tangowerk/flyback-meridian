@@ -55,7 +55,8 @@ enum Page {
     Main,
     Mode,
     Trial { mode: Mode, until: u64 },
-    Position { card: bool },
+    /// With the image for it, or over the running picture.
+    Position { edges: bool },
     Images,
     Sound,
     Lag,
@@ -290,7 +291,7 @@ impl Menu {
                 Button::Back => self.leave_trial(facts),
                 _ => None,
             },
-            Page::Position { card } => {
+            Page::Position { edges } => {
                 let [x, y] = self.settings.shift(facts.mode);
                 let to = match button {
                     Button::Left => [x.saturating_sub(1), y],
@@ -299,7 +300,7 @@ impl Menu {
                     Button::Down => [x, y.saturating_add(1)],
                     Button::Digit(0) => [0, 0],
                     Button::Ok => {
-                        self.page = Page::Position { card: !card };
+                        self.page = Page::Position { edges: !edges };
                         return None;
                     }
                     Button::Back => {
@@ -386,7 +387,7 @@ impl Menu {
     fn enter(&mut self, entry: Entry, now: u64, facts: &Facts) {
         match entry {
             Entry::Mode => self.mode_page(facts.mode, facts),
-            Entry::Position => self.open(Page::Position { card: false }, 0),
+            Entry::Position => self.open(Page::Position { edges: true }, 0),
             Entry::Images => {
                 self.page = Page::Images;
                 self.note = Some((Note::Image, now + NOTE_US));
@@ -488,22 +489,25 @@ impl Menu {
                 v.text(x + 12, y + 24, WHITE, format_args!("Keep this mode?"));
                 v.text(x + 12, y + 38, DIM, format_args!("OK keep    Back"));
             }
-            Page::Position { card } => {
-                if card {
-                    v.image = Some((Image::Card, 0));
+            Page::Position { edges } => {
+                if edges {
+                    v.image = Some((Image::Edges, 0));
                 }
+                // Narrow enough for the numbers at the sides, in 256 pixels too.
+                const WIDTH: i32 = 180;
                 let (w, h) = v.size();
-                let (x, y) = ((w - WIDTH) / 2, h / 2 - 34);
-                v.fill(x, y, WIDTH, 68, PANEL);
+                let (x, y) = ((w - WIDTH) / 2 - 6, h / 2 - 40);
+                v.fill(x + 6, y, WIDTH, 80, PANEL);
                 v.text(x + 12, y + 8, ACCENT, format_args!("POSITION"));
-                let right = x + WIDTH - 12;
+                let right = x + WIDTH;
                 if facts.mode.is_scart() {
                     let [dx, dy] = self.settings.shift(facts.mode);
                     v.text_right(right, y + 8, LIGHT, format_args!("{}", facts.mode.name().unwrap_or("game")));
                     v.text(x + 12, y + 24, WHITE, format_args!("Across {dx:+}"));
                     v.text_right(right, y + 24, WHITE, format_args!("Down {dy:+}"));
-                    v.text(x + 12, y + 40, DIM, format_args!("Arrows move, 0 resets"));
-                    v.text(x + 12, y + 52, DIM, format_args!("OK test card  Back"));
+                    v.text(x + 12, y + 40, LIGHT, format_args!("Equal steps all round"));
+                    v.text(x + 12, y + 54, DIM, format_args!("Arrows move, 0 resets"));
+                    v.text(x + 12, y + 66, DIM, format_args!("OK {}  Back", if edges { "picture" } else { "edges" }));
                 } else {
                     v.text(x + 12, y + 24, WHITE, format_args!("Only over SCART"));
                 }
@@ -815,9 +819,9 @@ mod tests {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             let r = (seed >> 8) as usize;
             let mut f = facts(Mode::PRESETS[r % 13].0);
-            f.tv = r % 7 != 0;
+            f.tv = !r.is_multiple_of(7);
             now += (r % 3_000_000) as u64;
-            m.key(all[r / 13 % all.len()], r % 5 != 0, now, &f);
+            m.key(all[r / 13 % all.len()], !r.is_multiple_of(5), now, &f);
             m.tick(now, &f);
             m.unsaved(now);
             let v = m.view((f.mode.width(), f.mode.height()), now, i, &f);

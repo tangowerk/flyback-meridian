@@ -16,7 +16,7 @@ fn main() {
     let pages: &[(&str, &[Button])] = &[
         ("main", &[Main, Down]), ("mode", &[Main, Ok]), ("trial", &[Main, Ok, Digit(2)]), ("position", &[Main, Digit(2), Right, Right, Up]),
         ("card", &[Main, Digit(3)]), ("bars", &[Main, Digit(3), Ok]), ("grid", &[Main, Digit(3), Digit(3)]), ("greys", &[Main, Digit(3), Digit(4)]),
-        ("lines", &[Main, Digit(3), Digit(5)]), ("motion", &[Main, Digit(3), Left]), ("sound", &[Main, Digit(4), Digit(4)]), ("lag", &[Main, Digit(5), Ok]),
+        ("lines", &[Main, Digit(3), Digit(5)]), ("motion", &[Main, Digit(3), Left, Left]), ("edges", &[Main, Digit(3), Left]), ("sound", &[Main, Digit(4), Digit(4)]), ("lag", &[Main, Digit(5), Ok]),
         ("details", &[Home]), ("system", &[Main, Digit(7)]), ("sure", &[Main, Digit(7), Digit(3)]), ("volume", &[VolumeDown, VolumeDown]), ("status", &[Status]),
     ];
     for (name, buttons) in pages {

@@ -1,5 +1,7 @@
 //! Test images.
 
+use crate::view::{FONT, scale};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Image {
     Card,
@@ -13,6 +15,7 @@ pub enum Image {
     Blue,
     Black,
     Motion,
+    Edges,
 }
 
 const BARS: [u32; 8] = [0xFFFFFF, 0xC0C000, 0x00C0C0, 0x00C000, 0xC000C0, 0xC00000, 0x0000C0, 0x000000];
@@ -20,7 +23,7 @@ const OPAQUE: u32 = 0xFF00_0000;
 const GREY: u32 = 0x40_4040;
 
 impl Image {
-    pub const ALL: [(Self, &str); 11] = [
+    pub const ALL: [(Self, &str); 12] = [
         (Self::Card, "Test card"),
         (Self::Bars, "Colour bars"),
         (Self::Grid, "Grid: convergence"),
@@ -32,6 +35,7 @@ impl Image {
         (Self::Blue, "Blue"),
         (Self::Black, "Black"),
         (Self::Motion, "Motion: 1, 2, 4, 8"),
+        (Self::Edges, "Edges: % hidden"),
     ];
 
     /// Whether every frame looks different.
@@ -69,6 +73,7 @@ impl Image {
             Self::Green => 0x00FF00,
             Self::Blue => 0x0000FF,
             Self::Black => 0,
+            Self::Edges => edges((width, height), thick, x, y),
             Self::Motion => {
                 let band = y * 4 / height;
                 let at = (frame as usize * thick.0) << band;
@@ -120,6 +125,54 @@ fn card(size @ (width, height): (usize, usize), thick: (usize, usize), x: usize,
     if edge && (column + row) % 2 == 0 { 0xE68E0D } else if edge { 0 } else { GREY }
 }
 
+/// Shows how much each side of the TV set hides: ten steps on every side, each 1 % of the picture deeper than the one
+/// before. The lowest number whose step is still there is what is hidden, in percent. The green frame, 2 to 5 %, is where
+/// the edge of a TV set usually lies.
+fn edges(size @ (width, height): (usize, usize), thick: (usize, usize), x: usize, y: usize) -> u32 {
+    const STEPS: usize = 10;
+    let (right, below) = (width - 1 - x, height - 1 - y);
+    let (across, down) = (x.min(right) * 100 / width, y.min(below) * 100 / height);
+    // Large pixels, as for the menu's text.
+    let (sx, sy) = scale(size);
+    let (lx, ly, w, h) = (x / sx, y / sy, width / sx, height / sy);
+    // Of one side: the place along it, the length of a step there, the depth in percent, and where in its number this is.
+    let steps = |along: usize, step: usize, depth: usize, digit: &dyn Fn(usize) -> Option<(usize, usize)>| {
+        let (n, at) = (along / step, along % step);
+        if depth < STEPS {
+            return Some(if n == depth && (1..step - 1).contains(&at) { 0xFFFFFF } else { 0 });
+        }
+        let (column, row) = digit(n)?;
+        let bits = FONT[(b'0' - b' ') as usize * 8 + n * 8 + row];
+        (bits >> column & 1 != 0).then_some(0xFFFFFF)
+    };
+    let within = |at: usize, from: usize| at.checked_sub(from).filter(|at| *at < 8);
+    // A number starts behind the last step; on the far sides it ends there.
+    let number = |at: usize, len: usize| within(at, len * 11 / 100).or_else(|| within(at, len - len * 11 / 100 - 8));
+    let (columns, rows) = (w / 2 - STEPS * 8, h / 2 - STEPS * 5);
+    let found = if let Some(along) = lx.checked_sub(columns).filter(|a| *a < STEPS * 16) {
+        steps(along, 16, down, &|n| Some((within(lx, columns + n * 16 + 4)?, number(ly, h)?)))
+    } else if let Some(along) = ly.checked_sub(rows).filter(|a| *a < STEPS * 10) {
+        steps(along, 10, across, &|n| Some((number(lx, w)?, within(ly, rows + n * 10 + 1)?)))
+    } else {
+        None
+    };
+    if let Some(colour) = found {
+        return colour;
+    }
+    if x.min(right) == 0 || y.min(below) == 0 {
+        return 0xFFFFFF;
+    }
+    match across.min(down) {
+        0 | 1 => 0xE68E0D,
+        2..=4 => 0x00A040,
+        _ => {
+            let (dx, dy) = ((x as f32 / width as f32 - 0.5) * 4.0 / 3.0, y as f32 / height as f32 - 0.5);
+            let round = (0.325 * 0.325..0.335 * 0.335).contains(&(dx * dx + dy * dy));
+            if round { 0xC0C0C0 } else if grid(size, thick, x, y) { 0x505050 } else { 0x101010 }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,6 +186,30 @@ mod tests {
                     image.draw((w, h), y, u32::MAX - 3, &mut line);
                     assert!(line.iter().all(|p| p >> 24 == 255), "{name} {w}x{h}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn the_steps_at_the_edges_are_alike_on_all_sides() {
+        for (w, h) in [(720, 576), (720, 480), (720, 240), (256, 240), (320, 288), (384, 240)] {
+            let picture: Vec<Vec<u32>> = (0..h).map(|y| {
+                let mut line = vec![0; w];
+                Image::Edges.draw((w, h), y, 0, &mut line);
+                line
+            }).collect();
+            let (sx, sy) = scale((w, h));
+            let white = |x: usize, y: usize| picture[y][x] == 0xFFFF_FFFF;
+            for n in 0..10 {
+                let x = (w / sx / 2 - 80 + n * 16 + 8) * sx;
+                let y = (h / sy / 2 - 50 + n * 10 + 5) * sy;
+                let top: Vec<_> = (0..h.div_ceil(10)).filter(|&d| white(x, d)).collect();
+                let bottom: Vec<_> = (0..h.div_ceil(10)).filter(|&d| white(x, h - 1 - d)).collect();
+                let left: Vec<_> = (0..w.div_ceil(10)).filter(|&d| white(d, y)).collect();
+                let right: Vec<_> = (0..w.div_ceil(10)).filter(|&d| white(w - 1 - d, y)).collect();
+                assert_eq!((&top, &left), (&bottom, &right), "{w}x{h} {n}");
+                assert!(top.iter().all(|d| d * 100 / h == n) && top.len() >= h / 100, "{w}x{h} {n}: {top:?}");
+                assert!(left.iter().all(|d| d * 100 / w == n) && left.len() >= w / 100, "{w}x{h} {n}: {left:?}");
             }
         }
     }

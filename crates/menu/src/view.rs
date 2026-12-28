@@ -6,7 +6,7 @@
 use crate::Image;
 use core::fmt;
 
-static FONT: &[u8; 95 * 8] = include_bytes!("../../intro/src/font8x8.bin");
+pub(crate) static FONT: &[u8; 95 * 8] = include_bytes!("../../intro/src/font8x8.bin");
 pub const LETTER: i32 = 8;
 
 pub const ACCENT: u32 = 0xFFE6_8E0D;
@@ -78,9 +78,8 @@ pub struct View {
 
 impl View {
     pub fn new(size: (usize, usize)) -> Self {
-        let scale = (if size.0 >= 640 { size.0 / 320 } else { 1 }, (size.1 / 240).max(1));
         let nothing = Item { x: 0, y: 0, colour: 0, kind: Kind::Fill { width: 0, height: 0 } };
-        Self { size, scale: (scale.0.min(3), scale.1), image: None, items: [nothing; ITEMS], count: 0, text: Text::new() }
+        Self { size, scale: scale(size), image: None, items: [nothing; ITEMS], count: 0, text: Text::new() }
     }
 
     /// Whether it was made for a screen of this size.
@@ -158,6 +157,11 @@ impl View {
             }
         }
     }
+}
+
+/// Pixels in a large one.
+pub(crate) fn scale((width, height): (usize, usize)) -> (usize, usize) {
+    (if width >= 640 { (width / 320).min(3) } else { 1 }, (height / 240).max(1))
 }
 
 /// A half transparent colour over a pixel; over nothing it stays half transparent.
