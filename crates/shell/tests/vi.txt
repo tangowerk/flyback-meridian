@@ -1,0 +1,470 @@
+# Text, keys, text afterwards, row and column of the cursor, as vim 9.2 has it (tabs between them, ␤ ends a line).
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋:%s/e/E/g⏎	onE two  thrEE␤four, fivE(six)␤␤  sEvEn = "Ei ght";␤ninE␤	4	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋:s/o/0/⏎	0ne two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋:2,4s/i/I/⏎	one two  three␤four, fIve(six)␤␤  seven = "eI ght";␤nine␤	3	2
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋/five⏎x	one two  three␤four, ive(six)␤␤  seven = "ei ght";␤nine␤	1	6
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋/e⏎nnx	one two  thre␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	12
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋/e⏎NNx	one two  three␤four, five(six)␤␤  seven = "i ght";␤nine␤	3	11
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋?i⏎nx	one two  three␤four, five(six)␤␤  seven = "e ght";␤nine␤	3	12
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋:3⏎x	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	2	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋:$⏎x	one two  three␤four, five(six)␤␤  seven = "ei ght";␤ine␤	4	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋:2d⏎p	one two  three␤␤four, five(six)␤  seven = "ei ght";␤nine␤	2	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋:1,2d⏎P	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋VjJ	one two  three four, five(six)␤␤  seven = "ei ght";␤nine␤	0	14
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋Vj:s/e/_/g⏎	on_ two  thr__␤four, fiv_(six)␤␤  seven = "ei ght";␤nine␤	1	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋dwu	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋3dwu␒	␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋ihello⎋..	hellhellhelloooone two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	12
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋A!⎋j.	one two  three!␤four, five(six)!␤␤  seven = "ei ght";␤nine␤	1	15
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋ddjp	four, five(six)␤␤one two  three␤  seven = "ei ght";␤nine␤	2	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋yyGp	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤one two  three␤	5	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋wcwTWO⎋w.	one TWO  TWO␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	11
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋2G$F(%x	one two  three␤four, five(six␤␤  seven = "ei ght";␤nine␤	1	13
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋2Gf(di(	one two  three␤four, five()␤␤  seven = "ei ght";␤nine␤	1	11
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋4Gf"ci"new⎋	one two  three␤four, five(six)␤␤  seven = "new";␤nine␤	3	13
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋jjdd	one two  three␤four, five(six)␤  seven = "ei ght";␤nine␤	2	2
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋dG	␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋dgg	four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋Gdgg	␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋G$x	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nin␤	4	2
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋2Gdfv	one two  three␤e(six)␤␤  seven = "ei ght";␤nine␤	1	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋2Gdtv	one two  three␤ve(six)␤␤  seven = "ei ght";␤nine␤	1	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋$i⏎⎋	one two  thre␤e␤four, five(six)␤␤  seven = "ei ght";␤nine␤	1	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋ob⏎c⎋	one two  three␤b␤c␤four, five(six)␤␤  seven = "ei ght";␤nine␤	2	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋jOb⎋	one two  three␤b␤four, five(six)␤␤  seven = "ei ght";␤nine␤	1	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋xp	noe two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	1
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋ddp	four, five(six)␤one two  three␤␤  seven = "ei ght";␤nine␤	1	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋3x..	three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋J.	one two  three four, five(six)␤  seven = "ei ght";␤nine␤	0	29
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋2J	one two  three four, five(six)␤␤  seven = "ei ght";␤nine␤	0	14
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋~~~	ONE two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	3
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋rX	Xne two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋3rX	XXX two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	2
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋5rX	XXXXXwo  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	4
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋ea-⎋	one- two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	3
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋vey$p	one two  threeone␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	16
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋Vyjp	one two  three␤four, five(six)␤one two  three␤␤  seven = "ei ght";␤nine␤	2	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋vjd	our, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋wvbd	wo  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋>>.	    one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	4
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋2>>	  one two  three␤  four, five(six)␤␤  seven = "ei ght";␤nine␤	0	2
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋<<	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋4G<<	one two  three␤four, five(six)␤␤seven = "ei ght";␤nine␤	3	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋>jj.	  one two  three␤    four, five(six)␤␤  seven = "ei ght";␤nine␤	1	4
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋*n	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋y$P	one two  threeone two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	13
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋D.	␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋Cnew⎋j.	new␤fonew␤␤  seven = "ei ght";␤nine␤	1	4
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋S new⎋	 new␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	3
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋dd.u.	␤  seven = "ei ght";␤nine␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋2dd2u	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋ylp	oone two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	1
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋wyiwP	one twotwo  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	6
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋:%s/two/2\/2/⏎	one 2/2  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋:s/none/x/⏎	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋:%d⏎inew⎋	new␤	0	2
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋wD0P	two  threeone ␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	9
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋cc⎋	␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋}dd	one two  three␤four, five(six)␤  seven = "ei ght";␤nine␤	2	2
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋G{dd	one two  three␤four, five(six)␤  seven = "ei ght";␤nine␤	2	2
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋2Gdj⎋	one two  three␤  seven = "ei ght";␤nine␤	1	2
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋Cab⎋.3J	aab if (a) { b(); } }␤␤␤end␤	0	19
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋2c-new⎋2Ggg	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋2jwn	Grüne aus Köln␤  zwei drei␤vier␤	2	3
+a␤	i⎋hgg	a␤	0	0
+a␤	i⎋$ciWnew⎋	new␤	0	2
+a␤	i⎋3lcwnew⎋hyTe	new␤	0	1
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋y*cfenew⎋v2w{d	(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋2djAab⎋Sx y⎋	x y␤	0	2
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋N3lud,y,	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	3
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋;bPvkbo⎋v2G2wp	) { b(); }␤}␤␤␤end␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋j..v}ecnew⎋	Grüne aus Köln␤new␤	1	2
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋}Nv+NU	Grüne aus Köln␤  zwei drei␤vieR␤	2	3
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋<wOq⏎r⎋d3l	q␤␤Grüne aus Köln␤  zwei drei␤vier␤	1	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋FeV^iwdyi{Fe	 x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	1	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋2wsx y⎋vn3lJ	fn xx ya, [b]) { if (a) { b(); }␤}␤␤␤end␤	0	16
+a␤	i⎋v3l*pY+Yfi	␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋n	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	0
+a␤	i⎋Iq⏎r⎋Sab⎋	q␤ab␤	1	1
+a␤	i⎋u	a␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋<}>aw	  fn x(a, [b]) {␤if (a) { b(); }␤}␤␤␤end␤	0	2
+a␤	i⎋Oab⎋2yW	ab␤a␤	0	1
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋yFe	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋2wu␒<N2jci"new⎋	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	5	2
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋uy;2rz	zze two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	1
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋VFe*~ccnew⎋Vfe}dTe	␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋lnj	Grüne aus Köln␤  zwei drei␤vier␤	1	1
+a␤	i⎋-2ccnew⎋2eE	a␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋>lox y⎋yy	  fn x(a, [b]) {␤  x y␤  if (a) { b(); }␤}␤␤␤end␤	1	4
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋Bfedh2>>	  oe two  three␤  four, five(six)␤␤  seven = "ei ght";␤nine␤	0	2
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋cNnew⎋uhY	Grüne aus Köln␤  zwei drei␤vier␤	0	5
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋v0*o⎋.>woab⎋	  fn x(a, [b]) {␤  ab␤  if (a) { b(); }␤}␤␤␤end␤	1	3
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋%	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋iab⎋.DIx y⎋	x yaa␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	2
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋^ca"new⎋	Grüne aus Köln␤  zwei drei␤vier␤	0	6
+a␤	i⎋>te	a␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋>h2y2eyBJ<fi	one two  three four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+a␤	i⎋2GFec3lnew⎋	new␤	0	2
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋lXdW>2j	  aus Köln␤    zwei drei␤  vier␤	0	2
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋v+lo⎋iab⎋VGWyVggB~	ABgRÜNE AUS kÖLN␤  zwei drei␤vier␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋2wsab⎋	fn xaba, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	5
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋u␒V+j>sab⎋	  abn x(a, [b]) {␤    if (a) { b(); }␤  }␤␤␤end␤	0	3
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋$	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	13
+a␤	i⎋>h	  a␤	0	2
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋%NEX	Grüe aus Köln␤  zwei drei␤vier␤	0	3
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋u␒fe0Aab⎋	fn x(a, [b]) {ab␤  if (a) { b(); }␤}␤␤␤end␤	0	15
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋3l	Grüne aus Köln␤  zwei drei␤vier␤	0	3
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋dd	  if (a) { b(); }␤}␤␤␤end␤	0	2
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋;2G	Grüne aus Köln␤  zwei drei␤vier␤	1	2
+a␤	i⎋l	a␤	0	0
+a␤	i⎋rz	z␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋yyV02Gcnew⎋	new␤}␤␤␤end␤	0	2
+a␤	i⎋Y	a␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋2>0	  fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	2
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋<e	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋u␒*	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋yydfe	 two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋k.2b~	grüne aus Köln␤  zwei drei␤vier␤	0	1
+a␤	i⎋vb-cnew⎋	new␤	0	2
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋dd2>iw	  four, five(six)␤␤  seven = "ei ght";␤nine␤	0	2
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋xVnGo⎋Te2y;-	rüne aus Köln␤  zwei drei␤vier␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋bAx y⎋2G$	one two  threex y␤four, five(six)␤␤  seven = "ei ght";␤nine␤	1	14
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋u2yyix y⎋	x yfn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	2
+a␤	i⎋Eusx y⎋2jyTe	x y␤	0	2
+a␤	i⎋;w	a␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋B	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋2u+y,ccnew⎋	fn x(a, [b]) {␤  new␤}␤␤␤end␤	1	4
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋cnnew⎋sx y⎋;	one x ywo  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	6
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋>n0	Grüne aus Köln␤  zwei drei␤vier␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋dduh2G	Grüne aus Köln␤  zwei drei␤vier␤	1	2
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋ctenew⎋.y3l	nenewe aus Köln␤  zwei drei␤vier␤	0	4
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋u2rz	zz x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	1
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋2Gd0	fn x(a, [b]) {␤if (a) { b(); }␤}␤␤␤end␤	1	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋oab⎋	Grüne aus Köln␤ab␤  zwei drei␤vier␤	1	1
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋Xu␒D<<	␤  if (a) { b(); }␤}␤␤␤end␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋l	Grüne aus Köln␤  zwei drei␤vier␤	0	1
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋2>nv-E~<a{Ax y⎋l	FN x(a, [b]) {x y␤if (a) { b(); }␤}␤␤␤end␤	0	16
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋Yh2G	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	1	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋ox y⎋	one two  three␤x y␤four, five(six)␤␤  seven = "ei ght";␤nine␤	1	2
+a␤	i⎋d,V{h~<a{2rz	A␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋2u	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋.te	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋}Aq⏎r⎋	one two  three␤four, five(six)␤q␤r␤  seven = "ei ght";␤nine␤	3	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋2<}*c}new⎋,l	new␤␤seven = "ei ght";␤nine␤	0	2
+a␤	i⎋fi	a␤	0	0
+a␤	i⎋e2pix y⎋+	x ya␤	0	2
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋N3~2u	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋0	Grüne aus Köln␤  zwei drei␤vier␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋3l	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	3
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋Oab⎋Cq⏎r⎋Ddgg^	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋-	Grüne aus Köln␤  zwei drei␤vier␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋3lhy2eoab⎋	Grüne aus Köln␤ab␤  zwei drei␤vier␤	1	1
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋v,2jcnew⎋2eX2y,	new  seven= "ei ght";␤nine␤	0	10
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋2c2Gnew⎋we>-.	  new␤  nine␤	0	2
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋ddOab⎋fi>k	ab␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	1
+a␤	i⎋Vh*o⎋te	a␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋02<awvggl~sx y⎋Vh0J	x yRüne aus Köln zwei drei␤vier␤	0	16
+a␤	i⎋sab⎋v{}>*	  ab␤	0	2
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋WSab⎋2j	ab␤  if (a) { b(); }␤}␤␤␤end␤	2	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋.yyVBN>3l	  one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	5
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋%	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋3lgg+	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	1	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋{2yficfenew⎋	new two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	2
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋2j*3xgg<<	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋.	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋u2>erz2y2j	  zne two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	2
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋2dkCq⏎r⎋	q␤r␤  if (a) { b(); }␤}␤␤␤end␤	1	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋Vfi3l~	gRÜNE AUS kÖLN␤  zwei drei␤vier␤	0	0
+a␤	i⎋>iw2<jbE	  a␤	0	2
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋tecfenew⎋l	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	4
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋2GSab⎋<<dN	fn x(a, [b]) {␤ab␤}␤␤␤end␤	1	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋daw2>a"<aWbN	two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋uVW{pTe;2>2j	␤    if (a) { b(); }␤  }␤␤␤end␤	0	0
+a␤	i⎋VggNyb	a␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋2rzBv2bnJv%teU	zzüne aus Köln ZWei drei␤vier␤	0	14
+a␤	i⎋0yFe~2w2u	a␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋XvW,yFe2u	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	0
+a␤	i⎋Cx y⎋	x y␤	0	2
+a␤	i⎋oab⎋yTe,	a␤ab␤	1	1
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋TejVeN~}	Grüne aus Köln␤  ZWEI DREI␤vier␤	2	3
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋2bv2j^>+Te	  Grüne aus Köln␤    zwei drei␤  vier␤	1	4
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋fiVFe0p>B>n	␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+a␤	i⎋boq⏎r⎋	a␤q␤r␤	2	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋u␒fe	Grüne aus Köln␤  zwei drei␤vier␤	0	4
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋<gg	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋2>+V,kp}	␤  four, five(six)␤␤  seven = "ei ght";␤nine␤	2	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋ca(new⎋j0}	fn xnew {␤  if (a) { b(); }␤}␤␤␤end␤	3	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋2u2pVh0Uyy	FN X(A, [B]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋-WIab⎋	abGrüne aus Köln␤  zwei drei␤vier␤	0	1
+a␤	i⎋2rzchnew⎋2G<%	newa␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋Oq⏎r⎋>fe	q␤r␤fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	1	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋>$aab⎋	  oabne two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	4
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋u␒<lSq⏎r⎋~	q␤R␤  zwei drei␤vier␤	1	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋vw,>3l.h	    one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	3
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋$sx y⎋W.	one two  threx y␤x your, five(six)␤␤  seven = "ei ght";␤nine␤	1	2
+a␤	i⎋>}VN+>	    a␤	0	4
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋u␒	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋u␒Ax y⎋ddci(new⎋%	  zwei drei␤vier␤	0	7
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋3JE	fn x(a, [b]) { if (a) { b(); } }␤␤␤end␤	0	31
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋Cx y⎋	x y␤  zwei drei␤vier␤	0	2
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋yk	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋n.Y%	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	11
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋Fe	Grüne aus Köln␤  zwei drei␤vier␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋-de;yyoq⏎r⎋	 two  three␤ q␤ r␤four, five(six)␤␤  seven = "ei ght";␤nine␤	2	1
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋u2b.2ctenew⎋X	nwee␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	1
+a␤	i⎋2u2je	a␤	0	0
+a␤	i⎋Y,.	a␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋2eniq⏎r⎋Fe	one twq␤ro  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	1	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋<2b2<}2rz	zz x(a, [b]) {␤if (a) { b(); }␤}␤␤␤end␤	0	1
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋n	Grüne aus Köln␤  zwei drei␤vier␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋3l	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	3
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋v^hUTeedbFe	e aus Köln␤  zwei drei␤vier␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋3xyiW2b2>a"	x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋*	Grüne aus Köln␤  zwei drei␤vier␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋n.VW2j~.-	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋^v{;pE	rüne aus Köln␤  zwei drei␤vier␤	0	3
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋d2j$3~xVe,J	␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋u2e	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	3
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋cGnew⎋V;GJdd	␤	0	0
+a␤	i⎋VW2Gy	a␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋2ue	Grüne aus Köln␤  zwei drei␤vier␤	0	4
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋feEbV3l2GU	FN X(A, [B]) {␤  IF (A) { B(); }␤}␤␤␤end␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋2y2w	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋PdGVbG>	␤	0	0
+a␤	i⎋~B02e	A␤	0	0
+a␤	i⎋p^<a{Oq⏎r⎋	q␤r␤a␤	1	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋vTeho⎋0P>Bfi	Grüne aus Köln␤  zwei drei␤vier␤	0	0
+a␤	i⎋x	␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋l0	Grüne aus Köln␤  zwei drei␤vier␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋.2wWx	fn x(a, b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	8
+a␤	i⎋u␒y*2ci{new⎋	a␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋{3xfe^<2j	ne aus Köln␤zwei drei␤vier␤	0	0
+a␤	i⎋3xG>>u␒V2G2GJ	␤	0	0
+a␤	i⎋nx	␤	0	0
+a␤	i⎋<W	a␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋u␒	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+a␤	i⎋Ox y⎋	x y␤a␤	0	2
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋V2b2eo⎋;	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	0
+a␤	i⎋c%new⎋WAx y⎋	ax y␤	0	3
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋V2GFeyyy	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋yE	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋c;new⎋	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	4
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋%dd	  if (a) { b(); }␤}␤␤␤end␤	0	2
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋u	Grüne aus Köln␤  zwei drei␤vier␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋c3lnew⎋Vteb~<N	NEWX(A, [B]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋Sab⎋w%	ab␤  zwei drei␤vier␤	1	2
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋2<+	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+a␤	i⎋yEiab⎋YN	aba␤	0	1
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋;VggGUdbPVjNd	}␤␤␤END␤	0	0
+a␤	i⎋+	a␤	0	0
+a␤	i⎋2d^2e	a␤	0	0
+a␤	i⎋V*WUN3l.	A␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋3lv2w3lJAx y⎋y}ccnew⎋	new␤␤  seven = "ei ght";␤nine␤	0	2
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋usq⏎r⎋yy	q␤rne two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	1	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋VG{y>G}Te	  one two  three␤  four, five(six)␤␤    seven = "ei ght";␤  nine␤	2	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋jOab⎋2e	Grüne aus Köln␤  ab␤  zwei drei␤vier␤	2	10
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋EyyIx y⎋	x yfn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	2
+a␤	i⎋yyAab⎋caWnew⎋2p	newaabaab␤	0	8
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋2u	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋DAq⏎r⎋v;Fe>3J	q␤  r if (a) { b(); } }␤␤␤end␤	1	19
+a␤	i⎋.VN;pjV*fi>w	␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋2<a(	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋V}jU2poab⎋	ONE TWO  THREE␤ab␤FOUR, FIVE(SIX)␤␤  SEVEN = "EI GHT";␤nine␤	1	1
+a␤	i⎋v2eByB3~sab⎋w	ab␤	0	1
+a␤	i⎋paq⏎r⎋cawnew⎋sq⏎r⎋	aq␤neq␤r␤	2	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋B<a(yy	Grüne aus Köln␤  zwei drei␤vier␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋YJ	one two  three four, five(six)␤␤  seven = "ei ght";␤nine␤	0	14
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋sab⎋V*2e~.u␒	abne two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋u	Grüne aus Köln␤  zwei drei␤vier␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋ddV;}y	four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋da{2b$	fn x(a, [b]) ␤␤␤end␤	0	12
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋Ox y⎋3l$Te	x y␤Grüne aus Köln␤  zwei drei␤vier␤	0	2
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋sab⎋	abn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	1
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋c$new⎋ccnew⎋	new␤  if (a) { b(); }␤}␤␤␤end␤	0	2
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋Sx y⎋>a{.	x y␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	2
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋ld*u2clnew⎋sx y⎋	nex ye two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	4
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋Ax y⎋	one two  threex y␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	16
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋Nc^new⎋u	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋teVggh>%vE2jp	  ␤	0	1
+a␤	i⎋y$<^Ix y⎋	x ya␤	0	2
+a␤	i⎋+yWvW+cnew⎋	new␤	0	2
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋nv*GU0	FN X(A, [B]) {␤  IF (A) { B(); }␤}␤␤␤End␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋~sab⎋,	Fab x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	2
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋<aW<iW	Grüne aus Köln␤  zwei drei␤vier␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋Sq⏎r⎋<i"Sab⎋	q␤ab␤four, five(six)␤␤  seven = "ei ght";␤nine␤	1	1
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋vw3lJy$fe	Grüne aus Köln zwei drei␤vier␤	0	17
+a␤	i⎋b0dd	␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋oq⏎r⎋>{V%2Gy3lAq⏎r⎋	  fn x(a, [b]) {q␤  r␤  q␤r␤  if (a) { b(); }␤}␤␤␤end␤	1	2
+a␤	i⎋>}u␒p	  a␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋2ccnew⎋	new␤}␤␤␤end␤	0	2
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋2uD<^2e2d2e	␤four␤␤  seven = "ei ght";␤nine␤	1	3
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋2GVfihpe	one two  three␤␤␤  seven = "ei ght";␤nine␤	3	6
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋..yi(	Grüne aus Köln␤  zwei drei␤vier␤	0	0
+a␤	i⎋v^fe~>^	  A␤	0	2
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋E3ldggu␒x	 zwei drei␤vier␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋Eoq⏎r⎋Eb	Grüne aus Köln␤q␤r␤  zwei drei␤vier␤	3	2
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋.*>{.	    fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	4
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋ci{new⎋.	fn x(a, [b]) {␤  new␤}␤␤␤end␤	1	4
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋vnfi~b2<2G%ccnew⎋	new␤if (a) { b(); }␤}␤␤␤end␤	0	2
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋.di(<Ey3lrz	zn x() {␤  if (a) { b(); }␤}␤␤␤end␤	0	0
+a␤	i⎋>0	  a␤	0	2
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋B.c{new⎋	newone two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	2
+a␤	i⎋>+{	a␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋Cx y⎋dte	x y␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	2
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋u␒l	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	1
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋2udFeVblcnew⎋	new␤  zwei drei␤vier␤	0	2
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋,	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋y{dd.2b	vier␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋Iq⏎r⎋	q␤rfn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	1	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋fi2j	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	2	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋cFenew⎋	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	3
+a␤	i⎋$Iab⎋V2e2bcnew⎋	new␤	0	2
+a␤	i⎋vTe-o⎋;	a␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋^V2eNdpddG	  zwei drei␤vier␤	1	0
+a␤	i⎋y0v$,cnew⎋	new␤	0	2
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋^0Oq⏎r⎋2ci{new⎋	q␤r␤Grüne aus Köln␤  zwei drei␤vier␤	2	6
+a␤	i⎋2dtewIq⏎r⎋~J	q␤Ra␤	1	1
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋>^2u	Grüne aus Köln␤  zwei drei␤vier␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋p	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋d-VFe,y-VFeggy$	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	13
+a␤	i⎋,iab⎋k2yTe%	aba␤	0	1
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋x	n x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋2c2wnew⎋V2wWo⎋2w	new, five(six)␤␤  seven = "ei ght";␤nine␤	0	5
+a␤	i⎋v2b*p*YV2bFep	␤	0	0
+a␤	i⎋V$2ed2b2>>	␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋Yyi(u␒rzB	fn x(z, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	3
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋2rz2uvWEcnew⎋c;new⎋	new [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	5
+a␤	i⎋v2G3ld2d}jdi(	␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋Oq⏎r⎋	q␤r␤Grüne aus Köln␤  zwei drei␤vier␤	1	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋-<+	fn x(a, [b]) {␤if (a) { b(); }␤}␤␤␤end␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋2u	Grüne aus Köln␤  zwei drei␤vier␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋Wjbdiw$	Grüne aus Köln␤   drei␤vier␤	1	6
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋2jV^N~	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	2	0
+a␤	i⎋u␒	a␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋2ccnew⎋Yfe*	new␤␤  seven = "ei ght";␤nine␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋-VWEy	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋sab⎋ax y⎋d,oq⏎r⎋Sab⎋	abx yne two  three␤q␤ab␤four, five(six)␤␤  seven = "ei ght";␤nine␤	2	1
+a␤	i⎋V-NpxVe3lcnew⎋ox y⎋iq⏎r⎋	new␤x q␤ry␤	2	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋>aW2j	  Grüne aus Köln␤  zwei drei␤vier␤	2	2
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋jix y⎋2b	one two  three␤x yfour, five(six)␤␤  seven = "ei ght";␤nine␤	0	9
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋Fe	Grüne aus Köln␤  zwei drei␤vier␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋eY,vk3lyl	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	2
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋v0TeUgg	Fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋oab⎋	one two  three␤ab␤four, five(six)␤␤  seven = "ei ght";␤nine␤	1	1
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋jca(new⎋ox y⎋.c2enew⎋	Grüne aus Köln␤  zwei drei␤  x y␤  x new␤	3	6
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋->a"Iq⏎r⎋	q␤rGrüne aus Köln␤  zwei drei␤vier␤	1	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋.<j	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋c{new⎋.	newwfn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	2
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋wVfi2by	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋2uPcGnew⎋VggNJ	new␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋Cab⎋2cGnew⎋W	new␤vier␤	1	0
+a␤	i⎋kOx y⎋3lfeE	x y␤a␤	1	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋2d^u}	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	2	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋u}x	Grüne aus Köln␤  zwei drei␤vie␤	2	2
+a␤	i⎋ll	a␤	0	0
+a␤	i⎋jhW	a␤	0	0
+a␤	i⎋cknew⎋V;^~VbfiUfi3J	A␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋2<2jcGnew⎋gg	new␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋k2diWaq⏎r⎋	aq␤rus Köln␤  zwei drei␤vier␤	1	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋db	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋VlbUu<$	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	0
+a␤	i⎋Cx y⎋	x y␤	0	2
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋v2bbpca(new⎋2boq⏎r⎋2w	rüne aus Köln␤q␤r␤  zwei drei␤vier␤	3	7
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋v};o⎋v{Wy>n	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋{Ix y⎋	x yone two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	2
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋te	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	1
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋2rz2<<-	zze two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋eu␒$^*	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋hya"$u␒w	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	1	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋Du>^2b2e	  one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	8
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋sab⎋yy2bu	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋-3x	x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	0
+a␤	i⎋.h*	a␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋2>fe<jy3l<^Vh{o⎋	Grüne aus Köln␤zwei drei␤vier␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋feJ,	Grüne aus Köln zwei drei␤vier␤	0	4
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋Vfiwcnew⎋V%2wyFep	new␤new␤  if (a) { b(); }␤  if (a) { b(); }␤}␤␤␤end␤	1	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋.c2bnew⎋$Oq⏎r⎋<2G	q␤r␤one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	1	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋}Te	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	3	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋P2ux	ne two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+a␤	i⎋Y	a␤	0	0
+a␤	i⎋2clnew⎋Aq⏎r⎋<b>k	newq␤r␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋2cjnew⎋ya{vfeWUci"new⎋	neW␤  Seven = "ei ght";␤nine␤	1	8
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋feTe	Grüne aus Köln␤  zwei drei␤vier␤	0	4
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋<^<aw2de.h	, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+a␤	i⎋b<<cTenew⎋yiW0	a␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋rz	zrüne aus Köln␤  zwei drei␤vier␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋ygg	Grüne aus Köln␤  zwei drei␤vier␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋sab⎋2u>}	  Grüne aus Köln␤    zwei drei␤  vier␤	0	2
+a␤	i⎋cWnew⎋2ctenew⎋;	new␤	0	2
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋e2di"gg	Grüne aus Köln␤  zwei drei␤vier␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋nfe2rz	zz x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	1
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋rz	zrüne aus Köln␤  zwei drei␤vier␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋Oab⎋2py2G3~B	aB␤one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋>*2<-	  Grüne aus Köln␤  zwei drei␤vier␤	0	2
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋2wca(new⎋yyxclnew⎋	Grüne aus Köln␤  newei drei␤vier␤	1	4
+a␤	i⎋2yy	a␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋Oq⏎r⎋~Ix y⎋vE3l>u	q␤x yR␤Grüne aus Köln␤  zwei drei␤vier␤	1	2
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋ggu	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋-lVl}~Wd^	TWO  THREE␤FOUR, FIVE(SIX)␤␤  seven = "ei ght";␤nine␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋d*.xfe	n x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	0
+a␤	i⎋.b	a␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋yk	Grüne aus Köln␤  zwei drei␤vier␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋hvfelJ<n	Grüne aus Köln zwei drei␤vier␤	0	14
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋v^Gcnew⎋E2jyy	newnd␤	0	4
+a␤	i⎋,3lu.Te	a␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋u␒-V2G*>h,	  fn x(a, [b]) {␤    if (a) { b(); }␤}␤␤␤end␤	0	1
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋y0	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋2ya"-	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+a␤	i⎋yi(2G	a␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋d^X	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋2G2j	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	3	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋cFenew⎋W	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	9
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋dawB,2<%	x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋V*Go⎋u␒x	ne two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋2<iW	Grüne aus Köln␤  zwei drei␤vier␤	0	0
+a␤	i⎋Sq⏎r⎋vb0du␒	␤	0	0
+a␤	i⎋vW^y2G2yn	a␤	0	0
+a␤	i⎋ufeuD	␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋Cab⎋Iq⏎r⎋	q␤rab␤  if (a) { b(); }␤}␤␤␤end␤	1	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋Sab⎋w^}	ab␤  if (a) { b(); }␤}␤␤␤end␤	3	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋V2wk>Vwiw>Aab⎋3x	    one two  threea␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	18
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋sab⎋W	abrüne aus Köln␤  zwei drei␤vier␤	0	7
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋-2<b2rzaq⏎r⎋	zzq␤rüne aus Köln␤  zwei drei␤vier␤	1	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋3lyTe}J	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤end␤	3	0
+a␤	i⎋2ul$.	a␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋VNGJ	Grüne aus Köln zwei drei vier␤	0	24
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋*2p2bn2j	Grüne aus Köln␤  zwei drei␤vier␤	2	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋ggE	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	2
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋Fe	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋c2Gnew⎋	new␤vier␤	0	2
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋u␒2<a(	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋2ev00>%;	  Grüne aus Köln␤  zwei drei␤vier␤	0	2
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋2uvtebo⎋2e	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	6
+a␤	i⎋Cx y⎋Sq⏎r⎋dd	q␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋.vtenU	ONe two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+a␤	i⎋Oq⏎r⎋	q␤r␤a␤	1	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋v2Gbo⎋ax y⎋^	ox yne two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋di"^pdte	e two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋..	one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋dd2u2b	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋Sx y⎋y;	x y␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	2
+a␤	i⎋diW2bVw->	␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋V*fe>xh>0gg	    rüne aus Köln␤  zwei drei␤vier␤	0	4
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋>bIab⎋dw2cNnew⎋	ax(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	3
+a␤	i⎋;	a␤	0	0
+a␤	i⎋<Te.N	a␤	0	0
+a␤	i⎋Sx y⎋<E	x y␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋V,;o⎋wP	fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	3
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋teOq⏎r⎋;E	q␤r␤Grüne aus Köln␤  zwei drei␤vier␤	2	4
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋2ju␒u␒V0wUiab⎋	one two  three␤four, five(six)␤ab␤  SEVEN = "EI GHT";␤nine␤	2	1
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋>>	  one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	0	2
+a␤	i⎋yEyi"	a␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋iq⏎r⎋.rzdnCq⏎r⎋	q␤q␤q␤r␤  zwei drei␤vier␤	3	0
+a␤	i⎋~	A␤	0	0
+Grüne aus Köln␤  zwei drei␤vier␤	i⎋v$-yN{Ax y⎋0	Grüne aus Kölnx y␤  zwei drei␤vier␤	0	0
+one two  three␤four, five(six)␤␤  seven = "ei ght";␤nine␤	i⎋$V2G2b~aq⏎r⎋	Oq␤rNE TWO  THREE␤four, five(six)␤␤  seven = "ei ght";␤nine␤	1	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋W2ccnew⎋yy,k	new␤}␤␤␤end␤	0	2
+a␤	i⎋V2j0~v$%yggv}2eo⎋2>>	A␤	0	0
+a␤	i⎋cfinew⎋	a␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋n2bV%Gd	␤	0	0
+fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	i⎋X>h	  fn x(a, [b]) {␤  if (a) { b(); }␤}␤␤␤end␤	0	2

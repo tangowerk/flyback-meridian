@@ -457,3 +457,83 @@ fn time_of_a_turn() {
         }
     }
 }
+
+#[test]
+fn saved_under_another_name() {
+    let mut d = desk();
+    d.world.put("/home/a.txt", Kind::File, b"old");
+    d.world.put("/home/b.txt", Kind::File, b"other");
+    d.run("edit a.txt");
+    d.shell.text("new ");
+    d.ctrl('o');
+    d.settle();
+    let line = flat(&d.page().status[0]);
+    assert!(line.contains("Save as: ") && line.contains("a.txt"), "{line}");
+    // Another one, that isn't there.
+    (0..5).for_each(|_| d.press(BACKSPACE));
+    d.shell.text("c.sh\n");
+    d.settle();
+    assert_eq!((d.world.data("/home/c.sh").as_str(), d.world.data("/home/a.txt").as_str()), ("new old", "old"));
+    assert!(flat(&d.page().status[0]).contains("c.sh"));
+    // One that is there: it asks, and Escape goes on.
+    d.ctrl('o');
+    (0..4).for_each(|_| d.press(BACKSPACE));
+    d.shell.text("b.txt\n");
+    d.settle();
+    assert!(d.last().contains("<Replace> <Another name> <Go on editing>"), "{}", d.last());
+    d.press(ESCAPE);
+    d.settle();
+    assert_eq!(d.world.data("/home/b.txt"), "other");
+    assert!(d.page().open && flat(&d.page().status[0]).contains("c.sh"));
+    d.ctrl('o');
+    (0..4).for_each(|_| d.press(BACKSPACE));
+    d.shell.text("b.txt\n");
+    d.settle();
+    d.press(ENTER);
+    d.settle();
+    assert_eq!(d.world.data("/home/b.txt"), "new old");
+    // A folder that isn't there: it keeps its name.
+    d.ctrl('o');
+    d.shell.text("/x/y\n");
+    d.settle();
+    d.shell.text("!");
+    d.ctrl('s');
+    d.settle();
+    assert!(d.world.data("/home/b.txt").contains('!'));
+}
+
+#[test]
+fn marked_with_the_mouse() {
+    let mut d = desk();
+    d.world.put("/home/a.txt", Kind::File, b"one two three\nfour\nfive\n");
+    d.run("edit a.txt");
+    let place = d.shell.transcript().focus.unwrap();
+    let marked = |d: &Desk| d.page().rows.iter().map(|r| r.marked.len()).collect::<Vec<_>>();
+    // With its button held, then what is typed replaces it.
+    d.shell.click_text(place, 0, 4);
+    d.shell.drag_text(place, 0, 6);
+    d.shell.drag_text(place, 0, 7);
+    d.settle();
+    assert_eq!(marked(&d)[0], 3);
+    d.shell.text("2");
+    d.settle();
+    assert_eq!(text(d.page())[0], "one 2 three");
+    // Twice: a word.
+    d.shell.click_text(place, 1, 2);
+    d.shell.click_text(place, 1, 2);
+    d.settle();
+    assert_eq!(marked(&d)[1], 4);
+    // Three times: the line.
+    d.shell.click_text(place, 1, 2);
+    d.shell.text("x");
+    d.settle();
+    assert_eq!(text(d.page())[1], "xfive");
+    // With Shift up to there.
+    d.shell.click_text(place, 0, 0);
+    d.shell.key(SHIFT, true);
+    d.shell.click_text(place, 0, 3);
+    d.shell.key(SHIFT, false);
+    d.press(DELETE);
+    d.settle();
+    assert_eq!(text(d.page())[0], " 2 three");
+}

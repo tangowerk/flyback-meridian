@@ -15,8 +15,8 @@ pub enum Means {
     Setting(String),
     /// Buttons that a command waits for.
     Answer,
-    /// A text that was edited: its path.
-    Page(String),
+    /// A text that was edited: its path, and whether with the keys of vi.
+    Page(String, bool),
     /// `live`: the guest that is there now, otherwise a picture of it. `path`: what was started.
     Guest { path: Option<String>, live: bool },
 }
@@ -215,17 +215,19 @@ impl Answers {
     }
 
     /// What is in sight of the text that the command of a block has open. It takes the place of a question that was answered.
-    pub fn page(&mut self, id: u32, page: Page, path: &str) {
+    pub fn page(&mut self, id: u32, page: Page, path: &str, vi: bool) {
         let Some(block) = self.index(id) else { return };
         let is_open = |p: &Part| matches!(p, Part::Page(Page { open: true, .. }));
         let part = match self.transcript.blocks[block].parts.iter().rposition(is_open) {
             Some(part) => part,
             None => {
-                self.add(id, Part::Page(Page::default()), Means::Page(path.into()));
+                self.add(id, Part::Page(Page::default()), Means::Page(path.into(), vi));
                 self.transcript.blocks[block].parts.len() - 1
             }
         };
         let (open, asked) = (page.open, self.is_question());
+        // It may have another name by now.
+        self.live[block].means[part] = Means::Page(path.into(), vi);
         let b = &mut self.change().blocks[block];
         // The page says itself how it goes on.
         b.busy = false;

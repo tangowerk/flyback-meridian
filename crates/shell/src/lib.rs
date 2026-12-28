@@ -24,6 +24,7 @@ mod streams;
 mod syntax;
 mod text;
 mod tools;
+mod vi;
 mod work;
 
 use alloc::{
@@ -338,8 +339,19 @@ impl Shell {
             return self.click(place);
         }
         self.touched();
+        let now = self.port.borrow().now;
         if let Some(page) = &mut self.port.borrow_mut().page {
-            page.click(row, column);
+            page.click(row, column, self.keyboard.is_shift(), now);
+        }
+    }
+
+    /// The mouse moved there with its button still held, after a click into the text.
+    pub fn drag_text(&mut self, place: Place, row: usize, column: usize) {
+        if !self.is_writing() || self.answers.is_question() || self.answers.transcript.focus != Some(place) {
+            return;
+        }
+        if let Some(page) = &mut self.port.borrow_mut().page {
+            page.drag(row, column);
         }
     }
 
@@ -544,7 +556,7 @@ impl Shell {
         if let Some(page) = &mut self.port.borrow_mut().page
             && let Some(sight) = page.look(self.columns, self.rows)
         {
-            self.answers.page(id, sight, &page.path);
+            self.answers.page(id, sight, &page.path, page.is_vi());
         }
     }
 
@@ -827,6 +839,13 @@ impl Shell {
             Button::Right => Key::Right { word: false },
             Button::PageUp => Key::PageUp,
             Button::PageDown => Key::PageDown,
+            Button::Back if !self.answers.is_question() && self.port.borrow().page.as_ref().is_some_and(page::Page::is_vi) => {
+                // Escape is no way out there.
+                if let Some(page) = &mut self.port.borrow_mut().page {
+                    page.leave();
+                }
+                return;
+            }
             Button::Back => Key::Escape,
             Button::Ok if self.answers.is_question() => Key::Enter,
             // No new line by a remote.
@@ -918,7 +937,7 @@ impl Shell {
                 self.wants.push(Want::Go);
                 return;
             }
-            Some(Means::Page(path)) => Some(Target::Line(format!("edit {}", parse::quote(&path::typed(&self.folder, path), false)))),
+            Some(Means::Page(path, vi)) => Some(Target::Line(format!("{} {}", if *vi { "vi" } else { "edit" }, parse::quote(&path::typed(&self.folder, path), false)))),
             Some(Means::Guest { path: Some(path), .. }) => Some(Target::Path(path.clone(), Kind::Game)),
             _ => None,
         };

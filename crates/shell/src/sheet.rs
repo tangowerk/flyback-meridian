@@ -28,6 +28,10 @@ struct Step {
     at: usize,
     old: String,
     new: String,
+    /// Those of the same number are taken back together; 0: each alone.
+    group: u32,
+    /// Where the cursor was before.
+    before: usize,
 }
 
 #[derive(Default)]
@@ -42,6 +46,14 @@ pub struct Sheet {
     undone: Vec<Step>,
     /// The next letter belongs to the last step.
     joins: bool,
+    /// Of the steps that are made now.
+    group: u32,
+    groups: u32,
+    /// Where the cursor was when they began.
+    began: usize,
+    /// Of the last `step`: its first change, and where the cursor was before it.
+    touched: usize,
+    before: usize,
 }
 
 /// Columns of a letter that begins in this one.
@@ -49,7 +61,7 @@ pub fn wide(c: char, column: usize) -> usize {
     if c == '\t' { TAB - column % TAB } else { 1 }
 }
 
-fn is_word(c: char) -> bool {
+pub fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
@@ -221,6 +233,15 @@ impl Sheet {
         self.text.len() - behind.len()
     }
 
+    /// The word at this place, or what is between two.
+    pub fn word_at(&self, at: usize) -> Range<usize> {
+        let line = self.start_of(at)..self.end_of(at);
+        let is = self.text[at..line.end].chars().next().or(self.text[line.start..at].chars().next_back()).is_some_and(is_word);
+        let before = self.text[line.start..at].trim_end_matches(|c| is_word(c) == is).len();
+        let behind = self.text[at..line.end].trim_start_matches(|c| is_word(c) == is).len();
+        line.start + before..line.end - behind
+    }
+
     /// Where the first letter of the cursor's line is, or its beginning if the cursor is there already.
     pub fn home(&self) -> usize {
         let (start, end) = (self.start_of(self.cursor), self.end_of(self.cursor));
@@ -257,7 +278,7 @@ impl Sheet {
     /// Letters one after the other are one step up to the end of a word, and so is what is deleted letter by letter.
     fn note(&mut self, at: usize, old: String, new: &str) {
         let single = |t: &str| t.chars().nth(1).is_none() && t != "\n";
-        if let Some(last) = self.done.last_mut().filter(|_| self.joins && single(&old) && single(new)) {
+        if let Some(last) = self.done.last_mut().filter(|l| self.joins && l.group == self.group && single(&old) && single(new)) {
             let typed = old.is_empty() && last.old.is_empty() && last.at + last.new.len() == at && !(last.new.ends_with(' ') && new != " ");
             if typed {
                 return last.new.push_str(new);
@@ -272,7 +293,7 @@ impl Sheet {
                 }
             }
         }
-        self.done.push(Step { at, old, new: new.into() });
+        self.done.push(Step { at, old, new: new.into(), group: self.group, before: if self.group > 0 { self.began } else { at } });
         let mut all: usize = self.done.iter().map(|s| s.old.len() + s.new.len()).sum();
         let mut gone = 0;
         while all > MOST_BACK || self.done.len() - gone > MOST_STEPS {
@@ -282,13 +303,58 @@ impl Sheet {
         self.done.drain(..gone);
     }
 
+    /// Where the last `step` changed something first, and where the cursor was before that was done.
+    pub fn touched(&self) -> (usize, usize) {
+        let mut before = self.before.min(self.text.len());
+        while !self.text.is_char_boundary(before) {
+            before -= 1;
+        }
+        (self.touched.min(self.text.len()), before)
+    }
+
+    /// What is changed up to `end` is one step.
+    pub fn begin(&mut self) {
+        self.groups += 1;
+        (self.group, self.began) = (self.groups, self.cursor);
+    }
+
+    /// Where the cursor goes when it is taken back.
+    pub fn began_at(&mut self, at: usize) {
+        self.began = at;
+    }
+
+    pub fn end(&mut self) {
+        self.group = 0;
+    }
+
+    /// The cursor goes there, but up and down still remember their column.
+    pub fn slip(&mut self, to: usize) {
+        self.column = self.column.or_else(|| Some(self.column_of(self.cursor)));
+        self.cursor = to;
+    }
+
+    /// The same, into the line that begins there.
+    pub fn slip_to_line(&mut self, start: usize) {
+        let column = self.column.unwrap_or_else(|| self.column_of(self.cursor));
+        self.slip(self.at_column(start, column));
+    }
+
     /// Takes back the last step, or with `again` what was taken back. False: there is nothing more.
     pub fn step(&mut self, again: bool) -> bool {
-        let Some(mut step) = (if again { self.undone.pop() } else { self.done.pop() }) else { return false };
-        self.text.replace_range(step.at..step.at + step.new.len(), &step.old);
-        self.go(step.at + step.old.len(), false);
-        core::mem::swap(&mut step.old, &mut step.new);
-        if again { self.done.push(step) } else { self.undone.push(step) }
+        let (from, to) = if again { (&mut self.undone, &mut self.done) } else { (&mut self.done, &mut self.undone) };
+        let Some(group) = from.last().map(|s| s.group) else { return false };
+        let mut cursor = 0;
+        self.touched = usize::MAX;
+        while let Some(mut step) = from.pop_if(|s| s.group == group) {
+            self.text.replace_range(step.at..step.at + step.new.len(), &step.old);
+            (cursor, self.touched, self.before) = (step.at + step.old.len(), self.touched.min(step.at), step.before);
+            core::mem::swap(&mut step.old, &mut step.new);
+            to.push(step);
+            if group == 0 {
+                break;
+            }
+        }
+        self.go(cursor, false);
         true
     }
 

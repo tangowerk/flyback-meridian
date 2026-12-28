@@ -7,7 +7,8 @@ use crate::{
     safe::Writer,
     sheet::{self, Ends, MOST, Sheet, at_column, wide},
     text,
-    work::{Ctx, Res, pause, says},
+    vi::{self, Does, Vi},
+    work::{Ctx, Found, Res, pause, says},
 };
 use alloc::{format, rc::Rc, string::String, vec, vec::Vec};
 use core::{
@@ -25,17 +26,35 @@ const FEW: usize = 6;
 const CLOSED: usize = 8;
 const LONG: usize = 1000;
 const LONGEST_WORD: usize = 60;
+const LONGEST_NAME: usize = 300;
 const INDENT: &str = "  ";
+const MORE_KEYS: [(&str, &str); 4] = [("Ctrl+S", "save"), ("Ctrl+O", "save as"), ("Ctrl+F", "find"), ("Esc", "leave")];
+const NAME_KEYS: [(&str, &str); 2] = [("Enter", "save"), ("Esc", "don't")];
+const VI_KEYS: [(&str, &str); 3] = [("i", "write"), (":w", "save"), (":q", "leave")];
+const INSERT_KEYS: [(&str, &str); 1] = [("Esc", "commands")];
 const KEYS: [(&str, &str); 3] = [("Ctrl+S", "save"), ("Ctrl+F", "find"), ("Esc", "leave")];
 const FIND_KEYS: [(&str, &str); 3] = [("Enter", "next"), ("Up", "before"), ("Esc", "done")];
 const LEAVE: &[&str] = &["Save", "Discard", "Go on editing"];
 /// The last of them.
 pub const GO_ON: usize = 2;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Wish {
+const REPLACE: &[&str] = &["Replace", "Another name", "Go on editing"];
+/// Two clicks, or three, so many microseconds one after the other at most.
+const CLICKS: u64 = 400_000;
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum Wish {
     Save,
+    /// Asks if something isn't saved.
     Leave,
+    /// Only says so then.
+    LeaveIfSaved,
+    SaveAndLeave,
+    Discard,
+    /// Under another name, which it has from then on; true: nobody is asked if there is one already.
+    SaveAs(String, bool),
+    /// Only a copy.
+    Copy(String, bool),
 }
 
 struct Find {
@@ -54,6 +73,11 @@ pub struct Page {
     on_card: bool,
     is_script: bool,
     find: Option<Find>,
+    /// The name that is typed for it, to save it as that.
+    naming: Option<String>,
+    vi: Option<Vi>,
+    /// When and where somebody clicked last, and how often.
+    click: (u64, usize, u8),
     /// Instead of the keys, until the next one is pressed.
     note: String,
     wish: Option<Wish>,
@@ -71,13 +95,12 @@ pub struct Page {
 }
 
 impl Page {
-    fn new(path: String, content: Option<(String, Ends)>) -> Self {
+    fn new(path: String, content: Option<(String, Ends)>, vi: bool) -> Self {
         let on_card = content.is_some();
         let (text, ends) = content.unwrap_or((String::new(), Ends::Unix));
-        let ending = path::name(&path).rsplit_once('.').map(|n| n.1);
-        let is_script = ending.is_some_and(|e| path::same(e, "sh")) || text.starts_with("#!") && text.lines().next().is_some_and(|l| l.ends_with("sh"));
+        let is_script = is_script(&path, &text);
         Self {
-            path, saved: text.as_str().into(), sheet: Sheet::new(text), ends, on_card, is_script, find: None, note: String::new(), wish: None, saving: false, closed: false,
+            path, saved: text.as_str().into(), sheet: Sheet::new(text), ends, on_card, is_script, find: None, naming: None, vi: vi.then(Vi::default), click: (0, 0, 0), note: String::new(), wish: None, saving: false, closed: false,
             top: 0, left: 0, height: FEW, away: false, changed: true, size: (0, 0),
         }
     }
@@ -96,15 +119,46 @@ impl Page {
         self.note.clear();
     }
 
+    /// Back to what is on the card.
+    fn discard(&mut self) {
+        self.sheet = Sheet::new(String::from(&*self.saved));
+    }
+
     pub fn leave(&mut self) {
         self.touched();
-        self.find = None;
+        (self.find, self.naming) = (None, None);
         self.wish = Some(Wish::Leave);
     }
 
     /// `clipboard` stays when the page is closed.
     pub fn key(&mut self, key: Key, shift: bool, ctrl: bool, clipboard: &mut String) {
         self.touched();
+        let Some(vi) = &mut self.vi else { return self.type_key(key, shift, ctrl, clipboard) };
+        let mut desk = vi::Desk { sheet: &mut self.sheet, ends: self.ends, top: self.top, height: self.height, clipboard };
+        match vi.key(key, &mut desk) {
+            Does::Nothing => (),
+            Does::Note(note) => self.note = note,
+            Does::Wish(wish) => self.wish = Some(wish),
+            Does::Type(Key::Ctrl('o' | 'f')) => (),
+            Does::Type(key) => self.type_key(key, shift, ctrl, clipboard),
+            Does::Again(keys) => {
+                keys.into_iter().for_each(|k| self.key(k, false, false, clipboard));
+                if let Some(vi) = &mut self.vi {
+                    vi.done();
+                }
+            }
+        }
+    }
+
+    /// Whether Escape is no way out of it.
+    pub fn is_vi(&self) -> bool {
+        self.vi.is_some()
+    }
+
+    fn type_key(&mut self, key: Key, shift: bool, ctrl: bool, clipboard: &mut String) {
+        if self.naming.is_some() {
+            return self.name_key(key);
+        }
         if self.find.is_some() && self.find_key(key) {
             return;
         }
@@ -154,6 +208,7 @@ impl Page {
                 self.find = Some(Find { word: word.into(), from: s.marked().start, missing: false });
             }
             Key::Ctrl('s') => self.wish = Some(Wish::Save),
+            Key::Ctrl('o') => self.naming = Some(path::shown(&self.path)),
             Key::Escape => self.wish = Some(Wish::Leave),
             Key::Ctrl(_) => (),
         }
@@ -193,6 +248,25 @@ impl Page {
             s.go((cursor + new.len()).saturating_sub(before).clamp(start, end), false);
         } else {
             s.mark(start..start + new.len());
+        }
+    }
+
+    fn name_key(&mut self, key: Key) {
+        let Some(name) = &mut self.naming else { return };
+        match key {
+            Key::Char(c) if name.chars().count() < LONGEST_NAME => name.push(c),
+            Key::Backspace { word: false } => _ = name.pop(),
+            // Up to the folder.
+            Key::Backspace { word: true } => name.truncate(name.trim_end_matches('/').rfind('/').map_or(0, |i| i + 1)),
+            Key::Ctrl('u') => name.clear(),
+            Key::Enter => {
+                let name = self.naming.take().unwrap_or_default();
+                if !name.trim().is_empty() {
+                    self.wish = Some(Wish::SaveAs(name.trim().into(), false));
+                }
+            }
+            Key::Escape => self.naming = None,
+            _ => (),
         }
     }
 
@@ -237,11 +311,41 @@ impl Page {
     }
 
     /// Into the text, at this place in sight.
-    pub fn click(&mut self, row: usize, column: usize) {
+    pub fn click(&mut self, row: usize, column: usize, mark: bool, now: u64) {
         self.touched();
-        self.find = None;
+        (self.find, self.naming) = (None, None);
         let start = self.sheet.line(self.top + row);
-        self.sheet.go(self.sheet.at_column(start, self.left + column), false);
+        let at = self.sheet.at_column(start, self.left + column);
+        let (last, place, n) = self.click;
+        let n = if !mark && n > 0 && place == at && now < last + CLICKS { n % 3 + 1 } else { 1 };
+        self.click = (now, at, n);
+        self.sheet.go(at, mark && self.vi.is_none());
+        if let Some(vi) = &mut self.vi {
+            return vi.clicked(&mut vi::Desk { sheet: &mut self.sheet, ends: self.ends, top: self.top, height: self.height, clipboard: &mut String::new() });
+        }
+        // Twice: the word. Three times: the line.
+        match n {
+            2 => self.sheet.mark(self.sheet.word_at(at)),
+            3 => self.sheet.mark(start..(self.sheet.end_of(at) + 1).min(self.sheet.text().len())),
+            _ => (),
+        }
+    }
+
+    /// The mouse goes on with its button held: what is between is marked.
+    pub fn drag(&mut self, row: usize, column: usize) {
+        if self.vi.is_some() || self.find.is_some() || self.naming.is_some() {
+            return;
+        }
+        let at = self.sheet.at_column(self.sheet.line(self.top + row), self.left + column);
+        if at != self.sheet.cursor() {
+            self.touched();
+            self.click.2 = 0;
+            self.sheet.go(at, true);
+        }
+    }
+
+    fn marks(&self) -> Range<usize> {
+        self.vi.as_ref().and_then(|v| v.marked(&self.sheet)).unwrap_or_else(|| self.sheet.marked())
     }
 
     /// What is in sight, if that isn't what was asked for the last time.
@@ -289,7 +393,7 @@ impl Page {
     }
 
     fn row(&self, number: usize, line: Range<usize>, width: usize) -> Row {
-        let (text, marked) = (&self.sheet.text()[line.clone()], if self.closed { 0..0 } else { self.sheet.marked() });
+        let (text, marked) = (&self.sheet.text()[line.clone()], if self.closed { 0..0 } else { self.marks() });
         let (from, to) = (self.left, self.left + width);
         // In a very long line there are no inks, or it would take too long to get there.
         let skipped = if from > LONG { at_column(text, from) } else { 0 };
@@ -353,14 +457,35 @@ impl Page {
             let below = if is_wide { vec![spread(first, keys(&FIND_KEYS), width)] } else { vec![first, keys(&FIND_KEYS)] };
             return (below, Some(field));
         }
+        // A line that is typed below the text.
+        let typed = match (&self.naming, self.vi.as_ref().and_then(Vi::line)) {
+            (Some(name), _) => Some(("Save as: ", name.clone(), keys(&NAME_KEYS))),
+            (None, line) => line.map(|l| ("", l, keys(&[("Esc", "back")]))),
+        };
+        if let Some((label, word, keys)) = typed {
+            let room = width.saturating_sub(label.len() + if is_wide { 22 } else { 1 });
+            let skip = word.chars().count().saturating_sub(room);
+            let word: String = word.chars().skip(skip).collect();
+            let field = label.len() + word.chars().count();
+            let first = vec![text::span(Ink::Dim, label), text::span(Ink::Bright, word)];
+            return (if is_wide { vec![spread(first, keys, width)] } else { vec![first, keys] }, Some(field.min(width - 1)));
+        }
         let state = match (self.on_card, self.is_changed()) {
             (false, _) => "  new",
             (true, true) => "  changed",
             (true, false) => "",
         };
-        let first = vec![text::span(Ink::Bright, name), text::span(Ink::Normal, state)];
+        let mode = self.vi.as_ref().map(Vi::note).filter(|n| !n.is_empty()).map_or(String::new(), |n| format!("  {n}"));
+        let first = vec![text::span(Ink::Bright, name), text::span(Ink::Normal, state), text::span(Ink::Dim, mode)];
         let place = text::span(Ink::Dim, format!("{line}:{column}"));
-        let below = if self.note.is_empty() { keys(&KEYS) } else { text::line(Ink::Bright, self.note.as_str()) };
+        let below = if self.note.is_empty() {
+            match &self.vi {
+                Some(vi) if vi.types() => keys(&INSERT_KEYS),
+                Some(_) => keys(&VI_KEYS),
+                None if is_wide => keys(&MORE_KEYS),
+                None => keys(&KEYS),
+            }
+        } else { text::line(Ink::Bright, self.note.as_str()) };
         let below = if is_wide {
             // The place keeps its width, or the keys would jump.
             let mut right = below;
@@ -445,44 +570,153 @@ fn is_name(name: &str) -> bool {
     !name.is_empty() && name.encode_utf16().count() <= 255 && !name.contains(|c: char| c.is_control() || "\"*:<>?\\|".contains(c)) && !name.ends_with(['.', ' '])
 }
 
+fn is_script(path: &str, text: &str) -> bool {
+    let ending = path::name(path).rsplit_once('.').map(|n| n.1);
+    ending.is_some_and(|e| path::same(e, "sh")) || text.starts_with("#!") && text.lines().next().is_some_and(|l| l.ends_with("sh"))
+}
+
 /// Opens a text, and ends when it is left.
-pub async fn edit(ctx: &Ctx, typed: &str) -> Res<()> {
-    let whole = ctx.whole(typed);
-    let (path, content) = match ctx.look(&whole).await? {
-        Some(f) => (f.path.clone(), Some(read(ctx, &f.path, &f.entry).await?)),
-        None => {
-            let folder = ctx.find(path::parent(&whole)).await?;
-            if !folder.is_folder() {
-                return Err(says(&folder.path, &Fault::NotAFolder));
-            }
-            if !is_name(path::name(&whole)) {
-                return Err(says(&whole, &Fault::BadName));
-            }
-            (path::join(&folder.path, path::name(&whole)), None)
-        }
+pub async fn edit(ctx: &Ctx, typed: &str, vi: bool) -> Res<()> {
+    let (path, found) = target(ctx, typed).await?;
+    let content = match found {
+        Some(f) => Some(read(ctx, &path, &f.entry).await?),
+        None => None,
     };
-    ctx.port.borrow_mut().page = Some(Page::new(path, content));
+    ctx.port.borrow_mut().page = Some(Page::new(path, content, vi));
     loop {
         let wish = poll_fn(|_| with(ctx, |p| p.wish.take()).map_or(Pending, Ready)).await;
-        if wish == Wish::Save {
-            save(ctx).await;
-            continue;
-        }
-        if with(ctx, |p| p.is_changed()) {
-            let name = with(ctx, |p| cut(path::name(&p.path), 20));
-            match ctx.ask(format!("Save {name}?"), LEAVE).await {
-                0 if save(ctx).await => (),
-                1 => with(ctx, |p| p.sheet = Sheet::new(String::from(&*p.saved))),
-                // Shows it again, without the question.
-                _ => {
-                    with(ctx, |p| p.changed = true);
-                    continue;
-                }
+        let leaves = match wish {
+            Wish::Save => {
+                save(ctx).await;
+                false
             }
+            Wish::SaveAs(name, sure) => {
+                save_as(ctx, &name, sure).await;
+                false
+            }
+            Wish::Copy(name, sure) => {
+                copy(ctx, &name, sure).await;
+                false
+            }
+            Wish::SaveAndLeave => with(ctx, |p| p.on_card && !p.is_changed()) || save(ctx).await,
+            Wish::LeaveIfSaved => with(ctx, |p| {
+                let saved = !p.is_changed();
+                if !saved {
+                    (p.note, p.changed) = ("not saved. :w saves it, :q! leaves it".into(), true);
+                }
+                saved
+            }),
+            Wish::Discard => {
+                with(ctx, Page::discard);
+                true
+            }
+            Wish::Leave => may_leave(ctx).await,
+        };
+        if leaves {
+            with(ctx, |p| (p.closed, p.changed) = (true, true));
+            return Ok(());
         }
-        with(ctx, |p| (p.closed, p.changed) = (true, true));
-        return Ok(());
     }
+}
+
+/// Asks if something isn't saved.
+async fn may_leave(ctx: &Ctx) -> bool {
+    if !with(ctx, |p| p.is_changed()) {
+        return true;
+    }
+    let name = with(ctx, |p| cut(path::name(&p.path), 20));
+    let leaves = match ctx.ask(format!("Save {name}?"), LEAVE).await {
+        0 => save(ctx).await,
+        1 => {
+            with(ctx, Page::discard);
+            true
+        }
+        _ => false,
+    };
+    // Shows it again, without the question.
+    with(ctx, |p| p.changed = true);
+    leaves
+}
+
+/// The path that was meant, and what is there.
+async fn target(ctx: &Ctx, typed: &str) -> Res<(String, Option<Found>)> {
+    let whole = ctx.whole(typed);
+    if let Some(f) = ctx.look(&whole).await? {
+        return Ok((f.path.clone(), Some(f)));
+    }
+    let folder = ctx.find(path::parent(&whole)).await?;
+    if !folder.is_folder() {
+        return Err(says(&folder.path, &Fault::NotAFolder));
+    }
+    if !is_name(path::name(&whole)) {
+        return Err(says(&whole, &Fault::BadName));
+    }
+    Ok((path::join(&folder.path, path::name(&whole)), None))
+}
+
+/// Where a text may go; `None`: it stays where it is, and the page says why.
+async fn other(ctx: &Ctx, typed: &str, sure: bool) -> Option<String> {
+    let note = |note: String| with(ctx, |p| (p.note, p.changed) = (note, true));
+    let (path, found) = match target(ctx, typed).await {
+        Ok(there) => there,
+        Err(why) => {
+            note(why);
+            return None;
+        }
+    };
+    let Some(f) = found else { return Some(path) };
+    if matches!(f.entry.kind, Kind::Folder | Kind::Value | Kind::State) {
+        note(format!("{}: can't be written over", path::shown(&path)));
+        return None;
+    }
+    if sure || with(ctx, |p| p.path == path) {
+        return Some(path);
+    }
+    if with(ctx, |p| p.is_vi()) {
+        note(format!("{} is there already, ! writes over it", path::shown(&path)));
+        return None;
+    }
+    let answer = ctx.ask(format!("{} is there already. Replace it?", path::shown(&path)), REPLACE).await;
+    with(ctx, |p| {
+        p.changed = true;
+        if answer == 1 {
+            p.naming = Some(typed.into());
+        }
+    });
+    (answer == 0).then_some(path)
+}
+
+/// Saves it under another name, which it has from then on.
+async fn save_as(ctx: &Ctx, typed: &str, sure: bool) {
+    let Some(path) = other(ctx, typed, sure).await else { return };
+    let before = with(ctx, |p| (core::mem::replace(&mut p.path, path), core::mem::replace(&mut p.on_card, false)));
+    save(ctx).await;
+    with(ctx, |p| {
+        if !p.on_card {
+            (p.path, p.on_card) = before;
+        }
+        p.is_script = is_script(&p.path, p.sheet.text());
+    });
+}
+
+/// Writes a copy; the page keeps its name.
+async fn copy(ctx: &Ctx, typed: &str, sure: bool) {
+    let Some(path) = other(ctx, typed, sure).await else { return };
+    if with(ctx, |p| p.path == path) {
+        save(ctx).await;
+        return;
+    }
+    let (text, ends) = {
+        let mut port = ctx.port.borrow_mut();
+        let Some(p) = &mut port.page else { return };
+        p.saving = true;
+        (String::from(p.sheet.text()), p.ends)
+    };
+    let done = store(ctx, &path, &text, ends).await;
+    with(ctx, |p| {
+        (p.saving, p.changed) = (false, true);
+        p.note = done.map_or_else(|why| format!("not saved: {why}"), |()| format!("saved as {}", path::shown(&path)));
+    });
 }
 
 /// The page is there as long as `edit` is at work.
@@ -525,6 +759,12 @@ async fn save(ctx: &Ctx) -> bool {
         let mut port = ctx.port.borrow_mut();
         let Some(p) = &mut port.page else { return false };
         (p.note, p.saving, p.changed) = ("saving ...".into(), true, true);
+        // As vi has it: every line has its end.
+        if p.is_vi() && !p.sheet.text().is_empty() && !p.sheet.text().ends_with('\n') {
+            let (cursor, end) = (p.sheet.cursor(), p.sheet.text().len());
+            p.sheet.replace(end..end, "\n", p.ends);
+            p.sheet.go(cursor, false);
+        }
         (p.path.clone(), Rc::<str>::from(p.sheet.text()), p.ends)
     };
     let done = store(ctx, &path, &text, ends).await;

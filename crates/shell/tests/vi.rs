@@ -1,0 +1,138 @@
+//! `vi`: what its keys do, compared with what vim did with the same ones.
+mod common;
+
+use common::{Desk, Fake, flat};
+use luneo_beam_home::{Kind, Page, Part};
+use luneo_beam_shell::{Button, Key};
+
+fn page(d: &Desk) -> &Page {
+    let last = d.shell.transcript().blocks.last().unwrap();
+    last.parts.iter().find_map(|p| if let Part::Page(p) = p { Some(p) } else { None }).expect("a page")
+}
+
+fn open(text: &str) -> Desk {
+    let mut w = Fake::new();
+    w.slow = 0;
+    w.put("/home/x", Kind::File, text.as_bytes());
+    let mut d = Desk::new(w, "/home", 80);
+    d.shell.set_rows(40);
+    d.run("vi x");
+    d
+}
+
+/// `⎋` Escape, `⏎` Enter, `␒` Ctrl+R.
+fn keys(d: &mut Desk, keys: &str) {
+    for c in keys.chars() {
+        let (key, ctrl) = match c {
+            '⎋' => (Key::Escape, false),
+            '⏎' => (Key::Enter, false),
+            '␒' => (Key::Ctrl('r'), true),
+            c => (Key::Char(c), false),
+        };
+        d.shell.press_key(key, false, ctrl);
+    }
+    (0..3).for_each(|_| d.turn());
+}
+
+/// The text afterwards, and row and column of the cursor.
+fn after(text: &str, typed: &str) -> (String, usize, usize) {
+    let mut d = open(text);
+    keys(&mut d, typed);
+    let (row, column) = page(&d).cursor.unwrap_or((99, 99));
+    keys(&mut d, "⎋⎋:w⏎");
+    d.settle();
+    (d.world.data("/home/x"), row, column)
+}
+
+/// Lines with text, keys, text afterwards, row, column. Returns those that are different.
+fn compare(cases: &str) -> Vec<String> {
+    let plain = |t: &str| t.replace('␤', "\n");
+    let empty = |t: String| if t == "\n" { String::new() } else { t };
+    let mut wrong = Vec::new();
+    for case in cases.lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        let parts: Vec<&str> = case.split('\t').collect();
+        let [text, typed, wanted, row, column] = parts[..] else { panic!("{case}") };
+        let now = after(&plain(text), typed);
+        let wanted = (empty(plain(wanted)), row.parse().unwrap(), column.parse().unwrap());
+        let now = (empty(now.0), now.1, now.2);
+        if now != wanted {
+            wrong.push(format!("{text}   {typed}\n    vim  {wanted:?}\n    here {now:?}"));
+        }
+    }
+    wrong
+}
+
+#[test]
+fn as_vim_does_it() {
+    let wrong = compare(include_str!("vi.txt"));
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// `VI_CASES=file cargo test … --test vi -- --ignored --nocapture more`
+#[test]
+#[ignore]
+fn more_cases() {
+    let all = std::fs::read_to_string(std::env::var("VI_CASES").unwrap()).unwrap();
+    let lines: Vec<&str> = all.lines().collect();
+    let wrong: Vec<String> = std::thread::scope(|s| {
+        let all: Vec<_> = lines.chunks(lines.len().div_ceil(8)).map(|some| s.spawn(move || compare(&some.join("\n")))).collect();
+        all.into_iter().flat_map(|t| t.join().unwrap()).collect()
+    });
+    wrong.iter().take(4000).for_each(|w| println!("{w}"));
+    println!("{} of {} are different", wrong.len(), lines.len());
+}
+
+fn shown(d: &Desk) -> Vec<String> {
+    page(d).status.iter().map(flat).collect()
+}
+
+#[test]
+fn saving_and_leaving() {
+    let mut d = open("one\ntwo\n");
+    keys(&mut d, "x");
+    assert!(shown(&d)[0].contains("changed"), "{:?}", shown(&d));
+    keys(&mut d, ":q⏎");
+    assert!(page(&d).open && shown(&d).concat().contains("not saved"), "{:?}", shown(&d));
+    keys(&mut d, ":w y⏎");
+    d.settle();
+    assert_eq!((d.world.data("/home/y").as_str(), d.world.data("/home/x").as_str()), ("ne\ntwo\n", "one\ntwo\n"));
+    keys(&mut d, "x:w y⏎");
+    d.settle();
+    assert!(shown(&d).concat().contains("! writes over it"), "{:?}", shown(&d));
+    assert_eq!(d.world.data("/home/y"), "ne\ntwo\n");
+    keys(&mut d, ":w! y⏎");
+    d.settle();
+    assert_eq!(d.world.data("/home/y"), "e\ntwo\n");
+    keys(&mut d, ":q!⏎");
+    d.settle();
+    assert!(!page(&d).open);
+    assert_eq!(d.world.data("/home/x"), "one\ntwo\n");
+
+    let mut d = open("one\n");
+    keys(&mut d, "xZZ");
+    d.settle();
+    assert!(!page(&d).open);
+    assert_eq!(d.world.data("/home/x"), "ne\n");
+}
+
+/// Escape is no way out, but the remote has no other keys.
+#[test]
+fn the_back_button_leaves() {
+    let mut d = open("one\n");
+    keys(&mut d, "⎋⎋⎋");
+    assert!(page(&d).open);
+    d.push(Button::Back);
+    d.settle();
+    assert!(!page(&d).open);
+}
+
+#[test]
+fn what_is_typed_is_shown() {
+    let mut d = open("one\n");
+    keys(&mut d, ":%s/o");
+    assert!(shown(&d)[0].contains(":%s/o"), "{:?}", shown(&d));
+    keys(&mut d, "⎋i");
+    assert!(shown(&d)[0].contains("insert"), "{:?}", shown(&d));
+    keys(&mut d, "⎋:nonsense⏎");
+    assert!(shown(&d).concat().contains("isn't known"), "{:?}", shown(&d));
+}

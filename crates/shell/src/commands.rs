@@ -21,6 +21,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("pwd", "pwd", "where you are"),
     ("cat", "cat file ...", "show a text"),
     ("edit", "edit file", "write a text"),
+    ("vi", "vi file", "the same with the keys of vi"),
     ("hex", "hex file", "show the bytes of a file"),
     ("head", "head [lines] [file]", "only the first lines"),
     ("tail", "tail [lines] [file]", "only the last lines"),
@@ -60,6 +61,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
 
 /// What isn't a command: names, and what `help` says about them.
 pub const GRAMMAR: &[(&str, &[&str])] = &[
+    ("vi", &["i a o: write, Esc: commands again. h j k l w b e 0 $ gg G: go.", "d c y with a way (dw, c$, yy), x p J r ~ u . and Ctrl+R; v V: mark. 3 in front: three times.", "/word n N: find. :w :q :q! :x :w name :%s/old/new/g :12. Words as they are, no patterns."]),
     ("script", &["A script is a text whose name ends in .sh, with commands as they are typed here.", "Its name starts it, here or from /programs. $1 $2 are the words behind it.", "help if, for, while, case, fn, values; also: test read sleep set local export"]),
     ("if then elif else fi", &["if [ -e notes.txt ]; then cat notes.txt; else echo none; fi", "a && b: b only if a went well; a || b: only if not"]),
     ("for do done in", &["for f in *.d64; do echo \"$f\"; done", "for n in $(seq 10); do echo $n; done"]),
@@ -172,11 +174,11 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             args.options("")?;
             read_from(ctx, &args, input).await
         }
-        "edit" => {
+        "edit" | "vi" => {
             args.options("")?;
             args.at_most(1)?;
-            let name = args.words.first().ok_or_else(|| format!("edit: which file? {}", args.usage()))?;
-            crate::page::edit(ctx, &name.text).await.map(|()| none())
+            let name = args.words.first().ok_or_else(|| format!("{command}: which file? {}", args.usage()))?;
+            crate::page::edit(ctx, &name.text, command == "vi").await.map(|()| none())
         }
         "hex" => {
             args.options("")?;
