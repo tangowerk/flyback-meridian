@@ -52,7 +52,6 @@ const HORIZON: i32 = 184;
 const STARS: usize = 90;
 /// How far away they begin.
 const FAR: u32 = 256;
-const BALLS: usize = 40;
 /// The widest screen in large pixels: below twice 320.
 const MAX_WIDTH: usize = 640;
 
@@ -62,15 +61,6 @@ struct Star {
     from: (i32, i32),
     to: (i32, i32),
     color: u32,
-}
-
-#[derive(Clone, Copy, Default)]
-struct Ball {
-    x: i32,
-    y: i32,
-    radius: i32,
-    color: u32,
-    front: bool,
 }
 
 /// One frame.
@@ -87,7 +77,6 @@ pub struct Scene {
     /// Lines that taller screens have more, above everything.
     top: i32,
     stars: [Star; STARS],
-    balls: [Ball; BALLS],
 }
 
 /// A way that begins fast and comes to rest after 64 frames, `FAR` long: a star is where it was then.
@@ -109,12 +98,9 @@ impl Scene {
         // Room for multiples; the jump every 51 days at 60 Hz doesn't matter.
         let frame = frame % (1 << 28);
         let age = since.min(1 << 16) as i32;
-        let mut scene = Self { frame, age, since, levels, scale, width, top: (height - 240) / 2, stars: [Star::default(); STARS], balls: [Ball::default(); BALLS] };
+        let mut scene = Self { frame, age, since, levels, scale, width, top: (height - 240) / 2, stars: [Star::default(); STARS] };
         for i in 0..STARS {
             scene.stars[i] = scene.star(i as u32);
-        }
-        for i in 0..BALLS {
-            scene.balls[i] = scene.ball(i as i32);
         }
         scene
     }
@@ -144,7 +130,6 @@ impl Scene {
         if y < horizon {
             self.sky(y, line);
             self.changes(y, line);
-            self.ring(y, line, true);
         } else {
             self.ground(y - horizon, line);
         }
@@ -158,12 +143,13 @@ impl Scene {
     /// All that the floor mirrors.
     fn sky(&self, y: i32, line: &mut [u32]) {
         line.fill(mix(0, 0x30_0C48, (y - 90).clamp(0, 95), 95));
+        self.aurora(y, line);
         for star in &self.stars {
             star.draw(y, line);
         }
+        self.shooting_star().draw(y, line);
         self.moon(y, line);
         self.mountains(y, line);
-        self.ring(y, line, false);
         self.logo(y, line);
     }
 
@@ -209,36 +195,38 @@ impl Scene {
         }
     }
 
-    /// Two strands of balls around the text, one the other's opposite.
-    fn ball(&self, i: i32) -> Ball {
-        let angle = (i * 256 / BALLS as i32) as u32 + self.frame / 2;
-        let wave = 2 + (sine(self.frame / 5, 7)).abs();
-        let sign = if i % 2 == 0 { 1 } else { -1 };
-        let grown = (self.age - 55).clamp(0, 48);
-        let grown = grown * (96 - grown) * 256 / (48 * 48);
-        let depth = sine(angle, 127);
-        let x = sine(angle + 64, self.width * 21 / 50) * grown / 256;
-        let y = (sine(angle, 45) + sign * sine(angle * 3 + self.frame, wave)) * grown / 256;
-        let color = sunset(i * 256 / BALLS as i32 + self.frame as i32);
-        // The far ones are small and dark.
-        let color = mix(0x10_0820, color, depth + 170, 297);
-        let radius = if grown == 0 { 0 } else { 2 + (depth + 127) / 90 + self.levels[3] as i32 / 200 };
-        Ball { x: self.width / 2 + x, y: (BOX.start + BOX.end) / 2 + 5 + y, radius, color, front: depth >= 0 }
+    /// Faint curtains of light over the mountains, that move slowly: nothing there takes the eyes off the text.
+    fn aurora(&self, y: i32, line: &mut [u32]) {
+        const HEIGHT: i32 = 74;
+        if !(HORIZON - 50 - HEIGHT..HORIZON).contains(&y) {
+            return;
+        }
+        let shown = (self.age - 40).clamp(0, 120);
+        for (x, p) in line.iter_mut().enumerate() {
+            let x = x as u32;
+            // Its lower edge is the bright one.
+            let edge = HORIZON - 26 + sine(x + self.frame / 5, 13) + sine((x * 2).wrapping_sub(self.frame / 7), 6);
+            let up = edge - y;
+            if !(-6..HEIGHT).contains(&up) {
+                continue;
+            }
+            let high = if up < 0 { (6 + up) * HEIGHT / 6 } else { HEIGHT - up };
+            let folds = 150 + sine(x * 3 + self.frame / 4, 55) + sine((x * 7).wrapping_sub(self.frame / 3), 40);
+            let light = high * folds / 256 * shown / 120;
+            *p = add(*p, mix(0, mix(0x10_8070, 0x50_2090, up.max(0), HEIGHT), light, HEIGHT));
+        }
     }
 
-    fn ring(&self, y: i32, line: &mut [u32], front: bool) {
-        for ball in self.balls.iter().filter(|b| b.radius > 0 && b.front == front && (y - b.y).abs() <= b.radius) {
-            let (r, dy) = (ball.radius, y - ball.y);
-            for dx in -r..=r {
-                if dx * dx + dy * dy > r * r + r / 2 {
-                    continue;
-                }
-                // Lit from the upper left.
-                let light = (dx + r / 2) * (dx + r / 2) + (dy + r / 2) * (dy + r / 2);
-                let color = if light <= r / 3 { mix(ball.color, 0xFF_FFFF, 2, 3) } else { mix(ball.color, 0, light.min(5 * r * r), 7 * r * r) };
-                put(line, ball.x + dx, color);
-            }
-        }
+    /// One every ten seconds or so, somewhere above.
+    fn shooting_star(&self) -> Star {
+        const EVERY: u32 = 470;
+        let (n, t) = ((self.frame + 200) / EVERY, ((self.frame + 200) % EVERY) as i32);
+        let hash = hash(n);
+        let way = if hash >> 31 == 0 { 1 } else { -1 };
+        let from = ((hash >> 8) as i32 % self.width.max(1), (hash >> 20) as i32 % 40 - self.top / 2);
+        let at = |t: i32| (from.0 + way * t * 6, from.1 + t * 2);
+        // Gone after half a second.
+        if t < 26 { Star { from: at((t - 6).max(0)), to: at(t), color: mix(0xFF_FFFF, 0x20_2040, t, 26) } } else { Star { from: (-9, i32::MIN / 2), to: (-9, i32::MIN / 2), color: 0 } }
     }
 
     fn moon(&self, y: i32, line: &mut [u32]) {
@@ -491,9 +479,9 @@ mod tests {
     fn draws_every_size() {
         for (width, height) in [(720, 480), (720, 576), (1280, 720), (256, 240), (384, 288), (720, 240), (1920, 1080), (100, 60), (639, 240)] {
             for frame in [0, 1, 77, 1000, 12_345, 1 << 31, u32::MAX] {
-                let mut pixels = vec![1; width * height];
+                let mut pixels = vec![u32::MAX; width * height];
                 Scene::new((width, height), frame, frame, [255; VOICES]).draw(0, pixels.chunks_mut(width));
-                assert!(pixels.iter().all(|&p| p != 1 && p <= 0xFF_FFFF));
+                assert!(pixels.iter().all(|&p| p <= 0xFF_FFFF));
             }
         }
     }

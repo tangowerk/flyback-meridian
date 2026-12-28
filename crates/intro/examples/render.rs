@@ -6,7 +6,7 @@ fn main() -> std::io::Result<()> {
     let start = std::time::Instant::now();
     let mut count = 0;
     for (width, height) in [(720, 576), (256, 240), (1280, 720)] {
-        for frame in [10, 35, 60, 90, 200, 500, 700, 1310] {
+        for frame in [10, 35, 60, 90, 200, 285, 700, 1310] {
             let mut pixels = vec![0u32; width * height];
             Scene::new((width, height), frame, frame, [200, 100, 200, 0]).draw(0, pixels.chunks_mut(width));
             let mut file = format!("P6\n{width} {height}\n255\n").into_bytes();
