@@ -1,7 +1,7 @@
 //! What the screen shows and the jack plays while nobody sends: who this is, how to reach it, how it is, as a small demo
 //! (crates/intro).
 
-use crate::{audio::Audio, card, display::Display, mailbox, picture::Picture, time};
+use crate::{audio::Audio, card, display::Display, mailbox, picture::Picture, println, time};
 use core::fmt::{self, Write};
 use luneo_beam_intro::{Info, Panel, Scene};
 use luneo_beam_proto::{Mode, PORT, VERSION, dither};
@@ -27,6 +27,8 @@ pub struct Status {
     drawing: Option<(usize, usize, u32, Mode)>,
     /// Drawn since `take_frames`.
     frames: u32,
+    /// It was on the screen once.
+    seen: bool,
     last_sender: Option<Ipv4Address>,
     /// The version of a sender that isn't ours, and until when it counts.
     other: Option<(u8, u64)>,
@@ -36,7 +38,7 @@ pub struct Status {
 
 impl Status {
     pub fn new() -> Self {
-        Self { from: 0, refresh: 0, info: Info { state: "", panel: Panel::new() }, drawing: None, frames: 0, last_sender: None, other: None, build: card::build().ok() }
+        Self { from: 0, refresh: 0, info: Info { state: "", panel: Panel::new() }, drawing: None, frames: 0, seen: false, last_sender: None, other: None, build: card::build().ok() }
     }
 
     /// Drawn since the last call.
@@ -146,6 +148,9 @@ impl Status {
             self.frames += 1;
             picture.forget(page);
             display.present(page);
+            if !core::mem::replace(&mut self.seen, true) {
+                println!("start screen {} ms after the reset", time::since_reset() / 1000);
+            }
         }
     }
 }

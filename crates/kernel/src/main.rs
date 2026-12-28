@@ -54,6 +54,7 @@ const MODE: Mode = Mode::Hdmi480p60;
 #[cfg_attr(feature = "home-test", expect(unreachable_code, reason = "the test never ends"))]
 #[unsafe(no_mangle)]
 extern "C" fn main(tree: usize) -> ! {
+    let begun = (time::since_reset(), time::micros());
     // SAFETY: called once, on the only running core, before anything depends on the caches.
     unsafe { mmu::init() };
     log::init();
@@ -62,6 +63,7 @@ extern "C" fn main(tree: usize) -> ! {
     println!();
     println!("luneo-beam {} (Raspberry Pi 4, EL{})", env!("CARGO_PKG_VERSION"), current_el());
     let start = restart::Start::new(tree);
+    println!("{} ms after the reset, {} ms by the other clock", begun.0 / 1000, begun.1 / 1000);
     println!("started from {:?}, bootloader {}", start.origin, start.bootloader.unwrap_or(0));
     // From here on every way to hang or crash ends with a restart, on trial with the old kernel.
     restart::watchdog();
@@ -98,6 +100,7 @@ extern "C" fn main(tree: usize) -> ! {
         // Better the wrong output than none.
         Err(e) => println!("no start mode from the card: {e:?}"),
     }
+    println!("all set up {} ms after the reset", time::since_reset() / 1000);
     println!("ready");
 
     #[cfg(feature = "home-test")]

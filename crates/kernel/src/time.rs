@@ -13,6 +13,17 @@ pub fn micros() -> u64 {
     (count as u128 * 1_000_000 / frequency as u128) as u64
 }
 
+/// Since the chip was reset, by its own counter: the bootloader and the firmware are in it, unlike in `micros`.
+pub fn since_reset() -> u64 {
+    const LOW: *const u32 = (crate::PERIPHERALS + 0x3004) as _;
+    // SAFETY: registers of the system timer, which always runs.
+    let read = |high| unsafe { LOW.add(high).read_volatile() } as u64;
+    let high = read(1);
+    let low = read(0);
+    // The upper half may have gone on in between.
+    if read(1) == high { high << 32 | low } else { read(1) << 32 }
+}
+
 pub fn sleep(us: u64) {
     let end = micros() + us;
     while micros() < end {
