@@ -706,6 +706,34 @@ fn whoever_gives_up_or_ends_early() {
     assert_eq!((tree.len(), lost), (2, 0));
 }
 
+#[test]
+fn a_card_started_again() {
+    let image = Image::new("again", KINDS[1]);
+    let data = vec![3; 20_000];
+    // Wherever it stops, in the end there is one file and no fault.
+    let mut steps = 0;
+    loop {
+        let mut files = image.files();
+        wait(&image.card, || files.write("/a", 0, &data)).unwrap();
+        for ask in [|f: &mut Files<Card>| f.rename("/a", "/b"), |f: &mut Files<Card>| f.remove("/b"), |f: &mut Files<Card>| f.make_folder("/a")] {
+            let mut done = false;
+            for _ in 0..steps {
+                done = done || ask(&mut files).is_ready();
+            }
+            files.renew(image.card.clone());
+            if !done {
+                wait(&image.card, || ask(&mut files)).unwrap();
+            }
+        }
+        wait(&image.card, || files.remove("/a")).unwrap();
+        assert_eq!(wait(&image.card, || files.list("/")).map(|l| l.len()), Ok(0));
+        steps += 1;
+        if steps > 60 {
+            break;
+        }
+    }
+}
+
 /// Whatever is on the card: an answer, and never a write to where the partition isn't.
 #[test]
 fn a_damaged_card_is_no_reason_to_panic() {

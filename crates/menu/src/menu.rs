@@ -261,6 +261,12 @@ impl Menu {
         }
     }
 
+    /// Changes settings from elsewhere; they are saved like those of the menu.
+    pub fn change(&mut self, now: u64, change: impl FnOnce(&mut Settings)) {
+        change(&mut self.settings);
+        self.changed = Some(now);
+    }
+
     /// The settings to write, once, when somebody is done changing them.
     pub fn unsaved(&mut self, now: u64) -> Option<Settings> {
         let busy = matches!(self.page, Page::Position { .. } | Page::Shape { .. } | Page::Trial { .. } | Page::Effects);

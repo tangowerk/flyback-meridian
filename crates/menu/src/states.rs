@@ -19,10 +19,10 @@ pub struct Saved {
 /// First where one was before the last loading or reset, then those that a person saved.
 pub type States = [Option<Saved>; 1 + OWN as usize];
 
-/// How long ago, as a person would say it: there is no time zone to tell the hour in.
-struct Age {
-    now: u64,
-    then: u64,
+/// How long ago, as a person would say it: there is no time zone to tell the hour in. Both in seconds since 1970, 0: unknown.
+pub struct Age {
+    pub now: u64,
+    pub then: u64,
 }
 
 impl fmt::Display for Age {

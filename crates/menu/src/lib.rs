@@ -18,6 +18,6 @@ pub use button::Button;
 pub use image::Image;
 pub use menu::{Action, Facts, Menu, Running};
 pub use settings::{FILE_LEN, Settings};
-pub use states::{Saved, States};
+pub use states::{Age, Saved, States};
 pub use tone::{Player, Tone};
 pub use view::{Text, View, mix};

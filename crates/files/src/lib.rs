@@ -87,6 +87,20 @@ impl<D: BlockDevice + 'static> Files<D> {
         Self { core: Rc::new(Core::new(device)), job: None }
     }
 
+    /// Begins anew with a card that was started again, or that somebody else has changed. What had no answer yet is begun again when it is
+    /// asked for, unless it counts already.
+    pub fn renew(&mut self, device: D) {
+        let committed = self.is_committed();
+        let core = Core::new(device);
+        core.time.set(self.core.time.get());
+        self.core = Rc::new(core);
+        self.job = self.job.take().and_then(|(request, job)| match job {
+            Job::Working(_) if committed => Some((request, Job::Finished(Ok(Done::Nothing)))),
+            Job::Working(_) => None,
+            done => Some((request, done)),
+        });
+    }
+
     /// Seconds since 1970 for whatever is written from now on, 0: unknown.
     pub fn set_time(&self, seconds: u64) {
         self.core.time.set(seconds);
@@ -118,7 +132,7 @@ impl<D: BlockDevice + 'static> Files<D> {
     /// Makes the file if there is none. `from` is 0 (a new file, whatever was there), or where the last writing ended. The file ends
     /// behind `data`.
     pub fn write(&mut self, path: &str, from: u64, data: &[u8]) -> Answer<(), D::Error> {
-        self.change(|r| matches!(r, Request::Write(p, f, d) if p == path && *f == from && d.len() == data.len()), || Request::Write(path.into(), from, data.into()))
+        self.change(|r| matches!(r, Request::Write(p, f, d) if p == path && *f == from && **d == *data), || Request::Write(path.into(), from, data.into()))
     }
 
     pub fn make_folder(&mut self, path: &str) -> Answer<(), D::Error> {
@@ -166,8 +180,7 @@ impl<D: BlockDevice + 'static> Files<D> {
         }
     }
 
-    /// What was begun already counts, also if it can't be ended any more: asking again on a card started anew could be told that it isn't
-    /// possible, as it is done.
+    /// What was begun already counts, also if it can't be ended any more.
     pub fn is_committed(&self) -> bool {
         self.job.is_some() && self.core.committed.get()
     }

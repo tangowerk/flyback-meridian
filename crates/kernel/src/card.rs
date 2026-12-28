@@ -2,10 +2,12 @@
 //! the firmware reads instead of config.txt after a restart with a flag. Only a kernel that works then puts itself
 //! into config.txt, in one write of a single sector. Until then every other start brings the old one back.
 
-use crate::{global::Global, println, restart, sd::{self, Card, Stream}, time};
+use crate::{date, global::Global, println, restart, sd::{self, Card, Stream}, time};
 use alloc::{collections::VecDeque, string::String, vec, vec::Vec};
 use core::cell::Cell;
+use core::task::Poll;
 use luneo_beam_games::{Files, Library, Load, State};
+use luneo_beam_home::{Answer, Fault};
 use luneo_beam_menu::{FILE_LEN, Settings};
 use luneo_beam_proto as proto;
 use luneo_beam_saves::{BLOCK, HEAD, Room, head, reserve, unpack};
@@ -246,6 +248,24 @@ pub fn build() -> Result<u64, Error> {
 /// sound has 4 ms.
 const PIECE_US: u64 = 1000;
 
+/// The card counts as gone after this many faults in a row.
+const TRIES: u32 = 3;
+/// What somebody has begun with the card's folders is given up when nobody asks for it any more.
+const LEFT_US: u64 = 200_000;
+/// So long after the last change of the folders what follows from it is done.
+const SETTLED_US: u64 = 1_000_000;
+
+/// All files and folders on the card, with long names.
+pub type Tree = luneo_beam_files::Files<Card>;
+
+/// Who asks for something in the card's folders: one at a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum User {
+    Shell,
+    Play,
+    Tidy,
+}
+
 static LIBRARY: Global<Library> = Global::new(Library::new());
 
 /// The games on the card, and the card for reading them, a piece in every turn of the main loop.
@@ -262,6 +282,19 @@ pub struct Shelf {
     saves: VecDeque<Save>,
     /// Where files are for which there is room, as of which start of the card.
     rooms: Vec<(String, u32, Room)>,
+    tree: Option<Tree>,
+    /// The start of the card and the number of `others` that it knows of.
+    tree_of: (u32, u32),
+    /// Changes of the card's tables by others than `tree`.
+    others: u32,
+    user: (User, u64),
+    faults: u32,
+    /// When `tree` last changed something, until everything is done that follows from it.
+    changed: Option<u64>,
+    /// The list of games may not be right any more.
+    old: bool,
+    /// Grows whenever there are other states than before.
+    states: u32,
 }
 
 /// A saved state for the card, or its room.
@@ -290,6 +323,7 @@ impl Shelf {
             // SAFETY: the caller calls once.
             library: unsafe { LIBRARY.get() },
             files: None, wanted: Cell::new(false), began: 0, longest: 0, saves: VecDeque::new(), rooms: Vec::new(),
+            tree: None, tree_of: (0, 0), others: 0, user: (User::Shell, 0), faults: 0, changed: None, old: false, states: 0,
         }
     }
 
@@ -323,6 +357,11 @@ impl Shelf {
         if let Some(i) = known(&self.rooms) {
             return Ok(&self.rooms[i].2);
         }
+        // It remembers what is free.
+        if let Some(tree) = self.tree.as_mut().filter(|t| t.is_changing()) {
+            tree.finish();
+        }
+        self.others = self.others.wrapping_add(1);
         let begin = time::micros();
         let room = match Card::started().map_err(Error::Card).and_then(|c| Ok(reserve(c, NoTime, &["SAVES", folder], name, blocks)?)) {
             // Another card, that nobody has started yet.
@@ -337,6 +376,11 @@ impl Shelf {
 
     /// The next piece of the first state. `Some`: it is there, or never will be.
     fn write(&mut self) -> Option<(Option<u8>, Result<(), Error>)> {
+        // What is being deleted may be the file of this state.
+        if let Some(tree) = self.tree.as_mut().filter(|t| t.is_changing()) {
+            tree.finish();
+            return None;
+        }
         let mut save = self.saves.pop_front()?;
         let blocks = save.data.len() / BLOCK;
         let mut step = || {
@@ -358,6 +402,7 @@ impl Shelf {
                 return None;
             }
             Ok(true) => {
+                self.states = self.states.wrapping_add(1);
                 println!("{}: {} KB written in {} ms", save.name, save.data.len() >> 10, (time::micros() - save.began) / 1000);
                 Ok(())
             }
@@ -451,7 +496,90 @@ impl Shelf {
                 );
             }
         }
+        self.settle();
         None
+    }
+
+    /// Asks for something in the card's folders, for a piece of time. The same has to be asked again until there is an answer.
+    pub fn tree<T>(&mut self, user: User, mut ask: impl FnMut(&mut Tree) -> luneo_beam_files::Answer<T, sd::Error>) -> Answer<T> {
+        let now = time::micros();
+        // One at a time has the card.
+        if !self.saves.is_empty() || user != self.user.0 && now < self.user.1 + LEFT_US && self.tree.as_ref().is_some_and(|t| t.is_busy()) {
+            return Poll::Pending;
+        }
+        self.user = (user, now);
+        loop {
+            let of = (sd::starts(), self.others);
+            if self.tree.is_none() || self.tree_of != of {
+                let Ok(card) = Card::started() else { return Poll::Ready(Err(Fault::NoCard)) };
+                match &mut self.tree {
+                    Some(tree) => tree.renew(card),
+                    None => self.tree = Some(Tree::new(card)),
+                }
+                self.tree_of = (sd::starts(), self.others);
+            }
+            let Some(tree) = &mut self.tree else { return Poll::Pending };
+            tree.set_time(date::now());
+            let done = match ask(tree) {
+                Poll::Pending if time::micros() < now + PIECE_US => continue,
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(Ok(done)) => Ok(done),
+                Poll::Ready(Err(luneo_beam_files::Error::Fault(why))) => Err(why),
+                Poll::Ready(Err(luneo_beam_files::Error::Card(e))) => {
+                    println!("card: {e:?}");
+                    self.faults += 1;
+                    if self.faults < TRIES && Card::new().is_ok() {
+                        return Poll::Pending;
+                    }
+                    (self.tree, self.faults) = (None, 0);
+                    return Poll::Ready(Err(Fault::NoCard));
+                }
+            };
+            self.faults = 0;
+            return Poll::Ready(done);
+        }
+    }
+
+    /// Call after `tree` has changed something at this path: others remember some of it.
+    pub fn changed(&mut self, path: &str) {
+        self.changed = Some(time::micros());
+        // It remembers a part of the tables.
+        self.files = None;
+        let folder = path.trim_start_matches('/').split('/').next().unwrap_or("");
+        if folder.eq_ignore_ascii_case("saves") {
+            self.rooms.clear();
+            self.states = self.states.wrapping_add(1);
+        }
+        self.old |= ["games", "roms"].iter().any(|f| folder.eq_ignore_ascii_case(f));
+    }
+
+    /// The same after something that nobody remembers.
+    pub fn settle_later(&mut self) {
+        self.changed = Some(time::micros());
+    }
+
+    /// Grows whenever there are other states than before.
+    pub fn states_number(&self) -> u32 {
+        self.states
+    }
+
+    /// Whether files are being changed: whoever needs the card started anew waits, if it can.
+    pub fn is_changing(&self) -> bool {
+        self.tree.as_ref().is_some_and(|t| t.is_changing()) && time::micros() < self.user.1 + LEFT_US
+    }
+
+    /// Notes on the card how much is free, and reads the games again if some are new.
+    fn settle(&mut self) {
+        if self.changed.is_none_or(|at| time::micros() < at + SETTLED_US) || self.library.state() == State::Reading {
+            return;
+        }
+        if core::mem::take(&mut self.old) && self.library.state() != State::New {
+            self.read();
+            return;
+        }
+        if !self.tree.as_ref().is_some_and(|t| t.is_untidy()) || self.tree(User::Tidy, |t| t.tidy()).is_ready() {
+            self.changed = None;
+        }
     }
 
     fn files(&mut self) -> Result<&mut Files<Card>, GamesError> {

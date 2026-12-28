@@ -3,6 +3,7 @@
 
 Arguments: names of single tests, e.g. pictures modes. The picture is kept in target/qemu.ppm. QEMU has no HDMI or DPI timing: this proves nothing about the signal.
 """
+import collections
 import concurrent.futures
 import functools
 import json
@@ -783,10 +784,10 @@ def test_play():
 STATES_CARD = ROOT / "target/test-states-card.img"
 
 
-def sprite(qmp_path):
+def sprite(qmp_path, name="qemu-states"):
     """Where PROBE's sprite is: left and top, None without a game."""
-    screenshot(qmp_path, "qemu-states")
-    _, size, _, data = (ROOT / "target/qemu-states.ppm").read_bytes().split(b"\n", 3)
+    screenshot(qmp_path, name)
+    _, size, _, data = (ROOT / f"target/{name}.ppm").read_bytes().split(b"\n", 3)
     if size != b"384 272":
         return None
     pixel = lambda x, y: data[(y * 384 + x) * 3:][:3]
@@ -877,10 +878,10 @@ def disk_states(qmp_path, wait, port):
     assert wait("game in 384x272", 3, timeout=10), "no reset"
 
 
-def test_states():
-    make_card(STATES_CARD)
+def fill_states(card):
+    make_card(card)
     ours = ROOT / "crates/emu-check/c64"
-    image = ROOT / "target/probe.d64"
+    image = card.with_suffix(".d64")
     subprocess.run([ROOT / "target/release/examples/image", image], check=True)
     with tempfile.TemporaryDirectory() as tmp:
         for name, data in {"games/c64/Probe.prg": (ours / "probe.prg").read_bytes(), "games/c64/Disk.d64": image.read_bytes(), "roms/c64/basic.rom": bytes(8192),
@@ -888,13 +889,128 @@ def test_states():
             path = pathlib.Path(tmp, name)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
-        subprocess.run(["mcopy", "-s", "-i", f"{STATES_CARD}@@1048576", f"{tmp}/games", f"{tmp}/roms", "::"], check=True)
+        subprocess.run(["mcopy", "-s", "-i", f"{card}@@1048576", f"{tmp}/games", f"{tmp}/roms", "::"], check=True)
+
+
+def test_states():
+    fill_states(STATES_CARD)
     result = []
     extra = ("-drive", f"if=sd,format=raw,file={STATES_CARD}")
     for name, after in (("states", lambda *a: result.append(states(None, *a))), ("states again", lambda *a: states(result[0], *a)), ("states of a disk", disk_states)):
         log = run(name, "keys", "ready", after, extra)
         assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log, name
         check_card(STATES_CARD)
+
+
+WORLD_CARD = ROOT / "target/test-world-card.img"
+
+
+def world(again, qmp_path, wait, port):
+    """Files, the game as a folder, its states: what the shell will ask for. `again`: after a power cut."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    asked = collections.Counter()
+
+    def answered(line, want, timeout=20):
+        """Whether the answer begins like this."""
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.sendto(b"LB-ASK " + line.encode(), ("127.0.0.1", port))
+        done = wait(f"WORLD {line} = {want}", asked[line, want] + 1, timeout)
+        asked[line, want] += done
+        return done
+
+    def ask(line, want):
+        assert answered(line, want), f"{line}: not {want}"
+
+    def until(what, good):
+        end = time.monotonic() + 15
+        while not good(at := sprite(qmp_path, "qemu-world")):
+            assert time.monotonic() < end, f"{what}: the sprite is at {at}"
+            time.sleep(0.2)
+
+    if again:
+        ask("last|", 'Ok("(\\"Probe\\", \\"/games/c64/Probe.prg\\")")')
+        ask("list|/", 'Ok("c64:Folder:0 | ')
+        ask("list|/c64", 'Ok("states:Folder:0")')
+        ask("read|/c64/cpu/a", "Err(NoGuest)")
+        ask("list|/c64/states", 'Ok("last, ')
+        ask("start|/c64/states/last", 'Ok("done")')
+        assert wait("goes on"), "didn't go on"
+        ask("read|/c64/video/background", 'Ok("1 \\"5')
+        ask("end|", 'Ok("done")')
+        return
+    ask("list|/", 'Ok("games:Folder:0 | roms:Folder:0 | ')
+    ask("list|/games/c64", 'Ok("Disk.d64:Game:174848 | Probe.prg:Game:')
+    ask("guest|", 'Ok("None None")')
+    ask("folder|/home", 'Ok("done")')
+    ask("write|/home/Grüße an alle.txt|0|Hallo |2000", 'Ok("done")')
+    ask("write|/home/Grüße an alle.txt|12000|Welt", 'Ok("done")')
+    ask("read|/HOME/grüße an ALLE.txt|11994", 'Ok("10 \\"Hallo Welt')
+    ask("rename|/home/Grüße an alle.txt|/home/grüße.txt", 'Ok("done")')
+    ask("list|/home", 'Ok("grüße.txt:File:12004")')
+    ask("remove|/home", "Err(NotEmpty)")
+    ask("remove|/config.txt", "Err(ReadOnly)")
+    ask("rename|/games/c64/Probe.prg|/c64/disk/a.prg", "Err(NotFound)")
+    ask("start|/home/grüße.txt", "Err(NoGuest)")
+    ask("start|/games/c64/nothing.prg", "Err(NotFound)")
+    ask("setting|volume", 'Ok("Some(Setting { value: 100')
+    ask("set|volume|40", 'Ok("done")')
+    ask("set|volume|101", "Err(Other")
+
+    ask("start|/games/c64/Probe.prg", 'Ok("done")')
+    until("the game", lambda at: at == (168, 145))
+    ask("guest|", 'Ok("Some(Guest { title: \\"Probe\\", folder: \\"/c64\\", frozen: false')
+    ask("freeze|", 'Ok("done")')
+    assert wait("mode 480p60"), "the screen is still the game's"
+    ask("list|/c64", 'Ok("cpu:Folder:0 | sound:Folder:0 | states:Folder:0 | video:Folder:0 | memory:File:65536")')
+    ask("read|/c64/cpu/pc", 'Ok("5 \\"$')
+    ask("write|/c64/video/background|0|5", 'Ok("done")')
+    ask("write|/c64/memory|1024|HI", 'Ok("done")')
+    ask("read|/c64/memory|1024", 'Ok("64 \\"HI')
+    ask("rename|/home/grüße.txt|/c64/a", "Err(Other")
+    ask("list|/c64/states", 'Ok("last, saved:State:')
+    ask("go on|", 'Ok("done")')
+    until("goes on", lambda at: at == (168, 145))
+    ask("freeze|", 'Ok("done")')
+    assert wait("mode 480p60", 2), "the screen is still the game's"
+    ask("list|/c64/states", 'Ok("last, saved:State:')
+    ask("read|/c64/states/last", 'Ok("64 \\"LBSAVE1')
+    ask("start|/c64/states/last", 'Ok("done")')
+    until("goes on from its state", lambda at: at == (168, 145))
+    ask("start|/games/c64/Disk.d64", 'Ok("done")')
+    # Until the disk has loaded and its drive stands still.
+    end = time.monotonic() + 40
+    while sprite(qmp_path, "qemu-world") != (168, 145):
+        assert time.monotonic() < end, "the disk doesn't start"
+        time.sleep(0.3)
+    ask("freeze|", 'Ok("done")')
+    ask("list|/c64/disk", 'Ok("probe.prg:File:')
+    while not answered("write|/c64/disk/new.seq|0|text", 'Ok("done")', timeout=2):
+        assert time.monotonic() < end, "the drive never stands still"
+        ask("go on|", 'Ok("done")')
+        time.sleep(3)
+        ask("freeze|", 'Ok("done")')
+    ask("read|/c64/disk/new.seq", 'Ok("4 \\"text')
+    ask("room|/c64/disk", 'Ok("(')
+    ask("start|/games/c64/Probe.prg", 'Ok("done")')
+    assert wait("goes on"), "didn't go on"
+    ask("start|/games/c64/Disk.d64", 'Ok("done")')
+    ask("read|/c64/disk/new.seq", 'Ok("4 \\"text')
+    ask("start|/games/c64/Probe.prg", 'Ok("done")')
+    ask("remove|/home/grüße.txt", 'Ok("done")')
+    ask("remove|/home", 'Ok("done")')
+    ask("list|/", 'Ok("c64:Folder:0 | games:Folder:0 | roms:Folder:0 | SAVES:Folder:0 | ')
+    ask("room|/", 'Ok("(')
+    # What follows from the changes, and the note which game was the last.
+    time.sleep(3)
+
+
+def test_world():
+    fill_states(WORLD_CARD)
+    extra = ("-drive", f"if=sd,format=raw,file={WORLD_CARD}")
+    for again in (False, True):
+        log = run("world again" if again else "world", "keys", "ready", functools.partial(world, again), extra)
+        assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log and "not noted" not in log
+        check_card(WORLD_CARD)
 
 
 BROKEN_CARD = ROOT / "target/test-broken-card.img"
@@ -1004,7 +1120,7 @@ def test_fault():
     reload_after_fault()
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_broken_card, test_remote, test_versions, test_card_key)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_broken_card, test_remote, test_versions, test_card_key)
 
 # QEMU's timing suffers when more of them run than there are processors.
 with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(TESTS), os.cpu_count() or 1)) as pool:

@@ -1,6 +1,7 @@
 //! The menu on the screen: keys in, settings to the card, the pages of `luneo-beam-menu` over the picture.
 
 use crate::play::{Event, Play};
+use crate::world::{Beam, Turn};
 use crate::{audio::Audio, card::{self, Shelf}, date, display::Display, picture::Picture, println, restart, scart, time};
 use crate::v3d::{Gpu, Progress};
 use core::cell::Cell;
@@ -31,6 +32,8 @@ pub struct Keys {
     game: Cell<bool>,
     #[cfg(feature = "test-keys")]
     points: Cell<bool>,
+    #[cfg(feature = "test-keys")]
+    asked: Cell<Option<alloc::string::String>>,
 }
 
 impl Keys {
@@ -39,6 +42,8 @@ impl Keys {
             waiting: Cell::new([None; WAITING]), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None), game: Cell::new(false),
             #[cfg(feature = "test-keys")]
             points: Cell::new(false),
+            #[cfg(feature = "test-keys")]
+            asked: Cell::new(None),
         }
     }
 
@@ -171,6 +176,9 @@ pub struct Osd {
     locked: bool,
     /// To be done in the next turn.
     later: Option<Action>,
+    beam: Beam,
+    #[cfg(feature = "test-keys")]
+    test: crate::world::Test,
 }
 
 impl Osd {
@@ -179,10 +187,18 @@ impl Osd {
         display.set_places(settings);
         let tv = scart::present() || !display.has_hardware();
         Self {
-            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, later: None,
+            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, later: None, beam: Beam::default(),
+            #[cfg(feature = "test-keys")]
+            test: Default::default(),
             #[cfg(feature = "test-keys")]
             watch: scart::Watch::new(),
         }
+    }
+
+    /// Files, the game and settings, for the shell: for this turn of the main loop.
+    #[cfg_attr(not(feature = "test-keys"), expect(dead_code, reason = "the shell asks"))]
+    pub fn world<'a>(&'a mut self, shelf: &'a mut Shelf, audio: &'a mut Audio) -> Turn<'a> {
+        Turn { beam: &mut self.beam, shelf, play: &mut self.play, menu: &mut self.menu, audio }
     }
 
     /// While the menu is open a mode chosen in it stays, whatever the sender asks for.
@@ -268,6 +284,7 @@ impl Osd {
             facts.mode = display.mode();
         }
         if now > self.heard + QUIET_US
+            && !shelf.is_changing()
             && let Some(settings) = self.menu.unsaved(now)
         {
             match card::save(&settings) {
@@ -276,6 +293,12 @@ impl Osd {
             }
         }
         self.draw(display, &facts);
+        #[cfg(feature = "test-keys")]
+        {
+            let mut test = core::mem::take(&mut self.test);
+            test.poll(keys.asked.take(), &mut self.world(shelf, audio));
+            self.test = test;
+        }
         #[cfg(feature = "test-keys")]
         if keys.points.take() {
             self.log_page(display);
@@ -469,6 +492,11 @@ pub fn test_key(keys: &Keys, data: &[u8]) -> bool {
     if let Some(&[usage]) = data.strip_prefix(b"LB-KEY=") {
         keys.push(Key::Keyboard(usage), true);
         keys.push(Key::Keyboard(usage), false);
+        return true;
+    }
+    // A question for the world.
+    if let Some(line) = data.strip_prefix(b"LB-ASK ") {
+        keys.asked.set(Some(alloc::string::String::from_utf8_lossy(line).into_owned()));
         return true;
     }
     let Some(&[letter]) = data.strip_prefix(b"LB-KEY") else { return false };
