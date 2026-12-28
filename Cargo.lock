@@ -272,6 +272,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-saves"
+version = "0.1.0"
+dependencies = [
+ "embedded-sdmmc",
+]
+
+[[package]]
 name = "luneo-beam-tool"
 version = "0.1.0"
 dependencies = [
