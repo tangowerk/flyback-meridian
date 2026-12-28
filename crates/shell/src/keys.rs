@@ -101,6 +101,14 @@ impl Keyboard {
         self.repeat.take_if(|(held, _)| *held == what);
     }
 
+    pub fn is_shift(&self) -> bool {
+        self.modifiers & SHIFT != 0
+    }
+
+    pub fn is_ctrl(&self) -> bool {
+        self.modifiers & CTRL != 0
+    }
+
     /// Forgets what is held.
     pub fn release(&mut self) {
         (self.modifiers, self.repeat, self.dead) = (0, None, None);

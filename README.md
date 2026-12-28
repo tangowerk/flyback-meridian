@@ -54,6 +54,8 @@ Ten seconds after power on, or at the first key, there is a shell. `help` lists 
 or a controller, open a folder, start a game, move a slider. Things go through pipes as things: `ls /games/c64 | grep gal` still shows a game that can be started.
 
 - `ls`, `cd`, `cat`, `cp`, `mv`, `rm`, `mkdir` and the like work on the card. What the Raspberry Pi starts from can't be changed there.
+- `edit name` writes a text (UTF-8, up to 256 KB) in a frame below the line. Ctrl+S saves, and nothing else does; Ctrl+F finds, Ctrl+Z and Ctrl+Y go back and
+  again, Ctrl+C, X and V copy, cut and paste what Shift marks, Escape leaves. While it saves, the new text is beside the old one until all of it is on the card.
 - `run gal` starts the only game whose name begins like that. While it is frozen, it is a folder: `/c64/memory`, `/c64/disk`, `/c64/video`, `/c64/states`.
 - `volume`, `letters` (2: large ones, for the sofa), `keyboard` (1 German, 2 US) and `effect` are settings: alone a slider, with a number a new value.
 

@@ -9,8 +9,10 @@ mod commands;
 mod complete;
 mod edit;
 mod keys;
+mod page;
 mod parse;
 mod path;
+mod sheet;
 mod streams;
 mod text;
 mod work;
@@ -80,6 +82,10 @@ pub struct Shell {
     keyboard: Keyboard,
     folder: String,
     columns: usize,
+    /// Lines of the screen, for a text that is edited.
+    rows: usize,
+    /// What was cut out or copied in a text.
+    clipboard: String,
     port: Rc<RefCell<Port>>,
     job: Option<Job>,
     /// Takes away what a stopped command left.
@@ -117,6 +123,8 @@ impl Shell {
             keyboard: Keyboard::new(layout),
             folder: path::whole("/", folder),
             columns: 40,
+            rows: 19,
+            clipboard: String::new(),
             port: Rc::default(),
             job: None,
             tidy: None,
@@ -157,9 +165,14 @@ impl Shell {
         &self.folder
     }
 
-    /// A command is at work, or waits for an answer.
+    /// A command is at work, or waits for an answer. A text that is only open doesn't count.
     pub fn is_busy(&self) -> bool {
-        self.job.is_some() || self.tidy.is_some() || !self.waiting.is_empty()
+        self.job.is_some() && self.port.borrow().page.as_ref().is_none_or(|p| !p.is_idle()) || self.tidy.is_some() || !self.waiting.is_empty()
+    }
+
+    /// Lines of text on the screen.
+    pub fn set_rows(&mut self, rows: usize) {
+        self.rows = rows;
     }
 
     /// Microseconds that only grow: before keys and `turn`. Repeats what is held.
@@ -208,6 +221,9 @@ impl Shell {
     /// Chooses the thing and does what it is there for.
     pub fn click(&mut self, place: Place) {
         self.touched();
+        if self.is_writing() {
+            return self.click_beside(Some(place));
+        }
         if self.answers.choose(place) {
             // A slider is moved by `drag`.
             if !matches!(self.answers.means(place), Some(Means::Setting(_))) {
@@ -217,9 +233,23 @@ impl Shell {
         }
     }
 
+    /// Into a text that is edited, at this place of what is in sight.
+    pub fn click_text(&mut self, place: Place, row: usize, column: usize) {
+        if !self.is_writing() || self.answers.is_question() || self.answers.transcript.focus != Some(place) {
+            return self.click(place);
+        }
+        self.touched();
+        if let Some(page) = &mut self.port.borrow_mut().page {
+            page.click(row, column);
+        }
+    }
+
     /// Into the line, in front of this character.
     pub fn click_line(&mut self, cursor: usize) {
         self.touched();
+        if self.is_writing() {
+            return self.click_beside(None);
+        }
         self.leave();
         self.editor.cursor = cursor.min(self.editor.text().chars().count());
         self.sync();
@@ -228,6 +258,9 @@ impl Shell {
     /// Moves a slider to a value.
     pub fn drag(&mut self, place: Place, value: i32) {
         self.touched();
+        if self.is_writing() {
+            return self.click_beside(None);
+        }
         if self.answers.choose(place) {
             self.slide(place, value);
             self.sync();
@@ -237,6 +270,12 @@ impl Shell {
     /// Lines back (more than 0) or on.
     pub fn wheel(&mut self, lines: i32) {
         self.touched();
+        if self.is_writing() {
+            if let Some(page) = &mut self.port.borrow_mut().page {
+                page.wheel(lines);
+            }
+            return;
+        }
         // The screen would keep the focus in sight.
         if !self.answers.is_question() {
             self.answers.set_focus(None);
@@ -316,7 +355,7 @@ impl Shell {
         }
         match &now {
             Some(g) => {
-                let asked = self.answers.is_question();
+                let asked = self.answers.is_question() || self.is_writing();
                 let place = self.answers.guest(g, || world.guest_picture());
                 if g.frozen {
                     self.picture = world.guest_picture();
@@ -345,6 +384,11 @@ impl Shell {
                 out => self.answers.publish(id, out, world),
             }
         }
+        if let Some(page) = &mut self.port.borrow_mut().page
+            && let Some(sight) = page.look(self.columns, self.rows)
+        {
+            self.answers.page(id, sight, &page.path);
+        }
     }
 
     fn finish(&mut self, result: Res<()>) {
@@ -363,6 +407,7 @@ impl Shell {
         port.out.clear();
         port.reads.clear();
         port.answer = None;
+        port.page = None;
         if let Some(path) = port.unfinished.take() {
             let ctx = Ctx { port: self.port.clone(), folder: String::new(), columns: 0 };
             self.tidy = Some(Box::pin(async move {
@@ -374,6 +419,9 @@ impl Shell {
 
     /// Ends the command that is at work.
     fn stop(&mut self) {
+        if self.is_writing() {
+            return self.go_on_writing();
+        }
         self.waiting.clear();
         if let Some(job) = self.job.take() {
             self.answers.add_line(job.id, text::line(Ink::Dim, "stopped"));
@@ -418,9 +466,59 @@ impl Shell {
         self.answers.set_back(0);
     }
 
+    /// A text is open and has the keys, or the question whether to save it.
+    fn is_writing(&self) -> bool {
+        self.port.borrow().page.is_some()
+    }
+
+    fn write(&mut self, key: Key) {
+        if self.answers.is_question() {
+            // Nothing else goes away or on until it is answered.
+            match key {
+                Key::Enter => match self.answers.transcript.focus {
+                    Some(place) => self.ok(place),
+                    None => self.answers.focus_question(),
+                },
+                Key::Escape | Key::Ctrl('c') => self.go_on_writing(),
+                Key::Left { .. } | Key::Tab { back: true } => self.answers.sideways(false),
+                Key::Right { .. } | Key::Tab { back: false } => self.answers.sideways(true),
+                Key::Char(c) => {
+                    if let Some(place) = self.answers.button_for(c) {
+                        self.ok(place);
+                    }
+                }
+                _ => (),
+            }
+        } else if let Some(page) = &mut self.port.borrow_mut().page {
+            page.key(key, self.keyboard.is_shift(), self.keyboard.is_ctrl(), &mut self.clipboard);
+        }
+    }
+
+    fn go_on_writing(&mut self) {
+        if let Some(place) = self.answers.question() {
+            self.ok(Place { choice: page::GO_ON, ..place });
+        }
+    }
+
+    /// Something else was chosen: the text is left first. Of the question only its buttons count.
+    fn click_beside(&mut self, place: Option<Place>) {
+        match (self.answers.question(), place) {
+            (Some(q), Some(p)) if (q.block, q.part) == (p.block, p.part) && self.answers.choose(p) => self.ok(p),
+            (Some(_), _) => (),
+            (None, place) => {
+                if let Some(page) = self.port.borrow_mut().page.as_mut().filter(|_| place.is_none() || place != self.answers.transcript.focus) {
+                    page.leave();
+                }
+            }
+        }
+    }
+
     fn press(&mut self, key: Key) {
         let cycle = self.cycle.take();
         self.touched();
+        if self.is_writing() {
+            return self.write(key);
+        }
         match key {
             Key::Tab { back } if self.answers.transcript.focus.is_some() => self.answers.next_part(back),
             Key::Tab { .. } if self.editor.is_empty() => self.answers.enter(),
@@ -478,6 +576,10 @@ impl Shell {
     }
 
     fn push(&mut self, button: Button) {
+        if self.is_writing() {
+            self.touched();
+            return self.write_button(button);
+        }
         let offers = self.offers.take();
         let on_line = self.answers.transcript.focus.is_none();
         let empty = self.editor.is_empty() || offers.is_some();
@@ -503,6 +605,22 @@ impl Shell {
             Button::Ok | Button::Back => self.enter(true),
         }
         self.sync();
+    }
+
+    fn write_button(&mut self, button: Button) {
+        let key = match button {
+            Button::Up => Key::Up { shift: false },
+            Button::Down => Key::Down { shift: false },
+            Button::Left => Key::Left { word: false },
+            Button::Right => Key::Right { word: false },
+            Button::PageUp => Key::PageUp,
+            Button::PageDown => Key::PageDown,
+            Button::Back => Key::Escape,
+            Button::Ok if self.answers.is_question() => Key::Enter,
+            // No new line by a remote.
+            Button::Ok => return,
+        };
+        self.write(key);
     }
 
     /// `pad`: without letters an empty line has to do something, too.
@@ -588,6 +706,7 @@ impl Shell {
                 self.wants.push(Want::Go);
                 return;
             }
+            Some(Means::Page(path)) => Some(Target::Line(format!("edit {}", parse::quote(&path::typed(&self.folder, path), false)))),
             Some(Means::Guest { path: Some(path), .. }) => Some(Target::Path(path.clone(), Kind::Game)),
             _ => None,
         };

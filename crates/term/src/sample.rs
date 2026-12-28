@@ -1,9 +1,9 @@
 //! Made-up transcripts, for looking at the screen without a shell: examples/render.rs and the kernel's feature `home-test`.
 
 use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
-use luneo_beam_home::{Block, Icon, Ink, Item, Line, Part, Picture, Place, Span, Transcript};
+use luneo_beam_home::{Block, Icon, Ink, Item, Line, Page, Part, Picture, Place, Row, Span, Transcript};
 
-pub const NAMES: [&str; 6] = ["files", "guest", "states", "fresh", "machine", "long"];
+pub const NAMES: [&str; 7] = ["files", "guest", "states", "fresh", "machine", "editor", "long"];
 
 pub fn transcript(name: &str) -> Transcript {
     let mut t = Transcript { folder: "~".into(), version: 1, ..Transcript::default() };
@@ -66,6 +66,25 @@ pub fn transcript(name: &str) -> Transcript {
                 ])]),
             ];
             t.focus = Some(Place { block: 1, part: 1, choice: 0 });
+        }
+        "editor" => {
+            let keys = |all: &[(&str, &str)]| all.iter().flat_map(|(key, what)| [span(Ink::Normal, key), span(Ink::Dim, what)]).collect::<Line>();
+            let written = |rows: &[&[(Ink, &str)]], numbers| rows.iter().enumerate().map(|(i, r)| Row { number: i + numbers, line: r.iter().map(|(ink, text)| span(*ink, text)).collect(), ..Row::default() }).collect::<Vec<_>>();
+            let (n, b, d) = (Ink::Normal, Ink::Bright, Ink::Dim);
+            let mut open = written(&[
+                &[(d, "# Copies every state of today.")], &[(b, "for"), (n, " f "), (b, "in"), (n, " /c64/states/*; "), (b, "do")], &[(n, "  cp "), (b, "\"$f\""), (n, " ~/saves")], &[(b, "done")], &[(n, "echo "), (b, "\"Übung für später\"")], &[],
+            ], 97);
+            open.push(Row::default());
+            open[2].marked = 2..9;
+            open[4].cut = (false, true);
+            let mut status = vec![span(b, "keep.sh"), span(n, "  changed           ")];
+            status.extend(keys(&[("Ctrl+S", " save  "), ("Ctrl+F", " find  "), ("Esc", " leave      99:10")]));
+            let closed = Page { rows: written(&[&[(n, "milk")], &[(n, "bread")]], 1), status: vec![[vec![span(n, "list.txt"), span(d, "  2 lines  ")], keys(&[("Enter", " opens it")])].concat()], ..Page::default() };
+            t.blocks = vec![
+                block("edit list.txt", vec![Part::Page(closed)]),
+                block("edit keep.sh", vec![Part::Page(Page { rows: open, numbers: 3, status: vec![status], cursor: Some((2, 9)), open: true })]),
+            ];
+            t.focus = Some(Place { block: 1, part: 0, choice: 0 });
         }
         _ => {
             t.blocks = (0..40).map(|i| block(&format!("cat {i}.txt"), vec![Part::Text((0..1 + i % 5).map(|n| line(&format!("{i}.{n}  The quick brown fox jumps over the lazy dog"))).collect())])).collect();

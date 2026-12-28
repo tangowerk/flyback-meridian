@@ -2,14 +2,18 @@
 mod common;
 
 use common::{Desk, Fake};
-use luneo_beam_home::{Kind, Place};
+use luneo_beam_home::{Kind, Page, Part, Place, Transcript};
 use luneo_beam_shell::Button;
+
+fn is_open(t: &Transcript) -> bool {
+    t.blocks.iter().flat_map(|b| &b.parts).any(|p| matches!(p, Part::Page(Page { open: true, .. })))
+}
 
 #[test]
 fn anything() {
     const LINES: &[&str] = &[
         "ls", "ls /games/c64", "ls /c64/states", "cat ~/notes.txt", "volume", "set", "rm -r ~/saves", "rm x", "cp /games ~/g", "mv ~/g ~/h", "run /games/c64/gal", "stop", "go", "clear",
-        "help", "cd /games", "cd ..", "ls | sort | head 2", "hex /c64/memory | from $0400 | head 30", "echo a > ~/x", "cat ~/x >> ~/y", "/c64/video/border = 3", "hex /c64/memory", "\"", "a > ", "= 3",
+        "help", "cd /games", "cd ..", "ls | sort | head 2", "hex /c64/memory | from $0400 | head 30", "echo a > ~/x", "cat ~/x >> ~/y", "/c64/video/border = 3", "hex /c64/memory", "\"", "a > ", "= 3", "edit ~/notes.txt", "edit ~/new.sh", "edit /games/list.txt", "edit /c64/disk/scores.seq", "edit /games",
     ];
     const BUTTONS: [Button; 8] = [Button::Up, Button::Down, Button::Left, Button::Right, Button::Ok, Button::Back, Button::PageUp, Button::PageDown];
     let mut random = 1u64;
@@ -20,7 +24,7 @@ fn anything() {
     for _ in 0..80 {
         let mut d = Desk::new(Fake::new(), "/", [1, 20, 40, 80][dice(4)]);
         for _ in 0..600 {
-            match dice(12) {
+            match dice(14) {
                 0 | 1 => d.shell.text(&format!("{}\n", LINES[dice(LINES.len())])),
                 2 => d.shell.text(["ä", "ls ", "/", "\"", "r", "k", " ", "~"][dice(8)]),
                 3 | 4 => d.shell.button(BUTTONS[dice(8)], dice(2) == 0),
@@ -35,7 +39,12 @@ fn anything() {
                     if dice(2) == 0 { d.shell.click(place) } else { d.shell.drag(place, dice(200) as i32) }
                 }
                 9 => d.shell.wheel(dice(40) as i32 - 20),
-                10 if d.world.guest.is_some() => d.world.freeze(),
+                10 => {
+                    let place = d.shell.transcript().focus.unwrap_or(Place { block: 0, part: 0, choice: 0 });
+                    d.shell.click_text(place, dice(20), dice(90));
+                }
+                11 => d.shell.set_rows(dice(30)),
+                12 if d.world.guest.is_some() => d.world.freeze(),
                 _ => (0..dice(200)).for_each(|_| d.turn()),
             }
             d.turn();
@@ -44,9 +53,20 @@ fn anything() {
             if let Some(f) = t.focus {
                 assert!(f.choice < t.blocks[f.block].parts[f.part].choices(), "{f:?}");
             }
+            for page in t.blocks.iter().flat_map(|b| &b.parts).filter_map(|p| if let Part::Page(p) = p { Some(p) } else { None }) {
+                let width = |l: &[luneo_beam_home::Span]| l.iter().map(|s| s.text.chars().count()).sum::<usize>();
+                assert!(page.rows.len() <= 26 && page.rows.iter().all(|r| width(&r.line) <= 78 && r.marked.end <= 78));
+                assert!(page.cursor.is_none_or(|(row, column)| row < page.rows.len() + page.status.len() && column < 80));
+            }
         }
         // In the end it still works. Alt or Ctrl may be held.
         d.shell.release();
+        d.settle();
+        while is_open(d.shell.transcript()) {
+            // Left, and discarded if it asks.
+            d.press(0x29);
+            d.press(0x07);
+        }
         d.shell.button(Button::Back, true);
         d.settle();
         d.shell.click_line(0);

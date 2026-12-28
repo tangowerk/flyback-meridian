@@ -2,6 +2,7 @@
 
 use crate::Picture;
 use alloc::{string::String, sync::Arc, vec::Vec};
+use core::ops::Range;
 
 /// One colour, four brightnesses. Only pictures have colours of their own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -43,6 +44,40 @@ pub struct Item {
     pub picture: Option<Arc<Picture>>,
 }
 
+/// A line of a text that is written.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Row {
+    /// 0: the text has ended before.
+    pub number: usize,
+    /// Only what is in sight of it, without tabs.
+    pub line: Line,
+    /// Columns that are marked.
+    pub marked: Range<usize>,
+    /// It goes on to the left, to the right.
+    pub cut: (bool, bool),
+}
+
+/// A text that is written in its block, or was: only what is in sight of it, so that it is quickly copied and compared.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Page {
+    pub rows: Vec<Row>,
+    /// Columns for the numbers of the lines, 0: without.
+    pub numbers: usize,
+    /// Below the text: its name, the keys.
+    pub status: Vec<Line>,
+    /// Row and column; the lines of `status` follow those of `rows`.
+    pub cursor: Option<(usize, usize)>,
+    /// The keys go there. Otherwise it can be opened again.
+    pub open: bool,
+}
+
+impl Page {
+    /// Letters in a row on a screen of so many columns: a frame is around them.
+    pub fn width(columns: usize, numbers: usize) -> usize {
+        columns.saturating_sub(2 + if numbers > 0 { numbers + 1 } else { 0 }).max(1)
+    }
+}
+
 /// A part of an answer. Those with something to choose or to move can have the focus.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Part {
@@ -54,6 +89,7 @@ pub enum Part {
     Buttons(Vec<String>),
     /// The guest in its line; its picture comes from the `World` when it is drawn. Once another one was started this is a still.
     Guest { title: String, still: Option<Arc<Picture>>, lines: Vec<Line> },
+    Page(Page),
 }
 
 impl Part {
@@ -63,7 +99,7 @@ impl Part {
             Part::Text(_) => 0,
             Part::Items { items, .. } => items.len(),
             Part::Buttons(names) => names.len(),
-            Part::Slider { .. } | Part::Guest { .. } => 1,
+            Part::Slider { .. } | Part::Guest { .. } | Part::Page(_) => 1,
         }
     }
 }

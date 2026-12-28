@@ -71,6 +71,7 @@ impl Front {
             self.home.set_large(letters);
         }
         self.shell.set_layout(if keyboard { Layout::Us } else { Layout::German });
+        self.shell.set_rows(self.home.rows());
         let mut world = osd.world(shelf, audio);
         self.shell.turn(&mut world, self.home.columns());
         // A game that was started needs a moment for its picture; until then this is still there.
@@ -140,12 +141,13 @@ impl Front {
             if let (Button::Ok, Some((x, y))) = (button, self.home.pointer) {
                 self.drag = None;
                 if let Some(hit) = self.home.hit(x, y).filter(|_| down) {
-                    match hit.value {
-                        Some(value) => {
+                    match (hit.value, hit.letter) {
+                        (Some(value), _) => {
                             self.shell.drag(hit.place, value);
                             self.drag = Some(hit.place);
                         }
-                        None => self.shell.click(hit.place),
+                        (None, Some((row, column))) => self.shell.click_text(hit.place, row, column),
+                        (None, None) => self.shell.click(hit.place),
                     }
                 }
                 continue;

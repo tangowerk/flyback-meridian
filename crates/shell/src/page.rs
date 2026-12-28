@@ -1,0 +1,606 @@
+//! `edit`: a text that is written in its block. The command is at work as long as the block is open, reads and saves; the keys go to
+//! the `Page` at the `Port` in between, and the transcript gets what is in sight of it.
+
+use crate::{
+    keys::Key,
+    path,
+    sheet::{self, Ends, MOST, Sheet, at_column, wide},
+    text,
+    work::{Ctx, Res, pause, says},
+};
+use alloc::{format, rc::Rc, string::String, vec, vec::Vec};
+use core::{
+    future::poll_fn,
+    ops::Range,
+    task::Poll::{Pending, Ready},
+};
+use luneo_beam_home::{Entry, Fault, Ink, Kind, Line, Page as Sight, Row, Span};
+
+const PIECE: usize = 16 * 1024;
+/// From so many columns on there are numbers and longer lines below.
+const FROM_WIDE: usize = 60;
+/// Rows of a short text, and of one that is closed.
+const FEW: usize = 6;
+const CLOSED: usize = 8;
+const LONG: usize = 1000;
+const LONGEST_WORD: usize = 60;
+const INDENT: &str = "  ";
+const KEYS: [(&str, &str); 3] = [("Ctrl+S", "save"), ("Ctrl+F", "find"), ("Esc", "leave")];
+const FIND_KEYS: [(&str, &str); 3] = [("Enter", "next"), ("Up", "before"), ("Esc", "done")];
+const LEAVE: &[&str] = &["Save", "Discard", "Go on editing"];
+/// The last of them.
+pub const GO_ON: usize = 2;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wish {
+    Save,
+    Leave,
+}
+
+struct Find {
+    word: String,
+    /// Where the cursor was.
+    from: usize,
+    missing: bool,
+}
+
+pub struct Page {
+    pub path: String,
+    sheet: Sheet,
+    ends: Ends,
+    /// As it is on the card.
+    saved: Rc<str>,
+    on_card: bool,
+    is_script: bool,
+    find: Option<Find>,
+    /// Instead of the keys, until the next one is pressed.
+    note: String,
+    wish: Option<Wish>,
+    saving: bool,
+    closed: bool,
+    /// The first line and column in sight, and how many lines there are.
+    top: usize,
+    left: usize,
+    height: usize,
+    /// Turned away from the cursor by the wheel.
+    away: bool,
+    changed: bool,
+    /// Columns and rows of the screen it was laid out for.
+    size: (usize, usize),
+}
+
+impl Page {
+    fn new(path: String, content: Option<(String, Ends)>) -> Self {
+        let on_card = content.is_some();
+        let (text, ends) = content.unwrap_or((String::new(), Ends::Unix));
+        let ending = path::name(&path).rsplit_once('.').map(|n| n.1);
+        let is_script = ending.is_some_and(|e| path::same(e, "sh")) || text.starts_with("#!") && text.lines().next().is_some_and(|l| l.ends_with("sh"));
+        Self {
+            path, saved: text.as_str().into(), sheet: Sheet::new(text), ends, on_card, is_script, find: None, note: String::new(), wish: None, saving: false, closed: false,
+            top: 0, left: 0, height: FEW, away: false, changed: true, size: (0, 0),
+        }
+    }
+
+    fn is_changed(&self) -> bool {
+        *self.saved != *self.sheet.text()
+    }
+
+    /// Only waits for keys.
+    pub fn is_idle(&self) -> bool {
+        !self.saving && self.wish.is_none()
+    }
+
+    fn touched(&mut self) {
+        (self.changed, self.away) = (true, false);
+        self.note.clear();
+    }
+
+    pub fn leave(&mut self) {
+        self.touched();
+        self.find = None;
+        self.wish = Some(Wish::Leave);
+    }
+
+    /// `clipboard` stays when the page is closed.
+    pub fn key(&mut self, key: Key, shift: bool, ctrl: bool, clipboard: &mut String) {
+        self.touched();
+        if self.find.is_some() && self.find_key(key) {
+            return;
+        }
+        let s = &mut self.sheet;
+        let page = self.height.saturating_sub(1).max(1) as isize;
+        let is_marked = !s.marked().is_empty();
+        match key {
+            Key::Char(c) => self.put(c.encode_utf8(&mut [0; 4])),
+            Key::Enter => {
+                let new = format!("\n{}", s.indentation());
+                self.put(&new);
+            }
+            Key::Tab { back } => self.indent(back),
+            Key::Backspace { word } | Key::Delete { word } => {
+                let there = if matches!(key, Key::Delete { .. }) { s.right(word) } else { s.left(word) };
+                let range = if is_marked { s.marked() } else { there.min(s.cursor())..there.max(s.cursor()) };
+                s.replace(range, "", self.ends);
+            }
+            // Out of what is marked to its end.
+            Key::Left { word: false } if is_marked && !shift => s.go(s.marked().start, false),
+            Key::Right { word: false } if is_marked && !shift => s.go(s.marked().end, false),
+            Key::Left { word } => s.go(s.left(word), shift),
+            Key::Right { word } => s.go(s.right(word), shift),
+            Key::Home => s.go(if ctrl { 0 } else { s.home() }, shift),
+            Key::End => s.go(if ctrl { s.text().len() } else { s.end_of(s.cursor()) }, shift),
+            Key::Up { .. } => s.go_lines(-1, shift),
+            Key::Down { .. } => s.go_lines(1, shift),
+            Key::PageUp => s.go_lines(-page, shift),
+            Key::PageDown => s.go_lines(page, shift),
+            Key::Ctrl('a') => s.mark(0..s.text().len()),
+            Key::Ctrl('c' | 'x') if is_marked => {
+                *clipboard = s.text()[s.marked()].into();
+                if key == Key::Ctrl('x') {
+                    s.replace(s.marked(), "", self.ends);
+                }
+            }
+            Key::Ctrl('v') => self.put(clipboard),
+            Key::Ctrl(c @ ('y' | 'z')) => {
+                let again = c == 'y' || shift;
+                if !s.step(again) {
+                    self.note = if again { "nothing to do again" } else { "nothing to take back" }.into();
+                }
+            }
+            Key::Ctrl('f') => {
+                let marked = &s.text()[s.marked()];
+                let word = if marked.contains('\n') || marked.chars().count() > LONGEST_WORD { "" } else { marked };
+                self.find = Some(Find { word: word.into(), from: s.marked().start, missing: false });
+            }
+            Key::Ctrl('s') => self.wish = Some(Wish::Save),
+            Key::Escape => self.wish = Some(Wish::Leave),
+            Key::Ctrl(_) => (),
+        }
+    }
+
+    fn put(&mut self, new: &str) {
+        if !self.sheet.replace(self.sheet.marked(), new, self.ends) {
+            self.note = format!("a text ends at {}", text::size(MOST as u64));
+        }
+    }
+
+    /// Two spaces; of several lines all go in, or out.
+    fn indent(&mut self, back: bool) {
+        let s = &mut self.sheet;
+        let marked = s.marked();
+        if !back && !s.text()[marked.clone()].contains('\n') {
+            return self.put(INDENT);
+        }
+        let start = s.start_of(marked.start);
+        // A line of which nothing is marked stays.
+        let last = if marked.end > marked.start && s.text()[..marked.end].ends_with('\n') { marked.end - 1 } else { marked.end };
+        let range = start..s.end_of(last);
+        let line = |l: &str| match back {
+            true => l.strip_prefix(INDENT).or(l.strip_prefix(['\t', ' '])).unwrap_or(l).into(),
+            false if l.is_empty() => String::new(),
+            false => format!("{INDENT}{l}"),
+        };
+        let new = s.text()[range.clone()].split('\n').map(line).collect::<Vec<_>>().join("\n");
+        if new == s.text()[range.clone()] {
+            return;
+        }
+        let (cursor, before) = (s.cursor(), range.len());
+        if !s.replace(range, &new, self.ends) {
+            self.note = format!("a text ends at {}", text::size(MOST as u64));
+        } else if marked.is_empty() {
+            let end = s.end_of(start);
+            s.go((cursor + new.len()).saturating_sub(before).clamp(start, end), false);
+        } else {
+            s.mark(start..start + new.len());
+        }
+    }
+
+    /// False: the key isn't for the search, which ends.
+    fn find_key(&mut self, key: Key) -> bool {
+        let Some(f) = &mut self.find else { return false };
+        let marked = self.sheet.marked();
+        let (from, back) = match key {
+            Key::Char(c) if f.word.chars().count() < LONGEST_WORD => {
+                f.word.push(c);
+                (f.from, false)
+            }
+            Key::Char(_) => return true,
+            Key::Backspace { .. } => {
+                f.word.pop();
+                (f.from, false)
+            }
+            Key::Enter | Key::Down { .. } | Key::Ctrl('f') => (marked.end, false),
+            Key::Up { .. } => (marked.start, true),
+            Key::Escape => {
+                self.find = None;
+                return true;
+            }
+            _ => {
+                self.find = None;
+                return false;
+            }
+        };
+        let found = self.sheet.find(&f.word, from, back);
+        f.missing = found.is_none() && !f.word.is_empty();
+        match found {
+            Some(range) => self.sheet.mark(range),
+            None => self.sheet.go(f.from, false),
+        }
+        true
+    }
+
+    /// Lines back (more than 0) or on; the cursor stays where it is.
+    pub fn wheel(&mut self, lines: i32) {
+        (self.changed, self.away) = (true, true);
+        self.top = self.top.saturating_add_signed(-(lines as isize));
+    }
+
+    /// Into the text, at this place in sight.
+    pub fn click(&mut self, row: usize, column: usize) {
+        self.touched();
+        self.find = None;
+        let start = self.sheet.line(self.top + row);
+        self.sheet.go(self.sheet.at_column(start, self.left + column), false);
+    }
+
+    /// What is in sight, if that isn't what was asked for the last time.
+    pub fn look(&mut self, columns: usize, rows: usize) -> Option<Sight> {
+        if !core::mem::take(&mut self.changed) && self.size == (columns, rows) {
+            return None;
+        }
+        self.size = (columns, rows);
+        let s = &self.sheet;
+        let (text, cursor) = (s.text(), s.cursor());
+        let lines = sheet::lines(text) + 1;
+        let is_wide = columns >= FROM_WIDE;
+        let numbers = if is_wide { (lines.ilog10() as usize + 1).max(3) } else { 0 };
+        let width = Sight::width(columns, numbers);
+        // What was typed, the frame and the line that follows are to be seen, too.
+        let most = rows.saturating_sub(if is_wide { 5 } else { 6 }).max(1);
+        self.height = (lines + 1).max(self.height).max(FEW).min(most);
+        let (line, column) = (sheet::lines(&text[..cursor]), s.column_of(cursor));
+        if self.away {
+            self.top = self.top.min(lines.saturating_sub(self.height));
+        } else {
+            self.top = self.top.clamp((line + 1).saturating_sub(self.height), line);
+            if column < width {
+                self.left = 0;
+            } else if !(self.left..self.left + width).contains(&column) {
+                self.left = if column < self.left { column.saturating_sub(width / 4) } else { column + 1 + width / 4 - width };
+            }
+        }
+        let shown = if self.closed { self.height.min(lines - self.top).min(CLOSED) } else { self.height };
+        let mut all = Vec::with_capacity(shown);
+        let mut start = s.line(self.top);
+        for n in self.top..self.top + shown {
+            if n >= lines {
+                all.push(Row::default());
+                continue;
+            }
+            let end = s.end_of(start);
+            all.push(self.row(n + 1, start..end, width));
+            start = end + 1;
+        }
+        let place = (line.checked_sub(self.top).filter(|r| *r < shown)).zip(column.checked_sub(self.left).filter(|c| *c < width));
+        let (status, field) = self.status(Sight::width(columns, 0), is_wide, (line + 1, column + 1), lines);
+        let cursor = if self.closed { None } else { field.map(|column| (shown, column)).or(place) };
+        Some(Sight { rows: all, numbers, status, cursor, open: !self.closed })
+    }
+
+    fn row(&self, number: usize, line: Range<usize>, width: usize) -> Row {
+        let (text, marked) = (&self.sheet.text()[line.clone()], if self.closed { 0..0 } else { self.sheet.marked() });
+        let (from, to) = (self.left, self.left + width);
+        // In a very long line there are no inks, or it would take too long to get there.
+        let skipped = if from > LONG { at_column(text, from) } else { 0 };
+        let is_script = self.is_script && skipped == 0;
+        let mut inks = Script::default();
+        let mut spans: Vec<Span> = Vec::new();
+        let mut push = |ink: Ink, c: char| match spans.last_mut() {
+            Some(last) if last.ink == ink => last.text.push(c),
+            _ => spans.push(text::span(ink, c)),
+        };
+        // One more than there are letters: the line's end can be marked, too.
+        let (mut column, mut cut, mut marks) = (if skipped > 0 { self.sheet.column_of(line.start + skipped) } else { 0 }, false, None::<Range<usize>>);
+        for (i, c) in text[skipped..].char_indices().map(|(i, c)| (skipped + i, Some(c))).chain([(text.len(), None)]) {
+            if column >= to {
+                cut = c.is_some();
+                break;
+            }
+            let next = column + c.map_or(1, |c| wide(c, column));
+            let ink = if is_script { inks.ink(&text[i..]) } else { Ink::Normal };
+            let seen = column.max(from)..next.min(to);
+            if marked.contains(&(line.start + i)) && !seen.is_empty() {
+                marks = Some(marks.map_or(seen.start, |m| m.start)..seen.end);
+            }
+            for _ in if c.is_some() { seen } else { 0..0 } {
+                match c {
+                    Some('\t') | None => push(ink, ' '),
+                    Some(c) if c.is_control() => push(Ink::Dim, '·'),
+                    Some(c) => push(ink, c),
+                }
+            }
+            column = next;
+        }
+        let marked = marks.map_or(0..0, |m| m.start - from..m.end - from);
+        Row { number, line: spans, marked, cut: (from > 0 && !text.is_empty(), cut) }
+    }
+
+    /// The lines below the text, and the cursor's column in the first one, if somebody types there.
+    fn status(&self, width: usize, is_wide: bool, (line, column): (usize, usize), lines: usize) -> (Vec<Line>, Option<usize>) {
+        let keys = |all: &[(&str, &str)]| -> Line {
+            let mut out = Line::new();
+            for (i, (key, what)) in all.iter().enumerate() {
+                out.push(text::span(Ink::Normal, *key));
+                out.push(text::span(Ink::Dim, format!(" {what}{}", if i + 1 < all.len() { "  " } else { "" })));
+            }
+            out
+        };
+        let name = cut(path::name(&self.path), width / 2);
+        if self.closed {
+            let what = if self.on_card { text::count(lines - self.sheet.text().ends_with('\n') as usize - self.sheet.text().is_empty() as usize, "line") } else { "wasn't saved".into() };
+            return (vec![spread(vec![text::span(Ink::Normal, name), text::span(Ink::Dim, format!("  {what}"))], keys(&[("Enter", "opens it")]), width)], None);
+        }
+        if let Some(f) = &self.find {
+            let (label, room) = ("Find: ", width.saturating_sub(18));
+            let skip = f.word.chars().count().saturating_sub(room);
+            let word: String = f.word.chars().skip(skip).collect();
+            let field = label.len() + word.chars().count();
+            let mut first = vec![text::span(Ink::Dim, label), text::span(Ink::Bright, word)];
+            if f.missing {
+                first.push(text::span(Ink::Dim, "  not there"));
+            }
+            let below = if is_wide { vec![spread(first, keys(&FIND_KEYS), width)] } else { vec![first, keys(&FIND_KEYS)] };
+            return (below, Some(field));
+        }
+        let state = match (self.on_card, self.is_changed()) {
+            (false, _) => "  new",
+            (true, true) => "  changed",
+            (true, false) => "",
+        };
+        let first = vec![text::span(Ink::Bright, name), text::span(Ink::Normal, state)];
+        let place = text::span(Ink::Dim, format!("{line}:{column}"));
+        let below = if self.note.is_empty() { keys(&KEYS) } else { text::line(Ink::Bright, self.note.as_str()) };
+        let below = if is_wide {
+            // The place keeps its width, or the keys would jump.
+            let mut right = below;
+            right.push(text::span(Ink::Dim, format!("{:>10}", place.text)));
+            vec![spread(first, right, width)]
+        } else {
+            vec![spread(first, vec![place], width), below]
+        };
+        (below, None)
+    }
+}
+
+fn length(line: &Line) -> usize {
+    line.iter().map(|s| s.text.chars().count()).sum()
+}
+
+fn cut(name: &str, width: usize) -> String {
+    if name.chars().count() <= width { name.into() } else { name.chars().take(width.saturating_sub(1)).chain(['…']).collect() }
+}
+
+/// One at the left and one at the right, if there is room for it.
+fn spread(mut left: Line, right: Line, width: usize) -> Line {
+    if let Some(gap) = width.checked_sub(length(&left) + length(&right)).filter(|g| *g > 0) {
+        left.push(text::span(Ink::Dim, " ".repeat(gap)));
+        left.extend(right);
+    }
+    left
+}
+
+/// The inks of a line of a script, letter by letter. It knows nothing of the lines before: quotes end with the line.
+#[derive(Default)]
+struct Script {
+    /// The last letter, `None` at the beginning.
+    last: Option<char>,
+    quote: Option<char>,
+    comment: bool,
+    /// So many letters more have the ink of a word of the language.
+    word: usize,
+}
+
+const WORDS: [&str; 16] = ["if", "then", "elif", "else", "fi", "for", "in", "do", "done", "while", "until", "case", "esac", "fn", "return", "local"];
+
+impl Script {
+    /// Of the first letter of what is left of the line.
+    fn ink(&mut self, rest: &str) -> Ink {
+        let Some(c) = rest.chars().next() else { return Ink::Normal };
+        let last = self.last.replace(c);
+        let parts = |c: char| c.is_whitespace() || ";&|()".contains(c);
+        let begins = last.is_none_or(parts);
+        if let Some(q) = self.quote {
+            let escaped = q == '"' && last == Some('\\');
+            if c == q && !escaped {
+                self.quote = None;
+            } else if c == '\\' && escaped {
+                // The second one stands for itself.
+                self.last = Some(' ');
+            }
+            return Ink::Bright;
+        }
+        self.comment |= c == '#' && begins;
+        if self.comment {
+            return Ink::Dim;
+        }
+        if matches!(c, '"' | '\'') && last != Some('\\') {
+            self.quote = Some(c);
+            return Ink::Bright;
+        }
+        if begins {
+            let word = rest.split(parts).next().unwrap_or("");
+            self.word = if WORDS.contains(&word) { word.len() } else { 0 };
+        }
+        if self.word > 0 {
+            self.word -= 1;
+            return Ink::Bright;
+        }
+        Ink::Normal
+    }
+}
+
+/// What every system takes for a name. Whoever wrote a text can't choose another one any more.
+fn is_name(name: &str) -> bool {
+    !name.is_empty() && name.encode_utf16().count() <= 255 && !name.contains(|c: char| c.is_control() || "\"*:<>?\\|".contains(c)) && !name.ends_with(['.', ' '])
+}
+
+/// Opens a text, and ends when it is left.
+pub async fn edit(ctx: &Ctx, typed: &str) -> Res<()> {
+    let whole = ctx.whole(typed);
+    let (path, content) = match ctx.look(&whole).await? {
+        Some(f) => (f.path.clone(), Some(read(ctx, &f.path, &f.entry).await?)),
+        None => {
+            let folder = ctx.find(path::parent(&whole)).await?;
+            if !folder.is_folder() {
+                return Err(says(&folder.path, &Fault::NotAFolder));
+            }
+            if !is_name(path::name(&whole)) {
+                return Err(says(&whole, &Fault::BadName));
+            }
+            (path::join(&folder.path, path::name(&whole)), None)
+        }
+    };
+    ctx.port.borrow_mut().page = Some(Page::new(path, content));
+    loop {
+        let wish = poll_fn(|_| with(ctx, |p| p.wish.take()).map_or(Pending, Ready)).await;
+        if wish == Wish::Save {
+            save(ctx).await;
+            continue;
+        }
+        if with(ctx, |p| p.is_changed()) {
+            let name = with(ctx, |p| cut(path::name(&p.path), 20));
+            match ctx.ask(format!("Save {name}?"), LEAVE).await {
+                0 if save(ctx).await => (),
+                1 => with(ctx, |p| p.sheet = Sheet::new(String::from(&*p.saved))),
+                // Shows it again, without the question.
+                _ => {
+                    with(ctx, |p| p.changed = true);
+                    continue;
+                }
+            }
+        }
+        with(ctx, |p| (p.closed, p.changed) = (true, true));
+        return Ok(());
+    }
+}
+
+/// The page is there as long as `edit` is at work.
+fn with<T: Default>(ctx: &Ctx, f: impl FnOnce(&mut Page) -> T) -> T {
+    ctx.port.borrow_mut().page.as_mut().map(f).unwrap_or_default()
+}
+
+async fn read(ctx: &Ctx, path: &str, entry: &Entry) -> Res<(String, Ends)> {
+    let shown = path::shown(path);
+    let not_text = || format!("{shown}: isn't a text in UTF-8");
+    match entry.kind {
+        Kind::Folder => return Err(says(path, &Fault::IsAFolder)),
+        Kind::Value => return Err(format!("{shown}: is a value. {} = something changes it", path::name(path))),
+        Kind::State => return Err(not_text()),
+        Kind::File | Kind::Game => (),
+    }
+    let mut data = Vec::new();
+    loop {
+        if data.len().max(entry.size as usize) > MOST {
+            return Err(format!("{shown}: is too large, edit takes up to {}", text::size(MOST as u64)));
+        }
+        let piece = ctx.read(path, data.len() as u64, PIECE).await?;
+        if piece.is_empty() {
+            break;
+        }
+        if piece.contains(&0) {
+            return Err(not_text());
+        }
+        data.extend(piece);
+    }
+    pause().await;
+    let text = sheet::decode(data).ok_or_else(not_text)?;
+    pause().await;
+    Ok(text)
+}
+
+/// True: all of it is on the card. Somebody may go on writing while it works.
+async fn save(ctx: &Ctx) -> bool {
+    let (path, text, ends) = {
+        let mut port = ctx.port.borrow_mut();
+        let Some(p) = &mut port.page else { return false };
+        (p.note, p.saving, p.changed) = ("saving ...".into(), true, true);
+        (p.path.clone(), Rc::<str>::from(p.sheet.text()), p.ends)
+    };
+    let done = store(ctx, &path, &text, ends).await;
+    with(ctx, |p| {
+        (p.saving, p.changed) = (false, true);
+        match done {
+            Ok(()) => (p.saved, p.on_card, p.note) = (text, true, "saved".into()),
+            Err(why) => p.note = format!("not saved: {why}"),
+        }
+        p.on_card && !p.is_changed()
+    })
+}
+
+async fn store(ctx: &Ctx, path: &str, text: &str, ends: Ends) -> Result<(), Fault> {
+    if ctx.now(|w| w.guest()).await.is_some_and(|g| path::inside(path, &g.folder).is_some()) {
+        // A guest's disk takes a file in one piece, or leaves it as it was.
+        let (p, (data, _)) = (String::from(path), sheet::encode(text, 0, text.len(), ends));
+        return ctx.world(move |w| w.write(&p, 0, &data)).await;
+    }
+    // Written beside the old one first: whenever the power goes, one of them is whole.
+    let beside = beside(ctx, path).await?;
+    ctx.unfinished(Some(&beside));
+    let done = write_beside(ctx, path, &beside, text, ends).await;
+    if done.is_err() {
+        let _ = ctx.remove(&beside).await;
+    }
+    ctx.unfinished(None);
+    done
+}
+
+async fn write_beside(ctx: &Ctx, path: &str, beside: &str, text: &str, ends: Ends) -> Result<(), Fault> {
+    let (mut at, mut written) = (0, 0);
+    while at < text.len() || written == 0 {
+        let (data, next) = sheet::encode(text, at, PIECE, ends);
+        let (p, len) = (String::from(beside), data.len() as u64);
+        ctx.world(move |w| w.write(&p, written, &data)).await?;
+        if len == 0 {
+            break;
+        }
+        (at, written) = (next, written + len);
+    }
+    let (from, to) = (String::from(beside), String::from(path));
+    ctx.world(move |w| w.replace(&from, &to)).await
+}
+
+/// A name that nobody has. One may be left from when the power went.
+async fn beside(ctx: &Ctx, path: &str) -> Result<String, Fault> {
+    let stem: String = path::name(path).chars().take(100).collect();
+    for n in 1.. {
+        let new = path::join(path::parent(path), &if n == 1 { format!("{stem}.new") } else { format!("{stem}.new{n}") });
+        let p = new.clone();
+        match ctx.world(move |w| w.entry(&p)).await {
+            Ok(_) => (),
+            Err(Fault::NotFound) => return Ok(new),
+            Err(why) => return Err(why),
+        }
+    }
+    Err(Fault::Exists)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inks_of_a_script() {
+        let inks = |line: &str| {
+            let mut script = Script::default();
+            line.char_indices().map(|(i, _)| match script.ink(&line[i..]) { Ink::Dim => 'd', Ink::Bright => 'b', _ => '.' }).collect::<String>()
+        };
+        assert_eq!(inks("if [ \"$a\" ]; then # x"), "bb...bbbb....bbbb.ddd");
+        assert_eq!(inks("echo a#b 'c # d' done;"), ".........bbbbbbb.bbbb.");
+        assert_eq!(inks(r#"echo \" "a\"b" iffy"#), "........bbbbbb.....");
+    }
+
+    #[test]
+    fn names() {
+        assert!(is_name("Größe 2.sh") && ["a:b", "a.", "", "x\ty", "a?"].iter().all(|n| !is_name(n)));
+    }
+}

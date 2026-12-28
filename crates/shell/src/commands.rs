@@ -16,6 +16,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("cd", "cd [folder]", "go to a folder"),
     ("pwd", "pwd", "where you are"),
     ("cat", "cat file ...", "show a text"),
+    ("edit", "edit file", "write a text"),
     ("hex", "hex file", "show the bytes of a file"),
     ("head", "head [lines] [file]", "only the first lines"),
     ("tail", "tail [lines] [file]", "only the last lines"),
@@ -142,6 +143,12 @@ async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>) -> Res<Inp
         "cat" => {
             args.options("")?;
             read_from(ctx, &args, input).await
+        }
+        "edit" => {
+            args.options("")?;
+            args.at_most(1)?;
+            let name = args.words.first().ok_or_else(|| format!("edit: which file? {}", args.usage()))?;
+            crate::page::edit(ctx, &name.text).await.map(|()| none())
         }
         "hex" => {
             args.options("")?;

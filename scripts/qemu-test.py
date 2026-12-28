@@ -1035,7 +1035,7 @@ def test_world():
 
 
 SHELL_CARD = ROOT / "target/test-shell-card.img"
-ENTER, F11 = "=28", "=44"
+ENTER, ESCAPE, F11, CTRL_S = "=28", "=29", "=44", "=16+e0"
 
 
 def typed(text):
@@ -1095,6 +1095,20 @@ def shell(again, qmp_path, wait, port):
     line("mkdir /home")
     line("echo Hallo Welt > /home/a b.txt".replace("a b", "gruss"))
     line("cat /home/gruss.txt | wc")
+    line("edit /home/neu.sh", 1)
+    press(*typed("if test 1"), ENTER, *typed("  echo Hallo"), ENTER, CTRL_S)
+    time.sleep(1.5)
+    # The second time there is an old one that makes way.
+    press(*typed("fi"), CTRL_S)
+    time.sleep(1.5)
+    press(*typed(" not this"))
+    time.sleep(0.5)
+    look("edit")
+    press(ESCAPE)
+    time.sleep(0.5)
+    look("leave")
+    press(*typed("d"))
+    time.sleep(0.5)
     line("volume 40")
     line("volume")
     look("work")
@@ -1130,6 +1144,10 @@ def test_shell():
         check_card(SHELL_CARD)
     text = subprocess.run(["mtype", "-i", f"{SHELL_CARD}@@1048576", "::home/gruss.txt"], check=True, stdout=subprocess.PIPE, text=True).stdout
     assert text.strip() == "Hallo Welt", text
+    text = subprocess.run(["mtype", "-i", f"{SHELL_CARD}@@1048576", "::home/neu.sh"], check=True, stdout=subprocess.PIPE, text=True).stdout
+    assert text == "if test 1\n  echo Hallo\n  fi", text
+    names = subprocess.run(["mdir", "-b", "-i", f"{SHELL_CARD}@@1048576", "::home"], check=True, stdout=subprocess.PIPE, text=True).stdout
+    assert ".new" not in names, names
 
 
 BROKEN_CARD = ROOT / "target/test-broken-card.img"

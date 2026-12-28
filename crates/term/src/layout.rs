@@ -1,10 +1,10 @@
 //! Puts the parts of a transcript on the screen. The same code measures: with nothing in sight it only counts lines.
 
-use crate::frame::{Bar, Element, Frame, Kind, Spot, is_whole};
+use crate::frame::{Bar, Element, Frame, Grid, Kind, Spot, is_whole};
 use crate::{GROUND, Geometry, colour, font, icons};
 use alloc::{string::String, sync::Arc, vec::Vec};
 use core::ops::Range;
-use luneo_beam_home::{Block, Icon, Ink, Item, Line, Part, Picture, Place, Transcript, grid_columns, item_width};
+use luneo_beam_home::{Block, Icon, Ink, Item, Line, Page, Part, Picture, Place, Transcript, grid_columns, item_width};
 
 /// The guest's picture and a number that changes with it.
 pub type Live<'a> = Option<(&'a Arc<Picture>, u32)>;
@@ -150,7 +150,7 @@ impl Pen<'_> {
     /// Something that can be chosen. Returns whether it has the focus.
     fn spot(&mut self, x: i32, y: i32, width: i32, height: i32, place: Place, bar: Option<Bar>) -> bool {
         if self.sees(y, height) {
-            self.frame.spots.push(Spot { x, y, width, height, place, bar });
+            self.frame.spots.push(Spot { x, y, width, height, place, bar, grid: None });
         }
         let focused = self.focus == Some(place);
         if focused {
@@ -222,6 +222,7 @@ impl Pen<'_> {
                 Part::Slider { name, value, min, max } => self.slider(place, named, name, *value, (*min, *max), at),
                 Part::Buttons(names) => self.buttons(place, names, at),
                 Part::Guest { title, still, lines } => self.guest(place, title, still.as_ref(), lines, at),
+                Part::Page(page) => self.page(place, page, at),
             };
         }
         if block.busy {
@@ -462,6 +463,83 @@ impl Pen<'_> {
             self.lines(text_x, text_y + rows * self.pitch(), room, lines);
         }
         inner + self.dots(4 + 6)
+    }
+
+    /// A text in a frame. Dark as long as nobody writes in it.
+    fn page(&mut self, place: Place, page: &Page, y: i32) -> i32 {
+        // Half a letter more on both sides: room for the signs beside the text.
+        let half = self.px(1) / 2;
+        let (x, top, width) = (self.left() - half, y + self.dots(2), self.px(self.g.columns) + 2 * half);
+        let (rows, status) = (page.rows.len() as i32, page.status.len() as i32);
+        let text_y = top + self.dots(4);
+        let status_y = text_y + rows * self.pitch() + self.dots(4);
+        let bottom = status_y + status * self.pitch() + self.dots(1);
+        let height = bottom - top;
+        let numbers = page.numbers.min(self.g.columns);
+        let inner = self.left() + self.px(1);
+        let text_x = inner + self.px(if numbers > 0 { numbers + 1 } else { 0 });
+        let focused = self.spot(x, top, width, height, place, None);
+        if !self.sees(top, height) {
+            return height + self.dots(5);
+        }
+        if let Some(spot) = self.frame.spots.last_mut() {
+            spot.grid = page.open.then_some(Grid { x: text_x, y: text_y, cell: self.g.cell as i32, pitch: self.g.pitch as i32, rows: page.rows.len() });
+        }
+        if focused && !page.open {
+            self.fill(x, top, width, height, colour(Ink::Shade));
+        }
+        let above = (self.pitch() - self.dots(font::DOTS)) / 2;
+        if page.open {
+            self.fill(x, status_y - self.dots(2), width, bottom - status_y + self.dots(2), colour(Ink::Shade));
+        }
+        self.border(x, top, width, height, colour(if page.open || focused { Ink::Normal } else { Ink::Dim }));
+        let room = Page::width(self.g.columns, numbers);
+        for (i, row) in page.rows.iter().enumerate() {
+            let y = text_y + i as i32 * self.pitch();
+            if !self.sees(y - above, self.pitch()) {
+                continue;
+            }
+            let mut text: Vec<Letter> = row.line.iter().flat_map(|span| letters(&span.text, if page.open { span.ink } else { Ink::Dim })).take(room).collect();
+            let (from, to) = (row.marked.start.min(room), row.marked.end.min(room));
+            if from < to {
+                self.fill(text_x + self.px(from), y - above, self.px(to - from), self.pitch(), colour(Ink::Normal));
+                text.iter_mut().take(to).skip(from).for_each(|l| l.1 = GROUND);
+            }
+            self.write(text_x, y, &text);
+            let here = page.cursor.is_some_and(|c| c.0 == i);
+            if numbers > 0 && row.number > 0 {
+                let mut number = String::new();
+                // Never fails.
+                let _ = core::fmt::write(&mut number, format_args!("{:1$}", row.number, numbers));
+                let number: Vec<Letter> = letters(&number, if here { Ink::Normal } else { Ink::Dim }).take(self.g.columns).collect();
+                self.write(inner, y, &number);
+            }
+            for (cut, at, sign) in [(row.cut.0, text_x - self.px(1), '←'), (row.cut.1, text_x + self.px(room), '→')] {
+                if cut {
+                    self.write(at, y, &[(font::index(sign), colour(Ink::Dim))]);
+                }
+            }
+            if here && focused {
+                self.writing(page, text_x, y, &text, room);
+            }
+        }
+        for (i, line) in page.status.iter().enumerate() {
+            let y = status_y + i as i32 * self.pitch();
+            let room = Page::width(self.g.columns, 0);
+            let text: Vec<Letter> = line.iter().flat_map(|span| letters(&span.text, span.ink)).take(room).collect();
+            self.write(inner, y, &text);
+            if focused && page.cursor.is_some_and(|c| c.0 == page.rows.len() + i) {
+                self.writing(page, inner, y, &text, room);
+            }
+        }
+        height + self.dots(5)
+    }
+
+    fn writing(&mut self, page: &Page, x: i32, y: i32, text: &[Letter], room: usize) {
+        let column = page.cursor.map_or(0, |c| c.1).min(room.saturating_sub(1));
+        if page.open && y >= self.sight.start && y + self.dots(font::DOTS) <= self.sight.end {
+            self.frame.writing = Some((x + self.px(column), y, text.get(column).map_or(font::SPACE, |l| l.0)));
+        }
     }
 
     /// The line that is being typed. Returns its height.

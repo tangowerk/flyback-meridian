@@ -1,6 +1,6 @@
 //! What a page needs: everything can be hit, and drawing only the lines that changed gives the same as drawing all.
 
-use luneo_beam_home::{Block, Icon, Ink, Item, Part, Picture, Place, Span, Transcript, grid_columns};
+use luneo_beam_home::{Block, Icon, Ink, Item, Page, Part, Picture, Place, Row, Span, Transcript, grid_columns};
 use luneo_beam_proto::Mode;
 use luneo_beam_term::{GROUND, Screen, sample};
 use std::{collections::HashSet, sync::Arc};
@@ -35,7 +35,7 @@ impl Dice {
     }
 
     fn part(&mut self) -> Part {
-        match self.roll(6) {
+        match self.roll(7) {
             0 | 1 => Part::Text(self.lines()),
             2 => {
                 let large = self.roll(2) == 0;
@@ -44,6 +44,11 @@ impl Dice {
             }
             3 => Part::Slider { name: self.text(20), value: self.roll(200) as i32 - 50, min: 0, max: self.roll(120) as i32 },
             4 => Part::Buttons((0..self.roll(5)).map(|_| self.text(12)).collect()),
+            5 => {
+                let rows: Vec<Row> = (0..self.roll(12)).map(|n| Row { number: n * self.roll(200), line: self.line(), marked: self.roll(9)..self.roll(60), cut: (self.roll(2) == 0, self.roll(2) == 0) }).collect();
+                let cursor = (self.roll(4) > 0).then(|| (self.roll(14), self.roll(90)));
+                Part::Page(Page { rows, numbers: self.roll(5), status: self.lines(), cursor, open: self.roll(3) > 0 })
+            }
             _ => Part::Guest { title: self.text(20), still: self.picture(), lines: self.lines() },
         }
     }
@@ -159,6 +164,12 @@ fn every_choice_can_be_hit() {
                     let slider = matches!(t.blocks[place.block].parts[place.part], Part::Slider { .. });
                     assert_eq!(screen.hit(hits[0].0, hits[0].1).unwrap().value.is_some(), slider);
                     assert_eq!(screen.slide(place, 0).is_some(), slider);
+                    // A text tells every row of it.
+                    let rows: HashSet<usize> = hits.iter().filter_map(|&(x, y)| screen.hit(x, y).unwrap().letter).map(|l| l.0).collect();
+                    match &t.blocks[place.block].parts[place.part] {
+                        Part::Page(p) if p.open => assert!(rows.iter().all(|r| *r < p.rows.len()) && (rows.len() == p.rows.len() || p.rows.len() + 5 > screen.geometry().rows), "{name}: {rows:?}"),
+                        _ => assert!(rows.is_empty()),
+                    }
                 }
             }
         }
@@ -239,6 +250,8 @@ fn absurd_input() {
             Part::Items { items: vec![item(&long, None), item("", bad(0, 0, 0)), item("", bad(9, 9, 3)), item("", bad(usize::MAX, usize::MAX, 1)), item("", bad(5000, 1, 5000)), item("", bad(1, 5000, 5000))], large: true },
             Part::Items { items: vec![item(&long, None)], large: false }, Part::Buttons(vec![]), Part::Buttons(vec![long.clone(), String::new()]), Part::Slider { name: long.clone(), value: i32::MAX, min: i32::MIN, max: i32::MAX },
             Part::Slider { name: String::new(), value: 5, min: 9, max: -9 }, Part::Guest { title: long.clone(), still: bad(7, 0, 0), lines: vec![vec![]; 3000] },
+            Part::Page(Page { rows: vec![Row { number: usize::MAX, line: vec![Span { ink: Ink::Dim, text: long.clone() }], marked: 5..usize::MAX, cut: (true, true) }; 99], numbers: usize::MAX, status: vec![vec![]; 99], cursor: Some((50, usize::MAX)), open: true }),
+            Part::Page(Page::default()),
         ], ..Block::default() },
     ];
     for name in MODES {
