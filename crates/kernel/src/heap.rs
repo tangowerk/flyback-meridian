@@ -30,16 +30,24 @@ impl Part {
         Self { owner: AtomicUsize::new(FREE), heap: UnsafeCell::new(Heap::empty()) }
     }
 
-    fn with<T>(&self, work: impl FnOnce(&mut Heap) -> T) -> T {
-        // Whoever is stopped in here would leave it locked and halfway changed.
-        let _masked = Masked::new();
-        while self.owner.compare_exchange_weak(FREE, cores::current(), Acquire, Relaxed).is_err() {
+    /// `None`: another core has crashed in here. Only core 0 is told, the others wait until it stops them.
+    fn with<T>(&self, work: impl FnOnce(&mut Heap) -> T) -> Option<T> {
+        let me = cores::current();
+        loop {
+            // Whoever is stopped with the lock would leave the heap halfway changed; whoever waits for it can be stopped.
+            let masked = Masked::new();
+            if self.owner.compare_exchange(FREE, me, Acquire, Relaxed).is_ok() {
+                // SAFETY: this core has the lock.
+                let result = work(unsafe { &mut *self.heap.get() });
+                self.owner.store(FREE, Release);
+                return Some(result);
+            }
+            drop(masked);
+            if me == 0 && cores::has_crashed(self.owner.load(Relaxed)) {
+                return None;
+            }
             core::hint::spin_loop();
         }
-        // SAFETY: this core has the lock.
-        let result = work(unsafe { &mut *self.heap.get() });
-        self.owner.store(FREE, Release);
-        result
     }
 }
 
@@ -59,14 +67,26 @@ unsafe impl GlobalAlloc for Parts {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let core = cores::current();
         let part = if core == 0 || LENT[core].load(Relaxed) { &self.kernel } else { &self.guest };
-        part.with(|heap| heap.allocate_first_fit(layout)).map_or(null_mut(), |block| block.as_ptr())
+        match part.with(|heap| heap.allocate_first_fit(layout)) {
+            Some(block) => block.map_or(null_mut(), |block| block.as_ptr()),
+            None => broken(),
+        }
     }
 
     unsafe fn dealloc(&self, block: *mut u8, layout: Layout) {
-        let part = if GUEST.contains(&(block as usize)) { &self.guest } else { &self.kernel };
+        let guests = GUEST.contains(&(block as usize));
+        let part = if guests { &self.guest } else { &self.kernel };
         // SAFETY: the caller's word that it is one of ours.
-        part.with(|heap| unsafe { heap.deallocate(NonNull::new_unchecked(block), layout) });
+        let done = part.with(|heap| unsafe { heap.deallocate(NonNull::new_unchecked(block), layout) });
+        // The guest's will be wiped.
+        if done.is_none() && !guests {
+            broken();
+        }
     }
+}
+
+fn broken() -> ! {
+    panic!("a core has crashed in the kernel's memory");
 }
 
 /// `memory`: end of the RAM the firmware leaves us in the first GiB. Call once, with the MMU on.
@@ -99,14 +119,19 @@ pub fn is_broken() -> bool {
     !matches!(PARTS.kernel.owner.load(Acquire), FREE | 0)
 }
 
+/// Of the guest's memory, after the others were stopped: one of them may have had the lock. It is still to be wiped.
+pub fn unlock_guests() {
+    PARTS.guest.owner.store(FREE, Release);
+}
+
 /// Bytes that the guest has.
 pub fn guest_used() -> usize {
-    PARTS.guest.with(|heap| heap.used())
+    PARTS.guest.with(|heap| heap.used()).unwrap_or(0)
 }
 
 /// Bytes that the kernel has.
 pub fn kernel_used() -> usize {
-    PARTS.kernel.with(|heap| heap.used())
+    PARTS.kernel.with(|heap| heap.used()).unwrap_or(0)
 }
 
 /// All of the guest's memory is free again.
@@ -119,5 +144,5 @@ pub unsafe fn wipe() {
         *PARTS.guest.heap.get() = Heap::empty();
         (*PARTS.guest.heap.get()).init(GUEST.start as *mut u8, END.load(Relaxed) - GUEST.start);
     }
-    PARTS.guest.owner.store(FREE, Release);
+    unlock_guests();
 }

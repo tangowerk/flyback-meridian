@@ -1167,7 +1167,7 @@ def test_systems():
 
 CRASH_CARD = ROOT / "target/test-crash-card.img"
 # How the made-up system crashes (crates/emu/src/probe.rs, `trouble`), and what is said about it.
-CRASHES = {1: "made to (", 2: "it doesn't answer any more", 3: "made to (", 4: "it doesn't answer any more", 5: "out of stack, exception sync", 6: "memory allocation of ", 7: "made to (", 8: "made to ("}
+CRASHES = {1: "made to (", 2: "it doesn't answer any more", 3: "made to (", 4: "it doesn't answer any more", 5: "out of stack, exception sync", 6: "memory allocation of ", 7: "made to (", 8: "made to (", 9: "made to (", 10: "out of stack, exception sync"}
 
 
 def crashes(qmp_path, wait, port):
@@ -1177,9 +1177,12 @@ def crashes(qmp_path, wait, port):
     _, ask = asker(wait, port)
     press = functools.partial(keys.press, "127.0.0.1", port=port)
     for kind, why in CRASHES.items():
-        ask(f"start|/crash{kind}.prb", "Err(Other(\"crashed: made to (" if kind == 8 else 'Ok("done")')
+        path = "/games/probe/crash9 (Disk 1 of 2).prb" if kind == 9 else f"/crash{kind}.prb"
+        ask(f"start|{path}", "Err(Other(\"crashed: made to (" if kind == 8 else 'Ok("done")')
         if kind == 7:
             ask("read|/probe/memory", "Err(NoGuest)")
+        elif kind == 9:
+            ask("insert|1", 'Ok("done")')
         elif kind != 8:
             ask("read|/probe/video/red", 'Ok("2 \\"64')
             press("=40", "@0.1", "=40")
@@ -1201,6 +1204,10 @@ def test_crashes():
             path = pathlib.Path(tmp, f"crash{kind}.prb" if kind else "good.prb")
             path.write_bytes(b"PRB1" + bytes([0x40 if kind else 0x20, 0x80, 0xc0, kind]))
             subprocess.run(["mcopy", "-i", f"{CRASH_CARD}@@1048576", path, "::"], check=True)
+        (disks := pathlib.Path(tmp, "games/probe")).mkdir(parents=True)
+        for n in (1, 2):
+            pathlib.Path(disks, f"crash9 (Disk {n} of 2).prb").write_bytes(b"PRB1" + bytes([0x40, 0x80, 0xc0, 9]))
+        subprocess.run(["mcopy", "-s", "-i", f"{CRASH_CARD}@@1048576", disks.parent, "::"], check=True)
     log = run("crashes", "systems", "ready", crashes, ("-drive", f"if=sd,format=raw,file={CRASH_CARD}"))
     assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1 and "never came back" not in log, "not only the game"
     assert log.count(" of memory wiped") == len(CRASHES), log.count(" of memory wiped")

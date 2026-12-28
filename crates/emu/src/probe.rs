@@ -43,6 +43,10 @@ mod trouble {
     pub const LOOK: u8 = 7;
     /// Already when the game is loaded.
     pub const LOAD: u8 = 8;
+    /// When another disk goes in.
+    pub const INSERT: u8 = 9;
+    /// A helper runs out of stack while it asks for memory, and the first core asks for some all the time, too.
+    pub const HELPER_MEMORY: u8 = 10;
     pub const KEY: u8 = 0x40;
 
     pub fn hang() -> ! {
@@ -54,6 +58,21 @@ mod trouble {
     fn deeper(n: u64) -> u64 {
         let all = core::hint::black_box([n; 64]);
         if all[63] == u64::MAX { 0 } else { deeper(n + 1).wrapping_add(all[(n % 64) as usize]) }
+    }
+
+    /// Small steps, so that it may well end in the middle of the memory's own business.
+    fn deeper_with_memory(n: u64) -> u64 {
+        let one = core::hint::black_box((alloc::boxed::Box::new(n), [n; 24]));
+        if *one.0 == u64::MAX { 0 } else { deeper_with_memory(n + 1).wrapping_add(one.1[(n % 24) as usize]) }
+    }
+
+    /// On two cores.
+    pub fn memory_at_once(crew: &dyn crate::Crew) {
+        let mut ask = || loop {
+            drop(core::hint::black_box(alloc::vec![1u8; 100]));
+        };
+        let mut crash = || _ = core::hint::black_box(deeper_with_memory(0));
+        crew.work(&mut [&mut ask, &mut crash]);
     }
 
     pub fn make(kind: u8) {
@@ -136,12 +155,19 @@ impl Machine for Probe {
         if matches!(trouble, trouble::HELPER_PANIC | trouble::HELPER_HANG) {
             // The first job is for the core that asks, and lasts until the others have theirs.
             let begun = core::sync::atomic::AtomicBool::new(crew.hands() == 1);
-            let mut wait = || while !begun.load(core::sync::atomic::Ordering::Relaxed) {};
+            let mut wait = || {
+                while !begun.load(core::sync::atomic::Ordering::Relaxed) {
+                    core::hint::spin_loop();
+                }
+            };
             let mut crash = || {
                 begun.store(true, core::sync::atomic::Ordering::Relaxed);
                 trouble::make(trouble - 2);
             };
             crew.work(&mut [&mut wait, &mut crash]);
+        }
+        if trouble == trouble::HELPER_MEMORY {
+            trouble::memory_at_once(crew);
         }
         // The upper half; the lower one can be written by hand.
         let mut parts: Vec<_> = self.memory[MEMORY / 2..].chunks_mut(MEMORY / 8).zip(self.chips.frames..).map(|(part, seed)| move || stir(part, seed)).collect();
@@ -201,6 +227,7 @@ impl Machine for Probe {
     }
 
     fn insert(&mut self, disk: usize) -> bool {
+        assert!(self.trouble != trouble::INSERT, "made to");
         let Some(&colour) = self.disks.get(disk) else { return false };
         (self.chips.colour, self.chips.disk) = (colour, disk as u8);
         true

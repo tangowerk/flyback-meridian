@@ -190,10 +190,13 @@ fn halt() -> ! {
     restart::restart();
 }
 
+/// Class of an exception: memory that can't be read or written.
+const DATA_ABORT: u64 = 0x25;
+
 #[unsafe(no_mangle)]
 extern "C" fn exception(kind: u64, esr: u64, elr: u64, far: u64) -> ! {
     let name = ["sync", "irq", "fiq", "serror"][kind as usize & 3];
-    let why = if name == "sync" && mmu::is_guard(far as usize) { "out of stack, " } else { "" };
+    let why = if name == "sync" && esr >> 26 == DATA_ABORT && mmu::is_guard(far as usize) { "out of stack, " } else { "" };
     if cores::current() != 0 {
         if name == "irq" {
             cores::stopped();

@@ -33,6 +33,7 @@ pub fn init() {
 
 /// This core can be stopped from here on. What was sent to it before is over.
 pub fn listen() {
+    mask();
     write(DISABLE_OWN, 0xFFFF_0000);
     write(PRIORITY_MASK, 0xFF);
     write(INTERFACE_ENABLE, 1);
@@ -47,11 +48,20 @@ pub fn listen() {
     unsafe { asm!("dsb sy", "msr daifclr, #2", "isb", options(nostack)) };
 }
 
+/// Until this core listens again.
+pub fn mask() {
+    core::mem::forget(Masked::new());
+}
+
 /// Interrupts this core, if it listens.
 pub fn stop(core: usize) {
     // SAFETY: a barrier: the other one sees everything written so far.
     unsafe { asm!("dsb sy", options(nostack)) };
     write(SEND, 1 << (16 + core));
+    // It has arrived at the controller before anything else happens: the other core throws old signals away when it begins anew.
+    read(ENABLE);
+    // SAFETY: a barrier.
+    unsafe { asm!("dsb sy", options(nostack)) };
 }
 
 /// While it is alive this core can't be stopped.

@@ -195,6 +195,7 @@ static SHARED: Shared = Shared(UnsafeCell::new(None));
 fn give(bench: Box<Bench>) {
     // A piece of the memory test after the start, a few milliseconds.
     while cores::busy() {
+        cores::check();
         core::hint::spin_loop();
     }
     // SAFETY: see Shared.
@@ -821,13 +822,14 @@ impl Play {
     pub fn poll(
         &mut self, paused: bool, tv: bool, look: Look, keys: &Keys, gpu: &mut Gpu, shelf: &mut Shelf, display: &mut Display, picture: &mut Picture, audio: &mut Audio,
     ) -> Option<Event> {
-        if let Some(why) = cores::take_failure() {
-            return Some(self.crashed(why, audio));
-        }
         if self.bench.is_none() {
             self.bench = take();
         }
         self.change_disk();
+        // Last, so that nothing below meets a machine that has just crashed.
+        if let Some(why) = cores::take_failure() {
+            return Some(self.crashed(why, audio));
+        }
         match &mut self.stage {
             Stage::Idle => {
                 self.frozen = false;
@@ -1023,6 +1025,11 @@ impl Play {
             {
                 let (system, state) = (machine.system(), unpack(&file));
                 let changes = state.and_then(|(_, state)| cores::ask(true, || Emulator::changes_in(system, &state).map(<[u8]>::to_vec))?);
+                if cores::has_failed() {
+                    // The next turn clears it away.
+                    self.bench = Some(bench);
+                    return true;
+                }
                 self.memory.reset = Some(changes.filter(|_| !new_disk));
                 if starting {
                     return false;

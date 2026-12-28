@@ -159,14 +159,14 @@ pub fn start() -> bool {
         // Now, when nobody has lost anything by it.
         let begin = time::micros();
         CAN_STOP.store(true, Ordering::Relaxed);
-        give(1, || loop {
-            core::hint::spin_loop();
-        });
+        // It would end by itself, for the case that nobody can stop it.
+        give(1, || _ = wait(300_000, || false));
         match stop_all().and_then(|()| begin_anew()) {
             Ok(()) => println!("a core that hangs can be stopped, {} us", time::micros() - begin),
             Err(why) => {
                 println!("{why}: a game that crashes takes all along");
                 CAN_STOP.store(false, Ordering::Relaxed);
+                wait(400_000, || !busy());
             }
         }
     }
@@ -187,6 +187,8 @@ static REASON: AtomicUsize = AtomicUsize::new(0);
 
 /// Longer than anything a guest does in one go, also in QEMU on a slow computer.
 const PATIENCE_US: u64 = 5_000_000;
+/// For an answer that core 0 waits for: sound and network stand still meanwhile.
+const ANSWER_US: u64 = 1_500_000;
 
 /// All others stand still after this, wherever they were.
 fn stop_all() -> Result<(), &'static str> {
@@ -213,8 +215,13 @@ fn begin_anew() -> Result<(), &'static str> {
 
 /// Like `run`, for a guest: `take_failure` tells if it crashes or takes too long.
 pub fn run_guest(work: fn()) {
-    assert!(works() && !busy());
-    DEADLINE.store(time::micros() + PATIENCE_US, Ordering::Relaxed);
+    give_guest(work, PATIENCE_US);
+}
+
+fn give_guest(work: fn(), patience: u64) {
+    // After a crash its machine is still there, and nobody may touch it.
+    assert!(works() && !busy() && !has_failed());
+    DEADLINE.store(time::micros() + patience, Ordering::Relaxed);
     GUEST.store(true, Ordering::Relaxed);
     give(1, work);
 }
@@ -243,12 +250,13 @@ pub fn ask<T>(keep: bool, work: impl FnOnce() -> T) -> Option<T> {
     }
     // A piece of the memory test after the start, a few milliseconds.
     while busy() {
+        check();
         core::hint::spin_loop();
     }
     let run = of(&work);
     let mut call = core::mem::ManuallyDrop::new(Call { keep, work: Some(work), answer: None });
     CALL.store((&raw mut *call).cast(), Ordering::Relaxed);
-    run_guest(run);
+    give_guest(run, ANSWER_US);
     while busy() {
         check();
         core::hint::spin_loop();
@@ -261,6 +269,11 @@ pub fn ask<T>(keep: bool, work: impl FnOnce() -> T) -> Option<T> {
     core::mem::ManuallyDrop::into_inner(call).answer
 }
 
+pub fn has_crashed(core: usize) -> bool {
+    STATE.get(core).is_some_and(|state| state.load(Ordering::Acquire) == CRASHED)
+}
+
+/// Whether a guest has crashed and `take_failure` wasn't asked yet.
 pub fn has_failed() -> bool {
     FAILED.load(Ordering::Relaxed)
 }
@@ -404,6 +417,7 @@ pub fn check() {
         let words = unsafe { &*LAST_WORDS[core].0.get() };
         panic!("core {core}, {why}: {}", core::str::from_utf8(words.bytes()).unwrap_or("?"));
     }
+    heap::unlock_guests();
     GUEST.store(false, Ordering::Relaxed);
     REASON.store(crashed.unwrap_or(0), Ordering::Relaxed);
     FAILED.store(true, Ordering::Relaxed);
@@ -424,6 +438,8 @@ pub fn stopped() -> ! {
 
 /// Waits for what core 0 wants of this core, and never goes on with what it did.
 fn set_aside(state: usize) -> ! {
+    // Being stopped, too, would lose the order to begin anew.
+    gic::mask();
     let core = current();
     STATE[core].store(state, Ordering::Release);
     loop {
@@ -467,7 +483,7 @@ extern "C" fn second_main() -> ! {
 fn park() -> ! {
     let core = current();
     // Nothing may take it out of there.
-    core::mem::forget(gic::Masked::new());
+    gic::mask();
     // SAFETY: `stop` has put the loop there; nothing of this kernel is used from here on.
     unsafe { asm!("br {}", in(reg) PARKING, in("x0") parked(core), in("x1") slot(core), options(noreturn)) }
 }
