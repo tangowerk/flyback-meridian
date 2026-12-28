@@ -465,8 +465,15 @@ impl Answers {
         path
     }
 
-    pub fn guest_ended(&mut self, picture: Option<Arc<Picture>>) {
-        self.still(picture, "ended. Enter starts it again");
+    /// `crash`: why, if it wasn't ended by anybody.
+    pub fn guest_ended(&mut self, picture: Option<Arc<Picture>>, crash: Option<String>) {
+        let place = self.live_guest();
+        self.still(picture, if crash.is_some() { "Enter starts it again" } else { "ended. Enter starts it again" });
+        let Some(why) = crash else { return };
+        match place.and_then(|p| self.change().blocks[p.block].parts.get_mut(p.part)) {
+            Some(Part::Guest { lines, .. }) => lines.insert(0, text::line(Ink::Bright, format!("crashed: {why}"))),
+            _ => self.say(text::line(Ink::Bright, format!("The game crashed: {why}"))),
+        }
     }
 
     /// The guest that is there now, in the last block: one that was frozen is where the shell goes on.

@@ -1,8 +1,8 @@
 =VERSION 0.1.0
 ="MARVIN"
-*Beam, a system of its own
- with a shell that has a
- language for scripts
+*Beam, a bare-metal system
+ of its own with a shell
+ and a script language
 *Write texts with edit
 *C64 games from the card,
  for keyboard and gamepad
@@ -10,6 +10,8 @@
  and one step of undo
 *SSH and SFTP from a PC,
  after ssh pair
+*A game that crashes takes
+ only itself along
 *F11 freezes a game, go
  lets it go on
 *Six looks for HDMI

@@ -497,6 +497,7 @@ impl Osd {
         }
         match event {
             Some(Event::Failed(why)) => self.menu.tell(format_args!("{why}"), time::micros()),
+            Some(Event::Crashed(why)) => self.menu.tell(format_args!("Crashed: {why}"), time::micros()),
             Some(Event::Started(true)) => self.menu.tell(format_args!("Goes on where you stopped"), time::micros()),
             Some(Event::Started(false)) => self.menu.hush(),
             Some(Event::NotLoaded(n)) => self.not_loaded(n),

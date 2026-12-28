@@ -534,7 +534,10 @@ impl Shell {
                 }
                 self.last_game = world.last_game().or(self.last_game.take());
             }
-            None => self.answers.guest_ended(world.guest_picture().or(self.picture.take())),
+            None => {
+                let picture = world.guest_picture().or(self.picture.take());
+                self.answers.guest_ended(picture, world.crash());
+            }
         }
         self.guest = now;
         self.offers = None;

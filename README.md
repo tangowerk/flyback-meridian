@@ -1,11 +1,13 @@
 # luneo-beam
 
-**Bare-metal gigabit ethernet 15 kHz RGB scanout engine.**\
-No OS. No scaler. No codec. Just phosphor.
+**A high-performance, CRT-native bare-metal OS with a progressive UX.**\
+One user, one app, every cycle.
 
 luneo-beam turns a Raspberry Pi 4 into a screen in the network for a CRT TV set: pictures arrive over gigabit ethernet and leave as
-15 kHz RGB over SCART, with exactly the pixels and the refresh rate of the machine they come from. It also drives HDMI displays. Bare metal Rust:
-the kernel is all that runs.
+15 kHz RGB over SCART, with exactly the pixels and the refresh rate of the machine they come from. It also drives HDMI displays.
+
+What runs on it is **Beam**, an operating system of its own, written in Rust from the first instruction on: one kernel with its own drivers, network, files, shell
+and emulators, and nothing underneath. It is made for one person, one screen and one thing at a time: only what is in front runs.
 
 - **The TV set is the clock.** The receiver reports every vertical sync and the sender draws on it: no tearing, no drift, no frames
   dropped to make up for a rate that doesn't fit.
@@ -17,6 +19,7 @@ the kernel is all that runs.
   menu shows them with a demo picture. The shaders are compiled on a PC (`tools/shaders`), the chip needs no driver but ours.
 - **Games on the SD card** in a list on the TV set, disks of one game together. A C64 (the core of [badline](https://github.com/tangowerk/badline)) plays them on the Pi
   itself, on a CRT at its own 50.12 Hz. No sound over HDMI yet.
+- **A game that crashes takes only itself along.** The shell says why, and everything else goes on.
 - **Updates over the network**, signed. A new kernel starts on trial; if it doesn't work, the old one comes back.
 
 **Status: early (0.1).** It runs daily with one Raspberry Pi 4, one Pi2SCART HAT and one TV set. Today it needs a sender: that is
@@ -97,6 +100,8 @@ A game goes on where you stopped, also after a power cut: its state is saved eve
 beginning. There are eight more places for states of your own, and *Undo* in *Load state* takes back the last loading or reset. What a game writes to its disk
 (high scores, for example) is part of the state; the disk image itself is never changed. All of it is in `SAVES` on the card: whoever wants to keep it copies that folder.
 The dates come from the router if it answers questions for the time (NTP); nobody else is asked.
+
+If an emulator crashes or hangs (it has five seconds to answer), Beam ends it and tells why in the shell; Enter starts the game again from its last state.
 
 What isn't in the font is written in plain letters: "Müde" becomes "Muede". `Name (Disk 1 of 2).d64` and `Name (Disk 2 of 2).d64` are one entry.
 

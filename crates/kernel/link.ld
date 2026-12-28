@@ -13,14 +13,18 @@ SECTIONS
         . = ALIGN(16);
         __bss_end = .;
     }
-    .stack (NOLOAD) : ALIGN(16) {
-        /* Scripts of the shell call themselves: crates/shell/tests/scripts.rs `stack` tells how much that takes. */
-        . += 4M;
+    /* For the report when something went wrong: the core's own stack may be the reason. */
+    .trouble (NOLOAD) : ALIGN(16) {
+        . += 4 * 64K;
+        __trouble_top = .;
+    }
+    /* One for each core, 4 MB, and below each 2 MB that the memory map leaves out (mmu.rs): who needs more than it has gets an exception
+       instead of its neighbour's stack. Scripts of the shell call themselves: crates/shell/tests/scripts.rs `stack` tells how much that takes. */
+    .stack (NOLOAD) : ALIGN(2M) {
+        __stacks = .;
+        . += 6M;
         __stack_top = .;
-        . += 4M;
-        __second_stack_top = .;
-        /* Of cores 2 and 3; boot.s counts on 4 MB for each. */
-        . += 8M;
+        . += 3 * 6M;
     }
     __image_end = .;
     /DISCARD/ : { *(.comment) *(.eh_frame*) *(.note*) }

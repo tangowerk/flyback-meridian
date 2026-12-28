@@ -115,6 +115,8 @@ pub trait World {
     /// Starts a game or a state, instead of the guest that is there. It fills the screen; the shell comes back when it is frozen or ends.
     fn start(&mut self, path: &str) -> Answer<()>;
     fn guest(&self) -> Option<Guest>;
+    /// Why the guest that isn't there any more crashed, once; `None` if somebody ended it.
+    fn crash(&mut self) -> Option<String>;
     /// The guest's last picture.
     fn guest_picture(&self) -> Option<Arc<Picture>>;
     /// Stops the guest between two pictures and gives the screen back, until `go_on`.
