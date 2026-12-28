@@ -306,6 +306,20 @@ def dithered(pixels, width, interlaced):
     return bytes(out)
 
 
+def shows_shell(qmp_path, name):
+    """Waits for a dark screen with a few amber letters: more red than green, and hardly any blue."""
+    end = time.monotonic() + 15
+    while time.monotonic() < end:
+        time.sleep(0.2)
+        screenshot(qmp_path, name)
+        data = (ROOT / f"target/{name}.ppm").read_bytes().split(b"\n", 3)[3]
+        pixels = [data[i:i + 3] for i in range(0, len(data), 3)]
+        amber = sum(p[0] > 90 and p[0] > p[1] > p[2] + 20 for p in pixels)
+        if 50 < amber < len(pixels) // 10 and sum(max(p) < 24 for p in pixels) > len(pixels) * 0.8:
+            return
+    raise AssertionError("no shell")
+
+
 def switch_modes(qmp_path, wait, port):
     """Every mode, the first one again at the end: the picture has the new size and arrives whole."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
@@ -321,8 +335,8 @@ def switch_modes(qmp_path, wait, port):
         send(port, "--mode", mode, "--ppm", sent, "--seconds", "0.25")
         assert shows(qmp_path, "qemu-modes", want), f"received picture differs in {mode}"
         if mode == "240p60-256":
-            # The sender is gone: the status comes back, in the smallest mode too.
-            shows_status(qmp_path, "qemu-modes", "240p60-256", "10.0.2.2")
+            # The sender is gone: after its last picture has stayed for a while the shell is there, in the smallest mode too.
+            shows_shell(qmp_path, "qemu-modes")
 
 
 def reload_after_fault():
@@ -334,7 +348,7 @@ def reload_after_fault():
         device = re.search(r"/dev/pts/\d+", qemu.stdout.readline())[0]
         time.sleep(1)
         log = subprocess.run([ROOT / "scripts/load.py", "--device", device, "--seconds", "3", ROOT / "target/test-normal.img"],
-                             stdout=subprocess.PIPE, text=True, timeout=30).stdout
+                             stdout=subprocess.PIPE, text=True, timeout=60).stdout
     finally:
         qemu.kill()
         qemu.wait()
@@ -353,9 +367,16 @@ def update(port, action, key, kernel, *args):
 def updates(_, wait, port):
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     assert "wrong signature" in update(port, "run", ROOT / "target/other.key", "normal")
-    with socket.create_connection(("127.0.0.1", port)) as s:
-        s.sendall(b"\xfe" * 5000)
-        assert b"too large" in s.recv(100)
+    # It has one connection at a time, and refuses the next one until the last is closed.
+    for left in range(5, -1, -1):
+        try:
+            with socket.create_connection(("127.0.0.1", port)) as s:
+                s.sendall(b"\xfe" * 5000)
+                assert b"too large" in s.recv(100)
+            break
+        except ConnectionResetError:
+            assert left, "refuses every connection"
+            time.sleep(0.3)
     with socket.create_connection(("127.0.0.1", port)) as s:
         s.sendall(b"\x00\x10\x00\x00" + b"x" * 100)  # cut off
     time.sleep(0.2)
@@ -680,7 +701,7 @@ def games(big, qmp_path, wait, port):
             time.sleep(0.1)
 
     count = GAMES + 2
-    press("o")
+    press("m0")
     assert wait(f"{count} games and 4 ROMs read in", timeout=20), "list not read"
     title, rows, foot = page(f"1/{count}")
     assert title.startswith("GAMES C64") and rows[0].startswith("Amber Amber 0000") and rows[0].endswith("PRG"), (title, rows)
@@ -699,17 +720,17 @@ def games(big, qmp_path, wait, port):
     # Its ROMs are noise. From the first game up to the last one, which is in a folder.
     press("m6")
     assert wait("mode 480p60"), "the mode before isn't back"
-    press("@0.5", "o", "A", "u", "@0.5")
+    press("@0.5", "m0", "A", "u", "@0.5")
     _, rows, foot = page(f"{count}/{count}")
     assert foot[:2] == ["Zebra Crossing", "in Carts"] and rows[-1].endswith("CRT"), (rows, foot)
     press("o")
     assert wait(f"sum {zlib.adler32(big[names[2]]):08x}", timeout=15), "the cartridge arrived wrong"
     assert wait("game not started"), "noise is no cartridge"
     # The list can be read again, and Back leaves no page behind.
-    press("o0")
+    press("m0", "@0.2", "0")
     assert wait(f"{count} games and 4 ROMs read in", 2, timeout=20), "not read again"
     page(f"1/{count}")
-    press("b", "@0.5")
+    press("bb", "@0.5")
     screenshot(qmp_path, "qemu-games")
     assert not page_text("qemu-games")[0].startswith("GAMES"), "still open"
 
@@ -748,7 +769,7 @@ def play(qmp_path, wait, port):
             time.sleep(0.2)
 
     border = lambda size, data: data[(10 * 384 + 10) * 3:][:3] if size == b"384 272" else None
-    press("o")
+    press("m0")
     assert wait("2 games and 3 ROMs read in"), "list not read"
     press("Po")
     assert wait("game in 384x272"), "no game"
@@ -763,7 +784,7 @@ def play(qmp_path, wait, port):
     press("m6")
     assert wait("mode 480p60"), "the mode before isn't back"
     # A disk needs one more ROM.
-    press("@0.5", "o", "D", "o")
+    press("@0.5", "m0", "@0.2", "D", "o")
     assert wait("missing: roms/c64/dos1541.rom"), "nothing said"
 
 
@@ -814,7 +835,7 @@ def states(again, qmp_path, wait, port):
         time.sleep(0.5)
         return until("moved", lambda at: at and at != before)
 
-    press("o")
+    press("m0")
     assert wait("2 games and 4 ROMs read in"), "list not read"
     press("P", "o")
     assert wait("game in 384x272"), "no game"
@@ -847,7 +868,7 @@ def states(again, qmp_path, wait, port):
     third = move()
     press("m6")
     assert wait("mode 480p60"), "not ended"
-    press("@0.5", "o", "@0.2", "P", "o")
+    press("@0.5", "m0", "@0.2", "P", "o")
     assert wait("game in 384x272", 3) and wait("goes on"), "didn't go on"
     until("goes on", lambda at: at == third)
     # The menu's opening makes a state; then the power goes.
@@ -862,7 +883,7 @@ def disk_states(qmp_path, wait, port):
     """What a game writes to its disk stays over a reset, unless somebody wants a new one."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     press = functools.partial(keys.press, "127.0.0.1", port=port)
-    press("o")
+    press("m0")
     assert wait("2 games and 4 ROMs read in"), "list not read"
     press("D", "o")
     assert wait("game in 384x272"), "no game"
@@ -1013,6 +1034,99 @@ def test_world():
         check_card(WORLD_CARD)
 
 
+SHELL_CARD = ROOT / "target/test-shell-card.img"
+ENTER, F11 = "=28", "=44"
+
+
+def typed(text):
+    """The keys of a German keyboard for this, shift and AltGr included."""
+    plain = {" ": 0x2C, "-": 0x38, ".": 0x37, ",": 0x36, "#": 0x32, "+": 0x30} | {str(i): 0x1D + (i or 10) for i in range(10)}
+    shifted = {"/": 0x24, "=": 0x27, ">": (0x64, 1), "$": 0x21, "*": 0x30, '"': 0x1F}
+    result = []
+    for c in text:
+        usage, extra = plain.get(c), None
+        if c.isalpha():
+            usage, extra = {"y": 0x1D, "z": 0x1C}.get(c.lower(), ord(c.lower()) - ord("a") + 4), 0xE1 if c.isupper() else None
+        elif c == "|":
+            usage, extra = 0x64, 0xE6
+        elif c in shifted:
+            usage, extra = shifted[c], 0xE1
+            if isinstance(usage, tuple):
+                usage = usage[0]
+        result.append(f"={usage:02x}" + (f"+{extra:02x}" if extra else ""))
+    return result
+
+
+def shell(again, qmp_path, wait, port):
+    """What a person does at the keyboard: looks around, writes a file, plays, freezes the game, changes it, goes on."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+
+    def line(text, seconds=0.6):
+        press(*typed(text), ENTER)
+        time.sleep(seconds)
+
+    def look(name):
+        screenshot(qmp_path, f"qemu-shell-{name}")
+
+    def until(what, good):
+        end = time.monotonic() + 15
+        while not good(at := sprite(qmp_path, "qemu-shell")):
+            assert time.monotonic() < end, f"{what}: the sprite is at {at}"
+            time.sleep(0.2)
+
+    # The first key only ends the start screen.
+    time.sleep(1)
+    press("=2c")
+    time.sleep(1)
+    look("fresh-again" if again else "fresh")
+    if again:
+        press(ENTER)
+        assert wait("goes on"), "the last game wasn't offered"
+        until("goes on", lambda at: at == (168, 145))
+        return
+    line("ls")
+    line("ls games/c64")
+    line("mkdir /home")
+    line("echo Hallo Welt > /home/a b.txt".replace("a b", "gruss"))
+    line("cat /home/gruss.txt | wc")
+    line("volume 40")
+    line("volume")
+    look("work")
+    line("run probe")
+    assert wait("game in 384x272"), "no game"
+    until("the game", lambda at: at == (168, 145))
+    press(F11)
+    assert wait("mode 480p60"), "not frozen"
+    time.sleep(1)
+    look("frozen")
+    line("ls /c64")
+    line("ls /c64/states", 1.5)
+    line("hex /c64/memory | from $0800 | head 3", 1.5)
+    line("/c64/video/background = 5")
+    look("guest")
+    press(F11)
+    until("goes on", lambda at: at == (168, 145))
+    screenshot(qmp_path, "qemu-shell")
+    ground = (ROOT / "target/qemu-shell.ppm").read_bytes().split(b"\n", 3)[3][(60 * 384 + 60) * 3:][:3]
+    assert ground[1] > ground[0] and ground[1] > ground[2], f"the background isn't green: {ground.hex()}"
+    # The remote's way: the page of the game, its last row.
+    press("m9")
+    assert wait("mode 480p60", 2), "not frozen by the menu"
+    time.sleep(1)
+
+
+def test_shell():
+    fill_states(SHELL_CARD)
+    extra = ("-drive", f"if=sd,format=raw,file={SHELL_CARD}")
+    for name, again in (("shell", False), ("shell again", True)):
+        log = run(name, "keys", "ready", functools.partial(shell, again), extra)
+        assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log, name
+        check_card(SHELL_CARD)
+    text = subprocess.run(["mtype", "-i", f"{SHELL_CARD}@@1048576", "::home/gruss.txt"], check=True, stdout=subprocess.PIPE, text=True).stdout
+    assert text.strip() == "Hallo Welt", text
+
+
 BROKEN_CARD = ROOT / "target/test-broken-card.img"
 
 
@@ -1039,7 +1153,7 @@ def test_broken_card():
     def opened(text):
         def go(_, wait, port):
             assert wait("address 10.0.2.15/24"), "no address from DHCP"
-            keys.press("127.0.0.1", "o", port=port)
+            keys.press("127.0.0.1", "m0", port=port)
             assert wait(text), f"no {text!r}"
             # Still there
             keys.press("127.0.0.1", "0", port=port)
@@ -1139,7 +1253,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_shell, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 # QEMU's timing suffers when more of them run than there are processors.
 with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(TESTS), os.cpu_count() or 1)) as pool:

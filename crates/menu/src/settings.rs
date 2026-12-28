@@ -21,6 +21,9 @@ pub struct Settings {
     pub volume: u8,
     /// Name of the mode after power on.
     pub start: Option<&'static str>,
+    /// The shell with 40 letters in a line instead of 80, and a US keyboard instead of a German one.
+    pub large: bool,
+    pub us: bool,
     /// What pictures over HDMI go through.
     pub effect: Effect,
     /// How each effect is set, in the order of `Effect::ALL`.
@@ -34,7 +37,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         let looks = Effect::ALL.map(Effect::standard);
-        Self { number: 0, volume: 100, start: None, effect: Effect::Off, looks, places: [None; PRESETS], shapes: [None; PRESETS] }
+        Self { number: 0, volume: 100, start: None, large: false, us: false, effect: Effect::Off, looks, places: [None; PRESETS], shapes: [None; PRESETS] }
     }
 }
 
@@ -123,6 +126,12 @@ impl Settings {
         close(t, &mut out[..HALF]);
         let mut t = Text::<HALF>::new();
         let _ = writeln!(t, "{SHAPES}\nnumber {}", self.number);
+        if self.large {
+            let _ = writeln!(t, "letters large");
+        }
+        if self.us {
+            let _ = writeln!(t, "keyboard us");
+        }
         for ((name, _), shape) in Mode::PRESETS.iter().zip(self.shapes) {
             if let Some(Shape { left, right, top, bottom, pincushion, trapezoid, slant, bow }) = shape {
                 let _ = writeln!(t, "shape {name} {left} {right} {top} {bottom} {pincushion} {trapezoid} {slant} {bow}");
@@ -142,7 +151,11 @@ impl Settings {
             if lines.next()?.strip_prefix("number ")?.parse() != Ok(s.number) {
                 return None;
             }
-            lines.for_each(|line| _ = s.read_shape(line));
+            lines.for_each(|line| match line {
+                "letters large" => s.large = true,
+                "keyboard us" => s.us = true,
+                _ => _ = s.read_shape(line),
+            });
         }
         Some(s)
     }
@@ -227,7 +240,7 @@ mod tests {
 
     #[test]
     fn come_back_as_written() {
-        let mut s = Settings { number: 4_000_000_000, volume: 35, start: Some("240p60-384"), ..Default::default() };
+        let mut s = Settings { number: 4_000_000_000, volume: 35, start: Some("240p60-384"), large: true, us: true, ..Default::default() };
         for effect in Effect::ALL.into_iter().skip(1) {
             s.set_look(Look { effect, controls: [100; 6] });
         }

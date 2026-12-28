@@ -1,0 +1,182 @@
+//! The shell on the screen and at the keys, whenever neither a game nor a sender has them. Before it comes the start screen, and
+//! after a long time without a key again: a tube doesn't like the same letters for hours.
+
+use crate::{audio::Audio, card::Shelf, display::Display, home::Home, osd::{Keys, Mouse, Osd}, picture::Picture, println, status::Status, time};
+use luneo_beam_home::World;
+use luneo_beam_menu::Button;
+use luneo_beam_shell::{Button as shell, Layout, Shell};
+
+/// How long the start screen is there if nobody presses a key.
+const INTRO_US: u64 = 10_000_000;
+const IDLE_US: u64 = 600_000_000;
+/// The pointer of a mouse goes when it isn't moved.
+const POINTER_US: u64 = 4_000_000;
+
+pub struct Front {
+    shell: Shell,
+    home: Home,
+    /// The shell instead of the start screen.
+    awake: bool,
+    /// It was there once.
+    started: bool,
+    /// The last key.
+    used: u64,
+    /// It had the screen in the last turn.
+    shown: bool,
+    keys: bool,
+    back: usize,
+    large: bool,
+    moved: u64,
+    /// Whether the mouse holds a slider.
+    drag: Option<luneo_beam_home::Place>,
+    longest: u64,
+    logged: u64,
+}
+
+impl Front {
+    pub fn new(display: &Display) -> Self {
+        Self {
+            shell: Shell::new(Layout::German, "/"), home: Home::new(display.mode(), false), awake: false, started: false, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None,
+            longest: 0, logged: 0,
+        }
+    }
+
+    /// Whether the start screen has nothing to draw.
+    pub fn is_shown(&self) -> bool {
+        self.shown
+    }
+
+    /// Call in every turn of the main loop, after the menu.
+    #[expect(clippy::too_many_arguments, reason = "all of them belong to the main loop")]
+    pub fn poll(&mut self, keys: &Keys, sender: bool, osd: &mut Osd, status: &mut Status, display: &mut Display, picture: &mut Picture, audio: &mut Audio, shelf: &mut Shelf) {
+        let now = time::micros();
+        let free = !sender && !picture.playing;
+        self.shell.time(now);
+        self.keys(keys, free, osd, now);
+        if picture.playing {
+            self.used = now;
+        }
+        let idle = now - self.used;
+        self.started |= picture.playing || idle > INTRO_US;
+        // The start screen also tells what is wrong with a sender.
+        self.awake = self.started && (idle < if status.has_news() { INTRO_US } else { IDLE_US } || self.shell.is_busy());
+
+        // Also while it isn't seen: it may be at work, and has to notice what the game does.
+        let (letters, keyboard) = osd.typing();
+        if self.large != letters {
+            self.large = letters;
+            self.home.set_large(letters);
+        }
+        self.shell.set_layout(if keyboard { Layout::Us } else { Layout::German });
+        let mut world = osd.world(shelf, audio);
+        self.shell.turn(&mut world, self.home.columns());
+        // A game that was started needs a moment for its picture; until then this is still there.
+        let shown = self.awake && free && !(status.waits(now, self.used));
+        let live = world.guest().zip(world.guest_picture()).map(|(guest, still)| (still, guest.frame));
+        if shown != self.shown || osd.take_replaced() {
+            self.home.gone();
+            if shown {
+                audio.music(false);
+                status.stop();
+            }
+        }
+        self.shown = shown;
+        if shown {
+            self.home.pointer = self.home.pointer.filter(|_| now < self.moved + POINTER_US);
+            self.home.poll(self.shell.transcript(), live.as_ref().map(|(still, frame)| (still, *frame)), now, display, picture);
+            let back = self.shell.transcript().back;
+            if core::mem::replace(&mut self.back, back) < back {
+                let most = self.home.most_back(self.shell.transcript());
+                if back > most {
+                    self.shell.scrolled(most);
+                }
+            }
+        }
+        self.longest = self.longest.max(time::micros() - now);
+        if now > self.logged + 60_000_000 {
+            println!("shell: longest turn {} us, {} lines drawn", core::mem::take(&mut self.longest), self.home.take_lines());
+            self.logged = now;
+        }
+    }
+
+    /// What was pressed since the last turn.
+    fn keys(&mut self, keys: &Keys, free: bool, osd: &mut Osd, now: u64) {
+        let mine = free && !osd.is_open();
+        keys.give_to_shell(mine);
+        let (buttons, mouse) = (osd.take_buttons(), keys.mouse());
+        if !mine || !self.keys {
+            // What was typed before, or is held, isn't meant for it.
+            if core::mem::replace(&mut self.keys, mine) != mine {
+                self.shell.release();
+                self.drag = None;
+                keys.forget_typed();
+            }
+            if osd.is_open() {
+                self.used = now;
+            }
+            return;
+        }
+        let mut used = !buttons.is_empty() || mouse != Mouse::default();
+        // The first key only ends the start screen.
+        let awake = self.awake;
+        keys.typed(|usage, down| {
+            used = true;
+            if awake {
+                self.shell.key(usage, down);
+            }
+        });
+        if used {
+            (self.started, self.used) = (true, now);
+        }
+        if !awake {
+            return;
+        }
+        self.mouse(mouse, now);
+        for (button, down) in buttons {
+            // A remote's OK is the button of its mouse, too.
+            if let (Button::Ok, Some((x, y))) = (button, self.home.pointer) {
+                self.drag = None;
+                if let Some(hit) = self.home.hit(x, y).filter(|_| down) {
+                    match hit.value {
+                        Some(value) => {
+                            self.shell.drag(hit.place, value);
+                            self.drag = Some(hit.place);
+                        }
+                        None => self.shell.click(hit.place),
+                    }
+                }
+                continue;
+            }
+            let button = match button {
+                Button::Up => shell::Up,
+                Button::Down => shell::Down,
+                Button::Left => shell::Left,
+                Button::Right => shell::Right,
+                Button::Ok => shell::Ok,
+                Button::Back => shell::Back,
+                Button::PageUp => shell::PageUp,
+                Button::PageDown => shell::PageDown,
+                _ => continue,
+            };
+            self.shell.button(button, down);
+        }
+    }
+
+    fn mouse(&mut self, mouse: Mouse, now: u64) {
+        if mouse.wheel != 0 {
+            self.shell.wheel(mouse.wheel * 3);
+        }
+        if (mouse.x, mouse.y) == (0, 0) {
+            return;
+        }
+        let (width, height) = self.home.size();
+        let (x, y) = self.home.pointer.unwrap_or((width / 2, height / 2));
+        self.moved = now;
+        self.home.pointer = Some(((x + mouse.x).clamp(0, width - 1), (y + mouse.y).clamp(0, height - 1)));
+        if let (Some(place), Some((x, _))) = (self.drag, self.home.pointer)
+            && let Some(value) = self.home.slide(place, x)
+        {
+            self.shell.drag(place, value);
+        }
+    }
+}

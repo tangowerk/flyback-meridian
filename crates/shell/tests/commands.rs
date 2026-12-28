@@ -206,6 +206,14 @@ fn removes() {
 }
 
 #[test]
+fn games_are_found_from_anywhere() {
+    let mut d = Desk::new(Fake::new(), "/", 80);
+    assert_eq!(d.run("run nothing"), "/nothing: not found");
+    assert_eq!(d.run("run g"), "g: 2 games start like this");
+    assert_eq!(d.run("run galaga"), "(Galaga: running)");
+}
+
+#[test]
 fn games() {
     let mut d = Desk::new(Fake::new(), "/games/c64", 80);
     assert_eq!(d.run("go"), "go: no game is frozen");

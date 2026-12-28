@@ -298,6 +298,7 @@ dependencies = [
  "luneo-beam-menu",
  "luneo-beam-proto",
  "luneo-beam-saves",
+ "luneo-beam-shell",
  "luneo-beam-term",
  "luneo-beam-update",
  "luneo-beam-usb",
@@ -324,6 +325,13 @@ name = "luneo-beam-saves"
 version = "0.1.0"
 dependencies = [
  "embedded-sdmmc",
+]
+
+[[package]]
+name = "luneo-beam-shell"
+version = "0.1.0"
+dependencies = [
+ "luneo-beam-home",
 ]
 
 [[package]]

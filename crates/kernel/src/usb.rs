@@ -130,6 +130,10 @@ impl Listener for Devices<'_> {
             }
         };
         for (_, protocol, decoder) in device.keys.iter_mut().flatten().filter(|k| k.0 == index) {
+            // As of the keys: report 1 of a remote or a receiver.
+            if let (Protocol::Mouse, &[1, _, x, y, ref rest @ ..]) = (*protocol, data) {
+                keys.move_mouse(x as i8, y as i8, rest.first().map_or(0, |w| *w as i8));
+            }
             let mut changes = 0;
             let known = decoder.report(*protocol, data, |key, down| {
                 changes += 1;

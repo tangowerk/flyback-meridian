@@ -53,6 +53,8 @@ pub enum Action {
     /// 0: where one was before the last loading or reset, then as above.
     LoadState(u8),
     EndGame,
+    /// Freezes the game.
+    ToShell,
     /// The first player's joystick into the other port.
     SwapPorts,
 }
@@ -160,7 +162,7 @@ const MAIN: [(Entry, &str); 10] = [
     (Entry::System, "System"),
     (Entry::Effects, "Effects"),
 ];
-const GAME: [&str; 8] = ["Continue", "Save state", "Load state", "Joystick", "Reset", "End game", "Other game", "Main menu"];
+const GAME: [&str; 9] = ["Continue", "Save state", "Load state", "Joystick", "Reset", "End game", "Other game", "Main menu", "To the shell"];
 const RESET: [&str; 3] = ["No", "Reset", "Reset, disk as new"];
 const SHAPES: [&str; 8] = ["Left", "Right", "Top", "Bottom", "Pincushion", "Trapezoid", "Slant", "Bow"];
 const TONES: [(Tone, &str); 4] =
@@ -488,7 +490,11 @@ impl Menu {
                 Pick::Side(_) => None,
                 pick => {
                     self.page = Page::Closed;
-                    matches!(pick, Pick::Row(5)).then_some(Action::EndGame)
+                    match pick {
+                        Pick::Row(5) => Some(Action::EndGame),
+                        Pick::Row(8) => Some(Action::ToShell),
+                        _ => None,
+                    }
                 }
             },
             Page::States { save } => match self.choose(button, states::rows(save))? {
@@ -1466,7 +1472,7 @@ mod tests {
         for (keys, action, open) in [
             (&[Main, Ok][..], None, false), (&[Main, Back], None, false), (&[Main, Digit(4), Right], Some(Action::SwapPorts), true), (&[Main, Digit(4)], Some(Action::SwapPorts), true),
             (&[Main, Digit(5), Ok], None, true), (&[Main, Digit(5), Digit(2)], Some(Action::ResetGame { new_disk: false }), false), (&[Main, Digit(5), Digit(3)], Some(Action::ResetGame { new_disk: true }), false),
-            (&[Main, Digit(6)], Some(Action::EndGame), false), (&[Main, Digit(7), Down], None, true), (&[Main, Digit(8), Digit(8)], None, true),
+            (&[Main, Digit(6)], Some(Action::EndGame), false), (&[Main, Digit(9)], Some(Action::ToShell), false), (&[Main, Digit(7), Down], None, true), (&[Main, Digit(8), Digit(8)], None, true),
             // Saving begins at the first empty place, loading at the newest state.
             (&[Main, Digit(2), Ok], Some(Action::SaveState(1)), false), (&[Main, Digit(2), Digit(2)], Some(Action::SaveState(2)), false), (&[Main, Digit(2), Back, Ok, Up, Ok], Some(Action::SaveState(8)), false),
             (&[Main, Digit(3), Ok], Some(Action::LoadState(2)), false), (&[Main, Digit(3), Digit(2)], Some(Action::LoadState(2)), false), (&[Main, Digit(3), Digit(9)], None, true), (&[Main, Digit(3), Back, Back], None, false),

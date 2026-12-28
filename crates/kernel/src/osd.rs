@@ -4,6 +4,7 @@ use crate::play::{Event, Play};
 use crate::world::{Beam, Turn};
 use crate::{audio::Audio, card::{self, Shelf}, date, display::Display, picture::Picture, println, restart, scart, time};
 use crate::v3d::{Gpu, Progress};
+use alloc::vec::Vec;
 use core::cell::Cell;
 use core::fmt::Write;
 use luneo_beam_gpu::{demo, plain};
@@ -22,6 +23,15 @@ const QUIET_US: u64 = 1_000_000;
 /// Enough for all that two controllers and a keyboard can change in one turn of the main loop.
 const WAITING: usize = 32;
 
+/// How far a mouse went since somebody looked.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Mouse {
+    pub x: i32,
+    pub y: i32,
+    /// Up is positive.
+    pub wheel: i32,
+}
+
 /// Keys and controllers on their way from USB to the menu, and to a game.
 pub struct Keys {
     waiting: Cell<[Option<(Button, bool)>; WAITING]>,
@@ -30,6 +40,9 @@ pub struct Keys {
     device: Cell<Option<(u16, u16)>>,
     /// The keys belong to a game, but for a few.
     game: Cell<bool>,
+    /// The keys belong to the shell, but for a few.
+    shell: Cell<bool>,
+    mouse: Cell<Mouse>,
     #[cfg(feature = "test-keys")]
     points: Cell<bool>,
     #[cfg(feature = "test-keys")]
@@ -39,7 +52,7 @@ pub struct Keys {
 impl Keys {
     pub const fn new() -> Self {
         Self {
-            waiting: Cell::new([None; WAITING]), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None), game: Cell::new(false),
+            waiting: Cell::new([None; WAITING]), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None), game: Cell::new(false), shell: Cell::new(false), mouse: Cell::new(Mouse { x: 0, y: 0, wheel: 0 }),
             #[cfg(feature = "test-keys")]
             points: Cell::new(false),
             #[cfg(feature = "test-keys")]
@@ -60,7 +73,8 @@ impl Keys {
         }
         // What the menu has seen going down it must see going up.
         let game = self.game.get() && down;
-        let Some(button) = (if game { Button::in_game(key) } else { Button::from_key(key) }) else {
+        let shell = self.shell.get() && down;
+        let Some(button) = (if game { Button::in_game(key) } else if shell { Button::in_shell(key) } else { Button::from_key(key) }) else {
             if down && !game && !matches!(key, Key::Keyboard(_)) {
                 println!("no use for the key {key}");
             }
@@ -75,6 +89,18 @@ impl Keys {
             *place = Some((button, down));
         }
         self.waiting.set(waiting);
+    }
+
+    pub fn move_mouse(&self, x: i8, y: i8, wheel: i8) {
+        change(&self.mouse, |m| *m = Mouse { x: m.x.saturating_add(x.into()), y: m.y.saturating_add(y.into()), wheel: m.wheel.saturating_add(wheel.into()) });
+    }
+
+    pub fn mouse(&self) -> Mouse {
+        self.mouse.take()
+    }
+
+    pub fn give_to_shell(&self, shell: bool) {
+        self.shell.set(shell);
     }
 
     fn take(&self) -> [Option<(Button, bool)>; WAITING] {
@@ -176,6 +202,10 @@ pub struct Osd {
     locked: bool,
     /// To be done in the next turn.
     later: Option<Action>,
+    /// What a remote or a controller has for the shell.
+    for_shell: Vec<(Button, bool)>,
+    /// The pages were given up: a new mode, or the signal began anew.
+    replaced: bool,
     beam: Beam,
     #[cfg(feature = "test-keys")]
     test: crate::world::Test,
@@ -187,7 +217,7 @@ impl Osd {
         display.set_places(settings);
         let tv = scart::present() || !display.has_hardware();
         Self {
-            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, later: None, beam: Beam::default(),
+            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, later: None, for_shell: Vec::new(), replaced: false, beam: Beam::default(),
             #[cfg(feature = "test-keys")]
             test: Default::default(),
             #[cfg(feature = "test-keys")]
@@ -196,9 +226,21 @@ impl Osd {
     }
 
     /// Files, the game and settings, for the shell: for this turn of the main loop.
-    #[cfg_attr(not(feature = "test-keys"), expect(dead_code, reason = "the shell asks"))]
     pub fn world<'a>(&'a mut self, shelf: &'a mut Shelf, audio: &'a mut Audio) -> Turn<'a> {
         Turn { beam: &mut self.beam, shelf, play: &mut self.play, menu: &mut self.menu, audio }
+    }
+
+    /// Large letters, a US keyboard.
+    pub fn typing(&self) -> (bool, bool) {
+        (self.menu.settings.large, self.menu.settings.us)
+    }
+
+    pub fn take_replaced(&mut self) -> bool {
+        core::mem::take(&mut self.replaced)
+    }
+
+    pub fn take_buttons(&mut self) -> Vec<(Button, bool)> {
+        core::mem::take(&mut self.for_shell)
     }
 
     /// While the menu is open a mode chosen in it stays, whatever the sender asks for.
@@ -268,6 +310,20 @@ impl Osd {
         };
         let was_open = self.menu.is_open();
         for (button, down) in keys.take().into_iter().flatten() {
+            if button == Button::Shell {
+                if down && !self.menu.is_open() {
+                    match self.play.guest() {
+                        Some((_, true, _)) => _ = self.play.go_on(),
+                        _ => self.play.freeze(),
+                    }
+                }
+                continue;
+            }
+            use Button::*;
+            if keys.shell.get() && !self.menu.is_open() && matches!(button, Up | Down | Left | Right | Ok | Back | PageUp | PageDown) {
+                self.for_shell.push((button, down));
+                continue;
+            }
             let action = self.menu.key(button, down, now, &facts);
             self.refresh = 0;
             self.act(action, display, picture, audio, shelf);
@@ -343,6 +399,7 @@ impl Osd {
             Action::SaveState(n) => self.play.save(n),
             Action::LoadState(_) => self.later = Some(action),
             Action::EndGame => self.play.end(),
+            Action::ToShell => self.play.freeze(),
             Action::SwapPorts => self.play.swap_ports(),
             Action::PreviousKernel => match card::previous().and_then(|()| restart::request_trial().map_err(card::Error::Restart)) {
                 Ok(()) => self.later = Some(Action::Restart),
@@ -400,7 +457,7 @@ impl Osd {
 
     /// A new mode has nothing over its picture yet.
     fn gone(&mut self) {
-        (self.drawing, self.shown, self.refresh) = (None, None, 0);
+        (self.drawing, self.shown, self.refresh, self.replaced) = (None, None, 0, true);
     }
 
     /// Points of the page over the picture, for comparing with what a PC draws, and how long the chip took.
@@ -488,10 +545,12 @@ pub fn line(report: &mut Report, name: &str, value: core::fmt::Arguments) {
 /// Takes "LB-KEY" and a letter as a key pressed and let go. True if it was one.
 #[cfg(feature = "test-keys")]
 pub fn test_key(keys: &Keys, data: &[u8]) -> bool {
-    // A key of the keyboard, by its usage
-    if let Some(&[usage]) = data.strip_prefix(b"LB-KEY=") {
+    // A key of the keyboard, by its usage, and perhaps one that is held meanwhile
+    if let Some(&[usage, ref held @ ..]) = data.strip_prefix(b"LB-KEY=") {
+        held.iter().for_each(|&k| keys.push(Key::Keyboard(k), true));
         keys.push(Key::Keyboard(usage), true);
         keys.push(Key::Keyboard(usage), false);
+        held.iter().for_each(|&k| keys.push(Key::Keyboard(k), false));
         return true;
     }
     // A question for the world.

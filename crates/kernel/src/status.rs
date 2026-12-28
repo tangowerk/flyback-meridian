@@ -63,6 +63,21 @@ impl Status {
         news
     }
 
+    /// Whether a sender of another version is there.
+    pub fn has_news(&self) -> bool {
+        self.other.is_some_and(|(_, until)| time::micros() < until)
+    }
+
+    /// Whether the last picture of a sender stays a little longer: not if somebody pressed a key (at `used`) since.
+    pub fn waits(&self, now: u64, used: u64) -> bool {
+        now < self.from && used + PATIENCE_US < self.from
+    }
+
+    /// Somebody else draws from now on.
+    pub fn stop(&mut self) {
+        (self.refresh, self.drawing) = (0, None);
+    }
+
     pub fn last_sender(&self) -> Option<Ipv4Address> {
         self.last_sender
     }

@@ -39,6 +39,11 @@ impl Home {
         self.screen.geometry().columns
     }
 
+    /// In pixels.
+    pub fn size(&self) -> (i32, i32) {
+        (self.mode.width() as i32, self.mode.height() as i32)
+    }
+
     /// See `Screen::most_back`: takes its time with a long transcript, only for keys that scroll.
     pub fn most_back(&mut self, t: &Transcript) -> usize {
         self.screen.most_back(t)

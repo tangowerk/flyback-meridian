@@ -48,12 +48,24 @@ retro games. The first emulator on the Pi itself is a C64; more are the plan.
    mode = "576i50"
    ```
 
+### The shell
+
+Ten seconds after power on, or at the first key, there is a shell. `help` lists what it can do. What it answers stays alive: go up with Tab or the arrows of a remote
+or a controller, open a folder, start a game, move a slider. Things go through pipes as things: `ls /games/c64 | grep gal` still shows a game that can be started.
+
+- `ls`, `cd`, `cat`, `cp`, `mv`, `rm`, `mkdir` and the like work on the card. What the Raspberry Pi starts from can't be changed there.
+- `run gal` starts the only game whose name begins like that. While it is frozen, it is a folder: `/c64/memory`, `/c64/disk`, `/c64/video`, `/c64/states`.
+- `volume`, `letters` (2: large ones, for the sofa), `keyboard` (1 German, 2 US) and `effect` are settings: alone a slider, with a number a new value.
+
+A picture from the network has the screen as long as it is sent, but never takes it from a game. After ten minutes without a key the start screen comes back.
+
 ### Games
 
 Copy them to the SD card in a PC, into `games/c64` (D64, PRG, CRT; folders in it are fine). System ROMs belong into `roms/c64`; none are included. *Games* in the
-menu shows the list, OK with the menu closed opens it directly. It holds up to 32768 files in 1024 folders and says so if something was left out.
+menu shows the list, `run name` in the shell starts one without it. It holds up to 32768 files in 1024 folders and says so if something was left out.
 While a game runs, the arrows with the right control key, the keypad, a remote's arrows with OK and a controller are the joystick, and a keyboard is the C64's
-(Escape: RUN/STOP, page up: RESTORE). The menu key, F12, Back on a remote or Guide on a controller stop the game and open its page: save and load a state,
+(Escape: RUN/STOP, page up: RESTORE). F11 or Back on a remote freeze the game and go to the shell, F11 goes on. The menu key, F12 or Guide on a
+controller stop it and open its page: save and load a state,
 joystick port, reset, end.
 
 A game goes on where you stopped, also after a power cut: its state is saved every minute, when the menu opens and when the game ends. *Reset* starts it from the

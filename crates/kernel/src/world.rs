@@ -18,7 +18,8 @@ const SAVES: &str = "/saves/C64";
 const MOST: usize = 16 << 10;
 /// After this long the rest is left for the next turn.
 const PIECE_US: u64 = 1000;
-const SETTINGS: [&str; 2] = ["volume", "effect"];
+/// `letters`: 1 small, 2 large. `keyboard`: 1 German, 2 US.
+const SETTINGS: [&str; 4] = ["volume", "letters", "keyboard", "effect"];
 
 /// What stays from one turn to the next.
 #[derive(Default)]
@@ -121,7 +122,7 @@ impl States {
 
 impl Turn<'_> {
     /// Stops the game on the screen; `World::go_on` lets it go on.
-    #[cfg_attr(not(feature = "test-keys"), expect(dead_code, reason = "the shell asks"))]
+    #[cfg(feature = "test-keys")]
     pub fn freeze(&mut self) {
         self.play.freeze();
     }
@@ -382,6 +383,8 @@ impl World for Turn<'_> {
         let settings = &self.menu.settings;
         match name {
             "volume" => Some(Setting { value: if self.menu.muted { 0 } else { settings.volume.into() }, min: 0, max: 100 }),
+            "letters" => Some(Setting { value: 1 + settings.large as i32, min: 1, max: 2 }),
+            "keyboard" => Some(Setting { value: 1 + settings.us as i32, min: 1, max: 2 }),
             // Over HDMI: how the picture is drawn.
             "effect" => Some(Setting { value: Effect::ALL.iter().position(|e| *e == settings.effect)? as i32, min: 0, max: Effect::ALL.len() as i32 - 1 }),
             _ => None,
@@ -400,6 +403,8 @@ impl World for Turn<'_> {
                 self.menu.muted = false;
                 self.audio.set_volume(value as u8);
             }
+            "letters" => self.menu.change(now, |s| s.large = value == 2),
+            "keyboard" => self.menu.change(now, |s| s.us = value == 2),
             _ => self.menu.change(now, |s| s.effect = Effect::ALL[value as usize]),
         }
         Ok(())

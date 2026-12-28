@@ -12,9 +12,9 @@ mod date;
 mod display;
 mod eth;
 mod fb;
+mod front;
 mod global;
 mod heap;
-#[expect(dead_code, reason = "not hooked up yet")]
 mod home;
 mod led;
 mod load;

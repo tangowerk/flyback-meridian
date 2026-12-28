@@ -38,6 +38,8 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("help", "help [command]", "this list"),
 ];
 
+/// Where games are looked for that are not in the folder one is in.
+const GAMES: &str = "/games";
 const ERASE: &[&str] = &["Remove", "Keep"];
 
 struct Args {
@@ -545,6 +547,27 @@ async fn remove_tree(ctx: &Ctx, f: &Found) -> Res<usize> {
     Ok(n)
 }
 
+/// Games and states in a folder whose names begin like this; with `deep` in its folders, too. A whole name counts alone.
+async fn beginning(ctx: &Ctx, folder: String, start: &str, deep: bool) -> Res<Vec<Found>> {
+    let (mut folders, mut games) = (Vec::from([folder]), Vec::new());
+    let mut looked = 0;
+    while let Some(folder) = folders.pop().filter(|_| looked < 1000) {
+        looked += 1;
+        for e in ctx.list(&folder).await? {
+            match e.kind {
+                Kind::Folder if deep => folders.push(path::join(&folder, &e.name)),
+                Kind::Game | Kind::State if path::behind(&e.name, start).is_some() => games.push(Found::new(path::join(&folder, &e.name), e)),
+                _ => {}
+            }
+        }
+    }
+    let stem = |f: &Found| f.entry.name.rsplit_once('.').map_or(f.entry.name.as_str(), |(stem, _)| stem).chars().count() == start.chars().count();
+    if games.len() > 1 && let Some(i) = games.iter().position(stem) {
+        games = Vec::from([games.swap_remove(i)]);
+    }
+    Ok(games)
+}
+
 async fn start(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
     args.options("")?;
     args.at_most(1)?;
@@ -556,11 +579,12 @@ async fn start(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
             match ctx.look(&whole).await? {
                 Some(f) => f,
                 None => {
-                    // The start of a name is enough if only one game has it.
-                    let folder = path::parent(&whole);
+                    // The start of a name is enough if only one game has it: here, or else anywhere below the games.
                     let start = path::name(&whole);
-                    let games = ctx.list(folder).await?.into_iter().filter(|e| is_game(e.kind) && path::behind(&e.name, start).is_some());
-                    let mut games: Vec<Found> = games.map(|e| Found::new(path::join(folder, &e.name), e)).collect();
+                    let mut games = beginning(ctx, path::parent(&whole).into(), start, false).await?;
+                    if games.is_empty() && !w.text.contains('/') {
+                        games = beginning(ctx, GAMES.into(), start, true).await.unwrap_or_default();
+                    }
                     match games.len() {
                         0 => return Err(says(&whole, &Fault::NotFound)),
                         1 => games.remove(0),

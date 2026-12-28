@@ -2,7 +2,7 @@
 //!
 //! No pairing yet: any host in the network can send a picture.
 
-use crate::{audio::Audio, card::Shelf, cores, date, display::Display, eth::Ethernet, global::Global, led, load::Loader, osd::{self, Keys, Osd, Report}, ota::Ota, picture::Picture, println, restart::{self, Start}, status::{self, Status}, time, uart, usb};
+use crate::{audio::Audio, card::Shelf, cores, date, front::Front, display::Display, eth::Ethernet, global::Global, led, load::Loader, osd::{self, Keys, Osd, Report}, ota::Ota, picture::Picture, println, restart::{self, Start}, status::{self, Status}, time, uart, usb};
 use core::{fmt::Write, future::Future, pin::pin, task::{Context, Waker}};
 use luneo_beam_menu::Settings;
 use luneo_beam_proto::{Error, MAX_PACKET, PORT, Packet, VERSION, VSYNC_LEN, Vsync, hello};
@@ -94,6 +94,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
     let mut longest = 0;
     let keys = Keys::new();
     let mut osd = Osd::new(settings, &mut audio, &mut display);
+    let mut front = Front::new(&display);
     // SAFETY: the caller calls once.
     let mut shelf = unsafe { Shelf::new() };
     let (mut report, mut next_report, mut last) = (Report::default(), 0, Second::default());
@@ -191,7 +192,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                 }
             }
             period_ns = vsync.period_ns;
-            if sender.is_none() && !picture.playing {
+            if sender.is_none() && !picture.playing && !front.is_shown() {
                 status.vsync(vsync.seq, &display, &mut audio, eth.link().map(|l| l.mbit), interface.ipv4_addr());
             }
         }
@@ -202,6 +203,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
             report = write_report(&display, &last, sending, interface.ipv4_addr(), eth.link().map(|l| l.mbit), &keys, &mut status);
         }
         osd.poll(&keys, &report, sender.is_some(), &mut display, &mut picture, &mut audio, &mut shelf);
+        front.poll(&keys, sender.is_some(), &mut osd, &mut status, &mut display, &mut picture, &mut audio, &mut shelf);
         picture.menu_open = osd.is_open();
         ota.poll(sockets.get_mut::<tcp::Socket>(tcp), PORT, &mut audio);
         ota.trial(interface.ipv4_addr().is_some(), &mut audio);
