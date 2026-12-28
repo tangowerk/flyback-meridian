@@ -1,7 +1,8 @@
-//! The SD card at EMMC2 (an SDHCI controller): single blocks, copied by the CPU, 25 MHz. Only used for updates.
+//! The SD card at EMMC2 (an SDHCI controller): single blocks, copied by the CPU, 25 MHz.
 
 use crate::{PERIPHERALS, mailbox, time};
 use core::ptr::{read_volatile, write_volatile};
+use core::sync::atomic::{AtomicU8, Ordering::Relaxed};
 use embedded_sdmmc::{Block, BlockCount, BlockDevice, BlockIdx};
 
 // QEMU has the card at the older controller, with the same registers. On a Pi 4 that one serves the wireless chip.
@@ -77,14 +78,29 @@ fn wait(us: u64, mut done: impl FnMut() -> bool) -> Result<(), Error> {
     Ok(())
 }
 
+/// What the last start of the card found out, for the next one who needs it.
+static STARTED: AtomicU8 = AtomicU8::new(NOT);
+const NOT: u8 = 0;
+const BYTES: u8 = 1;
+const BLOCKS: u8 = 2;
+
 pub struct Card {
     /// Addresses count blocks, not bytes (SDHC and later).
     blocks: bool,
 }
 
 impl Card {
+    /// The card as it is, if it was started and has answered since. Starting it stops everything for some 10 ms, too long for the sound.
+    pub fn started() -> Result<Self, Error> {
+        match STARTED.load(Relaxed) {
+            NOT => Self::new(),
+            how => Ok(Self { blocks: how == BLOCKS }),
+        }
+    }
+
     /// Starts the card from the beginning, whatever the firmware left.
     pub fn new() -> Result<Self, Error> {
+        STARTED.store(NOT, Relaxed);
         let _ = mailbox::property(mailbox::SET_GPIO, [LOW_VOLTAGE, 0]);
         time::sleep(5000);
         write(CLOCK, 1 << 24);
@@ -120,7 +136,9 @@ impl Card {
         command(6, R1, 2)?;
         write(HOST_CONTROL, read(HOST_CONTROL) | 1 << 1); // 4 data lines
         clock(25_000_000)?;
-        Ok(Self { blocks: ocr & 1 << 30 != 0 })
+        let blocks = ocr & 1 << 30 != 0;
+        STARTED.store(if blocks { BLOCKS } else { BYTES }, Relaxed);
+        Ok(Self { blocks })
     }
 
     fn address(&self, block: u32) -> u32 {
@@ -182,16 +200,11 @@ impl BlockDevice for Card {
     type Error = Error;
 
     fn read(&self, blocks: &mut [Block], start: BlockIdx) -> Result<(), Error> {
-        for (block, index) in blocks.iter_mut().zip(start.0..) {
-            write(BLOCK_SIZE_COUNT, 1 << 16 | 512);
-            command(17, READ, self.address(index))?;
-            event(17, CAN_READ, 500_000)?;
-            for word in block.contents.as_chunks_mut().0 {
-                *word = read(DATA).to_le_bytes();
-            }
-            event(17, TRANSFER_DONE, 500_000)?;
+        let done = self.read_blocks(blocks, start);
+        if done.is_err() {
+            STARTED.store(NOT, Relaxed);
         }
-        Ok(())
+        done
     }
 
     fn write(&self, blocks: &[Block], start: BlockIdx) -> Result<(), Error> {
@@ -210,5 +223,20 @@ impl BlockDevice for Card {
 
     fn num_blocks(&self) -> Result<BlockCount, Error> {
         Ok(BlockCount(u32::MAX))
+    }
+}
+
+impl Card {
+    fn read_blocks(&self, blocks: &mut [Block], start: BlockIdx) -> Result<(), Error> {
+        for (block, index) in blocks.iter_mut().zip(start.0..) {
+            write(BLOCK_SIZE_COUNT, 1 << 16 | 512);
+            command(17, READ, self.address(index))?;
+            event(17, CAN_READ, 500_000)?;
+            for word in block.contents.as_chunks_mut().0 {
+                *word = read(DATA).to_le_bytes();
+            }
+            event(17, TRANSFER_DONE, 500_000)?;
+        }
+        Ok(())
     }
 }

@@ -7,6 +7,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+luneo-beam-games = { path = "../games" }
 luneo-beam-gpu = { path = "../gpu" }
 luneo-beam-proto = { path = "../proto" }
 luneo-beam-usb = { path = "../usb" }

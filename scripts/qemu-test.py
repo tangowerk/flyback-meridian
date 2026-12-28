@@ -19,6 +19,7 @@ import tempfile
 import threading
 import time
 import traceback
+import zlib
 
 import keys
 
@@ -618,6 +619,146 @@ def test_remote():
     assert "\nshape 480i60 60 0 16 20 0 0 0 -3\n" in text, text
 
 
+GAMES_CARD = ROOT / "target/test-games-card.img"
+# Made up, so that no name is one of a real game.
+WORDS = ["Amber", "Copper", "Distant", "Frozen", "Gravel", "Hollow", "Lunar", "Orbit", "Paper", "Silver"]
+GAMES = 2400
+
+
+def fill_games(card):
+    """Thousands of small files, a game on two disks with umlauts in its name, a large cartridge and a ROM."""
+    make_card(card)
+    noise = random.Random(5)
+    big = {"games/c64/Müde Bären (Disk 1 of 2).d64": noise.randbytes(174848), "games/c64/Müde Bären (Disk 2 of 2).d64": noise.randbytes(174848),
+           "games/c64/Carts/Zebra_Crossing.crt": noise.randbytes(1 << 20), "roms/c64/kernal.rom": noise.randbytes(8192)}
+    with tempfile.TemporaryDirectory() as tmp:
+        for i in range(GAMES):
+            path = pathlib.Path(tmp, f"games/c64/{WORDS[i % 10]}_{WORDS[i // 10 % 10]}_{i:04}.prg")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(noise.randbytes(100))
+        for name, data in big.items():
+            path = pathlib.Path(tmp, name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        # mtools takes the names in the letters of the locale.
+        subprocess.run(["mcopy", "-s", "-i", f"{card}@@1048576", f"{tmp}/games", f"{tmp}/roms", "::"], check=True, env={**os.environ, "LC_ALL": "C.UTF-8"})
+    return big
+
+
+def page_text(name):
+    """The lines of the page with the games: the title, the list, and those below it. Letters are in any of four colours."""
+    _, size, _, data = (ROOT / f"target/{name}.ppm").read_bytes().split(b"\n", 3)
+    assert size == b"720 480", size
+    colours = {b"\xff\xff\xff", b"\xc8\xc3\xb9", b"\x8c\x82\x73", b"\xe6\x8e\x0d"}
+    glyphs = {FONT[i * 8:i * 8 + 8]: chr(32 + i) for i in range(95)}
+    lit = lambda x, y: data[(y * 2 * 720 + x * 2) * 3:][:3] in colours
+
+    def line(y, right=0):
+        cells = (bytes(sum(lit(x + i, y + row) << i for i in range(8)) for row in range(8)) for x in range(36 + right, 324, 8))
+        return "".join(glyphs.get(c, "?") for c in cells).strip()
+
+    # As in games.rs, on a screen of 360 by 240: the panel begins at 24, 20.
+    return line(27), [line(46 + i * 12) for i in range(11)], [line(181), line(191), line(206)]
+
+
+def games(big, qmp_path, wait, port):
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+
+    def page(want):
+        """Waits until the page's title ends with this place in the list."""
+        end = time.monotonic() + 4
+        while True:
+            screenshot(qmp_path, "qemu-games")
+            title, rows, foot = page_text("qemu-games")
+            if title.endswith(want) and "Reading" not in foot[2]:
+                print("--- games\n" + "\n".join([title, *rows, *foot]))
+                return title, rows, foot
+            assert time.monotonic() < end, f"no {want}: {title!r} {rows} {foot}"
+            time.sleep(0.1)
+
+    count = GAMES + 2
+    press("o")
+    assert wait(f"{count} games and 1 ROMs read in", timeout=20), "list not read"
+    title, rows, foot = page(f"1/{count}")
+    assert title.startswith("GAMES C64") and rows[0].startswith("Amber Amber 0000") and rows[0].endswith("PRG"), (title, rows)
+    press("dd>")
+    _, rows, foot = page(f"14/{count}")
+    assert foot[0].startswith("Amber ") and any(r.startswith(foot[0]) for r in rows), (rows, foot)
+    press("M")
+    # After seven of the ten words
+    _, rows, foot = page(f"{GAMES // 10 * 7 + 1}/{count}")
+    assert foot[0] == "Muede Baeren" and any(r.startswith("Muede Baeren") and r.endswith("2 disks") for r in rows), (rows, foot)
+    press("o")
+    names = list(big)
+    assert wait('play "Muede Baeren" (C64, 2 files, 349696 bytes)'), "not played"
+    for name in names[:2]:
+        assert wait("loaded 174848 bytes") and wait(f"sum {zlib.adler32(big[name]):08x}", timeout=10), f"{name} arrived wrong"
+    # From the first game up to the last one, which is in a folder.
+    press("A", "u", "@0.5")
+    _, rows, foot = page(f"{count}/{count}")
+    assert foot[:2] == ["Zebra Crossing", "in Carts"] and rows[-1].endswith("CRT"), (rows, foot)
+    press("o")
+    assert wait(f"sum {zlib.adler32(big[names[2]]):08x}", timeout=15), "the cartridge arrived wrong"
+    # The list can be read again, and Back leaves no page behind.
+    press("0")
+    assert wait(f"{count} games and 1 ROMs read in", 2, timeout=20), "not read again"
+    page(f"1/{count}")
+    press("b", "@0.5")
+    screenshot(qmp_path, "qemu-games")
+    assert not page_text("qemu-games")[0].startswith("GAMES"), "still open"
+
+
+def test_games():
+    big = fill_games(GAMES_CARD)
+    before = GAMES_CARD.read_bytes()
+    log = run("games", "keys", "ready", functools.partial(games, big), ("-drive", f"if=sd,format=raw,file={GAMES_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log
+    assert GAMES_CARD.read_bytes() == before, "written to the card"
+
+
+BROKEN_CARD = ROOT / "target/test-broken-card.img"
+
+
+def test_broken_card():
+    """A folder that never ends, then a card without a file system: both end with a word about it."""
+    make_card(BROKEN_CARD)
+    files = f"{BROKEN_CARD}@@1048576"
+    subprocess.run(["mmd", "-i", files, "::games", "::games/c64"], check=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        paths = [pathlib.Path(tmp, f"A game with a long name, number {i}.prg") for i in range(60)]
+        for path in paths:
+            path.write_bytes(b"x" * 10)
+        subprocess.run(["mcopy", "-i", files, *paths, "::games/c64"], check=True)
+    chain = subprocess.run(["mshowfat", "-i", files, "::games/c64"], check=True, stdout=subprocess.PIPE, text=True).stdout
+    clusters = [int(n) for n in re.findall(r"\d+", chain.split("c64", 1)[1].split("/")[-1])]
+    data = bytearray(BROKEN_CARD.read_bytes())
+    start = 1 << 20
+    reserved, size = struct.unpack_from("<H", data, start + 14)[0], struct.unpack_from("<I", data, start + 36)[0]
+    # Not from the last one: there the entries end.
+    for fat in range(2):
+        struct.pack_into("<I", data, start + (reserved + fat * size) * 512 + (clusters[-1] - 1) * 4, clusters[0])
+    BROKEN_CARD.write_bytes(data)
+
+    def opened(text):
+        def go(_, wait, port):
+            assert wait("address 10.0.2.15/24"), "no address from DHCP"
+            keys.press("127.0.0.1", "o", port=port)
+            assert wait(text), f"no {text!r}"
+            # Still there
+            keys.press("127.0.0.1", "0", port=port)
+            assert wait(text, 2), f"no second {text!r}"
+        return go
+
+    drive = ("-drive", f"if=sd,format=raw,file={BROKEN_CARD}")
+    log = run("folder without an end", "keys", "ready", opened("1 damaged folders"), drive)
+    assert "PANIC" not in log and "EXCEPTION" not in log
+    data[start:start + 512] = bytes(512)
+    BROKEN_CARD.write_bytes(data)
+    log = run("card without a file system", "keys", "ready", opened("games not read: Damaged"), drive)
+    assert "PANIC" not in log and "EXCEPTION" not in log
+
+
 def test_menu():
     make_card(MENU_CARD)
     log = run("menu", "keys", "ready", menu, ("-drive", f"if=sd,format=raw,file={MENU_CARD}"))
@@ -682,7 +823,7 @@ def test_fault():
     reload_after_fault()
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_remote, test_versions, test_card_key)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_broken_card, test_remote, test_versions, test_card_key)
 
 # QEMU's timing suffers when more of them run than there are processors.
 with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(TESTS), os.cpu_count() or 1)) as pool:

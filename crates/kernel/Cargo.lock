@@ -234,6 +234,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-games"
+version = "0.1.0"
+dependencies = [
+ "embedded-sdmmc",
+]
+
+[[package]]
 name = "luneo-beam-gpu"
 version = "0.1.0"
 
@@ -247,6 +254,7 @@ version = "0.1.0"
 dependencies = [
  "embedded-sdmmc",
  "linked_list_allocator",
+ "luneo-beam-games",
  "luneo-beam-gpu",
  "luneo-beam-intro",
  "luneo-beam-menu",
@@ -260,6 +268,7 @@ dependencies = [
 name = "luneo-beam-menu"
 version = "0.1.0"
 dependencies = [
+ "luneo-beam-games",
  "luneo-beam-gpu",
  "luneo-beam-proto",
  "luneo-beam-usb",

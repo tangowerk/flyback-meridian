@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds target/luneo-beam.img, an SD card image: firmware, config.txt and the kernel on one FAT32 partition.
+# Builds target/luneo-beam.img, an SD card image: firmware, config.txt, the kernel and folders for games on one FAT32 partition.
 # HDMI=1 uses the HDMI port away from USB-C (default 0, next to it). START=576i50 or another mode: what the receiver
 # shows after power on (default 480p60 over HDMI; SCART from 240p60, 288p50, 480i60, 576i50).
 # Needs curl, mtools, dosfstools and sfdisk; no root.
@@ -34,5 +34,9 @@ truncate -s $((sectors * 512)) "$image"
 echo "start=$start, type=c, bootable" | sfdisk --quiet --label dos "$image"
 mkfs.fat -F 32 -s 1 -n LUNEO-BEAM --offset $start "$image" $(((sectors - start) / 2)) > /dev/null
 mcopy -i "$image@@$((start * 512))" "$firmware"/* $config "${LUNEO_BEAM_UPDATE_PUB:-boot/update.pub}" target/kernel8.img ::
-mdir -b -i "$image@@$((start * 512))" ::
+for kind in games roms; do
+    mmd -i "$image@@$((start * 512))" ::$kind ::$kind/c64
+    mcopy -i "$image@@$((start * 512))" boot/card/$kind/README.txt ::$kind/c64/
+done
+mdir -/ -b -i "$image@@$((start * 512))" ::
 ls -l "$image"

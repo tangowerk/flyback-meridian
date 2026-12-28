@@ -15,6 +15,7 @@ the kernel is all that runs.
 - **A menu on the TV set** for a wireless remote in the Pi: modes on trial, position, size, shape of the picture, test images and tones.
 - **Effects** over HDMI, drawn by the Pi's graphics chip: tube, monitor, scanlines, soft, each with controls. For the emulators to come; today the
   menu shows them with a demo picture. The shaders are compiled on a PC (`tools/shaders`), the chip needs no driver but ours.
+- **Games on the SD card** in a list on the TV set, disks of one game together. Only the list so far: the emulators are being built.
 - **Updates over the network**, signed. A new kernel starts on trial; if it doesn't work, the old one comes back.
 
 **Status: early (0.1).** It runs daily with one Raspberry Pi 4, one Pi2SCART HAT and one TV set. Today it needs a sender: that is
@@ -45,6 +46,15 @@ retro games. Emulators that run on the Pi itself are the plan.
    mode = "576i50"
    ```
 
+### Games
+
+Copy them to the SD card in a PC, into `games/c64` (D64, PRG, CRT; folders in it are fine). System ROMs belong into `roms/c64`; none are included. *Games* in the
+menu shows the list, OK with the menu closed opens it directly. It holds up to 32768 files in 1024 folders and says so if something was left out.
+What isn't in the font is written in plain letters: "Müde" becomes "Muede". `Name (Disk 1 of 2).d64` and `Name (Disk 2 of 2).d64` are one entry.
+
+The image is only 64 MB, whatever the card has, so there is room for about 300 disks. For more, use the whole card: format it with **one FAT32 partition** and an MBR
+partition table (not exFAT, which cards over 32 GB come with, and not GPT), and copy all files of the image onto it. The Raspberry Pi needs nothing else to start from it.
+
 If the start screen says that one side needs an update, luneo and luneo-beam speak different versions of the
 [protocol](docs/protocol.md): bring the one it names up to date.
 
@@ -65,9 +75,10 @@ a network with strangers.
 
 ## The menu
 
-The menu key (F1 on a keyboard) opens it over the picture. A mode is on trial for 15 seconds: without OK the old one comes back. *Geometry* moves and
+The menu key (F1 on a keyboard) opens it over the picture. *Games* is a list: up and down, left and right or page up and down for a whole page, a letter on a keyboard
+jumps to it, 0 reads the card again. A mode is on trial for 15 seconds: without OK the old one comes back. *Geometry* moves and
 stretches the picture, with an image that shows how many percent the TV set hides; *Shape* straightens its sides. Then there are test images, test
-tones, a lag test, diagnostics, the start mode and a restart. In lists the digits jump. Volume and mute work any time. With the menu closed the digits 1 to 9 call scenes:
+tones, a lag test, diagnostics, the start mode and a restart. In lists the digits jump, on the first page from 0. Volume and mute work any time. With the menu closed the digits 1 to 9 call scenes:
 what they do is up to the sender. Settings are kept on the card.
 
 ## Build
@@ -89,6 +100,7 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/kernel` | the receiver: ethernet, video, sound, USB, SD card; a workspace of its own |
 | `crates/proto` | the [protocol](docs/protocol.md), for the receiver and for senders |
 | `crates/menu`, `crates/intro` | menu, test images and start screen, plain computation |
+| `crates/games` | the list of games, folders and files on the SD card |
 | `crates/usb`, `crates/update` | key reports, signed updates |
 | `crates/tool` | `beam-update` |
 
