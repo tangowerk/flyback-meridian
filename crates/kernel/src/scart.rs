@@ -178,3 +178,38 @@ pub fn log_colours() {
     let list: [u32; 17] = core::array::from_fn(|i| read(LIST_MEMORY + (LIST_AT as usize + i) * 4));
     println!("colours {:?} of 1000, list {list:x?}", on.map(|c| c as u64 * 1000 / n as u64));
 }
+
+/// Follows red at the pins, one look per turn of the main loop: in a standing picture every two fields have as much of it.
+#[cfg(feature = "test-keys")]
+pub struct Watch {
+    field: (u64, u32, u32),
+    least: u32,
+    most: u32,
+    until: u64,
+}
+
+#[cfg(feature = "test-keys")]
+impl Watch {
+    pub const fn new() -> Self {
+        Self { field: (0, 0, 0), least: u32::MAX, most: 0, until: 0 }
+    }
+
+    pub fn poll(&mut self, two_fields_us: u64) {
+        let now = time::micros();
+        let (start, n, on) = &mut self.field;
+        *n += 1;
+        *on += read(GPIO + 0x34) >> 21 & 1;
+        if now >= *start + two_fields_us {
+            // Turns that took long leave holes: only well filled ones count.
+            if *n > 1000 {
+                let part = *on * 1000 / *n;
+                (self.least, self.most) = (self.least.min(part), self.most.max(part));
+            }
+            self.field = (now, 0, 0);
+        }
+        if now >= self.until {
+            println!("red between {} and {} of 1000", self.least, self.most);
+            (self.least, self.most, self.until) = (u32::MAX, 0, now + 2_000_000);
+        }
+    }
+}

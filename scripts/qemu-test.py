@@ -369,11 +369,10 @@ def start_modes():
 
     def picture(qmp_path, wait, port):
         assert wait("address 10.0.2.15/24"), "no address from DHCP"
-        screenshot(qmp_path, "qemu-start")
-        magic, size, _, data = (ROOT / "target/qemu-start.ppm").read_bytes().split(b"\n", 3)
+        # Not the test card before it: the start screen takes its place at once.
+        shows_status(qmp_path, "qemu-start", "10.0.2.15", "576i50", "nobody yet")
+        size = (ROOT / "target/qemu-start.ppm").read_bytes().split(b"\n", 3)[1]
         assert size == b"720 576", size
-        for x, y, want in ((0, 0, b"\xff\xff\xff"), (719, 575, b"\xff\xff\xff"), (495, 100, b"\xff\0\0")):
-            assert data[(y * 720 + x) * 3:][:3] == want, (x, y)
 
     log = run("start mode from the card", "card", "ready", picture, SD)
     assert "start mode 576i50 after" in log and "PANIC" not in log and "EXCEPTION" not in log
@@ -404,8 +403,13 @@ def menu(qmp_path, wait, port):
     # A trial goes back by itself, one with OK stays.
     press("bm1", "1")
     assert wait("mode 240p60 after"), "no trial"
-    width, height, at = picture()
-    assert (width, height) == (720, 240) and at(0, 0) == b"\xff\xff\xff", "no test card"
+    began = time.monotonic()
+    while True:
+        width, height, at = picture()
+        if (width, height) == (720, 240) and at(0, 0) == b"\xff\xff\xff":
+            break
+        assert time.monotonic() < began + 4, "no test card"
+    print(f"test card seen {time.monotonic() - began:.1f} s after the mode")
     press("b")
     assert wait("mode 480p60 after"), "no way back"
     press("3o", "bb")

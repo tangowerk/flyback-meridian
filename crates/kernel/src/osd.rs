@@ -75,6 +75,8 @@ pub struct Osd {
     before: Option<Mode>,
     /// When somebody last sent sound.
     heard: u64,
+    #[cfg(feature = "test-keys")]
+    watch: scart::Watch,
     /// Whether modes over SCART are possible. Asking the hardware takes too long for every turn.
     tv: bool,
 }
@@ -84,7 +86,11 @@ impl Osd {
         audio.set_volume(settings.volume);
         display.set_places(settings);
         let tv = scart::present() || !display.has_hardware();
-        Self { menu: Menu::new(settings), drawing: None, shown: None, refresh: 0, before: None, heard: 0, tv }
+        Self {
+            menu: Menu::new(settings), drawing: None, shown: None, refresh: 0, before: None, heard: 0, tv,
+            #[cfg(feature = "test-keys")]
+            watch: scart::Watch::new(),
+        }
     }
 
     /// While the menu is open a mode chosen in it stays, whatever the sender asks for.
@@ -104,6 +110,10 @@ impl Osd {
     /// Call in every turn of the main loop.
     pub fn poll(&mut self, keys: &Keys, report: &Report, sender: bool, display: &mut Display, picture: &mut Picture, audio: &mut Audio) {
         let now = time::micros();
+        #[cfg(feature = "test-keys")]
+        if display.has_hardware() {
+            self.watch.poll(display.mode().period_ns() * 2 / 1000);
+        }
         let text = |t| core::str::from_utf8(t).unwrap_or("");
         let mut facts = Facts {
             mode: display.mode(),

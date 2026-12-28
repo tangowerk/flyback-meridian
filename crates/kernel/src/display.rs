@@ -22,9 +22,10 @@ const BUS: u32 = 0xC000_0000;
 /// Words of a plane without scaling, and what follows the last one.
 const PLANE: usize = 8;
 const END: u32 = 0x8000_0000;
-/// Two pages over the picture, in RAM that nothing else uses, each large enough for 720p.
+/// Two pages over the picture and one that stays transparent, in RAM that nothing else uses, each large enough for 720p.
 const OVERLAY: usize = 0x1200_0000;
 const OVERLAY_PAGE: usize = 4 << 20;
+const TRANSPARENT: usize = OVERLAY + 2 * OVERLAY_PAGE;
 
 /// Registers of a pixel valve: back porch and sync, front porch and visible part; pixels in pairs.
 const HORIZONTAL: usize = 0x0C;
@@ -67,6 +68,8 @@ struct Hardware {
     /// Address of the word with the picture's address.
     pointer: usize,
     channel: usize,
+    /// The list has the plane over the picture.
+    has_overlay: bool,
 }
 
 pub struct Display {
@@ -427,19 +430,28 @@ impl Hardware {
         let (pointer, channel) = find()?;
         // The status only shows enabled interrupts. None reach the CPU: they are masked there.
         write(pixel_valve + INTERRUPT_ENABLE, FRONT_PORCH);
-        let found = Self { pixel_valve, pointer, channel };
+        let found = Self { pixel_valve, pointer, channel, has_overlay: false };
         // Still there after a vsync: not the list of the mode before.
         (found.wait() && find() == Some((pointer, channel))).then_some(found)
     }
 
-    /// Adds a second plane to the display list, as large as the picture and mixed by its own alpha.
+    /// Shows other pixels in the plane over the picture; `None`: transparent ones.
     fn show_overlay(&mut self, address: Option<usize>, fb: &Framebuffer) {
+        if self.has_overlay || address.is_some() && self.add_overlay(fb) {
+            // Only this word: the compositor keeps in others where it is in the picture, and reads this one for the next.
+            write(self.pointer + PLANE * 4, address.unwrap_or(TRANSPARENT) as u32 | BUS);
+        }
+    }
+
+    /// Adds a second plane to the display list, as large as the picture and mixed by its own alpha. It stays until the
+    /// next mode.
+    fn add_overlay(&mut self, fb: &Framebuffer) -> bool {
         let mut list = self.pointer - POINTER_WORD * 4;
         let own = LIST_MEMORY + scart::LIST_AT as usize * 4;
         if list != own {
             // The firmware's list has no room behind it: a copy of our own takes over.
-            if address.is_none() || read(list) >> 24 & 0x3F != PLANE as u32 {
-                return;
+            if read(list) >> 24 & 0x3F != PLANE as u32 {
+                return false;
             }
             for i in 0..PLANE {
                 write(own + i * 4, read(list + i * 4));
@@ -449,20 +461,22 @@ impl Hardware {
             list = own;
             self.pointer = own + POINTER_WORD * 4;
         }
+        let len = fb.width * fb.height * 4;
+        // SAFETY: a page of ours; nothing else refers to it.
+        unsafe { core::ptr::write_bytes(TRANSPARENT as *mut u8, 0, len) };
+        mmu::clean(TRANSPARENT, len);
         let over = list + PLANE * 4;
-        let Some(address) = address else {
-            write(over, END);
-            return;
-        };
         let size = (fb.height as u32) << 16 | fb.width as u32;
         // As in scart.rs, but with the alpha of each pixel.
-        let words = [scart::PLANE_FORMAT, 0, 0xFFF0, size, 0, address as u32 | BUS, 0, fb.width as u32 * 4];
+        let words = [scart::PLANE_FORMAT, 0, 0xFFF0, size, 0, TRANSPARENT as u32 | BUS, 0, fb.width as u32 * 4];
         write(over + PLANE * 4, END);
         for (i, word) in words.into_iter().enumerate().skip(1) {
             write(over + i * 4, word);
         }
         // Last: until now the list ended here.
         write(over, words[0]);
+        self.has_overlay = true;
+        true
     }
 
     /// Waits for the next vsync; false: none came.
