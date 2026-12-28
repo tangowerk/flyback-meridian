@@ -1,0 +1,17 @@
+[package]
+name = "luneo-beam-remote"
+description = "The shell of luneo-beam's own system over SSH: who may come in, and a terminal's view of the one shell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+luneo-beam-home = { path = "../beam" }
+luneo-beam-shell = { path = "../shell" }
+sha2 = { version = "0.11", default-features = false }
+# 0.6.0 can neither close a channel nor say how a command went.
+sunset = { git = "https://github.com/mkj/sunset", rev = "bf8dd1f", features = ["alloc"] }
+
+[dev-dependencies]
+sunset = { git = "https://github.com/mkj/sunset", rev = "bf8dd1f", features = ["std"] }

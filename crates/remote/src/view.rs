@@ -1,0 +1,346 @@
+//! The transcript in a terminal: letters only, in the terminal's own colours, and only the lines that changed.
+
+use alloc::{format, string::String, vec, vec::Vec};
+use core::fmt::Write;
+use core::ops::Range;
+use luneo_beam_home::{Block, Ink, Line, Page, Part, Place, Transcript, grid_columns, item_width};
+
+/// Ink, and whether ground and letter are exchanged.
+type Look = (Ink, bool);
+type Cell = (char, Look);
+type Row = Vec<Cell>;
+
+const PLAIN: Look = (Ink::Normal, false);
+const DIM: Look = (Ink::Dim, false);
+const BRIGHT: Look = (Ink::Bright, false);
+/// Letters of a slider.
+const BAR: usize = 20;
+
+const ENTER: &str = "\x1b[?1049h\x1b[0m\x1b[2J";
+/// Gives the terminal back as it was.
+pub const LEAVE: &str = "\x1b[0m\x1b[?25h\x1b[?1049l";
+
+/// What a file or a name has in it must not reach the terminal as an order, nor be wider than one letter.
+fn clean(c: char) -> char {
+    match c {
+        ' '..='~' | '\u{A1}'..='\u{AC}' | '\u{AE}'..='\u{2FF}' | '\u{370}'..='\u{482}' | '\u{2010}'..='\u{2027}' | '\u{2030}'..='\u{205E}' | '\u{20A0}'..='\u{20BF}' | '\u{2100}'..='\u{22FF}' | '\u{2500}'..='\u{25FC}' => c,
+        '\t' | '\u{A0}' => ' ',
+        _ => '?',
+    }
+}
+
+fn cells(text: &str, look: Look) -> impl Iterator<Item = Cell> + '_ {
+    text.chars().map(move |c| (clean(c), look))
+}
+
+fn letters(line: &Line) -> Row {
+    line.iter().flat_map(|s| cells(&s.text, (s.ink, false))).collect()
+}
+
+/// Into rows, at spaces if there are some.
+fn wrap(row: Row, width: usize, out: &mut Vec<Row>) {
+    let mut from = 0;
+    while row.len() - from > width {
+        let at = row[from + 1..=from + width].iter().rposition(|c| c.0 == ' ').map(|i| from + 1 + i);
+        let end = at.unwrap_or(from + width);
+        out.push(row[from..end].into());
+        from = end + at.is_some() as usize;
+    }
+    out.push(row[from..].into());
+}
+
+/// Cut off or filled up.
+fn fit(mut row: Row, width: usize) -> Row {
+    if row.len() > width {
+        row.truncate(width);
+        if let Some(last) = row.last_mut() {
+            last.0 = '…';
+        }
+    }
+    row.resize(width, (' ', PLAIN));
+    row
+}
+
+struct Laid {
+    rows: Vec<Row>,
+    /// Where the focus is.
+    focus: Option<Range<usize>>,
+    cursor: Option<(usize, usize)>,
+}
+
+impl Laid {
+    /// One row of things to choose; `focus` is the one that has it.
+    fn things(&mut self, things: impl Iterator<Item = Row>, focus: Option<usize>, gap: usize) {
+        let mut row = Row::new();
+        for (i, mut thing) in things.enumerate() {
+            if i > 0 {
+                row.extend(vec![(' ', PLAIN); gap]);
+            }
+            if focus == Some(i) {
+                let end = thing.iter().rposition(|c| c.0 != ' ').map_or(thing.len(), |e| e + 1);
+                thing[..end].iter_mut().for_each(|c| c.1.1 = true);
+                self.focus = Some(self.rows.len()..self.rows.len() + 1);
+            }
+            row.extend(thing);
+        }
+        self.rows.push(row);
+    }
+
+    fn page(&mut self, page: &Page, columns: usize) {
+        let top = self.rows.len();
+        for r in &page.rows {
+            let mut row = Row::new();
+            if page.numbers > 0 {
+                let number = if r.number > 0 { format!("{:>1$} ", r.number, page.numbers) } else { " ".repeat(page.numbers + 1) };
+                row.extend(cells(&number, DIM));
+            }
+            let left = row.len();
+            row.extend(letters(&r.line));
+            let end = r.marked.end.min(columns.saturating_sub(left)) + left;
+            if !r.marked.is_empty() && row.len() < end {
+                row.resize(end, (' ', PLAIN));
+            }
+            for (_, look) in row.iter_mut().take(end).skip(left + r.marked.start) {
+                look.1 = !r.marked.is_empty();
+            }
+            row.truncate(columns);
+            self.rows.push(row);
+        }
+        for line in &page.status {
+            let mut row = letters(line);
+            row.truncate(columns);
+            self.rows.push(row);
+        }
+        if page.open {
+            self.focus = Some(top..self.rows.len());
+            self.cursor = page.cursor.map(|(row, column)| {
+                let left = if row < page.rows.len() && page.numbers > 0 { page.numbers + 1 } else { 0 };
+                (top + row, (left + column).min(columns - 1))
+            });
+        }
+    }
+}
+
+fn block(b: &Block, focus: Option<(usize, usize)>, columns: usize) -> Laid {
+    let mut l = Laid { rows: Vec::new(), focus: None, cursor: None };
+    if let Some(typed) = &b.typed {
+        wrap(cells(&b.folder, DIM).chain(cells(" ", DIM)).chain(cells(typed, BRIGHT)).collect(), columns, &mut l.rows);
+    }
+    for (i, part) in b.parts.iter().enumerate() {
+        let chosen = focus.filter(|f| f.0 == i).map(|f| f.1);
+        match part {
+            Part::Text(lines) => lines.iter().for_each(|line| wrap(letters(line), columns, &mut l.rows)),
+            Part::Items { items, large } => {
+                let across = grid_columns(items, *large, columns);
+                let width = if *large { columns / across } else { item_width(items, columns) };
+                for (n, some) in items.chunks(across).enumerate() {
+                    let at = chosen.and_then(|c| c.checked_sub(n * across)).filter(|c| *c < some.len());
+                    // As the grid of the screen has them, but the note of an icon stands below its name.
+                    let name = |i: &luneo_beam_home::Item| match large {
+                        true => cells(&i.name, PLAIN).collect(),
+                        false => cells(&i.name, PLAIN).chain(cells(" ", DIM)).chain(cells(&i.note, DIM)).collect::<Row>(),
+                    };
+                    l.things(some.iter().map(|i| fit(name(i), width - 1)), at, 1);
+                    if *large && some.iter().any(|i| !i.note.is_empty()) {
+                        l.things(some.iter().map(|i| fit(cells(&i.note, DIM).collect(), width - 1)), None, 1);
+                    }
+                }
+            }
+            Part::Slider { name, value, min, max } => {
+                let all = (*max as i64 - *min as i64).max(1);
+                let full = ((*value as i64 - *min as i64) * BAR as i64 / all).clamp(0, BAR as i64) as usize;
+                let text = format!("{name} [{}{}] {value}", "#".repeat(full), "-".repeat(BAR - full));
+                l.things([cells(&text, PLAIN).collect()].into_iter(), chosen, 0);
+            }
+            Part::Buttons(names) => l.things(names.iter().map(|n| cells(&format!("[{n}]"), BRIGHT).collect()), chosen, 1),
+            Part::Guest { title, lines, .. } => {
+                l.things([cells(&format!("[{title}]"), BRIGHT).collect()].into_iter(), chosen, 0);
+                lines.iter().for_each(|line| wrap(letters(line), columns, &mut l.rows));
+            }
+            Part::Page(page) => l.page(page, columns),
+        }
+    }
+    if b.busy {
+        l.rows.push(cells("...", DIM).collect());
+    }
+    l.rows.iter_mut().for_each(|r| r.truncate(columns));
+    l
+}
+
+/// Row and column of the cursor follow the rows.
+fn typing(t: &Transcript, columns: usize) -> Laid {
+    if t.starting {
+        return Laid { rows: Vec::new(), focus: None, cursor: None };
+    }
+    let mut row: Row = cells(&t.folder, DIM).chain(cells(" ", DIM)).collect();
+    let cursor = row.len() + t.cursor;
+    row.extend(cells(&t.typing, BRIGHT).chain(cells(&t.hint, DIM)));
+    let mut rows: Vec<Row> = row.chunks(columns).map(Row::from).collect();
+    rows.resize((cursor / columns + 1).max(rows.len()), Row::new());
+    Laid { rows, focus: None, cursor: Some((cursor / columns, cursor % columns)) }
+}
+
+/// What is in sight.
+fn lay_out(t: &Transcript, columns: usize, height: usize) -> (Vec<Row>, Option<(usize, usize)>) {
+    let last = typing(t, columns);
+    // From the end: only what may be in sight.
+    let mut laid = vec![last];
+    let mut all = laid[0].rows.len();
+    let mut focus: Option<Range<usize>> = None;
+    let mut needed = t.back + 2 * height;
+    for (n, b) in t.blocks.iter().enumerate().rev() {
+        if all >= needed && (focus.is_some() || t.focus.is_none_or(|f| n < f.block)) {
+            break;
+        }
+        let place = |f: Place| (f.part, f.choice);
+        let l = block(b, t.focus.filter(|f| f.block == n).map(place), columns);
+        all += l.rows.len();
+        if let Some(f) = &l.focus {
+            // Counted from the end.
+            focus = Some(all - f.end..all - f.start);
+            needed = needed.max(all + height);
+        }
+        laid.push(l);
+    }
+    let mut up = t.back;
+    if let Some(f) = focus {
+        let above = height.saturating_sub(f.len()).min(1);
+        up = up.min(f.start).max((f.end + above).saturating_sub(height));
+    }
+    let up = up.min(all.saturating_sub(height));
+    let (end, mut rows, mut cursor, mut writing) = (all - up, Vec::new(), None, None);
+    let start = end.saturating_sub(height);
+    let mut at = 0;
+    for l in laid.into_iter().rev() {
+        let is_line = at + l.rows.len() == all && l.focus.is_none();
+        if let Some((row, column)) = l.cursor {
+            let place = (at + row >= start && at + row < end).then(|| (at + row - start, column));
+            if is_line { cursor = place } else { writing = place }
+        }
+        for row in l.rows {
+            if (start..end).contains(&at) {
+                rows.push(row);
+            }
+            at += 1;
+        }
+    }
+    (rows, writing.or(cursor.filter(|_| t.focus.is_none())))
+}
+
+/// One terminal.
+#[derive(Default)]
+pub struct View {
+    size: (usize, usize),
+    shown: Vec<Row>,
+    begun: bool,
+}
+
+impl View {
+    /// `None`: nothing changed.
+    pub fn show(&mut self, t: &Transcript, size: (usize, usize)) -> Option<String> {
+        let (columns, height) = (size.0.max(1), size.1.max(1));
+        let (rows, cursor) = lay_out(t, columns, height);
+        let mut out = String::new();
+        if !self.begun || self.size != size {
+            out += if self.begun { "\x1b[0m\x1b[2J" } else { ENTER };
+            (self.begun, self.size) = (true, size);
+            self.shown = vec![Row::new(); height];
+        }
+        out += "\x1b[?25l";
+        for y in 0..height {
+            let row = rows.get(y).cloned().unwrap_or_default();
+            if self.shown[y] == row {
+                continue;
+            }
+            let _ = write!(out, "\x1b[{};1H\x1b[0m", y + 1);
+            let mut look = PLAIN;
+            for (c, new) in &row {
+                if *new != look {
+                    look = *new;
+                    out += match look.0 {
+                        Ink::Shade | Ink::Dim => "\x1b[0;2m",
+                        Ink::Normal => "\x1b[0m",
+                        Ink::Bright => "\x1b[0;1m",
+                    };
+                    if look.1 {
+                        out += "\x1b[7m";
+                    }
+                }
+                out.push(*c);
+            }
+            // In the last column there is nothing left to clear, and the cursor still stands on the last letter.
+            out += if row.len() < columns { "\x1b[0m\x1b[K" } else { "\x1b[0m" };
+            self.shown[y] = row;
+        }
+        if let Some((row, column)) = cursor {
+            let _ = write!(out, "\x1b[{};{}H\x1b[?25h", row + 1, column + 1);
+        }
+        Some(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use luneo_beam_home::{Icon, Item, Span};
+
+    fn text(t: &Transcript, size: (usize, usize)) -> Vec<String> {
+        let (rows, _) = lay_out(t, size.0, size.1);
+        assert!(rows.len() <= size.1 && rows.iter().all(|r| r.len() <= size.0));
+        rows.iter().map(|r| r.iter().map(|c| c.0).collect::<String>().trim_end().into()).collect()
+    }
+
+    fn line(text: &str) -> Line {
+        vec![Span { ink: Ink::Normal, text: text.into() }]
+    }
+
+    fn sample() -> Transcript {
+        let item = |n: &str| Item { name: n.into(), note: "2 KB".into(), icon: Icon::File, picture: None };
+        let blocks = vec![
+            Block { folder: "/".into(), typed: Some("ls".into()), parts: vec![Part::Items { items: vec![item("a"), item("bb"), item("c")], large: false }], busy: false },
+            Block { folder: "/".into(), typed: Some("volume".into()), parts: vec![Part::Slider { name: "volume".into(), value: 50, min: 0, max: 100 }], busy: false },
+            Block { folder: "/".into(), typed: Some("cat a".into()), parts: vec![Part::Text((0..30).map(|i| line(&format!("line {i}"))).collect())], busy: true },
+        ];
+        Transcript { blocks, folder: "/".into(), typing: "echo".into(), cursor: 4, ..Transcript::default() }
+    }
+
+    #[test]
+    fn the_end_is_in_sight() {
+        let mut t = sample();
+        assert_eq!(text(&t, (20, 4)), ["line 28", "line 29", "...", "/ echo"]);
+        assert_eq!(lay_out(&t, 20, 4).1, Some((3, 6)));
+        t.back = 2;
+        assert_eq!(text(&t, (20, 4)), ["line 26", "line 27", "line 28", "line 29"]);
+        t.back = 1000;
+        assert_eq!(text(&t, (20, 5)), ["/ ls", "a 2 KB   bb 2 KB", "c 2 KB", "/ volume", "volume [##########--"]);
+        assert_eq!(text(&t, (60, 5))[3], "volume [##########----------] 50");
+        // Whatever has the focus is in sight.
+        (t.back, t.focus) = (0, Some(Place { block: 0, part: 0, choice: 2 }));
+        let rows = lay_out(&t, 20, 4).0;
+        assert!(rows.iter().any(|r| r.first().is_some_and(|c| *c == ('c', (Ink::Normal, true)))));
+        for width in 1..90 {
+            for height in 1..12 {
+                text(&t, (width, height));
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_of_a_file_is_an_order() {
+        let mut t = Transcript::default();
+        t.blocks.push(Block { parts: vec![Part::Text(vec![line("a\u{1b}[2Jb\u{9b}c\u{202e}d漢\u{301}")])], ..Block::default() });
+        assert_eq!(text(&t, (40, 9))[0], "a?[2Jb?c?d??");
+    }
+
+    #[test]
+    fn only_what_changed() {
+        let mut t = sample();
+        let mut v = View::default();
+        assert!(v.show(&t, (40, 10)).unwrap().starts_with(ENTER));
+        t.typing.push('x');
+        t.cursor += 1;
+        let out = v.show(&t, (40, 10)).unwrap();
+        assert!(out.contains("echox") && !out.contains("line") && out.len() < 100, "{out:?}");
+        assert!(v.show(&t, (41, 10)).unwrap().contains("line 29"));
+    }
+}

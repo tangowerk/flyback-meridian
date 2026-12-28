@@ -611,7 +611,7 @@ impl Shell {
     }
 
     /// A text is open and has the keys, or the question whether to save it.
-    fn is_writing(&self) -> bool {
+    pub fn is_writing(&self) -> bool {
         self.port.borrow().page.is_some()
     }
 

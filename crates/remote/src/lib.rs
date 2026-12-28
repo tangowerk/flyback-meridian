@@ -1,0 +1,317 @@
+//! SSH for the one shell: a terminal shows its transcript and gives it keys, and a single line gets its words back as text. Who may
+//! come in is decided at the device (`Door`). Nothing here waits, and nothing knows of sockets: whoever has them is a `Wire`.
+//!
+//! By hand on a PC: `cargo run -p luneo-beam-remote --example serve`.
+#![no_std]
+#![forbid(unsafe_code)]
+extern crate alloc;
+
+mod keys;
+mod line;
+mod store;
+mod terminal;
+mod view;
+
+use alloc::{format, string::{String, ToString}, vec::Vec};
+use line::{Line, Wants};
+use luneo_beam_home::{Door, World};
+use luneo_beam_shell::{Key, Shell};
+use store::Store;
+use terminal::Decoder;
+use view::View;
+
+pub use store::{FOLDER, HOST};
+
+/// The usual one for SSH.
+pub const PORT: u16 = 22;
+/// Connections at once: a terminal, a command beside it, and one more that comes instead.
+pub const LINES: usize = 4;
+/// So long to come in.
+const LATE_US: u64 = 30_000_000;
+/// Least time between two pictures of the transcript.
+const PICTURE_US: u64 = 25_000;
+
+/// A connection of the network, as it is right now.
+pub trait Wire {
+    /// Somebody is connected, or was and there is still something to read.
+    fn is_open(&self) -> bool;
+    /// Who, for people.
+    fn from(&self) -> String;
+    /// Waits for the next one, or doesn't.
+    fn listen(&mut self, on: bool);
+    /// Gives what came; `take` tells how much of it is used up.
+    fn receive(&mut self, take: &mut dyn FnMut(&[u8]) -> usize);
+    /// How much of it went.
+    fn send(&mut self, bytes: &[u8]) -> usize;
+    /// No more will come.
+    fn has_ended(&self) -> bool;
+    fn close(&mut self);
+}
+
+/// The one terminal in which the shell is.
+struct Terminal {
+    line: usize,
+    decoder: Decoder,
+    view: View,
+    /// Version of the transcript and size of what is shown, and when that was.
+    shown: Option<(u32, (usize, usize))>,
+    at: u64,
+}
+
+#[derive(Default)]
+pub struct Remote {
+    store: Store,
+    lines: [Option<Line>; LINES],
+    /// Those who still have to say something, and then go.
+    leaving: [bool; LINES],
+    terminal: Option<Terminal>,
+    /// The connection whose line the shell runs.
+    command: Option<usize>,
+    /// The connection that waits for a person's yes.
+    asking: Option<usize>,
+    pub log: Vec<String>,
+}
+
+impl Remote {
+    /// Letters in a line and lines of the terminal, if there is one.
+    pub fn size(&self) -> Option<(usize, usize)> {
+        let t = self.terminal.as_ref()?;
+        self.lines[t.line].as_ref().map(|l| l.size)
+    }
+
+    /// Whether somebody works here right now.
+    pub fn is_here(&self) -> bool {
+        self.terminal.is_some() || self.command.is_some() || self.lines.iter().flatten().any(|l| l.who().is_some() && !matches!(l.wants, Wants::Nothing))
+    }
+
+    /// Between a connection and the network, once in every turn of the main loop.
+    pub fn wire(&mut self, i: usize, wire: &mut dyn Wire, door: &Door, clock: &dyn Fn() -> u64) {
+        let Some(host) = self.store.host.as_ref() else { return wire.listen(false) };
+        if !wire.is_open() {
+            if self.lines[i].is_some() {
+                self.gone(i, "hung up");
+            }
+            return wire.listen(door.is_open());
+        }
+        let now = clock();
+        let line = self.lines[i].get_or_insert_with(|| Line::new(wire.from(), now));
+        let mut fault = None;
+        wire.receive(&mut |bytes| match line.feed(bytes) {
+            Ok(n) => n,
+            Err(e) => {
+                fault = Some(e);
+                0
+            }
+        });
+        let result = match fault {
+            Some(e) => Err(e),
+            None => line.turn(host, door, clock),
+        };
+        while !line.output().is_empty() {
+            match wire.send(line.output()) {
+                0 => break,
+                n => line.sent(n),
+            }
+        }
+        let late = line.who().is_none() && now > line.began + LATE_US;
+        let over = matches!(result, Ok(false)) && wire.has_ended();
+        let why = match result {
+            Err(e) => Some(format!("{e:?}")),
+            _ if late => Some("too late".to_string()),
+            _ if over => Some("hung up".to_string()),
+            _ => None,
+        };
+        if let Some(why) = why {
+            self.gone(i, &why);
+            wire.close();
+        }
+    }
+
+    fn gone(&mut self, i: usize, why: &str) {
+        if let Some(line) = self.lines[i].take() {
+            let name = line.who().map_or("somebody unknown", |w| &w.name);
+            self.log.push(format!("ssh: {name} is gone: {why}"));
+        }
+        self.leaving[i] = false;
+    }
+
+    /// With the shell and the world, once in every turn. `world` is one of its own: what it is asked must not get in the way of what the
+    /// shell asks.
+    pub fn poll(&mut self, shell: &mut Shell, world: &mut dyn World, now: u64) {
+        self.store.poll(world, now);
+        self.log.append(&mut self.store.log);
+        self.ask(world.door());
+        self.newcomers(world.door());
+        self.command(shell, world.door());
+        self.terminal(shell, now);
+        let here = self.terminal.as_ref().and_then(|t| self.lines[t.line].as_ref()).and_then(|l| l.who()).map(|w| w.name.clone());
+        let door = world.door();
+        if door.here != here {
+            self.log.push(match &here {
+                Some(name) => format!("ssh: {name} is in the shell"),
+                None => "ssh: nobody is in the shell".to_string(),
+            });
+            door.here = here;
+        }
+        shell.set_apart(self.is_here());
+    }
+
+    /// Somebody that nobody knows waits for a yes.
+    fn ask(&mut self, door: &mut Door) {
+        let stranger = |l: &Line, door: &Door| l.who().filter(|w| door.finds(&w.key).is_none()).cloned();
+        if let Some(i) = self.asking {
+            let who = self.lines[i].as_ref().and_then(|l| stranger(l, door));
+            match (who, door.answer.take()) {
+                (Some(who), Some(true)) if door.pairing => {
+                    self.log.push(format!("ssh: {} may come in", who.name));
+                    door.known.push(who);
+                    (door.changed, door.off, door.asks) = (true, false, None);
+                    self.asking = None;
+                }
+                (Some(_), None) if door.pairing => (),
+                (who, _) => {
+                    // Said no, or nobody is there any more on one of both sides.
+                    if who.is_some() {
+                        self.dismiss(i, "Nobody at the device let this PC in.");
+                    }
+                    (door.asks, self.asking) = (None, None);
+                }
+            }
+            return;
+        }
+        door.answer = None;
+        if let Some((i, who)) = self.lines.iter().enumerate().filter(|(i, _)| !self.leaving[*i]).find_map(|(i, l)| Some((i, stranger(l.as_ref()?, door)?))) {
+            if door.pairing {
+                (door.asks, self.asking) = (Some(who), Some(i));
+                if let Some(line) = &mut self.lines[i] {
+                    line.complain(b"Somebody has to let this PC in, at the device.\r\n");
+                }
+            } else {
+                // Also those who were in and are forgotten now.
+                self.dismiss(i, "This PC isn't let in any more.");
+            }
+        }
+    }
+
+    fn dismiss(&mut self, i: usize, why: &str) {
+        let shown = self.terminal.as_ref().is_some_and(|t| t.line == i);
+        if shown {
+            self.terminal = None;
+        }
+        if let Some(line) = &mut self.lines[i] {
+            if shown {
+                line.say(view::LEAVE.as_bytes());
+            }
+            line.say(why.as_bytes());
+            line.say(b"\r\n");
+            line.end(1);
+        }
+        self.leaving[i] = true;
+    }
+
+    /// Takes the shell away from whoever has it.
+    fn newcomers(&mut self, door: &Door) {
+        for i in 0..LINES {
+            let Some(line) = &self.lines[i] else { continue };
+            let is_new = line.wants == Wants::Terminal && !line.is_ending() && self.terminal.as_ref().is_none_or(|t| t.line != i);
+            if self.leaving[i] || !is_new || line.who().is_none_or(|w| door.finds(&w.key).is_none()) {
+                continue;
+            }
+            if let Some(old) = self.terminal.take() {
+                let name = line.who().map_or(String::new(), |w| w.name.clone());
+                self.terminal = Some(old);
+                if let Some(old) = self.terminal.as_ref().map(|t| t.line) {
+                    self.dismiss(old, &format!("{name} works here now."));
+                }
+            }
+            self.terminal = Some(Terminal { line: i, decoder: Decoder::default(), view: View::default(), shown: None, at: 0 });
+        }
+    }
+
+    fn command(&mut self, shell: &mut Shell, door: &Door) {
+        if let Some(i) = self.command {
+            match self.lines[i].as_mut().filter(|l| matches!(l.wants, Wants::Command(_)) && !self.leaving[i]) {
+                None => {
+                    shell.hang_up();
+                    self.command = None;
+                }
+                Some(line) => {
+                    if line.input.contains(&3) {
+                        // Ctrl+C in a terminal (`ssh -t`).
+                        line.end(130);
+                        shell.hang_up();
+                        self.command = None;
+                        return;
+                    }
+                    line.input.clear();
+                    // It waits in the shell until the PC has taken what there is.
+                    if line.room() == 0 {
+                        return;
+                    }
+                    let heard = shell.hear();
+                    line.say(&heard.out);
+                    line.complain(&heard.errors);
+                    if let Some(code) = heard.done {
+                        line.end(code as u32 & 0xFF);
+                        self.command = None;
+                    }
+                }
+            }
+            return;
+        }
+        for (i, line) in self.lines.iter_mut().enumerate() {
+            let Some(line) = line.as_mut().filter(|l| l.who().is_some_and(|w| door.finds(&w.key).is_some()) && !l.is_ending() && !self.leaving[i]) else { continue };
+            let Wants::Command(command) = &line.wants else { continue };
+            if shell.exec(command) {
+                self.command = Some(i);
+                return;
+            }
+            if shell.is_writing() {
+                line.complain(b"A text is open in the shell, it has to be closed first.\n");
+                line.end(1);
+            }
+        }
+    }
+
+    fn terminal(&mut self, shell: &mut Shell, now: u64) {
+        let Some(t) = &mut self.terminal else { return };
+        let Some(line) = self.lines[t.line].as_mut().filter(|l| l.wants == Wants::Terminal && !l.is_ending()) else {
+            self.terminal = None;
+            return;
+        };
+        let input = core::mem::take(&mut line.input);
+        let mut presses = t.decoder.feed(&input, now);
+        presses.extend(t.decoder.time(now));
+        let mut leaves = false;
+        for p in presses {
+            let on_line = !shell.is_writing() && shell.transcript().focus.is_none();
+            let typed = shell.transcript().typing.trim();
+            match p.key {
+                Key::Ctrl('d') if on_line && typed.is_empty() => leaves = true,
+                Key::Enter if on_line && matches!(typed, "exit" | "logout") => {
+                    shell.press_key(Key::End, false, false);
+                    shell.press_key(Key::Ctrl('u'), false, true);
+                    leaves = true;
+                }
+                _ => shell.press_key(p.key, p.shift, p.ctrl),
+            }
+            if leaves {
+                break;
+            }
+        }
+        if leaves {
+            line.say(view::LEAVE.as_bytes());
+            line.end(0);
+            self.terminal = None;
+            return;
+        }
+        let new = Some((shell.transcript().version, line.size));
+        // One picture at a time is on its way.
+        if t.shown != new && now >= t.at + PICTURE_US && line.is_quiet()
+            && let Some(picture) = t.view.show(shell.transcript(), line.size)
+        {
+            line.say(picture.as_bytes());
+            (t.shown, t.at) = (new, now);
+        }
+    }
+}
