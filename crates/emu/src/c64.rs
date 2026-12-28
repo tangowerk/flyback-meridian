@@ -224,6 +224,12 @@ impl Machine for C64 {
             self.core.tick();
         }
         self.core.sync_drives();
+        if self.rate == 0 && self.stage != Stage::Over {
+            // The caller runs fast without sound. The SID is only computed when somebody asks for it, and then all that was left
+            // out: seconds of it would hold up the first picture of the game.
+            let now = self.core.cpu.cycles;
+            self.core.bus.sid.clock_to(now);
+        }
         if self.rate > 0 {
             let (middle, side) = self.core.take_audio_stereo();
             let sample = |v: f32| (v * 32767.0) as i16;
