@@ -277,6 +277,10 @@ def shows_shell(qmp_path, name):
 def switch_modes(qmp_path, wait, port):
     """Every mode, the first one again at the end: the picture has the new size and arrives whole."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    # F10: pictures from the network, please. It ends the start screen, too.
+    time.sleep(1)
+    keys.press("127.0.0.1", "=43", port=port)
+    time.sleep(1)
     for mode, width, height in (("576p50", 720, 576), ("720p50", 1280, 720), ("720p60", 1280, 720), ("240p60", 720, 240),
                                 ("576i50", 720, 576), ("240p60-256", 256, 240), ("480p60", 720, 480)):
         sent = ROOT / f"target/sent-{mode}.ppm"
@@ -1107,7 +1111,7 @@ def shell(again, qmp_path, wait, port):
     time.sleep(1)
     # As on a PC, from anywhere; the game keeps its state.
     press("=4c+e0+e2")
-    assert wait("restart by Ctrl+Alt+Del") and wait("luneo-beam 0", 2, timeout=20), "no restart"
+    assert wait("restart by Ctrl+Alt+Del") and wait("card: all written") and wait("luneo-beam 0", 2, timeout=20), "no restart"
 
 
 def test_shell():
@@ -1216,7 +1220,7 @@ def test_pictures():
 
 
 def test_modes():
-    log = run("modes", "normal", "ready", switch_modes)
+    log = run("modes", "keys", "ready", switch_modes)
     assert "PANIC" not in log and "EXCEPTION" not in log
     assert re.findall(r"^mode (\S+) after", log, re.M) == ["576p50", "720p50", "720p60", "240p60", "576i50", "240p60-256", "480p60"]
 

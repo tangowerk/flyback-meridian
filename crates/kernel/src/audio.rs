@@ -5,7 +5,7 @@
 
 use crate::{PERIPHERALS, clock, display, global::Global, mmu, println, time};
 use core::ptr::{read_volatile, write_volatile};
-use luneo_beam_intro::{Music, VOICES};
+use luneo_beam_intro::{Music, Sound, Spectrum};
 use luneo_beam_menu::{Player, Tone};
 use luneo_beam_proto::{self as proto, AudioBuffer, AudioReport, Modulator, Sample, OVERSAMPLING, PWM_RANGE};
 
@@ -63,6 +63,7 @@ struct Block([u32; 8]);
 static SHARED: Global<Shared> = Global::new(Shared { ring: [[[0; 2]; OVERSAMPLING]; RING], block: Block([0; 8]) });
 static BUFFER: Global<AudioBuffer<16384>> = Global::new(AudioBuffer::new());
 static TUNE: Global<Music> = Global::new(Music::new());
+static SPECTRUM: Global<Spectrum> = Global::new(Spectrum::new());
 
 /// The music comes slowly (2 s) and goes fast (20 ms), of 1 << 16 per sample.
 const FADE_IN: i32 = 1;
@@ -75,6 +76,7 @@ pub struct Audio {
     ring: &'static mut [Pulses; RING],
     modulator: Modulator,
     tune: &'static mut Music,
+    spectrum: &'static mut Spectrum,
     music: bool,
     /// Of the music, up to FULL.
     volume: i32,
@@ -97,7 +99,7 @@ impl Audio {
     /// Once.
     pub unsafe fn new() -> Self {
         // SAFETY: the caller calls once.
-        let (shared, buffer, tune) = unsafe { (SHARED.get(), BUFFER.get(), TUNE.get()) };
+        let (shared, buffer, tune, spectrum) = unsafe { (SHARED.get(), BUFFER.get(), TUNE.get(), SPECTRUM.get()) };
         let hardware = display::port().is_some();
         // Slowly from zero to the middle, as a step would crack.
         for (i, pulses) in shared.ring.iter_mut().enumerate() {
@@ -113,6 +115,7 @@ impl Audio {
             ring: &mut shared.ring,
             modulator: Modulator::default(),
             tune,
+            spectrum,
             music: false,
             volume: 0,
             gain: FULL,
@@ -174,9 +177,9 @@ impl Audio {
         self.music = on;
     }
 
-    /// Of the music's voices.
-    pub fn levels(&self) -> [u8; VOICES] {
-        if self.volume > 0 { self.tune.levels() } else { [0; VOICES] }
+    /// What the music does now. Once per picture.
+    pub fn look(&mut self) -> Sound {
+        if self.volume > 0 { Sound { levels: self.tune.levels(), bars: self.spectrum.look() } } else { Sound::default() }
     }
 
     /// In percent. The ear hears powers: half of it is a quarter of the amplitude.
@@ -207,8 +210,9 @@ impl Audio {
         if self.volume == 0 {
             return received;
         }
-        let music = self.tune.sample();
-        core::array::from_fn(|i| received[i].saturating_add(((music[i] as i32 * (self.volume >> 1)) >> 15) as i16))
+        let music = self.tune.sample().map(|s| ((s as i32 * (self.volume >> 1)) >> 15) as i16);
+        self.spectrum.push(music);
+        core::array::from_fn(|i| received[i].saturating_add(music[i]))
     }
 
     /// Follows the output and fills the ring. Call often.

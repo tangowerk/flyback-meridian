@@ -4,7 +4,7 @@ use crate::{audio::Audio, card, display::Display, mailbox, picture::Picture, pri
 use alloc::{format, string::String};
 use core::fmt;
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
-use luneo_beam_intro::Scene;
+use luneo_beam_intro::{Scene, Sound};
 use luneo_beam_proto::{Mode, PORT, VERSION, dither};
 use smoltcp::wire::Ipv4Address;
 
@@ -25,6 +25,8 @@ pub struct Status {
     first: Option<u32>,
     /// The page being drawn: page, next line, frame, and the mode it is for.
     drawing: Option<(usize, usize, u32, Mode)>,
+    /// What the music did when it was begun.
+    sound: Sound,
     /// Drawn since `take_frames`.
     frames: u32,
     last_sender: Option<Ipv4Address>,
@@ -49,7 +51,7 @@ pub fn when(seconds: u64) -> String {
 
 impl Status {
     pub fn new() -> Self {
-        Self { from: 0, first: None, drawing: None, frames: 0, last_sender: None, other: None, build: card::build().ok() }
+        Self { from: 0, first: None, drawing: None, sound: Sound::default(), frames: 0, last_sender: None, other: None, build: card::build().ok() }
     }
 
     /// When the kernel on the card was built.
@@ -134,16 +136,19 @@ impl Status {
             audio.music(true);
         }
         self.drawing = display.free_page().map(|page| (page, 0, seq, display.mode()));
+        if self.drawing.is_some() {
+            self.sound = audio.look();
+        }
     }
 
     /// Call in every turn of the main loop: draws the next lines.
-    pub fn poll(&mut self, display: &mut Display, picture: &mut Picture, audio: &Audio) {
+    pub fn poll(&mut self, display: &mut Display, picture: &mut Picture) {
         let (width, height, mode) = (display.fb.width, display.fb.height, display.mode());
         // The menu may have changed the mode since: the page is another one then, perhaps a smaller.
         self.drawing.take_if(|d| d.3 != mode);
         let Some((page, first, frame, _)) = self.drawing else { return };
         let lines = LINES.min(height - first);
-        let scene = Scene::new((width, height), frame, frame.wrapping_sub(self.first.unwrap_or(frame)), audio.levels());
+        let scene = Scene::new((width, height), frame, frame.wrapping_sub(self.first.unwrap_or(frame)), self.sound);
         for y in first..first + lines {
             let line = display.fb.line(page, y);
             scene.draw(y, core::iter::once(&mut *line));

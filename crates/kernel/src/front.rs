@@ -1,13 +1,12 @@
-//! The shell on the screen and at the keys, whenever neither a game nor a sender has them. Before it comes the start screen, and
-//! after a long time without a key again: a tube doesn't like the same letters for hours.
+//! The shell on the screen and at the keys, whenever neither a game nor a sender has them. Before it comes the start screen, until
+//! somebody presses a key, and after a long time without one again: a tube doesn't like the same letters for hours.
 
 use crate::{audio::Audio, card::Shelf, display::Display, home::Home, osd::{Keys, Mouse, Osd}, picture::Picture, post::{Facts, Post}, println, status::Status, time};
 use luneo_beam_home::World;
 use luneo_beam_menu::Button;
 use luneo_beam_shell::{Button as shell, Layout, Shell};
 
-/// How long the start screen is there if nobody presses a key.
-const INTRO_US: u64 = 10_000_000;
+/// So long without a key, and the start screen comes back.
 const IDLE_US: u64 = 600_000_000;
 /// The pointer of a mouse goes when it isn't moved.
 const POINTER_US: u64 = 4_000_000;
@@ -77,7 +76,7 @@ impl Front {
             }
         }
         let idle = now - self.used;
-        self.started |= picture.playing || idle > INTRO_US;
+        self.started |= picture.playing;
         self.awake = self.started && (idle < IDLE_US || self.shell.is_busy());
 
         // Also while it isn't seen: it may be at work, and has to notice what the game does.

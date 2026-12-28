@@ -356,6 +356,21 @@ impl Shelf {
         }
     }
 
+    /// Nothing is left half done on the card: before a restart. The watchdog ends it if the card hangs.
+    pub fn sync(&mut self) {
+        self.finish();
+        if let Some(tree) = self.tree.as_mut().filter(|t| t.is_changing()) {
+            tree.finish();
+        }
+        let end = time::micros() + 1_000_000;
+        while self.tree.as_ref().is_some_and(|t| t.is_untidy()) && time::micros() < end {
+            if self.tree(User::Tidy, |t| t.tidy()).is_ready() {
+                break;
+            }
+        }
+        println!("card: {}", if self.saves.is_empty() && !self.tree.as_ref().is_some_and(|t| t.is_changing() || t.is_untidy()) { "all written" } else { "not all written" });
+    }
+
     /// Finds or makes room for a file, which takes some 10 ms to some 100 ms.
     pub fn room(&mut self, folder: &'static str, name: &str, blocks: usize) -> Result<&Room, Error> {
         let known = |rooms: &Vec<(String, u32, Room)>| rooms.iter().position(|(n, start, room)| n == name && *start == sd::starts() && room.blocks() >= blocks);

@@ -5,11 +5,21 @@
 
 mod module;
 mod scene;
+mod spectrum;
 mod tune;
 
 pub use module::Module;
-pub use scene::Scene;
+pub use scene::{Scene, Sound};
+pub use spectrum::{BARS, Bar, Spectrum};
 pub use tune::{Tune, VOICES};
+
+/// Every major version has a name, all of them from the Hitchhiker's Guide to the Galaxy.
+const NAMES: [&str; 8] = ["Marvin", "Trillian", "Zaphod", "Ford", "Slartibartfast", "Deep Thought", "Agrajag", "Eddie"];
+
+/// The name of this version.
+pub fn release() -> &'static str {
+    env!("CARGO_PKG_VERSION_MAJOR").parse().ok().and_then(|n: usize| NAMES.get(n)).copied().unwrap_or("Mostly Harmless")
+}
 
 /// What plays: a song given at build time (build.rs), otherwise the own tune.
 #[cfg(not(song))]

@@ -2,6 +2,9 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
+extern crate alloc;
+
+mod name;
 mod hid;
 mod keys;
 mod pad;
@@ -10,6 +13,7 @@ mod reader;
 mod typed;
 mod xbox;
 
+pub use name::{full_name, text};
 pub use hid::is_boot_keyboard;
 pub use keys::{Decoder, Key, PadKey};
 pub use pad::{Buttons, Look, PLAYERS, Pad, Players, Stick};

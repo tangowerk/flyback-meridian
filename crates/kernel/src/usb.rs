@@ -6,12 +6,15 @@
 
 use crate::xhci::{BUFFER, Endpoint, Error, FULL, HIGH, Listener, PIPES, Place, SLOTS, Slot, Xhci};
 use crate::{osd::Keys, pcie, println, time};
+use alloc::string::String;
 use core::fmt;
 use luneo_beam_usb::{Decoder, Interface, Kind, Message, Path, Protocol, Reader, has_interface, interfaces, is_boot_keyboard};
 
 const DEVICE: u8 = 1;
 const CONFIGURATION: u8 = 2;
 const REPORT: u8 = 0x22;
+const STRING: u8 = 3;
+const ENGLISH: u16 = 0x0409;
 const HUB_CLASS: u8 = 9;
 const HUB_DESCRIPTOR: u8 = 0x29;
 
@@ -63,6 +66,8 @@ struct Device {
     slot: u8,
     /// Vendor and product
     id: (u16, u16),
+    /// Of a device with keys: what it calls itself.
+    name: String,
     /// The key sources by the endpoint they send from.
     keys: [Option<(usize, Protocol, Decoder)>; INTERFACES],
     controllers: [Option<Controller>; 2],
@@ -112,7 +117,7 @@ impl Devices<'_> {
 
     /// The diagnostics name the first device with keys.
     fn name(&self) {
-        self.keys.set_device(self.list.iter().flatten().find(|d| d.keys.iter().any(Option::is_some)).map(|d| d.id));
+        self.keys.set_device(self.list.iter().flatten().find(|d| d.keys.iter().any(Option::is_some)).map(|d| (d.id, d.name.as_str())));
     }
 }
 
@@ -439,7 +444,7 @@ impl Tree<'_> {
         usb.open(slot, place, &endpoints[..count]).await?;
         usb.control(slot, setup(SET_CONFIGURATION, start[5] as u16, 0, 0), &mut []).await?;
 
-        let mut device = Device { slot: slot.id, id, keys: [None; INTERFACES], controllers: [const { None }; 2], others: 0, unknown: 0, stopped: false };
+        let mut device = Device { slot: slot.id, id, name: String::new(), keys: [None; INTERFACES], controllers: [const { None }; 2], others: 0, unknown: 0, stopped: false };
         let mut asked = [(0, 0); INTERFACES];
         for (i, this) in found.into_iter().flatten().enumerate() {
             let Interface { number, kind, input, output } = this;
@@ -466,6 +471,10 @@ impl Tree<'_> {
                 device.keys[i] = Some((index, protocol, Decoder::default()));
             }
         }
+        if device.keys.iter().any(Option::is_some) {
+            device.name = self.name(slot, about[14], about[15]).await?;
+            println!("usb: slot {}: calls itself {:?}", slot.id, device.name);
+        }
         // First known, then heard. From now on it also gets its messages.
         self.usb.listener.add(device);
         for (index, len) in asked.into_iter().filter(|a| a.1 > 0) {
@@ -475,6 +484,19 @@ impl Tree<'_> {
             self.usb.try_control(slot, setup(XBOX_360_ASK, 0x100, 0, 20), &mut [0; 20]).await?;
         }
         Ok(Child::Device(slot.id))
+    }
+
+    /// Maker and product in words, by the numbers of the texts.
+    async fn name(&mut self, slot: &mut Slot, maker: u8, product: u8) -> Result<String, Error> {
+        let mut names = [String::new(), String::new()];
+        for (name, number) in names.iter_mut().zip([maker, product]).filter(|(_, number)| *number > 0) {
+            let mut text = [0; 255];
+            if self.usb.try_control(slot, setup(GET_DESCRIPTOR, (STRING as u16) << 8 | number as u16, ENGLISH, 255), &mut text).await? {
+                *name = luneo_beam_usb::text(&text);
+            }
+        }
+        let [maker, product] = names;
+        Ok(luneo_beam_usb::full_name(&maker, &product))
     }
 
     /// Reads the report descriptor of an interface into `buffer`, as far as it is of use, and returns its length. A keyboard

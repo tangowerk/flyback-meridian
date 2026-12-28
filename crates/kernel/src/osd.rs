@@ -4,8 +4,8 @@ use crate::play::{Event, Play};
 use crate::world::{Beam, Turn};
 use crate::{audio::Audio, card::{self, Shelf}, date, display::Display, picture::Picture, println, restart, scart, time};
 use crate::v3d::{Gpu, Progress};
-use alloc::vec::Vec;
-use core::cell::Cell;
+use alloc::{string::{String, ToString}, vec::Vec};
+use core::cell::{Cell, RefCell};
 use core::fmt::Write;
 use luneo_beam_gpu::{demo, plain};
 use luneo_beam_games::Name;
@@ -40,6 +40,8 @@ pub struct Keys {
     players: Cell<Players>,
     typed: Cell<Typed>,
     device: Cell<Option<(u16, u16)>>,
+    /// What it calls itself.
+    name: RefCell<String>,
     /// The keys belong to a game, but for a few.
     game: Cell<bool>,
     /// The keys belong to the shell, but for a few.
@@ -56,7 +58,7 @@ pub struct Keys {
 impl Keys {
     pub const fn new() -> Self {
         Self {
-            waiting: Cell::new([None; WAITING]), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None), game: Cell::new(false), shell: Cell::new(false), mouse: Cell::new(Mouse { x: 0, y: 0, wheel: 0 }), reset: Cell::new(false),
+            waiting: Cell::new([None; WAITING]), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None), name: RefCell::new(String::new()), game: Cell::new(false), shell: Cell::new(false), mouse: Cell::new(Mouse { x: 0, y: 0, wheel: 0 }), reset: Cell::new(false),
             #[cfg(feature = "test-keys")]
             points: Cell::new(false),
             #[cfg(feature = "test-keys")]
@@ -143,9 +145,15 @@ impl Keys {
         change(&self.players, |players| players.unplug(player, |key, down| self.push(key, down)));
     }
 
-    /// Vendor and product of the remote or keyboard.
-    pub fn set_device(&self, id: Option<(u16, u16)>) {
-        self.device.set(id);
+    /// Vendor and product of the remote or keyboard, and what it calls itself.
+    pub fn set_device(&self, device: Option<((u16, u16), &str)>) {
+        self.device.set(device.map(|(id, _)| id));
+        *self.name.borrow_mut() = device.map_or(String::new(), |(_, name)| name.to_string());
+    }
+
+    /// Empty: it doesn't say.
+    pub fn device_name(&self) -> String {
+        self.name.borrow().clone()
     }
 
     pub fn device(&self) -> Option<(u16, u16)> {
@@ -451,7 +459,8 @@ impl Osd {
         match self.later.take() {
             Some(Action::Restart) => {
                 audio.silence();
-                shelf.finish();
+                shelf.sync();
+                crate::uart::flush();
                 restart::restart()
             }
             Some(Action::LoadState(n)) => {

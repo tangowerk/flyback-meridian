@@ -1,4 +1,5 @@
 =VERSION 0.1.0
+="MARVIN"
 *Beam, a system of its own
  with a shell that has a
  language for scripts
@@ -16,4 +17,5 @@
 *F10 or receive: a screen
  for a PC in the network
 *One second less to boot
-*This intro, too
+*This intro, too: its bars
+ show what you hear

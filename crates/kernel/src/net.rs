@@ -201,7 +201,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                 status.vsync(vsync.seq, &display, &mut audio);
             }
         }
-        status.poll(&mut display, &mut picture, &audio);
+        status.poll(&mut display, &mut picture);
         if osd.wants_report() && turn >= next_report {
             next_report = turn + REPORT_US;
             let sending = sender.is_some().then(|| status.last_sender()).flatten();

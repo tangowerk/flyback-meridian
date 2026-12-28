@@ -1,14 +1,24 @@
 //! Renders the start screen to `DIR/WIDTHxHEIGHT-FRAME.ppm` and the music to `DIR/tune.wav`: render DIR
-use luneo_beam_intro::{Music, Scene};
+use luneo_beam_intro::{Music, Scene, Sound, Spectrum};
 
 fn main() -> std::io::Result<()> {
     let dir = std::env::args().nth(1).expect("render DIR");
     let start = std::time::Instant::now();
     let mut count = 0;
+    // The bars at a few moments of the music.
+    let (mut tune, mut spectrum) = (Box::new(Music::new()), Box::new(Spectrum::new()));
+    tune.restart();
+    let sounds: Vec<Sound> = (0..1400)
+        .map(|_| {
+            (0..960).for_each(|_| spectrum.push(tune.sample()));
+            Sound { levels: tune.levels(), bars: spectrum.look() }
+        })
+        .collect();
+    println!("1400 frames of sound in {} ms", start.elapsed().as_millis());
     for (width, height) in [(720, 576), (256, 240), (1280, 720)] {
         for frame in [10, 35, 60, 90, 200, 285, 700, 1310] {
             let mut pixels = vec![0u32; width * height];
-            Scene::new((width, height), frame, frame, [200, 100, 200, 0]).draw(0, pixels.chunks_mut(width));
+            Scene::new((width, height), frame, frame, sounds[frame as usize]).draw(0, pixels.chunks_mut(width));
             let mut file = format!("P6\n{width} {height}\n255\n").into_bytes();
             file.extend(pixels.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
             std::fs::write(format!("{dir}/{width}x{height}-{frame}.ppm"), file)?;

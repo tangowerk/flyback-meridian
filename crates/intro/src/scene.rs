@@ -3,7 +3,7 @@
 //! Drawn in large pixels, about 320x240 to 384x288 on every screen. Moves in whole pixels, as anything else
 //! judders, and nothing bright stays in its place: the screen may stay for long, and tubes burn in.
 
-use crate::{VOICES, sine};
+use crate::{BARS, Bar, VOICES, sine};
 
 /// 8x8 pixels per character from the space to the tilde, the left pixel in the lowest bit. Public domain:
 /// github.com/dhepper/font8x8.
@@ -63,6 +63,14 @@ struct Star {
     color: u32,
 }
 
+/// What the music does now.
+#[derive(Clone, Copy, Default)]
+pub struct Sound {
+    /// How loud its voices are.
+    pub levels: [u8; VOICES],
+    pub bars: [Bar; BARS],
+}
+
 /// One frame.
 pub struct Scene {
     frame: u32,
@@ -71,6 +79,7 @@ pub struct Scene {
     /// The same without an end.
     since: u32,
     levels: [u8; VOICES],
+    bars: [Bar; BARS],
     /// Large pixels: size in real ones, and how many.
     scale: (usize, usize),
     width: i32,
@@ -90,15 +99,15 @@ fn hash(i: u32) -> u32 {
 }
 
 impl Scene {
-    /// `since`: frames since the screen came. `levels`: how loud the voices of the tune are now.
-    pub fn new((width, height): (usize, usize), frame: u32, since: u32, levels: [u8; VOICES]) -> Self {
+    /// `since`: frames since the screen came.
+    pub fn new((width, height): (usize, usize), frame: u32, since: u32, Sound { levels, bars }: Sound) -> Self {
         // Console modes have wide pixels, 720x240 narrow ones: about the same size on every screen.
         let scale = ((width / 320).max(1), (height / 240).max(1));
         let (width, height) = ((width / scale.0).min(MAX_WIDTH) as i32, (height / scale.1) as i32);
         // Room for multiples; the jump every 51 days at 60 Hz doesn't matter.
         let frame = frame % (1 << 28);
         let age = since.min(1 << 16) as i32;
-        let mut scene = Self { frame, age, since, levels, scale, width, top: (height - 240) / 2, stars: [Star::default(); STARS] };
+        let mut scene = Self { frame, age, since, levels, bars, scale, width, top: (height - 240) / 2, stars: [Star::default(); STARS] };
         for i in 0..STARS {
             scene.stars[i] = scene.star(i as u32);
         }
@@ -150,6 +159,7 @@ impl Scene {
         self.shooting_star().draw(y, line);
         self.moon(y, line);
         self.mountains(y, line);
+        self.bars(y, line);
         self.logo(y, line);
     }
 
@@ -170,27 +180,50 @@ impl Scene {
         Star { from: at(z + speed as i32), to: at(z), color: bright }
     }
 
-    /// Two rows, the near one lit from the front.
+    /// Far away; the music's bars are in front of them.
     fn mountains(&self, y: i32, line: &mut [u32]) {
         let above = self.horizon() - y;
         if above > 44 {
             return;
         }
         let grown = self.age.min(50);
-        for (row, high, way, fill, edge) in [(0, 40, self.frame / 24, 0x1A_0A38, 0x70_38B8), (1, 22, self.frame / 12, 0x0A_0418, 0xF0_40C0)] {
-            let height = |x: i32| {
-                let x = x as u32 + way;
-                let peak = |i: u32| 3 + (hash(i.wrapping_mul(2) + row) >> 20) as i32 % high;
-                (peak(x / 20) * (20 - x % 20) as i32 + peak(x / 20 + 1) * (x % 20) as i32) / 20 * grown / 50
+        let (fill, edge, way) = (0x1A_0A38, 0x70_38B8, self.frame / 24);
+        let height = |x: i32| {
+            let x = x as u32 + way;
+            let peak = |i: u32| 3 + (hash(i.wrapping_mul(2)) >> 20) as i32 % 40;
+            (peak(x / 20) * (20 - x % 20) as i32 + peak(x / 20 + 1) * (x % 20) as i32) / 20 * grown / 50
+        };
+        let mut before = height(0);
+        for (x, p) in line.iter_mut().enumerate() {
+            let next = height(x as i32 + 1);
+            if above <= before {
+                let steep = (next - before).abs().max(1);
+                *p = if above > before - steep { edge } else { mix(fill, edge, (above * 2 - before).max(0), before.max(1) * 5) };
+            }
+            before = next;
+        }
+    }
+
+    /// The music from the low to the high notes, in rows of lamps in front of the mountains. The floor mirrors them.
+    fn bars(&self, y: i32, line: &mut [u32]) {
+        const HIGH: i32 = 27;
+        let above = self.horizon() - 1 - y;
+        // One line in three is dark, but none of those that the floor shows.
+        if !(0..HIGH).contains(&above) || above % 3 == 2 {
+            return;
+        }
+        let lamp = above / 3;
+        let color = mix(0xD0_2090, 0xFF_E040, lamp, HIGH / 3 - 1);
+        let lamps = |level: u8| (level as i32 * (HIGH / 3) + 254) / 255;
+        for (i, bar) in self.bars.iter().enumerate() {
+            let edge = |i: usize| i as i32 * self.width / BARS as i32;
+            let color = match () {
+                _ if lamp < lamps(bar.now) => color,
+                _ if lamp + 1 == lamps(bar.peak) => mix(color, 0xFF_FFFF, 1, 2),
+                _ => continue,
             };
-            let mut before = height(0);
-            for (x, p) in line.iter_mut().enumerate() {
-                let next = height(x as i32 + 1);
-                if above <= before {
-                    let steep = (next - before).abs().max(1);
-                    *p = if above > before - steep { edge } else { mix(fill, edge, (above * 2 - before).max(0), before.max(1) * 5) };
-                }
-                before = next;
+            for x in edge(i) + 1..edge(i + 1) - 1 {
+                put(line, x, color);
             }
         }
     }
@@ -480,7 +513,7 @@ mod tests {
         for (width, height) in [(720, 480), (720, 576), (1280, 720), (256, 240), (384, 288), (720, 240), (1920, 1080), (100, 60), (639, 240)] {
             for frame in [0, 1, 77, 1000, 12_345, 1 << 31, u32::MAX] {
                 let mut pixels = vec![u32::MAX; width * height];
-                Scene::new((width, height), frame, frame, [255; VOICES]).draw(0, pixels.chunks_mut(width));
+                Scene::new((width, height), frame, frame, Sound { levels: [255; VOICES], bars: [Bar { now: 255, peak: 255 }; BARS] }).draw(0, pixels.chunks_mut(width));
                 assert!(pixels.iter().all(|&p| p <= 0xFF_FFFF));
             }
         }
@@ -490,6 +523,7 @@ mod tests {
     #[test]
     fn changes_fit() {
         assert_eq!(CHANGES.lines().next(), Some(concat!("=VERSION ", env!("CARGO_PKG_VERSION"))));
+        assert_eq!(CHANGES.lines().nth(1), Some(format!("=\"{}\"", crate::release().to_uppercase()).as_str()));
         for line in CHANGES.lines() {
             assert!(line.is_ascii() && line.starts_with(['=', '*', ' ']) && line.len() < COLUMNS, "{line}");
         }
@@ -498,7 +532,7 @@ mod tests {
     #[test]
     fn slices_join() {
         let (width, height) = (720, 576);
-        let scene = Scene::new((width, height), 500, 500, [100; VOICES]);
+        let scene = Scene::new((width, height), 500, 500, Sound { levels: [100; VOICES], bars: [Bar { now: 100, peak: 150 }; BARS] });
         let mut whole = vec![0; width * height];
         scene.draw(0, whole.chunks_mut(width));
         let mut parts = vec![0; width * height];
@@ -516,7 +550,7 @@ mod tests {
         let mut sum = vec![0; width * height];
         for &frame in &frames {
             let mut pixels = vec![0; width * height];
-            Scene::new((width, height), frame, frame, [0; VOICES]).draw(0, pixels.chunks_mut(width));
+            Scene::new((width, height), frame, frame, Sound::default()).draw(0, pixels.chunks_mut(width));
             for (sum, p) in sum.iter_mut().zip(pixels) {
                 *sum += p >> 8 & 255;
             }
