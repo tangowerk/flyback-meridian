@@ -5,6 +5,7 @@ use crate::folder::{ENTRY, Long};
 use crate::name::{Name, title};
 use core::cmp::Ordering;
 use embedded_sdmmc::{Block, BlockDevice};
+use luneo_beam_systems::System;
 
 /// Files in the list. The largest collections for one system have about 30000, and the order takes two bytes each.
 pub const FILES: usize = 32768;
@@ -15,56 +16,32 @@ const ROMS: usize = 32;
 /// Of a title: more never fits on a screen, in two lines.
 const LONGEST: usize = 100;
 const NONE: u16 = u16::MAX;
+/// Where there is none yet: the first, which is 0.
+const SYSTEM: System = System::ALL[0];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub enum System {
-    C64,
-}
-
-impl System {
-    pub const ALL: [Self; 1] = [Self::C64];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::C64 => "C64",
-        }
-    }
-
-    /// Below `games` and `roms`.
-    pub fn folder(self) -> &'static str {
-        match self {
-            Self::C64 => "c64",
-        }
-    }
-
-    fn kind(self, extension: &[u8]) -> Option<Kind> {
-        match self {
-            Self::C64 => [Kind::D64, Kind::Prg, Kind::Crt].into_iter().find(|k| extension.eq_ignore_ascii_case(k.name().as_bytes())),
-        }
-    }
-}
-
-/// What a game is stored as.
+/// What a game is stored as: one of its system's endings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-#[repr(u8)]
-pub enum Kind {
-    D64,
-    Prg,
-    Crt,
+pub struct Kind {
+    system: System,
+    ending: u8,
 }
 
 impl Kind {
+    /// All zero, see `Library`.
+    const FIRST: Self = Self { system: SYSTEM, ending: 0 };
+
+    pub fn new(system: System, extension: &[u8]) -> Option<Self> {
+        let ending = system.endings().iter().position(|e| extension.eq_ignore_ascii_case(e.name.as_bytes()))?;
+        Some(Self { system, ending: ending as u8 })
+    }
+
+    /// In capitals: "D64".
     pub fn name(self) -> &'static str {
-        match self {
-            Self::D64 => "D64",
-            Self::Prg => "PRG",
-            Self::Crt => "CRT",
-        }
+        self.system.endings()[self.ending as usize].name
     }
 
     fn is_disk(self) -> bool {
-        self == Self::D64
+        self.system.endings()[self.ending as usize].disk
     }
 }
 
@@ -216,15 +193,15 @@ impl Library {
         let nothing = Stored::new(0, 0);
         let text = Text { from: 0, len: 0 };
         Self {
-            files: [File { title: text, stored: nothing, folder: 0, number: 0, next: 0, kind: Kind::D64 }; FILES],
+            files: [File { title: text, stored: nothing, folder: 0, number: 0, next: 0, kind: Kind::FIRST }; FILES],
             file_count: 0,
             games: [0; FILES],
             game_count: 0,
             text: [0; TEXT],
             text_len: 0,
-            folders: [Folder { name: text, cluster: 0, role: Role::Systems, system: System::C64 }; FOLDERS],
+            folders: [Folder { name: text, cluster: 0, role: Role::Systems, system: SYSTEM }; FOLDERS],
             folder_count: 0,
-            roms: [RomFile { name: [0; 40], len: 0, system: System::C64, stored: nothing }; ROMS],
+            roms: [RomFile { name: [0; 40], len: 0, system: SYSTEM, stored: nothing }; ROMS],
             rom_count: 0,
             state: State::New,
             reading: 0,
@@ -338,12 +315,12 @@ impl Library {
     /// A list without a card, for tests and pictures: `names` like "folder/file.d64".
     pub fn fill<'a>(&mut self, names: impl Iterator<Item = &'a str>) {
         self.empty();
-        self.add_folder(&Name::EMPTY, 0, Role::Games, System::C64);
+        self.add_folder(&Name::EMPTY, 0, Role::Games, SYSTEM);
         for (i, path) in names.enumerate() {
             let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
             let known = (0..self.folder_count).find(|&f| self.text(self.folders[f].name) == folder);
             let folder = known.unwrap_or_else(|| {
-                self.add_folder(&Name::new(folder), i as u32 + 1, Role::Games, System::C64);
+                self.add_folder(&Name::new(folder), i as u32 + 1, Role::Games, SYSTEM);
                 self.folder_count - 1
             });
             self.add_game(folder, &Name::new(name), Stored::new(i as u32 + 2, 1));
@@ -369,7 +346,7 @@ impl Library {
             // The few ROMs first: a game needs them.
             for (name, role) in [("ROMS", Role::RomSystems), ("GAMES", Role::Systems)] {
                 if let Some(cluster) = files.find_folder(name)? {
-                    self.add_folder(&Name::EMPTY, cluster, role, System::C64);
+                    self.add_folder(&Name::EMPTY, cluster, role, SYSTEM);
                 }
             }
             if self.folder_count == 0 {
@@ -426,7 +403,7 @@ impl Library {
         let Folder { role, system, .. } = self.folders[self.at];
         match role {
             Role::Systems | Role::RomSystems if is_folder => {
-                if let Some(system) = System::ALL.into_iter().find(|s| s.folder().eq_ignore_ascii_case(name.as_str())) {
+                if let Some(system) = System::ALL.iter().copied().find(|s| s.folder().eq_ignore_ascii_case(name.as_str())) {
                     self.add_folder(&Name::EMPTY, stored.cluster, if role == Role::Systems { Role::Games } else { Role::Roms }, system);
                 }
             }
@@ -469,7 +446,7 @@ impl Library {
 
     fn add_game(&mut self, folder: usize, name: &Name, stored: Stored) {
         let (stem, extension) = name.split();
-        let Some(kind) = self.folders[folder].system.kind(extension) else { return };
+        let Some(kind) = Kind::new(self.folders[folder].system, extension) else { return };
         let (mut title, number) = title(stem, kind.is_disk());
         if title.bytes().is_empty() {
             // "Game/Disk 1.d64"
@@ -568,7 +545,7 @@ mod tests {
         let want = [("2 Balls", 1), ("apple", 1), ("Apple", 1), ("Blue Rock", 3), ("Blue Rock", 1), ("Blue Rock", 1), ("Twins", 2), ("zebra", 1)];
         assert_eq!(list(&l), want.map(|(t, n)| (t.to_string(), n)));
         let rock = l.get(3).unwrap().id;
-        assert_eq!((l.game(rock).unwrap().kind, l.game(rock).unwrap().folder, l.get(5).unwrap().folder), (Kind::D64, "", "more"));
+        assert_eq!((l.game(rock).unwrap().kind, l.game(rock).unwrap().folder, l.get(5).unwrap().folder), (Kind::new(System::C64, b"d64").unwrap(), "", "more"));
         // In the order of their numbers, not of their names on the card.
         assert_eq!(l.disks(rock).map(|d| d.stored.cluster).collect::<Vec<_>>(), [6, 3, 5]);
         assert_eq!(l.disks(l.get(6).unwrap().id).map(|d| d.stored.cluster).collect::<Vec<_>>(), [12, 11]);
@@ -624,7 +601,7 @@ mod tests {
     #[test]
     fn nothing_of_it_is_in_the_kernels_file() {
         // An enum whose first value isn't 0 or an Option could do that.
-        assert_eq!([State::New as u8, Kind::D64 as u8, System::C64 as u8, Role::Systems as u8], [0; 4]);
+        assert_eq!([State::New as u8, SYSTEM as u8, Kind::FIRST.system as u8, Kind::FIRST.ending, Role::Systems as u8], [0; 5]);
         assert!(vec![0u8; size_of::<Library>()].len() < 3 << 20);
     }
 }

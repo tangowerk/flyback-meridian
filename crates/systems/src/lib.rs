@@ -1,0 +1,185 @@
+//! The one list of systems. Whoever deals with games asks it, and nobody else knows a system by its name: the list of games
+//! (`crates/games`), the menu, the kernel. The machines themselves are in `crates/emu`.
+//!
+//! On the card a system has `games/FOLDER`, `roms/FOLDER` and `saves/NAME`, and while its game runs it is the folder `/FOLDER`.
+#![no_std]
+#![forbid(unsafe_code)]
+
+/// All there is to say about a system.
+pub struct About {
+    /// For people, and of the folder with the states: letters and digits, 8 at most. Never changed: the states would be lost.
+    pub name: &'static str,
+    /// Of its games, ROMs and of the running machine: the same, small.
+    pub folder: &'static str,
+    /// The files it can load. Never put in another order.
+    pub endings: &'static [Ending],
+    pub roms: &'static [Rom],
+}
+
+/// A kind of file, by its ending.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Ending {
+    /// In capitals.
+    pub name: &'static str,
+    /// Such files may be the disks of one game: "Name (Disk 2 of 3)".
+    pub disk: bool,
+}
+
+/// What a system needs besides the game. None of it is in this project: the user brings it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Rom {
+    /// For people, e.g. "KERNAL".
+    pub name: &'static str,
+    /// The names a file with it may have, the usual one first, in small letters.
+    pub files: &'static [&'static str],
+    pub size: usize,
+    /// Endings of the games that need it; empty: all.
+    pub only: &'static [&'static str],
+}
+
+impl Rom {
+    pub fn needed_by(&self, game: &str) -> bool {
+        self.only.is_empty() || self.only.iter().any(|e| has_ending(game, e))
+    }
+
+    /// Whether a file of this name can be it.
+    pub fn is_file(&self, name: &str) -> bool {
+        self.files.iter().any(|f| f.eq_ignore_ascii_case(name))
+    }
+
+    /// The name to tell people: a short one, the long ones are for those who have them already.
+    pub fn file(&self) -> &'static str {
+        self.files.iter().find(|n| n.ends_with(".rom")).or(self.files.first()).unwrap_or(&"")
+    }
+}
+
+macro_rules! systems {
+    ($($(#[$when:meta])* $system:ident: $about:expr;)*) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        #[repr(u8)]
+        pub enum System {
+            $($(#[$when])* $system,)*
+        }
+
+        impl System {
+            pub const ALL: &[System] = &[$($(#[$when])* System::$system,)*];
+
+            pub const fn about(self) -> &'static About {
+                match self {
+                    $($(#[$when])* System::$system => const { &$about },)*
+                }
+            }
+        }
+    };
+}
+
+systems! {
+    C64: About {
+        name: "C64",
+        folder: "c64",
+        endings: &[Ending { name: "D64", disk: true }, Ending { name: "PRG", disk: false }, Ending { name: "CRT", disk: false }],
+        // Usual names first (as the archives and VICE have them), then short ones that a card without long names can hold.
+        roms: &[
+            Rom { name: "BASIC", files: &["basic.901226-01.bin", "basic-901226-01.bin", "basic.rom", "basic.bin", "basic"], size: 0x2000, only: &[] },
+            Rom { name: "KERNAL", files: &["kernal.901227-03.bin", "kernal-901227-03.bin", "kernal.rom", "kernal.bin", "kernal"], size: 0x2000, only: &[] },
+            Rom {
+                name: "character set",
+                files: &["characters.901225-01.bin", "chargen-901225-01.bin", "chargen.rom", "chargen.bin", "chargen"],
+                size: 0x1000,
+                only: &[],
+            },
+            Rom {
+                name: "1541 DOS",
+                files: &["1541-ii.251968-03.bin", "dos1541ii-251968-03.bin", "dos1541.rom", "dos1541.bin", "dos1541-ii", "dos1541"],
+                size: 0x4000,
+                only: &["d64"],
+            },
+        ],
+    };
+    #[cfg(feature = "probe")]
+    Probe: About { name: "PROBE", folder: "probe", endings: &[Ending { name: "PRB", disk: false }], roms: &[] };
+}
+
+impl System {
+    pub const fn name(self) -> &'static str {
+        self.about().name
+    }
+
+    pub const fn folder(self) -> &'static str {
+        self.about().folder
+    }
+
+    pub const fn endings(self) -> &'static [Ending] {
+        self.about().endings
+    }
+
+    pub const fn roms(self) -> &'static [Rom] {
+        self.about().roms
+    }
+
+    pub fn can_load(self, name: &str) -> bool {
+        self.endings().iter().any(|e| has_ending(name, e.name))
+    }
+
+    /// The first system for a file, by its ending. Endings may belong to more than one: with a path ask `of_path`.
+    pub fn of_file(name: &str) -> Option<System> {
+        System::ALL.iter().copied().find(|s| s.can_load(name))
+    }
+
+    /// The system for the file at this path of the card: that of its folder below `/games`, if it can load it.
+    pub fn of_path(path: &str) -> Option<System> {
+        let mut parts = path.trim_start_matches('/').split('/');
+        let folder = parts.next().filter(|p| p.eq_ignore_ascii_case("games")).and(parts.next());
+        System::ALL.iter().copied().find(|s| s.can_load(path) && folder.is_some_and(|f| f.eq_ignore_ascii_case(s.folder()))).or_else(|| System::of_file(path))
+    }
+}
+
+/// Whether `name` ends in ".`ending`", in letters of any size.
+pub fn has_ending(name: &str, ending: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, e)| e.eq_ignore_ascii_case(ending))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_fit_every_card() {
+        for (i, s) in System::ALL.iter().enumerate() {
+            assert_eq!(*s as usize, i);
+            assert!((1..=8).contains(&s.name().len()) && s.name().bytes().all(|b| b.is_ascii_alphanumeric()));
+            assert!(s.folder().bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) && s.folder().eq_ignore_ascii_case(s.name()));
+            // What the shell has in its root.
+            assert!(!["games", "roms", "saves", "programs", "home"].contains(&s.folder()));
+            assert!(System::ALL[..i].iter().all(|o| o.folder() != s.folder()));
+            assert!(!s.endings().is_empty() && s.endings().iter().all(|e| e.name.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())));
+            for rom in s.roms() {
+                assert!(rom.size > 0 && !rom.files.is_empty() && rom.files.iter().all(|f| *f == f.to_ascii_lowercase()), "{}", rom.name);
+                assert!(rom.only.iter().all(|e| s.can_load(&std::format!("a.{e}"))), "{}", rom.name);
+            }
+        }
+        // Zero in the kernel's file.
+        assert_eq!(System::C64 as u8, 0);
+    }
+
+    #[test]
+    fn systems_by_file() {
+        for (name, system) in [("A.D64", Some(System::C64)), ("a.b.prg", Some(System::C64)), ("a.crt", Some(System::C64)), ("a.xyz", None), ("prg", None), ("", None)] {
+            assert_eq!(System::of_file(name), system, "{name}");
+        }
+        for path in ["/games/c64/Fun/a.prg", "/GAMES/C64/a.prg", "/games/other/a.prg", "/a.prg", "a.prg", "/games/a.prg"] {
+            assert_eq!(System::of_path(path), Some(System::C64), "{path}");
+        }
+        assert_eq!(System::of_path("/games/c64/readme.txt"), None);
+    }
+
+    #[test]
+    fn roms_by_file() {
+        let [basic, .., dos] = System::C64.roms() else { panic!() };
+        assert!(basic.is_file("BASIC.ROM") && !basic.is_file("basic.txt"));
+        assert_eq!((basic.file(), dos.file()), ("basic.rom", "dos1541.rom"));
+        assert!(basic.needed_by("a.prg") && dos.needed_by("a.D64") && !dos.needed_by("a.prg"));
+    }
+
+    extern crate std;
+}

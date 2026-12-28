@@ -8,3 +8,4 @@ repository.workspace = true
 
 [dependencies]
 embedded-sdmmc = { version = "0.10.0", default-features = false }
+luneo-beam-systems = { path = "../systems" }

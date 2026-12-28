@@ -254,6 +254,7 @@ name = "luneo-beam-games"
 version = "0.1.0"
 dependencies = [
  "embedded-sdmmc",
+ "luneo-beam-systems",
 ]
 
 [[package]]
@@ -299,6 +300,10 @@ version = "0.1.0"
 dependencies = [
  "luneo-beam-home",
 ]
+
+[[package]]
+name = "luneo-beam-systems"
+version = "0.1.0"
 
 [[package]]
 name = "luneo-beam-term"

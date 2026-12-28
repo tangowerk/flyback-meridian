@@ -1,0 +1,11 @@
+[package]
+name = "luneo-beam-systems"
+description = "The systems that luneo-beam plays games of: their names, folders, files and ROMs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+# A made-up system for tests (crates/emu/src/probe.rs), never in a kernel for people.
+probe = []
