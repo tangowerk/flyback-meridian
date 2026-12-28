@@ -2,7 +2,7 @@
 
 use crate::Button;
 use crate::view::{ACCENT, DIM, LETTER, LIGHT, LINE, MARKED, PANEL, View, WHITE, scale};
-use luneo_beam_games::{GameId, Library, State};
+use luneo_beam_games::{GameId, Library, State, System};
 
 /// Lower than in other lists, for more games.
 const ROW: i32 = 12;
@@ -87,13 +87,28 @@ impl List {
         let hint = foot + 2 * TEXT + 5;
         let (place, top) = self.places(games, rows);
         let Some(marked) = games.get(place) else {
-            let lines: &[&str] = match games.state() {
-                State::New | State::Reading => &["Reading the card..."],
-                State::Failed => &["The SD card can't be", "read. It needs a FAT", "file system in its", "first partition."],
-                State::Ready => &["No games yet. Put them", "on the SD card, in", "", "  games/c64", "", "as D64, PRG or CRT.", "Folders in it are fine."],
+            let mut at = y + 28;
+            let mut write = |lines: &[&str]| {
+                for line in lines {
+                    v.text(x + 12, at, WHITE, format_args!("{line}"));
+                    at += TEXT;
+                }
             };
-            for (i, line) in lines.iter().enumerate() {
-                v.text(x + 12, y + 28 + i as i32 * TEXT, if line.starts_with(' ') { ACCENT } else { WHITE }, format_args!("{line}"));
+            match games.state() {
+                State::New | State::Reading => write(&["Reading the card..."]),
+                State::Failed => write(&["The SD card can't be", "read. It needs a FAT", "file system in its", "first partition."]),
+                State::Ready => {
+                    write(&["No games yet. Put them", "on the SD card, in", ""]);
+                    for system in System::ALL {
+                        v.text(x + 12, at, ACCENT, format_args!("  games/{}", system.folder()));
+                        let mut end = x + 12 + 14 * LETTER;
+                        for ending in system.endings() {
+                            end = v.text(end, at, DIM, format_args!("{}", ending.name)) + LETTER;
+                        }
+                        at += TEXT;
+                    }
+                    v.text(x + 12, at + TEXT, WHITE, format_args!("Folders in it are fine."));
+                }
             }
             v.text(x + 12, hint, DIM, format_args!("0 read again  Back"));
             return;

@@ -8,7 +8,7 @@ use crate::{audio::Audio, card::{Shelf, USUAL, User}, cores, date, display::Disp
 use alloc::{boxed::Box, format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::cell::{Cell, RefCell, UnsafeCell};
 use core::task::Poll;
-use luneo_beam_emu::{self as emu, Emulator, Input, Inside, Progress, Roms};
+use luneo_beam_emu::{self as emu, Emulator, Input, Inside, Progress, Roms, System, Video};
 use luneo_beam_games::{GameId, Load, State, Stored};
 use luneo_beam_gpu::{Look, plain};
 use luneo_beam_home::{Answer, Fault};
@@ -39,6 +39,8 @@ struct Bench {
     error: Option<emu::Error>,
     sound: Vec<Sample>,
     picture: Vec<u32>,
+    /// Of the picture: it may change from one to the next.
+    video: Option<Video>,
     /// Pictures computed, and the time all of them took.
     count: u32,
     took: u64,
@@ -59,7 +61,7 @@ enum Order {
 }
 
 struct Start {
-    system: emu::System,
+    system: System,
     name: String,
     data: Vec<u8>,
     roms: Roms,
@@ -143,6 +145,7 @@ impl Bench {
     fn draw(&mut self) {
         let Some(machine) = &self.machine else { return };
         let video = machine.video();
+        self.video = Some(video);
         self.picture.resize(video.width * video.height, 0);
         for (y, line) in self.picture.chunks_exact_mut(video.width).enumerate() {
             machine.line(y, line);
@@ -182,11 +185,9 @@ fn take() -> Option<Box<Bench>> {
 
 /// What the game is loaded from.
 struct Files {
-    system: emu::System,
+    system: System,
     /// Only its ending says something.
     name: String,
-    /// Of its states.
-    folder: &'static str,
     stored: Stored,
     /// The ROMs with their names, then the game, whose name is empty.
     loads: Vec<(String, Load)>,
@@ -293,6 +294,8 @@ pub struct Play {
     from: Option<Slot>,
     game: Option<Choice>,
     title: String,
+    /// Of the running game, or the one before.
+    system: System,
     /// `None` while core 1 has it.
     bench: Option<Box<Bench>>,
     /// The last picture, not drawn yet if `fresh`.
@@ -316,7 +319,6 @@ pub struct Play {
     frame: u32,
     /// A copy of the last picture for others.
     copy: RefCell<Option<(u32, Arc<luneo_beam_home::Picture>)>>,
-    inside: Inside,
     /// Somebody wants to look into the machine while core 1 has it.
     asked: bool,
     stored: Stored,
@@ -441,9 +443,9 @@ fn saved(head: &Head, file: &[u8]) -> Saved {
 impl Play {
     pub fn new() -> Self {
         Self {
-            stage: Stage::Idle, wanted: None, from: None, game: None, title: String::new(), bench: None, picture: Vec::new(), size: (0, 0), fresh: false, drawing: Drawing::None,
+            stage: Stage::Idle, wanted: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Vec::new(), size: (0, 0), fresh: false, drawing: Drawing::None,
             pace: Pace { machine: 1, display: 1, locked: false, behind: 0, due: false, vsyncs: 0 }, before: None, hands: Hands::default(), failed: false, began: 0, stats: Stats::default(), memory: Memory::default(),
-            mode: None, frozen: false, frame: 0, copy: RefCell::new(None), inside: Inside::default(), asked: false, stored: Stored::default(), result: None, last: Lasts::default(),
+            mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(),
         }
     }
 
@@ -563,6 +565,10 @@ impl Play {
         self.runs().then_some((self.title.as_str(), self.frozen, self.frame))
     }
 
+    pub fn system(&self) -> Option<System> {
+        self.runs().then_some(self.system)
+    }
+
     /// Sum of the running game's file.
     pub fn sum(&self) -> Option<u64> {
         self.runs().then_some(self.memory.game)
@@ -581,7 +587,7 @@ impl Play {
     }
 
     /// Looks into the machine, or changes something there, between two pictures.
-    pub fn inside<T>(&mut self, ask: impl FnOnce(&mut Inside, &mut Emulator) -> Answer<T>) -> Answer<T> {
+    pub fn inside<T>(&mut self, ask: impl FnOnce(&mut dyn Inside) -> Answer<T>) -> Answer<T> {
         if !self.runs() {
             return Poll::Ready(Err(Fault::NoGuest));
         }
@@ -590,7 +596,7 @@ impl Play {
             self.bench = take();
         }
         match self.bench.as_mut().and_then(|b| b.machine.as_mut()) {
-            Some(machine) => ask(&mut self.inside, machine),
+            Some(machine) => ask(machine.inside()),
             None => {
                 self.asked = true;
                 Poll::Pending
@@ -715,11 +721,12 @@ impl Play {
             Stage::Files(files) => match files.poll(shelf) {
                 Ok(false) => None,
                 Ok(true) => {
-                    let Files { system, name, data, roms, folder, .. } = core::mem::replace(&mut **files, Files::nothing());
+                    let Files { system, name, data, roms, .. } = core::mem::replace(&mut **files, Files::nothing());
                     // The card is read in one piece, longer than the sound can wait.
                     audio.silence();
+                    let folder = system.name();
+                    self.system = system;
                     let state = self.memory.read(folder, &data, shelf);
-                    self.memory.disk = name.to_ascii_lowercase().ends_with(".d64");
                     let from = self.from.take().map(|slot| (self.memory.file_name(slot), self.memory.game));
                     let (state, changes) = match (from, self.memory.reset.take()) {
                         (Some((name, game)), _) => {
@@ -739,7 +746,7 @@ impl Play {
                     println!("{} bytes from the card after {ms} ms", data.len());
                     give(Box::new(Bench {
                         order: Order::Load(Box::new(Start { system, name, data, roms, state, changes })), machine: None, input: Input::default(), rate: SAMPLE_RATE, error: None, sound: Vec::new(),
-                        picture: Vec::new(), count: 0, took: 0, kept: None, resumed: false, changed: false,
+                        picture: Vec::new(), video: None, count: 0, took: 0, kept: None, resumed: false, changed: false,
                     }));
                     self.stage = Stage::Building;
                     None
@@ -753,9 +760,10 @@ impl Play {
                     return self.fail(e.to_string(), display, picture, audio);
                 }
                 let (resumed, changed) = (bench.resumed, bench.changed);
-                let video = bench.machine.as_ref()?.video();
-                self.size = (video.width, video.height);
-                self.pace.machine = video.ticks as u64 * 1_000_000_000 / video.clock as u64;
+                let machine = bench.machine.as_ref()?;
+                let video = machine.video();
+                self.memory.disk = machine.has_disk();
+                self.follow(video);
                 let mode = match tv {
                     true => Scart::fitting(video.width as u16, video.height as u16, (1_000_000_000_000 / self.pace.machine) as u32).map(Mode::Scart),
                     false => Some(Mode::Hdmi720p50),
@@ -763,10 +771,10 @@ impl Play {
                 self.mode = mode;
                 self.take_tv(keys, display, picture, audio);
                 (self.fresh, self.failed, self.stats) = (false, false, Stats::default());
-                (self.frozen, self.inside, self.result) = (false, Inside::default(), Some(Ok(())));
+                (self.frozen, self.result) = (false, Some(Ok(())));
                 match &self.game {
                     Some(Choice::File(path)) => self.note_last(path.clone()),
-                    _ => self.last.finder = Some(Finder { folders: vec!["/games/c64".to_string()], stored: self.stored }),
+                    _ => self.last.finder = Some(Finder { folders: vec![format!("/games/{}", self.system.folder())], stored: self.stored }),
                 }
                 self.stage = Stage::Running;
                 (self.memory.since, self.memory.paused) = (time::micros(), false);
@@ -824,6 +832,16 @@ impl Play {
                 // The next one takes over the TV set.
                 if self.wanted.is_some() { None } else { self.leave(display, picture, audio) }
             }
+        }
+    }
+
+    /// Size and pace are those of the last picture. The display's mode stays as it is.
+    fn follow(&mut self, video: Video) {
+        self.size = (video.width, video.height);
+        let period = video.ticks as u64 * 1_000_000_000 / video.clock as u64;
+        if self.pace.machine != period {
+            // Compared with the display's anew.
+            (self.pace.machine, self.pace.display) = (period, 0);
         }
     }
 
@@ -915,13 +933,13 @@ impl Play {
             Choice::Listed(id) => self.listed(*id, shelf),
             Choice::File(path) => match shelf.tree(User::Play, |t| t.find(path)) {
                 Poll::Pending => return None,
-                Poll::Ready(found) => found.map_err(|why| format!("{path}: {why}")).map(|found| self.stored_file(path, found, shelf)),
+                Poll::Ready(found) => found.map_err(|why| format!("{path}: {why}")).and_then(|found| self.stored_file(path, found, shelf)),
             },
         };
         self.game = self.wanted.take();
-        match found.and_then(|(title, name, stored)| {
+        match found.and_then(|(title, system, name, stored)| {
             self.title = title;
-            self.open(name, stored, shelf)
+            self.open(system, name, stored, shelf)
         }) {
             Ok(files) => {
                 (self.stored, self.stage, self.began) = (files.stored, Stage::Files(files), time::micros());
@@ -931,39 +949,34 @@ impl Play {
         }
     }
 
-    /// Title, a name with the right ending, and the file.
-    fn listed(&self, id: GameId, shelf: &Shelf) -> Result<(String, String, Stored), String> {
+    /// Title, system, a name with the right ending, and the file.
+    fn listed(&self, id: GameId, shelf: &Shelf) -> Result<(String, System, String, Stored), String> {
         let library = shelf.library();
         let game = library.game(id).ok_or("the list of games is a new one")?;
         let stored = library.disks(id).next().ok_or("no file")?.stored;
         println!("play {:?} ({}, {} files, {} bytes)", game.title, game.system.name(), game.disks, library.disks(id).map(|d| d.stored.size).sum::<u32>());
-        Ok((game.title.to_string(), format!("game.{}", game.kind.name()), stored))
+        Ok((game.title.to_string(), game.system, format!("game.{}", game.kind.name()), stored))
     }
 
-    fn stored_file(&self, path: &str, found: luneo_beam_files::Found, shelf: &Shelf) -> (String, String, Stored) {
+    fn stored_file(&self, path: &str, found: luneo_beam_files::Found, shelf: &Shelf) -> Result<(String, System, String, Stored), String> {
         let library = shelf.library();
         let (stored, name) = (Stored::new(found.cluster, found.entry.size as u32), found.entry.name);
         let listed = (0..library.len()).filter_map(|i| library.get(i)).find(|g| library.disks(g.id).any(|d| d.stored == stored));
         let stem = name.rsplit_once('.').map_or(name.as_str(), |(stem, _)| stem);
         println!("play {path}, {} bytes", stored.size);
-        (listed.map_or(stem, |g| g.title).to_string(), name, stored)
+        let system = listed.map(|g| g.system).or_else(|| System::of_path(path)).ok_or("no emulator for it")?;
+        Ok((listed.map_or(stem, |g| g.title).to_string(), system, name, stored))
     }
 
-    fn open(&mut self, name: String, stored: Stored, shelf: &Shelf) -> Result<Box<Files>, String> {
+    fn open(&mut self, system: System, name: String, stored: Stored, shelf: &Shelf) -> Result<Box<Files>, String> {
         let library = shelf.library();
         if !cores::works() {
             return Err("the second core doesn't work".to_string());
         }
-        let system = emu::System::of_file(&name).ok_or("no emulator for it")?;
-        let games = match system {
-            emu::System::C64 => luneo_beam_games::System::C64,
-        };
         let mut loads = Vec::new();
         for rom in system.roms().iter().filter(|r| r.needed_by(&name)) {
-            let found = library.roms().find(|f| f.system == games && f.stored.size as usize == rom.size && rom.files.iter().any(|n| n.eq_ignore_ascii_case(f.name)));
-            // The short name: the long ones are for those who have them already.
-            let short = rom.files.iter().find(|n| n.ends_with(".rom")).or(rom.files.first()).unwrap_or(&"");
-            let found = found.ok_or_else(|| format!("missing: roms/{}/{short}", games.folder()))?;
+            let found = library.roms().find(|f| f.system == system && f.stored.size as usize == rom.size && rom.is_file(f.name));
+            let found = found.ok_or_else(|| format!("missing: roms/{}/{}", system.folder(), rom.file()))?;
             loads.push((found.name.to_string(), Load::new(found.stored)));
         }
         loads.push((String::new(), Load::new(stored)));
@@ -971,7 +984,7 @@ impl Play {
         if stored.size as usize > LARGEST {
             return Err("the file is too large".to_string());
         }
-        Ok(Box::new(Files { system, name, folder: games.name(), stored, loads, data: Vec::new(), roms: Roms::default() }))
+        Ok(Box::new(Files { system, name, stored, loads, data: Vec::new(), roms: Roms::default() }))
     }
 
     /// What core 1 has done.
@@ -992,6 +1005,7 @@ impl Play {
         }
         audio.play(&bench.sound, if self.pace.locked { LEAD } else { LEAD_UNLOCKED });
         core::mem::swap(&mut self.picture, &mut bench.picture);
+        let video = bench.video;
         (self.fresh, self.frame) = (true, self.frame.wrapping_add(1));
         let s = &mut self.stats;
         s.pictures += 1;
@@ -1004,14 +1018,18 @@ impl Play {
             // Now and then from here on.
             self.stats.pictures = if pictures == 500 { 0 } else { 501 };
         }
-        match bench.machine.as_ref()?.progress() {
-            Progress::Failed(why) if !self.failed => {
-                self.failed = true;
-                println!("game: {why}");
-                Some(Event::Failed(why.clone()))
-            }
+        let failed = match bench.machine.as_ref()?.progress() {
+            Progress::Failed(why) if !self.failed => Some(why.clone()),
             _ => None,
+        };
+        if let Some(video) = video {
+            self.follow(video);
         }
+        failed.map(|why| {
+            self.failed = true;
+            println!("game: {why}");
+            Event::Failed(why)
+        })
     }
 
     fn draw(&mut self, paused: bool, look: Look, gpu: &mut Gpu, display: &mut Display, picture: &mut Picture) {
@@ -1127,7 +1145,7 @@ impl Pace {
 
 impl Files {
     fn nothing() -> Self {
-        Self { system: emu::System::C64, name: String::new(), folder: "", stored: Stored::default(), loads: Vec::new(), data: Vec::new(), roms: Roms::default() }
+        Self { system: System::ALL[0], name: String::new(), stored: Stored::default(), loads: Vec::new(), data: Vec::new(), roms: Roms::default() }
     }
 
     /// True: all are there.
@@ -1174,6 +1192,16 @@ const JOYSTICK: [(u8, emu::Pad); 15] = {
     ]
 };
 
+/// A USB pad's buttons by their place.
+const BUTTONS: [(Buttons, emu::Pad); 12] = {
+    use emu::Pad;
+    [
+        (Buttons::UP, Pad::UP), (Buttons::DOWN, Pad::DOWN), (Buttons::LEFT, Pad::LEFT), (Buttons::RIGHT, Pad::RIGHT),
+        (Buttons::A, Pad::FIRE), (Buttons::B, Pad::EAST), (Buttons::X, Pad::WEST), (Buttons::Y, Pad::NORTH),
+        (Buttons::LEFT_SHOULDER, Pad::L), (Buttons::RIGHT_SHOULDER, Pad::R), (Buttons::START, Pad::START), (Buttons::BACK, Pad::SELECT),
+    ]
+};
+
 impl Hands {
     fn read(&mut self, keys: &Keys, paused: bool) {
         if paused {
@@ -1196,9 +1224,8 @@ impl Hands {
             };
             self.sticks[i] = look.pad.left.directions(self.sticks[i]);
             let held = look.pad.buttons | self.sticks[i];
-            let map = [(Buttons::UP, emu::Pad::UP), (Buttons::DOWN, emu::Pad::DOWN), (Buttons::LEFT, emu::Pad::LEFT), (Buttons::RIGHT, emu::Pad::RIGHT), (Buttons::A, emu::Pad::FIRE)];
             // Until the next picture is begun: a short press counts.
-            self.pads[i] = map.iter().filter(|(b, _)| held.has(*b)).fold(self.pads[i], |all, (_, p)| all | *p);
+            self.pads[i] = BUTTONS.iter().filter(|(b, _)| held.has(*b)).fold(self.pads[i], |all, (_, p)| all | *p);
         }
     }
 

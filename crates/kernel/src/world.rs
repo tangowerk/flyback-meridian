@@ -5,15 +5,12 @@
 use crate::{audio::Audio, card::{Shelf, User}, date, play::Play, println, time};
 use alloc::{format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::task::{Poll, ready};
-use luneo_beam_emu::{self as emu, Emulator};
+use luneo_beam_emu::{Inside, System};
 use luneo_beam_gpu::Effect;
 use luneo_beam_home::{Answer, Entry, Fault, Guest, Kind, Picture, Setting, World};
 use luneo_beam_menu::{Age, Menu};
 use luneo_beam_saves::{BLOCK, HEAD, Head, Slot, THUMB, head, thumb};
 
-/// The guest's folder, and that of its states on the card.
-const GUEST: &str = "c64";
-const SAVES: &str = "/saves/C64";
 /// Reading in the machine: more takes too long for one turn.
 const MOST: usize = 16 << 10;
 /// After this long the rest is left for the next turn.
@@ -77,7 +74,7 @@ enum Place<'a> {
 }
 
 fn is_game(name: &str) -> bool {
-    emu::System::of_file(name).is_some()
+    System::of_file(name).is_some()
 }
 
 fn with_kind(mut entry: Entry) -> Entry {
@@ -99,6 +96,11 @@ fn insert(list: &mut Vec<Entry>, entry: Entry) {
     list.insert(at, entry);
 }
 
+/// Of a state on the card.
+fn path(system: System, slot: Slot, game: u64) -> String {
+    format!("/saves/{}/{}", system.name(), slot.file_name(game))
+}
+
 impl State {
     /// The first part of its name, by which it is found: the rest changes with the time.
     fn key(&self, newest: u32) -> String {
@@ -109,8 +111,8 @@ impl State {
         }
     }
 
-    fn path(&self) -> String {
-        format!("{SAVES}/{}", self.slot.file_name(self.head.game))
+    fn path(&self, system: System) -> String {
+        path(system, self.slot, self.head.game)
     }
 }
 
@@ -144,7 +146,7 @@ impl Turn<'_> {
         self.beam.starting = None;
         let path = path.trim_matches('/');
         let (first, rest) = path.split_once('/').unwrap_or((path, ""));
-        if !first.eq_ignore_ascii_case(GUEST) || !self.has_folder() {
+        if !self.system().is_some_and(|s| first.eq_ignore_ascii_case(s.folder())) {
             return Place::Card;
         }
         let (first, name) = rest.split_once('/').unwrap_or((rest, ""));
@@ -155,13 +157,13 @@ impl Turn<'_> {
         }
     }
 
-    /// Without a guest there are still the states of the last game.
-    fn has_folder(&self) -> bool {
-        self.play.sum().is_some() || self.play.last().is_some()
+    /// Whose folder there is: the running game's. Without one there are still the states of the last game.
+    fn system(&self) -> Option<System> {
+        self.play.system().or_else(|| System::of_path(&self.play.last()?.path))
     }
 
     /// Something in the machine. Without one there is nothing but the states.
-    fn inside<T>(&mut self, ask: impl FnOnce(&mut emu::Inside, &mut Emulator) -> Answer<T>) -> Answer<T> {
+    fn inside<T>(&mut self, ask: impl FnOnce(&mut dyn Inside) -> Answer<T>) -> Answer<T> {
         self.play.inside(ask)
     }
 
@@ -177,7 +179,8 @@ impl Turn<'_> {
 
     /// Reads the beginning of each state, if that hasn't been done yet.
     fn states(&mut self) -> Answer<()> {
-        let Some(game) = self.play.sum().or_else(|| self.play.last().map(|l| l.game)) else { return Poll::Ready(Err(Fault::NoGuest)) };
+        let game = self.play.sum().or_else(|| self.play.last().map(|l| l.game));
+        let Some((system, game)) = self.system().zip(game) else { return Poll::Ready(Err(Fault::NoGuest)) };
         let (of, start) = ((game, self.shelf.states_number()), time::micros());
         let s = &mut self.beam.states;
         if s.of != Some(of) {
@@ -187,7 +190,7 @@ impl Turn<'_> {
             if time::micros() > start + PIECE_US {
                 return Poll::Pending;
             }
-            let path = format!("{SAVES}/{}", slot.file_name(game));
+            let path = path(system, slot, game);
             let n = match ready!(self.shelf.tree(User::Shell, |t| t.read(&path, s.got as u64, &mut s.data[s.got..]))) {
                 Ok(n) => n,
                 Err(Fault::NotFound | Fault::NotAFolder | Fault::IsAFolder) => 0,
@@ -228,18 +231,20 @@ impl World for Turn<'_> {
                 let list = ready!(self.shelf.tree(User::Shell, |t| t.list(path)));
                 list.map(|list| {
                     let mut list: Vec<Entry> = list.into_iter().map(|f| with_kind(f.entry)).collect();
-                    if path.trim_matches('/').is_empty() && self.has_folder() {
-                        insert(&mut list, folder(GUEST));
+                    if path.trim_matches('/').is_empty()
+                        && let Some(system) = self.system()
+                    {
+                        insert(&mut list, folder(system.folder()));
                     }
                     list
                 })
             }
             Place::Guest("") => {
-                let mut list = if self.play.sum().is_some() { ready!(self.inside(|i, m| i.list(m, "")))? } else { Vec::new() };
+                let mut list = if self.play.sum().is_some() { ready!(self.inside(|i| i.list("")))? } else { Vec::new() };
                 insert(&mut list, folder("states"));
                 Ok(list)
             }
-            Place::Guest(path) => ready!(self.inside(|i, m| i.list(m, path))),
+            Place::Guest(path) => ready!(self.inside(|i| i.list(path))),
             Place::States => ready!(self.states()).map(|()| {
                 let states = &self.beam.states;
                 states.found.iter().map(|s| states.entry(s)).collect()
@@ -251,8 +256,8 @@ impl World for Turn<'_> {
     fn entry(&mut self, path: &str) -> Answer<Entry> {
         Poll::Ready(match self.place(path) {
             Place::Card => ready!(self.shelf.tree(User::Shell, |t| t.find(path))).map(|f| with_kind(f.entry)),
-            Place::Guest("") => Ok(folder(GUEST)),
-            Place::Guest(path) => ready!(self.inside(|i, m| i.entry(m, path))),
+            Place::Guest("") => self.system().map(|s| folder(s.folder())).ok_or(Fault::NotFound),
+            Place::Guest(path) => ready!(self.inside(|i| i.entry(path))),
             Place::States => Ok(folder("states")),
             Place::State(name) => ready!(self.state(name)).map(|s| self.beam.states.entry(&s)),
         })
@@ -264,14 +269,15 @@ impl World for Turn<'_> {
             Place::Guest("") | Place::States => Poll::Ready(Err(Fault::IsAFolder)),
             Place::Guest(path) => {
                 let n = buffer.len().min(MOST);
-                self.inside(|i, m| i.read(m, path, from, &mut buffer[..n]))
+                self.inside(|i| i.read(path, from, &mut buffer[..n]))
             }
             Place::State(name) => {
                 let state = ready!(self.state(name))?;
                 // Behind it is room for a larger one.
                 let left = (state.head.blocks() * BLOCK) as u64;
                 let n = (buffer.len() as u64).min(left.saturating_sub(from)) as usize;
-                self.shelf.tree(User::Shell, |t| t.read(&state.path(), from, &mut buffer[..n]))
+                let path = state.path(self.system().ok_or(Fault::NotFound)?);
+                self.shelf.tree(User::Shell, |t| t.read(&path, from, &mut buffer[..n]))
             }
         }
     }
@@ -280,7 +286,7 @@ impl World for Turn<'_> {
         match self.place(path) {
             Place::Card => self.change(path, |t| t.write(path, from, data)),
             Place::Guest("") | Place::States => Poll::Ready(Err(Fault::IsAFolder)),
-            Place::Guest(path) => self.inside(|i, m| i.write(m, path, from, data)),
+            Place::Guest(path) => self.inside(|i| i.write(path, from, data)),
             Place::State(_) => Poll::Ready(Err(Fault::ReadOnly)),
         }
     }
@@ -297,10 +303,10 @@ impl World for Turn<'_> {
         match self.place(path) {
             Place::Card => self.change(path, |t| t.remove(path)),
             Place::Guest("") | Place::States => Poll::Ready(Err(Fault::ReadOnly)),
-            Place::Guest(path) => self.inside(|i, m| i.remove(m, path)),
+            Place::Guest(path) => self.inside(|i| i.remove(path)),
             Place::State(name) => {
                 let state = ready!(self.state(name))?;
-                let path = state.path();
+                let path = state.path(self.system().ok_or(Fault::NotFound)?);
                 ready!(self.change(&path, |t| t.remove(&path)))?;
                 if let Slot::Own(n) = state.slot
                     && self.play.sum() == Some(state.head.game)
@@ -319,7 +325,7 @@ impl World for Turn<'_> {
                 self.shelf.changed(to);
                 Poll::Ready(Ok(()))
             }
-            (Place::Guest(from), Place::Guest(to)) => self.inside(|i, m| i.rename(m, from, to)),
+            (Place::Guest(from), Place::Guest(to)) => self.inside(|i| i.rename(from, to)),
             (Place::State(_) | Place::States, Place::State(_) | Place::States) => Poll::Ready(Err(Fault::ReadOnly)),
             _ => Poll::Ready(Err(Fault::Other("only a copy can go there".to_string()))),
         }
@@ -338,7 +344,7 @@ impl World for Turn<'_> {
 
     fn room(&mut self, path: &str) -> Answer<(u64, u64)> {
         match self.place(path) {
-            Place::Guest(path) if self.play.sum().is_some() => self.inside(|i, m| i.room(m, path)),
+            Place::Guest(path) if self.play.sum().is_some() => self.inside(|i| i.room(path)),
             _ => self.shelf.tree(User::Shell, |t| t.room()),
         }
     }
@@ -381,7 +387,7 @@ impl World for Turn<'_> {
 
     fn guest(&self) -> Option<Guest> {
         let (title, frozen, frame) = self.play.guest()?;
-        Some(Guest { title: title.to_string(), folder: format!("/{GUEST}"), frozen, frame })
+        Some(Guest { title: title.to_string(), folder: format!("/{}", self.play.system()?.folder()), frozen, frame })
     }
 
     fn guest_picture(&self) -> Option<Arc<Picture>> {
