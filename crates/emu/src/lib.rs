@@ -21,6 +21,7 @@ extern crate alloc;
 mod c64;
 mod disk;
 mod input;
+mod inside;
 mod rom;
 
 use alloc::{boxed::Box, string::String, vec::Vec};
@@ -28,6 +29,7 @@ use core::fmt;
 use core::ops::{Deref, DerefMut};
 
 pub use input::{Input, Keys, Pad};
+pub use inside::Inside;
 pub use rom::{Rom, Roms};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

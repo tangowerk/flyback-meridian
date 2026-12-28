@@ -228,6 +228,7 @@ name = "luneo-beam-emu"
 version = "0.1.0"
 dependencies = [
  "badline-core",
+ "luneo-beam-home",
  "lz4_flex 0.14.2",
 ]
 
@@ -237,6 +238,7 @@ version = "0.1.0"
 dependencies = [
  "badline-core",
  "luneo-beam-emu",
+ "luneo-beam-home",
 ]
 
 [[package]]

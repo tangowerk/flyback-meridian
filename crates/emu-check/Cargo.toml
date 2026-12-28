@@ -10,3 +10,4 @@ publish = false
 [dependencies]
 badline-core = { path = "../badline-core" }
 luneo-beam-emu = { path = "../emu" }
+luneo-beam-home = { path = "../beam" }

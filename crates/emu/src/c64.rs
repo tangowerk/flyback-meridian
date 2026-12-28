@@ -40,7 +40,7 @@ const STATE: &[u8; 4] = b"LBS2";
 const HEADER: usize = 20;
 
 #[derive(Clone)]
-enum Game {
+pub(crate) enum Game {
     /// The disk as in its image; its tracks are shared with the drive until they are written.
     Disk(Disk),
     Program(Arc<[u8]>),
@@ -58,8 +58,8 @@ enum Stage {
 
 #[derive(Clone)]
 pub struct C64 {
-    core: Core,
-    game: Game,
+    pub(crate) core: Core,
+    pub(crate) game: Game,
     /// Sum of the game's file.
     id: u64,
     stage: Stage,
@@ -357,7 +357,7 @@ impl Machine for C64 {
 
     fn save_changes(&mut self) -> Option<Vec<u8>> {
         let Game::Disk(image) = &self.game else { return None };
-        if !self.loaded && !self.core.drive(8)?.bus.mech.modified() {
+        if !self.loaded && !self.core.drive(8).is_some_and(|d| d.bus.mech.modified() || d.bus.mech.changing()) {
             return None;
         }
         let disk = self.core.disk_mut(8)?;
