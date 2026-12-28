@@ -75,10 +75,7 @@ impl Decoder {
     fn letter(&self) -> Option<(usize, Option<Press>)> {
         match core::str::from_utf8(&self.begun) {
             Ok(text) => text.chars().next().map(|c| (c.len_utf8(), (!c.is_control()).then_some(plain(Key::Char(c))))),
-            Err(e) => match e.error_len() {
-                Some(n) => Some((n, None)),
-                None => None,
-            },
+            Err(e) => e.error_len().map(|n| (n, None)),
         }
     }
 

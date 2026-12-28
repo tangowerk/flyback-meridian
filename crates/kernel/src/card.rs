@@ -269,6 +269,8 @@ pub enum User {
     Shell,
     Play,
     Tidy,
+    /// The server for SSH.
+    Remote,
 }
 
 static LIBRARY: Global<Library> = Global::new(Library::new());

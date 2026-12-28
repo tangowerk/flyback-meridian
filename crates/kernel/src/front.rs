@@ -1,9 +1,10 @@
 //! The shell on the screen and at the keys, whenever neither a game nor a sender has them. Before it comes the start screen, until
 //! somebody presses a key, and after a long time without one again: a tube doesn't like the same letters for hours.
 
-use crate::{audio::Audio, card::Shelf, display::Display, home::Home, osd::{Keys, Mouse, Osd}, picture::Picture, post::{Facts, Post}, println, status::Status, time};
+use crate::{audio::Audio, card::{Shelf, User}, display::Display, home::Home, osd::{Keys, Mouse, Osd}, picture::Picture, post::{Facts, Post}, println, status::Status, time};
 use luneo_beam_home::World;
 use luneo_beam_menu::Button;
+use luneo_beam_remote::Remote;
 use luneo_beam_shell::{Button as shell, Layout, Shell};
 
 /// So long without a key, and the start screen comes back.
@@ -33,6 +34,7 @@ pub struct Front {
     moved: u64,
     /// Whether the mouse holds a slider.
     drag: Option<luneo_beam_home::Place>,
+    pub remote: Remote,
     longest: u64,
     logged: u64,
 }
@@ -43,7 +45,7 @@ impl Front {
         shell.wait();
         Self {
             shell, post: Post::default(), hurry: false, home: Home::new(display.mode(), false), awake: false, started: false, receiving: osd.beam.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None,
-            longest: 0, logged: time::micros(),
+            remote: Remote::default(), longest: 0, logged: time::micros(),
         }
     }
 
@@ -61,6 +63,13 @@ impl Front {
         if picture.playing {
             self.post.skip(&mut self.shell);
             self.used = now;
+        }
+        if self.remote.is_here() {
+            // Nobody has to press a key here for somebody elsewhere.
+            self.post.skip(&mut self.shell);
+        }
+        if self.remote.take_used() {
+            (self.started, self.used) = (true, now);
         }
         self.keys(keys, free, osd, now);
         if self.shown {
@@ -86,9 +95,16 @@ impl Front {
             self.home.set_large(letters);
         }
         self.shell.set_layout(if keyboard { Layout::Us } else { Layout::German });
-        self.shell.set_rows(self.home.rows());
-        let mut world = osd.world(shelf, audio);
-        self.shell.turn(&mut world, self.home.columns());
+        let (columns, rows) = (self.home.columns(), self.home.rows());
+        if facts.address.is_some() {
+            // Not earlier: nobody can come, and the start has better things to do.
+            self.remote.poll(&mut self.shell, &mut osd.world(User::Remote, shelf, audio), columns, now);
+            self.remote.log.drain(..).for_each(|l| println!("{l}"));
+        }
+        let (columns, rows) = self.remote.size().map_or((columns, rows), |s| (columns.min(s.0), rows.min(s.1)));
+        self.shell.set_rows(rows);
+        let mut world = osd.world(User::Shell, shelf, audio);
+        self.shell.turn(&mut world, columns);
         // A game that was started needs a moment for its picture; until then this is still there.
         let shown = self.awake && free && !(status.waits(now, self.used));
         let live = world.guest().zip(world.guest_picture()).map(|(guest, still)| (still, guest.frame));

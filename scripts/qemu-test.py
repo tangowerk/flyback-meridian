@@ -24,6 +24,7 @@ import traceback
 import zlib
 
 import keys
+import ssh_test
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TIMEOUT = 6
@@ -42,15 +43,20 @@ def build(name, features=""):
     shutil.copy(ROOT / "target/kernel8.img", ROOT / f"target/test-{name}.img")
 
 
+# Where the shell of a receiver answers, by its port for pictures.
+ssh_ports = {}
+
+
 def run(name, kernel, until, after=None, extra=(), network=True):
     """Boots target/test-KERNEL.img, waits until the log has `until`, calls after(qmp, wait, port), returns the log."""
     port = free_port()
+    ssh_ports[port] = ssh_test.free_port()
     with tempfile.TemporaryDirectory() as tmp:
         qmp_path = f"{tmp}/qmp"
         qemu = subprocess.Popen(
             ["qemu-system-aarch64", "-M", "raspi4b", "-kernel", ROOT / f"target/test-{kernel}.img", "-display", "none",
              "-serial", "stdio", "-qmp", f"unix:{qmp_path},server=on,wait=off", *extra, "-nic",
-             f"user,hostfwd=udp:127.0.0.1:{port}-:24198,hostfwd=tcp:127.0.0.1:{port}-:24198" if network else "none"],
+             f"user,hostfwd=udp:127.0.0.1:{port}-:24198,hostfwd=tcp:127.0.0.1:{port}-:24198,hostfwd=tcp:127.0.0.1:{ssh_ports[port]}-:22" if network else "none"],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         log = bytearray()
 
@@ -1250,6 +1256,88 @@ def test_shell():
     assert ".new" not in names, names
 
 
+SSH_CARD = ROOT / "target/test-ssh-card.img"
+
+
+def pairing(me, other, qmp_path, wait, port):
+    """Nobody comes in before a person at the device lets them."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    for pc in (me, other):
+        pc.call(ssh_ports[port])
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
+    assert me.run("ls").returncode == 255, "in without a key"
+    press(*typed("ssh pair"), ENTER)
+    time.sleep(2)
+    screenshot(qmp_path, "qemu-ssh-pair")
+    with concurrent.futures.ThreadPoolExecutor() as pool:
+        for count, (pc, answer) in enumerate(((other, ["=4f", ENTER]), (me, [ENTER])), 1):
+            first = pool.submit(pc.run, "echo in")
+            assert wait("asks to be let in", count), "nobody asks"
+            time.sleep(0.7)
+            screenshot(qmp_path, "qemu-ssh-asks")
+            assert not first.done(), "in without a yes"
+            press(*answer)
+            r = first.result()
+            if pc is me:
+                assert (r.returncode, r.stdout) == (0, b"in\n"), r
+            else:
+                assert r.returncode == 1 and b"in\n" not in r.stdout.splitlines(True), r
+                press(*typed("ssh pair"), ENTER)
+                time.sleep(1)
+    time.sleep(1)
+    screenshot(qmp_path, "qemu-ssh-paired")
+    assert me.says("cat /ssh/authorized_keys").count("ssh-ed25519") == 1
+    assert me.run("cat /ssh/host").returncode == 1, "the secret key is read"
+    for line in ("echo x > /ssh/authorized_keys", "echo x >> /SSH/authorized_keys", "rm /ssh/host", "rm -r /ssh", "mv /ssh /x", "cp /config.txt /ssh/host", "mv /config.txt /ssh/x", "mkdir /ssh/x"):
+        assert me.run(line).returncode != 0, line
+    assert other.run("ls").returncode == 255
+
+
+def elsewhere(me, other, qmp_path, wait, port):
+    """After a restart the PC is still known. It works while a game goes on here, and nobody presses a key."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    for pc in (me, other):
+        pc.call(ssh_ports[port])
+    time.sleep(1.5)
+    assert "games" in me.says("ls /")
+    assert other.run("ls").returncode == 255
+    text = "".join(f"line {i}\n" for i in range(1, 2001))
+    assert me.says("mkdir /home; for i in $(seq 2000); do echo line $i; done > /home/long.txt; cat /home/long.txt") == text
+    me.says("run probe")
+    assert wait("game in 384x272"), "no game"
+    terminal = ssh_test.Terminal(me)
+    terminal.until(r"^/$")
+    terminal.type("echo beside it\r")
+    terminal.until(r"^beside it\n/$")
+    time.sleep(0.5)
+    assert sprite(qmp_path, "qemu-ssh-game") == (168, 145), "the game is gone"
+    terminal.type("freeze\r")
+    assert wait("mode 480p60"), "not frozen"
+    terminal.until(r"^/$")
+    screenshot(qmp_path, "qemu-ssh-frozen")
+    terminal.type("go\r")
+    assert wait("mode 384x272p", 2), "doesn't go on"
+    terminal.type("end\r")
+    second = ssh_test.Terminal(me)
+    second.until(r"^/$")
+    assert terminal.ends() == 1 and b"works here now" in terminal.raw
+    second.type("ssh forget 1\r")
+    assert second.ends() == 1 and me.run("ls").returncode == 255
+
+
+def test_ssh():
+    fill_states(SSH_CARD)
+    extra = ("-drive", f"if=sd,format=raw,file={SSH_CARD}")
+    with tempfile.TemporaryDirectory() as folder:
+        me, other = ssh_test.Pc(folder, "me", 0), ssh_test.Pc(folder, "other", 0)
+        for name, does in (("ssh pair", pairing), ("ssh", elsewhere)):
+            log = run(name, "keys", "ready", functools.partial(does, me, other), extra)
+            assert "PANIC" not in log and "EXCEPTION" not in log, name
+            check_card(SSH_CARD)
+
+
 BROKEN_CARD = ROOT / "target/test-broken-card.img"
 
 
@@ -1315,13 +1403,13 @@ subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-be
 test_key("other")
 test_key("test")
 os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
-build("normal", "receive")
-build("card", "qemu-card")
-build("short-trial", "qemu-card,short-trial")
-build("fault", "fault-test")
-build("keys", "test-keys,qemu-card")
-build("home", "home-test")
-build("systems", "test-keys,qemu-card,probe")
+KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe"}
+# What single tests need, if it isn't all: building takes longer than most of them.
+NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "play", "states", "menu", "broken_card", "modes")}
+wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]))
+for name, features in KERNELS.items():
+    if name in wanted:
+        build(name, features)
 
 
 def test_updates():
@@ -1377,7 +1465,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_systems, test_shell, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_systems, test_shell, test_ssh, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 # QEMU's timing suffers when more of them run than there are processors, so other checkouts wait for their turn.
 turn = open(pathlib.Path(tempfile.gettempdir()) / f"luneo-beam-qemu-{os.getuid()}.lock", "w")

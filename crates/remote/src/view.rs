@@ -121,7 +121,8 @@ impl Laid {
     }
 }
 
-fn block(b: &Block, focus: Option<(usize, usize)>, columns: usize) -> Laid {
+/// `grid`: columns of the shell, by which it goes up and down among things.
+fn block(b: &Block, focus: Option<(usize, usize)>, columns: usize, grid: usize) -> Laid {
     let mut l = Laid { rows: Vec::new(), focus: None, cursor: None };
     if let Some(typed) = &b.typed {
         wrap(cells(&b.folder, DIM).chain(cells(" ", DIM)).chain(cells(typed, BRIGHT)).collect(), columns, &mut l.rows);
@@ -131,8 +132,8 @@ fn block(b: &Block, focus: Option<(usize, usize)>, columns: usize) -> Laid {
         match part {
             Part::Text(lines) => lines.iter().for_each(|line| wrap(letters(line), columns, &mut l.rows)),
             Part::Items { items, large } => {
-                let across = grid_columns(items, *large, columns);
-                let width = if *large { columns / across } else { item_width(items, columns) };
+                let across = grid_columns(items, *large, grid);
+                let width = if *large { grid / across } else { item_width(items, grid) };
                 for (n, some) in items.chunks(across).enumerate() {
                     let at = chosen.and_then(|c| c.checked_sub(n * across)).filter(|c| *c < some.len());
                     // As the grid of the screen has them, but the note of an icon stands below its name.
@@ -181,7 +182,7 @@ fn typing(t: &Transcript, columns: usize) -> Laid {
 }
 
 /// What is in sight.
-fn lay_out(t: &Transcript, columns: usize, height: usize) -> (Vec<Row>, Option<(usize, usize)>) {
+fn lay_out(t: &Transcript, columns: usize, height: usize, grid: usize) -> (Vec<Row>, Option<(usize, usize)>) {
     let last = typing(t, columns);
     // From the end: only what may be in sight.
     let mut laid = vec![last];
@@ -193,7 +194,7 @@ fn lay_out(t: &Transcript, columns: usize, height: usize) -> (Vec<Row>, Option<(
             break;
         }
         let place = |f: Place| (f.part, f.choice);
-        let l = block(b, t.focus.filter(|f| f.block == n).map(place), columns);
+        let l = block(b, t.focus.filter(|f| f.block == n).map(place), columns, grid);
         all += l.rows.len();
         if let Some(f) = &l.focus {
             // Counted from the end.
@@ -237,9 +238,9 @@ pub struct View {
 
 impl View {
     /// `None`: nothing changed.
-    pub fn show(&mut self, t: &Transcript, size: (usize, usize)) -> Option<String> {
+    pub fn show(&mut self, t: &Transcript, size: (usize, usize), grid: usize) -> Option<String> {
         let (columns, height) = (size.0.max(1), size.1.max(1));
-        let (rows, cursor) = lay_out(t, columns, height);
+        let (rows, cursor) = lay_out(t, columns, height, grid.clamp(1, columns));
         let mut out = String::new();
         if !self.begun || self.size != size {
             out += if self.begun { "\x1b[0m\x1b[2J" } else { ENTER };
@@ -247,9 +248,9 @@ impl View {
             self.shown = vec![Row::new(); height];
         }
         out += "\x1b[?25l";
-        for y in 0..height {
+        for (y, shown) in self.shown.iter_mut().enumerate() {
             let row = rows.get(y).cloned().unwrap_or_default();
-            if self.shown[y] == row {
+            if *shown == row {
                 continue;
             }
             let _ = write!(out, "\x1b[{};1H\x1b[0m", y + 1);
@@ -270,7 +271,7 @@ impl View {
             }
             // In the last column there is nothing left to clear, and the cursor still stands on the last letter.
             out += if row.len() < columns { "\x1b[0m\x1b[K" } else { "\x1b[0m" };
-            self.shown[y] = row;
+            *shown = row;
         }
         if let Some((row, column)) = cursor {
             let _ = write!(out, "\x1b[{};{}H\x1b[?25h", row + 1, column + 1);
@@ -285,7 +286,7 @@ mod tests {
     use luneo_beam_home::{Icon, Item, Span};
 
     fn text(t: &Transcript, size: (usize, usize)) -> Vec<String> {
-        let (rows, _) = lay_out(t, size.0, size.1);
+        let (rows, _) = lay_out(t, size.0, size.1, size.0);
         assert!(rows.len() <= size.1 && rows.iter().all(|r| r.len() <= size.0));
         rows.iter().map(|r| r.iter().map(|c| c.0).collect::<String>().trim_end().into()).collect()
     }
@@ -308,7 +309,7 @@ mod tests {
     fn the_end_is_in_sight() {
         let mut t = sample();
         assert_eq!(text(&t, (20, 4)), ["line 28", "line 29", "...", "/ echo"]);
-        assert_eq!(lay_out(&t, 20, 4).1, Some((3, 6)));
+        assert_eq!(lay_out(&t, 20, 4, 20).1, Some((3, 6)));
         t.back = 2;
         assert_eq!(text(&t, (20, 4)), ["line 26", "line 27", "line 28", "line 29"]);
         t.back = 1000;
@@ -316,7 +317,7 @@ mod tests {
         assert_eq!(text(&t, (60, 5))[3], "volume [##########----------] 50");
         // Whatever has the focus is in sight.
         (t.back, t.focus) = (0, Some(Place { block: 0, part: 0, choice: 2 }));
-        let rows = lay_out(&t, 20, 4).0;
+        let rows = lay_out(&t, 20, 4, 20).0;
         assert!(rows.iter().any(|r| r.first().is_some_and(|c| *c == ('c', (Ink::Normal, true)))));
         for width in 1..90 {
             for height in 1..12 {
@@ -336,11 +337,11 @@ mod tests {
     fn only_what_changed() {
         let mut t = sample();
         let mut v = View::default();
-        assert!(v.show(&t, (40, 10)).unwrap().starts_with(ENTER));
+        assert!(v.show(&t, (40, 10), 40).unwrap().starts_with(ENTER));
         t.typing.push('x');
         t.cursor += 1;
-        let out = v.show(&t, (40, 10)).unwrap();
+        let out = v.show(&t, (40, 10), 40).unwrap();
         assert!(out.contains("echox") && !out.contains("line") && out.len() < 100, "{out:?}");
-        assert!(v.show(&t, (41, 10)).unwrap().contains("line 29"));
+        assert!(v.show(&t, (41, 10), 40).unwrap().contains("line 29"));
     }
 }

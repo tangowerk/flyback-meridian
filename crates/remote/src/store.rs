@@ -1,7 +1,7 @@
 //! The key of this device and those who may come in, on the card. One question to the world at a time, asked until it is answered.
 
 use crate::keys;
-use alloc::{collections::VecDeque, format, string::{String, ToString}, vec, vec::Vec};
+use alloc::{collections::VecDeque, format, string::String, vec, vec::Vec};
 use core::task::Poll;
 use luneo_beam_home::{Fault, World};
 use sunset::{KeyType, SignKey, ed25519_dalek::SigningKey};
@@ -124,7 +124,7 @@ impl Store {
         };
         self.asks.pop_front();
         if let Err(why) = done {
-            self.log.push(format!("ssh: the card: {}", why.to_string()));
+            self.log.push(format!("ssh: the card: {why}"));
             self.asks.clear();
             // Without a key of its own nobody can come.
             if self.host.is_none() {

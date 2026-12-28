@@ -7,8 +7,9 @@ use alloc::{format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::task::{Poll, ready};
 use luneo_beam_emu::{Inside, System};
 use luneo_beam_gpu::Effect;
-use luneo_beam_home::{Answer, Entry, Fault, Guest, Kind, Picture, Setting, World};
+use luneo_beam_home::{Answer, Door, Entry, Fault, Guest, Kind, Picture, Setting, World};
 use luneo_beam_menu::{Age, Menu};
+use luneo_beam_remote::{FOLDER, HOST};
 use luneo_beam_saves::{BLOCK, HEAD, Head, Slot, THUMB, head, thumb};
 
 /// Reading in the machine: more takes too long for one turn.
@@ -27,6 +28,7 @@ pub struct Beam {
     pub reception: String,
     /// The game or state that is being started.
     starting: Option<String>,
+    pub door: Door,
 }
 
 impl Beam {
@@ -63,6 +65,17 @@ pub struct Turn<'a> {
     pub play: &'a mut Play,
     pub menu: &'a mut Menu,
     pub audio: &'a mut Audio,
+    /// Who asks.
+    pub user: User,
+}
+
+/// The folder with the keys belongs to the server: the shell may look, but let nobody in by writing there.
+fn is_keys(path: &str) -> bool {
+    path.split('/').map(|p| p.trim_end_matches(['.', ' '])).find(|p| !p.is_empty()).is_some_and(|p| p.eq_ignore_ascii_case(FOLDER.trim_matches('/')))
+}
+
+fn is_secret(path: &str) -> bool {
+    is_keys(path) && path.trim_end_matches(['/', '.', ' ']).to_ascii_lowercase().ends_with(HOST.rsplit('/').next().unwrap_or(HOST))
 }
 
 enum Place<'a> {
@@ -135,15 +148,11 @@ impl States {
 }
 
 impl Turn<'_> {
-    /// Stops the game on the screen; `World::go_on` lets it go on.
-    #[cfg(feature = "test-keys")]
-    pub fn freeze(&mut self) {
-        self.play.freeze();
-    }
-
     fn place<'p>(&mut self, path: &'p str) -> Place<'p> {
         // Whoever asks for something else doesn't wait for the start any more.
-        self.beam.starting = None;
+        if self.user == User::Shell {
+            self.beam.starting = None;
+        }
         let path = path.trim_matches('/');
         let (first, rest) = path.split_once('/').unwrap_or((path, ""));
         if !self.system().is_some_and(|s| first.eq_ignore_ascii_case(s.folder())) {
@@ -169,7 +178,10 @@ impl Turn<'_> {
 
     /// Something that changes the card at `path`.
     fn change(&mut self, path: &str, ask: impl FnMut(&mut crate::card::Tree) -> luneo_beam_files::Answer<(), crate::sd::Error>) -> Answer<()> {
-        let done = self.shelf.tree(User::Shell, ask);
+        if self.user != User::Remote && is_keys(path) {
+            return Poll::Ready(Err(Fault::ReadOnly));
+        }
+        let done = self.shelf.tree(self.user, ask);
         if done.is_ready() {
             // Also after a fault: something may have changed before it.
             self.shelf.changed(path);
@@ -191,7 +203,7 @@ impl Turn<'_> {
                 return Poll::Pending;
             }
             let path = path(system, slot, game);
-            let n = match ready!(self.shelf.tree(User::Shell, |t| t.read(&path, s.got as u64, &mut s.data[s.got..]))) {
+            let n = match ready!(self.shelf.tree(self.user, |t| t.read(&path, s.got as u64, &mut s.data[s.got..]))) {
                 Ok(n) => n,
                 Err(Fault::NotFound | Fault::NotAFolder | Fault::IsAFolder) => 0,
                 Err(why) => return Poll::Ready(Err(why)),
@@ -228,7 +240,7 @@ impl World for Turn<'_> {
     fn list(&mut self, path: &str) -> Answer<Vec<Entry>> {
         Poll::Ready(match self.place(path) {
             Place::Card => {
-                let list = ready!(self.shelf.tree(User::Shell, |t| t.list(path)));
+                let list = ready!(self.shelf.tree(self.user, |t| t.list(path)));
                 list.map(|list| {
                     let mut list: Vec<Entry> = list.into_iter().map(|f| with_kind(f.entry)).collect();
                     if path.trim_matches('/').is_empty()
@@ -255,7 +267,7 @@ impl World for Turn<'_> {
 
     fn entry(&mut self, path: &str) -> Answer<Entry> {
         Poll::Ready(match self.place(path) {
-            Place::Card => ready!(self.shelf.tree(User::Shell, |t| t.find(path))).map(|f| with_kind(f.entry)),
+            Place::Card => ready!(self.shelf.tree(self.user, |t| t.find(path))).map(|f| with_kind(f.entry)),
             Place::Guest("") => self.system().map(|s| folder(s.folder())).ok_or(Fault::NotFound),
             Place::Guest(path) => ready!(self.inside(|i| i.entry(path))),
             Place::States => Ok(folder("states")),
@@ -265,7 +277,8 @@ impl World for Turn<'_> {
 
     fn read(&mut self, path: &str, from: u64, buffer: &mut [u8]) -> Answer<usize> {
         match self.place(path) {
-            Place::Card => self.shelf.tree(User::Shell, |t| t.read(path, from, buffer)),
+            Place::Card if self.user != User::Remote && is_secret(path) => Poll::Ready(Err(Fault::Other("nobody gets to read this key".to_string()))),
+            Place::Card => self.shelf.tree(self.user, |t| t.read(path, from, buffer)),
             Place::Guest("") | Place::States => Poll::Ready(Err(Fault::IsAFolder)),
             Place::Guest(path) => {
                 let n = buffer.len().min(MOST);
@@ -277,7 +290,7 @@ impl World for Turn<'_> {
                 let left = (state.head.blocks() * BLOCK) as u64;
                 let n = (buffer.len() as u64).min(left.saturating_sub(from)) as usize;
                 let path = state.path(self.system().ok_or(Fault::NotFound)?);
-                self.shelf.tree(User::Shell, |t| t.read(&path, from, &mut buffer[..n]))
+                self.shelf.tree(self.user, |t| t.read(&path, from, &mut buffer[..n]))
             }
         }
     }
@@ -320,6 +333,7 @@ impl World for Turn<'_> {
 
     fn rename(&mut self, from: &str, to: &str) -> Answer<()> {
         match (self.place(from), self.place(to)) {
+            (Place::Card, Place::Card) if self.user != User::Remote && is_keys(to) => Poll::Ready(Err(Fault::ReadOnly)),
             (Place::Card, Place::Card) => {
                 ready!(self.change(from, |t| t.rename(from, to)))?;
                 self.shelf.changed(to);
@@ -333,6 +347,7 @@ impl World for Turn<'_> {
 
     fn replace(&mut self, from: &str, to: &str) -> Answer<()> {
         match (self.place(from), self.place(to)) {
+            (Place::Card, Place::Card) if self.user != User::Remote && is_keys(to) => Poll::Ready(Err(Fault::ReadOnly)),
             (Place::Card, Place::Card) => {
                 ready!(self.change(from, |t| t.replace(from, to)))?;
                 self.shelf.changed(to);
@@ -345,7 +360,7 @@ impl World for Turn<'_> {
     fn room(&mut self, path: &str) -> Answer<(u64, u64)> {
         match self.place(path) {
             Place::Guest(path) if self.play.sum().is_some() => self.inside(|i| i.room(path)),
-            _ => self.shelf.tree(User::Shell, |t| t.room()),
+            _ => self.shelf.tree(self.user, |t| t.room()),
         }
     }
 
@@ -360,7 +375,7 @@ impl World for Turn<'_> {
         }
         match self.place(path) {
             Place::Card => {
-                let entry = with_kind(ready!(self.shelf.tree(User::Shell, |t| t.find(path)))?.entry);
+                let entry = with_kind(ready!(self.shelf.tree(self.user, |t| t.find(path)))?.entry);
                 match entry.kind {
                     Kind::Game => self.play.start_file(path, None),
                     Kind::Folder => return Poll::Ready(Err(Fault::IsAFolder)),
@@ -396,6 +411,16 @@ impl World for Turn<'_> {
 
     fn go_on(&mut self) -> Result<(), Fault> {
         self.play.go_on().then_some(()).ok_or(Fault::NoGuest)
+    }
+
+    fn freeze(&mut self) -> Result<(), Fault> {
+        self.play.guest().ok_or(Fault::NoGuest)?;
+        self.play.freeze();
+        Ok(())
+    }
+
+    fn door(&mut self) -> &mut Door {
+        &mut self.beam.door
     }
 
     fn receive(&mut self, on: bool) {
@@ -498,10 +523,7 @@ impl Test {
             "room" => w.room(path).map_ok(|r| format!("{r:?}")),
             "start" => w.start(path).map(small),
             "guest" => Poll::Ready(Ok(format!("{:?} {:?}", w.guest(), w.guest_picture().map(|p| (p.width, p.height))))),
-            "freeze" => {
-                w.freeze();
-                Poll::Ready(small(Ok(())))
-            }
+            "freeze" => Poll::Ready(small(w.freeze())),
             "go on" => Poll::Ready(small(w.go_on())),
             "end" => Poll::Ready(small(w.end())),
             "last" => w.last_game().map_or(Poll::Pending, |l| Poll::Ready(Ok(format!("{l:?}")))),

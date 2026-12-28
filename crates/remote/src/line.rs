@@ -37,6 +37,8 @@ pub struct Line {
     /// How it went: ends the channel once everything is sent.
     done: Option<u32>,
     said: bool,
+    /// The last event is done with. Before that nothing may be fed: sunset would throw away a packet that comes between them.
+    settled: bool,
     pub began: u64,
 }
 
@@ -44,7 +46,7 @@ impl Line {
     pub fn new(from: String, now: u64) -> Self {
         Self {
             runner: Runner::new_server_owned(), from, who: None, inside: false, opened: None, chan: None, wants: Wants::Nothing, size: (80, 24), input: Vec::new(), out: Vec::new(), errors: Vec::new(), done: None,
-            said: false, began: now,
+            said: false, settled: true, began: now,
         }
     }
 
@@ -56,7 +58,7 @@ impl Line {
     /// Bytes from the network; how many it took.
     pub fn feed(&mut self, bytes: &[u8]) -> Result<usize> {
         let mut used = 0;
-        while used < bytes.len() && self.runner.is_input_ready() {
+        while self.settled && used < bytes.len() && self.runner.is_input_ready() {
             match self.runner.input(&bytes[used..])? {
                 0 => break,
                 n => used += n,
@@ -117,6 +119,7 @@ impl Line {
 
     fn step(&mut self, host: &SignKey, door: &Door) -> Result<bool> {
         let mut wants = None;
+        self.settled = false;
         match self.runner.progress()? {
             Event::Serv(event) => match event {
                 ServEvent::Hostkeys(h) => h.hostkeys(&[host])?,
@@ -172,7 +175,10 @@ impl Line {
                 ServEvent::Defunct => return Err(Error::SessionEOF),
                 ServEvent::PollAgain => (),
             },
-            Event::None => return Ok(false),
+            Event::None => {
+                self.settled = true;
+                return Ok(false);
+            }
             _ => (),
         }
         if let Some(wants) = wants {

@@ -69,6 +69,10 @@ pub struct Remote {
     command: Option<usize>,
     /// The connection that waits for a person's yes.
     asking: Option<usize>,
+    /// Closed from here, and the network isn't done with it.
+    closed: [bool; LINES],
+    /// Somebody did something since the last `take_used`.
+    used: bool,
     pub log: Vec<String>,
 }
 
@@ -84,6 +88,11 @@ impl Remote {
         self.terminal.is_some() || self.command.is_some() || self.lines.iter().flatten().any(|l| l.who().is_some() && !matches!(l.wants, Wants::Nothing))
     }
 
+    /// Whether somebody did something since the last time.
+    pub fn take_used(&mut self) -> bool {
+        core::mem::take(&mut self.used)
+    }
+
     /// Between a connection and the network, once in every turn of the main loop.
     pub fn wire(&mut self, i: usize, wire: &mut dyn Wire, door: &Door, clock: &dyn Fn() -> u64) {
         let Some(host) = self.store.host.as_ref() else { return wire.listen(false) };
@@ -91,7 +100,11 @@ impl Remote {
             if self.lines[i].is_some() {
                 self.gone(i, "hung up");
             }
+            self.closed[i] = false;
             return wire.listen(door.is_open());
+        }
+        if self.closed[i] {
+            return;
         }
         let now = clock();
         let line = self.lines[i].get_or_insert_with(|| Line::new(wire.from(), now));
@@ -124,6 +137,7 @@ impl Remote {
         if let Some(why) = why {
             self.gone(i, &why);
             wire.close();
+            self.closed[i] = true;
         }
     }
 
@@ -136,14 +150,14 @@ impl Remote {
     }
 
     /// With the shell and the world, once in every turn. `world` is one of its own: what it is asked must not get in the way of what the
-    /// shell asks.
-    pub fn poll(&mut self, shell: &mut Shell, world: &mut dyn World, now: u64) {
+    /// shell asks. `columns`: of the screen here.
+    pub fn poll(&mut self, shell: &mut Shell, world: &mut dyn World, columns: usize, now: u64) {
         self.store.poll(world, now);
         self.log.append(&mut self.store.log);
         self.ask(world.door());
         self.newcomers(world.door());
         self.command(shell, world.door());
-        self.terminal(shell, now);
+        self.terminal(shell, columns, self.asking.is_some(), now);
         let here = self.terminal.as_ref().and_then(|t| self.lines[t.line].as_ref()).and_then(|l| l.who()).map(|w| w.name.clone());
         let door = world.door();
         if door.here != here {
@@ -182,6 +196,7 @@ impl Remote {
         door.answer = None;
         if let Some((i, who)) = self.lines.iter().enumerate().filter(|(i, _)| !self.leaving[*i]).find_map(|(i, l)| Some((i, stranger(l.as_ref()?, door)?))) {
             if door.pairing {
+                self.log.push(format!("ssh: {} asks to be let in", who.name));
                 (door.asks, self.asking) = (Some(who), Some(i));
                 if let Some(line) = &mut self.lines[i] {
                     line.complain(b"Somebody has to let this PC in, at the device.\r\n");
@@ -224,6 +239,7 @@ impl Remote {
                     self.dismiss(old, &format!("{name} works here now."));
                 }
             }
+            self.used = true;
             self.terminal = Some(Terminal { line: i, decoder: Decoder::default(), view: View::default(), shown: None, at: 0 });
         }
     }
@@ -263,7 +279,7 @@ impl Remote {
             let Some(line) = line.as_mut().filter(|l| l.who().is_some_and(|w| door.finds(&w.key).is_some()) && !l.is_ending() && !self.leaving[i]) else { continue };
             let Wants::Command(command) = &line.wants else { continue };
             if shell.exec(command) {
-                self.command = Some(i);
+                (self.command, self.used) = (Some(i), true);
                 return;
             }
             if shell.is_writing() {
@@ -273,7 +289,8 @@ impl Remote {
         }
     }
 
-    fn terminal(&mut self, shell: &mut Shell, now: u64) {
+    /// `asked`: a question at the device waits for an answer, and only a person there may give it.
+    fn terminal(&mut self, shell: &mut Shell, columns: usize, asked: bool, now: u64) {
         let Some(t) = &mut self.terminal else { return };
         let Some(line) = self.lines[t.line].as_mut().filter(|l| l.wants == Wants::Terminal && !l.is_ending()) else {
             self.terminal = None;
@@ -283,7 +300,11 @@ impl Remote {
         let mut presses = t.decoder.feed(&input, now);
         presses.extend(t.decoder.time(now));
         let mut leaves = false;
+        self.used |= !presses.is_empty();
         for p in presses {
+            if asked && p.key != Key::Ctrl('c') {
+                continue;
+            }
             let on_line = !shell.is_writing() && shell.transcript().focus.is_none();
             let typed = shell.transcript().typing.trim();
             match p.key {
@@ -308,7 +329,7 @@ impl Remote {
         let new = Some((shell.transcript().version, line.size));
         // One picture at a time is on its way.
         if t.shown != new && now >= t.at + PICTURE_US && line.is_quiet()
-            && let Some(picture) = t.view.show(shell.transcript(), line.size)
+            && let Some(picture) = t.view.show(shell.transcript(), line.size, columns.min(line.size.0))
         {
             line.say(picture.as_bytes());
             (t.shown, t.at) = (new, now);

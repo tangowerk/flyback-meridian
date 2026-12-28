@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The shell over SSH with the real `ssh` of this computer, against the made-up world of crates/remote/examples/serve.rs: scripts/ssh-test.py [-v]"""
+"""The shell over SSH with the real `ssh` of this computer, against the made-up world of crates/remote/examples/serve.rs: scripts/ssh_test.py [-v]"""
 import fcntl
 import os
 import pathlib
@@ -25,11 +25,16 @@ class Pc:
     def __init__(self, folder, name, port, host="127.0.0.1"):
         self.key, self.host = f"{folder}/{name}", host
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", name, "-f", self.key], check=True)
+        self.folder, self.name = folder, name
+        self.call(port)
+
+    def call(self, port):
+        """From now on at this port. The device stays the same."""
         self.options = ["-F", "none", "-i", self.key]
-        for option in ["IdentitiesOnly=yes", "StrictHostKeyChecking=accept-new", f"UserKnownHostsFile={folder}/known", "BatchMode=yes", "ConnectTimeout=5", f"Port={port}", f"User={name}"]:
+        for option in ["IdentitiesOnly=yes", "StrictHostKeyChecking=accept-new", f"UserKnownHostsFile={self.folder}/known", "HostKeyAlias=beam", "BatchMode=yes", "ConnectTimeout=5", f"Port={port}", f"User={self.name}"]:
             self.options += ["-o", option]
 
-    def run(self, command, data=b"", timeout=15):
+    def run(self, command, data=b"", timeout=6):
         r = subprocess.run(["ssh", *self.options, self.host, command], input=data, capture_output=True, timeout=timeout)
         if VERBOSE:
             print(f"{command!r}: exit {r.returncode}, {len(r.stdout)} bytes, {r.stderr[-200:]!r}")

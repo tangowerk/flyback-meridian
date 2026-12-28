@@ -243,8 +243,8 @@ impl Osd {
     }
 
     /// Files, the game and settings, for the shell: for this turn of the main loop.
-    pub fn world<'a>(&'a mut self, shelf: &'a mut Shelf, audio: &'a mut Audio) -> Turn<'a> {
-        Turn { beam: &mut self.beam, shelf, play: &mut self.play, menu: &mut self.menu, audio }
+    pub fn world<'a>(&'a mut self, user: crate::card::User, shelf: &'a mut Shelf, audio: &'a mut Audio) -> Turn<'a> {
+        Turn { beam: &mut self.beam, shelf, play: &mut self.play, menu: &mut self.menu, audio, user }
     }
 
     /// Large letters, a US keyboard.
@@ -395,7 +395,7 @@ impl Osd {
         #[cfg(feature = "test-keys")]
         {
             let mut test = core::mem::take(&mut self.test);
-            test.poll(keys.asked.take(), &mut self.world(shelf, audio));
+            test.poll(keys.asked.take(), &mut self.world(crate::card::User::Shell, shelf, audio));
             self.test = test;
         }
         #[cfg(feature = "test-keys")]

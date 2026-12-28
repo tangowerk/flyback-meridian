@@ -3,6 +3,7 @@
 //! No pairing yet: any host in the network can send a picture.
 
 use crate::{audio::Audio, card::{self, Shelf}, cores, date, front::Front, display::Display, eth::Ethernet, global::Global, led, load::Loader, osd::{self, Keys, Osd, Report}, ota::Ota, picture::Picture, post::Facts, println, restart::{self, Start}, status::{self, Status}, time, uart, usb};
+use alloc::format;
 use core::{fmt::Write, future::Future, pin::pin, task::{Context, Waker}};
 use luneo_beam_menu::Settings;
 use luneo_beam_proto::{Error, MAX_PACKET, PORT, Packet, VERSION, VSYNC_LEN, Vsync, hello};
@@ -72,12 +73,13 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
     // SAFETY: the caller calls once.
     let (tcp_rx, tcp_tx) = unsafe { (TCP_RX.get(), TCP_TX.get()) };
     let tcp = tcp::Socket::new(tcp::SocketBuffer::new(&mut tcp_rx[..]), tcp::SocketBuffer::new(&mut tcp_tx[..]));
-    let mut storage = [SocketStorage::EMPTY; 4];
+    let mut storage = [SocketStorage::EMPTY; 4 + luneo_beam_remote::LINES];
     let mut sockets = SocketSet::new(&mut storage[..]);
     let socket = sockets.add(socket);
     let dhcp = sockets.add(dhcp);
     let tcp = sockets.add(tcp);
     let date_socket = sockets.add(date_socket);
+    let mut ssh = crate::ssh::Sockets::new(&mut sockets);
     let mut ota = Ota::new(boot);
 
     let mut loader = Loader::new(boot.tree);
@@ -222,6 +224,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         front.poll(facts, &keys, sender.is_some(), &mut osd, &mut status, &mut display, &mut picture, &mut audio, &mut shelf);
         picture.menu_open = osd.is_open();
         ota.poll(sockets.get_mut::<tcp::Socket>(tcp), PORT, &mut audio);
+        ssh.poll(&mut sockets, &mut front.remote, &osd.beam.door);
         ota.trial(interface.ipv4_addr().is_some(), &mut audio);
         asking.poll(sockets.get_mut::<udp::Socket>(date_socket));
         interface.poll_maintenance(now());
@@ -235,6 +238,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                     a.clear();
                     let _ = a.push(IpCidr::Ipv4(lease.address));
                 });
+                osd.beam.door.address = Some(format!("{}", lease.address.address()));
                 asking.router(lease.router);
                 interface.routes_mut().remove_default_ipv4_route();
                 if let Some(router) = lease.router {
@@ -242,6 +246,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                 }
             }
             Some(dhcpv4::Event::Deconfigured) => {
+                osd.beam.door.address = None;
                 interface.update_ip_addrs(|a| a.clear());
                 interface.routes_mut().remove_default_ipv4_route();
             }

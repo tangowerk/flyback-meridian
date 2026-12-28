@@ -45,7 +45,9 @@ impl Wire for Net<'_> {
                 Err(e) => *self.ended |= e.kind() != ErrorKind::WouldBlock,
             }
         }
-        let used = take(self.buffer);
+        // In pieces, as they come from a network.
+        let n = self.buffer.len().min(1 + std::time::UNIX_EPOCH.elapsed().unwrap().subsec_nanos() as usize / 100 % 700);
+        let used = take(&self.buffer[..n]);
         self.buffer.drain(..used);
     }
 
@@ -71,6 +73,12 @@ fn main() {
     world.door().ready = false;
     let begin = Instant::now();
     let clock = || begin.elapsed().as_micros() as u64;
+    // Every look at it takes so long that a turn is over after one or two steps: things that happen between turns happen here.
+    let slow = || {
+        let end = clock() + 300;
+        while clock() < end {}
+        clock()
+    };
     let mut wires: [(Option<TcpStream>, bool, Vec<u8>); LINES] = Default::default();
     let mut lines = args.collect::<Vec<_>>().into_iter();
     let mut asked = false;
@@ -78,9 +86,9 @@ fn main() {
         let now = clock();
         shell.time(now);
         for (i, (stream, ended, buffer)) in wires.iter_mut().enumerate() {
-            remote.wire(i, &mut Net { listener: &listener, stream, ended, buffer }, world.door(), &clock);
+            remote.wire(i, &mut Net { listener: &listener, stream, ended, buffer }, world.door(), &slow);
         }
-        remote.poll(&mut shell, &mut world, now);
+        remote.poll(&mut shell, &mut world, 80, now);
         shell.turn(&mut world, remote.size().map_or(80, |s| s.0.min(80)));
         remote.log.drain(..).for_each(|l| eprintln!("{l}"));
         if world.door().ready && !shell.is_busy()
@@ -94,6 +102,5 @@ fn main() {
             shell.button(Button::Ok, false);
         }
         asked = asks && shell.transcript().focus.is_some();
-        std::thread::sleep(std::time::Duration::from_micros(200));
     }
 }

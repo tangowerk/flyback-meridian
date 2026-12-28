@@ -27,6 +27,8 @@ luneo-beam-usb = { path = "../usb" }
 smoltcp = { version = "0.14", default-features = false, features = [
     "medium-ethernet", "proto-ipv4", "proto-dhcpv4", "socket-udp", "socket-tcp", "socket-dhcpv4", "auto-icmp-echo-reply",
 ] }
+getrandom = "0.4"
+luneo-beam-remote = { path = "../remote" }
 
 [features]
 # Takes key presses as packets from the network, for tests (scripts/keys.py).
@@ -60,4 +62,58 @@ panic = "abort"
 
 # Much code that seldom runs. What the kernel weighs takes its time over the network and to the card.
 [profile.release.package.luneo-beam-shell]
+opt-level = "s"
+
+[profile.release.package.luneo-beam-remote]
+opt-level = "s"
+
+[profile.release.package.sunset]
+opt-level = "s"
+
+[profile.release.package.sunset-sshwire-derive]
+opt-level = "s"
+
+[profile.release.package.ml-kem]
+opt-level = "s"
+
+[profile.release.package.module-lattice]
+opt-level = "s"
+
+[profile.release.package.kem]
+opt-level = "s"
+
+[profile.release.package.curve25519-dalek]
+opt-level = "s"
+
+[profile.release.package.ed25519-dalek]
+opt-level = "s"
+
+[profile.release.package.x25519-dalek]
+opt-level = "s"
+
+[profile.release.package.chacha20]
+opt-level = "s"
+
+[profile.release.package.poly1305]
+opt-level = "s"
+
+[profile.release.package.aes]
+opt-level = "s"
+
+[profile.release.package.ctr]
+opt-level = "s"
+
+[profile.release.package.sha2]
+opt-level = "s"
+
+[profile.release.package.sha3]
+opt-level = "s"
+
+[profile.release.package.keccak]
+opt-level = "s"
+
+[profile.release.package.hmac]
+opt-level = "s"
+
+[profile.release.package.snafu]
 opt-level = "s"
