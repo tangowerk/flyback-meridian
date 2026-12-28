@@ -36,7 +36,8 @@ impl TimeSource for NoTime {
     }
 }
 
-const PER_CLUSTER: u32 = 8;
+/// As on a small partition.
+const PER_CLUSTER: u32 = 1;
 
 /// An empty FAT32.
 fn card() -> Card {
@@ -149,7 +150,11 @@ fn a_file_gets_room_once() {
     // Folders, tables, entries, but no contents.
     let written = card.1.take();
     assert!(written.iter().all(|b| room.0.iter().all(|r| !(r.start..r.start + r.count).contains(b))));
-    assert!(written.len() < 150, "{}", written.len());
+    assert!(written.len() < 40, "{}", written.len());
+    // The tables before the file's entry.
+    let tables = PARTITION + 32..PARTITION + 32 + 1200;
+    let end = &written[written.iter().rposition(|b| tables.contains(b)).unwrap()..];
+    assert!(end.len() > 1, "{written:?}");
     write(&card, &room, &file);
     let back = read(&card, &name);
     assert_eq!((back.len(), unpack(&back).unwrap().1), ((blocks + 10) * BLOCK, &state[..]));

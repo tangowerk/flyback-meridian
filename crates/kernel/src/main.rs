@@ -8,6 +8,7 @@ mod audio;
 mod card;
 mod clock;
 mod cores;
+mod date;
 mod display;
 mod eth;
 mod fb;

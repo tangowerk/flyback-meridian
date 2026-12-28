@@ -173,6 +173,12 @@ impl Emulator {
         Ok(emulator)
     }
 
+    pub fn system(&self) -> System {
+        match self {
+            Emulator::C64(_) => System::C64,
+        }
+    }
+
     /// The changes on disk in a state, for [`Emulator::load`]: they outlive a state that can't be loaded any more.
     pub fn changes_in(system: System, state: &[u8]) -> Option<&[u8]> {
         match system {

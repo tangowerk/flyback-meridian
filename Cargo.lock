@@ -261,6 +261,7 @@ dependencies = [
  "luneo-beam-games",
  "luneo-beam-gpu",
  "luneo-beam-proto",
+ "luneo-beam-saves",
  "luneo-beam-usb",
 ]
 

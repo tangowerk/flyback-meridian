@@ -17,6 +17,7 @@ luneo-beam-gpu = { path = "../gpu" }
 luneo-beam-intro = { path = "../intro" }
 luneo-beam-menu = { path = "../menu" }
 luneo-beam-proto = { path = "../proto" }
+luneo-beam-saves = { path = "../saves" }
 luneo-beam-update = { path = "../update" }
 luneo-beam-usb = { path = "../usb" }
 smoltcp = { version = "0.14", default-features = false, features = [

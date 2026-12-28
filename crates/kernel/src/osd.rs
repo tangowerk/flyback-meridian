@@ -1,7 +1,7 @@
 //! The menu on the screen: keys in, settings to the card, the pages of `luneo-beam-menu` over the picture.
 
 use crate::play::{Event, Play};
-use crate::{audio::Audio, card::{self, Shelf}, display::Display, picture::Picture, println, restart, scart, time};
+use crate::{audio::Audio, card::{self, Shelf}, date, display::Display, picture::Picture, println, restart, scart, time};
 use crate::v3d::{Gpu, Progress};
 use core::cell::Cell;
 use core::fmt::Write;
@@ -169,6 +169,8 @@ pub struct Osd {
     /// Names of the sender's scenes, and whether it is locked.
     scenes: KeptNames,
     locked: bool,
+    /// To be done in the next turn.
+    later: Option<Action>,
 }
 
 impl Osd {
@@ -177,7 +179,7 @@ impl Osd {
         display.set_places(settings);
         let tv = scart::present() || !display.has_hardware();
         Self {
-            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false,
+            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, later: None,
             #[cfg(feature = "test-keys")]
             watch: scart::Watch::new(),
         }
@@ -214,12 +216,23 @@ impl Osd {
     /// Call in every turn of the main loop.
     #[expect(clippy::too_many_arguments, reason = "all of them belong to the main loop")]
     pub fn poll(&mut self, keys: &Keys, report: &Report, sender: bool, display: &mut Display, picture: &mut Picture, audio: &mut Audio, shelf: &mut Shelf) {
-        shelf.poll();
+        let saved = shelf.poll();
         let now = time::micros();
+        match saved {
+            Some((n, Ok(()))) => self.menu.tell(format_args!("State {n} saved"), now),
+            Some((n, Err(_))) => {
+                self.play.not_saved(n);
+                self.menu.tell(format_args!("State {n} not saved: card full or locked?"), now);
+            }
+            None => {}
+        }
+        self.act_later(audio, shelf);
         self.play(keys, sender, display, picture, audio, shelf);
-        let shelf = &*shelf;
         let (title, swapped) = (Name::new(self.play.title().unwrap_or("")), self.play.swapped());
-        let game = self.play.title().map(|_| Running { title: title.as_str(), swapped });
+        // A copy, as a key may change them; the pictures in it are shared.
+        let (states, disk) = self.play.states();
+        let states = if self.menu.is_open() { states.clone() } else { Default::default() };
+        let game = self.play.title().map(|_| Running { title: title.as_str(), swapped, disk, states: &states, now: date::now() });
         #[cfg(feature = "test-keys")]
         if display.has_hardware() {
             self.watch.poll(display.period_ns() * 2 / 1000, display.count());
@@ -297,23 +310,47 @@ impl Osd {
             }
             Action::Volume => audio.set_volume(if self.menu.muted { 0 } else { self.menu.settings.volume }),
             Action::Sound(tone) => audio.tone(tone),
-            Action::Restart => restart::restart(),
+            Action::Restart => self.later = Some(action),
             Action::ReadGames => shelf.read(),
             Action::Play(game) => {
                 self.menu.tell(format_args!("Loading ..."), time::micros());
                 self.play.start(game);
             }
-            Action::ResetGame => self.play.reset(),
+            Action::ResetGame { new_disk } => self.play.reset(new_disk),
+            Action::SaveState(n) => self.play.save(n),
+            Action::LoadState(_) => self.later = Some(action),
             Action::EndGame => self.play.end(),
             Action::SwapPorts => self.play.swap_ports(),
             Action::PreviousKernel => match card::previous().and_then(|()| restart::request_trial().map_err(card::Error::Restart)) {
-                Ok(()) => restart::restart(),
+                Ok(()) => self.later = Some(Action::Restart),
                 Err(e) => {
                     println!("no previous kernel: {e:?}");
                     self.menu.failed(time::micros());
                 }
             },
         }
+    }
+
+    /// What needs the card for itself.
+    fn act_later(&mut self, audio: &mut Audio, shelf: &mut Shelf) {
+        match self.later.take() {
+            Some(Action::Restart) => {
+                audio.silence();
+                shelf.finish();
+                restart::restart()
+            }
+            Some(Action::LoadState(n)) => {
+                audio.silence();
+                if self.play.load(n, shelf).is_none() {
+                    self.not_loaded(n);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn not_loaded(&mut self, n: u8) {
+        self.menu.tell(format_args!("State {n} can't be loaded"), time::micros());
     }
 
     fn play(&mut self, keys: &Keys, sender: bool, display: &mut Display, picture: &mut Picture, audio: &mut Audio, shelf: &mut Shelf) {
@@ -325,7 +362,9 @@ impl Osd {
         }
         match event {
             Some(Event::Failed(why)) => self.menu.tell(format_args!("{why}"), time::micros()),
-            Some(Event::Started) => self.menu.hush(),
+            Some(Event::Started(true)) => self.menu.tell(format_args!("Goes on where you stopped"), time::micros()),
+            Some(Event::Started(false)) => self.menu.hush(),
+            Some(Event::NotLoaded(n)) => self.not_loaded(n),
             Some(Event::Ended) if sender => picture.release(display, audio),
             _ => {}
         }

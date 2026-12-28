@@ -1,8 +1,8 @@
-//! The SD card at EMMC2 (an SDHCI controller): single blocks, copied by the CPU, 25 MHz.
+//! The SD card at EMMC2 (an SDHCI controller): single blocks, or many while something else goes on, copied by the CPU, 25 MHz.
 
 use crate::{PERIPHERALS, mailbox, time};
 use core::ptr::{read_volatile, write_volatile};
-use core::sync::atomic::{AtomicU8, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering::Relaxed};
 use embedded_sdmmc::{Block, BlockCount, BlockDevice, BlockIdx};
 
 // QEMU has the card at the older controller, with the same registers. On a Pi 4 that one serves the wireless chip.
@@ -36,6 +36,10 @@ const R1: u32 = 0x1A << 16;
 const R1_BUSY: u32 = 0x1B << 16;
 const READ: u32 = R1 | 1 << 21 | 1 << 4;
 const WRITE: u32 = R1 | 1 << 21;
+/// Many blocks, counted by the controller, which also sends the command that ends them.
+const WRITE_MANY: u32 = WRITE | 1 << 5 | 1 << 2 | 1 << 1;
+const ABORT: u32 = R1_BUSY | 3 << 22;
+const DATA_LINE: u32 = 1 << 20;
 
 const EMMC2_CLOCK: u32 = 12;
 /// On the firmware's GPIO expander: 1.8 V instead of 3.3 V for the card's signals.
@@ -49,6 +53,8 @@ pub enum Error {
     /// The interrupt status after this command.
     Command(u32, u32),
     NoCard,
+    /// Somebody else started the card anew.
+    Interrupted,
 }
 
 impl core::fmt::Display for Error {
@@ -84,6 +90,15 @@ const NOT: u8 = 0;
 const BYTES: u8 = 1;
 const BLOCKS: u8 = 2;
 
+/// Grows whenever the card is started: it may be another one since.
+static STARTS: AtomicU32 = AtomicU32::new(0);
+/// A `Stream` has begun and not ended.
+static STREAMING: AtomicBool = AtomicBool::new(false);
+
+pub fn starts() -> u32 {
+    STARTS.load(Relaxed)
+}
+
 pub struct Card {
     /// Addresses count blocks, not bytes (SDHC and later).
     blocks: bool,
@@ -101,6 +116,13 @@ impl Card {
     /// Starts the card from the beginning, whatever the firmware left.
     pub fn new() -> Result<Self, Error> {
         STARTED.store(NOT, Relaxed);
+        STARTS.fetch_add(1, Relaxed);
+        if STREAMING.swap(false, Relaxed) {
+            // It is in the middle of writing, and gets the time to store what it has.
+            let _ = command(12, ABORT, 0);
+            let _ = reset_lines();
+            let _ = wait(500_000, || read(PRESENT) & DATA_LINE != 0);
+        }
         let _ = mailbox::property(mailbox::SET_GPIO, [LOW_VOLTAGE, 0]);
         time::sleep(5000);
         write(CLOCK, 1 << 24);
@@ -238,5 +260,77 @@ impl Card {
             event(17, TRANSFER_DONE, 500_000)?;
         }
         Ok(())
+    }
+}
+
+/// Writes blocks that follow each other, without waiting for the card: 100 times as fast as one by one. Nobody else may use
+/// the card meanwhile, except for starting it anew.
+pub struct Stream {
+    start: u32,
+    count: u32,
+    done: u32,
+    begun: bool,
+    /// Of the card's starts.
+    number: u32,
+    /// When the last step was done.
+    since: u64,
+}
+
+impl Stream {
+    /// Up to 65535 blocks.
+    pub fn new(start: u32, count: u32) -> Self {
+        Self { start, count, done: 0, begun: false, number: starts(), since: time::micros() }
+    }
+
+    /// Hands the card what it takes now of `data`, which is as long as all blocks. True: everything is stored.
+    pub fn poll(&mut self, data: &[u8]) -> Result<bool, Error> {
+        if self.number != starts() {
+            return Err(Error::Interrupted);
+        }
+        let result = self.step(data);
+        if result.is_err() {
+            write(INTERRUPT, !0);
+            let _ = reset_lines();
+            STREAMING.store(false, Relaxed);
+            STARTED.store(NOT, Relaxed);
+        }
+        result
+    }
+
+    fn step(&mut self, data: &[u8]) -> Result<bool, Error> {
+        if !self.begun {
+            let card = Card::started()?;
+            // It may have to be started for this.
+            self.number = starts();
+            write(BLOCK_SIZE_COUNT, self.count << 16 | 512);
+            STREAMING.store(true, Relaxed);
+            command(25, WRITE_MANY, card.address(self.start))?;
+            (self.begun, self.since) = (true, time::micros());
+        }
+        // A few at once, for a fast card.
+        for _ in 0..4 {
+            let status = read(INTERRUPT);
+            if status & ERRORS != 0 || time::micros() > self.since + 2_000_000 {
+                return Err(Error::Command(25, status));
+            }
+            if self.done == self.count {
+                if status & TRANSFER_DONE == 0 {
+                    return Ok(false);
+                }
+                write(INTERRUPT, TRANSFER_DONE);
+                STREAMING.store(false, Relaxed);
+                return Ok(true);
+            }
+            if status & CAN_WRITE == 0 {
+                return Ok(false);
+            }
+            write(INTERRUPT, CAN_WRITE);
+            for word in data[self.done as usize * 512..][..512].as_chunks().0 {
+                write(DATA, u32::from_le_bytes(*word));
+            }
+            self.done += 1;
+            self.since = time::micros();
+        }
+        Ok(false)
     }
 }

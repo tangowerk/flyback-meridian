@@ -2,7 +2,7 @@
 //!
 //! No pairing yet: any host in the network can send a picture.
 
-use crate::{audio::Audio, card::Shelf, cores, display::Display, eth::Ethernet, global::Global, led, load::Loader, osd::{self, Keys, Osd, Report}, ota::Ota, picture::Picture, println, restart::{self, Start}, status::{self, Status}, time, uart, usb};
+use crate::{audio::Audio, card::Shelf, cores, date, display::Display, eth::Ethernet, global::Global, led, load::Loader, osd::{self, Keys, Osd, Report}, ota::Ota, picture::Picture, println, restart::{self, Start}, status::{self, Status}, time, uart, usb};
 use core::{fmt::Write, future::Future, pin::pin, task::{Context, Waker}};
 use luneo_beam_menu::Settings;
 use luneo_beam_proto::{Error, MAX_PACKET, PORT, Packet, VERSION, VSYNC_LEN, Vsync, hello};
@@ -54,6 +54,14 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         udp::PacketBuffer::new(&mut tx_meta[..], &mut tx_data[..]),
     );
     socket.bind(PORT).expect("a valid port");
+    let (mut date_rx_meta, mut date_tx_meta) = ([udp::PacketMetadata::EMPTY; 2], [udp::PacketMetadata::EMPTY; 1]);
+    let (mut date_rx, mut date_tx) = ([0; 4 * date::LEN], [0; date::LEN]);
+    let mut date_socket = udp::Socket::new(
+        udp::PacketBuffer::new(&mut date_rx_meta[..], &mut date_rx[..]),
+        udp::PacketBuffer::new(&mut date_tx_meta[..], &mut date_tx[..]),
+    );
+    date_socket.bind(date::PORT).expect("a valid port");
+    let mut asking = date::Asking::default();
     let options = [HOST_NAME];
     let mut dhcp = dhcpv4::Socket::new();
     dhcp.set_outgoing_options(&options);
@@ -64,11 +72,12 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
     // SAFETY: the caller calls once.
     let (tcp_rx, tcp_tx) = unsafe { (TCP_RX.get(), TCP_TX.get()) };
     let tcp = tcp::Socket::new(tcp::SocketBuffer::new(&mut tcp_rx[..]), tcp::SocketBuffer::new(&mut tcp_tx[..]));
-    let mut storage = [SocketStorage::EMPTY; 3];
+    let mut storage = [SocketStorage::EMPTY; 4];
     let mut sockets = SocketSet::new(&mut storage[..]);
     let socket = sockets.add(socket);
     let dhcp = sockets.add(dhcp);
     let tcp = sockets.add(tcp);
+    let date_socket = sockets.add(date_socket);
     let mut ota = Ota::new(boot);
 
     let mut loader = Loader::new(boot.tree);
@@ -196,6 +205,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         picture.menu_open = osd.is_open();
         ota.poll(sockets.get_mut::<tcp::Socket>(tcp), PORT, &mut audio);
         ota.trial(interface.ipv4_addr().is_some(), &mut audio);
+        asking.poll(sockets.get_mut::<udp::Socket>(date_socket));
         interface.poll_maintenance(now());
         interface.poll_egress(now(), &mut eth, &mut sockets);
 
@@ -207,6 +217,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                     a.clear();
                     let _ = a.push(IpCidr::Ipv4(lease.address));
                 });
+                asking.router(lease.router);
                 interface.routes_mut().remove_default_ipv4_route();
                 if let Some(router) = lease.router {
                     let _ = interface.routes_mut().add_default_ipv4_route(router);

@@ -1,7 +1,7 @@
 //! Writes the pages of the menu as pictures: render DIR [MODE]
 
 use luneo_beam_gpu::{demo, plain};
-use luneo_beam_menu::{Button, Facts, Menu, Running, Settings};
+use luneo_beam_menu::{Button, Facts, Menu, Running, Saved, Settings, States};
 use luneo_beam_proto::{Mode, SceneNames};
 use luneo_beam_games::Library;
 use std::{io::Write, sync::Mutex};
@@ -25,13 +25,23 @@ fn main() {
         "The Extraordinarily Long Journey of the Lighthouse Keeper and the Seven Seas (1987)(Example Software) (Disk 2 of 2).d64"];
     games.fill(made.iter().map(String::as_str).chain(more));
     let facts = Facts { games: &games, mode, tv: true, sender: true, status: "576i50 50.00 Hz, 50/s, 0 lost", details, scenes: SceneNames::new(["Games", "", "", "", "", "", "", "", ""]), locked: false, game: None };
+    // Pictures of nothing, and times.
+    let now = 1_798_471_502;
+    let states: States = std::array::from_fn(|i| {
+        let picture = std::array::from_fn(|p| {
+            let (x, y) = (p % 96, p / 96);
+            if (x as i32 - 20 - 7 * i as i32).pow(2) + (y as i32 - 30).pow(2) < 200 { 0xFFD84A } else if y > 50 { 0x24143F } else { ((60 + y * 3) << 16 | 40 << 8 | 110) as u32 }
+        });
+        let age = [30, 260, 4000, 90_000, 200_000, 0, 9_000_000, 0, 0][i];
+        (age > 0).then(|| Saved { number: 9 - i as u32, time: now - age, picture: Some(std::sync::Arc::new(picture)) })
+    });
     use Button::*;
     let pages: &[(&str, &[Button])] = &[
         ("main", &[Main, Down, Down]), ("mode", &[Main, Digit(1)]), ("trial", &[Main, Digit(1), Digit(2)]), ("position", &[Main, Digit(2), Right, Right, Up]),
         ("shape", &[Main, Digit(3), Right, Right, Right, Down, Down, Down, Down, Right, Right, Right, Right, Right, Right, Right, Right]), ("scene", &[Digit(1)]), ("card", &[Main, Digit(4)]), ("bars", &[Main, Digit(4), Ok]), ("grid", &[Main, Digit(4), Digit(3)]), ("greys", &[Main, Digit(4), Digit(4)]),
         ("lines", &[Main, Digit(4), Digit(5)]), ("motion", &[Main, Digit(4), Left, Left]), ("size", &[Main, Digit(2), Ok, Left, Down]), ("edges", &[Main, Digit(4), Left]), ("sound", &[Main, Digit(5), Digit(4)]), ("lag", &[Main, Digit(6), Ok]),
         ("details", &[Home]), ("effects", &[Main, Digit(9), Right, Down]), ("system", &[Main, Digit(8)]), ("sure", &[Main, Digit(8), Digit(3)]), ("volume", &[VolumeDown, VolumeDown]), ("status", &[Status]),
-        ("games", &[Ok, Down, Down]), ("games-long", &[Ok, Letter(b'T')]), ("games-end", &[Ok, Up]), ("games-play", &[Ok, Letter(b'M'), Ok]), ("game", &[Main, Down]), ("games-none", &[Ok]), ("games-new", &[Ok]), ("games-failed", &[Ok]),
+        ("games", &[Ok, Down, Down]), ("games-long", &[Ok, Letter(b'T')]), ("games-end", &[Ok, Up]), ("games-play", &[Ok, Letter(b'M'), Ok]), ("game", &[Main, Down]), ("game-save", &[Main, Digit(2)]), ("game-load", &[Main, Digit(3)]), ("game-reset", &[Main, Digit(5), Down]), ("games-none", &[Ok]), ("games-new", &[Ok]), ("games-failed", &[Ok]),
     ];
     for (name, buttons) in pages {
         let mut other = OTHER.lock().unwrap();
@@ -42,7 +52,7 @@ fn main() {
             _ => {}
         }
         let games: &Library = if matches!(*name, "games-none" | "games-new" | "games-failed") { &other } else { &games };
-        let facts = Facts { games, game: (*name == "game").then_some(Running { title: "Lighthouse Keeper", swapped: false }), ..facts };
+        let facts = Facts { games, game: (name.starts_with("game") && !name.starts_with("games")).then_some(Running { title: "Lighthouse Keeper", swapped: false, disk: true, states: &states, now }), ..facts };
         let mut menu = Menu::new(Settings::default());
         for &b in *buttons {
             menu.key(b, true, 1_000_000, &facts);

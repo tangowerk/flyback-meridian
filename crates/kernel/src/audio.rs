@@ -71,6 +71,7 @@ const FULL: i32 = 1 << 16;
 
 pub struct Audio {
     buffer: &'static mut AudioBuffer<16384>,
+    gaps: u32,
     ring: &'static mut [Pulses; RING],
     modulator: Modulator,
     tune: &'static mut Music,
@@ -108,6 +109,7 @@ impl Audio {
         let last_poll = time::micros();
         Self {
             buffer,
+            gaps: 0,
             ring: &mut shared.ring,
             modulator: Modulator::default(),
             tune,
@@ -129,9 +131,14 @@ impl Audio {
     }
 
     /// The next samples of a game that runs here, played after `lead` samples at first. If the reserve grows or shrinks, one
-    /// sample less or more in a picture brings it back, which nobody hears.
+    /// sample less or more in a picture brings it back, which nobody hears. If it is used up, one gap brings it back at once:
+    /// otherwise the end of every picture would come too late for seconds.
     pub fn play(&mut self, samples: &[Sample], lead: u16) {
         const SLACK: i32 = 200;
+        if !samples.is_empty() && self.reserve() < 0 {
+            self.buffer.stop();
+            self.gaps += 1;
+        }
         let (Some(&first), off) = (samples.first(), self.buffer.position().map_or(0, |p| self.game.wrapping_sub(p) as i32 - lead as i32)) else { return };
         let (again, samples) = match off {
             _ if off < -SLACK => (Some(first), samples),
@@ -152,6 +159,11 @@ impl Audio {
     /// Samples of the game that wait for their turn.
     pub fn reserve(&self) -> i32 {
         self.buffer.position().map_or(0, |p| self.game.wrapping_sub(p) as i32)
+    }
+
+    /// How often it was used up since the last call.
+    pub fn gaps(&mut self) -> u32 {
+        core::mem::take(&mut self.gaps)
     }
 
     /// The own music, from the beginning each time.

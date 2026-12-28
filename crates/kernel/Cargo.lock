@@ -282,6 +282,7 @@ dependencies = [
  "luneo-beam-intro",
  "luneo-beam-menu",
  "luneo-beam-proto",
+ "luneo-beam-saves",
  "luneo-beam-update",
  "luneo-beam-usb",
  "smoltcp",
@@ -294,12 +295,20 @@ dependencies = [
  "luneo-beam-games",
  "luneo-beam-gpu",
  "luneo-beam-proto",
+ "luneo-beam-saves",
  "luneo-beam-usb",
 ]
 
 [[package]]
 name = "luneo-beam-proto"
 version = "0.1.0"
+
+[[package]]
+name = "luneo-beam-saves"
+version = "0.1.0"
+dependencies = [
+ "embedded-sdmmc",
+]
 
 [[package]]
 name = "luneo-beam-update"

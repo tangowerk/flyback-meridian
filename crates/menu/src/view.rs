@@ -4,8 +4,10 @@
 //! interlaced picture, which would flicker.
 
 use crate::Image;
+use alloc::sync::Arc;
 use core::fmt;
 use luneo_beam_gpu::Look;
+use luneo_beam_saves::{THUMB, Thumb};
 
 pub(crate) static FONT: &[u8; 95 * 8] = include_bytes!("../../intro/src/font8x8.bin");
 pub const LETTER: i32 = 8;
@@ -74,6 +76,8 @@ pub struct View {
     pub image: Option<(Image, u32)>,
     /// The demo picture with this effect is below everything else: whoever draws has to put it there first.
     pub look: Option<Look>,
+    /// A small picture above everything else, and its place in large pixels.
+    pub picture: Option<(i32, i32, Arc<Thumb>)>,
     items: [Item; ITEMS],
     count: usize,
     text: Text<1536>,
@@ -82,7 +86,7 @@ pub struct View {
 impl View {
     pub fn new(size: (usize, usize)) -> Self {
         let nothing = Item { x: 0, y: 0, colour: 0, kind: Kind::Fill { width: 0, height: 0 } };
-        Self { size, scale: scale(size), image: None, look: None, items: [nothing; ITEMS], count: 0, text: Text::new() }
+        Self { size, scale: scale(size), image: None, look: None, picture: None, items: [nothing; ITEMS], count: 0, text: Text::new() }
     }
 
     /// Whether it was made for a screen of this size.
@@ -160,6 +164,12 @@ impl View {
                 }
                 _ => {}
             }
+        }
+        if let Some((x, y, picture)) = &self.picture
+            && let Some(from) = usize::try_from(row - y).ok().and_then(|row| picture.as_chunks::<{ THUMB.0 }>().0.get(row))
+            && let Some(line) = line.get_mut(*x as usize * scale..)
+        {
+            line.chunks_mut(scale).zip(from).for_each(|(out, p)| out.fill(p | 0xFF00_0000));
         }
     }
 }

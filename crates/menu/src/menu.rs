@@ -2,7 +2,7 @@
 
 use crate::games::List;
 use crate::view::{ACCENT, DIM, LETTER, LIGHT, LINE, MARKED, PANEL, Text, View, WHITE};
-use crate::{Button, Image, Settings, Tone};
+use crate::{Button, Image, Settings, States, Tone, states};
 use luneo_beam_games::{GameId, Library, State};
 use luneo_beam_gpu::{Control, Effect};
 use luneo_beam_proto::{Mode, Place, Remote, SceneNames, Shape};
@@ -46,8 +46,12 @@ pub enum Action {
     Play(GameId),
     /// Read the list of games from the card, from the beginning.
     ReadGames,
-    /// The running game from the beginning.
-    ResetGame,
+    /// The running game from the beginning, with its disk as the game left it, or as it is in its image.
+    ResetGame { new_disk: bool },
+    /// 1 to 8.
+    SaveState(u8),
+    /// 0: where one was before the last loading or reset, then as above.
+    LoadState(u8),
     EndGame,
     /// The first player's joystick into the other port.
     SwapPorts,
@@ -59,6 +63,11 @@ pub struct Running<'a> {
     pub title: &'a str,
     /// The first player has control port 1; most games want 2.
     pub swapped: bool,
+    /// It has a disk that it can write to.
+    pub disk: bool,
+    pub states: &'a States,
+    /// Seconds since 1970, 0: unknown.
+    pub now: u64,
 }
 
 /// What the kernel knows.
@@ -86,6 +95,9 @@ enum Page {
     Games { alone: bool },
     /// Of the running game.
     Game,
+    /// Its saved states.
+    States { save: bool },
+    Reset,
     Mode,
     Trial { mode: Mode, until: u64 },
     /// With the image for it, or over the running picture.
@@ -148,7 +160,8 @@ const MAIN: [(Entry, &str); 10] = [
     (Entry::System, "System"),
     (Entry::Effects, "Effects"),
 ];
-const GAME: [&str; 6] = ["Continue", "Joystick", "Reset", "End game", "Other game", "Main menu"];
+const GAME: [&str; 8] = ["Continue", "Save state", "Load state", "Joystick", "Reset", "End game", "Other game", "Main menu"];
+const RESET: [&str; 3] = ["No", "Reset", "Reset, disk as new"];
 const SHAPES: [&str; 8] = ["Left", "Right", "Top", "Bottom", "Pincushion", "Trapezoid", "Slant", "Bow"];
 const TONES: [(Tone, &str); 4] =
     [(Tone::Left, "Left"), (Tone::Right, "Right"), (Tone::Both, "Both"), (Tone::Sweep, "Sweep 40-15000 Hz")];
@@ -189,6 +202,11 @@ struct Lag {
     last: i32,
     sum: i32,
     count: i32,
+}
+
+/// Only a disk can be as new.
+fn reset_rows(facts: &Facts) -> usize {
+    RESET.len() - !facts.game.is_some_and(|g| g.disk) as usize
 }
 
 fn modes(facts: &Facts) -> impl Iterator<Item = (&'static str, Mode)> + use<> {
@@ -303,7 +321,7 @@ impl Menu {
         match self.page {
             Page::Trial { until, .. } if now >= until => self.leave_trial(facts),
             Page::Position { trial: Some(Trial { until, .. }), .. } if now >= until => self.leave_size(now),
-            Page::Main | Page::Games { .. } | Page::Game | Page::Mode | Page::System | Page::Sure { .. } if now >= self.last_key + IDLE_US => {
+            Page::Main | Page::Games { .. } | Page::Game | Page::States { .. } | Page::Reset | Page::Mode | Page::System | Page::Sure { .. } if now >= self.last_key + IDLE_US => {
                 self.page = Page::Closed;
                 None
             }
@@ -440,14 +458,23 @@ impl Menu {
                     None
                 }
             },
-            Page::Game if facts.game.is_none() => {
+            Page::Game | Page::States { .. } | Page::Reset if facts.game.is_none() => {
                 self.main();
                 None
             }
             Page::Game => match self.choose(button, GAME.len())? {
-                Pick::Row(1) | Pick::Side(_) if self.row == 1 => Some(Action::SwapPorts),
-                Pick::Row(4) => self.games_page(true, facts),
-                Pick::Row(5) => {
+                Pick::Row(row @ (1 | 2)) => {
+                    let save = row == 1;
+                    self.open(Page::States { save }, facts.game.map_or(0, |g| states::first_row(g.states, save)));
+                    None
+                }
+                Pick::Row(3) | Pick::Side(_) if self.row == 3 => Some(Action::SwapPorts),
+                Pick::Row(4) => {
+                    self.open(Page::Reset, 0);
+                    None
+                }
+                Pick::Row(6) => self.games_page(true, facts),
+                Pick::Row(7) => {
                     self.main_row = 0;
                     self.main();
                     None
@@ -455,11 +482,34 @@ impl Menu {
                 Pick::Side(_) => None,
                 pick => {
                     self.page = Page::Closed;
-                    match pick {
-                        Pick::Row(2) => Some(Action::ResetGame),
-                        Pick::Row(3) => Some(Action::EndGame),
-                        _ => None,
+                    matches!(pick, Pick::Row(5)).then_some(Action::EndGame)
+                }
+            },
+            Page::States { save } => match self.choose(button, states::rows(save))? {
+                Pick::Back => {
+                    self.open(Page::Game, if save { 1 } else { 2 });
+                    None
+                }
+                Pick::Side(_) => None,
+                Pick::Row(row) => {
+                    let n = states::state(row);
+                    if !save && facts.game.is_none_or(|g| g.states[n].is_none()) {
+                        self.tell(format_args!("Nothing saved there"), now);
+                        return None;
                     }
+                    self.page = Page::Closed;
+                    Some(if save { Action::SaveState(n as u8) } else { Action::LoadState(n as u8) })
+                }
+            },
+            Page::Reset => match self.choose(button, reset_rows(facts))? {
+                Pick::Row(row @ 1..) => {
+                    self.page = Page::Closed;
+                    Some(Action::ResetGame { new_disk: row == 2 })
+                }
+                Pick::Side(_) => None,
+                _ => {
+                    self.open(Page::Game, 4);
+                    None
                 }
             },
             Page::Mode => match self.choose(button, modes(facts).count())? {
@@ -785,10 +835,21 @@ impl Menu {
                 for (i, name) in GAME.iter().enumerate() {
                     let y = p.row(i, i == self.row, name);
                     match i {
-                        1 => p.value(y, format_args!("Port {}", if facts.game.is_some_and(|g| g.swapped) { 1 } else { 2 })),
-                        3 if facts.sender => p.value(y, format_args!("to the PC")),
+                        3 => p.value(y, format_args!("Port {}", if facts.game.is_some_and(|g| g.swapped) { 1 } else { 2 })),
+                        5 if facts.sender => p.value(y, format_args!("to the PC")),
                         _ => {}
                     }
+                }
+            }
+            Page::States { save } => {
+                if let Some(game) = facts.game {
+                    states::view(&mut v, game.states, save, self.row, game.now);
+                }
+            }
+            Page::Reset => {
+                let mut p = Panel::new(&mut v, "RESET?", reset_rows(facts), "OK select    Back");
+                for (i, name) in RESET[..reset_rows(facts)].iter().enumerate() {
+                    p.row(i, i == self.row, name);
                 }
             }
             Page::Mode => {
@@ -1069,7 +1130,7 @@ impl Lag {
 }
 
 /// The frame of a list.
-struct Panel<'a> {
+pub(crate) struct Panel<'a> {
     v: &'a mut View,
     x: i32,
     y: i32,
@@ -1077,7 +1138,7 @@ struct Panel<'a> {
 }
 
 impl<'a> Panel<'a> {
-    fn new(v: &'a mut View, title: &str, rows: usize, hint: &str) -> Self {
+    pub fn new(v: &'a mut View, title: &str, rows: usize, hint: &str) -> Self {
         let (w, h) = v.size();
         let width = WIDTH.max(hint.len() as i32 * LETTER + 16);
         let (x, y) = ((w / 15).max(12).min(w - width), h / 12);
@@ -1090,7 +1151,7 @@ impl<'a> Panel<'a> {
     }
 
     /// Returns the height of the row's text.
-    fn row(&mut self, i: usize, marked: bool, name: &str) -> i32 {
+    pub fn row(&mut self, i: usize, marked: bool, name: &str) -> i32 {
         let y = self.y + i as i32 * ROW;
         if marked {
             self.v.fill(self.x + 6, y, self.width - 12, ROW - 2, MARKED);
@@ -1100,8 +1161,18 @@ impl<'a> Panel<'a> {
         y + 3
     }
 
-    fn value(&mut self, y: i32, value: core::fmt::Arguments) {
+    pub fn value(&mut self, y: i32, value: core::fmt::Arguments) {
         self.v.text_right(self.x + self.width - 12, y, ACCENT, value);
+    }
+
+    /// A value that is none.
+    pub fn faint(&mut self, y: i32, value: core::fmt::Arguments) {
+        self.v.text_right(self.x + self.width - 12, y, DIM, value);
+    }
+
+    /// Where something next to the panel can begin.
+    pub fn beside(&self) -> (i32, i32) {
+        (self.x + self.width + 4, self.y - 24)
     }
 
     /// This one is on.
@@ -1380,13 +1451,19 @@ mod tests {
     #[test]
     fn a_running_game_has_a_page_of_its_own() {
         let (mut m, mut f) = (menu(), facts("480i60"));
-        f.game = Some(Running { title: "Bärenmühle and a very long name", swapped: false });
+        let mut states = States::default();
+        states[2] = Some(crate::Saved { number: 3, time: 5, picture: None });
+        f.game = Some(Running { title: "Bärenmühle and a very long name", swapped: false, disk: true, states: &states, now: 0 });
         // The keys belong to the game, but for the menu's.
         assert_eq!(press(&mut m, S, &f, &[Ok, Down, Digit(3), Back]), None);
         assert!(!m.is_open());
         for (keys, action, open) in [
-            (&[Main, Ok][..], None, false), (&[Main, Back], None, false), (&[Main, Down, Right], Some(Action::SwapPorts), true), (&[Main, Digit(2)], Some(Action::SwapPorts), true),
-            (&[Main, Digit(3)], Some(Action::ResetGame), false), (&[Main, Digit(4)], Some(Action::EndGame), false), (&[Main, Digit(5), Down], None, true), (&[Main, Digit(6), Digit(8)], None, true),
+            (&[Main, Ok][..], None, false), (&[Main, Back], None, false), (&[Main, Digit(4), Right], Some(Action::SwapPorts), true), (&[Main, Digit(4)], Some(Action::SwapPorts), true),
+            (&[Main, Digit(5), Ok], None, true), (&[Main, Digit(5), Digit(2)], Some(Action::ResetGame { new_disk: false }), false), (&[Main, Digit(5), Digit(3)], Some(Action::ResetGame { new_disk: true }), false),
+            (&[Main, Digit(6)], Some(Action::EndGame), false), (&[Main, Digit(7), Down], None, true), (&[Main, Digit(8), Digit(8)], None, true),
+            // Saving begins at the first empty place, loading at the newest state.
+            (&[Main, Digit(2), Ok], Some(Action::SaveState(1)), false), (&[Main, Digit(2), Digit(2)], Some(Action::SaveState(2)), false), (&[Main, Digit(2), Back, Ok, Up, Ok], Some(Action::SaveState(8)), false),
+            (&[Main, Digit(3), Ok], Some(Action::LoadState(2)), false), (&[Main, Digit(3), Digit(2)], Some(Action::LoadState(2)), false), (&[Main, Digit(3), Digit(9)], None, true), (&[Main, Digit(3), Back, Back], None, false),
         ] {
             let mut m = menu();
             assert_eq!((press(&mut m, S, &f, keys), m.is_open()), (action, open), "{keys:?}");
@@ -1411,12 +1488,15 @@ mod tests {
     fn random_keys() {
         let all = [Up, Down, Left, Right, Ok, Back, Main, Home, Status, PageUp, PageDown, Letter(b'B'), Digit(0), Digit(3), Digit(9), VolumeUp, VolumeDown, Mute];
         let (mut m, mut seed, mut now) = (menu(), 1u32, S);
+        let states: States = core::array::from_fn(|i| {
+            (i % 3 != 1).then(|| crate::Saved { number: i as u32, time: i as u64 * 9_000_000, picture: (i % 2 == 0).then(|| alloc::sync::Arc::new([0xABCDEF; _])) })
+        });
         for i in 0..30_000 {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             let r = (seed >> 8) as usize;
             let mut f = facts(Mode::PRESETS[r % 13].0);
             f.tv = !r.is_multiple_of(7);
-            f.game = (i / 100 % 2 == 1).then_some(Running { title: "Größenwahn, Größenwahn!", swapped: i % 200 > 150 });
+            f.game = (i / 100 % 2 == 1).then_some(Running { title: "Größenwahn, Größenwahn!", swapped: i % 200 > 150, disk: i % 3 == 0, states: &states, now: now / S });
             now += (r % 3_000_000) as u64;
             m.key(all[r / 13 % all.len()], !r.is_multiple_of(5), now, &f);
             m.tick(now, &f);

@@ -388,9 +388,9 @@ def card_file(name):
     return subprocess.run(["mtype", "-i", CARD_FILES, f"::{name}"], check=True, stdout=subprocess.PIPE).stdout
 
 
-def check_card():
+def check_card(card=CARD):
     with tempfile.NamedTemporaryFile() as f:
-        f.write(CARD.read_bytes()[1 << 20:])
+        f.write(card.read_bytes()[1 << 20:])
         f.flush()
         r = subprocess.run(["fsck.fat", "-n", f.name], stdout=subprocess.PIPE, text=True)
         # embedded-sdmmc 0.10 counts one freed cluster too few when it empties a file: only a hint, nothing is lost.
@@ -696,7 +696,7 @@ def games(big, qmp_path, wait, port):
     assert wait(f"174848 bytes from the card, sum {zlib.adler32(big[names[0]]):08x}", timeout=15), "the disk arrived wrong"
     assert wait("game in 384x272"), "no game"
     # Its ROMs are noise. From the first game up to the last one, which is in a folder.
-    press("m4")
+    press("m6")
     assert wait("mode 480p60"), "the mode before isn't back"
     press("@0.5", "o", "A", "u", "@0.5")
     _, rows, foot = page(f"{count}/{count}")
@@ -718,7 +718,14 @@ def test_games():
     before = GAMES_CARD.read_bytes()
     log = run("games", "keys", "ready", functools.partial(games, big), ("-drive", f"if=sd,format=raw,file={GAMES_CARD}"))
     assert "PANIC" not in log and "EXCEPTION" not in log
-    assert GAMES_CARD.read_bytes() == before, "written to the card"
+    # Only the rooms for the states of two games are new: tables, folders, and the states.
+    check_card(GAMES_CARD)
+    after = GAMES_CARD.read_bytes()
+    changed = sum(before[i:i + 512] != after[i:i + 512] for i in range(0, len(before), 512))
+    for name, data in big.items():
+        kept = subprocess.run(["mtype", "-i", f"{GAMES_CARD}@@1048576", f"::{name}"], check=True, stdout=subprocess.PIPE, env={**os.environ, "LC_ALL": "C.UTF-8"}).stdout
+        assert kept == data, f"{name} isn't as it was"
+    assert 0 < changed < 250, f"{changed} blocks written to the card"
 
 
 PLAY_CARD = ROOT / "target/test-play-card.img"
@@ -752,7 +759,7 @@ def play(qmp_path, wait, port):
     until("another place", lambda size, data: (ROOT / "target/qemu-play.ppm").read_bytes() != before)
     # Nothing but the menu's keys works outside of it.
     press("o5")
-    press("m4")
+    press("m6")
     assert wait("mode 480p60"), "the mode before isn't back"
     # A disk needs one more ROM.
     press("@0.5", "o", "D", "o")
@@ -771,6 +778,123 @@ def test_play():
         subprocess.run(["mcopy", "-s", "-i", f"{PLAY_CARD}@@1048576", f"{tmp}/games", f"{tmp}/roms", "::"], check=True)
     log = run("play", "keys", "ready", play, ("-drive", f"if=sd,format=raw,file={PLAY_CARD}"))
     assert "PANIC" not in log and "EXCEPTION" not in log
+
+
+STATES_CARD = ROOT / "target/test-states-card.img"
+
+
+def sprite(qmp_path):
+    """Where PROBE's sprite is: left and top, None without a game."""
+    screenshot(qmp_path, "qemu-states")
+    _, size, _, data = (ROOT / "target/qemu-states.ppm").read_bytes().split(b"\n", 3)
+    if size != b"384 272":
+        return None
+    pixel = lambda x, y: data[(y * 384 + x) * 3:][:3]
+    # Black, but for the dither; the letters of this character set are empty.
+    seen = [(x, y) for y in range(40, 232) for x in range(36, 348) if max(pixel(x, y)) < 8]
+    return (min(x for x, _ in seen), min(y for _, y in seen)) if seen else None
+
+
+def states(again, qmp_path, wait, port):
+    """Save, move on, go back, undo, reset, end; `again`: after a power cut the game goes on."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+
+    def until(what, good):
+        end = time.monotonic() + 15
+        while not good(at := sprite(qmp_path)):
+            assert time.monotonic() < end, f"{what}: the sprite is at {at}"
+            time.sleep(0.2)
+        return at
+
+    def move():
+        before = sprite(qmp_path)
+        press(*["=4f"] * 10)
+        time.sleep(0.5)
+        return until("moved", lambda at: at and at != before)
+
+    press("o")
+    assert wait("2 games and 4 ROMs read in"), "list not read"
+    press("P", "o")
+    assert wait("game in 384x272"), "no game"
+    if again:
+        assert wait("goes on"), "didn't go on"
+        until("after the power cut", lambda at: at == again[0])
+        # The state on the card is a thing of the past, too.
+        press("m3", "@0.3", "o")
+        until("from the card", lambda at: at == again[1])
+        return
+    # Not the black screen before it.
+    start = until("the game", lambda at: at == (168, 145))
+    first = move()
+    press("m2", "@0.3", "o")
+    assert wait("S1: ") and wait("KB written"), "not saved"
+    second = move()
+    press("m3", "@0.3", "o")
+    until("loaded", lambda at: at == first)
+    # Back to where it was before: the last row.
+    press("m3", "@0.3", "9")
+    until("undone", lambda at: at == second)
+    # Nothing in the fourth.
+    press("m3", "@0.3", "4", "@0.2", "bb")
+    until("as it was", lambda at: at == second)
+    press("m5", "2")
+    assert wait("game in 384x272", 2), "no reset"
+    until("reset", lambda at: at == start)
+    press("m3", "@0.3", "9")
+    until("reset undone", lambda at: at == second)
+    third = move()
+    press("m6")
+    assert wait("mode 480p60"), "not ended"
+    press("@0.5", "o", "@0.2", "P", "o")
+    assert wait("game in 384x272", 3) and wait("goes on"), "didn't go on"
+    until("goes on", lambda at: at == third)
+    # The menu's opening makes a state; then the power goes.
+    fourth = move()
+    written = lambda: wait("nothing", timeout=0.6)
+    press("m")
+    written()
+    return fourth, first
+
+
+def disk_states(qmp_path, wait, port):
+    """What a game writes to its disk stays over a reset, unless somebody wants a new one."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    press("o")
+    assert wait("2 games and 4 ROMs read in"), "list not read"
+    press("D", "o")
+    assert wait("game in 384x272"), "no game"
+    end = time.monotonic() + 40
+    while sprite(qmp_path) != (168, 145):
+        assert time.monotonic() < end, "the disk doesn't start"
+        time.sleep(0.3)
+    press(*["=1a"] * 10)  # W: writes to the disk
+    time.sleep(2)
+    press("m5", "2")
+    assert wait("with changes on its disk", timeout=10), "changes lost"
+    press("@1", "m5", "3")
+    assert wait("game in 384x272", 3, timeout=10), "no reset"
+
+
+def test_states():
+    make_card(STATES_CARD)
+    ours = ROOT / "crates/emu-check/c64"
+    image = ROOT / "target/probe.d64"
+    subprocess.run([ROOT / "target/release/examples/image", image], check=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, data in {"games/c64/Probe.prg": (ours / "probe.prg").read_bytes(), "games/c64/Disk.d64": image.read_bytes(), "roms/c64/basic.rom": bytes(8192),
+                           "roms/c64/kernal.rom": (ours / "kernal.bin").read_bytes(), "roms/c64/dos1541.rom": (ours / "dos.bin").read_bytes(), "roms/c64/chargen.rom": bytes(4096)}.items():
+            path = pathlib.Path(tmp, name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        subprocess.run(["mcopy", "-s", "-i", f"{STATES_CARD}@@1048576", f"{tmp}/games", f"{tmp}/roms", "::"], check=True)
+    result = []
+    extra = ("-drive", f"if=sd,format=raw,file={STATES_CARD}")
+    for name, after in (("states", lambda *a: result.append(states(None, *a))), ("states again", lambda *a: states(result[0], *a)), ("states of a disk", disk_states)):
+        log = run(name, "keys", "ready", after, extra)
+        assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log, name
+        check_card(STATES_CARD)
 
 
 BROKEN_CARD = ROOT / "target/test-broken-card.img"
@@ -831,6 +955,7 @@ def test_key(name):
                    check=True)
 
 
+subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "image"], cwd=ROOT, check=True)
 subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-tool", "--package", "luneo-beam-proto",
                 "--bins", "--example", "send", "--target-dir", "target"], cwd=ROOT, check=True)
 test_key("other")
@@ -879,7 +1004,7 @@ def test_fault():
     reload_after_fault()
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_broken_card, test_remote, test_versions, test_card_key)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_broken_card, test_remote, test_versions, test_card_key)
 
 # QEMU's timing suffers when more of them run than there are processors.
 with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(TESTS), os.cpu_count() or 1)) as pool:

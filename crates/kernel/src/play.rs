@@ -4,13 +4,15 @@
 //! before the vsync after it. The machine travels between the cores in a box, so only one of them has it at a time.
 
 use crate::v3d::{Gpu, Progress as Drawn};
-use crate::{audio::Audio, card::Shelf, cores, display::Display, osd::Keys, picture::Picture, println, time};
-use alloc::{boxed::Box, format, string::{String, ToString}, vec, vec::Vec};
+use crate::{audio::Audio, card::{Shelf, USUAL}, cores, date, display::Display, osd::Keys, picture::Picture, println, time};
+use alloc::{boxed::Box, format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::cell::UnsafeCell;
 use luneo_beam_emu::{self as emu, Emulator, Input, Progress, Roms};
 use luneo_beam_games::{GameId, Load, State};
 use luneo_beam_gpu::{Look, plain};
+use luneo_beam_menu::{Saved, States};
 use luneo_beam_proto::{Mode, SAMPLE_RATE, Sample, Scart, dither};
+use luneo_beam_saves::{Head, OWN, Slot, head, pack, thumb, unpack};
 use luneo_beam_usb::Buttons;
 
 /// Drawn per turn of the main loop: with the graphics chip's help or not, sound and network never wait for a whole picture.
@@ -21,6 +23,8 @@ const NEAR: u64 = 20;
 const FAST_US: u64 = 14_000;
 /// A game larger than this isn't one.
 const LARGEST: usize = 16 << 20;
+/// How much of a game a power cut may cost.
+const KEEP_US: u64 = 60_000_000;
 
 /// The machine and all that core 1 needs for its work.
 struct Bench {
@@ -36,11 +40,59 @@ struct Bench {
     /// Pictures computed, and the time all of them took.
     count: u32,
     took: u64,
+    /// A state as a file.
+    kept: Option<(Keep, Vec<u8>)>,
+    /// Whether the game goes on from a state.
+    resumed: bool,
+    /// Whether its disk isn't as in the image.
+    changed: bool,
 }
 
 enum Order {
-    Load { system: emu::System, name: String, data: Vec<u8>, roms: Roms },
+    Load(Box<Start>),
     Picture,
+    Keep(Keep, Head),
+    /// A state of this game.
+    Restore(Vec<u8>),
+}
+
+struct Start {
+    system: emu::System,
+    name: String,
+    data: Vec<u8>,
+    roms: Roms,
+    /// A state to go on from.
+    state: Option<Vec<u8>>,
+    /// What the game wrote to its disk.
+    changes: Option<Vec<u8>>,
+}
+
+impl Start {
+    fn work(&self) -> Result<(Emulator, bool), emu::Error> {
+        let load = |changes| Emulator::load(self.system, &self.name, &self.data, &self.roms, 0, changes);
+        if let Some(state) = &self.state {
+            let mut machine = load(None)?;
+            if machine.load_state(state).is_ok() {
+                return Ok((machine, true));
+            }
+        }
+        // From another version of the emulator, perhaps: then at least the disk is as it was.
+        let changes = self.changes.as_deref().or_else(|| Emulator::changes_in(self.system, self.state.as_ref()?));
+        match load(changes) {
+            Err(emu::Error::Changes) => load(None),
+            loaded => loaded,
+        }.map(|m| (m, false))
+    }
+}
+
+/// What a state is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Keep {
+    /// Going on after the next start.
+    Auto,
+    Own(u8),
+    /// Going back, before another one is loaded.
+    Undo,
 }
 
 impl Bench {
@@ -48,12 +100,29 @@ impl Bench {
         let start = time::micros();
         (self.count, self.error) = (0, None);
         self.sound.clear();
-        if let Order::Load { system, name, data, roms } = core::mem::replace(&mut self.order, Order::Picture) {
-            match Emulator::load(system, &name, &data, &roms, 0, None) {
-                Ok(machine) => self.machine = Some(machine),
-                Err(e) => self.error = Some(e),
+        match core::mem::replace(&mut self.order, Order::Picture) {
+            Order::Load(start) => {
+                self.changed = start.changes.is_some();
+                match start.work() {
+                    Ok((machine, resumed)) => (self.machine, self.resumed) = (Some(machine), resumed),
+                    Err(e) => self.error = Some(e),
+                }
+                return;
             }
-            return;
+            Order::Restore(state) => {
+                self.error = self.machine.as_mut().and_then(|m| m.load_state(&state).err());
+                return;
+            }
+            Order::Keep(keep, head) => {
+                self.draw();
+                if let Some(machine) = &mut self.machine {
+                    let state = machine.save_state();
+                    self.kept = Some((keep, pack(&head, &self.picture, machine.video().width, &state)));
+                }
+                self.took = time::micros() - start;
+                return;
+            }
+            Order::Picture => {}
         }
         let Some(machine) = &mut self.machine else { return };
         loop {
@@ -65,12 +134,17 @@ impl Bench {
                 break;
             }
         }
+        self.draw();
+        self.took = time::micros() - start;
+    }
+
+    fn draw(&mut self) {
+        let Some(machine) = &self.machine else { return };
         let video = machine.video();
         self.picture.resize(video.width * video.height, 0);
         for (y, line) in self.picture.chunks_exact_mut(video.width).enumerate() {
             machine.line(y, line);
         }
-        self.took = time::micros() - start;
     }
 }
 
@@ -106,6 +180,8 @@ struct Files {
     system: emu::System,
     /// Only its ending says something.
     name: String,
+    /// Of its states.
+    folder: &'static str,
     /// The ROMs with their names, then the game, whose name is empty.
     loads: Vec<(String, Load)>,
     data: Vec<u8>,
@@ -124,10 +200,13 @@ enum Stage {
 
 /// For the menu, and for whoever has the TV set after the game.
 pub enum Event {
-    Started,
+    /// True: where somebody stopped.
+    Started(bool),
     /// It didn't start, or its system says that it can't go on.
     Failed(String),
     Ended,
+    /// The state of this number can't be loaded; the game goes on.
+    NotLoaded(u8),
 }
 
 /// How the pictures come out.
@@ -181,25 +260,164 @@ pub struct Play {
     failed: bool,
     began: u64,
     stats: Stats,
+    memory: Memory,
+}
+
+/// What is known and wanted of the states of the game.
+#[derive(Default)]
+struct Memory {
+    /// Sum of the game's file.
+    game: u64,
+    folder: &'static str,
+    disk: bool,
+    states: States,
+    /// Of the newest one.
+    number: u32,
+    /// Which of the two for going on is the newest.
+    auto: u8,
+    /// The state before the last loading or reset, as a file.
+    undo: Option<Vec<u8>>,
+    /// To be made as soon as core 1 has time.
+    keep: Option<Keep>,
+    /// To be loaded once the one before is kept.
+    restore: Option<(u8, Vec<u8>)>,
+    /// When the last one for going on was made.
+    since: u64,
+    /// The menu was open in the last turn.
+    paused: bool,
+    /// Core 1 loads the state of this number.
+    loading: Option<u8>,
+    /// The last one of this game is made.
+    last: bool,
+    /// The next start is a reset, with a new disk or this one.
+    reset: Option<Option<Vec<u8>>>,
+    new_disk: Option<bool>,
+}
+
+impl Memory {
+    fn file_name(&self, slot: Slot) -> String {
+        slot.file_name(self.game)
+    }
+
+    /// Reads what there is of the game in `data`. Returns the state to go on from.
+    fn read(&mut self, folder: &'static str, data: &[u8], shelf: &mut Shelf) -> Option<Vec<u8>> {
+        let (game, before) = (emu::sum(data), core::mem::take(self));
+        *self = Self { game, folder, ..Self::default() };
+        if before.game == game {
+            (self.undo, self.states[0]) = (before.undo, before.states[0].clone());
+            // It hadn't even begun when somebody reset it.
+            self.reset = before.reset.or(before.new_disk.map(|_| None));
+        }
+        let begin = time::micros();
+        let slots: Vec<Slot> = Slot::all().collect();
+        let names: Vec<String> = slots.iter().map(|s| self.file_name(*s)).collect();
+        let files = shelf.states(folder, &names, false);
+        let mut autos = [None; 2];
+        for (slot, data) in slots.iter().zip(&files) {
+            let Some((data, head)) = data.as_ref().and_then(|d| Some((d, head(d)?))).filter(|(_, h)| h.game == game) else { continue };
+            self.number = self.number.max(head.number);
+            match *slot {
+                Slot::Auto(n) => autos[n as usize] = Some(head.number),
+                Slot::Own(n) => self.states[n as usize] = Some(saved(&head, data)),
+            }
+        }
+        self.auto = (autos[1] > autos[0]) as u8;
+        // The older one if the power went while the newer one was written.
+        let state = [self.auto, 1 - self.auto].into_iter().filter(|n| autos[*n as usize].is_some()).find_map(|n| {
+            let file = shelf.states(folder, &[self.file_name(Slot::Auto(n))], true).pop()??;
+            self.auto = n;
+            Some(unpack(&file)?.1.to_vec())
+        });
+        println!("{} states of the game {game:016x} looked at in {} us", files.iter().flatten().count(), time::micros() - begin);
+        // Now, as it takes longer than the sound of a game can wait.
+        for n in 0..2 {
+            if let Err(e) = shelf.room(folder, &self.file_name(Slot::Auto(n)), USUAL) {
+                println!("no room for states: {e:?}");
+            }
+        }
+        state
+    }
+
+    fn head(&mut self, title: &str) -> Head {
+        self.number += 1;
+        Head { game: self.game, number: self.number, time: date::now(), title: title.to_string(), state: 0 }
+    }
+
+    /// Takes what core 1 has made.
+    fn kept(&mut self, keep: Keep, file: Vec<u8>, shelf: &mut Shelf) {
+        let Some(head) = head(&file) else { return };
+        match keep {
+            Keep::Auto => {
+                self.auto = 1 - self.auto;
+                shelf.save(self.folder, self.file_name(Slot::Auto(self.auto)), file, None);
+            }
+            Keep::Own(n) => {
+                self.states[n as usize] = Some(saved(&head, &file));
+                shelf.save(self.folder, self.file_name(Slot::Own(n)), file, Some(n));
+            }
+            Keep::Undo => {
+                self.states[0] = Some(saved(&head, &file));
+                self.undo = Some(file);
+            }
+        }
+    }
+}
+
+fn saved(head: &Head, file: &[u8]) -> Saved {
+    Saved { number: head.number, time: head.time, picture: thumb(file).map(Arc::new) }
 }
 
 impl Play {
     pub fn new() -> Self {
         Self {
             stage: Stage::Idle, wanted: None, game: None, title: String::new(), bench: None, picture: Vec::new(), size: (0, 0), fresh: false, drawing: Drawing::None,
-            pace: Pace { machine: 1, display: 1, locked: false, behind: 0, due: false, vsyncs: 0 }, before: None, hands: Hands::default(), failed: false, began: 0, stats: Stats::default(),
+            pace: Pace { machine: 1, display: 1, locked: false, behind: 0, due: false, vsyncs: 0 }, before: None, hands: Hands::default(), failed: false, began: 0, stats: Stats::default(), memory: Memory::default(),
         }
     }
 
     /// The game in place of the one that runs, if there is one.
     pub fn start(&mut self, game: GameId) {
         self.wanted = Some(game);
+        if self.game != Some(game) {
+            self.memory.new_disk = None;
+        }
         self.end();
     }
 
-    pub fn reset(&mut self) {
+    pub fn reset(&mut self, new_disk: bool) {
         if let Some(game) = self.game {
+            self.memory.new_disk = Some(new_disk);
             self.start(game);
+        }
+    }
+
+    /// 1 to 8.
+    pub fn save(&mut self, n: u8) {
+        if (1..=OWN).contains(&n) {
+            self.memory.keep = Some(Keep::Own(n));
+        }
+    }
+
+    /// 0: the one before the last loading. `None`: it can't be read.
+    pub fn load(&mut self, n: u8, shelf: &mut Shelf) -> Option<()> {
+        let file = match n {
+            0 => self.memory.undo.clone(),
+            n => shelf.states(self.memory.folder, &[self.memory.file_name(Slot::Own(n))], true).pop()?,
+        }?;
+        let state = unpack(&file).filter(|(h, _)| h.game == self.memory.game)?.1.to_vec();
+        (self.memory.restore, self.memory.keep) = (Some((n, state)), Some(Keep::Undo));
+        Some(())
+    }
+
+    /// Of the running game, and whether it has a disk.
+    pub fn states(&self) -> (&States, bool) {
+        (&self.memory.states, self.memory.disk)
+    }
+
+    /// The state on the card isn't what was to be there.
+    pub fn not_saved(&mut self, n: u8) {
+        if let Some(state) = self.memory.states.get_mut(n as usize) {
+            *state = None;
         }
     }
 
@@ -246,15 +464,23 @@ impl Play {
             Stage::Files(files) => match files.poll(shelf) {
                 Ok(false) => None,
                 Ok(true) => {
-                    let Files { system, name, data, roms, .. } = core::mem::replace(&mut **files, Files::nothing());
+                    let Files { system, name, data, roms, folder, .. } = core::mem::replace(&mut **files, Files::nothing());
+                    // The card is read in one piece, longer than the sound can wait.
+                    audio.silence();
+                    let state = self.memory.read(folder, &data, shelf);
+                    self.memory.disk = name.to_ascii_lowercase().ends_with(".d64");
+                    let (state, changes) = match self.memory.reset.take() {
+                        Some(changes) => (None, changes),
+                        None => (state, None),
+                    };
                     let ms = (time::micros() - self.began) / 1000;
                     #[cfg(feature = "test-keys")]
                     println!("{} bytes from the card, sum {:08x}, after {ms} ms", data.len(), sum(&data));
                     #[cfg(not(feature = "test-keys"))]
                     println!("{} bytes from the card after {ms} ms", data.len());
                     give(Box::new(Bench {
-                        order: Order::Load { system, name, data, roms }, machine: None, input: Input::default(), rate: SAMPLE_RATE, error: None, sound: Vec::new(),
-                        picture: Vec::new(), count: 0, took: 0,
+                        order: Order::Load(Box::new(Start { system, name, data, roms, state, changes })), machine: None, input: Input::default(), rate: SAMPLE_RATE, error: None, sound: Vec::new(),
+                        picture: Vec::new(), count: 0, took: 0, kept: None, resumed: false, changed: false,
                     }));
                     self.stage = Stage::Building;
                     None
@@ -267,6 +493,7 @@ impl Play {
                     self.bench = None;
                     return self.fail(e.to_string(), display, picture, audio);
                 }
+                let (resumed, changed) = (bench.resumed, bench.changed);
                 let video = bench.machine.as_ref()?.video();
                 self.size = (video.width, video.height);
                 self.pace.machine = video.ticks as u64 * 1_000_000_000 / video.clock as u64;
@@ -287,13 +514,14 @@ impl Play {
                 (self.fresh, self.drawing, self.failed, self.stats) = (false, Drawing::None, false, Stats::default());
                 (self.pace.vsyncs, self.pace.due, self.pace.display) = (display.count(), true, 0);
                 self.stage = Stage::Running;
-                println!("game in {} of {}x{}, {} ms after its choice", display.mode(), video.width, video.height, (time::micros() - self.began) / 1000);
-                Some(Event::Started)
+                (self.memory.since, self.memory.paused) = (time::micros(), false);
+                println!("game in {} of {}x{}, {} ms after its choice{}", display.mode(), video.width, video.height, (time::micros() - self.began) / 1000, if resumed { ", goes on" } else if changed { ", with changes on its disk" } else { "" });
+                Some(Event::Started(resumed))
             }
             Stage::Running => {
-                let event = self.answers(audio);
+                let event = self.answers(audio, shelf);
                 self.hands.read(keys, paused);
-                self.pace.follow(display, &mut self.stats);
+                self.pace.follow(display, paused, &mut self.stats);
                 if !paused
                     && self.pace.due
                     && let Some(mut bench) = self.bench.take()
@@ -302,6 +530,7 @@ impl Play {
                     (bench.input, bench.rate) = (self.hands.input(), self.pace.rate());
                     give(bench);
                 }
+                self.remember(paused);
                 self.draw(paused, look, gpu, display, picture);
                 event
             }
@@ -309,11 +538,80 @@ impl Play {
                 if cores::busy() || matches!(self.drawing, Drawing::Chip(..)) && gpu.poll() == Drawn::Busy {
                     return None;
                 }
+                if self.last_state(shelf) {
+                    return None;
+                }
                 (self.bench, self.drawing, self.stage) = (None, Drawing::None, Stage::Idle);
                 // The next one takes over the TV set.
                 if self.wanted.is_some() { None } else { self.leave(display, picture, audio) }
             }
         }
+    }
+
+    /// Lets core 1 make or load a state between two pictures.
+    fn remember(&mut self, paused: bool) {
+        let m = &mut self.memory;
+        let opened = paused && !core::mem::replace(&mut m.paused, paused);
+        m.paused = paused;
+        let starting = self.bench.as_ref().and_then(|b| b.machine.as_ref()).is_some_and(|e| *e.progress() == Progress::Starting);
+        if m.keep.is_none() && m.restore.is_none() && (opened || !paused && time::micros() > m.since + KEEP_US) {
+            // Nobody wants to go on from there.
+            if starting {
+                m.since = time::micros();
+            } else {
+                m.keep = Some(Keep::Auto);
+            }
+        }
+        if m.keep.is_none() && m.restore.is_none() {
+            return;
+        }
+        // The next picture is more important than a state that nobody waits for, unless every picture is late.
+        if self.pace.due && !paused && m.keep == Some(Keep::Auto) && time::micros() < m.since + KEEP_US + 1_000_000 {
+            return;
+        }
+        let Some(mut bench) = self.bench.take() else { return };
+        bench.order = match m.keep.take() {
+            Some(keep) => {
+                if keep == Keep::Auto {
+                    m.since = time::micros();
+                }
+                Order::Keep(keep, m.head(&self.title))
+            }
+            None => m.restore.take().map_or(Order::Picture, |(n, state)| {
+                m.loading = Some(n);
+                Order::Restore(state)
+            }),
+        };
+        give(bench);
+    }
+
+    /// The state for the next start, before the machine goes. True: core 1 makes it.
+    fn last_state(&mut self, shelf: &mut Shelf) -> bool {
+        let Some(mut bench) = self.bench.take() else { return false };
+        let Some(machine) = &bench.machine else { return false };
+        // Nobody wants to go on from there.
+        let starting = *machine.progress() == Progress::Starting;
+        if let Some((keep, file)) = bench.kept.take() {
+            if self.memory.last
+                && let Some(new_disk) = self.memory.new_disk.take()
+            {
+                let changes = unpack(&file).and_then(|(_, state)| Emulator::changes_in(machine.system(), state)).map(<[u8]>::to_vec);
+                self.memory.reset = Some(changes.filter(|_| !new_disk));
+                if starting {
+                    return false;
+                }
+                // Whoever didn't mean it can go back.
+                self.memory.kept(Keep::Undo, file.clone(), shelf);
+            }
+            self.memory.kept(keep, file, shelf);
+        }
+        let done = core::mem::replace(&mut self.memory.last, true);
+        if done || starting && self.memory.new_disk.is_none() {
+            return false;
+        }
+        bench.order = Order::Keep(Keep::Auto, self.memory.head(&self.title));
+        give(bench);
+        true
     }
 
     fn fail(&mut self, why: String, display: &mut Display, picture: &mut Picture, audio: &mut Audio) -> Option<Event> {
@@ -356,12 +654,22 @@ impl Play {
         if stored.size as usize > LARGEST {
             return Err("the file is too large".to_string());
         }
-        Ok(Box::new(Files { system, name, loads, data: Vec::new(), roms: Roms::default() }))
+        Ok(Box::new(Files { system, name, folder: game.system.name(), loads, data: Vec::new(), roms: Roms::default() }))
     }
 
     /// What core 1 has done.
-    fn answers(&mut self, audio: &mut Audio) -> Option<Event> {
+    fn answers(&mut self, audio: &mut Audio, shelf: &mut Shelf) -> Option<Event> {
         let bench = self.bench.as_mut()?;
+        if let Some((keep, file)) = bench.kept.take() {
+            println!("state {keep:?}: {} KB in {} us", file.len() >> 10, bench.took);
+            self.memory.kept(keep, file, shelf);
+        }
+        if let Some(n) = self.memory.loading.take()
+            && let Some(e) = bench.error.take()
+        {
+            println!("state {n} not loaded: {e}");
+            return Some(Event::NotLoaded(n));
+        }
         if bench.count == 0 {
             return None;
         }
@@ -375,7 +683,7 @@ impl Play {
         bench.count = 0;
         if self.stats.pictures == 500 || self.stats.pictures == 3000 {
             let Stats { pictures, took, longest, late } = core::mem::take(&mut self.stats);
-            println!("game: {pictures} pictures, {} us each, longest {longest} us, {late} late, {} samples in reserve", took / pictures as u64, audio.reserve());
+            println!("game: {pictures} pictures, {} us each, longest {longest} us, {late} late, {} samples in reserve, {} gaps", took / pictures as u64, audio.reserve(), audio.gaps());
             // Now and then from here on.
             self.stats.pictures = if pictures == 500 { 0 } else { 501 };
         }
@@ -463,7 +771,7 @@ const LEAD_UNLOCKED: u16 = 1200;
 
 impl Pace {
     /// Looks for vsyncs. The mode may have changed.
-    fn follow(&mut self, display: &Display, stats: &mut Stats) {
+    fn follow(&mut self, display: &Display, paused: bool, stats: &mut Stats) {
         if self.display != display.period_ns() {
             self.display = display.period_ns();
             self.locked = self.display.abs_diff(self.machine) * 1000 < self.machine * NEAR;
@@ -475,7 +783,7 @@ impl Pace {
         }
         self.vsyncs = display.count();
         if self.locked {
-            stats.late += self.due as u32;
+            stats.late += (self.due && !paused) as u32;
             self.due = true;
             return;
         }
@@ -494,7 +802,7 @@ impl Pace {
 
 impl Files {
     fn nothing() -> Self {
-        Self { system: emu::System::C64, name: String::new(), loads: Vec::new(), data: Vec::new(), roms: Roms::default() }
+        Self { system: emu::System::C64, name: String::new(), folder: "", loads: Vec::new(), data: Vec::new(), roms: Roms::default() }
     }
 
     /// True: all are there.

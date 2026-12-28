@@ -53,7 +53,13 @@ retro games. The first emulator on the Pi itself is a C64; more are the plan.
 Copy them to the SD card in a PC, into `games/c64` (D64, PRG, CRT; folders in it are fine). System ROMs belong into `roms/c64`; none are included. *Games* in the
 menu shows the list, OK with the menu closed opens it directly. It holds up to 32768 files in 1024 folders and says so if something was left out.
 While a game runs, the arrows with the right control key, the keypad, a remote's arrows with OK and a controller are the joystick, and a keyboard is the C64's
-(Escape: RUN/STOP, page up: RESTORE). The menu key, F12, Back on a remote or Guide on a controller stop the game and open its page: joystick port, reset, end.
+(Escape: RUN/STOP, page up: RESTORE). The menu key, F12, Back on a remote or Guide on a controller stop the game and open its page: save and load a state,
+joystick port, reset, end.
+
+A game goes on where you stopped, also after a power cut: its state is saved every minute, when the menu opens and when the game ends. *Reset* starts it from the
+beginning. There are eight more places for states of your own, and *Undo* in *Load state* takes back the last loading or reset. What a game writes to its disk
+(high scores, for example) is part of the state; the disk image itself is never changed. All of it is in `SAVES` on the card: whoever wants to keep it copies that folder.
+The dates come from the router if it answers questions for the time (NTP); nobody else is asked.
 
 What isn't in the font is written in plain letters: "Müde" becomes "Muede". `Name (Disk 1 of 2).d64` and `Name (Disk 2 of 2).d64` are one entry.
 

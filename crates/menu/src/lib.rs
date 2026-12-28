@@ -3,11 +3,14 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
+extern crate alloc;
+
 mod button;
 mod games;
 mod image;
 mod menu;
 mod settings;
+mod states;
 mod tone;
 mod view;
 
@@ -15,5 +18,6 @@ pub use button::Button;
 pub use image::Image;
 pub use menu::{Action, Facts, Menu, Running};
 pub use settings::{FILE_LEN, Settings};
+pub use states::{Saved, States};
 pub use tone::{Player, Tone};
 pub use view::{Text, View, mix};
