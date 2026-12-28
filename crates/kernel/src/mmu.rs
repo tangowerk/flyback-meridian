@@ -32,7 +32,7 @@ struct Tables {
     level2: UnsafeCell<[[u64; 512]; 4]>,
     level1: UnsafeCell<[u64; 512]>,
 }
-// SAFETY: only core 0 runs, without interrupts.
+// SAFETY: only core 0 writes them, before the others start.
 unsafe impl Sync for Tables {}
 
 static TABLES: Tables = Tables { level2: UnsafeCell::new([[0; 512]; 4]), level1: UnsafeCell::new([0; 512]) };

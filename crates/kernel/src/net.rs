@@ -2,7 +2,7 @@
 //!
 //! No pairing yet: any host in the network can send a picture.
 
-use crate::{audio::Audio, display::Display, eth::Ethernet, global::Global, led, load::Loader, osd::{self, Keys, Osd, Report}, ota::Ota, picture::Picture, println, restart::{self, Start}, status::{self, Status}, time, uart, usb};
+use crate::{cores, audio::Audio, display::Display, eth::Ethernet, global::Global, led, load::Loader, osd::{self, Keys, Osd, Report}, ota::Ota, picture::Picture, println, restart::{self, Start}, status::{self, Status}, time, uart, usb};
 use core::{fmt::Write, future::Future, pin::pin, task::{Context, Waker}};
 use luneo_beam_menu::Settings;
 use luneo_beam_proto::{Error, MAX_PACKET, PORT, Packet, VERSION, VSYNC_LEN, Vsync, hello};
@@ -93,6 +93,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         let turn = time::micros();
         longest = longest.max(turn - last_turn);
         last_turn = turn;
+        cores::check();
         // A bounded number of frames, so the rest gets its turn under full load.
         for _ in 0..16 {
             match interface.poll_ingress_single(now(), &mut eth, &mut sockets) {

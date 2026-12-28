@@ -16,6 +16,8 @@ SECTIONS
     .stack (NOLOAD) : ALIGN(16) {
         . += 256K;
         __stack_top = .;
+        . += 4M;
+        __second_stack_top = .;
     }
     __image_end = .;
     /DISCARD/ : { *(.comment) *(.eh_frame*) *(.note*) }

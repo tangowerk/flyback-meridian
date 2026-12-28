@@ -337,7 +337,7 @@ def reload_after_fault():
         qemu.kill()
         qemu.wait()
     print(f"--- reload\n{log.strip()}")
-    assert "address 10.0.2.15/24" in log and "EXCEPTION" not in log, "reload failed"
+    assert "address 10.0.2.15/24" in log and "core 1 works" in log and "EXCEPTION" not in log, "reload failed"
 
 
 def update(port, action, key, kernel, *args):
@@ -648,6 +648,8 @@ build("keys", "test-keys,qemu-card")
 
 def test_updates():
     log = run("update", "normal", "ready", updates)
+    # The second core also has to find its way from one kernel to the next.
+    assert log.count("core 1 works") == 2, "no second core"
     assert log.count("address 10.0.2.15/24") == 2 and "PANIC" not in log and "EXCEPTION" not in log, "no restart"
     assert "started from Ram" in log
 

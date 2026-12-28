@@ -1,5 +1,23 @@
 // Entered by the firmware on core 0 at EL2, MMU and caches off. Goes to EL1 and calls main.
 
+// From EL2 to EL1, to \to.
+.macro to_el1 to
+    mov     x0, #3                      // EL1 may use the counter and the physical timer
+    msr     cnthctl_el2, x0
+    msr     cntvoff_el2, xzr
+    mov     x0, #0x33ff                 // no FP/SIMD traps
+    msr     cptr_el2, x0
+    mov     x0, #(1 << 31)              // EL1 is AArch64
+    msr     hcr_el2, x0
+    ldr     x0, =0x30d00800             // MMU and caches off, reserved bits as required
+    msr     sctlr_el1, x0
+    mov     x0, #0x3c5                  // EL1 with SP_EL1, interrupts masked
+    msr     spsr_el2, x0
+    adr     x0, \to
+    msr     elr_el2, x0
+    eret
+.endm
+
 .section .text.boot, "ax"
 .global _start
 _start:
@@ -14,20 +32,7 @@ _start:
     cmp     x0, #2
     b.ne    park
 
-    mov     x0, #3                      // EL1 may use the counter and the physical timer
-    msr     cnthctl_el2, x0
-    msr     cntvoff_el2, xzr
-    mov     x0, #0x33ff                 // no FP/SIMD traps
-    msr     cptr_el2, x0
-    mov     x0, #(1 << 31)              // EL1 is AArch64
-    msr     hcr_el2, x0
-    ldr     x0, =0x30d00800             // MMU and caches off, reserved bits as required
-    msr     sctlr_el1, x0
-    mov     x0, #0x3c5                  // EL1 with SP_EL1, interrupts masked
-    msr     spsr_el2, x0
-    adr     x0, el1
-    msr     elr_el2, x0
-    eret
+    to_el1  el1
 
 el1:
     mov     x0, #(3 << 20)              // FP/SIMD: the compiler uses it
@@ -50,6 +55,44 @@ park:
     wfe
     b       park
 
+// Core 1 starts here (cores.rs), at EL2 from the firmware or at EL1 from a kernel before, MMU and caches off. Its stack may only be used
+// with the caches on: core 0's may hold old lines of it.
+.global second_start
+second_start:
+    mrs     x0, CurrentEL
+    lsr     x0, x0, #2
+    cmp     x0, #2
+    b.ne    second_el1
+    to_el1  second_el1
+
+second_el1:
+    ldr     x0, =0x30d00800
+    msr     sctlr_el1, x0
+    mov     x0, #(3 << 20)
+    msr     cpacr_el1, x0
+    ldr     x0, =vectors
+    msr     vbar_el1, x0
+    ldr     x0, =second_map
+    ldp     x1, x2, [x0]
+    ldr     x3, [x0, #16]
+    msr     mair_el1, x1
+    msr     tcr_el1, x2
+    msr     ttbr0_el1, x3
+    dsb     sy
+    isb
+    tlbi    vmalle1
+    ic      iallu
+    dsb     sy
+    isb
+    mrs     x0, sctlr_el1
+    mov     x1, #0x1005                 // MMU, data cache, instruction cache
+    orr     x0, x0, x1
+    msr     sctlr_el1, x0
+    isb
+    ldr     x0, =__second_stack_top
+    mov     sp, x0
+    bl      second_main
+
 // All exceptions are fatal so far: report which and stop.
 .macro vector kind
     .balign 0x80
@@ -65,6 +108,10 @@ vectors:
     .endr
 fatal:
     ldr     x1, =__stack_top            // the old stack may be the problem
+    ldr     x2, =__second_stack_top
+    mrs     x3, mpidr_el1
+    tst     x3, #3
+    csel    x1, x1, x2, eq
     mov     sp, x1
     mrs     x1, esr_el1
     mrs     x2, elr_el1

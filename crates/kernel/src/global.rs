@@ -4,7 +4,7 @@ use core::cell::UnsafeCell;
 
 pub struct Global<T>(UnsafeCell<T>);
 
-// SAFETY: only core 0 runs, without interrupts, and `get` leaves uniqueness to its caller.
+// SAFETY: only for core 0, which has no interrupts (core 1 has nothing to do with these, see cores.rs), and `get` leaves uniqueness to its caller.
 unsafe impl<T> Sync for Global<T> {}
 
 impl<T> Global<T> {

@@ -2,13 +2,17 @@
 #![no_std]
 #![no_main]
 
+extern crate alloc;
+
 mod audio;
 mod card;
 mod clock;
+mod cores;
 mod display;
 mod eth;
 mod fb;
 mod global;
+mod heap;
 mod led;
 mod load;
 mod log;
@@ -57,6 +61,8 @@ extern "C" fn main(tree: usize) -> ! {
     restart::watchdog();
     board();
     full_speed();
+    heap::init(memory());
+    cores::start();
 
     if start.origin == restart::Origin::Ram && !display::set_timing(MODE) {
         // The kernel before may have left another mode. Not after power on: the firmware is still busy with the display.
@@ -124,6 +130,11 @@ fn mac() -> Option<[u8; 6]> {
     Some([a[0], a[1], a[2], a[3], b[0], b[1]])
 }
 
+/// End of our part of the first GiB.
+fn memory() -> usize {
+    mailbox::property(mailbox::ARM_MEMORY, [0, 0]).map_or(0, |[base, size]| base as usize + size as usize)
+}
+
 fn board() {
     if let Ok([revision]) = mailbox::property(mailbox::BOARD_REVISION, [0]) {
         println!("board revision {revision:x}");
@@ -131,9 +142,7 @@ fn board() {
     if let Some([a, b, c, d, e, f]) = mac() {
         println!("mac {a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}");
     }
-    if let Ok([base, size]) = mailbox::property(mailbox::ARM_MEMORY, [0, 0]) {
-        println!("arm memory {} MiB at {base:#x}", size >> 20);
-    }
+    println!("arm memory {} MiB", memory() >> 20);
     // The framebuffer goes to the first display. Firmware ids: 2 is HDMI 0, 7 is HDMI 1.
     if let Ok([count]) = mailbox::property(mailbox::DISPLAY_COUNT, [0]) {
         println!("displays {count}");
@@ -167,14 +176,20 @@ fn halt() -> ! {
 
 #[unsafe(no_mangle)]
 extern "C" fn exception(kind: u64, esr: u64, elr: u64, far: u64) -> ! {
-    uart::flush();
     let name = ["sync", "irq", "fiq", "serror"][kind as usize & 3];
+    if cores::current() != 0 {
+        cores::crash(format_args!("exception {name} esr {esr:#x} elr {elr:#x} far {far:#x}"));
+    }
+    uart::flush();
     println!("EXCEPTION {name} (vector {kind}) esr {esr:#x} elr {elr:#x} far {far:#x}");
     halt()
 }
 
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
+    if cores::current() != 0 {
+        cores::crash(format_args!("{info}"));
+    }
     uart::flush();
     println!("PANIC {info}");
     halt()
