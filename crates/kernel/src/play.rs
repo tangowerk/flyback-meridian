@@ -805,6 +805,10 @@ impl Play {
                 if cores::busy() || matches!(self.drawing, Drawing::Chip(..)) && gpu.poll() == Drawn::Busy {
                     return None;
                 }
+                // Core 1 may have been at work when this turn began, and be done now.
+                if self.bench.is_none() {
+                    self.bench = take();
+                }
                 if self.last_state(shelf) {
                     return None;
                 }
