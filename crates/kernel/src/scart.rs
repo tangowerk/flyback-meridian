@@ -24,7 +24,9 @@ const STATUS: usize = HVS + 0x48;
 /// Not in any documentation; compared with the lines on the pins in both interlaced modes.
 const LOWER_FIELD: u32 = 1 << 27;
 /// Where our display list lies, in words; the firmware uses the start of the memory.
-const LIST_AT: u32 = 0x600;
+pub const LIST_AT: u32 = 0x600;
+/// First word of a plane without scaling, 8 bits for alpha, red, green and blue.
+pub const PLANE_FORMAT: u32 = 0x4800_D807;
 const LIST_MEMORY: usize = HVS + 0x4000;
 
 pub const PIXEL_VALVE: usize = PERIPHERALS + 0x20_6000;
@@ -72,7 +74,7 @@ pub fn start(fb: &Framebuffer, hdmi_valve: usize, t: &Scart) {
     // One plane without scaling, so the pixels of a game stay as they are: format and size, position, alpha, source size, status, address, status, pitch, end.
     let lines = fb.height as u32;
     let list = [
-        0x4800_D807, 0, 0x4000_FFF0, lines << 16 | h[0], 0, fb.page_address(0) as u32 | 0xC000_0000, 0, fb.pitch as u32,
+        PLANE_FORMAT, 0, 0x4000_FFF0, lines << 16 | h[0], 0, fb.page_address(0) as u32 | 0xC000_0000, 0, fb.pitch as u32,
         0x8000_0000,
     ];
     for (i, word) in list.into_iter().enumerate() {
@@ -156,4 +158,23 @@ fn halt() {
 fn function(pin: u32, function: u32) {
     let (register, shift) = (GPIO + (pin / 10 * 4) as usize, pin % 10 * 3);
     write(register, read(register) & !(0b111 << shift) | function << shift);
+}
+
+/// How much of two pictures the highest bit of red, green and blue is on at the pins, and the display list: shows without
+/// a TV set what comes out. Takes 40 ms.
+#[cfg(feature = "test-keys")]
+pub fn log_colours() {
+    const LEVELS: usize = GPIO + 0x34;
+    let (end, mut n, mut on) = (time::micros() + 40_000, 0u32, [0u32; 3]);
+    while time::micros() < end {
+        for _ in 0..64 {
+            let pins = read(LEVELS);
+            for (on, pin) in on.iter_mut().zip([21, 15, 9]) {
+                *on += pins >> pin & 1;
+            }
+            n += 1;
+        }
+    }
+    let list: [u32; 17] = core::array::from_fn(|i| read(LIST_MEMORY + (LIST_AT as usize + i) * 4));
+    println!("colours {:?} of 1000, list {list:x?}", on.map(|c| c as u64 * 1000 / n as u64));
 }

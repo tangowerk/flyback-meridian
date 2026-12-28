@@ -6,9 +6,10 @@
 //! neither: there a timer stands in, and the firmware flips.
 
 use crate::fb::{COLUMNS, Framebuffer, PAGES};
-use crate::{PERIPHERALS, mailbox, println, scart, time};
+use crate::{PERIPHERALS, mailbox, mmu, println, scart, time};
 use core::ptr::{read_volatile, write_volatile};
-use luneo_beam_proto::Mode;
+use luneo_beam_menu::{Settings, mix};
+use luneo_beam_proto::{Mode, Scart};
 
 const HVS: usize = PERIPHERALS + 0x40_0000;
 const LISTS: usize = HVS + 0x20;
@@ -18,6 +19,12 @@ const LIST_MEMORY: usize = HVS + 0x4000;
 const POINTER_WORD: usize = 5;
 /// RAM as the GPU sees it, past its caches.
 const BUS: u32 = 0xC000_0000;
+/// Words of a plane without scaling, and what follows the last one.
+const PLANE: usize = 8;
+const END: u32 = 0x8000_0000;
+/// Two pages over the picture, in RAM that nothing else uses, each large enough for 720p.
+const OVERLAY: usize = 0x1200_0000;
+const OVERLAY_PAGE: usize = 4 << 20;
 
 /// Registers of a pixel valve: back porch and sync, front porch and visible part; pixels in pairs.
 const HORIZONTAL: usize = 0x0C;
@@ -59,6 +66,7 @@ struct Hardware {
     pixel_valve: usize,
     /// Address of the word with the picture's address.
     pointer: usize,
+    channel: usize,
 }
 
 pub struct Display {
@@ -73,6 +81,12 @@ pub struct Display {
     presented: usize,
     /// Per page: free again from this vsync on.
     free_from: [u32; PAGES],
+    /// How far each mode is moved.
+    places: Settings,
+    /// The page over the picture.
+    overlay: Option<usize>,
+    /// The other one is free from this vsync on.
+    overlay_from: u32,
 }
 
 impl Display {
@@ -81,14 +95,22 @@ impl Display {
             fb,
             mode,
             hardware: None,
-            seq: 0,
+            // Not from 0: the clock goes on when a kernel starts from RAM, and a sender would take a count behind that of
+            // the kernel before for old reports. Faster than any mode, so always ahead.
+            seq: (time::micros() / 15_000) as u32,
             reported: 0,
             time_ns: 0,
             period_ns: 0,
             shown: 0,
             presented: 0,
             free_from: [0; PAGES],
+            places: Settings::default(),
+            overlay: None,
+            overlay_from: 0,
         };
+        display.reported = display.seq;
+        display.free_from = [display.seq; PAGES];
+        display.overlay_from = display.seq;
         display.attach(mode);
         display
     }
@@ -107,11 +129,66 @@ impl Display {
         self.time_ns = time::micros() * 1000;
         // Exact: the display's clock and the CPU's timer come from the same crystal.
         self.period_ns = mode.period_ns();
-        (self.shown, self.presented) = (0, 0);
+        (self.shown, self.presented, self.overlay) = (0, 0, None);
     }
 
     pub fn mode(&self) -> Mode {
         self.mode
+    }
+
+    pub fn has_hardware(&self) -> bool {
+        self.hardware.is_some()
+    }
+
+    /// Vsyncs so far.
+    pub fn count(&self) -> u32 {
+        self.seq
+    }
+
+    /// Moves the picture to where the settings have it.
+    pub fn set_places(&mut self, places: Settings) {
+        self.places = places;
+        if let (Some(signal), true) = (self.signal(self.mode), self.hardware.is_some()) {
+            scart::place(&signal);
+        }
+    }
+
+    /// The signal of a mode over SCART, with the picture in its place.
+    fn signal(&self, mode: Mode) -> Option<Scart> {
+        let Mode::Scart(signal) = mode else { return None };
+        let [x, y] = self.places.shift(mode);
+        Some(signal.shifted(x.into(), y.into()).unwrap_or(signal))
+    }
+
+    /// The page over the picture; `None` after every change of the mode, too.
+    pub fn overlay(&self) -> Option<usize> {
+        self.overlay
+    }
+
+    /// Whether the other page is off the screen.
+    pub fn overlay_is_shown(&self) -> bool {
+        self.seq.wrapping_sub(self.overlay_from) as i32 >= 0
+    }
+
+    pub fn overlay_line(&mut self, page: usize, y: usize) -> &mut [u32] {
+        let width = self.fb.width;
+        assert!(page < 2 && y < self.fb.height && width * self.fb.height * 4 <= OVERLAY_PAGE);
+        // SAFETY: inside the page, which only this type hands out, one line at a time.
+        unsafe { core::slice::from_raw_parts_mut((OVERLAY + page * OVERLAY_PAGE + y * width * 4) as *mut u32, width) }
+    }
+
+    /// Puts a page over the picture from the next vsync on, or none.
+    pub fn show_overlay(&mut self, page: Option<usize>) {
+        if let Some(page) = page {
+            mmu::clean(OVERLAY + page * OVERLAY_PAGE, self.fb.width * self.fb.height * 4);
+        }
+        self.tick();
+        if let Some(h) = &mut self.hardware {
+            h.show_overlay(page.map(|p| OVERLAY + p * OVERLAY_PAGE), &self.fb);
+        }
+        self.tick();
+        self.overlay = page;
+        self.overlay_from = self.seq.wrapping_add(1);
     }
 
     /// If the mode only differs in the place of the picture: moves it and goes on.
@@ -120,10 +197,10 @@ impl Display {
         if !old.same_raster(&new) {
             return false;
         }
-        if self.hardware.is_some() {
-            scart::place(&new);
-        }
         self.mode = mode;
+        if let (Some(signal), true) = (self.signal(mode), self.hardware.is_some()) {
+            scart::place(&signal);
+        }
         true
     }
 
@@ -148,7 +225,7 @@ impl Display {
             self.fb.line(0, y).fill(0);
         }
         self.fb.show_lines(0, 0, self.fb.height);
-        if let (Some((_, hdmi)), Mode::Scart(signal), true) = (port(), mode, scart) {
+        if let (Some((_, hdmi)), Some(signal), true) = (port(), self.signal(mode), scart) {
             if !self.mode.is_scart() {
                 wait_for_firmware(&self.fb);
             }
@@ -209,6 +286,22 @@ impl Display {
         self.presented
     }
 
+    /// Without the compositor what lies over the picture is drawn into it. A standing picture doesn't get it; that is
+    /// enough for QEMU.
+    fn blend(&mut self, page: usize) {
+        let Some(overlay) = self.overlay else { return };
+        for y in 0..self.fb.height {
+            // SAFETY: as in overlay_line; read only, and nothing is drawn meanwhile.
+            let over = unsafe {
+                core::slice::from_raw_parts((OVERLAY + overlay * OVERLAY_PAGE + y * self.fb.width * 4) as *const u32, self.fb.width)
+            };
+            for (p, &o) in self.fb.line(page, y).iter_mut().zip(over) {
+                *p = mix(o, *p);
+            }
+        }
+        self.fb.show_lines(page, 0, self.fb.height);
+    }
+
     /// Shows the page from the next vsync on.
     pub fn present(&mut self, page: usize) {
         if page == self.presented {
@@ -217,7 +310,10 @@ impl Display {
         self.tick();
         match &self.hardware {
             Some(h) => write(h.pointer, self.fb.page_address(page) as u32 | BUS),
-            None => self.fb.pan(page),
+            None => {
+                self.blend(page);
+                self.fb.pan(page);
+            }
         }
         // If a vsync came just now, the change may have missed it: count it for the old page, which then stays for one
         // more.
@@ -326,14 +422,47 @@ impl Hardware {
         let find = || (0..3).filter(|c| read(CHANNELS + c * 16) >> 31 == 1).find_map(|c| {
             let list = read(LISTS + c * 4) as usize & 0xFFF;
             let pointer = LIST_MEMORY + (list + POINTER_WORD) * 4;
-            (read(pointer) == want).then_some(pointer)
+            (read(pointer) == want).then_some((pointer, c))
         });
-        let pointer = find()?;
+        let (pointer, channel) = find()?;
         // The status only shows enabled interrupts. None reach the CPU: they are masked there.
         write(pixel_valve + INTERRUPT_ENABLE, FRONT_PORCH);
-        let found = Self { pixel_valve, pointer };
+        let found = Self { pixel_valve, pointer, channel };
         // Still there after a vsync: not the list of the mode before.
-        (found.wait() && find() == Some(pointer)).then_some(found)
+        (found.wait() && find() == Some((pointer, channel))).then_some(found)
+    }
+
+    /// Adds a second plane to the display list, as large as the picture and mixed by its own alpha.
+    fn show_overlay(&mut self, address: Option<usize>, fb: &Framebuffer) {
+        let mut list = self.pointer - POINTER_WORD * 4;
+        let own = LIST_MEMORY + scart::LIST_AT as usize * 4;
+        if list != own {
+            // The firmware's list has no room behind it: a copy of our own takes over.
+            if address.is_none() || read(list) >> 24 & 0x3F != PLANE as u32 {
+                return;
+            }
+            for i in 0..PLANE {
+                write(own + i * 4, read(list + i * 4));
+            }
+            write(own + PLANE * 4, END);
+            write(LISTS + self.channel * 4, scart::LIST_AT);
+            list = own;
+            self.pointer = own + POINTER_WORD * 4;
+        }
+        let over = list + PLANE * 4;
+        let Some(address) = address else {
+            write(over, END);
+            return;
+        };
+        let size = (fb.height as u32) << 16 | fb.width as u32;
+        // As in scart.rs, but with the alpha of each pixel.
+        let words = [scart::PLANE_FORMAT, 0, 0xFFF0, size, 0, address as u32 | BUS, 0, fb.width as u32 * 4];
+        write(over + PLANE * 4, END);
+        for (i, word) in words.into_iter().enumerate().skip(1) {
+            write(over + i * 4, word);
+        }
+        // Last: until now the list ended here.
+        write(over, words[0]);
     }
 
     /// Waits for the next vsync; false: none came.

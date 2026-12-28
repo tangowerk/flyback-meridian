@@ -11,6 +11,7 @@ publish = false
 [dependencies]
 embedded-sdmmc = { version = "0.10.0", default-features = false }
 luneo-beam-intro = { path = "../intro" }
+luneo-beam-menu = { path = "../menu" }
 luneo-beam-proto = { path = "../proto" }
 luneo-beam-update = { path = "../update" }
 luneo-beam-usb = { path = "../usb" }
@@ -19,6 +20,8 @@ smoltcp = { version = "0.14", default-features = false, features = [
 ] }
 
 [features]
+# Takes key presses as packets from the network, for tests (scripts/keys.py).
+test-keys = []
 # Reads an unmapped address after boot, to test the exception report.
 fault-test = []
 # The SD card where QEMU has it.

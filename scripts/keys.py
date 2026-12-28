@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+"""Presses keys on a receiver whose kernel has the feature test-keys: scripts/keys.py ADDRESS KEYS...
+
+Letters: u d l r arrows, o OK, b back, m menu, h home, s status, + - x volume and mute, 0-9, ? logs the colours at the pins; a number after @ waits that many seconds.
+"""
+import socket
+import sys
+import time
+
+PORT = 24198
+
+
+def press(address, *keys, port=PORT):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        for word in keys:
+            if word.startswith("@"):
+                time.sleep(float(word[1:]))
+                continue
+            for letter in word:
+                s.sendto(b"LB-KEY" + letter.encode(), (address, port))
+                time.sleep(0.08)
+
+
+if __name__ == "__main__":
+    press(sys.argv[1], *sys.argv[2:])

@@ -17,6 +17,12 @@ pub struct Picture {
     assembler: &'static mut Assembler<SLOTS, MAX_BLOCK>,
     decoded: &'static mut [u8; MAX_BLOCK],
     current: Option<Frame>,
+    /// The mode the sender wants.
+    asked: Option<Mode>,
+    /// A mode chosen with the remote. No pictures from the sender fit it.
+    held: Option<Mode>,
+    /// While it is, the sender can't change that.
+    pub menu_open: bool,
     /// What the pages hold.
     pages: [Page; PAGES],
     stats: Stats,
@@ -67,7 +73,7 @@ impl Picture {
     pub unsafe fn new() -> Self {
         // SAFETY: the caller calls once.
         let (assembler, decoded) = unsafe { (ASSEMBLER.get(), DECODED.get()) };
-        Self { assembler, decoded, current: None, pages: [EMPTY; PAGES], stats: Stats::default() }
+        Self { assembler, decoded, current: None, asked: None, held: None, menu_open: false, pages: [EMPTY; PAGES], stats: Stats::default() }
     }
 
     /// Counts since the last call.
@@ -94,6 +100,29 @@ impl Picture {
         self.pages[page]
     }
 
+    /// Lines the sender should know to be missing on a page: all of them if the page isn't its own.
+    pub fn missing(&self, page: usize, height: usize) -> u16 {
+        let page = self.pages[page];
+        if page.ready_us == 0 && self.held.is_none() { height as u16 } else { page.missing }
+    }
+
+    /// Shows a mode, whatever the sender wants, until `release`. False: the mode is still the old one.
+    pub fn hold(&mut self, mode: Mode, display: &mut Display, audio: &mut Audio) -> bool {
+        self.set_mode(mode, display, audio);
+        let done = display.mode() == mode;
+        if done {
+            self.held = (self.asked != Some(mode)).then_some(mode);
+        }
+        done
+    }
+
+    /// The sender's mode again.
+    pub fn release(&mut self, display: &mut Display, audio: &mut Audio) {
+        if let (Some(_), Some(mode)) = (self.held.take(), self.asked) {
+            self.set_mode(mode, display, audio);
+        }
+    }
+
     fn set_mode(&mut self, mode: Mode, display: &mut Display, audio: &mut Audio) {
         if mode == display.mode() {
             return;
@@ -116,7 +145,11 @@ impl Picture {
         let fragment = match packet {
             Ok(Packet::Lines(fragment)) => fragment,
             Ok(Packet::SetMode(m)) if only.is_none_or(|s| s == m.session) => {
-                self.set_mode(m.mode, display, audio);
+                self.asked = Some(m.mode);
+                if self.held.is_none() || !self.menu_open {
+                    self.held = None;
+                    self.set_mode(m.mode, display, audio);
+                }
                 return Some(m.session);
             }
             Ok(Packet::Audio(a)) if only.is_none_or(|s| s == a.session) => {
@@ -137,6 +170,9 @@ impl Picture {
             return None;
         }
         let session = Some(fragment.info.session);
+        if self.held.is_some() {
+            return session;
+        }
         let Some(block) = self.assembler.push(&fragment) else { return session };
         let info = block.info;
         let (width, height) = (display.fb.width, display.fb.height);

@@ -2,13 +2,14 @@
 //!
 //! No pairing yet: any host in the network can send a picture.
 
-use crate::{audio::Audio, display::Display, eth::Ethernet, global::Global, led, load::Loader, ota::Ota, picture::Picture, println, restart::{self, Start}, status::{self, Status}, time, uart, usb};
-use core::{future::Future, pin::pin, task::{Context, Waker}};
+use crate::{audio::Audio, display::Display, eth::Ethernet, global::Global, led, load::Loader, osd::{self, Keys, Osd, Report}, ota::Ota, picture::Picture, println, restart::{self, Start}, status::{self, Status}, time, uart, usb};
+use core::{fmt::Write, future::Future, pin::pin, task::{Context, Waker}};
+use luneo_beam_menu::Settings;
 use luneo_beam_proto::{MAX_PACKET, PORT, Packet, VSYNC_LEN, Vsync};
 use smoltcp::iface::{Config, Interface, PollIngressSingleResult, SocketSet, SocketStorage};
 use smoltcp::socket::{dhcpv4, tcp, udp};
 use smoltcp::time::{Duration, Instant};
-use smoltcp::wire::{DhcpOption, EthernetAddress, IpAddress, IpCidr};
+use smoltcp::wire::{DhcpOption, EthernetAddress, IpAddress, IpCidr, Ipv4Address};
 
 static TCP_RX: Global<[u8; 65535]> = Global::new([0; 65535]);
 static TCP_TX: Global<[u8; 4096]> = Global::new([0; 4096]);
@@ -18,9 +19,22 @@ const LINK_CHECK_US: u64 = 250_000;
 /// A sender that is silent for this long gets no more vsync reports.
 const SENDER_TIMEOUT_US: u64 = 1_000_000;
 
+/// How often the texts of the menu are written while they are on the screen.
+const REPORT_US: u64 = 500_000;
+
+/// What the last second brought.
+#[derive(Default)]
+struct Second {
+    frames: u32,
+    torn: u32,
+    lost: u32,
+    missing: u32,
+    longest: u64,
+}
+
 /// # Safety
 /// Once.
-pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: Start) -> ! {
+pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: Start, settings: Settings) -> ! {
     // SAFETY: the caller calls once.
     let (mut picture, mut audio) = unsafe { (Picture::new(), Audio::new()) };
     let now = || Instant::from_micros(time::micros() as i64);
@@ -65,7 +79,10 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
     let mut dropped = 0;
     let mut audio_missing = 0;
     let mut longest = 0;
-    let mut usb = pin!(usb::run());
+    let keys = Keys::new();
+    let mut osd = Osd::new(settings, &mut audio, &mut display);
+    let (mut report, mut next_report, mut last) = (Report::default(), 0, Second::default());
+    let mut usb = pin!(usb::run(&keys));
     let mut usb_longest = 0;
     let mut last_turn = time::micros();
     loop {
@@ -83,8 +100,15 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                         // The display belongs to one sender until that one is silent.
                         let only = sender.map(|(_, session, _)| session);
                         picture.count(data.len());
+                        #[cfg(feature = "test-keys")]
+                        if osd::test_key(&keys, data) {
+                            continue;
+                        }
                         let packet = Packet::parse(data);
                         let sound = matches!(packet, Ok(Packet::Audio(_)));
+                        if sound {
+                            osd.sound();
+                        }
                         if let Some(session) = picture.packet(packet, only, &mut display, &mut audio) {
                             if only.is_none()
                                 && let (IpAddress::Ipv4(ip), Some(own)) = (from.endpoint.addr, interface.ipv4_addr())
@@ -113,13 +137,14 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                 } else {
                     repeated += 1;
                 }
+                let missing_lines = picture.missing(vsync.page, display.fb.height);
                 let report = Vsync {
                     session,
                     seq: vsync.seq,
                     time_us: vsync.time_us,
                     period_ns: vsync.period_ns,
                     shown_frame: page.frame,
-                    missing_lines: page.missing,
+                    missing_lines,
                     mode: display.mode(),
                     lower_field: vsync.lower_field,
                     ready_us,
@@ -136,6 +161,13 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
             }
         }
         status.poll(&mut display, &mut picture, &audio);
+        if osd.wants_report() && turn >= next_report {
+            next_report = turn + REPORT_US;
+            let sending = sender.is_some().then(|| status.last_sender()).flatten();
+            report = write_report(&display, &last, sending, interface.ipv4_addr(), eth.link().map(|l| l.mbit), &keys, &mut status);
+        }
+        osd.poll(&keys, &report, sender.is_some(), &mut display, &mut picture, &mut audio);
+        picture.menu_open = osd.is_open();
         ota.poll(sockets.get_mut::<tcp::Socket>(tcp), PORT, &mut audio);
         ota.trial(interface.ipv4_addr().is_some(), &mut audio);
         interface.poll_maintenance(now());
@@ -200,6 +232,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                 );
                 (least_ready, repeated) = (u32::MAX, 0);
             }
+            last = Second { frames: s.frames, torn: s.torn, lost, missing: audio.missing(), longest };
             longest = 0;
         }
         let before = time::micros();
@@ -208,4 +241,43 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         uart::poll();
         loader.poll();
     }
+}
+
+fn write_report(
+    display: &Display, last: &Second, sender: Option<Ipv4Address>, own: Option<Ipv4Address>, mbit: Option<u32>, keys: &Keys, status: &mut Status,
+) -> Report {
+    let mut r = Report::default();
+    let (mode, t) = (display.mode(), display.mode().timing());
+    let mhz = 1_000_000_000_000 / mode.period_ns();
+    let name = mode.name().unwrap_or("game");
+    let _ = write!(r.status, "{name} {}.{:02} Hz {}/s", mhz / 1000, mhz % 1000 / 10, last.frames);
+    let line = |r: &mut Report, name: &str, value: core::fmt::Arguments| osd::line(r, name, value);
+    match mode.name() {
+        Some(name) => line(&mut r, "Mode", format_args!("{name}")),
+        None => line(&mut r, "Mode", format_args!("{}x{}", mode.width(), mode.height())),
+    }
+    line(&mut r, "Rate", format_args!("{}.{:03} Hz", mhz / 1000, mhz % 1000));
+    line(&mut r, "Lines", format_args!("{}.{:03} kHz", t.clock_khz / t.h[3] as u32, t.clock_khz % t.h[3] as u32 * 1000 / t.h[3] as u32));
+    match own {
+        Some(a) => line(&mut r, "Address", format_args!("{a}")),
+        None => line(&mut r, "Address", format_args!("none")),
+    }
+    match mbit {
+        Some(m) => line(&mut r, "Link", format_args!("{m} Mbit/s")),
+        None => line(&mut r, "Link", format_args!("down")),
+    }
+    match sender {
+        Some(a) => line(&mut r, "Sender", format_args!("{a}")),
+        None => line(&mut r, "Sender", format_args!("nobody")),
+    }
+    line(&mut r, "Frames", format_args!("{}/s, {} torn", last.frames, last.torn));
+    line(&mut r, "Lost", format_args!("{} packets", last.lost));
+    line(&mut r, "Sound", format_args!("{} missing", last.missing));
+    line(&mut r, "Loop", format_args!("{}.{} ms", last.longest / 1000, last.longest % 1000 / 100));
+    match keys.device() {
+        Some((vendor, product)) => line(&mut r, "Remote", format_args!("{vendor:04x}:{product:04x}")),
+        None => line(&mut r, "Remote", format_args!("none")),
+    }
+    status.write_system(|name, value| osd::line(&mut r, name, value));
+    r
 }

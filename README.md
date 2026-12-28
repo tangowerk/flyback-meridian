@@ -30,3 +30,10 @@ makes it start with SCART instead of HDMI; later `scripts/ota.sh install ADDRESS
 14/15, 115200 8N1, 3.3 V. The green LED blinks once a second while the kernel runs.
 
 License: GPL-3.0-only
+
+## Remote
+
+A wireless remote or keyboard with a USB receiver in the Pi operates it without the PC. The menu key (F1 on a keyboard) opens a
+menu over the picture: try all TV modes (without OK the old one is back after 15 s), move the picture, test images, test sounds,
+lag test, diagnostics, start mode, restart. In lists the digits jump. Volume and mute work any time, home shows the
+diagnostics, the voice key a short line about the picture. Settings are kept on the SD card. Tested with one remote (1915:1025).

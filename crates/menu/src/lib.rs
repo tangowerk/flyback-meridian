@@ -1,0 +1,18 @@
+//! What a remote at the receiver operates: menu, settings and test images. Plain computation, so that it runs on the PC
+//! too (examples/render.rs). The kernel carries out what `Action` says and puts the lines on the screen.
+#![cfg_attr(not(test), no_std)]
+#![forbid(unsafe_code)]
+
+mod button;
+mod image;
+mod menu;
+mod settings;
+mod tone;
+mod view;
+
+pub use button::Button;
+pub use image::Image;
+pub use menu::{Action, Facts, Menu};
+pub use settings::{FILE_LEN, Settings};
+pub use tone::{Player, Tone};
+pub use view::{Text, View, mix};

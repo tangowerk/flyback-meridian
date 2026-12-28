@@ -3,12 +3,17 @@
 //! into config.txt, in one write of a single sector. Until then every other start brings the old one back.
 
 use crate::sd::{self, Card};
+use luneo_beam_menu::{FILE_LEN, Settings};
 use luneo_beam_proto as proto;
 use embedded_sdmmc::{Mode, TimeSource, Timestamp, VolumeIdx, VolumeManager};
 use luneo_beam_update::{MAX_CONFIG, Update, config};
 
 const CONFIG: &str = "CONFIG.TXT";
 const TRIAL: &str = "TRYBOOT.TXT";
+/// Written in turn, so that one is whole when the power goes.
+const SETTINGS: [&str; 2] = ["BEAM-A.CFG", "BEAM-B.CFG"];
+/// A kernel is larger than this.
+const LEAST_KERNEL: u32 = 64 << 10;
 
 #[derive(Debug)]
 #[allow(dead_code)] // read by Debug
@@ -19,6 +24,9 @@ pub enum Error {
     Config,
     /// The card gives back something else than was written.
     Verify,
+    /// There is no other kernel.
+    NoKernel,
+    Restart(crate::mailbox::Error),
 }
 
 impl From<embedded_sdmmc::Error<sd::Error>> for Error {
@@ -105,8 +113,62 @@ pub fn install(update: &Update) -> Result<(), Error> {
         let mut trial = [0; MAX_CONFIG];
         let len = config::make(from, other, update.build, start, &mut trial).ok_or(Error::Config)?;
         replace(root, config::KERNELS[other], update.kernel)?;
+        replace(root, TRIAL, &trial[..len])?;
+        // The newer word counts, and the one in our own file would win.
+        match read_settings(root) {
+            Some(mut settings) if start.is_some() && settings.start.is_some() => {
+                (settings.start, settings.number) = (None, settings.number.wrapping_add(1));
+                write_settings(root, &settings)
+            }
+            _ => Ok(()),
+        }
+    })
+}
+
+/// Makes the other kernel the one for the next trial. It stays if it works, like an update.
+pub fn previous() -> Result<(), Error> {
+    with_card(|root| {
+        let current = Config::read(root, CONFIG)?;
+        let other = 1 - config::kernel(current.text()).ok_or(Error::Config)?;
+        if root.open_file_in_dir(config::KERNELS[other], Mode::ReadOnly).map_or(0, |f| f.length()) < LEAST_KERNEL {
+            return Err(Error::NoKernel);
+        }
+        let mut trial = [0; MAX_CONFIG];
+        // Nobody noted when it was built.
+        let len = config::make(current.text(), other, 0, None, &mut trial).ok_or(Error::Config)?;
         replace(root, TRIAL, &trial[..len])
     })
+}
+
+/// What was set with the remote; `None` if nothing was.
+pub fn settings() -> Option<Settings> {
+    with_card(|root| Ok(read_settings(root))).ok()?
+}
+
+pub fn save(settings: &Settings) -> Result<(), Error> {
+    with_card(|root| write_settings(root, settings))
+}
+
+fn read_settings(root: &Directory) -> Option<Settings> {
+    let read = |name| {
+        let file = root.open_file_in_dir(name, Mode::ReadOnly).ok()?;
+        let mut data = [0; FILE_LEN];
+        (file.read(&mut data).ok()? == FILE_LEN).then(|| Settings::read(&data))?
+    };
+    match SETTINGS.map(read) {
+        [Some(a), Some(b)] => Some(if a.number.wrapping_sub(b.number) as i32 > 0 { a } else { b }),
+        [a, b] => a.or(b),
+    }
+}
+
+fn write_settings(root: &Directory, settings: &Settings) -> Result<(), Error> {
+    let (name, data) = (SETTINGS[settings.number as usize % 2], settings.write());
+    let file = root.open_file_in_dir(name, Mode::ReadWriteCreateOrAppend)?;
+    // Always as long: once the file is there, only this one sector and the time in its entry change.
+    file.seek_from_start(0)?;
+    file.write(&data)?;
+    file.close()?;
+    verify(root, name, &data)
 }
 
 /// Makes the kernel on trial the one that always starts. Returns its build.

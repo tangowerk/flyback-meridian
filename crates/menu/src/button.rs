@@ -1,0 +1,55 @@
+//! What the keys of remotes and keyboards mean here.
+
+use luneo_beam_usb::Key;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Button {
+    Up,
+    Down,
+    Left,
+    Right,
+    Ok,
+    Back,
+    /// Opens and closes the menu.
+    Main,
+    Home,
+    /// A short line about the picture.
+    Status,
+    PageUp,
+    PageDown,
+    Digit(u8),
+    VolumeUp,
+    VolumeDown,
+    Mute,
+}
+
+impl Button {
+    pub fn from_key(key: Key) -> Option<Self> {
+        Some(match key {
+            Key::Keyboard(0x52) => Self::Up,
+            Key::Keyboard(0x51) => Self::Down,
+            Key::Keyboard(0x50) => Self::Left,
+            Key::Keyboard(0x4F) => Self::Right,
+            // Enter, on the keypad too. The remote's OK is the mouse button while its pointer is on.
+            Key::Keyboard(0x28 | 0x58) | Key::Consumer(0x41) | Key::Button(0) => Self::Ok,
+            // Escape, backspace
+            Key::Keyboard(0x29 | 0x2A) | Key::Consumer(0x224) => Self::Back,
+            // Also F1, as not every keyboard has a menu key
+            Key::Keyboard(0x65 | 0x3A) | Key::Consumer(0x40) => Self::Main,
+            Key::Keyboard(0x4A) | Key::Consumer(0x223) => Self::Home,
+            Key::Consumer(0xCF) => Self::Status,
+            Key::Keyboard(0x4B) => Self::PageUp,
+            Key::Keyboard(0x4E) => Self::PageDown,
+            Key::Keyboard(usage @ 0x1E..=0x27) => Self::Digit((usage - 0x1D) % 10),
+            Key::Consumer(0xE9) => Self::VolumeUp,
+            Key::Consumer(0xEA) => Self::VolumeDown,
+            Key::Consumer(0xE2) => Self::Mute,
+            _ => return None,
+        })
+    }
+
+    /// Whether holding it down repeats it.
+    pub fn repeats(self) -> bool {
+        matches!(self, Self::Up | Self::Down | Self::Left | Self::Right | Self::VolumeUp | Self::VolumeDown)
+    }
+}

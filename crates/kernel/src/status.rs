@@ -26,13 +26,13 @@ pub struct Status {
     /// Drawn since `take_frames`.
     frames: u32,
     last_sender: Option<Ipv4Address>,
-    /// Build on the card, 0: none. Read once, as that takes milliseconds.
+    /// Build on the card, 0: none. Read at the start, as that takes milliseconds.
     build: Option<u64>,
 }
 
 impl Status {
     pub fn new() -> Self {
-        Self { from: 0, refresh: 0, info: Info { state: "", panel: Panel::new() }, drawing: None, frames: 0, last_sender: None, build: None }
+        Self { from: 0, refresh: 0, info: Info { state: "", panel: Panel::new() }, drawing: None, frames: 0, last_sender: None, build: card::build().ok() }
     }
 
     /// Drawn since the last call.
@@ -46,6 +46,26 @@ impl Status {
         self.from = time::micros() + PATIENCE_US;
         (self.refresh, self.drawing) = (0, None);
         audio.music(false);
+    }
+
+    pub fn last_sender(&self) -> Option<Ipv4Address> {
+        self.last_sender
+    }
+
+    /// Kernel, time since the start and temperature.
+    pub fn write_system(&mut self, mut line: impl FnMut(&str, fmt::Arguments)) {
+        let up = time::micros() / 1_000_000;
+        match self.build {
+            None | Some(0) => line("Kernel", format_args!("not from card")),
+            Some(b) => {
+                let (y, m, d) = date(b / 86_400);
+                line("Kernel", format_args!("{y}-{m:02}-{d:02} {:02}:{:02}", b / 3600 % 24, b / 60 % 60));
+            }
+        }
+        line("Running", format_args!("{}d {:02}:{:02}:{:02}", up / 86_400, up / 3600 % 24, up / 60 % 60, up % 60));
+        if let Ok([_, t1000]) = mailbox::property(mailbox::TEMPERATURE, [0, 0]) {
+            line("Chip", format_args!("{} C", t1000 / 1000));
+        }
     }
 
     /// Call after a vsync while nobody sends: begins the next frame.

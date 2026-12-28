@@ -6,6 +6,7 @@
 use crate::{PERIPHERALS, clock, display, global::Global, mmu, println, time};
 use core::ptr::{read_volatile, write_volatile};
 use luneo_beam_intro::{Music, VOICES};
+use luneo_beam_menu::{Player, Tone};
 use luneo_beam_proto::{self as proto, AudioBuffer, AudioReport, Modulator, Sample, OVERSAMPLING, PWM_RANGE};
 
 const GPIO_FUNCTION_4: usize = PERIPHERALS + 0x20_0010;
@@ -76,6 +77,10 @@ pub struct Audio {
     music: bool,
     /// Of the music, up to FULL.
     volume: i32,
+    /// Of everything, up to FULL, and where it is going: a jump would crack.
+    gain: i32,
+    gain_to: i32,
+    player: Player,
     /// False in QEMU, which has no PWM: time passes, nothing is heard.
     hardware: bool,
     /// Samples since the start: played, and written to the ring.
@@ -106,6 +111,9 @@ impl Audio {
             tune,
             music: false,
             volume: 0,
+            gain: FULL,
+            gain_to: FULL,
+            player: Player::new(),
             hardware,
             played: 0,
             written: RING as u64,
@@ -130,9 +138,31 @@ impl Audio {
         if self.volume > 0 { self.tune.levels() } else { [0; VOICES] }
     }
 
+    /// In percent. The ear hears powers: half of it is a quarter of the amplitude.
+    pub fn set_volume(&mut self, percent: u8) {
+        self.gain_to = FULL * percent as i32 / 100 * percent as i32 / 100;
+    }
+
+    /// A test sound in place of all others.
+    pub fn tone(&mut self, tone: Option<Tone>) {
+        self.player.play(tone);
+    }
+
     fn sample(&mut self) -> Sample {
+        let sample = self.mix();
+        self.gain += (self.gain_to - self.gain).clamp(-FADE_OUT, FADE_OUT);
+        if self.gain == FULL {
+            return sample;
+        }
+        sample.map(|s| ((s as i32 * (self.gain >> 1)) >> 15) as i16)
+    }
+
+    fn mix(&mut self) -> Sample {
         let received = self.buffer.pop();
         self.volume = if self.music { (self.volume + FADE_IN).min(FULL) } else { (self.volume - FADE_OUT).max(0) };
+        if !self.player.is_silent() {
+            return self.player.sample();
+        }
         if self.volume == 0 {
             return received;
         }

@@ -4,6 +4,7 @@
 Arguments: names of single tests, e.g. pictures modes. The picture is kept in target/qemu.ppm. QEMU has no HDMI or DPI timing: this proves nothing about the signal.
 """
 import concurrent.futures
+import functools
 import json
 import os
 import pathlib
@@ -17,6 +18,8 @@ import tempfile
 import threading
 import time
 import traceback
+
+import keys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TIMEOUT = 6
@@ -270,14 +273,14 @@ CARD_FILES = f"{CARD}@@1048576"
 SD = ("-drive", f"if=sd,format=raw,file={CARD}")
 
 
-def make_card():
-    CARD.unlink(missing_ok=True)
-    with CARD.open("wb") as f:
+def make_card(card=CARD):
+    card.unlink(missing_ok=True)
+    with card.open("wb") as f:
         f.truncate(64 << 20)
-    subprocess.run(["sfdisk", "--quiet", "--label", "dos", CARD], input=b"start=2048, type=c, bootable", check=True)
-    subprocess.run(["mkfs.fat", "-F", "32", "-s", "1", "--offset", "2048", CARD, str((131072 - 2048) // 2)], check=True,
+    subprocess.run(["sfdisk", "--quiet", "--label", "dos", card], input=b"start=2048, type=c, bootable", check=True)
+    subprocess.run(["mkfs.fat", "-F", "32", "-s", "1", "--offset", "2048", card, str((131072 - 2048) // 2)], check=True,
                    stdout=subprocess.DEVNULL)
-    subprocess.run(["mcopy", "-i", CARD_FILES, ROOT / "boot/config.txt", ROOT / "target/kernel8.img", "::"], check=True)
+    subprocess.run(["mcopy", "-i", f"{card}@@1048576", ROOT / "boot/config.txt", ROOT / "target/kernel8.img", "::"], check=True)
 
 
 def card_file(name):
@@ -376,6 +379,69 @@ def start_modes():
     assert "start mode 576i50 after" in log and "PANIC" not in log and "EXCEPTION" not in log
 
 
+MENU_CARD = ROOT / "target/test-menu-card.img"
+
+
+def menu(qmp_path, wait, port):
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+
+    def picture():
+        time.sleep(0.4)
+        screenshot(qmp_path, "qemu-menu")
+        _, size, _, data = (ROOT / "target/qemu-menu.ppm").read_bytes().split(b"\n", 3)
+        width, height = map(int, size.split())
+        return width, height, lambda x, y: data[(y * width + x) * 3:][:3]
+
+    amber = b"\xe6\x8e\x0d"
+    press("m")
+    _, _, at = picture()
+    # The mark at the first row: panel at 24, 20 in pixels of 2 by 2, rows from 24 on.
+    assert at(62, 92) == amber, at(62, 92)
+    press("d")
+    _, _, at = picture()
+    assert at(62, 92) != amber and at(62, 124) == amber
+    # A trial goes back by itself, one with OK stays.
+    press("bm1", "1")
+    assert wait("mode 240p60 after"), "no trial"
+    width, height, at = picture()
+    assert (width, height) == (720, 240) and at(0, 0) == b"\xff\xff\xff", "no test card"
+    press("b")
+    assert wait("mode 480p60 after"), "no way back"
+    press("3o", "bb")
+    assert wait("mode 480i60 after")
+    width, height, at = picture()
+    assert (width, height) == (720, 480) and at(0, 0) != b"\xff\xff\xff"
+    # Position and volume get on the card once the page is left.
+    press("m2", "rrd", "b", "b", "---")
+    assert wait("settings 1 saved", timeout=8), "not saved"
+    # A sender gets its own mode, but not while the menu holds another; then its picture comes back whole.
+    sent = ROOT / "target/sent-menu.ppm"
+    sent.write_bytes(b"P6\n720 480\n255\n" + bytes(720 * 480 * 3))
+    sender = subprocess.Popen([ROOT / "target/release/examples/send", f"127.0.0.1:{port}", "--fps", "8", "--mbit", "100", "--seconds", "6",
+                               "--mode", "480p60", "--ppm", sent])
+    assert wait("mode 480p60 after", 2, timeout=3), "the sender's mode doesn't come"
+    press("m1", "2", "@0.3", "o")
+    assert wait("mode 288p50 after"), "no trial with a sender"
+    time.sleep(1.5)
+    width, height, _ = picture()
+    assert (width, height) == (720, 288), "the sender took the mode away"
+    press("m")
+    assert wait("mode 480p60 after", 3), "the sender's mode doesn't come back"
+    assert sender.wait() == 0
+    press("m7", "2", "2")
+    assert wait("luneo-beam 0", 2, timeout=20), "no restart"
+
+
+def test_menu():
+    make_card(MENU_CARD)
+    log = run("menu", "keys", "ready", menu, ("-drive", f"if=sd,format=raw,file={MENU_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log
+    files = f"{MENU_CARD}@@1048576"
+    text = subprocess.run(["mtype", "-i", files, "::BEAM-B.CFG"], check=True, stdout=subprocess.PIPE, text=True).stdout
+    assert "\nvolume 85\n" in text and "\nshift 480i60 2 1\n" in text, text
+
+
 def test_key(name):
     for file in (f"{name}.key", f"{name}.pub"):
         (ROOT / "target" / file).unlink(missing_ok=True)
@@ -392,6 +458,7 @@ build("normal")
 build("card", "qemu-card")
 build("short-trial", "qemu-card,short-trial")
 build("fault", "fault-test")
+build("keys", "test-keys,qemu-card")
 
 
 def test_updates():
@@ -428,7 +495,7 @@ def test_fault():
     reload_after_fault()
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu)
 
 with concurrent.futures.ThreadPoolExecutor() as pool:
     tests = [pool.submit(test) for test in TESTS if not sys.argv[1:] or test.__name__.removeprefix("test_") in sys.argv[1:]]

@@ -1,0 +1,177 @@
+//! What lies over the picture, line by line, as 0xAARRGGBB: 0 lets the picture through.
+//!
+//! Laid out in large pixels, about 320x240 to 426x288 on every screen, so that no line of a letter is a single line of an
+//! interlaced picture, which would flicker.
+
+use crate::Image;
+use core::fmt;
+
+static FONT: &[u8; 95 * 8] = include_bytes!("../../intro/src/font8x8.bin");
+pub const LETTER: i32 = 8;
+
+pub const ACCENT: u32 = 0xFFE6_8E0D;
+pub const WHITE: u32 = 0xFFFF_FFFF;
+pub const LIGHT: u32 = 0xFFC8_C3B9;
+pub const DIM: u32 = 0xFF8C_8273;
+pub const PANEL: u32 = 0xD60A_0E16;
+pub const MARKED: u32 = 0xF046_2D0A;
+pub const LINE: u32 = 0xFF6E_5028;
+
+/// Text of limited length: what doesn't fit is cut off.
+#[derive(Clone, Copy)]
+pub struct Text<const N: usize> {
+    data: [u8; N],
+    len: usize,
+}
+
+impl<const N: usize> Text<N> {
+    pub const fn new() -> Self {
+        Self { data: [0; N], len: 0 }
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.data[..self.len]
+    }
+}
+
+impl<const N: usize> Default for Text<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<const N: usize> fmt::Write for Text<N> {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        let n = s.len().min(N - self.len);
+        self.data[self.len..self.len + n].copy_from_slice(&s.as_bytes()[..n]);
+        self.len += n;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Fill { width: i32, height: i32 },
+    /// Place in the view's text.
+    Letters { start: usize, len: usize },
+}
+
+#[derive(Clone, Copy)]
+struct Item {
+    x: i32,
+    y: i32,
+    colour: u32,
+    kind: Kind,
+}
+
+const ITEMS: usize = 96;
+
+pub struct View {
+    size: (usize, usize),
+    scale: (usize, usize),
+    /// Below everything else, and its frame number for what moves.
+    pub image: Option<(Image, u32)>,
+    items: [Item; ITEMS],
+    count: usize,
+    text: Text<1536>,
+}
+
+impl View {
+    pub fn new(size: (usize, usize)) -> Self {
+        let scale = (if size.0 >= 640 { size.0 / 320 } else { 1 }, (size.1 / 240).max(1));
+        let nothing = Item { x: 0, y: 0, colour: 0, kind: Kind::Fill { width: 0, height: 0 } };
+        Self { size, scale: (scale.0.min(3), scale.1), image: None, items: [nothing; ITEMS], count: 0, text: Text::new() }
+    }
+
+    /// Whether it was made for a screen of this size.
+    pub fn fits(&self, size: (usize, usize)) -> bool {
+        self.size == size
+    }
+
+    /// In large pixels.
+    pub fn size(&self) -> (i32, i32) {
+        ((self.size.0 / self.scale.0) as i32, (self.size.1 / self.scale.1) as i32)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.image.is_none() && self.count == 0
+    }
+
+    fn push(&mut self, item: Item) {
+        if let Some(place) = self.items.get_mut(self.count) {
+            *place = item;
+            self.count += 1;
+        }
+    }
+
+    pub fn fill(&mut self, x: i32, y: i32, width: i32, height: i32, colour: u32) {
+        self.push(Item { x, y, colour, kind: Kind::Fill { width, height } });
+    }
+
+    /// Returns where the text ends.
+    pub fn text(&mut self, x: i32, y: i32, colour: u32, text: fmt::Arguments) -> i32 {
+        let start = self.text.len;
+        let _ = fmt::write(&mut self.text, text);
+        let len = self.text.len - start;
+        self.push(Item { x, y, colour, kind: Kind::Letters { start, len } });
+        x + len as i32 * LETTER
+    }
+
+    /// Ends at `x`.
+    pub fn text_right(&mut self, x: i32, y: i32, colour: u32, text: fmt::Arguments) {
+        let from = self.text(x, y, colour, text) - x;
+        if let Some(item) = self.items[..self.count].last_mut() {
+            item.x -= from;
+        }
+    }
+
+    pub fn draw(&self, y: usize, line: &mut [u32]) {
+        match self.image {
+            Some((image, frame)) => image.draw(self.size, y, frame, line),
+            None => line.fill(0),
+        }
+        let row = (y / self.scale.1) as i32;
+        let scale = self.scale.0;
+        for item in &self.items[..self.count] {
+            let row = row - item.y;
+            match item.kind {
+                Kind::Fill { width, height } if (0..height).contains(&row) => {
+                    let end = |x: i32| (x.max(0) as usize * scale).min(line.len());
+                    let (from, to) = (end(item.x), end(item.x + width));
+                    for p in &mut line[from..to.max(from)] {
+                        *p = over(item.colour, *p);
+                    }
+                }
+                Kind::Letters { start, len } if (0..LETTER).contains(&row) => {
+                    for (i, &c) in self.text.data[start..start + len].iter().enumerate() {
+                        let letter = (c.wrapping_sub(b' ') as usize).min(94);
+                        let bits = FONT[letter * 8 + row as usize];
+                        for bit in (0..LETTER).filter(|bit| bits >> bit & 1 != 0) {
+                            let x = item.x + i as i32 * LETTER + bit;
+                            if x >= 0 && let Some(p) = line.get_mut(x as usize * scale..(x as usize + 1) * scale) {
+                                p.fill(item.colour);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// A half transparent colour over a pixel; over nothing it stays half transparent.
+fn over(colour: u32, below: u32) -> u32 {
+    let alpha = colour >> 24;
+    if alpha == 255 || below >> 24 == 0 {
+        return colour;
+    }
+    mix(colour, below) | 0xFF00_0000
+}
+
+/// The colours of both by the alpha of the upper one, without an alpha.
+pub fn mix(colour: u32, below: u32) -> u32 {
+    let alpha = colour >> 24;
+    let part = |shift: u32| (((colour >> shift & 255) * alpha + (below >> shift & 255) * (255 - alpha)) / 255) << shift;
+    part(0) | part(8) | part(16)
+}

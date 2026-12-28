@@ -1,0 +1,830 @@
+//! The menu itself: what each key does on each page, and what that looks like.
+
+use crate::view::{ACCENT, DIM, LETTER, LIGHT, LINE, MARKED, PANEL, Text, View, WHITE};
+use crate::{Button, Image, Settings, Tone};
+use luneo_beam_proto::Mode;
+
+/// A mode on trial goes back after this long without OK: nobody may see it.
+const TRIAL_US: u64 = 15_000_000;
+/// A page that only lists closes after this long without a key.
+const IDLE_US: u64 = 60_000_000;
+const NOTE_US: u64 = 2_500_000;
+const STATUS_US: u64 = 5_000_000;
+/// Held keys: the first repeat, then the others.
+const REPEAT_US: (u64, u64) = (400_000, 80_000);
+/// After the last change, so that not every step is written to the card.
+const SAVE_US: u64 = 3_000_000;
+const VOLUME_STEP: u8 = 5;
+/// Of the lag test, and how long the mark is on its way.
+const BEAT_US: u64 = 1_500_000;
+
+const ROW: i32 = 16;
+const WIDTH: i32 = 188;
+
+/// What the kernel has to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    /// Show this mode, whatever the sender wants.
+    Try(Mode),
+    /// Back to the mode before the trial.
+    Revert,
+    /// The place of the picture changed in the settings.
+    Place,
+    /// Volume or mute changed.
+    Volume,
+    Sound(Option<Tone>),
+    Restart,
+    PreviousKernel,
+}
+
+/// What the kernel knows.
+pub struct Facts<'a> {
+    pub mode: Mode,
+    /// Modes over SCART are possible.
+    pub tv: bool,
+    pub sender: bool,
+    /// One line about the picture.
+    pub status: &'a str,
+    /// Lines of a name, a tab and a value.
+    pub details: &'a str,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Page {
+    Closed,
+    Main,
+    Mode,
+    Trial { mode: Mode, until: u64 },
+    Position { card: bool },
+    Images,
+    Sound,
+    Lag,
+    Details,
+    System,
+    Sure { restart: bool },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Note {
+    Volume,
+    Status,
+    Image,
+    Failed,
+}
+
+#[derive(Clone, Copy)]
+enum Entry {
+    Mode,
+    Position,
+    Images,
+    Sound,
+    Lag,
+    Details,
+    System,
+}
+
+const MAIN: [(Entry, &str); 7] = [
+    (Entry::Mode, "Mode"),
+    (Entry::Position, "Position"),
+    (Entry::Images, "Test images"),
+    (Entry::Sound, "Sound"),
+    (Entry::Lag, "Lag test"),
+    (Entry::Details, "Diagnostics"),
+    (Entry::System, "System"),
+];
+const TONES: [(Tone, &str); 4] =
+    [(Tone::Left, "Left"), (Tone::Right, "Right"), (Tone::Both, "Both"), (Tone::Sweep, "Sweep 40-15000 Hz")];
+
+pub struct Menu {
+    pub settings: Settings,
+    pub muted: bool,
+    page: Page,
+    /// The marked row, and that of the main page.
+    row: usize,
+    main_row: usize,
+    image: usize,
+    tone: Option<Tone>,
+    note: Option<(Note, u64)>,
+    held: Option<(Button, u64)>,
+    last_key: u64,
+    /// When the settings changed, while they aren't saved.
+    changed: Option<u64>,
+    lag: Lag,
+}
+
+/// Taps against a mark that arrives every `BEAT_US`.
+#[derive(Clone, Copy, Default)]
+struct Lag {
+    start: u64,
+    beats: u64,
+    last: i32,
+    sum: i32,
+    count: i32,
+}
+
+fn modes(facts: &Facts) -> impl Iterator<Item = (&'static str, Mode)> + use<> {
+    let tv = facts.tv;
+    Mode::PRESETS.into_iter().filter(move |(_, m)| m.is_scart() == tv)
+}
+
+impl Menu {
+    pub fn new(settings: Settings) -> Self {
+        Self {
+            settings, muted: false, page: Page::Closed, row: 0, main_row: 0, image: 0, tone: None, note: None, held: None,
+            last_key: 0, changed: None, lag: Lag::default(),
+        }
+    }
+
+    /// Closed: the modes of the sender count.
+    pub fn is_open(&self) -> bool {
+        self.page != Page::Closed
+    }
+
+    /// Whether every frame looks different.
+    pub fn moves(&self) -> bool {
+        match self.page {
+            Page::Lag => true,
+            Page::Images => Image::ALL[self.image].0.moves(),
+            _ => false,
+        }
+    }
+
+    /// The settings to write, once, when somebody is done changing them.
+    pub fn unsaved(&mut self, now: u64) -> Option<Settings> {
+        let busy = matches!(self.page, Page::Position { .. } | Page::Trial { .. });
+        self.changed.take_if(|at| !busy && now >= *at + SAVE_US)?;
+        self.settings.number = self.settings.number.wrapping_add(1);
+        Some(self.settings)
+    }
+
+    /// The mode to try didn't work; the one before is back.
+    pub fn failed(&mut self, now: u64) {
+        if let Page::Trial { .. } = self.page {
+            self.page = Page::Mode;
+        }
+        self.note = Some((Note::Failed, now + NOTE_US));
+    }
+
+    /// A key went down or up.
+    pub fn key(&mut self, button: Button, down: bool, now: u64, facts: &Facts) -> Option<Action> {
+        if !down {
+            self.held.take_if(|(b, _)| *b == button);
+            return None;
+        }
+        self.held = button.repeats().then_some((button, now + REPEAT_US.0));
+        self.press(button, now, facts)
+    }
+
+    /// Call often: what time alone brings.
+    pub fn tick(&mut self, now: u64, facts: &Facts) -> Option<Action> {
+        self.note.take_if(|(_, until)| now >= *until);
+        if let Some((button, at)) = self.held.filter(|(_, at)| now >= *at) {
+            self.held = Some((button, (at + REPEAT_US.1).max(now)));
+            return self.press(button, now, facts);
+        }
+        match self.page {
+            Page::Trial { until, .. } if now >= until => self.leave_trial(facts),
+            Page::Main | Page::Mode | Page::System | Page::Sure { .. } if now >= self.last_key + IDLE_US => {
+                self.page = Page::Closed;
+                None
+            }
+            Page::Lag if (now - self.lag.start) / BEAT_US > self.lag.beats => {
+                self.lag.beats = (now - self.lag.start) / BEAT_US;
+                Some(Action::Sound(Some(Tone::Beep)))
+            }
+            _ => None,
+        }
+    }
+
+    fn open(&mut self, page: Page, row: usize) {
+        (self.page, self.row) = (page, row);
+    }
+
+    fn main(&mut self) {
+        self.open(Page::Main, self.main_row);
+    }
+
+    fn mode_page(&mut self, mode: Mode, facts: &Facts) {
+        self.open(Page::Mode, modes(facts).position(|(_, m)| m == mode).unwrap_or(0));
+    }
+
+    fn leave_trial(&mut self, facts: &Facts) -> Option<Action> {
+        if let Page::Trial { mode, .. } = self.page {
+            self.mode_page(mode, facts);
+        }
+        Some(Action::Revert)
+    }
+
+    /// Ends what the page was doing.
+    fn stop(&mut self) -> Option<Action> {
+        if let Page::Trial { .. } = self.page {
+            return Some(Action::Revert);
+        }
+        self.tone.take().map(|_| Action::Sound(None))
+    }
+
+    fn press(&mut self, button: Button, now: u64, facts: &Facts) -> Option<Action> {
+        self.last_key = now;
+        match button {
+            Button::VolumeUp | Button::VolumeDown => return self.volume(button == Button::VolumeUp, now),
+            Button::Mute => {
+                self.muted = !self.muted;
+                self.note = Some((Note::Volume, now + NOTE_US));
+                return Some(Action::Volume);
+            }
+            Button::Status => {
+                self.note = match self.note {
+                    Some((Note::Status, _)) => None,
+                    _ => Some((Note::Status, now + STATUS_US)),
+                };
+                return None;
+            }
+            Button::Main => {
+                let action = self.stop();
+                if self.is_open() {
+                    self.page = Page::Closed;
+                } else {
+                    self.main_row = 0;
+                    self.main();
+                }
+                return action;
+            }
+            Button::Home => {
+                let action = self.stop();
+                self.open(Page::Details, 0);
+                return action;
+            }
+            _ => {}
+        }
+        match self.page {
+            Page::Closed => None,
+            Page::Main => match self.choose(button, MAIN.len())? {
+                Pick::Row(row) => {
+                    self.main_row = row;
+                    self.enter(MAIN[row].0, now, facts);
+                    None
+                }
+                Pick::Back => {
+                    self.page = Page::Closed;
+                    None
+                }
+                Pick::Side(_) => None,
+            },
+            Page::Mode => match self.choose(button, modes(facts).count())? {
+                Pick::Row(row) => {
+                    let (_, mode) = modes(facts).nth(row).filter(|(_, m)| *m != facts.mode)?;
+                    self.page = Page::Trial { mode, until: now + TRIAL_US };
+                    Some(Action::Try(mode))
+                }
+                Pick::Back => {
+                    self.main();
+                    None
+                }
+                Pick::Side(_) => None,
+            },
+            Page::Trial { mode, .. } => match button {
+                Button::Ok => {
+                    self.mode_page(mode, facts);
+                    None
+                }
+                Button::Back => self.leave_trial(facts),
+                _ => None,
+            },
+            Page::Position { card } => {
+                let [x, y] = self.settings.shift(facts.mode);
+                let to = match button {
+                    Button::Left => [x.saturating_sub(1), y],
+                    Button::Right => [x.saturating_add(1), y],
+                    Button::Up => [x, y.saturating_sub(1)],
+                    Button::Down => [x, y.saturating_add(1)],
+                    Button::Digit(0) => [0, 0],
+                    Button::Ok => {
+                        self.page = Page::Position { card: !card };
+                        return None;
+                    }
+                    Button::Back => {
+                        self.main();
+                        return None;
+                    }
+                    _ => return None,
+                };
+                self.settings.set_shift(facts.mode, to).then(|| {
+                    self.changed = Some(now);
+                    Action::Place
+                })
+            }
+            Page::Images => {
+                let count = Image::ALL.len();
+                match button {
+                    Button::Right | Button::Down | Button::PageDown | Button::Ok => self.image = (self.image + 1) % count,
+                    Button::Left | Button::Up | Button::PageUp => self.image = (self.image + count - 1) % count,
+                    Button::Digit(n) => self.image = (n as usize + 9) % 10,
+                    _ => {
+                        self.main();
+                        return None;
+                    }
+                }
+                self.note = Some((Note::Image, now + NOTE_US));
+                None
+            }
+            Page::Sound => {
+                let pick = self.choose(button, 1 + TONES.len())?;
+                match (pick, self.row) {
+                    (Pick::Back, _) => {
+                        self.main();
+                        self.stop()
+                    }
+                    (Pick::Side(up), 0) => self.volume(up, now),
+                    (Pick::Row(row), _) if row > 0 => {
+                        let tone = TONES[row - 1].0;
+                        self.tone = if self.tone == Some(tone) { None } else { Some(tone) };
+                        Some(Action::Sound(self.tone))
+                    }
+                    _ => None,
+                }
+            }
+            Page::Lag => {
+                match button {
+                    Button::Ok => self.lag.tap(now),
+                    Button::Digit(0) => self.lag = Lag { start: self.lag.start, beats: self.lag.beats, ..Lag::default() },
+                    Button::Back => self.main(),
+                    _ => {}
+                }
+                None
+            }
+            Page::Details => {
+                if matches!(button, Button::Back | Button::Ok) {
+                    self.main();
+                }
+                None
+            }
+            Page::System => {
+                let pick = self.choose(button, 3)?;
+                match (pick, self.row) {
+                    (Pick::Back, _) => self.main(),
+                    (Pick::Side(up), 0) => self.next_start(up, now, facts),
+                    (Pick::Row(0), _) => self.next_start(true, now, facts),
+                    (Pick::Row(row), _) => self.open(Page::Sure { restart: row == 1 }, 0),
+                    _ => {}
+                }
+                None
+            }
+            Page::Sure { restart } => match self.choose(button, 2)? {
+                Pick::Row(1) => {
+                    self.page = Page::Closed;
+                    Some(if restart { Action::Restart } else { Action::PreviousKernel })
+                }
+                Pick::Side(_) => None,
+                _ => {
+                    self.open(Page::System, if restart { 1 } else { 2 });
+                    None
+                }
+            },
+        }
+    }
+
+    fn enter(&mut self, entry: Entry, now: u64, facts: &Facts) {
+        match entry {
+            Entry::Mode => self.mode_page(facts.mode, facts),
+            Entry::Position => self.open(Page::Position { card: false }, 0),
+            Entry::Images => {
+                self.page = Page::Images;
+                self.note = Some((Note::Image, now + NOTE_US));
+            }
+            Entry::Sound => self.open(Page::Sound, 0),
+            Entry::Lag => {
+                self.lag = Lag { start: now, ..Lag::default() };
+                self.page = Page::Lag;
+            }
+            Entry::Details => self.page = Page::Details,
+            Entry::System => self.open(Page::System, 0),
+        }
+    }
+
+    fn volume(&mut self, up: bool, now: u64) -> Option<Action> {
+        let v = self.settings.volume;
+        self.settings.volume = if up { (v + VOLUME_STEP).min(100) } else { v.saturating_sub(VOLUME_STEP) };
+        self.muted = false;
+        self.note = Some((Note::Volume, now + NOTE_US));
+        self.changed = Some(now);
+        Some(Action::Volume)
+    }
+
+    fn next_start(&mut self, up: bool, now: u64, facts: &Facts) {
+        let count = modes(facts).count();
+        let at = modes(facts).position(|(n, _)| Some(n) == self.settings.start);
+        let next = match (at, up) {
+            (None, true) => 0,
+            (None, false) => count - 1,
+            (Some(at), true) => (at + 1) % count,
+            (Some(at), false) => (at + count - 1) % count,
+        };
+        self.settings.start = modes(facts).nth(next).map(|(name, _)| name);
+        self.changed = Some(now);
+    }
+
+    /// Moves the mark of a list of `count` rows.
+    fn choose(&mut self, button: Button, count: usize) -> Option<Pick> {
+        match button {
+            Button::Up => self.row = (self.row + count - 1) % count,
+            Button::Down => self.row = (self.row + 1) % count,
+            Button::Digit(n @ 1..) if n as usize <= count => {
+                self.row = n as usize - 1;
+                return Some(Pick::Row(self.row));
+            }
+            Button::Ok => return Some(Pick::Row(self.row)),
+            Button::Back => return Some(Pick::Back),
+            Button::Left => return Some(Pick::Side(false)),
+            Button::Right => return Some(Pick::Side(true)),
+            _ => {}
+        }
+        None
+    }
+
+    /// What it looks like at `time`, when the picture will be on the screen, in frame `frame`.
+    pub fn view(&self, size: (usize, usize), time: u64, frame: u32, facts: &Facts) -> View {
+        let mut v = View::new(size);
+        match self.page {
+            Page::Closed => {}
+            Page::Main => {
+                let mut p = Panel::new(&mut v, "LUNEO BEAM", MAIN.len(), "OK select  Back close");
+                for (i, (entry, name)) in MAIN.iter().enumerate() {
+                    let y = p.row(i, i == self.row, name);
+                    match entry {
+                        Entry::Mode => match facts.mode.name() {
+                            Some(name) => p.value(y, format_args!("{name}")),
+                            None => p.value(y, format_args!("{}x{}", facts.mode.width(), facts.mode.height())),
+                        },
+                        Entry::Position if facts.mode.is_scart() => {
+                            let [x, dy] = self.settings.shift(facts.mode);
+                            p.value(y, format_args!("{x:+} / {dy:+}"));
+                        }
+                        Entry::Sound if self.muted => p.value(y, format_args!("muted")),
+                        Entry::Sound => p.value(y, format_args!("{} %", self.settings.volume)),
+                        _ => {}
+                    }
+                }
+            }
+            Page::Mode => {
+                let hint = if facts.sender { "Closing: PC's mode back" } else { "OK try    Back" };
+                let mut p = Panel::new(&mut v, "MODE", modes(facts).count(), hint);
+                for (i, (name, mode)) in modes(facts).enumerate() {
+                    let y = p.row(i, i == self.row, name);
+                    let mhz = 1_000_000_000_000 / mode.period_ns();
+                    p.value(y, format_args!("{}.{:02} Hz", mhz / 1000, mhz % 1000 / 10));
+                    if mode == facts.mode {
+                        p.dot(y);
+                    }
+                }
+            }
+            Page::Trial { mode, until } => {
+                v.image = Some((Image::Card, 0));
+                let left = until.saturating_sub(time).div_ceil(1_000_000).min(TRIAL_US / 1_000_000);
+                let (w, h) = v.size();
+                let (x, y) = ((w - WIDTH) / 2, h / 2 - 28);
+                v.fill(x, y, WIDTH, 56, PANEL | 0xFF00_0000);
+                v.text(x + 12, y + 10, ACCENT, format_args!("{}", mode.name().unwrap_or("mode")));
+                v.text_right(x + WIDTH - 12, y + 10, WHITE, format_args!("{left}"));
+                v.text(x + 12, y + 24, WHITE, format_args!("Keep this mode?"));
+                v.text(x + 12, y + 38, DIM, format_args!("OK keep    Back"));
+            }
+            Page::Position { card } => {
+                if card {
+                    v.image = Some((Image::Card, 0));
+                }
+                let (w, h) = v.size();
+                let (x, y) = ((w - WIDTH) / 2, h / 2 - 34);
+                v.fill(x, y, WIDTH, 68, PANEL);
+                v.text(x + 12, y + 8, ACCENT, format_args!("POSITION"));
+                let right = x + WIDTH - 12;
+                if facts.mode.is_scart() {
+                    let [dx, dy] = self.settings.shift(facts.mode);
+                    v.text_right(right, y + 8, LIGHT, format_args!("{}", facts.mode.name().unwrap_or("game")));
+                    v.text(x + 12, y + 24, WHITE, format_args!("Across {dx:+}"));
+                    v.text_right(right, y + 24, WHITE, format_args!("Down {dy:+}"));
+                    v.text(x + 12, y + 40, DIM, format_args!("Arrows move, 0 resets"));
+                    v.text(x + 12, y + 52, DIM, format_args!("OK test card  Back"));
+                } else {
+                    v.text(x + 12, y + 24, WHITE, format_args!("Only over SCART"));
+                }
+            }
+            Page::Images => v.image = Some((Image::ALL[self.image].0, frame)),
+            Page::Sound => {
+                let mut p = Panel::new(&mut v, "SOUND", 1 + TONES.len(), "OK play    Back");
+                let y = p.row(0, self.row == 0, "Volume");
+                p.value(y, format_args!("{} %", self.settings.volume));
+                for (i, (tone, name)) in TONES.iter().enumerate() {
+                    let y = p.row(i + 1, self.row == i + 1, name);
+                    if self.tone == Some(*tone) {
+                        p.dot(y);
+                    }
+                }
+            }
+            Page::Lag => self.lag.view(&mut v, time),
+            Page::Details => {
+                let (w, h) = v.size();
+                let (width, lines) = ((w - 24).min(272), facts.details.lines().count() as i32);
+                let (x, y) = ((w - width) / 2, (h - lines * 10 - 32) / 2);
+                v.fill(x, y, width, lines * 10 + 32, PANEL);
+                v.text(x + 8, y + 7, ACCENT, format_args!("DIAGNOSTICS"));
+                v.fill(x + 8, y + 18, width - 16, 1, LINE);
+                for (i, line) in facts.details.lines().enumerate() {
+                    let (name, value) = line.split_once('\t').unwrap_or((line, ""));
+                    let y = y + 25 + i as i32 * 10;
+                    v.text(x + 8, y, DIM, format_args!("{name}"));
+                    v.text(x + 8 + 9 * LETTER, y, WHITE, format_args!("{value}"));
+                }
+            }
+            Page::System => {
+                let mut p = Panel::new(&mut v, "SYSTEM", 3, "Left/right change  Back");
+                let y = p.row(0, self.row == 0, "Start");
+                p.value(y, format_args!("{}", self.settings.start.unwrap_or("as before")));
+                p.row(1, self.row == 1, "Restart");
+                p.row(2, self.row == 2, "Previous kernel");
+            }
+            Page::Sure { restart } => {
+                let title = if restart { "RESTART?" } else { "PREVIOUS KERNEL?" };
+                let mut p = Panel::new(&mut v, title, 2, "OK select    Back");
+                p.row(0, self.row == 0, "No");
+                p.row(1, self.row == 1, "Yes, restart now");
+            }
+        }
+        if let Some((note, _)) = self.note {
+            self.show_note(note, &mut v, facts);
+        }
+        v
+    }
+
+    fn show_note(&self, note: Note, v: &mut View, facts: &Facts) {
+        let (w, h) = v.size();
+        let y = h - h / 10 - 16;
+        let mut text = Text::<48>::new();
+        let _ = match note {
+            Note::Volume => {
+                // A bar of 20 parts.
+                let (x, on) = ((w - 224) / 2, (self.settings.volume / VOLUME_STEP) as i32);
+                v.fill(x, y, 224, 16, PANEL);
+                v.text(x + 6, y + 4, if self.muted { DIM } else { ACCENT }, format_args!("VOL"));
+                for i in 0..20 {
+                    let colour = if self.muted || i >= on { 0xFF30_2C28 } else { ACCENT };
+                    v.fill(x + 36 + i * 7, y + 4, 5, 8, colour);
+                }
+                match self.muted {
+                    true => v.text(x + 180, y + 4, WHITE, format_args!("mute")),
+                    false => v.text(x + 180, y + 4, WHITE, format_args!("{}", self.settings.volume)),
+                };
+                return;
+            }
+            Note::Status => core::fmt::write(&mut text, format_args!("{}", facts.status)),
+            Note::Image if self.page == Page::Images => {
+                core::fmt::write(&mut text, format_args!("{} {}", self.image + 1, Image::ALL[self.image].1))
+            }
+            Note::Image => return,
+            Note::Failed => core::fmt::write(&mut text, format_args!("That didn't work")),
+        };
+        let text = core::str::from_utf8(text.bytes()).unwrap_or("");
+        let width = text.len() as i32 * LETTER + 16;
+        v.fill((w - width) / 2, y, width, 16, PANEL);
+        v.text((w - width) / 2 + 8, y + 4, WHITE, format_args!("{text}"));
+    }
+}
+
+enum Pick {
+    Row(usize),
+    Back,
+    /// Right: true.
+    Side(bool),
+}
+
+impl Lag {
+    fn tap(&mut self, now: u64) {
+        // Against the nearest arrival.
+        let since = ((now - self.start) % BEAT_US) as i64;
+        let off = if since > BEAT_US as i64 / 2 { since - BEAT_US as i64 } else { since };
+        self.last = (off / 1000) as i32;
+        self.sum += self.last;
+        self.count += 1;
+    }
+
+    fn view(&self, v: &mut View, time: u64) {
+        let (w, h) = v.size();
+        v.image = Some((Image::Black, 0));
+        v.text(w / 10, h / 8, ACCENT, format_args!("LAG TEST"));
+        v.text(w / 10, h / 8 + 14, LIGHT, format_args!("Press OK when the"));
+        v.text(w / 10, h / 8 + 24, LIGHT, format_args!("mark is in the gate"));
+        let (since, middle) = (time.saturating_sub(self.start) % BEAT_US, h / 2);
+        // From the left into the middle, there at the beat.
+        let track = w * 7 / 10;
+        let at = w / 10 + (track as u64 * since / BEAT_US) as i32;
+        let gate = w / 10 + track;
+        v.fill(w / 10, middle - 1, track, 2, 0xFF40_4040);
+        let flash = since < 70_000 && time > self.start + BEAT_US;
+        v.fill(gate - 10, middle - 14, 20, 28, if flash { WHITE } else { MARKED | 0xFF00_0000 });
+        if !flash {
+            v.fill(at - 3, middle - 10, 6, 20, ACCENT);
+        }
+        let y = middle + 28;
+        if self.count > 0 {
+            v.text(w / 10, y, WHITE, format_args!("Last    {:+} ms", self.last));
+            v.text(w / 10, y + 12, WHITE, format_args!("Average {:+} ms of {}", self.sum / self.count, self.count));
+        }
+        v.text(w / 10, y + 30, DIM, format_args!("+ late, - early"));
+        v.text(w / 10, y + 42, DIM, format_args!("0 new   Back"));
+    }
+}
+
+/// The frame of a list.
+struct Panel<'a> {
+    v: &'a mut View,
+    x: i32,
+    y: i32,
+    width: i32,
+}
+
+impl<'a> Panel<'a> {
+    fn new(v: &'a mut View, title: &str, rows: usize, hint: &str) -> Self {
+        let (w, h) = v.size();
+        let width = WIDTH.max(hint.len() as i32 * LETTER + 16);
+        let (x, y) = ((w / 15).max(12).min(w - width), h / 12);
+        let bottom = 24 + rows as i32 * ROW;
+        v.fill(x, y, width, bottom + 20, PANEL);
+        v.text(x + 12, y + 7, ACCENT, format_args!("{title}"));
+        v.fill(x + 12, y + 18, width - 24, 1, LINE);
+        v.text(x + 8, y + bottom + 7, DIM, format_args!("{hint}"));
+        Self { v, x, y: y + 24, width }
+    }
+
+    /// Returns the height of the row's text.
+    fn row(&mut self, i: usize, marked: bool, name: &str) -> i32 {
+        let y = self.y + i as i32 * ROW;
+        if marked {
+            self.v.fill(self.x + 6, y, self.width - 12, ROW - 2, MARKED);
+            self.v.fill(self.x + 6, y, 3, ROW - 2, ACCENT);
+        }
+        self.v.text(self.x + 16, y + 3, if marked { WHITE } else { LIGHT }, format_args!("{name}"));
+        y + 3
+    }
+
+    fn value(&mut self, y: i32, value: core::fmt::Arguments) {
+        self.v.text_right(self.x + self.width - 12, y, ACCENT, value);
+    }
+
+    /// This one is on.
+    fn dot(&mut self, y: i32) {
+        self.v.fill(self.x + 10, y + 2, 4, 4, ACCENT);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const S: u64 = 1_000_000;
+
+    fn facts(mode: &str) -> Facts<'static> {
+        Facts { mode: Mode::from_name(mode).unwrap(), tv: true, sender: false, status: "480i60", details: "Mode\t480i60\nUp\t1 s" }
+    }
+
+    fn menu() -> Menu {
+        Menu::new(Settings::default())
+    }
+
+    fn press(m: &mut Menu, now: u64, f: &Facts, buttons: &[Button]) -> Option<Action> {
+        let mut last = None;
+        for &b in buttons {
+            last = m.key(b, true, now, f);
+            assert_eq!(m.key(b, false, now, f), None);
+        }
+        last
+    }
+
+    use Button::*;
+
+    #[test]
+    fn a_mode_on_trial_goes_back_by_itself() {
+        let (mut m, f) = (menu(), facts("480i60"));
+        let mode = Mode::from_name("240p60").unwrap();
+        assert_eq!(press(&mut m, S, &f, &[Main, Ok, Digit(1)]), Some(Action::Try(mode)));
+        let f = facts("240p60");
+        assert_eq!(m.tick(15 * S, &f), None);
+        assert_eq!(m.tick(16 * S, &f), Some(Action::Revert));
+        assert_eq!(m.tick(17 * S, &f), None);
+        assert!(m.is_open());
+        // Every other way out goes back too, but for OK.
+        for (button, action) in [(Back, Some(Action::Revert)), (Main, Some(Action::Revert)), (Home, Some(Action::Revert)), (Ok, None)] {
+            let mut m = menu();
+            press(&mut m, S, &facts("480i60"), &[Main, Ok, Digit(1)]);
+            assert_eq!(press(&mut m, 2 * S, &f, &[button]), action, "{button:?}");
+            assert_eq!(m.tick(40 * S, &f), None);
+        }
+        // The one that is on already needs no trial.
+        assert_eq!(press(&mut menu(), S, &f, &[Main, Ok, Ok]), None);
+    }
+
+    #[test]
+    fn position_moves_repeats_and_is_saved_after_leaving() {
+        let (mut m, f) = (menu(), facts("480i60"));
+        press(&mut m, S, &f, &[Main, Digit(2)]);
+        assert_eq!(m.key(Right, true, S, &f), Some(Action::Place));
+        assert_eq!(m.tick(S + 300_000, &f), None);
+        assert_eq!(m.tick(S + 400_000, &f), Some(Action::Place));
+        assert_eq!(m.tick(S + 410_000, &f), None);
+        assert_eq!(m.tick(S + 480_000, &f), Some(Action::Place));
+        m.key(Right, false, S + 490_000, &f);
+        assert_eq!(m.tick(2 * S, &f), None);
+        assert_eq!(m.settings.shift(f.mode), [3, 0]);
+        assert_eq!(m.unsaved(20 * S), None);
+        press(&mut m, 20 * S, &f, &[Back]);
+        let saved = m.unsaved(20 * S).unwrap();
+        assert_eq!((saved.number, saved.shift(f.mode)), (1, [3, 0]));
+        assert_eq!(m.unsaved(30 * S), None);
+        // As far as the signal allows, not further.
+        press(&mut m, 30 * S, &f, &[Digit(2)]);
+        for _ in 0..200 {
+            press(&mut m, 30 * S, &f, &[Left]);
+        }
+        let Mode::Scart(s) = f.mode else { panic!() };
+        let [x, _] = m.settings.shift(f.mode);
+        assert!(s.shifted(x.into(), 0).is_some() && s.shifted(i16::from(x) - 1, 0).is_none(), "{x}");
+    }
+
+    #[test]
+    fn volume_works_with_the_menu_closed() {
+        let (mut m, f) = (menu(), facts("480i60"));
+        assert_eq!(press(&mut m, S, &f, &[VolumeDown, Mute]), Some(Action::Volume));
+        assert!(m.muted && !m.is_open() && !m.view((720, 480), S, 0, &f).is_empty());
+        assert_eq!(press(&mut m, S, &f, &[VolumeDown]), Some(Action::Volume));
+        assert!(!m.muted);
+        assert_eq!(m.unsaved(2 * S), None);
+        assert_eq!(m.unsaved(5 * S).map(|s| s.volume), Some(90));
+        m.tick(5 * S, &f);
+        assert!(m.view((720, 480), 5 * S, 0, &f).is_empty());
+        press(&mut m, S, &f, &[Up, Down, Ok, Back, Digit(3), PageUp]);
+        assert!(!m.is_open());
+    }
+
+    #[test]
+    fn tones_end_with_their_page() {
+        let (mut m, f) = (menu(), facts("480i60"));
+        assert_eq!(press(&mut m, S, &f, &[Main, Digit(4), Digit(3)]), Some(Action::Sound(Some(Tone::Right))));
+        assert_eq!(press(&mut m, S, &f, &[Ok]), Some(Action::Sound(None)));
+        assert_eq!(press(&mut m, S, &f, &[Ok]), Some(Action::Sound(Some(Tone::Right))));
+        assert_eq!(press(&mut m, S, &f, &[Main]), Some(Action::Sound(None)));
+        assert_eq!(press(&mut m, S, &f, &[Main, Digit(4), Down, Ok, Back]), Some(Action::Sound(None)));
+    }
+
+    #[test]
+    fn restarts_ask_first() {
+        let (mut m, f) = (menu(), facts("480i60"));
+        assert_eq!(press(&mut m, S, &f, &[Main, Digit(7), Digit(2), Ok]), None);
+        assert_eq!(press(&mut m, S, &f, &[Ok, Down, Ok]), Some(Action::Restart));
+        assert_eq!(press(&mut m, S, &f, &[Main, Digit(7), Digit(3), Down, Ok]), Some(Action::PreviousKernel));
+        press(&mut m, S, &f, &[Main, Digit(7), Left]);
+        assert_eq!(m.settings.start, Some("240p60-384"));
+        press(&mut m, S, &f, &[Right]);
+        assert_eq!(m.settings.start, Some("240p60"));
+    }
+
+    #[test]
+    fn lag_counts_to_the_nearest_beat() {
+        let (mut m, f) = (menu(), facts("480i60"));
+        press(&mut m, S, &f, &[Main, Digit(5)]);
+        assert_eq!(m.tick(S + BEAT_US, &f), Some(Action::Sound(Some(Tone::Beep))));
+        assert_eq!(m.tick(S + BEAT_US + 1000, &f), None);
+        press(&mut m, S + BEAT_US + 30_000, &f, &[Ok]);
+        press(&mut m, S + 2 * BEAT_US - 10_000, &f, &[Ok]);
+        assert_eq!((m.lag.last, m.lag.sum, m.lag.count), (-10, 20, 2));
+    }
+
+    #[test]
+    fn lists_close_by_themselves_and_pages_to_look_at_stay() {
+        for (n, open) in [(1, false), (3, true), (6, true), (7, false)] {
+            let (mut m, f) = (menu(), facts("480i60"));
+            press(&mut m, S, &f, &[Main, Digit(n)]);
+            m.tick(100 * S, &f);
+            assert_eq!(m.is_open(), open, "{n}");
+        }
+    }
+
+    /// Any keys on any page in any mode: nothing panics, and all fits on the screen.
+    #[test]
+    fn random_keys() {
+        let all = [Up, Down, Left, Right, Ok, Back, Main, Home, Status, PageUp, PageDown, Digit(0), Digit(3), Digit(9), VolumeUp, VolumeDown, Mute];
+        let (mut m, mut seed, mut now) = (menu(), 1u32, S);
+        for i in 0..30_000 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let r = (seed >> 8) as usize;
+            let mut f = facts(Mode::PRESETS[r % 13].0);
+            f.tv = r % 7 != 0;
+            now += (r % 3_000_000) as u64;
+            m.key(all[r / 13 % all.len()], r % 5 != 0, now, &f);
+            m.tick(now, &f);
+            m.unsaved(now);
+            let v = m.view((f.mode.width(), f.mode.height()), now, i, &f);
+            if i % 50 == 0 {
+                let mut line = vec![0; f.mode.width()];
+                (0..f.mode.height()).for_each(|y| v.draw(y, &mut line));
+            }
+        }
+    }
+}

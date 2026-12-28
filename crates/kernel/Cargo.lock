@@ -225,10 +225,19 @@ version = "0.1.0"
 dependencies = [
  "embedded-sdmmc",
  "luneo-beam-intro",
+ "luneo-beam-menu",
  "luneo-beam-proto",
  "luneo-beam-update",
  "luneo-beam-usb",
  "smoltcp",
+]
+
+[[package]]
+name = "luneo-beam-menu"
+version = "0.1.0"
+dependencies = [
+ "luneo-beam-proto",
+ "luneo-beam-usb",
 ]
 
 [[package]]

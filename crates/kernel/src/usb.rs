@@ -4,7 +4,7 @@
 //! small steps from the main loop, so plugging something in doesn't disturb picture and sound.
 
 use crate::xhci::{BUFFER, Endpoint, Error, FULL, HIGH, Place, Position, Receiver, Slot, Xhci};
-use crate::{pcie, println, time};
+use crate::{osd::Keys, pcie, println, time};
 use core::fmt;
 use luneo_beam_usb::{Decoder, Protocol, sources};
 
@@ -54,11 +54,11 @@ struct Port {
 }
 
 /// Never ends.
-pub async fn run() {
+pub async fn run(keys: &Keys) {
     let mut attempt = 0u32;
     loop {
         attempt += 1;
-        let Err(e) = serve().await;
+        let Err(e) = serve(keys).await;
         println!("usb: attempt {attempt}: {e:?}");
         pcie::stop();
         // A Pi without the controller, or one that broke: no reason to fill the log.
@@ -66,7 +66,7 @@ pub async fn run() {
     }
 }
 
-async fn serve() -> Result<core::convert::Infallible, Error> {
+async fn serve(keys: &Keys) -> Result<core::convert::Infallible, Error> {
     let started = time::micros();
     let base = pcie::start().await.map_err(Error::Bridge)?;
     let mut usb = Xhci::start(base).await?;
@@ -98,7 +98,7 @@ async fn serve() -> Result<core::convert::Infallible, Error> {
             usb.poll();
             for port in &mut state {
                 if let Some(device) = port.device.as_mut().filter(|d| !d.stopped)
-                    && let Err(e) = reports(&mut usb, device)
+                    && let Err(e) = reports(&mut usb, device, keys)
                 {
                     println!("usb: a device stopped: {e:?}");
                     device.stopped = true;
@@ -111,13 +111,15 @@ async fn serve() -> Result<core::convert::Infallible, Error> {
         next_look = time::micros() + LOOK_US;
         usb.check()?;
         for (i, port) in state.iter_mut().enumerate().take(ports) {
-            look(&mut usb, &mut hub, root, i as u8 + 1, port, &places[i]).await?;
+            look(&mut usb, &mut hub, root, i as u8 + 1, port, &places[i], keys).await?;
         }
     }
 }
 
 /// Follows what is plugged into one port of the hub. An error is one of the hub, not of a device.
-async fn look(usb: &mut Xhci, hub: &mut Slot, root: u8, number: u8, port: &mut Port, place: &Place) -> Result<(), Error> {
+async fn look(
+    usb: &mut Xhci, hub: &mut Slot, root: u8, number: u8, port: &mut Port, place: &Place, keys: &Keys,
+) -> Result<(), Error> {
     let status = port_status(usb, hub, number).await?;
     for feature in CHANGES.filter(|change| status >> change & 1 != 0) {
         usb.control(hub, setup(PORT_CLEAR, feature, number as u16, 0), &mut []).await?;
@@ -129,8 +131,9 @@ async fn look(usb: &mut Xhci, hub: &mut Slot, root: u8, number: u8, port: &mut P
     // A device that is still there but stopped sending starts again from its reset.
     if let Some(device) = port.device.take_if(|d| gone || d.stopped) {
         for (_, _, mut decoder) in device.sources.into_iter().flatten() {
-            decoder.release(|key, _| println!("usb: port {number}: {key} up"));
+            decoder.release(|key, down| keys.push(key, down));
         }
+        keys.set_device(None);
         println!("usb: port {number}: device gone, {} other reports", device.others);
         usb.detach(device.slot.id).await?;
     }
@@ -160,7 +163,7 @@ async fn look(usb: &mut Xhci, hub: &mut Slot, root: u8, number: u8, port: &mut P
         _ => FULL,
     };
     match usb.attach(place, root, Position::Hub { slot: hub.id, port: number }, speed).await {
-        Ok(mut slot) => match open(usb, &mut slot, place, number).await {
+        Ok(mut slot) => match open(usb, &mut slot, place, number, keys).await {
             Ok(sources) => {
                 port.device = Some(Device { slot, sources, others: 0, stopped: false });
             }
@@ -186,7 +189,7 @@ async fn port_status(usb: &mut Xhci, hub: &mut Slot, port: u8) -> Result<u32, Er
 }
 
 /// Finds out what a new device is and starts listening to its keys.
-async fn open(usb: &mut Xhci, slot: &mut Slot, place: &Place, port: u8) -> Result<Sources, Error> {
+async fn open(usb: &mut Xhci, slot: &mut Slot, place: &Place, port: u8, keys: &Keys) -> Result<Sources, Error> {
     let start: [u8; 8] = descriptor(usb, slot, DEVICE).await?;
     if slot.speed < HIGH && start[7] != 8 {
         usb.set_control_packet(slot, start[7]).await?;
@@ -229,24 +232,26 @@ async fn open(usb: &mut Xhci, slot: &mut Slot, place: &Place, port: u8) -> Resul
             *out = Some((receiver, source.protocol, Decoder::default()));
         }
     }
+    let id = |at| u16::from_le_bytes([about[at], about[at + 1]]);
+    keys.set_device(Some((id(8), id(10))));
     Ok(out)
 }
 
 /// Takes the reports that have come and asks for the next ones.
-fn reports(usb: &mut Xhci, device: &mut Device) -> Result<(), Error> {
+fn reports(usb: &mut Xhci, device: &mut Device, keys: &Keys) -> Result<(), Error> {
     for (receiver, protocol, decoder) in device.sources.iter_mut().flatten() {
         let mut data = [0; 64];
         let Some(len) = usb.received(receiver, &mut data) else { continue };
         let data = &data[..len?];
-        let mut keys = 0;
+        let mut changes = 0;
         let known = decoder.report(*protocol, data, |key, down| {
-            keys += 1;
-            println!("usb: {key} {}", if down { "down" } else { "up" });
+            changes += 1;
+            keys.push(key, down);
         });
         if !known && !data.is_empty() {
             println!("usb: unknown report {data:02x?}");
         }
-        device.others += (keys == 0) as u32;
+        device.others += (changes == 0) as u32;
         usb.receive(receiver);
     }
     Ok(())

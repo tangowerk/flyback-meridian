@@ -1,0 +1,152 @@
+//! Test images.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Image {
+    Card,
+    Bars,
+    Grid,
+    Greys,
+    Lines,
+    White,
+    Red,
+    Green,
+    Blue,
+    Black,
+    Motion,
+}
+
+const BARS: [u32; 8] = [0xFFFFFF, 0xC0C000, 0x00C0C0, 0x00C000, 0xC000C0, 0xC00000, 0x0000C0, 0x000000];
+const OPAQUE: u32 = 0xFF00_0000;
+const GREY: u32 = 0x40_4040;
+
+impl Image {
+    pub const ALL: [(Self, &str); 11] = [
+        (Self::Card, "Test card"),
+        (Self::Bars, "Colour bars"),
+        (Self::Grid, "Grid: convergence"),
+        (Self::Greys, "Greys"),
+        (Self::Lines, "Fine lines"),
+        (Self::White, "White"),
+        (Self::Red, "Red: purity"),
+        (Self::Green, "Green"),
+        (Self::Blue, "Blue"),
+        (Self::Black, "Black"),
+        (Self::Motion, "Motion: 1, 2, 4, 8"),
+    ];
+
+    /// Whether every frame looks different.
+    pub fn moves(self) -> bool {
+        self == Self::Motion
+    }
+
+    /// One opaque line. `frame` moves what moves.
+    pub fn draw(self, (width, height): (usize, usize), y: usize, frame: u32, line: &mut [u32]) {
+        // Interlaced lines come in pairs, one per field, or they would flicker.
+        let thick = (1 + (width >= 640) as usize, 1 + (height >= 480) as usize);
+        let colour = |x: usize| match self {
+            Self::Card => card((width, height), thick, x, y),
+            Self::Bars => BARS[x * 8 / width],
+            Self::Grid => {
+                let on = grid((width, height), thick, x, y);
+                // And a dot in the middle of every square.
+                let middle = |at: usize, len: usize, parts: usize, thick: usize| (at * parts % len).abs_diff(len / 2) < thick * parts;
+                if on || middle(x, width, 16, thick.0) && middle(y, height, 12, thick.1) { 0xFFFFFF } else { 0 }
+            }
+            Self::Greys if y < height / 2 => (x * 256 / width) as u32 * 0x01_0101,
+            // Near black and near white: the darkest and the brightest should just be different.
+            Self::Greys => match (y * 4 / height, x * 16 / width) {
+                (2, i) => (i as u32 * 255 / 15) * 0x01_0101,
+                (_, i @ 0..8) => i as u32 * 4 * 0x01_0101,
+                (_, i) => (255 - (15 - i as u32) * 4) * 0x01_0101,
+            },
+            Self::Lines => {
+                let pitch = 1 << (x * 4 / width);
+                let across = if y < height / 2 { x } else { y };
+                if (across / pitch).is_multiple_of(2) { 0xFFFFFF } else { 0 }
+            }
+            Self::White => 0xFFFFFF,
+            Self::Red => 0xFF0000,
+            Self::Green => 0x00FF00,
+            Self::Blue => 0x0000FF,
+            Self::Black => 0,
+            Self::Motion => {
+                let band = y * 4 / height;
+                let at = (frame as usize * thick.0) << band;
+                let x = (x + width * 8 - at % (width * 8)) % (width / 4);
+                let gap = y * 4 % height < height / 16;
+                if gap { 0x101010 } else if x < width / 32 { 0xFFFFFF } else { 0x202028 }
+            }
+        };
+        for (x, p) in line.iter_mut().enumerate() {
+            *p = colour(x) | OPAQUE;
+        }
+    }
+}
+
+/// 16 by 12 squares, and the outermost line of the picture.
+fn grid((width, height): (usize, usize), thick: (usize, usize), x: usize, y: usize) -> bool {
+    let near = |at: usize, len: usize, parts: usize, thick: usize| (at * parts + thick * parts / 2) % len < thick * parts;
+    near(x, width, 16, thick.0) || near(y, height, 12, thick.1) || x == 0 || y == 0 || x == width - 1 || y == height - 1
+}
+
+fn card(size @ (width, height): (usize, usize), thick: (usize, usize), x: usize, y: usize) -> u32 {
+    // On a screen of 4:3, from its middle, in units of its height.
+    let (dx, dy) = ((x as f32 / width as f32 - 0.5) * 4.0 / 3.0, y as f32 / height as f32 - 0.5);
+    let r = dx * dx + dy * dy;
+    let (inner, outer) = (0.445 * 0.445, 0.455 * 0.455);
+    if (inner..outer).contains(&r) {
+        return 0xFFFFFF;
+    }
+    if r < inner {
+        return match (y * 12 / height, (dx + 0.5).max(0.0)) {
+            (3 | 4, at) => BARS[((at * 8.0) as usize).min(7)],
+            (5, at) => ((at * 11.0) as u32).min(10) * 25 * 0x01_0101,
+            (6, _) => if grid(size, thick, x, y) { 0xFFFFFF } else { 0 },
+            // Finer and finer upright lines.
+            (7, at) => {
+                let pitch = [4, 3, 2, 1][((at * 4.0) as usize).min(3)];
+                if (x / pitch).is_multiple_of(2) { 0xFFFFFF } else { 0 }
+            }
+            (8, at) => if at < 0.5 { 0x00FF0000 } else { 0x000000FF },
+            _ => GREY,
+        };
+    }
+    if grid(size, thick, x, y) {
+        return 0xFFFFFF;
+    }
+    // The outer squares in turn: shows how much hides behind the edges.
+    let (column, row) = (x * 16 / width, y * 12 / height);
+    let edge = column == 0 || row == 0 || column == 15 || row == 11;
+    if edge && (column + row) % 2 == 0 { 0xE68E0D } else if edge { 0 } else { GREY }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_image_fills_every_size() {
+        for (w, h) in [(720, 576), (720, 480), (720, 240), (256, 240), (160, 128), (1280, 720)] {
+            for (image, name) in Image::ALL {
+                let mut line = vec![0; w];
+                for y in 0..h {
+                    image.draw((w, h), y, u32::MAX - 3, &mut line);
+                    assert!(line.iter().all(|p| p >> 24 == 255), "{name} {w}x{h}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_card_shows_its_outermost_line() {
+        for (w, h) in [(720, 576), (256, 240)] {
+            let mut line = vec![0; w];
+            for y in 0..h {
+                Image::Card.draw((w, h), y, 0, &mut line);
+                let white = |x: usize| line[x] == 0xFFFF_FFFF;
+                assert!(white(0) && white(w - 1), "{y}");
+                assert!((y != 0 && y != h - 1) || (0..w).all(white));
+            }
+        }
+    }
+}

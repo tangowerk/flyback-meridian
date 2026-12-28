@@ -15,6 +15,7 @@ mod log;
 mod mailbox;
 mod mmu;
 mod net;
+mod osd;
 mod ota;
 mod pattern;
 mod pcie;
@@ -70,7 +71,11 @@ extern "C" fn main(tree: usize) -> ! {
     println!("pattern drawn in {} us", time::micros() - before);
     let mut display = display::Display::new(fb, MODE);
     let before = time::micros();
-    match card::start_mode(start.origin == restart::Origin::Trial) {
+    let settings = card::settings().unwrap_or_default();
+    println!("settings {}", settings.number);
+    display.set_places(settings);
+    let chosen = settings.start.and_then(Mode::from_name);
+    match chosen.map_or_else(|| card::start_mode(start.origin == restart::Origin::Trial), |mode| Ok(Some(mode))) {
         Ok(Some(mode)) if mode != MODE => {
             let done = display.set_mode(mode);
             pattern::draw(&mut display.fb, 0);
@@ -94,7 +99,7 @@ extern "C" fn main(tree: usize) -> ! {
         Ok(eth) => {
             uart::buffer();
             // SAFETY: called once.
-            unsafe { net::run(eth, mac, display, start) }
+            unsafe { net::run(eth, mac, display, start, settings) }
         }
         Err(e) => panic!("no Ethernet: {e:?}"),
     }
