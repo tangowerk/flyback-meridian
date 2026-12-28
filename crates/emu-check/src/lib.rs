@@ -75,6 +75,15 @@ pub fn image(size: usize) -> Vec<u8> {
     d64::build("TEST", b"LB", &[("PROBE", &file)]).expect("fits")
 }
 
+/// Games of our own for every system, one for each way to load something: tests/every.rs runs them all. The last one is what the
+/// system can do at its slowest, if there is such a game.
+pub fn samples(system: System) -> Vec<(&'static str, Vec<u8>)> {
+    match system {
+        System::C64 => vec![("probe.prg", PROBE.to_vec()), ("probe.d64", image(3000)), ("heavy.prg", HEAVY.to_vec())],
+        System::Probe => vec![("one.prb", b"PRB1\x40\x80\xc0\0".to_vec()), ("other.prb", b"PRB1\x20\x10\x80\0".to_vec())],
+    }
+}
+
 /// Picture, sound and memory of `frames` pictures, with a copy that runs ahead and a state on the way.
 fn core(mut m: Box<C64>, frames: u32, mut each: impl FnMut(&mut C64, u32)) -> u64 {
     let mut hash = Hash::default();

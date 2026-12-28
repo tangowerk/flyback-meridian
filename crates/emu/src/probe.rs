@@ -1,0 +1,172 @@
+//! A made-up system, to test that everything around a machine works with more than one. Never in a kernel for people.
+//!
+//! Its games are `PRB1` and four bytes: the first colour, red, green, blue, and one that nobody reads. A sprite goes where the first
+//! pad says, the bar at the bottom shows the second one, a tone sounds while a button or a key is held. `SELECT` switches between 240
+//! and 224 lines, as the machines after the C64 can do while a game runs.
+
+use alloc::{boxed::Box, vec, vec::Vec};
+
+use crate::inside::{Value, Values};
+use crate::state::{self, Reader};
+use crate::{Error, Input, Inside, Machine, Pad, Progress, Video, sum};
+
+const STATE: &[u8; 4] = b"PRB1";
+/// The NES's: 60.0988 pictures a second.
+const CLOCK: u32 = 1_789_773;
+const TICKS: u32 = 29_781;
+const WIDTH: usize = 256;
+const MEMORY: usize = 0x800;
+const SPRITE: u16 = 16;
+
+#[derive(Clone)]
+pub struct Probe {
+    id: u64,
+    chips: Chips,
+    memory: Vec<u8>,
+    rate: u32,
+}
+
+#[derive(Clone, Default)]
+pub struct Chips {
+    colour: [u8; 3],
+    x: u16,
+    y: u16,
+    /// What was held in the last picture.
+    pads: [u16; 2],
+    key: u8,
+    small: bool,
+    frames: u32,
+    /// Where the tone is, of 0x1_0000.
+    phase: u16,
+    /// Samples of the last pictures that didn't come out even.
+    rest: u32,
+}
+
+impl Probe {
+    pub fn load(data: &[u8]) -> Result<Self, Error> {
+        let Some(&[red, green, blue, _]) = data.strip_prefix(STATE) else { return Err(Error::Game("not a game for the probe".into())) };
+        let chips = Chips { colour: [red, green, blue], x: 120, y: 100, ..Chips::default() };
+        Ok(Self { id: sum(data), chips, memory: vec![0; MEMORY], rate: 0 })
+    }
+
+    fn height(&self) -> usize {
+        if self.chips.small { 224 } else { 240 }
+    }
+}
+
+impl Machine for Probe {
+    fn video(&self) -> Video {
+        Video { width: WIDTH, height: self.height(), clock: CLOCK, ticks: TICKS }
+    }
+
+    fn run_frame(&mut self, input: &Input, sound: &mut Vec<[i16; 2]>) {
+        let c = &mut self.chips;
+        let [first, second] = input.pads;
+        let step = |now: u16, less, more| now.saturating_add(2 * first.has(more) as u16).saturating_sub(2 * first.has(less) as u16);
+        (c.x, c.y) = (step(c.x, Pad::LEFT, Pad::RIGHT).min(WIDTH as u16 - SPRITE), step(c.y, Pad::UP, Pad::DOWN).min(200));
+        c.small ^= first.has(Pad::SELECT) && !Pad(c.pads[0]).has(Pad::SELECT);
+        c.pads = [first.0, second.0];
+        c.key = (0..=u8::MAX).find(|k| input.keys.has(*k)).unwrap_or(0);
+        self.memory[c.frames as usize % MEMORY] = c.key ^ first.0 as u8;
+        c.frames = c.frames.wrapping_add(1);
+
+        let all = c.rest as u64 + self.rate as u64 * TICKS as u64;
+        c.rest = (all % CLOCK as u64) as u32;
+        if self.rate == 0 {
+            c.rest = 0;
+            return;
+        }
+        let tone = if c.key != 0 { 200 + 10 * c.key as u32 } else if first.0 | second.0 >= 16 { 440 } else { 0 };
+        let step = (tone * 0x1_0000 / self.rate) as u16;
+        for _ in 0..all / CLOCK as u64 {
+            c.phase = c.phase.wrapping_add(step);
+            let now = if tone == 0 { 0 } else if c.phase < 0x8000 { 4000 } else { -4000 };
+            sound.push([now, now]);
+        }
+    }
+
+    fn line(&self, y: usize, out: &mut [u32]) {
+        let c = &self.chips;
+        let [red, green, blue] = c.colour;
+        out.fill(u32::from_be_bytes([0, red, green, blue]));
+        if (c.y as usize..(c.y + SPRITE) as usize).contains(&y) {
+            // Every button has a colour of its own.
+            out[c.x as usize..][..SPRITE as usize].fill(0xFF_FFFF ^ (c.pads[0] as u32 >> 4) * 0x01_0305);
+        }
+        if y >= self.height() - 8 {
+            out.iter_mut().enumerate().filter(|(x, _)| c.pads[1] >> (x / 16) & 1 != 0).for_each(|(_, p)| *p = 0xFF_FFFF);
+        }
+    }
+
+    fn set_sound_rate(&mut self, rate: u32) {
+        self.rate = rate;
+    }
+
+    fn progress(&self) -> &Progress {
+        &Progress::Running
+    }
+
+    fn save_state(&mut self) -> Vec<u8> {
+        let c = &self.chips;
+        let mut out = state::begin(STATE, self.id);
+        out.extend(c.colour);
+        [c.x, c.y, c.pads[0], c.pads[1], c.phase].iter().for_each(|n| out.extend(n.to_le_bytes()));
+        out.extend([c.key, c.small as u8]);
+        [c.frames, c.rest].iter().for_each(|n| out.extend(n.to_le_bytes()));
+        out.extend(&self.memory);
+        state::finish(out)
+    }
+
+    fn load_state(&mut self, state: &[u8]) -> Result<(), Error> {
+        let mut r = Reader(state::open(state, STATE, self.id)?);
+        let mut c = Chips { colour: [r.byte()?, r.byte()?, r.byte()?], ..Chips::default() };
+        let mut short = || Ok::<_, Error>(u16::from_le_bytes([r.byte()?, r.byte()?]));
+        (c.x, c.y, c.pads, c.phase) = (short()?, short()?, [short()?, short()?], short()?);
+        (c.key, c.small, c.frames, c.rest) = (r.byte()?, r.byte()? != 0, r.number()?, r.number()?);
+        if c.x > WIDTH as u16 - SPRITE || c.y > 200 || r.0.len() != MEMORY {
+            return Err(Error::State);
+        }
+        // Only now, so that a bad one changes nothing.
+        self.memory.copy_from_slice(r.0);
+        self.chips = c;
+        Ok(())
+    }
+
+    fn inside(&mut self) -> &mut dyn Inside {
+        self
+    }
+
+    fn copy(&self) -> Box<dyn Machine> {
+        Box::new(self.clone())
+    }
+}
+
+impl Values for Probe {
+    type Chips = Chips;
+    const FOLDERS: &'static [(&'static str, &'static [Value<Chips>])] = &[(
+        "video",
+        &[
+            Value::fixed("lines", |c| if c.small { 224 } else { 240 }),
+            Value::new("red", 255, |c| c.colour[0].into(), |c, v| c.colour[0] = v as u8),
+            Value::new("small", 1, |c| c.small as u16, |c, v| c.small = v != 0),
+            Value::new("x", WIDTH as u16 - SPRITE, |c| c.x, |c, v| c.x = v),
+        ],
+    )];
+    const MEMORY: usize = MEMORY;
+
+    fn chips(&self) -> &Chips {
+        &self.chips
+    }
+
+    fn chips_mut(&mut self) -> &mut Chips {
+        &mut self.chips
+    }
+
+    fn look(&mut self, from: usize, out: &mut [u8]) {
+        out.copy_from_slice(&self.memory[from..][..out.len()]);
+    }
+
+    fn poke(&mut self, address: usize, value: u8) {
+        self.memory[address] = value;
+    }
+}

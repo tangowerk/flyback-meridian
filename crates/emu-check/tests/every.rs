@@ -1,0 +1,306 @@
+//! What every system has to do, whatever it is. A new one gets here with its line in `samples`.
+
+use luneo_beam_emu::{Emulator, Error, Input, Pad, Progress, System, sum};
+use luneo_beam_emu_check::{roms, samples};
+use luneo_beam_home::{Answer, Fault, Kind};
+use std::task::Poll;
+use std::time::{Duration, Instant};
+
+const RATE: u32 = 48_000;
+
+/// All games of all systems, just loaded, with a name for messages.
+fn games() -> impl Iterator<Item = (String, Emulator)> {
+    System::ALL.iter().flat_map(|&system| {
+        let samples = samples(system);
+        assert!(!samples.is_empty(), "no game for {system:?}");
+        samples.into_iter().map(move |(name, data)| (format!("{system:?} {name}"), load(system, name, &data)))
+    })
+}
+
+fn load(system: System, name: &str, data: &[u8]) -> Emulator {
+    Emulator::load(system, name, data, &roms(), RATE, None).unwrap_or_else(|e| panic!("{system:?} {name}: {e}"))
+}
+
+/// The same, once they run.
+fn running() -> impl Iterator<Item = (String, Emulator)> {
+    games().map(|(name, mut e)| {
+        for _ in 0..3000 {
+            if *e.progress() != Progress::Starting {
+                break;
+            }
+            e.run_frame(&Input::default(), &mut Vec::new());
+        }
+        assert_eq!(*e.progress(), Progress::Running, "{name}");
+        (name, e)
+    })
+}
+
+/// Every button and some keys, all of them within 100 pictures; never the same for long.
+fn held(i: u32) -> Input {
+    let mut input = Input { pads: [Pad(1 << (i / 4 % 12)), Pad(1 << (i / 3 % 12))], ..Input::default() };
+    input.keys.set(0x04 + (i / 2 % 30) as u8, i % 7 < 4);
+    input
+}
+
+fn picture(e: &Emulator) -> Vec<u32> {
+    let video = e.video();
+    let mut all = vec![0xFFFF_FFFF; video.width * video.height];
+    all.chunks_exact_mut(video.width).enumerate().for_each(|(y, line)| e.line(y, line));
+    all
+}
+
+/// A sum of all pictures with their sizes, and of the sound.
+fn play(e: &mut Emulator, pictures: std::ops::Range<u32>) -> u64 {
+    let (mut sound, mut bytes) = (Vec::new(), Vec::new());
+    for i in pictures {
+        e.run_frame(&held(i), &mut sound);
+        let video = e.video();
+        bytes.extend([video.width as u32, video.height as u32, video.clock, video.ticks, sum(&picture(e).iter().flat_map(|p| p.to_le_bytes()).collect::<Vec<_>>()) as u32]);
+    }
+    let sound = sound.iter().flatten().flat_map(|s| s.to_le_bytes());
+    sum(&bytes.iter().flat_map(|n| n.to_le_bytes()).chain(sound).collect::<Vec<_>>())
+}
+
+#[test]
+fn pictures_fit_the_receiver() {
+    for (name, mut e) in games() {
+        for i in 0..150 {
+            e.run_frame(&held(i), &mut Vec::new());
+            let video = e.video();
+            // What the graphics chip's memory has room for (crates/gpu), and the display is a TV set.
+            assert!((128..=768).contains(&video.width) && (128..=576).contains(&video.height), "{name}: {video:?}");
+            let rate = video.clock as f64 / video.ticks as f64;
+            assert!((49.0..62.0).contains(&rate), "{name}: {rate} Hz");
+            if i % 10 == 0 {
+                assert!(picture(&e).iter().all(|p| p >> 24 == 0), "{name}: not 0x00RRGGBB, or not all of a line written");
+            }
+        }
+    }
+}
+
+#[test]
+fn sound_has_the_length_of_the_pictures() {
+    for (name, mut e) in running() {
+        for rate in [48_000, 44_100, 47_900] {
+            e.set_sound_rate(rate);
+            let (mut sound, mut wanted) = (Vec::new(), 0.0);
+            for i in 0..200 {
+                let before = sound.len();
+                e.run_frame(&held(i), &mut sound);
+                let video = e.video();
+                let now = rate as f64 * video.ticks as f64 / video.clock as f64;
+                wanted += now;
+                // Each has its own: what comes late is a gap.
+                assert!(((sound.len() - before) as f64 - now).abs() < now * 0.05, "{name}: {} samples, not {now}", sound.len() - before);
+            }
+            assert!((sound.len() as f64 - wanted).abs() < 8.0 + wanted * 0.0005, "{name}: {} samples at {rate}, not {wanted}", sound.len());
+        }
+        e.set_sound_rate(0);
+        let mut sound = vec![[1, 2]];
+        e.run_frame(&Input::default(), &mut sound);
+        assert_eq!(sound, [[1, 2]], "{name}: sound at rate 0");
+        e.set_sound_rate(RATE);
+        e.run_frame(&Input::default(), &mut sound);
+        assert!(sound.len() > 100 && sound[0] == [1, 2], "{name}: sound isn't appended");
+    }
+}
+
+#[test]
+fn the_same_input_gives_the_same() {
+    for ((name, mut one), (_, mut other)) in games().zip(games()) {
+        assert_eq!(play(&mut one, 0..150), play(&mut other, 0..150), "{name}");
+    }
+}
+
+#[test]
+fn input_changes_something() {
+    for (name, mut e) in running() {
+        let mut other = e.clone();
+        let mut sound = [Vec::new(), Vec::new()];
+        // Not every game listens: it is enough if one of a system does.
+        let same = (0..120).all(|i| {
+            e.run_frame(&held(i), &mut sound[0]);
+            other.run_frame(&Input::default(), &mut sound[1]);
+            picture(&e) == picture(&other)
+        });
+        assert!(!same || sound[0] != sound[1] || name.contains("heavy"), "{name}");
+    }
+}
+
+#[test]
+fn goes_on_from_a_state() {
+    for ((name, mut e), (_, mut fresh)) in running().zip(games()) {
+        play(&mut e, 0..60);
+        let mut without = e.clone();
+        let state = e.save_state();
+        assert!(state == e.save_state(), "{name}: another state without a picture between");
+        let after = play(&mut e, 60..160);
+        assert_eq!(after, play(&mut without, 60..160), "{name}: making a state changed something");
+        e.load_state(&state).unwrap();
+        e.set_sound_rate(RATE);
+        assert_eq!(play(&mut e, 60..160), after, "{name}: back in the same machine");
+        // As after switching on.
+        fresh.load_state(&state).unwrap();
+        fresh.set_sound_rate(RATE);
+        assert_eq!(play(&mut fresh, 60..160), after, "{name}: in a new one");
+    }
+}
+
+#[test]
+fn bad_states_do_no_harm() {
+    // Of other games, and other systems.
+    let states: Vec<_> = running().map(|(name, mut e)| (name, e.save_state())).collect();
+    for (name, mut e) in running() {
+        play(&mut e, 0..20);
+        let mut other = e.clone();
+        let state = e.save_state();
+        let mut refuse = |bad: &[u8], why: &str| assert_eq!(e.load_state(bad), Err(Error::State), "{name}: {why}");
+        for (of, state) in states.iter().filter(|(of, _)| *of != name) {
+            refuse(state, of);
+        }
+        for size in [0, 1, 4, 19, 20, 21, state.len() / 2, state.len() - 1] {
+            refuse(&state[..size], "cut off");
+        }
+        refuse(&[&state[..], &[0]].concat(), "too long");
+        for at in (0..state.len()).step_by(state.len() / 60 + 1).chain(0..40.min(state.len())) {
+            let mut bad = state.clone();
+            bad[at] ^= 0x10;
+            refuse(&bad, "damaged");
+        }
+        assert_eq!(play(&mut e, 20..60), play(&mut other, 20..60), "{name}: not as before");
+    }
+}
+
+#[test]
+fn copies_go_their_own_way() {
+    for (name, mut e) in running() {
+        play(&mut e, 0..10);
+        let (mut copy, mut alone) = (e.clone(), e.clone());
+        assert!(copy.system() == e.system() && picture(&copy) == picture(&e), "{name}");
+        play(&mut copy, 50..90);
+        let ahead = picture(&e.ahead(2, &held(10)));
+        assert_eq!(play(&mut e, 10..60), play(&mut alone, 10..60), "{name}: disturbed by its copies");
+        drop(e);
+        play(&mut copy, 0..5);
+        assert!(ahead.len() > 1000, "{name}");
+    }
+}
+
+fn wait<T>(mut ask: impl FnMut() -> Answer<T>) -> Result<T, Fault> {
+    for _ in 0..1000 {
+        if let Poll::Ready(done) = ask() {
+            return done;
+        }
+    }
+    panic!("no answer");
+}
+
+#[test]
+fn everything_inside_can_be_read() {
+    for (name, mut e) in running() {
+        let mut before = e.clone();
+        let mut folders = vec![String::new()];
+        let mut files = 0;
+        while let Some(folder) = folders.pop() {
+            let list = wait(|| e.inside().list(&folder)).unwrap_or_else(|why| panic!("{name} /{folder}: {why:?}"));
+            let key = |i: usize| (list[i].kind != Kind::Folder, list[i].name.to_lowercase());
+            assert!((1..list.len()).all(|i| key(i - 1) < key(i)), "{name} /{folder}: not in order");
+            for entry in list {
+                // It belongs to the shell.
+                assert!(entry.name != "states" && !entry.name.contains('/') && !entry.name.is_empty());
+                let path = if folder.is_empty() { entry.name.clone() } else { format!("{folder}/{}", entry.name) };
+                assert_eq!(wait(|| e.inside().entry(&path)), Ok(entry.clone()), "{name} {path}");
+                if entry.kind == Kind::Folder {
+                    assert_eq!(wait(|| e.inside().read(&path, 0, &mut [0])), Err(Fault::IsAFolder), "{name} {path}");
+                    folders.push(path);
+                    continue;
+                }
+                let mut data = vec![0; entry.size as usize + 1];
+                assert_eq!(wait(|| e.inside().read(&path, 0, &mut data)), Ok(entry.size as usize), "{name} {path}");
+                assert_eq!(wait(|| e.inside().read(&path, entry.size, &mut data)), Ok(0), "{name} {path}");
+                assert_eq!(wait(|| e.inside().list(&path)), Err(Fault::NotAFolder), "{name} {path}");
+                files += 1;
+                if entry.kind == Kind::Value {
+                    let text = String::from_utf8(data[..entry.size as usize].to_vec()).unwrap();
+                    assert!(wait(|| e.inside().write(&path, 0, b"nonsense")).is_err(), "{name} {path}");
+                    assert!(wait(|| e.inside().write(&path, 0, b"99999999")).is_err(), "{name} {path}");
+                    // What it says it also takes. In a copy: a chip may do something then.
+                    let mut other = e.clone();
+                    match wait(|| other.inside().write(&path, 0, text.as_bytes())) {
+                        Ok(()) | Err(Fault::ReadOnly) => {}
+                        Err(why) => panic!("{name} {path}: {why:?}"),
+                    }
+                }
+            }
+        }
+        assert!(files > 1, "{name}: only {files}");
+        for path in ["nothing", "nothing/at/all"] {
+            assert_eq!(wait(|| e.inside().entry(path)), Err(Fault::NotFound), "{name} {path}");
+            assert!(wait(|| e.inside().write(path, 0, b"1")).is_err() && wait(|| e.inside().remove(path)).is_err(), "{name} {path}");
+        }
+        let (free, all) = wait(|| e.inside().room("")).unwrap();
+        assert!(free <= all, "{name}");
+        // The sound may be rounded elsewhere.
+        for i in 0..30 {
+            e.run_frame(&held(i), &mut Vec::new());
+            before.run_frame(&held(i), &mut Vec::new());
+            assert!(picture(&e) == picture(&before), "{name}: looking changed something");
+        }
+    }
+}
+
+#[test]
+fn what_a_game_writes_is_kept_where_there_is_a_disk() {
+    for &system in System::ALL {
+        for (name, data) in samples(system) {
+            let mut e = load(system, name, &data);
+            let state = e.save_state();
+            e.load_state(&state).unwrap();
+            assert_eq!(e.save_changes().is_some(), e.has_disk(), "{system:?} {name}: after a state nobody knows");
+            let changes = Emulator::changes_in(system, &state);
+            assert_eq!(changes.is_some(), e.has_disk(), "{system:?} {name}");
+            assert!(Emulator::load(system, name, &data, &roms(), RATE, changes).is_ok(), "{system:?} {name}");
+            assert_eq!(Emulator::changes_in(system, b"nonsense"), None);
+            // A damaged one is told, and not used.
+            if e.has_disk() {
+                assert_eq!(Emulator::load(system, name, &data, &roms(), RATE, Some(b"nonsense")).err(), Some(Error::Changes));
+            }
+        }
+    }
+}
+
+#[test]
+fn nonsense_is_refused() {
+    for &system in System::ALL {
+        for ending in system.endings() {
+            let name = format!("a.{}", ending.name);
+            for data in [&[][..], &[0]] {
+                assert!(matches!(Emulator::load(system, &name, data, &roms(), RATE, None), Err(Error::Game(_))), "{name} of {} bytes", data.len());
+            }
+        }
+        assert_eq!(Emulator::load(system, "a.nothing", &[0; 100], &roms(), RATE, None).err(), Some(Error::Ending));
+    }
+}
+
+/// How long a picture takes: `cargo test --release -p luneo-beam-emu-check --test every -- --nocapture time`. The Pi needs some six
+/// times as long, and has 16 ms.
+#[test]
+fn time_per_picture() {
+    for (name, mut e) in running() {
+        let (mut longest, start) = (Duration::ZERO, Instant::now());
+        let mut sound = Vec::new();
+        for i in 0..200 {
+            let begin = Instant::now();
+            e.run_frame(&held(i), &mut sound);
+            longest = longest.max(begin.elapsed());
+        }
+        let each = start.elapsed() / 200;
+        let begin = Instant::now();
+        let copy = e.clone();
+        let copied = begin.elapsed();
+        drop(copy);
+        let begin = Instant::now();
+        let state = e.save_state();
+        println!("{name}: {each:?} per picture, longest {longest:?}; copy {copied:?}, state of {} KB {:?}", state.len() >> 10, begin.elapsed());
+    }
+}

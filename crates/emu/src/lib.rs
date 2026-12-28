@@ -100,8 +100,8 @@ impl core::error::Error for Error {}
 
 /// What every system does.
 pub trait Machine: Send {
-    /// Of the last picture. Rate and size may be others after any `run_frame`: whoever shows pictures asks after each one. The
-    /// receiver keeps the display's mode as it was at the start, and stretches.
+    /// Of the last picture, 768 x 576 at most. Rate and size may be others after any `run_frame`: whoever shows pictures asks
+    /// after each one. The receiver keeps the display's mode as it was at the start, and stretches.
     fn video(&self) -> Video;
 
     /// Runs one picture with `input` held and appends its sound, left and right. A picture and its sound come together

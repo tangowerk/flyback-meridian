@@ -135,13 +135,14 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/proto` | the [protocol](docs/protocol.md), for the receiver and for senders |
 | `crates/menu`, `crates/intro` | menu, test images and start screen, plain computation |
 | `crates/beam`, `crates/term` | the own system, in the making: what its parts know of each other, and its screen, plain computation |
+| `crates/systems` | the one list of systems: names, folders, files, ROMs |
 | `crates/games` | the list of games, folders and files on the SD card |
 | `crates/files` | all files and folders on the card with long names, for reading and changing |
 | `crates/usb`, `crates/update` | key reports, signed updates |
 | `crates/tool` | `beam-update` |
-| `crates/emu` | the emulators behind one interface |
+| `crates/emu` | the emulators behind one interface; how to add one is in its `lib.rs` |
 | `crates/badline-core` | the C64 of [badline](https://github.com/tangowerk/badline) without the standard library, made by `scripts/sync-badline.sh` |
-| `crates/emu-check` | scenarios that must give the same as with the original badline (`scripts/badline-hashes.sh`) |
+| `crates/emu-check` | what every system has to do, and scenarios that must give the same as with the original badline (`scripts/badline-hashes.sh`) |
 
 ## License
 
