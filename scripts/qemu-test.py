@@ -313,7 +313,7 @@ def reload_after_fault():
         device = re.search(r"/dev/pts/\d+", qemu.stdout.readline())[0]
         time.sleep(1)
         log = subprocess.run([ROOT / "scripts/load.py", "--device", device, "--seconds", "3", ROOT / "target/test-normal.img"],
-                             stdout=subprocess.PIPE, text=True, timeout=60).stdout
+                             stdout=subprocess.PIPE, text=True, timeout=240).stdout
     finally:
         qemu.kill()
         qemu.wait()
@@ -347,10 +347,15 @@ def updates(_, wait, port):
     time.sleep(0.2)
     assert update(port, "run", ROOT / "target/test.key", "normal").startswith("OK")
     assert wait("starting the update"), "update not started"
-    time.sleep(1.5)
-    # The log of both starts, whole although it is longer than the TCP buffer.
-    log = subprocess.run([ROOT / "target/release/beam-update", "log", f"127.0.0.1:{port}"], stdout=subprocess.PIPE, text=True,
-                         check=True, timeout=10).stdout
+    # The log of both starts, whole although it is longer than the TCP buffer. Until the new kernel is there nobody answers.
+    end = time.monotonic() + 30
+    while True:
+        time.sleep(1.5)
+        r = subprocess.run([ROOT / "target/release/beam-update", "log", f"127.0.0.1:{port}"], stdout=subprocess.PIPE, text=True, timeout=10)
+        if r.returncode == 0:
+            break
+        assert time.monotonic() < end, "the new kernel never answers"
+    log = r.stdout
     before, now = log.split("--- this start\n")
     assert before.startswith("--- the start before\n\nluneo-beam ") and "update refused: wrong signature" in before, log
     assert before.rstrip().endswith("starting the update") and "started from Ram" in now, log
@@ -478,19 +483,28 @@ def menu(qmp_path, wait, port):
         width, height = map(int, size.split())
         return width, height, lambda x, y: data[(y * width + x) * 3:][:3]
 
+    def seen(is_right):
+        """The picture once it is right, or the last one: a computer with few processors draws one a second."""
+        end = time.monotonic() + 10
+        while True:
+            size = picture()
+            if is_right(size[2]) or time.monotonic() > end:
+                return size[2]
+
     amber = b"\xe6\x8e\x0d"
     press("m")
-    _, _, at = picture()
+    at = seen(lambda at: at(62, 92) == amber)
     # The mark at the first row: panel at 24, 20 in pixels of 2 by 2, rows from 24 on.
     assert at(62, 92) == amber, at(62, 92)
     press("d")
-    _, _, at = picture()
+    at = seen(lambda at: at(62, 124) == amber)
     assert at(62, 92) != amber and at(62, 124) == amber
     # Effects need the graphics chip, which QEMU doesn't have: the demo picture without one.
     press("b", "m9", "r")
-    _, _, at = picture()
-    seen = [at(*p) for p in [(700, 240), (610, 470), (540, 396), (62, 92)]]
-    assert seen[:3] == [b"\0\0\0", b"\x70\x6d\xeb", b"\xff\xff\xff"], seen
+    demo = lambda at: [at(*p) for p in [(700, 240), (610, 470), (540, 396)]]
+    right = [b"\0\0\0", b"\x70\x6d\xeb", b"\xff\xff\xff"]
+    at = seen(lambda at: demo(at) == right)
+    assert demo(at) == right, demo(at)
     press("l", "b")
     # A trial goes back by itself, one with OK stays.
     press("bm1", "1")
@@ -975,7 +989,8 @@ def world(again, qmp_path, wait, port):
     until("goes on from its state", lambda at: at == (168, 145))
     ask("start|/games/c64/Disk.d64", 'Ok("done")')
     # Until the disk has loaded and its drive stands still.
-    end = time.monotonic() + 40
+    # A computer with few processors takes ten times as long for a picture.
+    end = time.monotonic() + 180
     while sprite(qmp_path, "qemu-world") != (168, 145):
         assert time.monotonic() < end, "the disk doesn't start"
         time.sleep(0.3)
@@ -1331,6 +1346,8 @@ def elsewhere(me, other, qmp_path, wait, port):
     assert terminal.ends() == 1 and b"works here now" in terminal.raw
     second.type("ssh forget 1\r")
     assert second.ends() == 1 and me.run("ls").returncode == 255
+    # Switched off before that, the two copies of the table may differ.
+    assert wait("ssh: who may come in is on the card"), "forgotten, but not on the card"
 
 
 def test_ssh():
@@ -1481,7 +1498,7 @@ except BlockingIOError:
     print("waiting for the tests of another checkout", flush=True)
     fcntl.flock(turn, fcntl.LOCK_EX)
 
-with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(TESTS), os.cpu_count() or 1)) as pool:
+with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(TESTS), os.process_cpu_count() or 1)) as pool:
     tests = [pool.submit(test) for test in TESTS if not sys.argv[1:] or test.__name__.removeprefix("test_") in sys.argv[1:]]
 failed = [test.exception() for test in tests if test.exception()]
 del os.environ["LUNEO_BEAM_UPDATE_PUB"]

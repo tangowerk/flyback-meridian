@@ -119,7 +119,7 @@ impl Store {
             },
             Ask::Replace => match world.replace(NEW, KNOWN) {
                 Poll::Pending => return,
-                Poll::Ready(done) => done,
+                Poll::Ready(done) => done.map(|()| self.log.push("ssh: who may come in is on the card".into())),
             },
         };
         self.asks.pop_front();
