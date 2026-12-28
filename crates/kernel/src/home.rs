@@ -1,0 +1,191 @@
+//! The shell's transcript on the screen (crates/term), as long as neither a sender nor a game has it. Each page keeps the keys of
+//! its lines, and only those that differ are drawn again, some in every turn of the main loop.
+
+use crate::fb::PAGES;
+use crate::{display::Display, picture::Picture, time};
+use alloc::{sync::Arc, vec::Vec};
+use luneo_beam_home::{Picture as Still, Place, Transcript};
+use luneo_beam_proto::{Mode, dither};
+use luneo_beam_term::{Hit, Screen};
+
+/// Drawn per turn of the main loop: about this long, asked for every few lines.
+const TURN_US: u64 = 600;
+const LINES: usize = 4;
+
+pub struct Home {
+    screen: Screen,
+    mode: Mode,
+    /// 40 columns instead of 80.
+    large: bool,
+    /// Per page and line what was drawn there, 0: something else.
+    keys: [Vec<u64>; PAGES],
+    /// The page being drawn and its next line.
+    drawing: Option<(usize, usize)>,
+    /// The vsync of the last page.
+    seq: Option<u32>,
+    /// Tip of the mouse pointer, in pixels.
+    pub pointer: Option<(i32, i32)>,
+    /// Lines drawn since `take_lines`.
+    lines: usize,
+}
+
+impl Home {
+    pub fn new(mode: Mode, large: bool) -> Self {
+        Self { screen: Screen::new(mode, large), mode, large, keys: Default::default(), drawing: None, seq: None, pointer: None, lines: 0 }
+    }
+
+    /// Letters in a line, for the shell. Changes with the mode.
+    pub fn columns(&self) -> usize {
+        self.screen.geometry().columns
+    }
+
+    /// See `Screen::most_back`: takes its time with a long transcript, only for keys that scroll.
+    pub fn most_back(&mut self, t: &Transcript) -> usize {
+        self.screen.most_back(t)
+    }
+
+    pub fn hit(&self, x: i32, y: i32) -> Option<Hit> {
+        self.screen.hit(x, y)
+    }
+
+    pub fn slide(&self, place: Place, x: i32) -> Option<i32> {
+        self.screen.slide(place, x)
+    }
+
+    /// Somebody else drew on the pages: call before the first `poll` after that, and after a new start of the signal.
+    pub fn gone(&mut self) {
+        self.keys = Default::default();
+        (self.drawing, self.seq) = (None, None);
+    }
+
+    pub fn set_large(&mut self, large: bool) {
+        self.start(self.mode, large);
+    }
+
+    fn start(&mut self, mode: Mode, large: bool) {
+        *self = Self { pointer: self.pointer, lines: self.lines, ..Self::new(mode, large) };
+    }
+
+    /// Drawn since the last call.
+    pub fn take_lines(&mut self) -> usize {
+        core::mem::take(&mut self.lines)
+    }
+
+    /// Call in every turn of the main loop while the shell has the screen. `live`: the guest's picture and its number. True: a new
+    /// page was finished.
+    pub fn poll(&mut self, t: &Transcript, live: Option<(&Arc<Still>, u32)>, now: u64, display: &mut Display, picture: &mut Picture) -> bool {
+        if display.mode() != self.mode {
+            self.start(display.mode(), self.large);
+        }
+        let height = display.fb.height;
+        let (page, mut y) = match self.drawing {
+            Some(drawing) => drawing,
+            None => {
+                // At most one page per picture on the screen.
+                if self.seq == Some(display.count()) {
+                    return false;
+                }
+                let Some(page) = display.free_page() else { return false };
+                self.seq = Some(display.count());
+                self.screen.pointer = self.pointer;
+                self.screen.show(t, live, now);
+                // Without a compositor (QEMU) the menu is drawn into the page: it needs new ones all the time.
+                if !display.has_hardware() && display.overlay().is_some() {
+                    self.keys = Default::default();
+                }
+                self.keys[page].resize(height, 0);
+                let shown = &self.keys[display.presented()];
+                if shown.len() == height && shown.iter().enumerate().all(|(y, &key)| key == self.screen.key(y)) {
+                    return false;
+                }
+                picture.forget(page);
+                (page, 0)
+            }
+        };
+        // The SCART output only has the upper 6 bits per colour.
+        let six_bits = self.mode.is_scart().then(|| self.mode.timing().interlaced);
+        let start = time::micros();
+        let mut drawn = 0;
+        while y < height {
+            let key = self.screen.key(y);
+            if self.keys[page][y] != key {
+                if drawn > 0 && drawn % LINES == 0 && time::micros() - start > TURN_US {
+                    break;
+                }
+                let line = display.fb.line(page, y);
+                self.screen.draw(y, line);
+                if let Some(interlaced) = six_bits {
+                    dither(line, y, interlaced);
+                }
+                display.fb.show_lines(page, y, 1);
+                self.keys[page][y] = key;
+                drawn += 1;
+            }
+            y += 1;
+        }
+        self.lines += drawn;
+        let done = y == height;
+        self.drawing = (!done).then_some((page, y));
+        if done {
+            display.present(page);
+        }
+        done
+    }
+}
+
+/// Shows made-up transcripts in several modes for scripts/qemu-test.py, instead of everything else, and measures.
+#[cfg(feature = "home-test")]
+pub fn test(mut display: Display) -> ! {
+    use crate::{println, restart};
+    use luneo_beam_term::sample;
+
+    // SAFETY: called once, and nothing else runs.
+    let mut picture = unsafe { Picture::new() };
+    let mut home = Home::new(display.mode(), false);
+    let live = Arc::new(sample::picture(0));
+    // Until a page is on the screen; returns the longest turn and all of them, in microseconds.
+    let mut show = |home: &mut Home, display: &mut Display, t: &Transcript, frame| {
+        let (mut longest, mut all) = (0, 0);
+        loop {
+            display.vsync();
+            let (before, lines) = (time::micros(), home.lines);
+            let done = home.poll(t, Some((&live, frame)), 0, display, &mut picture);
+            let took = time::micros() - before;
+            longest = longest.max(took);
+            // Not those that only waited for the next picture.
+            if done || home.lines > lines {
+                all += took;
+            }
+            if done {
+                return (home.take_lines(), longest, all);
+            }
+        }
+    };
+    loop {
+        for (name, page) in [("480p60", "files"), ("576i50", "guest"), ("288p50", "states"), ("240p60-256", "machine"), ("720p50", "guest")] {
+            restart::watchdog();
+            if let Some(mode) = Mode::from_name(name) {
+                display.set_mode(mode);
+            }
+            home.gone();
+            let mut t = sample::transcript(page);
+            let full = show(&mut home, &mut display, &t, 1);
+            // A letter, on a page that has the rest: with some turns before, all pages do.
+            let mut letter = full;
+            for i in 0..8 {
+                t.typing.push((b'a' + i) as char);
+                t.version += 1;
+                letter = show(&mut home, &mut display, &t, 1);
+            }
+            let guest = show(&mut home, &mut display, &{ t.version += 1; t.typing.push('.'); t.clone() }, 2);
+            t = sample::transcript(page);
+            t.version += 100;
+            show(&mut home, &mut display, &t, 3);
+            println!("home {name} {page}: lines, longest turn and all in us: page {full:?}, letter {letter:?}, guest {guest:?}");
+            let end = time::micros() + 1_500_000;
+            while time::micros() < end {
+                display.vsync();
+            }
+        }
+    }
+}

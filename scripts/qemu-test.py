@@ -958,6 +958,7 @@ def test_key(name):
 subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "image"], cwd=ROOT, check=True)
 subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-tool", "--package", "luneo-beam-proto",
                 "--bins", "--example", "send", "--target-dir", "target"], cwd=ROOT, check=True)
+subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-term", "--example", "render", "--target-dir", "target"], cwd=ROOT, check=True)
 test_key("other")
 test_key("test")
 os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
@@ -966,6 +967,7 @@ build("card", "qemu-card")
 build("short-trial", "qemu-card,short-trial")
 build("fault", "fault-test")
 build("keys", "test-keys,qemu-card")
+build("home", "home-test")
 
 
 def test_updates():
@@ -1004,7 +1006,24 @@ def test_fault():
     reload_after_fault()
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_broken_card, test_remote, test_versions, test_card_key)
+HOME = (("files", "480p60"), ("guest", "576i50"), ("states", "288p50"), ("machine", "240p60-256"), ("guest", "720p50"))
+
+
+def home(qmp_path, wait, _port):
+    """The shell's screen looks as on the PC, also after letters were typed and taken back."""
+    for page, mode in HOME:
+        want = ROOT / f"target/want-home-{mode}.ppm"
+        subprocess.run([ROOT / "target/release/examples/render", "--exact", page, mode, want], check=True)
+        assert wait(f"home {mode} {page}: ", timeout=20), f"{page} not shown in {mode}"
+        assert shows(qmp_path, "qemu-home", want), f"{page} in {mode} differs from the PC's"
+
+
+def test_home():
+    log = run("home", "home", "ready", home)
+    assert "PANIC" not in log and "EXCEPTION" not in log
+
+
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 # QEMU's timing suffers when more of them run than there are processors.
 with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(TESTS), os.cpu_count() or 1)) as pool:

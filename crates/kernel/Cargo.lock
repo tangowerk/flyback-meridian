@@ -267,6 +267,10 @@ name = "luneo-beam-gpu"
 version = "0.1.0"
 
 [[package]]
+name = "luneo-beam-home"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-intro"
 version = "0.1.0"
 
@@ -279,10 +283,12 @@ dependencies = [
  "luneo-beam-emu",
  "luneo-beam-games",
  "luneo-beam-gpu",
+ "luneo-beam-home",
  "luneo-beam-intro",
  "luneo-beam-menu",
  "luneo-beam-proto",
  "luneo-beam-saves",
+ "luneo-beam-term",
  "luneo-beam-update",
  "luneo-beam-usb",
  "smoltcp",
@@ -308,6 +314,14 @@ name = "luneo-beam-saves"
 version = "0.1.0"
 dependencies = [
  "embedded-sdmmc",
+]
+
+[[package]]
+name = "luneo-beam-term"
+version = "0.1.0"
+dependencies = [
+ "luneo-beam-home",
+ "luneo-beam-proto",
 ]
 
 [[package]]

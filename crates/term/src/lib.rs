@@ -1,0 +1,34 @@
+//! The screen of luneo-beam's own system: draws a `Transcript` in amber, one colour in four brightnesses; only pictures keep their own.
+//!
+//! A `Screen` lays the visible part out as a list of rectangles, letters and pictures. Every line of the picture has a key made of
+//! what lies on it. Whoever keeps the keys of the lines on a page only draws those that differ, whatever the change was: a typed
+//! letter, the pointer, scrolling. Plain computation, so that it runs on a PC too; crates/kernel/src/home.rs shows it.
+#![no_std]
+#![forbid(unsafe_code)]
+extern crate alloc;
+
+mod font;
+mod frame;
+mod geometry;
+mod icons;
+mod layout;
+pub mod sample;
+mod screen;
+
+pub use frame::Hit;
+pub use geometry::Geometry;
+pub use screen::Screen;
+
+use luneo_beam_home::Ink;
+
+/// Nearly black, as a tube that is switched on.
+pub const GROUND: u32 = 0x0A_0602;
+
+pub const fn colour(ink: Ink) -> u32 {
+    match ink {
+        Ink::Shade => 0x3A_2408,
+        Ink::Dim => 0xA8_6410,
+        Ink::Normal => 0xFF_A820,
+        Ink::Bright => 0xFF_E0A0,
+    }
+}

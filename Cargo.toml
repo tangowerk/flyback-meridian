@@ -2,7 +2,8 @@
 resolver = "3"
 members = [
     "crates/beam",
-    "crates/badline-core", "crates/emu", "crates/emu-check", "crates/games", "crates/gpu", "crates/intro", "crates/menu", "crates/proto", "crates/saves", "crates/shell",
+    "crates/badline-core", "crates/emu", "crates/emu-check", "crates/games", "crates/gpu", "crates/intro", "crates/menu", "crates/proto",
+    "crates/saves", "crates/shell", "crates/term",
     "crates/tool", "crates/update", "crates/usb",
 ]
 # Only builds for aarch64-unknown-none, with a profile of its own (scripts/build.sh).
