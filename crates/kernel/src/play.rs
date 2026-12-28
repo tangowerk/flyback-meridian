@@ -295,6 +295,15 @@ struct Memory {
 }
 
 impl Memory {
+    /// A state that goes before the next picture: a person waits for it, or it has waited for long enough because every picture is late.
+    fn is_urgent(&self) -> bool {
+        match self.keep {
+            Some(Keep::Auto) => time::micros() > self.since + KEEP_US + 1_000_000,
+            None => self.restore.is_some(),
+            _ => true,
+        }
+    }
+
     fn file_name(&self, slot: Slot) -> String {
         slot.file_name(self.game)
     }
@@ -524,6 +533,7 @@ impl Play {
                 self.pace.follow(display, paused, &mut self.stats);
                 if !paused
                     && self.pace.due
+                    && !self.memory.is_urgent()
                     && let Some(mut bench) = self.bench.take()
                 {
                     self.pace.due = false;
@@ -566,7 +576,7 @@ impl Play {
             return;
         }
         // The next picture is more important than a state that nobody waits for, unless every picture is late.
-        if self.pace.due && !paused && m.keep == Some(Keep::Auto) && time::micros() < m.since + KEEP_US + 1_000_000 {
+        if self.pace.due && !paused && !m.is_urgent() {
             return;
         }
         let Some(mut bench) = self.bench.take() else { return };
