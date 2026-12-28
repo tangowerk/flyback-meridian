@@ -10,6 +10,8 @@ mod commands;
 mod complete;
 mod edit;
 mod expand;
+mod filters;
+mod history;
 mod keys;
 mod page;
 mod parse;
@@ -81,6 +83,17 @@ enum Want {
     Set(String, i32),
 }
 
+/// The lines from before on the card.
+enum Past {
+    Unread,
+    Reading(Flow<Option<Vec<String>>>),
+    /// Known, and new ones are written.
+    Known,
+    Writing(Flow<Res<()>>),
+    /// It didn't work: nobody tries again.
+    Lost,
+}
+
 const MOST_WAITING: usize = 8;
 /// How a line went that somebody ended, as elsewhere with Ctrl+C.
 const STOPPED: i32 = 130;
@@ -109,6 +122,9 @@ pub struct Shell {
     job: Option<Job>,
     /// Takes away what a stopped command left.
     tidy: Option<Flow<()>>,
+    past: Past,
+    /// Lines that the card doesn't have yet.
+    unwritten: String,
     waiting: VecDeque<Waiting>,
     wants: Vec<Want>,
     listing: Option<Listing>,
@@ -150,6 +166,8 @@ impl Shell {
             state: Rc::default(),
             job: None,
             tidy: None,
+            past: Past::Unread,
+            unwritten: String::new(),
             waiting: VecDeque::new(),
             wants: Vec::new(),
             listing: None,
@@ -420,9 +438,36 @@ impl Shell {
         if self.job.is_none() && self.tidy.is_none() && let Some(next) = self.waiting.pop_front() {
             self.start(next);
         }
+        self.keep(context);
         self.look(context);
         self.answers.refresh(world);
         self.answers.bound(self.job.as_ref().map(|j| j.id));
+    }
+
+    /// Fetches the lines from before, and writes new ones when nothing else is to be done.
+    fn keep(&mut self, context: &mut Context) {
+        let ctx = || Ctx { port: self.port.clone(), ..Ctx::default() };
+        match &mut self.past {
+            Past::Unread => self.past = Past::Reading(Box::pin(history::load(ctx()))),
+            Past::Reading(flow) => {
+                let Poll::Ready(lines) = flow.as_mut().poll(context) else { return };
+                self.past = if lines.is_some() { Past::Known } else { Past::Lost };
+                self.editor.recall(lines.unwrap_or_default());
+                self.sync();
+            }
+            Past::Known if !self.unwritten.is_empty() && self.job.is_none() && self.tidy.is_none() && self.waiting.is_empty() => {
+                let mut all: Vec<&str> = self.editor.history().collect();
+                all.reverse();
+                let (new, all) = (core::mem::take(&mut self.unwritten), all.join("\n") + "\n");
+                self.past = Past::Writing(Box::pin(history::add(ctx(), new, all)));
+            }
+            Past::Writing(flow) => {
+                let Poll::Ready(done) = flow.as_mut().poll(context) else { return };
+                self.past = if done.is_ok() { Past::Known } else { Past::Lost };
+            }
+            Past::Known => (),
+            Past::Lost => self.unwritten.clear(),
+        }
     }
 
     fn greet(&mut self, world: &mut dyn World) {
@@ -574,6 +619,9 @@ impl Shell {
         let line = String::from(line.trim());
         if line.is_empty() || self.waiting.len() >= MOST_WAITING {
             return;
+        }
+        if self.editor.history().next() != Some(&*line) {
+            self.unwritten += &format!("{line}\n");
         }
         self.editor.remember(&line);
         self.editor.show("");

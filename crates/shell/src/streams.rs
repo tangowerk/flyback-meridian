@@ -643,7 +643,9 @@ pub async fn show(ctx: &Ctx, input: Input, nothing: &str) -> Res<()> {
         }
         ctx.port.borrow_mut().shown += 10;
         let icons = |f: &Found| matches!(f.entry.kind, Kind::Game | Kind::State) || f.entry.picture.is_some();
-        let large = entries.len() <= MOST_ICONS && entries.iter().any(icons);
+        // Whole ways are too long for that.
+        let ways = entries.iter().any(|f| f.entry.name.contains('/'));
+        let large = !ways && entries.len() <= MOST_ICONS && entries.iter().any(icons);
         let (items, targets) = entries.into_iter().map(item).unzip();
         ctx.out(Out::Items { items, large, targets });
     }
