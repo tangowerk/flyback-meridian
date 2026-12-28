@@ -1,15 +1,14 @@
-//! A typed line in its pieces. `{`, `}` and `;` are kept for the language that is to come: outside quotes they are refused, so that no
-//! line of today means something else then.
+//! A line in its pieces, for whoever finishes words on it, and names in quotes. What a line means is in `syntax`.
 
 use alloc::{format, string::String, vec::Vec};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mark {
     Word,
+    /// A command comes behind it.
     Pipe,
+    /// A file comes behind it.
     Into,
-    Append,
-    Assign,
 }
 
 /// Places are counted in characters.
@@ -17,11 +16,11 @@ pub enum Mark {
 pub struct Token {
     pub mark: Mark,
     pub text: String,
-    pub quoted: bool,
     pub start: usize,
     pub end: usize,
 }
 
+/// A word that a command gets.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Word {
     pub text: String,
@@ -29,137 +28,90 @@ pub struct Word {
     pub quoted: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Said {
-    Nothing,
-    /// `a | b > file`; true: `>>`.
-    Pipe { stages: Vec<Vec<Word>>, into: Option<(String, bool)> },
-    /// `name = value`
-    Assign { name: String, value: String },
-}
+/// Behind these stands a command, if they stand where one is.
+const BEFORE: &[&str] = &["if", "then", "elif", "else", "while", "until", "do", "{", "!"];
 
-pub fn tokens(line: &str) -> Result<Vec<Token>, String> {
+pub fn tokens(line: &str) -> Vec<Token> {
     let chars: Vec<char> = line.chars().collect();
     let mut all: Vec<Token> = Vec::new();
     let mut i = 0;
     while let Some(&c) = chars.get(i) {
         let start = i;
-        let next = chars.get(i + 1).copied();
         let mark = match c {
             c if c.is_whitespace() => {
                 i += 1;
                 continue;
             }
-            '|' => Mark::Pipe,
-            '>' if next == Some('>') => Mark::Append,
-            '>' => Mark::Into,
-            '=' if all.len() == 1 && all[0].mark == Mark::Word && next != Some('=') => Mark::Assign,
+            '|' | ';' | '&' | '(' | ')' => Mark::Pipe,
+            '>' | '<' => Mark::Into,
             _ => Mark::Word,
         };
         if mark != Mark::Word {
-            i += if mark == Mark::Append { 2 } else { 1 };
-            all.push(Token { mark, text: String::new(), quoted: false, start, end: i });
+            i += 1;
+            all.push(Token { mark, text: String::new(), start, end: i });
             continue;
         }
-        let (mut text, mut quote, mut quoted) = (String::new(), None, false);
+        let (mut text, mut quote) = (String::new(), None);
         while let Some(&c) = chars.get(i) {
             match (quote, c) {
                 (Some(q), c) if q == c => quote = None,
+                (Some('"') | None, '\\') if chars.get(i + 1).is_some_and(|n| quote.is_none() || "\"$`\\".contains(*n)) => {
+                    i += 1;
+                    text.push(chars[i]);
+                }
                 (Some(_), c) => text.push(c),
+                (None, '"') => quote = Some(c),
                 // In the middle of a word it is an apostrophe.
-                (None, '"') | (None, '\'') if c == '"' || i == start => (quote, quoted) = (Some(c), true),
-                (None, '{' | '}' | ';') => return Err(format!("{c} is kept for later: put it in quotes")),
-                (None, '|' | '>') => break,
-                (None, '=') if all.is_empty() && i > start => break,
-                (None, c) if c.is_whitespace() => break,
+                (None, '\'') if i == start => quote = Some(c),
+                (None, c) if c.is_whitespace() || "|;&()<>".contains(c) => break,
                 (None, c) => text.push(c),
             }
             i += 1;
         }
-        all.push(Token { mark: Mark::Word, text, quoted, start, end: i });
+        let first = all.last().is_none_or(|t| t.mark == Mark::Pipe);
+        let mark = if first && BEFORE.contains(&text.as_str()) && chars.get(i).is_some() { Mark::Pipe } else { Mark::Word };
+        all.push(Token { mark, text, start, end: i });
     }
-    Ok(all)
-}
-
-pub fn parse(line: &str) -> Result<Said, String> {
-    let all = tokens(line)?;
-    if all.is_empty() {
-        return Ok(Said::Nothing);
-    }
-    if let [name, Token { mark: Mark::Assign, .. }, value @ ..] = &all[..] {
-        if value.is_empty() || value.iter().any(|t| t.mark != Mark::Word) {
-            return Err(format!("{} = what?", name.text));
-        }
-        let words: Vec<&str> = value.iter().map(|t| t.text.as_str()).collect();
-        return Ok(Said::Assign { name: name.text.clone(), value: words.join(" ") });
-    }
-    let (mut stages, mut into) = (Vec::from([Vec::new()]), None);
-    let mut tokens = all.into_iter();
-    while let Some(t) = tokens.next() {
-        match t.mark {
-            _ if into.is_some() => return Err("after > comes one file, and nothing behind it".into()),
-            Mark::Word => stages.last_mut().unwrap().push(Word { text: t.text, quoted: t.quoted }),
-            Mark::Pipe => stages.push(Vec::new()),
-            Mark::Into | Mark::Append => match tokens.next() {
-                Some(f) if f.mark == Mark::Word => into = Some((f.text, t.mark == Mark::Append)),
-                _ => return Err("> into which file?".into()),
-            },
-            Mark::Assign => return Err("= belongs behind one name".into()),
-        }
-    }
-    if stages.iter().any(Vec::is_empty) {
-        return Err(if stages.len() > 1 { "a command is missing beside |".into() } else { "a command is missing before >".into() });
-    }
-    Ok(Said::Pipe { stages, into })
+    all
 }
 
 /// So that a line takes it as one word. `open`: the word goes on, its quotes stay open.
 pub fn quote(word: &str, open: bool) -> String {
-    let plain = !word.is_empty() && !word.starts_with(['\'', '-']) && !word.contains(|c: char| c.is_whitespace() || "|>=\"{};*?".contains(c));
-    let mark = if word.contains('"') { '\'' } else { '"' };
-    match (plain, open) {
-        (true, _) => word.into(),
-        (_, true) => format!("{mark}{word}"),
-        _ => format!("{mark}{word}{mark}"),
+    let plain = !word.is_empty() && !word.starts_with(['-', '#']) && !word.contains(|c: char| c.is_whitespace() || "|<>=\"'{}[]()&;*?$`\\!".contains(c));
+    if plain {
+        return word.into();
     }
+    // Behind a ' nothing is special, but it can't have one in it.
+    if word.contains(['"', '$', '`', '\\']) && !word.contains('\'') {
+        return if open { format!("'{word}") } else { format!("'{word}'") };
+    }
+    let mut out = String::from("\"");
+    for c in word.chars() {
+        if "\"$`\\".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    if !open {
+        out.push('"');
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloc::vec;
-
-    fn stages(line: &str) -> Vec<Vec<String>> {
-        let Said::Pipe { stages, .. } = parse(line).unwrap() else { panic!("{line}") };
-        stages.into_iter().map(|s| s.into_iter().map(|w| w.text).collect()).collect()
-    }
-
-    #[test]
-    fn words() {
-        assert_eq!(stages("ls  \"My Games\"/x|grep 'a|b'"), vec![vec!["ls", "My Games/x"], vec!["grep", "a|b"]]);
-        assert_eq!(stages("cat Pirate's.txt"), vec![vec!["cat", "Pirate's.txt"]]);
-        assert_eq!(stages("cat \"My Ga"), vec![vec!["cat", "My Ga"]]);
-        assert_eq!(stages("echo a = b"), vec![vec!["echo", "a", "=", "b"]]);
-        assert_eq!(parse("  ").unwrap(), Said::Nothing);
-        for line in ["ls |", "| ls", "ls || wc", "ls >", "> a", "ls > a b", "if x { ls }", "a; b", "a =", "a = b | c"] {
-            assert!(parse(line).is_err(), "{line}");
-        }
-    }
-
-    #[test]
-    fn values_and_files() {
-        for line in ["/c64/video/border = 2", "/c64/video/border=2", "/c64/video/border =2"] {
-            assert_eq!(parse(line).unwrap(), Said::Assign { name: "/c64/video/border".into(), value: "2".into() });
-        }
-        let Said::Pipe { into, .. } = parse("echo hi>>\"a b\"").unwrap() else { panic!() };
-        assert_eq!(into, Some(("a b".into(), true)));
-    }
+    use crate::syntax::{self, Command, Piece};
 
     #[test]
     fn quoting_comes_back() {
-        for word in ["a", "a b", "a\"b", "-r", "'x", "a=b", "x;y", "Pirate's", "*"] {
+        for word in ["a", "a b", "a\"b", "-r", "'x", "a=b", "x;y", "Pirate's", "*", "$x", "a (1).d64", "it's $5 \"now\"", "a\\b", "R&B", "#1", "[x]"] {
             let line = format!("cat {}", quote(word, false));
-            assert_eq!(stages(&line), vec![vec!["cat", word]], "{line}");
+            let list = syntax::parse(&line, false).unwrap();
+            let Command::Simple { words, .. } = &list[0].first.stages[0].command else { panic!() };
+            let text: String = words[1].iter().map(|p| if let Piece::Text { text, .. } = p { text.as_str() } else { panic!("{line}") }).collect();
+            assert_eq!((words.len(), text.as_str()), (2, word), "{line}");
+            assert_eq!(tokens(&line)[1].text, word, "{line}");
         }
     }
 }

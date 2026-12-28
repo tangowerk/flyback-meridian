@@ -28,6 +28,11 @@ pub trait Stream {
     fn address(&mut self, _: u64) -> bool {
         false
     }
+
+    /// The next words may stand behind its last ones, on the same line.
+    fn is_open(&self) -> bool {
+        false
+    }
 }
 
 pub type Input = Box<dyn Stream>;
@@ -173,7 +178,19 @@ impl Stream for Lines {
                         }
                         self.rest.extend(bytes);
                     }
-                    Some(things) => return Ok(Some(things)),
+                    Some(Batch::Things(mut things)) => {
+                        // Bytes without a line feed stand before them.
+                        for (i, line) in self.cut(true).into_iter().enumerate() {
+                            match (line, things.get_mut(i)) {
+                                (Thing::Row(mut start, _), Some(Thing::Row(line, _))) => {
+                                    start.append(line);
+                                    *line = start;
+                                }
+                                (line, _) => things.insert(i, line),
+                            }
+                        }
+                        return Ok(Some(Batch::Things(things)));
+                    }
                     None => {
                         let rows = self.cut(true);
                         return Ok((!rows.is_empty()).then_some(Batch::Things(rows)));
@@ -269,11 +286,13 @@ pub struct Grep {
     input: Lines,
     needle: Vec<char>,
     without: bool,
+    /// Hears if there was nothing.
+    none: Option<Ctx>,
 }
 
 impl Grep {
-    pub fn on(input: Input, pattern: &str, without: bool) -> Input {
-        Box::new(Self { input: Lines::on(input), needle: pattern.chars().map(path::low).collect(), without })
+    pub fn on(input: Input, pattern: &str, without: bool, none: Option<Ctx>) -> Input {
+        Box::new(Self { input: Lines::on(input), needle: pattern.chars().map(path::low).collect(), without, none })
     }
 }
 
@@ -294,8 +313,12 @@ impl Stream for Grep {
                 });
                 let hits: Vec<Thing> = hits.collect();
                 if !hits.is_empty() {
+                    self.none = None;
                     return Ok(Some(Batch::Things(hits)));
                 }
+            }
+            if let Some(ctx) = self.none.take() {
+                ctx.code(1);
             }
             Ok(None)
         })
@@ -395,6 +418,7 @@ impl Stream for Tail {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum By {
     Name,
+    Number,
     Size,
     Time,
 }
@@ -415,6 +439,13 @@ impl Sort {
 
     fn key(&self, thing: &Thing) -> (u64, String) {
         let number = match (thing, self.by) {
+            // Half of all numbers are less than 0.
+            (t, By::Number) => {
+                let text = t.text();
+                let digits = text.trim_start();
+                let end = digits.char_indices().find(|(i, c)| !(c.is_ascii_digit() || *i == 0 && *c == '-')).map_or(digits.len(), |(i, _)| i);
+                (digits[..end].parse::<i64>().unwrap_or(0) as u64) ^ 1 << 63
+            }
             (Thing::Entry(f), By::Size) => f.entry.size,
             // The newest first.
             (Thing::Entry(f), By::Time) => u64::MAX - f.entry.time,
@@ -481,7 +512,7 @@ impl Stream for Sort {
 }
 
 /// How much it was, as one line.
-pub async fn count(mut input: Input) -> Res<Line> {
+pub async fn count(mut input: Input, only: &str) -> Res<Line> {
     let (mut lines, mut words, mut bytes, mut entries, mut size) = (0, 0, 0, 0, 0);
     let mut in_word = false;
     let mut open = false;
@@ -513,6 +544,12 @@ pub async fn count(mut input: Input) -> Res<Line> {
             }
         }
     }
+    if !only.is_empty() {
+        // As numbers, for scripts. Things are lines, too.
+        let all = [('l', lines + entries), ('w', words + entries), ('c', bytes)];
+        let numbers: Vec<String> = all.iter().filter(|(c, _)| only.contains(*c)).map(|(_, n)| format!("{n}")).collect();
+        return Ok(text::line(Ink::Normal, numbers.join(" ")));
+    }
     lines += open as usize;
     if entries > 0 {
         let things = if entries == 1 { "1 entry".into() } else { format!("{entries} entries") };
@@ -527,12 +564,24 @@ const MOST_ITEMS: usize = 2000;
 /// More would be a long way to go with a pad.
 const MOST_ICONS: usize = 60;
 
+/// How many lines may still come before somebody has to say so; 0: none any more.
+async fn room(ctx: &Ctx) -> usize {
+    if ctx.port.borrow().shown >= PAGE {
+        ctx.port.borrow_mut().shown = 0;
+        if ctx.ask("There is more.".into(), &["More", "Enough"]).await == 1 {
+            ctx.port.borrow_mut().enough = true;
+            return 0;
+        }
+    }
+    PAGE - ctx.port.borrow().shown
+}
+
 /// The end of a pipe that is the screen.
 pub async fn show(ctx: &Ctx, input: Input, nothing: &str) -> Res<()> {
     let name = ctx.port.borrow().reads.last().cloned().unwrap_or_default();
     let typed = crate::parse::quote(&path::typed(&ctx.folder, &name), false);
     let mut input = Lines { or_else: Some((ctx.clone(), format!("hex {typed}"))), ..Lines::on(input) };
-    let (mut lines, mut any) = (0, false);
+    let mut any = false;
     let mut entries: Vec<Found> = Vec::new();
     let (mut now, mut more) = (0, 0);
     while let Some(some) = things(&mut input).await? {
@@ -562,21 +611,26 @@ pub async fn show(ctx: &Ctx, input: Input, nothing: &str) -> Res<()> {
             }
         }
         while !rows.is_empty() {
-            if lines == PAGE {
-                if ctx.ask("There is more.".into(), &["More", "Enough"]).await == 1 {
-                    return Ok(());
-                }
-                lines = 0;
+            let room = room(ctx).await;
+            if room == 0 {
+                return Ok(());
             }
-            let some: Vec<Line> = rows.drain(..rows.len().min(PAGE - lines)).collect();
-            lines += some.len();
+            let some: Vec<Line> = rows.drain(..rows.len().min(room)).collect();
+            ctx.port.borrow_mut().shown += some.len();
             ctx.out(Out::Lines(some));
         }
+    }
+    if any && input.input.is_open() {
+        ctx.port.borrow_mut().open = true;
     }
     if !any && !nothing.is_empty() {
         ctx.out(Out::Lines(vec![text::line(Ink::Dim, nothing)]));
     }
     if !entries.is_empty() {
+        if room(ctx).await == 0 {
+            return Ok(());
+        }
+        ctx.port.borrow_mut().shown += 10;
         let icons = |f: &Found| matches!(f.entry.kind, Kind::Game | Kind::State) || f.entry.picture.is_some();
         let large = entries.len() <= MOST_ICONS && entries.iter().any(icons);
         let (items, targets) = entries.into_iter().map(item).unzip();

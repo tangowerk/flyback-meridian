@@ -14,7 +14,8 @@ SECTIONS
         __bss_end = .;
     }
     .stack (NOLOAD) : ALIGN(16) {
-        . += 256K;
+        /* Scripts of the shell call themselves: crates/shell/tests/scripts.rs `stack` tells how much that takes. */
+        . += 4M;
         __stack_top = .;
         . += 4M;
         __second_stack_top = .;

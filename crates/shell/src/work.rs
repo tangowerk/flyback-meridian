@@ -25,6 +25,8 @@ pub enum Target {
 }
 
 pub enum Out {
+    /// Goes on with the last line.
+    More(Line),
     Lines(Vec<Line>),
     Items { items: Vec<Item>, large: bool, targets: Vec<Target> },
     Slider(String),
@@ -42,6 +44,23 @@ pub enum Out {
 
 #[derive(Default)]
 pub struct Port {
+    /// Microseconds that only grow.
+    pub now: u64,
+    /// A game is in front.
+    pub asleep: bool,
+    /// The command that started one still comes to its end.
+    pub leaving: bool,
+    /// The last line goes on with the next words.
+    pub open: bool,
+    /// How the last command went, if it isn't 0.
+    pub code: Option<i32>,
+    /// Lines on the screen since somebody was asked whether to go on.
+    pub shown: usize,
+    /// Somebody has seen enough: everything ends.
+    pub enough: bool,
+    /// `read` waits for a line from a person.
+    pub reading: bool,
+    pub line: Option<String>,
     ask: Option<Ask>,
     pub out: Vec<Out>,
     pub answer: Option<usize>,
@@ -61,11 +80,15 @@ impl Port {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Ctx {
     pub port: Rc<RefCell<Port>>,
     pub folder: String,
     pub columns: usize,
+    /// Nobody is asked before something is replaced or removed.
+    pub sure: bool,
+    /// The folder it went to.
+    pub moved: Rc<RefCell<Option<String>>>,
 }
 
 /// Lets the main loop have a turn.
@@ -187,8 +210,15 @@ impl Ctx {
         path::whole(&self.folder, typed)
     }
 
-    pub fn out(&self, out: Out) {
-        self.port.borrow_mut().out.push(out);
+    pub fn out(&self, mut out: Out) {
+        let mut port = self.port.borrow_mut();
+        if let Out::Lines(lines) = &mut out
+            && core::mem::take(&mut port.open)
+            && !lines.is_empty()
+        {
+            port.out.push(Out::More(lines.remove(0)));
+        }
+        port.out.push(out);
     }
 
     pub fn status(&self, words: String) {
@@ -197,6 +227,18 @@ impl Ctx {
 
     pub fn unfinished(&self, path: Option<&str>) {
         self.port.borrow_mut().unfinished = path.map(String::from);
+    }
+
+    /// A line that somebody types.
+    pub async fn ask_line(&self) -> String {
+        self.port.borrow_mut().reading = true;
+        let line = poll_fn(|_| self.port.borrow_mut().line.take().map_or(Pending, Ready)).await;
+        self.port.borrow_mut().reading = false;
+        line
+    }
+
+    pub fn code(&self, code: i32) {
+        self.port.borrow_mut().code = Some(code);
     }
 
     /// Waits for a person. Going back or another line ends the command instead.

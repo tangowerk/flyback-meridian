@@ -1,9 +1,10 @@
 //! How a line could go on: names of commands, settings, files.
 
 use crate::{
-    commands::COMMANDS,
+    commands::{COMMANDS, GRAMMAR, is_script},
     parse::{self, Mark},
     path,
+    script::QUICK,
 };
 use alloc::{format, string::String, vec::Vec};
 use luneo_beam_home::{Entry, Kind};
@@ -26,7 +27,7 @@ struct Candidate {
 
 /// `before`: the line up to the cursor.
 pub fn spot(before: &str) -> Option<Spot> {
-    let tokens = parse::tokens(before).ok()?;
+    let tokens = parse::tokens(before);
     let end = before.chars().count();
     let last = tokens.last().filter(|t| t.mark == Mark::Word && t.end == end);
     let (start, text) = last.map_or((end, String::new()), |t| (t.start, t.text.clone()));
@@ -59,7 +60,8 @@ impl Spot {
     fn candidates(&self, settings: &[&str], entries: &[Entry]) -> Vec<Candidate> {
         let mut all = Vec::new();
         if self.wants_words() {
-            let commands = COMMANDS.iter().map(|c| c.0).filter(|_| self.command != "set");
+            let topics = GRAMMAR.iter().filter(|_| self.command == "help").flat_map(|g| g.0.split(' '));
+            let commands = COMMANDS.iter().chain(QUICK).map(|c| c.0).chain(topics).filter(|_| self.command != "set");
             let settings = settings.iter().copied().filter(|_| self.command != "help");
             let fitting = commands.chain(settings).filter(|c| path::behind(c, &self.text).is_some());
             all.extend(fitting.map(|c| Candidate { text: c.into(), open: false }));
@@ -73,7 +75,7 @@ impl Spot {
         let (dir, start) = self.text.split_at(self.text.rfind('/').map_or(0, |i| i + 1));
         let fits = |e: &&Entry| match self.command.as_str() {
             "cd" | "mkdir" => e.kind == Kind::Folder,
-            "run" => matches!(e.kind, Kind::Folder | Kind::Game | Kind::State),
+            "run" => matches!(e.kind, Kind::Folder | Kind::Game | Kind::State) || is_script(&e.name),
             _ => true,
         };
         let fitting = entries.iter().filter(fits).filter(|e| path::behind(&e.name, start).is_some());
@@ -148,6 +150,9 @@ mod tests {
         assert_eq!(all("echo x > mi"), ["echo x > mirror.txt "]);
         assert_eq!(all("ls ~"), ["ls ~/"]);
         assert_eq!(all("help mk"), ["help mkdir "]);
+        assert_eq!(all("help wh"), ["help while "]);
+        assert_eq!(all("for f in *; do pw"), ["for f in *; do pwd "]);
+        assert_eq!(all("x=$(pw"), ["x=$(pwd "]);
         assert_eq!(all("mirr"), ["mirror.txt "]);
         assert_eq!(all("h"), ["he", "hex ", "head ", "help "]);
     }

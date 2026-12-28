@@ -5,19 +5,45 @@ use common::{Desk, Fake};
 use luneo_beam_home::{Kind, Place};
 use luneo_beam_shell::Button;
 
+/// Without optimization functions that call themselves need much more of the stack.
+fn deep(test: fn()) {
+    std::thread::Builder::new().stack_size(128 << 20).spawn(test).unwrap().join().unwrap();
+}
+
 #[test]
-fn anything() {
+fn anything_1() {
+    deep(|| anything(1));
+}
+
+#[test]
+fn anything_2() {
+    deep(|| anything(2));
+}
+
+#[test]
+fn anything_3() {
+    deep(|| anything(3));
+}
+
+#[test]
+fn anything_4() {
+    deep(|| anything(4));
+}
+
+fn anything(seed: u64) {
     const LINES: &[&str] = &[
         "ls", "ls /games/c64", "ls /c64/states", "cat ~/notes.txt", "volume", "set", "rm -r ~/saves", "rm x", "cp /games ~/g", "mv ~/g ~/h", "run /games/c64/gal", "stop", "go", "clear",
         "help", "cd /games", "cd ..", "ls | sort | head 2", "hex /c64/memory | from $0400 | head 30", "echo a > ~/x", "cat ~/x >> ~/y", "/c64/video/border = 3", "hex /c64/memory", "\"", "a > ", "= 3",
+        "for f in *; do echo $f; done", "while true; do x=$((x + 1)); done", "for i in $(seq 300); do echo $i; done", "ls | while read a; do echo \"$a\"; done | grep s", "read x; echo $x", "sleep 1",
+        "f() { local a=$1; echo $a; f $a; }; f 1", "run gal; echo back", "if [ -e ~/x ]; then rm ~/x; fi", "cd /games && ls || pwd", "{ ls; foo; } > ~/all 2>&1", "volume=$((volume + 1))",
     ];
     const BUTTONS: [Button; 8] = [Button::Up, Button::Down, Button::Left, Button::Right, Button::Ok, Button::Back, Button::PageUp, Button::PageDown];
-    let mut random = 1u64;
+    let mut random = seed;
     let mut dice = move |n: usize| {
         random = random.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
         (random >> 33) as usize % n
     };
-    for _ in 0..80 {
+    for _ in 0..20 {
         let mut d = Desk::new(Fake::new(), "/", [1, 20, 40, 80][dice(4)]);
         for _ in 0..600 {
             match dice(12) {
@@ -45,16 +71,19 @@ fn anything() {
                 assert!(f.choice < t.blocks[f.block].parts[f.part].choices(), "{f:?}");
             }
         }
+        if d.world.guest.is_some() {
+            d.world.freeze();
+        }
         // In the end it still works. Alt or Ctrl may be held.
         d.shell.release();
-        d.shell.button(Button::Back, true);
-        d.settle();
-        d.shell.click_line(0);
-        d.shell.key(0xE0, true);
-        d.shell.key(6, true);
-        d.shell.key(6, false);
-        d.shell.key(0xE0, false);
-        d.settle();
+        // Twice: the first ends what is at work, which may never end.
+        for _ in 0..2 {
+            d.shell.key(0xE0, true);
+            d.shell.key(6, true);
+            d.shell.key(6, false);
+            d.shell.key(0xE0, false);
+            d.settle();
+        }
         d.shell.click_line(1000);
         while !d.shell.transcript().typing.is_empty() {
             d.press(0x2A);

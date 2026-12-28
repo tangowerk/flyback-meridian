@@ -5,14 +5,19 @@
 extern crate alloc;
 
 mod answers;
+mod calc;
 mod commands;
 mod complete;
 mod edit;
+mod expand;
 mod keys;
 mod parse;
 mod path;
+mod script;
 mod streams;
+mod syntax;
 mod text;
+mod tools;
 mod work;
 
 use alloc::{
@@ -81,6 +86,8 @@ pub struct Shell {
     folder: String,
     columns: usize,
     port: Rc<RefCell<Port>>,
+    /// Values and functions.
+    state: Rc<RefCell<script::State>>,
     job: Option<Job>,
     /// Takes away what a stopped command left.
     tidy: Option<Flow<()>>,
@@ -118,6 +125,7 @@ impl Shell {
             folder: path::whole("/", folder),
             columns: 40,
             port: Rc::default(),
+            state: Rc::default(),
             job: None,
             tidy: None,
             waiting: VecDeque::new(),
@@ -164,6 +172,7 @@ impl Shell {
 
     /// Microseconds that only grow: before keys and `turn`. Repeats what is held.
     pub fn time(&mut self, now: u64) {
+        self.port.borrow_mut().now = now;
         match self.keyboard.time(now) {
             Some(Held::Usage(usage)) => {
                 for key in self.keyboard.press(usage) {
@@ -267,7 +276,13 @@ impl Shell {
         }
         Port::turn(&self.port, world);
         let context = &mut Context::from_waker(Waker::noop());
-        if let Some(job) = &mut self.job {
+        // Only what is in front runs.
+        let still = {
+            let mut port = self.port.borrow_mut();
+            port.asleep = world.guest().is_some_and(|g| !g.frozen);
+            port.asleep && !port.leaving
+        };
+        if let Some(job) = self.job.as_mut().filter(|_| !still) {
             let done = job.flow.as_mut().poll(context);
             self.publish(world);
             if let Poll::Ready(result) = done {
@@ -290,6 +305,7 @@ impl Shell {
     fn greet(&mut self, world: &mut dyn World) {
         if !core::mem::replace(&mut self.greeted, true) {
             self.settings = world.settings();
+            self.state.borrow_mut().settings = self.settings;
             let words = vec![text::span(Ink::Bright, "Beam. "), text::span(Ink::Dim, "help tells what it can do.")];
             self.answers.say(words);
         }
@@ -311,7 +327,7 @@ impl Shell {
             return;
         }
         // A command that starts one tells itself.
-        if self.job.is_some() && now.as_ref().is_some_and(|g| !g.frozen) {
+        if self.port.borrow().leaving && now.as_ref().is_some_and(|g| !g.frozen) {
             return;
         }
         match &now {
@@ -363,8 +379,10 @@ impl Shell {
         port.out.clear();
         port.reads.clear();
         port.answer = None;
+        (port.code, port.line, port.shown) = (None, None, 0);
+        (port.enough, port.reading, port.leaving, port.open) = (false, false, false, false);
         if let Some(path) = port.unfinished.take() {
-            let ctx = Ctx { port: self.port.clone(), folder: String::new(), columns: 0 };
+            let ctx = Ctx { port: self.port.clone(), ..Ctx::default() };
             self.tidy = Some(Box::pin(async move {
                 // Nobody is there any more to hear that it failed.
                 let _ = ctx.remove(&path).await;
@@ -385,6 +403,9 @@ impl Shell {
     }
 
     fn submit(&mut self, line: String, origin: Option<Place>, lead: bool) {
+        if self.port.borrow().reading {
+            return self.told(line);
+        }
         let line = String::from(line.trim());
         if line.is_empty() || self.waiting.len() >= MOST_WAITING {
             return;
@@ -401,10 +422,21 @@ impl Shell {
         self.sync();
     }
 
+    /// Somebody typed the line that `read` waits for.
+    fn told(&mut self, line: String) {
+        if let Some(job) = &self.job {
+            self.answers.add_line(job.id, text::line(Ink::Bright, line.clone()));
+        }
+        self.port.borrow_mut().line = Some(line);
+        self.editor.show("");
+        self.leave();
+        self.sync();
+    }
+
     fn start(&mut self, next: Waiting) {
         let id = self.answers.begin(&path::shown(&self.folder), &next.line, next.origin);
-        let ctx = Ctx { port: self.port.clone(), folder: self.folder.clone(), columns: self.columns };
-        self.job = Some(Job { id, flow: Box::pin(commands::run(ctx, next.line)), lead: next.lead });
+        let ctx = Ctx { port: self.port.clone(), folder: self.folder.clone(), columns: self.columns, ..Ctx::default() };
+        self.job = Some(Job { id, flow: Box::pin(script::line(ctx, self.state.clone(), next.line)), lead: next.lead });
     }
 
     /// Before everything that somebody does.
@@ -509,7 +541,7 @@ impl Shell {
     fn enter(&mut self, pad: bool) {
         match self.answers.transcript.focus {
             Some(place) => self.ok(place),
-            None if !self.editor.is_empty() => self.submit(self.editor.text(), None, pad),
+            None if !self.editor.is_empty() || self.port.borrow().reading => self.submit(self.editor.text(), None, pad),
             None if self.answers.is_question() => self.answers.focus_question(),
             None if pad => self.submit("ls".into(), None, true),
             None => self.answers.set_back(0),
@@ -692,7 +724,7 @@ impl Shell {
         let Some(spot) = self.spot().filter(|s| self.tab.is_some() || !s.is_empty()) else { return };
         if self.entries(&spot).is_none() {
             let folder = spot.folder(&self.folder);
-            let ctx = Ctx { port: self.port.clone(), folder: String::new(), columns: 0 };
+            let ctx = Ctx { port: self.port.clone(), ..Ctx::default() };
             self.looking = Some(Box::pin(async move {
                 let entries = ctx.list(&folder).await.unwrap_or_default();
                 Listing { folder, entries }

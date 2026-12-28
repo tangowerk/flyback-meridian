@@ -164,6 +164,13 @@ impl Answers {
     pub fn publish(&mut self, id: u32, out: Out, world: &mut dyn World) {
         match out {
             Out::Lines(lines) => self.add_lines(id, lines),
+            Out::More(mut line) => {
+                let last = self.index(id).and_then(|i| self.change().blocks[i].parts.last_mut());
+                match last {
+                    Some(Part::Text(lines)) if !lines.is_empty() => lines.last_mut().unwrap_or(&mut Vec::new()).append(&mut line),
+                    _ => self.add_lines(id, vec![line]),
+                }
+            }
             Out::Items { items, large, targets } => self.add(id, Part::Items { items, large }, Means::Targets(targets)),
             Out::Slider(name) => {
                 if let Some(s) = world.setting(&name) {

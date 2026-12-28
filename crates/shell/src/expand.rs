@@ -1,0 +1,429 @@
+//! What stands for something else in a word: `$name`, `$(command)`, `$((1 + 2))`, `*.d64`.
+
+use crate::{
+    calc::{self, Names},
+    parse,
+    path,
+    script::{Env, State, capture},
+    syntax::{How, Piece, Word, is_name},
+    text,
+    work::{Res, pause},
+};
+use alloc::{boxed::Box, collections::BTreeMap, format, rc::Rc, string::String, vec, vec::Vec};
+use core::{cell::RefCell, future::Future, mem::take, pin::Pin};
+
+/// A letter, and whether it was in quotes.
+pub type Letter = (char, bool);
+
+const MOST_WORDS: usize = 10_000;
+
+/// Words that are being made.
+struct Fields {
+    done: Vec<Field>,
+    now: Field,
+    /// What it is split at; `None`: it stays one.
+    split: Option<String>,
+}
+
+#[derive(Default)]
+struct Field {
+    letters: Vec<Letter>,
+    /// Counts even if there is nothing in it.
+    quoted: bool,
+}
+
+impl Fields {
+    fn push(&mut self, text: &str, quoted: bool) {
+        self.now.quoted |= quoted;
+        self.now.letters.extend(text.chars().map(|c| (c, quoted)));
+    }
+
+    fn next(&mut self) {
+        if self.now.quoted || !self.now.letters.is_empty() {
+            self.done.push(take(&mut self.now));
+        }
+    }
+
+    fn value(&mut self, value: &str, quoted: bool) {
+        let Some(at) = self.split.clone().filter(|_| !quoted) else { return self.push(value, quoted) };
+        for c in value.chars() {
+            if !at.contains(c) {
+                self.now.letters.push((c, false));
+            } else if c.is_whitespace() {
+                self.next();
+            } else {
+                // Two of them have an empty word between them.
+                self.done.push(take(&mut self.now));
+            }
+        }
+    }
+
+    fn all(&mut self, args: &[String], quoted: bool) {
+        for (i, a) in args.iter().enumerate() {
+            if i > 0 && self.split.is_some() {
+                self.done.push(take(&mut self.now));
+            } else if i > 0 {
+                self.push(" ", quoted);
+            }
+            self.value(a, quoted);
+        }
+    }
+}
+
+type Work<'a> = Pin<Box<dyn Future<Output = Res<()>> + 'a>>;
+
+fn pieces<'a>(env: &'a Env, word: &'a Word, within: bool, out: &'a mut Fields) -> Work<'a> {
+    Box::pin(async move {
+        for piece in word {
+            match piece {
+                Piece::Text { text, quoted } => out.push(text, *quoted || within),
+                Piece::Run { list, quoted } => {
+                    let text = capture(env, list.clone()).await?;
+                    out.value(&text, *quoted || within);
+                }
+                Piece::Math { word, quoted } => {
+                    let text = one(env, word).await?;
+                    out.value(&format!("{}", math(env, &text).await?), *quoted || within);
+                }
+                Piece::Value { name, how, quoted } => value(env, name, how, *quoted || within, out).await?,
+            }
+        }
+        Ok(())
+    })
+}
+
+async fn value(env: &Env, name: &str, how: &How, quoted: bool, out: &mut Fields) -> Res<()> {
+    if name == "@" && matches!(how, How::Plain) {
+        let args = env.state.borrow().args.clone();
+        // Nothing at all is no word, not an empty one.
+        out.all(&args, quoted);
+        return Ok(());
+    }
+    let known = find(env, name).await;
+    if known.is_none() && matches!(how, How::Plain | How::Length) && env.state.borrow().strict {
+        env.state.borrow_mut().fatal = true;
+        return Err(format!("{name}: has no value"));
+    }
+    match how {
+        How::Plain => out.value(&known.unwrap_or_default(), quoted),
+        How::Length => {
+            let n = if matches!(name, "@" | "*") { env.state.borrow().args.len() } else { known.map_or(0, |v| v.chars().count()) };
+            out.push(&format!("{n}"), quoted);
+        }
+        How::Else(sign, empty, word) => {
+            let there = known.filter(|v| !(*empty && v.is_empty()));
+            match (sign, there) {
+                ('+', Some(_)) | ('-', None) => pieces(env, word, quoted, out).await?,
+                ('+', None) => (),
+                ('=', None) => {
+                    let new = one(env, word).await?;
+                    env.state.borrow_mut().vars.insert(name.into(), new.clone());
+                    out.value(&new, quoted);
+                }
+                (_, Some(v)) => out.value(&v, quoted),
+                (_, None) => {
+                    let why = one(env, word).await?;
+                    env.state.borrow_mut().fatal = true;
+                    return Err(format!("{name}: {}", if why.is_empty() { "has no value" } else { &why }));
+                }
+            }
+        }
+        How::Cut { end, longest, pattern } => {
+            let pattern = letters(env, pattern).await?;
+            let text: Vec<char> = known.unwrap_or_default().chars().collect();
+            let n = text.len();
+            let fits = |cut: &usize| if *end { matches(&pattern, &text[n - cut..], false) } else { matches(&pattern, &text[..*cut], false) };
+            let cut = if *longest { (0..=n).rev().find(fits) } else { (0..=n).find(fits) }.unwrap_or(0);
+            let left: String = if *end { &text[..n - cut] } else { &text[cut..] }.iter().collect();
+            out.value(&left, quoted);
+        }
+    }
+    Ok(())
+}
+
+/// `$d020` is an address if nobody has given it a value.
+fn is_address(name: &str) -> bool {
+    name.len() == 4 && name.chars().all(|c| c.is_ascii_hexdigit()) && name.contains(|c: char| c.is_ascii_digit())
+}
+
+/// The value of a name.
+async fn find(env: &Env, name: &str) -> Option<String> {
+    let (folder, setting) = {
+        let mut s = env.state.borrow_mut();
+        if let Ok(n) = name.parse::<usize>() {
+            return if n == 0 { Some(s.name.clone()) } else { s.args.get(n - 1).cloned() };
+        }
+        match name {
+            "#" => return Some(format!("{}", s.args.len())),
+            "?" => return Some(format!("{}", s.status)),
+            "@" | "*" => return Some(s.args.join(" ")),
+            "$" => return Some("1".into()),
+            "!" | "-" => return Some(String::new()),
+            "RANDOM" => return Some(format!("{}", s.random())),
+            _ => (),
+        }
+        if let Some(v) = s.vars.get(name) {
+            return Some(v.clone());
+        }
+        (s.folder.clone(), s.settings.iter().copied().find(|x| *x == name))
+    };
+    match name {
+        "PWD" => Some(folder),
+        "HOME" => Some(path::HOME.into()),
+        "COLUMNS" => Some(format!("{}", env.columns)),
+        _ => match setting {
+            Some(name) => env.ctx().now(move |w| w.setting(name)).await.map(|s| format!("{}", s.value)),
+            None => is_address(name).then(|| format!("${name}")),
+        },
+    }
+}
+
+struct Known {
+    state: Rc<RefCell<State>>,
+    more: BTreeMap<String, String>,
+}
+
+impl Names for Known {
+    fn get(&self, name: &str) -> Option<String> {
+        self.state.borrow().vars.get(name).or_else(|| self.more.get(name)).cloned()
+    }
+
+    fn set(&mut self, name: &str, value: String) {
+        self.state.borrow_mut().vars.insert(name.into(), value);
+    }
+}
+
+async fn math(env: &Env, text: &str) -> Res<i64> {
+    let mut more = BTreeMap::new();
+    for name in calc::names(text) {
+        if let Some(v) = find(env, &name).await {
+            more.insert(name, v);
+        }
+    }
+    calc::calc(text, &mut Known { state: env.state.clone(), more })
+}
+
+/// Of one word that stays one, with what was in quotes.
+pub async fn letters(env: &Env, word: &Word) -> Res<Vec<Letter>> {
+    let mut out = Fields { done: Vec::new(), now: Field::default(), split: None };
+    pieces(env, word, false, &mut out).await?;
+    home(&mut out.now.letters);
+    Ok(out.now.letters)
+}
+
+/// The same as text.
+pub async fn one(env: &Env, word: &Word) -> Res<String> {
+    Ok(letters(env, word).await?.into_iter().map(|l| l.0).collect())
+}
+
+fn home(letters: &mut Vec<Letter>) {
+    if letters.first() == Some(&('~', false)) && letters.get(1).is_none_or(|l| l.0 == '/') {
+        letters.splice(..1, path::HOME.chars().map(|c| (c, true)));
+    }
+}
+
+fn is_pattern(letters: &[Letter]) -> bool {
+    letters.iter().any(|(c, quoted)| !quoted && "*?[".contains(*c))
+}
+
+/// Words for a command. `finds`: it looks for files by itself, and tells if there are none.
+pub async fn words(env: &Env, all: &[Word], finds: impl Fn(&str) -> bool) -> Res<Vec<parse::Word>> {
+    let mut words: Vec<parse::Word> = Vec::new();
+    let mut patterns = false;
+    for word in all {
+        let split = env.state.borrow().vars.get("IFS").cloned().unwrap_or(" \t\n".into());
+        let mut out = Fields { done: Vec::new(), now: Field::default(), split: Some(split) };
+        pieces(env, word, false, &mut out).await?;
+        out.next();
+        if words.len() + out.done.len() > MOST_WORDS {
+            return Err(format!("more than {MOST_WORDS} words"));
+        }
+        for mut field in out.done {
+            let as_text = |l: &[Letter]| l.iter().map(|l| l.0).collect::<String>();
+            let typed = as_text(&field.letters);
+            let last = typed.rfind('/').map_or(0, |i| typed[..=i].chars().count());
+            if words.len() == 1 {
+                patterns = finds(&words[0].text);
+            }
+            let pattern = is_pattern(&field.letters);
+            let simple = !field.quoted && !is_pattern(&field.letters[..last]) && !typed.contains('[');
+            if patterns && (!pattern || simple) {
+                words.push(parse::Word { text: typed, quoted: field.quoted });
+                continue;
+            }
+            home(&mut field.letters);
+            let found = if pattern { glob(env, &field.letters).await? } else { Vec::new() };
+            if found.is_empty() {
+                words.push(parse::Word { text: as_text(&field.letters), quoted: field.quoted });
+            }
+            if words.len() + found.len() > MOST_WORDS {
+                return Err(format!("{typed}: more than {MOST_WORDS} names"));
+            }
+            words.extend(found.into_iter().map(|text| parse::Word { text, quoted: true }));
+        }
+    }
+    Ok(words)
+}
+
+/// Names of files, as they would have been typed, in order.
+async fn glob(env: &Env, pattern: &[Letter]) -> Res<Vec<String>> {
+    let ctx = env.ctx();
+    let mut found = vec![String::new()];
+    let mut parts = pattern.split(|l| l.0 == '/').peekable();
+    while let Some(part) = parts.next() {
+        let slash = if parts.peek().is_some() { "/" } else { "" };
+        let name: String = part.iter().map(|l| l.0).collect();
+        if !is_pattern(part) {
+            let mut there = Vec::new();
+            for f in found {
+                let next = format!("{f}{name}{slash}");
+                // Only what stands behind a pattern has to be looked at.
+                if name.is_empty() || !is_pattern(pattern) || ctx.look(&ctx.whole(&next)).await?.is_some() {
+                    there.push(next);
+                }
+            }
+            found = there;
+            continue;
+        }
+        let mut next = Vec::new();
+        for f in found {
+            let folder = ctx.whole(&f);
+            if !ctx.look(&folder).await?.is_some_and(|x| x.is_folder()) {
+                continue;
+            }
+            let mut names: Vec<String> = Vec::new();
+            for (i, e) in ctx.list(&folder).await?.into_iter().enumerate() {
+                if i % 128 == 127 {
+                    pause().await;
+                }
+                let hidden = e.name.starts_with('.') && part[0].0 != '.';
+                if !hidden && matches(part, &e.name.chars().collect::<Vec<_>>(), true) {
+                    names.push(e.name);
+                }
+            }
+            names.sort_by_cached_key(|n| n.chars().map(path::low).collect::<String>());
+            next.extend(names.into_iter().map(|n| format!("{f}{n}{slash}")));
+        }
+        found = next;
+    }
+    Ok(found)
+}
+
+/// Whether the letter is in the `[a-z]` that begins here, and how long that is.
+fn class(p: &[Letter], c: char, fold: bool) -> Option<(bool, usize)> {
+    let not = matches!(p.get(1), Some(('!' | '^', false)));
+    let first = 1 + not as usize;
+    let end = first + 1 + p.get(first + 1..)?.iter().position(|l| *l == (']', false))?;
+    let low = |c| if fold { path::low(c) } else { c };
+    let (mut i, mut found) = (first, false);
+    while i < end {
+        let (from, to) = if i + 2 < end && p[i + 1] == ('-', false) { (p[i].0, p[i + 2].0) } else { (p[i].0, p[i].0) };
+        found |= (low(from)..=low(to)).contains(&low(c));
+        i += if from == to && !(i + 2 < end && p[i + 1] == ('-', false)) { 1 } else { 3 };
+    }
+    Some((found != not, end + 1))
+}
+
+/// `*`: anything, `?`: one letter, `[a-z]`: one of these. `fold`: upper and lower case are the same.
+pub fn matches(p: &[Letter], t: &[char], fold: bool) -> bool {
+    let (mut i, mut k, mut star) = (0, 0, None);
+    while k < t.len() {
+        let step = match p.get(i) {
+            Some(('*', false)) => {
+                star = Some((i, k));
+                i += 1;
+                continue;
+            }
+            Some(('?', false)) => Some(1),
+            Some(('[', false)) => match class(&p[i..], t[k], fold) {
+                Some((fits, len)) => fits.then_some(len),
+                None => (t[k] == '[').then_some(1),
+            },
+            Some((c, _)) => (*c == t[k] || fold && path::low(*c) == path::low(t[k])).then_some(1),
+            None => None,
+        };
+        match (step, star) {
+            (Some(n), _) => (i, k) = (i + n, k + 1),
+            (None, Some((s, from))) => {
+                star = Some((s, from + 1));
+                (i, k) = (s + 1, from + 1);
+            }
+            (None, None) => return false,
+        }
+    }
+    p[i..].iter().all(|l| *l == ('*', false))
+}
+
+/// Gives a name its value: a setting its new one, everything else is remembered.
+pub async fn assign(env: &Env, name: &str, value: String) -> Res<()> {
+    debug_assert!(is_name(name));
+    let setting = env.state.borrow().settings.iter().copied().find(|s| *s == name);
+    match setting {
+        Some(name) => crate::commands::change(&env.ctx(), name, &value).await,
+        None => {
+            env.state.borrow_mut().vars.insert(name.into(), value);
+            Ok(())
+        }
+    }
+}
+
+/// Splits a line for `read`: the last name gets the rest.
+pub fn parts(line: &str, at: &str, n: usize) -> Vec<String> {
+    let white = |c: char| at.contains(c) && c.is_whitespace();
+    let mut rest = line.trim_matches(white);
+    let mut all = Vec::new();
+    while all.len() + 1 < n {
+        let Some(i) = rest.find(|c| at.contains(c)) else { break };
+        all.push(rest[..i].into());
+        let behind = rest[i..].trim_start_matches(white);
+        // One sign that isn't a space, with spaces around it, is one border.
+        rest = match behind.chars().next() {
+            Some(c) if at.contains(c) => behind[c.len_utf8()..].trim_start_matches(white),
+            _ => behind,
+        };
+    }
+    all.push(rest.into());
+    all.resize(n, String::new());
+    all
+}
+
+/// Seconds as `sleep` has them, in microseconds.
+pub fn seconds(typed: &str) -> Option<u64> {
+    let (whole, part) = typed.split_once('.').unwrap_or((typed, ""));
+    let digits = |s: &str| s.chars().all(|c| c.is_ascii_digit());
+    if !digits(whole) || !digits(part) || whole.is_empty() && part.is_empty() {
+        return None;
+    }
+    let part: u64 = format!("{:0<6.6}", part).parse().ok()?;
+    let whole = if whole.is_empty() { 0 } else { text::number(whole)? };
+    whole.checked_mul(1_000_000)?.checked_add(part)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fits(p: &str, t: &str) -> bool {
+        matches(&p.chars().map(|c| (c, false)).collect::<Vec<_>>(), &t.chars().collect::<Vec<_>>(), false)
+    }
+
+    #[test]
+    fn patterns() {
+        for (p, t) in [("*.d64", "a.b.d64"), ("a?c", "abc"), ("[a-c]x[!0-9]", "bxy"), ("[]a]", "]"), ("[a", "[a"), ("*", ""), ("[a-]", "-"), ("*[0-9]", "ab7")] {
+            assert!(fits(p, t), "{p} {t}");
+        }
+        for (p, t) in [("*.d64", "a.D64"), ("[a-c]", "d"), ("[!a]", "a"), ("a", "ab"), ("?", "")] {
+            assert!(!fits(p, t), "{p} {t}");
+        }
+        assert!(!matches(&[('*', true)], &['a'], false) && matches(&[('*', true)], &['*'], false));
+    }
+
+    #[test]
+    fn lines_in_parts() {
+        assert_eq!(parts("  a b  c d ", " \t\n", 3), ["a", "b", "c d"]);
+        assert_eq!(parts("a:b::c", ":", 4), ["a", "b", "", "c"]);
+        assert_eq!(parts(" a ", "", 1), [" a "]);
+        assert_eq!(parts("a", " ", 3), ["a", "", ""]);
+        assert_eq!((seconds("0.25"), seconds("2"), seconds(".5"), seconds("x"), seconds("1.2.3")), (Some(250_000), Some(2_000_000), Some(500_000), None, None));
+    }
+}

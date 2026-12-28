@@ -177,6 +177,7 @@ fn moves() {
     assert!(!d.world.has("/home/a"));
     // From a disk of the guest it is copied and removed.
     d.run("run /games/c64/galaga.d64");
+    d.world.freeze();
     d.run("mv /c64/disk/scores.seq .");
     assert!(d.world.has("/home/scores.seq") && !d.world.has("/c64/disk/scores.seq"));
 }
@@ -202,7 +203,8 @@ fn removes() {
     assert_eq!(d.run("rm -rf ."), "5 removed");
     assert_eq!(d.shell.folder(), "/games");
     assert_eq!(d.run("rm -r /"), "/: can't be changed");
-    assert_eq!(d.run("rm -f nothing"), "/games/nothing: not found");
+    assert_eq!(d.run("rm nothing"), "/games/nothing: not found");
+    assert_eq!(d.run("rm -f nothing"), "");
 }
 
 #[test]
@@ -253,7 +255,7 @@ fn values() {
     assert_eq!(d.run("/c64/video/border = 2"), "");
     assert_eq!(d.run("/c64/video/border"), "2");
     d.run("cd /c64/video");
-    d.run("Border=$0f");
+    d.run("Border = $0f");
     assert_eq!(d.world.data("/c64/video/border"), "$0f");
     d.run("echo 7 > border");
     assert_eq!(d.world.data("/c64/video/border"), "7");
@@ -262,7 +264,7 @@ fn values() {
     assert_eq!(d.run("volume"), "volume 0--65--100");
     assert_eq!(d.run("volume = 30"), "");
     assert_eq!(d.run("set Volume"), "volume 0--30--100");
-    for line in ["volume 40", "set volume 41", "set volume = 42", "VOLUME=43"] {
+    for line in ["volume 40", "set volume 41", "set volume = 42", "volume=44", "VOLUME = 43"] {
         assert_eq!(d.run(line), "", "{line}");
     }
     assert_eq!(d.world.values["volume"].value, 43);
@@ -296,7 +298,7 @@ fn the_rest() {
         assert!(d.run(&format!("help {command}")).starts_with(command));
     }
     assert_eq!(d.run("foo"), "foo: no such command. help shows them all");
-    assert_eq!(d.run("each x { ls }"), "{ is kept for later: put it in quotes");
+    assert_eq!(d.run("ls }; fi"), "fi without if");
     d.run("clear");
     assert!(d.shell.transcript().blocks.is_empty());
 }

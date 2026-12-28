@@ -53,6 +53,10 @@ retro games. The first emulator on the Pi itself is a C64; more are the plan.
 Ten seconds after power on, or at the first key, there is a shell. `help` lists what it can do. What it answers stays alive: go up with Tab or the arrows of a remote
 or a controller, open a folder, start a game, move a slider. Things go through pipes as things: `ls /games/c64 | grep gal` still shows a game that can be started.
 
+It is a language, too, written as POSIX has it: `for f in *.d64; do echo "$f"; done`, `if`, `while`, `case`, functions, `$( )`, `$(( ))`, `test`, `read`. A text whose name ends
+in `.sh` is a program: its name starts it, from the same folder or from `/programs`. `volume=40` changes a setting, `$volume` is its value. One thing runs at a time: a script
+that starts a game goes on when the game is frozen or ends. Not there: `&`, here documents, `eval`, `trap`. `help script` tells more.
+
 - `ls`, `cd`, `cat`, `cp`, `mv`, `rm`, `mkdir` and the like work on the card. What the Raspberry Pi starts from can't be changed there.
 - `run gal` starts the only game whose name begins like that. While it is frozen, it is a folder: `/c64/memory`, `/c64/disk`, `/c64/video`, `/c64/states`.
 - `volume`, `letters` (2: large ones, for the sofa), `keyboard` (1 German, 2 US) and `effect` are settings: alone a slider, with a number a new value.
