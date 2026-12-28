@@ -5,6 +5,7 @@ Arguments: names of single tests, e.g. pictures modes. The picture is kept in ta
 """
 import collections
 import concurrent.futures
+import fcntl
 import functools
 import json
 import os
@@ -1260,7 +1261,14 @@ def test_home():
 
 TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_shell, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
-# QEMU's timing suffers when more of them run than there are processors.
+# QEMU's timing suffers when more of them run than there are processors, so other checkouts wait for their turn.
+turn = open(pathlib.Path(tempfile.gettempdir()) / f"luneo-beam-qemu-{os.getuid()}.lock", "w")
+try:
+    fcntl.flock(turn, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    print("waiting for the tests of another checkout", flush=True)
+    fcntl.flock(turn, fcntl.LOCK_EX)
+
 with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(TESTS), os.cpu_count() or 1)) as pool:
     tests = [pool.submit(test) for test in TESTS if not sys.argv[1:] or test.__name__.removeprefix("test_") in sys.argv[1:]]
 failed = [test.exception() for test in tests if test.exception()]
