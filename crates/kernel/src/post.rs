@@ -159,7 +159,7 @@ fn line(n: usize, last: bool, facts: Facts, keys: &Keys, display: &Display, shel
         8 => match date::now() {
             0 if !last => return None,
             0 => ("Clock", "not set, the router doesn't tell".to_string(), true),
-            now => ("Clock", crate::status::when(now), true),
+            now => ("Clock", format!("{} UTC", crate::status::when(now)), true),
         },
         _ => ("Start", format!("{}.{} s to the first picture", crate::status::seen() / 1000, crate::status::seen() % 1000 / 100), true),
     })
