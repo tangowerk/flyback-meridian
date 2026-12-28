@@ -89,15 +89,19 @@ second_el1:
     orr     x0, x0, x1
     msr     sctlr_el1, x0
     isb
-    ldr     x0, =__second_stack_top
+
+// Also where a core goes that was stopped or has crashed (cores.rs): nothing of what it did is left.
+.global second_again
+second_again:
+    ldr     x0, =__stack_top
     mrs     x1, mpidr_el1
     and     x1, x1, #3
-    sub     x1, x1, #1
-    add     x0, x0, x1, lsl #22         // 4 MB for each, link.ld
+    mov     x2, #(6 << 20)              // from one stack to the next, link.ld
+    madd    x0, x1, x2, x0
     mov     sp, x0
     bl      second_main
 
-// All exceptions are fatal so far: report which and stop.
+// None of them returns: an exception is reported, and the only interrupt is core 0 stopping another core (gic.rs).
 .macro vector kind
     .balign 0x80
     mov     x0, #\kind
@@ -111,10 +115,10 @@ vectors:
     vector \kind
     .endr
 fatal:
-    ldr     x1, =__stack_top            // the old stack may be the problem
+    ldr     x1, =__trouble_top          // the old stack may be the problem, and other cores may still need what is on it
     mrs     x3, mpidr_el1
     and     x3, x3, #3
-    add     x1, x1, x3, lsl #22         // all have 4 MB, one behind the other
+    sub     x1, x1, x3, lsl #16
     mov     sp, x1
     mrs     x1, esr_el1
     mrs     x2, elr_el1

@@ -13,6 +13,7 @@ mod display;
 mod eth;
 mod fb;
 mod front;
+mod gic;
 mod global;
 mod heap;
 mod home;
@@ -192,18 +193,29 @@ fn halt() -> ! {
 #[unsafe(no_mangle)]
 extern "C" fn exception(kind: u64, esr: u64, elr: u64, far: u64) -> ! {
     let name = ["sync", "irq", "fiq", "serror"][kind as usize & 3];
+    let why = if name == "sync" && mmu::is_guard(far as usize) { "out of stack, " } else { "" };
     if cores::current() != 0 {
-        cores::crash(format_args!("exception {name} esr {esr:#x} elr {elr:#x} far {far:#x}"));
+        if name == "irq" {
+            cores::stopped();
+        }
+        cores::crash(format_args!("{why}exception {name} esr {esr:#x} elr {elr:#x} far {far:#x}"));
     }
     uart::flush();
-    println!("EXCEPTION {name} (vector {kind}) esr {esr:#x} elr {elr:#x} far {far:#x}");
+    println!("EXCEPTION {name} (vector {kind}) {why}esr {esr:#x} elr {elr:#x} far {far:#x}");
     halt()
 }
 
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
     if cores::current() != 0 {
-        cores::crash(format_args!("{info}"));
+        match info.location() {
+            Some(at) => {
+                // A person reads it, too: without the folders of whoever built this.
+                let file = at.file().rsplit_once("/crates/").map_or(at.file(), |(_, file)| file);
+                cores::crash(format_args!("{} ({file}:{})", info.message(), at.line()))
+            }
+            None => cores::crash(format_args!("{}", info.message())),
+        }
     }
     uart::flush();
     println!("PANIC {info}");

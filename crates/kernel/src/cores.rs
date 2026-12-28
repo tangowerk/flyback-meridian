@@ -2,18 +2,24 @@
 //! only help core 1 with it, if a machine wants that (`Helpers`).
 //!
 //! Each runs one piece of work at a time and sleeps in between. They must not print or use anything of core 0's; memory from the heap is
-//! fine. The firmware lets each wait for an address at its `slot`, and before another kernel starts they go back to such a loop.
+//! fine (heap.rs tells whose).
+//!
+//! A guest, i.e. a machine or whatever else isn't the system itself, runs through `run_guest` and `ask`: if it crashes or never comes back,
+//! core 0 stops all three cores, wherever they are, and lets them begin anew. Everything else on them that crashes is a crash of the kernel.
+//!
+//! The firmware lets each wait for an address at its `slot`, and before another kernel starts they go back to such a loop.
 
-use crate::{mmu, println, time};
+use crate::{gic, heap, mmu, println, time};
+use alloc::string::{String, ToString};
 use core::arch::{asm, global_asm};
 use core::cell::UnsafeCell;
 use core::fmt::Write;
 use core::ptr::{addr_of, read_volatile, write_volatile};
-use core::sync::atomic::{AtomicPtr, AtomicU64, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
 use luneo_beam_emu::{Alone, Crew, Job};
 use luneo_beam_menu::Text;
 
-const CORES: usize = 4;
+pub const CORES: usize = 4;
 
 /// Where a core looks for the address to start at: the convention of the firmware (and QEMU), "spin table".
 const fn slot(core: usize) -> usize {
@@ -28,15 +34,18 @@ const fn parked(core: usize) -> usize {
 }
 const HERE: u64 = 0x5041;
 
-/// What each core is to do: nothing, go and wait for the next kernel, or the address of a `fn()`.
+/// What each core is to do: nothing, go and wait for the next kernel, begin anew after a crash, or the address of a `fn()`.
 static WORK: [AtomicUsize; CORES] = [const { AtomicUsize::new(IDLE) }; CORES];
 const IDLE: usize = 0;
 const PARK: usize = 1;
+const AGAIN: usize = 2;
 
 static STATE: [AtomicUsize; CORES] = [const { AtomicUsize::new(OFF) }; CORES];
 const OFF: usize = 0;
 const ON: usize = 1;
 const CRASHED: usize = 2;
+/// By core 0.
+const STOPPED: usize = 3;
 
 /// Registers for the memory map, for the others to take over: they read them before their caches are on.
 #[repr(C, align(64))]
@@ -51,6 +60,7 @@ static LAST_WORDS: [LastWords; CORES] = [const { LastWords(UnsafeCell::new(Text:
 
 unsafe extern "C" {
     static second_start: u8;
+    fn second_again() -> !;
     static parking_start: u8;
     static parking_end: u8;
 }
@@ -118,6 +128,7 @@ pub fn start() -> bool {
         to.store(value, Ordering::Relaxed);
     }
     mmu::clean(addr_of!(second_map) as usize, size_of::<Map>());
+    gic::init();
     static SEEN: [AtomicUsize; CORES] = [const { AtomicUsize::new(0) }; CORES];
     let all = [1, 2, 3].map(|core| {
         set_slot(core, addr_of!(second_start) as usize);
@@ -144,7 +155,137 @@ pub fn start() -> bool {
             println!("cores 2 and 3 help: {} us instead of {}", HELPED.load(Ordering::Relaxed), ALONE.load(Ordering::Relaxed));
         }
     }
-    all[0]
+    if all == [true; 3] {
+        // Now, when nobody has lost anything by it.
+        let begin = time::micros();
+        CAN_STOP.store(true, Ordering::Relaxed);
+        give(1, || loop {
+            core::hint::spin_loop();
+        });
+        match stop_all().and_then(|()| begin_anew()) {
+            Ok(()) => println!("a core that hangs can be stopped, {} us", time::micros() - begin),
+            Err(why) => {
+                println!("{why}: a game that crashes takes all along");
+                CAN_STOP.store(false, Ordering::Relaxed);
+            }
+        }
+    }
+    all[0] && works()
+}
+
+/// Whether `stop_all` works here.
+static CAN_STOP: AtomicBool = AtomicBool::new(false);
+/// What core 1 does belongs to a guest, and by when it has to be done.
+static GUEST: AtomicBool = AtomicBool::new(false);
+static DEADLINE: AtomicU64 = AtomicU64::new(0);
+/// A guest has crashed, and nobody has asked for the reason yet.
+static FAILED: AtomicBool = AtomicBool::new(false);
+/// It was in `heap::for_kernel` then.
+static LENT: AtomicBool = AtomicBool::new(false);
+/// The core whose last words are the reason, or 0: it took too long.
+static REASON: AtomicUsize = AtomicUsize::new(0);
+
+/// Longer than anything a guest does in one go, also in QEMU on a slow computer.
+const PATIENCE_US: u64 = 5_000_000;
+
+/// All others stand still after this, wherever they were.
+fn stop_all() -> Result<(), &'static str> {
+    if !CAN_STOP.load(Ordering::Relaxed) {
+        return Err("the cores can't be stopped");
+    }
+    let still = |core: usize| matches!(STATE[core].load(Ordering::Acquire), CRASHED | STOPPED);
+    (1..CORES).filter(|core| !still(*core)).for_each(gic::stop);
+    if wait(100_000, || (1..CORES).all(still)) { Ok(()) } else { Err("a core doesn't stop") }
+}
+
+/// After `stop_all`: they wait for work, with empty stacks.
+fn begin_anew() -> Result<(), &'static str> {
+    for core in 1..CORES {
+        if heap::forget_lent(core) {
+            LENT.store(true, Ordering::Relaxed);
+        }
+        WORK[core].store(AGAIN, Ordering::Release);
+    }
+    wake();
+    let on = |core: usize| STATE[core].load(Ordering::Acquire) == ON;
+    if wait(100_000, || (1..CORES).all(on)) { Ok(()) } else { Err("a core doesn't begin anew") }
+}
+
+/// Like `run`, for a guest: `take_failure` tells if it crashes or takes too long.
+pub fn run_guest(work: fn()) {
+    assert!(works() && !busy());
+    DEADLINE.store(time::micros() + PATIENCE_US, Ordering::Relaxed);
+    GUEST.store(true, Ordering::Relaxed);
+    give(1, work);
+}
+
+/// Lets a guest answer something at once, on core 1, which must not be busy with a guest. `None`: it has crashed, and nothing of it may be
+/// used any more. What `work` allocates belongs to the kernel if `keep`.
+pub fn ask<T>(keep: bool, work: impl FnOnce() -> T) -> Option<T> {
+    struct Call<F, T> {
+        keep: bool,
+        work: Option<F>,
+        answer: Option<T>,
+    }
+    static CALL: AtomicPtr<()> = AtomicPtr::new(core::ptr::null_mut());
+    fn answer<F: FnOnce() -> T, T>() {
+        // SAFETY: `ask` leaves it to this core until it isn't busy any more.
+        let call = unsafe { &mut *CALL.load(Ordering::Relaxed).cast::<Call<F, T>>() };
+        if let Some(work) = call.work.take() {
+            call.answer = Some(if call.keep { heap::for_kernel(work) } else { work() });
+        }
+    }
+    fn of<F: FnOnce() -> T, T>(_: &F) -> fn() {
+        answer::<F, T>
+    }
+    if has_failed() {
+        return None;
+    }
+    // A piece of the memory test after the start, a few milliseconds.
+    while busy() {
+        core::hint::spin_loop();
+    }
+    let run = of(&work);
+    let mut call = core::mem::ManuallyDrop::new(Call { keep, work: Some(work), answer: None });
+    CALL.store((&raw mut *call).cast(), Ordering::Relaxed);
+    run_guest(run);
+    while busy() {
+        check();
+        core::hint::spin_loop();
+    }
+    if has_failed() {
+        // Only what `work` made is lost.
+        was_lent();
+        return None;
+    }
+    core::mem::ManuallyDrop::into_inner(call).answer
+}
+
+pub fn has_failed() -> bool {
+    FAILED.load(Ordering::Relaxed)
+}
+
+/// Whether the guest that crashed was making something for the kernel, so that this is as broken as the rest.
+pub fn was_lent() -> bool {
+    LENT.swap(false, Ordering::Relaxed)
+}
+
+/// Why the guest crashed, once. All that is left of it must be forgotten then, not dropped, before the next one comes (`heap::wipe`).
+pub fn take_failure() -> Option<String> {
+    if !FAILED.swap(false, Ordering::Relaxed) {
+        return None;
+    }
+    let why = match REASON.load(Ordering::Relaxed) {
+        0 => "it doesn't answer any more".to_string(),
+        core => {
+            // SAFETY: see LastWords; that core has begun anew and writes nothing before it crashes again.
+            let words = unsafe { &*LAST_WORDS[core].0.get() };
+            core::str::from_utf8(words.bytes()).unwrap_or("?").to_string()
+        }
+    };
+    // SAFETY: as above.
+    LAST_WORDS.iter().for_each(|words| unsafe { *words.0.get() = Text::new() });
+    Some(why)
 }
 
 /// How long the same work took with the others and without. 0: something else came out.
@@ -189,6 +330,7 @@ pub fn busy() -> bool {
 /// Lets core 1 do this. Only when it isn't busy.
 pub fn run(work: fn()) {
     assert!(works() && !busy());
+    GUEST.store(false, Ordering::Relaxed);
     give(1, work);
 }
 
@@ -247,15 +389,24 @@ impl Crew for Helpers {
     }
 }
 
-/// Call often: a crash of another core is one of the whole kernel, but only core 0 can tell.
+/// Call often: sees that another core has crashed. If that was a guest's fault only the guest is gone, otherwise it is one of the whole kernel.
 pub fn check() {
-    for core in 1..CORES {
-        if STATE[core].load(Ordering::Acquire) == CRASHED {
-            // SAFETY: see LastWords.
-            let words = unsafe { &*LAST_WORDS[core].0.get() };
-            panic!("core {core}: {}", core::str::from_utf8(words.bytes()).unwrap_or("?"));
-        }
+    let crashed = (1..CORES).find(|core| STATE[*core].load(Ordering::Acquire) == CRASHED);
+    let guest = GUEST.load(Ordering::Relaxed);
+    if crashed.is_none() && !(guest && busy() && time::micros() > DEADLINE.load(Ordering::Relaxed)) {
+        return;
     }
+    let done = if guest { stop_all() } else { Err("not a guest") };
+    let done = done.and_then(|()| if heap::is_broken() { Err("in the kernel's memory") } else { begin_anew() });
+    if let Err(why) = done {
+        let core = crashed.unwrap_or(1);
+        // SAFETY: see LastWords.
+        let words = unsafe { &*LAST_WORDS[core].0.get() };
+        panic!("core {core}, {why}: {}", core::str::from_utf8(words.bytes()).unwrap_or("?"));
+    }
+    GUEST.store(false, Ordering::Relaxed);
+    REASON.store(crashed.unwrap_or(0), Ordering::Relaxed);
+    FAILED.store(true, Ordering::Relaxed);
 }
 
 /// This core, not core 0, has found an error: leaves the message to core 0.
@@ -263,12 +414,28 @@ pub fn crash(message: core::fmt::Arguments) -> ! {
     let core = current();
     // SAFETY: see LastWords; a core comes here once, or again while it writes, and then only the message suffers.
     let _ = unsafe { &mut *LAST_WORDS[core].0.get() }.write_fmt(message);
-    STATE[core].store(CRASHED, Ordering::Release);
+    set_aside(CRASHED)
+}
+
+/// Core 0 has interrupted this one.
+pub fn stopped() -> ! {
+    set_aside(STOPPED)
+}
+
+/// Waits for what core 0 wants of this core, and never goes on with what it did.
+fn set_aside(state: usize) -> ! {
+    let core = current();
+    STATE[core].store(state, Ordering::Release);
     loop {
-        if WORK[core].load(Ordering::Acquire) == PARK {
-            park();
+        match WORK[core].load(Ordering::Acquire) {
+            PARK => park(),
+            AGAIN => {
+                WORK[core].store(IDLE, Ordering::Release);
+                // SAFETY: sets the stack back and goes to `second_main`.
+                unsafe { second_again() }
+            }
+            _ => sleep(),
         }
-        sleep();
     }
 }
 
@@ -280,6 +447,7 @@ fn sleep() {
 #[unsafe(no_mangle)]
 extern "C" fn second_main() -> ! {
     let mine = &WORK[current()];
+    gic::listen();
     STATE[current()].store(ON, Ordering::Release);
     loop {
         match mine.load(Ordering::Acquire) {
@@ -298,6 +466,8 @@ extern "C" fn second_main() -> ! {
 
 fn park() -> ! {
     let core = current();
+    // Nothing may take it out of there.
+    core::mem::forget(gic::Masked::new());
     // SAFETY: `stop` has put the loop there; nothing of this kernel is used from here on.
     unsafe { asm!("br {}", in(reg) PARKING, in("x0") parked(core), in("x1") slot(core), options(noreturn)) }
 }
@@ -319,11 +489,17 @@ pub fn stop() {
         set_slot(core, 0);
         WORK[core].store(PARK, Ordering::Release);
         wake();
-        let gone = wait(200_000, || {
+        let is_gone = || {
             mmu::clean_invalidate(parked(core), 8);
             // SAFETY: as above.
             unsafe { read_volatile(parked(core) as *const u64) == HERE }
-        });
+        };
+        let mut gone = wait(200_000, is_gone);
+        if !gone {
+            // It hangs in a game.
+            gic::stop(core);
+            gone = wait(200_000, is_gone);
+        }
         assert!(gone, "core {core} doesn't stop");
     }
 }

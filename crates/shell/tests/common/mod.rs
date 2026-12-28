@@ -19,6 +19,8 @@ pub struct Fake {
     /// By the path in lower case.
     pub nodes: BTreeMap<String, Node>,
     pub guest: Option<Guest>,
+    /// Why the guest went, if it wasn't ended.
+    pub crash: Option<String>,
     pub on_screen: bool,
     pub values: BTreeMap<&'static str, Setting>,
     pub last: Option<(String, String)>,
@@ -57,6 +59,7 @@ impl Fake {
         Self {
             nodes: BTreeMap::new(),
             guest: None,
+            crash: None,
             on_screen: false,
             values: values.map(|(n, min, max, value)| (n, Setting { value, min, max })).into(),
             last: None,
@@ -290,6 +293,10 @@ impl World for Fake {
 
     fn guest(&self) -> Option<Guest> {
         self.guest.clone()
+    }
+
+    fn crash(&mut self) -> Option<String> {
+        self.crash.take()
     }
 
     fn guest_picture(&self) -> Option<Arc<Picture>> {

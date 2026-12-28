@@ -405,6 +405,10 @@ impl World for Turn<'_> {
         Some(Guest { title: title.to_string(), folder: format!("/{}", self.play.system()?.folder()), frozen, frame })
     }
 
+    fn crash(&mut self) -> Option<String> {
+        self.play.take_crash()
+    }
+
     fn guest_picture(&self) -> Option<Arc<Picture>> {
         self.play.last_picture()
     }

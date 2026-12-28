@@ -868,7 +868,8 @@ def disk_states(qmp_path, wait, port):
     assert wait("2 games and 4 ROMs read in"), "list not read"
     press("D", "o")
     assert wait("game in 384x272"), "no game"
-    end = time.monotonic() + 40
+    # Minutes of the machine's time on one of the slow computers of GitHub.
+    end = time.monotonic() + 150
     while sprite(qmp_path) != (168, 145):
         assert time.monotonic() < end, "the disk doesn't start"
         time.sleep(0.3)
@@ -1162,6 +1163,50 @@ def test_systems():
         log = run("systems again" if again else "systems", "systems", "ready", functools.partial(systems, again), extra)
         assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log and "not noted" not in log
         check_card(SYSTEMS_CARD)
+
+
+CRASH_CARD = ROOT / "target/test-crash-card.img"
+# How the made-up system crashes (crates/emu/src/probe.rs, `trouble`), and what is said about it.
+CRASHES = {1: "made to (", 2: "it doesn't answer any more", 3: "made to (", 4: "it doesn't answer any more", 5: "out of stack, exception sync", 6: "memory allocation of ", 7: "made to (", 8: "made to ("}
+
+
+def crashes(qmp_path, wait, port):
+    """Whatever a game does, the system goes on: files, the next game, and its own memory is whole."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    assert wait("a core that hangs can be stopped"), "cores can't be stopped"
+    _, ask = asker(wait, port)
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    for kind, why in CRASHES.items():
+        ask(f"start|/crash{kind}.prb", "Err(Other(\"crashed: made to (" if kind == 8 else 'Ok("done")')
+        if kind == 7:
+            ask("read|/probe/memory", "Err(NoGuest)")
+        elif kind != 8:
+            ask("read|/probe/video/red", 'Ok("2 \\"64')
+            press("=40", "@0.1", "=40")
+        assert wait(f"crash{kind} crashed: {why}", 1, 20), f"crash {kind} not seen"
+        ask("guest|", 'Ok("None ')
+        # Everybody else is still there.
+        ask("list|/", 'Ok("')
+        ask("start|/good.prb", 'Ok("done")')
+        ask("read|/probe/video/red", 'Ok("2 \\"32')
+    ask("freeze|", 'Ok("done")')
+    ask("end|", 'Ok("done")')
+    ask("guest|", 'Ok("None ')
+
+
+def test_crashes():
+    make_card(CRASH_CARD)
+    with tempfile.TemporaryDirectory() as tmp:
+        for kind in (*CRASHES, 0):
+            path = pathlib.Path(tmp, f"crash{kind}.prb" if kind else "good.prb")
+            path.write_bytes(b"PRB1" + bytes([0x40 if kind else 0x20, 0x80, 0xc0, kind]))
+            subprocess.run(["mcopy", "-i", f"{CRASH_CARD}@@1048576", path, "::"], check=True)
+    log = run("crashes", "systems", "ready", crashes, ("-drive", f"if=sd,format=raw,file={CRASH_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1 and "never came back" not in log, "not only the game"
+    assert log.count(" of memory wiped") == len(CRASHES), log.count(" of memory wiped")
+    kept = [int(k) for k in re.findall(r"wiped, (\d+) KB are the kernel's", log)]
+    assert max(kept) - min(kept) < 100, f"the kernel's memory grows with every crash: {kept} KB"
+    check_card(CRASH_CARD)
 
 
 SHELL_CARD = ROOT / "target/test-shell-card.img"
@@ -1521,7 +1566,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_systems, test_shell, test_ssh, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_systems, test_crashes, test_shell, test_ssh, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 # QEMU's timing suffers when more of them run than there are processors, so other checkouts wait for their turn.
 turn = open(pathlib.Path(tempfile.gettempdir()) / f"luneo-beam-qemu-{os.getuid()}.lock", "w")
