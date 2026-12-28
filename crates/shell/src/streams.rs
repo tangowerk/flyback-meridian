@@ -1,11 +1,13 @@
 //! What runs through a pipe, and what stands in it. Each asks the one before it for more, so whoever has enough ends the whole line.
 
 use crate::{
-    path, text,
+    path,
+    safe::Writer,
+    text,
     work::{Ctx, Found, Out, Res, Target, Thing, pause, says},
 };
 use alloc::{boxed::Box, collections::VecDeque, format, string::String, vec, vec::Vec};
-use core::{future::Future, mem::take, pin::Pin};
+use core::{future::Future, pin::Pin};
 use luneo_beam_home::{Fault, Icon, Ink, Item, Kind, Line};
 
 pub enum Batch {
@@ -14,6 +16,16 @@ pub enum Batch {
 }
 
 pub type Step<'a> = Pin<Box<dyn Future<Output = Res<Option<Batch>>> + 'a>>;
+
+impl Batch {
+    /// As they get into a file.
+    pub fn bytes(self) -> Vec<u8> {
+        match self {
+            Batch::Bytes(b) => b,
+            Batch::Things(t) => t.iter().flat_map(|t| (t.text() + "\n").into_bytes()).collect(),
+        }
+    }
+}
 
 /// `None`: that was all. Whoever makes something of nothing lets the main loop have a turn for each batch.
 pub trait Stream {
@@ -388,29 +400,28 @@ pub struct Tail {
     input: Lines,
     n: usize,
     last: VecDeque<Thing>,
+    ended: bool,
 }
 
 impl Tail {
     pub fn on(input: Input, n: usize) -> Input {
-        Box::new(Self { input: Lines::on(input), n: n.min(MOST_TO_SORT), last: VecDeque::new() })
+        Box::new(Self { input: Lines::on(input), n: n.min(MOST_TO_SORT), last: VecDeque::new(), ended: false })
     }
 }
 
 impl Stream for Tail {
     fn next(&mut self) -> Step<'_> {
         Box::pin(async {
-            while let Some(some) = things(&mut self.input).await? {
-                self.last.extend(some);
+            while !self.ended {
+                match things(&mut self.input).await? {
+                    Some(some) => self.last.extend(some),
+                    None => self.ended = true,
+                }
                 self.last.drain(..self.last.len().saturating_sub(self.n));
             }
-            Fixed(take(&mut self.last)).next().await.map(|first| {
-                let mut all = match first {
-                    Some(Batch::Things(t)) => t,
-                    _ => return None,
-                };
-                all.append(&mut take(&mut self.last).into());
-                Some(Batch::Things(all))
-            })
+            pause().await;
+            let some: Vec<Thing> = self.last.drain(..self.last.len().min(SOME)).collect();
+            Ok((!some.is_empty()).then_some(Batch::Things(some)))
         })
     }
 }
@@ -656,40 +667,68 @@ fn item(f: Found) -> (Item, Target) {
 const PIECE: usize = 8192;
 
 /// The end of a pipe that is a file.
-pub async fn store(ctx: &Ctx, mut input: Input, typed: &str, append: bool) -> Res<()> {
+pub async fn store(ctx: &Ctx, input: Input, typed: &str, append: bool) -> Res<()> {
     let target = ctx.whole(typed);
-    let (path, mut at, value) = match ctx.look(&target).await? {
-        Some(f) if f.is_folder() => return Err(says(&f.path, &Fault::IsAFolder)),
-        Some(f) => (f.path, if append { f.entry.size } else { 0 }, f.entry.kind == Kind::Value),
-        None => (target, 0, false),
-    };
+    let found = ctx.look(&target).await?;
+    if let Some(f) = found.as_ref().filter(|f| f.is_folder()) {
+        return Err(says(&f.path, &Fault::IsAFolder));
+    }
+    let path = found.as_ref().map_or(target, |f| f.path.clone());
     if ctx.port.borrow().reads.iter().any(|r| path::same(r, &path)) {
         return Err(format!("{}: is being read by the same line", path::shown(&path)));
     }
-    let (mut data, mut any, mut end) = (Vec::new(), false, false);
-    while !end {
-        match input.next().await? {
-            Some(Batch::Bytes(b)) => data.extend(b),
-            Some(Batch::Things(t)) => t.iter().for_each(|t| data.extend((t.text() + "\n").bytes())),
-            None => end = true,
-        }
-        if value {
-            if data.len() > PIECE {
-                return Err(format!("{}: too long for a value", path::shown(&path)));
+    match found {
+        Some(f) if f.entry.kind == Kind::Value => store_value(ctx, input, &path).await,
+        Some(f) if append => store_behind(ctx, input, &path, f.entry.size).await,
+        found => {
+            let mut to = Writer::on(ctx, &path, found.is_some()).await;
+            let done = store_all(input, &path, &mut to).await;
+            if done.is_err() {
+                to.give_up().await;
             }
-            if end {
-                return ctx.write(&path, 0, text::decode(&data).trim().into()).await;
-            }
-        } else if data.len() >= PIECE || end && (!data.is_empty() || !any && !append) {
-            if !append {
-                ctx.unfinished(Some(&path));
-            }
-            let len = data.len() as u64;
-            ctx.write(&path, at, take(&mut data)).await?;
-            at += len;
-            any = true;
+            done
         }
     }
-    ctx.unfinished(None);
-    Ok(())
+}
+
+/// The next piece for a file, empty at the end.
+async fn piece(input: &mut Input) -> Res<Vec<u8>> {
+    let mut data = Vec::new();
+    while data.len() < PIECE {
+        match input.next().await? {
+            Some(batch) => data.extend(batch.bytes()),
+            None => break,
+        }
+    }
+    Ok(data)
+}
+
+async fn store_all(mut input: Input, path: &str, to: &mut Writer) -> Res<()> {
+    loop {
+        let data = piece(&mut input).await?;
+        if data.is_empty() {
+            return to.finish().await.map_err(|f| says(path, &f));
+        }
+        to.write(data).await.map_err(|f| says(path, &f))?;
+    }
+}
+
+async fn store_behind(ctx: &Ctx, mut input: Input, path: &str, mut at: u64) -> Res<()> {
+    loop {
+        let data = piece(&mut input).await?;
+        if data.is_empty() {
+            return Ok(());
+        }
+        let len = data.len() as u64;
+        ctx.write(path, at, data).await?;
+        at += len;
+    }
+}
+
+async fn store_value(ctx: &Ctx, mut input: Input, path: &str) -> Res<()> {
+    let data = piece(&mut input).await?;
+    if data.len() >= PIECE {
+        return Err(format!("{}: too long for a value", path::shown(path)));
+    }
+    ctx.write(path, 0, text::decode(&data).trim().into()).await
 }

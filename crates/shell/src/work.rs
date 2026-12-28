@@ -75,8 +75,8 @@ pub struct Port {
     pub answer: Option<usize>,
     /// Files that the line reads, so that it doesn't write into them.
     pub reads: Vec<String>,
-    /// A file that is only written in part: it goes away if the command ends now.
-    pub unfinished: Option<String>,
+    /// Files that are only written in part: they go away if the command ends now.
+    pub unfinished: Vec<String>,
     /// What was said last about pictures from the network, `None`: they are off.
     pub receiving: Option<String>,
     /// `receive` is at work: with it ends what it switched on.
@@ -227,6 +227,12 @@ impl Ctx {
         self.world(move |w| w.rename(&a, &b)).await.map_err(|f| says(from, &f))
     }
 
+    /// Like `rename`, but a file that is there makes way.
+    pub async fn replace(&self, from: &str, to: &str) -> Res<()> {
+        let (a, b) = (String::from(from), String::from(to));
+        self.world(move |w| w.replace(&a, &b)).await.map_err(|f| says(from, &f))
+    }
+
     pub fn whole(&self, typed: &str) -> String {
         path::whole(&self.folder, typed)
     }
@@ -244,10 +250,6 @@ impl Ctx {
 
     pub fn status(&self, words: String) {
         self.out(Out::Status(words));
-    }
-
-    pub fn unfinished(&self, path: Option<&str>) {
-        self.port.borrow_mut().unfinished = path.map(String::from);
     }
 
     /// A line that somebody types.

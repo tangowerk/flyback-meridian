@@ -156,6 +156,64 @@ fn faults_of_the_card() {
     assert!(d.world.has("/home/big"));
 }
 
+/// Whenever the power goes, the old file or the new one is there as a whole.
+#[test]
+fn never_half_a_file() {
+    let (old, new) = ("old\n".repeat(20_000), "new!\n".repeat(20_000));
+    for line in ["cp -f new file", "cat new > file", "cat new | head 99999 > FILE", "mv -f new file", "{ cat new; } > file"] {
+        let mut d = Desk::new(Fake::new(), "/home", 80);
+        d.world.put("/home/file", Kind::File, old.as_bytes());
+        d.world.put("/home/new", Kind::File, new.as_bytes());
+        // Left from the last time the power went.
+        d.world.put("/home/file.new~", Kind::File, b"half");
+        let wanted = d.world.data("/home/new");
+        d.shell.text(line);
+        d.shell.text("\n");
+        d.turn();
+        while d.shell.is_busy() {
+            d.turn();
+            let now = d.world.data("/home/file");
+            assert!(now == old || now == wanted, "{line}: {} bytes", now.len());
+        }
+        assert!(d.world.data("/home/file") == wanted, "{line}: {}", d.last());
+        assert!(line.starts_with("mv") || !d.world.has("/home/file.new~"), "{line}");
+    }
+}
+
+#[test]
+fn many_last_lines() {
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    assert_eq!(d.run("seq 5000 | tail 1000 | wc -l"), "1000");
+    assert_eq!(d.run("seq 5000 | tail 1000 | tail 1"), "5000");
+}
+
+#[test]
+fn a_fault_keeps_the_old_one() {
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    let old = d.world.data("/home/notes.txt");
+    d.world.put("/home/big", Kind::File, &[b'x'; 100_000]);
+    d.world.room = 50_000;
+    assert_eq!(d.run("cp -f big notes.txt"), "~/notes.txt: the card is full");
+    d.world.room = 50_000;
+    assert_eq!(d.run("cat big > notes.txt"), "~/notes.txt: the card is full");
+    d.world.room = 1 << 30;
+    d.run("cat big nothing > notes.txt");
+    d.shell.text("cat big big big > notes.txt\n");
+    (0..30).for_each(|_| d.turn());
+    d.shell.key(0xE0, true);
+    d.shell.key(6, true);
+    d.shell.key(6, false);
+    d.shell.key(0xE0, false);
+    d.settle();
+    assert_eq!(d.world.data("/home/notes.txt"), old);
+    assert!(!d.world.has("/home/notes.txt.new~"));
+    // A file inside a file, both in the same line; a fault in there leaves the outer one alone.
+    d.run("{ cat big; echo in > notes.txt; cat nothing; echo out; } > notes.txt 2>&1");
+    let now = d.world.data("/home/notes.txt");
+    assert!(now.len() > 100_000 && now.ends_with("~/nothing: not found\nout\n"), "{}", &now[now.len() - 60..]);
+    assert!(!d.world.nodes.keys().any(|p| p.ends_with('~')));
+}
+
 #[test]
 fn moves() {
     let mut d = Desk::new(Fake::new(), "/home", 80);

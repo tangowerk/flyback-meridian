@@ -4,6 +4,7 @@
 use crate::{
     keys::Key,
     path,
+    safe::Writer,
     sheet::{self, Ends, MOST, Sheet, at_column, wide},
     text,
     work::{Ctx, Res, pause, says},
@@ -543,45 +544,28 @@ async fn store(ctx: &Ctx, path: &str, text: &str, ends: Ends) -> Result<(), Faul
         let (p, (data, _)) = (String::from(path), sheet::encode(text, 0, text.len(), ends));
         return ctx.world(move |w| w.write(&p, 0, &data)).await;
     }
-    // Written beside the old one first: whenever the power goes, one of them is whole.
-    let beside = beside(ctx, path).await?;
-    ctx.unfinished(Some(&beside));
-    let done = write_beside(ctx, path, &beside, text, ends).await;
+    let p = String::from(path);
+    let over = match ctx.world(move |w| w.entry(&p)).await {
+        Ok(_) => true,
+        Err(Fault::NotFound) => false,
+        Err(why) => return Err(why),
+    };
+    let mut to = Writer::on(ctx, path, over).await;
+    let done = write_all(&mut to, text, ends).await;
     if done.is_err() {
-        let _ = ctx.remove(&beside).await;
+        to.give_up().await;
     }
-    ctx.unfinished(None);
     done
 }
 
-async fn write_beside(ctx: &Ctx, path: &str, beside: &str, text: &str, ends: Ends) -> Result<(), Fault> {
-    let (mut at, mut written) = (0, 0);
-    while at < text.len() || written == 0 {
+async fn write_all(to: &mut Writer, text: &str, ends: Ends) -> Result<(), Fault> {
+    let mut at = 0;
+    while at < text.len() {
         let (data, next) = sheet::encode(text, at, PIECE, ends);
-        let (p, len) = (String::from(beside), data.len() as u64);
-        ctx.world(move |w| w.write(&p, written, &data)).await?;
-        if len == 0 {
-            break;
-        }
-        (at, written) = (next, written + len);
+        to.write(data).await?;
+        at = next;
     }
-    let (from, to) = (String::from(beside), String::from(path));
-    ctx.world(move |w| w.replace(&from, &to)).await
-}
-
-/// A name that nobody has. One may be left from when the power went.
-async fn beside(ctx: &Ctx, path: &str) -> Result<String, Fault> {
-    let stem: String = path::name(path).chars().take(100).collect();
-    for n in 1.. {
-        let new = path::join(path::parent(path), &if n == 1 { format!("{stem}.new") } else { format!("{stem}.new{n}") });
-        let p = new.clone();
-        match ctx.world(move |w| w.entry(&p)).await {
-            Ok(_) => (),
-            Err(Fault::NotFound) => return Ok(new),
-            Err(why) => return Err(why),
-        }
-    }
-    Err(Fault::Exists)
+    to.finish().await
 }
 
 #[cfg(test)]

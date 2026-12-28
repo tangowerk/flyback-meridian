@@ -240,10 +240,6 @@ impl Env {
     async fn report(&self, why: String) {
         self.status(1);
         let ctx = self.ctx();
-        let left = self.port.borrow_mut().unfinished.take();
-        if let Some(path) = left {
-            let _ = ctx.remove(&path).await;
-        }
         let line = text::line(Ink::Normal, why);
         match (&self.errors, &self.sink) {
             (Errors::Null, _) => (),

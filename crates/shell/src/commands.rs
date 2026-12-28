@@ -4,6 +4,7 @@ use crate::{
     parse::{self, Word},
     script::QUICK,
     path,
+    safe::Writer,
     streams::{self, By, Files, Fixed, From, Grep, Head, Hex, Input, Sort, Tail},
     text, tools,
     work::{Ctx, Found, Out, Res, Target, Thing, pause, says},
@@ -537,6 +538,11 @@ async fn move_one(ctx: &Ctx, from: &Found, to: &str, same: bool, several: bool, 
         match may_replace(ctx, to, several, done).await? {
             May::Keep => return Ok(()),
             May::Make => (),
+            May::Replace(old) if !from.is_folder() && machine(ctx, to).await.is_none() => {
+                ctx.replace(&from.path, &old.path).await?;
+                done.files += 1;
+                return Ok(());
+            }
             May::Replace(old) => ctx.remove(&old.path).await?,
         }
     }
@@ -564,27 +570,39 @@ async fn copy_tree(ctx: &Ctx, from: &Found, to: &str, several: bool, done: &mut 
         match may_replace(ctx, &to, several, done).await? {
             May::Keep => kept += 1,
             May::Make => copy_file(ctx, &f.path, &to, false, done).await?,
-            May::Replace(old) => copy_file(ctx, &f.path, &to, old.entry.kind == Kind::Value, done).await?,
+            May::Replace(old) if old.entry.kind == Kind::Value => copy_value(ctx, &f.path, &old.path, done).await?,
+            May::Replace(old) => copy_file(ctx, &f.path, &old.path, true, done).await?,
         }
     }
     Ok(kept)
 }
 
-async fn copy_file(ctx: &Ctx, from: &str, to: &str, value: bool, done: &mut Done) -> Res<()> {
+async fn copy_value(ctx: &Ctx, from: &str, to: &str, done: &mut Done) -> Res<()> {
+    let data = ctx.read(from, 0, PIECE).await?;
+    ctx.write(to, 0, data).await?;
+    done.files += 1;
+    Ok(())
+}
+
+/// `over`: a file that is there makes way.
+async fn copy_file(ctx: &Ctx, from: &str, to: &str, over: bool, done: &mut Done) -> Res<()> {
+    let mut writer = Writer::on(ctx, to, over).await;
+    let result = copy_pieces(ctx, from, to, &mut writer, done).await;
+    if result.is_err() {
+        writer.give_up().await;
+    }
+    result
+}
+
+async fn copy_pieces(ctx: &Ctx, from: &str, to: &str, writer: &mut Writer, done: &mut Done) -> Res<()> {
     let mut at = 0;
     loop {
         let data = ctx.read(from, at, PIECE).await?;
         let len = data.len() as u64;
-        if len == 0 && at > 0 {
-            break;
-        }
-        if !value {
-            ctx.unfinished(Some(to));
-        }
-        ctx.write(to, at, data).await?;
         if len == 0 {
             break;
         }
+        writer.write(data).await.map_err(|f| says(to, &f))?;
         at += len;
         done.bytes += len;
         if done.bytes >= done.told + TELL {
@@ -592,7 +610,7 @@ async fn copy_file(ctx: &Ctx, from: &str, to: &str, value: bool, done: &mut Done
             ctx.status(format!("{}  {}", text::count(done.files, "file"), text::size(done.bytes)));
         }
     }
-    ctx.unfinished(None);
+    writer.finish().await.map_err(|f| says(to, &f))?;
     done.files += 1;
     Ok(())
 }

@@ -14,6 +14,7 @@ mod keys;
 mod page;
 mod parse;
 mod path;
+mod safe;
 mod script;
 mod sheet;
 mod ssh;
@@ -536,11 +537,14 @@ impl Shell {
             port.receiving = None;
             self.wants.push(Want::Deaf);
         }
-        if let Some(path) = port.unfinished.take() {
+        let unfinished = core::mem::take(&mut port.unfinished);
+        if !unfinished.is_empty() {
             let ctx = Ctx { port: self.port.clone(), ..Ctx::default() };
             self.tidy = Some(Box::pin(async move {
                 // Nobody is there any more to hear that it failed.
-                let _ = ctx.remove(&path).await;
+                for path in unfinished {
+                    let _ = ctx.remove(&path).await;
+                }
             }));
         }
     }
