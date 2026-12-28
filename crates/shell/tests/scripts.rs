@@ -70,6 +70,20 @@ fn loops() {
     ]);
 }
 
+/// The card isn't asked, and nothing waits longer than it has to.
+#[test]
+fn loops_are_quick() {
+    let mut d = desk();
+    let (asked, start) = (d.world.asked, d.now);
+    d.shell.text("n=0; while [ $n -lt 2000 ]; do n=$((n+1)); case $n in *9[0-8]) ;; esac; done; echo $n\n");
+    d.turn();
+    while d.shell.is_busy() {
+        d.turn();
+    }
+    assert_eq!(d.last(), "2000");
+    assert!(d.world.asked == asked && d.now - start < 600_000, "{} {}", d.world.asked - asked, d.now - start);
+}
+
 #[test]
 fn values() {
     all(&[

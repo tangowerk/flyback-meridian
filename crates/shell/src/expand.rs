@@ -223,7 +223,9 @@ fn home(letters: &mut Vec<Letter>) {
 }
 
 fn is_pattern(letters: &[Letter]) -> bool {
-    letters.iter().any(|(c, quoted)| !quoted && "*?[".contains(*c))
+    // Without its end it is only a [, as the command of that name.
+    let closed = || letters.iter().skip_while(|l| **l != ('[', false)).any(|l| *l == (']', false));
+    letters.iter().any(|(c, quoted)| !quoted && (matches!(c, '*' | '?') || *c == '[' && closed()))
 }
 
 /// Words for a command. `finds`: it looks for files by itself, and tells if there are none.
