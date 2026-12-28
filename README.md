@@ -1,7 +1,7 @@
 # luneo-beam
 
-**A bare-metal operating system for a Raspberry Pi 4 and a CRT.**\
-No Linux. No scaler. No codec. Just phosphor.
+**A high-performance, CRT-native bare-metal OS with a progressive UX.**\
+One user, one app, every cycle.
 
 luneo-beam turns a Raspberry Pi 4 into a screen in the network for a CRT TV set: pictures arrive over gigabit ethernet and leave as
 15 kHz RGB over SCART, with exactly the pixels and the refresh rate of the machine they come from. It also drives HDMI displays.
