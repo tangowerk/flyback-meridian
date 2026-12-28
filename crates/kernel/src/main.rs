@@ -24,6 +24,7 @@ mod ota;
 mod pattern;
 mod pcie;
 mod picture;
+mod play;
 mod restart;
 mod scart;
 mod sd;

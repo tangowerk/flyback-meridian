@@ -24,6 +24,8 @@ pub struct Picture {
     held: Option<Mode>,
     /// While it is, the sender can't change that.
     pub menu_open: bool,
+    /// A game has the screen: the sender is only listened to.
+    pub playing: bool,
     /// What the pages hold.
     pages: [Page; PAGES],
     stats: Stats,
@@ -74,7 +76,7 @@ impl Picture {
     pub unsafe fn new() -> Self {
         // SAFETY: the caller calls once.
         let (assembler, decoded) = unsafe { (ASSEMBLER.get(), DECODED.get()) };
-        Self { assembler, decoded, current: None, asked: None, held: None, menu_open: false, pages: [EMPTY; PAGES], stats: Stats::default() }
+        Self { assembler, decoded, current: None, asked: None, held: None, menu_open: false, playing: false, pages: [EMPTY; PAGES], stats: Stats::default() }
     }
 
     /// Counts since the last call.
@@ -165,14 +167,16 @@ impl Picture {
             Ok(Packet::Lines(fragment)) => fragment,
             Ok(Packet::SetMode(m)) if only.is_none_or(|s| s == m.session) => {
                 self.asked = Some(m.mode);
-                if self.held.is_none() || !self.menu_open {
+                if !self.playing && (self.held.is_none() || !self.menu_open) {
                     self.held = None;
                     self.set_mode(m.mode, display, audio);
                 }
                 return Some(m.session);
             }
             Ok(Packet::Audio(a)) if only.is_none_or(|s| s == a.session) => {
-                audio.push(&a);
+                if !self.playing {
+                    audio.push(&a);
+                }
                 return Some(a.session);
             }
             Ok(Packet::SetMode(_) | Packet::Audio(_) | Packet::Desk(_) | Packet::Hello) => {
@@ -189,7 +193,7 @@ impl Picture {
             return None;
         }
         let session = Some(fragment.info.session);
-        if self.held.is_some() {
+        if self.held.is_some() || self.playing {
             return session;
         }
         let Some(block) = self.assembler.push(&fragment) else { return session };

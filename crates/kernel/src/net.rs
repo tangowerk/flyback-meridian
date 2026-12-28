@@ -182,7 +182,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                 }
             }
             period_ns = vsync.period_ns;
-            if sender.is_none() {
+            if sender.is_none() && !picture.playing {
                 status.vsync(vsync.seq, &display, &mut audio, eth.link().map(|l| l.mbit), interface.ipv4_addr());
             }
         }

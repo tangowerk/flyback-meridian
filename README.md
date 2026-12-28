@@ -15,12 +15,13 @@ the kernel is all that runs.
 - **A menu on the TV set** for a wireless remote in the Pi: modes on trial, position, size, shape of the picture, test images and tones.
 - **Effects** over HDMI, drawn by the Pi's graphics chip: tube, monitor, scanlines, soft, each with controls. For the emulators to come; today the
   menu shows them with a demo picture. The shaders are compiled on a PC (`tools/shaders`), the chip needs no driver but ours.
-- **Games on the SD card** in a list on the TV set, disks of one game together. Only the list so far: the emulators are being built.
+- **Games on the SD card** in a list on the TV set, disks of one game together. A C64 (the core of [badline](https://github.com/tangowerk/badline)) plays them on the Pi
+  itself, on a CRT at its own 50.12 Hz. New: no saved states yet, no sound over HDMI, and only the first disk of a game.
 - **Updates over the network**, signed. A new kernel starts on trial; if it doesn't work, the old one comes back.
 
 **Status: early (0.1).** It runs daily with one Raspberry Pi 4, one Pi2SCART HAT and one TV set. Today it needs a sender: that is
 [luneo](https://github.com/tangowerk/luneo), a desktop for Arch Linux, for which the TV set is one more monitor and a screen for
-retro games. Emulators that run on the Pi itself are the plan.
+retro games. The first emulator on the Pi itself is a C64; more are the plan.
 
 ## What you need
 
@@ -51,6 +52,9 @@ retro games. Emulators that run on the Pi itself are the plan.
 
 Copy them to the SD card in a PC, into `games/c64` (D64, PRG, CRT; folders in it are fine). System ROMs belong into `roms/c64`; none are included. *Games* in the
 menu shows the list, OK with the menu closed opens it directly. It holds up to 32768 files in 1024 folders and says so if something was left out.
+While a game runs, the arrows with the right control key, the keypad, a remote's arrows with OK and a controller are the joystick, and a keyboard is the C64's
+(Escape: RUN/STOP, page up: RESTORE). The menu key, F12, Back on a remote or Guide on a controller stop the game and open its page: joystick port, reset, end.
+
 What isn't in the font is written in plain letters: "Müde" becomes "Muede". `Name (Disk 1 of 2).d64` and `Name (Disk 2 of 2).d64` are one entry.
 
 The image is only 64 MB, whatever the card has, so there is room for about 300 disks. For more, use the whole card: format it with **one FAT32 partition** and an MBR
@@ -105,7 +109,7 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/games` | the list of games, folders and files on the SD card |
 | `crates/usb`, `crates/update` | key reports, signed updates |
 | `crates/tool` | `beam-update` |
-| `crates/emu` | the emulators to come, behind one interface; not in the kernel yet |
+| `crates/emu` | the emulators behind one interface |
 | `crates/badline-core` | the C64 of [badline](https://github.com/tangowerk/badline) without the standard library, made by `scripts/sync-badline.sh` |
 | `crates/emu-check` | scenarios that must give the same as with the original badline (`scripts/badline-hashes.sh`) |
 

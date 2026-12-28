@@ -60,6 +60,17 @@ impl Button {
         })
     }
 
+    /// While a game runs all other keys are its own: F1 and Escape, too.
+    pub fn in_game(key: Key) -> Option<Self> {
+        match key {
+            // The menu key, F12, and Back on a remote
+            Key::Keyboard(0x65 | 0x45) | Key::Consumer(0x224) => Some(Self::Main),
+            Key::Consumer(0x41) => None,
+            Key::Consumer(_) | Key::Pad(PadKey::Main) => Self::from_key(key),
+            _ => None,
+        }
+    }
+
     /// Whether holding it down repeats it.
     pub fn repeats(self) -> bool {
         matches!(self, Self::Up | Self::Down | Self::Left | Self::Right | Self::PageUp | Self::PageDown | Self::VolumeUp | Self::VolumeDown)
@@ -75,5 +86,7 @@ mod tests {
         let keys = [PadKey::Up, PadKey::Down, PadKey::Left, PadKey::Right, PadKey::Ok, PadKey::Back, PadKey::Main];
         let wanted = [Button::Up, Button::Down, Button::Left, Button::Right, Button::Ok, Button::Back, Button::Main];
         assert_eq!(keys.map(|key| Button::from_key(Key::Pad(key))), wanted.map(Some));
+        assert_eq!(keys.map(|key| Button::in_game(Key::Pad(key))), [None, None, None, None, None, None, Some(Button::Main)]);
+        assert_eq!([0x3A, 0x29, 0x45].map(|usage| Button::in_game(Key::Keyboard(usage))), [None, None, Some(Button::Main)]);
     }
 }

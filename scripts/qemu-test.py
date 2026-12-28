@@ -626,11 +626,12 @@ GAMES = 2400
 
 
 def fill_games(card):
-    """Thousands of small files, a game on two disks with umlauts in its name, a large cartridge and a ROM."""
+    """Thousands of small files, a game on two disks with umlauts in its name, a large cartridge and ROMs that aren't."""
     make_card(card)
     noise = random.Random(5)
     big = {"games/c64/Müde Bären (Disk 1 of 2).d64": noise.randbytes(174848), "games/c64/Müde Bären (Disk 2 of 2).d64": noise.randbytes(174848),
-           "games/c64/Carts/Zebra_Crossing.crt": noise.randbytes(1 << 20), "roms/c64/kernal.rom": noise.randbytes(8192)}
+           "games/c64/Carts/Zebra_Crossing.crt": noise.randbytes(1 << 20), "roms/c64/kernal.rom": noise.randbytes(8192),
+           "roms/c64/basic.rom": noise.randbytes(8192), "roms/c64/chargen.rom": noise.randbytes(4096), "roms/c64/dos1541.rom": noise.randbytes(16384)}
     with tempfile.TemporaryDirectory() as tmp:
         for i in range(GAMES):
             path = pathlib.Path(tmp, f"games/c64/{WORDS[i % 10]}_{WORDS[i // 10 % 10]}_{i:04}.prg")
@@ -679,7 +680,7 @@ def games(big, qmp_path, wait, port):
 
     count = GAMES + 2
     press("o")
-    assert wait(f"{count} games and 1 ROMs read in", timeout=20), "list not read"
+    assert wait(f"{count} games and 4 ROMs read in", timeout=20), "list not read"
     title, rows, foot = page(f"1/{count}")
     assert title.startswith("GAMES C64") and rows[0].startswith("Amber Amber 0000") and rows[0].endswith("PRG"), (title, rows)
     press("dd>")
@@ -692,17 +693,20 @@ def games(big, qmp_path, wait, port):
     press("o")
     names = list(big)
     assert wait('play "Muede Baeren" (C64, 2 files, 349696 bytes)'), "not played"
-    for name in names[:2]:
-        assert wait("loaded 174848 bytes") and wait(f"sum {zlib.adler32(big[name]):08x}", timeout=10), f"{name} arrived wrong"
-    # From the first game up to the last one, which is in a folder.
-    press("A", "u", "@0.5")
+    assert wait(f"174848 bytes from the card, sum {zlib.adler32(big[names[0]]):08x}", timeout=15), "the disk arrived wrong"
+    assert wait("game in 384x272"), "no game"
+    # Its ROMs are noise. From the first game up to the last one, which is in a folder.
+    press("m4")
+    assert wait("mode 480p60"), "the mode before isn't back"
+    press("@0.5", "o", "A", "u", "@0.5")
     _, rows, foot = page(f"{count}/{count}")
     assert foot[:2] == ["Zebra Crossing", "in Carts"] and rows[-1].endswith("CRT"), (rows, foot)
     press("o")
     assert wait(f"sum {zlib.adler32(big[names[2]]):08x}", timeout=15), "the cartridge arrived wrong"
+    assert wait("game not started"), "noise is no cartridge"
     # The list can be read again, and Back leaves no page behind.
-    press("0")
-    assert wait(f"{count} games and 1 ROMs read in", 2, timeout=20), "not read again"
+    press("o0")
+    assert wait(f"{count} games and 4 ROMs read in", 2, timeout=20), "not read again"
     page(f"1/{count}")
     press("b", "@0.5")
     screenshot(qmp_path, "qemu-games")
@@ -715,6 +719,58 @@ def test_games():
     log = run("games", "keys", "ready", functools.partial(games, big), ("-drive", f"if=sd,format=raw,file={GAMES_CARD}"))
     assert "PANIC" not in log and "EXCEPTION" not in log
     assert GAMES_CARD.read_bytes() == before, "written to the card"
+
+
+PLAY_CARD = ROOT / "target/test-play-card.img"
+
+
+def play(qmp_path, wait, port):
+    """A program that shows what it gets, with ROMs of our own: from the card to the screen and back."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+
+    def until(what, good):
+        end = time.monotonic() + 20
+        while True:
+            screenshot(qmp_path, "qemu-play")
+            _, size, _, data = (ROOT / "target/qemu-play.ppm").read_bytes().split(b"\n", 3)
+            if good(size, data):
+                return
+            assert time.monotonic() < end, f"not on the screen: {what}, {size}"
+            time.sleep(0.2)
+
+    border = lambda size, data: data[(10 * 384 + 10) * 3:][:3] if size == b"384 272" else None
+    press("o")
+    assert wait("2 games and 3 ROMs read in"), "list not read"
+    press("Po")
+    assert wait("game in 384x272"), "no game"
+    # The border is white, with the fire button black: right control on the keyboard.
+    until("the game", lambda size, data: border(size, data) not in (None, b"\0\0\0") and len({data[i:i + 3] for i in range(0, len(data), 3)}) > 2)
+    before = (ROOT / "target/qemu-play.ppm").read_bytes()
+    # The sprite moves with the arrows.
+    press(*["=4f"] * 8)
+    until("another place", lambda size, data: (ROOT / "target/qemu-play.ppm").read_bytes() != before)
+    # Nothing but the menu's keys works outside of it.
+    press("o5")
+    press("m4")
+    assert wait("mode 480p60"), "the mode before isn't back"
+    # A disk needs one more ROM.
+    press("@0.5", "o", "D", "o")
+    assert wait("missing: roms/c64/dos1541.rom"), "nothing said"
+
+
+def test_play():
+    make_card(PLAY_CARD)
+    ours = ROOT / "crates/emu-check/c64"
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, data in {"games/c64/Probe.prg": (ours / "probe.prg").read_bytes(), "games/c64/Disk.d64": bytes(174848), "roms/c64/basic.rom": bytes(8192),
+                           "roms/c64/kernal.rom": (ours / "kernal.bin").read_bytes(), "roms/c64/chargen.rom": bytes(4096)}.items():
+            path = pathlib.Path(tmp, name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        subprocess.run(["mcopy", "-s", "-i", f"{PLAY_CARD}@@1048576", f"{tmp}/games", f"{tmp}/roms", "::"], check=True)
+    log = run("play", "keys", "ready", play, ("-drive", f"if=sd,format=raw,file={PLAY_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log
 
 
 BROKEN_CARD = ROOT / "target/test-broken-card.img"
@@ -823,7 +879,7 @@ def test_fault():
     reload_after_fault()
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_broken_card, test_remote, test_versions, test_card_key)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_broken_card, test_remote, test_versions, test_card_key)
 
 # QEMU's timing suffers when more of them run than there are processors.
 with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(TESTS), os.cpu_count() or 1)) as pool:

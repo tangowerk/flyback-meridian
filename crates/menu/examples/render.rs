@@ -1,7 +1,7 @@
 //! Writes the pages of the menu as pictures: render DIR [MODE]
 
 use luneo_beam_gpu::{demo, plain};
-use luneo_beam_menu::{Button, Facts, Menu, Settings};
+use luneo_beam_menu::{Button, Facts, Menu, Running, Settings};
 use luneo_beam_proto::{Mode, SceneNames};
 use luneo_beam_games::Library;
 use std::{io::Write, sync::Mutex};
@@ -24,14 +24,14 @@ fn main() {
         "The Extraordinarily Long Journey of the Lighthouse Keeper and the Seven Seas (1987)(Example Software) (Disk 1 of 2).d64",
         "The Extraordinarily Long Journey of the Lighthouse Keeper and the Seven Seas (1987)(Example Software) (Disk 2 of 2).d64"];
     games.fill(made.iter().map(String::as_str).chain(more));
-    let facts = Facts { games: &games, mode, tv: true, sender: true, status: "576i50 50.00 Hz, 50/s, 0 lost", details, scenes: SceneNames::new(["Games", "", "", "", "", "", "", "", ""]), locked: false };
+    let facts = Facts { games: &games, mode, tv: true, sender: true, status: "576i50 50.00 Hz, 50/s, 0 lost", details, scenes: SceneNames::new(["Games", "", "", "", "", "", "", "", ""]), locked: false, game: None };
     use Button::*;
     let pages: &[(&str, &[Button])] = &[
         ("main", &[Main, Down, Down]), ("mode", &[Main, Digit(1)]), ("trial", &[Main, Digit(1), Digit(2)]), ("position", &[Main, Digit(2), Right, Right, Up]),
         ("shape", &[Main, Digit(3), Right, Right, Right, Down, Down, Down, Down, Right, Right, Right, Right, Right, Right, Right, Right]), ("scene", &[Digit(1)]), ("card", &[Main, Digit(4)]), ("bars", &[Main, Digit(4), Ok]), ("grid", &[Main, Digit(4), Digit(3)]), ("greys", &[Main, Digit(4), Digit(4)]),
         ("lines", &[Main, Digit(4), Digit(5)]), ("motion", &[Main, Digit(4), Left, Left]), ("size", &[Main, Digit(2), Ok, Left, Down]), ("edges", &[Main, Digit(4), Left]), ("sound", &[Main, Digit(5), Digit(4)]), ("lag", &[Main, Digit(6), Ok]),
         ("details", &[Home]), ("effects", &[Main, Digit(9), Right, Down]), ("system", &[Main, Digit(8)]), ("sure", &[Main, Digit(8), Digit(3)]), ("volume", &[VolumeDown, VolumeDown]), ("status", &[Status]),
-        ("games", &[Ok, Down, Down]), ("games-long", &[Ok, Letter(b'T')]), ("games-end", &[Ok, Up]), ("games-play", &[Ok, Letter(b'M'), Ok]), ("games-none", &[Ok]), ("games-new", &[Ok]), ("games-failed", &[Ok]),
+        ("games", &[Ok, Down, Down]), ("games-long", &[Ok, Letter(b'T')]), ("games-end", &[Ok, Up]), ("games-play", &[Ok, Letter(b'M'), Ok]), ("game", &[Main, Down]), ("games-none", &[Ok]), ("games-new", &[Ok]), ("games-failed", &[Ok]),
     ];
     for (name, buttons) in pages {
         let mut other = OTHER.lock().unwrap();
@@ -42,7 +42,7 @@ fn main() {
             _ => {}
         }
         let games: &Library = if matches!(*name, "games-none" | "games-new" | "games-failed") { &other } else { &games };
-        let facts = Facts { games, ..facts };
+        let facts = Facts { games, game: (*name == "game").then_some(Running { title: "Lighthouse Keeper", swapped: false }), ..facts };
         let mut menu = Menu::new(Settings::default());
         for &b in *buttons {
             menu.key(b, true, 1_000_000, &facts);

@@ -19,6 +19,11 @@ impl Pad {
     /// The first button; all a C64 joystick has.
     pub const FIRE: Pad = Pad(16);
 
+    pub const UP_LEFT: Pad = Pad(1 | 4);
+    pub const UP_RIGHT: Pad = Pad(1 | 8);
+    pub const DOWN_LEFT: Pad = Pad(2 | 4);
+    pub const DOWN_RIGHT: Pad = Pad(2 | 8);
+
     pub fn has(self, button: Pad) -> bool {
         self.0 & button.0 != 0
     }

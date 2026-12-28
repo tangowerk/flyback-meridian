@@ -1,12 +1,13 @@
 //! The menu on the screen: keys in, settings to the card, the pages of `luneo-beam-menu` over the picture.
 
+use crate::play::{Event, Play};
 use crate::{audio::Audio, card::{self, Shelf}, display::Display, picture::Picture, println, restart, scart, time};
 use crate::v3d::{Gpu, Progress};
 use core::cell::Cell;
 use core::fmt::Write;
-use luneo_beam_games::GameId;
 use luneo_beam_gpu::{demo, plain};
-use luneo_beam_menu::{Action, Button, Facts, Menu, Settings, Text, View};
+use luneo_beam_games::Name;
+use luneo_beam_menu::{Action, Button, Facts, Menu, Running, Settings, Text, View};
 use luneo_beam_proto::{Desk, KeptNames, Mode, Remote, dither};
 use luneo_beam_usb::{Key, Look, Pad, Players, Typed};
 
@@ -26,6 +27,8 @@ pub struct Keys {
     players: Cell<Players>,
     typed: Cell<Typed>,
     device: Cell<Option<(u16, u16)>>,
+    /// The keys belong to a game, but for a few.
+    game: Cell<bool>,
     #[cfg(feature = "test-keys")]
     points: Cell<bool>,
 }
@@ -33,18 +36,27 @@ pub struct Keys {
 impl Keys {
     pub const fn new() -> Self {
         Self {
-            waiting: Cell::new([None; WAITING]), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None),
+            waiting: Cell::new([None; WAITING]), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None), game: Cell::new(false),
             #[cfg(feature = "test-keys")]
             points: Cell::new(false),
         }
     }
 
     pub fn push(&self, key: Key, down: bool) {
-        if let Key::Keyboard(usage) = key {
+        // A remote's OK is the fire button next to its arrows, which are a keyboard's.
+        const RIGHT_CONTROL: u8 = 0xE4;
+        let typed = match key {
+            Key::Keyboard(usage) => Some(usage),
+            Key::Consumer(0x41) | Key::Button(0) => Some(RIGHT_CONTROL),
+            _ => None,
+        };
+        if let Some(usage) = typed {
             change(&self.typed, |typed| typed.push(usage, down));
         }
-        let Some(button) = Button::from_key(key) else {
-            if down && !matches!(key, Key::Keyboard(_)) {
+        // What the menu has seen going down it must see going up.
+        let game = self.game.get() && down;
+        let Some(button) = (if game { Button::in_game(key) } else { Button::from_key(key) }) else {
+            if down && !game && !matches!(key, Key::Keyboard(_)) {
                 println!("no use for the key {key}");
             }
             return;
@@ -66,19 +78,16 @@ impl Keys {
 
     /// Calls `tell` for every key of the keyboards that went down (true) or up since the last call, by its usage in the HID tables.
     /// The menu gets its keys all the same.
-    #[allow(dead_code)] // for the emulators
     pub fn typed(&self, tell: impl FnMut(u8, bool)) {
         change(&self.typed, |typed| typed.take(tell));
     }
 
     /// Call before the first `typed`: what was typed before is not meant for it.
-    #[allow(dead_code)] // for the emulators
     pub fn forget_typed(&self) {
         change(&self.typed, Typed::forget);
     }
 
     /// What controller 0 or 1 is doing, with every button pressed since the last call. None: not plugged in. Only one may ask.
-    #[allow(dead_code)] // for the emulators
     pub fn pad(&self, player: usize) -> Option<Look> {
         change(&self.players, |players| players.look(player))
     }
@@ -142,6 +151,7 @@ struct Drawing {
 
 pub struct Osd {
     menu: Menu,
+    play: Play,
     gpu: Gpu,
     /// The page being drawn.
     drawing: Option<Drawing>,
@@ -167,7 +177,7 @@ impl Osd {
         display.set_places(settings);
         let tv = scart::present() || !display.has_hardware();
         Self {
-            menu: Menu::new(settings), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false,
+            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false,
             #[cfg(feature = "test-keys")]
             watch: scart::Watch::new(),
         }
@@ -205,8 +215,11 @@ impl Osd {
     #[expect(clippy::too_many_arguments, reason = "all of them belong to the main loop")]
     pub fn poll(&mut self, keys: &Keys, report: &Report, sender: bool, display: &mut Display, picture: &mut Picture, audio: &mut Audio, shelf: &mut Shelf) {
         shelf.poll();
-        let shelf = &*shelf;
         let now = time::micros();
+        self.play(keys, sender, display, picture, audio, shelf);
+        let shelf = &*shelf;
+        let (title, swapped) = (Name::new(self.play.title().unwrap_or("")), self.play.swapped());
+        let game = self.play.title().map(|_| Running { title: title.as_str(), swapped });
         #[cfg(feature = "test-keys")]
         if display.has_hardware() {
             self.watch.poll(display.period_ns() * 2 / 1000, display.count());
@@ -222,6 +235,7 @@ impl Osd {
             scenes: scenes.names(),
             locked: self.locked,
             games: shelf.library(),
+            game,
         };
         let was_open = self.menu.is_open();
         for (button, down) in keys.take().into_iter().flatten() {
@@ -236,7 +250,7 @@ impl Osd {
         }
         self.act(action, display, picture, audio, shelf);
         facts.mode = display.mode();
-        if was_open && !self.menu.is_open() && sender {
+        if was_open && !self.menu.is_open() && sender && !picture.playing {
             picture.release(display, audio);
             facts.mode = display.mode();
         }
@@ -285,7 +299,13 @@ impl Osd {
             Action::Sound(tone) => audio.tone(tone),
             Action::Restart => restart::restart(),
             Action::ReadGames => shelf.read(),
-            Action::Play(game) => play(shelf, game),
+            Action::Play(game) => {
+                self.menu.tell(format_args!("Loading ..."), time::micros());
+                self.play.start(game);
+            }
+            Action::ResetGame => self.play.reset(),
+            Action::EndGame => self.play.end(),
+            Action::SwapPorts => self.play.swap_ports(),
             Action::PreviousKernel => match card::previous().and_then(|()| restart::request_trial().map_err(card::Error::Restart)) {
                 Ok(()) => restart::restart(),
                 Err(e) => {
@@ -293,6 +313,26 @@ impl Osd {
                     self.menu.failed(time::micros());
                 }
             },
+        }
+    }
+
+    fn play(&mut self, keys: &Keys, sender: bool, display: &mut Display, picture: &mut Picture, audio: &mut Audio, shelf: &mut Shelf) {
+        let (paused, look) = (self.menu.is_open(), self.menu.settings.look());
+        let mode = display.mode();
+        let event = self.play.poll(paused, self.tv, look, keys, &mut self.gpu, shelf, display, picture, audio);
+        if display.mode() != mode {
+            self.gone();
+        }
+        match event {
+            Some(Event::Failed(why)) => self.menu.tell(format_args!("{why}"), time::micros()),
+            Some(Event::Started) => self.menu.hush(),
+            Some(Event::Ended) if sender => picture.release(display, audio),
+            _ => {}
+        }
+        let playing = picture.playing && !paused;
+        keys.game.set(playing);
+        if playing {
+            self.sound();
         }
     }
 
@@ -377,14 +417,6 @@ impl Osd {
     }
 }
 
-/// There is no emulator yet.
-fn play(shelf: &Shelf, id: GameId) {
-    let Some(game) = shelf.library().game(id) else { return };
-    println!("play {:?} ({}, {} files, {} bytes)", game.title, game.system.name(), game.disks, shelf.library().disks(id).map(|d| d.stored.size).sum::<u32>());
-    #[cfg(feature = "test-keys")]
-    shelf.try_loading(id);
-}
-
 /// A page for the diagnostics, line by line.
 pub fn line(report: &mut Report, name: &str, value: core::fmt::Arguments) {
     // Never fails: what doesn't fit is cut off.
@@ -394,6 +426,12 @@ pub fn line(report: &mut Report, name: &str, value: core::fmt::Arguments) {
 /// Takes "LB-KEY" and a letter as a key pressed and let go. True if it was one.
 #[cfg(feature = "test-keys")]
 pub fn test_key(keys: &Keys, data: &[u8]) -> bool {
+    // A key of the keyboard, by its usage
+    if let Some(&[usage]) = data.strip_prefix(b"LB-KEY=") {
+        keys.push(Key::Keyboard(usage), true);
+        keys.push(Key::Keyboard(usage), false);
+        return true;
+    }
     let Some(&[letter]) = data.strip_prefix(b"LB-KEY") else { return false };
     let button = match letter {
         b'u' => Button::Up,

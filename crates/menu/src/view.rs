@@ -19,7 +19,7 @@ pub const MARKED: u32 = 0xF046_2D0A;
 pub const LINE: u32 = 0xFF6E_5028;
 
 /// Text of limited length: what doesn't fit is cut off.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Text<const N: usize> {
     data: [u8; N],
     len: usize,

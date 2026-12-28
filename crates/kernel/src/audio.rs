@@ -87,6 +87,8 @@ pub struct Audio {
     played: u64,
     written: u64,
     last_poll: u64,
+    /// Position of the next sample of a game.
+    game: u32,
 }
 
 impl Audio {
@@ -118,11 +120,38 @@ impl Audio {
             played: 0,
             written: RING as u64,
             last_poll,
+            game: 0,
         }
     }
 
     pub fn push(&mut self, packet: &proto::Audio) {
         self.buffer.push(packet.position, packet.lead, packet.data);
+    }
+
+    /// The next samples of a game that runs here, played after `lead` samples at first. If the reserve grows or shrinks, one
+    /// sample less or more in a picture brings it back, which nobody hears.
+    pub fn play(&mut self, samples: &[Sample], lead: u16) {
+        const SLACK: i32 = 200;
+        let (Some(&first), off) = (samples.first(), self.buffer.position().map_or(0, |p| self.game.wrapping_sub(p) as i32 - lead as i32)) else { return };
+        let (again, samples) = match off {
+            _ if off < -SLACK => (Some(first), samples),
+            _ if off > SLACK => (None, &samples[1..]),
+            _ => (None, samples),
+        };
+        let mut bytes = [[0; 4]; 128];
+        for piece in again.as_slice().chunks(128).chain(samples.chunks(128)) {
+            for (to, [l, r]) in bytes.iter_mut().zip(piece) {
+                let ([a, b], [c, d]) = (l.to_le_bytes(), r.to_le_bytes());
+                *to = [a, b, c, d];
+            }
+            self.buffer.push(self.game, lead, bytes[..piece.len()].as_flattened());
+            self.game = self.game.wrapping_add(piece.len() as u32);
+        }
+    }
+
+    /// Samples of the game that wait for their turn.
+    pub fn reserve(&self) -> i32 {
+        self.buffer.position().map_or(0, |p| self.game.wrapping_sub(p) as i32)
     }
 
     /// The own music, from the beginning each time.

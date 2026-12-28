@@ -11,6 +11,7 @@ publish = false
 [dependencies]
 embedded-sdmmc = { version = "0.10.0", default-features = false }
 linked_list_allocator = "0.10.6"
+luneo-beam-emu = { path = "../emu" }
 luneo-beam-games = { path = "../games" }
 luneo-beam-gpu = { path = "../gpu" }
 luneo-beam-intro = { path = "../intro" }

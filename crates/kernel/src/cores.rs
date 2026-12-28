@@ -123,6 +123,11 @@ pub fn start() -> bool {
     works
 }
 
+/// Whether core 1 does what `run` says.
+pub fn works() -> bool {
+    STATE.load(Ordering::Relaxed) == ON
+}
+
 /// Whether core 1 still has something to do.
 pub fn busy() -> bool {
     WORK.load(Ordering::Acquire) != IDLE

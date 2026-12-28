@@ -3,7 +3,7 @@
 use crate::games::List;
 use crate::view::{ACCENT, DIM, LETTER, LIGHT, LINE, MARKED, PANEL, Text, View, WHITE};
 use crate::{Button, Image, Settings, Tone};
-use luneo_beam_games::{GameId, Library, State, System};
+use luneo_beam_games::{GameId, Library, State};
 use luneo_beam_gpu::{Control, Effect};
 use luneo_beam_proto::{Mode, Place, Remote, SceneNames, Shape};
 
@@ -13,6 +13,7 @@ const TRIAL_US: u64 = 15_000_000;
 const IDLE_US: u64 = 60_000_000;
 const NOTE_US: u64 = 2_500_000;
 const STATUS_US: u64 = 5_000_000;
+const MESSAGE_US: u64 = 5_000_000;
 /// Held keys: the first repeat, then the others.
 const REPEAT_US: (u64, u64) = (400_000, 80_000);
 /// After the last change, so that not every step is written to the card.
@@ -45,6 +46,19 @@ pub enum Action {
     Play(GameId),
     /// Read the list of games from the card, from the beginning.
     ReadGames,
+    /// The running game from the beginning.
+    ResetGame,
+    EndGame,
+    /// The first player's joystick into the other port.
+    SwapPorts,
+}
+
+/// A game that runs, or stands still while the menu is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Running<'a> {
+    pub title: &'a str,
+    /// The first player has control port 1; most games want 2.
+    pub swapped: bool,
 }
 
 /// What the kernel knows.
@@ -61,6 +75,7 @@ pub struct Facts<'a> {
     pub scenes: SceneNames<'a>,
     pub locked: bool,
     pub games: &'a Library,
+    pub game: Option<Running<'a>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,6 +84,8 @@ enum Page {
     Main,
     /// Opened over the picture, without the main page before it.
     Games { alone: bool },
+    /// Of the running game.
+    Game,
     Mode,
     Trial { mode: Mode, until: u64 },
     /// With the image for it, or over the running picture.
@@ -101,7 +118,7 @@ enum Note {
     /// Not further in this direction.
     Limit,
     Scene(u8),
-    NoEmulator(System),
+    Message(Text<44>),
 }
 
 #[derive(Clone, Copy)]
@@ -131,6 +148,7 @@ const MAIN: [(Entry, &str); 10] = [
     (Entry::System, "System"),
     (Entry::Effects, "Effects"),
 ];
+const GAME: [&str; 6] = ["Continue", "Joystick", "Reset", "End game", "Other game", "Main menu"];
 const SHAPES: [&str; 8] = ["Left", "Right", "Top", "Bottom", "Pincushion", "Trapezoid", "Slant", "Bow"];
 const TONES: [(Tone, &str); 4] =
     [(Tone::Left, "Left"), (Tone::Right, "Right"), (Tone::Both, "Both"), (Tone::Sweep, "Sweep 40-15000 Hz")];
@@ -159,6 +177,8 @@ pub struct Menu {
     shaped: u64,
     /// The scene last called, and how many were.
     scene: (u8, u8),
+    /// Of the running game: there is a sender, and that was said.
+    told_sender: bool,
 }
 
 /// Taps against a mark that arrives every `BEAT_US`.
@@ -180,7 +200,7 @@ impl Menu {
     pub fn new(settings: Settings) -> Self {
         Self {
             settings, muted: false, page: Page::Closed, row: 0, main_row: 0, games: List::default(), repeated: false, image: 0, tone: None, note: None, held: None,
-            last_key: 0, changed: None, lag: Lag::default(), told: None, shaped: 0, scene: (0, 0),
+            last_key: 0, changed: None, lag: Lag::default(), told: None, shaped: 0, scene: (0, 0), told_sender: false,
         }
     }
 
@@ -239,6 +259,19 @@ impl Menu {
         self.note = Some((Note::Failed, now + NOTE_US));
     }
 
+    /// Says something for a moment, in up to 44 letters.
+    pub fn tell(&mut self, message: core::fmt::Arguments, now: u64) {
+        let mut text = Text::new();
+        // Never fails: what doesn't fit is cut off.
+        let _ = core::fmt::write(&mut text, message);
+        self.note = Some((Note::Message(text), now + MESSAGE_US));
+    }
+
+    /// What was said is over.
+    pub fn hush(&mut self) {
+        self.note = None;
+    }
+
     /// A key went down or up.
     pub fn key(&mut self, button: Button, down: bool, now: u64, facts: &Facts) -> Option<Action> {
         if !down {
@@ -252,6 +285,11 @@ impl Menu {
     /// Call often: what time alone brings.
     pub fn tick(&mut self, now: u64, facts: &Facts) -> Option<Action> {
         self.note.take_if(|(_, until)| now >= *until);
+        let sender = facts.game.is_some() && facts.sender;
+        if sender && !self.told_sender {
+            self.tell(format_args!("The PC sends: End game shows it"), now);
+        }
+        self.told_sender = sender;
         if let Page::Position { size: true, .. } = self.page {
             self.held = None; // every step is a new signal
         }
@@ -265,7 +303,7 @@ impl Menu {
         match self.page {
             Page::Trial { until, .. } if now >= until => self.leave_trial(facts),
             Page::Position { trial: Some(Trial { until, .. }), .. } if now >= until => self.leave_size(now),
-            Page::Main | Page::Games { .. } | Page::Mode | Page::System | Page::Sure { .. } if now >= self.last_key + IDLE_US => {
+            Page::Main | Page::Games { .. } | Page::Game | Page::Mode | Page::System | Page::Sure { .. } if now >= self.last_key + IDLE_US => {
                 self.page = Page::Closed;
                 None
             }
@@ -342,6 +380,8 @@ impl Menu {
                 let action = self.stop(now);
                 if self.is_open() {
                     self.page = Page::Closed;
+                } else if facts.game.is_some() {
+                    self.open(Page::Game, 0);
                 } else {
                     self.main_row = 0;
                     self.main();
@@ -357,6 +397,8 @@ impl Menu {
             _ => {}
         }
         match self.page {
+            // The keys are the game's.
+            Page::Closed if facts.game.is_some() => None,
             Page::Closed if button == Button::Ok => self.games_page(true, facts),
             Page::Closed => {
                 if let Button::Digit(n @ 1..) = button {
@@ -381,7 +423,7 @@ impl Menu {
             Page::Games { alone } => match button {
                 Button::Ok => {
                     let game = facts.games.game(self.games.marked(facts.games)?)?;
-                    self.note = Some((Note::NoEmulator(game.system), now + NOTE_US));
+                    self.page = Page::Closed;
                     Some(Action::Play(game.id))
                 }
                 Button::Digit(0) => Some(Action::ReadGames),
@@ -396,6 +438,28 @@ impl Menu {
                 _ => {
                     self.games.key(button, self.repeated, (facts.mode.width(), facts.mode.height()), facts.games);
                     None
+                }
+            },
+            Page::Game if facts.game.is_none() => {
+                self.main();
+                None
+            }
+            Page::Game => match self.choose(button, GAME.len())? {
+                Pick::Row(1) | Pick::Side(_) if self.row == 1 => Some(Action::SwapPorts),
+                Pick::Row(4) => self.games_page(true, facts),
+                Pick::Row(5) => {
+                    self.main_row = 0;
+                    self.main();
+                    None
+                }
+                Pick::Side(_) => None,
+                pick => {
+                    self.page = Page::Closed;
+                    match pick {
+                        Pick::Row(2) => Some(Action::ResetGame),
+                        Pick::Row(3) => Some(Action::EndGame),
+                        _ => None,
+                    }
                 }
             },
             Page::Mode => match self.choose(button, modes(facts).count())? {
@@ -712,6 +776,21 @@ impl Menu {
                 }
             }
             Page::Games { .. } => self.games.view(&mut v, facts.games),
+            Page::Game => {
+                let title = facts.game.map_or("", |g| g.title);
+                let mut short = Text::<21>::new();
+                let _ = core::fmt::write(&mut short, format_args!("{title}"));
+                let short = short.bytes().utf8_chunks().next().map_or("", |c| c.valid());
+                let mut p = Panel::new(&mut v, short, GAME.len(), "OK select  Back game");
+                for (i, name) in GAME.iter().enumerate() {
+                    let y = p.row(i, i == self.row, name);
+                    match i {
+                        1 => p.value(y, format_args!("Port {}", if facts.game.is_some_and(|g| g.swapped) { 1 } else { 2 })),
+                        3 if facts.sender => p.value(y, format_args!("to the PC")),
+                        _ => {}
+                    }
+                }
+            }
             Page::Mode => {
                 let hint = if facts.sender { "Closing: PC's mode back" } else { "OK try    Back" };
                 let mut p = Panel::new(&mut v, "MODE", modes(facts).count(), hint);
@@ -933,7 +1012,7 @@ impl Menu {
                 "" => core::fmt::write(&mut text, format_args!("Scene {n} isn't set")),
                 name => core::fmt::write(&mut text, format_args!("{n} {name}")),
             },
-            Note::NoEmulator(system) => core::fmt::write(&mut text, format_args!("No emulator for {} yet", system.name())),
+            Note::Message(message) => core::fmt::write(&mut text, format_args!("{}", core::str::from_utf8(message.bytes()).unwrap_or(""))),
             Note::Limit => core::fmt::write(&mut text, format_args!("No further")),
             Note::Failed => core::fmt::write(&mut text, format_args!("That didn't work")),
         };
@@ -1043,7 +1122,7 @@ mod tests {
             let names: Vec<_> = (0..90).map(|i| format!("Game {i:02}, a title longer than any screen is wide, and then some.prg")).collect();
             library(names.iter().map(String::as_str).chain(["Boxes (Disk 1 of 2).d64", "Boxes (Disk 2 of 2).d64"]))
         });
-        Facts { games: *GAMES, mode: Mode::from_name(mode).unwrap(), tv: true, sender: false, status: "480i60", details: "Mode\t480i60\nUp\t1 s", scenes: SceneNames::new(["", "", "Games", "", "", "", "", "", ""]), locked: false }
+        Facts { games: *GAMES, mode: Mode::from_name(mode).unwrap(), tv: true, sender: false, status: "480i60", details: "Mode\t480i60\nUp\t1 s", scenes: SceneNames::new(["", "", "Games", "", "", "", "", "", ""]), locked: false, game: None }
     }
 
     fn menu() -> Menu {
@@ -1276,13 +1355,12 @@ mod tests {
         let play = |place: usize| Some(Action::Play(f.games.get(place).unwrap().id));
         assert_eq!(press(&mut m, S, &f, &[Main, Digit(0), Ok]), play(0));
         assert_eq!((f.games.get(0).unwrap().title, f.games.get(0).unwrap().disks), ("Boxes", 2));
-        assert_eq!(press(&mut m, S, &f, &[Down, Letter(b'G'), Ok]), play(2));
-        // Back on the main page, where the mark is still on the games; the list remembers its own.
-        assert_eq!(press(&mut m, S, &f, &[Back, Ok, Ok]), play(2));
-        press(&mut m, S, &f, &[Back, Back]);
         assert!(!m.is_open());
+        assert_eq!(press(&mut m, S, &f, &[Ok, Down, Letter(b'G'), Ok]), play(2));
+        // Back on the main page, where the mark is still on the games; the list remembers its own.
+        assert_eq!(press(&mut m, S, &f, &[Main, Digit(0), Back, Ok, Ok]), play(2));
         assert_eq!(press(&mut m, S, &f, &[Ok, Up, Ok]), play(1));
-        press(&mut m, S, &f, &[Back]);
+        press(&mut m, S, &f, &[Ok, Back]);
         assert!(!m.is_open());
         assert_eq!(press(&mut m, S, &f, &[Ok, Digit(0)]), Some(Action::ReadGames));
         // Held keys stop at the end of the list.
@@ -1299,6 +1377,35 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_running_game_has_a_page_of_its_own() {
+        let (mut m, mut f) = (menu(), facts("480i60"));
+        f.game = Some(Running { title: "Bärenmühle and a very long name", swapped: false });
+        // The keys belong to the game, but for the menu's.
+        assert_eq!(press(&mut m, S, &f, &[Ok, Down, Digit(3), Back]), None);
+        assert!(!m.is_open());
+        for (keys, action, open) in [
+            (&[Main, Ok][..], None, false), (&[Main, Back], None, false), (&[Main, Down, Right], Some(Action::SwapPorts), true), (&[Main, Digit(2)], Some(Action::SwapPorts), true),
+            (&[Main, Digit(3)], Some(Action::ResetGame), false), (&[Main, Digit(4)], Some(Action::EndGame), false), (&[Main, Digit(5), Down], None, true), (&[Main, Digit(6), Digit(8)], None, true),
+        ] {
+            let mut m = menu();
+            assert_eq!((press(&mut m, S, &f, keys), m.is_open()), (action, open), "{keys:?}");
+        }
+        assert!(!m.view((384, 272), S, 0, &f).is_empty() || !m.is_open());
+        // A sender is mentioned once.
+        assert!(m.note.is_none());
+        f.sender = true;
+        m.tick(S, &f);
+        assert!(m.note.is_some());
+        m.tick(9 * S, &f);
+        assert!(m.note.is_none());
+        // Ended while its page is open.
+        press(&mut m, 9 * S, &f, &[Main]);
+        f.game = None;
+        assert_eq!(press(&mut m, 9 * S, &f, &[Ok]), None);
+        assert_eq!(m.page, Page::Main);
+    }
+
     /// Any keys on any page in any mode: nothing panics, and all fits on the screen.
     #[test]
     fn random_keys() {
@@ -1309,6 +1416,7 @@ mod tests {
             let r = (seed >> 8) as usize;
             let mut f = facts(Mode::PRESETS[r % 13].0);
             f.tv = !r.is_multiple_of(7);
+            f.game = (i / 100 % 2 == 1).then_some(Running { title: "Größenwahn, Größenwahn!", swapped: i % 200 > 150 });
             now += (r % 3_000_000) as u64;
             m.key(all[r / 13 % all.len()], !r.is_multiple_of(5), now, &f);
             m.tick(now, &f);
