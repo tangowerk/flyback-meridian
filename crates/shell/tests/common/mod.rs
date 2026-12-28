@@ -32,6 +32,7 @@ pub struct Fake {
     waits: Option<(String, u64)>,
     random: u64,
     pub receives: bool,
+    pub door: Door,
     /// Path and end of the last writing.
     written: Option<(String, u64)>,
 }
@@ -64,6 +65,7 @@ impl Fake {
             waits: None,
             random: 7,
             receives: false,
+            door: Door { ready: true, address: Some("192.0.2.17".into()), host: Some("SHA256:device".into()), ..Door::default() },
             written: None,
         }
     }
@@ -289,6 +291,16 @@ impl World for Fake {
 
     fn guest_picture(&self) -> Option<Arc<Picture>> {
         self.guest.as_ref().map(|g| picture(g.title.len() as u32))
+    }
+
+    fn freeze(&mut self) -> Result<(), Fault> {
+        let guest = self.guest.as_mut().ok_or(Fault::NoGuest)?;
+        (guest.frozen, self.on_screen) = (true, false);
+        Ok(())
+    }
+
+    fn door(&mut self) -> &mut Door {
+        &mut self.door
     }
 
     fn go_on(&mut self) -> Result<(), Fault> {

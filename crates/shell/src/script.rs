@@ -104,6 +104,8 @@ enum Errors {
     Null,
     File(String),
     Out,
+    /// The screen, and back to where the line came from.
+    Elsewhere,
 }
 
 type Pipe = Rc<RefCell<VecDeque<Batch>>>;
@@ -148,6 +150,51 @@ pub async fn line(ctx: Ctx, state: Rc<RefCell<State>>, line: String) -> Res<()> 
     }
     let env = Env { port: ctx.port, columns: ctx.columns, state, sink: None, input: None, errors: Errors::Screen, apart: false, talks, asked: false, depth: 0 };
     run(env, Rc::new(list)).await;
+    Ok(())
+}
+
+/// Bytes that may wait for whoever asked from elsewhere.
+const MOST_HEARD: usize = 32 << 10;
+/// Lines of it on the screen.
+const MOST_SHOWN: usize = 200;
+
+/// A line from elsewhere: it changes nothing for the prompt, asks nobody, and its words go back as text. The screen shows them, too.
+pub async fn elsewhere(ctx: Ctx, state: Rc<RefCell<State>>, line: String) -> Res<()> {
+    let list = Rc::new(syntax::parse(&line, true)?);
+    let state = {
+        let s = state.borrow();
+        Rc::new(RefCell::new(State { folder: ctx.folder.clone(), sure: true, fatal: false, steps: 0, status: 0, locals: Vec::new(), ..s.clone() }))
+    };
+    let env = Env { port: ctx.port.clone(), columns: ctx.columns, state: state.clone(), sink: None, input: None, errors: Errors::Elsewhere, apart: true, talks: false, asked: false, depth: 0 };
+    let mut running = Running::new(env, |env| run(env, list));
+    // Bytes may end within a line.
+    let (mut begun, mut shown) = (String::new(), 0);
+    let mut show = |text: &str, end: bool| {
+        begun += text;
+        let all = core::mem::take(&mut begun);
+        let mut lines: Vec<&str> = all.split('\n').collect();
+        let rest = lines.pop().unwrap_or_default();
+        if end && !rest.is_empty() { lines.push(rest) } else { begun += rest }
+        for line in lines {
+            shown += 1;
+            match shown {
+                ..=MOST_SHOWN => ctx.out(Out::Lines(vec![text::clean(text::line(Ink::Normal, line))])),
+                _ if shown == MOST_SHOWN + 1 => ctx.out(Out::Lines(vec![text::line(Ink::Dim, "and more")])),
+                _ => (),
+            }
+        }
+    };
+    while let Some(batch) = running.next().await? {
+        let bytes = match batch {
+            Batch::Bytes(b) => b,
+            Batch::Things(t) => t.iter().flat_map(|t| (t.text() + "\n").into_bytes()).collect(),
+        };
+        show(&text::decode(&bytes), false);
+        poll_fn(|_| if ctx.port.borrow().heard.out.len() < MOST_HEARD { Poll::Ready(()) } else { Poll::Pending }).await;
+        ctx.port.borrow_mut().heard.out.extend(bytes);
+    }
+    show("", true);
+    ctx.code(state.borrow().status);
     Ok(())
 }
 
@@ -205,6 +252,10 @@ impl Env {
                 self.port.borrow_mut().reads = reads;
             }
             (Errors::Out, Some(pipe)) => pump(pipe, Fixed::row(line)).await.unwrap_or(()),
+            (Errors::Elsewhere, _) => {
+                self.port.borrow_mut().heard.errors.extend((text::flat(&line) + "\n").bytes());
+                ctx.out(Out::Lines(vec![line]));
+            }
             _ => ctx.out(Out::Lines(vec![line])),
         }
     }
@@ -213,6 +264,17 @@ impl Env {
     async fn deliver(&self, input: Input, nothing: &str) -> Res<()> {
         match &self.sink {
             Some(pipe) => pump(pipe, input).await,
+            None if matches!(self.errors, Errors::Elsewhere) => {
+                let mut lines = Lines::on(input);
+                while let Some(Batch::Things(things)) = lines.next().await? {
+                    for t in things {
+                        let line = t.text();
+                        self.port.borrow_mut().heard.errors.extend(format!("{line}\n").bytes());
+                        self.ctx().out(Out::Lines(vec![text::clean(text::line(Ink::Normal, line))]));
+                    }
+                }
+                Ok(())
+            }
             None => streams::show(&self.ctx(), input, if self.talks { nothing } else { "" }).await,
         }
     }
@@ -455,7 +517,7 @@ async fn ways(env: &mut Env, all: &[Redirect]) -> Res<Ways> {
             }
             Redirect::ErrorToOut => env.errors = Errors::Out,
             Redirect::OutToError => match env.errors.clone() {
-                Errors::Screen => env.sink = None,
+                Errors::Screen | Errors::Elsewhere => env.sink = None,
                 Errors::Null => ways.out = Some((NULL.into(), false)),
                 Errors::File(name) => ways.out = Some((name, true)),
                 Errors::Out => (),

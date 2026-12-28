@@ -32,9 +32,11 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("mkdir", "mkdir [-p] folder ...", "make a folder"),
     ("df", "df [folder]", "how much room is left"),
     ("run", "run game", "start a game or a state"),
+    ("freeze", "freeze", "stop the running game for a while"),
     ("go", "go", "go on with a frozen game"),
     ("stop", "stop", "end a game, keep its state"),
     ("receive", "receive", "show the picture of a PC in the network"),
+    ("ssh", "ssh [pair|on|off|forget number]", "let PCs in over the network"),
     ("set", "set [name [value]]", "volume and the like"),
     ("date", "date [+%Y-%m-%d]", "what time it is"),
     ("seq", "seq [first [step]] last", "numbers, one a line"),
@@ -254,6 +256,12 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             Ok(say(format!("{} free of {}", text::size(free), text::size(all))))
         }
         "run" => start(ctx, args, input).await,
+        "freeze" => {
+            args.at_most(0)?;
+            let frozen = ctx.now(|w| w.freeze()).await;
+            frozen.map(|()| none()).map_err(|_| "freeze: no game is running".into())
+        }
+        "ssh" => crate::ssh::ssh(ctx, &args.texts()).await,
         "go" => {
             args.at_most(0)?;
             ctx.port.borrow_mut().leaving = true;

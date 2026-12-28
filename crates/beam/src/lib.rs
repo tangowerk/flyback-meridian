@@ -4,8 +4,10 @@
 #![no_std]
 extern crate alloc;
 
+mod door;
 mod transcript;
 mod world;
 
+pub use door::*;
 pub use transcript::*;
 pub use world::*;

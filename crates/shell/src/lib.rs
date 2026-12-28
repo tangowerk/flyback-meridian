@@ -16,6 +16,7 @@ mod parse;
 mod path;
 mod script;
 mod sheet;
+mod ssh;
 mod streams;
 mod syntax;
 mod text;
@@ -41,11 +42,12 @@ use core::{
     task::{Context, Poll, Waker},
 };
 use edit::Editor;
-use keys::{Held, Key, Keyboard};
+use keys::{Held, Keyboard};
 use luneo_beam_home::{Entry, Guest, Ink, Kind, Part, Picture, Place, Transcript, World};
 use work::{Ctx, Port, Res, Target};
 
-pub use keys::{Button, Layout};
+pub use keys::{Button, Key, Layout};
+pub use work::Heard;
 
 type Flow<T> = Pin<Box<dyn Future<Output = T>>>;
 
@@ -55,6 +57,7 @@ struct Job {
     flow: Flow<Res<()>>,
     /// Somebody chose their way here: the focus goes on into the answer.
     lead: bool,
+    elsewhere: bool,
 }
 
 /// A line that waits for the one before it.
@@ -63,17 +66,23 @@ struct Waiting {
     /// The thing that was chosen for it.
     origin: Option<(u32, Place)>,
     lead: bool,
+    /// It came from elsewhere, see `exec`.
+    elsewhere: bool,
 }
 
 /// What can only be done once the `World` is there.
 enum Want {
     /// No more pictures from the network.
     Deaf,
+    /// Nobody may ask to be let in any more.
+    Shut,
     Go,
     Set(String, i32),
 }
 
 const MOST_WAITING: usize = 8;
+/// How a line went that somebody ended, as elsewhere with Ctrl+C.
+const STOPPED: i32 = 130;
 /// Lines for a key.
 const PAGE: usize = 10;
 
@@ -121,6 +130,8 @@ pub struct Shell {
     greeted: bool,
     /// The last thing anybody did was to go back.
     went_back: bool,
+    /// Somebody works here from elsewhere: it goes on while a game is in front.
+    apart: bool,
 }
 
 impl Shell {
@@ -153,6 +164,7 @@ impl Shell {
             fresh: true,
             greeted: false,
             went_back: false,
+            apart: false,
         };
         shell.sync();
         shell
@@ -215,6 +227,44 @@ impl Shell {
             self.keyboard.hold(Held::Button(button));
         }
         self.push(button);
+    }
+
+    /// A key of a terminal, with what is held besides it.
+    pub fn press_key(&mut self, key: Key, shift: bool, ctrl: bool) {
+        let held = self.keyboard.pretend(shift, ctrl);
+        self.press(key);
+        self.keyboard.put_back(held);
+    }
+
+    /// Whether somebody works here who doesn't need the screen: then commands also run while a game has it.
+    pub fn set_apart(&mut self, apart: bool) {
+        self.apart = apart;
+    }
+
+    /// Runs a line for somebody elsewhere, after those that wait. `hear` tells what it says; one at a time. False: not now.
+    pub fn exec(&mut self, line: &str) -> bool {
+        let elsewhere = |w: &Waiting| w.elsewhere;
+        if self.transcript().starting || self.is_writing() || self.waiting.len() >= MOST_WAITING || self.job.as_ref().is_some_and(|j| j.elsewhere) || self.waiting.iter().any(elsewhere) {
+            return false;
+        }
+        self.port.borrow_mut().heard = Heard::default();
+        self.touched();
+        self.waiting.push_back(Waiting { line: line.trim().into(), origin: None, lead: false, elsewhere: true });
+        true
+    }
+
+    /// What the line of `exec` said since the last call.
+    pub fn hear(&mut self) -> Heard {
+        core::mem::take(&mut self.port.borrow_mut().heard)
+    }
+
+    /// Nobody waits for the line of `exec` any more.
+    pub fn hang_up(&mut self) {
+        self.waiting.retain(|w| !w.elsewhere);
+        if self.job.as_ref().is_some_and(|j| j.elsewhere) {
+            self.stop();
+        }
+        self.port.borrow_mut().heard = Heard::default();
     }
 
     /// Nothing is held any more: somebody else gets the keys now.
@@ -331,6 +381,10 @@ impl Shell {
                     world.receive(false);
                     None
                 }
+                Want::Shut => {
+                    world.door().shut();
+                    None
+                }
                 Want::Go => world.go_on().err().map(|f| format!("{f}")),
                 Want::Set(name, value) => world.set(name, *value).err().map(|f| format!("{name}: {f}")),
             };
@@ -344,7 +398,7 @@ impl Shell {
         // Only what is in front runs.
         let still = {
             let mut port = self.port.borrow_mut();
-            port.asleep = world.guest().is_some_and(|g| !g.frozen);
+            port.asleep = !self.apart && world.guest().is_some_and(|g| !g.frozen);
             port.asleep && !port.leaving
         };
         if let Some(job) = self.job.as_mut().filter(|_| !still) {
@@ -447,6 +501,14 @@ impl Shell {
 
     fn finish(&mut self, result: Res<()>) {
         let Some(job) = self.job.take() else { return };
+        if job.elsewhere {
+            let mut port = self.port.borrow_mut();
+            let code = port.code.unwrap_or(0);
+            if let Err(why) = &result {
+                port.heard.errors.extend(format!("{why}\n").bytes());
+            }
+            port.heard.done = Some(if result.is_err() { 2 } else { code });
+        }
         if let Err(why) = result {
             self.answers.add_line(job.id, text::line(Ink::Normal, why));
         }
@@ -464,6 +526,9 @@ impl Shell {
         (port.code, port.line, port.shown) = (None, None, 0);
         (port.enough, port.reading, port.leaving, port.open) = (false, false, false, false);
         port.page = None;
+        if core::mem::take(&mut port.pairing) {
+            self.wants.push(Want::Shut);
+        }
         if core::mem::take(&mut port.receiver) {
             port.receiving = None;
             self.wants.push(Want::Deaf);
@@ -481,6 +546,9 @@ impl Shell {
     fn stop(&mut self) {
         if self.is_writing() {
             return self.go_on_writing();
+        }
+        if self.waiting.iter().any(|w| w.elsewhere) || self.job.as_ref().is_some_and(|j| j.elsewhere) {
+            self.port.borrow_mut().heard.done = Some(STOPPED);
         }
         self.waiting.clear();
         if let Some(job) = self.job.take() {
@@ -507,7 +575,7 @@ impl Shell {
             self.stop();
         }
         let origin = origin.and_then(|p| Some((self.answers.id(p.block)?, p)));
-        self.waiting.push_back(Waiting { line, origin, lead });
+        self.waiting.push_back(Waiting { line, origin, lead, elsewhere: false });
         self.leave();
         self.sync();
     }
@@ -526,7 +594,9 @@ impl Shell {
     fn start(&mut self, next: Waiting) {
         let id = self.answers.begin(&path::shown(&self.folder), &next.line, next.origin);
         let ctx = Ctx { port: self.port.clone(), folder: self.folder.clone(), columns: self.columns, ..Ctx::default() };
-        self.job = Some(Job { id, flow: Box::pin(script::line(ctx, self.state.clone(), next.line)), lead: next.lead });
+        let state = self.state.clone();
+        let flow: Flow<Res<()>> = if next.elsewhere { Box::pin(script::elsewhere(ctx, state, next.line)) } else { Box::pin(script::line(ctx, state, next.line)) };
+        self.job = Some(Job { id, flow, lead: next.lead, elsewhere: next.elsewhere });
     }
 
     /// Before everything that somebody does.

@@ -1,0 +1,116 @@
+//! Lines from elsewhere, and who may come in.
+mod common;
+
+use common::{Desk, Fake};
+use luneo_beam_home::Known;
+use luneo_beam_shell::{Button, Heard, Key};
+
+fn exec(desk: &mut Desk, line: &str) -> (String, String, i32) {
+    assert!(desk.shell.exec(line), "{line}");
+    let mut all = Heard::default();
+    for _ in 0..200_000 {
+        desk.turn();
+        let heard = desk.shell.hear();
+        all.out.extend(heard.out);
+        all.errors.extend(heard.errors);
+        if let Some(code) = heard.done {
+            return (String::from_utf8(all.out).unwrap(), String::from_utf8(all.errors).unwrap(), code);
+        }
+    }
+    panic!("{line} never ends");
+}
+
+#[test]
+fn lines_give_text() {
+    let mut d = Desk::new(Fake::new(), "/", 40);
+    let (out, errors, code) = exec(&mut d, "ls /games/c64");
+    assert_eq!((out.as_str(), errors.as_str(), code), ("Galaga.d64\nGiana Sisters.d64\nHessian.crt\nKrakout.d64\nÜberfall.d64\n", "", 0));
+    // On the screen, too.
+    assert!(d.last().contains("Krakout.d64"));
+    assert_eq!(exec(&mut d, "cat '/home/Ein Brief.txt'").0, "Schöne Grüße\n");
+    assert_eq!(exec(&mut d, "echo -n ab; exit 3"), ("ab".into(), "".into(), 3));
+    let (out, errors, code) = exec(&mut d, "cat nothing");
+    assert_eq!((out.as_str(), code), ("", 1));
+    assert!(errors.contains("not found"), "{errors}");
+    assert_eq!(exec(&mut d, "echo a >&2; echo b"), ("b\n".into(), "a\n".into(), 0));
+    assert_eq!(exec(&mut d, "if").2, 2);
+    // Nobody is asked, and the prompt stays where it is.
+    assert_eq!(exec(&mut d, "cd /home; rm notes.txt; pwd").0, "/home\n");
+    assert!(!d.world.has("/home/notes.txt") && d.shell.folder() == "/");
+    // All of it goes back, the screen has less.
+    let (out, ..) = exec(&mut d, "seq 5000");
+    assert_eq!(out.lines().count(), 5000);
+    assert!(d.last().lines().count() < 300);
+}
+
+#[test]
+fn lines_can_be_given_up() {
+    let mut d = Desk::new(Fake::new(), "/", 40);
+    assert!(d.shell.exec("while true; do true; done") && !d.shell.exec("ls"));
+    (0..100).for_each(|_| d.turn());
+    d.shell.hang_up();
+    d.settle();
+    assert!(!d.shell.is_busy());
+    assert!(d.shell.exec("while true; do true; done"));
+    (0..100).for_each(|_| d.turn());
+    d.shell.press_key(Key::Ctrl('c'), false, true);
+    assert_eq!(d.shell.hear().done, Some(130));
+    // Not while a text is open.
+    d.run("edit /home/notes.txt");
+    assert!(!d.shell.exec("ls"));
+}
+
+#[test]
+fn a_game_goes_on_while_somebody_works() {
+    let mut d = Desk::new(Fake::new(), "/", 40);
+    d.run("run galaga");
+    d.shell.text("echo one\n");
+    d.settle();
+    assert!(!d.last().contains("one"));
+    d.shell.set_apart(true);
+    d.settle();
+    assert_eq!(d.last(), "one");
+    d.run("freeze");
+    assert!(d.world.guest.as_ref().unwrap().frozen);
+    assert_eq!(d.run("go; echo two").lines().last(), Some("two"));
+    assert!(!d.world.guest.as_ref().unwrap().frozen);
+    let guests = d.shell.transcript().blocks.iter().flat_map(|b| &b.parts).filter(|p| matches!(p, luneo_beam_home::Part::Guest { still: None, .. })).count();
+    assert_eq!(guests, 1);
+}
+
+#[test]
+fn letting_in() {
+    let who = Known { key: [7; 32], print: "SHA256:pc".into(), name: "me@pc".into() };
+    let mut d = Desk::new(Fake::new(), "/", 80);
+    assert!(d.run("ssh").contains("off: nobody"));
+    d.shell.text("ssh pair\n");
+    (0..100).for_each(|_| d.turn());
+    assert!(d.world.door.pairing && d.last().contains("ssh 192.0.2.17") && d.last().contains("SHA256:device"), "{}", d.last());
+    d.world.door.asks = Some(who.clone());
+    (0..100).for_each(|_| d.turn());
+    assert!(d.last().contains("me@pc wants to come in. Its key is SHA256:pc."), "{}", d.last());
+    d.shell.button(Button::Ok, true);
+    (0..100).for_each(|_| d.turn());
+    assert_eq!(d.world.door.answer, Some(true));
+    d.world.door.known.push(who);
+    d.world.door.answer = None;
+    d.settle();
+    assert!(!d.world.door.pairing && d.last().ends_with("me@pc may come in from now on."), "{}", d.last());
+    assert!(d.run("ssh off").contains("ssh on lets them in"));
+    assert!(d.world.door.off && d.world.door.changed && !d.world.door.is_open());
+    d.run("ssh on");
+    assert!(d.world.door.is_open());
+    assert!(d.run("ssh forget 2").contains("nobody like this"));
+    assert_eq!(d.run("ssh forget 1"), "me@pc can't come in any more.");
+    // Whoever stops it closes the door.
+    d.shell.text("ssh pair\n");
+    (0..100).for_each(|_| d.turn());
+    assert!(d.world.door.pairing);
+    d.shell.press_key(Key::Ctrl('c'), false, true);
+    d.settle();
+    assert!(!d.world.door.pairing);
+    // Nobody comes.
+    d.shell.text("ssh pair\n");
+    (0..130_000).for_each(|_| d.turn());
+    assert!(!d.world.door.pairing && d.last().contains("Nobody asked"), "{}", d.last());
+}

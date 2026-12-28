@@ -109,6 +109,15 @@ impl Keyboard {
         self.modifiers & CTRL != 0
     }
 
+    /// As if these were held, for a key from elsewhere; returns what really is.
+    pub fn pretend(&mut self, shift: bool, ctrl: bool) -> u8 {
+        core::mem::replace(&mut self.modifiers, if shift { SHIFT } else { 0 } | if ctrl { CTRL } else { 0 })
+    }
+
+    pub fn put_back(&mut self, modifiers: u8) {
+        self.modifiers = modifiers;
+    }
+
     /// Forgets what is held.
     pub fn release(&mut self) {
         (self.modifiers, self.repeat, self.dead) = (0, None, None);

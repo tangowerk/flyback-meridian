@@ -1,5 +1,6 @@
 //! Files, guests and settings, as the shell sees them.
 
+use crate::Door;
 use alloc::{string::String, sync::Arc, vec::Vec};
 use core::fmt;
 use core::task::Poll;
@@ -116,6 +117,8 @@ pub trait World {
     fn guest(&self) -> Option<Guest>;
     /// The guest's last picture.
     fn guest_picture(&self) -> Option<Arc<Picture>>;
+    /// Stops the guest between two pictures and gives the screen back, until `go_on`.
+    fn freeze(&mut self) -> Result<(), Fault>;
     /// Lets a frozen guest go on, on the whole screen.
     fn go_on(&mut self) -> Result<(), Fault>;
     /// Ends it; its state is kept for the next time.
@@ -127,6 +130,9 @@ pub trait World {
     fn receive(&mut self, on: bool);
     /// How it goes, for a person; `None`: off.
     fn receiving(&self) -> Option<String>;
+
+    /// Who may come in from the network.
+    fn door(&mut self) -> &mut Door;
 
     /// `volume` and the like; `settings` names them all.
     fn setting(&self, name: &str) -> Option<Setting>;

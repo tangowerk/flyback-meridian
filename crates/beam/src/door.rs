@@ -1,0 +1,53 @@
+//! Who may come in from the network. The shell shows and changes it, the server (`crates/remote`) opens and closes by it and keeps it on
+//! the card.
+
+use alloc::{string::String, vec::Vec};
+
+/// A computer that is let in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Known {
+    /// ed25519
+    pub key: [u8; 32],
+    /// For people, as OpenSSH shows it: `SHA256:...`.
+    pub print: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Door {
+    /// The card was read: before that nobody knows anything.
+    pub ready: bool,
+    /// Switched off by a person.
+    pub off: bool,
+    /// Where to call.
+    pub address: Option<String>,
+    /// What a computer sees of this device when it comes for the first time.
+    pub host: Option<String>,
+    pub known: Vec<Known>,
+    /// `known` or `off` are to be written to the card.
+    pub changed: bool,
+    /// One that nobody knows may ask to be let in.
+    pub pairing: bool,
+    /// It did, and proved that the key is its own.
+    pub asks: Option<Known>,
+    /// What a person at the device said to that.
+    pub answer: Option<bool>,
+    /// Who works in the shell from elsewhere.
+    pub here: Option<String>,
+}
+
+impl Door {
+    /// Whether anybody listens at all.
+    pub fn is_open(&self) -> bool {
+        self.ready && (self.pairing || !self.off && !self.known.is_empty())
+    }
+
+    pub fn finds(&self, key: &[u8; 32]) -> Option<&Known> {
+        self.known.iter().find(|k| k.key == *key).filter(|_| !self.off)
+    }
+
+    /// Nobody can ask any more.
+    pub fn shut(&mut self) {
+        (self.pairing, self.asks, self.answer) = (false, None, None);
+    }
+}

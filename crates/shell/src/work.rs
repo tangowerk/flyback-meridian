@@ -42,6 +42,15 @@ pub enum Out {
     Started { title: String, path: String, old: Option<alloc::sync::Arc<Picture>> },
 }
 
+/// The words of a line that came from elsewhere, as they go back there.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Heard {
+    pub out: Vec<u8>,
+    pub errors: Vec<u8>,
+    /// How it went, once it is over.
+    pub done: Option<i32>,
+}
+
 #[derive(Default)]
 pub struct Port {
     /// Microseconds that only grow.
@@ -72,6 +81,10 @@ pub struct Port {
     pub receiving: Option<String>,
     /// `receive` is at work: with it ends what it switched on.
     pub receiver: bool,
+    /// `ssh pair` is at work: with it ends that anybody may ask.
+    pub pairing: bool,
+    /// What the line from elsewhere said, until it is fetched.
+    pub heard: Heard,
     /// The text that `edit` has open.
     pub page: Option<crate::page::Page>,
 }
