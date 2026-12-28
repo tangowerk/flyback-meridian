@@ -2,7 +2,7 @@
 //!
 //! No pairing yet: any host in the network can send a picture.
 
-use crate::{audio::Audio, card::Shelf, cores, date, front::Front, display::Display, eth::Ethernet, global::Global, led, load::Loader, osd::{self, Keys, Osd, Report}, ota::Ota, picture::Picture, post::Facts, println, restart::{self, Start}, status::{self, Status}, time, uart, usb};
+use crate::{audio::Audio, card::{self, Shelf}, cores, date, front::Front, display::Display, eth::Ethernet, global::Global, led, load::Loader, osd::{self, Keys, Osd, Report}, ota::Ota, picture::Picture, post::Facts, println, restart::{self, Start}, status::{self, Status}, time, uart, usb};
 use core::{fmt::Write, future::Future, pin::pin, task::{Context, Waker}};
 use luneo_beam_menu::Settings;
 use luneo_beam_proto::{Error, MAX_PACKET, PORT, Packet, VERSION, VSYNC_LEN, Vsync, hello};
@@ -94,7 +94,9 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
     let mut longest = 0;
     let keys = Keys::new();
     let mut osd = Osd::new(settings, &mut audio, &mut display);
-    let mut front = Front::new(&display);
+    osd.beam.receive(cfg!(feature = "receive") || card::receive(boot.origin == restart::Origin::Trial));
+    let mut front = Front::new(&display, &osd);
+    let mut next_words = 0;
     // SAFETY: the caller calls once.
     let mut shelf = unsafe { Shelf::new() };
     let (mut report, mut next_report, mut last) = (Report::default(), 0, Second::default());
@@ -119,6 +121,9 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                         picture.count(data.len());
                         #[cfg(feature = "test-keys")]
                         if osd::test_key(&keys, data) {
+                            continue;
+                        }
+                        if !osd.beam.receiving {
                             continue;
                         }
                         let packet = Packet::parse(data);
@@ -165,7 +170,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
             let page = picture.page(vsync.page);
             let ready = core::mem::replace(&mut shown_ready, page.ready_us) != page.ready_us && page.ready_us > 0;
             let ready_us = if ready { vsync.time_us.saturating_sub(page.ready_us) as u32 } else { 0 };
-            sender = sender.filter(|(_, _, heard)| time::micros() - heard < SENDER_TIMEOUT_US);
+            sender = sender.filter(|(_, _, heard)| osd.beam.receiving && time::micros() - heard < SENDER_TIMEOUT_US);
             if let Some((endpoint, session, _)) = sender {
                 if ready {
                     least_ready = least_ready.min(ready_us);
@@ -193,7 +198,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
             }
             period_ns = vsync.period_ns;
             if sender.is_none() && !picture.playing && !front.is_shown() {
-                status.vsync(vsync.seq, &display, &mut audio, eth.link().map(|l| l.mbit), interface.ipv4_addr());
+                status.vsync(vsync.seq, &display, &mut audio);
             }
         }
         status.poll(&mut display, &mut picture, &audio);
@@ -201,6 +206,16 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
             next_report = turn + REPORT_US;
             let sending = sender.is_some().then(|| status.last_sender()).flatten();
             report = write_report(&display, &last, sending, interface.ipv4_addr(), eth.link().map(|l| l.mbit), &keys, &mut status);
+        }
+        if turn >= next_words {
+            next_words = turn + REPORT_US;
+            let words = status.reception(eth.link().map(|l| l.mbit), interface.ipv4_addr());
+            if words != osd.beam.reception {
+                if osd.beam.receiving {
+                    println!("receive: {words}");
+                }
+                osd.beam.reception = words;
+            }
         }
         osd.poll(&keys, &report, sender.is_some(), &mut display, &mut picture, &mut audio, &mut shelf);
         let facts = Facts { mbit: eth.link().map(|l| l.mbit), address: interface.ipv4_addr() };

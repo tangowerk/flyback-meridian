@@ -34,6 +34,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("run", "run game", "start a game or a state"),
     ("go", "go", "go on with a frozen game"),
     ("stop", "stop", "end a game, keep its state"),
+    ("receive", "receive", "show the picture of a PC in the network"),
     ("set", "set [name [value]]", "volume and the like"),
     ("date", "date [+%Y-%m-%d]", "what time it is"),
     ("seq", "seq [first [step]] last", "numbers, one a line"),
@@ -267,6 +268,22 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             Ok(say(format!("{title} ended. Its state is kept.")))
         }
         "set" => set(ctx, args).await,
+        "receive" => {
+            args.at_most(0)?;
+            ctx.port.borrow_mut().receiver = true;
+            ctx.now(|w| w.receive(true)).await;
+            let mut said = String::new();
+            while let Some(words) = ctx.now(|w| w.receiving()).await {
+                if words != said {
+                    ctx.status(format!("{words} F10 or Escape ends it."));
+                    said = words;
+                }
+                pause().await;
+            }
+            let mut port = ctx.port.borrow_mut();
+            (port.receiving, port.receiver) = (None, false);
+            Ok(say("No pictures from the network any more."))
+        }
         "seq" => tools::seq(&args.texts()),
         "printf" => Ok(tools::raw(tools::printf(&args.texts())?)),
         "basename" | "dirname" => {

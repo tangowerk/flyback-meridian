@@ -31,6 +31,7 @@ pub struct Fake {
     pub slow: u64,
     waits: Option<(String, u64)>,
     random: u64,
+    pub receives: bool,
     /// Path and end of the last writing.
     written: Option<(String, u64)>,
 }
@@ -62,6 +63,7 @@ impl Fake {
             slow: 3,
             waits: None,
             random: 7,
+            receives: false,
             written: None,
         }
     }
@@ -294,6 +296,14 @@ impl World for Fake {
         guest.frozen = false;
         self.on_screen = true;
         Ok(())
+    }
+
+    fn receive(&mut self, on: bool) {
+        self.receives = on;
+    }
+
+    fn receiving(&self) -> Option<String> {
+        self.receives.then(|| "Waiting for a picture at 192.0.2.17.".into())
     }
 
     fn end(&mut self) -> Result<(), Fault> {

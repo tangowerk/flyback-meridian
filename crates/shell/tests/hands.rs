@@ -78,6 +78,39 @@ fn the_start_is_told_first() {
 }
 
 #[test]
+fn pictures_from_the_network() {
+    const OFF: &str = "No pictures from the network any more.";
+    let mut d = Desk::new(Fake::new(), "/", 80);
+    // By a key: the shell says so and stays free.
+    d.world.receives = true;
+    d.settle();
+    assert_eq!(d.last(), "Waiting for a picture at 192.0.2.17. F10 ends it.");
+    assert_eq!(d.run("pwd"), "/");
+    d.world.receives = false;
+    d.settle();
+    assert_eq!(d.last(), OFF);
+    // As a program, until Escape or the key.
+    for key in [true, false] {
+        d.shell.text("receive\n");
+        for _ in 0..50 {
+            d.shell.turn(&mut d.world, 80);
+        }
+        assert!(d.world.receives && !d.shell.is_busy());
+        if key {
+            d.press(ESCAPE);
+        } else {
+            d.world.receives = false;
+        }
+        d.settle();
+        assert!(!d.world.receives);
+        assert_eq!(d.last().contains(OFF), !key, "{}", d.last());
+        let blocks = d.shell.transcript().blocks.len();
+        d.settle();
+        assert_eq!(d.shell.transcript().blocks.len(), blocks);
+    }
+}
+
+#[test]
 fn the_card_comes_late() {
     let mut d = Desk::new(Fake::new(), "/", 40);
     d.world.last = Some(("Galaga".into(), "/games/c64/Galaga.d64".into()));

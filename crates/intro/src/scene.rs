@@ -1,10 +1,9 @@
-//! The picture, line by line: a moon and stars, the name, the data, a landscape and a scroller.
+//! The picture, line by line: a moon over mountains and a floor that mirrors it, the name, what is new, and a scroller.
 //!
-//! Drawn in large pixels, about 320x240 to 384x288 on every screen. All moves in whole pixels per frame, as anything else
-//! judders, and nothing bright stays in its place: the screen may stay for days, and tubes burn in.
+//! Drawn in large pixels, about 320x240 to 384x288 on every screen. Moves in whole pixels, as anything else
+//! judders, and nothing bright stays in its place: the screen may stay for long, and tubes burn in.
 
 use crate::{VOICES, sine};
-use core::fmt::{self, Write};
 
 /// 8x8 pixels per character from the space to the tilde, the left pixel in the lowest bit. Public domain:
 /// github.com/dhepper/font8x8.
@@ -29,7 +28,7 @@ const SPACE: i32 = 3;
 const LOGO_WIDTH: i32 = (LETTERS as i32 - 1) * 6 + SPACE - 1;
 
 const SCROLLER: &[u8] = concat!(
-    "HELLO!   THIS IS LUNEO-BEAM, AND THIS SCREEN IS FREE.   SEND IT A PICTURE AND YOUR DESKTOP OR YOUR GAMES APPEAR RIGHT HERE",
+    "HELLO!   THIS IS LUNEO BEAM, A SMALL COMPUTER OF ITS OWN FOR A REAL TUBE.   PRESS ANY KEY AND TELL IT WHAT TO DO",
     "   ***   NO OPERATING SYSTEM INSIDE, JUST BARE METAL RUST ON A RASPBERRY PI   ***   PICTURE: EVERY LINE DRAWN FRESH FOR ",
     "EVERY FRAME   ***   MUSIC: ",
     env!("MUSIC_CREDIT"),
@@ -37,87 +36,87 @@ const SCROLLER: &[u8] = concat!(
 )
 .as_bytes();
 
-pub const COLUMNS: usize = 26;
-pub const ROWS: usize = 9;
-/// Lines from row to row.
+/// What is new: `=` begins a heading, `*` a point, a space goes on with it.
+static CHANGES: &str = include_str!("changes.txt");
+const COLUMNS: usize = 28;
+/// Lines from row to row, and the part of the picture where they scroll.
 const PITCH: i32 = 10;
-/// Where the values begin.
-const TAB: usize = 9;
+const BOX: core::ops::Range<i32> = 82..154;
 
-const LABEL: u32 = 0x50_C8FF;
-pub const VALUE: u32 = 0xFF_FFFF;
-const STATE: u32 = 0xFF_E040;
+const POINT: u32 = 0x50_C8FF;
+const TEXT: u32 = 0xE8_E8FF;
+const HEADING: u32 = 0xFF_E040;
 
-const STARS: usize = 72;
+/// Where the sky ends.
+const HORIZON: i32 = 184;
+const STARS: usize = 90;
+/// How far away they begin.
+const FAR: u32 = 256;
+const BALLS: usize = 40;
 /// The widest screen in large pixels: below twice 320.
 const MAX_WIDTH: usize = 640;
 
-/// Rows of text; what doesn't fit is cut off.
-pub struct Panel {
-    cells: [[u8; COLUMNS]; ROWS],
-    row: usize,
-    column: usize,
-}
-
-impl Panel {
-    pub const fn new() -> Self {
-        Self { cells: [[b' '; COLUMNS]; ROWS], row: 0, column: 0 }
-    }
-}
-
-impl Default for Panel {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Write for Panel {
-    fn write_str(&mut self, s: &str) -> fmt::Result {
-        for c in s.bytes() {
-            if c == b'\n' {
-                (self.row, self.column) = (self.row + 1, 0);
-            } else if let Some(cell) = self.cells.get_mut(self.row).and_then(|r| r.get_mut(self.column)) {
-                *cell = c;
-                self.column += 1;
-            }
-        }
-        Ok(())
-    }
-}
-
-pub struct Info {
-    /// Blinks above the panel.
-    pub state: &'static str,
-    pub panel: Panel,
-}
-
+/// A star, with the way it came if it is fast.
+#[derive(Clone, Copy, Default)]
 struct Star {
-    x: i32,
-    y: i32,
+    from: (i32, i32),
+    to: (i32, i32),
     color: u32,
 }
 
+#[derive(Clone, Copy, Default)]
+struct Ball {
+    x: i32,
+    y: i32,
+    radius: i32,
+    color: u32,
+    front: bool,
+}
+
 /// One frame.
-pub struct Scene<'a> {
-    info: &'a Info,
+pub struct Scene {
     frame: u32,
+    /// Frames since the screen came, for the opening.
+    age: i32,
+    /// The same without an end.
+    since: u32,
     levels: [u8; VOICES],
     /// Large pixels: size in real ones, and how many.
     scale: (usize, usize),
     width: i32,
     /// Lines that taller screens have more, above everything.
     top: i32,
+    stars: [Star; STARS],
+    balls: [Ball; BALLS],
 }
 
-impl<'a> Scene<'a> {
-    /// `levels`: how loud the voices of the tune are now.
-    pub fn new(info: &'a Info, (width, height): (usize, usize), frame: u32, levels: [u8; VOICES]) -> Self {
+/// A way that begins fast and comes to rest after 64 frames, `FAR` long: a star is where it was then.
+fn rush(t: u32) -> u32 {
+    if t < 64 { t * 8 - t * t / 16 } else { FAR }
+}
+
+/// Knuth's multiplicative hash: scattered, the same in every frame.
+fn hash(i: u32) -> u32 {
+    i.wrapping_add(1).wrapping_mul(2_654_435_761)
+}
+
+impl Scene {
+    /// `since`: frames since the screen came. `levels`: how loud the voices of the tune are now.
+    pub fn new((width, height): (usize, usize), frame: u32, since: u32, levels: [u8; VOICES]) -> Self {
         // Console modes have wide pixels, 720x240 narrow ones: about the same size on every screen.
         let scale = ((width / 320).max(1), (height / 240).max(1));
         let (width, height) = ((width / scale.0).min(MAX_WIDTH) as i32, (height / scale.1) as i32);
         // Room for multiples; the jump every 51 days at 60 Hz doesn't matter.
         let frame = frame % (1 << 28);
-        Self { info, frame, levels, scale, width, top: (height - 240) / 2 }
+        let age = since.min(1 << 16) as i32;
+        let mut scene = Self { frame, age, since, levels, scale, width, top: (height - 240) / 2, stars: [Star::default(); STARS], balls: [Ball::default(); BALLS] };
+        for i in 0..STARS {
+            scene.stars[i] = scene.star(i as u32);
+        }
+        for i in 0..BALLS {
+            scene.balls[i] = scene.ball(i as i32);
+        }
+        scene
     }
 
     /// Draws the lines from `first` on, as many as `lines` yields.
@@ -141,46 +140,125 @@ impl<'a> Scene<'a> {
     fn line(&self, y: i32, line: &mut [u32]) {
         line.fill(0);
         let y = y - self.top;
-        let horizon = 184 + sine(self.frame / 37, 2);
+        let horizon = self.horizon();
         if y < horizon {
-            self.stars(y, line);
-            self.moon(y, line);
-            self.logo(y, line);
-            self.panel(y, line);
-            self.state(y, line);
+            self.sky(y, line);
+            self.changes(y, line);
+            self.ring(y, line, true);
         } else {
             self.ground(y - horizon, line);
         }
         self.scroller(y, line);
     }
 
-    /// Three layers, the near ones faster and brighter.
-    fn stars(&self, y: i32, line: &mut [u32]) {
-        for i in 0..STARS as u32 {
-            let star = self.star(i);
-            if star.y == y
-                && let Some(p) = line.get_mut(star.x as usize)
-            {
-                *p = star.color;
+    fn horizon(&self) -> i32 {
+        HORIZON + sine(self.frame / 37, 2)
+    }
+
+    /// All that the floor mirrors.
+    fn sky(&self, y: i32, line: &mut [u32]) {
+        line.fill(mix(0, 0x30_0C48, (y - 90).clamp(0, 95), 95));
+        for star in &self.stars {
+            star.draw(y, line);
+        }
+        self.moon(y, line);
+        self.mountains(y, line);
+        self.ring(y, line, false);
+        self.logo(y, line);
+    }
+
+    /// They come out of the middle; at the beginning, and now and then, in a rush.
+    fn star(&self, i: u32) -> Star {
+        let hash = hash(i);
+        // A rush goes once around, so nothing jumps at its end.
+        let burst = self.frame % 1300;
+        let way = |frame: u32, burst: u32, since: u32| frame / 2 + rush(burst) + rush(since);
+        let now = way(self.frame, burst, self.since.min(64));
+        let before = way(self.frame.saturating_sub(3), burst.saturating_sub(3), self.since.min(64).saturating_sub(3));
+        let speed = now.saturating_sub(before).min(40);
+        let near = (hash >> 7).wrapping_add(now) % FAR;
+        let (x, y) = ((hash >> 20) as i32 - 2048, (hash >> 8 & 0xFFF) as i32 - 2048);
+        let at = |z: i32| (self.width / 2 + x * 20 / z, 76 + y * 14 / z);
+        let z = (FAR - near) as i32 + 12;
+        let bright = mix(0x18_1830, 0xE0_E0FF, near as i32, FAR as i32);
+        Star { from: at(z + speed as i32), to: at(z), color: bright }
+    }
+
+    /// Two rows, the near one lit from the front.
+    fn mountains(&self, y: i32, line: &mut [u32]) {
+        let above = self.horizon() - y;
+        if above > 44 {
+            return;
+        }
+        let grown = self.age.min(50);
+        for (row, high, way, fill, edge) in [(0, 40, self.frame / 24, 0x1A_0A38, 0x70_38B8), (1, 22, self.frame / 12, 0x0A_0418, 0xF0_40C0)] {
+            let height = |x: i32| {
+                let x = x as u32 + way;
+                let peak = |i: u32| 3 + (hash(i.wrapping_mul(2) + row) >> 20) as i32 % high;
+                (peak(x / 20) * (20 - x % 20) as i32 + peak(x / 20 + 1) * (x % 20) as i32) / 20 * grown / 50
+            };
+            let mut before = height(0);
+            for (x, p) in line.iter_mut().enumerate() {
+                let next = height(x as i32 + 1);
+                if above <= before {
+                    let steep = (next - before).abs().max(1);
+                    *p = if above > before - steep { edge } else { mix(fill, edge, (above * 2 - before).max(0), before.max(1) * 5) };
+                }
+                before = next;
             }
         }
     }
 
-    fn star(&self, i: u32) -> Star {
-        // Knuth's multiplicative hash: scattered, the same in every frame.
-        let hash = (i + 1).wrapping_mul(2_654_435_761);
-        let layer = i % 3;
-        let way = [self.frame / 4, self.frame / 2, self.frame][layer as usize];
-        let width = self.width as u32;
-        let x = width - 1 - (hash >> 16).wrapping_add(way) % width;
-        let y = (hash & 0xFFFF) as i32 * (180 + self.top) / 0x1_0000 - self.top;
-        Star { x: x as i32, y, color: [0x50_5078, 0x80_80B0, 0xC0_C0E0][layer as usize] }
+    /// Two strands of balls around the text, one the other's opposite.
+    fn ball(&self, i: i32) -> Ball {
+        let angle = (i * 256 / BALLS as i32) as u32 + self.frame / 2;
+        let wave = 2 + (sine(self.frame / 5, 7)).abs();
+        let sign = if i % 2 == 0 { 1 } else { -1 };
+        let grown = (self.age - 55).clamp(0, 48);
+        let grown = grown * (96 - grown) * 256 / (48 * 48);
+        let depth = sine(angle, 127);
+        let x = sine(angle + 64, self.width * 21 / 50) * grown / 256;
+        let y = (sine(angle, 45) + sign * sine(angle * 3 + self.frame, wave)) * grown / 256;
+        let color = sunset(i * 256 / BALLS as i32 + self.frame as i32);
+        // The far ones are small and dark.
+        let color = mix(0x10_0820, color, depth + 170, 297);
+        let radius = if grown == 0 { 0 } else { 2 + (depth + 127) / 90 + self.levels[3] as i32 / 200 };
+        Ball { x: self.width / 2 + x, y: (BOX.start + BOX.end) / 2 + 5 + y, radius, color, front: depth >= 0 }
+    }
+
+    fn ring(&self, y: i32, line: &mut [u32], front: bool) {
+        for ball in self.balls.iter().filter(|b| b.radius > 0 && b.front == front && (y - b.y).abs() <= b.radius) {
+            let (r, dy) = (ball.radius, y - ball.y);
+            for dx in -r..=r {
+                if dx * dx + dy * dy > r * r + r / 2 {
+                    continue;
+                }
+                // Lit from the upper left.
+                let light = (dx + r / 2) * (dx + r / 2) + (dy + r / 2) * (dy + r / 2);
+                let color = if light <= r / 3 { mix(ball.color, 0xFF_FFFF, 2, 3) } else { mix(ball.color, 0, light.min(5 * r * r), 7 * r * r) };
+                put(line, ball.x + dx, color);
+            }
+        }
     }
 
     fn moon(&self, y: i32, line: &mut [u32]) {
         let radius = 31;
-        let (cx, cy) = (self.width / 2 + sine(self.frame / 9, 40), 40 + sine(self.frame / 7, 3));
+        // It rises at the beginning.
+        let rise = (80 - self.age).max(0);
+        let (cx, cy) = (self.width / 2 + sine(self.frame / 9, 40), 40 + sine(self.frame / 7, 3) + rise * rise / 40);
         let dy = y - cy;
+        // Its glow, brighter with the bass.
+        let glow = radius + 12 + self.levels[2] as i32 / 32;
+        if dy.abs() < glow {
+            for dx in -glow..=glow {
+                let d = dx * dx + dy * dy;
+                if (radius * radius..glow * glow).contains(&d)
+                    && let Some(p) = usize::try_from(cx + dx).ok().and_then(|x| line.get_mut(x))
+                {
+                    *p = add(*p, mix(0x38_2868, 0, d - radius * radius, glow * glow - radius * radius));
+                }
+            }
+        }
         // Gaps that widen towards the bottom.
         if dy.abs() > radius || (dy > 2 && (dy - 2) % 7 < 1 + dy / 8) {
             return;
@@ -200,50 +278,87 @@ impl<'a> Scene<'a> {
         // The whole name floats, and the drum makes it hop.
         let y0 = 28 + sine(self.frame, 4) - self.levels[3] as i32 / 80;
         let x0 = (self.width - LOGO_WIDTH * size) / 2 + sine(self.frame * 2 / 3, 6);
-        for (dx, dy, shadow) in [(2, 2, true), (0, 0, false)] {
-            let row = y - y0 - dy;
-            if !(0..7 * size).contains(&row) {
-                continue;
-            }
-            // Rainbow colours run down through the letters.
-            let color = if shadow { 0x18_0830 } else { sunset(row * 256 / (7 * size) - self.frame as i32 * 2) };
-            let mut x = x0 + dx;
-            for letter in &LOGO {
-                let bits = letter[(row / size) as usize];
+        // Now and then a wave runs through it.
+        let wave = sine((self.frame % 900).min(128), 9);
+        let x0 = x0 + sine((y + 1000) as u32 * 5 + self.frame * 4, wave);
+        // And a light over it.
+        let shine = (self.frame % 260) as i32 * 5 - 40;
+        // It stands out of the screen: the sides first, then the front.
+        for depth in [3, 2, 1, 0] {
+            let mut x = x0 + depth;
+            for (i, letter) in LOGO.iter().enumerate() {
                 let columns = if letter == &[0; 7] { SPACE } else { 6 };
+                let left = x;
+                x += columns * size;
+                // One after the other falls into its place and bounces.
+                let t = self.age - 18 - i as i32 * 5;
+                let up = match t {
+                    ..0 => continue,
+                    0..16 => (16 - t) * (16 - t) / 2,
+                    16..64 => sine((t as u32 - 16) * 8 % 128, (64 - t) / 5),
+                    _ => 0,
+                };
+                let row = y - y0 - depth + up;
+                if !(0..7 * size).contains(&row) {
+                    continue;
+                }
+                let color = match depth {
+                    0 => mix(sunset(row * 256 / (7 * size) - self.frame as i32 * 2), 0xFF_FFFF, (40 - t).clamp(0, 24), 24),
+                    d => mix(0x70_1880, 0x20_0830, d - 1, 2),
+                };
+                let bits = letter[(row / size) as usize];
                 for column in (0..columns.min(5)).filter(|c| bits >> (4 - c) & 1 == 1) {
                     for i in 0..size {
-                        put(line, x + column * size + i, color);
+                        let x = left + column * size + i;
+                        let away = (x - x0 + row - shine).abs();
+                        put(line, x, if depth == 0 && away < 12 { mix(0xFF_FFFF, color, away, 12) } else { color });
                     }
                 }
-                x += columns * size;
             }
         }
     }
 
-    fn state(&self, y: i32, line: &mut [u32]) {
-        if self.frame % 64 < 44 {
-            let x = (self.width - self.info.state.len() as i32 * 8) / 2 + self.drift();
-            text(line, x, y - 72, self.info.state.as_bytes(), |_| STATE);
-        }
-    }
-
-    fn panel(&self, y: i32, line: &mut [u32]) {
-        let y = y - 87 - sine(self.frame / 23, 2);
-        let x = (self.width - COLUMNS as i32 * 8) / 2 + self.drift();
-        // Two lines whose colours run, as on a C64.
-        if y == -4 || y == ROWS as i32 * PITCH {
-            for i in 0..COLUMNS as i32 * 8 {
-                let direction = if y < 0 { 3 } else { -3 };
-                put(line, x + i, sunset(i * 2 + self.frame as i32 * direction));
+    /// What is new, from below to above.
+    fn changes(&self, y: i32, line: &mut [u32]) {
+        let open = (self.age - 50).clamp(0, 30);
+        let y = y - sine(self.frame / 23, 2);
+        let half = COLUMNS as i32 * 4 + 4;
+        let middle = self.width / 2 + self.drift();
+        // Two lines whose colours run, as on a C64: they open from the middle.
+        if y == BOX.start - 3 || y == BOX.end + 2 {
+            for i in -half * open / 30..half * open / 30 {
+                let direction = if y < BOX.start { 3 } else { -3 };
+                put(line, middle + i, sunset(i * 2 + self.frame as i32 * direction));
             }
         }
-        if let Some(row) = usize::try_from(y / PITCH).ok().filter(|&r| y >= 0 && r < ROWS) {
-            // No stars behind the text.
-            for i in -4..COLUMNS as i32 * 8 + 4 {
-                put(line, x + i, 0);
+        if !BOX.contains(&y) || open == 0 {
+            return;
+        }
+        // Dark glass.
+        for x in middle - half..middle + half {
+            if let Some(p) = usize::try_from(x).ok().and_then(|x| line.get_mut(x)) {
+                *p = mix(*p, 0x04_0010, open * 4, 150);
             }
-            text(line, x, y % PITCH, &self.info.panel.cells[row], |column| if column < TAB { LABEL } else { VALUE });
+        }
+        // It comes in from below, all goes out above, and then again.
+        let height = BOX.end - BOX.start;
+        let all = CHANGES.lines().count() as i32 * PITCH + height;
+        let way = (self.since.saturating_sub(50) / 2 % all as u32) as i32;
+        let at = y - BOX.end + way;
+        let Some(row) = usize::try_from(at.div_euclid(PITCH)).ok().and_then(|n| CHANGES.lines().nth(n)) else { return };
+        // Out of the dark and back into it.
+        let light = (y - BOX.start + 1).min(BOX.end - y).min(12) * open / 30;
+        let (kind, words) = row.split_at(1);
+        let ink = |color| mix(0x04_0010, color, light, 12);
+        if kind == "=" {
+            let x = middle - words.len() as i32 * 4;
+            text(line, x, at % PITCH, words.as_bytes(), |_| ink(HEADING));
+        } else {
+            let x = middle - COLUMNS as i32 * 4;
+            if kind == "*" {
+                text(line, x, at % PITCH, b">", |_| ink(POINT));
+            }
+            text(line, x + 16, at % PITCH, words.as_bytes(), |_| ink(TEXT));
         }
     }
 
@@ -252,7 +367,7 @@ impl<'a> Scene<'a> {
         sine(self.frame / 31, (self.width / 2 - COLUMNS as i32 * 4 - self.width / 16).clamp(0, 16))
     }
 
-    /// A grid that comes closer; it lights up with the bass.
+    /// A polished floor with a grid that comes closer; it lights up with the bass.
     fn ground(&self, y: i32, line: &mut [u32]) {
         let depth = y + 1;
         if y == 0 {
@@ -263,11 +378,21 @@ impl<'a> Scene<'a> {
         let level = 40 + depth * 5 + self.levels[2] as i32 / 4;
         let color = mix(0x18_0030, 0xF0_38E0, level.min(255), 255);
         let sky = mix(0x20_0838, 0x08_0010, depth.min(60), 60);
+        // The sky upside down, pressed together, and moved like water.
+        let mut mirror = [0; MAX_WIDTH];
+        let mirror = &mut mirror[..line.len()];
+        self.sky(self.horizon() - 1 - depth * 3, mirror);
+        let bend = sine((depth * 14) as u32 + self.frame * 3, 1 + depth / 12);
         let across = far(depth) != far(depth + 1);
         let column = |x: i32| ((x - self.width / 2) * 12).div_euclid(depth + 6);
         for (x, p) in line.iter_mut().enumerate() {
             let along = column(x as i32) / 8 != column(x as i32 + 1) / 8;
-            *p = if across || along { color } else { sky };
+            *p = if across || along {
+                color
+            } else {
+                let seen = usize::try_from(x as i32 + bend).ok().and_then(|x| mirror.get(x)).copied().unwrap_or(0);
+                add(sky, mix(0, seen, (90 - depth).max(0), 150))
+            };
         }
     }
 
@@ -299,6 +424,21 @@ impl<'a> Scene<'a> {
     }
 }
 
+impl Star {
+    fn draw(&self, y: i32, line: &mut [u32]) {
+        let ((x0, y0), (x1, y1)) = (self.from, self.to);
+        if y < y0.min(y1) || y > y0.max(y1) {
+            return;
+        }
+        // The part of the way that lies in this line.
+        let x = |y: i32| if y1 == y0 { x1 } else { x0 + (x1 - x0) * (y - y0) / (y1 - y0) };
+        let (a, b) = if y0 == y1 { (x0, x1) } else { (x(y), x(if y == y1 { y } else { y + (y1 - y0).signum() })) };
+        for x in a.min(b).max(0)..=a.max(b).min(line.len() as i32 - 1) {
+            put(line, x, self.color);
+        }
+    }
+}
+
 fn glyph(c: u8, row: i32) -> u8 {
     c.checked_sub(b' ').and_then(|c| FONT.get(c as usize * 8 + row as usize)).copied().unwrap_or(0)
 }
@@ -322,6 +462,10 @@ fn put(line: &mut [u32], x: i32, color: u32) {
     }
 }
 
+fn add(a: u32, b: u32) -> u32 {
+    [16, 8, 0].iter().fold(0, |color, shift| color | ((a >> shift & 255) + (b >> shift & 255)).min(255) << shift)
+}
+
 /// From `a` to `b` by `part`/`of`.
 fn mix(a: u32, b: u32, part: i32, of: i32) -> u32 {
     [16, 8, 0].iter().fold(0, |color, shift| {
@@ -342,32 +486,31 @@ fn sunset(at: i32) -> u32 {
 mod tests {
     use super::*;
 
-    fn info() -> Info {
-        let mut panel = Panel::new();
-        for i in 0..ROWS + 2 {
-            writeln!(panel, "Label    value {i} and much more than fits").unwrap();
-        }
-        Info { state: "WAITING FOR AN ADDRESS", panel }
-    }
-
     /// Any screen at any time, also after months and with sizes nobody has.
     #[test]
     fn draws_every_size() {
-        let info = info();
         for (width, height) in [(720, 480), (720, 576), (1280, 720), (256, 240), (384, 288), (720, 240), (1920, 1080), (100, 60), (639, 240)] {
             for frame in [0, 1, 77, 1000, 12_345, 1 << 31, u32::MAX] {
                 let mut pixels = vec![1; width * height];
-                Scene::new(&info, (width, height), frame, [255; VOICES]).draw(0, pixels.chunks_mut(width));
+                Scene::new((width, height), frame, frame, [255; VOICES]).draw(0, pixels.chunks_mut(width));
                 assert!(pixels.iter().all(|&p| p != 1 && p <= 0xFF_FFFF));
             }
         }
     }
 
+    /// The text for the newest version was written, and fits.
+    #[test]
+    fn changes_fit() {
+        assert_eq!(CHANGES.lines().next(), Some(concat!("=VERSION ", env!("CARGO_PKG_VERSION"))));
+        for line in CHANGES.lines() {
+            assert!(line.is_ascii() && line.starts_with(['=', '*', ' ']) && line.len() < COLUMNS, "{line}");
+        }
+    }
+
     #[test]
     fn slices_join() {
-        let info = info();
         let (width, height) = (720, 576);
-        let scene = Scene::new(&info, (width, height), 500, [100; VOICES]);
+        let scene = Scene::new((width, height), 500, 500, [100; VOICES]);
         let mut whole = vec![0; width * height];
         scene.draw(0, whole.chunks_mut(width));
         let mut parts = vec![0; width * height];
@@ -380,13 +523,12 @@ mod tests {
     /// No pixel stays bright: that would burn in.
     #[test]
     fn nothing_stays() {
-        let info = info();
         let (width, height) = (360, 288);
         let frames: Vec<u32> = (0..60).map(|i| i * 397).collect();
         let mut sum = vec![0; width * height];
         for &frame in &frames {
             let mut pixels = vec![0; width * height];
-            Scene::new(&info, (width, height), frame, [0; VOICES]).draw(0, pixels.chunks_mut(width));
+            Scene::new((width, height), frame, frame, [0; VOICES]).draw(0, pixels.chunks_mut(width));
             for (sum, p) in sum.iter_mut().zip(pixels) {
                 *sum += p >> 8 & 255;
             }

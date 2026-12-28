@@ -14,6 +14,8 @@ pub enum Button {
     Main,
     /// From the game to the shell, and back to the game.
     Shell,
+    /// Pictures from the network, on and off.
+    Receive,
     Home,
     /// A short line about the picture.
     Status,
@@ -42,6 +44,8 @@ impl Button {
             Key::Keyboard(0x65 | 0x3A) | Key::Consumer(0x40) => Self::Main,
             // F11
             Key::Keyboard(0x44) => Self::Shell,
+            // F10
+            Key::Keyboard(0x43) => Self::Receive,
             Key::Keyboard(0x4A) | Key::Consumer(0x223) => Self::Home,
             Key::Consumer(0xCF) => Self::Status,
             Key::Keyboard(0x4B) => Self::PageUp,
@@ -71,17 +75,19 @@ impl Button {
             Key::Keyboard(0x65 | 0x45) => Some(Self::Main),
             // F11, and Back on a remote
             Key::Keyboard(0x44) | Key::Consumer(0x224) => Some(Self::Shell),
+            Key::Keyboard(0x43) => Some(Self::Receive),
             Key::Consumer(0x41) => None,
             Key::Consumer(_) | Key::Pad(PadKey::Main) => Self::from_key(key),
             _ => None,
         }
     }
 
-    /// While the shell has the keys: a keyboard's are to type with, but for the menu key, F1, F12 and F11.
+    /// While the shell has the keys: a keyboard's are to type with, but for the menu key, F1 and F10 to F12.
     pub fn in_shell(key: Key) -> Option<Self> {
         match key {
             Key::Keyboard(0x65 | 0x3A | 0x45) => Some(Self::Main),
             Key::Keyboard(0x44) => Some(Self::Shell),
+            Key::Keyboard(0x43) => Some(Self::Receive),
             Key::Keyboard(_) => None,
             _ => Self::from_key(key),
         }

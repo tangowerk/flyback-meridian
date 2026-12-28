@@ -42,6 +42,13 @@ fn test_piece() {
     DONE.fetch_add(PIECE, Relaxed);
 }
 
+/// The next piece, if there is one and core 1 has nothing else to do.
+fn test_memory() {
+    if cores::works() && !cores::busy() && DONE.load(Relaxed) < TESTED.len() {
+        cores::run(test_piece);
+    }
+}
+
 /// What only the main loop knows.
 #[derive(Clone, Copy)]
 pub struct Facts {
@@ -73,8 +80,8 @@ impl Post {
 
     /// Call in every turn while the start screen is there: gets done what takes time. `free`: nobody plays.
     pub fn prepare(&mut self, free: bool, shelf: &Shelf) {
-        if free && cores::works() && !cores::busy() && DONE.load(Relaxed) < TESTED.len() {
-            cores::run(test_piece);
+        if free {
+            test_memory();
         }
         if shelf.library().state() == State::New {
             shelf.read();
@@ -116,6 +123,7 @@ fn line(n: usize, last: bool, facts: Facts, keys: &Keys, display: &Display, shel
         2 => {
             let (done, wrong) = (DONE.load(Relaxed), WRONG.load(Relaxed));
             if done < TESTED.len() && cores::works() && !last {
+                test_memory();
                 return None;
             }
             let all = crate::memory() >> 20;

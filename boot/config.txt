@@ -2,7 +2,7 @@
 arm_64bit=1
 kernel=kernel8.img
 
-# Log on GPIO 14/15, 115200 8N1. uart_2ndstage=1 adds the firmware's own messages, and 0.3 s to the start.
+# Log on GPIO 14/15, 115200 8N1
 enable_uart=1
 
 # HDMI port 0 (next to USB-C): 480p60 (CEA mode 3, 720x480 16:9), also when the display is switched on later.

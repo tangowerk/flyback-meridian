@@ -22,8 +22,8 @@ pub struct Front {
     awake: bool,
     /// It was there once.
     started: bool,
-    /// Somebody pressed a key or played.
-    wanted: bool,
+    /// Pictures from the network are on.
+    receiving: bool,
     /// The last key.
     used: u64,
     /// It had the screen in the last turn.
@@ -39,11 +39,11 @@ pub struct Front {
 }
 
 impl Front {
-    pub fn new(display: &Display) -> Self {
+    pub fn new(display: &Display, osd: &Osd) -> Self {
         let mut shell = Shell::new(Layout::German, "/");
         shell.wait();
         Self {
-            shell, post: Post::default(), hurry: false, home: Home::new(display.mode(), false), awake: false, started: false, wanted: false, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None,
+            shell, post: Post::default(), hurry: false, home: Home::new(display.mode(), false), awake: false, started: false, receiving: osd.beam.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None,
             longest: 0, logged: time::micros(),
         }
     }
@@ -69,11 +69,16 @@ impl Front {
         } else {
             self.post.prepare(free, shelf);
         }
+        if core::mem::replace(&mut self.receiving, osd.beam.receiving) != osd.beam.receiving {
+            // Whoever switches it wants to see what the shell says about it.
+            (self.started, self.used) = (true, now);
+            if !self.receiving {
+                status.forget_sender();
+            }
+        }
         let idle = now - self.used;
         self.started |= picture.playing || idle > INTRO_US;
-        // The start screen also tells what is wrong with a sender, until somebody uses the shell: then it doesn't get in the way.
-        self.wanted |= picture.playing;
-        self.awake = self.started && (self.wanted || !status.has_news()) && (idle < IDLE_US || self.shell.is_busy());
+        self.awake = self.started && (idle < IDLE_US || self.shell.is_busy());
 
         // Also while it isn't seen: it may be at work, and has to notice what the game does.
         let (letters, keyboard) = osd.typing();
@@ -142,7 +147,7 @@ impl Front {
             }
         });
         if used {
-            (self.started, self.wanted, self.used) = (true, true, now);
+            (self.started, self.used) = (true, now);
         }
         if !awake {
             return;

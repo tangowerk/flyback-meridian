@@ -67,6 +67,8 @@ struct Waiting {
 
 /// What can only be done once the `World` is there.
 enum Want {
+    /// No more pictures from the network.
+    Deaf,
     Go,
     Set(String, i32),
 }
@@ -173,9 +175,9 @@ impl Shell {
         &self.folder
     }
 
-    /// A command is at work, or waits for an answer. A text that is only open doesn't count.
+    /// A command is at work, or waits for an answer. A text that is only open doesn't count, nor waiting for a picture.
     pub fn is_busy(&self) -> bool {
-        self.job.is_some() && self.port.borrow().page.as_ref().is_none_or(|p| !p.is_idle()) || self.tidy.is_some() || !self.waiting.is_empty()
+        self.job.is_some() && !self.port.borrow().receiver && self.port.borrow().page.as_ref().is_none_or(|p| !p.is_idle()) || self.tidy.is_some() || !self.waiting.is_empty()
     }
 
     /// Lines of text on the screen.
@@ -325,6 +327,10 @@ impl Shell {
         self.watch(world);
         for want in core::mem::take(&mut self.wants) {
             let failed = match &want {
+                Want::Deaf => {
+                    world.receive(false);
+                    None
+                }
                 Want::Go => world.go_on().err().map(|f| format!("{f}")),
                 Want::Set(name, value) => world.set(name, *value).err().map(|f| format!("{name}: {f}")),
             };
@@ -332,6 +338,7 @@ impl Shell {
                 self.answers.say(text::line(Ink::Normal, why));
             }
         }
+        self.watch_receiver(world);
         Port::turn(&self.port, world);
         let context = &mut Context::from_waker(Waker::noop());
         // Only what is in front runs.
@@ -375,6 +382,18 @@ impl Shell {
                 self.answers.offer(vec![(format!("Go on with {title}"), line.unwrap_or_default())]);
             }
         }
+    }
+
+    /// Says so when a key has switched the pictures from the network on or off, and how they get on.
+    fn watch_receiver(&mut self, world: &mut dyn World) {
+        let now = world.receiving();
+        let mut port = self.port.borrow_mut();
+        if port.receiver || now == port.receiving {
+            return;
+        }
+        let words = now.as_ref().map_or("No pictures from the network any more.".into(), |words| format!("{words} F10 ends it."));
+        port.receiving = now;
+        self.answers.say(text::line(Ink::Normal, words));
     }
 
     /// Sees when a guest is frozen, goes on or ends.
@@ -445,6 +464,10 @@ impl Shell {
         (port.code, port.line, port.shown) = (None, None, 0);
         (port.enough, port.reading, port.leaving, port.open) = (false, false, false, false);
         port.page = None;
+        if core::mem::take(&mut port.receiver) {
+            port.receiving = None;
+            self.wants.push(Want::Deaf);
+        }
         if let Some(path) = port.unfinished.take() {
             let ctx = Ctx { port: self.port.clone(), ..Ctx::default() };
             self.tidy = Some(Box::pin(async move {
@@ -707,7 +730,7 @@ impl Shell {
                 let fixed = [frozen.then(|| "go".into()), last, Some("ls".into()), Some("ls /".into()), home];
                 let recent = self.editor.history().take(5).map(String::from);
                 let settings = self.settings.iter().take(3).map(|s| String::from(*s));
-                for line in fixed.into_iter().flatten().chain(settings).chain(["set".into(), "help".into()]).chain(recent) {
+                for line in fixed.into_iter().flatten().chain(settings).chain(["receive".into(), "set".into(), "help".into()]).chain(recent) {
                     if !all.contains(&line) {
                         all.push(line);
                     }
@@ -787,6 +810,9 @@ impl Shell {
 
     /// Out of a question, to the thing one came from, to the line, and there the line away.
     fn back(&mut self) {
+        if self.port.borrow().receiver {
+            return self.stop();
+        }
         let again = core::mem::replace(&mut self.went_back, true);
         match self.answers.transcript.focus {
             Some(place) if matches!(self.answers.means(place), Some(Means::Answer)) => self.stop(),

@@ -206,7 +206,7 @@ pub struct Osd {
     for_shell: Vec<(Button, bool)>,
     /// The pages were given up: a new mode, or the signal began anew.
     replaced: bool,
-    beam: Beam,
+    pub beam: Beam,
     #[cfg(feature = "test-keys")]
     test: crate::world::Test,
 }
@@ -310,6 +310,21 @@ impl Osd {
         };
         let was_open = self.menu.is_open();
         for (button, down) in keys.take().into_iter().flatten() {
+            if button == Button::Receive {
+                if down && !self.menu.is_open() {
+                    self.beam.receive(!self.beam.receiving);
+                    if self.beam.receiving {
+                        self.play.freeze();
+                    }
+                }
+                continue;
+            }
+            if button == Button::Shell && sender && !picture.playing {
+                if down && !self.menu.is_open() {
+                    self.beam.receive(false);
+                }
+                continue;
+            }
             if button == Button::Shell {
                 if down && !self.menu.is_open() {
                     match self.play.guest() {

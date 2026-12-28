@@ -2,7 +2,7 @@
 //!
 //! `Beam` stays, `Turn` borrows for one turn of the main loop what the answers need, and is the `World`.
 
-use crate::{audio::Audio, card::{Shelf, User}, date, play::Play, time};
+use crate::{audio::Audio, card::{Shelf, User}, date, play::Play, println, time};
 use alloc::{format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::task::{Poll, ready};
 use luneo_beam_emu::{self as emu, Emulator};
@@ -25,8 +25,20 @@ const SETTINGS: [&str; 4] = ["volume", "letters", "keyboard", "effect"];
 #[derive(Default)]
 pub struct Beam {
     states: States,
+    pub receiving: bool,
+    /// How that goes, or would go.
+    pub reception: String,
     /// The game or state that is being started.
     starting: Option<String>,
+}
+
+impl Beam {
+    pub fn receive(&mut self, on: bool) {
+        if self.receiving != on {
+            println!("receive: {}", if on { &self.reception } else { "off" });
+            self.receiving = on;
+        }
+    }
 }
 
 /// The states of the running game, or of the last one.
@@ -378,6 +390,14 @@ impl World for Turn<'_> {
 
     fn go_on(&mut self) -> Result<(), Fault> {
         self.play.go_on().then_some(()).ok_or(Fault::NoGuest)
+    }
+
+    fn receive(&mut self, on: bool) {
+        self.beam.receive(on);
+    }
+
+    fn receiving(&self) -> Option<String> {
+        self.beam.receiving.then(|| self.beam.reception.clone())
     }
 
     fn end(&mut self) -> Result<(), Fault> {

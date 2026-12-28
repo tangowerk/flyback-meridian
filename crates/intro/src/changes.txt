@@ -1,0 +1,19 @@
+=VERSION 0.1.0
+*Beam, a system of its own
+ with a shell that has a
+ language for scripts
+*Write texts with edit
+*C64 games from the card,
+ for keyboard and gamepad
+*Nine places to save a game
+ and one step of undo
+*F11 freezes a game, go
+ lets it go on
+*Six looks for HDMI
+*A menu for remote controls
+*Geometry of the tube, set
+ from the sofa
+*F10 or receive: a screen
+ for a PC in the network
+*One second less to boot
+*This intro, too

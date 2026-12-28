@@ -1,5 +1,5 @@
 //! What the receiver shows and plays while nobody sends: a small demo in the manner of the 8 and 16 bit computers, with
-//! the device's data in the middle. Plain computation, so that it runs on the PC too (examples/render.rs).
+//! what is new in the middle. Plain computation, so that it runs on the PC too (examples/render.rs).
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
@@ -8,7 +8,7 @@ mod scene;
 mod tune;
 
 pub use module::Module;
-pub use scene::{Info, Panel, Scene, VALUE};
+pub use scene::Scene;
 pub use tune::{Tune, VOICES};
 
 /// What plays: a song given at build time (build.rs), otherwise the own tune.

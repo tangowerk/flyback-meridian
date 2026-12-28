@@ -239,6 +239,11 @@ pub fn start_mode(trial: bool) -> Result<Option<proto::Mode>, Error> {
     })
 }
 
+/// Whether config.txt wants pictures from the network from the start.
+pub fn receive(trial: bool) -> bool {
+    with_card(|root| Ok(config::receive(Config::read(root, if trial { TRIAL } else { CONFIG })?.text()))).unwrap_or(false)
+}
+
 /// The build that always starts.
 pub fn build() -> Result<u64, Error> {
     with_card(|root| Ok(config::build(Config::read(root, CONFIG)?.text())))

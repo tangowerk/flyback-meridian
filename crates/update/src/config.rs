@@ -7,6 +7,7 @@ pub const KERNELS: [&str; 2] = ["kernel8.img", "kernelb.img"];
 const KERNEL: &[u8] = b"kernel=";
 const BUILD: &[u8] = b"# build ";
 const START: &[u8] = b"# start ";
+const RECEIVE: &[u8] = b"# receive";
 
 fn lines(config: &[u8]) -> impl Iterator<Item = &[u8]> {
     config.split(|&b| b == b'\n').map(<[u8]>::trim_ascii)
@@ -31,6 +32,11 @@ pub fn start(config: &[u8]) -> Option<&str> {
     lines(config).find_map(|l| l.strip_prefix(START)).and_then(|l| core::str::from_utf8(l).ok())
 }
 
+/// Whether pictures from the network are shown from the start, without anybody asking for it.
+pub fn receive(config: &[u8]) -> bool {
+    lines(config).any(|l| l == RECEIVE)
+}
+
 /// Copies a config, with another kernel and build, and with another mode after power on if `start` is given. Leaves out
 /// comments if it would get too long otherwise. `None` if that isn't enough, or without a line for the kernel.
 pub fn make(from: &[u8], kernel: usize, build: u64, start: Option<&str>, out: &mut [u8; MAX_CONFIG]) -> Option<usize> {
@@ -49,7 +55,7 @@ fn copy(from: &[u8], kernel: usize, build: u64, start: Option<&str>, comments: b
         if line.starts_with(BUILD) || start.is_some() && line.starts_with(START) {
             continue;
         }
-        if !comments && (line.is_empty() || line.starts_with(b"#") && !line.starts_with(START)) {
+        if !comments && (line.is_empty() || line.starts_with(b"#") && !line.starts_with(START) && line != RECEIVE) {
             continue;
         }
         if line.starts_with(KERNEL) {

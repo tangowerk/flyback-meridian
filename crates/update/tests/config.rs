@@ -41,3 +41,14 @@ fn sets_and_keeps_the_start_mode() {
     assert_eq!(config::start(&a[..len]), Some("480p60"));
     assert_eq!(std::str::from_utf8(&a[..len]).unwrap().matches("# start").count(), 1);
 }
+
+#[test]
+fn receives_only_if_asked() {
+    let from = b"kernel=kernel8.img\n# A line \"# receive\" does it\n";
+    assert!(!config::receive(from));
+    let mut out = [0; luneo_beam_update::MAX_CONFIG];
+    // It outlives an update, also one that has to leave out comments.
+    let long = [b"kernel=kernel8.img\n# receive\n#".as_slice(), &[b'x'; luneo_beam_update::MAX_CONFIG - 40]].concat();
+    let len = config::make(&long, 1, 9, None, &mut out).unwrap();
+    assert!(config::receive(&out[..len]));
+}

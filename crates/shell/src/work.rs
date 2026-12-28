@@ -68,6 +68,10 @@ pub struct Port {
     pub reads: Vec<String>,
     /// A file that is only written in part: it goes away if the command ends now.
     pub unfinished: Option<String>,
+    /// What was said last about pictures from the network, `None`: they are off.
+    pub receiving: Option<String>,
+    /// `receive` is at work: with it ends what it switched on.
+    pub receiver: bool,
     /// The text that `edit` has open.
     pub page: Option<crate::page::Page>,
 }

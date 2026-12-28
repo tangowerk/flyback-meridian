@@ -38,19 +38,20 @@ retro games. The first emulator on the Pi itself is a C64; more are the plan.
    with the Raspberry Pi Imager ("Use custom") or `dd`. This deletes everything on the card.
 2. The image starts with 480p over HDMI, on the port next to USB-C. **For SCART** open `config.txt` on the card and change the line
    `# start 480p60` to `# start 576i50` (PAL) or `# start 480i60` (NTSC). It is a comment for the Raspberry Pi and a setting for luneo-beam.
-3. Put the card in, connect the network, switch on. The start screen shows the address.
+   If it is to be nothing but a screen for a PC, add a line `# receive`: then pictures from the network are shown without anybody asking for them.
+3. Put the card in, connect the network, switch on. After the start screen the device tells how it is, with its address, and then there is a shell.
 4. In luneo, enter it in `~/.config/luneo/luneo.toml`; it appears as a monitor:
 
    ```toml
    [[beam]]
    name = "tv"
-   address = "luneo-beam"   # or the address on the start screen
+   address = "luneo-beam"   # or the address it tells after the start
    mode = "576i50"
    ```
 
 ### The shell
 
-Ten seconds after power on, or at the first key, there is a shell. `help` lists what it can do. What it answers stays alive: go up with Tab or the arrows of a remote
+Ten seconds after power on, or at the first key, the device tells what it found in itself, and then there is a shell; any key gets there at once. `help` lists what it can do. What it answers stays alive: go up with Tab or the arrows of a remote
 or a controller, open a folder, start a game, move a slider. Things go through pipes as things: `ls /games/c64 | grep gal` still shows a game that can be started.
 
 It is a language, too, written as POSIX has it: `for f in *.d64; do echo "$f"; done`, `if`, `while`, `case`, functions, `$( )`, `$(( ))`, `test`, `read`. A text whose name ends
@@ -63,7 +64,8 @@ that starts a game goes on when the game is frozen or ends. Not there: `&`, here
 - `run gal` starts the only game whose name begins like that. While it is frozen, it is a folder: `/c64/memory`, `/c64/disk`, `/c64/video`, `/c64/states`.
 - `volume`, `letters` (2: large ones, for the sofa), `keyboard` (1 German, 2 US) and `effect` are settings: alone a slider, with a number a new value.
 
-A picture from the network has the screen as long as it is sent, but never takes it from a game. After ten minutes without a key the start screen comes back.
+Pictures from the network are off until somebody wants them: F10 switches them on and off from anywhere (it freezes a game), and the program `receive` shows them until
+Escape. F11 or Back goes from such a picture to the shell. A picture has the screen as long as it is sent, but never takes it from a game. After ten minutes without a key the start screen comes back.
 
 ### Games
 
@@ -84,7 +86,7 @@ What isn't in the font is written in plain letters: "Müde" becomes "Muede". `Na
 The image is only 64 MB, whatever the card has, so there is room for about 300 disks. For more, use the whole card: format it with **one FAT32 partition** and an MBR
 partition table (not exFAT, which cards over 32 GB come with, and not GPT), and copy all files of the image onto it. The Raspberry Pi needs nothing else to start from it.
 
-If the start screen says that one side needs an update, luneo and luneo-beam speak different versions of the
+If `receive` says that the PC or this device needs an update, luneo and luneo-beam speak different versions of the
 [protocol](docs/protocol.md): bring the one it names up to date.
 
 ### Updates

@@ -110,58 +110,19 @@ def shows(qmp_path, name, sent):
 FONT = (ROOT / "crates/intro/src/font8x8.bin").read_bytes()
 
 
-def status_text(name):
-    """Reads the values on the start screen with its own font: the only white there. They wander, so their place is searched."""
-    _, size, _, data = (ROOT / f"target/{name}.ppm").read_bytes().split(b"\n", 3)
-    width, height = map(int, size.split())
-    sx, sy = max(width // 320, 1), max(height // 240, 1)
-    glyphs = {FONT[i * 8:i * 8 + 8]: chr(32 + i) for i in range(95)}
-    white = [[data[(y * width + x) * 3:(y * width + x) * 3 + 3] == b"\xff\xff\xff" for x in range(0, width, sx)] for y in range(0, height, sy)]
-    first = next((y for y, line in enumerate(white) if any(line)), None)
-    if first is None:
-        return ""
-
-    def character(x0, y0):
-        return glyphs.get(bytes(sum(1 << i for i, lit in enumerate(line[x0:x0 + 8]) if lit) for line in white[y0:y0 + 8]), "?")
-
-    # The first row is the name; its first letter may begin with empty columns.
-    left = max(min(x for line in white[first:first + 8] for x, lit in enumerate(line) if lit) - 7, 0)
-    texts = ("\n".join("".join(character(x + i * 8, first + row * 10) for i in range(17)).rstrip() for row in range(9)) for x in range(left, left + 8))
-    return next((t for t in texts if t.startswith("luneo-beam")), "")
-
-
-STATE = b"\xFF\xE0\x40"
-
-
-def state_text(name):
-    """The blinking line above the status, "" while it is dark. It wanders too."""
-    _, size, _, data = (ROOT / f"target/{name}.ppm").read_bytes().split(b"\n", 3)
-    width, height = map(int, size.split())
-    sx, sy = max(width // 320, 1), max(height // 240, 1)
-    rows = [[data[(y * width + x) * 3:][:3] == STATE for x in range(0, width, sx)] for y in range(0, height // 2, sy)]
-    lit = [y for y, row in enumerate(rows) if any(row)]
-    if not lit:
-        return ""
-    glyphs = {FONT[i * 8:i * 8 + 8]: chr(32 + i) for i in range(95)}
-    left = min(row.index(True) for row in rows if any(row))
-    read = lambda x0, y0: "".join(glyphs.get(bytes(sum(1 << i for i, on in enumerate(row[x:x + 8]) if on) for row in rows[y0:y0 + 8]), "?")
-                                  for x in range(x0, width // sx - 7, 8)).strip()
-    texts = [read(x, y) for x in range(max(left - 7, 0), left + 1) for y in range(max(lit[0] - 7, 0), lit[0] + 1)]
-    return min(texts, key=lambda t: t.count("?"))
-
-
-def shows_status(qmp_path, name, *words):
-    """Waits until the status screen has all these words."""
+def shows_intro(qmp_path, name, size):
+    """Waits for the start screen: only that has a bright pink horizon from edge to edge."""
     end = time.monotonic() + 12
-    text = ""
     while time.monotonic() < end:
         time.sleep(0.2)
         screenshot(qmp_path, name)
-        text = status_text(name)
-        if text and all(w in text for w in words):
-            print(f"--- status screen\n{text}")
-            return
-    raise AssertionError(f"status screen without {words}:\n{text}")
+        _, got, _, data = (ROOT / f"target/{name}.ppm").read_bytes().split(b"\n", 3)
+        width = int(got.split()[0])
+        for start in range(0, len(data), width * 3):
+            row = data[start:start + width * 3]
+            if got == size and min(row[0::3]) > 240 and 80 < min(row[1::3]) and max(row[1::3]) < 112 and min(row[2::3]) > 176:
+                return
+    raise AssertionError(f"no start screen in {size}")
 
 
 def check_pattern(name):
@@ -188,7 +149,7 @@ def send(port, *args):
 
 def pictures(qmp_path, wait, port):
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
-    shows_status(qmp_path, "qemu", "0.1.0", "10.0.2.15", "24198", "1000 Mbit/s", "480p60", "nobody yet", "0d 00:00:")
+    shows_intro(qmp_path, "qemu", b"720 480")
     # Noise can't be compressed, the gradient can: both encodings get used.
     noise = random.Random(1).randbytes(720 * 200 * 3)
     data = noise + bytes(c for y in range(280) for x in range(720) for c in (x * 255 // 719, y * 255 // 279, 128))
@@ -218,7 +179,7 @@ def pictures(qmp_path, wait, port):
 
 
 def versions(qmp_path, wait, port):
-    """A sender of another version gets an answer with ours, and the start screen says who needs an update."""
+    """A sender of another version gets an answer with ours, and the shell can say who needs an update."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.settimeout(1)
@@ -237,14 +198,7 @@ def versions(qmp_path, wait, port):
                 pass
             assert 2 <= answers <= 5, f"{answers} answers in 1.5 s"
             assert wait(f"speaks version {theirs} of the protocol, this receiver 1"), "not in the log"
-            want = "THE SENDER NEEDS AN UPDATE" if theirs == 0 else "THIS RECEIVER NEEDS AN UPDATE"
-            seen, end = set(), time.monotonic() + 4
-            while want not in seen and time.monotonic() < end:
-                s.send(bytes([76, 66, theirs, 3]) + b"\x07\0\0\0" + bytes(20))
-                screenshot(qmp_path, f"qemu-version-{theirs}")
-                seen.add(state_text(f"qemu-version-{theirs}"))
-                time.sleep(0.1)
-            assert want in seen, seen
+            assert wait("receive: " + ("The PC that sends needs an update" if theirs == 0 else "This device needs an update"), timeout=3), "not said"
             # The answers to these are not for the next round.
             time.sleep(0.6)
             try:
@@ -493,9 +447,7 @@ def start_modes():
     def picture(qmp_path, wait, port):
         assert wait("address 10.0.2.15/24"), "no address from DHCP"
         # Not the test card before it: the start screen takes its place at once.
-        shows_status(qmp_path, "qemu-start", "10.0.2.15", "576i50", "nobody yet")
-        size = (ROOT / "target/qemu-start.ppm").read_bytes().split(b"\n", 3)[1]
-        assert size == b"720 576", size
+        shows_intro(qmp_path, "qemu-start", b"720 576")
 
     log = run("start mode from the card", "card", "ready", picture, SD)
     assert "start mode 576i50 after" in log and "PANIC" not in log and "EXCEPTION" not in log
@@ -556,6 +508,8 @@ def menu(qmp_path, wait, port):
     press("m", "m2", "o", "l", "@0.3", "d", "@0.3", "o", "bb")
     assert wait("settings 2 saved", timeout=8), "size not saved"
     # A sender gets its own mode, but not while the menu holds another; then its picture comes back whole.
+    press("=43")
+    assert wait("receive: Waiting for a picture"), "F10 doesn't switch it on"
     sent = ROOT / "target/sent-menu.ppm"
     sent.write_bytes(b"P6\n720 480\n255\n" + bytes(720 * 480 * 3))
     sender = subprocess.Popen([ROOT / "target/release/examples/send", f"127.0.0.1:{port}", "--fps", "8", "--mbit", "100", "--seconds", "6",
@@ -606,6 +560,8 @@ def remote(_, wait, port):
                         last = (struct.unpack("<4B4b", p[68:]) if p[64] & 1 else None, p[65], p[66])
             return last
 
+        press("=43")
+        assert wait("receive: Waiting for a picture"), "F10 doesn't switch it on"
         assert report(shape=None) == (None, 0, 0)
         assert report() == ((58, 0, 16, 20, 0, 0, 0, -3), 0, 0), "shape not taken over"
         assert report(shape=(9, 9, 9, 9, 0, 0, 0, 0))[0][0] == 58, "taken over twice"
@@ -1088,11 +1044,21 @@ def shell(again, qmp_path, wait, port):
         until("goes on", lambda at: at == (168, 145))
         return
     line("ls")
-    # A sender of another version is only told of on the start screen, which doesn't come back for it.
+    # Nobody asked for a picture: whoever sends gets no answer.
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         for _ in range(24):
             s.sendto(bytes([76, 66, 0, 3]) + b"\x07\0\0\0" + bytes(20), ("127.0.0.1", port))
-            time.sleep(0.5)
+            time.sleep(0.1)
+        s.settimeout(0.5)
+        try:
+            raise AssertionError(f"an answer: {s.recv(100)}")
+        except TimeoutError:
+            pass
+    line("receive", 1)
+    assert wait("receive: Waiting for a picture at 10.0.2.15"), "receive doesn't"
+    look("receive")
+    press("=29")
+    assert wait("receive: off"), "Escape doesn't end it"
     line("ls games/c64")
     line("mkdir /home")
     line("echo Hallo Welt > /home/a b.txt".replace("a b", "gruss"))
@@ -1224,7 +1190,7 @@ subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-be
 test_key("other")
 test_key("test")
 os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
-build("normal")
+build("normal", "receive")
 build("card", "qemu-card")
 build("short-trial", "qemu-card,short-trial")
 build("fault", "fault-test")

@@ -123,6 +123,11 @@ pub trait World {
     /// The game that was played last, and its path: for the line of a fresh shell.
     fn last_game(&self) -> Option<(String, String)>;
 
+    /// Whether a computer in the network may show its picture here. It fills the screen while it comes.
+    fn receive(&mut self, on: bool);
+    /// How it goes, for a person; `None`: off.
+    fn receiving(&self) -> Option<String>;
+
     /// `volume` and the like; `settings` names them all.
     fn setting(&self, name: &str) -> Option<Setting>;
     fn set(&mut self, name: &str, value: i32) -> Result<(), Fault>;

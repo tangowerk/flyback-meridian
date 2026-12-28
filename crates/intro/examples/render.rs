@@ -1,19 +1,14 @@
 //! Renders the start screen to `DIR/WIDTHxHEIGHT-FRAME.ppm` and the music to `DIR/tune.wav`: render DIR
-use luneo_beam_intro::{Info, Music, Panel, Scene};
-use std::fmt::Write;
+use luneo_beam_intro::{Music, Scene};
 
 fn main() -> std::io::Result<()> {
     let dir = std::env::args().nth(1).expect("render DIR");
-    let mut panel = Panel::new();
-    write!(panel, "Name     luneo-beam\nVersion  0.1.0\nAddress  192.0.2.17\nPort     24198\nLink     1000 Mbit/s\nMode     576i50\n\
-                   Last     nobody yet\nBuild    2026-01-01 12:00\nRunning  0d 00:10:23, 54 C").unwrap();
-    let info = Info { state: "READY - WAITING FOR A PICTURE", panel };
     let start = std::time::Instant::now();
     let mut count = 0;
     for (width, height) in [(720, 576), (256, 240), (1280, 720)] {
-        for frame in [100, 700, 1501] {
+        for frame in [10, 35, 60, 90, 200, 500, 700, 1310] {
             let mut pixels = vec![0u32; width * height];
-            Scene::new(&info, (width, height), frame, [200, 100, 200, 0]).draw(0, pixels.chunks_mut(width));
+            Scene::new((width, height), frame, frame, [200, 100, 200, 0]).draw(0, pixels.chunks_mut(width));
             let mut file = format!("P6\n{width} {height}\n255\n").into_bytes();
             file.extend(pixels.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
             std::fs::write(format!("{dir}/{width}x{height}-{frame}.ppm"), file)?;
