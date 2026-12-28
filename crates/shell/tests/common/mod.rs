@@ -1,0 +1,426 @@
+//! A `World` in memory that lets one wait now and then, and complains if it isn't asked as the contract says.
+#![allow(dead_code)]
+
+use luneo_beam_home::*;
+use luneo_beam_shell::{Button, Layout, Shell};
+use std::{collections::BTreeMap, sync::Arc, task::Poll};
+
+pub const NOW: u64 = 1_798_416_000;
+
+#[derive(Clone, Debug)]
+pub struct Node {
+    pub name: String,
+    pub kind: Kind,
+    pub data: Vec<u8>,
+    pub time: u64,
+}
+
+pub struct Fake {
+    /// By the path in lower case.
+    pub nodes: BTreeMap<String, Node>,
+    pub guest: Option<Guest>,
+    pub on_screen: bool,
+    pub values: BTreeMap<&'static str, Setting>,
+    pub last: Option<(String, String)>,
+    /// Bytes that still fit.
+    pub room: usize,
+    /// Reading this fails.
+    pub broken: Option<String>,
+    pub asked: u64,
+    /// Every question waits so many times at most.
+    pub slow: u64,
+    waits: Option<(String, u64)>,
+    random: u64,
+    /// Path and end of the last writing.
+    written: Option<(String, u64)>,
+}
+
+fn key(path: &str) -> String {
+    path.to_lowercase()
+}
+
+fn parent(path: &str) -> &str {
+    &path[..path.rfind('/').unwrap()]
+}
+
+pub fn picture(ink: u32) -> Arc<Picture> {
+    Arc::new(Picture { width: 1, height: 1, pixels: vec![ink] })
+}
+
+impl Fake {
+    pub fn empty() -> Self {
+        let values = [("volume", 0, 100, 65), ("brightness", 0, 20, 10), ("scanlines", 0, 1, 1)];
+        Self {
+            nodes: BTreeMap::new(),
+            guest: None,
+            on_screen: false,
+            values: values.map(|(n, min, max, value)| (n, Setting { value, min, max })).into(),
+            last: None,
+            room: 1 << 30,
+            broken: None,
+            asked: 0,
+            slow: 3,
+            waits: None,
+            random: 7,
+            written: None,
+        }
+    }
+
+    pub fn new() -> Self {
+        let mut w = Self::empty();
+        for folder in ["/games", "/games/c64", "/games/My Songs", "/home", "/home/saves"] {
+            w.put(folder, Kind::Folder, b"");
+        }
+        for game in ["Galaga.d64", "Giana Sisters.d64", "Hessian.crt", "Krakout.d64", "Überfall.d64"] {
+            w.put(&format!("/games/c64/{game}"), Kind::Game, &vec![0; 2000 + game.len()]);
+        }
+        w.put("/games/list.txt", Kind::File, b"galaga 3\ngiana 1\r\nHESSIAN 2");
+        w.put("/home/notes.txt", Kind::File, "one\ntwo words\nthree\nfour\nfünf".as_bytes());
+        w.put("/home/Ein Brief.txt", Kind::File, "Schöne Grüße\n".as_bytes());
+        w
+    }
+
+    pub fn put(&mut self, path: &str, kind: Kind, data: &[u8]) {
+        let name = path.rsplit('/').next().unwrap().into();
+        self.nodes.insert(key(path), Node { name, kind, data: data.into(), time: NOW - 7200 });
+    }
+
+    pub fn data(&self, path: &str) -> String {
+        String::from_utf8_lossy(&self.nodes.get(&key(path)).unwrap_or_else(|| panic!("no {path}")).data).into_owned()
+    }
+
+    pub fn has(&self, path: &str) -> bool {
+        self.nodes.contains_key(&key(path))
+    }
+
+    /// As if the person went back to the shell.
+    pub fn freeze(&mut self) {
+        self.guest.as_mut().unwrap().frozen = true;
+        self.on_screen = false;
+    }
+
+    pub fn is_waiting(&self) -> bool {
+        self.waits.is_some()
+    }
+
+    fn wait(&mut self, question: String) -> bool {
+        self.asked += 1;
+        let left = match self.waits.take() {
+            Some((q, left)) => {
+                assert_eq!(q, question, "asked something else while a question was open");
+                left
+            }
+            None => {
+                self.random = self.random.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                (self.random >> 33) % (self.slow + 1)
+            }
+        };
+        if left > 0 {
+            self.waits = Some((question, left - 1));
+        }
+        left > 0
+    }
+
+    fn node(&self, path: &str) -> Result<&Node, Fault> {
+        assert!(path.starts_with('/') && !path.contains("//") && path.split('/').all(|p| ![".", ".."].contains(&p)) && (path == "/" || !path.ends_with('/')), "{path}");
+        self.nodes.get(&key(path)).ok_or(Fault::NotFound)
+    }
+
+    fn folder(&self, path: &str) -> Result<(), Fault> {
+        match path {
+            "/" | "" => Ok(()),
+            p => self.node(p).and_then(|n| if n.kind == Kind::Folder { Ok(()) } else { Err(Fault::NotAFolder) }),
+        }
+    }
+
+    fn to_entry(node: &Node) -> Entry {
+        let picture = (node.kind == Kind::State).then(|| picture(1));
+        Entry { name: node.name.clone(), kind: node.kind, size: node.data.len() as u64, time: node.time, picture }
+    }
+
+    fn inside(&self, path: &str) -> Vec<&Node> {
+        let folder = key(path.trim_end_matches('/'));
+        let mut all: Vec<_> = self.nodes.iter().filter(|(p, _)| parent(p) == folder).map(|(_, n)| n).collect();
+        all.sort_by_key(|n| (n.kind != Kind::Folder, n.name.to_lowercase()));
+        all
+    }
+}
+
+macro_rules! slowly {
+    ($self:ident, $($words:tt)*) => {
+        if $self.wait(format!($($words)*)) {
+            return Poll::Pending;
+        }
+    };
+}
+
+impl World for Fake {
+    fn list(&mut self, path: &str) -> Answer<Vec<Entry>> {
+        slowly!(self, "list {path}");
+        Poll::Ready(self.folder(path).map(|()| self.inside(path).into_iter().map(Self::to_entry).collect()))
+    }
+
+    fn entry(&mut self, path: &str) -> Answer<Entry> {
+        slowly!(self, "entry {path}");
+        Poll::Ready(self.node(path).map(Self::to_entry))
+    }
+
+    fn read(&mut self, path: &str, from: u64, buffer: &mut [u8]) -> Answer<usize> {
+        slowly!(self, "read {path} {from} {}", buffer.len());
+        if self.broken.as_ref().is_some_and(|b| key(b) == key(path)) {
+            return Poll::Ready(Err(Fault::Other("the card can't be read".into())));
+        }
+        Poll::Ready(self.node(path).and_then(|n| {
+            let rest = &n.data[n.data.len().min(from as usize)..];
+            let len = rest.len().min(buffer.len());
+            buffer[..len].copy_from_slice(&rest[..len]);
+            if n.kind == Kind::Folder { Err(Fault::IsAFolder) } else { Ok(len) }
+        }))
+    }
+
+    fn write(&mut self, path: &str, from: u64, data: &[u8]) -> Answer<()> {
+        slowly!(self, "write {path} {from} {data:?}");
+        self.folder(parent(path))?;
+        if data.len() > self.room {
+            return Poll::Ready(Err(Fault::Full));
+        }
+        self.room -= data.len();
+        if from == 0 {
+            match self.nodes.get_mut(&key(path)) {
+                Some(n) if n.kind == Kind::Folder => return Poll::Ready(Err(Fault::IsAFolder)),
+                Some(n) => n.data.clear(),
+                None => self.put(path, Kind::File, b""),
+            }
+        }
+        let node = self.nodes.get_mut(&key(path)).unwrap();
+        assert_eq!(from, node.data.len() as u64, "a hole in {path}");
+        node.data.extend(data);
+        self.written = Some((path.into(), from + data.len() as u64));
+        Poll::Ready(Ok(()))
+    }
+
+    fn make_folder(&mut self, path: &str) -> Answer<()> {
+        slowly!(self, "make {path}");
+        self.folder(parent(path))?;
+        if self.has(path) {
+            return Poll::Ready(Err(Fault::Exists));
+        }
+        self.put(path, Kind::Folder, b"");
+        Poll::Ready(Ok(()))
+    }
+
+    fn remove(&mut self, path: &str) -> Answer<()> {
+        slowly!(self, "remove {path}");
+        self.node(path)?;
+        if !self.inside(path).is_empty() {
+            return Poll::Ready(Err(Fault::NotEmpty));
+        }
+        self.nodes.remove(&key(path));
+        Poll::Ready(Ok(()))
+    }
+
+    fn rename(&mut self, from: &str, to: &str) -> Answer<()> {
+        slowly!(self, "rename {from} {to}");
+        self.node(from)?;
+        self.folder(parent(to))?;
+        assert_eq!(from.starts_with("/c64"), to.starts_with("/c64"), "not on the same card");
+        if self.has(to) && key(from) != key(to) {
+            return Poll::Ready(Err(Fault::Exists));
+        }
+        let start = key(from);
+        let moved: Vec<String> = self.nodes.keys().filter(|p| **p == start || p.starts_with(&format!("{start}/"))).cloned().collect();
+        for old in moved {
+            let mut node = self.nodes.remove(&old).unwrap();
+            if old == start {
+                node.name = to.rsplit('/').next().unwrap().into();
+            }
+            self.nodes.insert(key(to) + &old[start.len()..], node);
+        }
+        Poll::Ready(Ok(()))
+    }
+
+    fn room(&mut self, path: &str) -> Answer<(u64, u64)> {
+        slowly!(self, "room {path}");
+        Poll::Ready(self.folder(path).map(|()| (self.room as u64, 30 << 30)))
+    }
+
+    fn start(&mut self, path: &str) -> Answer<()> {
+        slowly!(self, "start {path}");
+        let node = self.node(path)?.clone();
+        if !matches!(node.kind, Kind::Game | Kind::State) {
+            return Poll::Ready(Err(Fault::NoGuest));
+        }
+        let title = node.name.rsplit_once('.').map_or(node.name.as_str(), |n| n.0).to_string();
+        self.last = Some((title.clone(), path.into()));
+        self.guest = Some(Guest { title, folder: "/c64".into(), frozen: false, frame: 1 });
+        self.on_screen = true;
+        for folder in ["/c64", "/c64/video", "/c64/disk", "/c64/states"] {
+            self.put(folder, Kind::Folder, b"");
+        }
+        let mut memory = vec![0; 65536];
+        memory[0x400..0x408].copy_from_slice(&[19, 3, 15, 18, 5, 32, 0x34, 0x32]);
+        self.put("/c64/memory", Kind::File, &memory);
+        self.put("/c64/video/border", Kind::Value, b"14");
+        self.put("/c64/disk/scores.seq", Kind::File, b"AAA 100\rBBB 90\r");
+        self.put("/c64/states/1", Kind::State, b"state");
+        Poll::Ready(Ok(()))
+    }
+
+    fn guest(&self) -> Option<Guest> {
+        self.guest.clone()
+    }
+
+    fn guest_picture(&self) -> Option<Arc<Picture>> {
+        self.guest.as_ref().map(|g| picture(g.title.len() as u32))
+    }
+
+    fn go_on(&mut self) -> Result<(), Fault> {
+        let guest = self.guest.as_mut().filter(|g| g.frozen).ok_or(Fault::NoGuest)?;
+        guest.frozen = false;
+        self.on_screen = true;
+        Ok(())
+    }
+
+    fn end(&mut self) -> Result<(), Fault> {
+        self.guest.take().ok_or(Fault::NoGuest)?;
+        self.on_screen = false;
+        self.nodes.retain(|p, _| !p.starts_with("/c64"));
+        Ok(())
+    }
+
+    fn last_game(&self) -> Option<(String, String)> {
+        self.last.clone()
+    }
+
+    fn setting(&self, name: &str) -> Option<Setting> {
+        self.values.get(name).copied()
+    }
+
+    fn set(&mut self, name: &str, value: i32) -> Result<(), Fault> {
+        let s = self.values.get_mut(name).ok_or(Fault::NotFound)?;
+        assert!((s.min..=s.max).contains(&value));
+        s.value = value;
+        Ok(())
+    }
+
+    fn settings(&self) -> &'static [&'static str] {
+        &["volume", "brightness", "scanlines"]
+    }
+
+    fn now(&self) -> u64 {
+        NOW
+    }
+}
+
+/// Shell and world together, as the main loop has them.
+pub struct Desk {
+    pub shell: Shell,
+    pub world: Fake,
+    pub columns: usize,
+    pub now: u64,
+}
+
+impl Desk {
+    pub fn new(world: Fake, folder: &str, columns: usize) -> Self {
+        let mut desk = Self { shell: Shell::new(Layout::German, folder), world, columns, now: 0 };
+        desk.settle();
+        desk
+    }
+
+    pub fn turn(&mut self) {
+        self.now += 1000;
+        self.shell.time(self.now);
+        self.shell.turn(&mut self.world, self.columns);
+    }
+
+    /// Until nothing happens any more, or a question is open.
+    pub fn settle(&mut self) {
+        let mut quiet = 0;
+        for _ in 0..200_000 {
+            let before = (self.shell.transcript().version, self.world.asked);
+            self.turn();
+            quiet = if (self.shell.transcript().version, self.world.asked) == before { quiet + 1 } else { 0 };
+            if quiet > 60 {
+                return;
+            }
+        }
+        panic!("never ends");
+    }
+
+    /// Types the line, runs it, and gives what the last block says.
+    pub fn run(&mut self, line: &str) -> String {
+        self.shell.text(line);
+        self.shell.text("\n");
+        self.settle();
+        self.last()
+    }
+
+    pub fn press(&mut self, usage: u8) {
+        self.shell.key(usage, true);
+        self.shell.key(usage, false);
+        self.settle();
+    }
+
+    pub fn push(&mut self, button: Button) {
+        self.shell.button(button, true);
+        self.shell.button(button, false);
+        self.settle();
+    }
+
+    pub fn last(&self) -> String {
+        self.shell.transcript().blocks.last().map_or(String::new(), |b| parts(&b.parts, self.columns))
+    }
+
+    /// Name of what has the focus.
+    pub fn focus(&self) -> Option<String> {
+        let t = self.shell.transcript();
+        let f = t.focus?;
+        Some(match &t.blocks[f.block].parts[f.part] {
+            Part::Items { items, .. } => items[f.choice].name.clone(),
+            Part::Buttons(names) => names[f.choice].clone(),
+            Part::Slider { name, value, .. } => format!("{name} {value}"),
+            Part::Guest { title, .. } => title.clone(),
+            Part::Text(_) => panic!("text has the focus"),
+        })
+    }
+}
+
+pub fn flat(line: &Line) -> String {
+    line.iter().map(|s| s.text.as_str()).collect::<String>().trim_end().into()
+}
+
+/// An answer as text.
+pub fn parts(parts: &[Part], columns: usize) -> String {
+    let mut all = Vec::new();
+    for part in parts {
+        match part {
+            Part::Text(lines) => all.extend(lines.iter().map(flat)),
+            Part::Items { items, large } => {
+                for row in items.chunks(grid_columns(items, *large, columns)) {
+                    let names = row.iter().map(|i| if i.note.is_empty() { i.name.clone() } else { format!("{} ({})", i.name, i.note) });
+                    let names = names.collect::<Vec<_>>().join(", ");
+                    all.push(if *large { format!("[{names}]") } else { names });
+                }
+            }
+            Part::Slider { name, value, min, max } => all.push(format!("{name} {min}--{value}--{max}")),
+            Part::Buttons(names) => all.push(format!("<{}>", names.join("> <"))),
+            Part::Guest { title, still, lines } => {
+                let words = lines.iter().map(flat).collect::<Vec<_>>().join(" / ");
+                all.push(format!("({title}{}: {words})", if still.is_some() { ", still" } else { "" }));
+            }
+        }
+    }
+    all.join("\n")
+}
+
+pub fn whole(t: &Transcript, columns: usize) -> String {
+    let mut all = String::new();
+    for b in &t.blocks {
+        if let Some(typed) = &b.typed {
+            all += &format!("{} {typed}\n", b.folder);
+        }
+        all += &parts(&b.parts, columns);
+        all += if b.parts.is_empty() { "" } else { "\n" };
+    }
+    all + &format!("{} {}", t.folder, t.typing)
+}

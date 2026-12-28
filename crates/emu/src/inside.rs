@@ -584,7 +584,7 @@ mod tests {
 
     #[test]
     fn tracks_are_read_as_badline_reads_them() {
-        let file: Vec<u8> = (0..160_000u32).map(|i| (i * i / 7) as u8).collect();
+        let file: Vec<u8> = (0..160_000u32).map(|i| (i.wrapping_mul(i) / 7) as u8).collect();
         let image = d64::build("TEST", b"LB", &[("ALL", &file)]).unwrap();
         let mut disk = Disk::from_image(&image).unwrap();
         // Some damage, also at the place where the track begins.

@@ -14,6 +14,8 @@ mod eth;
 mod fb;
 mod global;
 mod heap;
+#[expect(dead_code, reason = "not hooked up yet")]
+mod home;
 mod led;
 mod load;
 mod log;
@@ -49,6 +51,7 @@ const PERIPHERALS: usize = 0xFE00_0000;
 /// What config.txt sets.
 const MODE: Mode = Mode::Hdmi480p60;
 
+#[cfg_attr(feature = "home-test", expect(unreachable_code, reason = "the test never ends"))]
 #[unsafe(no_mangle)]
 extern "C" fn main(tree: usize) -> ! {
     // SAFETY: called once, on the only running core, before anything depends on the caches.
@@ -96,6 +99,9 @@ extern "C" fn main(tree: usize) -> ! {
         Err(e) => println!("no start mode from the card: {e:?}"),
     }
     println!("ready");
+
+    #[cfg(feature = "home-test")]
+    home::test(display);
 
     #[cfg(feature = "fault-test")]
     // SAFETY: not safe at all, the fault is the point.
