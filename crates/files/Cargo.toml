@@ -1,0 +1,11 @@
+[package]
+name = "luneo-beam-files"
+description = "Files with long names on the SD card of the luneo-beam receiver, in steps and safe when the power goes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+embedded-sdmmc = { version = "0.10.0", default-features = false }
+luneo-beam-home = { path = "../beam" }

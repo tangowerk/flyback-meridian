@@ -1,0 +1,362 @@
+//! The operations.
+
+use crate::card::{BLOCK, Core, Next, Shape, damaged};
+use crate::folder::{ENTRY, FILE, FOLDER, Folder, Item, LOCKED, Survey, TWIN, entry};
+use crate::name::{self, New};
+use crate::{Done, Error, Found, Request, Result};
+use alloc::{collections::BTreeMap, string::{String, ToString}, vec::Vec};
+use embedded_sdmmc::BlockDevice;
+use luneo_beam_home::{Entry, Fault, Kind};
+
+/// The file that was used last: whoever goes on with it needn't look for it again.
+pub(crate) struct Open {
+    path: String,
+    item: Item,
+    /// One of its clusters, and which one that is.
+    at: Option<(u32, u32)>,
+}
+
+fn found(item: Item) -> Found {
+    let folder = item.is_folder();
+    let entry = Entry { name: item.name, kind: if folder { Kind::Folder } else { Kind::File }, size: if folder { 0 } else { item.size as u64 }, time: item.time, picture: None };
+    Found { entry, cluster: item.cluster }
+}
+
+impl Folder {
+    fn of(shape: &Shape, item: &Item) -> Self {
+        // Some systems note the root folder as 0.
+        if item.cluster == 0 { Self::root(shape) } else { Self { cluster: item.cluster, root: false } }
+    }
+
+    fn root(shape: &Shape) -> Self {
+        Self { cluster: if shape.fat32 { shape.root } else { 0 }, root: true }
+    }
+}
+
+impl<D: BlockDevice> Core<D> {
+    pub async fn run(&self, request: Request) -> Result<Done, D::Error> {
+        let shape = &self.shape().await?;
+        let done = match request {
+            Request::List(path) => Done::List(self.list(shape, &path).await?),
+            Request::Find(path) => match name::split(&path) {
+                None => Done::Found(Found { entry: Entry { name: "/".to_string(), kind: Kind::Folder, size: 0, time: 0, picture: None }, cluster: 0 }),
+                Some(_) => Done::Found(found(self.item(shape, &path).await?.1)),
+            },
+            Request::Read(path, from, len) => Done::Data(self.read(shape, &path, from, len).await?),
+            Request::Write(path, from, data) => {
+                match from {
+                    0 => self.write_new(shape, &path, &data).await?,
+                    _ => self.write_on(shape, &path, from, &data).await?,
+                }
+                Done::Nothing
+            }
+            Request::MakeFolder(path) => self.make_folder(shape, &path).await?,
+            Request::Remove(path) => self.remove(shape, &path).await?,
+            Request::Rename(from, to) => self.rename(shape, &from, &to).await?,
+            Request::Room => {
+                let free = self.count(shape).await?;
+                let size = shape.cluster_size() as u64;
+                Done::Room(free as u64 * size, shape.clusters as u64 * size)
+            }
+            Request::Tidy => {
+                self.tidy(shape).await?;
+                Done::Nothing
+            }
+        };
+        self.done();
+        Ok(done)
+    }
+
+    async fn folder(&self, shape: &Shape, path: &str) -> Result<Folder, D::Error> {
+        let mut folder = Folder::root(shape);
+        for part in name::parts(path) {
+            let item = self.find_in(shape, folder, part).await?.ok_or(Fault::NotFound)?;
+            if !item.is_folder() {
+                return Err(Fault::NotAFolder.into());
+            }
+            folder = Folder::of(shape, &item);
+        }
+        Ok(folder)
+    }
+
+    /// Something and the folder it is in.
+    async fn item(&self, shape: &Shape, path: &str) -> Result<(Folder, Item), D::Error> {
+        let (folder, name) = name::split(path).ok_or(Fault::IsAFolder)?;
+        let folder = self.folder(shape, folder).await?;
+        Ok((folder, self.find_in(shape, folder, name).await?.ok_or(Fault::NotFound)?))
+    }
+
+    async fn list(&self, shape: &Shape, path: &str) -> Result<Vec<Found>, D::Error> {
+        let folder = self.folder(shape, path).await?;
+        // Always in order: sorting thousands at the end would take too long for one turn.
+        let mut list = BTreeMap::new();
+        self.look(shape, folder, |_, _, items| {
+            for item in items.into_iter().filter(|i| !i.is_hidden()) {
+                list.insert((!item.is_folder(), item.name.to_lowercase(), item.short), found(item));
+            }
+            true
+        }).await?;
+        Ok(list.into_values().collect())
+    }
+
+    /// Finds a file, or knows it already.
+    async fn open(&self, shape: &Shape, path: &str) -> Result<Open, D::Error> {
+        if let Some(open) = self.open.take().filter(|o| o.path == path) {
+            return Ok(open);
+        }
+        let (_, item) = self.item(shape, path).await?;
+        if item.is_folder() { Err(Fault::IsAFolder.into()) } else { Ok(Open { path: path.to_string(), item, at: None }) }
+    }
+
+    /// The cluster of this number in a file.
+    async fn seek(&self, shape: &Shape, open: &mut Open, number: u32) -> Result<u32, D::Error> {
+        let (mut at, mut cluster) = open.at.filter(|(at, _)| *at <= number).unwrap_or((0, open.item.cluster));
+        while at < number {
+            let Next::To(next) = self.next(shape, cluster).await? else { return Err(damaged().into()) };
+            (at, cluster) = (at + 1, next);
+        }
+        if !shape.contains(cluster) {
+            return Err(damaged().into());
+        }
+        open.at = Some((at, cluster));
+        Ok(cluster)
+    }
+
+    async fn read(&self, shape: &Shape, path: &str, from: u64, len: usize) -> Result<Vec<u8>, D::Error> {
+        let mut open = self.open(shape, path).await?;
+        let len = (open.item.size as u64).saturating_sub(from).min(len as u64) as usize;
+        let mut out = Vec::with_capacity(len);
+        while out.len() < len {
+            let at = from as usize + out.len();
+            let cluster = self.seek(shape, &mut open, (at / shape.cluster_size()) as u32).await?;
+            let data = self.read_block(shape.block(cluster) + (at % shape.cluster_size() / BLOCK) as u32).await?;
+            let piece = &data[at % BLOCK..];
+            out.extend_from_slice(&piece[..piece.len().min(len - out.len())]);
+        }
+        self.open.replace(Some(open));
+        Ok(out)
+    }
+
+    /// Checks whether something may be changed.
+    fn may_change(&self, folder: Folder, name: &str, item: Option<&Item>) -> Result<(), D::Error> {
+        let vital = folder.root && (name::is_vital(name) || item.is_some_and(|i| name::is_vital(&i.name)));
+        if vital || item.is_some_and(|i| i.kind & LOCKED != 0) { Err(Fault::ReadOnly.into()) } else { Ok(()) }
+    }
+
+    /// Writes `data` to clusters, from their first block on.
+    async fn fill(&self, shape: &Shape, clusters: &[u32], data: &[u8]) -> Result<(), D::Error> {
+        for (cluster, data) in clusters.iter().zip(data.chunks(shape.cluster_size())) {
+            for (i, piece) in data.chunks(BLOCK).enumerate() {
+                let mut block = [0; BLOCK];
+                block[..piece.len()].copy_from_slice(piece);
+                self.write_block(shape.block(*cluster) + i as u32, &block).await?;
+            }
+        }
+        Ok(())
+    }
+
+    fn fits(&self, size: u64) -> Result<u32, D::Error> {
+        u32::try_from(size).map_err(|_| Error::Fault(Fault::Full))
+    }
+
+    async fn write_new(&self, shape: &Shape, path: &str, data: &[u8]) -> Result<(), D::Error> {
+        self.open.take();
+        let (folder, file) = name::split(path).ok_or(Fault::IsAFolder)?;
+        let folder = self.folder(shape, folder).await?;
+        let new = New::of(file)?;
+        let mut survey = self.survey(shape, folder, file, &new).await?;
+        self.may_change(folder, file, survey.found.as_ref())?;
+        if survey.found.as_ref().is_some_and(Item::is_folder) {
+            return Err(Fault::IsAFolder.into());
+        }
+        let size = self.fits(data.len() as u64)?;
+        let clusters = self.take(shape, data.len().div_ceil(shape.cluster_size())).await?;
+        self.fill(shape, &clusters, data).await?;
+        self.flush(shape).await?;
+        let first = clusters.first().copied().unwrap_or(0);
+        let mut open = match survey.found.take() {
+            Some(old) => {
+                // From here on the contents are its own.
+                self.change(old.place, old.flags & !TWIN, first, size).await?;
+                if old.flags & TWIN == 0 {
+                    self.give_back(shape, old.cluster).await?;
+                }
+                Open { path: path.to_string(), item: Item { cluster: first, size, flags: old.flags & !TWIN, ..old }, at: None }
+            }
+            None => {
+                return self.add_new(shape, &survey, &new, FILE, first, size).await;
+            }
+        };
+        open.at = clusters.last().map(|c| (clusters.len() as u32 - 1, *c));
+        self.open.replace(Some(open));
+        Ok(())
+    }
+
+    /// Puts something new into a folder. If that has no room, its contents have no use any more.
+    async fn add_new(&self, shape: &Shape, survey: &Survey, new: &New, kind: u8, cluster: u32, size: u32) -> Result<(), D::Error> {
+        let added = self.add(shape, survey, new, entry(&[0; 11], kind, 0, cluster, size, self.time.get())).await;
+        if let Err(Error::Fault(why)) = added {
+            self.give_back(shape, cluster).await?;
+            self.done();
+            return Err(why.into());
+        }
+        added.map(|_| ())
+    }
+
+    async fn write_on(&self, shape: &Shape, path: &str, from: u64, data: &[u8]) -> Result<(), D::Error> {
+        let mut open = self.open(shape, path).await?;
+        let (folder, file) = name::split(path).ok_or(Fault::IsAFolder)?;
+        let folder = if name::parts(folder).next().is_none() { Folder::root(shape) } else { Folder { cluster: 0, root: false } };
+        self.may_change(folder, file, Some(&open.item))?;
+        let old = open.item.size as u64;
+        if from > old {
+            return Err(Fault::Other("a file has no gaps".to_string()).into());
+        }
+        let (size, each) = (self.fits(from + data.len() as u64)?, shape.cluster_size());
+        // The cluster with the last byte that stays, those behind it (only while something is written again there are any), and new ones.
+        let last = ((from - 1) / each as u64) as u32;
+        let mut clusters = Vec::from([self.seek(shape, &mut open, last).await?]);
+        let count = ((size.max(1) - 1) / each as u32 - last) as usize + 1;
+        while clusters.len() < count && from < old {
+            let Next::To(next) = self.next(shape, clusters[clusters.len() - 1]).await? else { break };
+            clusters.push(next);
+        }
+        let there = clusters.len();
+        // Before anything is written: there may be no more.
+        clusters.extend(self.take(shape, count - there).await?);
+        let (mut at, mut data) = (from as usize - last as usize * each, data);
+        while !data.is_empty() {
+            let place = shape.block(clusters[at / each]) + (at % each / BLOCK) as u32;
+            let (begin, n) = (at % BLOCK, data.len().min(BLOCK - at % BLOCK));
+            let mut block = if begin > 0 { self.read_block(place).await? } else { [0; BLOCK] };
+            block[begin..begin + n].copy_from_slice(&data[..n]);
+            self.write_block(place, &block).await?;
+            (at, data) = (at + n, &data[n..]);
+        }
+        if count > there {
+            // The one before keeps its end until the new ones are all there.
+            self.flush(shape).await?;
+            self.link(shape, clusters[there - 1], Some(clusters[there])).await?;
+            self.flush(shape).await?;
+        }
+        let cluster = clusters[count - 1];
+        self.change(open.item.place, open.item.flags, open.item.cluster, size).await?;
+        if (size as u64) < old && open.item.flags & TWIN == 0
+            && let Next::To(rest) = self.next(shape, cluster).await?
+        {
+            self.link(shape, cluster, None).await?;
+            self.flush(shape).await?;
+            self.give_back(shape, rest).await?;
+        }
+        open.item.size = size;
+        open.at = (size > 0).then_some(((size - 1) / each as u32, cluster));
+        self.open.replace(Some(open));
+        Ok(())
+    }
+
+    async fn make_folder(&self, shape: &Shape, path: &str) -> Result<Done, D::Error> {
+        self.open.take();
+        let (folder, name) = name::split(path).ok_or(Fault::Exists)?;
+        let folder = self.folder(shape, folder).await?;
+        let new = New::of(name)?;
+        let survey = self.survey(shape, folder, name, &new).await?;
+        if survey.found.is_some() {
+            return Err(Fault::Exists.into());
+        }
+        self.may_change(folder, name, None)?;
+        let cluster = self.take(shape, 1).await?[0];
+        for i in (0..shape.per_cluster).rev() {
+            let mut data = [0; BLOCK];
+            if i == 0 {
+                let dots = [(b".          ", cluster), (b"..         ", if folder.root { 0 } else { folder.cluster })];
+                for (e, (name, cluster)) in data.as_chunks_mut::<ENTRY>().0.iter_mut().zip(dots) {
+                    *e = entry(name, FOLDER, 0, cluster, 0, self.time.get());
+                }
+            }
+            self.write_block(shape.block(cluster) + i, &data).await?;
+        }
+        self.flush(shape).await?;
+        self.add_new(shape, &survey, &new, FOLDER, cluster, 0).await?;
+        Ok(Done::Nothing)
+    }
+
+    async fn remove(&self, shape: &Shape, path: &str) -> Result<Done, D::Error> {
+        self.open.take();
+        let (folder, item) = self.item(shape, path).await?;
+        self.may_change(folder, &item.name, Some(&item))?;
+        if item.is_folder() {
+            let mut empty = true;
+            self.look(shape, Folder::of(shape, &item), |_, _, items| {
+                empty &= items.is_empty();
+                empty
+            }).await?;
+            if !empty {
+                return Err(Fault::NotEmpty.into());
+            }
+        }
+        self.cross_out(item.place).await?;
+        if item.flags & TWIN == 0 {
+            self.give_back(shape, item.cluster).await?;
+        }
+        Ok(Done::Nothing)
+    }
+
+    async fn rename(&self, shape: &Shape, from: &str, to: &str) -> Result<Done, D::Error> {
+        self.open.take();
+        let (old_folder, old) = self.item(shape, from).await?;
+        self.may_change(old_folder, &old.name, Some(&old))?;
+        let (folder, name) = name::split(to).ok_or(Fault::Exists)?;
+        if old.is_folder() {
+            // Into itself: it would be gone.
+            let mut inside = name::parts(folder);
+            if name::parts(from).all(|p| inside.next().is_some_and(|i| name::same(i, p))) {
+                return Err(Fault::Other("a folder can't be in itself".to_string()).into());
+            }
+        }
+        let folder = self.folder(shape, folder).await?;
+        if old.is_folder() && folder == Folder::of(shape, &old) {
+            return Err(Fault::Other("a folder can't be in itself".to_string()).into());
+        }
+        let new = New::of(name)?;
+        let survey = self.survey(shape, folder, name, &new).await?;
+        if survey.found.as_ref().is_some_and(|f| f.place != old.place) {
+            return Err(Fault::Exists.into());
+        }
+        self.may_change(folder, name, None)?;
+        let flags = old.flags & TWIN;
+        let item = |flags| entry(&[0; 11], old.kind, flags, old.cluster, old.size, old.time);
+        if folder == old_folder && self.rename_in_place(shape, &survey, &old, &new, item(flags)).await? {
+            return Ok(Done::Nothing);
+        }
+        // Two blocks have to change. Until both have, neither name may give the contents back.
+        let marked = old.cluster != 0;
+        if marked {
+            self.set_flags(old.place.block, old.place.index, old.flags | TWIN).await?;
+        }
+        let (block, index) = match self.add(shape, &survey, &new, item(if marked { TWIN } else { 0 })).await {
+            Err(Error::Fault(why)) if marked => {
+                self.set_flags(old.place.block, old.place.index, old.flags).await?;
+                return Err(why.into());
+            }
+            place => place?,
+        };
+        if old.is_folder() && folder != old_folder {
+            let first = shape.block(old.cluster);
+            let mut data = self.read_block(first).await?;
+            let parent = data[ENTRY..].first_chunk_mut::<ENTRY>().filter(|e| e[..2] == *b"..");
+            if let Some(e) = parent {
+                let c = if folder.root { 0 } else { folder.cluster }.to_le_bytes();
+                e[20..22].copy_from_slice(&c[2..]);
+                e[26..28].copy_from_slice(&c[..2]);
+                self.write_block(first, &data).await?;
+            }
+        }
+        self.cross_out(old.place).await?;
+        if marked && flags == 0 {
+            self.set_flags(block, index, new.small).await?;
+        }
+        Ok(Done::Nothing)
+    }
+}
+
+

@@ -2,7 +2,7 @@
 resolver = "3"
 members = [
     "crates/beam",
-    "crates/badline-core", "crates/emu", "crates/emu-check", "crates/games", "crates/gpu", "crates/intro", "crates/menu", "crates/proto", "crates/saves",
+    "crates/badline-core", "crates/emu", "crates/emu-check", "crates/files", "crates/games", "crates/gpu", "crates/intro", "crates/menu", "crates/proto", "crates/saves",
     "crates/tool", "crates/update", "crates/usb",
 ]
 # Only builds for aarch64-unknown-none, with a profile of its own (scripts/build.sh).
@@ -24,6 +24,10 @@ opt-level = 3
 
 [profile.dev.package.sha2]
 opt-level = 3
+
+# Its tests look at whole cards after every block.
+[profile.dev.package.luneo-beam-files]
+opt-level = 2
 
 # As in the kernel, which is only built for release: numbers of a damaged card wrap around instead of ending the program.
 [profile.dev.package.embedded-sdmmc]

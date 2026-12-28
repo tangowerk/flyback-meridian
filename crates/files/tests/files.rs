@@ -1,0 +1,748 @@
+//! On images made by mkfs.fat: compared with a plain model, with mtools, and with the power going after every single block.
+
+use embedded_sdmmc::{Block, BlockCount, BlockDevice, BlockIdx};
+use luneo_beam_files::{Answer, Error, Files, Found};
+use luneo_beam_home::{Fault, Kind};
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::os::unix::fs::FileExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::rc::Rc;
+use std::task::Poll;
+
+const START: u32 = 2048;
+const TIME: u64 = 1_798_471_502;
+
+type Writes = Rc<RefCell<Vec<(u32, [u8; 512])>>>;
+
+/// A sparse file with the partition only, as fsck.fat wants it. Notes what is written, and lets only one block pass at a time.
+#[derive(Clone)]
+struct Card {
+    file: Rc<File>,
+    writes: Writes,
+    touched: Rc<RefCell<u32>>,
+}
+
+impl BlockDevice for Card {
+    type Error = std::io::Error;
+    fn read(&self, blocks: &mut [Block], start: BlockIdx) -> Result<(), std::io::Error> {
+        assert_eq!(blocks.len(), 1);
+        *self.touched.borrow_mut() += 1;
+        let Some(at) = start.0.checked_sub(START) else {
+            blocks[0].contents = [0; 512];
+            blocks[0].contents[454..458].copy_from_slice(&START.to_le_bytes());
+            blocks[0].contents[458..462].copy_from_slice(&((self.file.metadata()?.len() / 512) as u32).to_le_bytes());
+            blocks[0].contents[510..].copy_from_slice(&[0x55, 0xAA]);
+            return Ok(());
+        };
+        self.file.read_exact_at(&mut blocks[0].contents, at as u64 * 512)
+    }
+    fn write(&self, blocks: &[Block], start: BlockIdx) -> Result<(), std::io::Error> {
+        assert_eq!(blocks.len(), 1);
+        assert!(start.0 > START);
+        *self.touched.borrow_mut() += 1;
+        self.writes.borrow_mut().push((start.0, blocks[0].contents));
+        self.file.write_all_at(&blocks[0].contents, (start.0 - START) as u64 * 512)
+    }
+    fn num_blocks(&self) -> Result<BlockCount, std::io::Error> {
+        Ok(BlockCount(u32::MAX))
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Kinds {
+    fat: u32,
+    per_cluster: u32,
+    clusters: u32,
+}
+
+const KINDS: [Kinds; 6] = [
+    Kinds { fat: 32, per_cluster: 1, clusters: 66_000 },
+    Kinds { fat: 32, per_cluster: 8, clusters: 66_000 },
+    Kinds { fat: 32, per_cluster: 64, clusters: 66_000 },
+    Kinds { fat: 16, per_cluster: 1, clusters: 5_000 },
+    Kinds { fat: 16, per_cluster: 8, clusters: 5_000 },
+    Kinds { fat: 16, per_cluster: 64, clusters: 5_000 },
+];
+
+struct Image {
+    /// Without it the image goes with the test.
+    path: PathBuf,
+    card: Card,
+    kinds: Kinds,
+    /// Hardly anything is free.
+    crowded: Cell<bool>,
+}
+
+impl Drop for Image {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+fn run(command: &mut Command) -> (bool, String) {
+    let out = command.env("LC_ALL", "C.UTF-8").env("MTOOLS_SKIP_CHECK", "1").output().unwrap_or_else(|e| panic!("{command:?}: {e}"));
+    (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr))
+}
+
+impl Image {
+    fn new(name: &str, kinds: Kinds) -> Self {
+        let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}-{}.img", kinds.fat, kinds.per_cluster));
+        let _ = std::fs::remove_file(&path);
+        let file = File::options().read(true).write(true).create_new(true).open(&path).unwrap();
+        let blocks = kinds.clusters * kinds.per_cluster + 32 + 2 * kinds.clusters.div_ceil(if kinds.fat == 32 { 128 } else { 256 }) + 64;
+        file.set_len(blocks as u64 * 512).unwrap();
+        let (ok, text) = run(Command::new("mkfs.fat").args(["-F", &kinds.fat.to_string(), "-s", &kinds.per_cluster.to_string(), "-n", "LABEL"]).arg(&path));
+        assert!(ok, "{text}");
+        Self { path, card: Card { file: Rc::new(file), writes: Rc::default(), touched: Rc::default() }, kinds, crowded: Cell::new(false) }
+    }
+
+    /// Another one with the same contents.
+    fn copy(&self, name: &str) -> Self {
+        let path = self.path.with_extension(name);
+        let (ok, text) = run(Command::new("cp").args(["--sparse=always", "--reflink=auto"]).args([&self.path, &path]));
+        assert!(ok, "{text}");
+        let file = File::options().read(true).write(true).open(&path).unwrap();
+        Self { path, card: Card { file: Rc::new(file), writes: Rc::default(), touched: Rc::default() }, kinds: self.kinds, crowded: self.crowded.clone() }
+    }
+
+    /// Leaves only one of so many clusters, here and there.
+    fn crowd(&self, one_of: u32) {
+        let Kinds { fat, per_cluster, clusters } = self.kinds;
+        let mut first = [0; 512];
+        self.card.file.read_exact_at(&mut first, 0).unwrap();
+        let reserved = u16::from_le_bytes([first[14], first[15]]) as u32;
+        let len = if fat == 32 { u32::from_le_bytes(first[36..40].try_into().unwrap()) } else { u16::from_le_bytes([first[22], first[23]]) as u32 };
+        let bytes = fat / 8;
+        // More than there are, up to the end of the table.
+        let all = (len * 512 / bytes).min(clusters + 64 / per_cluster + 2);
+        for cluster in (3..all).filter(|c| !(c.wrapping_mul(0x9E37_79B1) >> 8).is_multiple_of(one_of)) {
+            for table in [reserved, reserved + len] {
+                self.card.file.write_all_at(&BAD.to_le_bytes()[..bytes as usize], table as u64 * 512 + (cluster * bytes) as u64).unwrap();
+            }
+        }
+        self.crowded.set(true);
+    }
+
+    fn files(&self) -> Files<Card> {
+        let files = Files::new(self.card.clone());
+        files.set_time(TIME);
+        files
+    }
+
+    /// What fsck.fat has to say, but for what it always says.
+    fn fsck(&self) -> Vec<String> {
+        let (_, text) = run(Command::new("fsck.fat").arg("-n").arg(&self.path));
+        text.lines().filter(|l| !l.starts_with("fsck.fat ") && !l.contains(" files, ") && !l.trim().is_empty()).map(str::to_string).collect()
+    }
+
+    fn mtools(&self, tool: &str, args: &[&str]) -> String {
+        let (ok, text) = run(Command::new(tool).arg("-i").arg(&self.path).args(args));
+        assert!(ok, "{tool} {args:?}: {text}");
+        text
+    }
+}
+
+type Outcome<T> = Result<T, Fault>;
+
+/// Asks until there is an answer, at most one block in each step.
+fn wait<T>(card: &Card, mut ask: impl FnMut() -> Answer<T, std::io::Error>) -> Outcome<T> {
+    loop {
+        *card.touched.borrow_mut() = 0;
+        let answer = ask();
+        assert!(*card.touched.borrow() <= 1);
+        match answer {
+            Poll::Pending => {}
+            Poll::Ready(Ok(done)) => return Ok(done),
+            Poll::Ready(Err(Error::Fault(why))) => return Err(why),
+            Poll::Ready(Err(Error::Card(e))) => panic!("{e}"),
+        }
+    }
+}
+
+/// In the table: a cluster that must not be used.
+const BAD: u32 = 0x0FFF_FFF7;
+
+/// Contents by path; `None`: a folder.
+type Tree = BTreeMap<String, Option<Vec<u8>>>;
+
+/// Reads everything on a card without any of the code that is tested. Checks that chains are whole and nothing is used twice, but for
+/// two names of one file with the mark for that. Returns the clusters that nobody has, too.
+fn look(card: &Card) -> Result<(Tree, usize), String> {
+    let block = |i: u32| {
+        let mut data = [0; 512];
+        card.file.read_exact_at(&mut data, i as u64 * 512).unwrap();
+        data
+    };
+    let two = |d: &[u8], at: usize| u16::from_le_bytes([d[at], d[at + 1]]) as u32;
+    let four = |d: &[u8], at: usize| two(d, at) | two(d, at + 2) << 16;
+    let b = block(0);
+    let (per, reserved, entries) = (b[13] as u32, two(&b, 14), two(&b, 17));
+    let fat32 = two(&b, 22) == 0;
+    let table_len = if fat32 { four(&b, 36) } else { two(&b, 22) };
+    let root = reserved + 2 * table_len;
+    let data = root + entries / 16;
+    let mut table = vec![0; table_len as usize * 512];
+    card.file.read_exact_at(&mut table, reserved as u64 * 512).unwrap();
+    let all = if two(&b, 19) != 0 { two(&b, 19) } else { four(&b, 32) };
+    let clusters = (all - data) / per;
+    let next = |c: u32| if fat32 { four(&table, c as usize * 4) & 0x0FFF_FFFF } else { two(&table, c as usize * 2) };
+    let end = if fat32 { 0x0FFF_FFF8 } else { 0xFFF8 };
+    let mut used: BTreeMap<u32, bool> = BTreeMap::new();
+    let mut chain = |first: u32, twin: bool, what: &str| -> Result<Vec<u32>, String> {
+        let (mut out, mut c) = (vec![], first);
+        while c != 0 {
+            if !(2..clusters + 2).contains(&c) {
+                return Err(format!("{what}: cluster {c} after {}", out.len()));
+            }
+            if used.insert(c, twin).is_some_and(|before| !before || !twin) {
+                return Err(format!("{what}: cluster {c} is used twice"));
+            }
+            out.push(c);
+            if next(c) >= end {
+                break;
+            }
+            c = next(c);
+        }
+        Ok(out)
+    };
+    let read = |chain: &[u32]| chain.iter().flat_map(|c| (0..per).flat_map(move |i| block(data + (c - 2) * per + i))).collect::<Vec<u8>>();
+    let mut tree = Tree::new();
+    let top = if fat32 { read(&chain(four(&b, 44), false, "/")?) } else { (root..data).flat_map(block).collect() };
+    let mut folders = vec![(String::new(), top, 0, false)];
+    while let Some((path, content, own, twin)) = folders.pop() {
+        let mut long: Vec<u16> = vec![];
+        let mut sum = None;
+        for e in content.chunks(32).take_while(|e| e[0] != 0) {
+            if e[0] == 0xE5 {
+                long.clear();
+                continue;
+            }
+            if e[11] == 15 {
+                if e[0] & 0x40 != 0 {
+                    long.clear();
+                    sum = Some(e[13]);
+                }
+                let part: Vec<u16> = [&e[1..11], &e[14..26], &e[28..32]].iter().flat_map(|p| p.chunks(2)).map(|p| two(p, 0) as u16).collect();
+                long.splice(0..0, part);
+                continue;
+            }
+            let first = four(&[e[26], e[27], e[20], e[21]], 0);
+            if e[0] == b'.' {
+                // While a folder moves, its way up may still be the old one.
+                if e[1] == b' ' && first != own {
+                    return Err(format!("{path}/.: {first} and not {own}"));
+                }
+                continue;
+            }
+            if e[11] & 8 != 0 {
+                long.clear();
+                continue;
+            }
+            let short = |part: &[u8], small: bool| String::from_utf8_lossy(part).trim_end().chars().map(|c| if small { c.to_ascii_lowercase() } else { c }).collect::<String>();
+            let mut name = short(&e[..8], e[12] & 8 != 0);
+            if e[8] != b' ' {
+                name = name + "." + &short(&e[8..11], e[12] & 16 != 0);
+            }
+            if !long.is_empty() && sum == Some(e[..11].iter().fold(0u8, |s, b| s.rotate_right(1).wrapping_add(*b))) {
+                let len = long.iter().position(|u| *u == 0).unwrap_or(long.len());
+                name = String::from_utf16(&long[..len]).unwrap();
+            }
+            long.clear();
+            let path = format!("{path}/{name}");
+            // What is in a folder with two names is there twice, too.
+            let twin = twin || e[12] & 0x40 != 0;
+            let chain = chain(first, twin, &path)?;
+            let mut content = read(&chain);
+            if e[11] & 16 != 0 {
+                folders.push((path.clone(), content, first, twin));
+                assert!(tree.insert(path, None).is_none());
+            } else {
+                let size = four(e, 28) as usize;
+                if content.len() < size {
+                    return Err(format!("{path}: {size} bytes in {} clusters", chain.len()));
+                }
+                content.truncate(size);
+                if tree.insert(path.clone(), Some(content)).is_some() {
+                    return Err(format!("{path}: twice"));
+                }
+            }
+        }
+    }
+    let bad = if fat32 { BAD } else { BAD & 0xFFFF };
+    let taken = (2..clusters + 2).filter(|c| next(*c) != 0 && next(*c) != bad).count();
+    Ok((tree, taken - used.len()))
+}
+
+#[derive(Clone, Debug)]
+enum Action {
+    Write(String, Vec<u8>),
+    /// At the end of the file.
+    More(String, Vec<u8>),
+    /// From somewhere in it, after which it ends.
+    Over(String, usize, Vec<u8>),
+    Folder(String),
+    Remove(String),
+    Rename(String, String),
+}
+
+fn act(card: &Card, files: &mut Files<Card>, tree: &Tree, action: &Action) -> Outcome<()> {
+    let len = |path: &str| tree.get(path).and_then(|c| c.as_ref()).map_or(0, |c| c.len()) as u64;
+    match action {
+        Action::Write(path, data) => wait(card, || files.write(path, 0, data)),
+        Action::More(path, data) => {
+            let from = len(path);
+            wait(card, || files.write(path, from, data))
+        }
+        Action::Over(path, from, data) => wait(card, || files.write(path, *from as u64, data)),
+        Action::Folder(path) => wait(card, || files.make_folder(path)),
+        Action::Remove(path) => wait(card, || files.remove(path)),
+        Action::Rename(from, to) => wait(card, || files.rename(from, to)),
+    }
+}
+
+/// How the tree is to look afterwards.
+fn expect(tree: &Tree, action: &Action) -> Tree {
+    let mut tree = tree.clone();
+    match action {
+        Action::Write(path, data) => _ = tree.insert(path.clone(), Some(data.clone())),
+        Action::More(path, data) => tree.get_mut(path).unwrap().as_mut().unwrap().extend(data),
+        Action::Over(path, from, data) => {
+            let old = tree.get_mut(path).unwrap().as_mut().unwrap();
+            old.truncate(*from);
+            old.extend(data);
+        }
+        Action::Folder(path) => _ = tree.insert(path.clone(), None),
+        Action::Remove(path) => _ = tree.remove(path),
+        Action::Rename(from, to) => {
+            let moved: Vec<String> = tree.keys().filter(|k| *k == from || k.starts_with(&format!("{from}/"))).cloned().collect();
+            let moved: Vec<_> = moved.into_iter().map(|k| (format!("{to}{}", &k[from.len()..]), tree.remove(&k).unwrap())).collect();
+            tree.extend(moved);
+        }
+    }
+    tree
+}
+
+/// Does it on the card, and then block by block on `slow`, with a look at everything after each of them. `fsck`: that too.
+fn act_and_cut(image: &Image, slow: &Image, files: &mut Files<Card>, tree: &mut Tree, action: &Action, fsck: bool) {
+    image.card.writes.take();
+    let what = format!("{:?}: {}", image.kinds, format!("{action:?}").chars().take(300).collect::<String>());
+    let after = match act(&image.card, files, tree, action) {
+        Ok(()) => expect(tree, action),
+        // Then all is as before.
+        Err(Fault::Full) if image.crowded.get() => tree.clone(),
+        Err(e) => panic!("{what}: {e}"),
+    };
+    let writes = image.card.writes.take();
+    let (last, mut seen_new) = (writes.len(), false);
+    for (i, (block, data)) in writes.iter().enumerate() {
+        slow.card.file.write_all_at(data, (block - START) as u64 * 512).unwrap();
+        let what = format!("{what}, {} of {last} blocks, block {block}", i + 1);
+        let (now, _) = look(&slow.card).unwrap_or_else(|e| panic!("{what}: {e}"));
+        let both: Tree = match action {
+            Action::Rename(..) => tree.iter().chain(&after).map(|(k, v)| (k.clone(), v.clone())).collect(),
+            _ => Tree::new(),
+        };
+        // In the middle of the old contents, which are being written over: nobody promised more.
+        let half = |t: &Tree| matches!(action, Action::Over(p, ..) if { let (mut t, mut n) = (t.clone(), now.clone()); t.remove(p); n.remove(p).is_some() && t == n });
+        assert!(now == *tree && !seen_new || now == after || now == both || half(tree), "{what}");
+        seen_new |= now == after && now != *tree;
+        if fsck {
+            for line in slow.fsck() {
+                let known = ["FATs differ", "Using first FAT", "Free cluster summary wrong", "unused cluster", "Leaving filesystem unchanged", "(No action)", "Not auto-correcting", "Reclaim", "Reclaiming", "Orphaned long", "Long filename fragment", "(Maybe", "Not auto-correcting", "Delete LFN", "Leave it", "1) ", "2) ", "Use first", "Use second", "Auto-deleting", "Auto-correcting", "Correct", "Don't correct", "Unattended"];
+                let own = match action {
+                    Action::More(path, _) | Action::Over(path, ..) | Action::Write(path, _) => line.trim().to_lowercase() == path.to_lowercase() || line.contains("cluster chain length") || line.contains("Truncating file"),
+                    Action::Rename(from, to) => now == both && (line.contains(from) || line.contains(to) || line.contains("share clusters") || line.contains("Truncating") || line.contains("cluster chain length") || line.trim() == "and"),
+                    _ => false,
+                };
+                assert!(own || known.iter().any(|k| line.contains(k)), "{what}: fsck.fat: {line}");
+            }
+        }
+    }
+    let (now, lost) = look(&image.card).unwrap_or_else(|e| panic!("{what}: {e}"));
+    assert!(now == after, "{what}: {:?}", now.keys().collect::<Vec<_>>());
+    assert_eq!(lost, 0, "{what}");
+    *tree = after;
+}
+
+fn listed(list: Vec<Found>) -> Vec<(String, Kind, u64)> {
+    list.into_iter().map(|f| (f.entry.name, f.entry.kind, f.entry.size)).collect()
+}
+
+/// Reads the whole tree through what is tested.
+fn whole(card: &Card, files: &mut Files<Card>, path: &str, piece: usize) -> Tree {
+    let mut tree = Tree::new();
+    for found in wait(card, || files.list(if path.is_empty() { "/" } else { path })).unwrap() {
+        let path = format!("{path}/{}", found.entry.name);
+        if found.entry.kind == Kind::Folder {
+            tree.extend(whole(card, files, &path, piece));
+            tree.insert(path, None);
+            continue;
+        }
+        let (mut data, mut buffer) = (vec![], vec![0; piece]);
+        loop {
+            match wait(card, || files.read(&path, data.len() as u64, &mut buffer)).unwrap() {
+                0 => break,
+                n => data.extend(&buffer[..n]),
+            }
+        }
+        assert_eq!(data.len() as u64, found.entry.size);
+        tree.insert(path, Some(data));
+    }
+    tree
+}
+
+struct Random(u32);
+
+impl Random {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 17;
+        self.0 ^= self.0 << 5;
+        (self.0 >> 3) as usize % n
+    }
+
+    fn data(&mut self, len: usize) -> Vec<u8> {
+        (0..len).map(|_| self.below(256) as u8).collect()
+    }
+
+    fn name(&mut self) -> String {
+        let long = "Käsekuchen Überraschung für Jürgen und noch viel mehr Text, der in keinen einzelnen Block eines Ordners passt, weil er so lang ist, dass er zwanzig Teile braucht und damit einundzwanzig Einträge: ganz schön viel für eine Datei, oder etwa nicht";
+        let long: String = long.chars().filter(|c| *c != ':').collect();
+        let n = self.below(40);
+        match self.below(8) {
+            0 => format!("F{n}.TXT"),
+            1 => format!("f{n}.txt"),
+            2 | 3 => format!("Größe {n}.d64"),
+            4 => format!("A name of middle length, number {n}.prg"),
+            5 => format!("{n} {}", long.chars().take(60 + n * 4).collect::<String>().trim_end()),
+            6 => format!("日本 {n}"),
+            _ => format!("{n}.{n}.{n}"),
+        }
+    }
+}
+
+/// Something that is possible, or nothing.
+fn something(random: &mut Random, tree: &Tree, cluster: usize) -> Option<Action> {
+    let folders: Vec<&str> = [""].into_iter().chain(tree.iter().filter(|(_, c)| c.is_none()).map(|(p, _)| p.as_str())).collect();
+    let files: Vec<&String> = tree.iter().filter(|(_, c)| c.is_some()).map(|(p, _)| p).collect();
+    let all: Vec<&String> = tree.keys().collect();
+    let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
+    let new = |random: &mut Random| Some(format!("{}/{}", folders[random.below(folders.len())], random.name())).filter(|p| !tree.keys().any(|k| same(k, p)));
+    // Sizes around whole blocks and clusters.
+    let size = |random: &mut Random| match random.below(5) {
+        0 => 0,
+        1 => random.below(600),
+        2 => cluster * (1 + random.below(2)),
+        3 => cluster + random.below(1000),
+        _ => random.below(3000),
+    };
+    Some(match random.below(12) {
+        0..4 => {
+            let (path, size) = (new(random)?, size(random));
+            Action::Write(path, random.data(size))
+        }
+        4 => {
+            let size = size(random);
+            Action::Write(files.get(random.below(files.len().max(1)))?.to_string(), random.data(size))
+        }
+        5 | 6 => {
+            let path = files.get(random.below(files.len().max(1)))?.to_string();
+            let size = size(random).max(1);
+            (!tree[&path].as_ref()?.is_empty()).then(|| Action::More(path, random.data(size)))?
+        }
+        7 => {
+            let path = files.get(random.below(files.len().max(1)))?.to_string();
+            let (len, size) = (tree[&path].as_ref()?.len(), size(random));
+            (len > 0).then(|| Action::Over(path, 1 + random.below(len), random.data(size)))?
+        }
+        8 => Action::Folder(new(random)?),
+        9 => {
+            let path = all.get(random.below(all.len().max(1)))?.to_string();
+            (!tree.keys().any(|k| k.starts_with(&format!("{path}/")))).then_some(Action::Remove(path))?
+        }
+        _ => {
+            let (from, to) = (all.get(random.below(all.len().max(1)))?.to_string(), new(random)?);
+            (!to.starts_with(&format!("{from}/"))).then_some(Action::Rename(from, to))?
+        }
+    })
+}
+
+/// Hundreds of things in a row, each cut after every block.
+fn many(name: &str, kinds: Kinds, seed: u32, count: usize, fsck: bool, crowd: Option<u32>) {
+    let image = Image::new(name, kinds);
+    if let Some(one_of) = crowd {
+        image.crowd(one_of);
+    }
+    let slow = image.copy("slow");
+    let cluster = kinds.per_cluster as usize * 512;
+    let (mut files, mut tree, mut random) = (image.files(), Tree::new(), Random(seed));
+    let mut done = 0;
+    while done < count {
+        let Some(action) = something(&mut random, &tree, cluster) else { continue };
+        act_and_cut(&image, &slow, &mut files, &mut tree, &action, fsck);
+        done += 1;
+        if done.is_multiple_of(7) {
+            // Another one who remembers nothing.
+            files = image.files();
+        }
+        if done.is_multiple_of(25) {
+            let piece = [512, 1000, 40_000][random.below(3)];
+            assert!(whole(&image.card, &mut files, "", piece) == tree);
+        }
+    }
+    assert!(tree.len() > 3);
+    wait(&image.card, || files.room()).unwrap();
+    wait(&image.card, || files.tidy()).unwrap();
+    assert_eq!(image.fsck(), Vec::<String>::new());
+    // The same as mtools reads it.
+    let to = image.path.with_extension("copy");
+    let _ = std::fs::remove_dir_all(&to);
+    std::fs::create_dir(&to).unwrap();
+    image.mtools("mcopy", &["-s", "-n", "-Q", "::/*", to.to_str().unwrap()]);
+    for (path, content) in &tree {
+        let there = to.join(&path[1..]);
+        match content {
+            Some(content) => assert!(std::fs::read(&there).unwrap_or_else(|e| panic!("{path}: {e}")) == *content, "{path}"),
+            None => assert!(there.is_dir(), "{path}"),
+        }
+    }
+    std::fs::remove_dir_all(&to).unwrap();
+}
+
+#[test]
+fn the_power_may_go_after_every_block() {
+    std::thread::scope(|s| {
+        for (i, kinds) in KINDS.into_iter().enumerate() {
+            s.spawn(move || many("many", kinds, 1000 + i as u32, 150, false, None));
+        }
+    });
+}
+
+#[test]
+fn fsck_finds_nothing_but_lost_clusters() {
+    std::thread::scope(|s| {
+        for (i, kinds) in KINDS.into_iter().enumerate() {
+            s.spawn(move || many("fsck", kinds, 77 + i as u32, 25, true, None));
+        }
+    });
+}
+
+#[test]
+fn on_a_card_that_is_nearly_full_and_in_pieces() {
+    std::thread::scope(|s| {
+        for (i, (kinds, one_of)) in KINDS.into_iter().zip([1000, 1500, 2500, 60, 100, 200]).enumerate() {
+            s.spawn(move || many("crowded", kinds, 5 + i as u32, 150, false, Some(one_of)));
+        }
+    });
+}
+
+#[test]
+fn what_others_wrote() {
+    for kinds in KINDS {
+        let image = Image::new("others", kinds);
+        let from = image.path.with_extension("from");
+        let _ = std::fs::remove_dir_all(&from);
+        let mut random = Random(9);
+        let mut tree = Tree::new();
+        for folder in ["/games", "/games/c64", "/Bücher und Hefte", "/games/c64/Zak"] {
+            std::fs::create_dir_all(from.join(&folder[1..])).unwrap();
+            tree.insert(folder.into(), None);
+            for (i, name) in ["a.d64", "Übermäßig lange Namen sind kein Problem.prg", "UPPER.CRT", "MiXeD.txt", "ohne", "x y.z"].iter().enumerate() {
+                let data = random.data(i * 700);
+                std::fs::write(from.join(&folder[1..]).join(name), &data).unwrap();
+                tree.insert(format!("{folder}/{name}"), Some(data));
+            }
+        }
+        // More than one block of entries.
+        for i in 0..40 {
+            std::fs::write(from.join(format!("games/Number {i}")), [i]).unwrap();
+            tree.insert(format!("/games/Number {i}"), Some(vec![i]));
+        }
+        let names: Vec<_> = std::fs::read_dir(&from).unwrap().map(|f| f.unwrap().path().to_str().unwrap().to_string()).collect();
+        image.mtools("mcopy", &["-s", "-Q", names[0].as_str(), names[1].as_str(), "::"]);
+        std::fs::remove_dir_all(&from).unwrap();
+        let mut files = image.files();
+        let ours = whole(&image.card, &mut files, "", 700);
+        assert_eq!(ours.keys().collect::<Vec<_>>(), tree.keys().collect::<Vec<_>>());
+        assert!(ours == tree);
+        assert!(image.card.writes.borrow().is_empty());
+        // Whoever has more than one name for it.
+        for path in ["/GAMES/C64/ÜBERMÄSSIG LANGE NAMEN SIND KEIN PROBLEM.PRG", "/games//c64/übermäßig LANGE Namen sind kein Problem.prg/"] {
+            let found = wait(&image.card, || files.find(path));
+            assert_eq!(found.map(|f| f.entry.size).ok(), path.contains("//").then_some(700), "{path}");
+        }
+        assert!(wait(&image.card, || files.find("/games/number~1")).is_ok());
+    }
+}
+
+#[test]
+fn lists_and_faults() {
+    let image = Image::new("faults", KINDS[1]);
+    let (card, mut files) = (&image.card, image.files());
+    let f = &mut files;
+    for name in ["config.txt", "KERNEL8.IMG", "start4.elf"] {
+        std::fs::write(image.path.with_extension("one"), "boot").unwrap();
+        image.mtools("mcopy", &[image.path.with_extension("one").to_str().unwrap(), &format!("::{name}")]);
+    }
+    std::fs::remove_file(image.path.with_extension("one")).unwrap();
+    wait(card, || f.make_folder("/Saves")).unwrap();
+    wait(card, || f.make_folder("/games")).unwrap();
+    for name in ["b.prg", "A.prg", "ä.prg", "C 64.prg"] {
+        wait(card, || f.write(&format!("/games/{name}"), 0, b"12345")).unwrap();
+    }
+    wait(card, || f.make_folder("/games/z")).unwrap();
+    let list = |f: &mut Files<Card>, path: &str| wait(card, || f.list(path)).map(|l| listed(l).into_iter().map(|(n, ..)| n).collect::<Vec<_>>());
+    assert_eq!(list(f, "/").unwrap(), ["games", "Saves", "config.txt", "KERNEL8.IMG", "start4.elf"]);
+    assert_eq!(list(f, "/GAMES/").unwrap(), ["z", "A.prg", "b.prg", "C 64.prg", "ä.prg"]);
+    let found = wait(card, || f.find("/games/a.PRG")).unwrap();
+    assert_eq!((found.entry.name.as_str(), found.entry.size, found.entry.time, found.entry.kind), ("A.prg", 5, TIME, Kind::File));
+    assert_eq!(wait(card, || f.find("/")).unwrap().entry.kind, Kind::Folder);
+
+    let written = card.writes.borrow().len();
+    assert_eq!(list(f, "/nothing"), Err(Fault::NotFound));
+    assert_eq!(list(f, "/games/A.prg"), Err(Fault::NotAFolder));
+    assert_eq!(wait(card, || f.read("/games", 0, &mut [0; 10])), Err(Fault::IsAFolder));
+    assert_eq!(wait(card, || f.read("/games/A.prg", 5, &mut [0; 10])), Ok(0));
+    assert_eq!(wait(card, || f.read("/games/A.prg", 5000, &mut [0; 10])), Ok(0));
+    assert_eq!(wait(card, || f.write("/games", 0, b"")), Err(Fault::IsAFolder));
+    assert_eq!(wait(card, || f.write("/games/A.prg", 6, b"x")), Err(Fault::Other("a file has no gaps".into())));
+    assert_eq!(wait(card, || f.write("/games/new", 6, b"x")), Err(Fault::NotFound));
+    assert_eq!(wait(card, || f.write("/games/A.prg/x", 0, b"x")), Err(Fault::NotAFolder));
+    assert_eq!(wait(card, || f.write("/games/a:b", 0, b"x")), Err(Fault::BadName));
+    for path in ["/games", "/GAMES/z", "/games/a.prg", "/"] {
+        assert_eq!(wait(card, || f.make_folder(path)), Err(Fault::Exists), "{path}");
+    }
+    assert_eq!(wait(card, || f.remove("/games")), Err(Fault::NotEmpty));
+    assert_eq!(wait(card, || f.remove("/")), Err(Fault::IsAFolder));
+    assert_eq!(wait(card, || f.rename("/games/A.prg", "/games/B.PRG")), Err(Fault::Exists));
+    for to in ["/games/z/y", "/Games/x", "/GAMES~1/x"] {
+        assert!(wait(card, || f.rename("/games", to)).is_err(), "{to}");
+    }
+    // What the Pi starts from.
+    for path in ["/config.txt", "/CONFIG.TXT", "/kernel8.img", "/start4.elf"] {
+        assert_eq!(wait(card, || f.remove(path)), Err(Fault::ReadOnly), "{path}");
+        assert_eq!(wait(card, || f.write(path, 0, b"")), Err(Fault::ReadOnly), "{path}");
+        assert_eq!(wait(card, || f.write(path, 4, b"x")), Err(Fault::ReadOnly), "{path}");
+        assert_eq!(wait(card, || f.rename(path, "/x")), Err(Fault::ReadOnly), "{path}");
+    }
+    assert_eq!(wait(card, || f.rename("/games/A.prg", "/kernel7.img")), Err(Fault::ReadOnly));
+    assert_eq!(card.writes.borrow().len(), written);
+    // Elsewhere such names are like all others.
+    wait(card, || f.write("/games/config.txt", 0, b"x")).unwrap();
+    wait(card, || f.remove("/games/config.txt")).unwrap();
+    // Only letters change.
+    wait(card, || f.rename("/games/A.prg", "/games/a.PRG")).unwrap();
+    wait(card, || f.rename("/games", "/Games")).unwrap();
+    assert_eq!(list(f, "/").unwrap()[0], "Games");
+    assert_eq!(list(f, "/games").unwrap()[1], "a.PRG");
+}
+
+#[test]
+fn the_free_room_is_what_fsck_counts() {
+    for kinds in KINDS {
+        let image = Image::new("room", kinds);
+        let mut files = image.files();
+        let size = kinds.per_cluster as u64 * 512;
+        let (before, all) = wait(&image.card, || files.room()).unwrap();
+        assert!(all - before <= size && all / size >= kinds.clusters as u64 * 99 / 100);
+        wait(&image.card, || files.write("/x", 0, &vec![1; 100_000])).unwrap();
+        let used = 100_000u64.div_ceil(size) * size;
+        assert_eq!(wait(&image.card, || files.room()), Ok((before - used, all)));
+        assert_eq!(files.is_untidy(), kinds.fat == 32);
+        wait(&image.card, || files.tidy()).unwrap();
+        assert!(!files.is_untidy());
+        assert_eq!(image.fsck(), Vec::<String>::new());
+        // Without having counted before.
+        let mut files = image.files();
+        wait(&image.card, || files.remove("/x")).unwrap();
+        wait(&image.card, || files.tidy()).unwrap();
+        assert_eq!(image.fsck(), Vec::<String>::new());
+        assert_eq!(wait(&image.card, || files.room()), Ok((before, all)));
+    }
+}
+
+#[test]
+fn a_file_is_written_with_few_blocks() {
+    let image = Image::new("few", KINDS[0]);
+    let mut files = image.files();
+    wait(&image.card, || files.write("/first", 0, b"x")).unwrap();
+    image.card.writes.take();
+    // 512 blocks for the data; each block of the two tables once; the entry.
+    wait(&image.card, || files.write("/large", 0, &[7; 256 << 10])).unwrap();
+    assert!(image.card.writes.take().len() <= 512 + 2 * 5 + 1);
+    for i in 1..5 {
+        wait(&image.card, || files.write("/large", i * (256 << 10), &[7; 4096])).ok();
+    }
+    image.card.writes.take();
+    let from = wait(&image.card, || files.find("/large")).unwrap().entry.size;
+    wait(&image.card, || files.write("/large", from, &[8; 4096])).unwrap();
+    assert!(image.card.writes.take().len() <= 8 + 2 * 3 + 1);
+}
+
+#[test]
+fn whoever_gives_up_or_ends_early() {
+    let image = Image::new("early", KINDS[1]);
+    let mut files = image.files();
+    let data = vec![3; 20_000];
+    assert!(files.write("/a", 0, &data).is_pending());
+    assert!(files.is_busy() && files.is_changing() && !files.is_committed());
+    // Somebody else needs the card: it is done at once, and the answer waits.
+    files.finish();
+    assert!(!files.is_busy() && files.is_committed());
+    assert!(matches!(files.write("/a", 0, &data), Poll::Ready(Ok(()))));
+    // Something else is asked for.
+    assert!(files.write("/b", 0, &data).is_pending());
+    for _ in 0..20 {
+        assert!(files.write("/b", 0, &data).is_pending());
+    }
+    assert_eq!(wait(&image.card, || files.list("/")).map(|l| l.len()), Ok(1));
+    wait(&image.card, || files.write("/b", 0, &data)).unwrap();
+    let (tree, lost) = look(&image.card).unwrap();
+    assert_eq!((tree.len(), lost), (2, 0));
+}
+
+/// Whatever is on the card: an answer, and never a write to where the partition isn't.
+#[test]
+fn a_damaged_card_is_no_reason_to_panic() {
+    let mut random = Random(4711);
+    for kinds in [KINDS[0], KINDS[4]] {
+        let image = Image::new("damaged", kinds);
+        let mut files = image.files();
+        let mut tree = Tree::new();
+        for _ in 0..60 {
+            if let Some(action) = something(&mut random, &tree, 4096) {
+                act(&image.card, &mut files, &tree, &action).unwrap();
+                tree = expect(&tree, &action);
+            }
+        }
+        let blocks: Vec<u32> = image.card.writes.take().iter().map(|w| w.0 - START).chain([0]).collect();
+        let mut before = BTreeMap::new();
+        for round in 0..150 {
+            for _ in 0..1 + round % 4 {
+                let block = blocks[random.below(blocks.len())];
+                let at = block as u64 * 512 + random.below(512) as u64;
+                let mut old = [0];
+                image.card.file.read_exact_at(&mut old, at).unwrap();
+                before.entry(at).or_insert(old[0]);
+                image.card.file.write_all_at(&[random.below(256) as u8], at).unwrap();
+            }
+            let card = Card { file: image.card.file.clone(), writes: Rc::default(), touched: Rc::default() };
+            let mut files = Files::new(card.clone());
+            let _ = wait(&card, || files.room());
+            for _ in 0..6 {
+                if let Some(action) = something(&mut random, &tree, 4096) {
+                    let _ = act(&card, &mut files, &tree, &action);
+                }
+            }
+            for path in tree.keys() {
+                let _ = wait(&card, || files.list(path));
+                let _ = wait(&card, || files.read(path, 0, &mut [0; 5000]));
+            }
+        }
+    }
+}

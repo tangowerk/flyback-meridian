@@ -9,7 +9,7 @@ export CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}
 
 deps=(base-devel git rustup)
 case "${1:-}" in
-    test) ;;
+    test) deps+=(mtools dosfstools) ;;
     qemu) deps+=(qemu-system-aarch64 python dtc mtools dosfstools) ;;
     image) deps+=(mtools dosfstools zip) ;;
     *) sed -n '2,5p' "$0"; exit 2 ;;

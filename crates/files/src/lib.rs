@@ -1,0 +1,215 @@
+//! Files and folders on a FAT16 or FAT32 card, with long names, for the shell.
+//!
+//! Every operation goes on in steps of one block of the card, so that the main loop turns in between: ask the same again until
+//! the answer is there. The power may go after every block. What an operation needs is written first where nobody sees it, then one
+//! block makes it count, then what isn't used any more is given back. So at worst some clusters are lost; other files never change.
+//! Moving to another folder needs two such blocks: for a moment the file has two names, and a mark that keeps its contents
+//! from being given back with one of them.
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+mod card;
+mod folder;
+mod name;
+mod work;
+
+use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
+use card::Core;
+use core::pin::Pin;
+use core::task::{Context, Poll, Waker};
+use embedded_sdmmc::BlockDevice;
+use luneo_beam_home::{Entry, Fault};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Error<E> {
+    /// The card doesn't answer. Nothing that is remembered counts any more: begin anew with other `Files`.
+    Card(E),
+    Fault(Fault),
+}
+
+impl<E> From<Fault> for Error<E> {
+    fn from(fault: Fault) -> Self {
+        Self::Fault(fault)
+    }
+}
+
+/// `Kind::Game` is for the caller to know.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Found {
+    pub entry: Entry,
+    /// Where the contents begin.
+    pub cluster: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Request {
+    List(String),
+    Find(String),
+    Read(String, u64, usize),
+    Write(String, u64, Rc<[u8]>),
+    MakeFolder(String),
+    Remove(String),
+    Rename(String, String),
+    Room,
+    Tidy,
+}
+
+pub(crate) enum Done {
+    List(Vec<Found>),
+    Found(Found),
+    Data(Vec<u8>),
+    Room(u64, u64),
+    Nothing,
+}
+
+type Result<T, E> = core::result::Result<T, Error<E>>;
+type Work<E> = Pin<Box<dyn Future<Output = Result<Done, E>>>>;
+/// `Pending`: ask the same again. Whoever asks something else gives up what was begun, which is as if the power had gone.
+pub type Answer<T, E> = Poll<Result<T, E>>;
+
+enum Job<E> {
+    Working(Work<E>),
+    Finished(Result<Done, E>),
+}
+
+/// Nobody else may write to the card's tables and folders while these are in use: they remember some of them. After somebody
+/// did, begin with new ones.
+pub struct Files<D: BlockDevice> {
+    core: Rc<Core<D>>,
+    job: Option<(Request, Job<D::Error>)>,
+}
+
+impl<D: BlockDevice + 'static> Files<D> {
+    /// Reads nothing yet.
+    pub fn new(device: D) -> Self {
+        Self { core: Rc::new(Core::new(device)), job: None }
+    }
+
+    /// Seconds since 1970 for whatever is written from now on, 0: unknown.
+    pub fn set_time(&self, seconds: u64) {
+        self.core.time.set(seconds);
+    }
+
+    /// In the order they are to be shown in: folders first, then by name.
+    pub fn list(&mut self, path: &str) -> Answer<Vec<Found>, D::Error> {
+        self.ask(|r| matches!(r, Request::List(p) if p == path), || Request::List(path.into())).map_ok(|done| if let Done::List(list) = done { list } else { Vec::new() })
+    }
+
+    pub fn find(&mut self, path: &str) -> Answer<Found, D::Error> {
+        self.ask(|r| matches!(r, Request::Find(p) if p == path), || Request::Find(path.into())).map(|done| match done? {
+            Done::Found(found) => Ok(found),
+            _ => Err(Fault::NotFound.into()),
+        })
+    }
+
+    /// How many bytes there were at `from`; 0: the end.
+    pub fn read(&mut self, path: &str, from: u64, buffer: &mut [u8]) -> Answer<usize, D::Error> {
+        let len = buffer.len();
+        let answer = self.ask(|r| matches!(r, Request::Read(p, f, l) if p == path && *f == from && *l == len), || Request::Read(path.into(), from, len));
+        answer.map_ok(|done| {
+            let Done::Data(data) = done else { return 0 };
+            buffer[..data.len()].copy_from_slice(&data);
+            data.len()
+        })
+    }
+
+    /// Makes the file if there is none. `from` is 0 (a new file, whatever was there), or where the last writing ended. The file ends
+    /// behind `data`.
+    pub fn write(&mut self, path: &str, from: u64, data: &[u8]) -> Answer<(), D::Error> {
+        self.change(|r| matches!(r, Request::Write(p, f, d) if p == path && *f == from && d.len() == data.len()), || Request::Write(path.into(), from, data.into()))
+    }
+
+    pub fn make_folder(&mut self, path: &str) -> Answer<(), D::Error> {
+        self.change(|r| matches!(r, Request::MakeFolder(p) if p == path), || Request::MakeFolder(path.into()))
+    }
+
+    /// A file, or an empty folder.
+    pub fn remove(&mut self, path: &str) -> Answer<(), D::Error> {
+        self.change(|r| matches!(r, Request::Remove(p) if p == path), || Request::Remove(path.into()))
+    }
+
+    /// Within one folder or to another one.
+    pub fn rename(&mut self, from: &str, to: &str) -> Answer<(), D::Error> {
+        self.change(|r| matches!(r, Request::Rename(a, b) if a == from && b == to), || Request::Rename(from.into(), to.into()))
+    }
+
+    /// Free and all bytes. The first time the whole table is read, which takes up to some seconds.
+    pub fn room(&mut self) -> Answer<(u64, u64), D::Error> {
+        self.ask(|r| *r == Request::Room, || Request::Room).map_ok(|done| if let Done::Room(free, all) = done { (free, all) } else { (0, 0) })
+    }
+
+    /// Notes on the card how much is free. Other systems want to know, but it can wait until nobody writes any more.
+    pub fn tidy(&mut self) -> Answer<(), D::Error> {
+        self.change(|r| *r == Request::Tidy, || Request::Tidy)
+    }
+
+    pub fn is_untidy(&self) -> bool {
+        self.core.is_untidy()
+    }
+
+    /// Something is begun and has no answer yet.
+    pub fn is_busy(&self) -> bool {
+        matches!(self.job, Some((_, Job::Working(_))))
+    }
+
+    /// Like `is_busy`, and it changes the card.
+    pub fn is_changing(&self) -> bool {
+        self.is_busy() && self.job.as_ref().is_some_and(|(r, _)| !matches!(r, Request::List(_) | Request::Find(_) | Request::Read(..) | Request::Room))
+    }
+
+    /// Goes on with what is begun until there is an answer, which waits for whoever asks for it.
+    pub fn finish(&mut self) {
+        while self.is_busy() {
+            self.step();
+        }
+    }
+
+    /// What was begun already counts, also if it can't be ended any more: asking again on a card started anew could be told that it isn't
+    /// possible, as it is done.
+    pub fn is_committed(&self) -> bool {
+        self.job.is_some() && self.core.committed.get()
+    }
+
+    /// One block of the card at most.
+    fn step(&mut self) {
+        if let Some((_, job)) = &mut self.job
+            && let Job::Working(work) = job
+            && let Poll::Ready(done) = work.as_mut().poll(&mut Context::from_waker(Waker::noop()))
+        {
+            *job = Job::Finished(done);
+        }
+    }
+
+    fn change(&mut self, same: impl Fn(&Request) -> bool, make: impl FnOnce() -> Request) -> Answer<(), D::Error> {
+        self.ask(same, make).map_ok(|_| ())
+    }
+
+    fn ask(&mut self, same: impl Fn(&Request) -> bool, make: impl FnOnce() -> Request) -> Answer<Done, D::Error> {
+        if self.job.as_ref().is_none_or(|(request, _)| !same(request)) {
+            let (request, core) = (make(), self.core.clone());
+            // The one before is gone, and what it had in mind with it.
+            self.job = None;
+            core.forget();
+            core.committed.set(false);
+            let copy = request.clone();
+            let work = async move {
+                let done = core.run(copy).await;
+                if done.is_err() {
+                    core.forget();
+                }
+                done
+            };
+            self.job = Some((request, Job::Working(Box::pin(work))));
+        }
+        self.step();
+        match self.job.take() {
+            Some((_, Job::Finished(done))) => Poll::Ready(done),
+            job => {
+                self.job = job;
+                Poll::Pending
+            }
+        }
+    }
+}
