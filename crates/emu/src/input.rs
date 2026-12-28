@@ -7,7 +7,17 @@ pub struct Input {
     pub keys: Keys,
 }
 
-/// Buttons of a joystick or pad, combined with `|`.
+/// Buttons of a joystick or pad, combined with `|`. The four on the right are named by their place, as makers call them differently:
+/// each system lays its own buttons over them.
+///
+/// | here | NES | Master System | Mega Drive | SNES |
+/// |---|---|---|---|---|
+/// | `FIRE` (below) | B | 1 | A | B |
+/// | `EAST` | A | 2 | B | A |
+/// | `WEST` | | | X | Y |
+/// | `NORTH` | | | Y | X |
+/// | `L` / `R` | | | Z / C | L / R |
+/// | `START` / `SELECT` | Start / Select | Pause | Start / Mode | Start / Select |
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Pad(pub u16);
 
@@ -16,8 +26,16 @@ impl Pad {
     pub const DOWN: Pad = Pad(2);
     pub const LEFT: Pad = Pad(4);
     pub const RIGHT: Pad = Pad(8);
-    /// The first button; all a C64 joystick has.
+    /// The first button, the lowest of the four; all a C64 joystick has.
     pub const FIRE: Pad = Pad(16);
+    pub const EAST: Pad = Pad(32);
+    pub const WEST: Pad = Pad(64);
+    pub const NORTH: Pad = Pad(128);
+    /// The shoulders.
+    pub const L: Pad = Pad(256);
+    pub const R: Pad = Pad(512);
+    pub const START: Pad = Pad(1024);
+    pub const SELECT: Pad = Pad(2048);
 
     pub const UP_LEFT: Pad = Pad(1 | 4);
     pub const UP_RIGHT: Pad = Pad(1 | 8);

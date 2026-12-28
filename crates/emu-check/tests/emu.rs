@@ -203,7 +203,7 @@ fn a_copy_runs_ahead_alone() {
 
 #[test]
 fn missing_roms_are_named() {
-    let names = |roms: &Roms, game| System::C64.missing(game, roms).iter().map(|r| r.name).collect::<Vec<_>>();
+    let names = |roms: &Roms, game| roms.missing(System::C64, game).iter().map(|r| r.name).collect::<Vec<_>>();
     let mut some = Roms::default();
     assert_eq!(names(&some, "a.d64"), ["BASIC", "KERNAL", "character set", "1541 DOS"]);
     assert_eq!(names(&some, "a.prg"), ["BASIC", "KERNAL", "character set"]);

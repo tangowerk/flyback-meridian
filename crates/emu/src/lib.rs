@@ -8,72 +8,47 @@
 //! let mut roms = Roms::default();
 //! roms.add("readme.txt", b"not a ROM"); // offer every file of the ROM directory, it takes what it knows
 //! let system = System::of_file(name).unwrap();
-//! for rom in system.missing(name, &roms) {
+//! for rom in roms.missing(system, name) {
 //!     println!("{} is missing: {}", rom.name, rom.files[0]);
 //! }
 //! assert!(matches!(Emulator::load(system, name, &data, &roms, 48_000, None), Err(Error::Roms(_))));
 //! ```
+//!
+//! # How to add a system
+//!
+//! 1. An entry in the list of `crates/systems`: name, folder, endings, ROMs. From then on its games are listed, its folders are
+//!    known and its missing ROMs are named, everywhere.
+//! 2. A module here with a struct that is a [`Machine`]. For its folder it only says what it has (`Values` in inside.rs: memory,
+//!    folders of values, files of a disk) and gives itself in [`Machine::inside`]. The frame of its states is in state.rs.
+//! 3. Its line in `core`, below. The compiler asks for it.
+//! 4. A game for it in `samples` of `crates/emu-check`, a free one. `cargo test -p luneo-beam-emu-check --test every` then looks at
+//!    all that is promised here, and says how long a picture takes.
+//!
+//! Then run it: `cargo test`, and a game on the card (`scripts/qemu-test.py systems` is the example). `probe.rs` is the smallest
+//! system there is, a place to begin.
 #![no_std]
 #![forbid(unsafe_code)]
 
 extern crate alloc;
 
 mod c64;
-mod disk;
 mod input;
 mod inside;
+#[cfg(feature = "probe")]
+mod probe;
 mod rom;
+mod state;
 
 use alloc::{boxed::Box, string::String, vec::Vec};
 use core::fmt;
 use core::ops::{Deref, DerefMut};
 
+use luneo_beam_systems::has_ending;
+
 pub use input::{Input, Keys, Pad};
 pub use inside::Inside;
-pub use rom::{Rom, Roms};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum System {
-    C64,
-}
-
-impl System {
-    pub const ALL: [System; 1] = [System::C64];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            System::C64 => "C64",
-        }
-    }
-
-    /// Endings of the files it can load, in small letters.
-    pub fn endings(self) -> &'static [&'static str] {
-        match self {
-            System::C64 => &["d64", "prg", "crt"],
-        }
-    }
-
-    /// The system a file is for, by its ending.
-    pub fn of_file(name: &str) -> Option<System> {
-        System::ALL.into_iter().find(|s| s.endings().iter().any(|e| has_ending(name, e)))
-    }
-
-    pub fn roms(self) -> &'static [Rom] {
-        match self {
-            System::C64 => &c64::ROMS,
-        }
-    }
-
-    /// What `game` still needs, for the menu to name.
-    pub fn missing(self, game: &str, roms: &Roms) -> Vec<&'static Rom> {
-        self.roms().iter().filter(|r| r.needed_by(game) && roms.get(r).is_none()).collect()
-    }
-}
-
-/// Whether `name` ends in ".`ending`", in letters of any size.
-fn has_ending(name: &str, ending: &str) -> bool {
-    name.rsplit_once('.').is_some_and(|(_, e)| e.eq_ignore_ascii_case(ending))
-}
+pub use luneo_beam_systems::{Rom, System};
+pub use rom::Roms;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Video {
@@ -124,7 +99,9 @@ impl fmt::Display for Error {
 impl core::error::Error for Error {}
 
 /// What every system does.
-pub trait Machine {
+pub trait Machine: Send {
+    /// Of the last picture. Rate and size may be others after any `run_frame`: whoever shows pictures asks after each one. The
+    /// receiver keeps the display's mode as it was at the start, and stretches.
     fn video(&self) -> Video;
 
     /// Runs one picture with `input` held and appends its sound, left and right. A picture and its sound come together
@@ -146,46 +123,75 @@ pub trait Machine {
     /// Goes on from a state of the same game. After an error the machine is as before.
     fn load_state(&mut self, state: &[u8]) -> Result<(), Error>;
 
+    /// Whether there is something that the game writes and that stays when it is switched off, a disk or a battery's memory: then
+    /// a reset can keep it or not.
+    fn has_disk(&self) -> bool {
+        false
+    }
+
     /// All that differs on the game's disk from its image, for [`Emulator::load`] next time. `None` if nothing was
     /// written since the last call and no state was loaded; quick then.
-    fn save_changes(&mut self) -> Option<Vec<u8>>;
+    fn save_changes(&mut self) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// The machine as a folder.
+    fn inside(&mut self) -> &mut dyn Inside;
+
+    /// Another one that is the same and goes its own way.
+    fn copy(&self) -> Box<dyn Machine>;
+}
+
+/// What this crate has to know of a system to begin with it.
+struct Core {
+    load: fn(name: &str, data: &[u8], roms: &Roms, changes: Option<&[u8]>) -> Result<Box<dyn Machine>, Error>,
+    /// See [`Emulator::changes_in`].
+    changes_in: fn(state: &[u8]) -> Option<&[u8]>,
+}
+
+fn core(system: System) -> Core {
+    match system {
+        System::C64 => Core { load: |name, data, roms, changes| Ok(Box::new(c64::C64::load(name, data, roms, changes)?)), changes_in: c64::changes_in },
+        #[cfg(feature = "probe")]
+        System::Probe => Core { load: |_, data, _, _| Ok(Box::new(probe::Probe::load(data)?)), changes_in: |_| None },
+    }
 }
 
 /// A running game. A copy costs little (0.2 ms on the Pi): for read-ahead and rewind.
-#[derive(Clone)]
-pub enum Emulator {
-    C64(Box<c64::C64>),
+pub struct Emulator {
+    system: System,
+    machine: Box<dyn Machine>,
+}
+
+impl Clone for Emulator {
+    fn clone(&self) -> Self {
+        Self { system: self.system, machine: self.machine.copy() }
+    }
 }
 
 impl Emulator {
     /// Switches the system on with a game in it, which starts by itself ([`Machine::progress`]).
     /// `changes`: from [`Machine::save_changes`]; without them the disk is as in its image.
     pub fn load(system: System, name: &str, data: &[u8], roms: &Roms, sound_rate: u32, changes: Option<&[u8]>) -> Result<Emulator, Error> {
-        if !system.endings().iter().any(|e| has_ending(name, e)) {
+        if !system.can_load(name) {
             return Err(Error::Ending);
         }
-        let missing = system.missing(name, roms);
+        let missing = roms.missing(system, name);
         if !missing.is_empty() {
             return Err(Error::Roms(missing));
         }
-        let mut emulator = match system {
-            System::C64 => Emulator::C64(Box::new(c64::C64::load(name, data, roms, changes)?)),
-        };
+        let mut emulator = Emulator { system, machine: (core(system).load)(name, data, roms, changes)? };
         emulator.set_sound_rate(sound_rate);
         Ok(emulator)
     }
 
     pub fn system(&self) -> System {
-        match self {
-            Emulator::C64(_) => System::C64,
-        }
+        self.system
     }
 
     /// The changes on disk in a state, for [`Emulator::load`]: they outlive a state that can't be loaded any more.
     pub fn changes_in(system: System, state: &[u8]) -> Option<&[u8]> {
-        match system {
-            System::C64 => c64::changes_in(state),
-        }
+        (core(system).changes_in)(state)
     }
 
     /// A copy that is `frames` pictures ahead if `input` stays as it is, without sound. Its picture hides the time the game
@@ -204,17 +210,13 @@ impl Deref for Emulator {
     type Target = dyn Machine;
 
     fn deref(&self) -> &Self::Target {
-        match self {
-            Emulator::C64(m) => &**m,
-        }
+        &*self.machine
     }
 }
 
 impl DerefMut for Emulator {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        match self {
-            Emulator::C64(m) => &mut **m,
-        }
+        &mut *self.machine
     }
 }
 

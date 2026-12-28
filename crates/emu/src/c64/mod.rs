@@ -1,6 +1,10 @@
 //! The C64, a PAL one with a 6581, with the core of badline. Disks run in a true 1541.
 
-use alloc::{vec, format, string::{String, ToString}, sync::Arc, vec::Vec};
+mod disk;
+mod files;
+mod values;
+
+use alloc::{boxed::Box, vec, format, string::{String, ToString}, sync::Arc, vec::Vec};
 
 use badline_core::c64::cart::Cartridge;
 use badline_core::c64::input::{self as matrix, RSHIFT, key_by_name};
@@ -8,25 +12,8 @@ use badline_core::c64::{C64 as Core, Roms as CoreRoms, palette};
 use badline_core::drive::{DosRom, MechConfig};
 use badline_core::media::{Disk, FluxTrack, crt::Crt};
 
-use crate::{Error, Input, Machine, Pad, Progress, Rom, Roms, Video, disk, has_ending, sum};
-
-/// Usual names first (as the archives and VICE have them), then short ones that a card without long names can hold.
-pub static ROMS: [Rom; 4] = [
-    Rom { name: "BASIC", files: &["basic.901226-01.bin", "basic-901226-01.bin", "basic.rom", "basic.bin", "basic"], size: 0x2000, only: &[] },
-    Rom { name: "KERNAL", files: &["kernal.901227-03.bin", "kernal-901227-03.bin", "kernal.rom", "kernal.bin", "kernal"], size: 0x2000, only: &[] },
-    Rom {
-        name: "character set",
-        files: &["characters.901225-01.bin", "chargen-901225-01.bin", "chargen.rom", "chargen.bin", "chargen"],
-        size: 0x1000,
-        only: &[],
-    },
-    Rom {
-        name: "1541 DOS",
-        files: &["1541-ii.251968-03.bin", "dos1541ii-251968-03.bin", "dos1541.rom", "dos1541.bin", "dos1541-ii", "dos1541"],
-        size: 0x4000,
-        only: &["d64"],
-    },
-];
+use crate::state::{self, Reader};
+use crate::{Error, Input, Inside, Machine, Pad, Progress, Roms, System, Video, has_ending, sum};
 
 /// Pictures until BASIC must have said READY, and until a program must have been loaded: 10 s and 10 min.
 const READY_LIMIT: u32 = 500;
@@ -34,13 +21,11 @@ const LOAD_LIMIT: u32 = 30_000;
 /// Pictures with the processor outside of the ROMs, after which a program has started itself while loading.
 const TAKEN_OVER: u32 = 50;
 
+/// Then the length of the changes on disk and these: they can be read without the core, whose part another version of it may not
+/// understand.
 const STATE: &[u8; 4] = b"LBS2";
-/// Magic, sum of the game, sum of the rest. Then the length of the changes on disk and these: they can be read without the
-/// core, whose part another version of it may not understand.
-const HEADER: usize = 20;
-
 #[derive(Clone)]
-pub(crate) enum Game {
+enum Game {
     /// The disk as in its image; its tracks are shared with the drive until they are written.
     Disk(Disk),
     Program(Arc<[u8]>),
@@ -58,8 +43,8 @@ enum Stage {
 
 #[derive(Clone)]
 pub struct C64 {
-    pub(crate) core: Core,
-    pub(crate) game: Game,
+    core: Core,
+    game: Game,
     /// Sum of the game's file.
     id: u64,
     stage: Stage,
@@ -73,12 +58,13 @@ pub struct C64 {
     loaded: bool,
     rate: u32,
     colours: [u32; 16],
+    seen: files::Seen,
 }
 
 impl C64 {
     pub fn load(name: &str, data: &[u8], roms: &Roms, changes: Option<&[u8]>) -> Result<C64, Error> {
         // The caller has checked that they are there.
-        let rom = |i: usize| roms.get(&ROMS[i]).unwrap_or_default();
+        let rom = |i: usize| roms.get(&System::C64.roms()[i]).unwrap_or_default();
         let mut core = Core::new(CoreRoms::new(rom(0), rom(1), rom(2)).map_err(Error::Game)?);
         let id = sum(data);
         let mut stage = Stage::Ready;
@@ -115,6 +101,7 @@ impl C64 {
             loaded: false,
             rate: 0,
             colours: palette::colodore(Default::default()).map(|[r, g, b]| u32::from_be_bytes([0, r, g, b])),
+            seen: Default::default(),
         })
     }
 
@@ -211,9 +198,8 @@ fn put_tracks(core: &mut Core, tracks: Vec<FluxTrack>) {
 
 /// The changes on disk in a state, also in one whose machine can't be loaded any more.
 pub fn changes_in(state: &[u8]) -> Option<&[u8]> {
-    let (header, rest) = state.split_at_checked(HEADER)?;
-    let (size, rest) = rest.split_first_chunk::<4>()?;
-    (header[..4] == *STATE).then(|| rest.get(..u32::from_le_bytes(*size) as usize))?.filter(|c| !c.is_empty())
+    let (size, rest) = state::peek(state, STATE)?.split_first_chunk::<4>()?;
+    rest.get(..u32::from_le_bytes(*size) as usize).filter(|c| !c.is_empty())
 }
 
 const LOAD: &str = "LOAD\"*\",8,1";
@@ -281,9 +267,7 @@ impl Machine for C64 {
     }
 
     fn save_state(&mut self) -> Vec<u8> {
-        let mut out = Vec::from(STATE);
-        out.extend(self.id.to_le_bytes());
-        out.extend([0; 8]);
+        let mut out = state::begin(STATE, self.id);
         // The tracks are 3.5 MB that don't pack, and nearly all of them are those of the image.
         let mut tracks = Vec::new();
         let mut changes = Vec::new();
@@ -307,38 +291,27 @@ impl Machine for C64 {
         }
         out.extend(self.core.save_state());
         put_tracks(&mut self.core, tracks);
-        let check = sum(&out[HEADER..]);
-        out[HEADER - 8..HEADER].copy_from_slice(&check.to_le_bytes());
-        out
+        state::finish(out)
     }
 
     fn load_state(&mut self, state: &[u8]) -> Result<(), Error> {
-        let (header, mut rest) = state.split_at_checked(HEADER).ok_or(Error::State)?;
-        if header[..4] != *STATE || header[4..12] != self.id.to_le_bytes() || header[12..] != sum(rest).to_le_bytes() {
-            return Err(Error::State);
-        }
-        let mut take = |n: usize| {
-            let (taken, left) = rest.split_at_checked(n).ok_or(Error::State)?;
-            rest = left;
-            Ok(taken)
-        };
-        let size = u32::from_le_bytes(take(4)?.try_into().map_err(|_| Error::State)?);
-        let changes = take(size as usize)?;
-        let stage = match take(1)?[0] {
+        let mut rest = Reader(state::open(state, STATE, self.id)?);
+        let size = rest.number()?;
+        let changes = rest.take(size as usize)?;
+        let stage = match rest.byte()? {
             0 => Stage::Ready,
             1 => Stage::Loading,
             2 => Stage::Run,
             _ => Stage::Over,
         };
-        let mut number = || Ok(u32::from_le_bytes(take(4)?.try_into().map_err(|_| Error::State)?));
-        let (waited, outside) = (number()?, number()?);
+        let (waited, outside) = (rest.number()?, rest.number()?);
         let mut text = || {
-            let n = take(1)?[0] as usize;
-            take(n)
+            let n = rest.byte()?;
+            rest.take(n.into())
         };
         let (typing, failed) = (text()?.to_vec(), String::from_utf8_lossy(text()?).into_owned());
         // Only now, so that a bad state changes nothing.
-        let mut core = Core::from_state(rest).map_err(|_| Error::State)?;
+        let mut core = Core::from_state(rest.0).map_err(|_| Error::State)?;
         if let Game::Disk(image) = &self.game {
             let mut disk = image.clone();
             disk::apply(&mut disk, changes, self.id).ok_or(Error::State)?;
@@ -353,6 +326,18 @@ impl Machine for C64 {
         };
         self.set_sound_rate(self.rate);
         Ok(())
+    }
+
+    fn has_disk(&self) -> bool {
+        matches!(self.game, Game::Disk(_))
+    }
+
+    fn inside(&mut self) -> &mut dyn Inside {
+        self
+    }
+
+    fn copy(&self) -> Box<dyn Machine> {
+        Box::new(self.clone())
     }
 
     fn save_changes(&mut self) -> Option<Vec<u8>> {
