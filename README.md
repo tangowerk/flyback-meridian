@@ -30,7 +30,7 @@ retro games. The first emulator on the Pi itself is a C64; more are the plan.
   are untested.
 - Gigabit ethernet with DHCP. There is no Wi-Fi.
 - As a remote, a keyboard or a wireless remote with a USB receiver. One was tested (1915:1025). Game controllers by cable work the menu, too: Xbox 360, One and
-  Series, and those that follow the USB HID standard (not tested yet). Guide, or Start and Back together, is the menu key.
+  Series, and those that follow the USB HID standard (only an Xbox Series controller was tested). Guide, or Start and Back together, is the menu key.
 
 ## Install
 
