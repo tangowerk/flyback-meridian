@@ -1040,15 +1040,16 @@ ENTER, ESCAPE, F11, CTRL_S = "=28", "=29", "=44", "=16+e0"
 
 def typed(text):
     """The keys of a German keyboard for this, shift and AltGr included."""
-    plain = {" ": 0x2C, "-": 0x38, ".": 0x37, ",": 0x36, "#": 0x32, "+": 0x30} | {str(i): 0x1D + (i or 10) for i in range(10)}
-    shifted = {"/": 0x24, "=": 0x27, ">": (0x64, 1), "$": 0x21, "*": 0x30, '"': 0x1F}
+    plain = {" ": 0x2C, "-": 0x38, ".": 0x37, ",": 0x36, "#": 0x32, "+": 0x30, "<": 0x64} | {str(i): 0x1D + (i or 10) for i in range(10)}
+    shifted = {"/": 0x24, "=": 0x27, ">": (0x64, 1), "$": 0x21, "*": 0x30, '"': 0x1F, ";": 0x36, ":": 0x37, "_": 0x38, "'": 0x32, "!": 0x1E, "%": 0x22, "&": 0x23, "(": 0x25, ")": 0x26, "?": 0x2D}
+    right = {"|": 0x64, "{": 0x24, "[": 0x25, "]": 0x26, "}": 0x27, "\\": 0x2D}
     result = []
     for c in text:
         usage, extra = plain.get(c), None
         if c.isalpha():
             usage, extra = {"y": 0x1D, "z": 0x1C}.get(c.lower(), ord(c.lower()) - ord("a") + 4), 0xE1 if c.isupper() else None
-        elif c == "|":
-            usage, extra = 0x64, 0xE6
+        elif c in right:
+            usage, extra = right[c], 0xE6
         elif c in shifted:
             usage, extra = shifted[c], 0xE1
             if isinstance(usage, tuple):
@@ -1110,9 +1111,13 @@ def shell(again, qmp_path, wait, port):
     press(*typed("d"))
     time.sleep(0.5)
     line("volume 40")
+    line("fn twice(n) { echo $((n * 2)); }")
+    line("for n in 3 4; do twice $n; done > /home/zahlen.txt")
+    line("echo 'n=0; while [ $n -lt $1 ]; do n=$((n+1)); done; echo $n $(cat /home/zahlen.txt) > /home/ende.txt' > /home/zaehle.sh")
+    line("cd /home; zaehle 3000; cd", 4)
     line("volume")
     look("work")
-    line("run probe")
+    line("run probe; echo zurück > /home/danach.txt".replace("ü", "ue"))
     assert wait("game in 384x272"), "no game"
     until("the game", lambda at: at == (168, 145))
     press(F11)
@@ -1146,6 +1151,9 @@ def test_shell():
     assert text.strip() == "Hallo Welt", text
     text = subprocess.run(["mtype", "-i", f"{SHELL_CARD}@@1048576", "::home/neu.sh"], check=True, stdout=subprocess.PIPE, text=True).stdout
     assert text == "if test 1\n  echo Hallo\n  fi", text
+    for name, said in (("zahlen.txt", "6\n8\n"), ("ende.txt", "3000 6 8\n"), ("danach.txt", "zurueck\n")):
+        text = subprocess.run(["mtype", "-i", f"{SHELL_CARD}@@1048576", f"::home/{name}"], check=True, stdout=subprocess.PIPE, text=True).stdout
+        assert text == said, (name, text)
     names = subprocess.run(["mdir", "-b", "-i", f"{SHELL_CARD}@@1048576", "::home"], check=True, stdout=subprocess.PIPE, text=True).stdout
     assert ".new" not in names, names
 
