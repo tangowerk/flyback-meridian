@@ -317,6 +317,8 @@ pub struct Play {
     /// A copy of the last picture for others.
     copy: RefCell<Option<(u32, Arc<luneo_beam_home::Picture>)>>,
     inside: Inside,
+    /// Somebody wants to look into the machine while core 1 has it.
+    asked: bool,
     stored: Stored,
     /// What became of the last start.
     result: Option<Result<(), String>>,
@@ -441,7 +443,7 @@ impl Play {
         Self {
             stage: Stage::Idle, wanted: None, from: None, game: None, title: String::new(), bench: None, picture: Vec::new(), size: (0, 0), fresh: false, drawing: Drawing::None,
             pace: Pace { machine: 1, display: 1, locked: false, behind: 0, due: false, vsyncs: 0 }, before: None, hands: Hands::default(), failed: false, began: 0, stats: Stats::default(), memory: Memory::default(),
-            mode: None, frozen: false, frame: 0, copy: RefCell::new(None), inside: Inside::default(), stored: Stored::default(), result: None, last: Lasts::default(),
+            mode: None, frozen: false, frame: 0, copy: RefCell::new(None), inside: Inside::default(), asked: false, stored: Stored::default(), result: None, last: Lasts::default(),
         }
     }
 
@@ -589,7 +591,10 @@ impl Play {
         }
         match self.bench.as_mut().and_then(|b| b.machine.as_mut()) {
             Some(machine) => ask(&mut self.inside, machine),
-            None => Poll::Pending,
+            None => {
+                self.asked = true;
+                Poll::Pending
+            }
         }
     }
 
@@ -785,7 +790,10 @@ impl Play {
                 }
                 let paused = paused || self.frozen;
                 self.pace.follow(display, paused, &mut self.stats);
+                // If every picture is late, core 1 gets the next one at once: whoever asks would never have a turn.
+                let asked = self.bench.is_some() && core::mem::take(&mut self.asked);
                 if !paused
+                    && !asked
                     && self.pace.due
                     && !self.memory.is_urgent()
                     && let Some(mut bench) = self.bench.take()
