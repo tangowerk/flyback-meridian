@@ -1,0 +1,436 @@
+//! The card's files for `sftp`, `scp` and file managers: version 3 of the protocol, as OpenSSH speaks it
+//! (draft-ietf-secsh-filexfer-02). What the device starts from, and its keys, can only be read.
+
+use alloc::{format, string::{String, ToString}, vec, vec::Vec};
+use core::task::Poll;
+use luneo_beam_home::{Answer, Entry, Fault, Kind, World};
+
+/// Bytes of a file in one packet; OpenSSH asks for as much.
+const MOST: usize = 32 << 10;
+/// A packet: one of the above with its head.
+const LONGEST: usize = MOST + 1024;
+const MOST_HANDLES: usize = 16;
+/// Names in one answer.
+const NAMES: usize = 50;
+/// Folders in `/` that nobody may change: the firmware's, and the keys.
+const CLOSED: [&str; 2] = ["overlays", "ssh"];
+
+const OK: u32 = 0;
+const END: u32 = 1;
+const NOT_FOUND: u32 = 2;
+const DENIED: u32 = 3;
+const FAILED: u32 = 4;
+const UNKNOWN: u32 = 8;
+
+const WRITE: u32 = 2;
+const APPEND: u32 = 4;
+const CREATE: u32 = 8;
+const EMPTY: u32 = 16;
+const NEW: u32 = 32;
+
+enum Handle {
+    File { path: String, writes: bool, appends: bool, size: u64 },
+    /// What isn't told yet.
+    Folder(Vec<Entry>),
+}
+
+enum What {
+    Open(String, u32),
+    /// The file is there and gets something new, or there is none yet.
+    Empty(String),
+    Folder(String),
+    Entry(String),
+    Read(String, u64, usize),
+    Write(usize, u64, Vec<u8>),
+    Remove { path: String, folder: bool, seen: bool },
+    MakeFolder(String),
+    Rename { from: String, to: String, over: bool, clash: bool },
+}
+
+/// One connection's.
+#[derive(Default)]
+pub struct Files {
+    input: Vec<u8>,
+    /// Number of the request, and what it wants.
+    job: Option<(u32, What)>,
+    handles: [Option<Handle>; MOST_HANDLES],
+}
+
+/// Fields of a packet.
+struct Fields<'a>(&'a [u8]);
+
+impl<'a> Fields<'a> {
+    fn bytes(&mut self, n: usize) -> Option<&'a [u8]> {
+        let (now, rest) = self.0.split_at_checked(n)?;
+        self.0 = rest;
+        Some(now)
+    }
+
+    fn number(&mut self) -> Option<u32> {
+        Some(u32::from_be_bytes(self.bytes(4)?.try_into().ok()?))
+    }
+
+    fn long(&mut self) -> Option<u64> {
+        Some(u64::from_be_bytes(self.bytes(8)?.try_into().ok()?))
+    }
+
+    fn string(&mut self) -> Option<&'a [u8]> {
+        let n = self.number()?;
+        self.bytes(n as usize)
+    }
+
+    /// As one from the root, without `.` and `..`.
+    fn path(&mut self) -> Option<String> {
+        let text = core::str::from_utf8(self.string()?).ok()?;
+        let mut parts: Vec<&str> = Vec::new();
+        for part in text.split('/') {
+            match part {
+                "" | "." => (),
+                ".." => drop(parts.pop()),
+                part => parts.push(part),
+            }
+        }
+        Some(format!("/{}", parts.join("/")))
+    }
+
+    fn handle(&mut self) -> Option<usize> {
+        Some(u32::from_be_bytes(self.string()?.try_into().ok()?) as usize)
+    }
+}
+
+struct Reply(Vec<u8>);
+
+impl Reply {
+    fn new(kind: u8, id: u32) -> Self {
+        Self([&[0, 0, 0, 0, kind][..], &id.to_be_bytes()].concat())
+    }
+
+    fn number(mut self, n: u32) -> Self {
+        self.0.extend(n.to_be_bytes());
+        self
+    }
+
+    fn long(mut self, n: u64) -> Self {
+        self.0.extend(n.to_be_bytes());
+        self
+    }
+
+    fn string(self, bytes: &[u8]) -> Self {
+        let mut all = self.number(bytes.len() as u32);
+        all.0.extend(bytes);
+        all
+    }
+
+    fn entry(self, path: &str, e: &Entry) -> Self {
+        // Size, rights, times.
+        let time = e.time as u32;
+        self.number(1 | 4 | 8).long(e.size).number(mode(path, e)).number(time).number(time)
+    }
+
+    fn done(mut self) -> Vec<u8> {
+        let n = self.0.len() as u32 - 4;
+        self.0[..4].copy_from_slice(&n.to_be_bytes());
+        self.0
+    }
+}
+
+fn status(id: u32, code: u32, words: &str) -> Vec<u8> {
+    Reply::new(101, id).number(code).string(words.as_bytes()).string(b"en").done()
+}
+
+fn fault(id: u32, why: &Fault) -> Vec<u8> {
+    let code = match why {
+        Fault::NotFound => NOT_FOUND,
+        Fault::ReadOnly => DENIED,
+        _ => FAILED,
+    };
+    status(id, code, &why.to_string())
+}
+
+fn answer(id: u32, done: Result<(), Fault>) -> Vec<u8> {
+    done.map_or_else(|why| fault(id, &why), |()| status(id, OK, "done"))
+}
+
+/// Whether anything may be changed there. Files in `/` itself are those that the device starts from.
+fn is_open(path: &str, folder: bool) -> bool {
+    let mut parts = path.split('/').filter(|p| !p.is_empty()).map(|p| p.trim_end_matches(['.', ' ']));
+    let Some(first) = parts.next() else { return false };
+    !CLOSED.iter().any(|c| c.eq_ignore_ascii_case(first)) && (folder || parts.next().is_some())
+}
+
+fn is_folder(e: &Entry) -> bool {
+    e.kind == Kind::Folder
+}
+
+fn mode(path: &str, e: &Entry) -> u32 {
+    let kind = if is_folder(e) { 0o040_555 } else { 0o100_444 };
+    if is_open(path, is_folder(e)) { kind | 0o200 } else { kind }
+}
+
+fn inside(folder: &str, name: &str) -> String {
+    format!("{}/{name}", folder.trim_end_matches('/'))
+}
+
+fn root() -> Entry {
+    Entry { name: "/".into(), kind: Kind::Folder, size: 0, time: 0, picture: None }
+}
+
+fn entry(world: &mut dyn World, path: &str) -> Answer<Entry> {
+    if path == "/" { Poll::Ready(Ok(root())) } else { world.entry(path) }
+}
+
+impl Files {
+    /// Room for what the PC sends: the rest waits in the network.
+    pub fn wants_more(&self) -> bool {
+        self.input.len() < LONGEST
+    }
+
+    pub fn feed(&mut self, bytes: &[u8]) {
+        self.input.extend(bytes);
+    }
+
+    /// Asked the world something, and has to ask the same again.
+    pub fn is_asking(&self) -> bool {
+        self.job.is_some()
+    }
+
+    /// One step. `Ok(None)`: nothing to do, or the world needs time. `Err`: the PC doesn't speak the protocol.
+    pub fn turn(&mut self, world: &mut dyn World) -> Result<Option<Vec<u8>>, ()> {
+        if let Some((id, what)) = self.job.take() {
+            return Ok(self.go_on(id, what, world));
+        }
+        let Some(head) = self.input.first_chunk::<4>() else { return Ok(None) };
+        let n = u32::from_be_bytes(*head) as usize;
+        if n == 0 || n > LONGEST {
+            return Err(());
+        }
+        if self.input.len() < 4 + n {
+            return Ok(None);
+        }
+        let packet: Vec<u8> = self.input.drain(..4 + n).skip(4).collect();
+        let mut f = Fields(&packet[1..]);
+        if packet[0] == 1 {
+            // The version, then what else there is.
+            return Ok(Some(Reply::new(2, 3).string(b"posix-rename@openssh.com").string(b"1").string(b"limits@openssh.com").string(b"1").done()));
+        }
+        let id = f.number().ok_or(())?;
+        match self.request(packet[0], id, &mut f).ok_or(())? {
+            Ok(what) => Ok(self.go_on(id, what, world)),
+            Err(reply) => Ok(Some(reply)),
+        }
+    }
+
+    /// What a request wants of the world, or the answer if it takes none. `None`: it isn't whole.
+    fn request(&mut self, kind: u8, id: u32, f: &mut Fields) -> Option<Result<What, Vec<u8>>> {
+        let denied = || Err(fault(id, &Fault::ReadOnly));
+        let gone = || Err(status(id, FAILED, "no such handle"));
+        Some(match kind {
+            // Open, close, read, write.
+            3 => {
+                let (path, flags) = (f.path()?, f.number()?);
+                if flags & WRITE != 0 && !is_open(&path, false) { denied() } else { Ok(What::Open(path, flags)) }
+            }
+            4 => {
+                let i = f.handle()?;
+                match self.handles.get_mut(i).and_then(Option::take) {
+                    Some(_) => Err(status(id, OK, "done")),
+                    None => gone(),
+                }
+            }
+            5 => {
+                let (i, from, n) = (f.handle()?, f.long()?, f.number()?);
+                match self.handles.get(i) {
+                    Some(Some(Handle::File { path, .. })) => Ok(What::Read(path.clone(), from, MOST.min(n as usize))),
+                    _ => gone(),
+                }
+            }
+            6 => {
+                let (i, from, data) = (f.handle()?, f.long()?, f.string()?);
+                match self.handles.get(i) {
+                    Some(Some(Handle::File { writes: true, appends, size, .. })) => {
+                        let from = if *appends { *size } else { from };
+                        // `scp` opens an old file as it is and writes it from the beginning: a new one, as with every other writing here.
+                        if from == *size || from == 0 { Ok(What::Write(i, from, data.into())) } else { Err(status(id, FAILED, "a file can only be written from its beginning to its end")) }
+                    }
+                    Some(Some(_)) => denied(),
+                    _ => gone(),
+                }
+            }
+            7 | 17 => Ok(What::Entry(f.path()?)),
+            8 => match self.handles.get(f.handle()?) {
+                Some(Some(Handle::File { path, .. })) => Ok(What::Entry(path.clone())),
+                Some(Some(Handle::Folder(_))) => Err(Reply::new(105, id).entry("/", &root()).done()),
+                _ => gone(),
+            },
+            // Rights and times are not kept: programs ask for it after every copy.
+            9 | 10 => Err(status(id, OK, "done")),
+            11 => Ok(What::Folder(f.path()?)),
+            12 => match self.handles.get_mut(f.handle()?) {
+                Some(Some(Handle::Folder(list))) if list.is_empty() => Err(status(id, END, "that's all")),
+                Some(Some(Handle::Folder(list))) => {
+                    let some: Vec<Entry> = list.drain(..NAMES.min(list.len())).collect();
+                    let reply = Reply::new(104, id).number(some.len() as u32);
+                    Err(some.iter().fold(reply, |reply, e| {
+                        // The path is in its name until here, for the rights.
+                        let name = e.name.rsplit('/').next().unwrap_or("");
+                        let long = format!("{}r{}-r--r-- 1 beam beam {:>10} {name}", if is_folder(e) { 'd' } else { '-' }, if mode(&e.name, e) & 0o200 != 0 { 'w' } else { '-' }, e.size);
+                        reply.string(name.as_bytes()).string(long.as_bytes()).entry(&e.name, e)
+                    }).done())
+                }
+                _ => gone(),
+            },
+            13 | 15 => {
+                let (path, folder) = (f.path()?, kind == 15);
+                if is_open(&path, folder) { Ok(What::Remove { path, folder, seen: false }) } else { denied() }
+            }
+            14 => {
+                let path = f.path()?;
+                if is_open(&path, true) { Ok(What::MakeFolder(path)) } else { denied() }
+            }
+            16 => {
+                let path = f.path()?;
+                Err(Reply::new(104, id).number(1).string(path.as_bytes()).string(path.as_bytes()).number(0).done())
+            }
+            18 => Self::rename(id, f.path()?, f.path()?, false),
+            200 => match f.string()? {
+                b"posix-rename@openssh.com" => Self::rename(id, f.path()?, f.path()?, true),
+                b"limits@openssh.com" => Err(Reply::new(201, id).long(LONGEST as u64).long(MOST as u64).long(MOST as u64).long(MOST_HANDLES as u64).done()),
+                _ => Err(status(id, UNKNOWN, "not here")),
+            },
+            _ => Err(status(id, UNKNOWN, "not here")),
+        })
+    }
+
+    /// Whether they are folders isn't known yet: a file to or from `/` is refused later.
+    fn rename(id: u32, from: String, to: String, over: bool) -> Result<What, Vec<u8>> {
+        if is_open(&from, true) && is_open(&to, true) { Ok(What::Rename { from, to, over, clash: false }) } else { Err(fault(id, &Fault::ReadOnly)) }
+    }
+
+    fn keep(&mut self, id: u32, handle: Handle) -> Vec<u8> {
+        match self.handles.iter().position(Option::is_none) {
+            Some(i) => {
+                self.handles[i] = Some(handle);
+                Reply::new(102, id).string(&(i as u32).to_be_bytes()).done()
+            }
+            None => status(id, FAILED, "too many open files"),
+        }
+    }
+
+    /// Asks the world; what has no answer yet stays for the next turn.
+    fn go_on(&mut self, id: u32, mut what: What, world: &mut dyn World) -> Option<Vec<u8>> {
+        loop {
+            match self.ask(id, &mut what, world) {
+                Poll::Pending => {
+                    self.job = Some((id, what));
+                    return None;
+                }
+                Poll::Ready(Ok(reply)) => return Some(reply),
+                Poll::Ready(Err(next)) => what = next,
+            }
+        }
+    }
+
+    /// The reply, or what to ask next.
+    fn ask(&mut self, id: u32, what: &mut What, world: &mut dyn World) -> Poll<Result<Vec<u8>, What>> {
+        let ready = |reply| Poll::Ready(Ok(reply));
+        macro_rules! ask {
+            ($question:expr) => {
+                match $question {
+                    Poll::Pending => return Poll::Pending,
+                    Poll::Ready(done) => done,
+                }
+            };
+        }
+        match what {
+            What::Open(path, flags) => {
+                let (writes, appends) = (*flags & WRITE != 0, *flags & APPEND != 0);
+                match ask!(entry(world, path)) {
+                    Ok(e) if is_folder(&e) => ready(fault(id, &Fault::IsAFolder)),
+                    Ok(_) if writes && *flags & NEW != 0 => ready(fault(id, &Fault::Exists)),
+                    Ok(_) if writes && *flags & EMPTY != 0 => Poll::Ready(Err(What::Empty(core::mem::take(path)))),
+                    Ok(e) => ready(self.keep(id, Handle::File { path: core::mem::take(path), writes, appends, size: e.size })),
+                    Err(Fault::NotFound) if writes && *flags & CREATE != 0 => Poll::Ready(Err(What::Empty(core::mem::take(path)))),
+                    Err(why) => ready(fault(id, &why)),
+                }
+            }
+            What::Empty(path) => match ask!(world.write(path, 0, &[])) {
+                Ok(()) => ready(self.keep(id, Handle::File { path: core::mem::take(path), writes: true, appends: false, size: 0 })),
+                Err(why) => ready(fault(id, &why)),
+            },
+            What::Folder(path) => match ask!(world.list(path)) {
+                Ok(mut list) => {
+                    list.iter_mut().for_each(|e| (e.name, e.picture) = (inside(path, &e.name), None));
+                    ready(self.keep(id, Handle::Folder(list)))
+                }
+                Err(why) => ready(fault(id, &why)),
+            },
+            What::Entry(path) => match ask!(entry(world, path)) {
+                Ok(e) => ready(Reply::new(105, id).entry(path, &e).done()),
+                Err(why) => ready(fault(id, &why)),
+            },
+            What::Read(path, from, n) => {
+                let mut data = vec![0; *n];
+                match ask!(world.read(path, *from, &mut data)) {
+                    Ok(0) => ready(status(id, END, "that's all")),
+                    Ok(n) => ready(Reply::new(103, id).string(&data[..n]).done()),
+                    Err(why) => ready(fault(id, &why)),
+                }
+            }
+            What::Write(i, from, data) => {
+                let Some(Some(Handle::File { path, size, .. })) = self.handles.get_mut(*i) else { return ready(status(id, FAILED, "no such handle")) };
+                let done = ask!(world.write(path, *from, data));
+                if done.is_ok() {
+                    *size = *from + data.len() as u64;
+                }
+                ready(answer(id, done))
+            }
+            What::Remove { path, folder, seen } => {
+                if !*seen {
+                    match ask!(world.entry(path)) {
+                        Ok(e) if is_folder(&e) == *folder => *seen = true,
+                        Ok(_) => return ready(fault(id, if *folder { &Fault::NotAFolder } else { &Fault::IsAFolder })),
+                        Err(why) => return ready(fault(id, &why)),
+                    }
+                }
+                ready(answer(id, ask!(world.remove(path))))
+            }
+            What::MakeFolder(path) => ready(answer(id, ask!(world.make_folder(path)))),
+            What::Rename { from, to, over, clash } => {
+                if !is_open(from, false) || !is_open(to, false) {
+                    // In `/` only folders have another name.
+                    match ask!(world.entry(from)) {
+                        Ok(e) if !is_folder(&e) => return ready(fault(id, &Fault::ReadOnly)),
+                        Ok(_) => (),
+                        Err(why) => return ready(fault(id, &why)),
+                    }
+                }
+                if !*clash {
+                    match ask!(world.rename(from, to)) {
+                        Err(Fault::Exists) if *over => *clash = true,
+                        done => return ready(answer(id, done)),
+                    }
+                }
+                ready(answer(id, ask!(world.replace(from, to))))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_may_be_changed() {
+        for (path, folder, open) in [
+            ("/", true, false), ("/config.txt", false, false), ("/new.txt", false, false), ("/games", true, true), ("/games/a.d64", false, true), ("/ssh", true, false), ("/SSH/authorized_keys", false, false), ("/ssh./x", false, false),
+            ("/Overlays/x", false, false), ("/sshx/y", false, true),
+        ] {
+            assert_eq!(is_open(path, folder), open, "{path}");
+        }
+        let path = |text: &str| Fields(&Reply(vec![]).string(text.as_bytes()).0).path().unwrap();
+        for (text, whole) in [(".", "/"), ("", "/"), ("games/../ssh/./host", "/ssh/host"), ("/../../a", "/a"), ("/a//b/", "/a/b")] {
+            assert_eq!(path(text), whole);
+        }
+    }
+}

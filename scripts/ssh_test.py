@@ -4,6 +4,7 @@ import fcntl
 import os
 import pathlib
 import pty
+import random
 import re
 import select
 import signal
@@ -39,6 +40,14 @@ class Pc:
         if VERBOSE:
             print(f"{command!r}: exit {r.returncode}, {len(r.stdout)} bytes, {r.stderr[-200:]!r}")
         return r
+
+    def copy(self, *words):
+        """`scp`; `me:` is the device."""
+        words = [str(w).replace("me:", f"{self.host}:", 1) if str(w).startswith("me:") else str(w) for w in words]
+        return subprocess.run(["scp", "-q", *self.options, *words], stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+
+    def sftp(self, lines, folder):
+        return subprocess.run(["sftp", "-q", "-b", "-", *self.options, self.host], input=lines.encode(), cwd=folder, capture_output=True, timeout=30)
 
     def says(self, command):
         r = self.run(command)
@@ -145,6 +154,7 @@ def check(me, other):
     r = other.run("ls")
     assert r.returncode == 255 and b"Permission denied" in r.stderr, r
     commands(me)
+    files(me, other)
     terminal(me)
 
 
@@ -162,6 +172,36 @@ def commands(me):
     endless.kill()
     endless.wait()
     assert me.says("echo free") == "free\n"
+
+
+def files(me, other):
+    with tempfile.TemporaryDirectory() as folder:
+        copy(me, folder, "/home")
+        for path in ("/config.txt", "/new.txt", "/ssh/authorized_keys", "/SSH/x"):
+            assert me.copy(f"{folder}/small", f"me:{path}").returncode != 0, path
+        assert other.copy(f"{folder}/small", "me:/home/x").returncode != 0
+        r = me.sftp("cd /home\npwd\nmkdir sub\nput small sub/a\nput small sub/b\nls -l sub\nrename sub/a sub/b\nls sub\n-rmdir sub\nrm sub/b\nrmdir sub\n-ls sub\n", folder)
+        lines = [l for l in r.stdout.decode().splitlines() if not l.startswith("sftp>")]
+        assert r.returncode == 0 and "Remote working directory: /home" in lines and [l.split()[-1] for l in lines if l.startswith("-rw")] == ["a", "b"], r
+        assert [l.strip() for l in lines].count("sub/b") == 1 and b"remote rmdir" in r.stderr and b"not found" in r.stderr, r
+
+
+def copy(me, folder, there):
+    """There and back, also over an old one, with a name that needs care, and a whole folder."""
+    many, back = pathlib.Path(folder, "Schöne Dinge"), pathlib.Path(folder, "back")
+    many.mkdir()
+    for i in range(70):
+        (many / f"file {i}.txt").write_bytes(b"x" * i * 100)
+    pathlib.Path(folder, "small").write_bytes(b"small\n")
+    pathlib.Path(folder, "large").write_bytes(random.Random(1).randbytes(700_001))
+    for name in ("large", "small"):
+        for source, target in ((name, f"me:{there}/it's here"), (f"me:{there}/it's here", "again")):
+            r = me.copy(*[x if x.startswith("me:") else f"{folder}/{x}" for x in (source, target)])
+            assert r.returncode == 0, r
+        assert pathlib.Path(folder, "again").read_bytes() == pathlib.Path(folder, name).read_bytes(), name
+    assert (r := me.copy("-r", many, f"me:{there}/")).returncode == 0, r
+    assert (r := me.copy("-r", f"me:{there}/{many.name}", back)).returncode == 0, r
+    assert {p.name: p.read_bytes() for p in back.iterdir()} == {p.name: p.read_bytes() for p in many.iterdir()}
 
 
 def terminal(me):

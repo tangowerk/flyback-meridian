@@ -1305,6 +1305,12 @@ def elsewhere(me, other, qmp_path, wait, port):
     assert other.run("ls").returncode == 255
     text = "".join(f"line {i}\n" for i in range(1, 2001))
     assert me.says("mkdir /home; for i in $(seq 2000); do echo line $i; done > /home/long.txt; cat /home/long.txt") == text
+    with tempfile.TemporaryDirectory() as folder:
+        ssh_test.copy(me, folder, "/home")
+        small = f"{folder}/small"
+        for path in ("/config.txt", "/new.txt", "/ssh/host", "/overlays/x"):
+            assert me.copy(small, f"me:{path}").returncode != 0, path
+        assert me.copy("me:/ssh/host", f"{folder}/key").returncode != 0, "the secret key is copied"
     me.says("run probe")
     assert wait("game in 384x272"), "no game"
     terminal = ssh_test.Terminal(me)

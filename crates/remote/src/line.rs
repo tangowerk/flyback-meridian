@@ -16,6 +16,8 @@ pub enum Wants {
     /// The shell, in a terminal.
     Terminal,
     Command(String),
+    /// `sftp`, also `scp`.
+    Files,
 }
 
 pub struct Line {
@@ -32,6 +34,8 @@ pub struct Line {
     pub size: (usize, usize),
     /// What came for whoever answers.
     pub input: Vec<u8>,
+    /// No more will come.
+    pub heard_all: bool,
     out: Vec<u8>,
     errors: Vec<u8>,
     /// How it went: ends the channel once everything is sent.
@@ -45,7 +49,7 @@ pub struct Line {
 impl Line {
     pub fn new(from: String, now: u64) -> Self {
         Self {
-            runner: Runner::new_server_owned(), from, who: None, inside: false, opened: None, chan: None, wants: Wants::Nothing, size: (80, 24), input: Vec::new(), out: Vec::new(), errors: Vec::new(), done: None,
+            runner: Runner::new_server_owned(), from, who: None, inside: false, opened: None, chan: None, wants: Wants::Nothing, size: (80, 24), input: Vec::new(), heard_all: false, out: Vec::new(), errors: Vec::new(), done: None,
             said: false, settled: true, began: now,
         }
     }
@@ -169,7 +173,14 @@ impl Line {
                         wants = Some(Wants::Command(command));
                     }
                 }
-                ServEvent::SessionSubsystem(r) => r.fail()?,
+                ServEvent::SessionSubsystem(r) => {
+                    if self.opened.is_some() && r.command()? == "sftp" {
+                        r.succeed()?;
+                        wants = Some(Wants::Files);
+                    } else {
+                        r.fail()?;
+                    }
+                }
                 ServEvent::SessionEnv(r) => r.fail()?,
                 ServEvent::Disconnected(_) => (),
                 ServEvent::Defunct => return Err(Error::SessionEOF),
@@ -191,6 +202,7 @@ impl Line {
         (self.chan, self.wants) = (self.opened.take(), wants);
         (self.done, self.said) = (None, false);
         self.input.clear();
+        self.heard_all = false;
     }
 
     /// Between the channel and those who talk.
@@ -221,6 +233,7 @@ impl Line {
                 moved |= n > 0;
             }
         }
+        self.heard_all = self.input.is_empty() && self.runner.is_channel_eof(chan);
         if let Some(code) = self.done
             && self.out.is_empty()
             && self.errors.is_empty()

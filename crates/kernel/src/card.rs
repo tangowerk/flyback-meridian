@@ -271,6 +271,8 @@ pub enum User {
     Tidy,
     /// The server for SSH.
     Remote,
+    /// `sftp`.
+    Files,
 }
 
 static LIBRARY: Global<Library> = Global::new(Library::new());

@@ -89,6 +89,7 @@ fn main() {
             remote.wire(i, &mut Net { listener: &listener, stream, ended, buffer }, world.door(), &slow);
         }
         remote.poll(&mut shell, &mut world, 80, now);
+        remote.files(&mut world);
         shell.turn(&mut world, remote.size().map_or(80, |s| s.0.min(80)));
         remote.log.drain(..).for_each(|l| eprintln!("{l}"));
         if world.door().ready && !shell.is_busy()

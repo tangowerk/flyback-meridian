@@ -99,6 +99,7 @@ impl Front {
         if facts.address.is_some() {
             // Not earlier: nobody can come, and the start has better things to do.
             self.remote.poll(&mut self.shell, &mut osd.world(User::Remote, shelf, audio), columns, now);
+            self.remote.files(&mut osd.world(User::Files, shelf, audio));
             self.remote.log.drain(..).for_each(|l| println!("{l}"));
         }
         let (columns, rows) = self.remote.size().map_or((columns, rows), |s| (columns.min(s.0), rows.min(s.1)));

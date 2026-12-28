@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 extern crate alloc;
 
+mod files;
 mod keys;
 mod line;
 mod store;
@@ -13,6 +14,7 @@ mod terminal;
 mod view;
 
 use alloc::{format, string::{String, ToString}, vec::Vec};
+use files::Files;
 use line::{Line, Wants};
 use luneo_beam_home::{Door, World};
 use luneo_beam_shell::{Key, Shell};
@@ -69,6 +71,9 @@ pub struct Remote {
     command: Option<usize>,
     /// The connection that waits for a person's yes.
     asking: Option<usize>,
+    files: [Option<Files>; LINES],
+    /// The one that asks the world: the others wait for its answer.
+    asks: usize,
     /// Closed from here, and the network isn't done with it.
     closed: [bool; LINES],
     /// Somebody did something since the last `take_used`.
@@ -150,6 +155,7 @@ impl Remote {
             }
         }
         self.leaving[i] = false;
+        self.files[i] = None;
     }
 
     /// With the shell and the world, once in every turn. `world` is one of its own: what it is asked must not get in the way of what the
@@ -171,6 +177,34 @@ impl Remote {
             door.here = here;
         }
         shell.set_apart(self.is_here());
+    }
+
+    /// The files of those who want them, once in every turn. `world` is one of its own again, and guards what nobody may change.
+    pub fn files(&mut self, world: &mut dyn World) {
+        if !self.files[self.asks].as_ref().is_some_and(Files::is_asking) {
+            self.asks = (self.asks + 1) % LINES;
+        }
+        let i = self.asks;
+        let Some(line) = self.lines[i].as_mut().filter(|l| l.wants == Wants::Files && !l.is_ending() && !self.leaving[i]) else {
+            self.files[i] = None;
+            return;
+        };
+        if line.who().is_none_or(|w| world.door().finds(&w.key).is_none()) {
+            return;
+        }
+        let files = self.files[i].get_or_insert_default();
+        if files.wants_more() {
+            files.feed(&core::mem::take(&mut line.input));
+        }
+        if line.room() == 0 {
+            return;
+        }
+        match files.turn(world) {
+            Ok(Some(reply)) => line.say(&reply),
+            Ok(None) if line.heard_all && !files.is_asking() => line.end(0),
+            Ok(None) => (),
+            Err(()) => line.end(1),
+        }
     }
 
     /// Somebody that nobody knows waits for a yes.
