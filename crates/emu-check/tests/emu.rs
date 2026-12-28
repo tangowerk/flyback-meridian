@@ -152,6 +152,32 @@ fn a_state_goes_on_exactly() {
 }
 
 #[test]
+fn a_state_goes_on_while_the_disk_is_written() {
+    let image = image(3000);
+    let mut e = started(load("probe.d64", &image));
+    let mut write = Input::default();
+    write.keys.set(0x1a, true);
+    for at in 0..40 {
+        run(&mut e, 3, &write);
+        let mut alone = e.clone();
+        let state = e.save_state();
+        assert!(state.len() < 200_000, "{}", state.len());
+        let mut other = load("probe.d64", &image);
+        other.load_state(&state).unwrap();
+        let sound = run(&mut alone, 60, &write);
+        for mut m in [e.clone(), other] {
+            assert!(run(&mut m, 60, &write) == sound, "{at}");
+            assert!(picture(&m) == picture(&alone), "{at}");
+            assert!(m.save_changes() == alone.clone().save_changes(), "{at}");
+        }
+    }
+    let state = e.save_state();
+    let changes = Emulator::changes_in(System::C64, &state).expect("was written");
+    assert_eq!(Some(changes), e.save_changes().as_deref());
+    assert_eq!(Emulator::changes_in(System::C64, &load("probe.prg", PROBE).save_state()), None);
+}
+
+#[test]
 fn bad_states_change_nothing() {
     let mut e = started(load("probe.prg", PROBE));
     let state = e.save_state();

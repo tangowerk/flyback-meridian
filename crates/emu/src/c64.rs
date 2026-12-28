@@ -1,12 +1,12 @@
 //! The C64, a PAL one with a 6581, with the core of badline. Disks run in a true 1541.
 
-use alloc::{format, string::{String, ToString}, sync::Arc, vec::Vec};
+use alloc::{vec, format, string::{String, ToString}, sync::Arc, vec::Vec};
 
 use badline_core::c64::cart::Cartridge;
 use badline_core::c64::input::{self as matrix, RSHIFT, key_by_name};
 use badline_core::c64::{C64 as Core, Roms as CoreRoms, palette};
 use badline_core::drive::{DosRom, MechConfig};
-use badline_core::media::{Disk, crt::Crt};
+use badline_core::media::{Disk, FluxTrack, crt::Crt};
 
 use crate::{Error, Input, Machine, Pad, Progress, Rom, Roms, Video, disk, has_ending, sum};
 
@@ -34,8 +34,9 @@ const LOAD_LIMIT: u32 = 30_000;
 /// Pictures with the processor outside of the ROMs, after which a program has started itself while loading.
 const TAKEN_OVER: u32 = 50;
 
-const STATE: &[u8; 4] = b"LBS1";
-/// Magic, sum of the game, sum of the rest.
+const STATE: &[u8; 4] = b"LBS2";
+/// Magic, sum of the game, sum of the rest. Then the length of the changes on disk and these: they can be read without the
+/// core, whose part another version of it may not understand.
 const HEADER: usize = 20;
 
 #[derive(Clone)]
@@ -197,6 +198,24 @@ impl C64 {
     }
 }
 
+/// Puts back what was taken out of the disk in the drive.
+fn put_tracks(core: &mut Core, tracks: Vec<FluxTrack>) {
+    if let Some(disk) = core.disk_mut(8) {
+        disk.tracks = tracks;
+    }
+    // In the middle of writing the drive has just looked for its place on the empty track.
+    if let Some(drive) = core.bus.iec.drives[0].as_deref_mut() {
+        drive.bus.mech.reseek();
+    }
+}
+
+/// The changes on disk in a state, also in one whose machine can't be loaded any more.
+pub fn changes_in(state: &[u8]) -> Option<&[u8]> {
+    let (header, rest) = state.split_at_checked(HEADER)?;
+    let (size, rest) = rest.split_first_chunk::<4>()?;
+    (header[..4] == *STATE).then(|| rest.get(..u32::from_le_bytes(*size) as usize))?.filter(|c| !c.is_empty())
+}
+
 const LOAD: &str = "LOAD\"*\",8,1";
 
 impl Machine for C64 {
@@ -265,6 +284,18 @@ impl Machine for C64 {
         let mut out = Vec::from(STATE);
         out.extend(self.id.to_le_bytes());
         out.extend([0; 8]);
+        // The tracks are 3.5 MB that don't pack, and nearly all of them are those of the image.
+        let mut tracks = Vec::new();
+        let mut changes = Vec::new();
+        if let Game::Disk(image) = &self.game
+            && let Some(disk) = self.core.disk_mut(8)
+        {
+            changes = disk::changes(image, disk, self.id);
+            let empty = vec![FluxTrack::default(); disk.tracks.len()];
+            tracks = core::mem::replace(&mut disk.tracks, empty);
+        }
+        out.extend((changes.len() as u32).to_le_bytes());
+        out.extend(changes);
         out.push(self.stage as u8);
         out.extend(self.waited.to_le_bytes());
         out.extend(self.outside.to_le_bytes());
@@ -275,6 +306,7 @@ impl Machine for C64 {
             out.extend(text);
         }
         out.extend(self.core.save_state());
+        put_tracks(&mut self.core, tracks);
         let check = sum(&out[HEADER..]);
         out[HEADER - 8..HEADER].copy_from_slice(&check.to_le_bytes());
         out
@@ -290,6 +322,8 @@ impl Machine for C64 {
             rest = left;
             Ok(taken)
         };
+        let size = u32::from_le_bytes(take(4)?.try_into().map_err(|_| Error::State)?);
+        let changes = take(size as usize)?;
         let stage = match take(1)?[0] {
             0 => Stage::Ready,
             1 => Stage::Loading,
@@ -304,7 +338,13 @@ impl Machine for C64 {
         };
         let (typing, failed) = (text()?.to_vec(), String::from_utf8_lossy(text()?).into_owned());
         // Only now, so that a bad state changes nothing.
-        self.core = Core::from_state(rest).map_err(|_| Error::State)?;
+        let mut core = Core::from_state(rest).map_err(|_| Error::State)?;
+        if let Game::Disk(image) = &self.game {
+            let mut disk = image.clone();
+            disk::apply(&mut disk, changes, self.id).ok_or(Error::State)?;
+            put_tracks(&mut core, disk.tracks);
+        }
+        self.core = core;
         (self.stage, self.waited, self.outside, self.typing, self.loaded) = (stage, waited, outside, typing, true);
         self.progress = match stage {
             _ if !failed.is_empty() => Progress::Failed(failed),

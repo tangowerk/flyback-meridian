@@ -137,7 +137,8 @@ pub trait Machine {
 
     fn progress(&self) -> &Progress;
 
-    /// The whole machine with everything in it, also the system's ROMs: such files are not for others.
+    /// The whole machine with everything in it, also the system's ROMs: such files are not for others. Of a disk only what
+    /// differs from its image.
     fn save_state(&mut self) -> Vec<u8>;
 
     /// Goes on from a state of the same game. After an error the machine is as before.
@@ -172,6 +173,13 @@ impl Emulator {
         Ok(emulator)
     }
 
+    /// The changes on disk in a state, for [`Emulator::load`]: they outlive a state that can't be loaded any more.
+    pub fn changes_in(system: System, state: &[u8]) -> Option<&[u8]> {
+        match system {
+            System::C64 => c64::changes_in(state),
+        }
+    }
+
     /// A copy that is `frames` pictures ahead if `input` stays as it is, without sound. Its picture hides the time the game
     /// itself needs to react.
     pub fn ahead(&self, frames: u32, input: &Input) -> Emulator {
@@ -203,7 +211,7 @@ impl DerefMut for Emulator {
 }
 
 /// A sum that tells contents apart and finds damage. Not against people who mean it.
-fn sum(data: &[u8]) -> u64 {
+pub fn sum(data: &[u8]) -> u64 {
     let step = |h: u64, v: u64| (h ^ v).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(29);
     let (words, rest) = data.as_chunks::<8>();
     let h = words.iter().fold(data.len() as u64, |h, w| step(h, u64::from_le_bytes(*w)));
