@@ -1,0 +1,116 @@
+//! Keys on their way to somebody who wants the whole keyboard: a home computer to type on.
+
+/// Every key of all keyboards by its usage (page 7 of the HID usage tables; modifiers from 0xE0 on). Whoever takes them hears
+/// of each key down and up in turn, and always ends up with what is held in truth, however long it didn't ask.
+#[derive(Clone, Copy)]
+pub struct Typed {
+    waiting: [(u8, bool); 32],
+    len: usize,
+    /// What is held, and what was told of it: a bit for each usage.
+    held: [u32; 8],
+    told: [u32; 8],
+}
+
+fn set(keys: &mut [u32; 8], usage: u8, down: bool) {
+    let bit = 1 << (usage % 32);
+    let word = &mut keys[usage as usize / 32];
+    *word = *word & !bit | if down { bit } else { 0 };
+}
+
+fn is_set(keys: &[u32; 8], usage: u8) -> bool {
+    keys[usage as usize / 32] >> (usage % 32) & 1 != 0
+}
+
+impl Typed {
+    pub const NONE: Self = Self { waiting: [(0, false); 32], len: 0, held: [0; 8], told: [0; 8] };
+
+    pub fn push(&mut self, usage: u8, down: bool) {
+        set(&mut self.held, usage, down);
+        // Without room only what is held in the end counts.
+        if let Some(place) = self.waiting.get_mut(self.len) {
+            *place = (usage, down);
+            self.len += 1;
+        }
+    }
+
+    /// Calls `change` for every key that went down (true) or up since the last time, in their order.
+    pub fn take(&mut self, mut change: impl FnMut(u8, bool)) {
+        let Self { waiting, len, held, told } = self;
+        let mut tell = |told: &mut [u32; 8], usage, down| {
+            if is_set(told, usage) != down {
+                set(told, usage, down);
+                change(usage, down);
+            }
+        };
+        for &(usage, down) in &waiting[..core::mem::take(len)] {
+            tell(told, usage, down);
+        }
+        if held != told {
+            for usage in 0..=255 {
+                tell(told, usage, is_set(held, usage));
+            }
+        }
+    }
+
+    /// Forgets what was typed so far, for somebody who starts to listen. A key held now is only heard of when it goes up.
+    pub fn forget(&mut self) {
+        (self.len, self.told) = (0, self.held);
+    }
+
+    pub fn is_held(&self, usage: u8) -> bool {
+        is_set(&self.held, usage)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn take(typed: &mut Typed) -> Vec<(u8, bool)> {
+        let mut all = Vec::new();
+        typed.take(|usage, down| all.push((usage, down)));
+        all
+    }
+
+    #[test]
+    fn keeps_the_order() {
+        let mut t = Typed::NONE;
+        for (usage, down) in [(0xE1, true), (4, true), (4, false), (4, true), (0xE1, false)] {
+            t.push(usage, down);
+        }
+        assert!(t.is_held(4) && !t.is_held(0xE1));
+        assert_eq!(take(&mut t), [(0xE1, true), (4, true), (4, false), (4, true), (0xE1, false)]);
+        assert_eq!(take(&mut t), []);
+    }
+
+    #[test]
+    fn nothing_sticks_when_too_much_waits() {
+        let mut t = Typed::NONE;
+        for _ in 0..40 {
+            t.push(255, true);
+            t.push(255, false);
+        }
+        t.push(0, true);
+        let all = take(&mut t);
+        assert_eq!(all.len(), 33);
+        assert_eq!(all.last(), Some(&(0, true)));
+        t.push(255, true);
+        for _ in 0..40 {
+            t.push(7, true);
+        }
+        t.push(255, false);
+        assert_eq!(take(&mut t), [(255, true), (7, true), (255, false)]);
+    }
+
+    #[test]
+    fn a_new_listener_hears_nothing_old() {
+        let mut t = Typed::NONE;
+        t.push(4, true);
+        t.push(5, true);
+        t.push(5, false);
+        t.forget();
+        assert_eq!(take(&mut t), []);
+        t.push(4, false);
+        assert_eq!(take(&mut t), [(4, false)]);
+    }
+}

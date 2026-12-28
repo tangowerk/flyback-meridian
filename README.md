@@ -28,7 +28,8 @@ retro games. Emulators that run on the Pi itself are the plan.
 - For a CRT: a [Pi2SCART](https://arcadeforge.net) HAT and a TV set that takes RGB over SCART. Other HATs with the same wiring (vga666, RGB666 on GPIO 2-21)
   are untested.
 - Gigabit ethernet with DHCP. There is no Wi-Fi.
-- As a remote, a keyboard or a wireless remote with a USB receiver. One was tested (1915:1025).
+- As a remote, a keyboard or a wireless remote with a USB receiver. One was tested (1915:1025). Game controllers by cable work the menu, too: Xbox 360, One and
+  Series, and those that follow the USB HID standard (not tested yet). Guide, or Start and Back together, is the menu key.
 
 ## Install
 

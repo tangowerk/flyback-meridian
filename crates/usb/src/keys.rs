@@ -13,6 +13,23 @@ pub enum Key {
     System(u8),
     /// Of the mouse, from 0.
     Button(u8),
+    /// What a game controller does in the menu.
+    Pad(PadKey),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PadKey {
+    Up,
+    Down,
+    Left,
+    Right,
+    Ok,
+    Back,
+    Main,
+}
+
+impl PadKey {
+    pub(crate) const ALL: [Self; 7] = [Self::Up, Self::Down, Self::Left, Self::Right, Self::Ok, Self::Back, Self::Main];
 }
 
 // Report ids of the first remote. Read from the report descriptor once other devices are to work, too.
@@ -38,10 +55,16 @@ impl Decoder {
     pub fn report(&mut self, protocol: Protocol, data: &[u8], mut change: impl FnMut(Key, bool)) -> bool {
         match (protocol, data) {
             (Protocol::Keyboard, &[modifiers, _, a, b, c, d, e, f, ..]) => {
-                let new = [modifiers, 0, a, b, c, d, e, f];
+                let mut new = [modifiers, 0, a, b, c, d, e, f];
                 let old = self.keyboard;
                 if new[2..].contains(&ROLL_OVER) {
                     return true;
+                }
+                // A key named twice is down once.
+                for at in 3..8 {
+                    if new[2..at].contains(&new[at]) {
+                        new[at] = 0;
+                    }
                 }
                 self.keyboard = new;
                 bits(old[0], modifiers, |bit, down| change(Key::Keyboard(FIRST_MODIFIER + bit), down));
@@ -128,6 +151,7 @@ impl fmt::Display for Key {
             Key::Button(0) => "left button",
             Key::Button(1) => "right button",
             Key::Button(bit) => return write!(f, "button {bit}"),
+            Key::Pad(key) => return write!(f, "controller {key:?}"),
         };
         f.write_str(name)
     }
@@ -156,6 +180,19 @@ mod tests {
         assert_eq!(feed(&mut d, Keyboard, &[0, 0, 0x27, 0x52, 0, 0, 0, 0]), list(&[("0", true)]));
         assert_eq!(feed(&mut d, Keyboard, &[0; 8]), list(&[("0", false), ("up", false)]));
         assert_eq!(feed(&mut d, Keyboard, &[2, 0, 0, 0, 0, 0, 0, 0]), list(&[("keyboard 0xe1", true)]));
+    }
+
+    #[test]
+    fn six_keys_and_all_modifiers() {
+        let mut d = Decoder::default();
+        let mut keys = Vec::new();
+        assert!(d.report(Keyboard, &[0xFF, 0, 4, 5, 6, 0x1D, 0x64, 0x64], |key, down| keys.push((key, down))));
+        let wanted = (0xE0..=0xE7).chain([4, 5, 6, 0x1D, 0x64]);
+        assert!(keys.iter().copied().eq(wanted.map(|usage| (Key::Keyboard(usage), true))));
+        keys.clear();
+        d.report(Keyboard, &[0x02, 0, 5, 0, 0, 0, 0, 0], |key, down| keys.push((key, down)));
+        assert_eq!(keys.len(), 7 + 4);
+        assert!(keys.iter().all(|k| !k.1));
     }
 
     #[test]
