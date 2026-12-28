@@ -143,8 +143,11 @@ impl Remote {
 
     fn gone(&mut self, i: usize, why: &str) {
         if let Some(line) = self.lines[i].take() {
-            let name = line.who().map_or("somebody unknown", |w| &w.name);
-            self.log.push(format!("ssh: {name} is gone: {why}"));
+            // Single commands come and go: only what went wrong is worth a word.
+            if !line.is_ending() {
+                let name = line.who().map_or("somebody unknown", |w| &w.name);
+                self.log.push(format!("ssh: {name} is gone: {why}"));
+            }
         }
         self.leaving[i] = false;
     }

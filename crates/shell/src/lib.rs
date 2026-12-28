@@ -247,7 +247,10 @@ impl Shell {
         if self.transcript().starting || self.is_writing() || self.waiting.len() >= MOST_WAITING || self.job.as_ref().is_some_and(|j| j.elsewhere) || self.waiting.iter().any(elsewhere) {
             return false;
         }
-        self.port.borrow_mut().heard = Heard::default();
+        {
+            let mut port = self.port.borrow_mut();
+            (port.heard, port.complaints) = (Heard::default(), 0);
+        }
         self.touched();
         self.waiting.push_back(Waiting { line: line.trim().into(), origin: None, lead: false, elsewhere: true });
         true

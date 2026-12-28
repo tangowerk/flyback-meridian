@@ -85,6 +85,8 @@ pub struct Port {
     pub pairing: bool,
     /// What the line from elsewhere said, until it is fetched.
     pub heard: Heard,
+    /// Errors of it that the screen has.
+    pub complaints: usize,
     /// The text that `edit` has open.
     pub page: Option<crate::page::Page>,
 }

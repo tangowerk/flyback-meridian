@@ -78,7 +78,7 @@ impl Line {
 
     /// Room for words to the PC.
     pub fn room(&self) -> usize {
-        MOST.saturating_sub(self.out.len())
+        MOST.saturating_sub(self.out.len().max(self.errors.len()))
     }
 
     /// Everything that was said is on its way.

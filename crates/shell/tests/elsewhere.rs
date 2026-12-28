@@ -114,3 +114,22 @@ fn letting_in() {
     (0..130_000).for_each(|_| d.turn());
     assert!(!d.world.door.pairing && d.last().contains("Nobody asked"), "{}", d.last());
 }
+
+#[test]
+fn much_text_waits_for_its_reader() {
+    let mut d = Desk::new(Fake::new(), "/", 40);
+    for line in ["seq 40000", "seq 40000 >&2"] {
+        assert!(d.shell.exec(line));
+        (0..5000).for_each(|_| d.turn());
+        let heard = d.shell.hear();
+        assert!(heard.done.is_none() && heard.out.len() + heard.errors.len() < 40_000, "{line}");
+        let mut n = heard.out.len() + heard.errors.len();
+        while d.shell.is_busy() || n == 0 {
+            d.turn();
+            let heard = d.shell.hear();
+            n += heard.out.len() + heard.errors.len();
+        }
+        assert_eq!(n, 228_894, "{line}");
+        assert!(d.last().lines().count() < 300);
+    }
+}

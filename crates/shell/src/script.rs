@@ -25,7 +25,7 @@ use core::{
     pin::Pin,
     task::{Context, Poll},
 };
-use luneo_beam_home::{Fault, Ink, Kind};
+use luneo_beam_home::{Fault, Ink, Kind, Line};
 
 /// Lists, functions and scripts inside each other: each needs some of the stack (`stack` in the tests; the kernel has 4 MB).
 const DEEPEST: usize = 100;
@@ -175,13 +175,14 @@ pub async fn elsewhere(ctx: Ctx, state: Rc<RefCell<State>>, line: String) -> Res
         let mut lines: Vec<&str> = all.split('\n').collect();
         let rest = lines.pop().unwrap_or_default();
         if end && !rest.is_empty() { lines.push(rest) } else { begun += rest }
-        for line in lines {
+        // All at once: each one alone would make the transcript count its lines anew.
+        let mut some: Vec<Line> = Vec::new();
+        for line in lines.into_iter().take(MOST_SHOWN + 1 - shown) {
             shown += 1;
-            match shown {
-                ..=MOST_SHOWN => ctx.out(Out::Lines(vec![text::clean(text::line(Ink::Normal, line))])),
-                _ if shown == MOST_SHOWN + 1 => ctx.out(Out::Lines(vec![text::line(Ink::Dim, "and more")])),
-                _ => (),
-            }
+            some.push(if shown <= MOST_SHOWN { text::clean(text::line(Ink::Normal, line)) } else { text::line(Ink::Dim, "and more") });
+        }
+        if !some.is_empty() {
+            ctx.out(Out::Lines(some));
         }
     };
     while let Some(batch) = running.next().await? {
@@ -267,10 +268,14 @@ impl Env {
             None if matches!(self.errors, Errors::Elsewhere) => {
                 let mut lines = Lines::on(input);
                 while let Some(Batch::Things(things)) = lines.next().await? {
-                    for t in things {
-                        let line = t.text();
-                        self.port.borrow_mut().heard.errors.extend(format!("{line}\n").bytes());
-                        self.ctx().out(Out::Lines(vec![text::clean(text::line(Ink::Normal, line))]));
+                    let lines: Vec<String> = things.iter().map(Thing::text).collect();
+                    poll_fn(|_| if self.port.borrow().heard.errors.len() < MOST_HEARD { Poll::Ready(()) } else { Poll::Pending }).await;
+                    lines.iter().for_each(|line| self.port.borrow_mut().heard.errors.extend(format!("{line}\n").bytes()));
+                    // The screen gets the first ones, as of the rest.
+                    let left = MOST_SHOWN.saturating_sub(self.port.borrow().complaints);
+                    self.port.borrow_mut().complaints += lines.len();
+                    if left > 0 {
+                        self.ctx().out(Out::Lines(lines.into_iter().take(left).map(|line| text::clean(text::line(Ink::Normal, line))).collect()));
                     }
                 }
                 Ok(())
@@ -293,6 +298,8 @@ struct Running {
     going: Option<Going>,
     pipe: Pipe,
     end: Rc<Cell<Flow>>,
+    /// It wanted to wait when it gave its last batch: whoever takes that and asks again at once must not make it go on in the same turn.
+    waits: bool,
 }
 
 impl Running {
@@ -300,7 +307,7 @@ impl Running {
     fn new(env: Env, make: impl FnOnce(Env) -> Going) -> Self {
         let pipe = Pipe::default();
         let env = Env { sink: Some(pipe.clone()), talks: false, ..env };
-        Self { going: Some(make(env)), pipe, end: Rc::new(Cell::new(Flow::Next)) }
+        Self { going: Some(make(env)), pipe, end: Rc::new(Cell::new(Flow::Next)), waits: false }
     }
 }
 
@@ -310,12 +317,16 @@ impl Stream for Running {
             if let Some(batch) = self.pipe.borrow_mut().pop_front() {
                 return Poll::Ready(Ok(Some(batch)));
             }
+            if core::mem::take(&mut self.waits) {
+                return Poll::Pending;
+            }
             if let Some(going) = &mut self.going
                 && let Poll::Ready(flow) = going.as_mut().poll(cx)
             {
                 self.end.set(flow);
                 self.going = None;
             }
+            self.waits = self.going.is_some() && !self.pipe.borrow().is_empty();
             match self.pipe.borrow_mut().pop_front() {
                 Some(batch) => Poll::Ready(Ok(Some(batch))),
                 None if self.going.is_none() => Poll::Ready(Ok(None)),

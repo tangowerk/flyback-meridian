@@ -123,7 +123,7 @@ fn time_of_a_turn() {
         w.put(&format!("/games/many/Game number {i} (1987).d64"), Kind::Game, b"");
     }
     let mut d = Desk::new(w, "/home", 80);
-    for line in ["pwd", "cat long", "cat empty", "sort long | tail 3", "grep o long | wc", "ls /games/many", "ls /games/many | grep 9", "ls /games/many | sort | head 3", "cat /games/many/G", "clear"] {
+    for line in ["pwd", "cat long", "cat empty", "sort long | tail 3", "grep o long | wc", "ls /games/many", "ls /games/many | grep 9", "ls /games/many | sort | head 3", "cat /games/many/G", "clear", "{ seq 20000; } | wc", "{ cat long; } | grep x | wc"] {
         d.shell.text(line);
         (0..30).for_each(|_| d.turn());
         d.shell.text("\n");
@@ -138,5 +138,21 @@ fn time_of_a_turn() {
             }
         }
         println!("{line}: {longest:?} in turn {at}");
+    }
+    // With a full transcript.
+    for line in ["seq 20000", "cat long", "seq 20000 >&2", "for i in $(seq 300); do echo $i; done"] {
+        for _ in 0..30 {
+            d.run("seq 200");
+        }
+        assert!(d.shell.exec(line));
+        let mut longest = Vec::new();
+        for turn in 0..6000 {
+            let start = std::time::Instant::now();
+            d.shell.turn(&mut d.world, 80);
+            longest.push((start.elapsed(), turn));
+            d.shell.hear();
+        }
+        longest.sort();
+        println!("from elsewhere, {line}: {:?}", &longest[5996..]);
     }
 }
