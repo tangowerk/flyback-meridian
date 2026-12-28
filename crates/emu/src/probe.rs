@@ -190,6 +190,7 @@ impl Values for Probe {
         "video",
         &[
             Value::fixed("lines", |c| if c.small { 224 } else { 240 }),
+            Value::fixed("mouse", |c| c.mouse as u16),
             Value::new("red", 255, |c| c.colour[0].into(), |c, v| c.colour[0] = v as u8),
             Value::new("small", 1, |c| c.small as u16, |c, v| c.small = v != 0),
             Value::new("x", WIDTH as u16 - SPRITE, |c| c.x, |c, v| c.x = v),

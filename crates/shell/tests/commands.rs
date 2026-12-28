@@ -358,3 +358,19 @@ fn long_answers() {
     d.run("ls /games/many");
     assert_eq!(d.shell.transcript().blocks.len(), 2);
 }
+
+#[test]
+fn the_disk_of_a_game_can_be_changed() {
+    let mut d = desk();
+    assert!(d.run("disk 2").contains("no game is running"));
+    let mut d = guest();
+    assert!(d.run("disk").contains("nothing to change"));
+    d.world.disks = Some((0, 3));
+    assert_eq!(d.run("disk"), "Disk 1 of 3");
+    assert_eq!(d.run("disk 3"), "Disk 3 of 3 is in the drive");
+    assert_eq!(d.world.disks, Some((2, 3)));
+    for bad in ["disk 4", "disk 0", "disk x"] {
+        assert!(d.run(bad).contains("a number from 1 to 3"), "{bad}");
+    }
+    assert_eq!(d.run("disk"), "Disk 3 of 3");
+}

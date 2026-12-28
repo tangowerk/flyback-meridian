@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Presses keys on a receiver whose kernel has the feature test-keys: scripts/keys.py ADDRESS KEYS...
 
-Letters: u d l r arrows, o OK, b back, m menu, h home, s status, + - x volume and mute, 0-9, A-Z of a keyboard, < > page up and down, ? logs the colours at the pins, p points of the menu's page; = and a hex number is a key of a keyboard by its usage (=1a is W, =1a+e1 with shift); a number after @ waits that many seconds.
+Letters: u d l r arrows, o OK, b back, m menu, h home, s status, + - x volume and mute, 0-9, A-Z of a keyboard, < > page up and down, ? logs the colours at the pins, p points of the menu's page; = and a hex number is a key of a keyboard by its usage (=1a is W, =1a+e1 with shift); ~5,-3 moves a mouse, ~0,0,1 holds its left button (2 right, 4 middle) until ~0,0; a number after @ waits that many seconds.
 """
 import socket
 import sys
@@ -15,6 +15,11 @@ def press(address, *keys, port=PORT):
         for word in keys:
             if word.startswith("@"):
                 time.sleep(float(word[1:]))
+                continue
+            if word.startswith("~"):
+                x, y, buttons = (*map(int, word[1:].split(",")), 0)[:3]
+                s.sendto(b"LB-KEY~" + bytes([x & 255, y & 255, buttons]), (address, port))
+                time.sleep(0.08)
                 continue
             if word.startswith("="):
                 # With another one held: =64+e1

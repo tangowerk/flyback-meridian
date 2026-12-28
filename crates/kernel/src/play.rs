@@ -23,8 +23,8 @@ const LINES: usize = 32;
 const NEAR: u64 = 20;
 /// While a game loads core 1 computes as many pictures as fit in this time.
 const FAST_US: u64 = 14_000;
-/// A game larger than this isn't one.
-const LARGEST: usize = 16 << 20;
+/// A game larger than this with all its disks isn't one.
+const LARGEST: usize = 32 << 20;
 /// How much of a game a power cut may cost.
 const KEEP_US: u64 = 60_000_000;
 
@@ -63,7 +63,9 @@ enum Order {
 struct Start {
     system: System,
     name: String,
-    data: Vec<u8>,
+    /// In their order, and which one it starts with.
+    disks: Vec<Vec<u8>>,
+    first: usize,
     roms: Roms,
     /// A state to go on from.
     state: Option<Vec<u8>>,
@@ -73,7 +75,9 @@ struct Start {
 
 impl Start {
     fn work(&self) -> Result<(Emulator, bool), emu::Error> {
-        let load = |changes| Emulator::load(self.system, &self.name, &self.data, &self.roms, 0, changes);
+        let disks: Vec<&[u8]> = self.disks.iter().map(|d| &d[..]).collect();
+        let game = emu::Game { name: &self.name, disks: &disks, first: self.first };
+        let load = |changes| Emulator::load_game(self.system, &game, &self.roms, 0, changes);
         if let Some(state) = &self.state {
             let mut machine = load(None)?;
             if machine.load_state(state).is_ok() {
@@ -132,7 +136,7 @@ impl Bench {
         loop {
             let fast = *machine.progress() == Progress::Starting;
             machine.set_sound_rate(if fast { 0 } else { self.rate });
-            machine.run_frame(&self.input, &mut self.sound);
+            machine.run_frame_with(&self.input, &mut self.sound, &cores::Helpers);
             self.count += 1;
             if !fast || time::micros() > start + FAST_US {
                 break;
@@ -189,9 +193,12 @@ struct Files {
     /// Only its ending says something.
     name: String,
     stored: Stored,
-    /// The ROMs with their names, then the game, whose name is empty.
+    /// The ROMs with their names, then the disks of the game, whose names are empty.
     loads: Vec<(String, Load)>,
     data: Vec<u8>,
+    /// Those that are read, and the number of `stored`.
+    disks: Vec<Vec<u8>>,
+    first: usize,
     roms: Roms,
 }
 
@@ -325,6 +332,10 @@ pub struct Play {
     /// What became of the last start.
     result: Option<Result<(), String>>,
     last: Lasts,
+    /// How many disks the game has, the one in the drive, and the one to be put in as soon as core 1 has done its picture.
+    disks: usize,
+    disk: Option<usize>,
+    insert: Option<usize>,
 }
 
 /// What is known and wanted of the states of the game.
@@ -446,7 +457,7 @@ impl Play {
         Self {
             stage: Stage::Idle, wanted: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Vec::new(), size: (0, 0), fresh: false, drawing: Drawing::None,
             pace: Pace { machine: 1, display: 1, locked: false, behind: 0, due: false, vsyncs: 0 }, before: None, hands: Hands::default(), failed: false, began: 0, stats: Stats::default(), memory: Memory::default(),
-            mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(),
+            mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), disks: 0, disk: None, insert: None,
         }
     }
 
@@ -605,6 +616,30 @@ impl Play {
         }
     }
 
+    /// The disk in the drive, from 0, and how many the running game has; `None` if there is nothing to change.
+    pub fn disks(&self) -> Option<(usize, usize)> {
+        Some((self.insert.or(self.disk)?, self.disks)).filter(|_| self.runs() && self.disks > 1)
+    }
+
+    /// Another disk, also into a frozen game. False: there is none.
+    pub fn insert(&mut self, disk: usize) -> bool {
+        let there = self.disks().is_some_and(|(_, count)| disk < count);
+        if there {
+            self.insert = Some(disk);
+        }
+        there
+    }
+
+    fn change_disk(&mut self) {
+        let Some(machine) = self.bench.as_mut().and_then(|b| b.machine.as_mut()) else { return };
+        if let Some(disk) = self.insert.take() {
+            let begin = time::micros();
+            let done = machine.insert(disk);
+            println!("disk {} of {} {} after {} us", disk + 1, self.disks, if done { "is in the drive" } else { "doesn't go in" }, time::micros() - begin);
+        }
+        self.disk = machine.disk();
+    }
+
     /// The game that was played last. It may be read from the card first: ask again.
     pub fn last(&self) -> Option<&Last> {
         self.last.asked.set(true);
@@ -704,6 +739,7 @@ impl Play {
         if self.bench.is_none() {
             self.bench = take();
         }
+        self.change_disk();
         match &mut self.stage {
             Stage::Idle => {
                 self.frozen = false;
@@ -722,12 +758,14 @@ impl Play {
             Stage::Files(files) => match files.poll(shelf) {
                 Ok(false) => None,
                 Ok(true) => {
-                    let Files { system, name, data, roms, .. } = core::mem::replace(&mut **files, Files::nothing());
+                    let Files { system, name, disks, first, roms, .. } = core::mem::replace(&mut **files, Files::nothing());
+                    let data = &disks[first];
+                    (self.disks, self.disk, self.insert) = (disks.len(), None, None);
                     // The card is read in one piece, longer than the sound can wait.
                     audio.silence();
                     let folder = system.name();
                     self.system = system;
-                    let state = self.memory.read(system, &data, shelf);
+                    let state = self.memory.read(system, data, shelf);
                     let from = self.from.take().map(|slot| (self.memory.file_name(slot), self.memory.game));
                     let (state, changes) = match (from, self.memory.reset.take()) {
                         (Some((name, game)), _) => {
@@ -742,11 +780,11 @@ impl Play {
                     };
                     let ms = (time::micros() - self.began) / 1000;
                     #[cfg(feature = "test-keys")]
-                    println!("{} bytes from the card, sum {:08x}, after {ms} ms", data.len(), sum(&data));
+                    println!("{} bytes from the card, sum {:08x}, after {ms} ms", data.len(), sum(data));
                     #[cfg(not(feature = "test-keys"))]
                     println!("{} bytes from the card after {ms} ms", data.len());
                     give(Box::new(Bench {
-                        order: Order::Load(Box::new(Start { system, name, data, roms, state, changes })), machine: None, input: Input::default(), rate: SAMPLE_RATE, error: None, sound: Vec::new(),
+                        order: Order::Load(Box::new(Start { system, name, disks, first, roms, state, changes })), machine: None, input: Input::default(), rate: SAMPLE_RATE, error: None, sound: Vec::new(),
                         picture: Vec::new(), video: None, count: 0, took: 0, kept: None, resumed: false, changed: false,
                     }));
                     self.stage = Stage::Building;
@@ -980,12 +1018,16 @@ impl Play {
             let found = found.ok_or_else(|| format!("missing: roms/{}/{}", system.folder(), rom.file()))?;
             loads.push((found.name.to_string(), Load::new(found.stored)));
         }
-        loads.push((String::new(), Load::new(stored)));
+        // The others of its game, if it is in the list.
+        let set = (0..library.len()).filter_map(|i| library.get(i)).map(|g| library.disks(g.id).map(|d| d.stored).collect::<Vec<_>>()).find(|d| d.contains(&stored));
+        let set = set.unwrap_or_else(|| vec![stored]);
+        let first = set.iter().position(|d| *d == stored).unwrap_or(0);
+        loads.extend(set.iter().map(|d| (String::new(), Load::new(*d))));
         loads.reverse();
-        if stored.size as usize > LARGEST {
+        if set.iter().map(|d| d.size as usize).sum::<usize>() > LARGEST {
             return Err("the file is too large".to_string());
         }
-        Ok(Box::new(Files { system, name, stored, loads, data: Vec::new(), roms: Roms::default() }))
+        Ok(Box::new(Files { system, name, stored, loads, data: Vec::new(), disks: Vec::new(), first, roms: Roms::default() }))
     }
 
     /// What core 1 has done.
@@ -1146,7 +1188,7 @@ impl Pace {
 
 impl Files {
     fn nothing() -> Self {
-        Self { system: System::ALL[0], name: String::new(), stored: Stored::default(), loads: Vec::new(), data: Vec::new(), roms: Roms::default() }
+        Self { system: System::ALL[0], name: String::new(), stored: Stored::default(), loads: Vec::new(), data: Vec::new(), disks: Vec::new(), first: 0, roms: Roms::default() }
     }
 
     /// True: all are there.
@@ -1163,9 +1205,11 @@ impl Files {
                 return Err("the card can't be read".to_string());
             }
         }
-        if !name.is_empty() {
-            self.roms.add(name, &self.data);
-            self.data.clear();
+        let data = core::mem::take(&mut self.data);
+        if name.is_empty() {
+            self.disks.push(data);
+        } else {
+            self.roms.add(name, &data);
         }
         self.loads.pop();
         Ok(self.loads.is_empty())
@@ -1180,8 +1224,18 @@ struct Hands {
     tapped: emu::Keys,
     pads: [emu::Pad; 2],
     sticks: [Buttons; 2],
+    /// Since the last picture, in 1/256 of a step, and its buttons as bits: those held, and those that went down.
+    mouse: (i32, i32),
+    held: u8,
+    clicked: u8,
+    /// The right sticks, tilted now, and the triggers under them: 1 left, 2 right.
+    tilt: [luneo_beam_usb::Stick; 2],
+    pulled: u8,
     swapped: bool,
 }
+
+/// Steps of the mouse per picture, in 1/256, with a stick at its end.
+const STICK: i64 = 12 * 256;
 
 /// Keys that are the first player's joystick, too: the arrows with the right control key, the keypad, and a remote's.
 const JOYSTICK: [(u8, emu::Pad); 15] = {
@@ -1209,7 +1263,9 @@ impl Hands {
             // What is held for the menu isn't meant for the game.
             keys.forget_typed();
             (self.keys, self.tapped, self.pads) = Default::default();
+            (self.mouse, self.held, self.clicked, self.tilt, self.pulled) = Default::default();
             (0..2).for_each(|i| _ = keys.pad(i));
+            (_, _) = (keys.mouse(), keys.clicks());
             return;
         }
         keys.typed(|usage, down| {
@@ -1218,11 +1274,20 @@ impl Hands {
                 self.tapped.set(usage, true);
             }
         });
+        let (moved, (held, clicked)) = (keys.mouse(), keys.clicks());
+        self.mouse = (self.mouse.0.saturating_add(moved.x << 8), self.mouse.1.saturating_add(moved.y << 8));
+        // One that was pressed in the menu doesn't count until it is let go.
+        self.held = (self.held | clicked) & held;
+        self.clicked |= clicked;
+        self.pulled = 0;
         for i in 0..2 {
             let Some(look) = keys.pad(i) else {
-                (self.pads[i], self.sticks[i]) = Default::default();
+                (self.pads[i], self.sticks[i], self.tilt[i]) = Default::default();
                 continue;
             };
+            self.tilt[i] = look.pad.right.without_dead_zone();
+            // The right one is under the finger of the hand at the stick: the button that is used most.
+            self.pulled |= look.pad.buttons.has(Buttons::RIGHT_TRIGGER) as u8 | (look.pad.buttons.has(Buttons::LEFT_TRIGGER) as u8) << 1;
             self.sticks[i] = look.pad.left.directions(self.sticks[i]);
             let held = look.pad.buttons | self.sticks[i];
             // Until the next picture is begun: a short press counts.
@@ -1232,7 +1297,20 @@ impl Hands {
 
     /// For the next picture.
     fn input(&mut self) -> Input {
-        let mut input = Input { pads: core::mem::take(&mut self.pads), keys: self.keys };
+        // Slow near the middle, to hit something, and fast at the end.
+        let speed = |v: i16| (v as i64 * v.unsigned_abs() as i64 * STICK >> 30) as i32;
+        for stick in self.tilt {
+            self.mouse = (self.mouse.0 + speed(stick.x), self.mouse.1 + speed(stick.y));
+        }
+        // What isn't a whole step yet stays for the next picture.
+        let whole = |v: &mut i32| {
+            let steps = (*v / 256).clamp(i16::MIN.into(), i16::MAX.into());
+            *v -= steps * 256;
+            steps as i16
+        };
+        let buttons = self.held | core::mem::take(&mut self.clicked) | self.pulled;
+        let mouse = emu::Mouse { x: whole(&mut self.mouse.0), y: whole(&mut self.mouse.1), left: buttons & 1 != 0, right: buttons & 2 != 0, middle: buttons & 4 != 0 };
+        let mut input = Input { pads: core::mem::take(&mut self.pads), keys: self.keys, mouse };
         (0..=u8::MAX).filter(|&u| self.tapped.has(u)).for_each(|u| input.keys.set(u, true));
         self.tapped = emu::Keys::default();
         for (usage, pad) in JOYSTICK {

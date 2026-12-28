@@ -419,6 +419,14 @@ impl World for Turn<'_> {
         Ok(())
     }
 
+    fn disks(&self) -> Option<(usize, usize)> {
+        self.play.disks()
+    }
+
+    fn insert_disk(&mut self, disk: usize) -> Result<(), Fault> {
+        self.play.insert(disk).then_some(()).ok_or(Fault::NotFound)
+    }
+
     fn door(&mut self) -> &mut Door {
         &mut self.beam.door
     }
@@ -524,6 +532,8 @@ impl Test {
             "start" => w.start(path).map(small),
             "guest" => Poll::Ready(Ok(format!("{:?} {:?}", w.guest(), w.guest_picture().map(|p| (p.width, p.height))))),
             "freeze" => Poll::Ready(small(w.freeze())),
+            "disks" => Poll::Ready(Ok(format!("{:?}", w.disks()))),
+            "insert" => Poll::Ready(small(w.insert_disk(path.parse().unwrap_or(usize::MAX)))),
             "go on" => Poll::Ready(small(w.go_on())),
             "end" => Poll::Ready(small(w.end())),
             "last" => w.last_game().map_or(Poll::Pending, |l| Poll::Ready(Ok(format!("{l:?}")))),

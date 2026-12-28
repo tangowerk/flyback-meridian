@@ -1067,7 +1067,7 @@ def systems(again, qmp_path, wait, port):
         return
     # From the list, where both are.
     press("m0")
-    assert wait("3 games and 4 ROMs read in"), "list not read"
+    assert wait("4 games and 4 ROMs read in"), "list not read"
     press("O", "o")
     assert wait("(PROBE, 1 files, 8 bytes)") and wait("of 256x240"), "the made-up system doesn't start"
     until("its picture", sprite_at(120, 100))
@@ -1083,6 +1083,16 @@ def systems(again, qmp_path, wait, port):
     # Keys as a pad: up.
     press(*["=52"] * 5)
     until("moved by keys", lambda *a: not sprite_at(40, 100)(*a))
+    # A mouse, its left button, and what is left of a move once it is let go.
+    ask("write|/probe/video/x|0|40", 'Ok("done")')
+    press("~50,0", "~30,0")
+    until("moved by the mouse", lambda width, height, pixel: min(pixel(122, 60)) >= 0xE0 or any(min(pixel(122, y)) >= 0xE0 for y in range(8, 220, 8)))
+    ask("read|/probe/video/x", 'Ok("3 \\"120')
+    press("~0,0,1")
+    ask("read|/probe/video/mouse", 'Ok("1 \\"1')
+    press("~0,0")
+    ask("read|/probe/video/mouse", 'Ok("1 \\"0')
+    ask("disks|", 'Ok("None")')
     ask("write|/probe/video/red|0|99", 'Ok("done")')
     # Another size in the middle of the game: the last of 224 lines has to be at the bottom of the screen.
     ask("write|/probe/video/small|0|1", 'Ok("done")')
@@ -1109,6 +1119,22 @@ def systems(again, qmp_path, wait, port):
     ask("start|/probe/states/1", 'Ok("done")')
     time.sleep(0.5)
     ask("read|/probe/video/red", 'Ok("2 \\"99')
+    # A game with two disks: changed while it runs, in the menu, and while it is frozen; a state remembers which one is in the drive.
+    ask("start|/games/probe/Two (Disk 1 of 2).prb", 'Ok("done")')
+    ask("disks|", 'Ok("Some((0, 2))")')
+    ask("read|/probe/video/red", 'Ok("2 \\"16')
+    press("m", "@0.3", "u", "o", "@0.3", "o")
+    assert wait("disk 2 of 2 is in the drive"), "not changed in the menu"
+    ask("read|/probe/video/red", 'Ok("2 \\"80')
+    press("m2", "@0.3", "1")
+    assert wait("S1: ", 2), "not saved"
+    ask("freeze|", 'Ok("done")')
+    ask("insert|0", 'Ok("done")')
+    ask("read|/probe/video/red", 'Ok("2 \\"16')
+    ask("insert|2", "Err(NotFound)")
+    ask("start|/probe/states/1", 'Ok("done")')
+    ask("disks|", 'Ok("Some((1, 2))")')
+    ask("read|/probe/video/red", 'Ok("2 \\"80')
     # A file outside the folders of games is known by its ending.
     ask("start|/Loose.prb", 'Ok("done")')
     ask("read|/probe/video/red", 'Ok("2 \\"32')
@@ -1122,6 +1148,8 @@ def test_systems():
     with tempfile.TemporaryDirectory() as tmp:
         (one := pathlib.Path(tmp, "games/probe/One.prb")).parent.mkdir(parents=True)
         one.write_bytes(b"PRB1\x40\x80\xc0\0")
+        for n, red in ((1, 0x10), (2, 0x50)):
+            pathlib.Path(one.parent, f"Two (Disk {n} of 2).prb").write_bytes(b"PRB1" + bytes([red, 0x20, 0xc0, 0]))
         (loose := pathlib.Path(tmp, "Loose.prb")).write_bytes(b"PRB1\x20\x10\x80\0")
         # The folder games is there already.
         subprocess.run(["mcopy", "-s", "-i", f"{SYSTEMS_CARD}@@1048576", one.parent, "::games/"], check=True)

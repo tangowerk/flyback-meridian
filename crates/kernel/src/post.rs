@@ -148,7 +148,8 @@ fn line(n: usize, last: bool, facts: Facts, keys: &Keys, display: &Display, shel
     Some(match n {
         0 => ("Processor", format!("ARM Cortex-A72, {} MHz, {} \u{b0}C", get(mailbox::CLOCK_RATE, 3) / 1_000_000, get(mailbox::TEMPERATURE, 0) / 1000), true),
         1 => match cores::works() {
-            true => ("Cores", "4: one for the system, one for games, two free".to_string(), true),
+            true if cores::helpers() == 2 => ("Cores", "4: one for the system, three for games".to_string(), true),
+            true => ("Cores", "4, but two of those for games don't answer".to_string(), false),
             false => ("Cores", "4, but the one for games doesn't answer".to_string(), false),
         },
         2 => {

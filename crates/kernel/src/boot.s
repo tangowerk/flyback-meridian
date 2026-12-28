@@ -55,7 +55,7 @@ park:
     wfe
     b       park
 
-// Core 1 starts here (cores.rs), at EL2 from the firmware or at EL1 from a kernel before, MMU and caches off. Its stack may only be used
+// Cores 1 to 3 start here (cores.rs), at EL2 from the firmware or at EL1 from a kernel before, MMU and caches off. Its stack may only be used
 // with the caches on: core 0's may hold old lines of it.
 .global second_start
 second_start:
@@ -90,6 +90,10 @@ second_el1:
     msr     sctlr_el1, x0
     isb
     ldr     x0, =__second_stack_top
+    mrs     x1, mpidr_el1
+    and     x1, x1, #3
+    sub     x1, x1, #1
+    add     x0, x0, x1, lsl #22         // 4 MB for each, link.ld
     mov     sp, x0
     bl      second_main
 
@@ -108,10 +112,9 @@ vectors:
     .endr
 fatal:
     ldr     x1, =__stack_top            // the old stack may be the problem
-    ldr     x2, =__second_stack_top
     mrs     x3, mpidr_el1
-    tst     x3, #3
-    csel    x1, x1, x2, eq
+    and     x3, x3, #3
+    add     x1, x1, x3, lsl #22         // all have 4 MB, one behind the other
     mov     sp, x1
     mrs     x1, esr_el1
     mrs     x2, elr_el1

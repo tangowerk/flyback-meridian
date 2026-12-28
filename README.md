@@ -16,7 +16,7 @@ the kernel is all that runs.
 - **Effects** over HDMI, drawn by the Pi's graphics chip: tube, monitor, scanlines, soft, each with controls. For the emulators to come; today the
   menu shows them with a demo picture. The shaders are compiled on a PC (`tools/shaders`), the chip needs no driver but ours.
 - **Games on the SD card** in a list on the TV set, disks of one game together. A C64 (the core of [badline](https://github.com/tangowerk/badline)) plays them on the Pi
-  itself, on a CRT at its own 50.12 Hz. New: no saved states yet, no sound over HDMI, and only the first disk of a game.
+  itself, on a CRT at its own 50.12 Hz. No sound over HDMI yet.
 - **Updates over the network**, signed. A new kernel starts on trial; if it doesn't work, the old one comes back.
 
 **Status: early (0.1).** It runs daily with one Raspberry Pi 4, one Pi2SCART HAT and one TV set. Today it needs a sender: that is
@@ -88,7 +88,10 @@ menu shows the list, `run name` in the shell starts one without it. It holds up 
 While a game runs, the arrows with the right control key, the keypad, a remote's arrows with OK and a controller are the joystick, and a keyboard is the C64's
 (Escape: RUN/STOP, page up: RESTORE). F11 or Back on a remote freeze the game and go to the shell, F11 goes on. The menu key, F12 or Guide on a
 controller stop it and open its page: save and load a state,
-joystick port, reset, end.
+joystick port, reset, end. For systems with a mouse any USB mouse will do, a remote's pointer, or a controller's right stick with the triggers as buttons (right trigger: left button).
+
+Disks whose names differ only in their number (`Name (Disk 1 of 2).d64`) are one game. When it asks for another one, choose it under *Disk* on the game's page, or
+type `disk 2` in the shell. What was written to each of them is kept.
 
 A game goes on where you stopped, also after a power cut: its state is saved every minute, when the menu opens and when the game ends. *Reset* starts it from the
 beginning. There are eight more places for states of your own, and *Undo* in *Load state* takes back the last loading or reset. What a game writes to its disk

@@ -19,6 +19,8 @@ SECTIONS
         __stack_top = .;
         . += 4M;
         __second_stack_top = .;
+        /* Of cores 2 and 3; boot.s counts on 4 MB for each. */
+        . += 8M;
     }
     __image_end = .;
     /DISCARD/ : { *(.comment) *(.eh_frame*) *(.note*) }

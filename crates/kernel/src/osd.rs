@@ -47,6 +47,8 @@ pub struct Keys {
     /// The keys belong to the shell, but for a few.
     shell: Cell<bool>,
     mouse: Cell<Mouse>,
+    /// Its buttons as bits: held now, and pressed since the last look.
+    clicks: Cell<(u8, u8)>,
     /// Ctrl+Alt+Del was pressed.
     reset: Cell<bool>,
     #[cfg(feature = "test-keys")]
@@ -58,7 +60,7 @@ pub struct Keys {
 impl Keys {
     pub const fn new() -> Self {
         Self {
-            waiting: Cell::new([None; WAITING]), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None), name: RefCell::new(String::new()), game: Cell::new(false), shell: Cell::new(false), mouse: Cell::new(Mouse { x: 0, y: 0, wheel: 0 }), reset: Cell::new(false),
+            waiting: Cell::new([None; WAITING]), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None), name: RefCell::new(String::new()), game: Cell::new(false), shell: Cell::new(false), mouse: Cell::new(Mouse { x: 0, y: 0, wheel: 0 }), clicks: Cell::new((0, 0)), reset: Cell::new(false),
             #[cfg(feature = "test-keys")]
             points: Cell::new(false),
             #[cfg(feature = "test-keys")]
@@ -67,6 +69,9 @@ impl Keys {
     }
 
     pub fn push(&self, key: Key, down: bool) {
+        if let Key::Button(n @ 0..8) = key {
+            change(&self.clicks, |(held, clicked)| if down { (*held, *clicked) = (*held | 1 << n, *clicked | 1 << n) } else { *held &= !(1 << n) });
+        }
         // A remote's OK is the fire button next to its arrows, which are a keyboard's.
         const RIGHT_CONTROL: u8 = 0xE4;
         let typed = match key {
@@ -106,6 +111,11 @@ impl Keys {
 
     pub fn mouse(&self) -> Mouse {
         self.mouse.take()
+    }
+
+    /// The mouse's buttons as bits, left, right, middle: those held now, and those pressed since the last call.
+    pub fn clicks(&self) -> (u8, u8) {
+        change(&self.clicks, |(held, clicked)| (*held, core::mem::take(clicked)))
     }
 
     pub fn give_to_shell(&self, shell: bool) {
@@ -318,7 +328,7 @@ impl Osd {
         // A copy, as a key may change them; the pictures in it are shared.
         let (states, disk) = self.play.states();
         let states = if self.menu.is_open() { states.clone() } else { Default::default() };
-        let game = self.play.title().map(|_| Running { title: title.as_str(), swapped, disk, states: &states, now: date::now() });
+        let game = self.play.title().map(|_| Running { title: title.as_str(), swapped, disks: self.play.disks(), disk, states: &states, now: date::now() });
         #[cfg(feature = "test-keys")]
         if display.has_hardware() {
             self.watch.poll(display.period_ns() * 2 / 1000, display.count());
@@ -444,6 +454,7 @@ impl Osd {
             Action::EndGame => self.play.end(),
             Action::ToShell => self.play.freeze(),
             Action::SwapPorts => self.play.swap_ports(),
+            Action::InsertDisk(n) => _ = self.play.insert(n.into()),
             Action::PreviousKernel => match card::previous().and_then(|()| restart::request_trial().map_err(card::Error::Restart)) {
                 Ok(()) => self.later = Some(Action::Restart),
                 Err(e) => {
@@ -595,6 +606,13 @@ pub fn test_key(keys: &Keys, data: &[u8]) -> bool {
         keys.push(Key::Keyboard(usage), true);
         keys.push(Key::Keyboard(usage), false);
         held.iter().for_each(|&k| keys.push(Key::Keyboard(k), false));
+        return true;
+    }
+    // A mouse: how far, and its buttons
+    if let Some(&[x, y, buttons]) = data.strip_prefix(b"LB-KEY~") {
+        keys.move_mouse(x as i8, y as i8, 0);
+        let held = keys.clicks.get().0;
+        (0..3).filter(|n| (held ^ buttons) >> n & 1 != 0).for_each(|n| keys.push(Key::Button(n), buttons >> n & 1 != 0));
         return true;
     }
     // A question for the world.

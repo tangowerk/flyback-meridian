@@ -121,6 +121,10 @@ pub trait World {
     fn freeze(&mut self) -> Result<(), Fault>;
     /// Lets a frozen guest go on, on the whole screen.
     fn go_on(&mut self) -> Result<(), Fault>;
+    /// The guest's disk in the drive, from 0, and how many it has. `None`: there is nothing to change.
+    fn disks(&self) -> Option<(usize, usize)>;
+    /// Changes it, as a person would do it at the drive.
+    fn insert_disk(&mut self, disk: usize) -> Result<(), Fault>;
     /// Ends it; its state is kept for the next time.
     fn end(&mut self) -> Result<(), Fault>;
     /// The game that was played last, and its path: for the line of a fresh shell.

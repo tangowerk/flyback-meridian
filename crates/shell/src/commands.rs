@@ -33,6 +33,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("df", "df [folder]", "how much room is left"),
     ("run", "run game", "start a game or a state"),
     ("freeze", "freeze", "stop the running game for a while"),
+    ("disk", "disk [number]", "change the disk of a game that has several"),
     ("go", "go", "go on with a frozen game"),
     ("stop", "stop", "end a game, keep its state"),
     ("receive", "receive", "show the picture of a PC in the network"),
@@ -260,6 +261,15 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             args.at_most(0)?;
             let frozen = ctx.now(|w| w.freeze()).await;
             frozen.map(|()| none()).map_err(|_| "freeze: no game is running".into())
+        }
+        "disk" => {
+            args.at_most(1)?;
+            let guest = ctx.now(|w| w.guest()).await.ok_or("disk: no game is running")?;
+            let (inside, count) = ctx.now(|w| w.disks()).await.ok_or_else(|| format!("disk: {} has nothing to change", guest.title))?;
+            let Some(number) = args.words.first().map(|w| w.text.clone()) else { return Ok(say(format!("Disk {} of {count}", inside + 1))) };
+            let wanted = number.parse::<usize>().ok().filter(|n| (1..=count).contains(n)).ok_or_else(|| format!("disk: a number from 1 to {count}"))?;
+            ctx.now(move |w| w.insert_disk(wanted - 1)).await.map_err(|f| format!("disk: {f}"))?;
+            Ok(say(format!("Disk {wanted} of {count} is in the drive")))
         }
         "ssh" => crate::ssh::ssh(ctx, &args.texts()).await,
         "go" => {

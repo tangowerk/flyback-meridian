@@ -33,6 +33,8 @@ pub struct Fake {
     random: u64,
     pub receives: bool,
     pub door: Door,
+    /// Of whatever game runs.
+    pub disks: Option<(usize, usize)>,
     /// Path and end of the last writing.
     written: Option<(String, u64)>,
 }
@@ -66,6 +68,7 @@ impl Fake {
             random: 7,
             receives: false,
             door: Door { ready: true, address: Some("192.0.2.17".into()), host: Some("SHA256:device".into()), ..Door::default() },
+            disks: None,
             written: None,
         }
     }
@@ -296,6 +299,15 @@ impl World for Fake {
     fn freeze(&mut self) -> Result<(), Fault> {
         let guest = self.guest.as_mut().ok_or(Fault::NoGuest)?;
         (guest.frozen, self.on_screen) = (true, false);
+        Ok(())
+    }
+
+    fn disks(&self) -> Option<(usize, usize)> {
+        self.guest.as_ref().and(self.disks)
+    }
+
+    fn insert_disk(&mut self, disk: usize) -> Result<(), Fault> {
+        self.disks.as_mut().filter(|d| disk < d.1).ok_or(Fault::NotFound)?.0 = disk;
         Ok(())
     }
 
