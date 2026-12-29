@@ -661,6 +661,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-smb"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "ctr",
+ "getrandom",
+ "ghash",
+ "hmac",
+ "luneo-beam-home",
+ "sha2",
+]
+
+[[package]]
 name = "luneo-beam-storage"
 version = "0.1.0"
 dependencies = [

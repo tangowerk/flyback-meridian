@@ -3,7 +3,7 @@ resolver = "3"
 members = [
     "crates/a500", "crates/beam", "crates/control",
     "crates/badline-core", "crates/emu", "crates/emu-check", "crates/files", "crates/games", "crates/gpu", "crates/grow", "crates/intro", "crates/mcp", "crates/menu", "crates/net", "crates/pictures", "crates/proto", "crates/record", "crates/video", "crates/remote", "crates/ringlet",
-    "crates/saves", "crates/shell", "crates/storage", "crates/systems", "crates/term", "crates/tty",
+    "crates/saves", "crates/shell", "crates/smb", "crates/storage", "crates/systems", "crates/term", "crates/tty",
     "crates/tool", "crates/tune", "crates/update", "crates/usb",
 ]
 # Only builds for aarch64-unknown-none, with a profile of its own (scripts/build.sh).
@@ -35,6 +35,10 @@ opt-level = 3
 
 [profile.dev.package.sha2]
 opt-level = 3
+
+# AES without instructions for it.
+[profile.dev.package.luneo-beam-smb]
+opt-level = 2
 
 # Its tests look at whole cards after every block.
 [profile.dev.package.luneo-beam-files]
