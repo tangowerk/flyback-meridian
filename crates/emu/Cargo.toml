@@ -15,4 +15,6 @@ badline-core = { path = "../badline-core" }
 luneo-beam-a500 = { path = "../a500" }
 luneo-beam-home = { path = "../beam" }
 luneo-beam-systems = { path = "../systems" }
+luneo-beam-term = { path = "../term" }
+luneo-beam-tune = { path = "../tune" }
 lz4_flex = { version = "0.14.2", default-features = false, features = ["alloc", "safe-encode", "safe-decode"] }

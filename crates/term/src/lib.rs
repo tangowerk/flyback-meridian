@@ -9,7 +9,7 @@
 extern crate alloc;
 
 mod cells;
-mod font;
+pub mod font;
 mod frame;
 mod geometry;
 mod icons;

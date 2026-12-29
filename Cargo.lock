@@ -490,6 +490,8 @@ dependencies = [
  "luneo-beam-a500",
  "luneo-beam-home",
  "luneo-beam-systems",
+ "luneo-beam-term",
+ "luneo-beam-tune",
  "lz4_flex 0.14.2",
 ]
 
@@ -501,6 +503,8 @@ dependencies = [
  "luneo-beam-a500",
  "luneo-beam-emu",
  "luneo-beam-home",
+ "luneo-beam-proto",
+ "luneo-beam-tune",
 ]
 
 [[package]]

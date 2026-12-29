@@ -176,6 +176,19 @@ systems! {
         // All that a TV set shows, in high resolution; the lines of an interlaced picture come one half after the other.
         pictures: &[Picture { name: "AMIGA", width: 720, height: 285, clock: 3_546_895, ticks: 227 * 313 }],
     };
+    Player: About {
+        name: "PLAYER",
+        title: "Music player",
+        folder: "player",
+        app: true,
+        alone: false,
+        options: &[],
+        endings: &[Ending { name: "XM", disk: false }, Ending { name: "MOD", disk: false }],
+        roms: &[],
+        state_kb: 32,
+        // It has one of the modes that are in the list anyway.
+        pictures: &[],
+    };
     #[cfg(feature = "probe")]
     Probe: About { name: "PROBE", title: "Probe", folder: "probe", app: false, alone: false, options: &[
             Choice { name: "tone", values: &["low", "high"], standard: 0 },

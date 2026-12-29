@@ -1,0 +1,82 @@
+//! The player as a folder.
+
+use alloc::{format, string::String};
+use core::fmt::Write;
+
+use super::Player;
+use crate::inside::{Value, Values};
+
+/// One value for every channel there can be: 1 is silent.
+macro_rules! mutes {
+    ($($name:literal $bit:literal)*) => {
+        [$(Value::new($name, 1, |c: &Player| c.tune.muted >> $bit & 1, |c, v| c.tune.muted = c.tune.muted & !(1 << $bit) | (v as u32) << $bit),)*]
+    };
+}
+
+static MUTE: [Value<Player>; 32] = mutes!(
+    "01" 0 "02" 1 "03" 2 "04" 3 "05" 4 "06" 5 "07" 6 "08" 7 "09" 8 "10" 9 "11" 10 "12" 11 "13" 12 "14" 13 "15" 14 "16" 15
+    "17" 16 "18" 17 "19" 18 "20" 19 "21" 20 "22" 21 "23" 22 "24" 23 "25" 24 "26" 25 "27" 26 "28" 27 "29" 28 "30" 29 "31" 30 "32" 31
+);
+
+static SONG: [Value<Player>; 12] = [
+    Value::new("again", 1, |c: &Player| c.desk.again.into(), |c, v| c.desk.again = v != 0),
+    Value::fixed("channels", |c| c.record.song.channels as u32),
+    // In the folder, from 1; what is written there is played.
+    Value::new("number", 9999, |c| c.playing() as u32 + 1, |c, v| {
+        if let Some(i) = (v as usize).checked_sub(1).filter(|i| !c.is_broken(*i)) {
+            c.play_song(i, false);
+        }
+    }),
+    Value::new("order", 255, |c| c.tune.now().0 as u32, |c, v| c.tune.seek(v as usize)),
+    Value::fixed("orders", |c| c.record.song.orders.len() as u32),
+    Value::new("paused", 1, |c| c.desk.paused.into(), |c, v| c.desk.paused = v != 0),
+    Value::fixed("row", |c| c.tune.now().1.into()),
+    // Of the song and of the folder.
+    Value::fixed("seconds", |c| (c.tune.time() / 1_000_000) as u32),
+    Value::fixed("seconds-all", |c| (c.record.song.length / 1_000_000) as u32),
+    Value::fixed("songs", |c| c.songs().len() as u32),
+    Value::new("speed", 31, |c| c.tune.speed().0, |c, v| c.tune.set_speed(v.into())),
+    Value::new("tempo", 255, |c| c.tune.speed().1, |c, v| c.tune.set_tempo(v.into())),
+];
+
+static SOUND: [Value<Player>; 2] = [
+    Value::new("volume", 100, |c: &Player| c.desk.volume.into(), |c, v| c.desk.volume = v as u8),
+    // How far apart the channels are.
+    Value::new("width", 100, |c| c.tune.width.into(), |c, v| c.tune.width = v as u8),
+];
+
+static VIDEO: [Value<Player>; 1] = [Value::new("view", super::picture::VIEWS as u16 - 1, |c: &Player| c.desk.view.into(), |c, v| c.desk.view = v as u8)];
+
+impl Player {
+    /// The words of the song, as its musician wrote them.
+    fn words(&self) -> String {
+        let song = &self.record.song;
+        let mut text = format!("{}\n{}\n{}\n\n", self.record.name, song.title, song.tracker);
+        for i in 1..=song.instruments.len() {
+            let _ = writeln!(text, "{i:3} {}", song.name(i));
+        }
+        text
+    }
+}
+
+impl Values for Player {
+    type Chips = Player;
+    const FOLDERS: &'static [(&'static str, &'static [Value<Player>])] = &[("mute", &MUTE), ("song", &SONG), ("sound", &SOUND), ("video", &VIDEO)];
+    /// Its words, with spaces behind them. They can't be written.
+    const MEMORY: usize = 4096;
+
+    fn chips(&self) -> &Player {
+        self
+    }
+
+    fn chips_mut(&mut self) -> &mut Player {
+        self
+    }
+
+    fn look(&mut self, from: usize, out: &mut [u8]) {
+        let words = self.words();
+        out.iter_mut().zip(from..).for_each(|(to, i)| *to = words.as_bytes().get(i).copied().unwrap_or(b' '));
+    }
+
+    fn poke(&mut self, _: usize, _: u8) {}
+}

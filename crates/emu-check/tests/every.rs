@@ -79,11 +79,17 @@ fn pictures_fit_the_receiver() {
     }
 }
 
-/// The list of modes and the settings know them before a game was ever started.
+/// The list of modes and the settings know them before a game was ever started. An app may take one of the modes that are there anyway.
 #[test]
 fn its_picture_is_in_the_list_of_systems() {
     for (name, e) in running() {
         let v = e.video();
+        if let Some(mode) = e.screen().filter(|_| e.system().about().app) {
+            let mode = luneo_beam_proto::Mode::from_name(mode).unwrap_or_else(|| panic!("{name}: no mode {mode}"));
+            let period = v.ticks as u64 * 1_000_000_000 / v.clock as u64;
+            assert!((mode.width(), mode.height()) == (v.width, v.height) && mode.period_ns().abs_diff(period) < 1000, "{name}: {v:?} in {mode}");
+            continue;
+        }
         let known = e.system().about().pictures.iter().any(|p| (p.width as usize, p.height as usize, p.clock, p.ticks) == (v.width, v.height, v.clock, v.ticks));
         assert!(known, "{name}: {v:?}");
     }

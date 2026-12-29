@@ -39,6 +39,7 @@ mod c64;
 mod crew;
 mod input;
 mod inside;
+mod player;
 #[cfg(feature = "probe")]
 mod probe;
 mod rom;
@@ -234,6 +235,7 @@ fn core(system: System) -> Core {
     match system {
         System::C64 => Core { load: |game, roms, changes| Ok(Box::new(c64::C64::load(game, roms, changes)?)), changes_in: c64::changes_in },
         System::Amiga => Core { load: |game, roms, changes| Ok(Box::new(amiga::Amiga::load(game, roms, changes)?)), changes_in: amiga::changes_in },
+        System::Player => Core { load: |game, _, _| Ok(Box::new(player::Player::load(game)?)), changes_in: |_| None },
         #[cfg(feature = "probe")]
         System::Probe => Core { load: |game, _, _| Ok(Box::new(probe::Probe::load(game)?)), changes_in: |_| None },
     }
