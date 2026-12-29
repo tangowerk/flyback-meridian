@@ -761,9 +761,14 @@ def games(big, qmp_path, wait, port):
     press("m0", "@0.2", "0")
     assert wait(f"{count} games and 4 ROMs read in", 2, timeout=20), "not read again"
     page(f"1/{count}")
-    press("bb", "@0.5")
-    screenshot(qmp_path, "qemu-games")
-    assert not page_text("qemu-games")[0].startswith("GAMES"), "still open"
+    press("bb")
+    for _ in range(10):
+        time.sleep(0.5)
+        screenshot(qmp_path, "qemu-games")
+        if not page_text("qemu-games")[0].startswith("GAMES"):
+            break
+    else:
+        raise AssertionError("still open")
 
 
 def test_games():
