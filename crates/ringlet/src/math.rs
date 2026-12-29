@@ -28,7 +28,7 @@ static SIN: [i16; 257] = {
 pub fn sin(angle: i32) -> i32 {
     let (i, rest) = ((angle >> 8 & 255) as usize, angle & 255);
     let (a, b) = (SIN[i] as i32, SIN[i + 1] as i32);
-    a + ((b - a) * rest >> 8)
+    a + (((b - a) * rest) >> 8)
 }
 
 pub fn cos(angle: i32) -> i32 {

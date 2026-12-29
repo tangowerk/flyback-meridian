@@ -267,7 +267,8 @@ impl World {
     fn move_things(&mut self, seed: &mut u32) {
         let n = self.now;
         let hunted = n.phase == PLAY && n.safe < 40;
-        let speed = thorn_speed(n.level);
+        // Too late they get faster and faster: no night lasts forever.
+        let speed = thorn_speed(n.level) + (-n.time / 12).clamp(0, 260);
         let [left, top, right, bottom] = FIELD;
         for i in 0..self.things.len() {
             let mut t = self.things[i];

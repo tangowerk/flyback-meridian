@@ -170,11 +170,13 @@ fn ring(c: &mut Canvas, ring: &Ring) {
         let mut b = ring.points[ring.points.len() - 1];
         for &a in &ring.points {
             if (a.y > at) != (b.y > at) {
-                ends.push((a.x + ((b.x - a.x) as i64 * (at - a.y) as i64 / (b.y - a.y) as i64) as i32) / PX);
+                // In order from the left; there are few.
+                let x = (a.x + ((b.x - a.x) as i64 * (at - a.y) as i64 / (b.y - a.y) as i64) as i32) / PX;
+                let place = ends.iter().position(|e| *e > x).unwrap_or(ends.len());
+                ends.insert(place, x);
             }
             b = a;
         }
-        ends.sort_unstable();
         let run = (24 - (y - bar).abs() * 2).max(0) * 7;
         let row = light * if y % 2 == 0 { 200 } else { 120 } / 256 + run;
         // A broken one has holes.

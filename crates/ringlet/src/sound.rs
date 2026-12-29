@@ -214,7 +214,7 @@ impl Sound {
             let peak = if v.wait > 1 { 0 } else { v.volume };
             let playing = v.wait <= 1;
             v.wait = (v.wait - 1).max(0);
-            let end = if playing { v.volume * v.fall >> 8 } else { v.last * 200 >> 8 };
+            let end = if playing { (v.volume * v.fall) >> 8 } else { (v.last * 200) >> 8 };
             if playing {
                 v.volume = end;
             }
@@ -224,8 +224,8 @@ impl Sound {
             // The same without sound: only then a copy without it is no other game.
             v.last = end;
             if playing {
-                v.pitch = (v.pitch * v.slide >> 8).min(1 << 20);
-                v.colour = v.colour * v.dull >> 8;
+                v.pitch = ((v.pitch * v.slide) >> 8).min(1 << 20);
+                v.colour = (v.colour * v.dull) >> 8;
             }
         }
         if rate == 0 {
@@ -263,8 +263,8 @@ impl Voice {
                 sin(self.phase.wrapping_add(moved) >> 16)
             };
             let s = wave * volume / ONE;
-            out[0] += s * left >> 8;
-            out[1] += s * right >> 8;
+            out[0] += (s * left) >> 8;
+            out[1] += (s * right) >> 8;
         }
     }
 }

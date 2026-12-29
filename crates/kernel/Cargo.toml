@@ -140,3 +140,6 @@ opt-level = "s"
 
 [profile.release.package.embedded-sdmmc]
 opt-level = "s"
+
+[profile.release.package.luneo-beam-ringlet]
+opt-level = "z"

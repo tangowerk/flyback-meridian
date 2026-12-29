@@ -217,8 +217,8 @@ impl Game {
             // Down is a quarter turn from the right.
             let want = match (x, y) {
                 (0, 0) => None,
-                (1, y) => Some(y * 0x2000 & 0xFFFF),
-                (0, y) => Some(y * 0x4000 & 0xFFFF),
+                (1, y) => Some((y * 0x2000) & 0xFFFF),
+                (0, y) => Some((y * 0x4000) & 0xFFFF),
                 (_, y) => Some(0x8000 - y * 0x2000),
             };
             (want, new & FIRE != 0)

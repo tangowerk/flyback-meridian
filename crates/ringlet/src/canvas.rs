@@ -15,7 +15,7 @@ pub const WHITE: u32 = 0xFF_FFFF;
 /// `n` of 256 of a colour.
 pub fn part(colour: u32, n: i32) -> u32 {
     let n = n.clamp(0, 256) as u32;
-    ((colour & 0xFF_00FF) * n >> 8 & 0xFF_00FF) | ((colour & 0x00_FF00) * n >> 8 & 0x00_FF00)
+    (((colour & 0xFF_00FF) * n) >> 8 & 0xFF_00FF) | (((colour & 0x00_FF00) * n) >> 8 & 0x00_FF00)
 }
 
 /// Each colour up to full and no further.
@@ -48,11 +48,11 @@ pub fn hue(h: i32) -> u32 {
 }
 
 /// Square roots for places in 1/16 of a pixel: of 32 * i.
-static ROOT: [u16; 1801] = {
+static ROOT: [u8; 1801] = {
     let mut t = [0; 1801];
     let mut i = 0;
     while i < t.len() {
-        t[i] = (i as u32 * 32 + 16).isqrt() as u16;
+        t[i] = (i as u32 * 32 + 16).isqrt() as u8;
         i += 1;
     }
     t
@@ -111,8 +111,8 @@ impl Canvas {
         self.around(x, y, radius, |p, dx, dy| {
             let d = (dx * dx + dy * dy) as u32;
             if d < all {
-                let left = 256 - (d * by >> 20) as i32;
-                *p = plus(*p, part(colour, left * left >> 8));
+                let left = 256 - ((d * by) >> 20) as i32;
+                *p = plus(*p, part(colour, (left * left) >> 8));
             }
         });
     }
@@ -201,5 +201,11 @@ impl Canvas {
     /// Around `x`.
     pub fn centred(&mut self, text: &str, x: i32, y: i32, size: i32, top: u32, bottom: u32) {
         self.text(text, x - text.len() as i32 * if size == 1 { 4 } else { 8 }, y, size, top, bottom);
+    }
+}
+
+impl Default for Canvas {
+    fn default() -> Self {
+        Self::new()
     }
 }
