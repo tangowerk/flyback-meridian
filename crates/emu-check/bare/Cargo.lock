@@ -45,8 +45,12 @@ dependencies = [
  "badline-core",
  "luneo-beam-a500",
  "luneo-beam-home",
+ "luneo-beam-pictures",
+ "luneo-beam-proto",
  "luneo-beam-ringlet",
  "luneo-beam-systems",
+ "luneo-beam-term",
+ "luneo-beam-tune",
  "lz4_flex",
 ]
 
@@ -58,6 +62,8 @@ dependencies = [
  "luneo-beam-a500",
  "luneo-beam-emu",
  "luneo-beam-home",
+ "luneo-beam-systems",
+ "luneo-beam-tune",
 ]
 
 [[package]]
@@ -73,11 +79,31 @@ name = "luneo-beam-home"
 version = "0.1.0"
 
 [[package]]
+name = "luneo-beam-pictures"
+version = "0.1.0"
+
+[[package]]
+name = "luneo-beam-proto"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-ringlet"
 version = "0.1.0"
 
 [[package]]
 name = "luneo-beam-systems"
+version = "0.1.0"
+
+[[package]]
+name = "luneo-beam-term"
+version = "0.1.0"
+dependencies = [
+ "luneo-beam-home",
+ "luneo-beam-proto",
+]
+
+[[package]]
+name = "luneo-beam-tune"
 version = "0.1.0"
 
 [[package]]
