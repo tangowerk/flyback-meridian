@@ -242,14 +242,19 @@ impl Image {
                 let count = self.dirty.0.len().min(BATCH);
                 self.job = Some(Job { sectors: self.dirty.0.drain(..count).collect(), logged: log.is_none(), done: 0 });
                 self.check_job();
-            } else if let Some(back) = &self.back {
+            } else if let Some(back) = &mut self.back {
                 if back.at < back.to {
                     return;
                 }
-                self.back = None;
-                if let Some(log) = log {
-                    (log.back, log.stale) = (None, true);
+                if !back.checked {
+                    back.again();
+                    back.checked = true;
+                    return;
                 }
+                if let Some(log) = log {
+                    if back.full { log.renew() } else { (log.back, log.stale) = (None, true) }
+                }
+                self.back = None;
             } else if let Some(mut goal) = self.goal.take() {
                 match (log, goal.log) {
                     (Some(log), Some((seed, end))) if goal.begun || goal.size == self.size.unwrap_or(0) && log.fits(seed, end) => {
@@ -333,7 +338,9 @@ impl Image {
                 let job = self.job.as_ref()?;
                 let sectors = job.sectors.iter().map(|(n, s)| (*n, s.old.as_deref().unwrap_or(&[0; SECTOR])));
                 let Some((at, data, _)) = log.record(sectors) else {
-                    self.give_up();
+                    // The disk has to get where it is going, or it would be a mixture. A power cut changes nothing in that.
+                    self.back.iter_mut().for_each(|back| back.full = true);
+                    self.job.iter_mut().for_each(|job| job.logged = true);
                     return self.wants();
                 };
                 Wish::Write { file: own(), from: log.place(at).0, data }
@@ -355,16 +362,13 @@ impl Image {
         Some(wish)
     }
 
-    /// The way back is lost: the disk stays as it is.
+    /// The way back can't be read: the disk stays as it is.
     fn give_up(&mut self) {
         if let Journal::Open(log) = &mut self.journal {
             log.renew();
         }
         self.back = None;
         self.lost |= self.goal.take().is_some();
-        if let Some(job) = &mut self.job {
-            (job.logged, job.done) = (false, 0);
-        }
     }
 
     pub fn told(&mut self, answer: &Told) {
@@ -381,6 +385,10 @@ impl Image {
                 let Journal::There { size, whose, seed } = self.journal else { return };
                 self.journal = Log::open(data, size, whose, seed).map_or(Journal::None, |log| {
                     self.back = log.back.map(|back| Back::new(back, self.size.unwrap_or(0) / SECTOR as u64));
+                    // The power went on the way to this very state.
+                    if let (Some(goal), Some((from, _))) = (&mut self.goal, log.back) {
+                        goal.begun = goal.log == Some((log.seed, from)) && self.size == Some(goal.size);
+                    }
                     Journal::Open(log)
                 });
             }
@@ -409,6 +417,7 @@ impl Image {
             (Step::Back, Told::Read(data)) => {
                 let (Journal::Open(log), Some(back)) = (&self.journal, &mut self.back) else { return };
                 match back.read(log, data) {
+                    Some(_) if !back.checked => {}
                     Some(sectors) => sectors.into_iter().for_each(|(n, new)| self.dirty.insert(n, Sector { new, old: None })),
                     None => self.give_up(),
                 }
@@ -536,6 +545,7 @@ mod tests {
         image: Vec<u8>,
         journal: Vec<u8>,
         seed: u64,
+        whose: u64,
         /// Blocks until the power goes.
         left: usize,
     }
@@ -549,7 +559,7 @@ mod tests {
                 Wish::Names => Told::Names(vec![("a.hdf".into(), self.image.len() as u64)]),
                 Wish::Journal => {
                     self.seed += 1;
-                    Told::Journal { size: self.journal.len() as u64, whose: 7, seed: self.seed }
+                    Told::Journal { size: self.journal.len() as u64, whose: self.whose, seed: self.seed }
                 }
                 Wish::Read { file, from, len } => part(if file == JOURNAL { &self.journal } else { &self.image }, from, len),
                 Wish::Write { file, from, data } => {
@@ -593,7 +603,7 @@ mod tests {
         let (mut back, mut refused, mut cuts, mut half) = (0, 0, 0, 0);
         for round in 0..60 {
             let mut r = Random(round);
-            let mut card = Card { image: vec![1; SECTORS * SECTOR], journal: vec![3; (1 + 16 * 512 + r.below(3000)) * SECTOR], seed: 0, left: usize::MAX };
+            let mut card = Card { image: vec![1; SECTORS * SECTOR], journal: vec![3; (1 + 16 * 512 + r.below(3000)) * SECTOR], seed: 0, whose: 7, left: usize::MAX };
             let mut image = Image::new("x/a.hdf");
             assert!(card.drain(&mut image));
             let mut disk = card.image.clone();
@@ -667,5 +677,99 @@ mod tests {
             }
         }
         assert!(back > 100 && refused > 50 && cuts > 500 && half > 300, "{back} {refused} {cuts} {half}");
+    }
+
+    fn a_card(whose: u64, ring: usize) -> (Card, Image) {
+        let mut card = Card { image: vec![b'0'; SECTORS * SECTOR], journal: vec![0; (1 + ring) * SECTOR], seed: whose << 32, whose, left: usize::MAX };
+        let mut image = Image::new("a.hdf");
+        assert!(card.drain(&mut image));
+        (card, image)
+    }
+
+    fn write(card: &mut Card, image: &mut Image, sector: usize, count: usize, value: u8) {
+        let asked = Asked::Write { from: (sector * SECTOR) as u64, data: vec![value; count * SECTOR] };
+        while image.serve(&asked).is_none() {
+            assert!(card.serve(image));
+        }
+        assert!(card.drain(image));
+    }
+
+    /// Even if two disks get the same file for their journals, none of them ever gets the other one's sectors, nor a part of its own.
+    #[test]
+    fn a_strange_journal_changes_nothing() {
+        let (mut back, mut kept) = (0, 0);
+        for before in 0..6 {
+            for between in 0..6 {
+                for len in [1, 5, 500] {
+                    let ((mut a, mut one), (mut b, mut two)) = (a_card(1, 16 * 512), a_card(2, 16 * 512));
+                    let (state, then) = (saved(&one), a.image.clone());
+                    (0..before).for_each(|n| write(&mut a, &mut one, 100 * n, 1, b'a'));
+                    let now = a.image.clone();
+                    core::mem::swap(&mut a.journal, &mut b.journal);
+                    (0..between).for_each(|n| write(&mut b, &mut two, 200 + 100 * n, len, b'b'));
+                    core::mem::swap(&mut a.journal, &mut b.journal);
+                    let mut one = one.restored(&mut Reader(&state)).unwrap();
+                    assert!(a.drain(&mut one));
+                    let lost = one.is_lost();
+                    assert!(a.image == if lost { &now[..] } else { &then[..] }, "{before} {between} {len}");
+                    (back, kept) = (back + !lost as u32, kept + lost as u32);
+                    // Started again, with the other one's journal.
+                    core::mem::swap(&mut a.journal, &mut b.journal);
+                    let before = a.image.clone();
+                    let mut one = Image::new("a.hdf").restored(&mut Reader(&state)).unwrap();
+                    assert!(a.drain(&mut one) && a.image == before);
+                }
+            }
+        }
+        assert!(back > 10 && kept > 10, "{back} {kept}");
+    }
+
+    /// All of the way back is read before the first sector is written.
+    #[test]
+    fn damage_far_back_changes_nothing() {
+        let (mut card, mut image) = a_card(1, 16 * 512);
+        let state = saved(&image);
+        (0..5).for_each(|n| write(&mut card, &mut image, 500 * n, 500, b'a'));
+        let now = card.image.clone();
+        let Journal::Open(log) = &image.journal else { panic!() };
+        let end = log.end as usize;
+        for block in [0, 3, 700, 1500, end - 1] {
+            card.journal[(1 + block) * SECTOR + 100] ^= 1;
+            let mut back = image.restored(&mut Reader(&state)).unwrap();
+            assert!(card.drain(&mut back) && back.is_lost() && card.image == now, "{block}");
+            card.journal[(1 + block) * SECTOR + 100] ^= 1;
+            // As it was, with its first block.
+            card.journal[..SECTOR].copy_from_slice(&log.first_block());
+        }
+        let mut back = image.restored(&mut Reader(&state)).unwrap();
+        assert!(card.drain(&mut back) && !back.is_lost() && card.image.iter().all(|b| *b == b'0'));
+    }
+
+    /// However often the power goes on the way back: it ends where it was to end, also if the journal has no more room for it.
+    #[test]
+    fn the_way_back_has_an_end() {
+        let mut full = 0;
+        for left in (300..1300).step_by(37) {
+            let (mut card, mut image) = a_card(1, 16 * 512);
+            let state = saved(&image);
+            (0..5).for_each(|n| write(&mut card, &mut image, 500 * n, 500, b'a' + n as u8));
+            let mut image = image.restored(&mut Reader(&state)).unwrap();
+            for _ in 0..40 {
+                card.left = left;
+                if card.drain(&mut image) {
+                    break;
+                }
+                full += image.back.as_ref().is_some_and(|b| b.full) as u32;
+                image = Image::new("a.hdf").restored(&mut Reader(&state)).unwrap();
+            }
+            card.left = usize::MAX;
+            assert!(card.drain(&mut image) && !image.is_lost() && card.image.iter().all(|b| *b == b'0'), "{left}");
+            // It goes on like any other.
+            let state = saved(&image);
+            write(&mut card, &mut image, 7, 100, b'x');
+            let mut image = image.restored(&mut Reader(&state)).unwrap();
+            assert!(card.drain(&mut image) && !image.is_lost() && card.image.iter().all(|b| *b == b'0'), "{left}");
+        }
+        assert!(full > 0);
     }
 }

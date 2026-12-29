@@ -608,7 +608,19 @@ impl Shelf {
     pub fn tree<T>(&mut self, user: User, mut ask: impl FnMut(&mut Tree) -> luneo_beam_files::Answer<T, sd::Error>) -> Answer<T> {
         let now = time::micros();
         // One at a time has the card.
-        if !self.saves.is_empty() || user != self.user.0 && now < self.user.1 + LEFT_US && self.tree.as_ref().is_some_and(|t| t.is_busy()) {
+        let others = user != self.user.0;
+        if !self.saves.is_empty() || others && now < self.user.1 + LEFT_US && self.tree.as_ref().is_some_and(|t| t.is_in_use()) {
+            return Poll::Pending;
+        }
+        // Whoever has begun to change something is only late, if a turn took long. Half of it would be clusters that nobody has.
+        if others && self.tree_of == (sd::starts(), self.others) && let Some(tree) = self.tree.as_mut().filter(|t| t.is_changing()) {
+            while tree.is_changing() && time::micros() < now + PIECE_US {
+                tree.go_on();
+            }
+            if !tree.is_changing() {
+                // The answer waits for as long again.
+                self.user.1 = time::micros();
+            }
             return Poll::Pending;
         }
         self.user = (user, now);

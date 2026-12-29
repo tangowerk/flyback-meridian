@@ -2,6 +2,7 @@
 //! are here, so a state finds the disk of its time again ([`Log::fits`]).
 //!
 //! The first block says how far it goes, and whether the disk is on its way back. Records follow: a list of sectors, and what was in them.
+//! Every record has the number of its journal: what is left of another one in the same file is never taken for one's own.
 //! Places count on for ever, a record begins at a new round if it doesn't fit before the end.
 
 use alloc::{vec, vec::Vec};
@@ -16,9 +17,9 @@ pub const BATCH: usize = 500;
 const LONGEST: u64 = (MOST / SECTOR) as u64;
 /// With less there is no use in it.
 const SMALLEST: u64 = 16 * LONGEST;
-const HEAD: &[u8; 8] = b"LBHDLOG1";
-const RECORD: &[u8; 8] = b"LBHDREC1";
-const LIST: usize = 40;
+const HEAD: &[u8; 8] = b"LBHDLOG2";
+const RECORD: &[u8; 8] = b"LBHDREC2";
+const LIST: usize = 48;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Log {
@@ -98,17 +99,18 @@ impl Log {
         at.next_multiple_of(self.ring)
     }
 
-    /// The next record, its place, and where the journal ends with it. `None`: it would lie over what the way back needs.
+    /// The next record, its place, and where the journal ends with it. `None`: it might lie over what the way back needs. Then no other one fits
+    /// either, however short: nothing is left out in the middle.
     pub fn record<'a>(&self, sectors: impl ExactSizeIterator<Item = (u32, &'a [u8])>) -> Option<(u64, Vec<u8>, u64)> {
         let len = list_len(sectors.len()) + sectors.len() * SECTOR;
         let at = if self.place(self.end).1 < len { self.next_round(self.end) } else { self.end };
         let end = at + (len / SECTOR) as u64;
-        if self.back.is_some_and(|(from, _)| end - from > self.ring) {
+        if self.back.is_some_and(|(from, _)| self.end + 2 * LONGEST - from > self.ring) {
             return None;
         }
         let mut out = Vec::with_capacity(len);
         out.extend_from_slice(RECORD);
-        [at, self.end, 0, sectors.len() as u64].iter().for_each(|n| out.extend(n.to_le_bytes()));
+        [at, self.end, 0, sectors.len() as u64, self.seed].iter().for_each(|n| out.extend(n.to_le_bytes()));
         out.resize(list_len(sectors.len()), 0);
         for (i, (n, data)) in sectors.enumerate() {
             out[LIST + 4 * i..][..4].copy_from_slice(&n.to_le_bytes());
@@ -128,12 +130,16 @@ pub struct Back {
     /// Where the record before ended.
     before: u64,
     seen: Vec<u64>,
+    /// All of it was read once and is as it was written: only then the first sector goes to the disk.
+    pub checked: bool,
+    /// The journal has no room for what is written over on the way: it can't be used after it.
+    pub full: bool,
 }
 
 impl Back {
     /// For a disk with so many sectors.
     pub fn new((from, to): (u64, u64), sectors: u64) -> Self {
-        Self { from, to, at: from, before: from, seen: vec![0; sectors.div_ceil(64) as usize] }
+        Self { from, to, at: from, before: from, seen: vec![0; sectors.div_ceil(64) as usize], checked: false, full: false }
     }
 
     pub fn again(&mut self) {
@@ -149,7 +155,7 @@ impl Back {
             if rest.is_empty() {
                 break;
             }
-            if !rest.starts_with(RECORD) || number(rest, 8) != self.at || number(rest, 16) != self.before {
+            if !rest.starts_with(RECORD) || number(rest, 8) != self.at || number(rest, 16) != self.before || number(rest, 40) != log.seed {
                 // It didn't fit here.
                 let next = log.next_round(self.at);
                 if next == self.at || next >= self.to {

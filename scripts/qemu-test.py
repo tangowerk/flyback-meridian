@@ -385,14 +385,15 @@ def card_file(name):
     return subprocess.run(["mtype", "-i", CARD_FILES, f"::{name}"], check=True, stdout=subprocess.PIPE).stdout
 
 
-def check_card(card=CARD):
+def check_card(card=CARD, cut=False):
+    """`cut`: the power went while something was written. Then clusters may be left that nobody has."""
     with tempfile.NamedTemporaryFile() as f:
         f.write(card.read_bytes()[1 << 20:])
         f.flush()
         r = subprocess.run(["fsck.fat", "-n", f.name], stdout=subprocess.PIPE, text=True)
         # embedded-sdmmc 0.10 counts one freed cluster too few when it empties a file: only a hint, nothing is lost.
         hint = ("Free cluster summary wrong", "  Auto-correcting.", "Leaving filesystem unchanged.")
-        rest = [line for line in r.stdout.splitlines()[1:-1] if line and not line.startswith(hint)]
+        rest = [line for line in r.stdout.splitlines()[1:-1] if line and not line.startswith(hint) and not (cut and re.fullmatch(r"Reclaimed \d+ unused clusters? \(\d+ bytes\)\.", line))]
         assert not rest, r.stdout
 
 
@@ -1526,11 +1527,20 @@ def harddisk(folder, step, qmp_path, wait, port):
     elif step == 1:
         assert wait("goes on"), "it begins anew"
         assert value("d5") >= 55
+        # The end comes while a state is being made, as every pause wants one: what is still to be written is written nevertheless.
+        for n in range(6):
+            until(value("d5") + 1)
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.sendto(b"LB-ASK freeze|", ("127.0.0.1", port))
+            time.sleep(0.004 * (n + 1))
+            ask("end|", 'Ok("done")')
+            ask("start|/games/amiga/hard/Work.hdf", 'Ok("done")')
+            assert wait("game in ", n + 2, timeout=20) and wait("goes on", n + 2), "it begins anew"
         right_at_the_end()
         leave()
         # The first state again, long after.
         ask("start|/games/amiga/hard/Work.hdf", 'Ok("done")')
-        assert wait("game in ", 2, timeout=20), "no game"
+        assert wait("game in ", 8, timeout=20), "no game"
         assert value("d5") == folder.rounds
         press("m3", "@0.3", "o")
         end = time.monotonic() + 60
@@ -1540,6 +1550,15 @@ def harddisk(folder, step, qmp_path, wait, port):
         # The power goes.
     elif step == 2:
         right_at_the_end()
+        leave()
+        # Another image with the same name has a journal and states of its own.
+        ask("start|/games/amiga/soft/Work.hdf", 'Ok("done")')
+        until(20)
+        leave()
+        ask("start|/games/amiga/hard/Work.hdf", 'Ok("done")')
+        assert wait("game in ", 3, timeout=20), "no game"
+        assert value("d5") == folder.rounds, "its state is gone"
+        assert (value("d3"), value("d4")) == (0, folder.sum)
         leave()
     else:
         # Open behind another one, and in front again.
@@ -1552,15 +1571,27 @@ def harddisk(folder, step, qmp_path, wait, port):
         time.sleep(1)
         ask("start|/games/amiga/hard/Work.hdf", 'Ok("done")')
         until(20)
+        # Another image takes its place while it is behind another one: its machine must not write into that.
+        ask("start|/games/c64/Probe.prg", 'Ok("done")')
+        assert wait("Probe goes on", timeout=20), "no other game"
+        ask("replace|/games/amiga/soft/Work.hdf|/games/amiga/hard/Work.hdf", 'Ok("done")')
+        ask("opened|", "Ok(")
+        opened = re.findall(r'^WORLD opened\| = Ok\("(.*)"\)', wait.log().replace("\r", ""), re.M)[-1]
+        ask(f"bring|{next(o.split()[0] for o in opened.split(' | ') if 'Work' in o)}", "Ok(")
+        assert wait("begins anew: another file has taken the place"), "it goes on"
+        assert wait("game in ", 4, timeout=20), "no new game"
+        until(30)
         leave()
         # A disk as a drive hears it, larger than other files may be. The program on it writes to it.
+        begun = wait.log().count("game in ")
         ask("start|/games/amiga/Heard.scp", 'Ok("done")')
-        assert wait("14680064 bytes from the card", timeout=30) and wait("game in ", 2, timeout=20), "no disk of flux"
+        assert wait("14680064 bytes from the card", timeout=30) and wait("game in ", begun + 1, timeout=20), "no disk of flux"
         time.sleep(10)
         leave()
+        on = wait.log().count(", goes on")
         ask("start|/games/amiga/Heard.scp", 'Ok("done")')
         changed = wait.log().count("with changes on its disk")
-        assert wait("14680064 bytes from the card", 2, timeout=30) and wait(", goes on", 2, timeout=20), "it doesn't go on"
+        assert wait("14680064 bytes from the card", 2, timeout=30) and wait(", goes on", on + 1, timeout=20), "it doesn't go on"
         ask("reset|", 'Ok("done")')
         assert wait("with changes on its disk", changed + 1, timeout=30), "what it wrote is lost"
         leave()
@@ -1570,6 +1601,10 @@ def harddisk(folder, step, qmp_path, wait, port):
         while not (answered("entry|/new.adf", "Ok", timeout=1) and answered("room|/", "Ok", timeout=1) and answered("entry|/new.hdf", 'Ok("Entry { name: \\"new.hdf\\", kind: Game, size: 1048576', timeout=1)):
             assert time.monotonic() < end, "no empty disks"
         quiet(answered)
+    if step > 1:
+        # Only step 1 ends with a power cut: here nothing may be lost.
+        press("=4c+e0+e2")
+        assert wait("card: all written"), "not all written"
 
 
 HARD_CARD = ROOT / "target/test-hard-card.img"
@@ -1583,17 +1618,19 @@ def test_harddisk():
         made = subprocess.run([ROOT / "target/release/examples/harddisk", tmp], check=True, stdout=subprocess.PIPE, text=True).stdout.split()
         folder = types.SimpleNamespace(sum=int(made[0], 16), rounds=int(made[1], 16))
         image = lambda *words: subprocess.run([words[0], "-i", f"{HARD_CARD}@@1048576", *words[1:]], check=True)
-        image("mmd", "::games/amiga", "::games/amiga/hard", "::roms/amiga")
+        image("mmd", "::games/amiga", "::games/amiga/hard", "::games/amiga/soft", "::roms/amiga")
         image("mcopy", tmp / "free.rom", "::roms/amiga/")
         image("mcopy", tmp / "user.adf", "::games/amiga/hard/User.adf")
         image("mcopy", tmp / "work.hdf", "::games/amiga/hard/Work.hdf")
         image("mcopy", tmp / "heard.scp", "::games/amiga/Heard.scp")
+        image("mcopy", tmp / "user.adf", "::games/amiga/soft/User.adf")
+        image("mcopy", tmp / "work.hdf", "::games/amiga/soft/Work.hdf")
         extra = ("-drive", f"if=sd,format=raw,file={HARD_CARD}")
         for step in range(4):
             log = run(f"harddisk {step}", "systems", "ready", functools.partial(harddisk, folder, step), extra)
-            for bad in ("PANIC", "EXCEPTION", "crashed", "not written", "not loaded", "never came back", "took too long", "Failed", "can't be used"):
+            for bad in ("PANIC", "EXCEPTION", "crashed", "not written", "not loaded", "never came back", "took too long", "Failed", "can't be used", "as the game left it"):
                 assert bad not in log, bad
-            check_card(HARD_CARD)
+            check_card(HARD_CARD, cut=step == 1)
             if step == 2:
                 image("mcopy", "-n", "-o", "::games/amiga/hard/Work.hdf", tmp / "now.hdf")
                 assert (tmp / "now.hdf").read_bytes() == (tmp / "after.hdf").read_bytes(), "something else is on the hard disk"
