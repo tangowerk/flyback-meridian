@@ -315,6 +315,22 @@ fn a_game_loads_while_the_list_is_read() {
     assert_eq!(titles(&l).join("\n"), all);
 }
 
+/// Every write to the card makes a new `Files`.
+#[test]
+fn a_game_loads_while_others_write() {
+    let (mut l, mut files) = (library(), Files::new(Maker::card(true, 1, items())).unwrap());
+    read(&mut l, &mut files);
+    let stored = l.disks(id(&l, "Muede Baeren")).next().unwrap().stored;
+    let (mut loading, mut buffer, mut steps) = (Load::new(stored), vec![0; stored.size as usize], 0);
+    while !loading.step(&mut files, &mut buffer).unwrap() {
+        steps += 1;
+        if steps % 7 == 0 {
+            files = Files::new(Maker::card(true, 1, items())).unwrap();
+        }
+    }
+    assert!(buffer == bytes(174_848, 3) && steps < 400);
+}
+
 #[test]
 fn nothing_there() {
     let mut l = library();

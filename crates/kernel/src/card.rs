@@ -577,7 +577,8 @@ impl Shelf {
             self.rooms.clear();
             self.states = self.states.wrapping_add(1);
         }
-        self.old |= ["games", "roms"].iter().any(|f| folder.eq_ignore_ascii_case(f));
+        // Whoever is just reading the list has lost the folder.
+        self.old |= self.library.state() == State::Reading || ["games", "roms"].iter().any(|f| folder.eq_ignore_ascii_case(f));
     }
 
     /// The same after something that nobody remembers.
