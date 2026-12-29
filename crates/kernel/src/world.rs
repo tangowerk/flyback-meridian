@@ -2,10 +2,10 @@
 //!
 //! `Beam` stays, `Turn` borrows for one turn of the main loop what the answers need, and is the `World`.
 
-use crate::{audio::Audio, card::{Shelf, User}, date, heap::Own, play::Play, println, time};
+use crate::{audio::Audio, card::{Shelf, User}, date, play::Play, println, time};
 use alloc::{format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::task::{Poll, ready};
-use luneo_beam_emu::{Inside, System};
+use luneo_beam_emu::{answer::Answer as Answered, Inside, System};
 use luneo_beam_gpu::Effect;
 use luneo_beam_home::{Answer, Choice, Disks, Door, Entry, Fault, Guest, Kind, Net, Open, Picture, Setting, World, Zone};
 use luneo_beam_menu::{Age, Menu};
@@ -295,7 +295,7 @@ impl Turn<'_> {
     }
 
     /// Something in the machine, which can read nothing here: what `ask` needs must be its own. Without one there is nothing but the states.
-    fn inside<T: Own + 'static>(&mut self, whose: Whose, ask: impl Fn(&mut dyn Inside) -> Answer<T> + Clone + 'static) -> Answer<T> {
+    fn inside<T: Answered + 'static>(&mut self, whose: Whose, ask: impl Fn(&mut dyn Inside) -> Answer<T> + Clone + 'static) -> Answer<T> {
         match whose.id {
             Some(id) => self.play.inside(id, ask),
             None => Poll::Ready(Err(Fault::NoGuest)),
@@ -303,7 +303,7 @@ impl Turn<'_> {
     }
 
     /// The same for something that changes the machine.
-    fn alter<T: Own + 'static>(&mut self, whose: Whose, ask: impl Fn(&mut dyn Inside) -> Answer<T> + Clone + 'static) -> Answer<T> {
+    fn alter<T: Answered + 'static>(&mut self, whose: Whose, ask: impl Fn(&mut dyn Inside) -> Answer<T> + Clone + 'static) -> Answer<T> {
         whose.id.into_iter().for_each(|id| self.play.alter(id));
         self.inside(whose, ask)
     }

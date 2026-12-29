@@ -12,13 +12,13 @@
 //! The firmware lets each wait for an address at its `slot`, and before another kernel starts they go back to such a loop.
 
 use crate::{gic, heap, mmu, println, time};
-use alloc::string::{String, ToString};
+use alloc::{string::{String, ToString}, vec::Vec};
 use core::arch::{asm, global_asm};
 use core::cell::UnsafeCell;
 use core::fmt::Write;
 use core::ptr::{addr_of, read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
-use luneo_beam_emu::{Alone, Crew, Job};
+use luneo_beam_emu::{Alone, Crew, Job, answer::{Answer, Bytes}};
 use luneo_beam_menu::Text;
 
 pub const CORES: usize = 4;
@@ -65,7 +65,7 @@ static LAST_WORDS: [LastWords; CORES] = [const { LastWords(UnsafeCell::new(Text:
 unsafe extern "C" {
     static second_start: u8;
     fn second_again() -> !;
-    fn enter_guest(a: *const (), b: *const (), work: Guest, stack: usize, who: usize) -> *const ();
+    fn enter_guest(a: *const (), b: *const (), work: Guest, stack: usize, who: usize);
     static parking_start: u8;
     static parking_end: u8;
 }
@@ -151,6 +151,10 @@ pub fn start() -> bool {
     }
     mmu::clean(addr_of!(second_map) as usize, size_of::<Map>());
     gic::init();
+    for stack in (1..CORES).map(mmu::guest_stack) {
+        // SAFETY: RAM for this, and no core has begun. Whatever was there before, see `clear_stacks`.
+        unsafe { core::ptr::write_bytes(stack.start as *mut u8, 0, stack.len()) };
+    }
     static SEEN: [AtomicUsize; CORES] = [const { AtomicUsize::new(0) }; CORES];
     let all = [1, 2, 3].map(|core| {
         set_slot(core, addr_of!(second_start) as usize);
@@ -213,6 +217,13 @@ static FAILED: AtomicBool = AtomicBool::new(false);
 /// The core whose last words are the reason, or 0: it took too long.
 static REASON: AtomicUsize = AtomicUsize::new(0);
 
+/// Who has core 1 while a guest's work is done: the guest, the kernel that fetches its answer, or core 0 that is about to stop it. In the middle
+/// of fetching it isn't stopped, or what was copied so far would be lost; that never takes long, all of it has limits.
+static TURN: AtomicUsize = AtomicUsize::new(GUESTS);
+const GUESTS: usize = 0;
+const FETCHES: usize = 1;
+const STOPS: usize = 2;
+
 /// Longer than anything a guest does in one go, also in QEMU on a slow computer.
 const PATIENCE_US: u64 = 5_000_000;
 /// For an answer that core 0 waits for: sound and network stand still meanwhile.
@@ -246,15 +257,17 @@ fn give_guest(work: fn(), patience: u64) {
     assert!(works() && !busy() && !has_failed());
     DEADLINE.store(time::micros() + patience, Ordering::Relaxed);
     GUEST.store(true, Ordering::Relaxed);
+    TURN.store(GUESTS, Ordering::Relaxed);
     give(1, work);
 }
 
 /// Lets the guest in this room answer something at once, on core 1, which must not be busy with a guest. `None`: it has crashed. `work` is
-/// copied to where the guest can read it: nothing in it may refer to the kernel's memory. `take` fetches what the kernel wants of the answer.
-pub fn ask<F, T, K>(room: usize, work: F, take: impl FnOnce(&T) -> K) -> Option<K>
+/// copied to where the guest can read it: nothing in it may refer to the kernel's memory. `take` makes of the answer what the kernel wants;
+/// `None`: no such answer can be, which is a crash, too.
+pub fn ask<F, T, K>(room: usize, work: F, take: impl FnOnce(Bytes) -> Option<K>) -> Option<K>
 where
     F: Fn() -> T + Clone + 'static,
-    T: 'static,
+    T: Answer + 'static,
 {
     struct Call<F, G, K> {
         room: usize,
@@ -263,14 +276,14 @@ where
         answer: Option<K>,
     }
     static CALL: AtomicPtr<()> = AtomicPtr::new(core::ptr::null_mut());
-    fn answer<F: Fn() -> T + Clone + 'static, T: 'static, G: FnOnce(&T) -> K, K>() {
+    fn answer<F: Fn() -> T + Clone + 'static, T: Answer + 'static, G: FnOnce(Bytes) -> Option<K>, K>() {
         // SAFETY: `ask` leaves it to this core until it isn't busy any more.
         let call = unsafe { &mut *CALL.load(Ordering::Relaxed).cast::<Call<F, G, K>>() };
         if let Some(take) = call.take.take() {
-            call.answer = Some(visit(call.room, false, || call.work.clone(), |work| work(), take));
+            call.answer = Some(visit(call.room, false, || call.work.clone(), |work, out| work().put(out), take));
         }
     }
-    fn of<F: Fn() -> T + Clone + 'static, T: 'static, G: FnOnce(&T) -> K, K>(_: &Call<F, G, K>) -> fn() {
+    fn of<F: Fn() -> T + Clone + 'static, T: Answer + 'static, G: FnOnce(Bytes) -> Option<K>, K>(_: &Call<F, G, K>) -> fn() {
         answer::<F, T, G, K>
     }
     if has_failed() {
@@ -306,22 +319,27 @@ pub fn is_visited(address: usize, len: usize) -> bool {
 }
 
 /// Core 1 becomes the guest in this room for a while. `give` makes what the guest is told, all of it on the tray; `work` is the guest and
-/// must not touch anything but this, its room and its stack; `take` is the kernel again and fetches what it wants of the answer, by copies
-/// only. `crew`: cores 2 and 3 go there, too, and wait for jobs.
-pub fn visit<A: 'static, R: 'static, K>(room: usize, crew: bool, give_it: impl FnOnce() -> A, work: fn(&A) -> R, take: impl FnOnce(&R) -> K) -> K {
-    extern "C" fn guest<A: 'static, R: 'static>(told: *const (), work: *const ()) -> *const () {
-        heap::forget_answer();
-        // SAFETY: `visit` has made them of these types.
-        let answer = unsafe { core::mem::transmute::<*const (), fn(&A) -> R>(work)(&*told.cast()) };
-        heap::leave(answer).cast()
+/// must not touch anything but this, its room and its stack; `take` is the kernel again and makes values of the bytes that it has answered.
+/// `None`: they make no sense, and the guest is ended. `crew`: cores 2 and 3 go there, too, and wait for jobs.
+pub fn visit<A: 'static, K>(room: usize, crew: bool, give_it: impl FnOnce() -> A, work: fn(&A, &mut Vec<u8>), take: impl FnOnce(Bytes) -> Option<K>) -> K {
+    extern "C" fn guest<A: 'static>(told: *const (), work: *const ()) {
+        if let Some(sheet) = heap::sheet() {
+            // SAFETY: `visit` has made them of these types.
+            unsafe { core::mem::transmute::<*const (), fn(&A, &mut Vec<u8>)>(work)(&*told.cast(), sheet) };
+            #[cfg(feature = "probe")]
+            crate::play::spoil(sheet);
+            heap::leave(sheet);
+        }
     }
     let told = heap::fill_tray(give_it);
-    VISITED.store(room, Ordering::Relaxed);
+    if VISITED.swap(room, Ordering::Relaxed) != room {
+        clear_stacks();
+    }
     let calls = &heap::Room::of(room).calls;
     let helping = 2..2 + if crew { helpers() } else { 0 };
     calls.begin(1 + helping.len());
     helping.clone().for_each(|core| give(core, help));
-    let answer = enter(room, guest::<A, R>, told.cast(), work as *const ());
+    enter(room, guest::<A>, told.cast(), work as *const ());
     helping.clone().for_each(|core| calls.ring(core, OVER));
     for core in helping {
         while WORK[core].load(Ordering::Acquire) != IDLE {
@@ -329,45 +347,65 @@ pub fn visit<A: 'static, R: 'static, K>(room: usize, crew: bool, give_it: impl F
         }
     }
     heap::empty_tray();
-    // SAFETY: `guest` has left an R, or whatever it has made of it since.
-    take(unsafe { heap::left(answer.cast::<R>()) })
+    if TURN.compare_exchange(GUESTS, FETCHES, Ordering::AcqRel, Ordering::Acquire) == Err(STOPS) {
+        loop {
+            core::hint::spin_loop();
+        }
+    }
+    let Some(taken) = take(Bytes::new(heap::answer(room))) else { panic!("its answer makes no sense") };
+    taken
+}
+
+/// The next guest shall not read what this one had on its stacks. On core 1, while the others don't work for a guest. They are full of zeros from
+/// the start on, so it ends where a whole piece still is.
+pub fn clear_stacks() {
+    const PIECE: usize = 64 << 10;
+    for core in 1..CORES {
+        let stack = mmu::guest_stack(core);
+        // SAFETY: RAM for this, and nobody is there.
+        let all = unsafe { core::slice::from_raw_parts_mut(stack.start as *mut u64, stack.len() / 8) };
+        for piece in all.rchunks_mut(PIECE / 8) {
+            if piece.iter().fold(0, |all, n| all | n) == 0 {
+                break;
+            }
+            piece.fill(0);
+        }
+    }
 }
 
 /// Cores 2 and 3 go to the guest that core 1 is with.
 fn help() {
-    extern "C" fn guest(_: *const (), _: *const ()) -> *const () {
+    extern "C" fn guest(_: *const (), _: *const ()) {
         if let Some(calls) = calls() {
             calls.answer();
         }
-        core::ptr::null()
     }
     enter(VISITED.load(Ordering::Relaxed), guest, core::ptr::null(), core::ptr::null());
 }
 
-type Guest = extern "C" fn(*const (), *const ()) -> *const ();
+type Guest = extern "C" fn(*const (), *const ());
 
 /// Feature `unguarded`: guests have all the rights of the kernel, otherwise everything is the same. To compare.
 const GUARDED: bool = !cfg!(feature = "unguarded");
 
 /// Does `work` as the guest in this room.
-fn enter(room: usize, work: Guest, a: *const (), b: *const ()) -> *const () {
+fn enter(room: usize, work: Guest, a: *const (), b: *const ()) {
     let me = current();
     let who = heap::start(room) | VISITING | me;
     if GUARDED {
         mmu::enter(Some(room));
         // SAFETY: from here on `work` can't do anything to the kernel. It returns at most once, or this core is stopped and begins anew.
-        let answer = unsafe { enter_guest(a, b, work, mmu::guest_stack(me).end, who) };
+        unsafe { enter_guest(a, b, work, mmu::guest_stack(me).end, who) };
         mmu::enter(None);
-        return answer;
+        return;
     }
     let set = |who: usize| {
         // SAFETY: only says who this core is.
         unsafe { asm!("msr tpidrro_el0, {}", in(reg) who, options(nostack, preserves_flags)) };
     };
     set(who);
-    let answer = work(a, b);
+    work(a, b);
     set(me);
-    answer
 }
 
 pub fn has_crashed(core: usize) -> bool {
@@ -403,7 +441,7 @@ static ALONE: AtomicUsize = AtomicUsize::new(0);
 
 /// On core 1: many short pieces and a few long ones, as a machine may have them. In the first room, which nobody has yet.
 fn try_helpers() {
-    fn compute(crew: &dyn Crew) -> (u32, usize) {
+    fn compute(crew: &dyn Crew) -> (u64, u64) {
         let begin = time::micros();
         let mut sum = 0u32;
         for round in 0..20 {
@@ -413,11 +451,13 @@ fn try_helpers() {
             crew.work(&mut [a, b, c]);
             sum = parts.iter().fold(sum, |s, n| s.rotate_left(3) ^ n);
         }
-        (sum, (time::micros() - begin) as usize)
+        (sum as u64, time::micros() - begin)
     }
-    visit(0, true, || (), |_| (compute(&Alone), compute(&Helpers)), |(alone, together)| {
-        ALONE.store(alone.1, Ordering::Relaxed);
-        HELPED.store(if alone.0 == together.0 { together.1.max(1) } else { 0 }, Ordering::Relaxed);
+    visit(0, true, || (), |_, out| (compute(&Alone), compute(&Helpers)).put(out), |answer| {
+        let (alone, together) = answer.whole::<((u64, u64), (u64, u64))>()?;
+        ALONE.store(alone.1 as usize, Ordering::Relaxed);
+        HELPED.store(if alone.0 == together.0 { together.1.max(1) as usize } else { 0 }, Ordering::Relaxed);
+        Some(())
     });
 }
 
@@ -443,7 +483,7 @@ fn try_map() {
     mmu::enter(None);
     MAP_WRONG.store(wrong, Ordering::Relaxed);
     let begin = time::micros();
-    (0..1000).for_each(|_| visit(0, false, || (), |_| (), |_| ()));
+    (0..1000).for_each(|_| visit(0, false, || (), |_, _| (), |_| Some(())));
     ROUND_NS.store((time::micros() - begin) as usize, Ordering::Relaxed);
 }
 
@@ -573,8 +613,11 @@ impl Crew for Helpers {
 pub fn check() {
     let crashed = (1..CORES).find(|core| STATE[*core].load(Ordering::Acquire) == CRASHED);
     let guest = GUEST.load(Ordering::Relaxed);
-    if crashed.is_none() && !(guest && busy() && time::micros() > DEADLINE.load(Ordering::Relaxed)) {
-        return;
+    if crashed.is_none() {
+        let late = guest && busy() && time::micros() > DEADLINE.load(Ordering::Relaxed);
+        if !late || TURN.compare_exchange(GUESTS, STOPS, Ordering::AcqRel, Ordering::Acquire).is_err() {
+            return;
+        }
     }
     let done = if guest { stop_all() } else { Err("not a guest") };
     let done = done.and_then(|()| if heap::is_broken() { Err("in the kernel's memory") } else { begin_anew() });

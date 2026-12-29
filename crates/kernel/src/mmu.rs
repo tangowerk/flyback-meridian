@@ -117,11 +117,6 @@ pub fn name(address: usize) -> &'static str {
     }
 }
 
-/// Whether this is one of the program's own constants, which no guest can have made up or changed.
-pub fn is_constant(address: usize, len: usize) -> bool {
-    address >= addr_of!(__text_end) as usize && address.checked_add(len).is_some_and(|end| end <= addr_of!(__constants_end) as usize)
-}
-
 /// Makes the maps for guests, on core 0, with the MMU on and before any core uses one of them.
 pub fn make_rooms() {
     let (code, constants, start) = (addr_of!(__text_end) as usize, addr_of!(__constants_end) as usize, addr_of!(__image_start) as usize);

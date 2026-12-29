@@ -4,10 +4,11 @@
 //! before the vsync after it. The machine stays in its room, where core 0 never goes: it only gets copies of what comes out.
 
 use crate::v3d::{Gpu, Progress as Drawn};
-use crate::{audio::Audio, card::{Shelf, User}, cores, date, display::Display, heap::{self, Own as _}, mmu, osd::Keys, picture::Picture, println, roms, time};
+use crate::{audio::Audio, card::{Shelf, User}, cores, date, display::Display, heap, osd::Keys, picture::Picture, println, roms, time};
 use alloc::{boxed::Box, format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::cell::{Cell, RefCell, UnsafeCell};
 use core::task::{Poll, ready};
+use luneo_beam_emu::answer::{Answer as Answered, Facts, MOST_STATE, Report, put_slice};
 use luneo_beam_emu::{self as emu, DRIVES, Drives, Emulator, Input, Inside, JOURNAL, Progress, Roms, System, Told, Video, Wish};
 use luneo_beam_games::{GameId, Load, OneOf, State, Stored};
 use luneo_beam_gpu::{Look, plain};
@@ -80,12 +81,9 @@ struct Bench {
 #[derive(Default)]
 struct Desk {
     machine: Option<Emulator>,
-    now: Now,
     sound: Vec<Sample>,
-    video: Option<Video>,
     /// Pictures computed for the last task.
     count: u32,
-    state: Vec<u8>,
     wish: Option<Wish>,
     /// For an answer: until then it asks for nothing else.
     waits: bool,
@@ -193,6 +191,7 @@ impl Bench {
             self.now.drives.disks = start.disks.len();
             // SAFETY: the guest before is gone, and this one isn't there yet.
             unsafe { heap::scrub(self.room) };
+            cores::clear_stacks();
         }
         let task = || match &self.order {
             Order::Load(start) => Task::Load(start.copy()),
@@ -201,52 +200,61 @@ impl Bench {
             Order::Keep(..) => Task::Keep(1 - self.side),
             Order::Restore(state) => Task::Restore(state.clone()),
         };
-        let done = cores::visit(self.room, matches!(self.order, Order::Picture), task, Desk::work, |done| (done.own(), time::micros()));
-        // SAFETY: that is what `Desk::work` has there.
-        let Some(desk) = (unsafe { heap::root::<Desk>(self.room) }) else { return };
-        self.fetch(desk, done.0);
+        let done = cores::visit(self.room, matches!(self.order, Order::Picture), task, Desk::work, |mut answer| {
+            let begin = time::micros();
+            let report = Report::get(&mut answer)?;
+            let file = match &self.order {
+                Order::Keep(_, head) => {
+                    let (width, height) = report.video.map_or((0, 0), |v| (v.width, v.height));
+                    Some(pack(head, heap::drawn(self.room, 1 - self.side, width * height), width, answer.slice(MOST_STATE)?))
+                }
+                _ => None,
+            };
+            Some((begin, report, file))
+        });
+        let (begin, report, file) = done;
+        self.fetch(report, file);
         self.took = time::micros() - start;
-        self.fetched = time::micros() - done.1;
+        self.fetched = time::micros() - begin;
     }
 
-    fn fetch(&mut self, desk: &Desk, done: Result<bool, emu::Error>) {
+    /// Takes over what came of it, and a state as a file.
+    fn fetch(&mut self, report: Report, file: Option<Vec<u8>>) {
+        let Report { done, video, count, sound, wish, content, facts } = report;
+        self.video = video;
+        match &self.order {
+            Order::Keep(keep, _) => {
+                self.kept = file.map(|file| (*keep, file));
+                return;
+            }
+            Order::Picture | Order::Serve => {
+                (self.count, self.sound) = (count, sound);
+                (self.told, self.content) = (None, content);
+                if count > 0 {
+                    self.side = 1 - self.side;
+                }
+                self.wish = wish.or(self.wish.take());
+            }
+            // What it had asked for was for the machine as it was before. One that refuses the state still waits for it.
+            Order::Restore(_) if done.is_err() => {}
+            Order::Restore(_) => (self.wish, self.told) = (None, None),
+            Order::Load(_) => {}
+        }
         match (&self.order, done) {
             (Order::Load(_), Ok(resumed)) => (self.whole, self.resumed) = (true, resumed),
             (_, Err(e)) => self.error = Some(e),
             _ => {}
         }
-        self.video = desk.video;
-        // Core 0 divides by these, and counts on so many pixels.
-        const LARGEST_PICTURE: (usize, usize) = heap::LARGEST_PICTURE;
-        assert!(self.video.is_none_or(|v| (1..=LARGEST_PICTURE.0).contains(&v.width) && (1..=LARGEST_PICTURE.1).contains(&v.height) && v.clock > 0 && v.ticks > 0), "a picture that can't be");
-        match &self.order {
-            Order::Keep(keep, head) => {
-                let (width, height) = self.video.map_or((0, 0), |v| (v.width, v.height));
-                self.kept = Some((*keep, pack(head, heap::drawn(self.room, 1 - self.side, width * height), width, heap::check(&desk.state))));
-                return;
-            }
-            Order::Picture | Order::Serve => {
-                self.count = desk.count;
-                self.sound.extend_from_slice(heap::check(&desk.sound));
-                (self.told, self.content) = (None, desk.content);
-                if desk.count > 0 {
-                    self.side = 1 - self.side;
-                }
-                if desk.wish.is_some() {
-                    self.wish = desk.wish.own();
-                }
-            }
-            // What it had asked for was for the machine as it was before. One that refuses the state still waits for it.
-            Order::Restore(_) if self.error.is_some() => {}
-            Order::Restore(_) => (self.wish, self.told) = (None, None),
-            Order::Load(_) => {}
-        }
-        let Now { starting, failed, drives, has_disk, screen, over, file, options, set: _ } = &desk.now;
-        let drives = Drives { disks: self.now.drives.disks, count: drives.count.min(DRIVES), ..*drives };
-        assert!(screen.is_none_or(|s| mmu::is_constant(s.as_ptr() as usize, s.len())), "a mode that can't be");
-        let set = self.now.options.iter().zip(options).enumerate().fold(self.now.set, |set, (i, (old, new))| set | ((old.is_some() && old != new) as u8) << i);
-        self.now = Now { starting: *starting, failed: failed.own(), drives, has_disk: *has_disk, screen: *screen, over: *over, file: file.own(), options: *options, set };
+        let Facts { starting, failed, drives, inside, has_disk, screen, over, file, options } = facts;
+        let set = self.now.options.iter().zip(&options).enumerate().fold(self.now.set, |set, (i, (old, new))| set | ((old.is_some() && old != new) as u8) << i);
+        let disks = self.now.drives.disks;
+        self.now = Now { starting, failed, drives: Drives { disks, count: drives, inside: known(inside, disks) }, has_disk, screen, over, file, options, set };
     }
+}
+
+/// Only disks that there are: others take these numbers for places in a list.
+fn known(inside: [Option<usize>; DRIVES], disks: usize) -> [Option<usize>; DRIVES] {
+    inside.map(|disk| disk.filter(|n| *n < disks))
 }
 
 /// As a guest: touches nothing but its room and what it is told.
@@ -255,45 +263,47 @@ impl Desk {
         heap::own_root().expect("not a guest")
     }
 
-    /// True: the machine goes on from a state.
-    fn work(task: &Task) -> Result<bool, emu::Error> {
+    fn work(task: &Task, out: &mut Vec<u8>) {
         let desk = Self::get();
         desk.count = 0;
+        let done = desk.do_it(task);
+        let machine = desk.machine.as_ref();
+        let sound = match task {
+            Task::Picture { .. } => core::mem::take(&mut desk.sound),
+            _ => Vec::new(),
+        };
+        let report = Report { done, video: machine.map(|m| m.video()), count: desk.count, sound, wish: desk.wish.take(), content: desk.content, facts: machine.map(facts).unwrap_or_default() };
+        report.put(out);
+        desk.sound = report.sound;
+        if let (Task::Keep(_), Some(machine)) = (task, &mut desk.machine) {
+            put_slice(&machine.save_state(), out);
+        }
+    }
+
+    /// True: the machine goes on from a state.
+    fn do_it(&mut self, task: &Task) -> Result<bool, emu::Error> {
         match task {
             Task::Load(start) => {
                 let (machine, resumed) = start.work()?;
-                desk.video = Some(machine.video());
-                desk.machine = Some(machine);
-                desk.look();
+                self.machine = Some(machine);
                 return Ok(resumed);
             }
             Task::Restore(state) => {
-                let done = desk.machine.as_mut().map_or(Ok(()), |m| m.load_state(state));
-                if done.is_ok() {
-                    (desk.wish, desk.waits) = (None, false);
-                }
-                desk.look();
-                done?;
+                self.machine.as_mut().map_or(Ok(()), |m| m.load_state(state))?;
+                self.waits = false;
             }
-            Task::Keep(side) => {
-                desk.draw(*side);
-                desk.state = desk.machine.as_mut().map_or(Vec::new(), |m| m.save_state());
-            }
+            Task::Keep(side) => self.draw(*side),
             Task::Serve(told) => {
-                desk.sound.clear();
-                desk.answer(told.as_ref());
-                desk.ask();
-                desk.look();
+                self.answer(told.as_ref());
+                self.ask();
             }
-            Task::Picture { input, rate, side, told } => desk.picture(input, *rate, *side, told.as_ref()),
+            Task::Picture { input, rate, side, told } => self.picture(input, *rate, *side, told.as_ref()),
         }
         Ok(false)
     }
 
     fn picture(&mut self, input: &Input, rate: u32, side: usize, told: Option<&Told>) {
         let start = time::micros();
-        // The last one was as large as it gets.
-        self.state = Vec::new();
         self.sound.clear();
         self.answer(told);
         let Some(machine) = &mut self.machine else { return };
@@ -308,7 +318,6 @@ impl Desk {
         }
         self.draw(side);
         self.ask();
-        self.look();
     }
 
     fn answer(&mut self, told: Option<&Told>) {
@@ -325,23 +334,6 @@ impl Desk {
         self.content = !self.waits;
     }
 
-    fn look(&mut self) {
-        let Some(machine) = &self.machine else { return };
-        let progress = machine.progress();
-        self.now.starting = *progress == Progress::Starting;
-        self.now.failed = match progress {
-            Progress::Failed(why) => Some(why.clone()),
-            _ => None,
-        };
-        self.now.drives = Drives { disks: 0, count: machine.drives().min(DRIVES), inside: core::array::from_fn(|i| machine.disk(i)) };
-        self.now.has_disk = machine.has_disk();
-        (self.now.screen, self.now.over) = (machine.screen(), *progress == Progress::Over);
-        if self.now.file.as_deref() != machine.file() {
-            self.now.file = machine.file().map(str::to_string);
-        }
-        self.now.options = core::array::from_fn(|i| machine.option(i));
-    }
-
     fn draw(&mut self, side: usize) {
         let Some(machine) = &self.machine else { return };
         let video = machine.video();
@@ -349,7 +341,28 @@ impl Desk {
         for (y, line) in picture.chunks_exact_mut(video.width).enumerate() {
             machine.line(y, line);
         }
-        self.video = Some(video);
+    }
+}
+
+/// As a guest: how its machine is.
+fn facts(machine: &Emulator) -> Facts {
+    let progress = machine.progress();
+    Facts {
+        starting: *progress == Progress::Starting,
+        failed: match progress {
+            Progress::Failed(why) => Some(why.clone()),
+            _ => None,
+        },
+        drives: machine.drives().min(DRIVES), inside: core::array::from_fn(|i| machine.disk(i)), has_disk: machine.has_disk(), screen: machine.screen(),
+        over: *progress == Progress::Over, file: machine.file().map(str::to_string), options: core::array::from_fn(|i| machine.option(i)),
+    }
+}
+
+/// As a guest: lets the probe damage its answer.
+#[cfg(feature = "probe")]
+pub fn spoil(answer: &mut Vec<u8>) {
+    if let Some(machine) = &mut Desk::get().machine {
+        machine.spoil(answer);
     }
 }
 
@@ -419,11 +432,11 @@ fn with_machine<T>(ask: impl Fn(&mut Emulator) -> T) -> Option<T> {
 }
 
 /// The same for the kernel, at once. What `ask` holds must be its own.
-fn ask_machine<T: heap::Own + 'static>(bench: &Bench, ask: impl Fn(&mut Emulator) -> T + Clone + 'static) -> Option<T> {
+fn ask_machine<T: Answered + 'static>(bench: &Bench, ask: impl Fn(&mut Emulator) -> T + Clone + 'static) -> Option<T> {
     if !bench.whole {
         return None;
     }
-    cores::ask(bench.room, move || with_machine(&ask), heap::Own::own).flatten()
+    cores::ask(bench.room, move || with_machine(&ask), |answer| answer.whole()).flatten()
 }
 
 /// What the game is loaded from.
@@ -677,8 +690,6 @@ pub struct Play {
     anew: bool,
     /// Without a state on the card: nobody shall wait.
     quick: bool,
-    /// The parked one that crashed while somebody looked into it.
-    broken: Option<u32>,
     /// Memory of the game in front.
     room: usize,
     /// To be started next.
@@ -874,7 +885,7 @@ fn saved(head: &Head, file: &[u8]) -> Saved {
 impl Play {
     pub fn new() -> Self {
         Self {
-            stage: Stage::Idle, id: 0, ids: 0, parked: Vec::new(), parks: false, anew: false, quick: false, broken: None, room: 0, wanted: None, beside: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Shot::None, size: (0, 0), fresh: false, drawing: Drawing::None,
+            stage: Stage::Idle, id: 0, ids: 0, parked: Vec::new(), parks: false, anew: false, quick: false, room: 0, wanted: None, beside: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Shot::None, size: (0, 0), fresh: false, drawing: Drawing::None,
             pace: Pace { machine: 1, display: 1, locked: false, behind: 0, due: false, vsyncs: 0 }, before: None, hands: Hands::default(), failed: false, began: 0, stats: Stats::default(), memory: Memory::default(),
             mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), crash: None, ending: None,
         }
@@ -989,7 +1000,10 @@ impl Play {
             return;
         }
         let head = p.memory.head(&p.title);
-        match cores::ask(*room, || with_machine(|m| m.save_state()), |state| state.as_ref().map(|s| pack(&head, picture, video.width, heap::check(s)))).map(Option::unwrap_or_default) {
+        match cores::ask(*room, || with_machine(|m| m.save_state()), |mut answer| match bool::get(&mut answer)? {
+            true => answer.slice(MOST_STATE).map(|state| pack(&head, picture, video.width, state)),
+            false => Some(Vec::new()),
+        }) {
             Some(file) => p.memory.kept(Keep::Auto, file, shelf),
             None => self.parked_crashed(at),
         }
@@ -1224,7 +1238,7 @@ impl Play {
     }
 
     /// Looks into the machine, or changes something there, between two pictures.
-    pub fn inside<T: heap::Own + 'static>(&mut self, id: u32, ask: impl Fn(&mut dyn Inside) -> Answer<T> + Clone + 'static) -> Answer<T> {
+    pub fn inside<T: Answered + 'static>(&mut self, id: u32, ask: impl Fn(&mut dyn Inside) -> Answer<T> + Clone + 'static) -> Answer<T> {
         if !self.runs() || id != self.id {
             return self.inside_parked(id, ask);
         }
@@ -1242,8 +1256,9 @@ impl Play {
         }
     }
 
-    fn inside_parked<T: heap::Own + 'static>(&mut self, id: u32, ask: impl Fn(&mut dyn Inside) -> Answer<T> + Clone + 'static) -> Answer<T> {
-        let Some(parked) = self.parked.iter_mut().find(|p| p.id == id) else { return Poll::Ready(Err(Fault::NoGuest)) };
+    fn inside_parked<T: Answered + 'static>(&mut self, id: u32, ask: impl Fn(&mut dyn Inside) -> Answer<T> + Clone + 'static) -> Answer<T> {
+        let Some(at) = self.parked.iter().position(|p| p.id == id) else { return Poll::Ready(Err(Fault::NoGuest)) };
+        let parked = &self.parked[at];
         let Some(bench) = parked.bench.as_ref() else { return Poll::Ready(Err(Fault::Other(format!("{} is on the card: open it first", parked.title)))) };
         // The one in front computes its picture, or crashed.
         if cores::has_failed() {
@@ -1256,15 +1271,16 @@ impl Play {
         match ask_machine(bench, move |machine| ask(machine.inside())) {
             Some(answer) => answer,
             None if !cores::has_failed() => Poll::Ready(Err(Fault::NoGuest)),
+            // Now: later it may be closed, and then this would be the fault of the one in front.
             None => {
-                self.broken = Some(id);
+                self.parked_crashed(at);
                 Poll::Ready(Err(Fault::NoGuest))
             }
         }
     }
 
     /// Something of the machine at once, if core 0 has it. The machine computes on core 1 also for this: here a crash would take all along.
-    fn ask<T: heap::Own + 'static>(&self, ask: impl Fn(&mut Emulator) -> T + Clone + 'static) -> Option<T> {
+    fn ask<T: Answered + 'static>(&self, ask: impl Fn(&mut Emulator) -> T + Clone + 'static) -> Option<T> {
         ask_machine(self.bench.as_ref()?, ask)
     }
 
@@ -1431,9 +1447,9 @@ impl Play {
         }
         if let Some((drive, disk)) = self.insert.take() {
             let begin = time::micros();
-            let Some((done, now)) = self.ask(move |machine| (machine.insert(drive, disk), (0..DRIVES).map(|i| machine.disk(i)).collect::<Vec<_>>())) else { return };
+            let Some((done, now)) = self.ask(move |machine| (machine.insert(drive, disk), core::array::from_fn::<_, DRIVES, _>(|i| machine.disk(i)))) else { return };
             if let Some(bench) = &mut self.bench {
-                bench.now.drives.inside.copy_from_slice(&now);
+                bench.now.drives.inside = known(now, bench.now.drives.disks);
             }
             let us = time::micros() - begin;
             match disk {
@@ -1540,9 +1556,6 @@ impl Play {
             options.into_iter().enumerate().filter(|(i, _)| set >> i & 1 != 0).for_each(|(i, value)| _ = value.map(|v| self.set_option(i, v)));
         }
         // Last, so that nothing below meets a machine that has just crashed.
-        if let Some(at) = self.broken.take().and_then(|id| self.parked.iter().position(|p| p.id == id)) {
-            self.parked_crashed(at);
-        }
         if let Some(why) = cores::take_failure() {
             return Some(self.crashed(why, audio));
         }
@@ -1754,7 +1767,7 @@ impl Play {
                     self.keep_shown();
                     self.bench = None;
                 }
-                if self.asking.take().is_some() {
+                if self.asking.take().is_some() && self.memory.own.is_some() {
                     println!("the hard disk isn't as the game left it: the card took too long");
                 }
                 (self.drawing, self.stage, self.ending) = (Drawing::None, Stage::Idle, None);
@@ -1841,7 +1854,7 @@ impl Play {
                 && let Some(new_disk) = self.memory.new_disk.take()
             {
                 let (system, state) = (self.system, unpack(&file).map(|(_, state)| state.into_owned()));
-                let changes = state.and_then(|state| cores::ask(bench.room, move || Emulator::changes_in(system, &state).map(<[u8]>::to_vec), |c| c.as_ref().map(|c| heap::check(c).to_vec()))?);
+                let changes = state.and_then(|state| cores::ask(bench.room, move || Emulator::changes_in(system, &state).map(<[u8]>::to_vec), |answer| answer.whole())?);
                 if cores::has_failed() {
                     // The next turn clears it away.
                     self.bench = Some(bench);
@@ -2243,6 +2256,9 @@ impl Asking {
     /// If it is about the journal, which lies beside the states and whose place is known: not a file like others.
     fn journal(&mut self, folder: &'static str, own: &Own, shelf: &mut Shelf) -> Option<Poll<Told>> {
         let failed = || Some(Poll::Ready(Told::Failed("the journal can't be used".to_string())));
+        if !self.wish.is_in_blocks() {
+            return failed();
+        }
         match &self.wish {
             Wish::Journal => {
                 if shelf.is_changing() {
