@@ -262,7 +262,8 @@ impl World for Fake {
     }
 
     fn write(&mut self, path: &str, from: u64, data: &[u8]) -> Answer<()> {
-        slowly!(self, "write {path} {from} {data:?}");
+        let sum = data.iter().fold(7u64, |s, b| s.wrapping_mul(31).wrapping_add(*b as u64));
+        slowly!(self, "write {path} {from} {} {sum}", data.len());
         self.folder(parent(path))?;
         if data.len() > self.room {
             return Poll::Ready(Err(Fault::Full));

@@ -22,6 +22,7 @@ case "$1" in
 test)
     cargo build --release --workspace --locked
     cargo test --release --workspace --locked
+    cargo test --manifest-path vendor/sunset/chacha/Cargo.toml --target-dir target/vendor
     scripts/licenses.py target/licenses.txt
     scripts/ssh_test.py
     ;;

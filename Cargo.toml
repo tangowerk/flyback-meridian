@@ -7,7 +7,8 @@ members = [
     "crates/tool", "crates/tune", "crates/update", "crates/usb",
 ]
 # Only builds for aarch64-unknown-none, with a profile of its own (scripts/build.sh).
-exclude = ["crates/kernel"]
+# vendor: other people's code with changes of ours, see the README there.
+exclude = ["crates/kernel", "vendor"]
 
 [workspace.package]
 version = "0.1.0"
@@ -58,3 +59,10 @@ opt-level = 2
 # Its tests look at whole sticks after every command.
 [profile.dev.package.luneo-beam-storage]
 opt-level = 2
+
+# scripts/ssh_test.py copies large files with them.
+[profile.dev.package.sunset-chacha]
+opt-level = 3
+
+[profile.dev.package.poly1305]
+opt-level = 3

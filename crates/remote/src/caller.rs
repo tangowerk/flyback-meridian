@@ -4,12 +4,15 @@
 //! question, and once there is an answer the same call is made again, with it.
 
 use crate::keys;
-use alloc::{collections::VecDeque, format, string::{String, ToString}, vec::Vec};
+use alloc::{collections::VecDeque, format, string::{String, ToString}, vec, vec::Vec};
 use luneo_beam_home::{Ask, News};
 use sunset::{ChanData, ChanHandle, CliEvent, CliSessionExit, Client, Error, Event, Pty, PubKey, Result, Runner, SignKey, WinChange, ed25519_dalek::SigningKey};
 
 /// Bytes that wait in here in each direction.
 const MOST: usize = 32 << 10;
+/// What the other side may send before it is read, and the most in one packet.
+const WINDOW: usize = 64 << 10;
+const PACKET: usize = 16 << 10;
 /// A key exchange takes a millisecond: nothing more in the same turn.
 const TURN_US: u64 = 700;
 /// So often a password may be wrong.
@@ -72,6 +75,7 @@ impl Caller {
     pub fn begin(&mut self, trusted: Option<[u8; 32]>, login: Option<[u8; 32]>) {
         (self.trusted, self.login) = (trusted, login);
         (self.runner, self.settled) = (Runner::new_client_owned(), true);
+        self.runner.set_channel_limits(WINDOW, PACKET);
         self.state = State::Greets;
     }
 
@@ -299,9 +303,9 @@ impl Caller {
             }
         }
         if self.unread < MOST
-            && let Some((_, kind, _)) = self.runner.read_channel_ready()
+            && let Some((_, kind, more)) = self.runner.read_channel_ready()
         {
-            let mut data = [0; 1024];
+            let mut data = vec![0; more];
             let errors = matches!(kind, ChanData::Stderr);
             let n = self.runner.read_channel(chan, kind, &mut data)?;
             self.tell(&data[..n], errors);

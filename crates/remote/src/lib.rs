@@ -40,6 +40,8 @@ pub const PORT: u16 = 22;
 pub const LINES: usize = 4;
 /// So long to come in.
 const LATE_US: u64 = 30_000_000;
+/// Requests for files in a row from one connection: going from one file to another costs the card a few writes, and they are slow.
+const ROW: usize = 16;
 /// Least time between two pictures of the transcript.
 const PICTURE_US: u64 = 25_000;
 
@@ -86,6 +88,8 @@ pub struct Remote {
     control: Option<(usize, Control)>,
     /// The one that asks the world: the others wait for its answer.
     asks: usize,
+    /// How many answers in a row it got.
+    row: usize,
     /// Closed from here, and the network isn't done with it.
     closed: [bool; LINES],
     /// Somebody did something since the last `take_used`.
@@ -210,26 +214,39 @@ impl Remote {
 
     /// The files of those who want them, once in every turn. `world` is one of its own again, and guards what nobody may change.
     pub fn files(&mut self, world: &mut dyn World) {
-        if !self.files[self.asks].as_ref().is_some_and(Files::is_asking) {
-            self.asks = (self.asks + 1) % LINES;
+        for ((line, files), leaving) in self.lines.iter().zip(&mut self.files).zip(self.leaving) {
+            if !line.as_ref().is_some_and(|l| l.wants == Wants::Files && !l.is_ending() && !leaving) {
+                *files = None;
+            } else {
+                files.get_or_insert_default();
+            }
+        }
+        // Not one that doesn't take its answers.
+        let may_stay = self.row < ROW && self.lines[self.asks].as_ref().is_some_and(|l| l.room() > 0);
+        if !self.files[self.asks].as_ref().is_some_and(|f| f.is_asking() || may_stay && f.is_ready()) {
+            self.row = 0;
+            // The next one that copies, not one in four turns for each of them.
+            let next = (1..=LINES).map(|n| (self.asks + n) % LINES).find(|i| self.files[*i].is_some());
+            let Some(next) = next else { return };
+            self.asks = next;
         }
         let i = self.asks;
-        let Some(line) = self.lines[i].as_mut().filter(|l| l.wants == Wants::Files && !l.is_ending() && !self.leaving[i]) else {
-            self.files[i] = None;
-            return;
-        };
+        let (Some(line), Some(files)) = (&mut self.lines[i], &mut self.files[i]) else { return };
         if line.who().is_none_or(|w| world.door().finds(&w.key).is_none()) {
+            self.row = ROW;
             return;
         }
-        let files = self.files[i].get_or_insert_default();
         if files.wants_more() {
-            files.feed(&core::mem::take(&mut line.input));
+            files.feed(core::mem::take(&mut line.input));
         }
         if line.room() == 0 {
             return;
         }
         match files.turn(world) {
-            Ok(Some(reply)) => line.say(&reply),
+            Ok(Some(reply)) => {
+                self.row += 1;
+                line.say(&reply);
+            }
             Ok(None) if line.heard_all && !files.is_asking() => line.end(0),
             Ok(None) => (),
             Err(()) => line.end(1),
