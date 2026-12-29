@@ -40,6 +40,7 @@ el1:
     ldr     x0, =vectors
     msr     vbar_el1, x0
     isb
+    msr     tpidrro_el0, xzr            // cores.rs `who`
     ldr     x0, =__stack_top
     mov     sp, x0
     ldr     x0, =__bss_start
@@ -96,6 +97,7 @@ second_again:
     ldr     x0, =__stack_top
     mrs     x1, mpidr_el1
     and     x1, x1, #3
+    msr     tpidrro_el0, x1             // cores.rs `who`: not with a guest
     mov     x2, #(6 << 20)              // from one stack to the next, link.ld
     madd    x0, x1, x2, x0
     mov     sp, x0
@@ -118,6 +120,7 @@ fatal:
     ldr     x1, =__trouble_top          // the old stack may be the problem, and other cores may still need what is on it
     mrs     x3, mpidr_el1
     and     x3, x3, #3
+    msr     tpidrro_el0, x3             // the kernel again
     sub     x1, x1, x3, lsl #16
     mov     sp, x1
     mrs     x1, esr_el1
