@@ -1,14 +1,13 @@
 //! The transcript, and what the things in it stand for.
 
 use crate::{
-    actions::Act,
     path,
     streams::LONGEST,
     text,
     work::{Out, Target},
 };
 use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
-use luneo_beam_home::{ACTIONS, Actions, Block, Cells, Guest, Ink, Item, Line, Open, Page, Part, Picture, Place, Transcript, World, grid_columns};
+use luneo_beam_home::{Block, Cells, Guest, Ink, Item, Line, Open, Page, Part, Picture, Place, Transcript, World, grid_columns};
 
 #[derive(Clone, Debug)]
 pub enum Means {
@@ -63,7 +62,7 @@ fn weight(part: &Part) -> usize {
     100 + match part {
         Part::Text(lines) => lines.iter().map(text::bytes).sum(),
         // What each stands for has its path.
-        Part::Items { items, .. } => items.iter().map(|i| 2 * i.name.len() + i.note.len() + size_of::<Item>() + size_of::<Target>() + i.picture.as_ref().map_or(0, |p| p.pixels.len() * 4)).sum(),
+        Part::Items(items) => items.iter().map(|i| 2 * i.name.len() + i.note.len() + size_of::<Item>() + size_of::<Target>()).sum(),
         _ => 0,
     }
 }
@@ -87,12 +86,12 @@ const MOST_PARTS: usize = 200;
 #[derive(Default)]
 pub struct Answers {
     pub transcript: Transcript,
-    /// What the buttons of `Transcript::actions` do.
-    acts: Vec<Act>,
     live: Vec<Live>,
     next_id: u32,
     /// The block whose sliders are looked at next.
     refresh: usize,
+    /// Parts of a block went away, so that the others are at other places.
+    pub shifted: bool,
     /// Blocks that went away: to free a big one takes time, so it is one a turn.
     gone: Vec<Block>,
     /// The version that `bound` saw last.
@@ -100,7 +99,7 @@ pub struct Answers {
 }
 
 impl Answers {
-    fn change(&mut self) -> &mut Transcript {
+    pub fn change(&mut self) -> &mut Transcript {
         self.transcript.version = self.transcript.version.wrapping_add(1);
         &mut self.transcript
     }
@@ -117,36 +116,6 @@ impl Answers {
         if self.transcript.focus != focus {
             self.change().focus = focus;
         }
-        if self.transcript.actions.is_some() && focus.is_none_or(|f| f.part != ACTIONS) {
-            self.change().actions = None;
-            self.acts.clear();
-        }
-    }
-
-    /// A row of buttons below a thing, the first of them with the focus.
-    pub fn set_actions<'a>(&mut self, of: Place, row: impl IntoIterator<Item = (&'a str, Act)>) {
-        let (names, acts): (Vec<String>, Vec<Act>) = row.into_iter().map(|(name, act)| (name.into(), act)).unzip();
-        if !names.is_empty() {
-            self.change().actions = Some(Actions { of, names });
-            self.acts = acts;
-            self.set_focus(Some(Place { block: of.block, part: ACTIONS, choice: 0 }));
-        }
-    }
-
-    /// The thing that has such a row now.
-    pub fn acting(&self) -> Option<Place> {
-        self.transcript.actions.as_ref().map(|a| a.of)
-    }
-
-    pub fn act(&self, choice: usize) -> Option<Act> {
-        self.acts.get(choice).cloned()
-    }
-
-    /// The row goes, and the focus back to its thing.
-    pub fn close_actions(&mut self) {
-        if let Some(of) = self.acting() {
-            self.set_focus(Some(of));
-        }
     }
 
     pub fn set_back(&mut self, back: usize) {
@@ -160,7 +129,7 @@ impl Answers {
         let wrapped = |lines: &[Line]| lines.iter().map(|l| l.iter().map(|s| s.text.chars().count()).sum::<usize>().div_ceil(columns).max(1)).sum::<usize>();
         let part = |p: &Part| match p {
             Part::Text(lines) => wrapped(lines),
-            Part::Items { items, large } => items.len().div_ceil(grid_columns(items, *large, columns)) * if *large { 8 } else { 1 },
+            Part::Items(items) => items.len().div_ceil(grid_columns(items, columns)),
             Part::Slider { .. } | Part::Buttons(_) => 2,
             Part::Guest { .. } => 10,
             Part::Page(page) => page.rows.len() + page.status.len() + 2,
@@ -209,7 +178,7 @@ impl Answers {
         self.live.get(block).map(|l| l.id)
     }
 
-    fn index(&self, id: u32) -> Option<usize> {
+    pub fn index(&self, id: u32) -> Option<usize> {
         self.live.iter().position(|l| l.id == id)
     }
 
@@ -281,7 +250,7 @@ impl Answers {
         match out {
             Out::Lines(lines) => self.add_lines(id, lines),
             Out::More(line) => self.add_words(id, line, true),
-            Out::Items { items, large, targets } => self.add(id, Part::Items { items, large }, Means::Targets(targets)),
+            Out::Items { items, targets } => self.add(id, Part::Items(items), Means::Targets(targets)),
             Out::Slider(name) => {
                 if let Some(s) = world.setting(&name) {
                     self.add(id, Part::Slider { name: name.clone(), value: s.value, min: s.min, max: s.max }, Means::Setting(name));
@@ -312,7 +281,7 @@ impl Answers {
             Out::Started { id: guest, title, path, old } => {
                 self.still(old, true);
                 let path = path.or_else(|| self.path_of(&title));
-                self.add(id, Part::Guest { title, still: None, lines: guest_lines(false) }, Means::Guest(Card { id: guest, path, live: true, open: None }));
+                self.add(id, Part::Guest { title, still: None, lines: vec![] }, Means::Guest(Card { id: guest, path, live: true, open: None }));
             }
             Out::Cells(cells) => self.cells(id, cells),
             // The shell's own.
@@ -456,7 +425,7 @@ impl Answers {
     }
 
     pub fn is_there(&self, p: Place) -> bool {
-        p.choice < self.choices(p) && (p.part != ACTIONS || self.acting().is_some_and(|of| of.block == p.block))
+        p.choice < self.choices(p)
     }
 
     /// False: there is nothing to choose.
@@ -504,16 +473,13 @@ impl Answers {
 
     fn width(&self, p: Place, columns: usize) -> usize {
         match self.part(p) {
-            Some(Part::Items { items, large }) => grid_columns(items, *large, columns),
+            Some(Part::Items(items)) => grid_columns(items, columns),
             Some(Part::Buttons(names)) => names.len(),
             _ => 1,
         }
     }
 
     fn choices(&self, p: Place) -> usize {
-        if p.part == ACTIONS {
-            return self.acts.len();
-        }
         self.part(p).map_or(0, Part::choices)
     }
 
@@ -613,7 +579,7 @@ impl Answers {
         let card = card.clone();
         if let Part::Guest { still, lines, .. } = &mut self.change().blocks[p.block].parts[p.part] {
             *still = picture;
-            *lines = still_lines(&card);
+            lines.clear();
         }
         card.path
     }
@@ -630,37 +596,28 @@ impl Answers {
         let Some(why) = crash else { return };
         match place.and_then(|p| self.change().blocks[p.block].parts.get_mut(p.part)) {
             Some(Part::Guest { lines, .. }) => {
-                *lines = if lines.is_empty() { vec![] } else { vec![text::line(Ink::Dim, "Enter starts it again")] };
-                lines.insert(0, text::line(Ink::Bright, format!("crashed: {why}")));
+                *lines = vec![text::line(Ink::Bright, format!("crashed: {why}"))];
             }
             _ => self.say(text::line(Ink::Bright, format!("The game crashed: {why}"))),
         }
     }
 
-    /// What the pictures of guests say is true again: some were left with a key, others ended behind the one in front.
+    /// What the pictures of guests stand for is true again: some were left with a key, others ended behind the one in front.
     pub fn opened(&mut self, all: &[Open]) {
         for block in 0..self.live.len() {
             for part in 0..self.live[block].means.len() {
                 let Means::Guest(card) = &mut self.live[block].means[part] else { continue };
                 let Some(id) = card.id.filter(|_| !card.live) else { continue };
                 let there = all.iter().find(|o| o.id == id);
-                let open = there.map(|o| crate::path::name(&o.folder).into());
-                let other = card.open.is_some() != open.is_some();
-                card.open = open;
-                if !other && there.is_none() {
-                    continue;
-                }
-                let lines = still_lines(card);
+                card.open = there.map(|o| crate::path::name(&o.folder).into());
                 let Part::Guest { still, .. } = &self.transcript.blocks[block].parts[part] else { continue };
                 // The one in front has a new one all the time.
                 let picture = there.filter(|o| !o.front || still.is_none()).and_then(|o| o.picture.clone());
                 let picture = picture.filter(|p| still.as_ref().is_none_or(|s| !Arc::ptr_eq(s, p)));
-                if !other && picture.is_none() {
-                    continue;
-                }
-                if let Part::Guest { still, lines: old, .. } = &mut self.change().blocks[block].parts[part] {
-                    *old = lines;
-                    *still = picture.or(still.take());
+                if let Some(picture) = picture
+                    && let Part::Guest { still, .. } = &mut self.change().blocks[block].parts[part]
+                {
+                    *still = Some(picture);
                 }
             }
         }
@@ -690,7 +647,7 @@ impl Answers {
         }
         let p = place?;
         if let Part::Guest { lines, .. } = &mut self.change().blocks[p.block].parts[p.part] {
-            *lines = guest_lines(guest.frozen);
+            lines.clear();
         }
         Some(p)
     }
@@ -704,14 +661,8 @@ impl Answers {
         for l in &mut self.live {
             l.origin = l.origin.and_then(|(of, p)| if of == id { Some((of, moved(p)?)) } else { Some((of, p)) });
         }
-        if let Some(actions) = &mut self.transcript.actions {
-            if actions.of.block == block {
-                match moved(actions.of) {
-                    Some(of) => actions.of = of,
-                    None => self.set_focus(None),
-                }
-            }
-        } else if let Some(f) = self.transcript.focus.filter(|f| f.block == block) {
+        self.shifted = true;
+        if let Some(f) = self.transcript.focus.filter(|f| f.block == block) {
             self.set_focus(moved(f));
         }
     }
@@ -743,7 +694,7 @@ impl Answers {
         let cost = |b: &Block| -> usize {
             let part = |p: &Part| match p {
                 Part::Text(lines) => lines.len(),
-                Part::Items { items, .. } => items.iter().map(|i| if i.picture.is_some() { PICTURE } else { 1 }).sum(),
+                Part::Items(items) => items.len(),
                 Part::Guest { still: Some(_), .. } => PICTURE,
                 Part::Page(page) => page.rows.len(),
                 Part::Cells(cells) => cells.rows,
@@ -760,22 +711,8 @@ impl Answers {
             let block = t.blocks.remove(0);
             let moved = |p: Place| Some(Place { block: p.block.checked_sub(1)?, ..p });
             t.focus = t.focus.and_then(moved);
-            t.actions = t.actions.take().and_then(|a| Some(Actions { of: moved(a.of)?, ..a }));
             self.gone.push(block);
         }
         self.bounded = self.transcript.version;
     }
-}
-
-/// Below the picture of a guest that isn't in front.
-fn still_lines(card: &Card) -> Vec<Line> {
-    match (&card.open, &card.path) {
-        (Some(_), _) => vec![text::line(Ink::Dim, "is open. Enter goes there")],
-        (None, Some(_)) => vec![text::line(Ink::Dim, "ended. Enter starts it again")],
-        (None, None) => vec![],
-    }
-}
-
-fn guest_lines(frozen: bool) -> Vec<Line> {
-    if frozen { vec![text::line(Ink::Normal, "frozen"), text::line(Ink::Dim, format!("{:6}goes on", "Enter"))] } else { vec![text::line(Ink::Normal, "running")] }
 }

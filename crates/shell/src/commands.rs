@@ -116,7 +116,7 @@ pub const GRAMMAR: &[(&str, &[&str])] = &[
     ("telnet", &["telnet bbs.example 6400: a terminal for BBS systems, 80x25 with the letters of a PC; -t petscii: a C64 with 40 columns.", "F9, Back on a remote: files (ZMODEM, YMODEM, XMODEM, Punter) and hang up. Enter ~ . hangs up at once.", "A file that is sent with ZMODEM comes by itself, into the folder one was in."]),
     ("ssh", &["ssh user@name: a terminal there; with a command only what it says, also through pipes. F9 and Enter ~ . as in telnet.", "ssh key shows the key of this device, for authorized_keys there. ssh hosts [forget name]: computers that are known.", "ssh pair lets a PC in here, ssh forget 1 never again, ssh off nobody."]),
     ("script", &["A script is a text whose name ends in .sh, with commands as they are typed here.", "Its name starts it, here or from /programs. $1 $2 are the words behind it.", "help if, for, while, case, fn, values; also: test read sleep set local export"]),
-    ("apps", &["run song.xm: the music player, with all songs of the folder. XM, MOD and SID, best in /music", "run photo.jpg: the same with pictures, best in /pictures", "ls /apps: those that need no file, run starts them", "Without typing: Apps in the menu"]),
+    ("apps", &["run song.xm: the music player, with all songs of the folder. XM, MOD and SID, best in /music", "run photo.jpg: the same with pictures, best in /pictures", "ls /apps: those that need no file, run starts them", "Without typing: F2, Apps"]),
     ("if then elif else fi", &["if [ -e notes.txt ]; then cat notes.txt; else echo none; fi", "a && b: b only if a went well; a || b: only if not"]),
     ("for do done in", &["for f in *.d64; do echo \"$f\"; done", "for n in $(seq 10); do echo $n; done"]),
     ("while until", &["while [ $n -lt 10 ]; do n=$((n + 1)); done", "ls | while read name; do echo \"$name\"; done"]),
@@ -688,7 +688,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
                 return Ok(say("Nothing is open. run starts a game or an app."));
             }
             Ok(Fixed::of(open.into_iter().map(|o| {
-                let entry = Entry { name: path::name(&o.folder).into(), kind: Kind::Folder, size: 0, time: 0, picture: o.picture };
+                let entry = Entry { name: path::name(&o.folder).into(), kind: Kind::Folder, size: 0, time: 0 };
                 let note = format!("{}{}", o.what, if o.front { ", in front" } else if o.whole { "" } else { ", on the card" });
                 Thing::Entry(Found { note: Some(note), ..Found::new(o.folder, entry) })
             })))
@@ -1900,7 +1900,7 @@ fn overview(columns: usize) -> Vec<Line> {
         ("x=5", "remembers it, $x is its value"),
         ("Tab", "finishes a word; on an empty line it goes up to the answers"),
         ("Up", "lines from before; Shift+Up: answers"),
-        ("F2", "what can be done with a thing; right button, or OK held"),
+        ("F2", "the menu bar; right button, or OK held: for one thing"),
         ("Ctrl+C", "stops a command"),
     ];
     all.extend(more.iter().map(|(key, what)| vec![text::span(Ink::Bright, format!("{key:WIDTH$}")), text::span(Ink::Normal, *what)]));
@@ -1937,7 +1937,7 @@ pub async fn named(ctx: &Ctx, names: &Names) -> Vec<Entry> {
             ctx.now(move |w| setting_name(w.settings(), &of).and_then(|n| w.setting(n))).await.map_or(Vec::new(), |s| s.words.iter().map(|w| (*w).into()).collect())
         }
     };
-    all.into_iter().map(|name| Entry { name, kind: Kind::Value, size: 0, time: 0, picture: None }).collect()
+    all.into_iter().map(|name| Entry { name, kind: Kind::Value, size: 0, time: 0 }).collect()
 }
 
 /// The card's own speed is 12 MB/s.

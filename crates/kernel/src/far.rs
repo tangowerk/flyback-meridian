@@ -14,12 +14,19 @@ pub struct Hand {
     hands: Cell<Hands>,
     /// What comes right now comes from afar.
     busy: Cell<bool>,
+    /// The mouse went somewhere from afar.
+    moved: Cell<bool>,
     /// Plugged in with their first button.
     pads: Cell<[Far; PLAYERS]>,
 }
 
 impl Hand {
-    pub const NONE: Self = Self { hands: Cell::new(Hands::NONE), busy: Cell::new(false), pads: Cell::new([None; PLAYERS]) };
+    pub const NONE: Self = Self { hands: Cell::new(Hands::NONE), busy: Cell::new(false), moved: Cell::new(false), pads: Cell::new([None; PLAYERS]) };
+
+    /// Whether the mouse went somewhere from afar since the last call.
+    pub fn take_moved(&self) -> bool {
+        self.moved.take()
+    }
 
     /// Together with the pad that is plugged in here.
     pub fn pad(&self, player: usize, here: Option<Look>) -> Option<Look> {
@@ -88,7 +95,10 @@ impl Keys {
                 change(&self.hand.hands, |h| h.far.button(button, down));
                 self.push(Key::Button(button), down);
             }
-            Step::Mouse(x, y, wheel) => self.move_mouse(x.into(), y.into(), wheel.into()),
+            Step::Mouse(x, y, wheel) => {
+                self.hand.moved.set(true);
+                self.move_mouse(x.into(), y.into(), wheel.into());
+            }
             Step::Pad(player, held) => {
                 let player = player as usize % PLAYERS;
                 change(&self.hand.hands, |h| h.far.pads[player] = held);

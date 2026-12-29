@@ -2997,8 +2997,8 @@ const BUTTONS: [(Buttons, emu::Pad); 12] = {
 impl Hands {
     fn read(&mut self, keys: &Keys, paused: bool) {
         if paused {
-            // What is held for the menu isn't meant for the game.
-            keys.forget_typed();
+            // What is held for the menu isn't meant for the game, nor what is typed for the bar over it.
+            keys.forget_game();
             (self.keys, self.tapped, self.pads) = Default::default();
             (self.mouse, self.clicks, self.tilt, self.pulled) = Default::default();
             (0..2).for_each(|i| _ = keys.pad(i));

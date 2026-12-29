@@ -3,7 +3,7 @@
 What the device shows after the start is a line to type into, as on a home computer of old. This page is for whoever sees it for the first time.
 On the device `help` has all commands on one page, `help files` a line for each command of a group, `help cp` how one is used.
 
-Nobody has to type: with a remote or a controller the menu key leads to *Games* and *Apps*, and what the shell answers can be walked through with the arrows and OK.
+Nobody has to type: the menu bar at the top has *Games* and *Apps*, also for a remote or a controller (menu key, arrows, OK), and what the shell answers can be walked through with the arrows and OK.
 
 ## First steps
 
@@ -28,11 +28,14 @@ Any USB mouse will do. What lights up under the pointer does something.
 | mouse | without one | |
 |---|---|---|
 | left button | Enter, OK | on with a game, open a folder or a text, press a button; in the line it puts the cursor there |
-| right button | F2, or OK held for half a second | what else can be done with this thing, as a row below it: for a game *States*, *Reset*, *End*; for a file *Run* or *Open*, *Take name*, *Delete*. Again, or Escape: away with the row |
+| right button | OK held for half a second, or F2 | opens the menu bar with what can be done with this thing: for a game *States*, *Reset*, *End*; for a file *Run* or *Open*, *Take name*, *Delete*. Again, or Escape: it closes |
+| left button on the bar | F2 or the menu key, then the arrows | the menus: a second click chooses, or hold the button and let go on what you want |
 | middle button | F2, *Take name* | puts the name into the line, with quotes if it needs them |
 | wheel | Page up and down | back through the answers |
 
-Nothing is deleted or reset without a question. In a call (`ssh`, `telnet`) the mouse belongs to the program at the other end if that wants one. In the menu a click chooses a
+`vi`, `ssh` and `telnet` have the whole screen. There the bar comes with the menu key (F12), or when the pointer is pushed on at the upper edge.
+
+Nothing is deleted or reset without a question. In a call (`ssh`, `telnet`) the mouse belongs to the program at the other end if that wants one. Behind the menus are pages: there a click chooses a
 row, the wheel or a click on `<` and `>` changes its value, and the right button goes back.
 
 ## Files
@@ -81,7 +84,7 @@ What the device starts from can't be changed or removed here.
 | `reset` | from the beginning |
 
 An open game is a folder, too: `ls /c64` shows its memory, disks, picture and states, and `/c64/video/border = 2` changes a colour. Eight can be open at once. States
-of your own are made in the menu, and `run` starts one from `/c64/states`.
+of your own are made in its menu (*Save state*), and `run` starts one from `/c64/states`.
 
 ## Network
 

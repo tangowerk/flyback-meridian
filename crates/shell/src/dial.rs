@@ -8,7 +8,7 @@ use crate::{
     work::{Ctx, Out, Res, Target},
 };
 use alloc::{format, string::String, vec, vec::Vec};
-use luneo_beam_home::{Fault, Icon, Ink, Item};
+use luneo_beam_home::{Fault, Ink, Item};
 
 pub const FILE: &str = "/home/dial.txt";
 /// Nobody's list is longer.
@@ -119,8 +119,8 @@ fn show(ctx: &Ctx, all: Vec<Entry>) {
         ctx.out(Out::Lines(vec![text::line(Ink::Normal, "Nobody is in the list yet.")]));
     } else {
         let targets = all.iter().map(|e| Target::Line(format!("dial {}", parse::quote(&e.name, false)))).collect();
-        let items = all.into_iter().map(|e| Item { name: e.name, note: e.line, icon: Icon::Machine, picture: None }).collect();
-        ctx.out(Out::Items { items, large: false, targets });
+        let items = all.into_iter().map(|e| Item { name: e.name, note: e.line, is_folder: false }).collect();
+        ctx.out(Out::Items { items, targets });
     }
     ctx.out(Out::Buttons(vec![("Add".into(), "dial add".into()), ("Change the list".into(), format!("edit {FILE}"))]));
 }

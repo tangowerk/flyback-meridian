@@ -7,6 +7,7 @@ extern crate alloc;
 mod actions;
 mod answers;
 mod awk;
+mod bar;
 mod calc;
 mod call;
 mod commands;
@@ -64,7 +65,7 @@ use core::{
 };
 use edit::Editor;
 use keys::Held;
-use luneo_beam_home::{ACTIONS, Entry, Guest, Ink, Kind, Part, Picture, Place, Transcript, World};
+use luneo_beam_home::{Entry, Guest, Ink, Kind, Part, Picture, Place, Transcript, World};
 use walk::MOST_FILES;
 use work::{Ctx, Port, Res, Target, pause};
 
@@ -143,8 +144,8 @@ pub struct Shell {
     keyboard: Keyboard,
     folder: String,
     columns: usize,
-    /// Lines of the screen, for a text that is edited.
-    rows: usize,
+    /// Lines of text on the screen, for a text that is edited: below the bar, and on all of it.
+    rows: (usize, usize),
     /// What was cut out or copied in a text.
     clipboard: String,
     port: Rc<RefCell<Port>>,
@@ -182,8 +183,9 @@ pub struct Shell {
     went_back: bool,
     /// Somebody works here from elsewhere: it goes on while a game is in front.
     apart: bool,
-    /// Since when a pad holds OK on a thing: a short press chooses it, a long one asks what else there is.
+    /// Since when a pad holds OK on a thing: a short press chooses it, a long one opens the menu for it.
     held: Option<u64>,
+    bar: bar::State,
 }
 
 impl Shell {
@@ -195,7 +197,7 @@ impl Shell {
             keyboard: Keyboard::new(layout),
             folder: path::whole("/", folder),
             columns: 40,
-            rows: 19,
+            rows: (18, 19),
             clipboard: String::new(),
             port: Rc::default(),
             state: Rc::default(),
@@ -221,6 +223,7 @@ impl Shell {
             went_back: false,
             apart: false,
             held: None,
+            bar: bar::State::default(),
         };
         shell.sync();
         shell
@@ -248,9 +251,9 @@ impl Shell {
         self.job.is_some() && !self.port.borrow().receiver && self.port.borrow().page.as_ref().is_none_or(|p| !p.is_idle()) || self.tidy.is_some() || !self.waiting.is_empty()
     }
 
-    /// Lines of text on the screen.
-    pub fn set_rows(&mut self, rows: usize) {
-        self.rows = rows;
+    /// Lines of text on the screen: below the bar, and on all of it.
+    pub fn set_rows(&mut self, below: usize, whole: usize) {
+        self.rows = (below, whole);
     }
 
     /// Microseconds that only grow: before keys and `turn`. Repeats what is held.
@@ -258,13 +261,12 @@ impl Shell {
         self.port.borrow_mut().now = now;
         if self.held.is_some_and(|since| now >= since + LONG) {
             self.held = None;
-            self.touched();
-            self.toggle_actions();
-            self.sync();
+            self.context(self.transcript().focus);
+            self.bar_first();
         }
         match self.keyboard.time(now) {
             Some(Held::Usage(usage)) => {
-                self.keyboard.raw = self.is_calling();
+                self.keyboard.raw = self.is_calling() && !self.is_bar_open();
                 for key in self.keyboard.press(usage) {
                     self.press(key);
                 }
@@ -276,7 +278,7 @@ impl Shell {
 
     /// A key of a USB keyboard by its usage (page 7; modifiers from 0xE0 on).
     pub fn key(&mut self, usage: u8, down: bool) {
-        self.keyboard.raw = self.is_calling();
+        self.keyboard.raw = self.is_calling() && !self.is_bar_open();
         for key in self.keyboard.change(usage, down) {
             self.press(key);
         }
@@ -292,7 +294,7 @@ impl Shell {
         }
         // Whatever else is pressed meanwhile, it was no long press.
         self.held = None;
-        if button == Button::Ok && !self.transcript().starting && !self.is_writing() && self.transcript().focus.is_some_and(|p| !self.actions(p).is_empty()) {
+        if button == Button::Ok && !self.is_bar_open() && !self.transcript().starting && !self.is_writing() && self.transcript().focus.is_some_and(|p| !self.actions(p).is_empty()) {
             self.held = Some(self.port.borrow().now);
             return;
         }
@@ -305,7 +307,11 @@ impl Shell {
     /// A key of a terminal, with what is held besides it.
     pub fn press_key(&mut self, key: Key, shift: bool, ctrl: bool, alt: bool) {
         let held = self.keyboard.pretend(shift, ctrl, alt);
-        self.press(key);
+        if key == Key::F(2) && !self.is_calling() && !self.is_bar_open() {
+            self.toggle_bar(true);
+        } else {
+            self.press(key);
+        }
         self.keyboard.put_back(held);
     }
 
@@ -412,31 +418,17 @@ impl Shell {
 
     /// Whether a click does something with it.
     pub fn does(&self, place: Place) -> bool {
-        if self.transcript().starting || !self.answers.is_there(place) {
+        if self.transcript().starting || self.bar_covers() || !self.answers.is_there(place) {
             return false;
         }
         if self.is_writing() {
             return self.answers.question().is_some_and(|q| (q.block, q.part) == (place.block, place.part));
         }
-        place.part == ACTIONS || match self.answers.means(place) {
+        match self.answers.means(place) {
             None | Some(Means::Nothing) => false,
             Some(Means::Guest(card)) => card.live || card.open.is_some() || card.path.is_some(),
             Some(_) => true,
         }
-    }
-
-    /// The other button of the mouse: what can be done with the thing, in a row below it. Once more, or on nothing: away with it.
-    pub fn context(&mut self, place: Option<Place>) {
-        self.touched();
-        if self.transcript().starting || self.is_writing() || self.answers.is_question() {
-            return;
-        }
-        let was = self.answers.acting();
-        self.answers.close_actions();
-        if let Some(place) = place.filter(|p| p.part != ACTIONS && was != Some(*p)) {
-            self.open_actions(place);
-        }
-        self.sync();
     }
 
     /// The thing's name into the line, where the cursor is.
@@ -445,56 +437,28 @@ impl Shell {
         if self.transcript().starting || self.is_writing() || self.answers.is_question() || self.port.borrow().secret {
             return;
         }
-        let place = self.answers.acting().filter(|_| place.part == ACTIONS).unwrap_or(place);
+        if let Some(name) = self.name_of(place) {
+            self.insert_name(&name);
+        }
+        self.sync();
+    }
+
+    /// How a thing is called in a line.
+    fn name_of(&self, place: Place) -> Option<String> {
         let title = self.answers.part(place).and_then(|p| if let Part::Guest { title, .. } = p { Some(title.as_str()) } else { None });
-        let Some(name) = self.answers.means(place).and_then(|m| actions::name(m, place.choice, title, &self.folder)) else { return };
+        self.answers.means(place).and_then(|m| actions::name(m, place.choice, title, &self.folder))
+    }
+
+    fn insert_name(&mut self, name: &str) {
         // Not to the end: more names may follow.
         self.answers.set_focus(None);
         let before = self.editor.cursor.checked_sub(1).and_then(|i| self.editor.text().chars().nth(i));
         let space = before.is_some_and(|c| !c.is_whitespace()).then_some(' ');
         space.into_iter().chain(name.chars()).for_each(|c| self.editor.insert(c));
-        self.sync();
     }
 
     fn actions(&self, place: Place) -> Vec<(&'static str, Act)> {
         self.answers.means(place).map_or(Vec::new(), |m| actions::of(m, place.choice, self.guest.as_ref(), &self.folder))
-    }
-
-    fn open_actions(&mut self, place: Place) {
-        let row = self.actions(place);
-        if !row.is_empty() && self.answers.is_there(place) {
-            self.answers.set_actions(place, row);
-        }
-    }
-
-    /// The same without a mouse: for what has the focus, or for the newest thing.
-    fn toggle_actions(&mut self) {
-        if self.answers.acting().is_some() {
-            return self.answers.close_actions();
-        }
-        if self.answers.is_question() {
-            return;
-        }
-        if self.answers.transcript.focus.is_none() {
-            self.answers.enter();
-        }
-        if let Some(place) = self.answers.transcript.focus {
-            self.open_actions(place);
-        }
-    }
-
-    fn act(&mut self, choice: usize) {
-        let (Some(of), Some(act)) = (self.answers.acting(), self.answers.act(choice)) else { return };
-        match act {
-            Act::Choose => {
-                self.answers.close_actions();
-                self.ok(of);
-            }
-            Act::Line(line) => self.submit_from(line, of),
-            Act::Take => self.take_name(of),
-            Act::Sure(yes, line) => self.answers.set_actions(of, [(yes, Act::Line(line)), ("No", Act::No)]),
-            Act::No => self.answers.close_actions(),
-        }
     }
 
     /// The mouse on the screen of another computer, at this row and column of it. False: it isn't that one's. If the program there doesn't
@@ -596,6 +560,7 @@ impl Shell {
     /// Once per turn of the main loop.
     pub fn turn(&mut self, world: &mut dyn World, columns: usize) {
         self.columns = columns.max(1);
+        self.tend_bar(world);
         if self.transcript().starting {
             return;
         }
@@ -652,6 +617,10 @@ impl Shell {
         self.look(context);
         self.answers.refresh(world);
         self.answers.bound(self.job.as_ref().map(|j| j.id));
+        if core::mem::take(&mut self.answers.shifted) && self.bar_covers() {
+            // What it is about may be another thing by now.
+            self.close_bar();
+        }
     }
 
     /// Fetches the lines from before, and writes new ones when nothing else is to be done.
@@ -716,7 +685,6 @@ impl Shell {
         if state(&now) == state(&self.guest) {
             // One behind it may have ended.
             if core::mem::take(&mut self.look_again) {
-                self.close_guest_actions();
                 self.answers.opened(&world.opened());
             }
             return;
@@ -725,7 +693,6 @@ impl Shell {
         if self.port.borrow().leaving && now.as_ref().is_some_and(|g| !g.frozen) {
             return;
         }
-        self.close_guest_actions();
         match &now {
             Some(g) => {
                 let asked = self.answers.is_question() || self.is_writing();
@@ -753,13 +720,6 @@ impl Shell {
         self.offers = None;
     }
 
-    /// What could be done with it may be something else now.
-    fn close_guest_actions(&mut self) {
-        if self.answers.acting().is_some_and(|of| matches!(self.answers.means(of), Some(Means::Guest(_)))) {
-            self.answers.close_actions();
-        }
-    }
-
     /// Puts what a command said into its block.
     fn publish(&mut self, world: &mut dyn World) {
         let Some(id) = self.job.as_ref().map(|j| j.id) else { return };
@@ -777,7 +737,7 @@ impl Shell {
         // Whoever works in a terminal has all of it; the screen then shows the part with the cursor.
         let theirs = port.terminal;
         if let Some(page) = &mut port.page
-            && let (columns, rows) = theirs.filter(|_| page.is_whole()).unwrap_or((self.columns, self.rows))
+            && let (columns, rows) = theirs.filter(|_| page.is_whole()).unwrap_or((self.columns, if page.is_whole() { self.rows.1 } else { self.rows.0 }))
             && let Some(sight) = page.look(columns, rows)
         {
             self.answers.page(id, sight, &page.path, page.is_vi());
@@ -980,31 +940,22 @@ impl Shell {
     }
 
     fn press(&mut self, key: Key) {
+        if self.is_bar_open() {
+            return self.bar_key(key);
+        }
         // Any key ends the report of the start; only letters are meant for the line.
         if self.transcript().starting && !matches!(key, Key::Char(c) if c != ' ') {
             return;
         }
         let cycle = self.cycle.take();
         self.touched();
+        if key == Key::F(2) && !self.is_calling() {
+            return self.toggle_bar(false);
+        }
         if self.is_writing() {
             return self.write(key);
         }
-        if self.answers.acting().is_some() {
-            match key {
-                Key::Tab { back } => {
-                    self.answers.sideways(!back);
-                    return self.sync();
-                }
-                Key::Left { .. } | Key::Right { .. } | Key::Home | Key::End | Key::Enter | Key::F(_) => (),
-                // Back to its thing, and from there on as ever.
-                _ => self.answers.close_actions(),
-            }
-            if matches!(key, Key::Escape | Key::Up { .. }) {
-                return self.sync();
-            }
-        }
         match key {
-            Key::F(2) => self.toggle_actions(),
             // Nothing is on them here, also if somebody elsewhere has them.
             Key::F(_) | Key::Insert | Key::Alt(_) => (),
             Key::Tab { back } if self.answers.transcript.focus.is_some() => self.answers.next_part(back),
@@ -1063,6 +1014,18 @@ impl Shell {
     }
 
     fn push(&mut self, button: Button) {
+        if self.is_bar_open() {
+            return self.bar_key(match button {
+                Button::Up => Key::Up { shift: false },
+                Button::Down => Key::Down { shift: false },
+                Button::Left => Key::Left { word: false },
+                Button::Right => Key::Right { word: false },
+                Button::PageUp => Key::PageUp,
+                Button::PageDown => Key::PageDown,
+                Button::Ok => Key::Enter,
+                Button::Back => Key::Escape,
+            });
+        }
         if self.transcript().starting {
             return;
         }
@@ -1073,13 +1036,6 @@ impl Shell {
         let offers = self.offers.take();
         let on_line = self.answers.transcript.focus.is_none();
         let empty = self.editor.is_empty() || offers.is_some();
-        if self.answers.acting().is_some() && !matches!(button, Button::Left | Button::Right | Button::Ok) {
-            self.answers.close_actions();
-            if matches!(button, Button::Back | Button::Up) {
-                self.touched();
-                return self.sync();
-            }
-        }
         if button == Button::Back {
             self.cycle = None;
             self.tab = None;
@@ -1204,9 +1160,6 @@ impl Shell {
 
     /// Does what the thing is there for.
     fn ok(&mut self, place: Place) {
-        if place.part == ACTIONS {
-            return self.act(place.choice);
-        }
         let target = match self.answers.means(place) {
             Some(Means::Targets(all)) => all.get(place.choice).cloned(),
             Some(Means::Answer) => {

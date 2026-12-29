@@ -1,8 +1,8 @@
 //! What a page needs: everything can be hit, and drawing only the lines that changed gives the same as drawing all.
 
-use luneo_beam_home::{ACTIONS, Actions, Block, Cell, Cells, Icon, Ink, Item, Letters, Page, Part, Picture, Place, Row, Span, Transcript, grid_columns};
+use luneo_beam_home::{Bar, BarSpot, Block, Cell, Cells, Ink, Item, Letters, Page, Part, Picture, Place, Row, Span, Transcript, bar::{Entry, Hanging, Kind}, grid_columns};
 use luneo_beam_proto::Mode;
-use luneo_beam_term::{Faces, GROUND, Screen, sample};
+use luneo_beam_term::{Faces, GROUND, Screen, Strip, sample};
 use std::{collections::HashSet, sync::{Arc, LazyLock}};
 
 const MODES: [&str; 8] = ["576i50", "480i60", "288p50", "240p60", "240p60-256", "240p60-320", "720p50", "160x200@60"];
@@ -47,9 +47,7 @@ impl Dice {
         match self.roll(8) {
             0 | 1 => Part::Text(self.lines()),
             2 => {
-                let large = self.roll(2) == 0;
-                let items = (0..self.roll(9)).map(|_| Item { name: self.text(30), note: self.text(8), icon: [Icon::Folder, Icon::File, Icon::Game, Icon::Machine, Icon::Value][self.roll(5)], picture: self.picture() });
-                Part::Items { items: items.collect(), large }
+                Part::Items((0..self.roll(9)).map(|_| Item { name: self.text(30), note: self.text(8), is_folder: self.roll(3) == 0 }).collect())
             }
             3 => Part::Slider { name: self.text(20), value: self.roll(200) as i32 - 50, min: 0, max: self.roll(120) as i32 },
             4 => Part::Buttons((0..self.roll(5)).map(|_| self.text(12)).collect()),
@@ -61,6 +59,15 @@ impl Dice {
             6 => Part::Cells(Arc::new(self.cells())),
             _ => Part::Guest { title: self.text(20), still: self.picture(), lines: self.lines() },
         }
+    }
+
+    fn bar(&mut self) -> Bar {
+        let mut bar = sample::bar((self.roll(2) == 0).then_some("Giana Sisters"));
+        bar.clock = self.text(6);
+        bar.called = self.roll(2) == 0;
+        let entries: Vec<Entry> = (0..self.roll(40)).map(|_| Entry { name: self.text(30), note: self.text(9), kind: [Kind::Choice, Kind::Dim, Kind::Rule][self.roll(3)], is_on: self.roll(9) == 0 }).collect();
+        bar.open = (self.roll(3) > 0).then(|| Hanging { title: self.roll(7), mark: (self.roll(3) > 0).then(|| self.roll(entries.len() + 1)), entries });
+        bar
     }
 
     fn block(&mut self) -> Block {
@@ -105,18 +112,13 @@ fn changed_lines_are_enough() {
                 4 => t.hint = dice.text(20),
                 5 | 6 => {
                     let all = places(&t);
-                    t.actions = None;
                     t.focus = (!all.is_empty() && dice.roll(3) > 0).then(|| all[dice.roll(all.len())]);
                 }
                 7 => t.back = dice.roll(60),
-                11 if t.focus.is_some_and(|f| f.part != ACTIONS) => {
-                    let of = t.focus.unwrap();
-                    t.actions = Some(Actions { of, names: (0..1 + dice.roll(5)).map(|_| dice.text(12)).collect() });
-                    t.focus = Some(Place { block: of.block, part: ACTIONS, choice: 0 });
-                }
+                11 => t.bar = dice.bar(),
                 8 => screen.pointer = (dice.roll(4) > 0).then(|| (dice.roll(w + 20) as i32 - 10, dice.roll(h + 20) as i32 - 10)),
                 9 => live = Arc::new(sample::picture(dice.roll(4))),
-                10 if t.blocks.len() > 6 => (t.focus, t.actions, _) = (None, None, t.blocks.truncate(dice.roll(7))),
+                10 if t.blocks.len() > 6 => (t.focus, _) = (None, t.blocks.truncate(dice.roll(7))),
                 _ => {}
             }
             t.version += 1;
@@ -170,11 +172,11 @@ fn every_choice_can_be_hit() {
     for name in MODES {
         let mode = Mode::from_name(name).unwrap();
         for large in [false, true] {
-            for page in sample::NAMES.map(sample::transcript).into_iter().chain((0..12).map(|_| Transcript { blocks: vec![dice.block(), dice.block()], ..Transcript::default() })) {
+            for page in sample::NAMES.map(sample::transcript).into_iter().chain((0..12).map(|_| Transcript { blocks: vec![dice.block(), dice.block()], bar: sample::bar(None), ..Transcript::default() })) {
                 let mut t = page;
                 // Each in its turn has the focus, so each has to come in sight, whole if it can.
                 for place in places(&t) {
-                    (t.focus, t.actions) = (Some(place), None);
+                    (t.focus, t.bar.open) = (Some(place), None);
                     t.version += 1;
                     let mut screen = Screen::new(mode, large, faces());
                     screen.show(&t, None, 0);
@@ -190,37 +192,10 @@ fn every_choice_can_be_hit() {
                     // A text tells every row of it.
                     let rows: HashSet<usize> = hits.iter().filter_map(|&(x, y)| screen.hit(x, y).unwrap().letter).map(|l| l.0).collect();
                     match &t.blocks[place.block].parts[place.part] {
-                        Part::Page(p) if p.open => assert!(rows.iter().all(|r| *r < p.rows.len()) && (rows.len() == p.rows.len() || p.rows.len() + 5 > screen.geometry().rows), "{name}: {rows:?}"),
+                        Part::Page(p) if p.open => assert!(rows.iter().all(|r| *r < p.rows.len()) && (rows.len() == p.rows.len() || p.rows.len() + 5 > screen.bare().rows), "{name}: {rows:?}"),
                         Part::Cells(c) if c.open => assert!(rows.iter().all(|r| *r < c.rows), "{name}: {rows:?}"),
                         _ => assert!(rows.is_empty()),
                     }
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn buttons_are_below_their_thing() {
-    let mut dice = Dice(5);
-    let mut version = 0;
-    for name in MODES {
-        let mode = Mode::from_name(name).unwrap();
-        let mut screen = Screen::new(mode, false, faces());
-        screen.smooth = false;
-        let all = |screen: &Screen, place: Place| (0..mode.height() as i32).flat_map(|y| (0..mode.width() as i32).step_by(3).map(move |x| (x, y))).filter(|&(x, y)| screen.hit(x, y).is_some_and(|h| h.place == place)).map(|p| p.1).collect::<Vec<_>>();
-        for page in ["files", "guest", "states"].map(sample::transcript).into_iter().chain((0..5).map(|_| Transcript { blocks: vec![dice.block(), dice.block()], ..Transcript::default() })) {
-            for of in places(&page).into_iter().step_by(3) {
-                if matches!(page.blocks[of.block].parts[of.part], Part::Cells(_) | Part::Page(_)) {
-                    continue;
-                }
-                for choice in 0..2 {
-                    let focus = Place { block: of.block, part: ACTIONS, choice };
-                    let t = Transcript { version: { version += 1; version }, actions: Some(Actions { of, names: vec!["Open".into(), "End".into()] }), focus: Some(focus), ..page.clone() };
-                    screen.show(&t, None, 0);
-                    let (thing, button) = (all(&screen, of), all(&screen, focus));
-                    assert!(!button.is_empty() && thing.last() < button.first(), "{name}: {of:?}");
-                    assert!(button[0] - thing.last().unwrap_or(&button[0]) < 3 * screen.geometry().pitch as i32, "{name}: {of:?}");
                 }
             }
         }
@@ -232,7 +207,7 @@ fn buttons_are_below_their_thing() {
 fn a_text_has_the_whole_screen() {
     let mode = Mode::from_name("576i50").unwrap();
     let mut screen = Screen::new(mode, true, faces());
-    let g = *screen.geometry();
+    let g = *screen.bare();
     let row = |n: usize| Row { number: n + 1, line: vec![Span { ink: Ink::Normal, text: "abcdefghij".repeat(10) }], ..Row::default() };
     let page = Page { rows: (0..60).map(row).collect(), numbers: 3, status: vec![vec![Span { ink: Ink::Bright, text: "x".into() }]], cursor: Some((0, 0)), open: true, whole: true };
     let mut t = Transcript { blocks: sample::transcript("long").blocks, ..Transcript::default() };
@@ -261,7 +236,7 @@ fn the_line_can_be_hit() {
     let mut screen = Screen::new(mode, true, faces());
     let mut t = Transcript { folder: "~/x".into(), typing: "a".repeat(60), blocks: sample::transcript("long").blocks, ..Transcript::default() };
     screen.show(&t, None, 0);
-    let g = *screen.geometry();
+    let g = *screen.bare();
     let bottom = (g.height - g.top - g.pitch / 2) as i32;
     let at = |screen: &Screen, column: usize, y: i32| screen.letter((g.left + column * g.cell + 3) as i32, y);
     // "~/x " and 36 letters, then 24.
@@ -301,11 +276,11 @@ fn grids_are_as_the_shell_thinks() {
     for name in &MODES[..7] {
         let mode = Mode::from_name(name).unwrap();
         for large in [false, true] {
-            for tiles in [false, true] {
-                let items: Vec<Item> = (0..7).map(|i| Item { name: format!("game {i}"), note: String::new(), icon: Icon::Game, picture: None }).collect();
+            for note in ["", "12k"] {
+                let items: Vec<Item> = (0..7).map(|i| Item { name: format!("game {i}"), note: note.into(), is_folder: false }).collect();
                 let mut screen = Screen::new(mode, large, faces());
-                let columns = grid_columns(&items, tiles, screen.geometry().columns);
-                let t = Transcript { blocks: vec![Block { parts: vec![Part::Items { items, large: tiles }], ..Block::default() }], ..Transcript::default() };
+                let columns = grid_columns(&items, screen.bare().columns);
+                let t = Transcript { blocks: vec![Block { parts: vec![Part::Items(items)], ..Block::default() }], ..Transcript::default() };
                 screen.show(&t, None, 0);
                 let middle = |choice: usize| {
                     let all: Vec<(i32, i32)> = (0..mode.height() as i32).flat_map(|y| (0..mode.width() as i32).map(move |x| (x, y))).filter(|&(x, y)| screen.hit(x, y).is_some_and(|h| h.place.choice == choice)).collect();
@@ -360,20 +335,27 @@ fn scrolling_ends() {
 fn absurd_input() {
     let long = "x".repeat(30_000);
     let bad = |width, height, n| Some(Arc::new(Picture { width, height, pixels: vec![1; n] }));
-    let item = |name: &str, picture| Item { name: name.into(), note: long.clone(), icon: Icon::File, picture };
+    let item = |name: &str| Item { name: name.into(), note: long.clone(), is_folder: false };
     let mut t = Transcript { folder: long.clone(), typing: long.clone(), cursor: usize::MAX, hint: long.clone(), focus: Some(Place { block: 9, part: 9, choice: 9 }), back: usize::MAX, ..Transcript::default() };
     t.blocks = vec![
         Block { folder: long.clone(), typed: Some(long.clone()), parts: vec![], busy: true },
         Block { parts: vec![
-            Part::Text(vec![]), Part::Text(vec![vec![]; 5000]), Part::Text(vec![vec![Span { ink: Ink::Dim, text: "\n\t\u{7}\u{1F600}".repeat(99) }]]), Part::Items { items: vec![], large: true }, Part::Items { items: vec![], large: false },
-            Part::Items { items: vec![item(&long, None), item("", bad(0, 0, 0)), item("", bad(9, 9, 3)), item("", bad(usize::MAX, usize::MAX, 1)), item("", bad(5000, 1, 5000)), item("", bad(1, 5000, 5000))], large: true },
-            Part::Items { items: vec![item(&long, None)], large: false }, Part::Buttons(vec![]), Part::Buttons(vec![long.clone(), String::new()]), Part::Slider { name: long.clone(), value: i32::MAX, min: i32::MIN, max: i32::MAX },
+            Part::Text(vec![]), Part::Text(vec![vec![]; 5000]), Part::Text(vec![vec![Span { ink: Ink::Dim, text: "\n\t\u{7}\u{1F600}".repeat(99) }]]), Part::Items(vec![]),
+            Part::Items(vec![item(&long), item("")]), Part::Buttons(vec![]), Part::Buttons(vec![long.clone(), String::new()]), Part::Slider { name: long.clone(), value: i32::MAX, min: i32::MIN, max: i32::MAX },
             Part::Slider { name: String::new(), value: 5, min: 9, max: -9 }, Part::Guest { title: long.clone(), still: bad(7, 0, 0), lines: vec![vec![]; 3000] },
+            Part::Guest { title: String::new(), still: bad(9, 9, 3), lines: vec![] }, Part::Guest { title: String::new(), still: bad(usize::MAX, usize::MAX, 1), lines: vec![] }, Part::Guest { title: String::new(), still: bad(5000, 1, 5000), lines: vec![] },
+            Part::Guest { title: String::new(), still: bad(1, 5000, 5000), lines: vec![] },
             Part::Page(Page { rows: vec![Row { number: usize::MAX, line: vec![Span { ink: Ink::Dim, text: long.clone() }], marked: 5..usize::MAX, cut: (true, true) }; 99], numbers: usize::MAX, status: vec![vec![]; 99], cursor: Some((50, usize::MAX)), open: true, whole: false }),
             Part::Page(Page { rows: vec![Row { number: usize::MAX, line: vec![Span { ink: Ink::Dim, text: long.clone() }], marked: 5..usize::MAX, cut: (true, true) }; 99], numbers: usize::MAX, status: vec![vec![]; 99], cursor: Some((usize::MAX, usize::MAX)), open: true, whole: true }),
             Part::Page(Page { rows: vec![], status: vec![vec![Span { ink: Ink::Dim, text: long.clone() }]; 99], cursor: Some((3, usize::MAX)), open: true, whole: true, ..Page::default() }),
             Part::Page(Page::default()),
         ], ..Block::default() },
+    ];
+    let entries: Vec<Entry> = (0..300).map(|i| Entry { name: long.clone(), note: long.clone(), kind: if i % 7 == 0 { Kind::Rule } else { Kind::Choice }, is_on: true }).collect();
+    let bars = [
+        Bar { titles: vec![long.clone(); 9], program: true, clock: long.clone(), open: Some(Hanging { title: 77, entries: entries.clone(), mark: Some(usize::MAX) }), called: true },
+        Bar { titles: vec![String::new()], program: true, clock: String::new(), open: Some(Hanging::default()), called: true },
+        Bar { titles: vec!["a".into(); 99], open: Some(Hanging { title: 98, entries, mark: Some(299) }), ..Bar::default() },
     ];
     for name in MODES {
         let mode = Mode::from_name(name).unwrap();
@@ -381,7 +363,7 @@ fn absurd_input() {
             let mut screen = Screen::new(mode, large, faces());
             let mut line = vec![0; mode.width()];
             for (back, focus) in places(&t).into_iter().step_by(3).map(|p| (0, Some(p))).chain([(usize::MAX, t.focus), (0, None), (7, None)]) {
-                (t.back, t.focus) = (back, focus);
+                (t.back, t.focus, t.bar) = (back, focus, bars[t.version as usize % 3].clone());
                 t.version += 1;
                 screen.pointer = Some((i32::MAX, i32::MIN));
                 screen.show(&t, None, u64::MAX);
@@ -395,4 +377,66 @@ fn absurd_input() {
             assert!(line.iter().all(|&p| p == GROUND));
         }
     }
+}
+
+/// Every title and every entry can be clicked, whatever fits; what is marked is in sight, and nothing is outside the margins.
+#[test]
+fn menus_hang_from_the_bar() {
+    let entry = |i: usize| Entry { name: format!("Number {i}"), note: if i == 3 { "Ctrl+X".into() } else { String::new() }, kind: if i % 6 == 5 { Kind::Rule } else { Kind::Choice }, is_on: i == 1 };
+    for name in MODES {
+        let mode = Mode::from_name(name).unwrap();
+        let (w, h) = (mode.width() as i32, mode.height() as i32);
+        for large in [false, true] {
+            let mut screen = Screen::new(mode, large, faces());
+            let g = *screen.bare();
+            for (title, n) in [(0, 7), (4, 12), (5, 60)] {
+                let mut bar = sample::bar(Some("Giana Sisters"));
+                for mark in (0..n).step_by(if n > 20 { 9 } else { 4 }).chain([n - 1, 5]) {
+                    bar.open = Some(Hanging { title, entries: (0..n).map(entry).collect(), mark: Some(mark) });
+                    let t = Transcript { bar: bar.clone(), version: mark as u32, ..sample::transcript("files") };
+                    screen.show(&t, None, 0);
+                    let all: Vec<_> = (0..h).step_by(3).flat_map(|y| (0..w).step_by(3).map(move |x| (x, y))).filter_map(|(x, y)| Some((screen.bar(x, y)?, x, y))).collect();
+                    let of = |spot| all.iter().filter(move |a| a.0 == spot);
+                    assert!(of(BarSpot::Title(title)).next().is_some(), "{name}: {title}");
+                    assert_eq!(of(BarSpot::Entry(mark)).next().is_some(), mark % 6 != 5, "{name}: {mark}");
+                    assert!(of(BarSpot::Entry(mark)).all(|a| a.2 < h - g.top as i32 && a.2 >= g.bar() as i32), "{name}: {mark}");
+                    assert!((0..n).all(|i| of(BarSpot::Entry(i)).all(|a| a.1 > g.left as i32 - 2 * g.cell as i32 && a.1 < w - g.left as i32 + 2 * g.cell as i32)));
+                    if mark == 0 && n == 7 {
+                        assert_eq!((0..n).filter(|i| of(BarSpot::Entry(*i)).next().is_some()).count(), 6);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Over another picture nothing is changed but where the bar is.
+#[test]
+fn the_bar_alone() {
+    let mode = Mode::from_name("576i50").unwrap();
+    let mut strip = Strip::new(*Screen::new(mode, false, faces()).bare());
+    let mut line = vec![0; mode.width()];
+    strip.draw_over(None, 0, &mut line);
+    assert!(strip.is_empty() && line.iter().all(|p| *p == 0));
+    let t = sample::transcript("program");
+    strip.show(Some(&t.bar));
+    for y in 0..mode.height() {
+        let mut line = vec![0; mode.width()];
+        line[5] = 0x8012_3456;
+        strip.draw_over(Some((300, 500)), y, &mut line);
+        assert!(line.iter().all(|p| *p == 0 || p >> 24 == 0xFF || *p == 0x8012_3456));
+        assert_eq!(line[5] == 0x8012_3456, y >= strip_height(&strip), "{y}");
+        if y < strip_height(&strip) || y == 505 {
+            assert!(line[301] != 0, "{y}");
+        } else if !(498..520).contains(&y) && line[600] == 0 {
+            // Right of the menu nothing is, and left of it only the pointer.
+            assert_eq!(line[301], 0, "{y}");
+        }
+    }
+    strip.show(None);
+    assert!(strip.is_empty());
+}
+
+fn strip_height(strip: &Strip) -> usize {
+    (0..).find(|y| strip.hit(5, *y).is_none()).unwrap() as usize
 }

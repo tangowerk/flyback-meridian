@@ -49,6 +49,8 @@ pub struct Fake {
     random: u64,
     pub receives: bool,
     pub intros: usize,
+    /// What only menus ask for.
+    pub wishes: Vec<Wish>,
     pub door: Door,
     pub net: Box<dyn Net>,
     /// Of whatever game runs.
@@ -133,6 +135,7 @@ impl Fake {
             random: 7,
             receives: false,
             intros: 0,
+            wishes: Vec::new(),
             net: Box::new(NoNet),
             door: Door { ready: true, address: Some("192.0.2.17".into()), host: Some("SHA256:device".into()), ..Door::default() },
             disks: None,
@@ -234,8 +237,7 @@ impl Fake {
     }
 
     fn to_entry(node: &Node) -> Entry {
-        let picture = (node.kind == Kind::State).then(|| picture(1));
-        Entry { name: node.name.clone(), kind: node.kind, size: node.data.len() as u64, time: node.time, picture }
+        Entry { name: node.name.clone(), kind: node.kind, size: node.data.len() as u64, time: node.time }
     }
 
     fn inside(&self, path: &str) -> Vec<&Node> {
@@ -598,6 +600,21 @@ impl World for Fake {
         self.intros += 1;
     }
 
+    fn menus(&self) -> Menus {
+        let app = |folder, title, for_files| bar::App { folder, title, for_files };
+        let runs = self.guest.is_some();
+        Menus { apps: vec![app("ringlet", "Ringlet", false), app("player", "Music player", true)], app: None, states: runs, port: runs.then_some(2), disks: self.disks.is_some(), options: !self.options.is_empty() }
+    }
+
+    fn wish(&mut self, wish: Wish) {
+        match wish {
+            Wish::ToShell if self.guest.is_some() => self.freeze(),
+            Wish::End => _ = self.end(),
+            _ => (),
+        }
+        self.wishes.push(wish);
+    }
+
     fn receive(&mut self, on: bool) {
         self.receives = on;
     }
@@ -705,20 +722,24 @@ impl Desk {
         self.shell.transcript().blocks.last().map_or(String::new(), |b| parts(&b.parts, self.columns))
     }
 
-    /// The buttons below a thing.
-    pub fn actions(&self) -> Vec<&str> {
-        self.shell.transcript().actions.iter().flat_map(|a| &a.names).map(String::as_str).collect()
+    /// What can be chosen in the menu that is open.
+    pub fn menu(&self) -> Vec<&str> {
+        let open = self.shell.transcript().bar.open.as_ref();
+        open.into_iter().flat_map(|o| &o.entries).filter(|e| e.kind == bar::Kind::Choice).map(|e| &*e.name).collect()
+    }
+
+    /// Its title, and what is marked in it.
+    pub fn marked(&self) -> (&str, &str) {
+        let bar = &self.shell.transcript().bar;
+        bar.open.as_ref().map_or(("", ""), |o| (&*bar.titles[o.title], o.mark.map_or("", |m| &*o.entries[m].name)))
     }
 
     /// Name of what has the focus.
     pub fn focus(&self) -> Option<String> {
         let t = self.shell.transcript();
         let f = t.focus?;
-        if f.part == ACTIONS {
-            return Some(format!("<{}>", t.actions.as_ref().unwrap().names[f.choice]));
-        }
         Some(match &t.blocks[f.block].parts[f.part] {
-            Part::Items { items, .. } => items[f.choice].name.clone(),
+            Part::Items(items) => items[f.choice].name.clone(),
             Part::Buttons(names) => names[f.choice].clone(),
             Part::Slider { name, value, .. } => format!("{name} {value}"),
             Part::Guest { title, .. } => title.clone(),
@@ -739,11 +760,10 @@ pub fn parts(parts: &[Part], columns: usize) -> String {
     for part in parts {
         match part {
             Part::Text(lines) => all.extend(lines.iter().map(flat)),
-            Part::Items { items, large } => {
-                for row in items.chunks(grid_columns(items, *large, columns)) {
+            Part::Items(items) => {
+                for row in items.chunks(grid_columns(items, columns)) {
                     let names = row.iter().map(|i| if i.note.is_empty() { i.name.clone() } else { format!("{} ({})", i.name, i.note) });
-                    let names = names.collect::<Vec<_>>().join(", ");
-                    all.push(if *large { format!("[{names}]") } else { names });
+                    all.push(names.collect::<Vec<_>>().join(", "));
                 }
             }
             Part::Slider { name, value, min, max } => all.push(format!("{name} {min}--{value}--{max}")),
@@ -755,7 +775,7 @@ pub fn parts(parts: &[Part], columns: usize) -> String {
             Part::Buttons(names) => all.push(format!("<{}>", names.join("> <"))),
             Part::Guest { title, still, lines } => {
                 let words = lines.iter().map(flat).collect::<Vec<_>>().join(" / ");
-                all.push(format!("({title}{}: {words})", if still.is_some() { ", still" } else { "" }));
+                all.push(format!("({title}{}{}{words})", if still.is_some() { ", still" } else { "" }, if words.is_empty() { "" } else { ": " }));
             }
         }
     }

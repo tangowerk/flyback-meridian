@@ -7,11 +7,11 @@ use alloc::{format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::task::{Poll, ready};
 use luneo_beam_emu::{answer::Answer as Answered, Inside, System};
 use luneo_beam_gpu::Effect;
-use luneo_beam_home::{Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Growth, Guest, Kind, Media, Mount, Mounted, Net, Open, Picture, Room, Setting, Volume, Where, World, Zone};
+use luneo_beam_home::{Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Growth, Guest, Kind, Media, Menus, Mount, Mounted, Net, Open, Picture, Room, Setting, Volume, Where, Wish, World, Zone, bar::App};
 use luneo_beam_menu::{Age, Menu};
 use luneo_beam_net::Lines;
 use luneo_beam_remote::{FOLDER, SECRETS};
-use luneo_beam_saves::{BLOCK, HEAD, Head, Slot, THUMB, head, thumb};
+use luneo_beam_saves::{BLOCK, HEAD, Head, Slot, head};
 use luneo_beam_storage::{format, home::{self, Home, Mark, Moved}};
 
 /// Reading in the machine: more takes too long for one turn.
@@ -31,6 +31,8 @@ pub struct Beam {
     pub reception: String,
     /// The game or state that is being started.
     starting: Option<Starting>,
+    /// What was chosen in the bar and is no line, for the next turn.
+    pub wishes: Vec<Wish>,
     /// The system has to restart.
     pub restart: bool,
     /// Which disk is just made the home, its mark, and how far that is.
@@ -43,7 +45,7 @@ pub struct Beam {
 impl Default for Beam {
     fn default() -> Self {
         let taken = &[luneo_beam_proto::PORT, luneo_beam_remote::PORT, date::PORT];
-        Self { states: States::default(), receiving: false, intro: false, reception: String::new(), starting: None, restart: false, homing: None, door: Door { apps: System::ALL.iter().filter(|s| s.may_call()).map(|s| s.folder().to_string()).collect(), ..Door::default() }, lines: Lines::new(time::micros, taken) }
+        Self { states: States::default(), receiving: false, intro: false, reception: String::new(), starting: None, wishes: Vec::new(), restart: false, homing: None, door: Door { apps: System::ALL.iter().filter(|s| s.may_call()).map(|s| s.folder().to_string()).collect(), ..Door::default() }, lines: Lines::new(time::micros, taken) }
     }
 }
 
@@ -72,7 +74,6 @@ struct States {
 struct State {
     slot: Slot,
     head: Head,
-    picture: Option<Arc<Picture>>,
 }
 
 pub struct Turn<'a> {
@@ -171,7 +172,7 @@ fn app(system: System) -> Entry {
 }
 
 fn folder(name: &str) -> Entry {
-    Entry { name: name.to_string(), kind: Kind::Folder, size: 0, time: 0, picture: None }
+    Entry { name: name.to_string(), kind: Kind::Folder, size: 0, time: 0 }
 }
 
 /// Folders first, then by name, like the card's.
@@ -211,7 +212,7 @@ impl States {
     fn entry(&self, state: &State, zone: Zone) -> Entry {
         let age = Age { now: date::now(), then: state.head.time, zone };
         let name = format!("{}, {age}", state.key(self.newest()));
-        Entry { name, kind: Kind::State, size: (state.head.blocks() * BLOCK) as u64, time: state.head.time, picture: state.picture.clone() }
+        Entry { name, kind: Kind::State, size: (state.head.blocks() * BLOCK) as u64, time: state.head.time }
     }
 
     fn find(&self, name: &str) -> Result<&State, Fault> {
@@ -388,8 +389,7 @@ impl Turn<'_> {
             if s.got == s.data.len()
                 && let Some(head) = head(&s.data).filter(|h| h.game == game)
             {
-                let picture = thumb(&s.data).map(|t| Arc::new(Picture { width: THUMB.0, height: THUMB.1, pixels: t.to_vec() }));
-                s.found.push(State { slot, head, picture });
+                s.found.push(State { slot, head });
             }
             (s.next, s.got) = (s.next + 1, 0);
         }
@@ -460,8 +460,8 @@ impl World for Turn<'_> {
             }
             Place::Open => {
                 let mut list = Vec::new();
-                for (whose, name) in self.names() {
-                    insert(&mut list, Entry { picture: whose.id.and_then(|id| self.play.picture_of(id)), ..folder(&name) });
+                for (_, name) in self.names() {
+                    insert(&mut list, folder(&name));
                 }
                 Ok(list)
             }
@@ -959,6 +959,28 @@ impl World for Turn<'_> {
         self.beam.intro = true;
     }
 
+    fn menus(&self) -> Menus {
+        let app = |s: &System| App { folder: s.folder(), title: s.about().title, for_files: s.is_for_files() };
+        let mut menus = Menus { apps: System::ALL.iter().filter(|s| s.about().app).map(app).collect(), ..Menus::default() };
+        if let Some(system) = self.play.system() {
+            let is_app = system.about().app;
+            menus.app = is_app.then(|| app(&system));
+            // Nobody goes back in a song or a picture by its state: it is chosen again.
+            menus.states = !system.is_for_files();
+            menus.port = (!is_app).then(|| 2 - self.play.swapped() as u8);
+            (menus.disks, menus.options) = (self.play.drives().is_some(), self.play.options().next().is_some());
+        }
+        menus
+    }
+
+    fn wish(&mut self, wish: Wish) {
+        match wish {
+            // The menu that is still open shows it at once.
+            Wish::SwapPorts => self.play.swap_ports(),
+            _ => self.beam.wishes.push(wish),
+        }
+    }
+
     fn receive(&mut self, on: bool) {
         self.beam.receive(on);
     }
@@ -1060,7 +1082,7 @@ impl Test {
         let from = a.parse().unwrap_or(0);
         let small = |r: Result<(), Fault>| r.map(|()| "done".to_string());
         let answer = match verb {
-            "list" => w.list(path).map_ok(|l| l.iter().map(|e| format!("{}:{:?}:{}{}", e.name, e.kind, e.size, if e.picture.is_some() { ":picture" } else { "" })).collect::<Vec<_>>().join(" | ")),
+            "list" => w.list(path).map_ok(|l| l.iter().map(|e| format!("{}:{:?}:{}", e.name, e.kind, e.size)).collect::<Vec<_>>().join(" | ")),
             // Without the time that a long line in the log takes.
             "count" => w.list(path).map_ok(|l| l.len().to_string()),
             "entry" => w.entry(path).map_ok(|e| format!("{e:?}")),

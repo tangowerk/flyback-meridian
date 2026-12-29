@@ -33,7 +33,7 @@ fn folders() {
     assert_eq!(d.shell.folder(), "/games");
     assert_eq!(d.run("cd list.txt"), "/games/list.txt: not a folder");
     assert_eq!(d.run("cd nowhere"), "/games/nowhere: not found");
-    assert_eq!(d.run("ls c64/*.crt"), "[Hessian.crt (1.9k)]");
+    assert_eq!(d.run("ls c64/*.crt"), "Hessian.crt (1.9k)");
     assert_eq!(d.run("ls *.x"), "*.x: nothing fits");
     assert_eq!(d.run("ls list.txt"), "list.txt (27)");
     assert!(d.run("ls -l").contains("list.txt  27  2026-12-27 22:00"));
@@ -295,14 +295,14 @@ fn games_are_found_from_anywhere() {
     let mut d = Desk::new(Fake::new(), "/", 80);
     assert_eq!(d.run("run nothing"), "run: no game, app, song or picture begins with nothing");
     assert_eq!(d.run("run g"), "g: 2 names start like this");
-    assert_eq!(d.run("run galaga"), "(Galaga: running)");
+    assert_eq!(d.run("run galaga"), "(Galaga)");
     // An app without a file, also if there is a folder of its name.
     let mut d = desk();
     d.world.put("/apps", Kind::Folder, b"");
     d.world.put("/apps/ringlet", Kind::Game, b"");
     d.world.put("/ringlet", Kind::Folder, b"");
     assert_eq!(d.run("run home"), "~: isn't a game, a song, a picture or a state");
-    assert_eq!(d.run("run ringlet"), "(ringlet: running)");
+    assert_eq!(d.run("run ringlet"), "(ringlet)");
 }
 
 /// Title, whether there is a picture, and what is said below it.
@@ -320,17 +320,16 @@ fn cards_of_games_that_somebody_else_starts() {
     for (game, before) in [("Krakout", "Galaga"), ("Hessian", "Krakout")] {
         d.world.loading = true;
         d.settle();
-        assert!(!cards(&d).iter().any(|c| c.2.starts_with("ended")), "{:?}", cards(&d));
         let file = if game == "Hessian" { "Hessian.crt" } else { "Krakout.d64" };
         while d.world.start(&format!("/games/c64/{file}")).is_pending() {}
         d.world.loading = false;
         d.settle();
-        assert!(cards(&d).contains(&card(before, true, "is open. Enter goes there")) || before == "Krakout", "{:?}", cards(&d));
+        assert!(cards(&d).contains(&card(before, true, "")) || before == "Krakout", "{:?}", cards(&d));
     }
     d.world.freeze();
     d.settle();
-    assert_eq!(cards(&d)[0], card("Galaga", true, "is open. Enter goes there"));
-    assert_eq!(cards(&d).last(), Some(&card("Hessian", false, "frozen / Enter goes on")));
+    assert_eq!(cards(&d)[0], card("Galaga", true, ""));
+    assert_eq!(cards(&d).last(), Some(&card("Hessian", false, "")));
     // There, and not from the beginning.
     let id = d.world.opened().iter().find(|o| o.title == "Galaga").unwrap().id;
     d.press(0x52);
@@ -348,7 +347,7 @@ fn cards_of_games_that_somebody_else_starts() {
     d.world.close(id).unwrap();
     d.world.freeze();
     d.settle();
-    assert_eq!(cards(&d)[0], card("Galaga", true, "ended. Enter starts it again"));
+    assert_eq!(cards(&d)[0], card("Galaga", true, ""));
     d.run("stop");
     assert!(cards(&d).iter().all(|c| c.1), "{:?}", cards(&d));
 }
@@ -367,13 +366,13 @@ fn songs_and_pictures_are_found_from_anywhere() {
         d.press(0x29);
         d.settle();
     }
-    assert_eq!(d.run("run lake"), "(lake: running)");
+    assert_eq!(d.run("run lake"), "(lake)");
     d.world.freeze();
     // Deeper ones, too, and a whole name counts more than the start of others.
-    assert_eq!(d.run("run bells"), "(bells: running)");
+    assert_eq!(d.run("run bells"), "(bells)");
     d.world.freeze();
     d.world.put("/music/Galaga theme.xm", Kind::Game, b"");
-    assert_eq!(d.run("run galaga"), "(Galaga: running)");
+    assert_eq!(d.run("run galaga"), "(Galaga)");
     d.world.freeze();
     assert!(d.run("open").contains("Galaga (C64, in front)"), "{}", d.last());
     assert!(d.run("help apps").contains("/music"));
@@ -386,11 +385,11 @@ fn games() {
     assert_eq!(d.run("stop"), "stop: nothing is running");
     assert_eq!(d.run("run g"), "g: 2 names start like this");
     assert_eq!(d.run("run ../list.txt"), "/games/list.txt: isn't a game, a song, a picture or a state");
-    assert_eq!(d.run("run gia"), "(Giana Sisters: running)");
+    assert_eq!(d.run("run gia"), "(Giana Sisters)");
     assert!(d.world.on_screen);
     d.world.freeze();
     d.settle();
-    assert_eq!(d.last(), "(Giana Sisters: frozen / Enter goes on)");
+    assert_eq!(d.last(), "(Giana Sisters)");
     assert_eq!(d.focus().as_deref(), Some("Giana Sisters"));
     d.press(0x28);
     assert!(d.world.on_screen);
@@ -404,7 +403,7 @@ fn games() {
     let guests: Vec<bool> = d.shell.transcript().blocks.iter().flat_map(|b| &b.parts).filter_map(|p| if let Part::Guest { still, .. } = p { Some(still.is_some()) } else { None }).collect();
     assert_eq!(guests, [true, false]);
     d.run("ls | grep -i kra | run");
-    assert_eq!(d.last(), "(Krakout: running)");
+    assert_eq!(d.last(), "(Krakout)");
     d.world.freeze();
     d.settle();
     assert_eq!(d.run("stop"), "Krakout ended. Its state is kept.");
@@ -444,10 +443,10 @@ fn values() {
 #[test]
 fn entries_stay_entries() {
     let mut d = Desk::new(Fake::new(), "/games", 80);
-    assert_eq!(d.run("ls c64 | grep -i gal"), "[Galaga.d64 (1.9k)]");
-    assert_eq!(d.run("ls c64 | sort -r | head 2"), "[Überfall.d64 (1.9k), Krakout.d64 (1.9k)]");
-    assert_eq!(d.run("ls c64 | sort size | tail 1"), "[Giana Sisters.d64 (1.9k)]");
-    assert_eq!(d.run("ls c64 | from 5"), "[Überfall.d64 (1.9k)]");
+    assert_eq!(d.run("ls c64 | grep -i gal"), "Galaga.d64 (1.9k)");
+    assert_eq!(d.run("ls c64 | sort -r | head 2"), "Überfall.d64 (1.9k), Krakout.d64 (1.9k)");
+    assert_eq!(d.run("ls c64 | sort size | tail 1"), "Giana Sisters.d64 (1.9k)");
+    assert_eq!(d.run("ls c64 | from 5"), "Überfall.d64 (1.9k)");
     assert_eq!(d.run("ls c64 | wc"), "5 entries  9.8k");
     assert_eq!(d.run("ls | rm"), "/games/c64: is a folder. rm -r removes it and all in it");
     assert_eq!(d.run("echo a | rm"), "rm: takes files out of a pipe, not text");
@@ -512,7 +511,7 @@ fn desk_at_home() -> Desk {
 fn into_files_on_the_way() {
     let mut d = desk_at_home();
     let old = d.world.data("/home/notes.txt");
-    assert_eq!(d.run("ls /games/c64 | grep -i gal | tee a notes.txt"), "[Galaga.d64 (1.9k)]");
+    assert_eq!(d.run("ls /games/c64 | grep -i gal | tee a notes.txt"), "Galaga.d64 (1.9k)");
     assert_eq!((d.world.data("/home/a"), d.world.data("/home/notes.txt")), ("Galaga.d64\n".into(), "Galaga.d64\n".into()));
     assert_eq!(d.run("printf x | tee -a a | wc -c; cat a"), "1\nGalaga.d64\nx");
     d.world.put("/home/notes.txt", Kind::File, old.as_bytes());

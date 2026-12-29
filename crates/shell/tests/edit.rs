@@ -332,7 +332,7 @@ fn only_what_is_in_sight() {
     let mut d = Desk::new(Fake::new(), "/home", 80);
     let all: String = (1..=500).map(|i| format!("{i} {}\n", "abc ".repeat(i % 40))).collect();
     d.world.put("/home/all.txt", Kind::File, all.as_bytes());
-    d.shell.set_rows(25);
+    d.shell.set_rows(25, 25);
     d.run("edit all.txt");
     assert_eq!((d.page().rows.len(), d.page().numbers, d.page().status.len()), (20, 3, 1));
     d.press(PAGE_DOWN);
@@ -362,7 +362,7 @@ fn only_what_is_in_sight() {
     assert_eq!(d.page().cursor, Some((0, 0)));
     // In another size.
     d.columns = 40;
-    d.shell.set_rows(19);
+    d.shell.set_rows(19, 19);
     d.settle();
     assert_eq!((d.page().rows.len(), d.page().numbers, d.page().status.len()), (13, 0, 2));
     assert!(parts(&[Part::Page(d.page().clone())], 40).lines().all(|l| l.chars().count() <= 39));

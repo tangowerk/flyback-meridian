@@ -25,7 +25,7 @@ fn there_and_back<T: Answer + PartialEq + core::fmt::Debug>(value: T) {
 type Asked<T> = Option<Poll<Result<T, Fault>>>;
 
 fn entry(name: &str, kind: Kind) -> Entry {
-    Entry { name: name.into(), kind, size: 1 << 33, time: 7, picture: None }
+    Entry { name: name.into(), kind, size: 1 << 33, time: 7 }
 }
 
 fn entries() -> Asked<Vec<Entry>> {
