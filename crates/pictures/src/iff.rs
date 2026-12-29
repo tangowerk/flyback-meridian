@@ -6,8 +6,8 @@ use alloc::{vec, vec::Vec};
 use crate::sink::Sink;
 use crate::{DAMAGED, Fault, be16, be32};
 
-/// Pixels of a step.
-const STEP: usize = 100_000;
+/// Bits of a step.
+const STEP: usize = 600_000;
 
 mod mode {
     pub const HIRES: usize = 0x8000;
@@ -58,7 +58,7 @@ impl Iff {
                         return Err("an IFF picture that is packed in a rare way");
                     }
                 }
-                b"CMAP" => iff.palette = part[..len.min(part.len())].as_chunks::<3>().0.to_vec(),
+                b"CMAP" => iff.palette = part[..len.min(part.len()).min(768)].as_chunks::<3>().0.to_vec(),
                 b"CAMG" => amiga = be32(part, 0),
                 b"BODY" => {
                     iff.at = at + 8;
@@ -90,7 +90,7 @@ impl Iff {
     }
 
     pub fn step(&mut self, data: &[u8], sink: &mut Sink) -> Result<bool, Fault> {
-        for _ in 0..STEP.div_ceil(self.size.0 + 50) {
+        for _ in 0..STEP.div_ceil((self.size.0 + 50) * self.planes) {
             if self.y >= self.size.1 {
                 return Ok(true);
             }

@@ -93,6 +93,7 @@ impl Spectrum {
             keep!(to; bar.now, bar.peak);
         }
         self.at %= N;
+        self.half = self.half.map(|h| h.clamp(-65_536, 65_536));
     }
 
     /// The samples into `work`, as a spectrum.

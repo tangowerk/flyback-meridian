@@ -391,3 +391,73 @@ fn a_state_of_another_file() {
     again.pictures(50);
     assert!(sounds(&again));
 }
+
+/// As large as a file: what is behind a song in it doesn't matter.
+fn large(mut song: Vec<u8>, mb: usize) -> Vec<u8> {
+    song.resize(mb << 20, 0);
+    song
+}
+
+/// Two that have no room side by side: the first one goes before the second one comes, and is there again if that can't be played.
+#[test]
+fn large_songs() {
+    let all = folder();
+    let song = |i: usize, mb: usize| large(all[i].1.clone(), mb);
+    let mut t = Table::new(vec![("a.mod", song(0, 9)), ("b.mod", song(2, 10))], 0);
+    t.pictures(100);
+    assert!(t.sound.iter().any(|s| s[0] > 1000));
+    t.press(RIGHT);
+    t.pictures(10);
+    // Not there yet, but it is what the person wants.
+    assert_eq!(t.name(), "a.mod");
+    let state = t.e.save_state();
+    t.pictures(150);
+    assert_eq!(t.name(), "b.mod");
+    for loading in [false, true] {
+        let mut other = Table::new(t.files.iter().map(|(n, d)| (if n == "a.mod" { "a.mod" } else { "b.mod" }, d.clone())).collect(), 0);
+        if loading {
+            other.pictures(10);
+            other.press(RIGHT);
+            other.pictures(10);
+            other.wish = None;
+        }
+        other.e.load_state(&state).unwrap();
+        other.pictures(150);
+        assert_eq!(other.name(), "b.mod");
+        assert!(other.sound.iter().rev().take(48_000).any(|s| s[0] > 1000));
+    }
+    // One that can't be played.
+    let mut t = Table::new(vec![("a.mod", song(0, 9)), ("b.mod", large(b"nothing".to_vec(), 10))], 0);
+    t.pictures(10);
+    t.press(RIGHT);
+    t.pictures(20);
+    assert_eq!(t.number("song/channels"), 0);
+    t.pictures(200);
+    let from = t.sound.len();
+    t.pictures(100);
+    assert!(t.name() == "a.mod" && t.sound[from..].iter().any(|s| s[0] > 1000));
+}
+
+/// The files aren't as they were when the folder was read.
+#[test]
+fn files_change_meanwhile() {
+    let mut t = Table::new(folder(), 0);
+    t.pictures(2);
+    // Larger, shorter, gone.
+    let all = std::mem::take(&mut t.files);
+    t.files = all.into_iter().map(|(n, d)| (n.clone(), if n == "heavy.xm" { large(d, 14) } else if n == "probe.mod" { d[..500].to_vec() } else { d })).filter(|f| f.0 != "probe.xm").collect();
+    for _ in 0..3 {
+        t.press(RIGHT);
+        t.pictures(100);
+        assert_eq!(t.name(), "eight.mod");
+    }
+    let from = t.sound.len();
+    t.pictures(100);
+    assert!(t.sound[from..].iter().any(|s| s[0] > 1000));
+    // Nobody can read the folder, or there is nothing in it.
+    let mut t = Table::new(folder(), 0);
+    t.files.clear();
+    t.pictures(20);
+    [RIGHT, LEFT, DOWN, DOWN, ENTER].into_iter().for_each(|k| t.press(k));
+    assert_eq!((t.name().as_str(), t.number("song/songs")), ("eight.mod", 0));
+}

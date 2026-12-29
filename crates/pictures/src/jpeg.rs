@@ -378,10 +378,11 @@ impl Jpeg {
         Ok(())
     }
 
-    /// Bytes that it keeps at this size, one row of units not counted.
+    /// Bytes that it needs at this size, what a row of units takes beyond a megabyte included.
     pub fn room(&self, shrink: usize) -> usize {
         let side = 8 / shrink;
-        if self.keep { self.parts.iter().map(|p| p.blocks.0 * p.blocks.1 * (side * side * 2 + if side > 1 { 8 } else { 0 })).sum() } else { 0 }
+        let row = self.parts.len() * self.units.0 * self.most.0 * self.most.1 * side * side;
+        row.saturating_sub(1 << 20) + if self.keep { self.parts.iter().map(|p| p.blocks.0 * p.blocks.1 * (side * side * 2 + if side > 1 { 8 } else { 0 })).sum() } else { 0 }
     }
 
     /// Once, before the first step: 1, 2, 4 or 8 pixels become one, in both directions.

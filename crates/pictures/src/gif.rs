@@ -118,6 +118,7 @@ impl Gif {
             let Some(code) = self.code(data) else { return Err(DAMAGED) };
             if code == start {
                 (self.next, self.bits, self.old) = (start + 2, self.least + 1, None);
+                work += 1;
                 continue;
             }
             if code == start + 1 {
