@@ -6,14 +6,14 @@ use std::{
     env, fs,
     path::{Path, PathBuf},
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
     thread,
 };
 
 use luneo_beam_a500::{
-    Amiga, Config,
+    Amiga, Config, DISK_SIZE,
     denise::{HEIGHT, PARTS, WIDTH},
 };
 
@@ -49,9 +49,31 @@ enum Result {
     Compared(usize, usize, usize),
 }
 
-fn test(rom: &[u8], script: &Path, out: Option<&Path>) -> Result {
+/// A machine of this kind up to where it is about to read from the disk: so far it is the same for all of them.
+fn started(rom: &[u8], config: Config, disk: Arc<[u8]>, kept: &Kept) -> (Amiga, u32) {
+    let mut kept = kept.lock().unwrap();
+    if !kept.iter().any(|k| k.0 == config) {
+        let mut amiga = Amiga::new(config, rom);
+        amiga.board.drives[0].insert(Some(vec![0; DISK_SIZE].into()));
+        let (mut before, mut pictures) = (amiga.clone(), 0);
+        while !amiga.board.drives[0].motor {
+            before = amiga.clone();
+            amiga.run_picture();
+            pictures += 1;
+        }
+        kept.push((config, before, pictures.max(1) - 1));
+    }
+    let (_, amiga, pictures) = kept.iter().find(|k| k.0 == config).unwrap();
+    let (mut amiga, pictures) = (amiga.clone(), *pictures);
+    amiga.board.drives[0].disk = Some(disk);
+    (amiga, pictures)
+}
+
+type Kept = Mutex<Vec<(Config, Amiga, u32)>>;
+
+fn test(rom: &[u8], kept: &Kept, script: &Path, out: Option<&Path>) -> Result {
     let text = fs::read_to_string(script).unwrap_or_default();
-    let mut amiga = None;
+    let (mut config, mut amiga, mut done) = (Config::default(), None, 0);
     let mut found = Result::Skipped("no picture");
     for line in text.lines() {
         let words: Vec<&str> = line.split_whitespace().collect();
@@ -63,19 +85,19 @@ fn test(rom: &[u8], script: &Path, out: Option<&Path>) -> Result {
                     "A500_PLUS_1MB" => (true, true),
                     _ => return Result::Skipped("another machine"),
                 };
-                amiga = Some(Amiga::new(Config { ecs_agnus, ecs_denise, chip_kb: 512, slow_kb: 512 }, rom));
+                config = Config { ecs_agnus, ecs_denise, ..config };
             }
             ["cpu", "set", "revision", ..] => return Result::Skipped("another processor"),
             ["amiga", "set", "VIDEO_FORMAT", "NTSC"] => return Result::Skipped("NTSC"),
             ["screenshot", "set", ..] => return Result::Skipped("another cutout"),
             ["regression", "run", _] => {
-                let Some(amiga) = &mut amiga else { continue };
                 let Some(disk) = disk_of(script) else { return Result::Skipped("no disk") };
-                amiga.board.drives[0].insert(Some(disk.into()));
+                let (started, pictures) = started(rom, config, disk.into(), kept);
+                (amiga, done) = (Some(started), pictures);
             }
             ["wait", n, ..] => {
                 let Some(amiga) = &mut amiga else { continue };
-                (0..n.parse::<u32>().unwrap_or(9) * 50).for_each(|_| amiga.run_picture());
+                (core::mem::take(&mut done)..n.parse::<u32>().unwrap_or(9) * 50).for_each(|_| amiga.run_picture());
             }
             ["screenshot", "save", _] => {
                 let Some(amiga) = &amiga else { continue };
@@ -86,18 +108,8 @@ fn test(rom: &[u8], script: &Path, out: Option<&Path>) -> Result {
                 let mut pixels = vec![0u32; WIDTH * HEIGHT];
                 pixels.chunks_mut(WIDTH * HEIGHT / PARTS).enumerate().for_each(|(i, p)| amiga.board.shown.draw(i, p));
                 let ours: Vec<u8> = pixels.chunks(WIDTH).flat_map(|r| &r[LEFT..LEFT + W]).flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();
-                let (mut count, mut lines, mut first) = (0, 0, 0);
-                for (y, (a, b)) in ours.chunks(W * 3).zip(wanted.chunks(W * 3)).enumerate() {
-                    let n = a.chunks(3).zip(b.chunks(3)).filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 24)).count();
-                    if n > 0 {
-                        if lines == 0 {
-                            first = y + 26;
-                        }
-                        count += n;
-                        lines += 1;
-                    }
-                }
-                if let Some(out) = out {
+                let (count, lines, first) = CURVES.iter().map(|c| differences(&ours, &wanted, c)).min().unwrap();
+                if let Some(out) = out.filter(|_| count > 0) {
                     let mut ppm = format!("P6 {} {HEIGHT} 255\n", 2 * W).into_bytes();
                     for (a, b) in ours.chunks(W * 3).zip(wanted.chunks(W * 3)) {
                         ppm.extend(a);
@@ -113,6 +125,28 @@ fn test(rom: &[u8], script: &Path, out: Option<&Path>) -> Result {
     found
 }
 
+/// The pictures were made by two versions with different curves of brightness, here by the sixteen steps of a colour.
+const CURVES: [[u8; 16]; 2] = [
+    [0, 16, 32, 48, 64, 80, 96, 112, 128, 144, 160, 176, 192, 208, 224, 240],
+    [0, 3, 15, 28, 43, 56, 72, 89, 106, 123, 141, 159, 178, 196, 216, 236],
+];
+
+/// Pixels that differ, lines with such pixels, the first line.
+fn differences(ours: &[u8], theirs: &[u8], curve: &[u8; 16]) -> (usize, usize, usize) {
+    let (mut count, mut lines, mut first) = (0, 0, 0);
+    for (y, (a, b)) in ours.chunks(W * 3).zip(theirs.chunks(W * 3)).enumerate() {
+        let n = a.chunks(3).zip(b.chunks(3)).filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| curve[*a as usize >> 4].abs_diff(*b) > 4)).count();
+        if n > 0 {
+            if lines == 0 {
+                first = y + 26;
+            }
+            count += n;
+            lines += 1;
+        }
+    }
+    (count, lines, first)
+}
+
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let out = args.iter().position(|a| a == "--out").map(|i| PathBuf::from(&args[i + 1]));
@@ -123,13 +157,14 @@ fn main() {
     scripts(&folder, &mut all);
     all.retain(|p| part.is_none_or(|part| p.to_string_lossy().contains(part.as_str())));
     all.sort();
+    let kept = Kept::default();
     let (next, results) = (AtomicUsize::new(0), Mutex::new(BTreeMap::new()));
     let threads = thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(2).max(1));
     thread::scope(|s| {
         for _ in 0..threads {
             s.spawn(|| {
                 while let Some(script) = all.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let result = std::panic::catch_unwind(|| test(&rom, script, out.as_deref())).unwrap_or(Result::Skipped("PANIC"));
+                    let result = std::panic::catch_unwind(|| test(&rom, &kept, script, out.as_deref())).unwrap_or(Result::Skipped("PANIC"));
                     results.lock().unwrap().insert(script.clone(), result);
                 }
             });

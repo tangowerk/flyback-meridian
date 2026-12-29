@@ -932,11 +932,9 @@ impl Bus for Board {
     }
 
     fn acknowledge(&mut self, level: u8) -> u8 {
-        // The number comes with the clock of the CIAs.
-        self.tick();
-        self.meet_the_cias();
-        self.tick();
-        24 + level
+        // A read like any other at the end of the address space: the numbers are the last words of a Kickstart.
+        self.idle(4);
+        self.rom.len().checked_sub(8).map_or(24 + level, |end| self.rom[end + level as usize] as u8)
     }
 
     fn reset(&mut self) {
