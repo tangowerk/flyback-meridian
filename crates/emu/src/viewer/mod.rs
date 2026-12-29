@@ -31,7 +31,7 @@ use crate::{Error, Game, Input, Inside, Machine, Pad, Progress, Told, Video, Wis
 
 const STATE: &[u8; 4] = b"LBV1";
 /// What drawing may take of a picture, see `Canvas::lines`.
-const DRAWING: usize = 1_100_000;
+const DRAWING: usize = 500_000;
 /// Steps of reading a file.
 const STEPS: usize = 2;
 /// As many as a TV set has across.
@@ -409,22 +409,21 @@ impl Viewer {
         if !fine && let Some(next) = &next {
             wanted.push((next, false));
         }
+        // One thing after the other, so that no picture of the screen gets too much: drawing goes first, and a new face begins with nothing but its memory.
         let drawing = self.back.as_ref().is_some_and(|b| !b.is_done());
-        self.folder.work(&wanted, if drawing || self.set.fade > 0 { 1 } else { STEPS });
-
-        self.renew();
-        if let Some(back) = &mut self.back
-            && !back.is_done()
-        {
-            back.draw_some(&self.levels);
+        self.folder.work(&wanted, if drawing { 0 } else if self.set.fade > 0 { 1 } else { STEPS });
+        if self.renew() {
             return;
         }
-        self.fade();
+        match &mut self.back {
+            Some(back) if !back.is_done() => back.draw_some(&self.levels),
+            _ => self.fade(),
+        }
     }
 
-    /// A new face behind the other one, if that isn't what is wanted any more.
-    fn renew(&mut self) {
-        let Some(kept) = self.folder.get(&self.set.name) else { return };
+    /// A new face behind the other one, if that isn't what is wanted any more. True: it has just begun.
+    fn renew(&mut self) -> bool {
+        let Some(kept) = self.folder.get(&self.set.name) else { return false };
         let picture = kept.what.as_ref().ok().cloned();
         let mode = self.set.screen;
         let look = match &picture {
@@ -434,10 +433,11 @@ impl Viewer {
         let same = |f: &Face| f.name == self.set.name && f.look == look && f.picture.as_ref().map(|p| p.width) == picture.as_ref().map(|p| p.width);
         // One that is coming already comes, and is followed by the next one.
         if self.set.fade > 0 || self.back.as_ref().or(self.front.as_ref()).is_some_and(same) {
-            return;
+            return false;
         }
         // Back again before the other one was there.
         self.back = if self.front.as_ref().is_some_and(same) { None } else { Some(Face::new(&self.set.name, picture, look)) };
+        self.back.is_some()
     }
 
     /// The new face takes the place of the old one: at once if it is the same picture, or little by little.

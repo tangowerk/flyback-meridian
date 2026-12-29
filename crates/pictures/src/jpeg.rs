@@ -9,7 +9,7 @@ use core::array::from_fn;
 use core::mem::take;
 use core::num::Wrapping;
 
-use crate::sink::Sink;
+use crate::sink::{Sink, grow};
 use crate::{DAMAGED, Fault, be16};
 
 /// Work of a step, in codes and blocks.
@@ -395,8 +395,8 @@ impl Jpeg {
             p.places = ZIGZAG.iter().map(|&z| if (z as usize & 7) < p.side && (z as usize >> 3) < p.side { (z >> 3) * p.side as u8 + (z & 7) } else { NOT }).collect();
             p.pixels = vec![0; units.0 * p.h * p.side * p.v * p.side];
             if keep {
-                p.kept = vec![0; p.blocks.0 * p.blocks.1 * side * side];
-                p.there = vec![0; if side > 1 { p.blocks.0 * p.blocks.1 } else { 0 }];
+                p.kept = Vec::with_capacity(p.blocks.0 * p.blocks.1 * side * side);
+                p.there = Vec::with_capacity(if side > 1 { p.blocks.0 * p.blocks.1 } else { 0 });
             }
             p.weigh(&self.quant);
         }
@@ -404,6 +404,23 @@ impl Jpeg {
         self.wide = from_fn(|_| vec![0; width]);
         self.line = vec![[0; 3]; width];
         self.first();
+    }
+
+    /// Clears some of the memory for the cosines. True: all of it is there.
+    pub fn grow(&mut self) -> bool {
+        let (keep, area) = (self.keep, self.side * self.side);
+        self.parts.iter_mut().all(|p| {
+            let blocks = p.blocks.0 * p.blocks.1;
+            // One piece each time: `all` ends at the first one that isn't complete.
+            !keep || p.kept.len() == blocks * area && (area == 1 || p.there.len() == blocks) || {
+                if p.kept.len() < blocks * area {
+                    grow(&mut p.kept, blocks * area);
+                } else {
+                    grow(&mut p.there, blocks);
+                }
+                false
+            }
+        })
     }
 
     /// Before a scan.
@@ -444,7 +461,7 @@ impl Jpeg {
                 while work > 0 && row < self.units.1 {
                     self.unkeep(row);
                     self.out(row, sink);
-                    work -= (self.units.0 * self.parts.len() * (4 + self.side * self.side)) as i32;
+                    work -= (self.units.0 * self.most.0 * self.most.1 * (4 + 2 * self.side * self.side)) as i32;
                     row += 1;
                 }
                 self.at = At::Out(row);
@@ -484,7 +501,7 @@ impl Jpeg {
             self.scan.left -= 1;
             if !self.keep && self.scan.at.is_multiple_of(self.units.0) {
                 self.out(self.scan.at / self.units.0 - 1, sink);
-                work -= (self.units.0 * self.parts.len() * self.side * self.side) as i32 / 2;
+                work -= (self.units.0 * self.most.0 * self.most.1 * self.side * self.side) as i32;
             }
         }
         false

@@ -51,13 +51,15 @@ pub struct Folder {
     kept: Vec<Kept>,
     load: Option<Load>,
     asked: Option<Asked>,
+    /// A file was taken apart in this picture of the screen: enough work for it.
+    begun: bool,
 }
 
 impl Folder {
     /// With the file it was started with, which is there already.
     pub fn new(name: &str, data: &[u8]) -> Result<Self, String> {
         let decoder = Decoder::new(Arc::new(data.to_vec()), Goal::Screen, ROOM.saturating_sub(data.len()))?;
-        Ok(Self { names: None, kept: Vec::new(), load: Some(Load { name: name.into(), fine: false, work: Work::Decode(Box::new(decoder)) }), asked: None })
+        Ok(Self { names: None, load: Some(Load { name: name.into(), fine: false, work: Work::Decode(Box::new(decoder)) }), ..Self::default() })
     }
 
     /// Another one that waits for nothing. What isn't read yet it reads itself: work that is half done weighs a lot.
@@ -127,6 +129,7 @@ impl Folder {
                 }
             }
         }
+        let steps = if core::mem::take(&mut self.begun) { 0 } else { steps };
         for _ in 0..steps {
             let Some(Load { work: Work::Decode(decoder), .. }) = &mut self.load else { return };
             if decoder.step() {
@@ -186,6 +189,7 @@ impl Folder {
             return;
         }
         let data = core::mem::take(data);
+        self.begun = true;
         let room = left.saturating_sub(data.len());
         match Decoder::new(Arc::new(data), if load.fine { Goal::Fine } else { Goal::Screen }, room) {
             Ok(decoder) => load.work = Work::Decode(Box::new(decoder)),
