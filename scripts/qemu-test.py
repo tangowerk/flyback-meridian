@@ -1423,7 +1423,8 @@ def viewer(qmp_path, wait, port):
             assert time.monotonic() < end, f"{what}: {width}x{height}, {middle.hex()}"
             time.sleep(0.2)
 
-    ask("start|/pictures/a.bmp", 'Ok("done")')
+    # Three megabytes: on a busy computer that takes its time.
+    assert answered("start|/pictures/a.bmp", 'Ok("done")', 90), "the viewer doesn't start"
     until("a large one", (720, 576), (0xC0, 0, 0))
     ask("read|/viewer/width", 'Ok("4 \\"1200')
     press("=4f")

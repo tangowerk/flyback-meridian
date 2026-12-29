@@ -395,7 +395,7 @@ fn open(beam: &mut Beam, a: &Args) -> Result<String> {
     let name = a.need("name")?;
     if name.eq_ignore_ascii_case("shell") {
         match state(beam)?.scene {
-            Scene::Game => _ = simple(beam, &Ask::Bring(0))?,
+            Scene::Game => simple(beam, &Ask::Bring(0))?,
             Scene::Shell => {}
             Scene::Start => return Err("the start screen is there: any key ends it".to_string()),
             Scene::Sender => return Err("pictures from a PC are there: f10 ends them".to_string()),
