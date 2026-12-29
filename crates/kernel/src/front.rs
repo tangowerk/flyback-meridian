@@ -23,6 +23,8 @@ pub struct Front {
     awake: bool,
     /// It was there once.
     started: bool,
+    /// The start screen was asked for: only a key that goes down ends it, as the one that asked is still held.
+    intro: bool,
     /// Pictures from the network are on.
     receiving: bool,
     /// The last key.
@@ -47,7 +49,7 @@ impl Front {
         let mut shell = Shell::new(Layout::German, "/");
         shell.wait();
         Self {
-            shell, post: Post::default(), hurry: false, home: Home::new(display.mode(), false), letters: OwnLetters::default(), awake: false, started: false, receiving: osd.beam.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None, marks: None,
+            shell, post: Post::default(), hurry: false, home: Home::new(display.mode(), false), letters: OwnLetters::default(), awake: false, started: false, intro: false, receiving: osd.beam.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None, marks: None,
             remote: Remote::default(), longest: 0, logged: time::micros(),
         }
     }
@@ -65,19 +67,19 @@ impl Front {
         self.shell.time(now);
         if picture.playing {
             self.post.skip(&mut self.shell);
-            self.used = now;
+            (self.used, self.intro) = (now, false);
         }
         if self.remote.is_here() {
             // Nobody has to press a key here for somebody elsewhere.
             self.post.skip(&mut self.shell);
         }
         if self.remote.take_used() {
-            (self.started, self.used) = (true, now);
+            (self.started, self.used, self.intro) = (true, now, false);
         }
         self.keys(keys, free, osd, now);
         if osd.take_dial() {
             self.post.skip(&mut self.shell);
-            (self.started, self.used) = (true, now);
+            (self.started, self.used, self.intro) = (true, now, false);
             if !self.shell.run("dial") {
                 osd.tell(format_args!("Close what is open in the shell first"));
             }
@@ -89,14 +91,15 @@ impl Front {
         }
         if core::mem::replace(&mut self.receiving, osd.beam.receiving) != osd.beam.receiving {
             // Whoever switches it wants to see what the shell says about it.
-            (self.started, self.used) = (true, now);
+            (self.started, self.used, self.intro) = (true, now, false);
             if !self.receiving {
                 status.forget_sender();
             }
         }
         let idle = now - self.used;
         self.started |= picture.playing;
-        self.awake = self.started && (idle < IDLE_US || self.shell.is_busy());
+        self.intro |= osd.take_intro();
+        self.awake = self.started && !self.intro && (idle < IDLE_US || self.shell.is_busy());
 
         // Also while it isn't seen: it may be at work, and has to notice what the game does.
         let (letters, keyboard) = osd.typing();
@@ -175,14 +178,17 @@ impl Front {
         let mut used = !buttons.is_empty() || mouse != Mouse::default();
         // The first key only ends the start screen.
         let awake = self.awake;
+        let mut pressed = buttons.iter().any(|b| b.1);
         keys.typed(|usage, down| {
             used = true;
+            pressed |= down;
             // F11 and F12 are never the shell's, also when it gives the other F keys to somebody it called.
             if awake && !(down && matches!(usage, 0x44 | 0x45)) {
                 self.hurry |= down;
                 self.shell.key(usage, down);
             }
         });
+        self.intro &= !pressed;
         if used {
             (self.started, self.used) = (true, now);
         }

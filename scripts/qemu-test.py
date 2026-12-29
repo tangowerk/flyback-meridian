@@ -704,9 +704,9 @@ def games(big, qmp_path, wait, port):
     assert wait(f"174848 bytes from the card, sum {zlib.adler32(big[names[0]]):08x}", timeout=15), "the disk arrived wrong"
     assert wait("game in 384x272"), "no game"
     # Its ROMs are noise. From the first game up to the last one, which is in a folder.
-    # One that hasn't come to its first picture has no state to keep.
-    assert wait("first picture", timeout=30), "no picture"
-    press("@0.5", "m6")
+    # One that still loads has no state to keep.
+    assert wait("it has begun", timeout=150), "it never began"
+    press("m6")
     assert wait("mode 480p60", timeout=20), "the mode before isn't back"
     assert wait("KB written", timeout=20), "no state is kept"
     press("@0.5", "m0", "A", "u", "@0.5")
@@ -2441,6 +2441,23 @@ def shell(again, qmp_path, wait, port):
     assert wait("mode 480p60"), "not frozen"
     time.sleep(1)
     look("frozen")
+    # The start screen has far more colours than the shell. The key that ends it writes nothing.
+    def colours():
+        screenshot(qmp_path, "qemu-shell-intro")
+        data = (ROOT / "target/qemu-shell-intro.ppm").read_bytes().split(b"\n", 3)[3]
+        return len({data[i:i + 3] for i in range(0, len(data), 3)})
+
+    def seen(what, good):
+        end = time.monotonic() + 20
+        while not good(n := colours()):
+            assert time.monotonic() < end, f"{what}: {n} colours"
+            time.sleep(0.2)
+
+    few = colours()
+    line("clear; intro", 2)
+    seen("no start screen", lambda n: n > 4 * few)
+    press("=04")
+    seen("no shell after the start screen", lambda n: n <= few)
     line("ls /c64")
     line("ls /c64/states", 1.5)
     line("hex /c64/memory | from $0800 | head 3", 1.5)

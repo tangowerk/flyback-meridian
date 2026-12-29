@@ -191,6 +191,8 @@ pub trait World {
     /// The game that was played last, and its path: for the line of a fresh shell.
     fn last_game(&self) -> Option<(String, String)>;
 
+    /// The start screen instead of the shell, until somebody presses a key.
+    fn intro(&mut self);
     /// Whether a computer in the network may show its picture here. It fills the screen while it comes.
     fn receive(&mut self, on: bool);
     /// How it goes, for a person; `None`: off.

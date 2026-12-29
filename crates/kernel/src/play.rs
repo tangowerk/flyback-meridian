@@ -731,6 +731,8 @@ pub struct Play {
     hands: Hands,
     failed: bool,
     began: u64,
+    /// Its machine is still at the start, or loads: no state is kept yet.
+    loads: bool,
     stats: Stats,
     memory: Memory,
     /// The mode made for it.
@@ -901,7 +903,7 @@ impl Play {
     pub fn new() -> Self {
         Self {
             stage: Stage::Idle, id: 0, ids: 0, parked: Vec::new(), parks: false, anew: false, quick: false, room: 0, wanted: None, beside: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Shot::None, size: (0, 0), fresh: false, drawing: Drawing::None,
-            pace: Pace { machine: 1, display: 1, locked: false, behind: 0, due: false, vsyncs: 0 }, before: None, hands: Hands::default(), failed: false, began: 0, stats: Stats::default(), memory: Memory::default(),
+            pace: Pace { machine: 1, display: 1, locked: false, behind: 0, due: false, vsyncs: 0 }, before: None, hands: Hands::default(), failed: false, began: 0, loads: false, stats: Stats::default(), memory: Memory::default(),
             mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), notes_folder: NotesFolder::Unknown, crash: None, ending: None,
         }
     }
@@ -1673,7 +1675,7 @@ impl Play {
                 self.memory.disk = bench.now.has_disk;
                 self.follow(video);
                 // There is none of this size yet.
-                self.picture = Shot::None;
+                (self.picture, self.loads) = (Shot::None, true);
                 self.screen = self.bench.as_ref().and_then(|b| b.now.screen);
                 self.mode = self.mode_for(video, tv);
                 self.take_tv(keys, display, picture, audio);
@@ -2104,6 +2106,10 @@ impl Play {
         let video = bench.video;
         if matches!(self.picture, Shot::None) {
             println!("first picture {} ms after its choice", (time::micros() - self.began) / 1000);
+        }
+        if self.loads && !bench.now.starting {
+            self.loads = false;
+            println!("it has begun {} ms after its choice", (time::micros() - self.began) / 1000);
         }
         self.picture = Shot::Of { room: bench.room, side: bench.side, size: video.map_or((0, 0), |v| (v.width, v.height)) };
         (self.fresh, self.frame) = (true, self.frame.wrapping_add(1));
