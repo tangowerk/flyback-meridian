@@ -131,6 +131,8 @@ pub(crate) struct Core<D> {
     pub time: Cell<u64>,
     /// The block that counts is written.
     pub committed: Cell<bool>,
+    /// Something of the tables or a folder is written, and not yet all that belongs to it.
+    pub halfway: Cell<bool>,
 }
 
 /// Lets the main loop turn.
@@ -143,7 +145,7 @@ impl<D: Device> Core<D> {
     pub fn new(device: D) -> Self {
         Self {
             device, shape: Cell::new(None), tables: RefCell::default(), next: Cell::new(2), counted: Cell::new(None), noted: Cell::new(None), more: Cell::new(0), more_now: Cell::new(0),
-            open: RefCell::default(), time: Cell::new(0), committed: Cell::new(false),
+            open: RefCell::default(), time: Cell::new(0), committed: Cell::new(false), halfway: Cell::new(false),
         }
     }
 
@@ -172,6 +174,7 @@ impl<D: Device> Core<D> {
         out.contents = *data;
         self.device.begin(&out, BlockIdx(block)).map_err(Error::Card)?;
         self.committed.set(self.committed.get() || counts);
+        self.halfway.set(self.halfway.get() || counts);
         loop {
             pause().await;
             match self.device.stored() {
@@ -202,6 +205,7 @@ impl<D: Device> Core<D> {
 
     /// The operation is complete.
     pub fn done(&self) {
+        self.halfway.set(false);
         let more = self.more_now.take();
         self.more.set(self.more.get() + more);
         self.counted.set(self.counted.get().map(|n| (n as i64 + more) as u32));
@@ -278,6 +282,7 @@ impl<D: Device> Core<D> {
     /// Writes the changed blocks of the table, each once per copy.
     pub async fn flush(&self, shape: &Shape) -> Result<(), D::Error> {
         let changed: Vec<u32> = self.tables.borrow().iter().filter(|(_, t)| t.changed).map(|(i, _)| *i).collect();
+        self.halfway.set(self.halfway.get() || !changed.is_empty());
         for index in changed {
             let Some(data) = self.tables.borrow().get(&index).map(|t| t.data.clone()) else { continue };
             for copy in 0..shape.copies {

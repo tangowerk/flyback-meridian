@@ -778,6 +778,45 @@ fn whoever_gives_up_or_ends_early() {
     assert_eq!((tree.len(), lost), (2, 0));
 }
 
+/// Ctrl+C: something else is wanted in the middle of a change, whatever that is and wherever it is. Nothing is lost by it.
+#[test]
+fn something_else_in_the_middle() {
+    let mut dropped = 0;
+    for kinds in [KINDS[0], KINDS[4]] {
+        let image = Image::new("middle", kinds);
+        let (card, f) = (&image.card, &mut image.files());
+        let (old, new) = (vec![1; 9_000], vec![2; 30_000]);
+        for what in 0..7 {
+            for steps in 0.. {
+                wait(card, || f.write("/old", 0, &old)).unwrap();
+                wait(card, || f.write("/long", 0, &new)).unwrap();
+                let ask = |f: &mut Files<Card>| match what {
+                    0 => f.write("/new", 0, &new),
+                    1 => f.write("/old", 0, &new),
+                    2 => f.write("/old", 9_000, &new),
+                    3 => f.replace("/long", "/old"),
+                    4 => f.remove("/long"),
+                    5 => f.make_folder("/new"),
+                    _ => f.reserve("/A/B.LOG", 40_000).map_ok(|_| ()),
+                };
+                let done = (0..steps).any(|_| ask(f).is_ready());
+                wait(card, || f.find("/old")).unwrap();
+                let (tree, lost) = look(card).unwrap();
+                assert_eq!(lost, 0, "{kinds:?} {what} {steps}");
+                assert!([&old, &new, &[&old[..], &new[..]].concat()].iter().any(|d| tree["/old"].as_ref() == Some(d)), "{what} {steps}");
+                dropped += !done as u32;
+                for path in ["/new", "/long", "/A/B.LOG", "/A"] {
+                    let _ = wait(card, || f.remove(path));
+                }
+                if done {
+                    break;
+                }
+            }
+        }
+    }
+    assert!(dropped > 500, "{dropped}");
+}
+
 #[test]
 fn a_card_started_again() {
     let image = Image::new("again", KINDS[1]);

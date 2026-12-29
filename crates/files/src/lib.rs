@@ -265,6 +265,11 @@ impl<D: Device + 'static> Files<D> {
             return Poll::Ready(done);
         }
         if self.job.as_ref().is_none_or(|(request, _)| !same(request)) {
+            // Half of a change would leave clusters that nobody has. It takes a few steps more.
+            if self.is_busy() && self.core.halfway.get() {
+                self.step();
+                return Poll::Pending;
+            }
             let (request, core) = (make(), self.core.clone());
             // Nobody came back for it while there was time: what it says may not be true any more.
             if !matches!(request, Request::Reserve(..)) {
@@ -274,6 +279,7 @@ impl<D: Device + 'static> Files<D> {
             self.job = None;
             core.forget();
             core.committed.set(false);
+            core.halfway.set(false);
             let copy = request.clone();
             let work = async move {
                 let done = core.run(copy).await;
