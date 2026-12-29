@@ -21,6 +21,8 @@ const BYTE: u64 = 56;
 const MS: u64 = crate::paula::CLOCK / 1000;
 /// Until a transfer that was done at once says that it is over: some programs get ready for it only then.
 const SOON: u64 = 4 * 227;
+/// Bits: some 20 lines, more than an interrupt takes that is still busy with the index before.
+const BEFORE_INDEX: usize = 640;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum State {
@@ -38,7 +40,7 @@ pub struct Controller {
     pub at: u64,
     pub pt: u32,
     pub sync: u16,
-    length: u16,
+    pub(crate) length: u16,
     state: State,
     shift: u16,
     bits: u8,
@@ -536,7 +538,10 @@ impl Board {
         self.drives[n].follow();
         let loose = self.drives[n].is_loose();
         let mut left = 2 * self.drives[n].length.div_ceil(8) + 2 * (self.disk.length & 0x3FFF) as usize;
-        while self.disk.state != State::Off && left > 0 {
+        // Whoever hears the index may end the transfer there, and see by its length how long the track is: from shortly before it on, all goes as
+        // fast as the disk turns.
+        let until = if self.cias[1].hears_flag() { self.drives[n].length.saturating_sub(BEFORE_INDEX) } else { usize::MAX };
+        while self.disk.state != State::Off && left > 0 && self.drives[n].offset < until {
             left -= 1;
             if self.disk.state == State::Writes {
                 while self.disk.length & 0x3FFF != 0 && self.disk.held + 2 <= self.disk.fifo.len() {

@@ -223,6 +223,11 @@ impl Cia {
         self.mask & flags != 0
     }
 
+    /// Somebody wants to be interrupted by `flag`.
+    pub fn hears_flag(&self) -> bool {
+        self.mask & 0x10 != 0
+    }
+
     /// The other side of a drive's index or a printer.
     pub fn flag(&mut self, now: u64) {
         self.wake(now);

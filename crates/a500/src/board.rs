@@ -1065,4 +1065,33 @@ mod tests {
         board.fire = [false, true];
         assert_eq!(board.read_cia(0, 0) & 0xC0, 0x40);
     }
+
+    /// Some loaders read until the index interrupt and see by the length how long the track is.
+    #[test]
+    fn a_transfer_at_once_stops_before_an_index_that_is_heard() {
+        for heard in [false, true] {
+            let mut amiga = Amiga::new(Config::default(), &[0; 0x40000]);
+            let board = &mut amiga.board;
+            board.drives[0].insert(Some(std::vec![1; crate::DISK_SIZE].into()));
+            board.disk.fast = true;
+            for (reg, value) in [(3, 0xFF), (1, 0x7F), (1, 0x77), (13, if heard { 0x90 } else { 0x10 })] {
+                board.write_cia(1, reg, value);
+            }
+            (0..200_000).for_each(|_| board.tick());
+            for (reg, value) in [(0x096, 0x8210), (0x020, 0), (0x022, 0x1000), (0x024, 0xA000), (0x024, 0xA000)] {
+                board.set(reg, value);
+            }
+            (0..1000).for_each(|_| board.tick());
+            let left = board.disk.length & 0x3FFF;
+            if !heard {
+                assert_eq!(left, 0);
+                continue;
+            }
+            // Not over the index, and from there on as fast as the disk turns: a word in some 112 cycles.
+            assert!(left > 0x2000 - 6334, "{left:x}");
+            (0..11_200).for_each(|_| board.tick());
+            let more = left - (board.disk.length & 0x3FFF);
+            assert!((90..110).contains(&more), "{more}");
+        }
+    }
 }
