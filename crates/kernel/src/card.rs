@@ -281,6 +281,8 @@ pub enum User {
     Files,
     /// A game or an app, for itself.
     Guest,
+    /// The settings of the games.
+    Notes,
 }
 
 static LIBRARY: Global<Library> = Global::new(Library::new());

@@ -152,7 +152,7 @@ pub(crate) enum Slot {
 pub struct Files<D: BlockDevice> {
     manager: VolumeManager<Guard<D>, NoTime, 1, 2, 1>,
     root: RawDirectory,
-    open: [Option<RawFile>; 2],
+    open: [Option<(RawFile, Stored)>; 2],
 }
 
 impl<D: BlockDevice> Files<D> {
@@ -208,28 +208,28 @@ impl<D: BlockDevice> Files<D> {
         self.manager.device(|guard| guard.instead.set(Some([stored; 2])));
         let file = self.manager.open_file_in_dir(self.root, NAMES[slot as usize], Mode::ReadOnly);
         self.manager.device(|guard| guard.instead.set(None));
-        self.open[slot as usize] = Some(file?);
+        self.open[slot as usize] = Some((file?, stored));
         Ok(())
     }
 
     fn go_to(&mut self, slot: Slot, at: usize) -> Result<(), Error<D::Error>> {
-        let file = self.open[slot as usize].ok_or(Error::Damaged)?;
+        let (file, _) = self.open[slot as usize].ok_or(Error::Damaged)?;
         self.manager.file_seek_from_start(file, at as u32).map_err(|_| Error::Damaged)
     }
 
-    fn is_open(&self, slot: Slot) -> bool {
-        self.open[slot as usize].is_some()
+    fn is_open(&self, slot: Slot, stored: Stored) -> bool {
+        self.open[slot as usize].is_some_and(|(_, s)| s == stored)
     }
 
     pub(crate) fn close(&mut self, slot: Slot) {
-        if let Some(file) = self.open[slot as usize].take() {
+        if let Some((file, _)) = self.open[slot as usize].take() {
             let _ = self.manager.close_file(file);
         }
     }
 
     /// The next block of what is open. `None` at the end, for a file that is shorter than it should be too.
     pub(crate) fn read(&mut self, slot: Slot, data: &mut [u8]) -> Result<Option<usize>, Error<D::Error>> {
-        let file = self.open[slot as usize].ok_or(Error::Damaged)?;
+        let (file, _) = self.open[slot as usize].ok_or(Error::Damaged)?;
         self.manager.device(|guard| guard.left.set(FEW_BLOCKS));
         match self.manager.read(file, data) {
             Ok(0) | Err(embedded_sdmmc::Error::EndOfFile) => Ok(None),
@@ -273,8 +273,8 @@ impl Load {
             files.close(Slot::File);
             return Ok(true);
         }
-        // Whoever writes to the card makes all others forget theirs: on from where it was.
-        if !self.open || !files.is_open(Slot::File) {
+        // Whoever writes to the card makes all others forget theirs, and another one may load beside this: on from where it was.
+        if !self.open || !files.is_open(Slot::File, self.stored) {
             files.open(Slot::File, self.stored)?;
             files.go_to(Slot::File, self.got)?;
             self.open = true;

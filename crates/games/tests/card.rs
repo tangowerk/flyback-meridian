@@ -315,6 +315,22 @@ fn a_game_loads_while_the_list_is_read() {
     assert_eq!(titles(&l).join("\n"), all);
 }
 
+#[test]
+fn two_load_at_the_same_time() {
+    let (mut l, mut files) = (library(), Files::new(Maker::card(true, 1, items())).unwrap());
+    read(&mut l, &mut files);
+    let stored = l.disks(id(&l, "Muede Baeren")).next().unwrap().stored;
+    let other = l.roms().next().unwrap().stored;
+    let (mut one, mut two) = (Load::new(stored), Load::new(other));
+    let (mut a, mut b) = (vec![0; stored.size as usize], vec![0; other.size as usize]);
+    let (mut first, mut second) = (false, false);
+    while !first || !second {
+        first |= one.step(&mut files, &mut a).unwrap();
+        second |= two.step(&mut files, &mut b).unwrap();
+    }
+    assert!(a == bytes(174_848, 3));
+}
+
 /// Every write to the card makes a new `Files`.
 #[test]
 fn a_game_loads_while_others_write() {

@@ -27,7 +27,7 @@ pub struct Beam {
     /// How that goes, or would go.
     pub reception: String,
     /// The game or state that is being started.
-    starting: Option<String>,
+    starting: Option<(User, String)>,
     pub door: Door,
     /// Connections of the shell to others.
     pub lines: Lines,
@@ -194,10 +194,27 @@ impl States {
 }
 
 impl Turn<'_> {
+    /// What became of the start this user has begun with `what`. While somebody else's isn't over nobody gets another one.
+    fn started(&mut self, what: &str) -> Option<Answer<()>> {
+        let (user, begun) = self.beam.starting.as_ref()?;
+        let mine = *user == self.user;
+        if mine && begun != what {
+            return None;
+        }
+        let Some(result) = self.play.result() else {
+            return Some(if mine { Poll::Pending } else { Poll::Ready(Err(Fault::Other("something else is just being started".to_string()))) });
+        };
+        if !mine {
+            return None;
+        }
+        self.beam.starting = None;
+        Some(Poll::Ready(result.map_err(Fault::Other)))
+    }
+
     fn place<'p>(&mut self, path: &'p str) -> Place<'p> {
         // Whoever asks for something else doesn't wait for the start any more.
         if self.user == User::Shell {
-            self.beam.starting = None;
+            self.beam.starting.take_if(|s| s.0 == User::Shell);
         }
         let path = path.trim_matches('/');
         let (first, rest) = path.split_once('/').unwrap_or((path, ""));
@@ -491,13 +508,8 @@ impl World for Turn<'_> {
     }
 
     fn start(&mut self, path: &str) -> Answer<()> {
-        if self.beam.starting.as_deref() == Some(path) {
-            let result = match self.play.result() {
-                None => return Poll::Pending,
-                Some(result) => result,
-            };
-            self.beam.starting = None;
-            return Poll::Ready(result.map_err(Fault::Other));
+        if let Some(answer) = self.started(path) {
+            return answer;
         }
         match self.place(path) {
             Place::Card => {
@@ -526,7 +538,7 @@ impl World for Turn<'_> {
             }
             _ => return Poll::Ready(Err(Fault::NoGuest)),
         }
-        self.beam.starting = Some(path.to_string());
+        self.beam.starting = Some((self.user, path.to_string()));
         Poll::Pending
     }
 
@@ -546,15 +558,13 @@ impl World for Turn<'_> {
 
     fn bring(&mut self, id: u32) -> Answer<()> {
         let key = format!("open {id}");
-        if self.beam.starting.as_ref() == Some(&key) {
-            let Some(result) = self.play.result() else { return Poll::Pending };
-            self.beam.starting = None;
-            return Poll::Ready(result.map_err(Fault::Other));
+        if let Some(answer) = self.started(&key) {
+            return answer;
         }
         if !self.play.bring(id, None) {
             return Poll::Ready(Err(Fault::NoGuest));
         }
-        self.beam.starting = Some(key);
+        self.beam.starting = Some((self.user, key));
         Poll::Pending
     }
 

@@ -208,6 +208,8 @@ impl Control {
             if let Job::Act { .. } = job {
                 self.holds = stage.holds();
             }
+            // Said once is enough.
+            self.lost &= !matches!(answer, Answer::Paused(..));
             self.heard = now;
             (self.job, self.out) = (None, answer.write());
         }

@@ -159,8 +159,10 @@ impl Bench {
             }
             Order::Restore(state) => {
                 self.error = self.machine.as_mut().and_then(|m| m.load_state(state).err());
-                // It was for the machine as it was before.
-                (self.wish, self.told, self.waits) = (None, None, false);
+                // What it had asked for was for the machine as it was before. One that refuses the state still waits for it.
+                if self.error.is_none() {
+                    (self.wish, self.told, self.waits) = (None, None, false);
+                }
                 self.look();
                 return;
             }
@@ -505,6 +507,8 @@ struct Asking {
     data: Vec<u8>,
     /// Bytes of it that are written.
     done: usize,
+    /// Until core 1 has time for it.
+    answer: Option<Told>,
 }
 
 /// What is known and wanted of the states of the game.
@@ -1067,7 +1071,7 @@ impl Play {
     fn write_notes(&mut self, shelf: &mut Shelf) {
         let Some((path, text)) = self.notes.first() else { return };
         let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
-        match shelf.tree(User::Guest, |t| t.write(path, 0, text.as_bytes())) {
+        match shelf.tree(User::Notes, |t| t.write(path, 0, text.as_bytes())) {
             Poll::Pending => return,
             // It is there since the first state, unless somebody has removed it meanwhile.
             Poll::Ready(Err(why)) => println!("settings of a game not written to {folder}: {why}"),
@@ -1087,7 +1091,7 @@ impl Play {
         let text = match self.notes.iter().find(|(p, _)| *p == path) {
             Some((_, text)) => text.as_bytes(),
             None => {
-                let Poll::Ready(read) = shelf.tree(User::Guest, |t| t.read(&path, 0, &mut data)) else { return None };
+                let Poll::Ready(read) = shelf.tree(User::Notes, |t| t.read(&path, 0, &mut data)) else { return None };
                 &data[..read.unwrap_or(0)]
             }
         };
@@ -1109,16 +1113,22 @@ impl Play {
             && bench.told.is_none()
             && let Some(wish) = bench.wish.take()
         {
-            self.asking = Some(Asking { wish, data: Vec::new(), done: 0 });
+            self.asking = Some(Asking { wish, data: Vec::new(), done: 0, answer: None });
         }
         let Some(asking) = &mut self.asking else { return };
         let answer = match &self.game {
+            _ if asking.answer.is_some() => Poll::Pending,
             Some(Choice::File(path)) => asking.poll(path.rsplit_once('/').map_or("", |(folder, _)| folder), self.system, shelf),
             // Its place on the card is being looked for.
             Some(Choice::Listed(_)) if self.last.finder.is_some() => return,
             _ => Poll::Ready(Told::Failed("it has no folder".to_string())),
         };
-        if let (Poll::Ready(told), Some(bench)) = (answer, &mut self.bench) {
+        if let Poll::Ready(told) = answer {
+            asking.answer = Some(told);
+        }
+        if let Some(bench) = &mut self.bench
+            && let Some(told) = asking.answer.take()
+        {
             (bench.told, self.asking) = (Some(told), None);
         }
     }
@@ -1181,7 +1191,8 @@ impl Play {
                     }
                 } else if Stored::new(found.cluster, found.entry.size as u32) == finder.stored {
                     // From now on also when the list is read again.
-                    if self.runs() {
+                    let same = finder.stored == self.stored;
+                    if same && self.runs() {
                         self.game = Some(Choice::File(path.clone()));
                         self.note_last(path);
                     }
@@ -1214,6 +1225,8 @@ impl Play {
     }
 
     fn note_last(&mut self, path: String) {
+        // Whatever is still being looked for was another one.
+        self.last.finder = None;
         let new = Last { title: self.title.clone(), path, game: self.memory.game };
         self.last.new |= self.last.known.as_ref() != Some(&new);
         self.last.known = Some(new);
@@ -1486,7 +1499,6 @@ impl Play {
             }
             None => m.restore.take().map_or(Order::Picture, |(n, state)| {
                 m.loading = Some(n);
-                self.asking = None;
                 Order::Restore(state)
             }),
         };
@@ -1644,11 +1656,12 @@ impl Play {
             println!("state {keep:?}: {} KB in {} us", file.len() >> 10, bench.took);
             self.memory.kept(keep, file, shelf);
         }
-        if let Some(n) = self.memory.loading.take()
-            && let Some(e) = bench.error.take()
-        {
-            println!("state {n} not loaded: {e}");
-            return Some(Event::NotLoaded(n));
+        if let Some(n) = self.memory.loading.take() {
+            if let Some(e) = bench.error.take() {
+                println!("state {n} not loaded: {e}");
+                return Some(Event::NotLoaded(n));
+            }
+            self.asking = None;
         }
         if bench.count == 0 {
             return None;

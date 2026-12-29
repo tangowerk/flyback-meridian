@@ -160,6 +160,19 @@ fn a_person_goes_first() {
     assert_eq!(t.answer(), Answer::Paused(0, 0));
     t.ask(Ask::Act(vec![]));
     assert_eq!(t.answer(), Answer::Done);
+    // Held from before, and steps on their way: said once, not twice.
+    t.ask(Ask::Act(vec![Step::Key(4, true)]));
+    assert_eq!(t.answer(), Answer::Done);
+    let before = t.desk.steps.len();
+    t.ask(Ask::Act(vec![Step::Mouse(1, 0, 0), Step::Rest(5000), Step::Key(5, true)]));
+    while t.desk.steps.len() == before {
+        t.turn();
+    }
+    (t.desk.paused, t.desk.holds) = (Some(3_000_000), false);
+    assert!(matches!(t.answer(), Answer::Paused(3000, _)));
+    t.desk.paused = None;
+    t.ask(Ask::Act(vec![]));
+    assert_eq!(t.answer(), Answer::Done);
     // Whether another PC may come in is for people only.
     t.world.door().asks = Some(Known { key: [1; 32], print: String::new(), name: String::new() });
     t.ask(Ask::Act(vec![Step::Key(0x28, true)]));
