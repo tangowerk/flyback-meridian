@@ -249,4 +249,4 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 
 ## License
 
-GPL-3.0-only; `crates/badline-core` and `crates/emu-check/c64/heavy.*` are from badline, MIT OR Apache-2.0. The card image also has the Raspberry Pi's boot firmware in it, under its own license (`LICENCE.broadcom` on the card): only for use with a Raspberry Pi.
+GPL-3.0-only. What is from others, and under which license, is in [docs/third-party.md](docs/third-party.md); all texts are in `licenses.txt` on the card and beside every release, and `about` in the shell says where. The Raspberry Pi's boot firmware on the card has its own license (`LICENCE.broadcom`): only for use with a Raspberry Pi.

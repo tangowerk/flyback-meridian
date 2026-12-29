@@ -66,6 +66,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("telnet", "telnet [-t ansi|petscii|amiga|xterm] [-c columns] [-e] name [port]", "call a BBS or another computer"),
     ("ssh", "ssh [-p port] user@name [command] | pair|on|off|forget n|hosts|key", "go to a computer, or let PCs in"),
     ("set", "set [name [value]]", "volume and the like"),
+    ("about", "about", "what this is, whose work is in it, and the licenses"),
     ("history", "history", "the lines from before"),
     ("date", "date [+%Y-%m-%d]", "what time it is"),
     ("zone", "zone [cet|uk|utc|+5:30]", "the time zone of the clock; cet and uk have summer time"),
@@ -96,12 +97,15 @@ pub const GRAMMAR: &[(&str, &[&str])] = &[
     ("values", &["x=5  $x  ${x:-3}  ${#x}  ${x%.d64}  ${x##*/}", "$((x * 2 + 1))  $(ls | wc -l)  $1 $# $@ $?", "\"$x\" stays one word"]),
 ];
 
+/// What the GPL wants a program with a prompt to say (section 5d), and where the names of all are.
+const ABOUT: &str = "Beam, the system of luneo-beam.\nCopyright (C) 2026 tangowerk\n\nFree software: you may use it, pass it on and change it under the GNU General Public License, version 3. There is no warranty, as far as the law allows.\n\nSource: github.com/tangowerk/luneo-beam\n\nIt has work of others in it, among them badline, font8x8 by Daniel Hepper, smoltcp, sunset and many more crates of Rust. All of them with their licenses are in /licenses.txt, the GPL is in /gpl-3.0.txt. A card without these files: they are beside every release there.";
+
 /// The commands by what they are for, and what `help` explains besides.
 pub const GROUPS: &[(&str, &[&str])] = &[
     ("files", &["ls", "cd", "pwd", "cat", "edit", "vi", "cp", "mv", "rm", "mkdir", "mkdisk", "find", "du", "df", "usb", "eject", "grow"]),
     ("games", &["run", "freeze", "go", "stop", "open", "reset", "disk", "option", "apps"]),
     ("network", &["ssh", "telnet", "dial", "receive", "ping", "traceroute", "nslookup", "dig", "nc"]),
-    ("device", &["set", "date", "zone", "intro", "history", "clear", "help"]),
+    ("device", &["set", "date", "zone", "intro", "about", "history", "clear", "help"]),
     ("texts", &["echo", "grep", "head", "tail", "from", "sort", "uniq", "cut", "tr", "wc", "tee", "hex", "printf", "seq", "basename", "dirname"]),
     ("scripts", &["script", "values", "if", "for", "while", "case", "fn"]),
 ];
@@ -503,6 +507,10 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             Ok(say(format!("{title} ended. Its state is kept.")))
         }
         "set" => set(ctx, args).await,
+        "about" => {
+            args.at_most(0)?;
+            Ok(say_all(ABOUT.lines().map(String::from)))
+        }
         "intro" => {
             args.at_most(0)?;
             if let Some(guest) = ctx.now(|w| w.guest()).await.filter(|g| !g.frozen) {
