@@ -679,7 +679,7 @@ impl Play {
 
     /// The last picture of an open game.
     pub fn picture_of(&self, id: u32) -> Option<Arc<luneo_beam_home::Picture>> {
-        if self.runs() && id == self.id { self.last_picture() } else { self.parked.iter().find(|p| p.id == id)?.shown.clone() }
+        if self.runs() && id == self.id { self.shown() } else { self.parked.iter().find(|p| p.id == id)?.shown.clone() }
     }
 
     /// Brings an open game to the front, where it goes on. `result` tells what became of it. False: there is none.
@@ -931,14 +931,13 @@ impl Play {
         self.runs().then_some(self.memory.game)
     }
 
-    pub fn last_picture(&self) -> Option<Arc<luneo_beam_home::Picture>> {
-        if !self.runs() {
-            return None;
-        }
-        self.shown()
+    /// Between two games, or after the last one.
+    pub fn is_changing(&self) -> bool {
+        self.wanted.is_some() || !matches!(self.stage, Stage::Idle | Stage::Running)
     }
 
-    fn shown(&self) -> Option<Arc<luneo_beam_home::Picture>> {
+    /// The last picture there was, also of one that has ended.
+    pub fn shown(&self) -> Option<Arc<luneo_beam_home::Picture>> {
         let (width, height) = self.size;
         if self.picture.len() != width * height || self.picture.is_empty() {
             return None;

@@ -5,7 +5,7 @@ use crate::{
     work::{Out, Target},
 };
 use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
-use luneo_beam_home::{Block, Cells, Guest, Ink, Line, Page, Part, Picture, Place, Transcript, World, grid_columns};
+use luneo_beam_home::{Block, Cells, Guest, Ink, Line, Open, Page, Part, Picture, Place, Transcript, World, grid_columns};
 
 #[derive(Clone, Debug)]
 pub enum Means {
@@ -17,8 +17,20 @@ pub enum Means {
     Answer,
     /// A text that was edited: its path, and whether with the keys of vi.
     Page(String, bool),
-    /// `live`: the guest that is there now, otherwise a picture of it. `path`: what was started.
-    Guest { path: Option<String>, live: bool },
+    Guest(Card),
+}
+
+/// What is known of a guest that is shown.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Card {
+    /// The number it has while it is open.
+    pub id: Option<u32>,
+    /// What was started.
+    pub path: Option<String>,
+    /// It is the one that is there now, otherwise only a picture of it.
+    pub live: bool,
+    /// Not live, but open: what `go` calls it.
+    pub open: Option<String>,
 }
 
 /// What belongs to a block and isn't drawn.
@@ -208,10 +220,10 @@ impl Answers {
                     self.change().blocks[i].parts.clear();
                 }
             }
-            Out::Started { title, path, old } => {
-                self.still(old, STAYS);
+            Out::Started { id: guest, title, path, old } => {
+                self.still(old, true);
                 let path = path.or_else(|| self.path_of(&title));
-                self.add(id, Part::Guest { title, still: None, lines: guest_lines(false) }, Means::Guest { path, live: true });
+                self.add(id, Part::Guest { title, still: None, lines: guest_lines(false) }, Means::Guest(Card { id: guest, path, live: true, open: None }));
             }
             Out::Cells(cells) => self.cells(id, cells),
             // The shell's own.
@@ -485,37 +497,76 @@ impl Answers {
     fn path_of(&self, wanted: &str) -> Option<String> {
         let parts = self.live.iter().zip(&self.transcript.blocks).rev().flat_map(|(l, b)| l.means.iter().zip(&b.parts));
         parts.filter_map(|(m, p)| match (m, p) {
-            (Means::Guest { path: Some(path), .. }, Part::Guest { title, .. }) if title == wanted => Some(path.clone()),
+            (Means::Guest(Card { path: Some(path), .. }), Part::Guest { title, .. }) if title == wanted => Some(path.clone()),
             _ => None,
         }).next()
     }
 
     fn live_guest(&self) -> Option<Place> {
-        let find = |l: &Live| l.means.iter().position(|m| matches!(m, Means::Guest { live: true, .. }));
+        let find = |l: &Live| l.means.iter().position(|m| matches!(m, Means::Guest(Card { live: true, .. })));
         self.live.iter().enumerate().rev().find_map(|(block, l)| find(l).map(|part| Place { block, part, choice: 0 }))
     }
 
     /// The guest that was there is only a picture from now on. What was started, if it is known.
-    fn still(&mut self, picture: Option<Arc<Picture>>, hint: &str) -> Option<String> {
+    fn still(&mut self, picture: Option<Arc<Picture>>, open: bool) -> Option<String> {
         let p = self.live_guest()?;
-        let Means::Guest { path, live } = &mut self.live[p.block].means[p.part] else { return None };
-        *live = false;
-        let path = path.clone();
+        let shown = self.part(p)?.clone();
+        let (Means::Guest(card), Part::Guest { title, .. }) = (&mut self.live[p.block].means[p.part], shown) else { return None };
+        card.live = false;
+        card.open = open.then_some(title);
+        let card = card.clone();
         if let Part::Guest { still, lines, .. } = &mut self.change().blocks[p.block].parts[p.part] {
             *still = picture;
-            *lines = if path.is_some() { vec![text::line(Ink::Dim, hint)] } else { vec![] };
+            *lines = still_lines(&card);
         }
-        path
+        card.path
+    }
+
+    /// Somebody else took the place of the guest that was there: it is still open.
+    pub fn guest_left(&mut self) {
+        self.still(None, true);
     }
 
     /// `crash`: why, if it wasn't ended by anybody.
     pub fn guest_ended(&mut self, picture: Option<Arc<Picture>>, crash: Option<String>) {
         let place = self.live_guest();
-        self.still(picture, if crash.is_some() { "Enter starts it again" } else { "ended. Enter starts it again" });
+        self.still(picture, false);
         let Some(why) = crash else { return };
         match place.and_then(|p| self.change().blocks[p.block].parts.get_mut(p.part)) {
-            Some(Part::Guest { lines, .. }) => lines.insert(0, text::line(Ink::Bright, format!("crashed: {why}"))),
+            Some(Part::Guest { lines, .. }) => {
+                *lines = if lines.is_empty() { vec![] } else { vec![text::line(Ink::Dim, "Enter starts it again")] };
+                lines.insert(0, text::line(Ink::Bright, format!("crashed: {why}")));
+            }
             _ => self.say(text::line(Ink::Bright, format!("The game crashed: {why}"))),
+        }
+    }
+
+    /// What the pictures of guests say is true again: some were left with a key, others ended behind the one in front.
+    pub fn opened(&mut self, all: &[Open]) {
+        for block in 0..self.live.len() {
+            for part in 0..self.live[block].means.len() {
+                let Means::Guest(card) = &mut self.live[block].means[part] else { continue };
+                let Some(id) = card.id.filter(|_| !card.live) else { continue };
+                let there = all.iter().find(|o| o.id == id);
+                let open = there.map(|o| crate::path::name(&o.folder).into());
+                let other = card.open.is_some() != open.is_some();
+                card.open = open;
+                if !other && there.is_none() {
+                    continue;
+                }
+                let lines = still_lines(card);
+                let Part::Guest { still, .. } = &self.transcript.blocks[block].parts[part] else { continue };
+                // The one in front has a new one all the time.
+                let picture = there.filter(|o| !o.front || still.is_none()).and_then(|o| o.picture.clone());
+                let picture = picture.filter(|p| still.as_ref().is_none_or(|s| !Arc::ptr_eq(s, p)));
+                if !other && picture.is_none() {
+                    continue;
+                }
+                if let Part::Guest { still, lines: old, .. } = &mut self.change().blocks[block].parts[part] {
+                    *old = lines;
+                    *still = picture.or(still.take());
+                }
+            }
         }
     }
 
@@ -523,22 +574,22 @@ impl Answers {
     pub fn guest(&mut self, guest: &Guest, picture: impl FnOnce() -> Option<Arc<Picture>>) -> Option<Place> {
         let last = self.transcript.blocks.len().wrapping_sub(1);
         let mut place = self.live_guest();
-        let is_same = |p: &Place| matches!(self.part(*p), Some(Part::Guest { title, .. }) if *title == guest.title);
+        let is_same = |p: &Place| matches!(self.means(*p), Some(Means::Guest(card)) if card.id == Some(guest.id));
         let same = place.as_ref().is_some_and(is_same);
         let own = place.filter(|p| p.block == last && self.transcript.blocks[last].typed.is_none());
         if let Some(p) = own.filter(|_| !same) {
             // From one to the next with a key: that isn't worth a block for each.
             let known = self.path_of(&guest.title);
-            if let Means::Guest { path, .. } = &mut self.live[p.block].means[p.part] {
-                *path = known;
+            if let Means::Guest(card) = &mut self.live[p.block].means[p.part] {
+                (card.id, card.path) = (Some(guest.id), known);
             }
             if let Part::Guest { title, .. } = &mut self.change().blocks[p.block].parts[p.part] {
                 *title = guest.title.clone();
             }
         } else if !same || guest.frozen && place.is_some_and(|p| p.block != last) {
-            let path = self.still(if same { picture() } else { None }, STAYS).filter(|_| same).or_else(|| self.path_of(&guest.title));
+            let path = self.still(if same { picture() } else { None }, true).filter(|_| same).or_else(|| self.path_of(&guest.title));
             let id = self.push(Block::default(), None);
-            self.add(id, Part::Guest { title: guest.title.clone(), still: None, lines: vec![] }, Means::Guest { path, live: true });
+            self.add(id, Part::Guest { title: guest.title.clone(), still: None, lines: vec![] }, Means::Guest(Card { id: Some(guest.id), path, live: true, open: None }));
             place = self.live_guest();
         }
         let p = place?;
@@ -578,8 +629,14 @@ impl Answers {
     }
 }
 
-/// Below the picture of a game that another one took the place of.
-const STAYS: &str = "stays open. Enter goes on";
+/// Below the picture of a guest that isn't in front.
+fn still_lines(card: &Card) -> Vec<Line> {
+    match (&card.open, &card.path) {
+        (Some(_), _) => vec![text::line(Ink::Dim, "is open. Enter goes there")],
+        (None, Some(_)) => vec![text::line(Ink::Dim, "ended. Enter starts it again")],
+        (None, None) => vec![],
+    }
+}
 
 fn guest_lines(frozen: bool) -> Vec<Line> {
     if frozen { vec![text::line(Ink::Normal, "frozen"), text::line(Ink::Dim, format!("{:6}goes on", "Enter"))] } else { vec![text::line(Ink::Normal, "running")] }

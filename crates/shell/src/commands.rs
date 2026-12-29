@@ -908,8 +908,8 @@ async fn start(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
         ctx.port.borrow_mut().leaving = false;
     }
     started.map_err(|f| says(&found.path, &f))?;
-    let title = ctx.now(|w| w.guest()).await.map_or(found.entry.name, |g| g.title);
-    ctx.out(Out::Started { title, path: Some(found.path), old });
+    let (id, title) = ctx.now(|w| w.guest()).await.map_or((None, found.entry.name), |g| (Some(g.id), g.title));
+    ctx.out(Out::Started { id, title, path: Some(found.path), old });
     Ok(none())
 }
 
@@ -946,7 +946,7 @@ async fn go(ctx: &Ctx, name: Option<String>) -> Res<Input> {
             let id = open.id;
             let gone = ctx.world(move |w| w.bring(id)).await.map_err(|f| format!("{}: {f}", open.title));
             if gone.is_ok() {
-                ctx.out(Out::Started { title: open.title, path: None, old });
+                ctx.out(Out::Started { id: Some(id), title: open.title, path: None, old });
             }
             gone
         }

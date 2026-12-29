@@ -532,14 +532,14 @@ impl World for Turn<'_> {
 
     fn guest(&self) -> Option<Guest> {
         let (title, frozen, frame) = self.play.guest()?;
-        Some(Guest { title: title.to_string(), folder: format!("/{}", self.play.system()?.folder()), frozen, frame })
+        Some(Guest { id: self.play.opened().next()?.id, title: title.to_string(), folder: format!("/{}", self.play.system()?.folder()), frozen, frame })
     }
 
     fn opened(&self) -> Vec<Open> {
         let names = self.names();
         let front = self.play.guest().is_some();
         let one = |(i, o): (usize, crate::play::Opened)| Open {
-            id: o.id, title: o.title.to_string(), folder: format!("/{OPEN}/{}", names.get(i).map_or("", |n| &n.1)), front: front && i == 0, whole: o.whole, picture: self.play.picture_of(o.id),
+            id: o.id, title: o.title.to_string(), what: o.system.about().title, folder: format!("/{OPEN}/{}", names.get(i).map_or("", |n| &n.1)), front: front && i == 0, whole: o.whole, picture: self.play.picture_of(o.id),
         };
         self.play.opened().enumerate().map(one).collect()
     }
@@ -567,7 +567,11 @@ impl World for Turn<'_> {
     }
 
     fn guest_picture(&self) -> Option<Arc<Picture>> {
-        self.play.last_picture()
+        self.play.shown()
+    }
+
+    fn is_changing(&self) -> bool {
+        self.play.is_changing()
     }
 
     fn go_on(&mut self) -> Result<(), Fault> {

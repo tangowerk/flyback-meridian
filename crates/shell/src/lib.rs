@@ -41,7 +41,7 @@ use alloc::{
     vec,
     vec::Vec,
 };
-use answers::{Answers, Means};
+use answers::{Answers, Card, Means};
 use complete::Spot;
 use core::{
     cell::RefCell,
@@ -146,6 +146,8 @@ pub struct Shell {
     guest: Option<Guest>,
     /// Of the guest when it was frozen: nobody can ask for it any more once it ended.
     picture: Option<Arc<Picture>>,
+    /// A command may have ended a guest that isn't in front.
+    look_again: bool,
     last_game: Option<(String, String)>,
     /// Nobody did anything yet.
     fresh: bool,
@@ -185,6 +187,7 @@ impl Shell {
             guest: None,
             picture: None,
             last_game: None,
+            look_again: false,
             fresh: true,
             greeted: false,
             went_back: false,
@@ -531,10 +534,18 @@ impl Shell {
     /// Sees when a guest is frozen, goes on or ends.
     fn watch(&mut self, world: &mut dyn World) {
         let now = world.guest();
-        let state = |g: &Option<Guest>| g.as_ref().map(|g| (g.frozen, g.title.clone()));
+        let state = |g: &Option<Guest>| g.as_ref().map(|g| (g.frozen, g.id, g.title.clone()));
+        // In between nobody is there, and yet nothing has ended.
+        if world.is_changing() {
+            return;
+        }
         if state(&now) == state(&self.guest) {
             return;
         }
+            // One behind it may have ended.
+            if core::mem::take(&mut self.look_again) {
+                self.answers.opened(&world.opened());
+            }
         // A command that starts one tells itself.
         if self.port.borrow().leaving && now.as_ref().is_some_and(|g| !g.frozen) {
             return;
@@ -552,12 +563,18 @@ impl Shell {
                 self.last_game = world.last_game().or(self.last_game.take());
             }
             None => {
-                let picture = world.guest_picture().or(self.picture.take());
-                self.answers.guest_ended(picture, world.crash());
+                let before = self.guest.as_ref().map(|g| g.id);
+                if world.opened().iter().any(|o| Some(o.id) == before) {
+                    self.answers.guest_left();
+                } else {
+                    let picture = world.guest_picture().or(self.picture.take());
+                    self.answers.guest_ended(picture, world.crash());
+                }
             }
         }
         self.guest = now;
         self.offers = None;
+        self.answers.opened(&world.opened());
     }
 
     /// Puts what a command said into its block.
@@ -597,6 +614,7 @@ impl Shell {
         self.clean_up();
         self.listing = None;
         self.sync();
+        self.look_again = true;
     }
 
     fn clean_up(&mut self) {
@@ -974,12 +992,13 @@ impl Shell {
                 return;
             }
             Some(Means::Setting(_)) => return self.leave(),
-            Some(Means::Guest { live: true, .. }) => {
+            Some(Means::Guest(Card { live: true, .. })) => {
                 self.wants.push(Want::Go);
                 return;
             }
             Some(Means::Page(path, vi)) => Some(Target::Line(format!("{} {}", if *vi { "vi" } else { "edit" }, parse::quote(&path::typed(&self.folder, path), false)))),
-            Some(Means::Guest { path: Some(path), .. }) => Some(Target::Path(path.clone(), Kind::Game)),
+            Some(Means::Guest(Card { open: Some(name), .. })) => Some(Target::Line(format!("go {}", parse::quote(name, false)))),
+            Some(Means::Guest(Card { path: Some(path), .. })) => Some(Target::Path(path.clone(), Kind::Game)),
             _ => None,
         };
         match target {
