@@ -3829,17 +3829,28 @@ def clicker(wait, port):
     turn of its own: the ways of one turn are added up, and a sum knows nothing of the edges."""
     press, (_, ask) = functools.partial(keys.press, "127.0.0.1", port=port), asker(wait, port)
 
-    def click(x, y, button=1):
+    def click(x, y, button=1, does=None):
         press("~" + ";".join(["-120,-120"] * 7))
         ask("guest|", "Ok(")
         way = [f"{min(100, max(0, x - i))},{min(100, max(0, y - i))}" for i in range(0, max(x, y), 100)]
-        press("~" + ";".join(way + [f"0,0,{button}", "0,0", "90,70"]), "@0.5")
+        press("~" + ";".join(way + (does or [f"0,0,{button}", "0,0", "90,70"])), "@0.5")
 
     return click
 
 
 def with_the_mouse(press, click, look, frozen, plays):
-    """A frozen game goes on by a click on its name, and by the menu that the right button opens; a click puts the cursor into the line. In the end the game runs."""
+    """Copies and pastes what the shell has said. A frozen game goes on by a click on its name, and by the menu that the right button opens; a click
+    puts the cursor into the line. In the end the game runs."""
+    press(*typed("clear"), ENTER, "@0.5", *typed("echo eins zwei; echo drei vier"), ENTER, "@1")
+    # Down before "zwei", and with the button held behind "drei" in the line below.
+    click(81, 80, does=["0,0,1", "-8,18,1"])
+    look("copied")
+    press("~0,0;90,70", "@0.2", *typed("echo '"), "~0,0,4;0,0", "@0.2")
+    look("pasted")
+    press(*typed("' > /home/kopie.txt"), ENTER, "@1.5", *typed("echo "))
+    # Twice on "vier".
+    click(90, 98, does=["0,0,1", "0,0", "0,0,1", "0,0", "90,70"])
+    press("=19+e0+e1", *typed(" >> /home/kopie.txt"), ENTER, "@1.5")
     press(*typed("clear"), ENTER, "@0.5", *typed("open"), ENTER, "@1.5", *typed("echo 13 > /home/klick.txt"))
     # On the 3.
     click(106, 101)
@@ -4031,7 +4042,7 @@ def test_shell():
     assert row.startswith(before) and row.endswith(after) and 3 <= len(row) - len(before + after) <= 10, marked
     text = subprocess.run(["mtype", "-i", f"{SHELL_CARD}@@1048576", "::home/neu.sh"], check=True, stdout=subprocess.PIPE, text=True).stdout
     assert text == "if test 1\n  echo Hallo\n  fi", text
-    for name, said in (("vi.txt", "hallo one\ntwo\n"), ("zahlen.txt", "6\n8\n"), ("ende.txt", "3000 6 8\n"), ("danach.txt", "zurueck\n"), ("klick.txt", "123\n"), ("zone.txt", "Central Europe")):
+    for name, said in (("vi.txt", "hallo one\ntwo\n"), ("zahlen.txt", "6\n8\n"), ("ende.txt", "3000 6 8\n"), ("danach.txt", "zurueck\n"), ("klick.txt", "123\n"), ("kopie.txt", "zwei\ndrei\nvier\n"), ("zone.txt", "Central Europe")):
         text = subprocess.run(["mtype", "-i", f"{SHELL_CARD}@@1048576", f"::home/{name}"], check=True, stdout=subprocess.PIPE, text=True).stdout
         # The time stands behind the zone, if the network tells it.
         assert text == said or name == "zone.txt" and text.startswith(said), (name, text)
