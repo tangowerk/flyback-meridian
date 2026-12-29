@@ -97,11 +97,11 @@ pub(crate) struct Block {
 }
 
 impl Block {
-    /// The parts of its first or second page that it comes from.
-    fn parts(&self, page: usize) -> u64 {
+    /// The bytes of its first or second page that it comes from.
+    fn bytes(&self, page: usize) -> (u32, u32) {
         let (at, len) = (self.key >> 1, self.len as u32);
         let here = (0x1000 - (at & 0xFFF)).min(len);
-        if page == 0 { parts(at, here) } else { parts(0, len - here) }
+        if page == 0 { (at, at + here) } else { (self.second, self.second + len - here) }
     }
 }
 
@@ -109,8 +109,10 @@ pub(crate) struct Blocks<B: Bus> {
     ops: Vec<Op<B>>,
     blocks: Vec<Block>,
     hash: Vec<u32>,
-    /// For each page the first block in it, twice, and one more if it is that one's second page; and which of its 64 parts of 64 bytes have code.
-    pages: Vec<(u32, u64)>,
+    /// For each page the first block in it, twice, and one more if it is that one's second page.
+    pages: Vec<u32>,
+    /// A bit for each byte: whether something was decoded from it. Programs of 16 bits have their data right beside their code.
+    code: Vec<u64>,
     epoch: u32,
 }
 
@@ -121,22 +123,17 @@ impl<B: Bus> Clone for Blocks<B> {
     }
 }
 
-/// Of a page, one bit for 64 bytes.
-fn parts(at: u32, bytes: u32) -> u64 {
-    let (first, last) = ((at & 0xFFF) >> 6, ((at & 0xFFF) + bytes - 1).min(0xFFF) >> 6);
-    !0 >> (63 - (last - first)) << first
-}
-
 impl<B: Bus> Blocks<B> {
     pub fn new(pages: usize) -> Self {
-        Self { ops: Vec::with_capacity(OPS), blocks: Vec::with_capacity(BLOCKS), hash: vec![NONE; HASH], pages: vec![(NONE, 0); pages], epoch: 0 }
+        Self { ops: Vec::with_capacity(OPS), blocks: Vec::with_capacity(BLOCKS), hash: vec![NONE; HASH], pages: vec![NONE; pages], code: vec![0; pages << 6], epoch: 0 }
     }
 
     pub fn clear(&mut self) {
         self.ops.clear();
         self.blocks.clear();
         self.hash.fill(NONE);
-        self.pages.fill((NONE, 0));
+        self.pages.fill(NONE);
+        self.code.fill(0);
     }
 
     /// Addresses mean something else now.
@@ -168,53 +165,88 @@ impl<B: Bus> Blocks<B> {
     }
 
     pub fn page_has_code(&self, page: u32) -> bool {
-        self.pages.get(page as usize).is_some_and(|p| p.1 != 0)
+        self.pages.get(page as usize).is_some_and(|p| *p != NONE)
     }
 
-    /// Somebody writes there: whatever was decoded from it is no longer true.
-    pub fn written(&mut self, mut at: u32, bytes: u32) {
-        let end = at + bytes;
-        while at < end {
-            let n = (0x1000 - (at & 0xFFF)).min(end - at);
-            let parts = parts(at, n);
-            if self.pages.get((at >> 12) as usize).is_some_and(|p| p.1 & parts != 0) {
-                self.kill((at >> 12) as usize, parts);
+    /// Whether something was decoded from one of these bytes, 8 at most.
+    #[inline(always)]
+    pub fn is_code(&self, at: u32, bytes: u32) -> bool {
+        let word = |i: u32| self.code.get(i as usize).copied().unwrap_or(0);
+        let both = word(at >> 6) as u128 | (word((at >> 6) + 1) as u128) << 64;
+        (both >> (at & 63)) as u64 & ((1 << bytes) - 1) != 0
+    }
+
+    fn mark(&mut self, from: u32, to: u32, on: bool) {
+        for at in from..to {
+            if let Some(word) = self.code.get_mut((at >> 6) as usize) {
+                *word = *word & !(1 << (at & 63)) | (on as u64) << (at & 63);
             }
-            at += n;
         }
     }
 
-    /// Only what was made of these parts: whether the block that runs is among them must not depend on others in the page.
+    /// Somebody writes there: whatever was decoded from it is no longer true.
+    pub fn written(&mut self, at: u32, bytes: u32) {
+        let end = at + bytes;
+        let mut from = at;
+        while from < end {
+            let to = end.min((from | 0xFFF) + 1);
+            if self.page_has_code(from >> 12) && (from..to).step_by(4).any(|a| self.is_code(a, (to - a).min(4))) {
+                self.kill(from, to);
+            }
+            from = to;
+        }
+    }
+
+    /// Only what was made of these bytes, all in one page: whether the block that runs is among them must not depend on others in the page.
     #[cold]
-    fn kill(&mut self, page: usize, hit: u64) {
-        let (mut entry, mut code, mut kept) = (self.pages[page].0, 0, NONE);
-        self.pages[page].0 = NONE;
+    fn kill(&mut self, from: u32, to: u32) {
+        let page = (from >> 12) as usize;
+        let mut entry = core::mem::replace(&mut self.pages[page], NONE);
+        let first = entry;
+        let mut kept = NONE;
         while entry != NONE {
             let (at, which) = ((entry >> 1) as usize, (entry & 1) as usize);
             let b = self.blocks[at];
-            if b.key != DEAD {
-                let own = b.parts(which);
-                if own & hit == 0 {
-                    code |= own;
-                    match kept {
-                        NONE => self.pages[page].0 = entry,
-                        before => self.blocks[(before >> 1) as usize].neighbours[(before & 1) as usize] = entry,
-                    }
-                    kept = entry;
-                } else {
-                    // If it is the one that runs, it ends after the instruction that wrote.
-                    for op in &self.ops[b.first as usize..][..b.ops as usize] {
-                        op.run.set(ops::stale);
-                    }
-                    self.blocks[at].key = DEAD;
+            let (begin, end) = b.bytes(which);
+            if b.key != DEAD && (begin >= to || end <= from) {
+                match kept {
+                    NONE => self.pages[page] = entry,
+                    before => self.blocks[(before >> 1) as usize].neighbours[(before & 1) as usize] = entry,
                 }
+                kept = entry;
+            } else if b.key != DEAD {
+                // If it is the one that runs, it ends after the instruction that wrote.
+                for op in &self.ops[b.first as usize..][..b.ops as usize] {
+                    op.run.set(ops::stale);
+                }
+                self.mark(begin, end, false);
+                if b.second != NONE {
+                    let (begin, end) = b.bytes(1 - which);
+                    self.mark(begin, end, false);
+                }
+                self.blocks[at].key = DEAD;
             }
             entry = b.neighbours[which];
         }
         if kept != NONE {
             self.blocks[(kept >> 1) as usize].neighbours[(kept & 1) as usize] = NONE;
         }
-        self.pages[page].1 = code;
+        // Blocks may lie over each other: those that are left say again what is theirs.
+        if first != NONE {
+            self.mark_page(page);
+        }
+    }
+
+    fn mark_page(&mut self, page: usize) {
+        let mut entry = self.pages[page];
+        while entry != NONE {
+            let b = self.blocks[(entry >> 1) as usize];
+            if b.key != DEAD {
+                let (from, to) = b.bytes((entry & 1) as usize);
+                self.mark(from, to, true);
+            }
+            entry = b.neighbours[(entry & 1) as usize];
+        }
     }
 
     fn known(&mut self, key: u32, single: bool) -> Option<u32> {
@@ -224,7 +256,7 @@ impl<B: Bus> Blocks<B> {
         if self.blocks.get(at as usize).is_some_and(fits) {
             return Some(at);
         }
-        let mut entry = self.pages.get((key >> 13) as usize)?.0;
+        let mut entry = *self.pages.get((key >> 13) as usize)?;
         while entry != NONE {
             let b = &self.blocks[(entry >> 1) as usize];
             if fits(b) {
@@ -247,10 +279,11 @@ impl<B: Bus> Blocks<B> {
         self.blocks.push(block);
         for (which, place) in [block.key >> 1, block.second].into_iter().enumerate() {
             if place != NONE {
+                let (from, to) = block.bytes(which);
+                self.mark(from, to, true);
                 let page = &mut self.pages[(place >> 12) as usize];
-                page.1 |= block.parts(which);
-                self.blocks[at as usize].neighbours[which] = page.0;
-                page.0 = at << 1 | which as u32;
+                self.blocks[at as usize].neighbours[which] = *page;
+                *page = at << 1 | which as u32;
             }
         }
         at
@@ -275,7 +308,7 @@ impl<B: Bus> Cpu<B> {
                 return Some(at);
             }
             // The next page is another one now.
-            self.blocks.kill((place >> 12) as usize, parts(place, 1));
+            self.blocks.kill(place, place + 1);
         }
         self.decode(key, linear, single)
     }

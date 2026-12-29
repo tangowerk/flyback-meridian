@@ -17,7 +17,9 @@ pub enum Map {
 }
 
 /// One for each of 256 pages: reading and writing, supervisor and user.
-pub(crate) const ENTRIES: usize = 1024;
+const PLAIN: usize = 1024;
+/// And twice more: pages with code, where every write has to be looked at.
+pub(crate) const ENTRIES: usize = PLAIN + 512;
 pub(crate) const USER: usize = 512;
 const WRITE: usize = 256;
 
@@ -38,7 +40,7 @@ const PAGE: u32 = 0xFFF;
 impl<B: Bus> Cpu<B> {
     #[inline(always)]
     fn known(&self, linear: u32, size: u32, table: usize) -> Option<usize> {
-        let entry = self.tlb[((linear >> 12 & 0xFF) as usize + table) & (ENTRIES - 1)];
+        let entry = self.tlb[((linear >> 12 & 0xFF) as usize + table) & (PLAIN - 1)];
         // With the last byte's page: an access over the end of a page has another one than this entry can have.
         (linear.wrapping_add(size - 1) & !PAGE == entry.page).then(|| linear.wrapping_add(entry.to) as usize)
     }
@@ -218,6 +220,11 @@ impl<B: Bus> Cpu<B> {
     #[inline(never)]
     pub(crate) fn slow_store(&mut self, linear: u32, size: u8, value: u32, user: usize) -> Done {
         let bytes = 1u32 << size;
+        let watched = self.tlb[PLAIN + user / 2 + (linear >> 12 & 0xFF) as usize];
+        if linear.wrapping_add(bytes - 1) & !PAGE == watched.page {
+            self.write_plain(linear.wrapping_add(watched.to), size, value);
+            return Some(());
+        }
         if linear & PAGE > 0x1000 - bytes {
             let (first, second) = (self.translate(linear, true, user != 0)?, self.translate((linear | PAGE).wrapping_add(1), true, user != 0)?);
             let left = 0x1000 - (linear & PAGE);
@@ -227,27 +234,34 @@ impl<B: Bus> Cpu<B> {
             return Some(());
         }
         let at = self.translate(linear, true, user != 0)?;
-        if let Map::Ram(to) = self.bus.map(at >> 12)
-            && !self.blocks.page_has_code(to >> 12)
-        {
-            self.remember(linear, to, user + WRITE);
+        if let Map::Ram(to) = self.bus.map(at >> 12) {
+            self.remember(linear, to, if self.blocks.page_has_code(to >> 12) { PLAIN + user / 2 } else { user + WRITE });
         }
         self.physical_write(at, size, value);
         Some(())
+    }
+
+    /// In `mem`, within a page, where there may be code. Only what is another value than before changes a program.
+    fn write_plain(&mut self, at: u32, size: u8, value: u32) {
+        if self.blocks.is_code(at, 1 << size) {
+            let place = at as usize..at as usize + (1 << size);
+            if self.mem.get(place) != value.to_le_bytes().get(..1 << size) {
+                self.blocks.written(at, 1 << size);
+            }
+        }
+        let at = at as usize;
+        let _ = match size {
+            0 => put::<0>(&mut self.mem, at, value),
+            1 => put::<1>(&mut self.mem, at, value),
+            _ => put::<2>(&mut self.mem, at, value),
+        };
     }
 
     /// Within a page.
     fn physical_write(&mut self, at: u32, size: u8, value: u32) {
         match self.bus.map(at >> 12) {
             Map::Ram(to) => {
-                let at = to + (at & PAGE);
-                self.blocks.written(at, 1 << size);
-                let at = at as usize;
-                let _ = match size {
-                    0 => put::<0>(&mut self.mem, at, value),
-                    1 => put::<1>(&mut self.mem, at, value),
-                    _ => put::<2>(&mut self.mem, at, value),
-                };
+                self.write_plain(to + (at & PAGE), size, value);
             }
             Map::Rom(_) => {}
             Map::Bus => self.bus.write(&mut self.mem, at, size, value, &mut self.count),
@@ -261,7 +275,7 @@ impl<B: Bus> Cpu<B> {
 
     /// Code was decoded in this page: every write to it has to be seen from now on.
     pub(crate) fn forget_writes(&mut self, page: u32) {
-        for e in self.tlb.as_chunks_mut::<WRITE>().0.iter_mut().skip(1).step_by(2).flatten() {
+        for e in self.tlb[..PLAIN].as_chunks_mut::<WRITE>().0.iter_mut().skip(1).step_by(2).flatten() {
             if e.page != 1 && e.page.wrapping_add(e.to) >> 12 == page {
                 *e = Entry::NONE;
             }
