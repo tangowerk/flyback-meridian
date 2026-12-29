@@ -3,6 +3,7 @@
 
 Arguments: names of single tests, e.g. pictures modes. The picture is kept in target/qemu.ppm. QEMU has no HDMI or DPI timing: this proves nothing about the signal.
 """
+import collections
 import contextlib
 import concurrent.futures
 import fcntl
