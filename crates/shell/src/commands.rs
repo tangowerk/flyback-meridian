@@ -33,7 +33,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("head", "head [-n lines | -c bytes] [file]", "only the first lines"),
     ("tail", "tail [-n lines | -n +line] [file]", "only the last lines, or all from one on"),
     ("from", "from line|$address [file]", "from a line or address on"),
-    ("grep", "grep [-v] [-n] [-c] [-l] [-r] [-E] [-o] text [file ...]", "only lines with this text or pattern"),
+    ("grep", "grep [-i] [-v] [-n] [-c] [-l] [-r] [-E] [-o] text [file ...]", "only lines with this text or pattern"),
     ("sed", "sed [-n] [-E] [-i] 's/old/new/g' [file ...]", "change lines on their way, or a file with -i"),
     ("awk", "awk [-F:] [-v x=5] '{ print $1 }' [file ...]", "a small language for lines with fields"),
     ("sort", "sort [-r] [-n] [-u] [-t :] [-k 2,3] [name|size|time] [file]", "in order"),
@@ -104,7 +104,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
 /// What isn't a command: names, and what `help` says about them.
 pub const GRAMMAR: &[(&str, &[&str])] = &[
     ("vi", &["i a o: write, Esc: commands again. h j k l w b e 0 $ gg G: go.", "d c y with a way (dw, c$, yy), x p J r ~ u . and Ctrl+R; v V: mark. 3 in front: three times.", "/word n N: find. :w :q :q! :x :w name :%s/old/new/g :12. Words as they are, no patterns."]),
-    ("grep", &["Patterns: . any letter, [a-z], x* any number of x, ^ start, $ end; with -E also x+ x? a|b (ab). -F: only as it stands.", "-v without, -n with numbers, -c how many, -l only names, -r with all folders below, -w whole words, -o only what fits.", "-A 2, -B 2, -C 2: lines around it. Large and small letters are the same."]),
+    ("grep", &["Patterns: . any letter, [a-z], x* any number of x, ^ start, $ end; with -E also x+ x? a|b (ab). -F: only as it stands.", "-i: large and small letters are the same. -v without, -n with numbers, -c how many, -l only names, -r with all folders below, -w whole words, -o only what fits.", "-A 2, -B 2, -C 2: lines around it."]),
     ("awk", &["awk '{ print $1, $NF }': the first and the last field. /x/ { ... }: lines with x; $2 > 5 { ... }. -F: what is between them.", "awk '{ n += $2 } END { print n / NR }'; NR is the line, BEGIN comes before all. if, for, while, a[$1]++, for (k in a), functions.", "length substr index split sub gsub match sprintf toupper int sqrt ... No system(), and > only behind it."]),
     ("sed", &["sed 's/old/new/' the first in a line, .../g all, .../2 the second. & is what was found, \\1 what \\( \\) had; -E without \\.", "sed -n '2,5p' only these lines, sed '/x/d' without those with x, sed '$d' without the last one. i\\ a\\ c\\: a line before, behind, instead.", "Large and small letters differ, with s/x/y/i not. Also: y q = n N D P h H g G x r b t { }"]),
     ("mkdisk", &["mkdisk save.adf Games: formatted, with that name. Without a name as out of the box: programs format it.", "mkdisk work.hdf 20M: a hard disk for the Amiga, 256k to 2000M. The Amiga formats it.", "On the hard disk, once: format drive dh0: name Work"]),
@@ -1613,8 +1613,7 @@ async fn grep(ctx: &Ctx, flags: Vec<(char, String)>, mut args: Args, input: Opti
     }
     let mut finds = Vec::new();
     for p in patterns.iter().flat_map(|p| p.split('\n')) {
-        // Large and small letters are the same here, as everywhere in Beam.
-        finds.push(if has('F') { Regex::text(p, true) } else { Regex::new(p, has('E'), true).map_err(|why| format!("grep: {why}"))? });
+        finds.push(if has('F') { Regex::text(p, has('i')) } else { Regex::new(p, has('E'), has('i')).map_err(|why| format!("grep: {why}"))? });
     }
     let whole = has('r') || has('R');
     if whole && args.words.is_empty() {

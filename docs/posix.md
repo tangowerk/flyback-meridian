@@ -33,7 +33,8 @@ Options are the usual ones, not all: `help sort` tells which.
 
 ## Different on purpose
 
-- Large and small letters are the same in names and patterns of files, as on the card, and in `grep` and `sort`. `sed`, `awk` and `case` know the difference.
+- Large and small letters are the same in names and patterns of files, as on the card (`find -name`, `*.TXT`), and in `sort`. `grep`, `sed`, `awk` and `case` know the difference: `grep -i`
+  is the way without.
 - `$((010))` is 10, not 8, so that `$(( $(date +%m) + 1 ))` works in August, too.
 - A command that fails leaves the file behind its `>` as it was.
 - `read` is content with a last line that has no line feed.
