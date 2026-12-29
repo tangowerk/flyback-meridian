@@ -40,6 +40,7 @@ el1:
     ldr     x0, =vectors
     msr     vbar_el1, x0
     isb
+    msr     tpidrro_el0, xzr            // cores.rs `who`
     ldr     x0, =__stack_top
     mov     sp, x0
     ldr     x0, =__bss_start
@@ -66,8 +67,10 @@ second_start:
     to_el1  second_el1
 
 second_el1:
-    ldr     x0, =0x30d00800
+    ldr     x0, =0x30d44800             // as above; guests may use wfe and dc zva
     msr     sctlr_el1, x0
+    mov     x0, #1                      // and read the counter
+    msr     cntkctl_el1, x0
     mov     x0, #(3 << 20)
     msr     cpacr_el1, x0
     ldr     x0, =vectors
@@ -93,15 +96,77 @@ second_el1:
 // Also where a core goes that was stopped or has crashed (cores.rs): nothing of what it did is left.
 .global second_again
 second_again:
-    ldr     x0, =__stack_top
+    ldr     x0, =second_map             // the kernel's again
+    ldr     x3, [x0, #16]
+    msr     ttbr0_el1, x3
+    isb
+    ldr     x0, =__stack_top - (2 << 20)    // the upper half is for guests
     mrs     x1, mpidr_el1
     and     x1, x1, #3
+    msr     tpidrro_el0, x1             // cores.rs `who`: not with a guest
     mov     x2, #(6 << 20)              // from one stack to the next, link.ld
     madd    x0, x1, x2, x0
     mov     sp, x0
     bl      second_main
 
-// None of them returns: an exception is reported, and the only interrupt is core 0 stopping another core (gic.rs).
+// cores.rs `enter`: goes to EL0 and calls x2 with x0 and x1 there, on the stack x3; x4: who it is then (TPIDRRO_EL0). Returns what that
+// returns. A guest finds nothing of the kernel's in the registers.
+.global enter_guest
+enter_guest:
+    stp     x29, x30, [sp, #-176]!
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    stp     x23, x24, [sp, #48]
+    stp     x25, x26, [sp, #64]
+    stp     x27, x28, [sp, #80]
+    stp     d8, d9, [sp, #96]
+    stp     d10, d11, [sp, #112]
+    stp     d12, d13, [sp, #128]
+    stp     d14, d15, [sp, #144]
+    mrs     x9, fpcr
+    str     x9, [sp, #160]
+    msr     sp_el0, x3
+    msr     tpidrro_el0, x4
+    msr     tpidr_el0, xzr
+    adr     x9, at_el0
+    msr     elr_el1, x9
+    mov     x9, #0x340                  // EL0, only core 0's interrupt is open
+    msr     spsr_el1, x9
+    msr     fpcr, xzr
+    msr     fpsr, xzr
+    .irp n, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
+    movi    v\n\().2d, #0
+    .endr
+    .irp n, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30
+    mov     x\n, xzr
+    .endr
+    eret
+at_el0:
+    blr     x2
+    svc     #0
+
+// The guest is done. SP_EL1 is where enter_guest has left it.
+from_el0:
+    mrs     x9, tpidrro_el0
+    and     x9, x9, #3
+    msr     tpidrro_el0, x9
+    ldr     x9, [sp, #160]
+    msr     fpcr, x9
+    ldp     d14, d15, [sp, #144]
+    ldp     d12, d13, [sp, #128]
+    ldp     d10, d11, [sp, #112]
+    ldp     d8, d9, [sp, #96]
+    ldp     x27, x28, [sp, #80]
+    ldp     x25, x26, [sp, #64]
+    ldp     x23, x24, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #176
+    msr     daifclr, #2                 // as it was before the exception
+    ret
+
+// None of them returns, except for a guest that is done: an exception is reported, and the only interrupt is core 0 stopping another core
+// (gic.rs).
 .macro vector kind
     .balign 0x80
     mov     x0, #\kind
@@ -111,13 +176,26 @@ second_again:
 .section .text.vectors, "ax"
 .balign 0x800
 vectors:
-    .irp kind, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
+    .irp kind, 0, 1, 2, 3, 4, 5, 6, 7
+    vector \kind
+    .endr
+    .balign 0x80                        // 8: from a guest
+    mrs     x9, esr_el1
+    mov     w10, #0x56000000            // svc #0
+    cmp     x9, x10
+    b.eq    from_el0
+    mov     x4, x0                      // what it says with svc #1
+    mov     x5, x1
+    mov     x0, #8
+    b       fatal
+    .irp kind, 9, 10, 11, 12, 13, 14, 15
     vector \kind
     .endr
 fatal:
     ldr     x1, =__trouble_top          // the old stack may be the problem, and other cores may still need what is on it
     mrs     x3, mpidr_el1
     and     x3, x3, #3
+    msr     tpidrro_el0, x3             // the kernel again
     sub     x1, x1, x3, lsl #16
     mov     sp, x1
     mrs     x1, esr_el1

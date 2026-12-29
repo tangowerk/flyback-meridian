@@ -4,9 +4,12 @@ SECTIONS
 {
     . = 0x80000;
     __image_start = .;
+    /* Guests may read up to __constants_end and run up to __text_end, nothing behind it (mmu.rs): pages of their own. */
     .text : { KEEP(*(.text.boot)) *(.text .text.*) }
-    .rodata : ALIGN(16) { *(.rodata .rodata.*) }
-    .data : ALIGN(16) { *(.data .data.*) }
+    __text_end = ALIGN(4K);
+    .rodata : ALIGN(4K) { *(.rodata .rodata.*) }
+    __constants_end = ALIGN(4K);
+    .data : ALIGN(4K) { *(.data .data.*) }
     .bss (NOLOAD) : ALIGN(16) {
         __bss_start = .;
         *(.bss .bss.*) *(COMMON)
@@ -19,7 +22,8 @@ SECTIONS
         __trouble_top = .;
     }
     /* One for each core, 4 MB, and below each 2 MB that the memory map leaves out (mmu.rs): who needs more than it has gets an exception
-       instead of its neighbour's stack. Scripts of the shell call themselves: crates/shell/tests/scripts.rs `stack` tells how much that takes. */
+       instead of its neighbour's stack. The lower half of those of cores 1 to 3 is for the kernel, the upper one for guests: a guest that uses
+       up its own ends in memory that it may not touch. Scripts of the shell call themselves: crates/shell/tests/scripts.rs `stack` tells how much that takes. */
     .stack (NOLOAD) : ALIGN(2M) {
         __stacks = .;
         . += 6M;

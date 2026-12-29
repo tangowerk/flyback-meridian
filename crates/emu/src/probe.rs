@@ -50,7 +50,52 @@ mod trouble {
     pub const INSERT: u8 = 9;
     /// A helper runs out of stack while it asks for memory, and the first core asks for some all the time, too.
     pub const HELPER_MEMORY: u8 = 10;
+    /// From here on what only wrong machine code can do, see `wild`.
+    pub const WILD: u8 = 11;
+    /// The same by a core that helps.
+    pub const HELPER_WILD: u8 = 24;
     pub const KEY: u8 = 0x40;
+
+    /// Where the kernel for the Pi has things (its heap.rs, mmu.rs).
+    #[cfg(target_os = "none")]
+    #[allow(unsafe_code)]
+    fn wild(kind: u8) {
+        use core::arch::asm;
+        const ROOM: usize = 32 << 20;
+        const KERNELS: usize = 0x2100_0000;
+        const TRAY: usize = 0x1400_0000;
+        const GPIO: usize = 0xFE20_0000;
+        let here = core::hint::black_box(alloc::boxed::Box::new([0u32; 64]));
+        let mine = &raw const *here as usize & !(ROOM - 1);
+        // SAFETY: not at all: whoever runs this has to stop it.
+        let write = |at: usize| unsafe { (at as *mut u64).write_volatile(0x5A5A_5A5A_5A5A_5A5A) };
+        let read = |at: usize| _ = core::hint::black_box(unsafe { (at as *const u64).read_volatile() });
+        let jump = |at: usize| unsafe { asm!("blr {}", in(reg) at, clobber_abi("C")) };
+        match kind {
+            11 => write(KERNELS + 0x100),
+            12 => read(KERNELS + 0x100),
+            // The room beside this one.
+            13 => write(mine ^ ROOM | 0x2000),
+            14 => read(mine ^ ROOM | 0x2000),
+            // Its own data, nothing at all, and an address that no instruction can have.
+            15 => jump(&raw const *here as usize),
+            16 => jump(0x12_3456_7890),
+            17 => jump(0x8_0002),
+            // The program, what it was told, a device.
+            18 => write(make as *const () as usize & !7),
+            19 => write(TRAY),
+            20 => write(GPIO),
+            // Never to be stopped again.
+            21 => unsafe { asm!("msr daifset, #2") },
+            22 => unsafe { asm!("svc #77") },
+            // All it has, and then it goes on as if nothing was. What comes of that is anybody's guess.
+            23 => (mine..mine + ROOM).step_by(8).for_each(write),
+            _ => {}
+        }
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn wild(_: u8) {}
 
     pub fn hang() -> ! {
         loop {
@@ -89,6 +134,7 @@ mod trouble {
                     all.push(core::hint::black_box(alloc::vec![1u8; 1 << 20]));
                 }
             }
+            WILD.. => wild(kind),
             _ => {}
         }
     }
@@ -160,8 +206,10 @@ impl Machine for Probe {
 
     fn run_frame_with(&mut self, input: &Input, sound: &mut Vec<[i16; 2]>, crew: &dyn Crew) {
         let trouble = if input.keys.has(trouble::KEY) { self.trouble } else { 0 };
-        trouble::make(trouble);
-        if matches!(trouble, trouble::HELPER_PANIC | trouble::HELPER_HANG) {
+        if trouble != trouble::HELPER_WILD {
+            trouble::make(trouble);
+        }
+        if matches!(trouble, trouble::HELPER_PANIC | trouble::HELPER_HANG | trouble::HELPER_WILD) {
             // The first job is for the core that asks, and lasts until the others have theirs.
             let begun = core::sync::atomic::AtomicBool::new(crew.hands() == 1);
             let mut wait = || {
@@ -171,7 +219,7 @@ impl Machine for Probe {
             };
             let mut crash = || {
                 begun.store(true, core::sync::atomic::Ordering::Relaxed);
-                trouble::make(trouble - 2);
+                trouble::make(if trouble == trouble::HELPER_WILD { trouble::WILD } else { trouble - 2 });
             };
             crew.work(&mut [&mut wait, &mut crash]);
         }

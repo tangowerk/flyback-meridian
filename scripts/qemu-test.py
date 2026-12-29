@@ -1497,7 +1497,8 @@ def harddisk(folder, step, qmp_path, wait, port):
     def leave():
         ends = wait.log().count("mode 480p60 after")
         ask("end|", 'Ok("done")')
-        assert wait("mode 480p60 after", ends + 1), "it doesn't end"
+        # Up to eight seconds for the disk, and the state after it.
+        assert wait("mode 480p60 after", ends + 1, timeout=30), "it doesn't end"
 
     ask("start|/games/amiga/hard/Work.hdf", 'Ok("done")')
     assert wait("game in ", timeout=20), "no game"
@@ -1600,7 +1601,6 @@ def harddisk(folder, step, qmp_path, wait, port):
         end = time.monotonic() + 60
         while not (answered("entry|/new.adf", "Ok", timeout=1) and answered("room|/", "Ok", timeout=1) and answered("entry|/new.hdf", 'Ok("Entry { name: \\"new.hdf\\", kind: Game, size: 1048576', timeout=1)):
             assert time.monotonic() < end, "no empty disks"
-        quiet(answered)
     if step > 1:
         # Only step 1 ends with a power cut: here nothing may be lost.
         press("=4c+e0+e2")
@@ -1683,6 +1683,7 @@ def ringlet(again, qmp_path, wait, port):
     # Out of the game, and out of the title.
     press("=29", "@0.5", "=29")
     until_said("guest|", 'Ok("None')
+    quiet(answered)
 
 
 def test_ringlet():
@@ -2053,6 +2054,13 @@ def test_game_modes():
 CRASH_CARD = ROOT / "target/test-crash-card.img"
 # How the made-up system crashes (crates/emu/src/probe.rs, `trouble`), and what is said about it.
 CRASHES = {1: "made to (", 2: "it doesn't answer any more", 3: "made to (", 4: "it doesn't answer any more", 5: "out of stack, exception sync", 6: "memory allocation of ", 7: "made to (", 8: "made to (", 9: "made to (", 10: "out of stack, exception sync"}
+# What only wrong machine code does: the guest can't, and everybody hears what it was.
+CRASHES |= {
+    11: "wrote to 0x21000100 (the kernel's memory), which isn't its own", 12: "read from 0x21000100 (the kernel's memory), which isn't its own",
+    13: "wrote to 0x", 14: "read from 0x", 15: "jumped to 0x", 16: "jumped to 0x1234567890 (nowhere), which isn't code", 17: "jumped to 0x80002 (the program), which isn't code",
+    18: "wrote to 0x", 19: "wrote to 0x14000000 (what it was told)", 20: "wrote to 0xfe200000 (a device)", 21: "used an instruction that is only for the kernel",
+    22: "asked the kernel for something that there isn't", 23: "", 24: "wrote to 0x21000100 (the kernel's memory), which isn't its own",
+}
 
 
 def crashes(qmp_path, wait, port):
@@ -2086,6 +2094,16 @@ def crashes(qmp_path, wait, port):
     ask("guest|", 'Ok("None ')
 
 
+def leaves(_, wait, port):
+    """Another kernel comes while a game hangs on all cores, in the middle of its room: they have to find the way out of there."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    _, ask = asker(wait, port)
+    ask("start|/crash4.prb", 'Ok("done")')
+    keys.press("127.0.0.1", "=40", "@0.1", "=40", port=port)
+    assert update(port, "run", ROOT / "target/test.key", "systems").startswith("OK")
+    assert wait("address 10.0.2.15/24", 2, 20), "the next kernel doesn't start"
+
+
 def test_crashes():
     make_card(CRASH_CARD)
     with tempfile.TemporaryDirectory() as tmp:
@@ -2098,11 +2116,18 @@ def test_crashes():
             pathlib.Path(disks, f"crash9 (Disk {n} of 2).prb").write_bytes(b"PRB1" + bytes([0x40, 0x80, 0xc0, 9]))
         subprocess.run(["mcopy", "-s", "-i", f"{CRASH_CARD}@@1048576", disks.parent, "::"], check=True)
     log = run("crashes", "systems", "ready", crashes, ("-drive", f"if=sd,format=raw,file={CRASH_CARD}"))
+    assert "guests are kept in their rooms" in log, "guests have the kernel's rights"
+    assert log.count("(a guest's room), which isn't its own") == 2 and "(a guest's room), which isn't code" in log and "(the program), which isn't its own" in log, "not for the right reason"
     assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1 and "never came back" not in log, "not only the game"
     assert log.count(" of memory wiped") == len(CRASHES), log.count(" of memory wiped")
     # From the second one on the good game is open besides them.
     kept = [int(k) for k in re.findall(r"wiped, (\d+) KB are the kernel's", log)][1:]
     assert kept[-1] - kept[0] < 100, f"the kernel's memory grows with every crash: {kept} KB"
+    check_card(CRASH_CARD)
+    log = run("leaves", "systems", "ready", leaves, ("-drive", f"if=sd,format=raw,file={CRASH_CARD}"))
+    # Only then it was still hanging.
+    assert "crash4 crashed" not in log and "PANIC" not in log and "EXCEPTION" not in log
+    assert log.count("cores 2 and 3 help") == 2 and log.count("guests are kept in their rooms") == 2, "the next kernel doesn't get all cores"
     check_card(CRASH_CARD)
 
 

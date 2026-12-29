@@ -35,6 +35,11 @@ impl Roms {
         self.0.push((rom, Arc::from(data)));
     }
 
+    /// With memory of its own, unlike a clone.
+    pub fn copy(&self) -> Self {
+        Self(self.0.iter().map(|(rom, data)| (*rom, Arc::from(&**data))).collect())
+    }
+
     pub fn get(&self, rom: &Rom) -> Option<&[u8]> {
         self.0.iter().find(|(r, _)| *r == rom).map(|(_, d)| &**d)
     }

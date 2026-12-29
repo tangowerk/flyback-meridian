@@ -24,6 +24,8 @@
 //! 4. A game for it in `samples` of `crates/emu-check`, a free one. `cargo test -p luneo-beam-emu-check --test every` then looks at
 //!    all that is promised here, and says how long a picture takes.
 //!
+//! On the Pi a guest sees only its own memory, constants and what it is told: nothing here may have a `static` that changes.
+//!
 //! An app of Beam's own is a system like the others, with `app` in its entry: it is stopped, kept, taken back and ended in the same way. What
 //! an emulator doesn't need is at the end of [`Machine`]: files of its folder ([`Machine::wants`]), a mode of its
 //! choice ([`Machine::screen`]) and options that are changed within ([`Machine::option`]).
@@ -31,7 +33,9 @@
 //! Then run it: `cargo test`, and a game on the card (`scripts/qemu-test.py systems` is the example). `probe.rs` is the smallest
 //! system there is, a place to begin.
 #![no_std]
-#![forbid(unsafe_code)]
+// The probe does what no guest may: to test that it can't.
+#![cfg_attr(not(feature = "probe"), forbid(unsafe_code))]
+#![cfg_attr(feature = "probe", deny(unsafe_code))]
 
 extern crate alloc;
 

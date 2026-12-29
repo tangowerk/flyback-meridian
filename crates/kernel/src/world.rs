@@ -2,7 +2,7 @@
 //!
 //! `Beam` stays, `Turn` borrows for one turn of the main loop what the answers need, and is the `World`.
 
-use crate::{audio::Audio, card::{Shelf, User}, date, play::Play, println, time};
+use crate::{audio::Audio, card::{Shelf, User}, date, heap::Own, play::Play, println, time};
 use alloc::{format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::task::{Poll, ready};
 use luneo_beam_emu::{Inside, System};
@@ -110,6 +110,12 @@ enum Place<'a> {
     /// All apps that need no file, and one of them.
     Apps,
     App(System),
+}
+
+/// A question about this path of a machine, with a path of its own.
+fn with<T>(path: &str, ask: impl Fn(&mut dyn Inside, &str) -> T + Clone + 'static) -> impl Fn(&mut dyn Inside) -> T + Clone + 'static {
+    let path = path.to_string();
+    move |inside| ask(inside, &path)
 }
 
 /// The name of a folder for a game: what a file couldn't be called is left out.
@@ -288,8 +294,8 @@ impl Turn<'_> {
         all
     }
 
-    /// Something in the machine. Without one there is nothing but the states.
-    fn inside<T>(&mut self, whose: Whose, ask: impl FnOnce(&mut dyn Inside) -> Answer<T>) -> Answer<T> {
+    /// Something in the machine, which can read nothing here: what `ask` needs must be its own. Without one there is nothing but the states.
+    fn inside<T: Own + 'static>(&mut self, whose: Whose, ask: impl Fn(&mut dyn Inside) -> Answer<T> + Clone + 'static) -> Answer<T> {
         match whose.id {
             Some(id) => self.play.inside(id, ask),
             None => Poll::Ready(Err(Fault::NoGuest)),
@@ -297,7 +303,7 @@ impl Turn<'_> {
     }
 
     /// The same for something that changes the machine.
-    fn alter<T>(&mut self, whose: Whose, ask: impl FnOnce(&mut dyn Inside) -> Answer<T>) -> Answer<T> {
+    fn alter<T: Own + 'static>(&mut self, whose: Whose, ask: impl Fn(&mut dyn Inside) -> Answer<T> + Clone + 'static) -> Answer<T> {
         whose.id.into_iter().for_each(|id| self.play.alter(id));
         self.inside(whose, ask)
     }
@@ -400,7 +406,7 @@ impl World for Turn<'_> {
                 insert(&mut list, folder("states"));
                 Ok(list)
             }
-            Place::Guest(whose, path) => ready!(self.inside(whose, |i| i.list(path))),
+            Place::Guest(whose, path) => ready!(self.inside(whose, with(path, |i, path| i.list(path)))),
             Place::States(whose) => ready!(self.states(whose)).map(|()| {
                 let (states, zone) = (&self.beam.states, self.zone());
                 states.found.iter().map(|s| states.entry(s, zone)).collect()
@@ -421,7 +427,7 @@ impl World for Turn<'_> {
                 let name = self.names().into_iter().find(|(w, _)| own && w.id == whose.id).map(|(_, name)| name);
                 Ok(folder(name.as_deref().unwrap_or(whose.system.folder())))
             }
-            Place::Guest(whose, path) => ready!(self.inside(whose, |i| i.entry(path))),
+            Place::Guest(whose, path) => ready!(self.inside(whose, with(path, |i, path| i.entry(path)))),
             Place::States(_) => Ok(folder("states")),
             Place::State(whose, name) => ready!(self.state(whose, name)).map(|s| self.beam.states.entry(&s, self.zone())),
         })
@@ -436,7 +442,18 @@ impl World for Turn<'_> {
             Place::Guest(_, "") | Place::States(_) | Place::Open | Place::Apps => Poll::Ready(Err(Fault::IsAFolder)),
             Place::Guest(whose, path) => {
                 let n = buffer.len().min(MOST);
-                self.inside(whose, |i| i.read(path, from, &mut buffer[..n]))
+                let ask = with(path, move |i, path| {
+                    let mut data = vec![0; n];
+                    let n = ready!(i.read(path, from, &mut data));
+                    Poll::Ready(n.map(|n| {
+                        data.truncate(n);
+                        data
+                    }))
+                });
+                let data = ready!(self.inside(whose, ask))?;
+                let n = data.len().min(n);
+                buffer[..n].copy_from_slice(&data[..n]);
+                Poll::Ready(Ok(n))
             }
             Place::State(whose, name) => {
                 let state = ready!(self.state(whose, name))?;
@@ -454,7 +471,10 @@ impl World for Turn<'_> {
             Place::Card => self.change(path, |t| t.write(path, from, data)),
             Place::Nowhere => Poll::Ready(Err(Fault::NotFound)),
             Place::Guest(_, "") | Place::States(_) | Place::Open | Place::Apps => Poll::Ready(Err(Fault::IsAFolder)),
-            Place::Guest(whose, path) => self.alter(whose, |i| i.write(path, from, data)),
+            Place::Guest(whose, path) => {
+                let data = data.to_vec();
+                self.alter(whose, with(path, move |i, path| i.write(path, from, &data)))
+            },
             Place::State(..) | Place::App(_) => Poll::Ready(Err(Fault::ReadOnly)),
         }
     }
@@ -472,7 +492,7 @@ impl World for Turn<'_> {
             Place::Card => self.change(path, |t| t.remove(path)),
             Place::Nowhere => Poll::Ready(Err(Fault::NotFound)),
             Place::Guest(_, "") | Place::States(_) | Place::Open | Place::Apps | Place::App(_) => Poll::Ready(Err(Fault::ReadOnly)),
-            Place::Guest(whose, path) => self.alter(whose, |i| i.remove(path)),
+            Place::Guest(whose, path) => self.alter(whose, with(path, |i, path| i.remove(path))),
             Place::State(whose, name) => {
                 let state = ready!(self.state(whose, name))?;
                 let path = state.path(whose.system);
@@ -495,7 +515,10 @@ impl World for Turn<'_> {
                 self.shelf.changed(to);
                 Poll::Ready(Ok(()))
             }
-            (Place::Guest(a, from), Place::Guest(b, to)) if a.id == b.id => self.alter(a, |i| i.rename(from, to)),
+            (Place::Guest(a, from), Place::Guest(b, to)) if a.id == b.id => {
+                let to = to.to_string();
+                self.alter(a, with(from, move |i, from| i.rename(from, &to)))
+            },
             (Place::State(..) | Place::States(_), Place::State(..) | Place::States(_)) => Poll::Ready(Err(Fault::ReadOnly)),
             _ => Poll::Ready(Err(Fault::Other("only a copy can go there".to_string()))),
         }
@@ -515,7 +538,7 @@ impl World for Turn<'_> {
 
     fn room(&mut self, path: &str) -> Answer<(u64, u64)> {
         match self.place(path) {
-            Place::Guest(whose, path) if whose.id.is_some() => self.inside(whose, |i| i.room(path)),
+            Place::Guest(whose, path) if whose.id.is_some() => self.inside(whose, with(path, |i, path| i.room(path))),
             _ => self.shelf.tree(self.user, |t| t.room()),
         }
     }
