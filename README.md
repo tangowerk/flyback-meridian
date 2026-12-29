@@ -63,7 +63,7 @@ Ctrl+Alt+Del restarts the device from anywhere, as on an old PC: a game keeps it
 
 It is a language, too, written as POSIX has it: `for f in *.d64; do echo "$f"; done`, `if`, `while`, `case`, functions, `$( )`, `$(( ))`, `test`, `read`. A text whose name ends
 in `.sh` is a program: its name starts it, from the same folder or from `/programs`. `volume=40` changes a setting, `$volume` is its value. One thing runs at a time: a script
-that starts a game goes on when the game is frozen or ends. Not there: `&`, here documents, `eval`, `trap`. `help script` tells more.
+that starts a game goes on when the game is frozen or ends. Not there: `&`. `help script` tells more.
 
 - `ls`, `cd`, `cat`, `cp`, `mv`, `rm`, `mkdir` and the like work on the card. What the Raspberry Pi starts from can't be changed there.
 - `edit name` writes a text (UTF-8, up to 256 KB) in a frame below the line. Ctrl+S saves, and nothing else does; Ctrl+F finds, Ctrl+Z and Ctrl+Y go back and

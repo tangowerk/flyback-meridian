@@ -270,14 +270,14 @@ fn removes() {
 fn games_are_found_from_anywhere() {
     let mut d = Desk::new(Fake::new(), "/", 80);
     assert_eq!(d.run("run nothing"), "/nothing: not found");
-    assert_eq!(d.run("run g"), "g: 2 games start like this");
+    assert_eq!(d.run("run g"), "g: 2 names start like this");
     assert_eq!(d.run("run galaga"), "(Galaga: running)");
     // An app without a file, also if there is a folder of its name.
     let mut d = desk();
     d.world.put("/apps", Kind::Folder, b"");
     d.world.put("/apps/ringlet", Kind::Game, b"");
     d.world.put("/ringlet", Kind::Folder, b"");
-    assert_eq!(d.run("run home"), "~: isn't a game or a state");
+    assert_eq!(d.run("run home"), "~: isn't a game, a song, a picture or a state");
     assert_eq!(d.run("run ringlet"), "(ringlet: running)");
 }
 
@@ -330,12 +330,38 @@ fn cards_of_games_that_somebody_else_starts() {
 }
 
 #[test]
+fn songs_and_pictures_are_found_from_anywhere() {
+    let mut d = desk();
+    for (path, kind) in [("/apps", Kind::Folder), ("/apps/ringlet", Kind::Game), ("/music", Kind::Folder), ("/music/Amber Waltz.xm", Kind::Game), ("/music/old", Kind::Folder), ("/music/old/bells.mod", Kind::Game), ("/music/notes.txt", Kind::File), ("/pictures", Kind::Folder), ("/pictures/lake.jpg", Kind::Game)] {
+        d.world.put(path, kind, b"");
+    }
+    for (typed, line) in [("run ring", "run ringlet "), ("run amb", "run \"Amber Waltz.xm\" "), ("run la", "run lake.jpg "), ("run not", "run not"), ("ls lak", "ls lak")] {
+        d.shell.text(typed);
+        d.press(0x2b);
+        d.settle();
+        assert_eq!(d.shell.transcript().typing, line, "{typed}");
+        d.press(0x29);
+        d.settle();
+    }
+    assert_eq!(d.run("run lake"), "(lake: running)");
+    d.world.freeze();
+    // Deeper ones, too, and a whole name counts more than the start of others.
+    assert_eq!(d.run("run bells"), "(bells: running)");
+    d.world.freeze();
+    d.world.put("/music/Galaga theme.xm", Kind::Game, b"");
+    assert_eq!(d.run("run galaga"), "(Galaga: running)");
+    d.world.freeze();
+    assert!(d.run("open").contains("Galaga (C64, in front)"), "{}", d.last());
+    assert!(d.run("help apps").contains("/music"));
+}
+
+#[test]
 fn games() {
     let mut d = Desk::new(Fake::new(), "/games/c64", 80);
-    assert_eq!(d.run("go"), "go: no game is frozen");
-    assert_eq!(d.run("stop"), "stop: no game is running");
-    assert_eq!(d.run("run g"), "g: 2 games start like this");
-    assert_eq!(d.run("run ../list.txt"), "/games/list.txt: isn't a game or a state");
+    assert_eq!(d.run("go"), "go: nothing is frozen");
+    assert_eq!(d.run("stop"), "stop: nothing is running");
+    assert_eq!(d.run("run g"), "g: 2 names start like this");
+    assert_eq!(d.run("run ../list.txt"), "/games/list.txt: isn't a game, a song, a picture or a state");
     assert_eq!(d.run("run gia"), "(Giana Sisters: running)");
     assert!(d.world.on_screen);
     d.world.freeze();
@@ -606,7 +632,7 @@ fn long_answers() {
 #[test]
 fn the_disk_of_a_game_can_be_changed() {
     let mut d = desk();
-    assert!(d.run("disk 2").contains("no game is running"));
+    assert!(d.run("disk 2").contains("nothing is running"));
     let mut d = guest();
     assert!(d.run("disk").contains("nothing to change"));
     d.world.disks = Some(Disks { count: 3, drives: vec![Some(0)] });
@@ -628,7 +654,7 @@ fn the_disk_of_a_game_can_be_changed() {
 #[test]
 fn a_game_has_settings_of_its_own() {
     let mut d = desk();
-    assert!(d.run("option").contains("no game is running") && d.run("reset").contains("no game is running"));
+    assert!(d.run("option").contains("nothing is running") && d.run("reset").contains("nothing is running"));
     let mut d = guest();
     assert!(d.run("option").contains("nothing to set"));
     d.world.options = vec![Choice { name: "chips", values: &["ocs", "ecs"], now: 0 }, Choice { name: "memory", values: &["512k", "1m", "2m"], now: 1 }];

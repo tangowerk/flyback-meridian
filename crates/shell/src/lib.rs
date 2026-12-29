@@ -108,6 +108,8 @@ const PAGE: usize = 10;
 /// Start and folder of a listing for the line, and what it said.
 struct Listing {
     folder: String,
+    /// With what `run` finds from any folder.
+    apps: bool,
     entries: Vec<Entry>,
 }
 
@@ -144,10 +146,10 @@ pub struct Shell {
     offers: Option<(Vec<String>, usize)>,
     settings: &'static [&'static str],
     guest: Option<Guest>,
-    /// Of the guest when it was frozen: nobody can ask for it any more once it ended.
-    picture: Option<Arc<Picture>>,
     /// A command may have ended a guest that isn't in front.
     look_again: bool,
+    /// Of the guest when it was frozen: nobody can ask for it any more once it ended.
+    picture: Option<Arc<Picture>>,
     last_game: Option<(String, String)>,
     /// Nobody did anything yet.
     fresh: bool,
@@ -185,9 +187,9 @@ impl Shell {
             offers: None,
             settings: &[],
             guest: None,
+            look_again: false,
             picture: None,
             last_game: None,
-            look_again: false,
             fresh: true,
             greeted: false,
             went_back: false,
@@ -533,19 +535,19 @@ impl Shell {
 
     /// Sees when a guest is frozen, goes on or ends.
     fn watch(&mut self, world: &mut dyn World) {
-        let now = world.guest();
-        let state = |g: &Option<Guest>| g.as_ref().map(|g| (g.frozen, g.id, g.title.clone()));
         // In between nobody is there, and yet nothing has ended.
         if world.is_changing() {
             return;
         }
+        let now = world.guest();
+        let state = |g: &Option<Guest>| g.as_ref().map(|g| (g.frozen, g.id, g.title.clone()));
         if state(&now) == state(&self.guest) {
-            return;
-        }
             // One behind it may have ended.
             if core::mem::take(&mut self.look_again) {
                 self.answers.opened(&world.opened());
             }
+            return;
+        }
         // A command that starts one tells itself.
         if self.port.borrow().leaving && now.as_ref().is_some_and(|g| !g.frozen) {
             return;
@@ -572,9 +574,9 @@ impl Shell {
                 }
             }
         }
+        self.answers.opened(&world.opened());
         self.guest = now;
         self.offers = None;
-        self.answers.opened(&world.opened());
     }
 
     /// Puts what a command said into its block.
@@ -612,9 +614,9 @@ impl Shell {
         }
         self.answers.finish(job.id, job.lead, self.editor.is_empty());
         self.clean_up();
+        self.look_again = true;
         self.listing = None;
         self.sync();
-        self.look_again = true;
     }
 
     fn clean_up(&mut self) {
@@ -1050,7 +1052,7 @@ impl Shell {
 
     fn entries(&self, spot: &Spot) -> Option<&[Entry]> {
         let folder = spot.folder(&self.folder);
-        self.listing.as_ref().filter(|l| l.folder == folder).map(|l| &l.entries[..])
+        self.listing.as_ref().filter(|l| l.folder == folder && l.apps == spot.wants_apps()).map(|l| &l.entries[..])
     }
 
     fn complete(&mut self, back: bool) {
@@ -1106,9 +1108,15 @@ impl Shell {
         if self.entries(&spot).is_none() {
             let folder = spot.folder(&self.folder);
             let ctx = Ctx { port: self.port.clone(), ..Ctx::default() };
+            let apps = spot.wants_apps();
             self.looking = Some(Box::pin(async move {
-                let entries = ctx.list(&folder).await.unwrap_or_default();
-                Listing { folder, entries }
+                let mut entries = ctx.list(&folder).await.unwrap_or_default();
+                for other in commands::OFFERED.iter().filter(|o| apps && !path::same(o, &folder)) {
+                    let mut more = ctx.list(other).await.unwrap_or_default();
+                    more.retain(|m| m.kind == Kind::Game && !entries.iter().any(|e| path::same(&e.name, &m.name)));
+                    entries.append(&mut more);
+                }
+                Listing { folder, apps, entries }
             }));
         }
     }
