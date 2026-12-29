@@ -881,10 +881,10 @@ impl Test {
             }
             // Commands and blocks for reading, commands and blocks for writing, since the start.
             "counts" => Poll::Ready(Ok(format!("{:?}", crate::sd::COUNTS.each_ref().map(|n| n.load(core::sync::atomic::Ordering::Relaxed))))),
-            // `card|` what it is; `card|START|BLOCKS|COMMANDS`, with `far` behind it: not one after the other.
+            // `card|` what it is; `card|START|BLOCKS|COMMANDS`, behind it `far` or `self`, see `Card::measure`.
             "card" => Poll::Ready(crate::sd::Card::started().and_then(|card| if path.is_empty() { Ok(card.about()) } else {
                 let (each, count) = (from as usize, b.parse().unwrap_or(1));
-                let (us, sum) = card.measure(path.parse().unwrap_or(0), each, count, parts.next().is_some())?;
+                let (us, sum) = card.measure(path.parse().unwrap_or(0), each, count, parts.next().unwrap_or(""))?;
                 Ok(format!("{us} us, {} KB/s, {} us each, sum {sum:016x}", each as u64 * count as u64 * 512_000 / us.max(1), us / count.max(1) as u64))
             }).map_err(|e| Fault::Other(format!("{e}")))),
             "room" => w.room(path).map_ok(|r| format!("{r:?}")),
@@ -914,6 +914,11 @@ impl Test {
                 w.door().hosts.retain(|h| !h.name.trim_start_matches('[').starts_with(path));
                 w.door().hosts_changed = true;
                 Poll::Ready(Ok(format!("{} left", w.door().hosts.len())))
+            }
+            // The card's line has a fault, so many steps from now.
+            "stumble" => {
+                crate::sd::STUMBLE.store(path.parse().unwrap_or(1), core::sync::atomic::Ordering::Relaxed);
+                Poll::Ready(Ok("done".to_string()))
             }
             "raw" | "drink" | "pour" | "hop" | "dab" => self.bench.poll(verb, path, from, b.parse().unwrap_or(1), w.shelf),
             _ => net(w.net(), verb, path, a, b),

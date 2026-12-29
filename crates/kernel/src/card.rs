@@ -742,7 +742,7 @@ impl Shelf {
                     self.user.1 = time::micros();
                     break;
                 }
-                if time::micros() >= end {
+                if sd::take_waits() || time::micros() >= end {
                     break;
                 }
             }
@@ -772,8 +772,9 @@ impl Shelf {
             }
             let Some(tree) = &mut self.tree else { return Poll::Pending };
             tree.set_time(date::now(), date::zone());
+            sd::take_waits();
             let done = match ask(tree) {
-                Poll::Pending if time::micros() < now + budget => continue,
+                Poll::Pending if !sd::take_waits() && time::micros() < now + budget => continue,
                 Poll::Pending => return Poll::Pending,
                 Poll::Ready(Ok(done)) => Ok(done),
                 Poll::Ready(Err(luneo_beam_files::Error::Fault(why))) => Err(why),

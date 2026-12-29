@@ -22,18 +22,28 @@ pub struct Bench {
     last: u64,
 }
 
-/// Of what was read, to compare.
+/// Of what was read, to compare: it tells also when pieces have changed places.
 pub fn sum(sum: u64, data: &[u8]) -> u64 {
-    data.as_chunks().0.iter().fold(sum, |sum, word| sum.rotate_left(5) ^ u64::from_le_bytes(*word).wrapping_mul(0x9E37_79B9_7F4A_7C15))
+    data.as_chunks().0.iter().fold(sum, |sum, word| (sum ^ u64::from_le_bytes(*word)).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29))
 }
 
 impl Bench {
+    /// No block of a file is like another one: each begins with its number.
+    fn stamp(&mut self) {
+        let mut data = self.data.to_vec();
+        for (block, n) in data.as_chunks_mut::<512>().0.iter_mut().zip(self.done / 512..) {
+            block[..8].copy_from_slice(&n.to_le_bytes());
+        }
+        self.data = data.into();
+    }
+
     pub fn poll(&mut self, verb: &str, path: &str, kb: u64, much: u64, shelf: &mut Shelf) -> Answer<String> {
         let now = time::micros();
         let piece = (kb.clamp(1, 4096) * 1024) as usize;
         if self.began == 0 {
             let data: Vec<u8> = (0..piece as u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8).collect();
             *self = Self { began: now, data: data.into(), buffer: vec![0; piece], last: now, ..Self::default() };
+            self.stamp();
         }
         self.turns += 1;
         self.longest = self.longest.max(now - self.last);
@@ -89,6 +99,7 @@ impl Bench {
                     let (at, data) = (self.done, &self.data);
                     ready!(shelf.at(User::Test, path, |t, p| t.write(p, at, data)))?;
                     self.done += piece as u64;
+                    self.stamp();
                 }
                 _ => return Poll::Ready(Err(Fault::BadName)),
             }
