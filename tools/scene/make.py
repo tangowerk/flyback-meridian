@@ -93,10 +93,13 @@ def programs(name, registers, buffers):
     # Uniforms of the three follow each other, and then comes the state, at the next multiple of 32.
     starts = [at for _, at in parts] + [state]
     assert starts == sorted(starts)
-    # The three programs lie behind each other in one buffer, in this order, so each ends where the next begins.
-    ends = [b - a for a, b in zip(where_code, where_code[1:])]
-    assert all(0 < n < 8192 for n in ends)
-    parts = [(code[:n] if n else code.rstrip(b"\0"), at) for (code, at), n in zip(parts, [*ends, 0])]
+    # A program ends where the next one in its buffer begins, or with what is in the buffer.
+    def cut(code, at):
+        start = max(a for a in buffers if a <= at)
+        later = [w - at for w in where_code if at < w < start + len(buffers[start])]
+        return code[:min(later)] if later else code.rstrip(b"\0")
+
+    parts = [(cut(code, where), at) for (code, at), where in zip(parts, where_code)]
     found = [(code, look(buffers, a, b - a)) for (code, a), b in zip(parts, starts[1:])]
     return flat, cache, bytes(head), bytes(records), found
 
@@ -109,7 +112,7 @@ def make(tmp, name):
     assert same == [flat, cache, head, records], name
     count = sum(int(n) for _, _, n in names)
     codes = [code + bytes(-len(code) % 8) for code, _ in parts]
-    assert all(0 < len(c) < 8192 for c in codes), [len(c) for c in codes]
+    assert all(0 < len(c) < 32768 for c in codes), [len(c) for c in codes]
     patches = []
     words = []
     for shader, ((_, a), (_, b)) in enumerate(zip(parts, parts2)):

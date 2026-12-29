@@ -8,6 +8,7 @@
 //! Depth is near / distance as a float: 1 at the near plane, 0 far away. So scale and offset are 1 and 0, and more is nearer.
 
 use crate::frame::{CORNER, Frame, How, Screen};
+use crate::list::*;
 use crate::math::V3;
 use crate::mesh::Mesh;
 use crate::program::{Name, Program, RECORD};
@@ -64,104 +65,6 @@ pub struct Chip {
 const QUADS: usize = 1024;
 /// The chip reads ahead of what it runs.
 const BEHIND_CODE: usize = 64;
-
-/// Memory that is filled from the beginning.
-struct Writer<'a> {
-    memory: &'a mut [u8],
-    base: u32,
-    at: usize,
-    full: bool,
-}
-
-impl Writer<'_> {
-    fn here(&self) -> u32 {
-        self.base + self.at as u32
-    }
-
-    fn align(&mut self, to: usize) -> u32 {
-        self.at = self.at.next_multiple_of(to);
-        self.here()
-    }
-
-    fn bytes(&mut self, bytes: &[u8]) {
-        match self.memory.get_mut(self.at..self.at + bytes.len()) {
-            Some(to) => {
-                to.copy_from_slice(bytes);
-                self.at += bytes.len();
-            }
-            None => self.full = true,
-        }
-    }
-
-    fn word(&mut self, word: u32) {
-        self.bytes(&word.to_le_bytes());
-    }
-
-    fn packet<const N: usize>(&mut self, code: u8, fields: [Bits; N], len: usize) {
-        let all = fields.iter().fold(0u128, |all, &Bits(start, value)| all | u128::from(value) << start);
-        self.bytes(&[code]);
-        self.bytes(&all.to_le_bytes()[..len]);
-    }
-
-    fn plain(&mut self, code: u8) {
-        self.bytes(&[code]);
-    }
-}
-
-/// First bit of a field behind the packet's code, and what is in it.
-struct Bits(u32, u64);
-
-fn bits(start: u32, value: impl Into<u64>) -> Bits {
-    Bits(start, value.into())
-}
-
-fn float(start: u32, value: f32) -> Bits {
-    Bits(start, value.to_bits().into())
-}
-
-const FLUSH: u8 = 4;
-const START_BINNING: u8 = 6;
-const END_RENDERING: u8 = 13;
-const RETURN: u8 = 18;
-const FLUSH_VCD: u8 = 19;
-const GENERIC_LIST: u8 = 20;
-const IMPLICIT_LIST: u8 = 21;
-const SUPERTILE: u8 = 23;
-const CLEAR: u8 = 25;
-const END_LOADS: u8 = 26;
-const END_TILE: u8 = 27;
-const STORE: u8 = 29;
-const INDEXED: u8 = 32;
-const INDICES: u8 = 44;
-const INSTANCE: u8 = 54;
-const LIST_FORMAT: u8 = 56;
-const SHADER: u8 = 64;
-const CACHE: u8 = 71;
-const NO_FEEDBACK: u8 = 74;
-const STENCIL: u8 = 80;
-const BLENDS: u8 = 83;
-const BLEND: u8 = 84;
-const BLEND_COLOUR: u8 = 86;
-const WRITE_MASKS: u8 = 87;
-const NO_CENTROIDS: u8 = 88;
-const SAMPLES: u8 = 91;
-const OCCLUSION: u8 = 92;
-const CONFIG: u8 = 96;
-const FLAT: u8 = 98;
-const ALL_PERSPECTIVE: u8 = 99;
-const CLIP: u8 = 107;
-const OFFSET: u8 = 108;
-const CLIP_Z: u8 = 109;
-const SCALE_XY: u8 = 110;
-const SCALE_Z: u8 = 111;
-const LAYERS: u8 = 119;
-const BINNING: u8 = 120;
-const RENDERING: u8 = 121;
-const SUPERTILES: u8 = 122;
-const LISTS: u8 = 123;
-const TILE: u8 = 124;
-const IMPLICIT_TILE: u8 = 125;
-const FIRST_BLOCK: u8 = 126;
 
 const TRIANGLES: u32 = 4;
 const SIXTEEN_BITS: u32 = 1;
