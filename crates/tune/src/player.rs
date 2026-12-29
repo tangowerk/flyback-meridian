@@ -377,6 +377,29 @@ mod tests {
         assert_eq!(peak(&hear(&mut player, 500)), 0.0);
     }
 
+    /// The first Soundtrackers' files say nowhere what they are.
+    #[test]
+    fn finds_early_ones() {
+        let cells = [cell(49, 1, 0, 0, 0x37), cell(0, 0, 0, 3, 5), NONE, NONE];
+        let mut early = sheet(&[&cells, &cells]);
+        early.channels = 4;
+        let file = early.early();
+        let one = play(file.clone(), 4 * ROW);
+        assert!(peak(&one) > 0.5 && one == play(early.module(), 4 * ROW));
+        // Its own arpeggio is effect 1.
+        early.patterns.iter_mut().for_each(|p| p[..2].copy_from_slice(&[cell(49, 1, 0, 1, 0x37), NONE]));
+        let ultimate = play(early.early(), ROW);
+        assert_eq!(ultimate, one[..ROW]);
+        // Nothing else is taken for one: other files, and those with a single wrong place in the head or the notes.
+        let all = [vec![0; 5000], vec![b' '; 5000], early.xm()[60..].to_vec(), include_bytes!("player.rs").to_vec(), file[..2000].to_vec(), [&file[..], &[0; 2000]].concat()];
+        assert!(all.into_iter().all(|f| Song::read(f).is_err()));
+        for (at, value) in [(3, 1), (45, 70), (44, 1), (470, 0), (470, 200), (480, 64), (480, 9), (600, 0x11), (600, 5), (30, 2)] {
+            let mut bad = file.clone();
+            bad[at] = value;
+            assert!(Song::read(bad).is_err(), "{at}");
+        }
+    }
+
     /// Cut or damaged files: an error or odd sounds, never a panic.
     #[test]
     fn survives_damage() {

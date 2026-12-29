@@ -1,8 +1,8 @@
 //! Plays tracker modules, the music of the Amiga and the PCs after it: XM (FastTracker 2) and MOD (ProTracker and its relatives with
 //! more channels). For the start screen and for the music player. Plain computation: the same song always gives the same samples.
 //!
-//! A file becomes a [`Song`], a [`Player`] plays it. Files are untrusted only in so far as no content can cause a panic. Another kind of
-//! music (SID) would be a player of its own beside this one.
+//! A file becomes a [`Song`], a [`Player`] plays it. Files are untrusted only in so far as no content can cause a panic. SID files are
+//! programs: what plays those is in crates/emu.
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
