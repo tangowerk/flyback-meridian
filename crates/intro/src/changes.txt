@@ -11,10 +11,15 @@
  Ringlet, a game of light
 *An AI on a PC can see and
  control Beam over MCP
+*Amiga: hard disk images,
+ extended ADF and SCP
+*SID files with up to three
+ chips and song lengths
 *Nine places to save a game
  and one step of undo
 *SSH and SFTP from a PC,
  after ssh pair
+*Summer time: zone cet
 *A game that crashes takes
  only itself along
 *F11 freezes a game, go
