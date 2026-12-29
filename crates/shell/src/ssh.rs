@@ -10,6 +10,7 @@ use luneo_beam_home::{Door, Ink, Line};
 
 /// So long anybody may ask.
 const PAIRING_US: u64 = 120_000_000;
+const MAKING_US: u64 = 10_000_000;
 const LET_IN: &[&str] = &["Let in", "No"];
 
 fn row(name: &str, value: impl Into<String>) -> Line {
@@ -56,9 +57,48 @@ pub async fn ssh(ctx: &Ctx, words: &[&str]) -> Res<Input> {
             let name = gone.await.ok_or("ssh: nobody like this is known. ssh shows them")?;
             return Ok(Fixed::row(text::line(Ink::Normal, format!("{name} can't come in any more."))));
         }
-        _ => return Err("ssh: Use: ssh [pair|on|off|forget number]".into()),
+        ["hosts"] => {
+            let hosts = ctx.now(|w| w.door().hosts.iter().map(|h| (h.name.clone(), h.print.clone())).collect::<Vec<_>>()).await;
+            if hosts.is_empty() {
+                return Ok(Fixed::row(text::line(Ink::Normal, "No other computer is known yet.")));
+            }
+            return Ok(rows(hosts.into_iter().map(|(name, print)| [text::span(Ink::Normal, format!("{name}  ")), text::span(Ink::Dim, print)].into()).collect()));
+        }
+        ["hosts", "forget", name] => {
+            let who = String::from(*name);
+            let gone = ctx.now(move |w| {
+                let door = w.door();
+                let n = door.hosts.len();
+                door.hosts.retain(|h| h.name != who);
+                let gone = door.hosts.len() < n;
+                door.hosts_changed |= gone;
+                gone
+            });
+            return if gone.await { Ok(Fixed::row(text::line(Ink::Normal, format!("{name} is asked for its key again.")))) } else { Err(format!("ssh: {name} isn't known. ssh hosts shows them")) };
+        }
+        ["key"] => return key(ctx).await,
+        _ => return Err(format!("ssh: {}", crate::commands::usage("ssh"))),
     }
     Ok(rows(ctx.now(|w| state(w.door())).await))
+}
+
+/// The line for `authorized_keys` of another computer. The first time the key is made.
+async fn key(ctx: &Ctx) -> Res<Input> {
+    let end = ctx.port.borrow().now + MAKING_US;
+    loop {
+        let login = ctx.now(|w| {
+            let door = w.door();
+            door.wants_login |= door.login.is_none();
+            door.login.clone()
+        });
+        if let Some(line) = login.await {
+            return Ok(Fixed::row(text::line(Ink::Normal, line)));
+        }
+        if ctx.port.borrow().now >= end {
+            return Err("ssh: there is no key, the card isn't there or not read yet".into());
+        }
+        pause().await;
+    }
 }
 
 async fn pair(ctx: &Ctx) -> Res<Input> {

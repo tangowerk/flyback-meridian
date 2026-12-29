@@ -92,6 +92,24 @@ fn from_one_game_to_the_other() {
 }
 
 #[test]
+fn between_a_text_and_a_game() {
+    let mut d = Desk::new(Fake::new(), "/games/c64", 80);
+    d.run("run galaga");
+    d.settle();
+    d.world.freeze();
+    d.settle();
+    d.run("edit /new.txt");
+    assert!(d.shell.is_writing());
+    // To the game, back to the text, and to the game again.
+    for _ in 0..2 {
+        overview(&mut d);
+        assert!(d.world.on_screen);
+        overview(&mut d);
+        assert!(!d.world.on_screen && d.shell.is_writing());
+    }
+}
+
+#[test]
 fn several_games_by_name() {
     let mut d = Desk::new(Fake::new(), "/games/c64", 80);
     assert_eq!(d.run("open"), "Nothing is open. run starts a game.");

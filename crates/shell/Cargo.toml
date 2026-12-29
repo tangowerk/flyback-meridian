@@ -8,3 +8,4 @@ repository.workspace = true
 
 [dependencies]
 luneo-beam-home = { path = "../beam" }
+luneo-beam-tty = { path = "../tty" }

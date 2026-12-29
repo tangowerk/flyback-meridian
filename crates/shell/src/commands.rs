@@ -53,7 +53,8 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("nslookup", "nslookup name|address [server]", "the address of a name"),
     ("dig", "dig [@server] name [kind] [+short] | -x address", "all that is known of a name"),
     ("nc", "nc [-u] [-w s] name port | -l port | -z name 1-99", "talk to a port, or listen at one"),
-    ("ssh", "ssh [pair|on|off|forget number]", "let PCs in over the network"),
+    ("telnet", "telnet [-t ansi|petscii|amiga|xterm] [-c columns] [-e] name [port]", "call a BBS or another computer"),
+    ("ssh", "ssh [-p port] user@name [command] | pair|on|off|forget n|hosts|key", "go to a computer, or let PCs in"),
     ("set", "set [name [value]]", "volume and the like"),
     ("history", "history", "the lines from before"),
     ("date", "date [+%Y-%m-%d]", "what time it is"),
@@ -68,6 +69,8 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
 /// What isn't a command: names, and what `help` says about them.
 pub const GRAMMAR: &[(&str, &[&str])] = &[
     ("vi", &["i a o: write, Esc: commands again. h j k l w b e 0 $ gg G: go.", "d c y with a way (dw, c$, yy), x p J r ~ u . and Ctrl+R; v V: mark. 3 in front: three times.", "/word n N: find. :w :q :q! :x :w name :%s/old/new/g :12. Words as they are, no patterns."]),
+    ("telnet", &["telnet bbs.example 6400: a terminal for BBS systems, 80x25 with the letters of a PC; -t petscii: a C64 with 40 columns.", "F9, Back on a remote: files (ZMODEM, YMODEM, XMODEM, Punter) and hang up. Enter ~ . hangs up at once.", "A file that is sent with ZMODEM comes by itself, into the folder one was in."]),
+    ("ssh", &["ssh user@name: a terminal there; with a command only what it says, also through pipes. F9 and Enter ~ . as in telnet.", "ssh key shows the key of this device, for authorized_keys there. ssh hosts [forget name]: computers that are known.", "ssh pair lets a PC in here, ssh forget 1 never again, ssh off nobody."]),
     ("script", &["A script is a text whose name ends in .sh, with commands as they are typed here.", "Its name starts it, here or from /programs. $1 $2 are the words behind it.", "help if, for, while, case, fn, values; also: test read sleep set local export"]),
     ("if then elif else fi", &["if [ -e notes.txt ]; then cat notes.txt; else echo none; fi", "a && b: b only if a went well; a || b: only if not"]),
     ("for do done in", &["for f in *.d64; do echo \"$f\"; done", "for n in $(seq 10); do echo $n; done"]),
@@ -325,7 +328,11 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             ctx.now(move |w| w.insert_disk(wanted - 1)).await.map_err(|f| format!("disk: {f}"))?;
             Ok(say(format!("Disk {wanted} of {count} is in the drive")))
         }
-        "ssh" => crate::ssh::ssh(ctx, &args.texts()).await,
+        "telnet" => crate::call::telnet(ctx, args.words.into_iter().map(|w| w.text).collect(), last).await.map(|()| none()),
+        "ssh" => match crate::call::ssh(ctx, args.words.iter().map(|w| w.text.clone()).collect(), input, last).await? {
+            Some(input) => Ok(input),
+            None => crate::ssh::ssh(ctx, &args.texts()).await,
+        },
         "open" => {
             args.at_most(0)?;
             let open = ctx.now(|w| w.opened()).await;

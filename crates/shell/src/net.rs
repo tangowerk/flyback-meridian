@@ -9,17 +9,17 @@ use crate::{
 };
 use alloc::{boxed::Box, collections::{BTreeMap, VecDeque}, format, rc::Rc, string::{String, ToString}, vec, vec::Vec};
 use core::{cell::RefCell, future::{Future, poll_fn}, pin::Pin, task::Poll::{self, Pending, Ready}};
-use luneo_beam_home::{Ink, Ipv4Addr, LineId, Link, News, PACKET, SocketAddrV4, Stage, Way, Why};
+use luneo_beam_home::{Ink, Ipv4Addr, LineId, Link, News, PACKET, Reply, SocketAddrV4, Stage, Way, Why};
 
 pub const COMMANDS: &[&str] = &["ping", "traceroute", "nslookup", "dig", "nc"];
-const SECOND: u64 = 1_000_000;
+pub const SECOND: u64 = 1_000_000;
 /// How long a server for names may take, and how often it is asked.
 const NAME_US: u64 = 2 * SECOND;
 const NAME_TRIES: usize = 2;
 const DNS: u16 = 53;
 /// Bytes on their way out, and at a time.
 const FULL: usize = 32 << 10;
-const PIECE: usize = 4 << 10;
+pub const PIECE: usize = 4 << 10;
 /// News at a time.
 const SOME: usize = 32;
 
@@ -37,13 +37,13 @@ impl Drop for Held {
 }
 
 /// A line that is closed when it isn't needed any more, also when its command is stopped.
-struct Wire {
+pub struct Wire {
     ctx: Ctx,
     held: Held,
 }
 
 impl Wire {
-    async fn open(ctx: &Ctx, way: Way) -> Res<Self> {
+    pub async fn open(ctx: &Ctx, way: Way) -> Res<Self> {
         let hung = ctx.port.borrow().hung.clone();
         // It is held from the first moment on: the command may be stopped before it hears of it.
         let held = ctx.now(move |w| w.net().open(way.clone()).map(|id| Held(id, hung.clone()))).await;
@@ -51,7 +51,7 @@ impl Wire {
     }
 
     /// Sends what it can of `out`; how much that was, what came, and how it stands.
-    async fn turn(&self, out: Vec<u8>) -> (usize, Vec<News>, Stage) {
+    pub async fn turn(&self, out: Vec<u8>) -> (usize, Vec<News>, Stage) {
         let id = self.held.0;
         self.ctx.now(move |w| {
             let net = w.net();
@@ -97,7 +97,7 @@ impl Wire {
     }
 
     /// Until somebody is there; false: that took too long.
-    async fn is_open(&self, until: u64) -> Res<bool> {
+    pub async fn is_open(&self, until: u64) -> Res<bool> {
         let id = self.held.0;
         loop {
             match self.ctx.now(move |w| w.net().stage(id)).await {
@@ -109,6 +109,11 @@ impl Wire {
         }
     }
 
+    pub async fn answer(&self, reply: Reply) {
+        let id = self.held.0;
+        self.ctx.now(move |w| w.net().answer(id, reply.clone())).await;
+    }
+
     async fn finish(&self) {
         let id = self.held.0;
         self.ctx.now(move |w| w.net().finish(id)).await;
@@ -117,15 +122,20 @@ impl Wire {
 
 /// What a command says while it works.
 #[derive(Clone, Default)]
-struct Told(Rc<RefCell<VecDeque<Batch>>>);
+pub struct Told(Rc<RefCell<VecDeque<Batch>>>);
 
 impl Told {
     fn say(&self, words: impl Into<String>) {
         self.0.borrow_mut().push_back(Batch::Things(vec![Thing::Row(text::line(Ink::Normal, words), None)]));
     }
 
-    fn bytes(&self, bytes: Vec<u8>) {
+    pub fn bytes(&self, bytes: Vec<u8>) {
         self.0.borrow_mut().push_back(Batch::Bytes(bytes));
+    }
+
+    /// What this work says while it is at it.
+    pub fn tale(self, work: impl Future<Output = Res<()>> + 'static) -> Input {
+        Box::new(Tale { told: self, work: Some(Box::pin(work)), fault: None })
     }
 }
 
@@ -221,7 +231,7 @@ pub fn start(ctx: &Ctx, command: &'static str, args: Vec<String>, input: Option<
         }
         Ok(())
     };
-    Box::new(Tale { told, work: Some(Box::pin(work)), fault: None })
+    told.tale(work)
 }
 
 fn ms(us: u64) -> String {
@@ -515,7 +525,7 @@ async fn dig(ctx: &Ctx, told: &Told, args: Vec<String>) -> Res<bool> {
     Ok(m.is_good())
 }
 
-fn port(typed: &str) -> Res<u16> {
+pub fn port(typed: &str) -> Res<u16> {
     typed.parse().ok().filter(|p| *p > 0).ok_or_else(|| format!("{typed}: a port is a number from 1 to 65535"))
 }
 
@@ -530,7 +540,7 @@ async fn nc(ctx: &Ctx, told: &Told, args: Vec<String>, input: Option<Input>) -> 
         if !flags.has('u') && !wire.is_open(wait.map_or(u64::MAX, |w| ctx.port.borrow().now + w)).await? {
             return Err("nobody has called".into());
         }
-        return talk(ctx, told, wire, input, None, flags.has('u'), wait).await;
+        return talk(ctx, told, wire, input, None, flags.has('u'), wait).await.map(|n| n == 0);
     }
     let name = flags.word("which computer")?;
     let ports = flags.word("which port")?;
@@ -559,17 +569,17 @@ async fn nc(ctx: &Ctx, told: &Told, args: Vec<String>, input: Option<Input>) -> 
     let to = SocketAddrV4::new(find(ctx, &name).await?, port(&ports)?);
     if flags.has('u') {
         let wire = Wire::open(ctx, Way::Udp(own)).await?;
-        return talk(ctx, told, wire, input, Some(to), true, wait).await;
+        return talk(ctx, told, wire, input, Some(to), true, wait).await.map(|n| n == 0);
     }
     let wire = Wire::open(ctx, Way::Tcp(to)).await?;
     if !wire.is_open(wait.map_or(u64::MAX, |w| ctx.port.borrow().now + w)).await? {
         return Err(format!("{name}: no answer"));
     }
-    talk(ctx, told, wire, input, None, false, wait).await
+    talk(ctx, told, wire, input, None, false, wait).await.map(|n| n == 0)
 }
 
-/// Both ways at once, until the other side ends. Without a pipe a person types the lines. `to`: with whom, for packets.
-async fn talk(ctx: &Ctx, told: &Told, wire: Wire, input: Option<Input>, mut to: Option<SocketAddrV4>, packets: bool, wait: Option<u64>) -> Res<bool> {
+/// Both ways at once, until the other side ends. Without a pipe a person types the lines. `to`: with whom, for packets. How it went: 0 is good.
+pub async fn talk(ctx: &Ctx, told: &Told, wire: Wire, input: Option<Input>, mut to: Option<SocketAddrV4>, packets: bool, wait: Option<u64>) -> Res<u32> {
     let out: Rc<RefCell<VecDeque<u8>>> = Rc::default();
     let types = input.is_none();
     let mut feed: Option<Work<()>> = input.map(|mut input| {
@@ -593,7 +603,7 @@ async fn talk(ctx: &Ctx, told: &Told, wire: Wire, input: Option<Input>, mut to: 
                 Poll::Ready(done) => {
                     feed = None;
                     if done.is_err() {
-                        break done.map(|()| false);
+                        break done.map(|()| 1);
                     }
                 }
                 Poll::Pending => (),
@@ -638,13 +648,13 @@ async fn talk(ctx: &Ctx, told: &Told, wire: Wire, input: Option<Input>, mut to: 
         match stage {
             Stage::Failed(why) if nothing => break Err(why.to_string()),
             // What is still to be sent may be wanted.
-            Stage::Ended(_) if nothing && (types || all_sent) => break Ok(true),
+            Stage::Ended(code) if nothing && (types || all_sent || code.is_some()) => break Ok(code.unwrap_or(0)),
             _ => (),
         }
         // Packets have no end.
         let limit = wait.or((packets && all_sent).then_some(2 * SECOND));
         if limit.is_some_and(|w| now >= quiet + w) {
-            break Ok(true);
+            break Ok(0);
         }
     };
     ctx.port.borrow_mut().reading = false;

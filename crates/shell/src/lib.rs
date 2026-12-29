@@ -6,6 +6,7 @@ extern crate alloc;
 
 mod answers;
 mod calc;
+mod call;
 mod commands;
 mod complete;
 mod dns;
@@ -230,6 +231,7 @@ impl Shell {
         self.port.borrow_mut().now = now;
         match self.keyboard.time(now) {
             Some(Held::Usage(usage)) => {
+                self.keyboard.raw = self.is_calling();
                 for key in self.keyboard.press(usage) {
                     self.press(key);
                 }
@@ -241,6 +243,7 @@ impl Shell {
 
     /// A key of a USB keyboard by its usage (page 7; modifiers from 0xE0 on).
     pub fn key(&mut self, usage: u8, down: bool) {
+        self.keyboard.raw = self.is_calling();
         for key in self.keyboard.change(usage, down) {
             self.press(key);
         }
@@ -508,14 +511,21 @@ impl Shell {
 
     /// All open games and the shell side by side, to choose from. Once more: the next one.
     pub fn overview(&mut self) {
-        self.overview = !self.transcript().starting && !self.is_writing();
+        self.overview = !self.transcript().starting;
     }
 
     fn show_overview(&mut self, world: &mut dyn World) {
         if !core::mem::take(&mut self.overview) {
             return;
         }
-        let played = self.played;
+        let played = core::mem::take(&mut self.played);
+        if self.is_writing() {
+            // A text or a call has the whole screen: between that and the game, to and fro.
+            if !played && self.guest.is_some() {
+                self.wants.push(Want::Go);
+            }
+            return;
+        }
         self.touched();
         if self.answers.in_overview() {
             return self.answers.sideways(true);
@@ -626,7 +636,7 @@ impl Shell {
         port.answer = None;
         (port.code, port.line, port.shown) = (None, None, 0);
         (port.enough, port.reading, port.leaving, port.open) = (false, false, false, false);
-        port.page = None;
+        (port.page, port.call, port.secret) = (None, None, false);
         port.scripts.clear();
         if core::mem::take(&mut port.pairing) {
             self.wants.push(Want::Shut);
@@ -695,7 +705,7 @@ impl Shell {
 
     /// Somebody typed the line that `read` waits for.
     fn told(&mut self, line: String) {
-        if let Some(job) = &self.job {
+        if let Some(job) = self.job.as_ref().filter(|_| !self.port.borrow().secret) {
             self.answers.add_line(job.id, text::line(Ink::Bright, line.clone()));
         }
         self.port.borrow_mut().line = Some(line);
@@ -723,9 +733,15 @@ impl Shell {
         self.answers.set_back(0);
     }
 
-    /// A text is open and has the keys, or the question whether to save it.
+    /// A text or a terminal is open and has the keys, or a question about it.
     pub fn is_writing(&self) -> bool {
-        self.port.borrow().page.is_some()
+        self.port.borrow().page.is_some() || self.is_calling()
+    }
+
+    /// The same for the terminal of another computer. It wants a line now and then, too: then the line has them.
+    fn is_calling(&self) -> bool {
+        let port = self.port.borrow();
+        port.call.is_some() && !port.reading
     }
 
     fn write(&mut self, key: Key) {
@@ -748,12 +764,16 @@ impl Shell {
             }
         } else if let Some(page) = &mut self.port.borrow_mut().page {
             page.key(key, self.keyboard.is_shift(), self.keyboard.is_ctrl(), &mut self.clipboard);
+        } else if let Some(call) = &mut self.port.borrow_mut().call {
+            let k = &self.keyboard;
+            call.key(key, luneo_beam_tty::Held { shift: k.is_shift(), ctrl: k.is_ctrl(), alt: k.is_alt() });
         }
     }
 
     fn go_on_writing(&mut self) {
         if let Some(place) = self.answers.question() {
-            self.ok(Place { choice: page::GO_ON, ..place });
+            // It is always the last one.
+            self.ok(Place { choice: self.answers.part(place).map_or(0, Part::choices).saturating_sub(1), ..place });
         }
     }
 
@@ -886,8 +906,14 @@ impl Shell {
                 }
                 return;
             }
+            Button::Back if !self.answers.is_question() && self.is_calling() => {
+                if let Some(call) = &mut self.port.borrow_mut().call {
+                    call.menu();
+                }
+                return;
+            }
             Button::Back => Key::Escape,
-            Button::Ok if self.answers.is_question() => Key::Enter,
+            Button::Ok if self.answers.is_question() || self.is_calling() => Key::Enter,
             // No new line by a remote.
             Button::Ok => return,
         };
@@ -1104,7 +1130,7 @@ impl Shell {
 
     fn hint(&self) -> Option<(String, String)> {
         let line = self.editor.text();
-        if line.is_empty() || !self.editor.at_end() || self.cycle.is_some() || self.offers.is_some() {
+        if line.is_empty() || !self.editor.at_end() || self.cycle.is_some() || self.offers.is_some() || self.port.borrow().secret {
             return None;
         }
         let older = self.editor.history().find_map(|h| path::behind(h, &line).filter(|rest| !rest.is_empty()).map(|rest| (rest.into(), h.into())));
@@ -1118,6 +1144,8 @@ impl Shell {
     fn sync(&mut self) {
         let (hint, accept) = self.hint().unwrap_or_default();
         self.accept = accept;
-        self.answers.line(path::shown(&self.folder), self.editor.text(), self.editor.cursor, hint);
+        let (secret, typed) = (self.port.borrow().secret, self.editor.text());
+        let typed = if secret { typed.chars().map(|_| '*').collect() } else { typed };
+        self.answers.line(path::shown(&self.folder), typed, self.editor.cursor, hint);
     }
 }

@@ -1505,7 +1505,7 @@ def test_open():
         subprocess.run(["mcopy", "-s", "-i", f"{OPEN_CARD}@@1048576", same.parents[1], "::"], check=True)
     log = run("open", "systems", "ready", several, ("-drive", f"if=sd,format=raw,file={OPEN_CARD}"))
     assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1 and "never came back" not in log and "not written" not in log
-    assert log.count(" of memory wiped") == 2, "not only the two that crashed"
+    assert log.count(" of memory wiped") == 1 and log.count("crashed behind the others") == 1, "not only the two that crashed"
     check_card(OPEN_CARD)
 
 
@@ -1517,7 +1517,7 @@ def typed(text):
     """The keys of a German keyboard for this, shift and AltGr included."""
     plain = {" ": 0x2C, "-": 0x38, ".": 0x37, ",": 0x36, "#": 0x32, "+": 0x30, "<": 0x64} | {str(i): 0x1D + (i or 10) for i in range(10)}
     shifted = {"/": 0x24, "=": 0x27, ">": (0x64, 1), "$": 0x21, "*": 0x30, '"': 0x1F, ";": 0x36, ":": 0x37, "_": 0x38, "'": 0x32, "!": 0x1E, "%": 0x22, "&": 0x23, "(": 0x25, ")": 0x26, "?": 0x2D}
-    right = {"|": 0x64, "{": 0x24, "[": 0x25, "]": 0x26, "}": 0x27, "\\": 0x2D}
+    right = {"|": 0x64, "{": 0x24, "[": 0x25, "]": 0x26, "}": 0x27, "\\": 0x2D, "@": 0x14, "~": 0x30}
     result = []
     for c in text:
         usage, extra = plain.get(c), None
@@ -1664,6 +1664,126 @@ def test_shell():
         assert text == said, (name, text)
     names = subprocess.run(["mdir", "-b", "-i", f"{SHELL_CARD}@@1048576", "::home"], check=True, stdout=subprocess.PIPE, text=True).stdout
     assert ".new" not in names, names
+
+
+CALL_CARD = ROOT / "target/test-call-card.img"
+CALL_FILE = bytes(random.Random(1).randbytes(60_000))
+
+
+def call(folder, server, qmp_path, wait, port):
+    """`telnet` and `ssh` as somebody at the keyboard uses them; this computer is the other side."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
+    time.sleep(0.5)
+
+    def heard(there, end):
+        said = b""
+        while not said.endswith(end):
+            some = there.recv(4096)
+            assert some, said
+            said += some
+        return said
+
+    @contextlib.contextmanager
+    def called(line):
+        with socket.create_server(("127.0.0.1", 0)) as s:
+            s.settimeout(20)
+            press(*typed(line.replace("PORT", str(s.getsockname()[1]))), ENTER)
+            there, _ = s.accept()
+            with there:
+                there.settimeout(20)
+                yield there
+
+    # A BBS for the C64, with the letters of the card.
+    with called("telnet -t petscii 10.0.2.2 PORT") as there:
+        there.sendall(b"\x93\x0E\x05hELLO FROM A c64\r\x12\x9F                    \x92\r")
+        time.sleep(1)
+        press(*typed("aB"), ENTER)
+        assert heard(there, b"\r") == b"\x41\xc2\r"
+        assert wait("shell: the C64's own letters are here"), "not the letters of the card"
+        time.sleep(0.5)
+        screenshot(qmp_path, "qemu-call-petscii")
+        _, size, _, data = (ROOT / "target/qemu-call-petscii.ppm").read_bytes().split(b"\n", 3)
+        width, height = map(int, size.split())
+        # The bar of 20 of 40 columns in the C64's cyan.
+        cyan = [sum(abs(data[at + i] - c) < 24 for i, c in enumerate((0x75, 0xCE, 0xC8))) == 3 for at in range(0, len(data), 3)]
+        most = max(sum(cyan[y * width:(y + 1) * width]) for y in range(height))
+        assert width * 0.3 < most < width * 0.55, f"{most} of {width} are cyan"
+        press(*typed("~."))
+        assert there.recv(100) == b"", "it isn't hung up"
+    if shutil.which("lrzsz-sz") or shutil.which("lsz"):
+        sz, rz = (shutil.which(f"lrzsz-{n}") or shutil.which(f"l{n}") for n in ("sz", "rz"))
+        pathlib.Path(folder, "there.bin").write_bytes(CALL_FILE)
+        with called("telnet 10.0.2.2:PORT") as there:
+            there.settimeout(None)
+            subprocess.run([sz, "-q", "there.bin"], cwd=folder, stdin=there, stdout=there, timeout=60, check=True)
+            time.sleep(2)
+            (back := pathlib.Path(folder, "back")).mkdir()
+            press("=42", *typed("f"), "@0.3", *typed("s"), "@0.3", *typed("z"), "@0.3", *typed("there.bin"), ENTER)
+            subprocess.run([rz, "-q"], cwd=back, stdin=there, stdout=there, timeout=60, check=True)
+            assert (back / "there.bin").read_bytes() == CALL_FILE
+            time.sleep(1)
+            press(ENTER, *typed("~."))
+            time.sleep(1)
+    else:
+        print("no lrzsz here: files over telnet aren't tested")
+    if not server:
+        return
+    with called("ssh key | nc 10.0.2.2 PORT") as there:
+        key = b""
+        while some := there.recv(1000):
+            key += some
+    assert key.startswith(b"ssh-ed25519 "), key
+    pathlib.Path(folder, "known").write_bytes(key)
+    me = f"{getpass.getuser()}@10.0.2.2"
+    press(*typed(f"ssh -p {server} {me}"), ENTER)
+    # Yes, it is that one.
+    time.sleep(4)
+    screenshot(qmp_path, "qemu-call-host")
+    press(ENTER)
+    assert log_of(folder, "Accepted publickey"), "not let in"
+    time.sleep(2)
+    press(*typed(f"echo $TERM $(stty size) > {folder}/said; exit"), ENTER)
+    end = time.monotonic() + 10
+    while not (said := pathlib.Path(folder, "said")).exists() or not said.read_text():
+        assert time.monotonic() < end, "the shell there got nothing"
+        time.sleep(0.1)
+    assert said.read_text() == "xterm-256color 25 80\n", said.read_text()
+    time.sleep(1.5)
+    screenshot(qmp_path, "qemu-call-ssh")
+    # Now it is known: the command's words come through a pipe.
+    with called(f"ssh -p {server} {me} seq 5000 | nc 10.0.2.2 PORT") as there:
+        said = b""
+        while some := there.recv(4096):
+            said += some
+    assert said == b"".join(b"%d\n" % i for i in range(1, 5001)), (len(said), said[-40:])
+
+
+def log_of(folder, words, seconds=20):
+    """Waits for them in the log of the `sshd` in there."""
+    end = time.monotonic() + seconds
+    while words not in pathlib.Path(folder, "log").read_text():
+        if time.monotonic() > end:
+            return False
+        time.sleep(0.1)
+    return True
+
+
+def test_call():
+    make_card(CALL_CARD)
+    with tempfile.TemporaryDirectory() as folder:
+        # Not the real letters: any will do that aren't the built in ones.
+        pathlib.Path(folder, "chargen.rom").write_bytes(random.Random(2).randbytes(4096))
+        card = f"{CALL_CARD}@@1048576"
+        subprocess.run(["mmd", "-i", card, "::roms", "::roms/c64"], check=True)
+        subprocess.run(["mcopy", "-i", card, f"{folder}/chargen.rom", "::roms/c64/"], check=True)
+        there = sshd(folder) if shutil.which("sshd", path="/usr/sbin:/usr/bin") else contextlib.nullcontext()
+        with there as server:
+            log = run("call", "keys", "ready", functools.partial(call, folder, server), ("-drive", f"if=sd,format=raw,file={CALL_CARD}"))
+        assert "PANIC" not in log and "EXCEPTION" not in log
+        check_card(CALL_CARD)
 
 
 SSH_CARD = ROOT / "target/test-ssh-card.img"
@@ -1886,7 +2006,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_net, test_systems, test_game_modes, test_crashes, test_open, test_shell, test_ssh, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_net, test_call, test_systems, test_game_modes, test_crashes, test_open, test_shell, test_ssh, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 # QEMU's timing suffers when more of them run than there are processors, so other checkouts wait for their turn.
 turn = open(pathlib.Path(tempfile.gettempdir()) / f"luneo-beam-qemu-{os.getuid()}.lock", "w")
