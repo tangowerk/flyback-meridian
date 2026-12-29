@@ -40,6 +40,8 @@ pub const PORT: u16 = 22;
 pub const LINES: usize = 4;
 /// So long to come in.
 const LATE_US: u64 = 30_000_000;
+/// Requests for files in a row from one connection: going from one file to another costs the card a few writes, and they are slow.
+const ROW: usize = 16;
 /// Least time between two pictures of the transcript.
 const PICTURE_US: u64 = 25_000;
 
@@ -86,6 +88,8 @@ pub struct Remote {
     control: Option<(usize, Control)>,
     /// The one that asks the world: the others wait for its answer.
     asks: usize,
+    /// How many answers in a row it got.
+    row: usize,
     /// Closed from here, and the network isn't done with it.
     closed: [bool; LINES],
     /// Somebody did something since the last `take_used`.
@@ -217,7 +221,10 @@ impl Remote {
                 files.get_or_insert_default();
             }
         }
-        if !self.files[self.asks].as_ref().is_some_and(Files::is_asking) {
+        // Not one that doesn't take its answers.
+        let may_stay = self.row < ROW && self.lines[self.asks].as_ref().is_some_and(|l| l.room() > 0);
+        if !self.files[self.asks].as_ref().is_some_and(|f| f.is_asking() || may_stay && f.is_ready()) {
+            self.row = 0;
             // The next one that copies, not one in four turns for each of them.
             let next = (1..=LINES).map(|n| (self.asks + n) % LINES).find(|i| self.files[*i].is_some());
             let Some(next) = next else { return };
@@ -226,6 +233,7 @@ impl Remote {
         let i = self.asks;
         let (Some(line), Some(files)) = (&mut self.lines[i], &mut self.files[i]) else { return };
         if line.who().is_none_or(|w| world.door().finds(&w.key).is_none()) {
+            self.row = ROW;
             return;
         }
         if files.wants_more() {
@@ -235,7 +243,10 @@ impl Remote {
             return;
         }
         match files.turn(world) {
-            Ok(Some(reply)) => line.say(&reply),
+            Ok(Some(reply)) => {
+                self.row += 1;
+                line.say(&reply);
+            }
             Ok(None) if line.heard_all && !files.is_asking() => line.end(0),
             Ok(None) => (),
             Err(()) => line.end(1),

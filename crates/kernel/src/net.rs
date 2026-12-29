@@ -266,7 +266,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         let beam = &mut osd.beam;
         beam.lines.poll(&mut interface, &mut sockets, &mut beam.door);
         interface.poll_maintenance(now());
-        for _ in 0..tape.packets() {
+        for _ in 0..tape.packets().max(ssh.packets(&sockets)) {
             if interface.poll_egress(now(), &mut eth, &mut sockets) == PollResult::None {
                 break;
             }

@@ -1041,7 +1041,6 @@ version = "0.6.0"
 dependencies = [
  "aes",
  "ascii",
- "chacha20",
  "cipher",
  "ctr",
  "digest",
@@ -1057,8 +1056,16 @@ dependencies = [
  "snafu",
  "ssh-key",
  "subtle",
+ "sunset-chacha",
  "sunset-sshwire-derive",
  "x25519-dalek",
+ "zeroize",
+]
+
+[[package]]
+name = "sunset-chacha"
+version = "0.1.0"
+dependencies = [
  "zeroize",
 ]
 

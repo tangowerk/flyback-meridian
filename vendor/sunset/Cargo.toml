@@ -19,24 +19,13 @@ members = [
 # members inheriting with `workspace = true` cannot turn defaults off themselves.
 sunset = { path = ".", version = "0.6", default-features = false }
 sunset-sshwire-derive = { version = "0.3", path = "sshwire-derive" }
+sunset-chacha = { version = "0.1", path = "chacha" }
 
-portable-atomic = "1"
 arbitrary = { version = "1.4", features = ["derive"] }
 zeroize = { version = "1", default-features = false, features = ["derive"] }
 
 embedded-io = { version = "0.7" }
-embedded-io-async = { version = "0.7" }
-embedded-io-adapters = { version = "0.7" }
-futures-io = { version = "0.3" }
-tokio = { version = "1.25" }
 
-embassy-sync = "0.8"
-embassy-futures = "0.1"
-# for demos
-embassy-net = "0.9"
-embassy-net-driver = "0.2"
-embassy-time = "0.5"
-embassy-executor = "0.10"
 
 log = "0.4"
 
@@ -53,6 +42,7 @@ rand_core = { version = "0.10", default-features = false }
 
 [dependencies]
 sunset-sshwire-derive = { workspace = true }
+sunset-chacha = { workspace = true }
 
 snafu = { version = "0.9", default-features = false, features = ["rust_1_81"] }
 log.workspace = true
@@ -68,7 +58,6 @@ rand_core.workspace = true
 
 ctr = { version = "0.10", features = ["zeroize"] }
 aes = { version = "0.9", features = ["zeroize"] }
-chacha20 = { version = "0.10", features = ["zeroize"] }
 sha2.workspace = true
 hmac.workspace = true
 poly1305 = "0.9"

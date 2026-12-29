@@ -8,9 +8,12 @@ use smoltcp::iface::{SocketHandle, SocketSet};
 use smoltcp::socket::tcp::{Socket, SocketBuffer, State};
 use smoltcp::time::Duration;
 
-/// A PC that copies files here fills it while a packet is opened or stored; when it is full, the PC waits.
-const RECEIVE: usize = 128 << 10;
+/// A PC that copies files here fills it while a packet is opened or stored; when it is full, the PC waits. All of them together have
+/// fewer packets than the network card has room for (256).
+const RECEIVE: usize = 64 << 10;
 const SEND: usize = 128 << 10;
+/// Packets for the network in one turn while more than one waits: a file on its way to a PC.
+const PACKETS: usize = 16;
 /// Whoever is silent gets asked, and is gone without an answer.
 const ASK: Duration = Duration::from_secs(10);
 const GONE: Duration = Duration::from_secs(30);
@@ -27,6 +30,11 @@ impl Sockets {
     pub fn new(sockets: &mut SocketSet) -> Self {
         let buffer = |n| SocketBuffer::new(vec![0u8; n].leak());
         Self { all: core::array::from_fn(|_| sockets.add(Socket::new(buffer(RECEIVE), buffer(SEND)))), next: 0, turn: false }
+    }
+
+    /// How many packets may go in this turn: usually a socket sends one.
+    pub fn packets(&self, sockets: &SocketSet) -> usize {
+        if self.all.iter().any(|s| sockets.get::<Socket>(*s).send_queue() > 1460) { PACKETS } else { 1 }
     }
 
     /// One of them in every turn of the main loop: a key exchange takes a millisecond, and several could come at once.

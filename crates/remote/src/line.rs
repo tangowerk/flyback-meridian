@@ -7,13 +7,15 @@ use sunset::{ChanData, ChanFail, ChanHandle, Error, Event, PubKey, Result, Runne
 
 /// Bytes that wait in here in each direction.
 const MOST: usize = 32 << 10;
+/// The same for files that come here.
+const MOST_FILES: usize = 256 << 10;
 /// What a PC may send before anybody has read it: keys and words for a program need no more.
 const WINDOW: usize = 8 << 10;
 /// The same for files. It is more than there is room for in here, on purpose: whoever reads them slowly leaves them in the network's buffer,
 /// and TCP lets the PC wait. A smaller one would only cost speed.
 const FILES_WINDOW: usize = 512 << 10;
-/// The most in one packet; OpenSSH never sends more.
-const PACKET: usize = 32 << 10;
+/// The most in one packet, here and there: with AES, which this processor has no instructions for, one takes a millisecond.
+const PACKET: usize = 16 << 10;
 /// A key exchange takes a millisecond: nothing more in the same turn.
 const TURN_US: u64 = 700;
 
@@ -238,7 +240,7 @@ impl Line {
             }
             return Ok(true);
         }
-        if self.input.len() < MOST
+        if self.input.len() < if self.wants == Wants::Files { MOST_FILES } else { MOST }
             && let Some((_, _, more)) = self.runner.read_channel_ready()
         {
             // All of the packet, straight to where it is needed.
@@ -250,7 +252,7 @@ impl Line {
         }
         for (what, bytes) in [(ChanData::Stderr, &mut self.errors), (ChanData::Normal, &mut self.out)] {
             if !bytes.is_empty() {
-                let n = self.runner.write_channel(chan, what, bytes)?;
+                let n = self.runner.write_channel(chan, what, &bytes[..bytes.len().min(PACKET)])?;
                 bytes.drain(..n);
                 moved |= n > 0;
             }

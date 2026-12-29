@@ -54,7 +54,9 @@ enum What {
 /// One connection's.
 #[derive(Default)]
 pub struct Files {
+    /// What came, and how much of it is done with.
     input: Vec<u8>,
+    used: usize,
     /// Number of the request, and what it wants.
     job: Option<(u32, What)>,
     handles: [Option<Handle>; MOST_HANDLES],
@@ -186,11 +188,27 @@ fn entry(world: &mut dyn World, path: &str) -> Answer<Entry> {
 impl Files {
     /// Room for what the PC sends: the rest waits in the network.
     pub fn wants_more(&self) -> bool {
-        self.input.len() < LONGEST
+        self.input.len() - self.used < LONGEST
     }
 
     pub fn feed(&mut self, bytes: Vec<u8>) {
-        if self.input.is_empty() { self.input = bytes } else { self.input.extend(bytes) }
+        if self.used == self.input.len() {
+            self.input = bytes;
+        } else {
+            self.input.drain(..self.used);
+            self.input.extend(bytes);
+        }
+        self.used = 0;
+    }
+
+    /// Length of the next request, once its head is there.
+    fn next(&self) -> Option<usize> {
+        self.input[self.used..].first_chunk().map(|head| u32::from_be_bytes(*head) as usize)
+    }
+
+    /// The next request is whole.
+    pub fn is_ready(&self) -> bool {
+        self.next().is_some_and(|n| self.input.len() - self.used >= n.saturating_add(4))
     }
 
     /// Asked the world something, and has to ask the same again.
@@ -203,18 +221,21 @@ impl Files {
         if let Some((id, what)) = self.job.take() {
             return Ok(self.go_on(id, what, world));
         }
-        let Some(head) = self.input.first_chunk::<4>() else { return Ok(None) };
-        let n = u32::from_be_bytes(*head) as usize;
+        let Some(n) = self.next() else { return Ok(None) };
         if n == 0 || n > LONGEST {
             return Err(());
         }
-        if self.input.len() < 4 + n {
+        if !self.is_ready() {
             return Ok(None);
         }
-        // The rest stays, mostly nothing or the beginning of the next one.
-        let rest = self.input.split_off(4 + n);
-        let packet = core::mem::replace(&mut self.input, rest);
-        let packet = &packet[4..];
+        let input = core::mem::take(&mut self.input);
+        let from = self.used + 4;
+        let answer = self.answer(&input[from..from + n], world);
+        (self.input, self.used) = (input, from + n);
+        answer
+    }
+
+    fn answer(&mut self, packet: &[u8], world: &mut dyn World) -> Result<Option<Vec<u8>>, ()> {
         let mut f = Fields(&packet[1..]);
         if packet[0] == 1 {
             // The version, then what else there is.

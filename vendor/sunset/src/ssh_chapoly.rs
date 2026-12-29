@@ -6,12 +6,10 @@ use {
     log::{debug, error, info, log, trace, warn},
 };
 
-use chacha20::ChaCha20;
-use chacha20::cipher::{KeyIvInit, StreamCipher, StreamCipherSeek};
 use digest::KeyInit;
 use poly1305::Poly1305;
 use subtle::ConstantTimeEq;
-use zeroize::ZeroizeOnDrop;
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::*;
 use encrypt::SSH_LENGTH_SIZE;
@@ -41,10 +39,21 @@ impl SSHChaPoly {
         Ok(Self { k1, k2 })
     }
 
-    fn cha20(key: &[u8; 32], seq: u32) -> ChaCha20 {
+    /// Applies the key stream of packet `seq` from 64 byte block `block` on.
+    fn cha20(key: &[u8; 32], seq: u32, block: u32, data: &mut [u8]) {
         let mut nonce = [0u8; 12];
         nonce[8..].copy_from_slice(&seq.to_be_bytes());
-        ChaCha20::new(key.into(), (&nonce).into())
+        sunset_chacha::apply(key, &nonce, block, data);
+    }
+
+    /// The MAC of an encrypted packet, with a key of its own from block 0.
+    fn tag(&self, seq: u32, msg: &[u8]) -> poly1305::Tag {
+        let mut poly_key = [0u8; 32];
+        Self::cha20(&self.k2, seq, 0, &mut poly_key);
+        let poly = Poly1305::new((&poly_key).into());
+        poly_key.zeroize();
+        // compute_unpadded() adds the necessary trailing 1 byte when padding output
+        poly.compute_unpadded(msg)
     }
 
     /// Decrypts the packet length.
@@ -56,8 +65,7 @@ impl SSHChaPoly {
         }
         let mut b: [u8; SSH_LENGTH_SIZE] =
             buf[..SSH_LENGTH_SIZE].try_into().unwrap();
-        let mut c = Self::cha20(&self.k1, seq);
-        c.apply_keystream(&mut b);
+        Self::cha20(&self.k1, seq, 0, &mut b);
         trace!("packet_length {:02x?}", b);
         Ok(u32::from_be_bytes(b))
     }
@@ -73,15 +81,9 @@ impl SSHChaPoly {
             return Err(Error::BadDecrypt);
         }
 
-        let mut c = Self::cha20(&self.k2, seq);
-        let mut poly_key = [0u8; 32];
-        c.apply_keystream(&mut poly_key);
-
         // check tag
         let msg_tag = poly1305::Tag::try_from(mac).map_err(|_| Error::BadDecrypt)?;
-        let poly = Poly1305::new((&poly_key).into());
-        // compute_unpadded() adds the necessary trailing 1 byte when padding output
-        let tag = poly.compute_unpadded(msg);
+        let tag = self.tag(seq, msg);
         let good: bool = tag.ct_eq(&msg_tag).into();
         if !good {
             return Err(Error::BadDecrypt);
@@ -89,9 +91,7 @@ impl SSHChaPoly {
 
         // decrypt payload
         let (_, payload) = msg.split_at_mut(SSH_LENGTH_SIZE);
-        // set block counter to 1
-        c.seek(64u32);
-        c.apply_keystream(payload);
+        Self::cha20(&self.k2, seq, 1, payload);
         Ok(())
     }
 
@@ -108,24 +108,13 @@ impl SSHChaPoly {
         let l = (msg.len() - SSH_LENGTH_SIZE) as u32;
         let msg_len = &mut msg[..SSH_LENGTH_SIZE];
         msg_len.copy_from_slice(&(l.to_be_bytes()));
-        let mut c = Self::cha20(&self.k1, seq);
-        c.apply_keystream(msg_len);
-
-        let mut c = Self::cha20(&self.k2, seq);
+        Self::cha20(&self.k1, seq, 0, msg_len);
 
         // encrypt payload
         let (_, payload) = msg.split_at_mut(SSH_LENGTH_SIZE);
-        // set block counter to 1
-        c.seek(64u32);
-        c.apply_keystream(payload);
+        Self::cha20(&self.k2, seq, 1, payload);
 
-        // compute tag
-        let mut poly_key = [0u8; 32];
-        // set block counter to 0
-        c.seek(0u32);
-        c.apply_keystream(&mut poly_key);
-        let poly = Poly1305::new((&poly_key).into());
-        let tag = poly.compute_unpadded(msg);
+        let tag = self.tag(seq, msg);
         mac.copy_from_slice(tag.as_slice());
 
         Ok(())
