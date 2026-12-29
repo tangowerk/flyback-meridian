@@ -36,6 +36,7 @@
 extern crate alloc;
 
 mod amiga;
+pub use amiga::journal::note as journal_note;
 mod c64;
 mod crew;
 mod input;

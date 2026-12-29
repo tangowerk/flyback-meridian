@@ -10,7 +10,7 @@
 mod disk;
 pub mod blank;
 mod hard;
-mod journal;
+pub mod journal;
 mod keys;
 mod values;
 

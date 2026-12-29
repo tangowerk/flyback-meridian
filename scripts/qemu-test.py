@@ -1577,6 +1577,7 @@ def harddisk(folder, step, qmp_path, wait, port):
         ask("start|/games/c64/Probe.prg", 'Ok("done")')
         assert wait("Probe goes on", timeout=20), "no other game"
         ask("replace|/games/amiga/soft/Work.hdf|/games/amiga/hard/Work.hdf", 'Ok("done")')
+        quiet(answered)
         ask("opened|", "Ok(")
         opened = re.findall(r'^WORLD opened\| = Ok\("(.*)"\)', wait.log().replace("\r", ""), re.M)[-1]
         ask(f"bring|{next(o.split()[0] for o in opened.split(' | ') if 'Work' in o)}", "Ok(")
@@ -1584,6 +1585,12 @@ def harddisk(folder, step, qmp_path, wait, port):
         assert wait("game in ", 4, timeout=20), "no new game"
         until(30)
         leave()
+        # The journal of the one that was there before has made room for the new one. That of the one that was moved stays, and what only has such a name.
+        gone = re.search(r"room for (\w+\.LOG)", wait.log())[1]
+        assert wait(f"{gone}: its hard disk is gone, removed"), "its journal is still there"
+        ask(f"entry|/saves/amiga/{gone}", "Err(NotFound)")
+        ask("entry|/saves/amiga/fake.log", "Ok(")
+        assert wait.log().count("its hard disk is gone") == 1
         # A disk as a drive hears it, larger than other files may be. The program on it writes to it.
         begun = wait.log().count("game in ")
         ask("start|/games/amiga/Heard.scp", 'Ok("done")')
@@ -1647,6 +1654,9 @@ def test_harddisk():
         image("mcopy", tmp / "heard.scp", "::games/amiga/Heard.scp")
         image("mcopy", tmp / "user.adf", "::games/amiga/soft/User.adf")
         image("mcopy", tmp / "work.hdf", "::games/amiga/soft/Work.hdf")
+        (tmp / "fake.log").write_bytes(b"LBHDLOG2" + bytes(504))
+        image("mmd", "::SAVES", "::SAVES/AMIGA")
+        image("mcopy", tmp / "fake.log", "::SAVES/AMIGA/FAKE.LOG")
         with HARD_CARD.open("r+b") as f:
             # Where to look for free ones first: from the beginning.
             f.seek((2048 + 1) * 512 + 492)

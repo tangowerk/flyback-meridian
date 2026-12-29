@@ -4,7 +4,7 @@
 //! before the vsync after it. The machine travels between the cores in a box, so only one of them has it at a time.
 
 use crate::v3d::{Gpu, Progress as Drawn};
-use crate::{audio::Audio, card::{self, Shelf, User}, cores, date, display::Display, heap, osd::Keys, picture::Picture, println, roms, time};
+use crate::{audio::Audio, card::{self, Shelf, User}, cores, date, display::Display, heap, osd::Keys, picture::Picture, println, roms, sweep::{self, Sweep}, time};
 use alloc::{boxed::Box, format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::cell::{Cell, RefCell, UnsafeCell};
 use core::task::{Poll, ready};
@@ -352,6 +352,8 @@ struct Own {
     /// The number of the game: that of this file as it is. Somebody else may put another one in its place, which has another number.
     whose: u64,
     journal: String,
+    /// What the journal says of it.
+    note: String,
 }
 
 /// What is to be started.
@@ -449,7 +451,7 @@ impl Finder {
 }
 
 /// The number of the image of a hard disk. Our own writing changes nothing of it.
-fn whose(found: &luneo_beam_files::Found) -> u64 {
+pub fn whose(found: &luneo_beam_files::Found) -> u64 {
     emu::sum(format!("{} {} {} {}", found.entry.name.to_lowercase(), found.cluster, found.entry.time, found.entry.size).as_bytes())
 }
 
@@ -470,7 +472,8 @@ impl Hard {
         let whose = whose(found);
         // Beside its states, which go by the same number.
         let journal = format!("{:08X}.LOG", whose as u32 ^ (whose >> 32) as u32);
-        Poll::Ready(Ok((disks.collect(), Own { path: format!("{folder}/{}", found.entry.name), whose, journal })))
+        let path = format!("{folder}/{}", found.entry.name);
+        Poll::Ready(Ok((disks.collect(), Own { note: sweep::note(found, &path), path, whose, journal })))
     }
 }
 
@@ -645,6 +648,8 @@ struct Asking {
     answer: Option<Told>,
     /// The file is still the one that was started.
     same: bool,
+    /// Before a new journal is made, and the journals of other open machines.
+    sweep: Option<(Sweep, Vec<String>)>,
     /// Its part of the journal is on its way.
     ticket: Option<u32>,
 }
@@ -1280,7 +1285,8 @@ impl Play {
             && bench.told.is_none()
             && let Some(wish) = bench.wish.take()
         {
-            self.asking = Some(Asking { wish, data: Vec::new(), done: 0, answer: None, same: false, ticket: None });
+            let sweep = (wish == Wish::Journal).then(|| (Sweep::default(), self.parked.iter().filter_map(|p| Some(p.memory.own.as_ref()?.journal.clone())).collect()));
+            self.asking = Some(Asking { wish, data: Vec::new(), done: 0, answer: None, same: false, sweep, ticket: None });
         }
         let Some(asking) = &mut self.asking else { return };
         let answer = match &self.game {
@@ -2140,11 +2146,17 @@ impl Asking {
         let failed = || Some(Poll::Ready(Told::Failed("the journal can't be used".to_string())));
         match &self.wish {
             Wish::Journal => {
+                if let Some((sweep, open)) = &mut self.sweep {
+                    if sweep.poll(folder, &own.journal, open, shelf).is_pending() {
+                        return Some(Poll::Pending);
+                    }
+                    self.sweep = None;
+                }
                 // The first time it takes some hundred turns, in which the machine stands still.
                 let Poll::Ready(room) = shelf.room(folder, &own.journal, JOURNAL_BLOCKS) else { return Some(Poll::Pending) };
                 let seed = emu::sum(format!("{} {} {}", own.whose, date::now(), time::micros()).as_bytes());
                 Some(Poll::Ready(match room {
-                    Ok(blocks) => Told::Journal { size: (blocks.min(JOURNAL_BLOCKS) * BLOCK) as u64, whose: own.whose, seed },
+                    Ok(blocks) => Told::Journal { size: (blocks.min(JOURNAL_BLOCKS) * BLOCK) as u64, whose: own.whose, seed, note: own.note.clone() },
                     Err(why) => {
                         println!("no room for the journal of the hard disk: {why}");
                         Told::Failed(why.to_string())

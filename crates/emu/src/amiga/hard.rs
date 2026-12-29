@@ -58,7 +58,7 @@ enum Journal {
     /// Nobody was asked yet.
     Unknown,
     /// Its first block isn't here yet.
-    There { size: u64, whose: u64, seed: u64 },
+    There { size: u64, whose: u64, seed: u64, note: String },
     Open(Log),
     None,
 }
@@ -378,12 +378,12 @@ impl Image {
                 Some((_, size)) => self.size = Some(*size),
                 None => self.fail("is gone"),
             },
-            (Step::Journal, Told::Journal { size, whose, seed }) => self.journal = Journal::There { size: *size, whose: *whose, seed: *seed },
+            (Step::Journal, Told::Journal { size, whose, seed, note }) => self.journal = Journal::There { size: *size, whose: *whose, seed: *seed, note: note.clone() },
             // Without one states don't fit, that is all.
             (Step::Journal, _) => self.journal = Journal::None,
             (Step::First, Told::Read(data)) => {
-                let Journal::There { size, whose, seed } = self.journal else { return };
-                self.journal = Log::open(data, size, whose, seed).map_or(Journal::None, |log| {
+                let Journal::There { size, whose, seed, note } = self.journal.clone() else { return };
+                self.journal = Log::open(data, size, whose, seed, note).map_or(Journal::None, |log| {
                     self.back = log.back.map(|back| Back::new(back, self.size.unwrap_or(0) / SECTOR as u64));
                     // The power went on the way to this very state.
                     if let (Some(goal), Some((from, _))) = (&mut self.goal, log.back) {
@@ -528,6 +528,7 @@ fn lay(sectors: &[(u32, Sector)], piece: u32, data: &mut [u8]) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::journal::note;
     use super::*;
 
     const SECTORS: usize = 3000;
@@ -559,7 +560,7 @@ mod tests {
                 Wish::Names => Told::Names(vec![("a.hdf".into(), self.image.len() as u64)]),
                 Wish::Journal => {
                     self.seed += 1;
-                    Told::Journal { size: self.journal.len() as u64, whose: self.whose, seed: self.seed }
+                    Told::Journal { size: self.journal.len() as u64, whose: self.whose, seed: self.seed, note: "12 /a b.hdf".into() }
                 }
                 Wish::Read { file, from, len } => part(if file == JOURNAL { &self.journal } else { &self.image }, from, len),
                 Wish::Write { file, from, data } => {
@@ -722,6 +723,22 @@ mod tests {
             }
         }
         assert!(back > 10 && kept > 10, "{back} {kept}");
+    }
+
+    #[test]
+    fn a_journal_says_whose_it_is() {
+        let (mut card, mut image) = a_card(5, 16 * 512);
+        write(&mut card, &mut image, 3, 2, b'x');
+        let (size, first) = (card.journal.len() as u64, &card.journal[..SECTOR]);
+        assert_eq!(note(first, size), Some((5, "12 /a b.hdf")));
+        assert_eq!((note(first, size - 512), note(&first[1..], size), note(&[0; SECTOR], size)), (None, None, None));
+        for i in 0..SECTOR {
+            let mut bad = first.to_vec();
+            bad[i] ^= 1;
+            assert_eq!(note(&bad, size), None, "{i}");
+        }
+        let long = Log::open(&[], size, 5, 1, "x".repeat(447)).unwrap().first_block();
+        assert_eq!((long.len(), note(&long, size)), (SECTOR, None));
     }
 
     /// All of the way back is read before the first sector is written.

@@ -39,6 +39,7 @@ mod scart;
 mod sd;
 mod ssh;
 mod status;
+mod sweep;
 mod time;
 mod uart;
 mod usb;

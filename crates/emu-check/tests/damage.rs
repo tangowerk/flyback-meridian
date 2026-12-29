@@ -104,7 +104,7 @@ fn a_hard_disk_that_changes() {
                 Wish::Names => Told::Names(vec![("ä.adf".into(), 7), (NAME.into(), image.len() as u64)]),
                 _ if gone => Told::Failed("no such file".into()),
                 Wish::Journal if room == 0 => Told::Failed("no room".into()),
-                Wish::Journal => Told::Journal { size: room, whose: 1, seed: random.below(1000) as u64 },
+                Wish::Journal => Told::Journal { size: room, whose: 1, seed: random.below(1000) as u64, note: String::new() },
                 Wish::Read { from, len, .. } => Told::Read(image.iter().skip(from as usize).take(len).copied().collect()),
                 Wish::Write { from, data, .. } => match image.get_mut(from as usize..).and_then(|i| i.get_mut(..data.len())) {
                     Some(place) => {
