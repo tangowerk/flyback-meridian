@@ -143,7 +143,7 @@ impl Game {
 
     pub fn start(&mut self, level: i32) {
         self.world = World::begin(level.max(1), &mut self.seed);
-        self.sound.from_the_start();
+        self.sound.begin();
         self.go(PLAYED);
     }
 

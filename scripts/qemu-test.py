@@ -943,7 +943,7 @@ def world(again, qmp_path, wait, port):
 
     if again:
         ask("last|", 'Ok("(\\"Probe\\", \\"/games/c64/Probe.prg\\")")')
-        ask("list|/", 'Ok("c64:Folder:0 | ')
+        ask("list|/", 'Ok("apps:Folder:0 | c64:Folder:0 | ')
         ask("list|/c64", 'Ok("states:Folder:0")')
         ask("read|/c64/cpu/a", "Err(NoGuest)")
         ask("list|/c64/states", 'Ok("last, ')
@@ -952,7 +952,7 @@ def world(again, qmp_path, wait, port):
         ask("read|/c64/video/background", 'Ok("1 \\"5')
         ask("end|", 'Ok("done")')
         return
-    ask("list|/", 'Ok("games:Folder:0 | roms:Folder:0 | ')
+    ask("list|/", 'Ok("apps:Folder:0 | games:Folder:0 | roms:Folder:0 | ')
     ask("list|/games/c64", 'Ok("Disk.d64:Game:174848 | Probe.prg:Game:')
     ask("guest|", 'Ok("None None")')
     ask("folder|/home", 'Ok("done")')
@@ -1015,7 +1015,7 @@ def world(again, qmp_path, wait, port):
     ask("start|/games/c64/Probe.prg", 'Ok("done")')
     ask("remove|/home/grüße.txt", 'Ok("done")')
     ask("remove|/home", 'Ok("done")')
-    ask("list|/", 'Ok("c64:Folder:0 | games:Folder:0 | open:Folder:0 | roms:Folder:0 | SAVES:Folder:0 | ')
+    ask("list|/", 'Ok("apps:Folder:0 | c64:Folder:0 | games:Folder:0 | open:Folder:0 | roms:Folder:0 | SAVES:Folder:0 | ')
     ask("room|/", 'Ok("(')
     # What follows from the changes, and the note which game was the last.
     time.sleep(3)
@@ -1214,7 +1214,7 @@ def systems(again, qmp_path, wait, port):
     c64 = lambda what: until(what, lambda width, height, _: (width, height) == (384, 272) and sprite(qmp_path, "qemu-systems") == (168, 145))
     if again:
         ask("last|", 'Ok("(\\"One\\", \\"/games/probe/One.prb\\")")')
-        ask("list|/", 'Ok("games:Folder:0 | probe:Folder:0 | ')
+        ask("list|/", 'Ok("apps:Folder:0 | games:Folder:0 | probe:Folder:0 | ')
         ask("list|/c64", "Err(NotFound)")
         ask("start|/probe/states/last", 'Ok("done")')
         assert wait("goes on"), "didn't go on"
@@ -1230,7 +1230,7 @@ def systems(again, qmp_path, wait, port):
     until("its picture", sprite_at(120, 100))
     ask("guest|", 'Ok("Some(Guest { title: \\"One\\", folder: \\"/probe\\", frozen: false')
     ask("freeze|", 'Ok("done")')
-    ask("list|/", 'Ok("games:Folder:0 | open:Folder:0 | probe:Folder:0 | ')
+    ask("list|/", 'Ok("apps:Folder:0 | games:Folder:0 | open:Folder:0 | probe:Folder:0 | ')
     ask("list|/c64", "Err(NotFound)")
     ask("list|/probe", 'Ok("card:Folder:0 | states:Folder:0 | video:Folder:0 | memory:File:2048")')
     ask("read|/probe/disk", "Err(NotFound)")
@@ -1345,6 +1345,49 @@ def test_systems():
         log = run("systems again" if again else "systems", "systems", "ready", functools.partial(systems, again), extra)
         assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log and "not noted" not in log
         check_card(SYSTEMS_CARD)
+
+
+RINGLET_CARD = ROOT / "target/test-ringlet-card.img"
+
+
+def ringlet(again, qmp_path, wait, port):
+    """An app without a file: starts by its name, plays, is left by Escape, and its table outlives a reset and the power. `again`: after that."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    answered, ask = asker(wait, port)
+
+    def until_said(line, want):
+        end = time.monotonic() + 30
+        while not answered(line, want, timeout=1):
+            assert time.monotonic() < end, f"{line}: never {want}"
+
+    ask("start|/apps/ringlet", 'Ok("done")')
+    until_said("read|/ringlet/memory|0", 'Ok("64 ')
+    if again:
+        until_said("read|/ringlet/memory|0", 'Ok("64 \\"\\\\u{7}')
+        return
+    # Enter starts a game: the border begins to burn.
+    press("=28")
+    until_said("read|/ringlet/game/level", 'Ok("1 \\"1')
+    ask("write|/ringlet/game/pilot|0|1", 'Ok("done")')
+    time.sleep(3)
+    screenshot(qmp_path, "qemu-ringlet")
+    # The first number of the table, as somebody would earn it.
+    ask("freeze|", 'Ok("done")')
+    ask("write|/ringlet/memory|0|\u0007", 'Ok("done")')
+    ask("go on|", 'Ok("done")')
+    # Out of the game, and out of the title.
+    press("=29", "@0.5", "=29")
+    until_said("guest|", 'Ok("None')
+
+
+def test_ringlet():
+    fill_states(RINGLET_CARD)
+    extra = ("-drive", f"if=sd,format=raw,file={RINGLET_CARD}")
+    for again in (False, True):
+        log = run("ringlet again" if again else "ringlet", "systems", "ready", functools.partial(ringlet, again), extra)
+        assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log
+        check_card(RINGLET_CARD)
 
 
 MODES_CARD = ROOT / "target/test-modes-card.img"
@@ -1992,7 +2035,7 @@ KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,s
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "play", "states", "menu", "broken_card", "modes")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote")}
-NEEDS |= {name: {"systems"} for name in ("open", "crashes", "systems")}
+NEEDS |= {name: {"systems"} for name in ("open", "crashes", "systems", "ringlet")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]))
 for name, features in KERNELS.items():
@@ -2055,7 +2098,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_net, test_call, test_systems, test_game_modes, test_crashes, test_open, test_shell, test_ssh, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_net, test_call, test_systems, test_ringlet, test_game_modes, test_crashes, test_open, test_shell, test_ssh, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 # QEMU's timing suffers when more of them run than there are processors, so other checkouts wait for their turn.
 turn = open(pathlib.Path(tempfile.gettempdir()) / f"luneo-beam-qemu-{os.getuid()}.lock", "w")

@@ -114,7 +114,7 @@ impl Sound {
     }
 
     /// Starts the tune anew.
-    pub fn from_the_start(&mut self) {
+    pub fn begin(&mut self) {
         (self.tune.step, self.tune.count) = (0, 0);
     }
 
