@@ -4,9 +4,11 @@
 use crate::fb::PAGES;
 use crate::{display::Display, picture::Picture, time};
 use alloc::{sync::Arc, vec::Vec};
-use luneo_beam_home::{Picture as Still, Place, Transcript};
+use crate::{card::Shelf, println};
+use luneo_beam_games::{Load, System};
+use luneo_beam_home::{Letters, Part, Picture as Still, Place, Transcript};
 use luneo_beam_proto::{Mode, dither};
-use luneo_beam_term::{Hit, Screen};
+use luneo_beam_term::{Faces, Hit, Screen};
 
 /// Drawn per turn of the main loop: about this long, asked for every few lines.
 const TURN_US: u64 = 600;
@@ -14,6 +16,7 @@ const LINES: usize = 4;
 
 pub struct Home {
     screen: Screen,
+    faces: Arc<Faces>,
     mode: Mode,
     /// 40 columns instead of 80.
     large: bool,
@@ -31,7 +34,20 @@ pub struct Home {
 
 impl Home {
     pub fn new(mode: Mode, large: bool) -> Self {
-        Self { screen: Screen::new(mode, large), mode, large, keys: Default::default(), drawing: None, seq: None, pointer: None, lines: 0 }
+        Self::with(mode, large, Arc::default())
+    }
+
+    fn with(mode: Mode, large: bool, faces: Arc<Faces>) -> Self {
+        Self { screen: Screen::new(mode, large, faces.clone()), faces, mode, large, keys: Default::default(), drawing: None, seq: None, pointer: None, lines: 0 }
+    }
+
+    pub fn faces(&self) -> &Arc<Faces> {
+        &self.faces
+    }
+
+    pub fn set_faces(&mut self, faces: Faces) {
+        self.faces = Arc::new(faces);
+        self.screen.set_faces(self.faces.clone());
     }
 
     /// Letters in a line, for the shell. Changes with the mode.
@@ -73,7 +89,7 @@ impl Home {
     }
 
     fn start(&mut self, mode: Mode, large: bool) {
-        *self = Self { pointer: self.pointer, lines: self.lines, ..Self::new(mode, large) };
+        *self = Self { pointer: self.pointer, lines: self.lines, ..Self::with(mode, large, self.faces.clone()) };
     }
 
     /// Drawn since the last call.
@@ -143,10 +159,57 @@ impl Home {
     }
 }
 
+/// The C64's own letters, if its character ROM is on the card: read when the first screen of one is there.
+#[derive(Default)]
+pub struct OwnLetters {
+    /// The transcript that was looked through.
+    seen: u32,
+    load: Option<Load>,
+    data: Vec<u8>,
+    done: bool,
+}
+
+impl OwnLetters {
+    /// Call in every turn of the main loop while the shell has the screen.
+    pub fn poll(&mut self, t: &Transcript, shelf: &mut Shelf, home: &mut Home) {
+        if self.done {
+            return;
+        }
+        let Some(load) = &mut self.load else {
+            if core::mem::replace(&mut self.seen, t.version) == t.version {
+                return;
+            }
+            // What is new is at the end.
+            let is_c64 = |p: &Part| matches!(p, Part::Cells(c) if c.letters == Letters::Petscii);
+            if t.blocks.iter().rev().take(2).flat_map(|b| &b.parts).any(is_c64) {
+                let (system, library) = (System::C64, shelf.library());
+                let wanted = system.roms().iter().find(|r| r.name == "character set");
+                let found = wanted.and_then(|r| library.roms().find(|f| f.system == system && f.stored.size as usize == r.size && r.is_file(f.name)));
+                self.load = found.map(|f| Load::new(f.stored));
+                self.done = self.load.is_none();
+                self.data = alloc::vec![0; self.load.as_ref().map_or(0, Load::len)];
+            }
+            return;
+        };
+        match shelf.load(load, &mut self.data) {
+            Ok(false) => return,
+            Ok(true) => {
+                let mut faces = Faces::clone(home.faces());
+                if faces.read_rom(Letters::Petscii, &self.data) {
+                    println!("shell: the C64's own letters are here");
+                    home.set_faces(faces);
+                }
+            }
+            Err(e) => println!("shell: the C64's letters: {e:?}"),
+        }
+        *self = Self { done: true, ..Self::default() };
+    }
+}
+
 /// Shows made-up transcripts in several modes for scripts/qemu-test.py, instead of everything else, and measures.
 #[cfg(feature = "home-test")]
 pub fn test(mut display: Display) -> ! {
-    use crate::{println, restart};
+    use crate::restart;
     use luneo_beam_term::sample;
 
     // SAFETY: called once, and nothing else runs.
@@ -156,6 +219,8 @@ pub fn test(mut display: Display) -> ! {
     // Until a page is on the screen; returns the longest turn and all of them, in microseconds.
     let mut show = |home: &mut Home, display: &mut Display, t: &Transcript, frame| {
         let (mut longest, mut all) = (0, 0);
+        // Not every change can be seen: a letter that is typed is hidden by another computer's screen.
+        let end = time::micros() + 200_000;
         loop {
             display.vsync();
             let (before, lines) = (time::micros(), home.lines);
@@ -166,13 +231,13 @@ pub fn test(mut display: Display) -> ! {
             if done || home.lines > lines {
                 all += took;
             }
-            if done {
+            if done || home.drawing.is_none() && time::micros() > end {
                 return (home.take_lines(), longest, all);
             }
         }
     };
     loop {
-        for (name, page) in [("480p60", "files"), ("576i50", "guest"), ("288p50", "states"), ("240p60-256", "machine"), ("720p50", "guest")] {
+        for (name, page) in [("480p60", "files"), ("576i50", "guest"), ("288p50", "states"), ("240p60-256", "machine"), ("720p50", "guest"), ("576i50", "pc"), ("240p60-320", "pc"), ("288p50", "c64")] {
             restart::watchdog();
             if let Some(mode) = Mode::from_name(name) {
                 display.set_mode(mode);

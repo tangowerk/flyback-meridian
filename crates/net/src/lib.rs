@@ -2,14 +2,17 @@
 //! carries it between them and the sockets. So nobody needs the network card in the middle of a command, and all of it can be
 //! tested on a PC.
 //!
+//! SSH is a line of TCP with a `Caller` on it (crates/remote).
+//!
 //! ICMP goes past smoltcp's own socket for it: that one hides how many routers an answer came over, and throws away what
 //! routers say about lost packets if they quote only the 8 bytes they have to.
 #![no_std]
 extern crate alloc;
 
-use alloc::{collections::VecDeque, string::ToString, vec, vec::Vec};
+use alloc::{boxed::Box, collections::VecDeque, format, string::{String, ToString}, vec, vec::Vec};
 use core::mem;
-use luneo_beam_home::{Fault, Ipv4Addr, LineId, Link, MOST_LINES, Net, News, PACKET, Reply, SocketAddrV4, Stage, Way, Why};
+use luneo_beam_home::{Ask, Door, Fault, Host, Ipv4Addr, LineId, Link, MOST_LINES, Net, News, PACKET, Reply, SocketAddrV4, Stage, Way, Why};
+use luneo_beam_remote::{Caller, State};
 use smoltcp::iface::{Interface, SocketHandle, SocketSet};
 use smoltcp::phy::ChecksumCapabilities;
 use smoltcp::socket::{raw, tcp, udp};
@@ -34,6 +37,9 @@ const SENT: u8 = 3;
 /// Ports of our own choice begin here.
 const OWN_PORTS: u16 = 49152;
 const HOPS: u8 = 64;
+/// SSH calculates no longer than this in one turn, and one step more.
+const SSH_US: u64 = 700;
+const SSH_PORT: u16 = 22;
 const ICMP_HEAD: usize = 8;
 
 fn fault(why: &str) -> Fault {
@@ -45,6 +51,16 @@ enum Kind {
     Udp,
     /// Marks our echoes among those of others.
     Echo { ident: u16 },
+}
+
+struct Ssh {
+    caller: Caller,
+    /// As the list of hosts has it.
+    name: String,
+    /// The person said that the host is the right one.
+    trusts: bool,
+    /// From the network, not looked at yet.
+    raw: Vec<u8>,
 }
 
 struct Cable {
@@ -64,6 +80,7 @@ struct Cable {
     packets: VecDeque<(SocketAddrV4, Vec<u8>, Option<u8>)>,
     /// Of a line that was closed.
     polls: u8,
+    ssh: Option<Box<Ssh>>,
 }
 
 impl Cable {
@@ -71,6 +88,18 @@ impl Cable {
         if self.news.len() < UNREAD_PACKETS {
             self.news.push_back(news);
         }
+    }
+
+    /// The connection of a call that ends, without the call.
+    fn rest(&mut self, handle: SocketHandle) -> Cable {
+        let rest = Cable {
+            line: self.line, kind: Kind::Tcp { to: None, finished: true }, port: self.port, stage: Stage::Ended(None), socket: Some(handle), began: self.began, news: VecDeque::new(), unread: 0, out: mem::take(&mut self.out), packets: VecDeque::new(),
+            polls: 0, ssh: None,
+        };
+        self.news.clear();
+        self.unread = 0;
+        self.stage = Stage::Ended(None);
+        rest
     }
 
     fn is_over(&self) -> bool {
@@ -119,6 +148,57 @@ impl Cable {
         }
     }
 
+    /// Between the connection and SSH on it. True: that connection is of no use any more.
+    fn poll_ssh(&mut self, door: &mut Door, login: Option<[u8; 32]>, clock: fn() -> u64) -> bool {
+        let Some(ssh) = &mut self.ssh else { return false };
+        let caller = &mut ssh.caller;
+        if core::mem::take(&mut ssh.trusts)
+            && let Some(key) = caller.met
+        {
+            door.hosts.retain(|h| h.name != ssh.name);
+            door.hosts.push(Host { name: ssh.name.clone(), key, print: luneo_beam_remote::print(&key) });
+            door.hosts_changed = true;
+        }
+        if *caller.state() == State::Calls {
+            if !matches!(self.stage, Stage::Open(_)) {
+                if let Stage::Failed(Fault::Other(why)) = &self.stage {
+                    caller.lost(why);
+                }
+                return false;
+            }
+            ssh.raw.clear();
+            caller.begin(door.hosts.iter().find(|h| h.name == ssh.name).map(|h| h.key), login);
+        }
+        while ssh.raw.len() < UNREAD
+            && let Some(News::Bytes(bytes, _)) = self.news.pop_front()
+        {
+            self.unread -= bytes.len();
+            ssh.raw.extend(bytes);
+        }
+        // What came is looked at in pieces: it holds as much as its window.
+        let begin = clock();
+        loop {
+            let used = caller.feed(&ssh.raw);
+            ssh.raw.drain(..used);
+            caller.turn(&clock);
+            let room = SEND.saturating_sub(self.out.len());
+            let n = caller.output().len().min(room);
+            self.out.extend(&caller.output()[..n]);
+            caller.sent(n);
+            if used == 0 && n == 0 || clock() - begin > SSH_US {
+                break;
+            }
+        }
+        if ssh.raw.is_empty() && self.news.is_empty() {
+            match &self.stage {
+                Stage::Failed(Fault::Other(why)) => caller.hung_up(why),
+                Stage::Ended(_) => caller.hung_up("the other side hung up"),
+                _ => {}
+            }
+        }
+        !matches!(caller.state(), State::Greets | State::Open)
+    }
+
     fn poll_udp(&mut self, socket: &mut udp::Socket, now: u64) {
         while self.news.len() < UNREAD_PACKETS && let Ok((data, meta)) = socket.recv() {
             let IpAddress::Ipv4(ip) = meta.endpoint.addr;
@@ -155,12 +235,16 @@ pub struct Lines {
     /// Hears every ICMP packet, once there was a line.
     ears: Option<SocketHandle>,
     last: u32,
+    /// The secret half of the key that is shown to others.
+    pub login: Option<[u8; 32]>,
+    /// Somebody goes to another computer: they may want a key for it.
+    wants_login: bool,
 }
 
 impl Lines {
     /// `clock`: microseconds. `taken`: ports nobody gets.
     pub fn new(clock: fn() -> u64, taken: &'static [u16]) -> Self {
-        Self { clock, taken, link: None, cables: Vec::new(), leaving: Vec::new(), ears: None, last: 0 }
+        Self { clock, taken, link: None, cables: Vec::new(), leaving: Vec::new(), ears: None, last: 0, login: None, wants_login: false }
     }
 
     /// Another address, or none: what is open can't go on.
@@ -174,17 +258,31 @@ impl Lines {
     }
 
     /// Twice in every turn of the main loop: after packets came in, and before they go out.
-    pub fn poll(&mut self, interface: &mut Interface, sockets: &mut SocketSet) {
+    pub fn poll(&mut self, interface: &mut Interface, sockets: &mut SocketSet, door: &mut Door) {
+        door.wants_login |= mem::take(&mut self.wants_login) && self.login.is_none();
         if self.cables.is_empty() && self.leaving.is_empty() && self.ears.is_none() {
             return;
         }
         let now = (self.clock)();
         self.hear(sockets, now);
         for c in &mut self.cables {
+            if let Some(ssh) = &c.ssh
+                && *ssh.caller.state() == State::Calls
+                && c.socket.is_none()
+                && c.is_over()
+            {
+                // Another one, after a question.
+                (c.stage, c.began) = (Stage::Opening, now);
+                c.port = c.port.checked_add(1).unwrap_or(OWN_PORTS);
+            }
             if c.socket.is_none() && !c.is_over() {
                 c.socket = plug(c, interface, sockets);
             }
             work(c, sockets, now);
+            if c.poll_ssh(door, self.login, self.clock) && let Some(handle) = c.socket.take() {
+                // What it still has to say goes out: a goodbye. The next call is another connection.
+                self.leaving.push((c.rest(handle), now + GOODBYE_US));
+            }
         }
         self.leaving.retain_mut(|(c, until)| {
             let Some(handle) = c.socket else { return false };
@@ -410,22 +508,49 @@ impl Net for Lines {
             Way::Listen(_) | Way::Udp(Some(_)) => return Err(fault("the port is taken")),
             Way::Udp(None) => (Kind::Udp, self.own_port(false), Stage::Open(None)),
             Way::Echo => (Kind::Echo { ident: self.random() }, 0, Stage::Open(None)),
-            Way::Ssh { .. } => return Err(fault("not yet")),
+            Way::Ssh { to, .. } => {
+                self.check(*to.ip())?;
+                if to.port() == 0 || to.ip().is_broadcast() {
+                    return Err(fault("nothing can be sent there"));
+                }
+                self.wants_login = true;
+                (Kind::Tcp { to: Some(to), finished: false }, self.own_port(true), Stage::Opening)
+            }
+        };
+        let ssh = match way {
+            Way::Ssh { to, host, user, command, term, size } => {
+                let name = if to.port() == SSH_PORT { host } else { format!("[{host}]:{}", to.port()) };
+                // One word in a file.
+                let name = name.chars().filter(char::is_ascii_graphic).collect();
+                Some(Box::new(Ssh { caller: Caller::new(user, command, term, size), name, trusts: false, raw: Vec::new() }))
+            }
+            _ => None,
         };
         self.last += 1;
         let line = LineId(self.last);
         self.cables.push(Cable {
-            line, kind, port, stage, socket: None, began: (self.clock)(), news: VecDeque::new(), unread: 0, out: VecDeque::new(), packets: VecDeque::new(), polls: 0,
+            line, kind, port, stage, socket: None, began: (self.clock)(), news: VecDeque::new(), unread: 0, out: VecDeque::new(), packets: VecDeque::new(), polls: 0, ssh,
         });
         Ok(line)
     }
 
     fn stage(&mut self, line: LineId) -> Stage {
-        self.cable(line).map_or(Stage::Failed(Fault::NotFound), |c| c.stage.clone())
+        let Some(c) = self.cable(line) else { return Stage::Failed(Fault::NotFound) };
+        let Some(ssh) = &c.ssh else { return c.stage.clone() };
+        match ssh.caller.state() {
+            State::Calls | State::Greets => Stage::Opening,
+            State::Asks(ask) => Stage::Asks(ask.clone()),
+            State::Open => Stage::Open(if let Kind::Tcp { to, .. } = c.kind { to } else { None }),
+            State::Ended(code) => Stage::Ended(*code),
+            State::Failed(why) => Stage::Failed(fault(why)),
+        }
     }
 
     fn send(&mut self, line: LineId, data: &[u8]) -> usize {
         let Some(c) = self.cable(line) else { return 0 };
+        if let Some(ssh) = &mut c.ssh {
+            return ssh.caller.send(data);
+        }
         if !matches!(c.kind, Kind::Tcp { finished: false, .. }) || !matches!(c.stage, Stage::Open(_) | Stage::Ended(_)) {
             return 0;
         }
@@ -484,6 +609,9 @@ impl Net for Lines {
 
     fn news(&mut self, line: LineId) -> Option<News> {
         let c = self.cable(line)?;
+        if let Some(ssh) = &mut c.ssh {
+            return ssh.caller.news();
+        }
         let news = c.news.pop_front()?;
         if let News::Bytes(bytes, _) = &news {
             c.unread -= bytes.len();
@@ -492,14 +620,31 @@ impl Net for Lines {
     }
 
     fn finish(&mut self, line: LineId) {
-        if let Some(Cable { kind: Kind::Tcp { finished, .. }, .. }) = self.cable(line) {
-            *finished = true;
+        match self.cable(line) {
+            Some(Cable { ssh: Some(ssh), .. }) => ssh.caller.finish(),
+            Some(Cable { kind: Kind::Tcp { finished, .. }, .. }) => *finished = true,
+            _ => {}
         }
     }
 
-    fn answer(&mut self, _: LineId, _: Reply) {}
+    fn answer(&mut self, line: LineId, reply: Reply) {
+        let Some(ssh) = self.cable(line).and_then(|c| c.ssh.as_mut()) else { return };
+        match (ssh.caller.state(), reply) {
+            (State::Asks(Ask::Host { .. }), reply) => {
+                ssh.trusts = reply == Reply::Yes;
+                ssh.caller.trust(ssh.trusts);
+            }
+            (State::Asks(Ask::Password), Reply::Word(word)) => ssh.caller.password(Some(word)),
+            (State::Asks(Ask::Password), _) => ssh.caller.password(None),
+            _ => {}
+        }
+    }
 
-    fn resize(&mut self, _: LineId, _: (u16, u16)) {}
+    fn resize(&mut self, line: LineId, size: (u16, u16)) {
+        if let Some(ssh) = self.cable(line).and_then(|c| c.ssh.as_mut()) {
+            ssh.caller.resize(size);
+        }
+    }
 
     fn close(&mut self, line: LineId) {
         let Some(i) = self.cables.iter().position(|c| c.line == line) else { return };

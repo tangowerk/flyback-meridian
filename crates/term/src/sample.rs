@@ -1,9 +1,9 @@
 //! Made-up transcripts, for looking at the screen without a shell: examples/render.rs and the kernel's feature `home-test`.
 
 use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
-use luneo_beam_home::{Block, Icon, Ink, Item, Line, Page, Part, Picture, Place, Row, Span, Transcript};
+use luneo_beam_home::{Block, Cell, Cells, Icon, Ink, Item, Letters, Line, Page, Part, Picture, Place, Row, Span, Transcript};
 
-pub const NAMES: [&str; 7] = ["files", "guest", "states", "fresh", "machine", "editor", "long"];
+pub const NAMES: [&str; 9] = ["files", "guest", "states", "fresh", "machine", "editor", "long", "pc", "c64"];
 
 pub fn transcript(name: &str) -> Transcript {
     let mut t = Transcript { folder: "~".into(), version: 1, ..Transcript::default() };
@@ -86,12 +86,68 @@ pub fn transcript(name: &str) -> Transcript {
             ];
             t.focus = Some(Place { block: 1, part: 0, choice: 0 });
         }
+        "pc" => {
+            t.blocks = vec![block("telnet bbs.example", vec![Part::Cells(Arc::new(pc()))])];
+            t.focus = Some(Place { block: 0, part: 0, choice: 0 });
+        }
+        "c64" => {
+            t.blocks = vec![block("telnet c64.example", vec![Part::Cells(Arc::new(c64()))]), block("echo that was it", vec![Part::Text(vec![line("that was it")])])];
+        }
         _ => {
             t.blocks = (0..40).map(|i| block(&format!("cat {i}.txt"), vec![Part::Text((0..1 + i % 5).map(|n| line(&format!("{i}.{n}  The quick brown fox jumps over the lazy dog"))).collect())])).collect();
             (t.typing, t.cursor) = ("echo ready".into(), 4);
         }
     }
     t
+}
+
+/// A board of the nineties, with every letter of the PC.
+fn pc() -> Cells {
+    let colours = vec![0, 0xAA0000, 0x00AA00, 0xAA5500, 0x0000AA, 0xAA00AA, 0x00AAAA, 0xAAAAAA, 0x555555, 0xFF5555, 0x55FF55, 0xFFFF55, 0x5555FF, 0xFF55FF, 0x55FFFF, 0xFFFFFF];
+    let mut c = Cells { columns: 80, rows: 25, colours, cursor: Some((23, 17)), open: true, ..Cells::default() };
+    c.cells = vec![Cell { letter: ' ', ink: 7, paper: 0, underline: false, blink: false }; 2000];
+    c.status = vec![vec![span(Ink::Normal, "bbs.example"), span(Ink::Dim, "  2:41   Ctrl+] leaves")]];
+    let mut put = |row: usize, column: usize, ink: u8, paper: u8, text: &str| for (i, letter) in text.chars().enumerate() {
+        c.cells[row * 80 + column + i] = Cell { letter, ink, paper, underline: text.starts_with("Under"), blink: text.starts_with("New") };
+    };
+    for column in 0..80 {
+        put(0, column, 4, 1 + (column / 10) as u8 % 6, ["█", "▓", "▒", "░", " "][column % 10 / 2]);
+    }
+    put(2, 4, 14, 4, "╔══════════════╦═══════════════╗");
+    put(3, 4, 14, 4, "║ Lighthouse   ║  0 1 2 3 4 5  ║");
+    put(4, 4, 14, 4, "╠══════════════╬═══════════════╣");
+    put(5, 4, 14, 4, "║ ▄▀▄ ▐█▌ ▀▄▀  ║ ■ ≡ ≈ ± √ ∞ π ║");
+    put(6, 4, 14, 4, "╚══════════════╩═══════════════╝");
+    for (i, text) in ["┌─┬─┐ ╒═╤═╕ ╓─╥─╖ ╭───╮", "│ │ │ │ │ │ ║ ║ ║ │ ▲ │", "├─┼─┤ ╞═╪═╡ ╟─╫─╢ │◄♦►│", "└─┴─┘ ╘═╧═╛ ╙─╨─╜ ╰───╯"].into_iter().enumerate() {
+        put(2 + i, 44, 10 + i as u8, 0, text);
+    }
+    put(8, 4, 15, 0, "The quick brown fox jumps over the lazy dog. 0123456789 !\"#$%&'()*+,-./:;?");
+    put(9, 4, 7, 0, "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈");
+    put(10, 4, 7, 0, "°∙·√ⁿ²■☺☻♥♦♣♠•◘○◙♂♀♪♫☼►◄↕‼¶§▬↨↑↓→←∟↔▲▼⌂ ⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏");
+    put(12, 4, 11, 0, "Underlined");
+    put(12, 20, 9, 0, "New messages: 3");
+    for ink in 0..16 {
+        put(14, 4 + ink * 4, ink as u8, 0, "████");
+        put(15, 4 + ink * 4, 15 - ink as u8, ink as u8 % 8, " Aa ");
+    }
+    put(23, 4, 7, 0, "Your choice:");
+    c
+}
+
+fn c64() -> Cells {
+    let colours = vec![0, 0xFFFFFF, 0x9F4E44, 0x6ABFC6, 0xA057A3, 0x5CAB5E, 0x50459B, 0xC9D487, 0xA1683C, 0x6D5412, 0xCB7E75, 0x626262, 0x898989, 0x9AE29B, 0x887ECB, 0xADADAD];
+    let mut c = Cells { columns: 40, rows: 25, colours, border: 0x887ECB, letters: Letters::Petscii, ..Cells::default() };
+    c.cells = vec![Cell { letter: ' ', ink: 14, paper: 6, underline: false, blink: false }; 1000];
+    let title = "    **** COMMODORE 64 BASIC V2 ****";
+    for (i, l) in title.bytes().enumerate() {
+        c.cells[40 + i].letter = if l >= b'@' { l - b'@' } else { l } as char;
+    }
+    // Both sets, and the reversed ones.
+    for n in 0..512usize {
+        let (row, column) = (4 + n / 32, 4 + n % 32);
+        c.cells[row * 40 + column] = Cell { letter: char::from_u32(n as u32).unwrap_or(' '), ink: if n < 256 { 14 } else { 7 }, ..c.cells[0] };
+    }
+    c
 }
 
 fn block(typed: &str, parts: Vec<Part>) -> Block {

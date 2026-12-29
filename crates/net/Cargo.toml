@@ -9,7 +9,9 @@ repository.workspace = true
 [dependencies]
 getrandom = "0.4"
 luneo-beam-home = { path = "../beam" }
+luneo-beam-remote = { path = "../remote" }
 smoltcp = { version = "0.14", default-features = false, features = ["alloc", "medium-ethernet", "proto-ipv4", "socket-raw", "socket-tcp", "socket-udp"] }
 
 [dev-dependencies]
 smoltcp = { version = "0.14", default-features = false, features = ["auto-icmp-echo-reply"] }
+sunset = { git = "https://github.com/mkj/sunset", rev = "bf8dd1f", features = ["std"] }

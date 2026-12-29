@@ -8,11 +8,13 @@ mod answers;
 mod calc;
 mod commands;
 mod complete;
+mod dns;
 mod edit;
 mod expand;
 mod filters;
 mod history;
 mod keys;
+mod net;
 mod page;
 mod parse;
 mod path;
@@ -450,6 +452,8 @@ impl Shell {
         if self.job.is_none() && self.tidy.is_none() && let Some(next) = self.waiting.pop_front() {
             self.start(next);
         }
+        let hung = self.port.borrow().hung.take();
+        hung.into_iter().for_each(|line| world.net().close(line));
         self.keep(context);
         self.look(context);
         self.answers.refresh(world);

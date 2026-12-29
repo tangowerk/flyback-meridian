@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 extern crate alloc;
 
+mod caller;
 mod files;
 mod keys;
 mod line;
@@ -22,7 +23,9 @@ use store::Store;
 use terminal::Decoder;
 use view::View;
 
-pub use store::{FOLDER, HOST};
+pub use caller::{Caller, State};
+pub use keys::print;
+pub use store::{FOLDER, SECRETS};
 
 /// The usual one for SSH.
 pub const PORT: u16 = 22;
@@ -82,6 +85,11 @@ pub struct Remote {
 }
 
 impl Remote {
+    /// The secret half of the key this device shows others.
+    pub fn login(&self) -> Option<[u8; 32]> {
+        self.store.login
+    }
+
     /// Letters in a line and lines of the terminal, if there is one.
     pub fn size(&self) -> Option<(usize, usize)> {
         let t = self.terminal.as_ref()?;

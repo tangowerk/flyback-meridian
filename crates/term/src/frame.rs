@@ -1,6 +1,6 @@
 //! What lies where on the screen, and how a line of it is drawn.
 
-use crate::{GROUND, font::Font, icons::Art};
+use crate::{GROUND, cells::{self, Drawn}, font::Font, icons::Art};
 use alloc::{sync::Arc, vec::Vec};
 use luneo_beam_home::{Picture, Place};
 
@@ -13,6 +13,8 @@ pub enum Kind {
     Art { art: &'static Art, across: usize },
     /// One of the frame's pictures.
     Picture(usize),
+    /// A row of a screen of cells, from the frame's `cells`.
+    Cells { start: usize, len: usize },
 }
 
 #[derive(Clone, Copy)]
@@ -55,13 +57,15 @@ pub struct Grid {
     pub y: i32,
     pub cell: i32,
     pub pitch: i32,
+    /// The first one in sight.
+    pub first: usize,
     pub rows: usize,
 }
 
 impl Grid {
     fn at(&self, x: i32, y: i32) -> Option<(usize, usize)> {
         let row = usize::try_from((y - self.y).div_euclid(self.pitch.max(1))).ok()?;
-        (row < self.rows).then(|| (row, ((x - self.x) / self.cell.max(1)).max(0) as usize))
+        (row < self.rows).then(|| (self.first + row, ((x - self.x) / self.cell.max(1)).max(0) as usize))
     }
 }
 
@@ -89,6 +93,9 @@ pub struct Hit {
 pub struct Frame {
     pub elements: Vec<Element>,
     pub letters: Vec<u8>,
+    pub cells: Vec<Drawn>,
+    /// Some of them blink.
+    pub blinks: bool,
     /// With a number that no other content has.
     pub pictures: Vec<(Option<Arc<Picture>>, u64)>,
     pub spots: Vec<Spot>,
@@ -107,6 +114,8 @@ impl Frame {
     pub fn clear(&mut self) {
         self.elements.clear();
         self.letters.clear();
+        self.cells.clear();
+        self.blinks = false;
         self.pictures.clear();
         self.spots.clear();
         self.busy.clear();
@@ -125,6 +134,7 @@ impl Frame {
             Kind::Fill => place,
             Kind::Letters { start, len } => self.letters[start..start + len].iter().fold(mix(place, 1), |h, &l| mix(h, l as u64)),
             Kind::Art { art, across } => mix(mix(place, 2 + across as u64), art.rows.as_ptr() as u64),
+            Kind::Cells { start, len } => self.cells[start..start + len].iter().fold(mix(mix(place, 4), e.height as u64), |h, c| c.key(h)),
             Kind::Picture(n) => mix(mix(mix(place, 3), e.height as u64), self.pictures[n].1),
         }
     }
@@ -155,6 +165,7 @@ impl Frame {
                     fill(line, e.x + (x * across) as i32, across as i32, e.colour);
                 }
             }
+            Kind::Cells { start, len } => cells::draw(&self.cells[start..start + len], e.x, e.width as usize / len.max(1), e.height as usize, row, line),
             Kind::Picture(n) => match &self.pictures[n].0 {
                 Some(picture) => scale(picture, (e.width as usize, e.height as usize), row, e.x, line),
                 None => fill(line, e.x, e.width, e.colour),
@@ -171,7 +182,7 @@ impl Frame {
     }
 }
 
-fn fill(line: &mut [u32], x: i32, width: i32, colour: u32) {
+pub fn fill(line: &mut [u32], x: i32, width: i32, colour: u32) {
     let end = |x: i32| (x.max(0) as usize).min(line.len());
     let (from, to) = (end(x), end(x + width));
     if from < to {
