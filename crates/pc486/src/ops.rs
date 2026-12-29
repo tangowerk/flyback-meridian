@@ -315,7 +315,7 @@ ops! {
     fn div[S: u8, M: u8](c, o) {
         let d = c.read::<S, M>(o)? as u64;
         let n = c.wide::<S>();
-        if d == 0 || n / d >> bits(S) != 0 {
+        if d == 0 || (n / d) >> bits(S) != 0 {
             return c.fail(0, None);
         }
         c.set_wide::<S>((n / d) as u32, (n % d) as u32);
@@ -544,12 +544,12 @@ ops! {
     fn aam[](c, o) {
         if o.imm == 0 { return c.fail(0, None); }
         let al = c.reg::<0>(0);
-        c.set_reg::<1>(0, (al / o.imm) << 8 | al % o.imm);
+        c.set_reg::<1>(0, ((al / o.imm) << 8) | (al % o.imm));
         c.flags.logic(signed::<0>(al % o.imm));
         Some(())
     }
     fn aad[](c, o) {
-        let al = c.reg::<0>(0) + c.reg::<0>(4) * o.imm & 0xFF;
+        let al = (c.reg::<0>(0) + c.reg::<0>(4) * o.imm) & 0xFF;
         c.set_reg::<1>(0, al);
         c.flags.logic(signed::<0>(al));
         Some(())

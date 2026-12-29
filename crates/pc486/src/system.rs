@@ -20,7 +20,7 @@ impl<B: Bus> Cpu<B> {
         let task = self.task;
         if self.task_is_wide && !task.is_null() && task.limit >= 0x67 {
             let map = self.system_load::<1>(task.base + 0x66)? + port as u32 / 8;
-            if map + 1 <= task.limit {
+            if map < task.limit {
                 let bits = self.system_load::<1>(task.base + map)? >> (port & 7);
                 if bits & ((1 << (1 << size)) - 1) == 0 {
                     return Some(());
@@ -307,6 +307,7 @@ impl<B: Bus> Cpu<B> {
         if self.deliver(vector, None, true).is_none() && !self.switched {
             self.eip = old;
         }
+        self.quiet = self.fault.is_none();
         None
     }
 

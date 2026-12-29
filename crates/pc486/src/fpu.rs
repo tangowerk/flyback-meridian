@@ -361,7 +361,7 @@ impl Fpu {
                     Quotient::Later => self.status = self.status & !(C0 | C1 | C3) | C2,
                     Quotient::Bits(q) => {
                         let q = q as u16;
-                        self.status = self.status & !(C0 | C1 | C3) | (q & 1) * C1 | (q >> 1 & 1) * C3 | (q >> 2) * C0;
+                        self.status = self.status & !(C0 | C1 | C3) | ((q & 1) * C1) | ((q >> 1 & 1) * C3) | ((q >> 2) * C0);
                     }
                 }
             }

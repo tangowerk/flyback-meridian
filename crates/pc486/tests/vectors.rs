@@ -68,7 +68,7 @@ fn state(b: &[u8]) -> State {
                     }
                 }
             }
-            b"RAM " => s.memory = b[4..].chunks_exact(5).map(|e| (u32_at(e, 0) & 0xFF_FFFF, e[4])).collect(),
+            b"RAM " => s.memory = b[4..].as_chunks::<5>().0.iter().map(|e| (u32_at(e, 0) & 0xFF_FFFF, e[4])).collect(),
             _ => {}
         }
     }
@@ -141,7 +141,7 @@ fn open(bytes: &[u8], cl: u32) -> u32 {
         0xD0 | 0xD1 => shift(1, 8),
         0xD2 => shift(cl, 8),
         0xD3 => shift(cl, word),
-        0xF6 | 0xF7 => [AF, AF, 0, 0, SF | ZF | AF | PF, SF | ZF | AF | PF, !0 & 0x8D5, 0x8D5][group as usize],
+        0xF6 | 0xF7 => [AF, AF, 0, 0, SF | ZF | AF | PF, SF | ZF | AF | PF, 0x8D5, 0x8D5][group as usize],
         0x0F => match b[1] {
             0xA3 | 0xAB | 0xB3 | 0xBB | 0xBA => OF | SF | AF | PF,
             0xAF => SF | ZF | AF | PF,

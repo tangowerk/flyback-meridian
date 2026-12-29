@@ -92,7 +92,7 @@ pub fn shift<const O: u8, const S: u8>(f: &mut Flags, a: u32, n: u32) -> u32 {
                 return a;
             }
             let k = if O == 2 { n } else { size + 1 - n };
-            let wide = (wide << k | wide >> (size + 1 - k)) & (1 << (size + 1)) - 1;
+            let wide = (wide << k | wide >> (size + 1 - k)) & ((1 << (size + 1)) - 1);
             let r = cut::<S>(wide as u32);
             f.carry = (wide >> size) as u32;
             f.overflow = if O == 2 { top::<S>(r) ^ f.carry } else { top::<S>(r) ^ top::<S>(r << 1) } << 31;

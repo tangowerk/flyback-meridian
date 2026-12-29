@@ -261,7 +261,7 @@ impl<B: Bus> Cpu<B> {
 
     /// Code was decoded in this page: every write to it has to be seen from now on.
     pub(crate) fn forget_writes(&mut self, page: u32) {
-        for e in self.tlb.chunks_exact_mut(WRITE).skip(1).step_by(2).flatten() {
+        for e in self.tlb.as_chunks_mut::<WRITE>().0.iter_mut().skip(1).step_by(2).flatten() {
             if e.page != 1 && e.page.wrapping_add(e.to) >> 12 == page {
                 *e = Entry::NONE;
             }

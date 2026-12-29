@@ -44,7 +44,7 @@ impl Flags {
     }
 
     pub fn parity(&self) -> bool {
-        (self.result as u8).count_ones() + self.twist & 1 == 0
+        ((self.result as u8).count_ones() + self.twist) & 1 == 0
     }
 
     pub fn over(&self) -> bool {
@@ -84,7 +84,7 @@ impl Flags {
         self.overflow = value << 20 & 1 << 31;
         self.result = (value & ZF == 0) as u32;
         self.twist = 0;
-        self.twist = (self.sign() != (value & SF != 0)) as u32 * (1 << 31) | (self.parity() != (value & PF != 0)) as u32;
+        self.twist = ((self.sign() != (value & SF != 0)) as u32 * (1 << 31)) | (self.parity() != (value & PF != 0)) as u32;
     }
 
     pub fn has(&self, flag: u32) -> bool {

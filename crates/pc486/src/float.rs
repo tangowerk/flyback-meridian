@@ -538,7 +538,7 @@ impl Math {
         Float::new(minus, (exp - bias + BIAS) as u16, mant | TOP)
     }
 
-    fn to_small(&mut self, a: Float, room: Room, places: u32, last: u64) -> u64 {
+    fn packed(&mut self, a: Float, room: Room, places: u32, last: u64) -> u64 {
         let sign = (a.minus() as u64) << 63;
         let (exp, mant) = match a.kind() {
             Kind::Zero => (0, 0),
@@ -563,11 +563,11 @@ impl Math {
     }
 
     pub fn to_f64(&mut self, a: Float) -> u64 {
-        self.to_small(a, Room::F64, 52, 0x7FF)
+        self.packed(a, Room::F64, 52, 0x7FF)
     }
 
     pub fn to_f32(&mut self, a: Float) -> u32 {
-        let v = self.to_small(a, Room::F32, 23, 0xFF);
+        let v = self.packed(a, Room::F32, 23, 0xFF);
         (v >> 32) as u32 & 1 << 31 | v as u32
     }
 
@@ -662,10 +662,10 @@ impl Math {
         }
         let (mut n, mut low) = (n.unsigned_abs(), 0);
         for i in 0..16 {
-            low |= n % 10 << (4 * i);
+            low |= (n % 10) << (4 * i);
             n /= 10;
         }
-        (low, (n % 10 | n / 10 << 4) as u16 | a.head & 0x8000)
+        (low, ((n % 10) | ((n / 10) << 4)) as u16 | a.head & 0x8000)
     }
 }
 

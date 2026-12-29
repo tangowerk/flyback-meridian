@@ -60,20 +60,23 @@ pub(crate) struct Fault {
 /// EAX, ECX, EDX, EBX, ESP, EBP, ESI, EDI.
 pub const ESP: usize = 4;
 
+/// In this order: what is used all the time is near the beginning, where one instruction reaches it.
 #[derive(Clone)]
+#[repr(C)]
 pub struct Cpu<B: Bus> {
+    pub(crate) seg: [Segment; 8],
     /// The eight registers; number 8 is always 0, for addresses without a base or index.
     pub r: [u32; 16],
     /// Of the block that runs.
     pub eip: u32,
     flags: flags::Flags,
-    pub(crate) seg: [Segment; 8],
     /// Which part of ESP counts.
     stack: u32,
     /// Where the entries of the current privilege begin.
     user: usize,
     cpl: u8,
-    tlb: [Entry; memory::ENTRIES],
+    /// All memory that the [`Map`] of the bus points into: RAM, ROM, that of the graphics card.
+    pub mem: Vec<u8>,
     /// Instructions so far. The only clock.
     pub count: u64,
     until: u64,
@@ -91,6 +94,8 @@ pub struct Cpu<B: Bus> {
     back: u32,
     /// A task was changed: a fault from then on belongs to the new one, which hasn't begun.
     switched: bool,
+    /// No single step after this instruction.
+    quiet: bool,
     pub cr0: u32,
     pub cr2: u32,
     pub cr3: u32,
@@ -107,8 +112,7 @@ pub struct Cpu<B: Bus> {
     /// The coprocessor asks for an interrupt (13 of a PC): whoever answers it takes this back.
     pub fpu_error: bool,
     pub(crate) blocks: Blocks<B>,
-    /// All memory that the [`Map`] of the bus points into: RAM, ROM, that of the graphics card.
-    pub mem: Vec<u8>,
+    tlb: [Entry; memory::ENTRIES],
     pub bus: B,
 }
 
@@ -143,6 +147,7 @@ impl<B: Bus> Cpu<B> {
             fault: None,
             back: 0,
             switched: false,
+            quiet: false,
             cr0: 0,
             cr2: 0,
             cr3: 0,
@@ -249,7 +254,8 @@ impl<B: Bus> Cpu<B> {
                 if self.fault.is_some() {
                     return self.trouble();
                 }
-                if trap && !self.away {
+                // An INT has taken the flag away before it could trap.
+                if !core::mem::take(&mut self.quiet) && trap {
                     self.debug_trap();
                 }
                 return;
@@ -279,6 +285,7 @@ impl<B: Bus> Cpu<B> {
 
     fn debug_trap(&mut self) {
         self.dr[6] |= 1 << 14;
+        self.halted = false;
         self.interrupt(1, None, false);
     }
 
