@@ -400,6 +400,9 @@ enum Reply {
     Crashed,
 }
 
+/// So many bytes of a buffer are made in one turn.
+const ZEROED: usize = 1 << 20;
+
 /// What the game is loaded from.
 struct Files {
     system: System,
@@ -2062,6 +2065,7 @@ impl Play {
             self.parked.iter_mut().for_each(|p| p.sunk = false);
         }
         shelf.careful = self.runs() && !self.frozen;
+        crate::sd::be_careful(shelf.careful);
         // First, so that nothing below meets a machine that has just crashed.
         if let Some(why) = cores::take_failure()
             && let Some(event) = self.guest_crashed(why, audio)
@@ -3083,7 +3087,14 @@ impl Files {
         }
         let Some(load) = self.loads.last_mut() else { return Ok(true) };
         if self.data.len() != load.len() {
-            self.data = vec![0; load.len()];
+            if self.data.is_empty() {
+                self.data.reserve_exact(load.len());
+            }
+            // All of a hard disk at once takes longer than a turn may.
+            self.data.resize(load.len().min(self.data.len() + ZEROED), 0);
+            if self.data.len() != load.len() {
+                return Ok(false);
+            }
         }
         match shelf.load(load, &mut self.data) {
             Ok(false) => return Ok(false),

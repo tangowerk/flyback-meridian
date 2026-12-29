@@ -48,6 +48,9 @@ impl Writer {
             self.write(Vec::new()).await?;
         }
         if self.path != self.to {
+            // A disk stores in an order of its own: the new name mustn't be there before what it names.
+            let p = self.path.clone();
+            self.ctx.world(move |w| w.settle(&p)).await?;
             let (from, to) = (self.path.clone(), self.to.clone());
             self.ctx.world(move |w| w.replace(&from, &to)).await?;
         }

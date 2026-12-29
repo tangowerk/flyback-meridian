@@ -624,7 +624,7 @@ fn a_card_started_again() {
             for _ in 0..steps {
                 done = done || ask(&mut files).is_ready();
             }
-            files.renew(image.card.clone());
+            files.renew(image.card.clone(), true);
             if !done {
                 wait(&image.card, || ask(&mut files)).unwrap();
             }
@@ -635,6 +635,119 @@ fn a_card_started_again() {
         if steps > 60 {
             break;
         }
+    }
+}
+
+/// Large pieces wait for their folder: whenever the power goes the file is as long as it was at some time, right to its end, and nothing else has
+/// changed. Small ones wait for nobody, and what is asked for is there.
+#[test]
+fn large_pieces_wait_for_their_folder() {
+    for (i, kinds) in KINDS.into_iter().enumerate() {
+        let image = Image::new("lazy", kinds);
+        image.card.lazy.set(16 << 10);
+        image.card.most.set(64);
+        let (slow, card, f) = (image.copy("slow"), &image.card, &mut image.files());
+        let data = Random(i as u32 + 1).data(1_300_000);
+        wait(card, || f.write("/other", 0, &data[..70_000])).unwrap();
+        wait(card, || f.write("/big", 0, &data[..100])).unwrap();
+        let first = card.writes.take();
+        first.iter().for_each(|(b, d)| slow.card.file.write_all_at(d, (b - START) as u64 * 512).unwrap());
+        // Where each piece ends: that is how long it may be.
+        let (mut ends, mut at) = (vec![100], 100);
+        let mut random = Random(9);
+        while at < data.len() {
+            let len = [32 << 10, 16 << 10, 65_000, 20_001][random.below(4)].min(data.len() - at);
+            wait(card, || f.write("/big", at as u64, &data[at..at + len])).unwrap();
+            at += len;
+            ends.push(at);
+            if random.below(9) == 0 {
+                // Somebody wants it all.
+                assert_eq!(wait(card, || f.find("/big")).unwrap().entry.size, at as u64);
+                assert!(!f.is_behind());
+                assert!(look(card).unwrap().0["/big"].as_deref() == Some(&data[..at]));
+            }
+        }
+        wait(card, || f.settle()).unwrap();
+        assert!(!f.is_behind() && look(card).unwrap().0["/big"].as_deref() == Some(&data[..]));
+        let (mut commands, mut now) = (0, 0);
+        for (n, (block, d)) in card.writes.take().iter().enumerate() {
+            slow.card.file.write_all_at(d, (block - START) as u64 * 512).unwrap();
+            commands += 1;
+            if n % 11 != 0 && *block > START + 600 {
+                continue;
+            }
+            let (tree, _) = look(&slow.card).unwrap();
+            let there = tree["/big"].as_deref().unwrap();
+            assert!(ends.contains(&there.len()) && there.len() >= now && data.starts_with(there) && tree["/other"].as_deref() == Some(&data[..70_000]) && tree.len() == 2, "{kinds:?}, block {n}: {}", there.len());
+            now = there.len();
+        }
+        assert!(commands > 2000);
+        // A small one at once.
+        wait(card, || f.write("/big", data.len() as u64, b"end")).unwrap();
+        assert!(!f.is_behind() && look(card).unwrap().0["/big"].as_ref().unwrap().ends_with(b"end"));
+        assert_eq!(look(card).unwrap().1, 0);
+    }
+}
+
+/// The card is started anew in the middle of that, wherever: whoever writes goes on. If it is another one, or somebody has changed it, nothing goes there.
+#[test]
+fn what_waits_for_its_folder_outlives_a_start() {
+    let data = Random(3).data(500_000);
+    let mut renewed = 0;
+    for steps in 0..220 {
+        let image = Image::new("lazy-again", KINDS[steps % 2]);
+        image.card.lazy.set(16 << 10);
+        image.card.most.set(64);
+        let (card, f) = (&image.card, &mut image.files());
+        wait(card, || f.write("/big", 0, &data[..100])).unwrap();
+        let (mut at, mut left) = (100, steps);
+        while at < data.len() + 1 {
+            let piece = &data[at.min(data.len())..(at + 60_000).min(data.len())];
+            loop {
+                let done = if piece.is_empty() { f.settle() } else { f.write("/big", at as u64, piece) };
+                match done {
+                    Poll::Ready(done) => break done.unwrap(),
+                    Poll::Pending if left == 0 => {
+                        renewed += f.is_behind() as u32;
+                        f.renew(card.clone(), true);
+                        left = usize::MAX;
+                    }
+                    Poll::Pending => left -= 1,
+                }
+            }
+            at += piece.len().max(1);
+        }
+        let (tree, lost) = look(card).unwrap();
+        assert!(tree["/big"].as_deref() == Some(&data[..]) && tree.len() == 1, "{steps}");
+        assert_eq!(lost, 0, "{steps}");
+        wait(card, || f.room()).unwrap();
+        wait(card, || f.tidy()).unwrap();
+        assert!(image.fsck().is_empty(), "{steps}");
+    }
+    assert!(renewed > 100, "{renewed}");
+
+    for how in 0..4 {
+        let image = Image::new("lazy-other", KINDS[0]);
+        image.card.lazy.set(16 << 10);
+        let (card, f) = (&image.card, &mut image.files());
+        wait(card, || f.write("/big", 0, &data[..100])).unwrap();
+        wait(card, || f.write("/big", 100, &data[100..60_000])).unwrap();
+        assert!(f.is_behind());
+        // Somebody else, who knows nothing of it.
+        let other = &mut image.files();
+        match how {
+            0 => wait(card, || other.write("/new", 0, &data[..40_000])).unwrap(),
+            1 => wait(card, || other.write("/big", 0, &data[..200])).unwrap(),
+            2 => wait(card, || other.remove("/big")).unwrap(),
+            _ => {}
+        }
+        let before = look(card).unwrap().0;
+        f.renew(card.clone(), how < 3);
+        let done = wait(card, || f.write("/big", 60_000, &data[60_000..90_000]));
+        assert!(done.is_err(), "{how}: {done:?}");
+        assert!(look(card).unwrap().0 == before && !f.is_behind(), "{how}");
+        wait(card, || f.write("/more", 0, b"x")).unwrap();
+        assert_eq!(look(card).unwrap().1, 0);
     }
 }
 
@@ -655,7 +768,7 @@ fn a_file_makes_way_for_another() {
         let now = tree["/a.sh"].as_ref().unwrap();
         assert!(*now == new || *now == old && tree["/a.sh.new"].as_ref() == Some(&new), "{steps}");
         // The card is started again.
-        files.renew(image.card.clone());
+        files.renew(image.card.clone(), true);
         if !done {
             wait(&image.card, || files.replace("/a.sh.new", "/a.sh")).unwrap();
         }
@@ -778,7 +891,7 @@ fn a_place_is_lost_in_time() {
             }
             assert_eq!(place.get(), block, "{kinds:?} {i}");
             if i % 2 == 1 {
-                f.renew(card.clone());
+                f.renew(card.clone(), false);
             }
             // It is said before the block gets something else, and before the table on the card says so.
             card.writes.take();

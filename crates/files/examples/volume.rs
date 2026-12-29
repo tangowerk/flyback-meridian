@@ -35,7 +35,7 @@ impl Device for Image {
     fn reads(&self) -> usize {
         64
     }
-    fn is_lazy(&self) -> bool {
+    fn is_lazy(&self, _: usize) -> bool {
         true
     }
 }

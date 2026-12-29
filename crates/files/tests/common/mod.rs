@@ -30,13 +30,15 @@ pub struct Card {
     pub most: Rc<Cell<usize>>,
     /// The first block of the partition may be written, too.
     pub first: bool,
+    /// From how many bytes on a piece may wait for its folder.
+    pub lazy: Rc<Cell<usize>>,
     /// Commands for reading and for writing.
     pub commands: Rc<Cell<(u32, u32)>>,
 }
 
 impl Card {
     pub fn new(file: Rc<File>, most: usize) -> Self {
-        Self { file, writes: Rc::default(), touched: Rc::default(), stores: Rc::default(), hurried: Rc::default(), most: Rc::new(Cell::new(most)), first: false, commands: Rc::default() }
+        Self { file, writes: Rc::default(), touched: Rc::default(), stores: Rc::default(), hurried: Rc::default(), most: Rc::new(Cell::new(most)), first: false, lazy: Rc::new(Cell::new(usize::MAX)), commands: Rc::default() }
     }
 
     pub fn hurry(&self) {
@@ -95,6 +97,9 @@ impl luneo_beam_files::Device for Card {
         self.commands.set((reads, writes + 1));
         self.stores.set(3);
         Ok(())
+    }
+    fn is_lazy(&self, len: usize) -> bool {
+        len >= self.lazy.get()
     }
     fn reads(&self) -> usize {
         self.most.get()

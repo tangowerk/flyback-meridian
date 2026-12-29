@@ -364,7 +364,10 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         for line in sticks.take_log() {
             println!("usb: {line}");
         }
-        usb_longest = usb_longest.max(time::micros() - before);
+        let took = time::micros() - before;
+        usb_longest = usb_longest.max(took);
+        #[cfg(feature = "test-keys")]
+        crate::world::PARTS[4].fetch_max(took, core::sync::atomic::Ordering::Relaxed);
         uart::poll();
         loader.poll();
     }
