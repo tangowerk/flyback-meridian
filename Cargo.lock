@@ -505,6 +505,7 @@ dependencies = [
  "badline-core",
  "luneo-beam-a500",
  "luneo-beam-home",
+ "luneo-beam-pc",
  "luneo-beam-pictures",
  "luneo-beam-proto",
  "luneo-beam-ringlet",

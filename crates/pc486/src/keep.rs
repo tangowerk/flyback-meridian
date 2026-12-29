@@ -17,8 +17,9 @@ pub struct Keeper<'a> {
 }
 
 impl<'a> Keeper<'a> {
-    pub fn writer() -> Keeper<'static> {
-        Keeper { way: Way::Out(Vec::new()), bad: false }
+    /// Goes on behind what is in it.
+    pub fn writer(out: Vec<u8>) -> Keeper<'static> {
+        Keeper { way: Way::Out(out), bad: false }
     }
 
     pub fn reader(bytes: &'a [u8]) -> Self {
@@ -55,9 +56,12 @@ impl<'a> Keeper<'a> {
         }
     }
 
-    /// Plain memory in whole pages of 4 KB; most of it is often empty.
+    /// Plain memory in whole pages of 4 KB; most of it is often empty. A writer's `Vec` grows only once: there may be no room for more.
     pub fn memory(&mut self, memory: &mut [u8]) {
         let is_empty = |page: &[u8]| page.as_chunks::<16>().0.iter().all(|b| u128::from_le_bytes(*b) == 0);
+        if let Way::Out(out) = &mut self.way {
+            out.reserve_exact(memory.len().div_ceil(8 << 12) + memory.chunks(0x1000).filter(|p| !is_empty(p)).count() * 0x1000);
+        }
         for pages in memory.chunks_mut(8 << 12) {
             let mut used = [pages.chunks(0x1000).enumerate().fold(0, |all, (i, p)| all | (!is_empty(p) as u8) << i)];
             self.bytes(&mut used);
@@ -69,6 +73,21 @@ impl<'a> Keeper<'a> {
                 }
             }
         }
+    }
+
+    /// Whether exactly this much memory is what is left, and all before was good.
+    pub fn is_memory(&self, size: usize) -> bool {
+        let Way::In(mut rest) = self.way else { return false };
+        for n in 0..size.div_ceil(8 << 12) {
+            let pages = (size - n * (8 << 12)).div_ceil(0x1000).min(8);
+            let Some((used, more)) = rest.split_first() else { return false };
+            let Some(more) = more.get(used.count_ones() as usize * 0x1000..) else { return false };
+            if (*used as u32) >> pages != 0 {
+                return false;
+            }
+            rest = more;
+        }
+        !self.bad && rest.is_empty() && size.is_multiple_of(0x1000)
     }
 
     /// How many there are of something, each at least a byte.

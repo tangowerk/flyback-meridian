@@ -98,6 +98,10 @@ impl Vga {
         }
     }
 
+    pub fn border(&self) -> u32 {
+        self.picture.colours[self.attr[0x11] as usize]
+    }
+
     pub fn begin_picture(&mut self) {
         let step = {
             let every = (self.crtc[9] as u32 & 31) + 1;

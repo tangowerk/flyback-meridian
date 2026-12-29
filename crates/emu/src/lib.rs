@@ -48,8 +48,10 @@ pub mod answer;
 mod c64;
 mod crew;
 pub mod drives;
+mod hard;
 mod input;
 mod inside;
+mod pc;
 mod player;
 #[cfg(feature = "probe")]
 mod probe;
@@ -63,7 +65,7 @@ use alloc::{boxed::Box, string::String, vec::Vec};
 use core::fmt;
 use core::ops::{Deref, DerefMut};
 
-pub use amiga::journal::note as journal_note;
+pub use hard::journal::note as journal_note;
 pub use luneo_beam_systems::has_ending;
 
 pub use luneo_beam_systems::{DRIVE_SOUND, DRIVE_SOUND_STANDARD, DRIVE_SOUNDS, DRIVES, Drives, drive_sound, OPTIONS, app_of};
@@ -280,6 +282,7 @@ fn core(system: System) -> Core {
     match system {
         System::C64 => Core { load: |game, roms, changes| Ok(Box::new(c64::C64::load(game, roms, changes)?)), changes_in: c64::changes_in, blank: c64::blank_disk },
         System::Amiga => Core { load: |game, roms, changes| Ok(Box::new(amiga::Amiga::load(game, roms, changes)?)), changes_in: amiga::changes_in, blank: |name| Some(amiga::blank::blank_disk(name)) },
+        System::Pc => Core { load: |game, _, _| Ok(Box::new(pc::Pc::load(game)?)), changes_in: |_| None, blank: |_| None },
         System::Ringlet => Core { load: |_, _, changes| Ok(Box::new(ringlet::Ringlet::load(changes)?)), changes_in: ringlet::changes_in, blank: |_| None },
         System::Player => Core { load: |game, _, _| Ok(Box::new(player::Player::load(game)?)), changes_in: |_| None, blank: |_| None },
         System::Viewer => Core { load: |game, _, _| Ok(Box::new(viewer::Viewer::load(game)?)), changes_in: |_| None, blank: |_| None },

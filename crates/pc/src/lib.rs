@@ -76,10 +76,19 @@ pub struct Pc {
 
 impl Pc {
     pub fn new(config: &Config) -> Self {
-        let size = (config.memory_mb.clamp(1, 64) as usize) << 20;
         // RAM; the row of mode 13h lies in it, where programs see it. Then the planes and the ROMs as nobody can change them: the BIOS
         // takes the one of the graphics card from there.
-        let mut mem: Vec<u8> = luneo_beam_pc486::memory(size + vga::SIZE + ROMS);
+        let mem = luneo_beam_pc486::memory(Self::ram(config) + vga::SIZE + ROMS);
+        Self::with(config, mem)
+    }
+
+    fn ram(config: &Config) -> usize {
+        (config.memory_mb.clamp(1, 64) as usize) << 20
+    }
+
+    /// The memory is all zero.
+    fn with(config: &Config, mut mem: Vec<u8>) -> Self {
+        let size = Self::ram(config);
         let rom = size + vga::SIZE;
         mem[rom..rom + VGA_BIOS.len()].copy_from_slice(VGA_BIOS);
         mem[rom + ROMS - BIOS.len()..].copy_from_slice(BIOS);
@@ -87,19 +96,36 @@ impl Pc {
         Self { cpu: Cpu::new(Board::new(config, size), mem) }
     }
 
+    /// Off and on again, perhaps with another disk, in the same memory.
+    pub fn start_again(&mut self, config: &Config) {
+        let mut mem = core::mem::take(&mut self.cpu.mem);
+        mem.fill(0);
+        // Nothing the first time but a little less or more.
+        mem.resize(Self::ram(config) + vga::SIZE + ROMS, 0);
+        *self = Self::with(config, mem);
+    }
+
     /// Up to the end of the picture of the VGA that runs, which is complete then. False: the disk is needed first ([`Pc::asked`]).
     pub fn run(&mut self) -> bool {
-        let end = self.cpu.bus.vga.origin + self.cpu.bus.vga.period;
+        self.run_to(self.cpu.bus.vga.origin + self.cpu.bus.vga.period)
+    }
+
+    /// Up to this number of instructions, whatever the picture does.
+    pub fn run_to(&mut self, end: u64) -> bool {
         loop {
             self.look();
             if self.cpu.bus.disk.asked().is_some() {
                 return false;
             }
+            let vga = &mut self.cpu.bus.vga;
+            let complete = vga.origin + vga.period;
+            if self.cpu.count >= complete {
+                vga.finish(&self.cpu.mem);
+            }
             if self.cpu.count >= end {
-                self.cpu.bus.vga.finish(&self.cpu.mem);
                 return true;
             }
-            let until = self.cpu.bus.next(self.cpu.count).min(end);
+            let until = self.cpu.bus.next(self.cpu.count).min(end).min(self.cpu.bus.vga.origin + self.cpu.bus.vga.period);
             self.cpu.run(until);
         }
     }
@@ -119,28 +145,37 @@ impl Pc {
         cpu.intr = cpu.bus.interrupts.wanted();
     }
 
-    /// The whole machine but for its ROMs and the sectors of its disk.
-    pub fn save(&mut self) -> Vec<u8> {
-        let mut k = Keeper::writer();
+    /// The whole machine but for its ROMs and the sectors of its disk, behind what is in `out`.
+    pub fn save(&mut self, out: Vec<u8>) -> Vec<u8> {
+        let mut k = Keeper::writer(out);
         self.keep(&mut k);
+        let end = self.cpu.mem.len() - ROMS;
+        k.memory(&mut self.cpu.mem[..end]);
         k.written()
     }
 
+    /// All but the memory.
     fn keep(&mut self, k: &mut Keeper) {
         self.cpu.keep_state(k);
         self.cpu.bus.keep(k);
-        let end = self.cpu.mem.len() - ROMS;
-        k.memory(&mut self.cpu.mem[..end]);
     }
 
-    /// The one that was saved, if this one is of the same kind. `None`: that isn't one, or a damaged one.
-    pub fn restored(&self, state: &[u8]) -> Option<Self> {
-        let mut new = self.clone();
+    /// Goes on as the one that was saved, if this one is of the same kind. False: that isn't one, or a damaged one, and nothing has changed.
+    /// There is never a second machine: the memory of a small computer may have no room for it.
+    pub fn restore(&mut self, state: &[u8]) -> bool {
+        let kind = |b: &Board| (b.speed, b.ram, b.disk.sectors, b.has_disk);
+        let (before, end) = (kind(&self.cpu.bus), self.cpu.mem.len() - ROMS);
+        let mut old = Keeper::writer(Vec::new());
+        self.keep(&mut old);
         let mut k = Keeper::reader(state);
-        new.keep(&mut k);
-        let (old, now) = (&self.cpu.bus, &new.cpu.bus);
-        let fits = old.speed == now.speed && old.ram == now.ram && old.disk.sectors == now.disk.sectors && old.has_disk == now.has_disk && now.vga.is_possible();
-        (k.is_done() && fits).then_some(new)
+        self.keep(&mut k);
+        let fits = kind(&self.cpu.bus) == before && self.cpu.bus.vga.is_possible() && k.is_memory(end);
+        if fits {
+            k.memory(&mut self.cpu.mem[..end]);
+        } else {
+            self.keep(&mut Keeper::reader(&old.written()));
+        }
+        fits
     }
 
     /// What of the disk is needed.
@@ -163,6 +198,31 @@ impl Pc {
     /// How far it was moved, y grows downwards; buttons: 1 left, 2 right, 4 in the middle.
     pub fn mouse(&mut self, x: i32, y: i32, buttons: u8) {
         self.cpu.bus.keyboard.mouse(x, y, buttons);
+    }
+
+    /// Instructions a second.
+    pub fn rate(&self) -> u64 {
+        self.cpu.bus.speed * timer::RATE as u64
+    }
+
+    /// Of the disk.
+    pub fn sectors(&self) -> u32 {
+        self.cpu.bus.disk.sectors
+    }
+
+    /// The number of instructions at which the picture that runs is complete.
+    pub fn picture_ends(&self) -> u64 {
+        self.cpu.bus.vga.origin + self.cpu.bus.vga.period
+    }
+
+    /// How long a picture of the VGA lasts, in instructions: from the next one on.
+    pub fn set_period(&mut self, period: u64) {
+        self.cpu.bus.vga.period = period.max(1000);
+    }
+
+    /// The colour around the picture.
+    pub fn border(&self) -> u32 {
+        self.cpu.bus.vga.border()
     }
 
     /// Width and height of the last complete picture, and its pixels as 0x00RRGGBB.

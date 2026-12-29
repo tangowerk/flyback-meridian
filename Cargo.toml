@@ -22,6 +22,12 @@ opt-level = 3
 [profile.dev.package.luneo-beam-a500]
 opt-level = 3
 
+[profile.dev.package.luneo-beam-emu]
+opt-level = 2
+
+[profile.dev.package.luneo-beam-emu-check]
+opt-level = 2
+
 [profile.dev.package.luneo-beam-pc]
 opt-level = 3
 

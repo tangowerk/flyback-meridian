@@ -9,8 +9,6 @@
 
 mod disk;
 pub mod blank;
-mod hard;
-pub mod journal;
 mod keys;
 mod values;
 
@@ -19,10 +17,11 @@ use core::mem::take;
 use alloc::{boxed::Box, format, sync::Arc, string::String, vec, vec::Vec};
 
 use luneo_beam_a500::floppy::Written;
-use luneo_beam_a500::harddisk::Controller;
+use luneo_beam_a500::harddisk::{Asked, Controller};
 use luneo_beam_a500::denise::{HEIGHT, PARTS, WIDTH};
 use luneo_beam_a500::{Amiga as Core, Config, Disk as Medium, state::NOW};
 
+use crate::hard;
 use crate::input::Keys;
 use crate::drives::{Doings, kinds};
 use crate::state::{self, Reader};
@@ -60,6 +59,12 @@ const SPEED: usize = 3;
 const DRIVES: usize = 4;
 /// What there was before anything could be set.
 const FIRST: Settings = [0, 0, 1, 0, 0];
+
+/// Something that would be destroyed here isn't touched.
+fn not_usable(first: &[u8]) -> Option<&'static str> {
+    let table = first.chunks(hard::SECTOR).take(16).any(|s| s.starts_with(b"RDSK"));
+    table.then_some("has a table of partitions, only images of a single one can be used")
+}
 
 fn config(s: &Settings) -> Config {
     let (ecs, large) = (s[CHIPS] != 0, s[CHIP_MEMORY] != 0);
@@ -134,7 +139,7 @@ impl Amiga {
         let mut id = sum(game.data());
         core.board.disk.fast = settings[SPEED] != 0;
         core.board.drives[1].connected = settings[DRIVES] != 0;
-        let hard = has_ending(game.name, HARD).then(|| Box::new(hard::Image::new(game.name)));
+        let hard = has_ending(game.name, HARD).then(|| Box::new(hard::Image::new(game.name, not_usable)));
         if let Some(image) = &hard {
             core.board.hard = Some(Box::default());
             id = image.id();
@@ -263,7 +268,7 @@ impl Amiga {
     fn begin(&mut self) {
         let Some(image) = &self.hard else { return };
         self.core.board.hard = image.size.filter(|_| image.broken.is_none()).map(|size| Box::new(Controller::new(size)));
-        if image.is_formatted() {
+        if image.first().is_some_and(|first| first.starts_with(b"DOS")) {
             (0..2).for_each(|drive| self.take_out(drive));
         }
     }
@@ -300,7 +305,10 @@ impl Amiga {
         self.halfway = true;
         loop {
             if let Some(asked) = self.core.board.asked() {
-                let Some(answer) = self.hard.as_mut().and_then(|image| image.serve(&asked)) else { return false };
+                let Some(answer) = self.hard.as_mut().and_then(|image| image.serve(match &asked {
+                    Asked::Read { from, len } => hard::Asked::Read { from: *from, len: *len },
+                    Asked::Write { from, data } => hard::Asked::Write { from: *from, data },
+                })) else { return false };
                 self.core.board.answer(answer.as_deref().ok());
                 self.started = START;
             }

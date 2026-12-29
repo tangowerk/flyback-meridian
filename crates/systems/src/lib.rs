@@ -233,6 +233,28 @@ systems! {
         // All that a TV set shows, in high resolution; the lines of an interlaced picture come one half after the other.
         pictures: &[Picture { name: "AMIGA", width: 720, height: 285, clock: 3_546_895, ticks: 227 * 313 }],
     };
+    // Started from the image of its hard disk; its BIOS is in crates/pc.
+    Pc: About {
+        name: "PC",
+        title: "IBM PC 486",
+        folder: "pc",
+        app: false,
+        alone: false,
+        home: "",
+        shared: &[],
+        options: &[
+            // Many older games are as fast as the processor.
+            Choice { name: "speed", values: &["286", "386", "486", "full"], standard: 3 },
+            // Pictures a second. A TV set shows 60: with 70 the games have their right speed, and some pictures are left out.
+            Choice { name: "refresh", values: &["60", "70"], standard: 0 },
+        ],
+        endings: &[Ending { name: "IMG", disk: false, whole: false }],
+        roms: &[],
+        // Its memory of 16 MB, most of it empty, packed.
+        state_kb: 4096,
+        // It takes the modes that are there anyway: one for games, one for text.
+        pictures: &[],
+    };
     // A game of our own, crates/ringlet.
     Ringlet: About {
         name: "Ringlet",

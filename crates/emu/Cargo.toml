@@ -14,6 +14,7 @@ probe = ["luneo-beam-systems/probe"]
 badline-core = { path = "../badline-core" }
 luneo-beam-a500 = { path = "../a500" }
 luneo-beam-home = { path = "../beam" }
+luneo-beam-pc = { path = "../pc" }
 luneo-beam-pictures = { path = "../pictures" }
 luneo-beam-proto = { path = "../proto" }
 luneo-beam-ringlet = { path = "../ringlet" }

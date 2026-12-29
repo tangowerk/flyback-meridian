@@ -105,18 +105,26 @@ fn a_state_goes_the_same_way() {
         m.run(pictures / 2);
         m.press(0x04);
         m.run(pictures / 2);
-        let state = m.pc.save();
-        assert!(state.len() < 3 << 20 && state == m.pc.save());
-        let mut other = Machine { pc: switched_on().pc.restored(&state).expect("its own"), disk: m.disk.clone() };
+        let state = m.pc.save(Vec::new());
+        assert!(state.len() < 3 << 20 && state == m.pc.save(Vec::new()));
+        let mut other = Machine { disk: m.disk.clone(), ..switched_on() };
+        assert!(other.pc.restore(&state) && other.pc.save(Vec::new()) == state);
         for m in [&mut m, &mut other] {
             m.run(60);
             m.press(0x2C);
             m.run(60);
         }
         assert_eq!((m.pc.cpu.count, m.pc.cpu.r, m.pc.cpu.eip), (other.pc.cpu.count, other.pc.cpu.r, other.pc.cpu.eip), "{pictures}");
-        assert!(m.pc.save() == other.pc.save() && m.pc.picture() == other.pc.picture(), "{pictures}");
-        assert!(m.pc.restored(&state[1..]).is_none() && m.pc.restored(&state[..state.len() - 1]).is_none() && m.pc.restored(&[]).is_none());
+        let now = m.pc.save(Vec::new());
+        assert!(now == other.pc.save(Vec::new()) && m.pc.picture() == other.pc.picture(), "{pictures}");
+        // What isn't one changes nothing.
+        for bad in [&state[1..], &state[..state.len() - 1], &[&state[..], &[0]].concat(), &[]] {
+            assert!(!m.pc.restore(bad) && m.pc.save(Vec::new()) == now);
+        }
     }
-    let state = switched_on().pc.save();
-    assert!(Pc::new(&Config { sectors: 100, ..Config::default() }).restored(&state).is_none());
+    let state = switched_on().pc.save(Vec::new());
+    let mut other = Pc::new(&Config { sectors: 100, ..Config::default() });
+    assert!(!other.restore(&state));
+    other.start_again(&Config { sectors: SECTORS as u32, ..Config::default() });
+    assert!(other.save(Vec::new()) == state && other.restore(&state));
 }

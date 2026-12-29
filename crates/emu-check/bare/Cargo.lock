@@ -45,6 +45,7 @@ dependencies = [
  "badline-core",
  "luneo-beam-a500",
  "luneo-beam-home",
+ "luneo-beam-pc",
  "luneo-beam-pictures",
  "luneo-beam-proto",
  "luneo-beam-ringlet",
@@ -77,6 +78,20 @@ dependencies = [
 [[package]]
 name = "luneo-beam-home"
 version = "0.1.0"
+
+[[package]]
+name = "luneo-beam-pc"
+version = "0.1.0"
+dependencies = [
+ "luneo-beam-pc486",
+]
+
+[[package]]
+name = "luneo-beam-pc486"
+version = "0.1.0"
+dependencies = [
+ "libm",
+]
 
 [[package]]
 name = "luneo-beam-pictures"
