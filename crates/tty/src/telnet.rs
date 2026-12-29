@@ -138,6 +138,18 @@ impl Telnet {
         }
     }
 
+    /// For files: every byte is only itself. Who doesn't speak telnet isn't asked.
+    pub fn binary(&mut self) {
+        if self.speaks && !self.ours.contains(&BINARY) {
+            self.ours.push(BINARY);
+            self.say(WILL, BINARY);
+        }
+        if self.speaks && !self.theirs.contains(&BINARY) {
+            self.theirs.push(BINARY);
+            self.say(DO, BINARY);
+        }
+    }
+
     /// What has to be sent to the other side, before anything else.
     pub fn answers(&mut self) -> Vec<u8> {
         core::mem::take(&mut self.back)

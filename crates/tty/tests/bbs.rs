@@ -172,6 +172,23 @@ fn telnet() {
     }
 }
 
+#[test]
+fn telnet_for_files() {
+    let mut t = Telnet::new("ansi-bbs", (80, 25));
+    t.binary();
+    assert!(t.answers().is_empty(), "nobody has spoken telnet yet");
+    t.feed(b"\xFF\xFB\x01");
+    t.answers();
+    t.binary();
+    assert_eq!(t.answers(), b"\xFF\xFB\x00\xFF\xFD\x00");
+    // The answers to that aren't answered again.
+    assert_eq!((t.feed(b"\xFF\xFD\x00\xFF\xFB\x00\r\0\xFF\xFF"), t.answers()), (b"\r\0\xFF".to_vec(), vec![]));
+    assert_eq!(t.send(b"\r\xFF"), b"\r\xFF\xFF");
+    // Who doesn't want that gets the old way.
+    t.feed(b"\xFF\xFE\x00\xFF\xFC\x00");
+    assert_eq!((t.send(b"\r"), t.feed(b"\r\0x")), (b"\r\0".to_vec(), b"\rx".to_vec()));
+}
+
 /// Whatever comes, in whatever size.
 #[test]
 fn anything() {

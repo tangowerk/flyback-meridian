@@ -10,6 +10,7 @@ mod palette;
 mod petscii;
 mod screen;
 pub mod telnet;
+pub mod transfer;
 
 pub use palette::{C64, VGA, xterm};
 pub use screen::{Cell, Screen};
