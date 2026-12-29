@@ -251,3 +251,24 @@ fn lines_and_their_memory_come_to_an_end() {
     assert_eq!((b.lines.stage(line), b.lines.link()), (failed("the network is gone"), None));
     assert!(b.lines.open(Way::Echo).is_err());
 }
+
+/// A server with SYN cookies knows a caller only by the numbers of the first packet after the greeting.
+#[test]
+fn nothing_strange_right_after_the_greeting() {
+    let mut b = Both::new();
+    let spy = b.there.sockets.add(raw_socket(IpProtocol::Tcp));
+    let (line, _) = b.connected();
+    b.turns(2000);
+    let mut packets = vec![];
+    while let Ok(ip) = b.there.sockets.get_mut::<raw::Socket>(spy).recv() {
+        let tcp = &ip[20..];
+        packets.push((u32::from_be_bytes(tcp[4..8].try_into().unwrap()), tcp.len() - usize::from(tcp[12] >> 4) * 4));
+    }
+    let first = packets[0].0;
+    assert!(packets.len() > 1 && packets[1..].iter().all(|p| *p == (first.wrapping_add(1), 0)), "{packets:?}");
+    // Later it is asked whether the other side is still there.
+    b.turns(29_000);
+    let ip = b.there.sockets.get_mut::<raw::Socket>(spy).recv().unwrap();
+    assert_eq!(ip[24..28], first.to_be_bytes());
+    assert_eq!(b.lines.stage(line), Stage::Open(Some(SocketAddrV4::new(THERE, 23))));
+}
