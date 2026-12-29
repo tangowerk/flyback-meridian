@@ -28,10 +28,13 @@ pub struct About {
     /// Every picture its machine can start with, the usual one first. Each gets a signal of its own over SCART, which is in the list of
     /// modes and has a place of its own on the TV set.
     pub pictures: &'static [Picture],
-    /// What can be set for each game. In force from the next start or reset of the game on.
+    /// What can be set for each game, and for an app with files once for all of them. In force from the next start or reset on; what is changed
+    /// within an app holds at once and is kept, too. At most [`OPTIONS`].
     pub options: &'static [Choice],
 }
 
+/// Most options of a system.
+pub const OPTIONS: usize = 8;
 /// Most drives of a system.
 pub const DRIVES: usize = 4;
 
@@ -228,6 +231,11 @@ systems! {
             Choice { name: "sid-chip", values: &["file", "6581", "8580"], standard: 0 },
             // They don't know how long they are.
             Choice { name: "sid-minutes", values: &["1", "2", "3", "5", "10", "endless"], standard: 2 },
+            Choice { name: "view", values: &["waves", "notes", "names"], standard: 0 },
+            // In percent.
+            Choice { name: "volume", values: &["0", "10", "20", "30", "40", "50", "60", "70", "80", "90", "100"], standard: 10 },
+            // The same song again and again.
+            Choice { name: "again", values: &["off", "on"], standard: 0 },
         ],
         endings: &[Ending { name: "XM", disk: false, whole: true }, Ending { name: "MOD", disk: false, whole: true }, Ending { name: "SID", disk: false, whole: true }],
         roms: &[],
@@ -243,7 +251,10 @@ systems! {
         app: true,
         alone: false,
         home: "pictures",
-        options: &[],
+        options: &[
+            // How long each picture of a slide show stays.
+            Choice { name: "slide-seconds", values: &["2", "3", "5", "8", "12", "20", "30", "60", "120"], standard: 2 },
+        ],
         endings: &[
             Ending { name: "JPG", disk: false, whole: true }, Ending { name: "JPEG", disk: false, whole: true }, Ending { name: "PNG", disk: false, whole: true }, Ending { name: "GIF", disk: false, whole: true },
             Ending { name: "BMP", disk: false, whole: true }, Ending { name: "IFF", disk: false, whole: true }, Ending { name: "ILBM", disk: false, whole: true }, Ending { name: "LBM", disk: false, whole: true },
@@ -342,6 +353,7 @@ mod tests {
             assert!((s.about().alone || !s.endings().is_empty()) && s.endings().iter().all(|e| e.name.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())));
             assert!(!s.about().alone || s.about().app);
             assert_eq!(s.is_for_files(), !s.about().home.is_empty());
+            assert!(s.options().len() <= OPTIONS);
             for o in s.options() {
                 assert!(o.values.len() > 1 && o.standard < o.values.len(), "{}", o.name);
                 let words = o.values.iter().chain([&o.name]);

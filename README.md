@@ -121,7 +121,7 @@ Disks whose names differ only in their number (`Name (Disk 1 of 2).d64`) are one
 type `disk 2` in the shell. What was written to each of them is kept.
 
 Some systems can be set for each game alone: *Settings* on the game's page, or `option` in the shell (`option floppy fast`, `option chips ecs`). It holds from the next `reset` on
-and is kept beside the game's states. An Amiga with `option drives 2` has two drives: `disk 2 2` puts the second disk into the second one, `disk none 2` takes it out.
+and is kept beside the game's states. For the music player and the pictures it is one setting for all files, and what is changed within them is kept as well. An Amiga with `option drives 2` has two drives: `disk 2 2` puts the second disk into the second one, `disk none 2` takes it out.
 
 A game goes on where you stopped, also after a power cut: its state is saved every minute, when the menu opens and when the game ends. *Reset* starts it from the
 beginning. There are eight more places for states of your own, and *Undo* in *Load state* takes back the last loading or reset. What a game writes to its disk
@@ -149,7 +149,8 @@ or picture takes the place of the one before, and begins at its beginning. The o
 - **Music**: `run song.xm`, `run song.mod` or `run song.sid`; the other songs of the folder follow. Left and right change the song, up and down show the list, space pauses, Page up and Page down
   go back and forth in the song, Tab changes the view (waves, notes, names), 1 to 0 mute a channel, Escape ends it.
   A SID file often has several tunes: left and right go through them first, and C changes the sound chip (as the file says, 6581, 8580). It doesn't say how long it is, so
-  each tune plays for three minutes or until it is silent (`option sid-minutes`).
+  each tune plays for three minutes or until it is silent (`option sid-minutes`). The view, the volume, the chip and whether a song is repeated stay
+  as they were set, for all songs.
 - **Pictures**: `run photo.jpg` (JPEG, PNG, GIF, BMP and the Amiga's IFF); the arrows go through the folder. Enter starts a slide show, up goes nearer, F changes how it fits, I tells the
   name and size. Each picture gets the mode that suits it: 240p for pixel art, all the lines there are for a photo.
 - **Ringlet**: `run ringlet`. Draw rings of light around the motes and darts, stay away from the thorns, never ring the violet squares. Eight directions and one button to dash; a remote's

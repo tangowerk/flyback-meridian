@@ -1517,6 +1517,14 @@ def player(again, qmp_path, wait, port):
         ask("start|/player/states/last", 'Ok("done")')
         until_said("read|/player/song/title", 'Ok("12 \\"Three Voices')
         until_said("read|/player/song/tune", 'Ok("1 \\"3')
+        # What was set within it holds for the next file, too, also what is set only now.
+        until_said("read|/player/video/view", 'Ok("1 \\"1')
+        ask("write|/player/sound/volume|0|40", 'Ok("done")')
+        time.sleep(0.5)
+        ask("start|/games/player/itself.sid", 'Ok("done")')
+        until_said("read|/player/song/title", 'Ok("9 \\"By Itself')
+        for path, value in (("video/view", "1"), ("sound/chip", "1"), ("sound/volume", "40")):
+            ask(f"read|/player/{path}", f'Ok("{len(value)} \\"{value}')
         # Not in the middle of what it writes.
         ask("end|", 'Ok("done")')
         time.sleep(3)
@@ -1533,6 +1541,8 @@ def player(again, qmp_path, wait, port):
     until_said("read|/player/song/tune", 'Ok("1 \\"3')
     press("=06")
     until_said("read|/player/sound/chip", 'Ok("1 \\"1')
+    press("=2b")
+    until_said("read|/player/video/view", 'Ok("1 \\"1')
     time.sleep(1)
     screenshot(qmp_path, "qemu-player")
     press("=29")
@@ -1555,6 +1565,8 @@ def test_player():
         log = run("player again" if again else "player", "systems", "ready", functools.partial(player, again), extra)
         assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log
         check_card(PLAYER_CARD)
+    text = subprocess.run(["mtype", "-i", f"{PLAYER_CARD}@@1048576", "::saves/PLAYER/PLAYER.CFG"], check=True, stdout=subprocess.PIPE, text=True).stdout
+    assert text == "sid-chip 6581\nsid-minutes 3\nview notes\nvolume 40\nagain off\n", text
 
 
 APPS_CARD = ROOT / "target/test-apps-card.img"

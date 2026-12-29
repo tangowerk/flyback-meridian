@@ -28,7 +28,7 @@ use luneo_beam_tune::{BARS, Bar, Keep, Kept, Player as Tune, Reader, Spectrum, W
 
 use crate::inside::Inside;
 use crate::state;
-use crate::{Error, Game, Input, MOST, Machine, Pad, Progress, System, Told, Video, Wish, sum};
+use crate::{Error, Game, Input, MOST, Machine, Pad, Progress, System, Told, Video, Wish, nearest, sum};
 use music::{Music, Raw, Source};
 use picture::{Fonts, Scene};
 
@@ -51,6 +51,8 @@ const HEAD: usize = 1 << 16;
 
 /// Seconds that a tune of a SID file plays, by the option.
 const LENGTHS: [u16; 6] = [60, 120, 180, 300, 600, 0];
+/// Place of the last one.
+const ENDLESS: usize = LENGTHS.len() - 1;
 
 /// Pictures that the list stays without a key, and a message.
 const LIST: u16 = 300;
@@ -219,8 +221,8 @@ impl Player {
             again: false,
             volume: 100,
             view: 0,
-            chip: game.option(System::Player, 0) as u8,
-            length: LENGTHS[game.option(System::Player, 1)],
+            chip: 0,
+            length: 0,
             list: 0,
             chosen: 0,
             held: 0,
@@ -254,6 +256,7 @@ impl Player {
             fonts: Arc::new(Fonts::new()),
             scene: Scene::default(),
         };
+        (0..System::Player.options().len()).for_each(|i| player.set_option(i, game.option(System::Player, i)));
         player.draw();
         Ok(player)
     }
@@ -724,6 +727,30 @@ impl Machine for Player {
 
     fn file(&self) -> Option<&str> {
         Some(self.resume.as_ref().map_or(&self.record.name, |r| &r.name))
+    }
+
+    fn option(&self, i: usize) -> Option<usize> {
+        let desk = &self.desk;
+        Some(match i {
+            0 => desk.chip.into(),
+            1 if desk.length == 0 => ENDLESS,
+            1 => nearest(&LENGTHS[..ENDLESS], desk.length),
+            2 => desk.view.into(),
+            3 => (desk.volume as usize + 5) / 10,
+            4 => desk.again.into(),
+            _ => return None,
+        })
+    }
+
+    fn set_option(&mut self, i: usize, value: usize) {
+        let desk = &mut self.desk;
+        match i {
+            0 => desk.chip = value as u8,
+            1 => desk.length = LENGTHS[value],
+            2 => desk.view = value as u8,
+            3 => desk.volume = value as u8 * 10,
+            _ => desk.again = value != 0,
+        }
     }
 
     fn wants(&mut self) -> Option<Wish> {

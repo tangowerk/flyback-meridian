@@ -328,11 +328,24 @@ fn settings_make_another_machine() {
         // What can't be is as usual.
         assert!(start(&vec![usize::MAX; options.len()]).save_state() == start(&standard).save_state(), "{name}");
         let mut all = vec![vec![]];
-        for option in options {
-            all = all.iter().flat_map(|set: &Vec<usize>| (0..option.values.len()).map(move |v| [&set[..], &[v]].concat())).collect();
+        if options.iter().map(|o| o.values.len()).product::<usize>() > 100 {
+            // Too many: one other than usual at a time.
+            all = options.iter().enumerate().flat_map(|(i, o)| (0..o.values.len()).map(move |v| (i, v))).map(|(i, v)| standard.iter().enumerate().map(|(at, s)| if at == i { v } else { *s }).collect()).collect();
+        } else {
+            for option in options {
+                all = all.iter().flat_map(|set: &Vec<usize>| (0..option.values.len()).map(move |v| [&set[..], &[v]].concat())).collect();
+            }
         }
         for set in all.iter().filter(|_| !options.is_empty()) {
             let mut e = start(set);
+            // Those that can be set within: what was said holds, and can be said to one that runs.
+            let mut other = start(&standard);
+            for (i, value) in set.iter().enumerate().filter(|(i, _)| system.is_for_files() || e.option(*i).is_some()) {
+                assert_eq!(e.option(i), Some(*value), "{name} {set:?}");
+                other.set_option(i, *value);
+                assert_eq!(other.option(i), Some(*value), "{name} {set:?}");
+            }
+            assert_eq!(e.option(options.len()), None, "{name}");
             play(&mut e, 0..30);
             let state = e.save_state();
             let after = play(&mut e, 30..45);

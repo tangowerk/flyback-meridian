@@ -397,3 +397,20 @@ fn a_state_of_another_file() {
     again.pictures(50);
     assert!(sounds(&again));
 }
+
+#[test]
+fn what_is_set_within_is_told() {
+    let mut t = Table::new(folder(), 0);
+    let all = |t: &Table| (0..5).map(|i| t.e.option(i).unwrap()).collect::<Vec<_>>();
+    assert_eq!(all(&t), System::Player.standard().collect::<Vec<_>>());
+    // Tab, and R.
+    t.press(0x2B);
+    t.press(0x15);
+    t.write("sound/volume", "68");
+    t.write("song/length", "0");
+    assert_eq!(all(&t), [0, 5, 1, 7, 1]);
+    t.write("song/length", "280");
+    assert_eq!(all(&t)[1], 3);
+    // It stays as exact as it was said.
+    assert_eq!(t.number("sound/volume"), 68);
+}

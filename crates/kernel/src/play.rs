@@ -77,6 +77,9 @@ struct Now {
     over: bool,
     /// The file it is at.
     file: Option<String>,
+    /// Its options that can be set within, and a bit for each that somebody has set there.
+    options: [Option<usize>; emu::OPTIONS],
+    set: u8,
 }
 
 enum Order {
@@ -109,6 +112,8 @@ impl Start {
         if let Some(state) = &self.state {
             let mut machine = load(None)?;
             if machine.load_state(state).is_ok() {
+                // With another file they may have been changed since.
+                self.options.iter().enumerate().filter(|_| self.system.is_for_files()).for_each(|(i, value)| machine.set_option(i, *value));
                 return Ok((machine, true));
             }
         }
@@ -215,6 +220,11 @@ impl Bench {
         (self.now.screen, self.now.over) = (machine.screen(), *progress == Progress::Over);
         if self.now.file.as_deref() != machine.file() {
             self.now.file = machine.file().map(|name| heap::for_kernel(|| name.to_string()));
+        }
+        for (i, old) in self.now.options.iter_mut().enumerate() {
+            let new = machine.option(i);
+            self.now.set |= ((old.is_some() && *old != new) as u8) << i;
+            *old = new;
         }
     }
 }
@@ -1276,6 +1286,12 @@ impl Play {
             self.bench = take();
         }
         self.change_disk();
+        if let Some(bench) = &mut self.bench
+            && bench.now.set != 0
+        {
+            let (set, options) = (core::mem::take(&mut bench.now.set), bench.now.options);
+            options.into_iter().enumerate().filter(|(i, _)| set >> i & 1 != 0).for_each(|(i, value)| _ = value.map(|v| self.set_option(i, v)));
+        }
         // Last, so that nothing below meets a machine that has just crashed.
         if let Some(at) = self.broken.take().and_then(|id| self.parked.iter().position(|p| p.id == id)) {
             self.parked_crashed(at);
@@ -1798,8 +1814,11 @@ fn at_file(path: &str, file: Option<&str>) -> String {
     file.map_or_else(|| path.to_string(), |name| format!("{folder}/{name}"))
 }
 
-/// Beside the states of the game.
+/// Beside the states of the game. An app has one for all its files.
 fn options_file(system: System, game: u64) -> String {
+    if system.is_for_files() {
+        return format!("/saves/{0}/{0}.CFG", system.name());
+    }
     format!("/saves/{}/{:08X}.CFG", system.name(), game as u32 ^ (game >> 32) as u32)
 }
 
