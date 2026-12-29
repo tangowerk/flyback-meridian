@@ -5,11 +5,13 @@ mod data;
 pub mod ground;
 mod pass;
 mod program;
+mod show;
 mod stage;
 mod surface;
 
 pub use data::{CORNER, Data, Part, SIDE};
 pub use pass::Commands;
 pub use program::{Name, Texture};
+pub use show::{Counts, Film, Moment, Task, Written};
 pub use stage::{Count, Item, Land, Mood, PASSES, Shade, Shot, Stage, Surfaces};
 pub use surface::{Format, Surface};
