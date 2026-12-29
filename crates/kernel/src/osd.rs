@@ -616,10 +616,10 @@ impl Osd {
                 }
                 self.eject = name;
             }
-            Action::Format(number) => {
+            Action::Format { number, exfat } => {
                 self.play.freeze();
                 self.beam.receive(false);
-                self.type_in = Some(format!("format {number}"));
+                self.type_in = Some(format!("format {number} {}", if exfat { "exfat" } else { "fat32" }));
             }
             Action::SwapPorts => self.play.swap_ports(),
             Action::InsertDisk { drive, disk } => _ = self.play.insert(drive.into(), disk.map(usize::from)),
