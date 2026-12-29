@@ -755,7 +755,7 @@ def play(qmp_path, wait, port):
 
     border = lambda size, data: data[(10 * 384 + 10) * 3:][:3] if size == b"384 272" else None
     press("m0")
-    assert wait("2 games and 3 ROMs read in"), "list not read"
+    assert wait("3 games and 4 ROMs read in"), "list not read"
     press("Po")
     assert wait("game in 384x272"), "no game"
     # The border is white, with the fire button black: right control on the keyboard.
@@ -770,7 +770,12 @@ def play(qmp_path, wait, port):
     assert wait("mode 480p60"), "the mode before isn't back"
     # A disk needs one more ROM.
     press("@0.5", "m0", "@0.2", "D", "o")
-    assert wait("missing: roms/c64/dos1541.rom"), "nothing said"
+    assert wait("missing: roms/c64/dos1541.rom (1541 DOS, 16384 bytes)"), "nothing said"
+    # The Amiga's is there, but another one.
+    press("@0.5", "m0", "@0.2", "Z", "o")
+    assert wait("wrong ROM: roms/amiga/old.rom is Kickstart 1.2, 33.180. Needed: Kickstart 1.3, 262144 bytes, for example as kick13.rom"), "not looked at"
+    time.sleep(1)
+    screenshot(qmp_path, "qemu-play")
 
 
 def test_play():
@@ -778,7 +783,8 @@ def test_play():
     ours = ROOT / "crates/emu-check/c64"
     with tempfile.TemporaryDirectory() as tmp:
         for name, data in {"games/c64/Probe.prg": (ours / "probe.prg").read_bytes(), "games/c64/Disk.d64": bytes(174848), "roms/c64/basic.rom": bytes(8192),
-                           "roms/c64/kernal.rom": (ours / "kernal.bin").read_bytes(), "roms/c64/chargen.rom": bytes(4096)}.items():
+                           "roms/c64/kernal.rom": (ours / "kernal.bin").read_bytes(), "roms/c64/chargen.rom": bytes(4096), "games/amiga/Zoo.adf": bytes(901120),
+                           "roms/amiga/old.rom": bytes.fromhex("11114ef900fc00d20000ffff002100b4") + bytes((256 << 10) - 16)}.items():
             path = pathlib.Path(tmp, name)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
@@ -1870,7 +1876,12 @@ def elsewhere(me, other, qmp_path, wait, port):
         for path in ("/config.txt", "/new.txt", "/ssh/host", "/overlays/x"):
             assert me.copy(small, f"me:{path}").returncode != 0, path
         assert me.copy("me:/ssh/host", f"{folder}/key").returncode != 0, "the secret key is copied"
-    me.says("run probe")
+    # A ROM that has only just come is there, although the list of games is read again later.
+    me.says("mv /roms/c64/kernal.rom /home")
+    assert wait("ROMs read in", 2), "the list isn't read again"
+    r = me.run("run probe")
+    assert r.returncode != 0 and b"missing: roms/c64/kernal.rom (KERNAL, 8192 bytes)" in r.stdout + r.stderr, r
+    me.says("mv /home/kernal.rom /roms/c64; run probe")
     assert wait("game in 384x272"), "no game"
     terminal = ssh_test.Terminal(me)
     terminal.until(r"^/$")

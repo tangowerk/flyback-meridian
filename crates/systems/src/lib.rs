@@ -47,9 +47,13 @@ pub struct Ending {
 pub struct Rom {
     /// For people, e.g. "KERNAL".
     pub name: &'static str,
-    /// The names a file with it may have, the usual one first, in small letters.
+    /// The names a file with it usually has, the usual one first, in small letters.
     pub files: &'static [&'static str],
     pub size: usize,
+    /// Of its contents (`sum` in crates/emu): by it a file is known, whatever its name.
+    pub sum: u64,
+    /// Changed ones are in use, too: with one of its names a file counts whatever is in it.
+    pub changed: bool,
     /// Endings of the games that need it; empty: all.
     pub only: &'static [&'static str],
 }
@@ -59,14 +63,14 @@ impl Rom {
         self.only.is_empty() || self.only.iter().any(|e| has_ending(game, e))
     }
 
-    /// Whether a file of this name can be it.
+    /// Whether a file with it usually has this name.
     pub fn is_file(&self, name: &str) -> bool {
         self.files.iter().any(|f| f.eq_ignore_ascii_case(name))
     }
 
-    /// The name to tell people: a short one, the long ones are for those who have them already.
+    /// The name to tell people: a short one, which needs no spaces, the long ones are for those who have them already.
     pub fn file(&self) -> &'static str {
-        self.files.iter().find(|n| n.ends_with(".rom")).or(self.files.first()).unwrap_or(&"")
+        self.files.iter().find(|n| n.ends_with(".rom") && !n.contains(' ')).or(self.files.first()).unwrap_or(&"")
     }
 }
 
@@ -97,18 +101,22 @@ systems! {
         endings: &[Ending { name: "D64", disk: true }, Ending { name: "PRG", disk: false }, Ending { name: "CRT", disk: false }],
         // Usual names first (as the archives and VICE have them), then short ones that a card without long names can hold.
         roms: &[
-            Rom { name: "BASIC", files: &["basic.901226-01.bin", "basic-901226-01.bin", "basic.rom", "basic.bin", "basic"], size: 0x2000, only: &[] },
-            Rom { name: "KERNAL", files: &["kernal.901227-03.bin", "kernal-901227-03.bin", "kernal.rom", "kernal.bin", "kernal"], size: 0x2000, only: &[] },
+            Rom { name: "BASIC", files: &["basic.901226-01.bin", "basic-901226-01.bin", "basic.rom", "basic.bin", "basic"], size: 0x2000, sum: 0xf64d_3d86_49fd_7b13, changed: true, only: &[] },
+            Rom { name: "KERNAL", files: &["kernal.901227-03.bin", "kernal-901227-03.bin", "kernal.rom", "kernal.bin", "kernal"], size: 0x2000, sum: 0xb6f8_d474_f55e_922c, changed: true, only: &[] },
             Rom {
                 name: "character set",
                 files: &["characters.901225-01.bin", "chargen-901225-01.bin", "chargen.rom", "chargen.bin", "chargen"],
                 size: 0x1000,
+                sum: 0xbc27_0670_7f80_b3bd,
+                changed: true,
                 only: &[],
             },
             Rom {
                 name: "1541 DOS",
                 files: &["1541-ii.251968-03.bin", "dos1541ii-251968-03.bin", "dos1541.rom", "dos1541.bin", "dos1541-ii", "dos1541"],
                 size: 0x4000,
+                sum: 0xb6af_988f_26bd_05df,
+                changed: true,
                 only: &["d64"],
             },
         ],
@@ -130,6 +138,9 @@ systems! {
                 "kick.rom",
             ],
             size: 0x4_0000,
+            // Version 34.5
+            sum: 0x4eaf_3a47_908f_4712,
+            changed: false,
             only: &[],
         }],
         // Its memory of 1 MB, if it doesn't pack at all.
@@ -219,7 +230,7 @@ mod tests {
     fn roms_by_file() {
         let [basic, .., dos] = System::C64.roms() else { panic!() };
         assert!(basic.is_file("BASIC.ROM") && !basic.is_file("basic.txt"));
-        assert_eq!((basic.file(), dos.file()), ("basic.rom", "dos1541.rom"));
+        assert_eq!((basic.file(), dos.file(), System::Amiga.roms()[0].file()), ("basic.rom", "dos1541.rom", "kick13.rom"));
         assert!(basic.needed_by("a.prg") && dos.needed_by("a.D64") && !dos.needed_by("a.prg"));
     }
 
