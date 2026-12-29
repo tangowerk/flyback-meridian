@@ -69,7 +69,9 @@ impl Front {
             self.post.skip(&mut self.shell);
             (self.used, self.intro) = (now, false);
         }
-        if self.remote.is_here() {
+        // A program that has the screen is as good as a person when it is recorded: what the device says about itself belongs to that.
+        let is_recorded = osd.beam.door.records.is_some();
+        if self.remote.is_apart() || self.remote.is_here() && !is_recorded {
             // Nobody has to press a key here for somebody elsewhere.
             self.post.skip(&mut self.shell);
         }

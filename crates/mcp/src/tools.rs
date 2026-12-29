@@ -202,7 +202,7 @@ fn simple(beam: &mut Beam, question: &Ask) -> Result<()> {
     }
 }
 
-fn state(beam: &mut Beam) -> Result<State> {
+pub fn state(beam: &mut Beam) -> Result<State> {
     match ask(beam, &Ask::State)? {
         Answer::State(state) => Ok(state),
         _ => Err("the device answers something else".to_string()),
@@ -239,10 +239,21 @@ fn tell(s: &State) -> String {
     lines.join("\n")
 }
 
-fn screenshot(beam: &mut Beam) -> Result<Vec<Value>> {
+/// Width, height, and 0xRRGGBB.
+pub fn pixels(beam: &mut Beam) -> Result<(usize, usize, Vec<u32>)> {
     let Answer::Picture(width, height, data) = ask(beam, &Ask::Picture)? else { return Err("the device answers something else".to_string()) };
     let (width, height) = (width as usize, height as usize);
     let pixels = unpack(&data, width * height).filter(|p| !p.is_empty()).ok_or("the picture is damaged")?;
+    Ok((width, height, pixels))
+}
+
+/// Ends the start screen without pressing anything in what comes behind it.
+pub fn wake(beam: &mut Beam) -> Result<()> {
+    simple(beam, &Ask::Act(Vec::new()))
+}
+
+fn screenshot(beam: &mut Beam) -> Result<Vec<Value>> {
+    let (width, height, pixels) = pixels(beam)?;
     let (across, down) = scale(width, height);
     let how = if (across, down) == (1, 1) { String::new() } else { format!(", here every pixel {across} wide and {down} high") };
     Ok(vec![text(format!("{width}x{height} pixels{how}")), json!({ "type": "image", "data": base64(&png(&pixels, width, (across, down))), "mimeType": "image/png" })])
@@ -315,6 +326,16 @@ fn write(beam: &mut Beam, a: &Args) -> Result<String> {
     let script = Script::text(&words, board, (ms, ms))?;
     act(beam, &script, "letters")?;
     Ok(format!("Typed {} letters on a keyboard \"{}\".", script.ends.len(), board.name()))
+}
+
+/// Types a text on the keyboard that is right there. `rest`: milliseconds after each letter.
+pub fn type_at(beam: &mut Beam, words: &str, rest: &mut dyn FnMut(char) -> u16) -> Result<()> {
+    let (board, _) = board(beam, &Args(&Value::Null))?;
+    let mut script = Script::text(words, board, (TYPED as u16, TYPED as u16))?;
+    for (c, end) in words.chars().zip(&script.ends) {
+        script.steps[end - 1] = Step::Rest(rest(c));
+    }
+    act(beam, &script, "letters")
 }
 
 fn mouse(beam: &mut Beam, a: &Args) -> Result<String> {

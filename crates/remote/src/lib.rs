@@ -111,7 +111,7 @@ impl Remote {
     }
 
     /// Whether somebody works here who doesn't need the screen.
-    fn is_apart(&self) -> bool {
+    pub fn is_apart(&self) -> bool {
         self.terminal.is_some() || self.command.is_some() || self.lines.iter().flatten().any(|l| l.who().is_some() && !matches!(l.wants, Wants::Nothing | Wants::Control | Wants::Record))
     }
 

@@ -136,9 +136,8 @@ fn shape(mode: Mode, period_ns: u64) -> Shape {
             let lines = if t.v[3] > 287 { 288 } else { 240 };
             (wide * 10_000 / WIDE_NS, t.v[0] as u64 * 10_000 / lines)
         }
-        // 16:9 as wide as the screen.
-        _ if mode.height() >= 720 => (10_000, 7500),
-        _ => (10_000, 10_000),
+        // 16:9, whatever the pixels are: as wide as the screen.
+        _ => (10_000, 7500),
     };
     let part = |n: u64| n.clamp(1, 10_000) as u16;
     Shape { width: mode.width() as u16, height: mode.height() as u16, interlaced: t.interlaced, period_ns: period_ns as u32, wide: part(wide), high: part(high) }

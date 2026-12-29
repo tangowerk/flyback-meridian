@@ -279,10 +279,9 @@ impl Audio {
         let now = time::micros();
         let expected = (now - self.last_poll) * proto::SAMPLE_RATE as u64 / 1_000_000;
         if !self.hardware {
-            if expected > 0 {
-                self.played += expected;
-                self.last_poll += expected * 1_000_000 / proto::SAMPLE_RATE as u64;
-            }
+            // From the time since the start: what is rounded away in every turn would add up.
+            self.played = now * proto::SAMPLE_RATE as u64 / 1_000_000;
+            self.last_poll = self.played * 1_000_000 / proto::SAMPLE_RATE as u64;
             return;
         }
         self.last_poll = now;

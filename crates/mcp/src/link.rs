@@ -174,6 +174,28 @@ impl Beam {
         Ok(output)
     }
 
+    /// Says something to a subsystem and returns all that it answers until it ends.
+    pub fn subsystem(&self, name: &str, input: &[u8], within: Duration) -> Result<Vec<u8>, String> {
+        let mut command = self.command("ssh");
+        command.args(["-T", "-s", "--", &self.address, name]);
+        let output = Self::finish(command, input, within)?;
+        match output.code {
+            Some(0) => Ok(output.out),
+            None => Err("the device doesn't answer".to_string()),
+            _ => Err(explain(&self.address, &output.errors)),
+        }
+    }
+
+    /// Where `ssh` would go for this address, which may be a name of its own configuration.
+    pub fn host(&self) -> Result<String, String> {
+        let mut command = Command::new("ssh");
+        command.args(&self.options).args(["-G", "--", &self.address]);
+        let output = Self::finish(command, &[], Duration::from_secs(10))?;
+        let words = String::from_utf8_lossy(&output.out);
+        let host = words.lines().find_map(|l| l.strip_prefix("hostname ")).map(str::to_string);
+        host.ok_or_else(|| explain(&self.address, &output.errors))
+    }
+
     /// `put` or `get`: one file.
     pub fn copy(&self, order: &str, from: &str, to: &str, within: Duration) -> Result<(), String> {
         let line = format!("{order} {} {}\n", quoted(from)?, quoted(to)?);

@@ -696,6 +696,18 @@ name = "luneo-beam-usb"
 version = "0.1.0"
 
 [[package]]
+name = "luneo-beam-video"
+version = "0.1.0"
+dependencies = [
+ "luneo-beam-control",
+ "luneo-beam-mcp",
+ "luneo-beam-proto",
+ "luneo-beam-record",
+ "luneo-beam-term",
+ "serde_json",
+]
+
+[[package]]
 name = "lz4_flex"
 version = "0.11.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
