@@ -202,7 +202,11 @@ impl Decoder {
 
     /// Once it is done.
     pub fn finish(self) -> Result<Picture, Fault> {
-        let damaged = self.damaged || matches!(&self.kind, Kind::Jpeg(j) if j.damaged);
+        let damaged = self.damaged || match &self.kind {
+            Kind::Jpeg(j) => j.damaged,
+            Kind::Bmp(b) => b.cut,
+            _ => false,
+        };
         if !self.sink.any {
             return Err(DAMAGED);
         }

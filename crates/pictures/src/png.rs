@@ -59,8 +59,8 @@ impl Png {
                     png.packed = (part, part + len);
                     break;
                 }
-                b"PLTE" => png.palette = data.get(part..part + len).ok_or(DAMAGED)?.as_chunks().0.to_vec(),
-                b"tRNS" => png.clear = data.get(part..part + len).ok_or(DAMAGED)?.to_vec(),
+                b"PLTE" => png.palette = data.get(part..part + len).ok_or(DAMAGED)?.as_chunks().0.iter().take(256).copied().collect(),
+                b"tRNS" => png.clear = data.get(part..part + len.min(256)).ok_or(DAMAGED)?.to_vec(),
                 _ => {}
             }
             at = part + len + 4;

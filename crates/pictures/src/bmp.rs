@@ -18,6 +18,8 @@ pub struct Bmp {
     pixels: usize,
     /// The first line is the lowest.
     up: bool,
+    /// Its end is missing.
+    pub cut: bool,
     y: usize,
     line: Vec<[u8; 3]>,
 }
@@ -41,7 +43,7 @@ impl Bmp {
             _ => return Err(DAMAGED),
         };
         let palette = if bits <= 8 { data[14 + head..].as_chunks::<4>().0.iter().take(1 << bits).map(|c| [c[2], c[1], c[0]]).collect() } else { Vec::new() };
-        Ok(Self { size: (width, height.unsigned_abs() as usize), bits, masks, palette, pixels: le32(data, 10), up: height > 0, y: 0, line: vec![[0; 3]; width] })
+        Ok(Self { size: (width, height.unsigned_abs() as usize), bits, masks, palette, pixels: le32(data, 10), up: height > 0, cut: false, y: 0, line: vec![[0; 3]; width] })
     }
 
     pub fn step(&mut self, data: &[u8], sink: &mut Sink) -> Result<bool, Fault> {
@@ -61,7 +63,9 @@ impl Bmp {
                     bits => self.line.iter_mut().enumerate().for_each(|(x, to)| *to = self.palette.get(some(row, bits, x)).copied().unwrap_or_default()),
                 }
                 sink.row(self.y, &self.line);
-            } else if !self.up {
+            } else if self.up {
+                self.cut = true;
+            } else {
                 return Err(DAMAGED);
             }
             self.y += 1;
