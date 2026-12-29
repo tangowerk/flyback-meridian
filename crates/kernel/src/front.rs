@@ -43,6 +43,8 @@ pub struct Front {
     drag: Option<luneo_beam_home::Place>,
     /// The text that is being marked with the button held.
     marks: Option<luneo_beam_home::Place>,
+    /// Where the left button went down on the shell's text, as long as the pointer has hardly moved since.
+    pressed: Option<(i32, i32)>,
     /// Where the pointer was last, also while it is hidden.
     tip: Option<(i32, i32)>,
     pace: Pace,
@@ -64,7 +66,7 @@ impl Front {
         let mut shell = Shell::new(Layout::German, "/");
         shell.wait();
         Self {
-            shell, post: Post::default(), hurry: false, home: Home::new(display.mode(), false), letters: OwnLetters::default(), awake: false, started: false, intro: false, receiving: osd.beam.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None, marks: None, tip: None, pace: Pace::default(), push: Push::default(), over: false, afar: false,
+            shell, post: Post::default(), hurry: false, home: Home::new(display.mode(), false), letters: OwnLetters::default(), awake: false, started: false, intro: false, receiving: osd.beam.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None, marks: None, pressed: None, tip: None, pace: Pace::default(), push: Push::default(), over: false, afar: false,
             pull: Pull::new(),
             there: None,
             remote: Remote::default(), longest: 0, logged: time::micros(),
@@ -97,6 +99,9 @@ impl Front {
             (self.started, self.used, self.intro) = (true, now, false);
         }
         self.keys(keys, free, sender, osd, now);
+        if self.shell.is_grabbing() {
+            self.mark();
+        }
         if let Some(command) = osd.take_command() {
             self.post.skip(&mut self.shell);
             (self.started, self.used, self.intro) = (true, now, false);
@@ -477,6 +482,11 @@ impl Front {
             self.home.pointer = None;
             osd.over.hide();
         }
+        // Wherever the pointer is by now.
+        if !down && matches!(button, Button::Ok | Button::Click) && self.shell.is_grabbing() {
+            self.mark();
+            return self.shell.let_go();
+        }
         let spot = match self.over {
             true => osd.over.is_seen(now).then(|| osd.over.hit()),
             false => self.home.pointer.map(|(x, y)| self.home.bar(x, y)),
@@ -517,7 +527,7 @@ impl Front {
             let hit = self.home.hit(x, y).filter(|_| down).map(|h| h.place);
             match button {
                 Button::Context if down => self.shell.context(hit),
-                Button::Middle => hit.into_iter().for_each(|p| self.shell.take_name(p)),
+                Button::Middle if down => self.shell.middle(hit),
                 _ => (),
             }
             return;
@@ -525,9 +535,11 @@ impl Front {
         // A remote's OK is the button of its mouse, too.
         if let (Button::Ok | Button::Click, Some((x, y))) = (button, self.home.pointer) {
             (self.drag, self.marks) = (None, None);
-            if let Some(cursor) = self.home.letter(x, y).filter(|_| down) {
-                self.shell.click_line(cursor);
-            } else if let Some(hit) = self.home.hit(x, y).filter(|_| down) {
+            if !down {
+                return;
+            }
+            let hit = self.home.hit(x, y);
+            if let Some(hit) = hit.as_ref().filter(|h| h.value.is_some() || h.letter.is_some()) {
                 match (hit.value, hit.letter) {
                     (Some(value), _) => {
                         self.shell.drag(hit.place, value);
@@ -537,8 +549,11 @@ impl Front {
                         self.shell.click_text(hit.place, row, column);
                         self.marks = Some(hit.place);
                     }
-                    (None, None) => self.shell.click(hit.place),
+                    (None, None) => (),
                 }
+            } else {
+                self.shell.grab(self.home.touch(x, y).0, hit.map(|h| h.place), self.home.letter(x, y));
+                self.pressed = Some((x, y));
             }
             return;
         }
@@ -554,6 +569,21 @@ impl Front {
             _ => return,
         };
         self.shell.button(button, down);
+    }
+
+    /// Marks up to the pointer, once it has gone a little.
+    fn mark(&mut self) {
+        // Also above the picture, if that is pulled down, and when the pointer isn't seen any more.
+        let Some((x, on_screen)) = self.tip else { return };
+        let (y, (width, height)) = (on_screen - self.pull.at(), self.home.size());
+        if self.pressed.is_some_and(|(from_x, from_y)| (x - from_x).abs() < width / 160 && (y - from_y).abs() < height / 72) {
+            return;
+        }
+        self.pressed = None;
+        let (touch, beyond) = self.home.touch(x, y);
+        // The lower edge is that of the screen.
+        let beyond = if beyond < 0 { beyond } else { self.home.touch(x, on_screen).1.max(0) };
+        self.shell.pull(touch, self.home.hit(x, y).map(|h| h.place), beyond);
     }
 
     fn mouse(&mut self, mouse: Way, now: u64) {
@@ -581,7 +611,7 @@ impl Front {
             self.shell.call_bar();
         }
         let spot = self.home.pointer.and_then(|(x, y)| self.home.bar(x, y));
-        if self.drag.is_none() && self.marks.is_none() && (self.shell.bar_move(spot) || spot.is_some()) {
+        if self.drag.is_none() && self.marks.is_none() && !self.shell.is_grabbing() && (self.shell.bar_move(spot) || spot.is_some()) {
             return;
         }
         if spot.is_none() {

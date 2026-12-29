@@ -7,7 +7,7 @@ use alloc::{sync::Arc, vec::Vec};
 use crate::{card::{Shelf, User}, println, roms::Finder};
 use core::task::Poll;
 use luneo_beam_games::System;
-use luneo_beam_home::{Bar, BarSpot, Letters, Part, Picture as Still, Place, Transcript};
+use luneo_beam_home::{Bar, BarSpot, Letters, Part, Picture as Still, Place, Touch, Transcript};
 use luneo_beam_proto::{Mode, dither};
 use luneo_beam_term::{Faces, Hit, Screen, depth};
 
@@ -101,6 +101,11 @@ impl Home {
     /// See `Screen::letter`.
     pub fn letter(&self, x: i32, y: i32) -> Option<usize> {
         self.screen.letter(x, y)
+    }
+
+    /// See `Screen::touch` and `Screen::beyond`.
+    pub fn touch(&self, x: i32, y: i32) -> (Option<Touch>, i32) {
+        (self.screen.touch(x, y), self.screen.beyond(y))
     }
 
     pub fn slide(&self, place: Place, x: i32) -> Option<i32> {

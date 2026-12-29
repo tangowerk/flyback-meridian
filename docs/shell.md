@@ -31,8 +31,13 @@ Any USB mouse will do. What lights up under the pointer does something.
 | left button | Enter, OK | on with a game, open a folder or a text, press a button; in the line it puts the cursor there |
 | right button | OK held for half a second, or F2 | opens the menu bar with what can be done with this thing: for a game *States*, *Reset*, *End*; for a file *Run* or *Open*, *Take name*, *Delete*. Again, or Escape: it closes |
 | left button on the bar | F2 or the menu key, then the arrows | the menus: a second click chooses, or hold the button and let go on what you want |
-| middle button | F2, *Take name* | puts the name into the line, with quotes if it needs them |
+| left button held over text | | marks it, and letting go copies it. At the edge of the screen the text moves on. Twice on a word marks that, three times the whole line |
+| middle button | Ctrl+Shift+V, or F2, *Edit*, *Paste* | puts what was copied where the cursor is |
+| middle button on a name | F2, *Take name* | puts the name into the line, with quotes if it needs them, unless something is marked |
 | wheel | Page up and down | back through the answers |
+
+Several lines that are pasted stay several, and none of them runs before Enter. In `edit` they go to the cursor, in `vi` only while letters are typed (`i` first). Ctrl+Shift+C copies again what is
+marked. `ls | clip` copies what a command says, `clip` alone says what was copied, and `clip > file` keeps it.
 
 `vi`, `ssh` and `telnet` have the whole screen. There the bar comes with the menu key (F12), or when the pointer is pushed on at the upper edge.
 
