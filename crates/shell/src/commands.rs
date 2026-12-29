@@ -1,6 +1,7 @@
 //! The commands.
 
 use crate::{
+    complete::Names,
     filters::{self, Cut, Find, Tee, Tr, Uniq, Wanted},
     history,
     parse::{self, Word},
@@ -1245,6 +1246,19 @@ pub fn line_for(folder: &str, target: &Target) -> Option<String> {
         },
     };
     Some(format!("{command} {}", parse::quote(&path::typed(folder, path), false)))
+}
+
+/// As a listing for the line.
+pub async fn named(ctx: &Ctx, names: &Names) -> Vec<Entry> {
+    let all: Vec<String> = match names {
+        Names::Dial => crate::dial::names(ctx).await,
+        Names::Options => ctx.now(|w| w.options()).await.iter().map(|o| o.name.into()).collect(),
+        Names::Values(of) => {
+            let options = ctx.now(|w| w.options()).await;
+            options.iter().find(|o| o.name.eq_ignore_ascii_case(of)).map_or(Vec::new(), |o| o.values.iter().map(|v| (*v).into()).collect())
+        }
+    };
+    all.into_iter().map(|name| Entry { name, kind: Kind::Value, size: 0, time: 0, picture: None }).collect()
 }
 
 #[cfg(test)]
