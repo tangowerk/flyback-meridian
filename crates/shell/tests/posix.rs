@@ -196,6 +196,7 @@ fn some_of_bash() {
         "echo $'a\\tb\\n\\x41\\'q'; x=$'1\\n2'; echo \"$x\" | wc -l | tr -d ' '",
         "echo out &> x; cat x; { echo a; echo b >&2; } &> x; cat x; { echo c; } &>> x; cat x",
         "cat <<< 'one  line'; x=5; read y <<< \"$x 6\"; echo \"$y\"",
+        "false; echo $? | cat; (exit 3); { echo $?; } | cat; false; true | echo $?; set -o pipefail; false; x=1 | cat; echo $?",
         "set -o pipefail; false | true; echo $?; true | true; echo $?; (exit 3) | cat; echo $?",
         "echo -e 'a\\tb\\0101'; echo -n x; echo -en 'y\\n'; echo -E 'a\\b'",
         "source ./nosuch 2>/dev/null; echo 'echo $1' > s.sh; . ./s.sh; source ./s.sh",
