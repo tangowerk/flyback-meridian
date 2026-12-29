@@ -131,7 +131,9 @@ impl Tv {
         match wish {
             Wish::Names => {
                 let files = std::fs::read_dir(&self.folder).into_iter().flatten().flatten();
-                Told::Names(files.map(|f| (f.file_name().to_string_lossy().into_owned(), f.metadata().map_or(0, |m| m.len()))).filter(|f| System::Viewer.can_load(&f.0)).collect())
+                let mut files: Vec<_> = files.map(|f| (f.file_name().to_string_lossy().into_owned(), f.metadata().map_or(0, |m| m.len()))).filter(|f| System::Viewer.can_load(&f.0)).collect();
+                files.sort_by_key(|f| f.0.to_lowercase());
+                Told::Names(files)
             }
             Wish::Read { file, from, len } => {
                 let mut data = Vec::with_capacity(len);

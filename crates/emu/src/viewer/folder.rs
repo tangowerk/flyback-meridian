@@ -27,13 +27,11 @@ impl Kept {
     }
 }
 
-#[derive(Clone)]
 enum Work {
     Read(Vec<u8>, u64),
     Decode(Box<Decoder>),
 }
 
-#[derive(Clone)]
 struct Load {
     name: String,
     fine: bool,
@@ -46,9 +44,9 @@ enum Asked {
     Read(String, usize),
 }
 
-#[derive(Clone)]
+#[derive(Default)]
 pub struct Folder {
-    /// In their order. `None`: nobody has told them yet.
+    /// In the order in which they were told. `None`: nobody has told them yet.
     names: Option<Arc<Vec<(String, u64)>>>,
     kept: Vec<Kept>,
     load: Option<Load>,
@@ -62,9 +60,9 @@ impl Folder {
         Ok(Self { names: None, kept: Vec::new(), load: Some(Load { name: name.into(), fine: false, work: Work::Decode(Box::new(decoder)) }), asked: None })
     }
 
-    /// Another one that waits for nothing and has no work of its own to do, but for a picture that is still missing.
-    pub fn copy(&self, missing: bool) -> Self {
-        Self { load: self.load.clone().filter(|_| missing), asked: None, names: self.names.clone(), kept: self.kept.clone() }
+    /// Another one that waits for nothing. What isn't read yet it reads itself: work that is half done weighs a lot.
+    pub fn copy(&self) -> Self {
+        Self { names: self.names.clone(), kept: self.kept.clone(), ..Self::default() }
     }
 
     /// Nobody answers what was asked before.
@@ -224,7 +222,6 @@ impl Folder {
                 if names.is_empty() {
                     names.push((first.into(), 0));
                 }
-                names.sort_by_cached_key(|n| n.0.to_lowercase());
                 self.names = Some(Arc::new(names));
             }
             (Some(Asked::Read(name, from)), answer) => {

@@ -25,7 +25,6 @@ const NOT: u8 = 64;
 
 const FAST: u32 = 9;
 
-#[derive(Clone)]
 struct Codes {
     /// By the next bits: length and symbol; 0: a longer one, or none.
     fast: [u16; 1 << FAST],
@@ -36,10 +35,12 @@ struct Codes {
 }
 
 impl Codes {
-    const NONE: Self = Self { fast: [0; 1 << FAST], ends: [0; 17], offsets: [0; 17], symbols: [0; 256] };
+    fn none() -> Self {
+        Self { fast: [0; 1 << FAST], ends: [0; 17], offsets: [0; 17], symbols: [0; 256] }
+    }
 
     fn set(&mut self, counts: &[u8], symbols: &[u8]) -> Result<(), Fault> {
-        *self = Self::NONE;
+        *self = Self::none();
         self.symbols.get_mut(..symbols.len()).ok_or(DAMAGED)?.copy_from_slice(symbols);
         let (mut code, mut place) = (0u32, 0usize);
         for (len, &count) in (1..=16u32).zip(counts) {
@@ -62,7 +63,7 @@ impl Codes {
 }
 
 /// The highest first.
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct Bits {
     at: usize,
     held: u64,
@@ -157,7 +158,7 @@ impl Bits {
 }
 
 /// One of the colours.
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct Part {
     id: u8,
     /// Blocks in a unit.
@@ -198,7 +199,7 @@ impl Part {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct Scan {
     parts: Vec<usize>,
     from: usize,
@@ -224,7 +225,6 @@ enum At {
     Out(usize),
 }
 
-#[derive(Clone)]
 pub struct Jpeg {
     pub size: (usize, usize),
     pub turn: u8,
@@ -251,8 +251,9 @@ pub struct Jpeg {
 
 impl Jpeg {
     pub fn open(data: &[u8]) -> Result<Self, Fault> {
+        let none = || (0..4).map(|_| Codes::none()).collect();
         let mut j = Self {
-            size: (0, 0), turn: 1, damaged: false, at: At::Markers, parts: Vec::new(), quant: [[1; 64]; 4], dc: vec![Codes::NONE; 4], ac: vec![Codes::NONE; 4], restart: 0, adobe: None,
+            size: (0, 0), turn: 1, damaged: false, at: At::Markers, parts: Vec::new(), quant: [[1; 64]; 4], dc: none(), ac: none(), restart: 0, adobe: None,
             progressive: false, keep: false, most: (1, 1), units: (0, 0), side: 8, scan: Scan::default(), bits: Bits { at: 2, ..Bits::default() }, wide: Default::default(), line: Vec::new(),
         };
         if !j.markers(data)? {

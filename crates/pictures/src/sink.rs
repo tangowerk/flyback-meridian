@@ -2,7 +2,6 @@
 
 use alloc::{vec, vec::Vec};
 
-#[derive(Clone)]
 pub struct Sink {
     /// Of the lines that come.
     size: (usize, usize),

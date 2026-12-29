@@ -31,9 +31,9 @@ use crate::{Error, Game, Input, Inside, Machine, Pad, Progress, Told, Video, Wis
 
 const STATE: &[u8; 4] = b"LBV1";
 /// What drawing may take of a picture, see `Canvas::lines`.
-const DRAWING: usize = 1_500_000;
+const DRAWING: usize = 1_100_000;
 /// Steps of reading a file.
-const STEPS: usize = 3;
+const STEPS: usize = 2;
 /// As many as a TV set has across.
 const WIDEST: usize = 768;
 /// Seconds of a picture in the slide show, for up and down.
@@ -176,7 +176,6 @@ struct Set {
     rest: u32,
 }
 
-#[derive(Clone)]
 pub struct Viewer {
     id: u64,
     first: String,
@@ -639,7 +638,10 @@ impl Machine for Viewer {
     }
 
     fn copy(&self) -> Box<dyn Machine> {
-        Box::new(Self { folder: self.folder.copy(self.folder.get(&self.set.name).is_none()), ..self.clone() })
+        Box::new(Self {
+            id: self.id, first: self.first.clone(), set: self.set.clone(), folder: self.folder.copy(), front: self.front.clone(), back: self.back.clone(), levels: self.levels.clone(),
+            letters: self.letters.clone(), text: self.text.clone(), note: self.note.clone(), waiting: self.waiting, rate: self.rate, progress: self.progress.clone(),
+        })
     }
 }
 

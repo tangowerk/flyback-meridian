@@ -67,7 +67,6 @@ const SCREEN: (usize, usize) = (720, 576);
 const LARGEST: usize = 65_535;
 const MOST_PIXELS: usize = 500_000_000;
 
-#[derive(Clone)]
 enum Kind {
     Jpeg(Box<jpeg::Jpeg>),
     Png(png::Png),
@@ -146,7 +145,6 @@ fn enough(head: &Head) -> usize {
 }
 
 /// Reads one file.
-#[derive(Clone)]
 pub struct Decoder {
     data: Arc<Vec<u8>>,
     kind: Kind,

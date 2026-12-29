@@ -30,7 +30,7 @@ struct Tv {
 
 fn files() -> Vec<(&'static str, Vec<u8>)> {
     vec![
-        ("c.bmp", bitmap(1000, 700, [0, 0, 0xC0])), ("B.bmp", bitmap(320, 200, [0, 0xC0, 0])), ("a.bmp", bitmap(1200, 900, [0xC0, 0, 0])), ("d.jpg", b"\xFF\xD8\xFF nothing".to_vec()),
+        ("a.bmp", bitmap(1200, 900, [0xC0, 0, 0])), ("B.bmp", bitmap(320, 200, [0, 0xC0, 0])), ("c.bmp", bitmap(1000, 700, [0, 0, 0xC0])), ("d.jpg", b"\xFF\xD8\xFF nothing".to_vec()),
         ("notes.txt", b"no picture".to_vec()),
     ]
 }
