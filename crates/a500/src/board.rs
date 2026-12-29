@@ -784,7 +784,7 @@ impl Board {
 
     fn cia_pins(&self, cia: usize, port: usize) -> u8 {
         match (cia, port) {
-            (0, 0) => (0x3 | self.drives_say()) & !((self.fire[0] as u8) << 6 | (self.fire[1] as u8) << 7),
+            (0, 0) => (0xC3 | self.drives_say()) & !((self.fire[0] as u8) << 6 | (self.fire[1] as u8) << 7),
             _ => 0xFF,
         }
     }
@@ -980,5 +980,21 @@ impl Board {
 
     pub(crate) fn memory_size(&self) -> usize {
         2 * self.memory.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Amiga, Config};
+
+    #[test]
+    fn buttons_pull_their_lines_down() {
+        let mut amiga = Amiga::new(Config::default(), &[0; 0x40000]);
+        let board = &mut amiga.board;
+        assert_eq!(board.read_cia(0, 0) & 0xC0, 0xC0);
+        board.fire = [true, false];
+        assert_eq!(board.read_cia(0, 0) & 0xC0, 0x80);
+        board.fire = [false, true];
+        assert_eq!(board.read_cia(0, 0) & 0xC0, 0x40);
     }
 }
