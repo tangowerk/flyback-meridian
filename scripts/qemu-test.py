@@ -741,8 +741,18 @@ def games(big, qmp_path, wait, port):
     press("@0.5", "m0", "A", "u", "@0.5")
     _, rows, foot = page(f"{count}/{count}")
     assert foot[:2] == ["Zebra Crossing", "in Carts"] and rows[-1].endswith("CRT"), (rows, foot)
+    _, ask = asker(wait, port)
+
+    def commands():
+        """For reading, that the card got since the start."""
+        ask("counts|", 'Ok("[')
+        return int(re.findall(r"WORLD counts\| = Ok\(\"\[(\d+)", wait.log())[-1])
+
+    before = commands()
     press("o")
     assert wait(f"sum {zlib.adler32(big[names[2]]):08x}", timeout=15), "the cartridge arrived wrong"
+    # 2048 blocks and their part of the table: many at once, whatever was read before.
+    assert (n := commands() - before) < 400, f"{n} commands for reading the cartridge"
     assert wait("game not started"), "noise is no cartridge"
     # The list can be read again, and Back leaves no page behind.
     press("m0", "@0.2", "0")
