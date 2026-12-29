@@ -1559,6 +1559,7 @@ def harddisk(folder, step, qmp_path, wait, port):
         end = time.monotonic() + 60
         while not (answered("entry|/new.adf", "Ok", timeout=1) and answered("room|/", "Ok", timeout=1) and answered("entry|/new.hdf", 'Ok("Entry { name: \\"new.hdf\\", kind: Game, size: 1048576', timeout=1)):
             assert time.monotonic() < end, "no empty disks"
+        quiet(answered)
 
 
 HARD_CARD = ROOT / "target/test-hard-card.img"
@@ -1634,8 +1635,7 @@ def ringlet(again, qmp_path, wait, port):
     # Out of the game, and out of the title.
     press("=29", "@0.5", "=29")
     until_said("guest|", 'Ok("None')
-    # Not in the middle of what it writes.
-    time.sleep(3)
+    quiet(answered)
 
 
 def test_ringlet():
