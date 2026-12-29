@@ -98,7 +98,7 @@ impl Screen {
         let is_whole = t.is_whole();
         self.geometry = self.room(t);
         if self.is_still {
-            self.strip.show(Some(&Bar { open: None, ..t.bar.clone() }).filter(|_| !is_whole));
+            self.strip.show((!is_whole).then_some(&Bar { open: None, ..t.bar.clone() }));
         } else {
             self.strip.show(Some(&t.bar).filter(|b| !is_whole || b.called || self.has_bar));
         }

@@ -1,7 +1,7 @@
 //! Keys, mouse and pads from afar (the subsystem `control` of crates/remote) beside those of USB, and the screen for whoever has them. They go
 //! where USB's go; as soon as a person here does anything, all that is held from afar is let go before that counts.
 
-use crate::{display::Display, osd::{Keys, change}, time};
+use crate::{display::Display, osd::{Keys, Private, change}, time};
 use core::cell::Cell;
 use luneo_beam_remote::{Hands, Scene, Stage, Step};
 use luneo_beam_usb::{Buttons, Key, Look, Pad, PLAYERS};
@@ -118,6 +118,8 @@ pub struct Eye<'a> {
     pub scene: Scene,
     pub menu: bool,
     pub us: bool,
+    /// Where the sign that somebody controls is, on each page over the picture: whoever looks doesn't get it.
+    pub private: [Private; 2],
 }
 
 impl Stage for Eye<'_> {
@@ -148,7 +150,8 @@ impl Stage for Eye<'_> {
             return out.copy_from_slice(self.display.fb.line(page, y));
         }
         let over = self.display.overlay().filter(|_| self.menu);
-        self.display.seen_line(y, page, over, None, self.display.pulled(), out);
+        let hidden = over.and_then(|over| self.private[over].as_ref());
+        self.display.seen_line(y, page, over, hidden, self.display.pulled(), out);
     }
 
     fn act(&mut self, step: Step) {
