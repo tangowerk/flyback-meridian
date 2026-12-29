@@ -1,10 +1,10 @@
 //! The shell on the screen and at the keys, whenever neither a game nor a sender has them. Before it comes the start screen, until
 //! somebody presses a key, and after a long time without one again: a tube doesn't like the same letters for hours.
 
-use crate::{audio::Audio, card::{Shelf, User}, display::Display, home::{Home, OwnLetters}, osd::{Keys, Mouse, Osd}, picture::Picture, post::{Facts, Post}, println, status::Status, time};
+use crate::{audio::Audio, card::{Shelf, User}, display::Display, far::Eye, home::{Home, OwnLetters}, osd::{Keys, Mouse, Osd}, picture::Picture, post::{Facts, Post}, println, status::Status, time};
 use luneo_beam_home::World;
 use luneo_beam_menu::Button;
-use luneo_beam_remote::Remote;
+use luneo_beam_remote::{Remote, Scene, Stage};
 use luneo_beam_shell::{Button as shell, Layout, Shell};
 
 /// So long without a key, and the start screen comes back.
@@ -120,6 +120,15 @@ impl Front {
             }
         }
         self.shown = shown;
+        let scene = match () {
+            _ if picture.playing => Scene::Game,
+            _ if shown => Scene::Shell,
+            _ if sender => Scene::Sender,
+            _ => Scene::Start,
+        };
+        let mut eye = Eye { display, keys, scene, menu: osd.is_open(), us: keyboard };
+        self.remote.control(&mut osd.world(User::Remote, shelf, audio), &mut eye, &time::micros);
+        osd.sign(self.remote.controls(), eye.paused().is_some());
         if shown {
             self.home.pointer = self.home.pointer.filter(|_| now < self.moved + POINTER_US);
             self.letters.poll(self.shell.transcript(), shelf, &mut self.home);

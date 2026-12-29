@@ -47,6 +47,8 @@ pub struct Door {
     pub hosts: Vec<Host>,
     /// `hosts` are to be written to the card.
     pub hosts_changed: bool,
+    /// The lists are just read from the card.
+    pub looking: bool,
     /// The public half of the key this device shows others, as a line for their `authorized_keys`. Set `wants_login` to have one made.
     pub login: Option<String>,
     pub wants_login: bool,

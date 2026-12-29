@@ -61,6 +61,7 @@ impl Store {
             self.asks = [Ask::Secret(HOST), Ask::Secret(LOGIN), Ask::List(HOSTS, Vec::new()), Ask::List(KNOWN, Vec::new())].into();
         }
         let door = world.door();
+        door.looking = !door.ready && !self.asks.is_empty();
         if door.ready && self.asks.is_empty() {
             if core::mem::take(&mut door.changed) {
                 self.asks = [Ask::Folder, Ask::WriteList(KNOWN, keys::write(&door.known, door.off)), Ask::Replace(KNOWN)].into();

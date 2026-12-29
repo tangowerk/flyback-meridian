@@ -3,6 +3,7 @@
 use crate::games::List;
 use crate::view::{ACCENT, DIM, LETTER, LIGHT, LINE, MARKED, PANEL, Text, View, WHITE};
 use crate::{Button, Image, Settings, States, Tone, states};
+use alloc::string::String;
 use luneo_beam_games::{Choice, Drives, GameId, Library, State};
 use luneo_beam_gpu::{Control, Effect};
 use luneo_beam_proto::{Mode, Place, Remote, SceneNames, Shape};
@@ -95,6 +96,14 @@ pub struct Facts<'a> {
     pub locked: bool,
     pub games: &'a Library,
     pub game: Option<Running<'a>>,
+}
+
+/// Somebody sees the screen and has the keys from afar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sign {
+    pub name: String,
+    /// A person here goes first right now.
+    pub waits: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,6 +206,7 @@ pub struct Menu {
     image: usize,
     tone: Option<Tone>,
     note: Option<(Note, u64)>,
+    pub sign: Option<Sign>,
     held: Option<(Button, u64)>,
     last_key: u64,
     /// When the settings changed, while they aren't saved.
@@ -246,7 +256,7 @@ fn modes(facts: &Facts) -> impl Iterator<Item = (&'static str, Mode)> + use<> {
 impl Menu {
     pub fn new(settings: Settings) -> Self {
         Self {
-            settings, muted: false, page: Page::Closed, row: 0, main_row: 0, games: List::default(), repeated: false, image: 0, tone: None, note: None, held: None,
+            settings, muted: false, page: Page::Closed, row: 0, main_row: 0, games: List::default(), repeated: false, image: 0, tone: None, note: None, sign: None, held: None,
             last_key: 0, changed: None, lag: Lag::default(), told: None, shaped: 0, scene: (0, 0), told_sender: false,
         }
     }
@@ -1104,7 +1114,15 @@ impl Menu {
         if let Some((note, _)) = self.note {
             self.show_note(note, &mut v, facts);
         }
+        if let Some(sign) = &self.sign {
+            sign.view(&mut v);
+        }
         v
+    }
+
+    /// The sign, if there is nothing else to see.
+    pub fn only_sign(&self) -> Option<&Sign> {
+        self.sign.as_ref().filter(|_| self.page == Page::Closed && self.note.is_none())
     }
 
     fn shape_view(&self, v: &mut View, image: bool, facts: &Facts) {
@@ -1270,6 +1288,24 @@ impl Lag {
     }
 }
 
+impl Sign {
+    /// Small, in the upper right corner, where a tube still shows it.
+    fn view(&self, v: &mut View) {
+        const MOST: usize = 24;
+        let (w, h) = v.size();
+        let len = self.name.chars().take(MOST).count() as i32;
+        let (width, y) = (len * LETTER + 20, h / 16);
+        let x = w - w / 16 - width;
+        v.fill(x, y, width, 12, PANEL);
+        // Red while they have the keys.
+        v.fill(x + 5, y + 3, 6, 6, if self.waits { DIM } else { 0xFFE0_2020 });
+        let mut name = Text::<MOST>::new();
+        // Never fails: what doesn't fit is cut off.
+        let _ = core::fmt::write(&mut name, format_args!("{}", self.name));
+        v.text(x + 15, y + 2, if self.waits { DIM } else { LIGHT }, format_args!("{}", core::str::from_utf8(name.bytes()).unwrap_or("?")));
+    }
+}
+
 /// The frame of a list.
 pub(crate) struct Panel<'a> {
     v: &'a mut View,
@@ -1335,6 +1371,25 @@ mod tests {
             library(names.iter().map(String::as_str).chain(["Boxes (Disk 1 of 2).d64", "Boxes (Disk 2 of 2).d64"]))
         });
         Facts { games: *GAMES, mode: Mode::from_name(mode).unwrap(), tv: true, sender: false, status: "480i60", details: "Mode\t480i60\nUp\t1 s", scenes: SceneNames::new(["", "", "Games", "", "", "", "", "", ""]), locked: false, game: None }
+    }
+
+    #[test]
+    fn the_sign_is_over_everything() {
+        for (mode, size) in [("240p60-256", (256, 240)), ("576i50", (720, 576)), ("720p50", (1280, 720))] {
+            let (mut m, f) = (menu(), facts(mode));
+            let lit = |m: &Menu| {
+                let v = m.view(size, 0, 0, &f);
+                let mut line = vec![0; size.0];
+                (0..size.1).map(|y| (v.draw(y, &mut line), line.iter().filter(|p| **p == 0xFFE0_2020).count()).1).sum::<usize>()
+            };
+            assert!(m.view(size, 0, 0, &f).is_empty());
+            m.sign = Some(Sign { name: "somebody@a-very-long-name.example".into(), waits: false });
+            assert!(m.only_sign().is_some() && lit(&m) >= 36, "{mode}");
+            press(&mut m, S, &f, &[Main]);
+            assert!(m.only_sign().is_none() && lit(&m) >= 36, "{mode}");
+            m.sign = Some(Sign { name: String::new(), waits: true });
+            assert_eq!(lit(&m), 0);
+        }
     }
 
     fn menu() -> Menu {

@@ -166,6 +166,10 @@ impl Cable {
                 }
                 return false;
             }
+            // Right after the start it isn't known yet whom we trust.
+            if door.looking {
+                return false;
+            }
             ssh.raw.clear();
             caller.begin(door.hosts.iter().find(|h| h.name == ssh.name).map(|h| h.key), login);
         }

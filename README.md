@@ -87,6 +87,11 @@ From then on `ssh ADDRESS` gives the shell, `ssh ADDRESS 'ls /games'` the answer
 files. What the device starts from (files in `/`, `overlays`, `ssh`) can only be read there. A running game goes on meanwhile; `freeze` stops it, `go` lets it go on. There is one shell, so a second PC takes the place of the first
 one; files can be copied beside it. `ssh` alone tells who may come in, `ssh forget 1` takes that back, `ssh off` closes the door until `ssh on`.
 
+### By an AI
+
+`beam-mcp ADDRESS` on a paired PC is an MCP server: Claude Code or another client sees the picture, presses keys, moves the mouse, runs lines in the shell and copies files. The TV set shows a sign while that
+happens, and any key there goes first. [docs/mcp.md](docs/mcp.md) tells how to set it up.
+
 ### To other computers and BBS systems
 
 `ssh user@name` opens a terminal on another computer (80x25, 256 colours), `ssh user@name command` only brings what the command says, also through pipes. `ssh key` shows the key of the device for the other side's `authorized_keys`;
@@ -143,7 +148,7 @@ In the image that is the project's. For kernels of your own put your own there (
 
 ### Safety
 
-There is no pairing and no encryption: anybody in the network can send a picture while nobody else does, and read the log. Use it at home, not in
+Sending pictures needs no pairing and has no encryption: anybody in the network can send a picture while nobody else does, and read the log. Use it at home, not in
 a network with strangers.
 
 ## The menu

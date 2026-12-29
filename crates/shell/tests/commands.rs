@@ -272,6 +272,12 @@ fn games_are_found_from_anywhere() {
     assert_eq!(d.run("run nothing"), "/nothing: not found");
     assert_eq!(d.run("run g"), "g: 2 games start like this");
     assert_eq!(d.run("run galaga"), "(Galaga: running)");
+    // An app without a file, also if there is a folder of its name.
+    let mut d = desk();
+    d.world.put("/apps/ringlet", Kind::Game, b"");
+    d.world.put("/ringlet/notes", Kind::File, b"");
+    assert!(d.run("run ringlet").ends_with("running)"));
+    assert_eq!(d.run("run home"), "/home: isn't a game or a state");
 }
 
 #[test]
