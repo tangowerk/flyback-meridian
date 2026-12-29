@@ -6,6 +6,7 @@ use alloc::{string::String, vec::Vec};
 pub const MOST: usize = 256 << 10;
 
 /// Files are those in the folder of the file the guest was started with, by their names there. An app without a file has none.
+/// Those of `About::shared` can be read, too, by their paths.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Wish {
     /// The files that this guest can load.

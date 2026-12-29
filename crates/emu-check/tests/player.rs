@@ -41,7 +41,7 @@ impl Table {
                 return;
             }
             let told = match wish {
-                Wish::Names => Told::Names(self.files.iter().map(|(n, d)| (n.clone(), d.len() as u64)).collect()),
+                Wish::Names => Told::Names(self.files.iter().filter(|(n, _)| !n.starts_with('/')).map(|(n, d)| (n.clone(), d.len() as u64)).collect()),
                 Wish::Read { file, from, len } => {
                     assert!(len <= MOST);
                     match self.files.iter().find(|(n, _)| *n == file) {
@@ -270,7 +270,7 @@ fn a_sid_file_sounds_as_in_a_whole_c64() {
     let new = songs::Head { flags: 0b10_01_00, ..songs::PSID };
     // The tune, and for how many seconds it can be compared: that all writes are the same is tested beside the player (sid.rs), but a few cycles
     // more or less in front of one are another phase of a voice, and after a while another sound.
-    for (head, song, seconds) in [(songs::PSID, 1, 6), (songs::PSID, 2, 3), (songs::PSID, 3, 3), (new, 1, 6), (songs::RSID, 1, 6), (songs::SAMPLES, 1, 5), (songs::TWO, 1, 6)] {
+    for (head, song, seconds) in [(songs::PSID, 1, 6), (songs::PSID, 2, 3), (songs::PSID, 3, 3), (new, 1, 6), (songs::RSID, 1, 6), (songs::SAMPLES, 1, 5), (songs::TWO, 1, 6), (songs::THREE, 1, 6)] {
         let file = songs::sid(head);
         let mut t = Table::new(vec![("a.sid", file.clone())], 0);
         t.write("song/tune", &song.to_string());
@@ -413,4 +413,31 @@ fn what_is_set_within_is_told() {
     assert_eq!(all(&t)[1], 3);
     // It stays as exact as it was said.
     assert_eq!(t.number("sound/volume"), 68);
+}
+
+/// Of the collection's list, somewhere on the card: 5 MB, a piece at a time.
+#[test]
+fn lengths_from_the_list() {
+    // The sum of the first file.
+    let ours = "10166bc1f896cbb4c2c9b8d86f6d6a05=0:04 0:07.5 1:00\r\n";
+    let other = "; /MUSICIANS/A/Abc.sid\r\n0123456789abcdef0123456789abcdef=1:02 0:03.456\r\n";
+    let list = [&other.repeat(40_000)[..], ours, &other.repeat(20_000)].concat().into_bytes();
+    let files = vec![("a.sid", songs::sid(songs::PSID)), ("b.sid", songs::sid(songs::TWO)), ("/music/DOCUMENTS/Songlengths.md5", list)];
+    let mut t = Table::new(files, 0);
+    assert_eq!(t.number("song/seconds-all"), 180);
+    t.pictures(100);
+    // Three more, in which it gets softer.
+    assert_eq!((t.number("song/seconds-all"), t.number("song/tune")), (7, 1));
+    t.pictures(260);
+    assert_eq!((t.number("song/seconds-all"), t.number("song/tune")), (11, 2));
+    // Endless stays endless, and a file that isn't in it is as long as people say.
+    t.write("song/length", "0");
+    assert_eq!(t.number("song/seconds-all"), 0);
+    t.write("song/length", "120");
+    t.write("song/number", "2");
+    t.pictures(200);
+    assert_eq!((t.name(), t.number("song/seconds-all")), ("b.sid".into(), 120));
+    t.write("song/number", "1");
+    t.pictures(200);
+    assert_eq!(t.number("song/seconds-all"), 7);
 }

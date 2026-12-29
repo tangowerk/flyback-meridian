@@ -1825,7 +1825,7 @@ fn options_file(system: System, game: u64) -> String {
 impl Asking {
     fn poll(&mut self, folder: &str, system: System, shelf: &mut Shelf) -> Poll<Told> {
         // Only names, no ways to other folders, and nothing that isn't its business.
-        let path = |file: &str| (!file.contains('/') && system.can_load(file)).then(|| format!("{folder}/{file}"));
+        let path = |file: &str| if system.about().shared.contains(&file) && matches!(self.wish, Wish::Read { .. }) { Some(file.to_string()) } else { (!file.contains('/') && system.can_load(file)).then(|| format!("{folder}/{file}")) };
         let bad = || Poll::Ready(Told::Failed("no such file".to_string()));
         let failed = |why: Fault| Poll::Ready(Told::Failed(why.to_string()));
         match &self.wish {

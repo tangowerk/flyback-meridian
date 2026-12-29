@@ -37,7 +37,7 @@ static SONG: [Value<Player>; 18] = [
     Value::fixed("row", |c| c.tune.now().1.into()),
     // Of the song and of the folder.
     Value::fixed("seconds", |c| (c.tune.time() / 1_000_000) as u32),
-    Value::fixed("seconds-all", |c| (c.record.source.song.length / 1_000_000) as u32),
+    Value::fixed("seconds-all", |c| if c.tune.sid().is_some() { c.limit().into() } else { (c.record.source.song.length / 1_000_000) as u32 }),
     Value::fixed("songs", |c| c.songs().len() as u32),
     Value::new("speed", 31, |c| c.tune.module().map_or(0, |m| m.speed().0), |c, v| _ = c.tune.module_mut().map(|m| m.set_speed(v.into()))),
     Value::new("tempo", 255, |c| c.tune.module().map_or(0, |m| m.speed().1), |c, v| _ = c.tune.module_mut().map(|m| m.set_tempo(v.into()))),

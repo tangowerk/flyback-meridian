@@ -9,6 +9,7 @@ import concurrent.futures
 import fcntl
 import functools
 import getpass
+import hashlib
 import json
 import os
 import pathlib
@@ -1539,6 +1540,8 @@ def player(again, qmp_path, wait, port):
     until_said("read|/player/song/tune", 'Ok("1 \\"2')
     ask("write|/player/song/tune|0|3", 'Ok("done")')
     until_said("read|/player/song/tune", 'Ok("1 \\"3')
+    # And three seconds in which it gets softer.
+    until_said("read|/player/song/seconds-all", 'Ok("2 \\"33')
     press("=06")
     until_said("read|/player/sound/chip", 'Ok("1 \\"1')
     press("=2b")
@@ -1559,7 +1562,12 @@ def test_player():
         subprocess.run([ROOT / "target/release/examples/player", "make", made], check=True)
         for name in ("itself.sid", "probe.sid", "probe.xm"):
             shutil.copy(made / name, songs)
-        subprocess.run(["mcopy", "-s", "-i", f"{PLAYER_CARD}@@1048576", songs.parent, "::"], check=True)
+        # As long as the real list, and the file in its middle.
+        (music := pathlib.Path(tmp, "music")).mkdir()
+        others = b"; /MUSICIANS/A/Abc.sid\r\n0123456789abcdef0123456789abcdef=1:02 0:03.456\r\n" * 33000
+        ours = hashlib.md5((songs / "probe.sid").read_bytes()).hexdigest().encode() + b"=0:50 0:40 0:30\r\n"
+        (music / "Songlengths.md5").write_bytes(others + ours + others)
+        subprocess.run(["mcopy", "-s", "-i", f"{PLAYER_CARD}@@1048576", songs.parent, music, "::"], check=True)
     extra = ("-drive", f"if=sd,format=raw,file={PLAYER_CARD}")
     for again in (False, True):
         log = run("player again" if again else "player", "systems", "ready", functools.partial(player, again), extra)

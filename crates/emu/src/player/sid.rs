@@ -19,7 +19,7 @@ use luneo_beam_tune::{Player as Tune, Song, Waves};
 const PAL: (u64, u32, u32) = (985_249, 63, 312);
 const NTSC: (u64, u32, u32) = (1_022_727, 65, 263);
 /// Seconds that it gets softer at its end, and of silence that end it: after the music, and before there was any.
-const FADE: u64 = 3;
+pub const FADE: u64 = 3;
 const SILENCE: (u64, u64) = (3, 8);
 /// Softer than this is silence.
 const QUIET: f32 = 0.002;

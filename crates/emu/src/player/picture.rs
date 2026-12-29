@@ -560,7 +560,7 @@ impl Scene {
         let (song, tune, desk) = (&player.record.source.song, &player.tune, &player.desk);
         let y = 242;
         self.text(Size::Wide, LEFT, y, 96, &clock(tune.time()), TEXT);
-        let length = if tune.sid().is_some() { desk.length as u64 * 1_000_000 } else { song.length };
+        let length = if tune.sid().is_some() { player.limit() as u64 * 1_000_000 } else { song.length };
         self.text_right(Size::Wide, RIGHT, y, &if length > 0 { clock(length) } else { "-:--".into() }, DIM);
         let (from, to) = (LEFT + 96, RIGHT - 96);
         let way = if length > 0 { (tune.time() as f32 / length as f32).min(1.0) } else { 0.0 };

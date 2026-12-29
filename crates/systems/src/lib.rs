@@ -19,6 +19,8 @@ pub struct About {
     pub alone: bool,
     /// Of an app with files: the folder of the card where people have them, `/HOME`, looked into first.
     pub home: &'static str,
+    /// Files that it may read beside those of its folder, by their whole paths.
+    pub shared: &'static [&'static str],
     /// The files it can load. Never put in another order.
     pub endings: &'static [Ending],
     pub roms: &'static [Rom],
@@ -141,6 +143,7 @@ systems! {
         app: false,
         alone: false,
         home: "",
+        shared: &[],
         options: &[],
         endings: &[Ending { name: "D64", disk: true, whole: true }, Ending { name: "PRG", disk: false, whole: true }, Ending { name: "CRT", disk: false, whole: true }],
         // Usual names first (as the archives and VICE have them), then short ones that a card without long names can hold.
@@ -174,6 +177,7 @@ systems! {
         app: false,
         alone: false,
         home: "",
+        shared: &[],
         options: &[
             // OCS with 1 MB of chip memory has the newer Agnus, as the last A500s had it: the older one doesn't know so much.
             Choice { name: "chips", values: &["ocs", "ecs"], standard: 0 },
@@ -213,6 +217,7 @@ systems! {
         app: true,
         alone: true,
         home: "",
+        shared: &[],
         options: &[],
         endings: &[],
         roms: &[],
@@ -226,6 +231,7 @@ systems! {
         app: true,
         alone: false,
         home: "music",
+        shared: &["/music/Songlengths.md5", "/music/DOCUMENTS/Songlengths.md5"],
         options: &[
             // Of SID files.
             Choice { name: "sid-chip", values: &["file", "6581", "8580"], standard: 0 },
@@ -251,6 +257,7 @@ systems! {
         app: true,
         alone: false,
         home: "pictures",
+        shared: &[],
         options: &[
             // How long each picture of a slide show stays.
             Choice { name: "slide-seconds", values: &["2", "3", "5", "8", "12", "20", "30", "60", "120"], standard: 2 },
@@ -264,7 +271,7 @@ systems! {
         pictures: &[],
     };
     #[cfg(feature = "probe")]
-    Probe: About { name: "PROBE", title: "Probe", folder: "probe", app: false, alone: false, home: "", options: &[
+    Probe: About { name: "PROBE", title: "Probe", folder: "probe", app: false, alone: false, home: "", shared: &[], options: &[
             Choice { name: "tone", values: &["low", "high"], standard: 0 },
         ], endings: &[Ending { name: "PRB", disk: true, whole: true }], roms: &[], state_kb: 16,
         pictures: &[Picture { name: "PROBE", width: 256, height: 240, clock: 1_789_773, ticks: 29_781 }] };
