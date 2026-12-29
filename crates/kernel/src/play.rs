@@ -1186,7 +1186,10 @@ impl Play {
     /// The state of the next parked game that needs a new one. Without `all` only of those that are to go. Call in every turn: core 1 makes them,
     /// one after the other.
     fn keep_parked(&mut self, all: bool, shelf: &mut Shelf) {
-        if let Some(p) = self.parked.iter().find(|p| p.keeping.is_some() || !p.is_kept() && (all || p.closing || p.memory.is_wanted())) {
+        // Whoever is to go to the front reads his own state first: until then none of those that had to make room is read for a command.
+        let reads = self.wanted.is_none() && self.back.is_none();
+        let waits = |p: &Parked| p.bench.is_none() && p.memory.is_wanted() && !reads;
+        if let Some(p) = self.parked.iter().find(|p| p.keeping.is_some() || !p.is_kept() && !waits(p) && (all || p.closing || p.memory.is_wanted())) {
             self.keep_one(p.id, shelf);
             self.sweep_closed();
         }
@@ -1196,15 +1199,13 @@ impl Play {
         const WHAT: &str = "state";
         let Some(at) = self.parked.iter().position(|p| p.id == id) else { return };
         if self.parked[at].keeping.is_none() {
-            // Its machine had to make room: what is on the card is its last state. Whoever is to go to the front reads his own first.
+            // Its machine had to make room: what is on the card is its last state.
             if self.parked[at].bench.is_none() && self.parked[at].memory.is_wanted() {
-                if self.wanted.is_none() && self.back.is_none() {
-                    let m = &self.parked[at].memory;
-                    let Poll::Ready(file) = self.state_file(m.folder, Slot::Auto(m.auto), m.game, shelf) else { return };
-                    let m = &mut self.parked[at].memory;
-                    if let Some(keep) = m.take_wanted() {
-                        m.kept(keep, file.unwrap_or_default(), shelf);
-                    }
+                let m = &self.parked[at].memory;
+                let Poll::Ready(file) = self.state_file(m.folder, Slot::Auto(m.auto), m.game, shelf) else { return };
+                let m = &mut self.parked[at].memory;
+                if let Some(keep) = m.take_wanted() {
+                    m.kept(keep, file.unwrap_or_default(), shelf);
                 }
                 return;
             }
@@ -1212,7 +1213,14 @@ impl Play {
                 return;
             }
             let p = &mut self.parked[at];
-            let Some(Bench { room, whole: true, side, video: Some(video), .. }) = p.bench.as_deref() else { return };
+            let Some(Bench { room, whole: true, side, video: Some(video), .. }) = p.bench.as_deref() else {
+                // There is nothing to be made, and nobody may wait for it.
+                p.altered = false;
+                if let Some(Keep::Asked(n)) = p.memory.take_wanted() {
+                    p.memory.command.0 = Command::Made(n, false);
+                }
+                return;
+            };
             let (room, side, video) = (*room, *side, *video);
             let head = p.memory.head(&p.title);
             let keep = p.memory.take_wanted().unwrap_or(Keep::Auto);

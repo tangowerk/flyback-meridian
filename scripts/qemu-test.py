@@ -968,10 +968,15 @@ def place_states(qmp_path, wait, port):
         press(*typed(text), "=28")
 
     def saves(text, file):
-        begun = wait.log().count(f".{file}: ")
+        written = lambda: len(re.findall(rf"\.{file}: \d+ KB written", wait.log()))
+        begun, end = written(), time.monotonic() + 60
         line(text)
-        assert wait(f".{file}: ", begun + 1, timeout=60), f"{text}: nothing written"
+        while written() == begun:
+            assert time.monotonic() < end, f"{text}: nothing written"
+            time.sleep(0.1)
 
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
     ask("start|/games/c64/Probe.prg", 'Ok("done")')
     first = still()
     freeze()
@@ -3490,6 +3495,11 @@ def several(_, wait, port):
     assert wait("G1 makes room") and wait("G2 makes room"), "no room was made"
     ask("read|/open/G1/video/red", "Err(Other(\"G1 is on the card")
     ask("list|/open/G1", 'Ok("states:Folder:0")')
+    # A state in a place while another one plays: of one that had to make room, and of one that is still in memory.
+    ask("save|3|6", 'Ok("done")')
+    ask("entry|/open/G2/states/6", 'Ok("Entry { name: \\"6, ')
+    ask("save|4|2", 'Ok("done")')
+    ask("write|/open/G3/video/red|0|89", 'Ok("done")')
     # It is loaded again, with what was changed behind the others; another one makes room for it.
     ask("bring|2", 'Ok("done")')
     red("G1", 77)
@@ -3545,6 +3555,12 @@ def several(_, wait, port):
     comes(title("G3", "true"), "F11")
     press(alt_tab)
     comes(title("G1"), "after F11")
+    ask("start|/open/G2/states/6", 'Ok("done")')
+    red("G2", 22)
+    ask("start|/open/G3/states/2", 'Ok("done")')
+    end = time.monotonic() + 30
+    while not answered("read|/open/G3/video/red", 'Ok("2 \\"88', 1):
+        assert time.monotonic() < end, "G3 doesn't go back to its state"
     # What is still being written shall not be cut off.
     ask("freeze|", 'Ok("done")')
     quiet(answered)
