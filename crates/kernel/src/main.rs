@@ -94,14 +94,7 @@ extern "C" fn main(tree: usize) -> ! {
         // The kernel before may have left another mode. Not after power on: the firmware is still busy with the display.
         println!("no {MODE}");
     }
-    let new = || fb::Framebuffer::new(MODE.width() as u32, MODE.height() as u32);
-    // Without any there is HDMI to be switched on once more.
-    let again = |e| {
-        println!("no framebuffer: {e:?}, once more");
-        display::set_timing(MODE);
-        new()
-    };
-    let mut fb = match new().or_else(again) {
+    let mut fb = match fb::Framebuffer::new(MODE.width() as u32, MODE.height() as u32) {
         Ok(fb) => fb,
         Err(e) => panic!("no framebuffer: {e:?}"),
     };

@@ -68,31 +68,53 @@ pub fn property<const N: usize>(tag: u32, args: [u32; N]) -> Result<[u32; N], Er
     Ok(out)
 }
 
+/// The message under way: the firmware may still write to it when nobody waits for the answer any more, so never on the stack.
+static CALLED: Global<Message> = Global::new(Message([0; 48]));
+/// The answer to the last one didn't come in time.
+static OWED: AtomicBool = AtomicBool::new(false);
+/// A new timing for HDMI takes the firmware about 1.4 s, and everybody else waits behind it.
+const PATIENCE_US: u64 = 3_000_000;
+
 /// Sends a whole message, which may hold several tags, and waits for the answer.
 pub fn call(m: &mut Message) -> Result<(), Error> {
-    let address = &raw mut *m as usize;
+    // SAFETY: only core 0 calls, and nobody keeps the reference.
+    let called = unsafe { CALLED.get() };
+    let address = &raw const *called as usize;
     let len = size_of::<Message>();
-    let request = address as u32 | BUS | PROPERTY_CHANNEL;
-    let deadline = time::micros() + 1_000_000;
+    let request = bus(&CALLED);
+    let deadline = time::micros() + PATIENCE_US;
+    // It would be taken for the answer to this one, and the memory is still the firmware's.
+    if OWED.load(Relaxed) {
+        wait_for(request, deadline)?;
+        OWED.store(false, Relaxed);
+    }
+    called.0 = m.0;
     mmu::clean_invalidate(address, len);
-    // SAFETY: mailbox registers; the message is aligned, below 1 GiB and stays borrowed until the answer.
+    // SAFETY: mailbox registers; the message is aligned, below 1 GiB and nobody touches it until the answer.
     unsafe {
         while read_volatile(STATUS) & FULL != 0 {
             timeout(deadline)?;
         }
         write_volatile(WRITE, request);
-        loop {
-            while read_volatile(STATUS) & EMPTY != 0 {
-                timeout(deadline)?;
-            }
-            let value = read_volatile(READ);
-            if value == request {
-                break;
-            }
-            note(value);
+    }
+    wait_for(request, deadline).inspect_err(|_| OWED.store(true, Relaxed))?;
+    mmu::clean_invalidate(address, len);
+    m.0 = called.0;
+    if m.0[1] == DONE { Ok(()) } else { Err(Error::Refused) }
+}
+
+fn wait_for(request: u32, deadline: u64) -> Result<(), Error> {
+    loop {
+        // SAFETY: mailbox registers.
+        while unsafe { read_volatile(STATUS) } & EMPTY != 0 {
+            timeout(deadline)?;
         }
-        mmu::clean_invalidate(address, len);
-        if read_volatile(&m.0[1]) == DONE { Ok(()) } else { Err(Error::Refused) }
+        // SAFETY: as above.
+        let value = unsafe { read_volatile(READ) };
+        if value == request {
+            return Ok(());
+        }
+        note(value);
     }
 }
 
@@ -105,10 +127,17 @@ static SINCE: AtomicU64 = AtomicU64::new(0);
 /// The firmware takes its time for a mode; QEMU doesn't, and is made to, so that everybody meets a change under way there, too.
 const SLOW_US: u64 = if cfg!(feature = "qemu-card") { 60_000 } else { 0 };
 
+/// What a message is sent as.
+fn bus(message: &'static Global<Message>) -> u32 {
+    &raw const *message as usize as u32 | BUS | PROPERTY_CHANNEL
+}
+
 /// Something from the mailbox that isn't for the one who reads it.
 fn note(value: u32) {
     if value == REQUEST.load(Relaxed) {
         ARRIVED.store(true, Relaxed);
+    } else if value == bus(&CALLED) {
+        OWED.store(false, Relaxed);
     }
 }
 
@@ -122,7 +151,7 @@ pub fn send(m: Message) {
     let sent = unsafe { SENT.get() };
     *sent = m;
     let address = &raw const *sent as usize;
-    let request = address as u32 | BUS | PROPERTY_CHANNEL;
+    let request = bus(&SENT);
     mmu::clean_invalidate(address, size_of::<Message>());
     ARRIVED.store(false, Relaxed);
     REQUEST.store(request, Relaxed);
@@ -151,7 +180,7 @@ pub fn answer() -> Option<Result<&'static [u32; 48], Error>> {
     }
     let since = SINCE.load(Relaxed);
     if !ARRIVED.load(Relaxed) {
-        return (time::micros() > since + 1_000_000).then_some(Err(Error::Timeout));
+        return (time::micros() > since + PATIENCE_US).then_some(Err(Error::Timeout));
     }
     if time::micros() < since + SLOW_US {
         return None;

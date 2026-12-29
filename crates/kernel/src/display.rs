@@ -729,7 +729,7 @@ pub fn set_timing(mode: Mode) -> bool {
     if !dark && has_timing(valve, mode) {
         return true;
     }
-    // The firmware does it but never says so: only the pixel valve tells.
+    // The firmware answers when it is done, after more than a second, but not whether it did it: only the pixel valve tells.
     let _ = mailbox::property(mailbox::SET_TIMING, timing(id, mode));
     let deadline = time::micros() + SWITCH_US;
     while !has_timing(valve, mode) {
