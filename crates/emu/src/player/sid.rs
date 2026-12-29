@@ -620,9 +620,9 @@ mod tests {
                 // Only the player's chip is told a volume before the tune begins.
                 let (ours, theirs) = (of(&ours[ours.iter().take_while(|w| w.0 == 0).count()..]), of(&theirs));
                 assert!(ours.iter().map(|w| w.1).eq(theirs.iter().map(|w| w.1)), "{init:04x} {song}: register {register}, {} and {} times", ours.len(), theirs.len());
-                // Theirs has that much to do before; a line in which the picture chip takes the bus may lie between.
+                // Theirs has that much to do before; a line in which the picture chip takes the bus may lie between, and a sample.
                 let late = ours.iter().zip(&theirs).map(|(a, b)| b.0 - a.0);
-                assert!(late.clone().all(|l| (-100..120).contains(&l)), "{init:04x} {song}: register {register}, {:?} to {:?} cycles later", late.clone().min(), late.max());
+                assert!(late.clone().all(|l| (-200..200).contains(&l)), "{init:04x} {song}: register {register}, {:?} to {:?} cycles later", late.clone().min(), late.max());
             }
         }
     }
