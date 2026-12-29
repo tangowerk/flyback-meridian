@@ -8,7 +8,7 @@ use luneo_beam_proto::Sample;
 
 use crate::answer::{Answer, Facts, Report, put_slice};
 use crate::ask::{Ask, Look, Start};
-use crate::{Crew, DRIVES, Emulator, Error, Game, Input, Inside, Known, Progress, Told, Wish};
+use crate::{Crew, DRIVES, Emulator, Error, Game, Input, Inside, Known, Progress, Told, Wish, Zone};
 
 /// While a system starts, it computes pictures without sound for so long at a time.
 const FAST_US: u64 = 14_000;
@@ -22,6 +22,21 @@ pub trait Host {
     fn used(&self) -> usize;
     /// Who helps with a picture.
     fn crew(&self) -> &dyn Crew;
+    /// Memory that code may run from, for the machine that is loaded, if there is any.
+    fn zone(&self) -> Option<Zone> {
+        None
+    }
+}
+
+/// Behind the little that is in `out`. Without a second copy, if the state has left room for that: a computer's is as large as its memory.
+fn put_state(mut state: Vec<u8>, out: &mut Vec<u8>) {
+    state.len().put(out);
+    if state.capacity() - state.len() < out.len() {
+        out.extend(state);
+    } else {
+        state.splice(..0, out.drain(..));
+        *out = state;
+    }
 }
 
 /// What a guest has in its memory.
@@ -49,7 +64,7 @@ impl Desk {
             Ask::State => match &mut self.machine {
                 Some(machine) => {
                     true.put(out);
-                    put_slice(&machine.save_state(), out);
+                    put_state(machine.save_state(), out);
                 }
                 None => false.put(out),
             },
@@ -85,7 +100,7 @@ impl Desk {
         report.put(out);
         self.sound = report.sound;
         if let (Ask::Keep(_), Some(machine)) = (ask, &mut self.machine) {
-            put_slice(&machine.save_state(), out);
+            put_state(machine.save_state(), out);
         }
     }
 
@@ -93,7 +108,10 @@ impl Desk {
     fn do_it(&mut self, ask: &Ask, host: &dyn Host) -> Result<bool, Error> {
         match ask {
             Ask::Load(start) => {
-                let (machine, resumed) = begin(self.known, start)?;
+                let (mut machine, resumed) = begin(self.known, start)?;
+                if let Some(zone) = host.zone() {
+                    machine.translate_into(zone);
+                }
                 self.machine = Some(machine);
                 return Ok(resumed);
             }

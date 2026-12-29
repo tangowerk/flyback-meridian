@@ -5,6 +5,9 @@ use alloc::{collections::VecDeque, vec::Vec};
 
 use crate::segments::Segment;
 
+/// Of a report with all that a guest says of itself.
+const FRONT: usize = 16 << 10;
+
 enum Way<'a> {
     Out(Vec<u8>),
     In(&'a [u8]),
@@ -57,10 +60,11 @@ impl<'a> Keeper<'a> {
     }
 
     /// Plain memory in whole pages of 4 KB; most of it is often empty. A writer's `Vec` grows only once: there may be no room for more.
+    /// It keeps a little for whoever puts something in front.
     pub fn memory(&mut self, memory: &mut [u8]) {
         let is_empty = |page: &[u8]| page.as_chunks::<16>().0.iter().all(|b| u128::from_le_bytes(*b) == 0);
         if let Way::Out(out) = &mut self.way {
-            out.reserve_exact(memory.len().div_ceil(8 << 12) + memory.chunks(0x1000).filter(|p| !is_empty(p)).count() * 0x1000);
+            out.reserve_exact(FRONT + memory.len().div_ceil(8 << 12) + memory.chunks(0x1000).filter(|p| !is_empty(p)).count() * 0x1000);
         }
         for pages in memory.chunks_mut(8 << 12) {
             let mut used = [pages.chunks(0x1000).enumerate().fold(0, |all, (i, p)| all | (!is_empty(p) as u8) << i)];

@@ -67,7 +67,7 @@ second_start:
     to_el1  second_el1
 
 second_el1:
-    ldr     x0, =0x30d44800             // as above; guests may use wfe and dc zva
+    ldr     x0, =0x34d44800             // as above; guests may use wfe, dc zva, and dc cvau and ic ivau for code that they make
     msr     sctlr_el1, x0
     mov     x0, #1                      // and read the counter
     msr     cntkctl_el1, x0

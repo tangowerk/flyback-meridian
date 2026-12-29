@@ -17,6 +17,8 @@ pub struct About {
     pub app: bool,
     /// It also starts without a file, by its name: `/apps/FOLDER`.
     pub alone: bool,
+    /// Its machine makes code of its own: it gets memory for that, and is only slower without.
+    pub makes_code: bool,
     /// Of an app with files: the folder of the card where people have them, `/HOME`, looked into first.
     pub home: &'static str,
     /// Files that it may read beside those of its folder, by their whole paths.
@@ -165,6 +167,7 @@ systems! {
         folder: "c64",
         app: false,
         alone: false,
+        makes_code: false,
         home: "",
         shared: &[],
         options: &[DRIVE_SOUND],
@@ -199,6 +202,7 @@ systems! {
         folder: "amiga",
         app: false,
         alone: false,
+        makes_code: false,
         home: "",
         shared: &[],
         options: &[
@@ -240,6 +244,7 @@ systems! {
         folder: "pc",
         app: false,
         alone: false,
+        makes_code: true,
         home: "",
         shared: &[],
         options: &[
@@ -262,6 +267,7 @@ systems! {
         folder: "ringlet",
         app: true,
         alone: true,
+        makes_code: false,
         home: "",
         shared: &[],
         options: &[],
@@ -276,6 +282,7 @@ systems! {
         folder: "player",
         app: true,
         alone: false,
+        makes_code: false,
         home: "music",
         shared: &["/music/Songlengths.md5", "/music/DOCUMENTS/Songlengths.md5"],
         options: &[
@@ -302,6 +309,7 @@ systems! {
         folder: "viewer",
         app: true,
         alone: false,
+        makes_code: false,
         home: "pictures",
         shared: &[],
         options: &[
@@ -322,6 +330,7 @@ systems! {
         folder: "weather",
         app: true,
         alone: true,
+        makes_code: false,
         home: "",
         shared: &[],
         options: &[],
@@ -337,6 +346,7 @@ systems! {
         folder: "radio",
         app: true,
         alone: true,
+        makes_code: false,
         home: "music",
         shared: &[],
         options: &[],
@@ -346,7 +356,7 @@ systems! {
         pictures: &[],
     };
     #[cfg(feature = "probe")]
-    Probe: About { name: "PROBE", title: "Probe", folder: "probe", app: false, alone: false, home: "", shared: &[], options: &[
+    Probe: About { name: "PROBE", title: "Probe", folder: "probe", app: false, alone: false, makes_code: true, home: "", shared: &[], options: &[
             Choice { name: "tone", values: &["low", "high"], standard: 0 }, DRIVE_SOUND,
         ], endings: &[Ending { name: "PRB", disk: true, whole: true }], roms: &[], state_kb: 16,
         pictures: &[Picture { name: "PROBE", width: 256, height: 240, clock: 1_789_773, ticks: 29_781 }] };
