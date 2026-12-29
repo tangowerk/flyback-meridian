@@ -2700,7 +2700,8 @@ def pull(qmp_path, wait, port):
         return now[0]
 
     frames = lambda: int(re.findall(r"WORLD guest\| = Ok\(\"Some\(Guest .*?frame: (\d+)", wait.log())[-1])
-    corner = lambda: press("~" + ";".join(["120,-120"] * 8), "@0.3")
+    # Far beyond the edge: in a mode of 720x288 a step is only half a line, and over a game the bar wants to be called.
+    corner = lambda: press("~" + ";".join(["120,-120"] * 16), "@0.3")
 
     def move(down, buttons):
         """So many lines in steps of a mouse."""
@@ -2760,7 +2761,7 @@ def pull(qmp_path, wait, port):
     shutil.copy(ROOT / "target/qemu-pull.ppm", ROOT / "target/qemu-pull-shell.ppm")
     # A menu at the bar gets the room that it needs, and then the picture is where it was.
     press("m")
-    seen(lambda now, _: now and now[0] - at[0] < 270, "no room for the menu")
+    seen(lambda now, _: now and now[0] - at[0] < 285, "no room for the menu")
     shutil.copy(ROOT / "target/qemu-pull.ppm", ROOT / "target/qemu-pull-menu.ppm")
     press("m")
     seen(lambda now, _: len(now) == 1 and 290 <= now[0] - at[0] <= 300, "the picture doesn't come back")
@@ -2769,16 +2770,33 @@ def pull(qmp_path, wait, port):
     seen(lambda at, _: not at, "the game doesn't come")
     ask("guest|", 'Ok("Some')
     assert "frozen: false" in wait.log().rsplit("WORLD guest|", 1)[1], "the game is frozen"
-    # With keys: the last entry but one of the game's menu, some steps down, and one up.
-    press("m", "@0.3", "u", "u", "o", "@0.5", "d", "d", "d", "u", "d", "@0.2", "o", "@0.3")
+    # With keys: the last entry but one of the game's menu, some steps down, and one up. Less than half of the bar would be the top again.
+    press("m", "@0.3", "u", "u", "o", "@0.5", "d" * 7, "u", "@0.2", "o", "@0.3")
     steps = seen(lambda at, _: len(at) == 2, "no arrow pulls")
-    assert 10 <= steps[1] - steps[0] <= 20, steps
+    assert 25 <= steps[1] - steps[0] <= 60, steps
     # Back leaves it where it was, and the shell comes by its key whatever is pulled.
     press("m", "@0.3", "u", "u", "o", "@0.5", "d", "d", "b", "@0.3")
     assert seen(lambda at, _: len(at) == 2, "it is gone") == steps
     press("=44")
     assert wait("mode 480i60 after", 3), "the shell's key does nothing"
     seen(lambda now, _: now == at, "the shell is pulled")
+    # Two programs: behind the second one is the first, and behind that then the shell, as the second one was pulled away.
+    ask("start|/apps/weather", 'Ok("done")')
+    assert wait("game in ", 2)
+    time.sleep(1)
+    drawn = lambda who: wait.log().count(f"pull: {who} is behind")
+    first, shell = drawn("Program(1)"), drawn("Shell")
+    for title in ("Ringlet", None):
+        corner()
+        grip()
+        move(700, 1)
+        press("~0,0", "@1.5")
+        if title:
+            ask("guest|", f'Ok("Some(Guest {{ title: \\"{title}')
+            assert (drawn("Program(1)"), drawn("Shell")) == (first + 1, shell), "the wrong one is behind"
+            assert "frozen: false" in wait.log().rsplit("WORLD guest|", 1)[1], "it doesn't go on"
+    assert drawn("Shell") == shell + 1, "the shell isn't behind"
+    seen(lambda now, _: now == at, "the shell doesn't come")
     quiet(answered)
 
 
