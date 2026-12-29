@@ -1136,11 +1136,11 @@ pub(crate) struct Done {
 const PIECE: usize = 16 * 1024;
 /// Of files that are copied: each piece costs some blocks more for the tables and the folder, and larger ones don't fit into the cache.
 const LARGE: usize = 64 * 1024;
-/// To a share or from there: each piece is a way there and back, however long.
+/// To a share: each piece is a way there and back, however long. What comes from one is on its way before it is asked for.
 const FAR: usize = 512 * 1024;
 
-fn piece(from: &str, to: &str) -> usize {
-    if [from, to].iter().any(|path| path::inside(path, NET).is_some()) { FAR } else { LARGE }
+fn piece(to: &str) -> usize {
+    if path::inside(to, NET).is_some() { FAR } else { LARGE }
 }
 /// So many bytes until it tells how far it is.
 const TELL: u64 = 256 * 1024;
@@ -1297,7 +1297,7 @@ pub(crate) async fn copy_file(ctx: &Ctx, from: &str, to: &str, over: bool, done:
 async fn copy_pieces(ctx: &Ctx, from: &str, to: &str, writer: &mut Writer, done: &mut Done) -> Res<()> {
     let mut at = 0;
     loop {
-        let data = ctx.read(from, at, piece(from, to)).await?;
+        let data = ctx.read(from, at, piece(to)).await?;
         let len = data.len() as u64;
         if len == 0 {
             break;
@@ -1322,7 +1322,7 @@ async fn copy_pieces(ctx: &Ctx, from: &str, to: &str, writer: &mut Writer, done:
 pub(crate) async fn check(ctx: &Ctx, from: &str, copy: &str, to: &str) -> Res<()> {
     // Else it may come from memory.
     ctx.settle(copy).await?;
-    let (mut at, len) = (0, piece(from, copy));
+    let (mut at, len) = (0, LARGE);
     loop {
         let (a, b) = (ctx.read(from, at, len).await?, ctx.read(copy, at, len).await?);
         if a != b {
