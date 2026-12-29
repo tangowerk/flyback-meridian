@@ -12,7 +12,7 @@ use crate::{osd::Keys, pcie, println, sticks::Sticks, time};
 use alloc::string::String;
 use core::fmt;
 use luneo_beam_storage::{Buffer, End, Line, MOST_FAST, Plugged, Service, Way};
-use luneo_beam_usb::{Decoder, Interface, Kind, Message, Path, Protocol, Reader, STORAGE, bulk, has_interface, interfaces, is_boot_keyboard, milliamperes};
+use luneo_beam_usb::{BOOT_MOUSE, Decoder, Interface, Kind, Message, Moved, Path, Protocol, Reader, STORAGE, bulk, has_interface, interfaces, is_boot_keyboard, is_mouse, milliamperes};
 
 const DEVICE: u8 = 1;
 const CONFIGURATION: u8 = 2;
@@ -26,6 +26,8 @@ const GET_DESCRIPTOR: [u8; 2] = [0x80, 6];
 const GET_STATUS: [u8; 2] = [0x80, 0];
 const SET_CONFIGURATION: [u8; 2] = [0, 9];
 const SET_INTERFACE: [u8; 2] = [1, 11];
+/// Value 0x100: the first report that it sends.
+const HID_GET_REPORT: [u8; 2] = [0xA1, 1];
 const HID_GET_DESCRIPTOR: [u8; 2] = [0x81, 6];
 /// Value 0 is the boot protocol.
 const HID_SET_PROTOCOL: [u8; 2] = [0x21, 11];
@@ -59,6 +61,8 @@ const HUBS: usize = 3;
 const PORTS: usize = 7;
 /// How often the hubs are asked what is plugged in.
 const LOOK_US: u64 = 200_000;
+/// A plug may still be moving for so long.
+const PLUG_US: u64 = 100_000;
 const TRIES: u8 = 3;
 /// A device that didn't answer so often is asked again after this time, then after twice as long, and so on, five times.
 const AGAIN_US: u64 = 2_000_000;
@@ -102,7 +106,7 @@ struct Device {
     /// Of a device with keys: what it calls itself.
     name: String,
     /// The key sources by the endpoint they send from.
-    keys: [Option<(usize, Protocol, Decoder)>; INTERFACES],
+    keys: [Option<(usize, Decoder)>; INTERFACES],
     controllers: [Option<Controller>; 2],
     stick: Option<Stick>,
     /// Reports without a key: mostly the mouse moving.
@@ -145,7 +149,7 @@ impl Devices<'_> {
             stick.line.drive.end();
             self.sticks.attend(&mut stick.line.drive, slot);
         }
-        for (_, _, mut decoder) in device.keys.into_iter().flatten() {
+        for (_, mut decoder) in device.keys.into_iter().flatten() {
             decoder.release(|key, down| self.keys.push(key, down));
         }
         for player in device.controllers.into_iter().flatten().filter_map(|c| c.player) {
@@ -153,6 +157,19 @@ impl Devices<'_> {
         }
         println!("usb: slot {slot}: {} gone, {} reports without a key, {} unknown", Id(device.id), device.others, device.unknown);
         self.name();
+    }
+
+    /// Keys that were down before anybody listened.
+    fn held(&mut self, slot: u8, index: usize, data: &[u8]) {
+        let keys = self.keys;
+        for (_, decoder) in self.get(slot).into_iter().flat_map(|d| d.keys.iter_mut().flatten()).filter(|k| k.0 == index) {
+            decoder.held(data, |key, down| {
+                if down {
+                    println!("usb: slot {slot}: {key} was held already");
+                }
+                keys.push(key, down);
+            });
+        }
     }
 
     /// The diagnostics name the first device with keys.
@@ -174,17 +191,16 @@ impl Listener for Devices<'_> {
                 return;
             }
         };
-        for (_, protocol, decoder) in device.keys.iter_mut().flatten().filter(|k| k.0 == index) {
-            // As of the keys: report 1 of a remote or a receiver.
-            if let (Protocol::Mouse, &[1, _, x, y, ref rest @ ..]) = (*protocol, data) {
-                keys.move_mouse(x as i8, y as i8, rest.first().map_or(0, |w| *w as i8));
-            }
+        for (_, decoder) in device.keys.iter_mut().flatten().filter(|k| k.0 == index) {
             let mut changes = 0;
-            let known = decoder.report(*protocol, data, |key, down| {
+            let known = decoder.report(data, |key, down| {
                 changes += 1;
                 keys.push(key, down);
             });
-            if !known && !data.is_empty() {
+            if let Some(m) = known.filter(|m| *m != Moved::default()) {
+                keys.move_mouse(m.x, m.y, m.wheel);
+            }
+            if known.is_none() && !data.is_empty() {
                 device.unknown += 1;
                 // Some never stop sending, and the log has room for more useful things.
                 if device.unknown <= 8 {
@@ -246,6 +262,8 @@ enum Child {
 struct Port {
     child: Option<Child>,
     since: u64,
+    /// When something was first seen there, behind a hub.
+    seen: Option<u64>,
     /// How often the device there couldn't be used, since it was plugged in.
     failed: u8,
     /// It didn't answer, in contrast to one that nobody here knows how to use: worth another try, at this time.
@@ -352,26 +370,21 @@ impl Tree<'_> {
             if anew && self.all_silent() {
                 return Err(Error::Timeout("any device"));
             }
+            // Hubs first: somebody may wait with a finger on a key, and what is at the controller itself is mostly storage.
+            for h in 0..HUBS {
+                match self.look_hub(h).await {
+                    // Pulled out itself; its own port will say so.
+                    Err(e @ (Error::Transfer(_) | Error::Timeout("device"))) if h > 0 || !pcie::HAS_HUB => {
+                        println!("usb: hub {h} stopped: {e:?}");
+                        if let Some(hub) = &mut self.hubs[h] {
+                            hub.stopped = true;
+                        }
+                    }
+                    result => result?,
+                }
+            }
             for root in self.usb.ports() {
                 self.look_root(root).await?;
-            }
-            for h in 0..HUBS {
-                for number in 1..=PORTS {
-                    // Asked every time: a look at another port may have ended it.
-                    if self.hubs[h].as_ref().is_none_or(|hub| hub.stopped || number > hub.ports) {
-                        break;
-                    }
-                    match self.look(h, number).await {
-                        // Pulled out itself; its own port will say so.
-                        Err(e @ (Error::Transfer(_) | Error::Timeout("device"))) if h > 0 || !pcie::HAS_HUB => {
-                            println!("usb: hub {h} stopped: {e:?}");
-                            if let Some(hub) = &mut self.hubs[h] {
-                                hub.stopped = true;
-                            }
-                        }
-                        result => result?,
-                    }
-                }
             }
         }
     }
@@ -449,7 +462,7 @@ impl Tree<'_> {
         if !self.prepare(&mut port, gone, |tree, port| tree.roots[root as usize - 1].port = port).await? || !connected || disabled || port.rests() {
             return Ok(());
         }
-        self.usb.pause(100_000).await; // the plug may still be moving
+        self.usb.pause(PLUG_US).await;
         let speed = self.usb.reset_port(root).await?;
         let result = match speed {
             None => Err(Error::Unsupported("no device after the reset, port", root as u32)),
@@ -510,6 +523,37 @@ impl Tree<'_> {
         }
     }
 
+    /// All ports of a hub, if there is one.
+    async fn look_hub(&mut self, h: usize) -> Result<(), Error> {
+        // First what is new at any of them, so that all plugs come to rest at the same time.
+        for look in [false, true] {
+            for number in 1..=PORTS {
+                // Asked every time: a look at another port may have ended it.
+                let Some(hub) = self.hubs[h].as_ref().filter(|hub| !hub.stopped && number <= hub.ports) else { break };
+                let port = hub.state[number - 1];
+                if look {
+                    self.look(h, number).await?;
+                } else if port.child.is_none() && port.seen.is_none() {
+                    self.notice(h, number).await?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Something is at a port that was empty.
+    async fn notice(&mut self, h: usize, number: usize) -> Result<(), Error> {
+        let status = self.port_status(h, number).await?;
+        if status & CONNECTED != 0 {
+            // From here on a change is another one.
+            if status >> CHANGES.start & 1 != 0 {
+                self.port(h, PORT_CLEAR, CHANGES.start, number).await?;
+            }
+            self.keep(h, number, Port { seen: Some(time::micros()), ..Port::default() });
+        }
+        Ok(())
+    }
+
     /// Follows what is plugged into one port of a hub. An error is one of the hub or the controller, not of a device.
     async fn look(&mut self, h: usize, number: usize) -> Result<(), Error> {
         let status = self.port_status(h, number).await?;
@@ -518,6 +562,9 @@ impl Tree<'_> {
         }
         let gone = status & CONNECTED == 0 || status >> CHANGES.start & 1 != 0;
         let Some(mut port) = self.hubs[h].as_ref().map(|hub| hub.state[number - 1]) else { return Ok(()) };
+        if gone {
+            port.seen = (status & CONNECTED != 0).then(time::micros);
+        }
         let had = port.child.is_some();
         let is_free = self.prepare(&mut port, gone, |tree, port| tree.keep(h, number, port)).await?;
         if had && is_free {
@@ -530,7 +577,8 @@ impl Tree<'_> {
         if status & CONNECTED == 0 || port.child.is_some() || port.rests() {
             return Ok(());
         }
-        self.usb.pause(100_000).await; // the plug may still be moving
+        let seen = *port.seen.get_or_insert_with(time::micros);
+        self.usb.pause((seen + PLUG_US).saturating_sub(time::micros())).await;
         self.port(h, PORT_SET, RESET, number).await?;
         let mut status = 0;
         for _ in 0..50 {
@@ -719,8 +767,10 @@ impl Tree<'_> {
         usb.open(slot, place, &endpoints[..count]).await?;
         usb.control(slot, setup(SET_CONFIGURATION, start[5] as u16, 0, 0), &mut []).await?;
 
-        let mut device = Device { slot: slot.id, id, name: String::new(), keys: [None; INTERFACES], controllers: [const { None }; 2], stick: None, others: 0, unknown: 0, stopped: false };
+        let mut device = Device { slot: slot.id, id, name: String::new(), keys: [const { None }; INTERFACES], controllers: [const { None }; 2], stick: None, others: 0, unknown: 0, stopped: false };
         let mut asked = [(0, 0); INTERFACES];
+        // Interfaces and endpoints of keyboards with simple reports.
+        let mut keyboards = [None; INTERFACES];
         for (i, this) in found.into_iter().flatten().enumerate() {
             let Interface { number, kind, input, output } = this;
             println!(
@@ -728,7 +778,7 @@ impl Tree<'_> {
                 input.interval, Output(output)
             );
             let index = input.number as usize * 2 + 1;
-            let described = self.describe(slot, &this, &mut buffer).await?;
+            let (described, is_simple) = self.describe(slot, &this, &mut buffer).await?;
             // Some controllers have to be told that nobody wants their sound, before they send all their buttons (xpad.c).
             if kind == Kind::XboxOne && sound {
                 self.usb.try_control(slot, setup(SET_INTERFACE, 0, 1, 0), &mut []).await?;
@@ -743,13 +793,16 @@ impl Tree<'_> {
                 asked[i].1 = reader.transfer_len(input.max_packet);
                 *free = Some(Controller { index, reader, player: None, logged: 0 });
             } else if let Kind::Hid { protocol, .. } = kind {
-                device.keys[i] = Some((index, protocol, Decoder::default()));
+                let decoder = Decoder::new(protocol, &buffer[..described]);
+                asked[i].1 = decoder.transfer_len(input.max_packet);
+                if decoder.is_mouse() {
+                    println!("usb: slot {}: interface {number} has a mouse", slot.id);
+                }
+                device.keys[i] = Some((index, decoder));
+                keyboards[i] = (protocol == Protocol::Keyboard).then_some((number, index, is_simple));
             }
         }
-        if device.keys.iter().any(Option::is_some) {
-            device.name = self.name(slot, about[14], about[15]).await?;
-            println!("usb: slot {}: calls itself {:?}", slot.id, device.name);
-        }
+        let has_keys = device.keys.iter().any(Option::is_some);
         let speed = match slot.speed {
             FULL => "12 Mbit/s",
             HIGH => "480 Mbit/s",
@@ -766,11 +819,34 @@ impl Tree<'_> {
             }
             device.stick = Some(Stick { slot: *slot, interface: storage.number, input, output, line });
         }
-        self.usb.listener.sticks.plug(Plugged { slot: slot.id, name: device.name.clone(), storage: storage.is_some(), speed, milliamperes: power });
+        let mut plugged = Plugged { slot: slot.id, name: device.name.clone(), storage: storage.is_some(), speed, milliamperes: power };
+        if storage.is_some() {
+            self.usb.listener.sticks.plug(plugged.clone());
+        }
         // First known, then heard. From now on it also gets its messages.
         self.usb.listener.add(device);
         for (index, len) in asked.into_iter().filter(|a| a.1 > 0) {
             self.usb.listen(slot.id, index, len);
+        }
+        for (number, index, is_simple) in keyboards.into_iter().flatten() {
+            println!("usb: slot {}: keyboard ready {} ms after the start", slot.id, time::micros() / 1000);
+            // Not every keyboard tells by itself what was held before.
+            let mut data = [0; 8];
+            if is_simple && self.usb.try_control(slot, setup(HID_GET_REPORT, 0x100, number as u16, 8), &mut data).await? {
+                self.usb.listener.held(slot.id, index, &data);
+            }
+        }
+        if storage.is_none() {
+            // Nobody has to wait for a name.
+            if has_keys {
+                plugged.name = self.name(slot, about[14], about[15]).await?;
+                println!("usb: slot {}: calls itself {:?}", slot.id, plugged.name);
+                if let Some(device) = self.usb.listener.get(slot.id) {
+                    device.name = plugged.name.clone();
+                }
+                self.usb.listener.name();
+            }
+            self.usb.listener.sticks.plug(plugged);
         }
         if found.iter().flatten().any(|i| i.kind == Kind::Xbox360) {
             self.usb.try_control(slot, setup(XBOX_360_ASK, 0x100, 0, 20), &mut [0; 20]).await?;
@@ -791,13 +867,13 @@ impl Tree<'_> {
         Ok(luneo_beam_usb::full_name(&maker, &product))
     }
 
-    /// Reads the report descriptor of an interface into `buffer`, as far as it is of use, and returns its length. A keyboard
-    /// with reports of its own kind is told to use the simple ones.
-    async fn describe(&mut self, slot: &mut Slot, this: &Interface, buffer: &mut [u8; BUFFER]) -> Result<usize, Error> {
-        let Kind::Hid { protocol, boot, descriptor } = this.kind else { return Ok(0) };
+    /// Reads the report descriptor of an interface into `buffer`, as far as it is of use, and returns its length, and whether its reports are the simple ones. A keyboard
+    /// with reports of its own kind is told to use the simple ones, and so is a mouse that doesn't say what its reports are like.
+    async fn describe(&mut self, slot: &mut Slot, this: &Interface, buffer: &mut [u8; BUFFER]) -> Result<(usize, bool), Error> {
+        let Kind::Hid { protocol, boot, descriptor } = this.kind else { return Ok((0, false)) };
         let mut len = (descriptor as usize).min(BUFFER);
-        if protocol == Protocol::Mouse || len == 0 && !boot {
-            return Ok(0);
+        if len == 0 && !boot {
+            return Ok((0, false));
         }
         if len > 0 {
             let request = setup(HID_GET_DESCRIPTOR, (REPORT as u16) << 8, this.number as u16, len as u16);
@@ -806,13 +882,24 @@ impl Tree<'_> {
                 len = 0;
             }
         }
-        if protocol == Protocol::Other {
+        if protocol != Protocol::Keyboard {
             println!("usb: slot {}: interface {} reports {}", slot.id, this.number, Hex(&buffer[..len]));
-        } else if boot && !is_boot_keyboard(&buffer[..len]) {
+        }
+        let mut is_simple = match protocol {
+            Protocol::Keyboard => is_boot_keyboard(&buffer[..len]),
+            Protocol::Mouse => is_mouse(&buffer[..len]),
+            Protocol::Other => true,
+        };
+        if boot && !is_simple {
             let done = self.usb.try_control(slot, setup(HID_SET_PROTOCOL, 0, this.number as u16, 0), &mut []).await?;
             println!("usb: slot {}: interface {} {} simple reports", slot.id, this.number, if done { "changed to" } else { "refuses" });
+            is_simple = done;
+            if done && protocol == Protocol::Mouse {
+                len = BOOT_MOUSE.len();
+                buffer[..len].copy_from_slice(BOOT_MOUSE);
+            }
         }
-        Ok(len)
+        Ok((len, is_simple))
     }
 
     /// Turns on the ports of a hub that has its configuration.

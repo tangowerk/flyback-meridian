@@ -1,6 +1,6 @@
 //! Escape sequences, as PCs, xterm and the Amiga know them.
 
-use crate::{Held, Key, Kind, Said, letters, palette, screen::{Cell, Screen, fit}};
+use crate::{Held, Key, Kind, Mouse, MouseAct, MouseButton, Said, letters, palette, screen::{Cell, Screen, fit}};
 use alloc::{format, string::String, vec, vec::Vec};
 
 const MOST_NUMBERS: usize = 32;
@@ -85,13 +85,18 @@ pub struct Ansi {
     bright: bool,
     arrows: bool,
     pub brackets: bool,
+    /// Which mouse mode is on, 0: none. And whether places are written as numbers.
+    mouse: u16,
+    numbered: bool,
+    /// The wheel moves the cursor in the second screen.
+    wheel: bool,
 }
 
 impl Ansi {
     pub fn new(kind: Kind) -> Self {
         Self {
             kind, at: At::Text, numbers: Vec::new(), joined: 0, private: 0, sign: 0, words: Vec::new(), utf8: (0, 0, 0), pc: letters::all_pc(), look: PLAIN, saved: START, other: None,
-            lines: [false; 2], set: 0, tabs: None, last: None, insert: false, origin: false, wraps: true, returns: false, bright: false, arrows: false, brackets: false,
+            lines: [false; 2], set: 0, tabs: None, last: None, insert: false, origin: false, wraps: true, returns: false, bright: false, arrows: false, brackets: false, mouse: 0, numbered: false, wheel: true,
         }
     }
 
@@ -573,6 +578,9 @@ impl Ansi {
                 self.restore(s);
             }
             2004 => self.brackets = on,
+            9 | 1000 | 1002 | 1003 => self.mouse = if on { mode } else { 0 },
+            1006 => self.numbered = on,
+            1007 => self.wheel = on,
             _ => (),
         }
     }
@@ -650,6 +658,46 @@ impl Ansi {
     fn nearest(&self, rgb: [u16; 3]) -> u8 {
         let rgb = rgb.map(|c| c.min(255) as u8);
         if self.kind == Kind::Xterm { palette::nearest(rgb, (16..=255).map(|n| (n, palette::xterm(n)))) } else { palette::nearest(rgb, (0..).zip(palette::VGA)) }
+    }
+
+    pub fn wants_mouse(&self) -> bool {
+        self.mouse != 0
+    }
+
+    pub fn mouse(&self, mouse: Mouse, (columns, rows): (usize, usize)) -> Vec<u8> {
+        let Mouse { row, column, act, held } = mouse;
+        if self.mouse == 0 {
+            // As xterm does it: three lines.
+            return match act {
+                MouseAct::Wheel { up } if self.wheel && self.other.is_some() => self.key(if up { Key::Up } else { Key::Down }, Held::default()).repeat(3),
+                _ => Vec::new(),
+            };
+        }
+        let of = |b| match b {
+            MouseButton::Left => 0,
+            MouseButton::Middle => 1,
+            MouseButton::Right => 2,
+        };
+        let code = match act {
+            MouseAct::Down(b) => of(b),
+            MouseAct::Up(_) | MouseAct::Move(_) | MouseAct::Wheel { .. } if self.mouse == 9 => return Vec::new(),
+            MouseAct::Up(b) if self.numbered => of(b),
+            MouseAct::Up(_) => 3,
+            MouseAct::Move(Some(b)) if self.mouse >= 1002 => 32 + of(b),
+            MouseAct::Move(None) if self.mouse == 1003 => 32 + 3,
+            MouseAct::Move(_) => return Vec::new(),
+            MouseAct::Wheel { up } => 64 + !up as usize,
+        };
+        let code = if self.mouse == 9 { code } else { code + 4 * held.shift as usize + 8 * held.alt as usize + 16 * held.ctrl as usize };
+        let (column, row) = (column.min(columns.saturating_sub(1)) + 1, row.min(rows.saturating_sub(1)) + 1);
+        if self.numbered {
+            return format!("\x1B[<{code};{column};{row}{}", if matches!(act, MouseAct::Up(_)) { 'm' } else { 'M' }).into_bytes();
+        }
+        // A byte each: further out there is no place.
+        match [code, column, row].map(|n| u8::try_from(n + 32)) {
+            [Ok(code), Ok(column), Ok(row)] => vec![0x1B, b'[', b'M', code, column, row],
+            _ => Vec::new(),
+        }
     }
 
     pub fn key(&self, key: Key, held: Held) -> Vec<u8> {

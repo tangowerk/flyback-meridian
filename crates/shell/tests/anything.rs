@@ -2,7 +2,7 @@
 mod common;
 
 use common::{Desk, Fake};
-use luneo_beam_home::{Kind, Page, Part, Place, Transcript};
+use luneo_beam_home::{ACTIONS, Kind, Page, Part, Place, Transcript};
 use luneo_beam_shell::Button;
 
 /// Without optimization functions that call themselves need much more of the stack.
@@ -53,7 +53,7 @@ fn anything(seed: u64) {
     for _ in 0..20 {
         let mut d = Desk::new(Fake::new(), "/", [1, 20, 40, 80][dice(4)]);
         for _ in 0..600 {
-            match dice(14) {
+            match dice(15) {
                 0 | 1 => d.shell.text(&format!("{}\n", LINES[dice(LINES.len())])),
                 2 => d.shell.text(["ä", "ls ", "/", "\"", "r", "k", " ", "~"][dice(8)]),
                 3 | 4 => d.shell.button(BUTTONS[dice(8)], dice(2) == 0),
@@ -68,6 +68,16 @@ fn anything(seed: u64) {
                     if dice(2) == 0 { d.shell.click(place) } else { d.shell.drag(place, dice(200) as i32) }
                 }
                 9 => d.shell.wheel(dice(40) as i32 - 20),
+                13 => {
+                    let place = Place { block: dice(8), part: [0, 1, 2, ACTIONS][dice(4)], choice: dice(6) };
+                    let _ = d.shell.does(place);
+                    match dice(8) {
+                        0 => d.shell.take_name(place),
+                        1 => d.shell.click(place),
+                        2 => d.shell.context(None),
+                        _ => d.shell.context(Some(place)),
+                    }
+                }
                 10 => {
                     let place = d.shell.transcript().focus.unwrap_or(Place { block: 0, part: 0, choice: 0 });
                     d.shell.click_text(place, dice(20), dice(90));
@@ -80,7 +90,12 @@ fn anything(seed: u64) {
             d.turn();
             let t = d.shell.transcript();
             assert!(t.cursor <= t.typing.chars().count());
-            if let Some(f) = t.focus {
+            let row = t.focus.filter(|f| f.part == ACTIONS);
+            assert_eq!(row.is_some(), t.actions.is_some());
+            if let (Some(row), Some(actions)) = (row, &t.actions) {
+                assert!(row.block == actions.of.block && row.choice < actions.names.len());
+            }
+            if let Some(f) = t.actions.as_ref().map(|a| a.of).or(t.focus) {
                 assert!(f.choice < t.blocks[f.block].parts[f.part].choices(), "{f:?}");
             }
             for page in t.blocks.iter().flat_map(|b| &b.parts).filter_map(|p| if let Part::Page(p) = p { Some(p) } else { None }) {

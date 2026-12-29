@@ -1,9 +1,9 @@
 //! Made-up transcripts, for looking at the screen without a shell: examples/render.rs and the kernel's feature `home-test`.
 
 use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
-use luneo_beam_home::{Block, Cell, Cells, Icon, Ink, Item, Letters, Line, Page, Part, Picture, Place, Row, Span, Transcript};
+use luneo_beam_home::{ACTIONS, Actions, Block, Cell, Cells, Icon, Ink, Item, Letters, Line, Page, Part, Picture, Place, Row, Span, Transcript};
 
-pub const NAMES: [&str; 9] = ["files", "guest", "states", "fresh", "machine", "editor", "long", "pc", "c64"];
+pub const NAMES: [&str; 10] = ["files", "guest", "actions", "states", "fresh", "machine", "editor", "long", "pc", "c64"];
 
 pub fn transcript(name: &str) -> Transcript {
     let mut t = Transcript { folder: "~".into(), version: 1, ..Transcript::default() };
@@ -20,6 +20,12 @@ pub fn transcript(name: &str) -> Transcript {
                 block("rm maze.crt", vec![Part::Text(vec![vec![span(Ink::Bright, "Really delete?")]]), Part::Buttons(vec!["Yes".into(), "No".into()])]),
             ];
             t.focus = Some(Place { block: 0, part: 0, choice: 4 });
+        }
+        "actions" => {
+            t = Transcript { blocks: [transcript("guest").blocks, transcript("files").blocks].concat(), ..t };
+            let names = ["Go on", "States", "Reset", "End"].map(String::from).into();
+            t.actions = Some(Actions { of: Place { block: 1, part: 0, choice: 0 }, names });
+            t.focus = Some(Place { block: 1, part: ACTIONS, choice: 1 });
         }
         "guest" => {
             t.blocks = vec![

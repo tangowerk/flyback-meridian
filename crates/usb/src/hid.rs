@@ -4,9 +4,9 @@
 use crate::{Buttons, Pad, Stick};
 
 // Usage pages, in the upper half of a usage
-const DESKTOP: u32 = 1 << 16;
+pub(crate) const DESKTOP: u32 = 1 << 16;
 const SIMULATION: u32 = 2 << 16;
-const BUTTON: u32 = 9 << 16;
+pub(crate) const BUTTON: u32 = 9 << 16;
 
 const JOYSTICK: u32 = DESKTOP | 4;
 const GAMEPAD: u32 = DESKTOP | 5;
@@ -34,9 +34,9 @@ const USAGE_MAX: u8 = 0x28;
 const LONG: u8 = 0xFE;
 
 const APPLICATION: u32 = 1;
-const CONSTANT: u32 = 1;
-const VARIABLE: u32 = 1 << 1;
-const RELATIVE: u32 = 1 << 2;
+pub(crate) const CONSTANT: u32 = 1;
+pub(crate) const VARIABLE: u32 = 1 << 1;
+pub(crate) const RELATIVE: u32 = 1 << 2;
 
 /// One item: tag and type, its value, and the value with its sign.
 struct Item {
@@ -83,20 +83,93 @@ pub fn is_boot_keyboard(descriptor: &[u8]) -> bool {
     bits == 64
 }
 
+/// What a descriptor says about the reports, in its order.
+pub(crate) enum Main<'a> {
+    Collection { usage: Option<u32>, application: bool },
+    End,
+    /// Fields that begin at bit `start`; `flags` as the specification has them.
+    Input { global: &'a Global, usages: &'a Usages, start: u32, flags: u32 },
+}
+
+/// Goes through a descriptor. Returns whether the reports begin with an id, and the bytes of the longest one.
+pub(crate) fn walk(descriptor: &[u8], mut tell: impl FnMut(Main)) -> (bool, usize) {
+    let (mut global, mut stack, mut depth) = (Global::default(), [Global::default(); 4], 0);
+    let mut usages = Usages::default();
+    // Bits so far in the reports of each id.
+    let mut used = [(0u8, 0u32); 16];
+    let mut reports = 1;
+    let (mut ids, mut len) = (false, 0);
+    for item in items(descriptor) {
+        // Usages of 4 bytes bring their page along.
+        let usage = if item.len == 4 { item.value } else { global.page << 16 | item.value };
+        match item.tag {
+            USAGE_PAGE => global.page = item.value & 0xFFFF,
+            LOGICAL_MIN => global.min = item.signed,
+            LOGICAL_MAX => global.max = (item.value, item.signed),
+            REPORT_SIZE => global.size = item.value,
+            REPORT_COUNT => global.count = item.value,
+            REPORT_ID => {
+                ids = true;
+                global.id = item.value as u8;
+                if !used[..reports].iter().any(|r| r.0 == global.id) && reports < used.len() {
+                    used[reports].0 = global.id;
+                    reports += 1;
+                }
+            }
+            PUSH if depth < stack.len() => {
+                stack[depth] = global;
+                depth += 1;
+            }
+            POP if depth > 0 => {
+                depth -= 1;
+                global = stack[depth];
+            }
+            USAGE => usages.add(usage, usage),
+            USAGE_MIN => usages.min = usage,
+            USAGE_MAX => usages.add(usages.min, usage),
+            COLLECTION => tell(Main::Collection { usage: usages.get(0), application: item.value == APPLICATION }),
+            END_COLLECTION => tell(Main::End),
+            INPUT => {
+                let bits = global.size.saturating_mul(global.count);
+                if let Some((_, start)) = used[..reports].iter_mut().find(|r| r.0 == global.id) {
+                    tell(Main::Input { global: &global, usages: &usages, start: *start, flags: item.value });
+                    *start = start.saturating_add(bits);
+                    len = len.max((*start as usize).div_ceil(8) + ids as usize);
+                }
+            }
+            _ => {}
+        }
+        if item.tag & 0x0C == 0 {
+            usages = Usages::default(); // they are for one main item
+        }
+    }
+    (ids, len)
+}
+
 #[derive(Clone, Copy, Default)]
-struct Global {
+pub(crate) struct Global {
     page: u32,
     min: i32,
     /// Meant with a sign only if the minimum is negative: many say 0 to 255 in one byte.
     max: (u32, i32),
-    size: u32,
-    count: u32,
+    pub size: u32,
+    pub count: u32,
     id: u8,
 }
 
+impl Global {
+    /// Number `number` of the fields that begin at bit `start`.
+    pub fn field(&self, start: u32, number: u32) -> Option<Field> {
+        let max = if self.min < 0 { self.max.1 } else { self.max.0.min(i32::MAX as u32) as i32 };
+        let size = u8::try_from(self.size).ok().filter(|s| (1..=32).contains(s))?;
+        let bit = u16::try_from(start.checked_add(number.checked_mul(self.size)?)?).ok()?;
+        Some(Field { id: self.id, size, bit, min: self.min, max })
+    }
+}
+
 /// Usages in the order they were named, as ranges.
-#[derive(Clone, Copy, Default)]
-struct Usages {
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Usages {
     ranges: [(u32, u32); 32],
     len: usize,
     min: u32,
@@ -111,14 +184,25 @@ impl Usages {
         }
     }
 
+    /// Of place `number` in a list of what is down. Of one range some send more than they said they would.
+    pub fn listed(&self, number: u32) -> Option<u32> {
+        match &self.ranges[..self.len] {
+            [(first, _)] => first.checked_add(number),
+            all => {
+                let count = all.iter().fold(0u32, |n, (first, last)| n.saturating_add((last - first).saturating_add(1)));
+                self.get(number).filter(|_| number < count)
+            }
+        }
+    }
+
     /// Of the control with this number; the last one is for all that follow.
-    fn get(&self, mut number: u32) -> Option<u32> {
+    pub fn get(&self, mut number: u32) -> Option<u32> {
         let ranges = &self.ranges[..self.len];
         for &(first, last) in ranges {
             if number <= last - first {
                 return Some(first + number);
             }
-            number -= last - first + 1;
+            number -= (last - first).saturating_add(1);
         }
         ranges.last().map(|r| r.1)
     }
@@ -126,19 +210,19 @@ impl Usages {
 
 /// Where a value is in the reports.
 #[derive(Clone, Copy, Debug, Default)]
-struct Field {
-    id: u8,
+pub(crate) struct Field {
+    pub id: u8,
     /// 1 to 32; 0: there is no such field.
-    size: u8,
+    pub size: u8,
     /// Its first bit, after the id.
-    bit: u16,
-    min: i32,
-    max: i32,
+    pub bit: u16,
+    pub min: i32,
+    pub max: i32,
 }
 
 impl Field {
     /// None if the report is another one, or too short.
-    fn read(&self, id: u8, data: &[u8]) -> Option<i32> {
+    pub fn read(&self, id: u8, data: &[u8]) -> Option<i32> {
         if self.size == 0 || self.id != id {
             return None;
         }
@@ -320,82 +404,31 @@ impl Hid {
 
     /// Finds the fields.
     fn read(&mut self, descriptor: &[u8]) {
-        let (mut global, mut stack, mut depth) = (Global::default(), [Global::default(); 4], 0);
-        let mut usages = Usages::default();
-        // Bits so far in the reports of each id.
-        let mut used = [(0u8, 0u32); 16];
-        let mut reports = 1;
         // How deep in collections, and since where in a controller.
         let (mut level, mut inside, mut found) = (0u32, None, false);
-        for item in items(descriptor) {
-            // Usages of 4 bytes bring their page along.
-            let usage = if item.len == 4 { item.value } else { global.page << 16 | item.value };
-            match item.tag {
-                USAGE_PAGE => global.page = item.value & 0xFFFF,
-                LOGICAL_MIN => global.min = item.signed,
-                LOGICAL_MAX => global.max = (item.value, item.signed),
-                REPORT_SIZE => global.size = item.value,
-                REPORT_COUNT => global.count = item.value,
-                REPORT_ID => {
-                    self.ids = true;
-                    global.id = item.value as u8;
-                    if !used[..reports].iter().any(|r| r.0 == global.id) && reports < used.len() {
-                        used[reports].0 = global.id;
-                        reports += 1;
-                    }
+        (self.ids, self.len) = walk(descriptor, |main| match main {
+            Main::Collection { usage, application } => {
+                level += 1;
+                if application && matches!(usage, Some(JOYSTICK | GAMEPAD | MULTI_AXIS)) && !found {
+                    (inside, found) = (Some(level), true);
                 }
-                PUSH if depth < stack.len() => {
-                    stack[depth] = global;
-                    depth += 1;
-                }
-                POP if depth > 0 => {
-                    depth -= 1;
-                    global = stack[depth];
-                }
-                USAGE => usages.add(usage, usage),
-                USAGE_MIN => usages.min = usage,
-                USAGE_MAX => usages.add(usages.min, usage),
-                COLLECTION => {
-                    level += 1;
-                    let is_pad = matches!(usages.get(0), Some(JOYSTICK | GAMEPAD | MULTI_AXIS));
-                    if item.value == APPLICATION && is_pad && !found {
-                        (inside, found) = (Some(level), true);
-                    }
-                }
-                END_COLLECTION => {
-                    inside = inside.filter(|&i| i != level);
-                    level = level.saturating_sub(1);
-                }
-                INPUT => {
-                    let bits = global.size.saturating_mul(global.count);
-                    if let Some((_, start)) = used[..reports].iter_mut().find(|r| r.0 == global.id) {
-                        if inside.is_some() && item.value & (CONSTANT | RELATIVE) == 0 {
-                            self.add(&global, &usages, *start, item.value & VARIABLE != 0);
-                        }
-                        *start = start.saturating_add(bits);
-                        self.len = self.len.max((*start as usize).div_ceil(8) + self.ids as usize);
-                    }
-                }
-                _ => {}
             }
-            if item.tag & 0x0C == 0 {
-                usages = Usages::default(); // they are for one main item
+            Main::End => {
+                inside = inside.filter(|&i| i != level);
+                level = level.saturating_sub(1);
             }
-        }
+            Main::Input { global, usages, start, flags } => {
+                if inside.is_some() && flags & (CONSTANT | RELATIVE) == 0 {
+                    self.add(global, usages, start, flags & VARIABLE != 0);
+                }
+            }
+        });
     }
 
     /// Takes in the fields of one item, which begin at bit `start`.
     fn add(&mut self, global: &Global, usages: &Usages, start: u32, variable: bool) {
-        let max = if global.min < 0 { global.max.1 } else { global.max.0.min(i32::MAX as u32) as i32 };
-        if !(1..=32).contains(&global.size) {
-            return;
-        }
-        let at = |number: u32| {
-            let bit = u16::try_from(start.checked_add(number.checked_mul(global.size)?)?).ok()?;
-            Some(Field { id: global.id, size: global.size as u8, bit, min: global.min, max })
-        };
         if !variable {
-            if let (Some(first), Some(usage)) = (at(0), usages.get(0))
+            if let (Some(first), Some(usage)) = (global.field(start, 0), usages.get(0))
                 && usage & 0xFFFF_0000 == BUTTON
                 && self.array.count == 0
             {
@@ -405,7 +438,7 @@ impl Hid {
         }
         // More than fit into a report are not worth a look.
         for number in 0..global.count.min(1024) {
-            let (Some(field), Some(usage)) = (at(number), usages.get(number)) else { return };
+            let (Some(field), Some(usage)) = (global.field(start, number), usages.get(number)) else { return };
             let place = match usage {
                 HAT => Some(&mut self.hat),
                 _ if CROSS.contains(&usage) => self.cross.get_mut((usage - CROSS.start()) as usize),

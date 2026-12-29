@@ -1,5 +1,5 @@
 //! Compared with what another terminal made of the same bytes.
-use luneo_beam_tty::{Kind, Terminal};
+use luneo_beam_tty::{Held, Kind, Mouse, MouseAct::{self, *}, MouseButton::*, Terminal};
 
 fn bytes(shown: &str) -> Vec<u8> {
     let mut out = Vec::new();
@@ -61,4 +61,34 @@ fn more_cases() {
     let wrong = compare(&all);
     wrong.iter().for_each(|w| println!("{w}"));
     println!("{} of {} are different", wrong.len(), all.lines().count());
+}
+
+#[test]
+fn the_mouse() {
+    let mut t = Terminal::new(Kind::Xterm, 300, 24);
+    let say = |t: &Terminal, column, act: MouseAct| String::from_utf8_lossy(&t.mouse(Mouse { row: 2, column, act, held: Held::default() })).into_owned();
+    // Nobody asked: only the wheel does something, and only in the second screen.
+    assert_eq!((say(&t, 4, Down(Left)), say(&t, 4, Wheel { up: true }), t.wants_mouse()), (String::new(), String::new(), false));
+    t.feed(b"\x1B[?1049h");
+    assert_eq!((say(&t, 4, Wheel { up: true }), say(&t, 4, Down(Left))), ("\x1B[A".repeat(3), String::new()));
+    t.feed(b"\x1B[?1h");
+    assert_eq!(say(&t, 4, Wheel { up: false }), "\x1BOB".repeat(3));
+    t.feed(b"\x1B[?1007l");
+    assert_eq!(say(&t, 4, Wheel { up: false }), "");
+
+    t.feed(b"\x1B[?1000h");
+    assert!(t.wants_mouse());
+    assert_eq!([say(&t, 4, Down(Right)), say(&t, 4, Up(Right)), say(&t, 4, Wheel { up: false }), say(&t, 4, Move(Some(Left)))], ["\x1B[M\"%#", "\x1B[M#%#", "\x1B[Ma%#", ""]);
+    assert_eq!(say(&t, 250, Down(Left)), "", "there is no byte for it");
+    t.feed(b"\x1B[?1002h\x1B[?1006h");
+    assert_eq!([say(&t, 250, Down(Left)), say(&t, 4, Up(Middle)), say(&t, 999, Move(Some(Left))), say(&t, 4, Move(None)), say(&t, 0, Wheel { up: true })], ["\x1B[<0;251;3M", "\x1B[<1;5;3m", "\x1B[<32;300;3M", "", "\x1B[<64;1;3M"]);
+    t.feed(b"\x1B[?1003h");
+    assert_eq!(say(&t, 4, Move(None)), "\x1B[<35;5;3M");
+    let held = t.mouse(Mouse { row: 0, column: 0, act: Down(Left), held: Held { shift: true, ctrl: true, alt: true } });
+    assert_eq!(held, b"\x1B[<28;1;1M");
+    t.feed(b"\x1B[?1003l");
+    assert!(!t.wants_mouse());
+    t.feed(b"\x1B[?9h\x1Bc");
+    assert!(!t.wants_mouse());
+    assert!(Terminal::new(Kind::Petscii, 40, 25).mouse(Mouse { row: 0, column: 0, act: Down(Left), held: Held::default() }).is_empty());
 }

@@ -125,6 +125,16 @@ pub struct Place {
     pub choice: usize,
 }
 
+/// `Place::part` of the buttons in `Transcript::actions`; they are in the block of their thing.
+pub const ACTIONS: usize = usize::MAX;
+
+/// What can be done with a thing: a row of buttons below it. The focus is always on one of them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Actions {
+    pub of: Place,
+    pub names: Vec<String>,
+}
+
 /// Everything there is to draw. The newest block is the last one, and below it the line that is being typed.
 #[derive(Clone, Debug, Default)]
 pub struct Transcript {
@@ -137,6 +147,7 @@ pub struct Transcript {
     pub hint: String,
     /// `None`: the keys go to the line. The screen keeps what has the focus in sight.
     pub focus: Option<Place>,
+    pub actions: Option<Actions>,
     /// Lines the screen was moved back, 0: the end is in sight.
     pub back: usize,
     /// The system still tells how its start went: no line to type in yet.
@@ -151,13 +162,15 @@ pub fn item_width(items: &[Item], columns: usize) -> usize {
     (longest + 2).clamp(1, columns.max(1))
 }
 
+/// Letters of an item in a grid with icons or pictures, with the space behind it.
+pub fn tile_width(items: &[Item], columns: usize) -> usize {
+    // Pictures are larger where there is room for five of them; 13 are three in 40.
+    if columns >= 60 && items.iter().any(|i| i.picture.is_some()) { 16 } else { 13 }
+}
+
 /// How many items are side by side on a screen of so many columns. The shell moves the focus by it, and the screen draws by it.
 pub fn grid_columns(items: &[Item], large: bool, columns: usize) -> usize {
-    let width = match large {
-        false => item_width(items, columns),
-        true if items.iter().any(|i| i.picture.is_some()) => 19,
-        true => 13,
-    };
+    let width = if large { tile_width(items, columns) } else { item_width(items, columns) };
     (columns / width).max(1)
 }
 
@@ -173,5 +186,7 @@ mod tests {
         assert_eq!((item_width(&items, 40), grid_columns(&items, false, 40), grid_columns(&items, false, 80)), (15, 2, 5));
         assert_eq!((grid_columns(&items, true, 40), grid_columns(&items, true, 80), grid_columns(&items, false, 3)), (3, 6, 1));
         assert_eq!(grid_columns(&[], false, 40), 20);
+        let still = [Item { picture: Some(Arc::new(Picture { width: 0, height: 0, pixels: vec![] })), ..item("a") }];
+        assert_eq!((grid_columns(&still, true, 40), grid_columns(&still, true, 80)), (3, 5));
     }
 }

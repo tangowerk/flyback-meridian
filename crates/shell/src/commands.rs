@@ -1397,6 +1397,7 @@ fn overview(columns: usize) -> Vec<Line> {
         ("x=5", "remembers it, $x is its value"),
         ("Tab", "finishes a word; on an empty line it goes up to the answers"),
         ("Up", "lines from before; Shift+Up: answers"),
+        ("F2", "what can be done with a thing; right button, or OK held"),
         ("Ctrl+C", "stops a command"),
     ];
     all.extend(more.iter().map(|(key, what)| vec![text::span(Ink::Bright, format!("{key:WIDTH$}")), text::span(Ink::Normal, *what)]));

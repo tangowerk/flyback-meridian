@@ -2,8 +2,8 @@
 
 use crate::files::{Folder, ItemId};
 use crate::games::List;
-use crate::view::{ACCENT, DIM, LETTER, LIGHT, LINE, MARKED, PANEL, Text, View, WHITE};
-use crate::{Button, Image, Settings, States, Tone, states};
+use crate::view::{ACCENT, DIM, HOVER, LETTER, LIGHT, LINE, MARKED, PANEL, Spot, Text, View, WHITE, scale};
+use crate::{Button, Image, Pace, Settings, States, Tone, states};
 use alloc::string::String;
 use luneo_beam_games::{Choice, DRIVE_SOUND, DRIVE_SOUNDS, Drives, GameId, Library, State, System};
 use luneo_beam_gpu::{Control, Effect};
@@ -26,6 +26,8 @@ const REPEAT_US: (u64, u64) = (400_000, 80_000);
 const SAVE_US: u64 = 3_000_000;
 /// A side of the picture that moved is told to the sender after this long: its screen gets another size.
 const SETTLE_US: u64 = 700_000;
+/// The pointer goes when nobody moves it.
+const POINTER_US: u64 = 4_000_000;
 const VOLUME_STEP: u8 = 5;
 /// Of an effect's controls, in percent.
 const CONTROL_STEP: u8 = 5;
@@ -256,6 +258,11 @@ pub struct Menu {
     scene: (u8, u8),
     /// Of the running game: there is a sender, and that was said.
     told_sender: bool,
+    /// Tip of the mouse pointer in pixels, and when it was moved last.
+    pointer: Option<((i32, i32), u64)>,
+    pace: Pace,
+    /// The wheel: a list has two ends.
+    ends: bool,
 }
 
 /// Taps against a mark that arrives every `BEAT_US`.
@@ -321,7 +328,7 @@ impl Menu {
     pub fn new(settings: Settings) -> Self {
         Self {
             settings, muted: false, page: Page::Closed, row: 0, main_row: 0, games: List::default(), files: List::default(), repeated: false, image: 0, tone: None, note: None, message: Text::new(), sign: None, held: None,
-            last_key: 0, changed: None, lag: Lag::default(), told: None, shaped: 0, scene: (0, 0), told_sender: false,
+            last_key: 0, changed: None, lag: Lag::default(), told: None, shaped: 0, scene: (0, 0), told_sender: false, pointer: None, pace: Pace::default(), ends: false,
         }
     }
 
@@ -414,6 +421,71 @@ impl Menu {
         }
         self.held = button.repeats().then_some((button, now + REPEAT_US.0));
         self.press(button, now, facts)
+    }
+
+    /// The mouse went so many pixels.
+    pub fn point(&mut self, (x, y): (i32, i32), size: (usize, usize), now: u64) {
+        let (width, height) = (size.0 as i32, size.1 as i32);
+        let y = self.pace.down(y, size);
+        let (px, py) = self.pointer.map_or((width / 2, height / 2), |p| p.0);
+        self.pointer = Some((((px + x).clamp(0, width - 1), (py + y).clamp(0, height - 1)), now));
+        self.last_key = now;
+    }
+
+    fn pointed(&self, now: u64) -> Option<(i32, i32)> {
+        self.pointer.filter(|(_, at)| now < at + POINTER_US).map(|p| p.0)
+    }
+
+    /// The left button. Without a pointer in sight it is OK.
+    pub fn click(&mut self, size: (usize, usize), now: u64, facts: &Facts) -> Option<Action> {
+        if !self.is_open() || self.pointed(now).is_none() {
+            return self.press(Button::Ok, now, facts);
+        }
+        // The hand rests on it.
+        self.point((0, 0), size, now);
+        let button = match self.view(size, now, 0, facts).under? {
+            Spot::Key(button) => button,
+            Spot::Row(row) => {
+                self.mark(row, size, facts)?;
+                Button::Ok
+            }
+            Spot::Side(row, more) => {
+                self.mark(row, size, facts)?;
+                if more { Button::Right } else { Button::Left }
+            }
+        };
+        self.press(button, now, facts)
+    }
+
+    /// Up is positive. On a value it changes that, elsewhere it moves the mark.
+    pub fn wheel(&mut self, steps: i32, size: (usize, usize), now: u64, facts: &Facts) -> Option<Action> {
+        // There the arrows don't move a mark.
+        if matches!(self.page, Page::Closed | Page::Trial { .. } | Page::Position { .. } | Page::Lag | Page::Details) {
+            return None;
+        }
+        let button = match self.view(size, now, 0, facts).under {
+            Some(Spot::Side(row, _)) => {
+                self.mark(row, size, facts)?;
+                if steps > 0 { Button::Right } else { Button::Left }
+            }
+            _ if steps > 0 => Button::Up,
+            _ => Button::Down,
+        };
+        (self.repeated, self.ends) = (true, true);
+        let action = (0..steps.unsigned_abs().min(10)).fold(None, |last, _| self.press(button, now, facts).or(last));
+        (self.repeated, self.ends) = (false, false);
+        action
+    }
+
+    fn mark(&mut self, row: usize, size: (usize, usize), facts: &Facts) -> Option<()> {
+        match self.page {
+            Page::Games { .. } => self.games.choose(row, size, facts.games).map(|_| ()),
+            Page::Files(_) => self.files.choose(row, size, facts.files).map(|_| ()),
+            _ => {
+                self.row = row;
+                Some(())
+            }
+        }
     }
 
     /// Call often: what time alone brings.
@@ -521,7 +593,13 @@ impl Menu {
 
     fn press(&mut self, button: Button, now: u64, facts: &Facts) -> Option<Action> {
         self.last_key = now;
+        let button = match button {
+            Button::Context => Button::Back,
+            Button::Click => Button::Ok,
+            button => button,
+        };
         match button {
+            Button::Middle => return None,
             Button::VolumeUp | Button::VolumeDown => return self.volume(button == Button::VolumeUp, now),
             Button::Mute => {
                 self.muted = !self.muted;
@@ -1040,6 +1118,8 @@ impl Menu {
     /// Moves the mark of a list of `count` rows.
     fn choose(&mut self, button: Button, count: usize) -> Option<Pick> {
         match button {
+            Button::Up if self.ends => self.row = self.row.saturating_sub(1),
+            Button::Down if self.ends => self.row = (self.row + 1).min(count - 1),
             Button::Up => self.row = (self.row + count - 1) % count,
             Button::Down => self.row = (self.row + 1) % count,
             Button::Digit(n @ 1..) if n as usize <= count => {
@@ -1058,6 +1138,15 @@ impl Menu {
     /// What it looks like at `time`, when the picture will be on the screen, in frame `frame`.
     pub fn view(&self, size: (usize, usize), time: u64, frame: u32, facts: &Facts) -> View {
         let mut v = View::new(size);
+        if let (true, Some((x, y))) = (self.is_open(), self.pointed(time)) {
+            let (across, down) = scale(size);
+            v.pointer = Some((x / across as i32, y / down as i32));
+        }
+        // Where there is no list a click anywhere is OK.
+        if matches!(self.page, Page::Images | Page::Lag | Page::Details) {
+            let (w, h) = v.size();
+            v.spot(0, 0, w, h + 1, Spot::Key(Button::Ok));
+        }
         match self.page {
             Page::Closed => {}
             Page::Main => {
@@ -1099,10 +1188,11 @@ impl Menu {
                 let short = short.bytes().utf8_chunks().next().map_or("", |c| c.valid());
                 let first = (self.row + 1).saturating_sub(LONGEST);
                 let mut p = Panel::new(&mut v, short, game_rows(facts).count().min(LONGEST), if app(facts).is_some() { "OK select  Back app" } else { "OK select  Back game" });
+                p.first = first;
                 for (i, which) in game_rows(facts).enumerate().skip(first).take(LONGEST) {
                     let y = p.row(i - first, i == self.row, game_name(which, facts));
                     match which {
-                        JOYSTICK => p.value(y, format_args!("Port {}", if facts.game.is_some_and(|g| g.swapped) { 1 } else { 2 })),
+                        JOYSTICK => p.choice(i, y, format_args!("Port {}", if facts.game.is_some_and(|g| g.swapped) { 1 } else { 2 })),
                         5 if facts.sender => p.value(y, format_args!("to the PC")),
                         DISK => {
                             if let Some(d) = facts.game.and_then(|g| g.drives) {
@@ -1124,8 +1214,8 @@ impl Menu {
                 for (i, option @ (choice, now)) in options.iter().enumerate() {
                     let y = p.row(i, i == self.row, choice.name);
                     match as_set(option) {
-                        true => p.value(y, format_args!("{} ({})", choice.values[0], DRIVE_SOUNDS[self.settings.drive_sound])),
-                        false => p.value(y, format_args!("{}", choice.values[*now])),
+                        true => p.choice(i, y, format_args!("{} ({})", choice.values[0], DRIVE_SOUNDS[self.settings.drive_sound])),
+                        false => p.choice(i, y, format_args!("{}", choice.values[*now])),
                     }
                 }
                 p.row(options.len(), self.row == options.len(), "Reset to apply");
@@ -1138,6 +1228,10 @@ impl Menu {
                 let _ = core::fmt::write(&mut title, format_args!("DRIVE {}", drive + 1));
                 let title = if drives.count > 1 { core::str::from_utf8(title.bytes()).unwrap_or("") } else { "DISK" };
                 let mut p = Panel::new(&mut v, title, count.min(LONGEST), if drives.count > 1 { "OK insert  </> drive" } else { "OK insert    Back" });
+                p.first = first;
+                if drives.count > 1 {
+                    p.title_spot(Spot::Key(Button::Right));
+                }
                 for i in first..count.min(first + LONGEST) {
                     let mut name = Text::<8>::new();
                     let _ = core::fmt::write(&mut name, format_args!("Disk {}", i + 1));
@@ -1163,6 +1257,7 @@ impl Menu {
                 let hint = if facts.sender { "Closing: PC's mode back" } else { "OK try    Back" };
                 let first = (self.row + 1).saturating_sub(LONGEST);
                 let mut p = Panel::new(&mut v, "MODE", self.all_modes(facts).count().min(LONGEST), hint);
+                p.first = first;
                 for (i, (name, mode)) in self.all_modes(facts).enumerate().skip(first).take(LONGEST) {
                     let y = p.row(i - first, i == self.row, name);
                     let mhz = 1_000_000_000_000 / mode.period_ns();
@@ -1178,6 +1273,7 @@ impl Menu {
                 let (w, h) = v.size();
                 let (x, y) = ((w - WIDTH) / 2, h / 2 - 28);
                 v.fill(x, y, WIDTH, 56, PANEL | 0xFF00_0000);
+                v.spot(x, y, WIDTH, 56, Spot::Key(Button::Ok));
                 v.text(x + 12, y + 10, ACCENT, format_args!("{}", self.settings.name(mode).unwrap_or("mode")));
                 v.text_right(x + WIDTH - 12, y + 10, WHITE, format_args!("{left}"));
                 v.text(x + 12, y + 24, WHITE, format_args!("Keep this mode?"));
@@ -1192,6 +1288,10 @@ impl Menu {
                 let (w, h) = v.size();
                 let (x, y) = ((w - WIDTH) / 2 - 6, h / 2 - 40);
                 v.fill(x + 6, y, WIDTH, 80, PANEL);
+                // Beside the box the picture goes to where the click is.
+                for (x, y, width, height, button) in [(0, 0, w, y, Button::Up), (0, y + 80, w, h, Button::Down), (0, y, x + 6, 80, Button::Left), (x + 6 + WIDTH, y, w, 80, Button::Right), (x + 6, y, WIDTH, 80, Button::Ok)] {
+                    v.spot(x, y, width, height, Spot::Key(button));
+                }
                 v.text(x + 12, y + 8, ACCENT, format_args!("{}", if size { "SIZE" } else { "POSITION" }));
                 let right = x + WIDTH;
                 let line = |v: &mut View, down: i32, colour: u32, text: &str| v.text(x + 12, y + down, colour, format_args!("{text}"));
@@ -1230,7 +1330,7 @@ impl Menu {
             Page::Sound => {
                 let mut p = Panel::new(&mut v, "SOUND", 2 + TONES.len(), "OK play    Back");
                 let y = p.row(0, self.row == 0, "Volume");
-                p.value(y, format_args!("{} %", self.settings.volume));
+                p.choice(0, y, format_args!("{} %", self.settings.volume));
                 for (i, (tone, name)) in TONES.iter().enumerate() {
                     let y = p.row(i + 1, self.row == i + 1, name);
                     if self.tone == Some(*tone) {
@@ -1238,7 +1338,7 @@ impl Menu {
                     }
                 }
                 let y = p.row(DRIVES_ROW, self.row == DRIVES_ROW, "Disk drives");
-                p.value(y, format_args!("{}", DRIVE_SOUNDS[self.settings.drive_sound]));
+                p.choice(DRIVES_ROW, y, format_args!("{}", DRIVE_SOUNDS[self.settings.drive_sound]));
             }
             Page::Lag => self.lag.view(&mut v, time),
             Page::Details => {
@@ -1259,7 +1359,7 @@ impl Menu {
             Page::System => {
                 let mut p = Panel::new(&mut v, "SYSTEM", 3, "Left/right change  Back");
                 let y = p.row(0, self.row == 0, "Start");
-                p.value(y, format_args!("{}", self.settings.start.unwrap_or("as before")));
+                p.choice(0, y, format_args!("{}", self.settings.start.unwrap_or("as before")));
                 p.row(1, self.row == 1, "Restart");
                 p.row(2, self.row == 2, "Previous kernel");
             }
@@ -1276,6 +1376,7 @@ impl Menu {
         if let Some(sign) = &self.sign {
             sign.view(&mut v);
         }
+        v.draw_pointer();
         v
     }
 
@@ -1308,13 +1409,14 @@ impl Menu {
         let values = [s.left.into(), s.right.into(), s.top.into(), s.bottom.into(), s.pincushion as i16, s.trapezoid.into(), s.slant.into(), s.bow.into()];
         for (i, (name, value)) in SHAPES.iter().zip(values).enumerate() {
             let (y, marked) = (y + 20 + i as i32 * ROW, i == self.row);
-            if marked {
-                v.fill(x + 4, y, WIDTH - 8, ROW, MARKED);
+            let hot = v.spot(x + 4, y, WIDTH - 4, ROW, Spot::Row(i));
+            if marked || hot {
+                v.fill(x + 4, y, WIDTH - 8, ROW, if marked { MARKED } else { HOVER });
             }
             v.text(x + 8, y + 2, if marked { WHITE } else { LIGHT }, format_args!("{name}"));
             match i {
-                0..4 => v.text_right(x + WIDTH - 8, y + 2, ACCENT, format_args!("{value}")),
-                _ => v.text_right(x + WIDTH - 8, y + 2, ACCENT, format_args!("{value:+}")),
+                0..4 => v.choice((x + WIDTH - 8, y + 2), i, hot, format_args!("{value}")),
+                _ => v.choice((x + WIDTH - 8, y + 2), i, hot, format_args!("{value:+}")),
             }
         }
         v.text(x + 8, y + height - 28, DIM, format_args!("Left/right change"));
@@ -1341,18 +1443,19 @@ impl Menu {
         v.look = Some(look);
         for i in 0..=controls.len() {
             let (y, marked) = (y + 20 + i as i32 * ROW, i == self.row);
-            if marked {
-                v.fill(x + 4, y, WIDTH - 8, ROW, MARKED);
+            let hot = v.spot(x + 4, y, WIDTH - 4, ROW, Spot::Row(i));
+            if marked || hot {
+                v.fill(x + 4, y, WIDTH - 8, ROW, if marked { MARKED } else { HOVER });
             }
             let colour = if marked { WHITE } else { LIGHT };
             match i.checked_sub(1).map(|i| controls[i]) {
                 None => {
                     v.text(x + 8, y + 2, colour, format_args!("Effect"));
-                    v.text_right(x + WIDTH - 8, y + 2, ACCENT, format_args!("{}", look.effect.name()));
+                    v.choice((x + WIDTH - 8, y + 2), i, hot, format_args!("{}", look.effect.name()));
                 }
                 Some(c) => {
                     v.text(x + 8, y + 2, colour, format_args!("{}", c.name()));
-                    v.text_right(x + WIDTH - 8, y + 2, ACCENT, format_args!("{}", look.controls[c as usize]));
+                    v.choice((x + WIDTH - 8, y + 2), i, hot, format_args!("{}", look.controls[c as usize]));
                 }
             }
         }
@@ -1500,6 +1603,10 @@ pub(crate) struct Panel<'a> {
     width: i32,
     /// Height of a row.
     row: i32,
+    /// The first one in sight of a longer list.
+    pub first: usize,
+    /// The pointer is on the row written last.
+    hot: bool,
 }
 
 impl<'a> Panel<'a> {
@@ -1519,12 +1626,16 @@ impl<'a> Panel<'a> {
         v.text(x + 12, y + 7, ACCENT, format_args!("{title}"));
         v.fill(x + 12, y + 18, width - 24, 1, LINE);
         v.text(x + 8, y + bottom + 7, DIM, format_args!("{hint}"));
-        Self { v, x, y: y + 24, width, row }
+        Self { v, x, y: y + 24, width, row, first: 0, hot: false }
     }
 
     /// Returns the height of the row's text.
     pub fn row(&mut self, i: usize, marked: bool, name: &str) -> i32 {
         let y = self.y + i as i32 * self.row;
+        self.hot = self.v.spot(self.x, y, self.width, self.row, Spot::Row(self.first + i));
+        if self.hot && !marked {
+            self.v.fill(self.x + 6, y, self.width - 12, self.row - 2, HOVER);
+        }
         if marked {
             self.v.fill(self.x + 6, y, self.width - 12, self.row - 2, MARKED);
             self.v.fill(self.x + 6, y, 3, self.row - 2, ACCENT);
@@ -1535,6 +1646,15 @@ impl<'a> Panel<'a> {
 
     pub fn value(&mut self, y: i32, value: core::fmt::Arguments) {
         self.v.text_right(self.x + self.width - 12, y, ACCENT, value);
+    }
+
+    /// One that a click changes, of the row written last.
+    fn choice(&mut self, row: usize, y: i32, value: core::fmt::Arguments) {
+        self.v.choice((self.x + self.width - 12, y), row, self.hot, value);
+    }
+
+    fn title_spot(&mut self, spot: Spot) {
+        self.v.spot(self.x, self.y - 24, self.width, 20, spot);
     }
 
     /// A value that is none.
@@ -1594,6 +1714,84 @@ mod tests {
             assert!(m.only_sign().is_none() && lit(&m) >= 36, "{mode}");
             m.sign = Some(Sign { name: String::new(), waits: true });
             assert_eq!(lit(&m), 0);
+        }
+    }
+
+    /// Puts the pointer there.
+    fn point(m: &mut Menu, to: (i32, i32), f: &Facts) {
+        let size = (f.mode.width(), f.mode.height());
+        m.point((-5000, -9999), size, S);
+        m.pace = Pace::default();
+        m.point((to.0, if size.0 < 2 * size.1 { to.1 } else { to.1 * 2 }), size, S);
+        assert_eq!(m.pointed(S), Some(to));
+    }
+
+    /// Points at this, wherever it is.
+    fn find(m: &mut Menu, spot: Spot, f: &Facts) {
+        let size = (f.mode.width(), f.mode.height());
+        for y in (0..size.1 as i32).step_by(3) {
+            for x in (0..size.0 as i32).step_by(5) {
+                point(m, (x, y), f);
+                if m.view(size, S, 0, f).under == Some(spot) {
+                    return;
+                }
+            }
+        }
+        panic!("{spot:?} is nowhere on {:?}", m.page);
+    }
+
+    #[test]
+    fn a_mouse_does_what_the_keys_do() {
+        for mode in ["576i50", "288p50", "240p60-256"] {
+            let (mut m, f) = (menu(), facts(mode));
+            let size = (f.mode.width(), f.mode.height());
+            // Without a pointer in sight it is OK.
+            press(&mut m, S, &f, &[Main]);
+            m.main_row = 0;
+            assert_eq!(m.click(size, S, &f), None);
+            assert_eq!(m.page, Page::Games { alone: false });
+            // A game, and the wheel stops at the ends.
+            m.wheel(3, size, S, &f);
+            assert_eq!(m.games.marked(f.games), Some(0));
+            m.wheel(-2, size, S, &f);
+            assert_eq!(m.games.marked(f.games), Some(2));
+            find(&mut m, Spot::Row(4), &f);
+            assert_eq!(m.click(size, S, &f), Some(Action::Play(f.games.get(4).unwrap().id)));
+            // Every row of the main page leads where its digit does.
+            for row in 0..MAIN.len() {
+                let (mut a, mut b) = (menu(), menu());
+                press(&mut a, S, &f, &[Main]);
+                find(&mut a, Spot::Row(row), &f);
+                press(&mut b, S, &f, &[Main]);
+                b.row = row;
+                assert_eq!((a.click(size, S, &f), a.page), (b.press(Ok, S, &f), b.page), "{mode} {row}");
+                assert_eq!(press(&mut a, S, &f, &[Context]), None);
+            }
+            // The volume: at its sides, and with the wheel.
+            press(&mut m, S, &f, &[Main, Digit(5)]);
+            m.settings.volume = 50;
+            let volume = m.settings.volume;
+            find(&mut m, Spot::Side(0, true), &f);
+            m.row = 3;
+            assert_eq!((m.click(size, S, &f), m.settings.volume, m.row), (Some(Action::Volume), volume + 5, 0));
+            assert_eq!((m.wheel(-2, size, S, &f), m.settings.volume), (Some(Action::Volume), volume - 5));
+            find(&mut m, Spot::Side(0, false), &f);
+            assert_eq!((m.click(size, S, &f), m.settings.volume), (Some(Action::Volume), volume - 10));
+            find(&mut m, Spot::Row(1), &f);
+            assert_eq!(m.click(size, S, &f), Some(Action::Sound(Some(Tone::Left))));
+            assert_eq!((press(&mut m, S, &f, &[Context]), m.page), (Some(Action::Sound(None)), Page::Main));
+            // The picture goes to where the click is.
+            press(&mut m, S, &f, &[Digit(2)]);
+            find(&mut m, Spot::Key(Left), &f);
+            assert_eq!((m.click(size, S, &f), m.settings.place(f.mode)), (Some(Action::Place), at(-1, 0)));
+            press(&mut m, S, &f, &[Context, Digit(4)]);
+            m.click(size, S, &f);
+            assert_eq!((m.page, m.image), (Page::Images, 1));
+            // Where nothing is nothing happens, also not after the pointer has gone.
+            press(&mut m, S, &f, &[Context, Digit(8)]);
+            point(&mut m, (0, 0), &f);
+            assert_eq!((m.click(size, S, &f), m.page, m.view(size, S, 0, &f).under), (None, Page::System, None));
+            assert!(m.view(size, S + POINTER_US, 0, &f).pointer.is_none());
         }
     }
 
