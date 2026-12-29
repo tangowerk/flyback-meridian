@@ -309,10 +309,10 @@ fn write_report(
     let mut r = Report::default();
     let mode = display.mode();
     let (mhz, hz) = (1_000_000_000_000 / display.period_ns(), 1_000_000_000 / display.line_ns());
-    let name = mode.name().unwrap_or("game");
+    let name = display.mode_name().unwrap_or("game");
     let _ = write!(r.status, "{name} {}.{:02} Hz {}/s", mhz / 1000, mhz % 1000 / 10, last.frames);
     let line = |r: &mut Report, name: &str, value: core::fmt::Arguments| osd::line(r, name, value);
-    match mode.name() {
+    match display.mode_name() {
         Some(name) => line(&mut r, "Mode", format_args!("{name}")),
         None => line(&mut r, "Mode", format_args!("{}x{}", mode.width(), mode.height())),
     }

@@ -9,7 +9,7 @@ use crate::fb::{COLUMNS, Framebuffer, PAGES};
 use crate::{PERIPHERALS, mailbox, mmu, println, scart, time};
 use core::ptr::{read_volatile, write_volatile};
 use luneo_beam_menu::{Settings, mix};
-use luneo_beam_proto::{Mode, Signal};
+use luneo_beam_proto::{Mode, Place, Signal};
 
 const HVS: usize = PERIPHERALS + 0x40_0000;
 const LISTS: usize = HVS + 0x20;
@@ -171,6 +171,16 @@ impl Display {
     pub fn line_ns(&self) -> u64 {
         let t = self.mode.timing();
         self.signal.map_or(t.h[3] as u64 * 1_000_000 / t.clock_khz as u64, |s| s.line_ns())
+    }
+
+    /// Where the picture of this mode is, as set in the menu.
+    pub fn place(&self) -> Place {
+        self.places.place(self.mode)
+    }
+
+    /// A preset's, or that of the system whose games have this mode.
+    pub fn mode_name(&self) -> Option<&'static str> {
+        self.places.name(self.mode)
     }
 
     /// Moves the picture to where the settings have it. False: that needs another signal, so set the mode again.

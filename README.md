@@ -93,6 +93,9 @@ While a game runs, the arrows with the right control key, the keypad, a remote's
 controller stop it and open its page: save and load a state,
 joystick port, reset, end. For systems with a mouse any USB mouse will do, a remote's pointer, or a controller's right stick with the triggers as buttons (right trigger: left button).
 
+Every system has a signal of its own over SCART, with exactly its lines, pixels and pictures a second. It is chosen by itself and stands in the menu's list of
+modes under the system's name: *Geometry* moves and stretches it, in the game or without one, and leaves all other modes as they are.
+
 Disks whose names differ only in their number (`Name (Disk 1 of 2).d64`) are one game. When it asks for another one, choose it under *Disk* on the game's page, or
 type `disk 2` in the shell. What was written to each of them is kept.
 

@@ -12,8 +12,8 @@ use luneo_beam_emu::{self as emu, Emulator, Input, Inside, Progress, Roms, Syste
 use luneo_beam_games::{GameId, Load, State, Stored};
 use luneo_beam_gpu::{Look, plain};
 use luneo_beam_home::{Answer, Fault};
-use luneo_beam_menu::{Saved, States};
-use luneo_beam_proto::{Mode, SAMPLE_RATE, Sample, Scart, dither};
+use luneo_beam_menu::{Saved, States, made_for};
+use luneo_beam_proto::{Mode, SAMPLE_RATE, Sample, dither};
 use luneo_beam_saves::{BLOCK, Head, OWN, Slot, head, pack, thumb, unpack};
 use luneo_beam_usb::Buttons;
 
@@ -368,7 +368,7 @@ pub struct Play {
     began: u64,
     stats: Stats,
     memory: Memory,
-    /// Its mode.
+    /// The mode made for it.
     mode: Option<Mode>,
     /// Somebody looks at something else; the TV set is free as soon as `before` is `None`.
     frozen: bool,
@@ -893,8 +893,8 @@ impl Play {
                 self.memory.disk = bench.now.has_disk;
                 self.follow(video);
                 let mode = match tv {
-                    true => Scart::fitting(video.width as u16, video.height as u16, (1_000_000_000_000 / self.pace.machine) as u32).map(Mode::Scart),
-                    false => Some(Mode::Hdmi720p50),
+                    true => made_for(video.width, video.height, self.pace.machine),
+                    false => [Mode::Hdmi720p50, Mode::Hdmi720p60].into_iter().min_by_key(|m| m.period_ns().abs_diff(self.pace.machine)),
                 };
                 self.mode = mode;
                 self.take_tv(keys, display, picture, audio);
@@ -907,6 +907,8 @@ impl Play {
                 self.stage = Stage::Running;
                 (self.memory.since, self.memory.paused) = (time::micros(), false);
                 println!("game in {} of {}x{}, {} ms after its choice{}", display.mode(), video.width, video.height, (time::micros() - self.began) / 1000, if resumed { ", goes on" } else if changed { ", with changes on its disk" } else { "" });
+                let at = display.place();
+                println!("place {} {:+} {:+}", display.mode_name().unwrap_or("game"), at.x, at.y);
                 Some(Event::Started(resumed))
             }
             Stage::Running => {
@@ -1205,11 +1207,19 @@ impl Play {
         for y in first..last {
             let out = display.fb.line(page, y);
             let from = |y: usize| &self.picture[y * width..][..width];
+            let fit = (Fit::new(width, size.0), Fit::new(self.size.1, size.1));
             if self.size == size {
                 out.copy_from_slice(from(y));
             } else if mode.is_scart() {
-                let line = from(y * self.size.1 / size.1);
-                out.iter_mut().enumerate().for_each(|(x, p)| *p = line[x * width / size.0]);
+                match fit.1.whole(y) {
+                    None => out.fill(0),
+                    Some(y) => {
+                        let line = &from(y)[fit.0.first..];
+                        // The width of a pixel is whatever the mode makes of it, so the picture may as well fill the line.
+                        let seen = width.min(size.0);
+                        out.iter_mut().enumerate().for_each(|(x, p)| *p = line[x * seen / size.0]);
+                    }
+                }
             } else {
                 plain(self.size, size, y, out, &mut [0; 1024], |y, line| line.copy_from_slice(from(y)));
             }
@@ -1244,6 +1254,29 @@ fn sum(data: &[u8]) -> u32 {
 fn show(page: usize, display: &mut Display, picture: &mut Picture) {
     picture.forget(page);
     display.present(page);
+}
+
+/// A picture in a mode over SCART that has another size: lines stay whole, once or several times, in the middle; what is too much goes
+/// away at the border, on both sides.
+struct Fit {
+    /// Of the picture, the first that is seen.
+    first: usize,
+    seen: usize,
+    times: usize,
+    /// Black before it.
+    before: usize,
+}
+
+impl Fit {
+    fn new(from: usize, to: usize) -> Self {
+        let (times, seen) = ((to / from).max(1), from.min(to));
+        Self { first: (from - seen) / 2, seen, times, before: (to - seen * times) / 2 }
+    }
+
+    fn whole(&self, y: usize) -> Option<usize> {
+        let y = y.checked_sub(self.before)? / self.times;
+        (y < self.seen).then_some(self.first + y)
+    }
 }
 
 /// Samples kept in reserve for the picture that takes longest, 10 ms; without a common pace a picture may stay for two vsyncs.

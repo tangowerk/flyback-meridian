@@ -12,5 +12,5 @@ mod name;
 
 pub use files::{Error, Files, Load, Stored};
 pub use library::{Disk, FILES, Game, GameId, Kind, Library, Rom, State};
-pub use luneo_beam_systems::System;
+pub use luneo_beam_systems::{Picture, System};
 pub use name::Name;

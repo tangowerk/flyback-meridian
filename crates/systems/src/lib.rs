@@ -17,6 +17,20 @@ pub struct About {
     /// What a state takes on the card, rather more than less, packed: a game gets this room before it starts, as it takes longer than
     /// the sound can wait. More is no fault, only a gap once.
     pub state_kb: usize,
+    /// Every picture its machine can start with, the usual one first. Each gets a signal of its own over SCART, which is in the list of
+    /// modes and has a place of its own on the TV set.
+    pub pictures: &'static [Picture],
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Picture {
+    /// In the list of modes and in the settings: 10 letters at most, no spaces. Never changed: the place on the TV set would be lost.
+    pub name: &'static str,
+    pub width: u16,
+    pub height: u16,
+    /// It lasts `ticks / clock` seconds, exactly.
+    pub clock: u32,
+    pub ticks: u32,
 }
 
 /// A kind of file, by its ending.
@@ -99,9 +113,11 @@ systems! {
             },
         ],
         state_kb: 256,
+        pictures: &[Picture { name: "C64", width: 384, height: 272, clock: 985_248, ticks: 63 * 312 }],
     };
     #[cfg(feature = "probe")]
-    Probe: About { name: "PROBE", folder: "probe", endings: &[Ending { name: "PRB", disk: true }], roms: &[], state_kb: 16 };
+    Probe: About { name: "PROBE", folder: "probe", endings: &[Ending { name: "PRB", disk: true }], roms: &[], state_kb: 16,
+        pictures: &[Picture { name: "PROBE", width: 256, height: 240, clock: 1_789_773, ticks: 29_781 }] };
 }
 
 impl System {

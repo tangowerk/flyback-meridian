@@ -1095,11 +1095,11 @@ def systems(again, qmp_path, wait, port):
     ask("read|/probe/video/mouse", 'Ok("1 \\"0')
     ask("disks|", 'Ok("None")')
     ask("write|/probe/video/red|0|99", 'Ok("done")')
-    # Another size in the middle of the game: the last of 224 lines has to be at the bottom of the screen.
+    # Another size in the middle of the game: 224 whole lines in the middle of the screen.
     ask("write|/probe/video/small|0|1", 'Ok("done")')
     ask("read|/probe/video/lines", 'Ok("3 \\"224')
     ask("guest|", 'Ok("Some(Guest { title: \\"One\\"')
-    until("fewer lines", lambda width, height, pixel: (width, height) == (256, 240) and abs(pixel(128, 239)[2] - 0xC0) <= 0x10)
+    until("fewer lines", lambda width, height, pixel: (width, height) == (256, 240) and abs(pixel(128, 231)[2] - 0xC0) <= 0x10 and max(pixel(128, 233)) == 0)
     ask("write|/probe/video/small|0|0", 'Ok("done")')
 
     # The other system in its place, and back: everybody has folders and states of their own.
@@ -1163,6 +1163,59 @@ def test_systems():
         log = run("systems again" if again else "systems", "systems", "ready", functools.partial(systems, again), extra)
         assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log and "not noted" not in log
         check_card(SYSTEMS_CARD)
+
+
+MODES_CARD = ROOT / "target/test-modes-card.img"
+
+
+def game_modes(again, qmp_path, wait, port):
+    """The mode made for a system is in the list of modes and has a geometry of its own, which stays when the power goes."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    _, ask = asker(wait, port)
+
+    def until(what, good):
+        end = time.monotonic() + 20
+        while True:
+            screenshot(qmp_path, "qemu-game-modes")
+            _, size, _, data = (ROOT / "target/qemu-game-modes.ppm").read_bytes().split(b"\n", 3)
+            width, height = map(int, size.split())
+            if good(width, height, lambda x, y: tuple(b & 0xF0 for b in data[(y * width + x) * 3:][:3])):
+                return
+            assert time.monotonic() < end, f"{what}: {width}x{height}"
+            time.sleep(0.2)
+
+    # The sprite of the C64's game is black at 168, 145 of 384x272: in 320x288 32 pixels less at each side, 8 black lines more above.
+    def cut(width, height, pixel):
+        return (width, height) == (320, 288) and max(pixel(140, 157)) == 0 and max(pixel(5, 4)) == 0 and max(pixel(5, 10)) > 0 and max(pixel(5, 282)) == 0
+
+    if again:
+        assert wait("settings 1"), "the settings are gone"
+        ask("start|/games/c64/Probe.prg", 'Ok("done")')
+        assert wait("place C64 +2 +1"), "not where somebody has put it"
+        return
+    # Without a game, from the list: the one after the last preset.
+    press("m1", "@0.3", "9", "@0.3", "b", "@0.3", "d", "@0.2", "o")
+    until("on trial", lambda *a: a[:2] == (384, 272))
+    press("b", "@0.3", "m")
+    until("back", lambda *a: a[:2] == (720, 480))
+    # In the game: its picture moves, that of the others doesn't.
+    ask("start|/games/c64/Probe.prg", 'Ok("done")')
+    until("the game's own mode", lambda *a: a[:2] == (384, 272))
+    press("m8", "@0.3", "2", "@0.3", "rr", "d", "@0.3", "b", "m")
+    assert wait("settings 1 saved", timeout=20), "not saved while a game runs"
+    # Any other mode for a moment, with whole lines.
+    press("m8", "@0.3", "1", "@0.3", "8", "@0.5", "o", "@0.3", "m")
+    until("cut at the border", cut)
+
+
+def test_game_modes():
+    fill_states(MODES_CARD)
+    extra = ("-drive", f"if=sd,format=raw,file={MODES_CARD}")
+    for again in (False, True):
+        log = run("game modes again" if again else "game modes", "systems", "ready", functools.partial(game_modes, again), extra)
+        assert "PANIC" not in log and "EXCEPTION" not in log
+        check_card(MODES_CARD)
 
 
 CRASH_CARD = ROOT / "target/test-crash-card.img"
@@ -1573,7 +1626,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_systems, test_crashes, test_shell, test_ssh, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_systems, test_game_modes, test_crashes, test_shell, test_ssh, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 # QEMU's timing suffers when more of them run than there are processors, so other checkouts wait for their turn.
 turn = open(pathlib.Path(tempfile.gettempdir()) / f"luneo-beam-qemu-{os.getuid()}.lock", "w")
