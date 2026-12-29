@@ -40,6 +40,8 @@ pub enum Out {
     /// Another computer's screen, instead of its last one.
     Cells(alloc::sync::Arc<Cells>),
     Clear,
+    /// The text that was open is left.
+    Left,
     /// A game was started; the last picture of the one before.
     Started { id: Option<u32>, title: String, path: Option<String>, old: Option<alloc::sync::Arc<Picture>> },
 }

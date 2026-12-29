@@ -450,7 +450,8 @@ def terminal(me):
     a.type("abc\x13")
     a.until("saved|5 lines")
     a.type("\x1b")
-    a.until("opens it")
+    # Only the line stays that opened it.
+    a.until(r"edit /home/notes\.txt\n/$")
     assert me.says("cat /home/notes.txt").startswith("abcone\n")
     # vi has the whole terminal, also a larger one than the screen has letters, and gives it back.
     a.size(100, 40)
@@ -460,8 +461,8 @@ def terminal(me):
     lines = screen.split("\n")
     assert len(lines) == 40 and lines[0].startswith("  1 abcone") and lines[38].strip() == "~", screen
     a.type(":q\r")
-    screen = a.until(r"notes\.txt  5 lines +Enter opens it")
-    assert "vi /home/notes.txt" in screen and "opens it" in screen and "~" not in screen, screen
+    screen = a.until(r"vi /home/notes\.txt\n/$")
+    assert "~" not in screen and "abcone" not in screen, screen
     # A smaller window.
     a.size(50, 10)
     os.kill(a.pid, signal.SIGWINCH)

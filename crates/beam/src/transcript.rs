@@ -46,7 +46,7 @@ pub struct Row {
     pub cut: (bool, bool),
 }
 
-/// A text that is written in its block, or was: only what is in sight of it, so that it is quickly copied and compared.
+/// A text that is written in its block, as long as it is open: only what is in sight of it, so that it is quickly copied and compared.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Page {
     pub rows: Vec<Row>,
@@ -56,9 +56,7 @@ pub struct Page {
     pub status: Vec<Line>,
     /// Row and column; the lines of `status` follow those of `rows`.
     pub cursor: Option<(usize, usize)>,
-    /// The keys go there. Otherwise it can be opened again.
-    pub open: bool,
-    /// It has the whole screen while it is open and has the focus.
+    /// It has the whole screen while it has the focus.
     pub whole: bool,
 }
 
@@ -148,7 +146,7 @@ impl Transcript {
     pub fn whole_page(&self) -> Option<(Place, &Page)> {
         let place = self.focus?;
         match self.blocks.get(place.block)?.parts.get(place.part)? {
-            Part::Page(page) if page.open && page.whole => Some((place, page)),
+            Part::Page(page) if page.whole => Some((place, page)),
             _ => None,
         }
     }

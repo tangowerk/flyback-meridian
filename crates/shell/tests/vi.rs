@@ -10,6 +10,10 @@ fn page(d: &Desk) -> &Page {
     last.parts.iter().find_map(|p| if let Part::Page(p) = p { Some(p) } else { None }).expect("a page")
 }
 
+fn is_open(d: &Desk) -> bool {
+    d.shell.transcript().blocks.iter().flat_map(|b| &b.parts).any(|p| matches!(p, Part::Page(_)))
+}
+
 fn open(text: &str) -> Desk {
     let mut w = Fake::new();
     w.slow = 0;
@@ -92,7 +96,7 @@ fn saving_and_leaving() {
     keys(&mut d, "x");
     assert!(shown(&d)[0].contains("changed"), "{:?}", shown(&d));
     keys(&mut d, ":q⏎");
-    assert!(page(&d).open && shown(&d).concat().contains("not saved"), "{:?}", shown(&d));
+    assert!(is_open(&d) && shown(&d).concat().contains("not saved"), "{:?}", shown(&d));
     keys(&mut d, ":w y⏎");
     d.settle();
     assert_eq!((d.world.data("/home/y").as_str(), d.world.data("/home/x").as_str()), ("ne\ntwo\n", "one\ntwo\n"));
@@ -105,13 +109,13 @@ fn saving_and_leaving() {
     assert_eq!(d.world.data("/home/y"), "e\ntwo\n");
     keys(&mut d, ":q!⏎");
     d.settle();
-    assert!(!page(&d).open);
+    assert!(!is_open(&d));
     assert_eq!(d.world.data("/home/x"), "one\ntwo\n");
 
     let mut d = open("one\n");
     keys(&mut d, "xZZ");
     d.settle();
-    assert!(!page(&d).open);
+    assert!(!is_open(&d));
     assert_eq!(d.world.data("/home/x"), "ne\n");
 }
 
@@ -120,10 +124,10 @@ fn saving_and_leaving() {
 fn the_back_button_leaves() {
     let mut d = open("one\n");
     keys(&mut d, "⎋⎋⎋");
-    assert!(page(&d).open);
+    assert!(is_open(&d));
     d.push(Button::Back);
     d.settle();
-    assert!(!page(&d).open);
+    assert!(!is_open(&d));
 }
 
 #[test]
@@ -164,6 +168,6 @@ fn the_whole_screen() {
     assert!(d.shell.transcript().whole_page().is_some());
     keys(&mut d, ":wq⏎");
     d.settle();
-    assert!(!page(&d).open && size(&d) == (0, 1, false), "{}", d.last());
-    assert!(d.last().starts_with("=x  2 lines"), "{}", d.last());
+    // Only the line stays that opened it.
+    assert!(!is_open(&d) && d.last().is_empty(), "{}", d.last());
 }

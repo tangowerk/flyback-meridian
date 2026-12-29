@@ -156,13 +156,11 @@ impl Laid {
             row.truncate(columns);
             self.rows.push(row);
         }
-        if page.open {
-            self.focus = Some(top..self.rows.len());
-            self.cursor = page.cursor.map(|(row, column)| {
-                let left = if row < page.rows.len() && page.numbers > 0 { page.numbers + 1 } else { 0 };
-                (top + row, (left + column).min(columns - 1))
-            });
-        }
+        self.focus = Some(top..self.rows.len());
+        self.cursor = page.cursor.map(|(row, column)| {
+            let left = if row < page.rows.len() && page.numbers > 0 { page.numbers + 1 } else { 0 };
+            (top + row, (left + column).min(columns - 1))
+        });
     }
 }
 

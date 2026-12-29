@@ -100,10 +100,9 @@ pub fn transcript(name: &str) -> Transcript {
             open[4].cut = (false, true);
             let mut status = vec![span(b, "keep.sh"), span(n, "  changed           ")];
             status.extend(keys(&[("Ctrl+S", " save  "), ("Ctrl+F", " find  "), ("Esc", " leave      99:10")]));
-            let closed = Page { rows: written(&[&[(n, "milk")], &[(n, "bread")]], 1), status: vec![[vec![span(n, "list.txt"), span(d, "  2 lines  ")], keys(&[("Enter", " opens it")])].concat()], ..Page::default() };
             t.blocks = vec![
-                block("edit list.txt", vec![Part::Page(closed)]),
-                block("edit keep.sh", vec![Part::Page(Page { rows: open, numbers: 3, status: vec![status], cursor: Some((2, 9)), open: true, ..Page::default() })]),
+                block("edit list.txt", vec![]),
+                block("edit keep.sh", vec![Part::Page(Page { rows: open, numbers: 3, status: vec![status], cursor: Some((2, 9)), ..Page::default() })]),
             ];
             t.focus = Some(Place { block: 1, part: 0, choice: 0 });
         }

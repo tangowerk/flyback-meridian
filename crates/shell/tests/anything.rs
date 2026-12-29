@@ -2,7 +2,7 @@
 mod common;
 
 use common::{Desk, Fake};
-use luneo_beam_home::{BarSpot, Kind, Page, Part, Place, Transcript};
+use luneo_beam_home::{BarSpot, Kind, Part, Place, Transcript};
 use luneo_beam_shell::{Button, Key};
 
 /// Without optimization functions that call themselves need much more of the stack.
@@ -11,7 +11,7 @@ fn deep(test: fn()) {
 }
 
 fn is_open(t: &Transcript) -> bool {
-    t.blocks.iter().flat_map(|b| &b.parts).any(|p| matches!(p, Part::Page(Page { open: true, .. })))
+    t.blocks.iter().flat_map(|b| &b.parts).any(|p| matches!(p, Part::Page(_)))
 }
 
 #[test]
