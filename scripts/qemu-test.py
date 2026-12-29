@@ -1047,6 +1047,60 @@ def test_states():
         check_card(STATES_CARD)
 
 
+def is_whole_state(data):
+    """What crates/saves/src/file.rs asks of one."""
+    if data[:8] not in (b"LBSAVE1\n", b"LBSAVE2\n"):
+        return False
+    size, small = int.from_bytes(data[28:32], "little"), 0
+    state, most = data[len(data) - (size + 511) // 512 * 512:][:size], (1 << 64) - 1
+    total = size
+    for i in range(0, size, 8):
+        for value in [int.from_bytes(state[i:i + 8], "little")] if size - i >= 8 else state[i:]:
+            total = (total ^ value) * 0x9e3779b97f4a7c15 & most
+            total = (total << 29 | total >> 35) & most
+    return size > 0 and total == int.from_bytes(data[40:48], "little")
+
+
+def test_saved_cut():
+    """The power goes while a state is written over an older one: one of them is whole, whenever that is."""
+    fill_states(STATES_CARD)
+    drive = f"if=sd,format=raw,file={STATES_CARD}"
+
+    def saves(again, wait_for, _qmp, wait, port):
+        assert wait("address 10.0.2.15/24"), "no address from DHCP"
+        press = functools.partial(keys.press, "127.0.0.1", port=port)
+        press("m0")
+        assert wait("2 games and 4 ROMs read in"), "list not read"
+        press("P", "o")
+        assert wait("goes on" if again else "game in 384x272"), "no game"
+        press("@1", *["=4f"] * 5, "@0.5", "m2", "@0.5", "o")
+        if wait_for is None:
+            assert wait(".S1: ") and wait("KB written"), "not saved"
+            quiet(asker(wait, port)[0])
+        else:
+            time.sleep(wait_for)
+
+    def state():
+        names = subprocess.run(["mdir", "-b", "-/", "-i", f"{STATES_CARD}@@1M", "::/saves"], stdout=subprocess.PIPE, check=True, text=True).stdout.split("\n")
+        name = next(n for n in names if n.lower().endswith(".s1"))
+        return subprocess.run(["mtype", "-i", f"{STATES_CARD}@@1M", name], stdout=subprocess.PIPE, check=True).stdout, any(n.lower().endswith(".s1.new") for n in names)
+
+    log = run("saved", "keys", "ready", functools.partial(saves, False, None), ("-drive", drive))
+    assert "not written" not in log
+    old, seen = state()[0], set()
+    assert is_whole_state(old) and not is_whole_state(old[:-600] + bytes(600))
+    # So slow that the power goes in the middle of it.
+    for i in range(8):
+        run("saved, power cut", "keys", "ready", functools.partial(saves, True, 0.1 + i * 0.25), ("-drive", drive + ",throttling.iops-write=60"))
+        now, half = state()
+        assert is_whole_state(now), f"cut {i}: neither the old nor the new one"
+        seen.add("new" if now != old else "half" if half else "old")
+        old = now
+        check_card(STATES_CARD, cut=True, behind=True)
+    print("saved_cut:", sorted(seen))
+    assert "half" in seen, "never cut in the middle"
+
+
 GROW_CARD = ROOT / "target/test-grow-card.img"
 GROWN = 131072 * 512
 FRESH = b"luneo-beam: fresh card, may grow"
@@ -4571,7 +4625,7 @@ test_key("test")
 os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
 KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe", "sticks": "test-keys,qemu-card,probe,usb-sim"}
 # What single tests need, if it isn't all: building takes longer than most of them.
-NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "menu", "broken_card", "modes", "nas", "net")}
+NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "saved_cut", "menu", "broken_card", "modes", "nas", "net")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote")}
 NEEDS |= {name: {"systems"} for name in ("harddisk", "open", "crashes", "hostile", "systems", "viewer", "ringlet", "player", "apps", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
@@ -4638,7 +4692,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_faults, test_sticks, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_ringlet, test_pull, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_saved_cut, test_world, test_faults, test_sticks, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_ringlet, test_pull, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):
