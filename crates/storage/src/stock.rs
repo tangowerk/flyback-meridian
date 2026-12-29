@@ -33,6 +33,7 @@ pub struct Mount<D: Device> {
     /// Never 0, and never the same twice: whoever is in the middle of something goes on only if this hasn't changed.
     pub mount: u32,
     pub files: Files<D>,
+    part: Part,
     pub disk: Rc<Disk>,
     pub kind: &'static str,
     pub blocks: u64,
@@ -113,6 +114,17 @@ struct Leaving {
     end: u64,
 }
 
+/// A volume that is somebody else's now.
+#[derive(Clone)]
+pub struct Taken {
+    pub name: String,
+    pub identity: u64,
+    pub kind: &'static str,
+    pub part: Part,
+}
+
+const KEPT: &str = "Beam was started from this disk";
+
 /// Shared by reference; nobody keeps a borrow of its parts from one call to the next.
 pub struct Stock<D: Device> {
     new: RefCell<Vec<Look>>,
@@ -127,6 +139,8 @@ pub struct Stock<D: Device> {
     making: RefCell<Option<Making>>,
     /// All that were looked at and are still there, each with its number.
     media: RefCell<Vec<(u32, Rc<Disk>)>>,
+    /// The one that somebody else has a volume of: nobody formats or ejects it.
+    kept: RefCell<Option<Rc<Disk>>>,
     next_media: Cell<u32>,
     /// Ejected: the drive is to let go of them.
     out: RefCell<Vec<Rc<Disk>>>,
@@ -140,7 +154,7 @@ impl<D: Device> Default for Stock<D> {
     fn default() -> Self {
         Self {
             new: RefCell::default(), mounts: RefCell::new(Vec::new()), others: RefCell::default(), names: RefCell::default(), next_mount: Cell::new(1), changes: Cell::new(0),
-            leaving: RefCell::default(), making: RefCell::default(), media: RefCell::default(), next_media: Cell::new(1), out: RefCell::default(), plugged: RefCell::default(), log: RefCell::default(), notices: RefCell::default(),
+            leaving: RefCell::default(), making: RefCell::default(), media: RefCell::default(), kept: RefCell::default(), next_media: Cell::new(1), out: RefCell::default(), plugged: RefCell::default(), log: RefCell::default(), notices: RefCell::default(),
         }
     }
 }
@@ -306,7 +320,7 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
                         None => format!("/usb/{name} is there"),
                     });
                     let mount = self.next_mount.replace(self.next_mount.get().wrapping_add(1).max(1));
-                    self.mounts.borrow_mut().push(Mount { name, number, identity: identity.hash(), mount, files: Files::new(D::from(part)), disk: disk.clone(), kind: v.kind, blocks: v.blocks, locked: v.locked, leaves: false, calm: None, behind: None, work: None, seen: Stats::default() });
+                    self.mounts.borrow_mut().push(Mount { name, number, identity: identity.hash(), mount, files: Files::new(D::from(part.clone())), part, disk: disk.clone(), kind: v.kind, blocks: v.blocks, locked: v.locked, leaves: false, calm: None, behind: None, work: None, seen: Stats::default() });
                 }
                 Err(why) => {
                     self.say(format!("{}, {} MB: {why}", disk.about.name, info.bytes / 1_000_000));
@@ -366,7 +380,7 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
             let mounts = mounts.iter().filter(|m| Rc::ptr_eq(&m.disk, disk)).map(info);
             mounts.chain(self.others.borrow().iter().filter(|o| Rc::ptr_eq(&o.0, disk)).map(|o| o.1.clone())).collect()
         };
-        self.media.borrow().iter().map(|(number, disk)| Media { number: *number, name: disk.about.name.clone(), bytes: disk.about.blocks * 512, protected: disk.about.protected, volumes: volumes(disk) }).collect()
+        self.media.borrow().iter().filter(|(_, disk)| !self.is_kept(disk)).map(|(number, disk)| Media { number: *number, name: disk.about.name.clone(), bytes: disk.about.blocks * 512, protected: disk.about.protected, volumes: volumes(disk) }).collect()
     }
 
     /// The mounts of a medium: see `Mount::mount`.
@@ -391,6 +405,9 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
             return Poll::Ready(done);
         }
         let Some(disk) = self.media.borrow().iter().find(|m| m.0 == number).map(|m| m.1.clone()) else { return Poll::Ready(Err("it isn't there any more".into())) };
+        if self.is_kept(&disk) {
+            return Poll::Ready(Err(KEPT.into()));
+        }
         if disk.about.protected {
             return Poll::Ready(Err("it is write protected".into()));
         }
@@ -491,6 +508,26 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
         self.mounts.borrow().iter().position(|m| !m.leaves && m.name.eq_ignore_ascii_case(name))
     }
 
+    /// Gives a volume away: from now on it is whoever's asked for it, and not here any more. Its medium stays as long as that one is there.
+    pub fn take(&self, mount: u32) -> Option<Taken> {
+        let mounts = &mut *self.mounts.borrow_mut();
+        let i = mounts.iter().position(|m| m.mount == mount && !m.leaves && !m.files.is_in_use())?;
+        let m = mounts.remove(i);
+        self.kept.replace(Some(m.disk.clone()));
+        self.notices.borrow_mut().retain(|n| !n.starts_with(&format!("/usb/{} ", m.name)));
+        self.changed();
+        Some(Taken { name: m.name, identity: m.identity, kind: m.kind, part: m.part })
+    }
+
+    fn is_kept(&self, disk: &Rc<Disk>) -> bool {
+        self.kept.borrow().as_ref().is_some_and(|k| Rc::ptr_eq(k, disk))
+    }
+
+    /// A volume for a look at it: whoever has it only reads.
+    pub fn part(&self, mount: u32) -> Option<Part> {
+        self.mounts.borrow().iter().find(|m| m.mount == mount).map(|m| m.part.clone())
+    }
+
     /// Whether a volume had this name, now or before.
     pub fn was_there(&self, name: &str) -> bool {
         self.names.borrow().is_known(name)
@@ -527,6 +564,9 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
             }
             let mounts = &mut *self.mounts.borrow_mut();
             let disk = mounts[i].disk.clone();
+            if self.is_kept(&disk) {
+                return Poll::Ready(Err(KEPT.into()));
+            }
             let mut names = Vec::new();
             for m in mounts.iter_mut().filter(|m| Rc::ptr_eq(&m.disk, &disk)) {
                 m.leaves = true;

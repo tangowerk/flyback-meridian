@@ -9,8 +9,9 @@
 
 use crate::xhci::{BUFFER, Endpoint, Error, FULL, HIGH, Listener, PIPES, Place, ROOTS, SLOTS, SUPER, Slot, Transfer, Xhci};
 use crate::{osd::Keys, pcie, println, sticks::Sticks, time};
-use alloc::string::String;
-use core::fmt;
+use crate::global::Global;
+use alloc::{boxed::Box, string::String};
+use core::{fmt, future::Future, pin::Pin, task::{Context, Waker}};
 use luneo_beam_storage::{Buffer, End, Line, MOST_FAST, Plugged, Service, Way};
 use luneo_beam_usb::{BOOT_MOUSE, Decoder, Interface, Kind, Message, Moved, Path, Protocol, Reader, STORAGE, bulk, has_interface, interfaces, is_boot_keyboard, is_mouse, milliamperes};
 
@@ -312,8 +313,41 @@ struct Root {
     disabled: bool,
 }
 
+/// All that the main loop has of it.
+struct Host {
+    keys: &'static Keys,
+    sticks: &'static Sticks,
+    /// `None`: it is being polled.
+    run: Option<Pin<Box<dyn Future<Output = ()>>>>,
+}
+
+static HOST: Global<Option<Host>> = Global::new(None);
+
+fn the_host() -> &'static mut Host {
+    // SAFETY: only core 0 comes here, and nobody keeps the reference.
+    unsafe { HOST.get() }.get_or_insert_with(|| {
+        let (keys, sticks): (&'static Keys, &'static Sticks) = (Box::leak(Box::new(Keys::new())), Box::leak(Box::default()));
+        Host { keys, sticks, run: Some(Box::pin(run(keys, sticks))) }
+    })
+}
+
+/// What comes from USB. It begins with the first `turn`.
+pub fn host() -> (&'static Keys, &'static Sticks) {
+    let host = the_host();
+    (host.keys, host.sticks)
+}
+
+/// In every turn of the main loop, and by whoever waits for a disk.
+pub fn turn() {
+    let Some(mut run) = the_host().run.take() else { return };
+    let _ = run.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+    the_host().run = Some(run);
+    #[cfg(feature = "usb-sim")]
+    crate::usb_sim::poll(the_host().sticks, time::micros());
+}
+
 /// Never ends.
-pub async fn run(keys: &Keys, sticks: &Sticks) {
+async fn run(keys: &Keys, sticks: &Sticks) {
     let mut attempt = 0u32;
     loop {
         attempt += 1;
