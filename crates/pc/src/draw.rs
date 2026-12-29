@@ -59,7 +59,7 @@ const fn spread() -> [u64; 256] {
     let mut all = [0; 256];
     let mut i = 0;
     while i < 2048 {
-        if i / 8 & 0x80 >> (i % 8) != 0 {
+        if (i / 8) & (0x80 >> (i % 8)) != 0 {
             all[i / 8] |= 1 << (8 * (i % 8));
         }
         i += 1;
@@ -235,7 +235,7 @@ impl Vga {
             let bits = if pairs {
                 // CGA with 4 colours: two bits after each other are a pixel, first those of the even planes.
                 let two = |low: u8, high: u8| {
-                    let v = low as u32 >> 0 | (high as u32) << 8;
+                    let v = (low as u32) | (high as u32) << 8;
                     (0..8).fold(0u64, |all, x| all | ((v >> (if x < 4 { 6 - 2 * x } else { 22 - 2 * x }) & 3) as u64) << (8 * x))
                 };
                 two(cell[0], cell[1]) | two(cell[2], cell[3]) << 2

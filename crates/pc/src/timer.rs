@@ -71,7 +71,7 @@ impl Counter {
             3 => (from - gone * 2 % from) & !1,
             _ => from.wrapping_sub(gone),
         } as u16;
-        if self.decimal { (0..4).fold(0, |all, i| all | v / 10u16.pow(i) % 10 << (4 * i)) } else { v }
+        if self.decimal { (0..4).fold(0, |all, i| all | (v / 10u16.pow(i) % 10) << (4 * i)) } else { v }
     }
 
     fn output(&self, now: u64) -> bool {

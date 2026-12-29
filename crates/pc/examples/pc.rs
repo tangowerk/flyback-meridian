@@ -103,7 +103,7 @@ fn main() {
             "!" => {
                 let (w, h, pixels) = m.pc.picture();
                 let mut f = std::io::BufWriter::new(std::fs::File::create(rest).unwrap());
-                write!(f, "P6 {w} {h} 255\n").unwrap();
+                writeln!(f, "P6 {w} {h} 255").unwrap();
                 pixels.iter().for_each(|p| f.write_all(&p.to_be_bytes()[1..]).unwrap());
             }
             "?" => print!("{}", m.text()),

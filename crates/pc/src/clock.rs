@@ -106,7 +106,7 @@ impl Clock {
             0x0C => return core::mem::take(&mut self.flags),
             at => return self.memory[at as usize],
         };
-        let v = if b & 4 == 0 { v / 10 << 4 | v % 10 } else { v };
+        let v = if b & 4 == 0 { ((v / 10) << 4) | (v % 10) } else { v };
         if self.at == 4 && b & 2 == 0 && date.hour >= 12 { v | 0x80 } else { v }
     }
 
@@ -122,7 +122,7 @@ impl Clock {
             let date = self.start.plus(now / RATE as u64);
             let is = |at: usize, v: u8| {
                 let wanted = self.memory[at];
-                wanted >= 0xC0 || wanted == if self.memory[0x0B] & 4 == 0 { v / 10 << 4 | v % 10 } else { v }
+                wanted >= 0xC0 || wanted == if self.memory[0x0B] & 4 == 0 { ((v / 10) << 4) | (v % 10) } else { v }
             };
             if is(1, date.second) && is(3, date.minute) && is(5, date.hour) {
                 self.flags |= ALARM;

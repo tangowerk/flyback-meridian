@@ -15,7 +15,7 @@ const fn planes() -> [u32; 16] {
     let mut all = [0; 16];
     let mut i = 0;
     while i < 64 {
-        if i / 4 >> (i % 4) & 1 != 0 {
+        if (i / 4) >> (i % 4) & 1 != 0 {
             all[i / 4] |= 0xFF << (8 * (i % 4));
         }
         i += 1;
@@ -94,8 +94,8 @@ impl Vga {
         match self.gfx[6] >> 2 & 3 {
             0 => Some(at & 0xFFFF),
             1 => (at < 0x1_0000).then_some(at),
-            2 => (0x1_0000..0x1_8000).contains(&at).then(|| at & 0x7FFF),
-            _ => (at >= 0x1_8000).then(|| at & 0x7FFF),
+            2 => (0x1_0000..0x1_8000).contains(&at).then_some(at & 0x7FFF),
+            _ => (at >= 0x1_8000).then_some(at & 0x7FFF),
         }
     }
 

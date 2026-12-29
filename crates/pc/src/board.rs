@@ -128,7 +128,7 @@ impl Board {
             0x61 => {
                 let tick = now / self.speed;
                 // Bit 4 turns over with every refresh of the memory, 15 µs: delays are measured by it.
-                self.speaker & 15 | ((tick / 18 & 1) as u8) << 4 | (self.timer.output(2, tick) as u8) << 5
+                self.speaker & 15 | (((tick / 18) & 1) as u8) << 4 | (self.timer.output(2, tick) as u8) << 5
             }
             0x71 => {
                 let v = self.clock.read(self.clock_now(now));

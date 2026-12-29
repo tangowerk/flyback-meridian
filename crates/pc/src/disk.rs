@@ -1,7 +1,7 @@
 //! A hard disk at the first IDE port. What is on it is not here: whoever runs the machine sees in [`Disk::asked`] what is wanted, and the
 //! processor stands still until [`Disk::answer`]. So the time that the card or a file needs is none for the machine.
 
-use alloc::{vec, vec::Vec};
+use alloc::vec::Vec;
 
 pub const SECTOR: usize = 512;
 
@@ -240,7 +240,7 @@ impl Disk {
         if self.data.len() >= self.len {
             self.set_place(self.from + (self.len / SECTOR) as u64 - 1);
             self.status = BUSY;
-            self.asked = Some(Asked::Write { from: self.from, data: core::mem::replace(&mut self.data, vec![]) });
+            self.asked = Some(Asked::Write { from: self.from, data: core::mem::take(&mut self.data) });
         } else if self.data.len().is_multiple_of(self.piece()) {
             self.asks = true;
         }
