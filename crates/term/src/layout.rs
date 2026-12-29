@@ -1,15 +1,17 @@
 //! Puts the parts of a transcript on the screen. The same code measures: with nothing in sight it only counts lines.
 
 use crate::frame::{Bar, Element, Frame, Grid, Kind, Spot, is_whole};
-use crate::{GROUND, Geometry, colour, font, icons};
+use crate::{Faces, GROUND, Geometry, colour, font, icons};
 use alloc::{string::String, sync::Arc, vec::Vec};
 use core::ops::Range;
-use luneo_beam_home::{Block, Icon, Ink, Item, Line, Page, Part, Picture, Place, Transcript, grid_columns, item_width};
+use luneo_beam_home::{Block, Cells, Icon, Ink, Item, Letters, Line, Page, Part, Picture, Place, Transcript, grid_columns, item_width};
 
 /// The guest's picture and a number that changes with it.
 pub type Live<'a> = Option<(&'a Arc<Picture>, u32)>;
 
 const FROM_WIDE: usize = 60;
+/// Columns and rows of a screen that is drawn at all.
+const MOST_CELLS: usize = 500;
 
 pub struct Pen<'a> {
     pub g: &'a Geometry,
@@ -18,6 +20,9 @@ pub struct Pen<'a> {
     pub known: &'a mut Vec<(Arc<Picture>, u64)>,
     pub numbers: &'a mut u64,
     pub live: Live<'a>,
+    pub faces: &'a Faces,
+    /// What blinks is there just now.
+    pub lit: bool,
     /// Lines that are drawn: none when measuring.
     pub sight: Range<i32>,
     pub focus: Option<Place>,
@@ -223,6 +228,7 @@ impl Pen<'_> {
                 Part::Buttons(names) => self.buttons(place, names, at),
                 Part::Guest { title, still, lines } => self.guest(place, title, still.as_ref(), lines, at),
                 Part::Page(page) => self.page(place, page, at),
+                Part::Cells(cells) => self.cells(place, cells, at),
             };
         }
         if block.busy {
@@ -483,7 +489,7 @@ impl Pen<'_> {
             return height + self.dots(5);
         }
         if let Some(spot) = self.frame.spots.last_mut() {
-            spot.grid = page.open.then_some(Grid { x: text_x, y: text_y, cell: self.g.cell as i32, pitch: self.g.pitch as i32, rows: page.rows.len() });
+            spot.grid = page.open.then_some(Grid { x: text_x, y: text_y, cell: self.g.cell as i32, pitch: self.g.pitch as i32, first: 0, rows: page.rows.len() });
         }
         if focused && !page.open {
             self.fill(x, top, width, height, colour(Ink::Shade));
@@ -533,6 +539,85 @@ impl Pen<'_> {
             }
         }
         height + self.dots(5)
+    }
+
+    /// Pixels and lines of a cell: all columns are always there, and all rows if it can be. `lines`: so many are free.
+    fn cell(&self, cells: &Cells, lines: usize) -> (usize, usize) {
+        let columns = cells.columns.max(1);
+        let fits = |room: usize| [32, 24, 16, 12, 8, 7, 6, 5, 4].into_iter().find(|w| columns * w <= room);
+        // Rather up to the edge than so small that nobody can read it.
+        let width = fits(self.g.seen).filter(|w| *w >= 6).or_else(|| fits(self.g.width)).unwrap_or((self.g.width / columns).max(1));
+        // Never higher than 25 rows of 80 in a picture of 4:3, or 40 of twice the width.
+        let most = (self.g.lines(width * 80) / if width > 12 { 50 } else { 25 }).max(font::DOTS);
+        let height = (lines / cells.rows.max(1)).min(most);
+        // Dots of these are all equally high; an interlaced picture has them in pairs.
+        let whole = if cells.letters == Letters::Ansi { 1 } else { font::DOTS };
+        (width, (height / whole * whole).max(font::DOTS))
+    }
+
+    /// The rows of cells `first..` with the left upper corner at `x`, `y`.
+    fn rows(&mut self, cells: &Cells, first: usize, rows: usize, (x, y): (i32, i32), (width, height): (usize, usize)) {
+        for row in 0..rows {
+            let y = y + (row * height) as i32;
+            if !self.sees(y, height as i32) || cells.columns == 0 {
+                continue;
+            }
+            let start = self.frame.cells.len();
+            self.frame.blinks |= self.faces.row(cells, first + row, self.lit, &mut self.frame.cells);
+            self.push(x, y, (cells.columns * width) as i32, height as i32, 0, Kind::Cells { start, len: cells.columns });
+        }
+    }
+
+    /// One that isn't open or has no focus: as large as if it were, in its place among the answers.
+    fn cells(&mut self, place: Place, cells: &Cells, y: i32) -> i32 {
+        if cells.columns > MOST_CELLS || cells.rows > MOST_CELLS {
+            return 0;
+        }
+        let size = self.cell(cells, self.g.view());
+        let (width, height) = ((cells.columns.max(1) * size.0) as i32, (cells.rows.max(1) * size.1) as i32);
+        let (side, edge) = (self.g.icon() as i32, self.dots(1));
+        let (x, top) = ((self.g.width as i32 - width) / 2, y + self.dots(3));
+        let focused = self.spot(x - side, top - edge, width + 2 * side, height + 2 * edge, place, None);
+        self.rows(cells, 0, cells.rows, (x, top), size);
+        self.border(x - side, top - edge, width + 2 * side, height + 2 * edge, colour(if focused { Ink::Normal } else { Ink::Dim }));
+        height + self.dots(6)
+    }
+
+    /// The whole screen for it.
+    pub fn whole(&mut self, place: Place, cells: &Cells) {
+        let (width, height) = (self.g.width as i32, self.g.height as i32);
+        if cells.columns > MOST_CELLS || cells.rows > MOST_CELLS {
+            return;
+        }
+        let status = cells.status.len().min(self.g.rows / 4);
+        let mut below = (status * self.g.pitch) as i32;
+        let mut top = self.g.top as i32;
+        let mut free = height - 2 * top - below;
+        // Half of the margins before anything is left out.
+        if free < (cells.rows * font::DOTS) as i32 {
+            top /= 2;
+            free = height - 2 * top - below;
+        }
+        let size = self.cell(cells, free as usize);
+        let rows = (free as usize / size.1).min(cells.rows);
+        // Not all of them fit: those with the cursor.
+        let first = cells.cursor.map_or(0, |c| c.0.min(cells.rows.saturating_sub(1)) + 1).saturating_sub(rows);
+        if status > 0 {
+            below += top;
+        }
+        self.fill(0, 0, width, height - below, cells.border & 0xFF_FFFF);
+        let x = (width - (cells.columns * size.0) as i32) / 2;
+        // On whole dots, so that an interlaced picture keeps its lines in pairs.
+        let y = top + (free - (rows * size.1) as i32) / 2 / self.dots(1) * self.dots(1);
+        self.rows(cells, first, rows, (x, y), size);
+        self.spot(0, 0, width, height, place, None);
+        if let Some(spot) = self.frame.spots.last_mut() {
+            spot.grid = Some(Grid { x, y, cell: size.0 as i32, pitch: size.1 as i32, first, rows });
+        }
+        for (i, line) in cells.status.iter().take(status).enumerate() {
+            let text: Vec<Letter> = line.iter().flat_map(|span| letters(&span.text, span.ink)).take(self.g.columns).collect();
+            self.write(self.left(), height - below + self.dots(1) + (i * self.g.pitch) as i32, &text);
+        }
     }
 
     fn writing(&mut self, page: &Page, x: i32, y: i32, text: &[Letter], room: usize) {

@@ -87,6 +87,7 @@ impl Answers {
             Part::Slider { .. } | Part::Buttons(_) => 2,
             Part::Guest { .. } => 16,
             Part::Page(page) => page.rows.len() + page.status.len() + 2,
+            Part::Cells(cells) => cells.rows + 1,
         };
         self.transcript.blocks.iter().map(|b| 2 + b.parts.iter().map(part).sum::<usize>()).sum()
     }
@@ -507,6 +508,7 @@ impl Answers {
                 Part::Items { items, .. } => items.iter().map(|i| if i.picture.is_some() { PICTURE } else { 1 }).sum(),
                 Part::Guest { still: Some(_), .. } => PICTURE,
                 Part::Page(page) => page.rows.len(),
+                Part::Cells(cells) => cells.rows,
                 _ => 1,
             };
             1 + b.parts.iter().map(part).sum::<usize>()

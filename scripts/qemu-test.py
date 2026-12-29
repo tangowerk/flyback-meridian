@@ -1753,7 +1753,7 @@ def test_fault():
     reload_after_fault()
 
 
-HOME = (("files", "480p60"), ("guest", "576i50"), ("states", "288p50"), ("machine", "240p60-256"), ("guest", "720p50"))
+HOME = (("files", "480p60"), ("guest", "576i50"), ("states", "288p50"), ("machine", "240p60-256"), ("guest", "720p50"), ("pc", "576i50"), ("pc", "240p60-320"), ("c64", "288p50"))
 
 
 def home(qmp_path, wait, _port):

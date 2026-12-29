@@ -1,4 +1,5 @@
-//! The screen of luneo-beam's own system: draws a `Transcript` in amber, one colour in four brightnesses; only pictures keep their own.
+//! The screen of luneo-beam's own system: draws a `Transcript` in amber, one colour in four brightnesses; only pictures and
+//! the screens of other computers keep their own.
 //!
 //! A `Screen` lays the visible part out as a list of rectangles, letters and pictures. Every line of the picture has a key made of
 //! what lies on it. Whoever keeps the keys of the lines on a page only draws those that differ, whatever the change was: a typed
@@ -7,6 +8,7 @@
 #![forbid(unsafe_code)]
 extern crate alloc;
 
+mod cells;
 mod font;
 mod frame;
 mod geometry;
@@ -15,6 +17,7 @@ mod layout;
 pub mod sample;
 mod screen;
 
+pub use cells::Faces;
 pub use frame::Hit;
 pub use geometry::Geometry;
 pub use screen::Screen;

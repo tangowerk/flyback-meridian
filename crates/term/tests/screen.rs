@@ -1,9 +1,9 @@
 //! What a page needs: everything can be hit, and drawing only the lines that changed gives the same as drawing all.
 
-use luneo_beam_home::{Block, Icon, Ink, Item, Page, Part, Picture, Place, Row, Span, Transcript, grid_columns};
+use luneo_beam_home::{Block, Cell, Cells, Icon, Ink, Item, Letters, Page, Part, Picture, Place, Row, Span, Transcript, grid_columns};
 use luneo_beam_proto::Mode;
-use luneo_beam_term::{GROUND, Screen, sample};
-use std::{collections::HashSet, sync::Arc};
+use luneo_beam_term::{Faces, GROUND, Screen, sample};
+use std::{collections::HashSet, sync::{Arc, LazyLock}};
 
 const MODES: [&str; 8] = ["576i50", "480i60", "288p50", "240p60", "240p60-256", "240p60-320", "720p50", "160x200@60"];
 
@@ -34,8 +34,17 @@ impl Dice {
         (n < 4).then(|| Arc::new(sample::picture(n)))
     }
 
+    fn cells(&mut self) -> Cells {
+        let (columns, rows) = [(80, 25), (40, 25), (132, 50), (7, 3), (0, 4), (30, 0)][self.roll(6)];
+        let cells = (0..self.roll(columns * rows + 200)).map(|_| Cell { letter: ['a', '█', '─', '╬', 'ß', '\u{81}', '\u{1F600}'][self.roll(7)], ink: self.roll(20) as u8, paper: self.roll(3) as u8, underline: self.roll(9) == 0, blink: self.roll(500) == 0 });
+        let cells = cells.collect();
+        let cursor = (self.roll(4) > 0).then(|| (self.roll(60), self.roll(140)));
+        let letters = [Letters::Ansi, Letters::Petscii, Letters::Topaz][self.roll(3)];
+        Cells { columns, rows, cells, colours: (0..self.roll(20)).map(|i| i as u32 * 0x1F_3A71).collect(), border: 0x33_2211, letters, cursor, status: self.lines(), open: self.roll(3) > 0 }
+    }
+
     fn part(&mut self) -> Part {
-        match self.roll(7) {
+        match self.roll(8) {
             0 | 1 => Part::Text(self.lines()),
             2 => {
                 let large = self.roll(2) == 0;
@@ -49,6 +58,7 @@ impl Dice {
                 let cursor = (self.roll(4) > 0).then(|| (self.roll(14), self.roll(90)));
                 Part::Page(Page { rows, numbers: self.roll(5), status: self.lines(), cursor, open: self.roll(3) > 0 })
             }
+            6 => Part::Cells(Arc::new(self.cells())),
             _ => Part::Guest { title: self.text(20), still: self.picture(), lines: self.lines() },
         }
     }
@@ -56,6 +66,11 @@ impl Dice {
     fn block(&mut self) -> Block {
         Block { folder: "~".into(), typed: (self.roll(5) > 0).then(|| self.text(50)), parts: (0..self.roll(4)).map(|_| self.part()).collect(), busy: self.roll(6) == 0 }
     }
+}
+
+fn faces() -> Arc<Faces> {
+    static FACES: LazyLock<Arc<Faces>> = LazyLock::new(Default::default);
+    FACES.clone()
 }
 
 fn places(t: &Transcript) -> Vec<Place> {
@@ -76,7 +91,7 @@ fn changed_lines_are_enough() {
     for name in MODES {
         let mode = Mode::from_name(name).unwrap();
         let (w, h) = (mode.width(), mode.height());
-        let mut screen = Screen::new(mode, dice.roll(2) == 0);
+        let mut screen = Screen::new(mode, dice.roll(2) == 0, faces());
         // As in the receiver: pages take turns, each with keys of its own.
         let mut pages = vec![(vec![0u64; h], vec![vec![0u32; w]; h]); 3];
         let mut live = Arc::new(sample::picture(0));
@@ -120,7 +135,7 @@ fn changed_lines_are_enough() {
 #[test]
 fn little_is_drawn_for_a_letter() {
     let mode = Mode::from_name("576i50").unwrap();
-    let mut screen = Screen::new(mode, false);
+    let mut screen = Screen::new(mode, false, faces());
     let mut t = sample::transcript("long");
     let keys = |s: &Screen| (0..576).map(|y| s.key(y)).collect::<Vec<_>>();
     screen.show(&t, None, 0);
@@ -153,7 +168,7 @@ fn every_choice_can_be_hit() {
                 for place in places(&t) {
                     t.focus = Some(place);
                     t.version += 1;
-                    let mut screen = Screen::new(mode, large);
+                    let mut screen = Screen::new(mode, large, faces());
                     screen.show(&t, None, 0);
                     let (w, h) = (mode.width() as i32, mode.height() as i32);
                     let hits: Vec<(i32, i32)> = (0..h).step_by(3).flat_map(|y| (0..w).step_by(3).map(move |x| (x, y))).filter(|&(x, y)| screen.hit(x, y).is_some_and(|hit| hit.place == place)).collect();
@@ -168,6 +183,7 @@ fn every_choice_can_be_hit() {
                     let rows: HashSet<usize> = hits.iter().filter_map(|&(x, y)| screen.hit(x, y).unwrap().letter).map(|l| l.0).collect();
                     match &t.blocks[place.block].parts[place.part] {
                         Part::Page(p) if p.open => assert!(rows.iter().all(|r| *r < p.rows.len()) && (rows.len() == p.rows.len() || p.rows.len() + 5 > screen.geometry().rows), "{name}: {rows:?}"),
+                        Part::Cells(c) if c.open => assert!(rows.iter().all(|r| *r < c.rows), "{name}: {rows:?}"),
                         _ => assert!(rows.is_empty()),
                     }
                 }
@@ -184,7 +200,7 @@ fn grids_are_as_the_shell_thinks() {
         for large in [false, true] {
             for tiles in [false, true] {
                 let items: Vec<Item> = (0..7).map(|i| Item { name: format!("game {i}"), note: String::new(), icon: Icon::Game, picture: None }).collect();
-                let mut screen = Screen::new(mode, large);
+                let mut screen = Screen::new(mode, large, faces());
                 let columns = grid_columns(&items, tiles, screen.geometry().columns);
                 let t = Transcript { blocks: vec![Block { parts: vec![Part::Items { items, large: tiles }], ..Block::default() }], ..Transcript::default() };
                 screen.show(&t, None, 0);
@@ -203,7 +219,7 @@ fn grids_are_as_the_shell_thinks() {
 #[test]
 fn back_ends_at_the_beginning() {
     let mode = Mode::from_name("576i50").unwrap();
-    let mut screen = Screen::new(mode, false);
+    let mut screen = Screen::new(mode, false, faces());
     screen.smooth = false;
     let mut t = sample::transcript("long");
     let most = screen.most_back(&t);
@@ -222,7 +238,7 @@ fn back_ends_at_the_beginning() {
 #[test]
 fn scrolling_ends() {
     let mode = Mode::from_name("576i50").unwrap();
-    let (mut screen, mut jump) = (Screen::new(mode, false), Screen::new(mode, false));
+    let (mut screen, mut jump) = (Screen::new(mode, false, faces()), Screen::new(mode, false, faces()));
     jump.smooth = false;
     let mut t = sample::transcript("long");
     screen.show(&t, None, 0);
@@ -257,7 +273,7 @@ fn absurd_input() {
     for name in MODES {
         let mode = Mode::from_name(name).unwrap();
         for large in [false, true] {
-            let mut screen = Screen::new(mode, large);
+            let mut screen = Screen::new(mode, large, faces());
             let mut line = vec![0; mode.width()];
             for (back, focus) in places(&t).into_iter().step_by(3).map(|p| (0, Some(p))).chain([(usize::MAX, t.focus), (0, None), (7, None)]) {
                 (t.back, t.focus) = (back, focus);

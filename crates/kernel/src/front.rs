@@ -1,7 +1,7 @@
 //! The shell on the screen and at the keys, whenever neither a game nor a sender has them. Before it comes the start screen, until
 //! somebody presses a key, and after a long time without one again: a tube doesn't like the same letters for hours.
 
-use crate::{audio::Audio, card::{Shelf, User}, display::Display, home::Home, osd::{Keys, Mouse, Osd}, picture::Picture, post::{Facts, Post}, println, status::Status, time};
+use crate::{audio::Audio, card::{Shelf, User}, display::Display, home::{Home, OwnLetters}, osd::{Keys, Mouse, Osd}, picture::Picture, post::{Facts, Post}, println, status::Status, time};
 use luneo_beam_home::World;
 use luneo_beam_menu::Button;
 use luneo_beam_remote::Remote;
@@ -15,6 +15,7 @@ const POINTER_US: u64 = 4_000_000;
 pub struct Front {
     shell: Shell,
     home: Home,
+    letters: OwnLetters,
     post: Post,
     /// Somebody pressed a key in the shell: no need to tell about the start any longer.
     hurry: bool,
@@ -46,7 +47,7 @@ impl Front {
         let mut shell = Shell::new(Layout::German, "/");
         shell.wait();
         Self {
-            shell, post: Post::default(), hurry: false, home: Home::new(display.mode(), false), awake: false, started: false, receiving: osd.beam.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None, marks: None,
+            shell, post: Post::default(), hurry: false, home: Home::new(display.mode(), false), letters: OwnLetters::default(), awake: false, started: false, receiving: osd.beam.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None, marks: None,
             remote: Remote::default(), longest: 0, logged: time::micros(),
         }
     }
@@ -121,6 +122,7 @@ impl Front {
         self.shown = shown;
         if shown {
             self.home.pointer = self.home.pointer.filter(|_| now < self.moved + POINTER_US);
+            self.letters.poll(self.shell.transcript(), shelf, &mut self.home);
             self.home.poll(self.shell.transcript(), live.as_ref().map(|(still, frame)| (still, *frame)), now, display, picture);
             let back = self.shell.transcript().back;
             if core::mem::replace(&mut self.back, back) < back {
