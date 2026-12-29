@@ -2,8 +2,8 @@
 
 use std::task::Poll;
 
-use luneo_beam_emu::{Emulator, Error, Game, Input, MOST, Mouse, Progress, System, Told, Wish};
-use luneo_beam_emu_check::amiga::{READS, ROUNDS, SECTORS_USED, WRITES, hard_disk_user};
+use luneo_beam_emu::{Emulator, Error, Game, Input, JOURNAL, MOST, Mouse, Progress, System, Told, Wish};
+use luneo_beam_emu_check::amiga::{ROUNDS, after_hard_disk_user, hard_disk, hard_disk_user};
 use luneo_beam_emu_check::roms;
 
 const NAME: &str = "Work.HDF";
@@ -13,6 +13,8 @@ const SECTOR: usize = 512;
 #[derive(Clone)]
 struct Card {
     image: Vec<u8>,
+    /// Empty: there is none.
+    journal: Vec<u8>,
     /// Pictures until an answer: these in turn.
     late: &'static [u32],
     turn: usize,
@@ -21,10 +23,7 @@ struct Card {
 
 impl Card {
     fn new(late: &'static [u32]) -> Self {
-        // Numbers that say where they are, and nothing that looks like a file system.
-        let sectors = SECTORS_USED + READS + 100;
-        let image = (0..sectors * 128).flat_map(|i| (i ^ 0x5A5A_0000).to_be_bytes()).collect();
-        Self { image, late, turn: 0, wish: None }
+        Self { image: hard_disk(), journal: vec![0; 8 << 20], late, turn: 0, wish: None }
     }
 
     /// Between two pictures.
@@ -45,17 +44,25 @@ impl Card {
         }
     }
 
+    fn file(&mut self, name: &str) -> &mut Vec<u8> {
+        assert!([NAME, JOURNAL].contains(&name));
+        if name == NAME { &mut self.image } else { &mut self.journal }
+    }
+
     fn answer(&mut self) -> Told {
         match self.wish.take().unwrap().1 {
             Wish::Names => Told::Names(vec![("other.hdf".into(), 5), (NAME.into(), self.image.len() as u64)]),
+            Wish::Journal if self.journal.is_empty() => Told::Failed("no room".into()),
+            Wish::Journal => Told::Journal { size: self.journal.len() as u64, whose: 1, seed: self.turn as u64 },
             Wish::Read { file, from, len } => {
-                assert!(file == NAME && len <= MOST);
-                let from = (from as usize).min(self.image.len());
-                Told::Read(self.image[from..(from + len).min(self.image.len())].to_vec())
+                assert!(len <= MOST);
+                let all = self.file(&file);
+                let from = (from as usize).min(all.len());
+                Told::Read(all[from..(from + len).min(all.len())].to_vec())
             }
             Wish::Write { file, from, data } => {
-                assert!(file == NAME && data.len() <= MOST && !data.is_empty());
-                self.image[from as usize..][..data.len()].copy_from_slice(&data);
+                assert!(data.len() <= MOST && !data.is_empty());
+                self.file(&file)[from as usize..][..data.len()].copy_from_slice(&data);
                 Told::Written
             }
         }
@@ -92,19 +99,9 @@ fn finish(e: &mut Emulator, card: &mut Card) -> (u32, u32) {
     panic!("round {} of {ROUNDS}, error {}", register(e, "cpu/d5"), register(e, "cpu/d3"));
 }
 
-/// What the program has to do, without an Amiga.
 fn wanted() -> (u32, Vec<u8>) {
-    let mut image = Card::new(&[0]).image;
-    let mut sum = 0u32;
-    for round in 0..ROUNDS {
-        let place = |factor: u32| (round * factor % SECTORS_USED) as usize * SECTOR;
-        for long in image[place(1237)..][..WRITES as usize * SECTOR].as_chunks_mut::<4>().0 {
-            sum += 1;
-            *long = sum.to_be_bytes();
-        }
-        sum = image[place(3571)..][..READS as usize * SECTOR].as_chunks::<4>().0.iter().fold(sum, |s, l| s.wrapping_add(u32::from_be_bytes(*l)));
-    }
-    (sum, image)
+    let mut image = hard_disk();
+    (after_hard_disk_user(&mut image), image)
 }
 
 #[test]
@@ -148,6 +145,64 @@ fn goes_on_from_a_state_with_the_card_of_then() {
     }
 }
 
+/// The disk went on after the state: it goes back with it, also in the machine that made it.
+#[test]
+fn a_state_takes_its_disk_along() {
+    let (sum, image) = wanted();
+    let mut card = Card::new(&[1, 0]);
+    let mut e = start();
+    let mut states = Vec::new();
+    let before = card.image.clone();
+    while register(&mut e, "cpu/d5") < ROUNDS {
+        e.run_frame(&Input::default(), &mut Vec::new());
+        card.step(&mut e);
+        if states.len() < 4 && register(&mut e, "cpu/d5") == (states.len() as u32 + 1) * 20 {
+            states.push(e.save_state());
+        }
+    }
+    assert_eq!(finish(&mut e, &mut card).0, sum);
+    assert!(card.image == image && image != before);
+    for (i, state) in states.iter().enumerate().rev() {
+        card.wish = None;
+        e.load_state(state).unwrap();
+        assert!(e.save_state() == *state);
+        assert_eq!(finish(&mut e, &mut card).0, sum, "{i}");
+        assert!(card.image == image);
+        // The same after a restart, with the end of it on the card.
+        let (mut fresh, mut card) = (start(), Card { wish: None, ..card.clone() });
+        fresh.load_state(state).unwrap();
+        assert_eq!(finish(&mut fresh, &mut card).0, sum, "{i}");
+        assert!(card.image == image);
+    }
+}
+
+/// Then it is refused, or the machine begins from the beginning, and nothing on the disk is touched for it.
+#[test]
+fn a_state_without_its_disk_is_none() {
+    let mut card = Card::new(&[0]);
+    let mut e = start();
+    for _ in 0..300 {
+        e.run_frame(&Input::default(), &mut Vec::new());
+        card.step(&mut e);
+    }
+    let state = e.save_state();
+    let (sum, _) = finish(&mut e, &mut card);
+    for journal in [Vec::new(), vec![0; 8 << 20]] {
+        let mut card = Card { journal, wish: None, ..card.clone() };
+        let mut fresh = start();
+        fresh.load_state(&state).unwrap();
+        for _ in 0..30 {
+            fresh.run_frame(&Input::default(), &mut Vec::new());
+            card.step(&mut fresh);
+        }
+        assert!(register(&mut fresh, "cpu/d5") < 2, "it went on");
+        assert_eq!(fresh.load_state(&state), Err(Error::State));
+        // The sum depends on what is on the disk: here it is what the first run left.
+        assert_ne!(finish(&mut fresh, &mut card).0, sum);
+        assert!(matches!(fresh.progress(), Progress::Failed(text) if text.contains("from the beginning")), "{:?}", fresh.progress());
+    }
+}
+
 #[test]
 fn it_stands_still_without_sound() {
     let mut e = start();
@@ -182,22 +237,18 @@ fn what_cannot_be_used_is_told() {
         assert!(card.image == before);
     }
     // The card fails, at the start and later on: the program is told, and the machine goes on.
-    for after in [0, 2, 9] {
+    for after in 0..12 {
         let (mut card, mut e) = (Card::new(&[0]), start());
-        let mut wishes = 0;
         for _ in 0..1500 {
             e.run_frame(&Input::default(), &mut Vec::new());
-            if wishes <= after {
+            if card.turn < after {
                 card.step(&mut e);
-                wishes = card.turn - 1;
-                if e.wants().is_some() {
-                    wishes = after + 1;
-                    e.told(&Told::Failed("no card".into()));
-                }
+            } else if e.wants().is_some() {
+                e.told(&Told::Failed("no card".into()));
             }
         }
         assert!(matches!(e.progress(), Progress::Failed(text) if text.contains("no card")), "{after}: {:?}", e.progress());
-        assert!(after == 0 || register(&mut e, "cpu/d3") != 0, "{after}");
+        assert!(register(&mut e, "cpu/d3") != 0, "{after}");
     }
 }
 

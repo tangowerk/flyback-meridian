@@ -7,7 +7,6 @@
 
 extern crate alloc;
 
-mod blank;
 mod blitter;
 pub mod board;
 mod cia;
@@ -21,7 +20,6 @@ pub mod paula;
 mod planes;
 mod state;
 
-pub use blank::blank_disk;
 pub use board::{Board, Config};
 pub use floppy::DISK_SIZE;
 

@@ -2,7 +2,7 @@
 
 use alloc::{vec, vec::Vec};
 
-use crate::DISK_SIZE;
+use luneo_beam_a500::DISK_SIZE;
 
 const BLOCK: usize = 512;
 const BLOCKS: usize = DISK_SIZE / BLOCK;
@@ -21,10 +21,11 @@ pub fn blank_disk(name: Option<&str>) -> Vec<u8> {
     // A header, 72 places for files, and the kind of a root. The dates are the first of all days.
     [(0, 2), (12, 72), (312, !0), (316, MAP as u32), (508, 1)].into_iter().for_each(|(at, value)| set(ROOT, at, value));
     // A bit for each block behind the first two, from the lowest one on; it is set if the block is free.
-    for (i, bits) in (2..BLOCKS).step_by(32).enumerate() {
-        let free = (0..32).filter(|b| bits + b < BLOCKS && ![ROOT, MAP].contains(&(bits + b))).fold(0, |all, b| all | 1 << b);
-        set(MAP, 4 + 4 * i, free);
-    }
+    let bits = BLOCKS - 2;
+    (0..bits / 32).for_each(|i| set(MAP, 4 + 4 * i, !0));
+    set(MAP, 4 + bits / 32 * 4, (1 << (bits % 32)) - 1);
+    const { assert!((ROOT - 2) % 32 < 31, "both in one long word") };
+    set(MAP, 4 + (ROOT - 2) / 32 * 4, !(3 << ((ROOT - 2) % 32)));
     // Latin letters are the same on the Amiga; these two separate the parts of a path.
     let name: Vec<u8> = name.chars().filter(|c| !c.is_control() && !":/".contains(*c)).filter_map(|c| u8::try_from(c).ok()).take(30).collect();
     let name = if name.is_empty() { b"Empty" } else { &name[..] };

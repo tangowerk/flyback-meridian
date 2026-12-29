@@ -214,6 +214,26 @@ pub const READS: u32 = 32;
 /// Its places on the hard disk are below this.
 pub const SECTORS_USED: u32 = 0x2000;
 
+/// A hard disk for it: numbers that say where they are, and nothing that looks like a file system.
+pub fn hard_disk() -> Vec<u8> {
+    let sectors = SECTORS_USED + READS + 100;
+    (0..sectors * 128).flat_map(|i| (i ^ 0x5A5A_0000).to_be_bytes()).collect()
+}
+
+/// Does the same without an Amiga: the sum at the end.
+pub fn after_hard_disk_user(image: &mut [u8]) -> u32 {
+    let mut sum = 0u32;
+    for round in 0..ROUNDS {
+        let place = |factor: u32| (round * factor % SECTORS_USED) as usize * 512;
+        for long in image[place(1237)..][..WRITES as usize * 512].as_chunks_mut::<4>().0 {
+            sum += 1;
+            *long = sum.to_be_bytes();
+        }
+        sum = image[place(3571)..][..READS as usize * 512].as_chunks::<4>().0.iter().fold(sum, |s, l| s.wrapping_add(u32::from_be_bytes(*l)));
+    }
+    sum
+}
+
 /// A disk whose program finds our hard disk controller, and then does in each round: 8 sectors full of numbers written, 32 others read and added
 /// up. The sum is in d4, the round in d5, and at the end d5 is [`ROUNDS`]. What went wrong is in d3.
 pub fn hard_disk_user() -> Vec<u8> {

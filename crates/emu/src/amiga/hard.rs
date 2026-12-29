@@ -1,12 +1,17 @@
 //! The image of a hard disk, a file on the card that is never whole in memory: read in pieces, and written soon after the machine has done it.
 //! What is here already or not yet makes no difference to the machine, it only stands still for some pictures.
+//!
+//! Sectors are written in batches: what the card has there goes into the journal (`journal.rs`), then the journal's first block says so, then come the
+//! sectors. After a power cut all of it can be done again. A state notes how long the journal was and what was still to be written; when it is
+//! loaded the disk goes back to there, in batches like any others, before the machine goes on.
 
-use alloc::{collections::BTreeMap, format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
+use alloc::{format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 
 use luneo_beam_a500::harddisk::{Asked, SECTOR};
 
+use super::journal::{BATCH, Back, Log};
 use crate::state::Reader;
-use crate::{Error, MOST, Progress, Told, Wish, sum};
+use crate::{Error, JOURNAL, Progress, Told, Wish, sum};
 
 /// Read at once.
 const PIECE: usize = 64 << 10;
@@ -15,22 +20,82 @@ const SMALLEST: u64 = 256 << 10;
 /// Pieces kept.
 const ROOM: usize = 64;
 /// Sectors that wait to be written before the machine has to wait, too.
-const MANY: usize = (1 << 20) / SECTOR;
+const MANY: usize = (512 << 10) / SECTOR;
 
 #[derive(Clone)]
 struct Piece {
+    n: u32,
     /// When it was last of use.
     used: u64,
     data: Arc<Vec<u8>>,
 }
 
-#[derive(Clone, PartialEq, Eq)]
-enum Waits {
-    No,
+/// A sector on its way to the card.
+#[derive(Clone)]
+struct Sector {
+    new: Vec<u8>,
+    /// What the card has there, if that is known.
+    old: Option<Vec<u8>>,
+}
+
+/// Sorted by their numbers. There are never many, and a tree would be 30 KB of code.
+#[derive(Clone, Default)]
+struct Sectors(Vec<(u32, Sector)>);
+
+impl Sectors {
+    fn insert(&mut self, n: u32, sector: Sector) {
+        let i = self.0.partition_point(|(other, _)| *other < n);
+        self.0.insert(i, (n, sector));
+    }
+
+    fn remove(&mut self, n: u32) -> Option<Sector> {
+        self.0.binary_search_by_key(&n, |(n, _)| *n).ok().map(|i| self.0.remove(i).1)
+    }
+}
+
+#[derive(Clone)]
+enum Journal {
+    /// Nobody was asked yet.
+    Unknown,
+    /// Its first block isn't here yet.
+    There { size: u64, whose: u64, seed: u64 },
+    Open(Log),
+    None,
+}
+
+/// A batch.
+#[derive(Clone)]
+struct Job {
+    sectors: Vec<(u32, Sector)>,
+    logged: bool,
+    /// So many are on the card.
+    done: usize,
+}
+
+/// Where a state wants the disk to be.
+#[derive(Clone)]
+struct Goal {
+    size: u64,
+    /// The journal then: `None` if there was none.
+    log: Option<(u64, u64)>,
+    dirty: Sectors,
+    /// It is on its way there.
+    begun: bool,
+}
+
+/// What it asks the card for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Step {
     Size,
+    Journal,
+    First,
+    Commit,
     Piece(u32),
-    /// Until this is written, from this sector on.
-    Written(u32, Vec<u8>),
+    /// Sectors of the job, from this one on.
+    Old(usize, usize),
+    Record,
+    Sectors(usize),
+    Back,
 }
 
 #[derive(Clone)]
@@ -38,14 +103,20 @@ pub struct Image {
     file: String,
     /// As soon as the card has said it.
     pub size: Option<u64>,
-    pieces: BTreeMap<u32, Piece>,
+    pieces: Vec<Piece>,
     count: u64,
     /// The machine needs this one before it goes on, and will soon need that one.
     needed: Option<u32>,
     next: Option<u32>,
-    /// Sectors that are still to be written.
-    dirty: BTreeMap<u32, Vec<u8>>,
-    waits: Waits,
+    /// Still to be written.
+    dirty: Sectors,
+    job: Option<Job>,
+    journal: Journal,
+    back: Option<Back>,
+    goal: Option<Goal>,
+    /// The disk can't be as the state wants it: the machine has to begin anew.
+    lost: bool,
+    waits: Option<Step>,
     /// The card didn't do it: why. Nothing is written any more then.
     pub broken: Option<Progress>,
 }
@@ -53,17 +124,37 @@ pub struct Image {
 impl Image {
     pub fn new(file: &str) -> Self {
         let file = file.rsplit('/').next().unwrap_or(file).to_string();
-        Self { file, size: None, pieces: BTreeMap::new(), count: 0, needed: Some(0), next: None, dirty: BTreeMap::new(), waits: Waits::No, broken: None }
+        Self {
+            file, size: None, pieces: Vec::new(), count: 0, needed: Some(0), next: None, dirty: Sectors::default(), job: None, journal: Journal::Unknown, back: None, goal: None, lost: false,
+            waits: None, broken: None,
+        }
+    }
+
+    /// The disk is as the machine expects it, or never will be.
+    pub fn is_settled(&self) -> bool {
+        self.broken.is_some() || self.goal.is_none() && self.back.is_none() && self.size.is_some() && matches!(self.journal, Journal::Open(_) | Journal::None)
+    }
+
+    /// Once: the machine doesn't fit the disk, and has to begin anew.
+    pub fn is_lost(&mut self) -> bool {
+        if self.lost && self.broken.is_none() {
+            self.needed = Some(0);
+        }
+        core::mem::take(&mut self.lost)
     }
 
     /// Whether the first piece is there: then the machine can begin.
-    pub fn ready(&self) -> bool {
-        self.size.is_some() && (self.needed.is_none() || self.broken.is_some())
+    pub fn is_ready(&self) -> bool {
+        self.is_settled() && (self.needed.is_none() || self.broken.is_some())
+    }
+
+    fn piece(&self, n: u32) -> Option<&Piece> {
+        self.pieces.iter().find(|p| p.n == n)
     }
 
     /// An Amiga has formatted it.
     pub fn is_formatted(&self) -> bool {
-        self.pieces.get(&0).is_some_and(|p| p.data.starts_with(b"DOS"))
+        self.piece(0).is_some_and(|p| p.data.starts_with(b"DOS"))
     }
 
     /// Something that would be destroyed here isn't touched.
@@ -71,8 +162,13 @@ impl Image {
         let table = first.chunks(SECTOR).take(16).any(|s| s.starts_with(b"RDSK"));
         if table || self.size.is_none_or(|s| s < SMALLEST) {
             let why = if table { "has a table of partitions, only images of a single one can be used" } else { "is too small for a hard disk" };
-            self.broken = Some(Progress::Failed(format!("{} {why}", self.file)));
+            self.fail(why);
         }
+    }
+
+    fn fail(&mut self, why: &str) {
+        self.broken = Some(Progress::Failed(format!("{} {why}", self.file)));
+        self.lost |= self.goal.take().is_some();
     }
 
     /// Its name: what is in it changes all the time.
@@ -86,13 +182,13 @@ impl Image {
             Asked::Read { from, len } => (*from, *len),
             Asked::Write { from, data } => (*from, data.len()),
         };
-        if self.dirty.len() > MANY && self.broken.is_none() {
+        if self.dirty.0.len() > MANY && self.broken.is_none() || !self.is_settled() {
             return None;
         }
         let pieces = (from / PIECE as u64) as u32..((from + len as u64).div_ceil(PIECE as u64)) as u32;
         self.count += 1;
         for n in pieces.clone() {
-            match self.pieces.get_mut(&n) {
+            match self.pieces.iter_mut().find(|p| p.n == n) {
                 Some(piece) => piece.used = self.count,
                 None if self.broken.is_some() => return Some(Err(())),
                 None => {
@@ -101,7 +197,7 @@ impl Image {
                 }
             }
         }
-        self.next = Some(pieces.end).filter(|n| *n as u64 * (PIECE as u64) < self.size.unwrap_or(0) && !self.pieces.contains_key(n));
+        self.next = Some(pieces.end).filter(|n| *n as u64 * (PIECE as u64) < self.size.unwrap_or(0) && self.piece(*n).is_none());
         // The part of a piece, and where that is in the request.
         let part = |n: u32| {
             let start = n as u64 * PIECE as u64;
@@ -113,7 +209,7 @@ impl Image {
                 let mut out = vec![0; len];
                 for n in pieces {
                     let (inside, to) = part(n);
-                    out[to].copy_from_slice(self.pieces.get(&n)?.data.get(inside)?);
+                    out[to].copy_from_slice(self.piece(n)?.data.get(inside)?);
                 }
                 Some(Ok(out))
             }
@@ -121,126 +217,455 @@ impl Image {
                 if self.broken.is_some() {
                     return Some(Err(()));
                 }
-                for n in pieces {
-                    let (inside, of) = part(n);
-                    Arc::make_mut(&mut self.pieces.get_mut(&n)?.data).get_mut(inside)?.copy_from_slice(&data[of]);
+                let keep = matches!(self.journal, Journal::Open(_));
+                for (n, sector) in ((from / SECTOR as u64) as u32..).zip(data.as_chunks::<SECTOR>().0) {
+                    let per = (PIECE / SECTOR) as u32;
+                    let place = Arc::make_mut(&mut self.pieces.iter_mut().find(|p| p.n == n / per)?.data).get_mut((n % per) as usize * SECTOR..)?.get_mut(..SECTOR)?;
+                    let old = self.dirty.remove(n).map_or_else(|| keep.then(|| place.to_vec()), |s| s.old);
+                    place.copy_from_slice(sector);
+                    self.dirty.insert(n, Sector { new: sector.to_vec(), old });
                 }
-                self.dirty.extend(((from / SECTOR as u64) as u32..).zip(data.as_chunks::<SECTOR>().0.iter().map(|s| s.to_vec())));
                 Some(Ok(Vec::new()))
             }
         }
     }
 
+    /// All that can be done without the card.
+    fn prepare(&mut self) {
+        while self.job.is_none() && self.size.is_some() {
+            let log = match &mut self.journal {
+                Journal::Open(log) if !log.stale => Some(log),
+                Journal::None => None,
+                _ => return,
+            };
+            if !self.dirty.0.is_empty() {
+                let count = self.dirty.0.len().min(BATCH);
+                self.job = Some(Job { sectors: self.dirty.0.drain(..count).collect(), logged: log.is_none(), done: 0 });
+                self.check_job();
+            } else if let Some(back) = &self.back {
+                if back.at < back.to {
+                    return;
+                }
+                self.back = None;
+                if let Some(log) = log {
+                    (log.back, log.stale) = (None, true);
+                }
+            } else if let Some(mut goal) = self.goal.take() {
+                match (log, goal.log) {
+                    (Some(log), Some((seed, end))) if goal.begun || goal.size == self.size.unwrap_or(0) && log.fits(seed, end) => {
+                        if !goal.begun && end < log.end {
+                            log.back = Some((end, log.end));
+                            log.stale = true;
+                            self.back = Some(Back::new((end, log.end), goal.size / SECTOR as u64));
+                            goal.begun = true;
+                            self.goal = Some(goal);
+                        } else {
+                            self.pieces.clear();
+                            self.dirty = goal.dirty;
+                        }
+                    }
+                    _ => self.lost = true,
+                }
+            } else {
+                return;
+            }
+        }
+    }
+
+    /// What is on the card already needn't be written.
+    fn check_job(&mut self) {
+        if let Some(job) = self.job.as_mut().filter(|job| !job.logged && job.sectors.iter().all(|(_, s)| s.old.is_some())) {
+            job.sectors.retain(|(_, s)| s.old.as_ref() != Some(&s.new));
+            if job.sectors.is_empty() {
+                self.job = None;
+            }
+        }
+    }
+
+    fn step(&mut self) -> Option<Step> {
+        if self.size.is_none() {
+            return Some(Step::Size);
+        }
+        match &self.journal {
+            Journal::Unknown => return Some(Step::Journal),
+            Journal::There { .. } => return Some(Step::First),
+            Journal::Open(log) if log.stale => return Some(Step::Commit),
+            _ => {}
+        }
+        // What the machine stands still for goes first, then what would be lost.
+        if let Some(n) = self.needed.filter(|_| self.is_settled()) {
+            return Some(Step::Piece(n));
+        }
+        if let Some(job) = &self.job {
+            // How many follow each other from here on.
+            let run = |from: usize, good: &dyn Fn(&Sector) -> bool| job.sectors[from..].iter().zip(job.sectors[from].0..).take_while(|((n, s), at)| n == at && good(s)).count();
+            if job.logged {
+                return Some(Step::Sectors(run(job.done, &|_| true)));
+            }
+            let unknown = job.sectors.iter().position(|(_, s)| s.old.is_none());
+            return Some(unknown.map_or(Step::Record, |i| Step::Old(i, run(i, &|s| s.old.is_none()))));
+        }
+        if self.back.is_some() {
+            return Some(Step::Back);
+        }
+        self.next.take().map(Step::Piece)
+    }
+
     pub fn wants(&mut self) -> Option<Wish> {
-        if self.waits != Waits::No || self.broken.is_some() {
+        if self.waits.is_some() || self.broken.is_some() {
             return None;
         }
-        let Some(size) = self.size else {
-            self.waits = Waits::Size;
-            return Some(Wish::Names);
-        };
-        // What the machine stands still for goes first, then what would be lost.
-        if self.needed.is_none() && let Some(first) = self.dirty.first_key_value().map(|(n, _)| *n) {
-            let mut data = Vec::new();
-            while data.len() < MOST && let Some(sector) = self.dirty.remove(&(first + (data.len() / SECTOR) as u32)) {
-                data.extend(sector);
+        self.prepare();
+        let step = self.step()?;
+        let file = self.file.clone();
+        let own = || JOURNAL.to_string();
+        let wish = match (step, &mut self.journal) {
+            (Step::Size, _) => Wish::Names,
+            (Step::Journal, _) => Wish::Journal,
+            (Step::First, _) => Wish::Read { file: own(), from: 0, len: SECTOR },
+            (Step::Commit, Journal::Open(log)) => Wish::Write { file: own(), from: 0, data: log.first_block() },
+            (Step::Back, Journal::Open(log)) => {
+                let back = self.back.as_ref()?;
+                let (from, most) = log.place(back.at);
+                Wish::Read { file: own(), from, len: most.min((back.to - back.at) as usize * SECTOR) }
             }
-            self.waits = Waits::Written(first, data.clone());
-            return Some(Wish::Write { file: self.file.clone(), from: first as u64 * SECTOR as u64, data });
+            (Step::Record, Journal::Open(log)) => {
+                let job = self.job.as_ref()?;
+                let sectors = job.sectors.iter().map(|(n, s)| (*n, s.old.as_deref().unwrap_or(&[0; SECTOR])));
+                let Some((at, data, _)) = log.record(sectors) else {
+                    self.give_up();
+                    return self.wants();
+                };
+                Wish::Write { file: own(), from: log.place(at).0, data }
+            }
+            (Step::Old(i, count), _) => Wish::Read { file, from: self.job.as_ref()?.sectors[i].0 as u64 * SECTOR as u64, len: count * SECTOR },
+            (Step::Sectors(count), _) => {
+                let job = self.job.as_ref()?;
+                let sectors = &job.sectors[job.done..][..count];
+                Wish::Write { file, from: sectors.first()?.0 as u64 * SECTOR as u64, data: sectors.iter().flat_map(|(_, s)| s.new.iter().copied()).collect() }
+            }
+            (Step::Piece(n), _) => {
+                let from = n as u64 * PIECE as u64;
+                let size = self.size.unwrap_or(0);
+                Wish::Read { file, from, len: PIECE.min((size - from.min(size)) as usize) }
+            }
+            _ => return None,
+        };
+        self.waits = Some(step);
+        Some(wish)
+    }
+
+    /// The way back is lost: the disk stays as it is.
+    fn give_up(&mut self) {
+        if let Journal::Open(log) = &mut self.journal {
+            log.renew();
         }
-        let n = self.needed.or(self.next.take())?;
-        self.waits = Waits::Piece(n);
-        let from = n as u64 * PIECE as u64;
-        Some(Wish::Read { file: self.file.clone(), from, len: PIECE.min((size - from.min(size)) as usize) })
+        self.back = None;
+        self.lost |= self.goal.take().is_some();
+        if let Some(job) = &mut self.job {
+            (job.logged, job.done) = (false, 0);
+        }
     }
 
     pub fn told(&mut self, answer: &Told) {
-        match (core::mem::replace(&mut self.waits, Waits::No), answer) {
-            (Waits::Size, Told::Names(names)) => match names.iter().find(|(name, _)| *name == self.file) {
+        let Some(step) = self.waits.take() else { return };
+        match (step, answer) {
+            (Step::Size, Told::Names(names)) => match names.iter().find(|(name, _)| *name == self.file) {
                 Some((_, size)) => self.size = Some(*size),
-                None => self.broken = Some(Progress::Failed(format!("{} is gone", self.file))),
+                None => self.fail("is gone"),
             },
-            (Waits::Piece(n), Told::Read(data)) => {
+            (Step::Journal, Told::Journal { size, whose, seed }) => self.journal = Journal::There { size: *size, whose: *whose, seed: *seed },
+            // Without one states don't fit, that is all.
+            (Step::Journal, _) => self.journal = Journal::None,
+            (Step::First, Told::Read(data)) => {
+                let Journal::There { size, whose, seed } = self.journal else { return };
+                self.journal = Log::open(data, size, whose, seed).map_or(Journal::None, |log| {
+                    self.back = log.back.map(|back| Back::new(back, self.size.unwrap_or(0) / SECTOR as u64));
+                    Journal::Open(log)
+                });
+            }
+            (Step::Commit, Told::Written) => {
+                if let Journal::Open(log) = &mut self.journal {
+                    log.stale = false;
+                }
+            }
+            (Step::Old(from, count), Told::Read(data)) if data.len() == count * SECTOR => {
+                if let Some(job) = &mut self.job {
+                    job.sectors[from..].iter_mut().zip(data.chunks(SECTOR)).for_each(|((_, s), old)| s.old = Some(old.to_vec()));
+                }
+                self.check_job();
+            }
+            (Step::Record, Told::Written) => {
+                if let (Journal::Open(log), Some(job)) = (&mut self.journal, &mut self.job) {
+                    // Only its length counts here.
+                    if let Some((.., end)) = log.record(job.sectors.iter().map(|(n, _)| (*n, &[0; SECTOR][..]))) {
+                        (log.end, log.stale, job.logged) = (end, true, true);
+                    }
+                }
+            }
+            (Step::Sectors(count), Told::Written) => {
+                self.job = self.job.take().map(|job| Job { done: job.done + count, ..job }).filter(|job| job.done < job.sectors.len());
+            }
+            (Step::Back, Told::Read(data)) => {
+                let (Journal::Open(log), Some(back)) = (&self.journal, &mut self.back) else { return };
+                match back.read(log, data) {
+                    Some(sectors) => sectors.into_iter().for_each(|(n, new)| self.dirty.insert(n, Sector { new, old: None })),
+                    None => self.give_up(),
+                }
+            }
+            (Step::Piece(n), Told::Read(data)) => {
                 let mut data = data.clone();
                 // The last one is shorter.
                 data.resize(PIECE, 0);
-                lay(&self.dirty, n, &mut data);
+                if let Some(job) = &self.job {
+                    lay(&job.sectors, n, &mut data);
+                }
+                lay(&self.dirty.0, n, &mut data);
                 self.make_room();
                 if n == 0 {
                     self.look(&data);
                 }
-                self.pieces.insert(n, Piece { used: self.count, data: Arc::new(data) });
+                self.pieces.push(Piece { n, used: self.count, data: Arc::new(data) });
                 self.needed = self.needed.filter(|needed| *needed != n);
             }
-            (Waits::Written(..), Told::Written) => {}
-            (waits, answer) => {
-                self.waits = waits;
-                self.back();
-                self.broken = Some(Progress::Failed(match answer {
-                    Told::Failed(why) => format!("{}: {why}", self.file),
-                    _ => format!("{} can't be read", self.file),
-                }));
-            }
-        }
-    }
-
-    /// What is on its way to the card is still to be written.
-    fn back(&mut self) {
-        if let Waits::Written(first, data) = core::mem::replace(&mut self.waits, Waits::No) {
-            for (n, sector) in (first..).zip(data.as_chunks::<SECTOR>().0) {
-                self.dirty.entry(n).or_insert_with(|| sector.to_vec());
-            }
+            (_, Told::Failed(why)) => self.fail(&format!("can't be used: {why}")),
+            _ => self.fail("can't be read"),
         }
     }
 
     /// The piece that nobody has needed for the longest time goes.
     fn make_room(&mut self) {
-        while self.pieces.len() >= ROOM && let Some(n) = self.pieces.iter().min_by_key(|(_, p)| p.used).map(|(n, _)| *n) {
-            self.pieces.remove(&n);
+        while self.pieces.len() >= ROOM && let Some((i, _)) = self.pieces.iter().enumerate().min_by_key(|(_, p)| p.used) {
+            self.pieces.swap_remove(i);
         }
     }
 
-    /// For a state: the size, and the sectors that the card may not have.
+    /// For a state: the size, the journal's length, and the sectors that the card may not have.
     pub fn save(&self, out: &mut Vec<u8>) {
-        let mut all = self.clone();
-        all.back();
-        out.extend(self.size.unwrap_or(0).to_le_bytes());
-        out.extend((all.dirty.len() as u32).to_le_bytes());
-        for (n, sector) in &all.dirty {
-            out.extend(n.to_le_bytes());
-            out.extend_from_slice(sector);
+        let none: &[(u32, Sector)] = &[];
+        // What is in both is newer in the second.
+        let (size, log, first, second) = match &self.goal {
+            Some(goal) => (goal.size, goal.log, none, &goal.dirty.0[..]),
+            None => {
+                let log = if let Journal::Open(log) = &self.journal { Some((log.seed, log.end)) } else { None };
+                (self.size.unwrap_or(0), log, self.job.as_ref().map_or(none, |job| &job.sectors), &self.dirty.0[..])
+            }
+        };
+        out.extend(size.to_le_bytes());
+        out.push(log.is_some() as u8);
+        let (seed, end) = log.unwrap_or_default();
+        out.extend(seed.to_le_bytes());
+        out.extend(end.to_le_bytes());
+        let count = out.len();
+        out.extend([0; 4]);
+        let (mut a, mut b, mut all) = (first.iter().peekable(), second.iter().peekable(), 0u32);
+        while let Some(n) = a.peek().into_iter().chain(b.peek()).map(|(n, _)| *n).min() {
+            let old = a.next_if(|s| s.0 == n);
+            if let Some((_, sector)) = b.next_if(|s| s.0 == n).or(old) {
+                out.extend(n.to_le_bytes());
+                out.extend_from_slice(&sector.new);
+                all += 1;
+            }
         }
+        out[count..count + 4].copy_from_slice(&all.to_le_bytes());
     }
 
-    /// This image, with what a state had still to write. The rest of it is as it is now.
+    /// This image on its way to where a state had it.
     pub fn restored(&self, r: &mut Reader) -> Result<Image, Error> {
-        let mut new = self.clone();
-        let size = u64::from_le_bytes(r.take(8)?.try_into().map_err(|_| Error::State)?);
-        if self.size.is_some_and(|now| now != size) {
-            return Err(Error::State);
-        }
-        new.size = Some(size).filter(|s| *s > 0);
-        new.back();
-        // Only the beginning needs the first piece.
-        new.needed = new.size.is_none().then_some(0);
+        let long = |r: &mut Reader| Ok::<_, Error>(r.number()? as u64 | (r.number()? as u64) << 32);
+        let (size, there) = (long(r)?, r.byte()? != 0);
+        let place = (long(r)?, long(r)?);
+        let log = there.then_some(place);
+        let mut goal = Goal { size, log, dirty: Sectors::default(), begun: false };
         for _ in 0..r.number()? {
             let n = r.number()?;
-            if n as u64 * SECTOR as u64 >= size {
+            if (n as u64 + 1) * SECTOR as u64 > size {
                 return Err(Error::State);
             }
-            new.dirty.insert(n, r.take(SECTOR)?.to_vec());
+            if goal.dirty.0.last().is_some_and(|(before, _)| *before >= n) {
+                return Err(Error::State);
+            }
+            goal.dirty.0.push((n, Sector { new: r.take(SECTOR)?.to_vec(), old: None }));
         }
-        if !new.dirty.is_empty() {
-            new.pieces.iter_mut().for_each(|(n, piece)| lay(&new.dirty, *n, Arc::make_mut(&mut piece.data).as_mut_slice()));
+        let fits = match &self.journal {
+            Journal::Open(now) => self.size == Some(size) && log.is_some_and(|(seed, end)| now.fits(seed, end)),
+            Journal::None => false,
+            // It turns out later.
+            _ => true,
+        };
+        if !fits || self.broken.is_some() {
+            return Err(Error::State);
+        }
+        // A batch that has begun is ended first. The machine as it was before has nothing more to write.
+        let mut new = Image { goal: Some(goal), waits: None, next: None, lost: false, ..self.clone() };
+        new.dirty.0.clear();
+        if let Some(back) = &mut new.back {
+            back.again();
+        }
+        if new.size.is_some() {
+            new.needed = None;
         }
         Ok(new)
     }
 }
 
-/// The newer sectors over this piece.
-fn lay(dirty: &BTreeMap<u32, Vec<u8>>, piece: u32, data: &mut [u8]) {
+/// These sectors over a piece.
+fn lay(sectors: &[(u32, Sector)], piece: u32, data: &mut [u8]) {
     let per = (PIECE / SECTOR) as u32;
-    for (n, sector) in dirty.range(piece * per..(piece + 1) * per) {
-        data[(n % per) as usize * SECTOR..][..SECTOR].copy_from_slice(sector);
+    for (n, sector) in sectors.iter().filter(|(n, _)| n / per == piece) {
+        data[(n % per) as usize * SECTOR..][..SECTOR].copy_from_slice(&sector.new);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SECTORS: usize = 3000;
+
+    struct Random(u64);
+
+    impl Random {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (self.0 >> 33) as usize % n
+        }
+    }
+
+    struct Card {
+        image: Vec<u8>,
+        journal: Vec<u8>,
+        seed: u64,
+        /// Blocks until the power goes.
+        left: usize,
+    }
+
+    impl Card {
+        /// False: the power went.
+        fn serve(&mut self, image: &mut Image) -> bool {
+            let Some(wish) = image.wants() else { return true };
+            let part = |all: &[u8], from: u64, len: usize| Told::Read(all[(from as usize).min(all.len())..(from as usize + len).min(all.len())].to_vec());
+            let told = match wish {
+                Wish::Names => Told::Names(vec![("a.hdf".into(), self.image.len() as u64)]),
+                Wish::Journal => {
+                    self.seed += 1;
+                    Told::Journal { size: self.journal.len() as u64, whose: 7, seed: self.seed }
+                }
+                Wish::Read { file, from, len } => part(if file == JOURNAL { &self.journal } else { &self.image }, from, len),
+                Wish::Write { file, from, data } => {
+                    let to = if file == JOURNAL { &mut self.journal } else { &mut self.image };
+                    for (i, block) in data.chunks(SECTOR).enumerate() {
+                        if self.left == 0 {
+                            return false;
+                        }
+                        self.left -= 1;
+                        to[from as usize + i * SECTOR..][..SECTOR].copy_from_slice(block);
+                    }
+                    Told::Written
+                }
+            };
+            image.told(&told);
+            true
+        }
+
+        /// Until nothing is left to be done.
+        fn drain(&mut self, image: &mut Image) -> bool {
+            loop {
+                if !self.serve(image) {
+                    return false;
+                }
+                if image.waits.is_none() && image.is_settled() && image.job.is_none() && image.dirty.0.is_empty() && !matches!(&image.journal, Journal::Open(l) if l.stale) {
+                    return true;
+                }
+            }
+        }
+    }
+
+    fn saved(image: &Image) -> Vec<u8> {
+        let mut out = Vec::new();
+        image.save(&mut out);
+        out
+    }
+
+    /// Whatever happens in whatever order, and whenever the power goes: with a state that is taken comes the disk of its time.
+    #[test]
+    fn every_state_finds_its_disk() {
+        let (mut back, mut refused, mut cuts, mut half) = (0, 0, 0, 0);
+        for round in 0..60 {
+            let mut r = Random(round);
+            let mut card = Card { image: vec![1; SECTORS * SECTOR], journal: vec![3; (1 + 16 * 512 + r.below(3000)) * SECTOR], seed: 0, left: usize::MAX };
+            let mut image = Image::new("x/a.hdf");
+            assert!(card.drain(&mut image));
+            let mut disk = card.image.clone();
+            let mut states: Vec<(Vec<u8>, Vec<u8>)> = vec![(saved(&image), disk.clone())];
+            for _ in 0..150 {
+                match r.below(12) {
+                    0..5 => {
+                        let most = if r.below(4) == 0 { 256 } else { 6 };
+                        let len = 1 + r.below(most);
+                        let at = r.below(SECTORS - len);
+                        let data: Vec<u8> = (0..len).flat_map(|_| [r.below(256) as u8; SECTOR]).collect();
+                        let asked = Asked::Write { from: (at * SECTOR) as u64, data: data.clone() };
+                        while image.serve(&asked).is_none() {
+                            assert!(card.serve(&mut image));
+                        }
+                        disk[at * SECTOR..][..data.len()].copy_from_slice(&data);
+                    }
+                    5 => {
+                        let at = r.below(SECTORS - 9);
+                        let read = loop {
+                            if let Some(read) = image.serve(&Asked::Read { from: (at * SECTOR) as u64, len: 9 * SECTOR }) {
+                                break read.unwrap();
+                            }
+                            assert!(card.serve(&mut image));
+                        };
+                        assert!(read == disk[at * SECTOR..][..9 * SECTOR]);
+                    }
+                    6..8 => _ = card.serve(&mut image),
+                    8 => states.push((saved(&image), disk.clone())),
+                    9 => {
+                        // Back in time, without waiting for what is on its way.
+                        let (state, then) = &states[r.below(states.len())];
+                        match image.restored(&mut Reader(state)) {
+                            Ok(new) => {
+                                assert!(saved(&new) == *state);
+                                (image, disk) = (new, then.clone());
+                                back += 1;
+                                if r.below(2) == 0 {
+                                    assert!(card.drain(&mut image) && !image.lost);
+                                    assert!(card.image == disk);
+                                } else {
+                                    (0..r.below(9)).for_each(|_| _ = card.serve(&mut image));
+                                }
+                            }
+                            Err(_) => refused += 1,
+                        }
+                    }
+                    _ => {
+                        // The power goes, sometimes several times in a row, and somebody goes on from a state, or without one.
+                        let at_once = r.below(3) == 0;
+                        let which = r.below(states.len());
+                        for _ in 0..1 + r.below(3) {
+                            card.left = r.below(900);
+                            while card.left > 0 && !image.lost && !(card.drain(&mut image)) {}
+                            card.left = usize::MAX;
+                            cuts += 1;
+                            let new = Image::new("a.hdf");
+                            image = if at_once { new } else { new.restored(&mut Reader(&states[which].0)).unwrap() };
+                            half += (!at_once) as usize;
+                        }
+                        assert!(card.drain(&mut image));
+                        if !at_once && !image.is_lost() {
+                            assert!(card.image == states[which].1, "round {round}");
+                        }
+                        image.lost = false;
+                        disk = card.image.clone();
+                        states.push((saved(&image), disk.clone()));
+                    }
+                }
+                assert!(image.broken.is_none());
+            }
+        }
+        assert!(back > 100 && refused > 50 && cuts > 500 && half > 300, "{back} {refused} {cuts} {half}");
     }
 }
