@@ -238,7 +238,7 @@ impl Disk {
         // Whoever has read a small piece to its end goes on, and from then on in large ones: one of them is always on its way, and one more is
         // there already, so that the device needn't wait while somebody copies what came.
         let is_large = run.count > SMALL;
-        if is_large && (at - run.at) % 64 == 0 || at + 1 == run.end() {
+        if is_large && (at - run.at).is_multiple_of(64) || at + 1 == run.end() {
             let (mut end, count) = (run.end(), (run.count * 4).clamp(SMALL, self.large));
             for _ in 0..if is_large { AHEAD } else { 1 } {
                 if s.reading.is_some_and(|(from, _)| from == end) {

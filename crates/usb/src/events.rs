@@ -18,6 +18,9 @@ impl Way {
     }
 }
 
+/// Events with the way before each of them, and the way after the last one.
+pub type Taken<T> = (Vec<(Way, T)>, Way);
+
 /// Events that wait for whoever looks once in a turn, each with the way that the mouse went before it.
 pub struct Events<T> {
     waiting: Vec<(Way, T)>,
@@ -42,7 +45,7 @@ impl<T> Events<T> {
     }
 
     /// All of them, and the way after the last one.
-    pub fn take(&mut self) -> (Vec<(Way, T)>, Way) {
+    pub fn take(&mut self) -> Taken<T> {
         (core::mem::take(&mut self.waiting), core::mem::take(&mut self.way))
     }
 }
@@ -63,7 +66,7 @@ impl Clicks {
     const MOST: usize = 16;
 
     /// Buttons by their number, down or up. One that goes up without having gone down here is none of its business.
-    pub fn push(&mut self, (events, rest): (Vec<(Way, (u8, bool))>, Way)) {
+    pub fn push(&mut self, (events, rest): Taken<(u8, bool)>) {
         for (way, (button, down)) in events {
             self.way.add(way);
             let bit = 1u8.checked_shl(button.into()).unwrap_or(0);
@@ -87,7 +90,7 @@ impl Clicks {
     }
 
     /// For the next picture: the way, and the buttons as bits.
-    pub fn next(&mut self) -> (Way, u8) {
+    pub fn picture(&mut self) -> (Way, u8) {
         let (mut taken, mut changed) = (0, 0u8);
         let mut way = Way::NONE;
         for (before, button, _) in &mut self.waiting {
@@ -148,7 +151,7 @@ mod tests {
     }
 
     fn pictures(c: &mut Clicks) -> Vec<(i32, i32, u8)> {
-        let mut all: Vec<_> = (0..30).map(|_| c.next()).map(|(w, b)| (w.x, w.y, b)).collect();
+        let mut all: Vec<_> = (0..30).map(|_| c.picture()).map(|(w, b)| (w.x, w.y, b)).collect();
         while all.len() > 1 && all.last() == Some(&(0, 0, all[all.len() - 2].2)) {
             all.pop();
         }

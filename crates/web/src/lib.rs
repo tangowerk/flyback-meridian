@@ -11,7 +11,7 @@ mod radio;
 mod url;
 
 pub use http::{Head, Reader};
-pub use json::Json;
+pub use json::{Item, Json};
 pub use radio::{Icy, Station, read_list, write_list};
 pub use url::{Url, encode};
 

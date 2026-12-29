@@ -537,6 +537,7 @@ name = "luneo-beam-emu-check"
 version = "0.1.0"
 dependencies = [
  "badline-core",
+ "chacha20",
  "luneo-beam-a500",
  "luneo-beam-app",
  "luneo-beam-emu",
@@ -545,6 +546,7 @@ dependencies = [
  "luneo-beam-systems",
  "luneo-beam-tune",
  "lz4_flex 0.14.2",
+ "sunset-chacha",
 ]
 
 [[package]]

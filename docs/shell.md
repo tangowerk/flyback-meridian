@@ -17,7 +17,8 @@ run gal             # start the only game whose name begins like that
 - **Up** brings back lines from before. **Tab on an empty line**, or Shift+Up, goes up into the answers; Escape comes back.
 - **Ctrl+C** stops whatever takes too long.
 - Large and small letters are the same to it. A name with spaces needs quotes: `run "Giana Sisters"`. Tab puts them there.
-- `letters 2` makes the letters large enough for the sofa, `keyboard 2` is for a US keyboard. `volume` alone shows a slider. `set` lists all settings. `set drive-sound off`, `soft`, `normal` or `loud`: how loud disk drives are in all games.
+- `columns 40` makes the letters large enough for the sofa, `columns 80` small again, `columns` says how many there are (the same as the setting `letters`, 2 and 1). Pictures that are only 256 or 320 wide always have 40.
+- `keyboard 2` is for a US keyboard. `volume` alone shows a slider. `set` lists all settings. `set drive-sound off`, `soft`, `normal` or `loud`: how loud disk drives are in all games.
 - `zone cet` or `zone uk` sets the clock to where you live, summer time included.
 
 ## With a mouse, or without
@@ -36,18 +37,20 @@ row, the wheel or a click on `<` and `>` changes its value, and the right button
 
 ## Files
 
-`/games`, `/music`, `/pictures`, `/roms` and `/saves` are folders on the SD card, `/home` is yours.
+`/games`, `/music`, `/pictures`, `/roms` and `/saves` are folders on the SD card, or on the USB disk that is Beam's home; `/home` is yours.
 
 | | |
 |---|---|
 | `ls -l` | with size and date |
 | `cat notes.txt` | shows a text |
-| `edit notes.txt` | writes one. Ctrl+S saves, Escape leaves. `vi` is there, too |
+| `edit notes.txt` | writes one. Ctrl+S saves, Escape leaves. `vi` is there, too, on the whole screen; `:q` gives it back |
 | `cp a.txt b.txt`, `mv a.txt texts` | copy, move or rename. Folders go along as a whole |
 | `mkdir texts`, `rm b.txt` | a new folder, and away with a file. `rm -r` for folders. It asks before, and nothing comes back |
 | `find / -name "*.sid"` | looks everywhere |
 | `df`, `du /saves` | how much room is left, and what takes it |
 | `usb`, `eject HOLIDAY` | what is plugged in; store everything on a stick, so that it can be pulled out |
+| `format 1 fat32 HOLIDAY` | erases a whole USB disk and makes it new; `format` alone shows which ones there are. It asks twice |
+| `home /usb/T7` | copies games, states and the like to a USB disk and uses that from then on; `home card` goes back, `home` tells how it is |
 | `mount //nas/music -u kim` | a share of a NAS or PC as the folder `/net/music`; `mount -k music` keeps it for the next start, `umount music` ends it |
 | `grow` | gives the files the whole card; it says what it does and asks first |
 
@@ -57,6 +60,10 @@ row, the wheel or a click on `<` and `>` changes its value, and the right button
 ls /games/c64 | grep giana     # still a game: OK starts it
 find / -name "*.d64" | wc -l   # how many disks there are
 date >> diary.txt
+sed -i 's/colour/color/g' notes.txt                      # change a word everywhere in a text
+awk -F, '{ n += $3 } END { print n }' table.csv          # add up the third column
+find / -name "*.txt" -mtime -7 | xargs grep -l disk      # texts of this week that have a word
+diff old.txt new.txt                                     # what has changed
 ```
 
 What the device starts from can't be changed or removed here.
@@ -98,6 +105,7 @@ edit /programs/evening.sh
 
 It is the language of every Unix shell, so what you find in books mostly works. `x=5` keeps a value and `$x` is it, `$1` is the first word behind the script's name. `help script` has
 the rest on a few lines.
+What is there and what isn't, compared with other systems: [posix.md](posix.md).
 
 **Not so loud, large letters, and a game.** `evening` starts Galaga, `evening krakout` another one:
 

@@ -176,7 +176,7 @@ impl Weather {
         }
         let trouble = (!self.desk.trouble.is_empty()).then(|| self.desk.trouble.clone());
         let Some(forecast) = &self.forecast else { return (trouble.unwrap_or_default(), true) };
-        let at = self.clock(here(forecast.now.time, self.desk.zone));
+        let at = self.clock(here(forecast.now.time, if self.desk.now > 0 { self.desk.zone } else { forecast.zone }));
         let old = self.now().saturating_sub(self.kept.asked.max(forecast.now.time));
         match trouble {
             Some(why) => (format!("From {at}: {why}"), true),

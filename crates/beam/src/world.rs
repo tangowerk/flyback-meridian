@@ -179,6 +179,39 @@ pub struct Volume {
     pub why: String,
 }
 
+/// A disk or stick, whatever is on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Media {
+    /// The same as long as it is plugged in, and never again.
+    pub number: u32,
+    /// What the device calls itself.
+    pub name: String,
+    pub bytes: u64,
+    pub protected: bool,
+    pub volumes: Vec<Volume>,
+}
+
+/// Where Beam's games, states and the like are. The names are those of folders in `/usb`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Where {
+    Card,
+    /// It was chosen and may still come.
+    Looks(String),
+    /// It wasn't there when Beam started: this time it is the card. True: it is there now.
+    Missed(String, bool),
+    Disk(String),
+    /// It was pulled out: nothing can be saved.
+    Gone(String),
+}
+
+/// What a disk is to be made into.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Format {
+    /// Else FAT32.
+    pub exfat: bool,
+    pub label: String,
+}
+
 /// Storage of another computer in the network that is to have a folder in `/net`.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Mount {
@@ -248,6 +281,22 @@ pub trait World {
     fn eject(&mut self, _name: &str) -> Answer<Vec<String>> {
         Poll::Ready(Err(Fault::NotFound))
     }
+    /// Everything that could be formatted: never the card that the system starts from.
+    fn media(&self) -> Vec<Media> {
+        Vec::new()
+    }
+    /// The name as the new volume would have it, or why this one can't be formatted.
+    fn may_format(&self, _number: u32, _how: &Format) -> Result<String, Fault> {
+        Err(Fault::NotFound)
+    }
+    /// ERASES all of it, without asking. The name of its folder in `/usb`.
+    fn format(&mut self, _number: u32, _how: &Format) -> Answer<String> {
+        Poll::Ready(Err(Fault::NotFound))
+    }
+    /// How far that is: done, and all.
+    fn formatted(&self) -> Option<(u64, u64)> {
+        None
+    }
     /// Storage in the network.
     fn mounts(&self) -> Vec<Mounted> {
         Vec::new()
@@ -262,6 +311,21 @@ pub trait World {
     }
     /// Stores what was written there, and takes the folder away. It is gone also after a fault.
     fn unmount(&mut self, _name: &str) -> Answer<()> {
+        Poll::Ready(Err(Fault::NotFound))
+    }
+    fn home(&self) -> Where {
+        Where::Card
+    }
+    /// Nothing may be started until it is switched off again. Ready as soon as what was saved before is there; an error if something is open.
+    fn hold(&mut self, _on: bool) -> Answer<()> {
+        Poll::Ready(Ok(()))
+    }
+    /// After `from` was copied to another disk: a line for `/saves/moved.txt` there, if it needs one to be known again.
+    fn copied(&mut self, _from: &str, _to: &str) -> Answer<Option<String>> {
+        Poll::Ready(Ok(None))
+    }
+    /// From the next start on the home is this volume in `/usb` as it is, or the card. The system restarts for that.
+    fn set_home(&mut self, _disk: Option<&str>) -> Answer<()> {
         Poll::Ready(Err(Fault::NotFound))
     }
     /// What `grow` would bring, or why there is nothing to be done.

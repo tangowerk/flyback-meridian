@@ -119,7 +119,7 @@ mod tests {
         for (usage, down) in [(4, true), (4, false), (5, true)] {
             t.push(usage, down);
         }
-        let mut one = |t: &mut Typed| {
+        let one = |t: &mut Typed| {
             let mut all = Vec::new();
             t.take_one(|usage, down| all.push((usage, down)));
             all

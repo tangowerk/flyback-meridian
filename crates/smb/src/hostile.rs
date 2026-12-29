@@ -36,6 +36,8 @@ enum Way {
     Endless,
     /// Only noise.
     Noise,
+    /// Good, but it takes seconds to store something.
+    Slow,
 }
 
 struct Server {
@@ -47,7 +49,11 @@ struct Server {
     said: usize,
     calls: usize,
     files: BTreeMap<String, Vec<u8>>,
-    open: BTreeMap<u8, (String, bool)>,
+    /// The name, whether it was listed, and whether nobody else may write or rename it.
+    open: BTreeMap<u8, (String, bool, bool)>,
+    /// What waits until something is stored, and for how long.
+    late: Vec<(usize, Vec<u8>)>,
+    stored: usize,
     ids: u8,
 }
 
@@ -62,7 +68,7 @@ fn u32_at(b: &[u8], at: usize) -> usize {
 impl Server {
     fn new(way: Way, seed: u64) -> Self {
         let files = BTreeMap::from([("a".to_string(), vec![7; 700_000]), ("b".to_string(), b"text".to_vec())]);
-        Self { way, random: Random(seed), link: Link::Closed(""), came: Vec::new(), out: Vec::new(), said: 0, calls: 0, files, open: BTreeMap::new(), ids: 0 }
+        Self { way, random: Random(seed), link: Link::Closed(""), came: Vec::new(), out: Vec::new(), said: 0, calls: 0, files, open: BTreeMap::new(), late: Vec::new(), stored: 0, ids: 0 }
     }
 
     fn entry(name: &str, size: usize, folder: bool, last: bool) -> Vec<u8> {
@@ -96,6 +102,9 @@ impl Server {
                 let (what, options) = (u32_at(body, 36) as u32, u32_at(body, 40) as u32);
                 let name = crate::wire::text(&body[56..56 + u16_at(body, 46)]).to_lowercase();
                 let folder = options & msg::FOLDER != 0;
+                if u32_at(body, 24) as u32 != msg::READS && self.open.values().any(|o| o.0 == name && o.2) {
+                    return (0xC000_0043, w.u16(9).zeros(7).0);
+                }
                 if what == msg::EMPTY {
                     self.files.insert(name.clone(), Vec::new());
                 } else if !folder && !self.files.contains_key(&name) {
@@ -104,7 +113,7 @@ impl Server {
                 self.ids = self.ids.wrapping_add(1) % 200;
                 *last = self.ids;
                 let size = self.files.get(&name).map_or(0, Vec::len);
-                self.open.insert(self.ids, (name, false));
+                self.open.insert(self.ids, (name, false, u32_at(body, 32) as u32 == msg::SHARE_READ));
                 (0, w.u16(89).u16(0).u32(1).zeros(32).u64(0).u64(size as u64).u32(0).u32(0).bytes(&[self.ids; 16]).u64(0).0)
             }
             line::CLOSE => {
@@ -124,6 +133,18 @@ impl Server {
                 }
                 (0, w.u16(17).u16(0).u32(len as u32).u64(0).0)
             }
+            line::FLUSH => {
+                self.stored += 1;
+                (0, w.u16(4).u16(0).0)
+            }
+            line::SET if body.len() > 32 + 20 && body[3] == 10 => {
+                let Some(from) = self.open.get(&id(16, *last)).map(|o| o.0.clone()) else { return (0xC000_0128, w.u16(9).zeros(7).0) };
+                let to = crate::wire::text(&body[32 + 20..32 + 20 + u32_at(body, 32 + 16)]).to_lowercase();
+                if let Some(data) = self.files.remove(&from) {
+                    self.files.insert(to, data);
+                }
+                (0, w.u16(2).0)
+            }
             line::LIST => {
                 let Some(open) = self.open.get_mut(&id(8, *last)) else { return (0xC000_0128, w.u16(9).zeros(7).0) };
                 if core::mem::replace(&mut open.1, true) && self.way != Way::Endless {
@@ -139,7 +160,7 @@ impl Server {
                     (0..600).for_each(|i| list.extend(Self::entry(&format!("{i}"), 1, false, false)));
                 }
                 list.extend(Self::entry("Folder", 0, true, false));
-                list.extend(Self::entry("a", 700_000, false, true));
+                list.extend(Self::entry("a", if self.open.values().any(|o| o.0 == "a" && o.2) { 700_000 } else { self.files.get("a").map_or(0, Vec::len) }, false, true));
                 (0, w.u16(9).u16(72).u32(list.len() as u32).bytes(&list).0)
             }
             line::QUERY => (0, w.u16(9).u16(72).u32(32).u64(1000).u64(500).u64(500).u32(8).u32(512).0),
@@ -154,47 +175,55 @@ impl Server {
             && self.came.len() >= 4 + len
         {
             let packet: Vec<u8> = self.came.drain(..4 + len).skip(4).collect();
-            let (mut from, mut out, mut last) = (0, vec![0; 4], 0);
-            loop {
-                let next = u32_at(&packet, from + 20);
-                let part = &packet[from..if next == 0 { packet.len() } else { from + next }];
-                let (status, body) = self.answer(part, &mut last);
-                let pending = self.way == Way::Pending && u16_at(part, 12) as u16 == line::READ;
-                let start = out.len();
-                let w = Writer(out).bytes(b"\xFESMB").u16(64).u16(1).u32(if pending { 0x103 } else { status }).bytes(&part[12..14]).u16(8).u32(if pending { 3 } else { 1 }).u32(0);
-                let w = w.bytes(&part[24..32]).u64(if pending { 5 } else { u32_at(part, 36) as u64 }).u64(9).zeros(16);
-                out = w.bytes(&body).0;
-                from += next;
-                if next == 0 {
-                    break;
-                }
-                out.resize((out.len() - 4).next_multiple_of(8) + 4, 0);
-                let len = (out.len() - start) as u32;
-                out[start + 20..start + 24].copy_from_slice(&len.to_le_bytes());
+            if self.way == Way::Slow && (!self.late.is_empty() || u16_at(&packet, 12) as u16 == line::FLUSH) {
+                self.late.push((if self.late.is_empty() { 200 } else { 0 }, packet));
+                continue;
             }
-            let len = (out.len() - 4) as u32;
-            out[..4].copy_from_slice(&len.to_be_bytes());
-            match self.way {
-                Way::Damaged(n) if self.random.next(n) == 0 => {
-                    for _ in 0..1 + self.random.next(4) {
-                        // Mostly where the numbers are.
-                        let most = if self.random.next(3) > 0 { out.len().min(200) } else { out.len() };
-                        let at = self.random.next(most);
-                        out[at] = [0, 0xFF, 1, 0x80, self.random.next(256) as u8][self.random.next(5)];
-                    }
-                    if self.random.next(3) == 0 {
-                        out.truncate(4 + self.random.next(out.len()));
-                        let len = (out.len() - 4) as u32;
-                        out[..4].copy_from_slice(&len.to_be_bytes());
-                    }
-                }
-                Way::Noise => out.iter_mut().for_each(|b| *b = self.random.next(256) as u8),
-                Way::Cut(n) | Way::Silent(n) => out.truncate(n.saturating_sub(self.said)),
-                _ => {}
-            }
-            self.said += out.len();
-            self.out.extend(out);
+            self.reply(packet);
         }
+    }
+
+    fn reply(&mut self, packet: Vec<u8>) {
+        let (mut from, mut out, mut last) = (0, vec![0; 4], 0);
+        loop {
+            let next = u32_at(&packet, from + 20);
+            let part = &packet[from..if next == 0 { packet.len() } else { from + next }];
+            let (status, body) = self.answer(part, &mut last);
+            let pending = self.way == Way::Pending && u16_at(part, 12) as u16 == line::READ;
+            let start = out.len();
+            let w = Writer(out).bytes(b"\xFESMB").u16(64).u16(1).u32(if pending { 0x103 } else { status }).bytes(&part[12..14]).u16(8).u32(if pending { 3 } else { 1 }).u32(0);
+            let w = w.bytes(&part[24..32]).u64(if pending { 5 } else { u32_at(part, 36) as u64 }).u64(9).zeros(16);
+            out = w.bytes(&body).0;
+            from += next;
+            if next == 0 {
+                break;
+            }
+            out.resize((out.len() - 4).next_multiple_of(8) + 4, 0);
+            let len = (out.len() - start) as u32;
+            out[start + 20..start + 24].copy_from_slice(&len.to_le_bytes());
+        }
+        let len = (out.len() - 4) as u32;
+        out[..4].copy_from_slice(&len.to_be_bytes());
+        match self.way {
+            Way::Damaged(n) if self.random.next(n) == 0 => {
+                for _ in 0..1 + self.random.next(4) {
+                    // Mostly where the numbers are.
+                    let most = if self.random.next(3) > 0 { out.len().min(200) } else { out.len() };
+                    let at = self.random.next(most);
+                    out[at] = [0, 0xFF, 1, 0x80, self.random.next(256) as u8][self.random.next(5)];
+                }
+                if self.random.next(3) == 0 {
+                    out.truncate(4 + self.random.next(out.len()));
+                    let len = (out.len() - 4) as u32;
+                    out[..4].copy_from_slice(&len.to_be_bytes());
+                }
+            }
+            Way::Noise => out.iter_mut().for_each(|b| *b = self.random.next(256) as u8),
+            Way::Cut(n) | Way::Silent(n) => out.truncate(n.saturating_sub(self.said)),
+            _ => {}
+        }
+        self.said += out.len();
+        self.out.extend(out);
     }
 }
 
@@ -205,6 +234,7 @@ impl Wire for Server {
         self.came.clear();
         self.out.clear();
         self.open.clear();
+        self.late.clear();
     }
 
     fn state(&self) -> Link {
@@ -215,6 +245,13 @@ impl Wire for Server {
     }
 
     fn receive(&mut self, take: &mut dyn FnMut(&[u8]) -> usize) {
+        if let Some(first) = self.late.first_mut() {
+            first.0 = first.0.saturating_sub(1);
+            if first.0 == 0 {
+                let packet = self.late.remove(0).1;
+                self.reply(packet);
+            }
+        }
         let n = self.out.len().min(1 + self.random.next(100_000));
         if n > 0 {
             let n = take(&self.out[..n]);
@@ -318,6 +355,25 @@ fn a_good_one() {
     assert_eq!((room.all, room.free), (4_096_000, 2_048_000));
     assert_eq!(t.read("/none").unwrap_err(), "not found");
     assert_eq!(t.server.calls, 1);
+}
+
+#[test]
+fn storing_takes_a_while() {
+    let mut t = Test::new(Way::Slow, 1, None);
+    t.ask(|s| s.write(1, "/a", 700_000, b"end")).unwrap();
+    // Somebody looks at the folder: that isn't worth storing it.
+    let list = t.ask(|s| s.list(2, "/")).unwrap();
+    assert_eq!((list[1].entry.size, t.server.stored), (700_003, 0));
+    // Nobody goes on with it, so it is put away; just then somebody wants to have it.
+    let end = t.now.get() + 5_100_000;
+    while t.now.get() < end {
+        t.ask(|_| Poll::Ready(Ok(()))).unwrap();
+    }
+    t.ask(|_| Poll::Ready(Ok(()))).unwrap();
+    assert!(!t.share.is_quiet() && !t.server.late.is_empty());
+    assert_eq!(t.ask(|s| s.list(2, "/")).unwrap()[1].entry.size, 700_003);
+    t.ask(|s| s.rename(1, "/a", "/z", true)).unwrap();
+    assert_eq!((t.server.files["z"].len(), t.server.stored), (700_003, 1));
 }
 
 #[test]

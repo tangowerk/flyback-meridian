@@ -2,12 +2,14 @@
 //! the app, an M3U that every other player reads.
 
 mod picture;
+mod search;
 mod stream;
 
 use alloc::{boxed::Box, format, string::{String, ToString}, vec, vec::Vec};
 
 use luneo_beam_tune::{BARS, Bar, Spectrum};
-use luneo_beam_web::{Json, Station, Url, encode, plain, read_list, write_list};
+use luneo_beam_web::{Station, Url, plain, read_list, write_list};
+use search::Search;
 use stream::Stream;
 
 use crate::caller::{Caller, State};
@@ -21,7 +23,9 @@ const STATE: &[u8; 4] = b"RAD1";
 const SETTLED: u16 = 150;
 /// As many as the notes have room for, with long names, and so many stations come from a search.
 const FAVOURITES: usize = 60;
-const FOUND: usize = 40;
+const FOUND: usize = 80;
+/// Questions in a minute: some of the calls that Beam allows are for the station.
+const CALLS: usize = 16;
 /// So often in vain, and it was never heard: then it is given up.
 const TRIES: u8 = 3;
 /// A list may name a list.
@@ -33,7 +37,7 @@ const QUESTION: usize = 1;
 enum Screen {
     Main,
     Search,
-    /// Name, country or address, by `Desk::field`.
+    /// Words, country or address, by `Desk::field`.
     Entry,
     Results,
 }
@@ -51,7 +55,7 @@ enum Row {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Field {
     Country,
-    Name,
+    Words,
     Address,
 }
 
@@ -59,7 +63,9 @@ enum Field {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Found {
     station: Station,
+    /// Country and bits, and its genres.
     info: String,
+    genre: String,
 }
 
 #[derive(Clone)]
@@ -77,7 +83,8 @@ struct Desk {
     field: Field,
     entry: Entry,
     country: String,
-    name: String,
+    /// What is looked for: names, genres, places.
+    words: String,
     found: Vec<Found>,
     /// Microseconds until it is called again, and how often that went wrong.
     wait: u32,
@@ -103,6 +110,9 @@ pub struct Radio {
     read: bool,
     asked: Asked,
     caller: Caller<2>,
+    search: Option<Search>,
+    /// The pictures in which radio-browser.info was asked.
+    times: Vec<u32>,
     stream: Stream,
     /// Whether the head of the answer was looked at, and what comes is a list.
     looked: bool,
@@ -125,7 +135,7 @@ pub struct Radio {
 impl Radio {
     pub fn load(game: &Game) -> Result<Self, Error> {
         let mut desk = Desk {
-            favourites: Vec::new(), volume: 70, station: None, on: false, title: String::new(), trouble: String::new(), screen: Screen::Main, row: 0, field: Field::Name, entry: Entry::default(), country: String::new(), name: String::new(), found: Vec::new(),
+            favourites: Vec::new(), volume: 70, station: None, on: false, title: String::new(), trouble: String::new(), screen: Screen::Main, row: 0, field: Field::Words, entry: Entry::default(), country: String::new(), words: String::new(), found: Vec::new(),
             wait: 0, fails: 0, pictures: 0, settle: 0, taps: Taps::default(),
         };
         if !game.name.is_empty() {
@@ -135,7 +145,7 @@ impl Radio {
                 [one] => (desk.station, desk.on) = (Some(one.clone()), true),
                 _ => desk.screen = Screen::Results,
             }
-            desk.found = list.into_iter().take(FOUND).map(|station| Found { station, info: String::new() }).collect();
+            desk.found = list.into_iter().take(FOUND).map(|station| Found { station, info: String::new(), genre: String::new() }).collect();
         }
         let id = if game.name.is_empty() { 0 } else { sum(game.data()) };
         Ok(Self::with(id, desk))
@@ -143,7 +153,7 @@ impl Radio {
 
     fn with(id: u64, desk: Desk) -> Self {
         let mut new = Self {
-            id, desk, read: false, asked: Asked::Nothing, caller: Caller::default(), stream: Stream::default(), looked: false, list: false, lists: 0, heard: false, steady: 0, spectrum: Box::new(Spectrum::new()), bars: [Bar::default(); BARS],
+            id, desk, read: false, asked: Asked::Nothing, caller: Caller::default(), search: None, times: Vec::new(), stream: Stream::default(), looked: false, list: false, lists: 0, heard: false, steady: 0, spectrum: Box::new(Spectrum::new()), bars: [Bar::default(); BARS],
             says: Default::default(), page: Page::default(), changed: true, over: false, rate: 0, rest: 0,
         };
         new.says = new.word();
@@ -207,6 +217,14 @@ impl Radio {
         (self.stream, self.heard, self.lists, self.desk.fails, self.desk.wait) = (Stream::default(), false, 0, 0, 0);
         self.caller.stop(LINE);
         self.change();
+    }
+
+    /// A new one, on the main page: the line where it can be kept is chosen.
+    fn show_and_play(&mut self, station: Station) {
+        let at = self.desk.favourites.iter().position(|f| f.url == station.url);
+        self.switch_on(station);
+        self.desk.screen = Screen::Main;
+        self.desk.row = at.unwrap_or(self.desk.favourites.len()) as u8;
     }
 
     fn switch_off(&mut self) {
@@ -339,55 +357,82 @@ impl Radio {
         }
     }
 
-    /// The answer of radio-browser.info.
-    fn answered(&mut self) {
+    /// The questions to radio-browser.info, one after the other.
+    fn seek(&mut self) {
+        let Some(search) = &mut self.search else { return };
+        match search.read() {
+            Some(true) => return,
+            Some(false) => return self.give_up("the server sends rubbish".to_string()),
+            None => {}
+        }
+        if self.caller.at(QUESTION).is_none() {
+            // The station needs calls, too, and there are only so many in a minute.
+            let now = self.desk.pictures;
+            self.times.retain(|t| now.wrapping_sub(*t) < 60_000_000 / MICROS);
+            if self.times.len() >= CALLS {
+                return;
+            }
+            let Some(url) = search.next() else { return self.show_found() };
+            match Url::parse(&url) {
+                Ok(url) => self.caller.get(QUESTION, url, "", 256 << 10),
+                Err(why) => return self.give_up(why.to_string()),
+            }
+            self.times.push(now);
+            self.changed = true;
+        }
         let Some(get) = self.caller.take(QUESTION) else { return };
         self.changed = true;
         if let State::Failed(why) = get.state {
-            self.desk.trouble = why;
-            return;
+            return self.give_up(why);
         }
-        let Some(all) = Json::parse(&get.body) else {
-            self.desk.trouble = "the server sends rubbish".to_string();
-            return;
-        };
-        let word = |s: &Json, name: &str| s.get(name).and_then(Json::text).map(|t| plain(t, 60)).unwrap_or_default();
-        let found = all.list().iter().filter_map(|s| {
-            let url = [word_of(s, "url_resolved"), word_of(s, "url")].into_iter().find_map(|u| Url::parse(u).ok().filter(|u| !u.secure))?;
-            let (name, country) = (word(s, "name"), word(s, "countrycode"));
-            let kbits = s.get("bitrate").and_then(Json::number).filter(|b| (8.0..=640.0).contains(b)).map_or(String::new(), |b| format!("{} kbit/s", b as u32));
-            Some(Found { station: Station { name: if name.is_empty() { url.host.clone() } else { name }, url: url.to_string() }, info: plain(&format!("{country} {kbits}"), 30) })
-        });
-        self.desk.found = found.take(FOUND).collect();
+        if let Some(search) = &mut self.search {
+            search.answered(get.body);
+        }
+    }
+
+    /// The others would only fail as well. What was found before is good.
+    fn give_up(&mut self, why: String) {
+        if self.search.as_ref().is_some_and(|s| s.count() > 0) {
+            return self.show_found();
+        }
+        self.search = None;
+        self.desk.trouble = why;
+    }
+
+    fn show_found(&mut self) {
+        let Some(search) = self.search.take() else { return };
+        self.changed = true;
+        self.desk.found = search.found(FOUND);
         if self.desk.found.is_empty() {
-            self.desk.trouble = "No station like this".to_string();
+            let country = if self.desk.country.is_empty() { "" } else { ", or any country" };
+            self.desk.trouble = format!("No station like this. Try fewer words, or a genre in English, like news or 80s{country}.");
         } else {
             (self.desk.screen, self.desk.row) = (Screen::Results, 0);
         }
     }
 
     fn search(&mut self) {
-        let (name, country) = (self.desk.name.trim(), self.desk.country.trim());
-        let country = match country.len() {
-            0 => String::new(),
-            2 => format!("&countrycode={}", encode(&country.to_uppercase())),
-            _ => format!("&country={}", encode(country)),
-        };
-        let url = format!("http://all.api.radio-browser.info/json/stations/search?name={}{country}&codec=MP3&is_https=false&hidebroken=true&order=clickcount&reverse=true&limit={FOUND}", encode(name));
+        self.stop_search();
+        (self.desk.screen, self.desk.row) = (Screen::Search, 2);
         self.desk.trouble.clear();
-        match Url::parse(&url) {
-            Ok(url) => self.caller.get(QUESTION, url, "", 256 << 10),
-            Err(why) => self.desk.trouble = why.to_string(),
-        }
+        self.search = Some(Search::new(&self.desk.words, &self.desk.country));
+        self.changed = true;
+    }
+
+    fn stop_search(&mut self) {
+        self.caller.stop(QUESTION);
+        self.search = None;
     }
 
     fn write(&mut self, field: Field) {
+        self.stop_search();
         let desk = &mut self.desk;
         let text = match field {
             Field::Country => &desk.country,
-            Field::Name => &desk.name,
+            Field::Words => &desk.words,
             Field::Address => "",
         };
+        // Nobody is to be led away while they write.
         (desk.entry, desk.field, desk.screen) = (Entry { text: text.into(), ..Entry::default() }, field, Screen::Entry);
         desk.trouble.clear();
     }
@@ -402,17 +447,22 @@ impl Radio {
             let text = self.desk.entry.text.clone();
             match (typed, self.desk.field) {
                 (Typed::Close, Field::Address) => self.desk.screen = Screen::Main,
-                (Typed::Close, _) => self.desk.screen = Screen::Search,
+                (Typed::Close, field) => {
+                    // Whoever has deleted all of it wants none.
+                    if field == Field::Country && text.is_empty() {
+                        self.desk.country.clear();
+                    }
+                    self.desk.screen = Screen::Search;
+                }
                 (Typed::Done, Field::Address) => match Url::parse(&text) {
                     Ok(url) => {
-                        self.desk.screen = Screen::Main;
-                        self.switch_on(Station { name: url.host.clone(), url: url.to_string() });
+                        self.show_and_play(Station { name: url.host.clone(), url: url.to_string() });
                     }
                     Err(why) => self.desk.trouble = why.to_string(),
                 },
                 (Typed::Done, field) => {
-                    *(if field == Field::Name { &mut self.desk.name } else { &mut self.desk.country }) = text;
-                    (self.desk.screen, self.desk.row) = (Screen::Search, 2);
+                    *(if field == Field::Words { &mut self.desk.words } else { &mut self.desk.country }) = text;
+                    if self.desk.words.is_empty() { (self.desk.screen, self.desk.row) = (Screen::Search, 0) } else { self.search() }
                 }
                 _ => {}
             }
@@ -468,7 +518,7 @@ impl Radio {
                         self.change();
                     }
                     Some(Row::Search) => {
-                        (self.desk.screen, self.desk.row) = (Screen::Search, if self.desk.name.is_empty() { 0 } else { 2 });
+                        (self.desk.screen, self.desk.row) = (Screen::Search, if self.desk.words.is_empty() { 0 } else { 2 });
                         self.desk.trouble.clear();
                     }
                     _ => self.write(Field::Address),
@@ -476,11 +526,11 @@ impl Radio {
             }
             Screen::Search => {
                 if has(CLOSE | END) {
-                    self.caller.stop(QUESTION);
+                    self.stop_search();
                     (self.desk.screen, self.desk.row) = (Screen::Main, 0);
                 } else if has(OK) {
                     match self.desk.row {
-                        0 => self.write(Field::Name),
+                        0 => self.write(Field::Words),
                         1 => self.write(Field::Country),
                         _ => self.search(),
                     }
@@ -488,14 +538,11 @@ impl Radio {
             }
             Screen::Results => {
                 if has(CLOSE | END) {
-                    (self.desk.screen, self.desk.row) = if self.desk.name.is_empty() && self.desk.country.is_empty() { (Screen::Main, 0) } else { (Screen::Search, 2) };
+                    (self.desk.screen, self.desk.row) = if self.desk.words.is_empty() && self.desk.country.is_empty() { (Screen::Main, 0) } else { (Screen::Search, 2) };
                 } else if has(OK)
                     && let Some(found) = self.desk.found.get(self.desk.row as usize).cloned()
                 {
-                    self.switch_on(found.station);
-                    self.desk.screen = Screen::Main;
-                    // Where it can be kept.
-                    self.desk.row = self.rows().iter().position(|r| *r == Row::Keep).or(self.desk.favourites.iter().position(|f| Some(f) == self.desk.station.as_ref())).unwrap_or(0) as u8;
+                    self.show_and_play(found.station);
                 }
             }
             Screen::Entry => {}
@@ -525,8 +572,8 @@ impl Radio {
             out.extend(t.as_bytes());
         };
         let station = desk.station.as_ref().map(|s| format!("{}\n{}", s.name, s.url)).unwrap_or_default();
-        let found: String = desk.found.iter().map(|f| format!("{}\t{}\t{}\n", f.station.name, f.station.url, f.info)).collect();
-        [&write_list(&desk.favourites), &station, &desk.title, &desk.trouble, &desk.entry.text, &desk.country, &desk.name, &found].into_iter().for_each(|t| text(t));
+        let found: String = desk.found.iter().map(|f| format!("{}\t{}\t{}\t{}\n", f.station.name, f.station.url, f.info, f.genre)).collect();
+        [&write_list(&desk.favourites), &station, &desk.title, &desk.trouble, &desk.entry.text, &desk.country, &desk.words, &found].into_iter().for_each(|t| text(t));
         out.extend([desk.volume, desk.on as u8, desk.screen as u8, desk.row, desk.field as u8, desk.entry.at.0, desk.entry.at.1, desk.entry.typed as u8, desk.fails]);
         [desk.wait, desk.pictures, self.rest].iter().for_each(|n| out.extend(n.to_le_bytes()));
         [desk.settle, desk.taps.held, desk.taps.since].iter().for_each(|n| out.extend(n.to_le_bytes()));
@@ -546,18 +593,18 @@ impl Radio {
         desk.favourites = read_list(text(r)?.as_bytes());
         desk.favourites.truncate(FAVOURITES);
         desk.station = text(r)?.split_once('\n').and_then(|(name, url)| station(name, url));
-        for t in [&mut desk.title, &mut desk.trouble, &mut desk.entry.text, &mut desk.country, &mut desk.name] {
+        for t in [&mut desk.title, &mut desk.trouble, &mut desk.entry.text, &mut desk.country, &mut desk.words] {
             *t = text(r)?;
         }
         desk.found = text(r)?.lines().take(FOUND).filter_map(|l| {
             let mut parts = l.split('\t');
-            Some(Found { station: station(parts.next()?, parts.next()?)?, info: plain(parts.next()?, 30) })
+            Some(Found { station: station(parts.next()?, parts.next()?)?, info: plain(parts.next()?, 30), genre: plain(parts.next().unwrap_or(""), 40) })
         }).collect();
         desk.volume = r.byte()?.min(100);
         desk.on = r.byte()? != 0;
         desk.screen = [Screen::Main, Screen::Search, Screen::Entry, Screen::Results][r.byte()? as usize % 4];
         desk.row = r.byte()?;
-        desk.field = [Field::Country, Field::Name, Field::Address][r.byte()? as usize % 3];
+        desk.field = [Field::Country, Field::Words, Field::Address][r.byte()? as usize % 3];
         desk.entry.at = (r.byte()? % 10, r.byte()? % 6);
         if desk.entry.at.1 == 5 {
             desk.entry.at.0 %= 3;
@@ -586,10 +633,6 @@ impl Radio {
     }
 }
 
-fn word_of<'a>(s: &'a Json, name: &str) -> &'a str {
-    s.get(name).and_then(Json::text).unwrap_or("")
-}
-
 impl Machine for Radio {
     fn video(&self) -> Video {
         Video { width: WIDTH, height: HEIGHT, clock: CLOCK, ticks: TICKS }
@@ -604,7 +647,7 @@ impl Machine for Radio {
         if self.read {
             self.listen();
         }
-        self.answered();
+        self.seek();
         let all = self.rest as u64 + self.rate as u64 * TICKS as u64;
         self.rest = (all % CLOCK as u64) as u32;
         if self.rate > 0 {

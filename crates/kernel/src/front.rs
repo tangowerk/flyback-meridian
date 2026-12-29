@@ -85,10 +85,10 @@ impl Front {
             (self.started, self.used, self.intro) = (true, now, false);
         }
         self.keys(keys, free, osd, now);
-        if osd.take_dial() {
+        if let Some(command) = osd.take_command() {
             self.post.skip(&mut self.shell);
             (self.started, self.used, self.intro) = (true, now, false);
-            if !self.shell.run("dial") {
+            if !self.shell.run(&command) {
                 osd.tell(format_args!("Close what is open in the shell first"));
             }
         }
@@ -123,6 +123,7 @@ impl Front {
             self.remote.files(&mut osd.world(User::Files, shelf, audio));
             self.remote.log.drain(..).for_each(|l| println!("{l}"));
         }
+        self.shell.set_screen(columns);
         let (columns, rows) = self.remote.size().map_or((columns, rows), |s| (columns.min(s.0), rows.min(s.1)));
         self.shell.set_rows(rows);
         let mut world = osd.world(User::Shell, shelf, audio);

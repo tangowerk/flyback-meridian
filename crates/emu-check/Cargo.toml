@@ -9,10 +9,12 @@ publish = false
 
 [dependencies]
 badline-core = { path = "../badline-core" }
+chacha20 = "0.10"
 luneo-beam-emu = { path = "../emu", features = ["probe"] }
 luneo-beam-a500 = { path = "../a500" }
 luneo-beam-home = { path = "../beam" }
 luneo-beam-systems = { path = "../systems" }
+sunset-chacha = { path = "../../vendor/sunset/chacha" }
 luneo-beam-tune = { path = "../tune", features = ["make"] }
 
 [dev-dependencies]

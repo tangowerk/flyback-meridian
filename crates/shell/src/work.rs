@@ -61,12 +61,16 @@ pub struct Port {
     pub asleep: bool,
     /// Letters in a line and lines of the terminal that shows the shell, too, if somebody has come in from elsewhere.
     pub terminal: Option<(usize, usize)>,
+    /// Letters in a line of the device's own screen.
+    pub screen: usize,
     /// The command that started one still comes to its end.
     pub leaving: bool,
     /// The last line goes on with the next words.
     pub open: bool,
     /// How the last command went, if it isn't 0.
     pub code: Option<i32>,
+    /// How a command ends that fails now, if that isn't 1.
+    pub failure: Option<i32>,
     /// Lines on the screen since somebody was asked whether to go on.
     pub shown: usize,
     /// Somebody has seen enough: everything ends.
@@ -89,6 +93,8 @@ pub struct Port {
     pub receiver: bool,
     /// `ssh pair` is at work: with it ends that anybody may ask.
     pub pairing: bool,
+    /// `home` copies: with it ends that no game may start.
+    pub holding: bool,
     /// What the line from elsewhere said, until it is fetched.
     pub heard: Heard,
     /// Errors of it that the screen has.
@@ -126,6 +132,8 @@ pub struct Ctx {
     pub elsewhere: bool,
     /// Nobody is asked before something is replaced or removed.
     pub sure: bool,
+    /// Others follow in the pipe: how this one ends counts for nobody.
+    pub before: bool,
     /// The folder it went to.
     pub moved: Rc<RefCell<Option<String>>>,
 }
@@ -291,7 +299,9 @@ impl Ctx {
     }
 
     pub fn code(&self, code: i32) {
-        self.port.borrow_mut().code = Some(code);
+        if !self.before {
+            self.port.borrow_mut().code = Some(code);
+        }
     }
 
     /// Waits for a person. Going back or another line ends the command instead.

@@ -1,0 +1,337 @@
+//! The same scripts here and in a shell of the PC (`dash`, or `bash` as POSIX wants it): both say the same.
+//! Files that they make are compared, too. Words of errors are each shell's own, so they aren't.
+mod common;
+
+use common::{Desk, Fake};
+use luneo_beam_home::Kind;
+use std::{fs, path::PathBuf, process::{Command, Stdio}};
+
+/// In the folder that every script starts in.
+const FILES: &[(&str, &str)] = &[
+    ("fruit.txt", "apple 3 red\nbanana 12 yellow\ncherry 7 red\ndate 1 brown\nelder berry 5 black\n"),
+    ("numbers.txt", "10\n9\n2\n33\n2\n1\n"),
+    ("table.csv", "id,name,size\n1,one,100\n2,two,\n3,three,-5\n"),
+    ("mixed.txt", "Hello World\n  indented line\n\nfoo.bar foo-bar foobar\na\\b [x] a*b\n\ttab\there\nlast line without end"),
+    ("sub/inner.txt", "inside\n"),
+];
+
+fn shells() -> Vec<(&'static str, &'static [&'static str])> {
+    let there = |name: &str| Command::new(name).args(["-c", ":"]).status().is_ok_and(|s| s.success());
+    [("dash", &[][..]), ("bash", &["--posix"][..])].into_iter().filter(|(name, _)| there(name)).collect()
+}
+
+/// What it says and how it ends, on the PC.
+fn there(shell: &str, options: &[&str], script: &str) -> (String, i32) {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("posix-{}-{n}", std::process::id()));
+    for (name, text) in FILES {
+        let path = folder.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    let out = Command::new(shell).args(options).args(["-c", script, "script", "one", "two words", "three"]).current_dir(&folder).env("LC_ALL", "C.UTF-8").stdin(Stdio::null()).stderr(Stdio::null()).output().unwrap();
+    fs::remove_dir_all(&folder).unwrap();
+    (String::from_utf8_lossy(&out.stdout).into_owned(), out.status.code().unwrap_or(-1))
+}
+
+/// The same in Beam: a script with these three words behind it.
+fn here(script: &str) -> (String, i32, String) {
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    d.world.put("/home/w", Kind::Folder, b"");
+    d.world.put("/home/w/sub", Kind::Folder, b"");
+    for (name, text) in FILES {
+        d.world.put(&format!("/home/w/{name}"), Kind::File, text.as_bytes());
+    }
+    d.world.put("/home/script.sh", Kind::File, script.as_bytes());
+    assert!(d.shell.exec("cd w; ../script.sh one 'two words' three"));
+    let (mut out, mut errors) = (Vec::new(), Vec::new());
+    for _ in 0..1_000_000 {
+        d.turn();
+        let heard = d.shell.hear();
+        out.extend(heard.out);
+        errors.extend(heard.errors);
+        if let Some(code) = heard.done {
+            return (String::from_utf8_lossy(&out).into_owned(), code, String::from_utf8_lossy(&errors).into_owned());
+        }
+    }
+    panic!("never ends: {script}");
+}
+
+/// Each of them alone, all shells of the PC against ours. Without optimization every call takes much more of the stack.
+fn same(scripts: &'static [&'static str]) {
+    std::thread::Builder::new().stack_size(128 << 20).spawn(|| compare(scripts)).unwrap().join().unwrap();
+}
+
+fn compare(scripts: &[&str]) {
+    let shells = shells();
+    let mut wrong = 0;
+    for script in scripts {
+        let (out, code, errors) = here(script);
+        for (shell, options) in &shells {
+            let theirs = there(shell, options, script);
+            if (&out, code) != (&theirs.0, theirs.1) {
+                wrong += 1;
+                eprintln!("--- {script}\n{shell} ({}): {:?}\nBeam ({code}): {out:?}\nand: {errors:?}", theirs.1, theirs.0);
+            }
+        }
+    }
+    assert!(wrong == 0, "{wrong} differ");
+}
+
+#[test]
+fn the_language() {
+    same(&[
+        "echo \"$1|$2|$#\"; shift; echo \"$1\"; shift 2; echo $#",
+        "for i; do echo \"<$i>\"; done; for i in \"$*\"; do echo \"<$i>\"; done",
+        "x=5; y=$((x*2+1)); echo $y $((y%4)) $((y>5?1:0)) $((x+=2)) $x",
+        "f() { local a=1; a=2; return 3; }; a=0; f; echo $? $a",
+        "f() { echo \"$# $1\"; }; f a b; f 'a b'; f",
+        "x='a b  c'; echo $x; echo \"$x\"; set -- $x; echo $#",
+        "x=abc.tar.gz; echo ${x%.*} ${x%%.*} ${x#*.} ${x##*.} ${#x}",
+        "unset x; echo ${x:-d} ${x-d} ${x:+s}. ${x:=n} $x ${x:+s}",
+        "x=; echo ${x:-d} [${x-d}] [${x+s}]",
+        "(exit 3); echo $?; ! true; echo $?; ! false; echo $?",
+        "true && echo a || echo b; false && echo a || echo b",
+        "if false; then echo a; elif true; then echo b; else echo c; fi",
+        "i=0; while [ $i -lt 3 ]; do i=$((i+1)); [ $i = 2 ] && continue; echo $i; done",
+        "i=0; until [ $i -ge 3 ]; do i=$((i+1)); done; echo $i",
+        "for a in 1 2; do for b in 1 2; do [ $b = 2 ] && continue 2; echo $a$b; done; done",
+        "for a in 1 2 3; do [ $a = 2 ] && break; echo $a; done; echo $?",
+        "case hello in h*o) echo yes;; *) echo no;; esac; case a in b|a) echo ab;; esac",
+        "case '*' in '*') echo star;; esac; case x in [!a-c]) echo not;; esac; case é in ?) echo one;; esac",
+        "x='*'; echo \"$x\" '$x' \\$x \"\\$x\"",
+        "echo *.txt; echo sub/*; echo *.none; echo '*'; echo [fn]*.txt",
+        "cat <<END\n$1 $((1+1)) $(echo x) \\$1\nEND\ncat <<'END'\n$1\nEND\ncat <<-END\n\tshort\n\tEND",
+        "x=1; (x=2; echo $x); echo $x; { x=3; }; echo $x",
+        "echo a | { read x; echo \"[$x]\"; }; printf 'a b c\\nd\\n' | while read x y; do echo \"$y-$x\"; done",
+        "set -e; false || true; echo on; false; echo never",
+        "set -e; if false; then :; fi; ! true; echo on; (exit 4); echo never",
+        "set -u; echo ${nothing-d}; (echo $nothing; echo never) || echo ended",
+        "trap 'echo bye' EXIT; echo hello; exit 7",
+        "x=$(printf 'a\\n\\n\\n'); echo \"[$x]\"; echo \"$(echo \"a  b\")\"; echo `echo old`",
+        "eval 'x=1; echo $x'; y=x; eval \"echo \\$$y\"",
+        "IFS=,; set -- $(tail -n 1 table.csv); echo \"$2\"; echo \"$*\"",
+        "IFS=:; x=a:b::c; for i in $x; do echo \"<$i>\"; done",
+        "echo one > a; echo two >> a; cat a; cat < a > b; cat b; echo x 2>/dev/null 1>&2; cat nothing 2>/dev/null; echo $?",
+        "{ echo out; echo err >&2; } 2>/dev/null; { echo out; echo err >&2; } 2>&1 | sort",
+        "a=1 b=2; echo $a$b; x=y env >/dev/null 2>&1; echo \"[$x]\"",
+        "echo $((0x1F)) $((1<<4)) $((-7/2)) $((-7%3)) $((!0)) $((~5)) $((3&6)) $((3|4)) $((3^1)) $((1&&0)) $((1||0))",
+        "echo $((2>1)) $(( (1+2)*3 ))",
+        "while read -r a b; do echo \"$b/$a\"; done < fruit.txt",
+        "n=0; while read x; do n=$((n+1)); done < numbers.txt; echo $n",
+        "f() { if [ $1 -le 1 ]; then echo 1; else echo $(( $1 * $(f $(($1-1))) )); fi; }; f 10",
+        "set -- a 'b c'; for i in \"$@\" d; do echo \"$i\"; done; echo \"x$@y\"; echo \"$*\"",
+        "set --; echo $#; for i in \"$@\"; do echo never; done; echo \"[$*]\"",
+        "x='a\\b'; printf '%s\\n' \"$x\" | cat",
+        "[ -f fruit.txt ] && echo file; [ -d sub ] && echo folder; [ -e no ] || echo none; [ -s fruit.txt ] && echo full",
+        "[ a = a ] && [ a != b ] && [ 1 -lt 2 ] && [ -z '' ] && [ -n x ] && [ ! -e no ] && echo all",
+        "[ 1 -eq 1 -a 2 -eq 3 ] || echo no; [ 1 -eq 2 -o 2 -eq 2 ] && echo yes",
+        "echo a\\\nb; echo 'a\nb'; echo a;echo b # no\n#no\necho c",
+        "x=a; x=${x}b; x=\"$x\"c; echo $x; echo \"${x}\"\"$x\"'$x'",
+        "echo ${1:-a b} \"${none:-a  b}\"; echo ${none:-$(echo in)}",
+        "exit 300",
+        "f() { return 5; }; f || echo $?; f; exit",
+        "nosuchcommand 2>/dev/null; echo $?",
+    ]);
+}
+
+#[test]
+fn more_of_the_language() {
+    same(&[
+        "cd sub; cd ..; ls fruit.txt; cd sub && cd - >/dev/null; ls table.csv",
+        "readonly r=5; echo $r; (r=6; echo never) 2>/dev/null; echo $r; (unset r) 2>/dev/null || echo stays",
+        "while getopts ab:c x -a -bfoo -c -b bar rest; do echo \"$x ${OPTARG:-none} $OPTIND\"; done; echo $OPTIND",
+        "set -- -xy -z val -- more; while getopts xyz: o; do case $o in z) echo \"z=$OPTARG\";; *) echo $o;; esac; done; shift $((OPTIND-1)); echo \"$*\"",
+        "while getopts :ab: x -c -b; do echo \"$x $OPTARG\"; done",
+        "while getopts a x -a -q 2>/dev/null; do echo \"$x\"; done",
+        "f() { OPTIND=1; while getopts n: o; do echo $OPTARG; done; }; f -n 1; f -n 2",
+        "command -v echo >/dev/null && echo there; command -v nosuch || echo missing; f() { :; }; command -v f",
+        "echo() { printf 'mine\\n'; }; echo a; command echo a; unset -f echo; echo b",
+        "(exec echo last; echo never); x=1; f() { x=2; }; unset -v x; f; echo $x",
+        "printf 'a\\\\ b c\\n' | { read x y; echo \"$x|$y\"; }; printf 'a\\\\ b\\n' | { read -r x y; echo \"$x|$y\"; }",
+        "printf 'one\\\\\\ntwo\\n' | { read x; echo \"$x\"; }",
+        "printf 'a:b:c\\n:x:\\n' | while IFS=: read a b c; do echo \"[$a][$b][$c]\"; done",
+        "printf 'a,b,\\n' | { IFS=, read x y; echo \"$x|$y\"; }",
+        "echo a >| x; echo b >| x; cat x; echo gone 2>&- >/dev/null; ls nosuch 2>/dev/null || echo not; wc -c < x | tr -d ' '",
+        "[ \\( a = b -o c = c \\) -a d = d ] && echo yes; [ ! \\( a = a \\) ] || echo no; [ '(' = '(' ] && echo same",
+        "[ -L fruit.txt ] || echo no link; [ ! ]; echo $?; [ ! a ]; echo $?; [ '' ]; echo $?",
+        "set -f; echo *.txt; set +f; echo f*.txt",
+        "set -x; x=1; echo $x 2>/dev/null; set +x",
+        "case $- in *e*) echo e;; *) echo none;; esac; set -e; case $- in *e*) echo e;; esac",
+        "set -o errexit; false; echo never",
+        "printf '%s %5d|%-5s|%05d|%x|%o|%c\\n' a 42 b 7 255 8 word; printf '\\101\\n%b' 'x\\0102\\n'",
+        "printf '%5.3d|%+d|% d|%.0s|%s\\n' 7 3 4 gone there; printf '%*d\\n' 6 42",
+        "printf '%.2f %e %g %G\\n' 3.14159 12345.678 0.0001 1e10; printf '%6.1f|%-8.2f|%08.3f\\n' 2.25 1.5 -3.14159",
+        "printf '%d %d\\n' \"'A\" 0x1f; printf '%s\\n' a b c; printf 'no line'",
+        "nosuchcommand 2>/dev/null; echo $?; f() { nosuch2 2>/dev/null; }; f; echo $?",
+        "x=a-b-c; IFS=-; echo $x \"$x\"; set -- $x; echo \"$*\"",
+        "export x=5; readonly y=6; export y; export -p >/dev/null; echo $x$y",
+        "trap 'echo x; exit 3' EXIT; trap - EXIT; trap 'echo y' EXIT TERM; exit 4",
+        "trap 'echo $?' EXIT; (exit 9)",
+        "until false; do break; done; while :; do echo once; break; done; if :; then echo colon; fi",
+        "f() { for i in 1 2 3; do [ $i = 2 ] && return $i; done; }; f; echo $?",
+        "x=5; { x=6; echo $x; } > y; cat y; echo $x; (x=7) ; echo $x",
+        "{ echo late > x; } | true; cat x; while :; do echo y; done | true; echo on",
+        "x=; for i in 3 1 2; do x=\"$x$i\\n\"; done; printf \"$x\" | sort | while read l; do printf '%s ' $l; done; echo",
+        "cat <<A; cat <<B\nin a\nA\nin b\nB",
+        "x=$(cat <<E\ntext $((1+1))\nE\n); echo \"$x\"",
+        "echo ${x:=$(echo deep)} ${#x} \"${y:-\"in ner\"}\" ${z:-'a  b'}",
+        "p='a*'; x=abcabc; echo ${x#$p} ${x##$p} \"${x#\"$p\"}\"; x=a.b.c; echo \"${x%\"${x#*.}\"}\"",
+        "wait; :; true; echo $?",
+    ]);
+}
+
+/// What only bash has, but nearly everybody types.
+#[test]
+fn some_of_bash() {
+    if !shells().iter().any(|s| s.0 == "bash") {
+        return;
+    }
+    let scripts = [
+        "x=banana; echo ${x/a/o} ${x//a/o} ${x/#b/B} ${x/%a/A} ${x//n} ${x/z/y} \"${x//a*n/-}\"",
+        "x='a b/c'; echo \"${x// /_}\" \"${x//\\//-}\" \"${x/[ab]/X}\"; y=b; echo ${x//$y/$y$y}",
+        "x=abcdef; echo ${x:2} ${x:1:3} ${x: -2} ${x:0:-1} ${x:$((1+1)):1} [${x:9}]; n=2; echo ${x:n:n}",
+        "x=hello; echo ${x^} ${x^^}; x=ABC; echo ${x,} ${x,,}",
+        "echo $'a\\tb\\n\\x41\\'q'; x=$'1\\n2'; echo \"$x\" | wc -l | tr -d ' '",
+        "echo out &> x; cat x; { echo a; echo b >&2; } &> x; cat x; { echo c; } &>> x; cat x",
+        "cat <<< 'one  line'; x=5; read y <<< \"$x 6\"; echo \"$y\"",
+        "false; echo $? | cat; (exit 3); { echo $?; } | cat; false; true | echo $?; set -o pipefail; false; x=1 | cat; echo $?",
+        "set -o pipefail; false | true; echo $?; true | true; echo $?; (exit 3) | cat; echo $?",
+        "echo -e 'a\\tb\\0101'; echo -n x; echo -en 'y\\n'; echo -E 'a\\b'",
+        "source ./nosuch 2>/dev/null; echo 'echo $1' > s.sh; . ./s.sh; source ./s.sh",
+    ];
+    for script in scripts {
+        let theirs = there("bash", &[], script);
+        let (out, code, errors) = std::thread::Builder::new().stack_size(128 << 20).spawn(move || here(script)).unwrap().join().unwrap();
+        assert_eq!((out, code), theirs, "{script}\n{errors}");
+    }
+}
+
+#[test]
+fn grep_and_sed() {
+    same(&[
+        "grep red fruit.txt; grep -v red fruit.txt; grep -c red fruit.txt; grep -n an fruit.txt; grep -q red fruit.txt; echo $?; grep nothing fruit.txt; echo $?",
+        "grep '^[a-c]' fruit.txt; grep 'n$' fruit.txt; grep '[0-9][0-9]' fruit.txt; grep 'e.*r' fruit.txt; grep -E '^(apple|date) [0-9]+ ' fruit.txt",
+        "grep -E 'an{1}a|rr' fruit.txt; grep 'a\\(n\\)' fruit.txt; grep -F 'o.b' mixed.txt; grep 'o.b' mixed.txt; grep -F '[x]' mixed.txt; grep '\\[x\\]' mixed.txt",
+        "grep -l red *.txt; grep -L red *.txt; grep -c red *.txt; grep -h red *.txt; grep inside sub/*.txt; grep inside sub/*.txt fruit.txt; grep -H inside sub/inner.txt",
+        "grep -r inside . ; grep -rl inside sub; grep -rn in sub",
+        "grep -w foo mixed.txt; grep -x inside sub/inner.txt; grep -x insid sub/inner.txt; echo $?; grep -o 'a[np]' fruit.txt; grep -on '[0-9]*' numbers.txt",
+        "grep -e red -e brown fruit.txt; grep -E 'red|brown' fruit.txt; grep 'red\\|brown' fruit.txt; grep -m1 red fruit.txt; printf 'a\\nb\\n' | grep -v a",
+        "grep -A1 banana fruit.txt; echo; grep -B1 date fruit.txt; echo; grep -C1 cherry fruit.txt; echo; grep -n -A1 -e apple -e date fruit.txt",
+        "grep '' fruit.txt | wc -l | tr -d ' '; grep -c '' mixed.txt; grep '[[:digit:]]\\{2\\}' numbers.txt; grep '[^0-9]' numbers.txt; echo $?",
+        "sed s/a/A/ fruit.txt; sed s/a/A/g fruit.txt; sed s/a/A/2 fruit.txt; sed 's/a/A/2g' fruit.txt; sed 's/[0-9]*$//' numbers.txt",
+        "sed 's/\\([a-z]*\\) \\([0-9]*\\)/\\2 \\1/' fruit.txt; sed -E 's/([a-z]+) ([0-9]+)/\\2 \\1/' fruit.txt; sed 's/an/[&]/g' fruit.txt; sed 's/an/\\&/g' fruit.txt",
+        "sed -n 2p fruit.txt; sed -n '2,3p' fruit.txt; sed -n '$p' fruit.txt; sed -n '/cherry/,$p' fruit.txt; sed -n '/banana/,/date/p' fruit.txt; sed 2,4d fruit.txt; sed '$d' fruit.txt; sed '/^b/d' fruit.txt; sed '/^b/!d' fruit.txt",
+        "sed -n '2,/date/p;$=' fruit.txt; sed 3q fruit.txt; sed -n '/an/{s/an/AN/;p;}' fruit.txt; sed '4,2d' fruit.txt; sed -n '1~2p' fruit.txt; sed -n '2,+1p' fruit.txt",
+        "sed 's|/|-|g' <<E\na/b/c\nE\necho a.b | sed 's/\\./\\n/'; echo 'a b' | sed 's/ /\\\n/'; echo abc | sed 'y/abc/xyz/'; echo aXb | sed 's/x/-/I'",
+        "sed '2i\\\nbefore' fruit.txt; sed '2a behind' fruit.txt; sed '2c\\\ninstead' fruit.txt; sed '2,3c instead' fruit.txt; sed '$a end' fruit.txt",
+        "sed -n '1!G;h;$p' numbers.txt; sed '$!N;s/\\n/ /' numbers.txt; sed ':a;N;$!ba;s/\\n/,/g' numbers.txt; sed 'n;d' numbers.txt; sed '$!N;P;D' numbers.txt",
+        "echo aaa | sed 's/a*/x/g'; echo baac | sed 's/a*/x/g'; echo baac | sed 's/a*/x/2'; echo abc | sed 's/x*/-/g'; echo hello | sed 's/l\\+/L/'; echo hello | sed -E 's/(l)(l)/\\2-\\1/'",
+        "echo aaa | sed ':x;s/a/b/;tx'; echo 'a,b,c' | sed 's/,/\\t/g'; echo hello world | sed 's/\\bw/W/;s/o\\>/0/'; echo hello | sed 's/.*/\\U&/;s/L/\\l&/'; echo 'one two' | sed -E 's/(\\w+) (\\w+)/\\u\\1 \\U\\2\\E!/'",
+        "sed -i 's/red/RED/' fruit.txt; cat fruit.txt; cp mixed.txt m; sed -i 's/without/WITHOUT/' m; cat m; sed -i '/a/d' fruit.txt numbers.txt; cat fruit.txt numbers.txt",
+        "sed 's/x/y/' mixed.txt; echo; printf 'a\\nb' | sed 's/b/c/'; echo; printf 'a\\nb' | sed '$a c'; sed -n '/foo/=' mixed.txt; sed -e 1d -e 2d numbers.txt",
+        "printf '1d\\ns/9/nine/\\n' > s.sed; sed -f s.sed numbers.txt; sed '2r sub/inner.txt' numbers.txt; sed '2q;s/1/x/' numbers.txt; sed '/2/{/33/!d}' numbers.txt; sed '/9/s//N/' numbers.txt",
+        "echo 'path=/a/b' | sed 's/.*=//;s,/,_,g'; echo 'a]b' | sed 's/[]]/-/'; echo 'a/b' | sed 's/[/]/-/'; echo '  trim  ' | sed 's/^ *//;s/ *$//;s/$/|/'; echo x | sed '\\,x,s//y/'",
+        "sed 5q numbers.txt | sed -n 'x;p;x' ; sed '1q3' numbers.txt; echo $?; sed '/33/Q' numbers.txt; sed '2{h;d};$G' numbers.txt; echo ab | sed 's/\\(a\\)\\|b/[\\1]/g'",
+    ]);
+}
+
+#[test]
+fn small_tools() {
+    same(&[
+        "head -n 2 fruit.txt; head -2 fruit.txt; tail -n 2 fruit.txt; tail -2 fruit.txt; tail -n +4 fruit.txt; head -c 7 fruit.txt; echo; tail -c +60 fruit.txt; head -n1 numbers.txt",
+        "cat fruit.txt sub/inner.txt | wc -l | tr -d ' '; cat -n sub/inner.txt; echo x | cat sub/inner.txt -; cat < sub/inner.txt",
+        "sort numbers.txt; sort -n numbers.txt; sort -rn numbers.txt; sort -u numbers.txt; sort -nu numbers.txt; sort -k 2 -n fruit.txt; sort -k3 fruit.txt; sort -t, -k2,2 table.csv; sort -k2,2nr fruit.txt",
+        "printf '1.5\\n-2\\n1.25\\n-10\\n0\\n' | sort -n; sort numbers.txt | uniq -c | sort -rn | head -n 1 | tr -s ' '; printf 'b\\na\\n' | sort -r",
+        "paste numbers.txt sub/inner.txt; paste -d, numbers.txt fruit.txt; paste -s -d+ numbers.txt; paste -s -d ',;' numbers.txt; cat numbers.txt | paste - sub/inner.txt; paste -d'\\n' sub/inner.txt sub/inner.txt",
+        "printf 'a\\nb\\nd\\n' > x; printf 'b\\nc\\nd\\n' > y; comm x y; comm -12 x y; comm -23 x y; comm -3 x y",
+        "cmp fruit.txt fruit.txt; echo $?; cmp -s fruit.txt numbers.txt; echo $?; diff fruit.txt fruit.txt; echo $?; diff -q fruit.txt numbers.txt; echo $?",
+        "sed '2d;s/date/fig/' fruit.txt > x; echo new >> x; diff fruit.txt x; echo $?; diff x fruit.txt; diff numbers.txt fruit.txt; sort numbers.txt | diff numbers.txt -",
+        "seq 30 > a; sed '5d;6s/$/x/;20i\\\nnew' a > b; diff a b; diff -u a b | tail -n +3; diff -u b a | tail -n +3; : > e; diff e sub/inner.txt; diff -u sub/inner.txt e | tail -n +3",
+        "touch new; [ -e new ] && [ ! -s new ] && echo empty; touch fruit.txt; head -n 1 fruit.txt; ls -d sub; ls -r *.txt; ls sub",
+        "tac numbers.txt; echo abc | rev; printf 'a\\n\\nb\\n' | nl | tr -d ' '; echo 'one two three four' | fold -w 8; echo 'one two three four' | fold -s -w 9",
+        "expr 1 + 2; expr 7 / 2; expr 2 '*' 3 + 1; expr '(' 1 + 2 ')' '*' 3; expr 5 '>' 3; expr a = b; echo $?; expr abc : 'a.'; expr abc : 'a\\(.\\)c'; expr 0; echo $?; expr '' '|' x; x=5; x=$(expr $x - 1); echo $x; expr length abcd; expr substr abcdef 2 3",
+        "echo a b c | xargs echo x; echo a b c | xargs -n 1 echo x; printf 'a b\\nc\\n' | xargs -I {} echo '<{}>'; echo \"a 'b c' d\\\\ e\" | xargs -n1 echo; printf '' | xargs echo none; echo 1 2 3 | xargs",
+        "ls *.txt | xargs wc -l | tail -n 1 | tr -s ' ' | cut -d ' ' -f 1 >/dev/null; ls sub/* | xargs cat; echo nosuch | xargs cat 2>/dev/null; echo $?; echo a | xargs false; echo $?; echo a | xargs -r echo b; printf '' | xargs -r echo b",
+        "find sub -name '*.txt' -exec cat {} \\;; find sub -type f -exec echo f {} +; find . -name inner.txt; find sub -type d -print; find . -name '*.txt' -size -1k | wc -l | tr -d ' '; find . -empty; find sub -name '*.txt' -exec echo a{}b \\;",
+        "touch t1 t2; find . -name 't[12]' -exec rm -f {} \\;; find . -name 't?' ; touch t1; find . -name t1 -delete; ls t1 2>/dev/null || echo gone; mkdir -p d/e; touch d/e/f; find d | sort; find d -path '*e/f'",
+        "ls *.txt | xargs -n 2 echo | head -n 1; seq 5 | xargs -n 2 | while read a b; do echo \"$b-$a\"; done; echo a | xargs sh -c 2>/dev/null; :",
+        "wc -l < fruit.txt | tr -d ' '; wc -w < fruit.txt | tr -d ' '; wc -c < fruit.txt | tr -d ' '; cut -d' ' -f1,3 fruit.txt; cut -c2-4 fruit.txt; cut -d, -f2 table.csv; tr a-z A-Z < sub/inner.txt; tr -d aeiou < fruit.txt; tr -s l < mixed.txt",
+        "basename /a/b.txt .txt; dirname /a/b.txt; seq 3; seq 2 2 6; echo b a | tr ' ' '\\n' | sort; uniq -d numbers.txt; printf 'a\\na\\nb\\n' | uniq -u; tee x < sub/inner.txt | cat; cat x",
+    ]);
+}
+
+#[test]
+fn awk() {
+    same(&[
+        "awk '{ print $1, $NF }' fruit.txt; awk -F, '{ print $2 }' table.csv; awk 'NR == 2' fruit.txt; awk '/an/' fruit.txt; awk '!/an/ { print NR \": \" $0 }' fruit.txt; awk '$NF ~ /^r/' fruit.txt",
+        "awk '{ n += $1 } END { print n, n / NR, NR }' numbers.txt; awk 'BEGIN { print 1/3, 100000 * 100000, 1e20, 0.1 + 0.2, 1e-5, -0.5, 2^10, 7 % 3, -7 % 3, 2^0.5 }'",
+        "awk '{ c[$NF]++ } END { for (k in c) print k, c[k] }' fruit.txt | sort; awk 'BEGIN { a[\"x\"]; if (\"x\" in a) print \"in\"; delete a[\"x\"]; if (!(\"x\" in a)) print \"out\"; a[1,2] = 3; for (k in a) { split(k, p, SUBSEP); print p[1], p[2], a[k] } print length(a) }'",
+        "awk 'BEGIN { for (i = 0; i < 5; i++) { if (i == 1) continue; if (i == 4) break; print i } while (i > 0) i--; do { i += 2 } while (i < 5); print i; exit 3; print \"no\" } END { print \"end\" }'; echo $?",
+        "awk 'BEGIN { s = \"hello world\"; print length(s), substr(s, 7), substr(s, 3, 2), index(s, \"wor\"), toupper(s), tolower(\"ABC\"); n = split(\"a:b:c\", p, \":\"); print n, p[1], p[3]; n = split(\"\", p); print n, length(p) }'",
+        "awk '{ gsub(/a/, \"<&>\"); print } sub(/r+/, \"\\\\&\")' fruit.txt; awk 'BEGIN { s = \"aaa\"; print gsub(/x*/, \"-\", s), s; t = \"abc\"; sub(\"b\", \"[&]\", t); print t; a[1] = \"foo\"; gsub(/o/, \"0\", a[1]); print a[1]; print match(\"xxabbc\", /ab+/), RSTART, RLENGTH; print match(\"x\", /y/), RSTART, RLENGTH }'",
+        "awk '{ $2 = \"x\"; print; print NF }' fruit.txt; awk '{ $5 = \"e\"; print; NF = 2; print; $0 = \"q w\"; print $2, NF }' sub/inner.txt; awk 'BEGIN { OFS = \"-\" } { $1 = $1; print }' fruit.txt; awk '{ $(1 + 1)++; print $2 }' fruit.txt",
+        "awk 'BEGIN { printf \"%5d|%-5s|%05.1f|%c|%c|%x|%%|%e|%g\\n\", 42, \"ab\", 3.14159, 65, \"hello\", 255, 1234.5, 0.0001; printf \"%s %s\\n\", \"a\", 1e6; printf(\"%.3s|%*d\\n\", \"abcdef\", 6, 12) }'",
+        "awk 'function f(n) { return n < 2 ? 1 : n * f(n - 1) } function fill(a, n,  i) { for (i = 1; i <= n; i++) a[i] = i * i } BEGIN { print f(10); fill(sq, 4); print sq[4], length(sq); print i \"\" }'",
+        "awk 'NR == 2, NR == 4 { print $1 } /date/, 0 { print \"r\" $1 }' fruit.txt; awk 'NR == 1 { next } { print FILENAME, FNR, NR }' fruit.txt sub/inner.txt; awk 'END { print $0, NF }' fruit.txt",
+        "awk -v x=5 -v 's=a\\tb' 'BEGIN { print x + 1, s }'; awk '{ print v, $1 }' v=1 sub/inner.txt v=2 sub/inner.txt; echo 'a b' | awk '{ print $2 $1 }'; echo x | awk '{ print FILENAME \"|\" $0 }' -; awk 'BEGIN { print ARGC }' >/dev/null",
+        "awk 'BEGIN { while ((getline line < \"fruit.txt\") > 0) n++; print n, line; close(\"fruit.txt\"); getline < \"fruit.txt\"; print $1; print (getline z < \"nosuch\") }'; awk 'NR == 1 { getline; print } NR == 3 { getline x; print x, NR }' fruit.txt",
+        "printf 'a b\\nc\\n\\n\\nd e\\nf\\n' | awk 'BEGIN { RS = \"\" } { print NR \": \" $1 \"-\" $NF, NF }'; printf 'a;b;c' | awk 'BEGIN { RS = \";\" } { print NR, $0 }'; echo 'a1b22c' | awk -F'[0-9]+' '{ print $1, $2, $3, NF }'; echo 'a|b' | awk -F'|' '{ print $2 }'; echo 'a.b' | awk -F. '{ print $2 }'",
+        "echo '10 9' | awk '{ print ($1 > $2), ($1 \"\" > $2 \"\"), $1 < \"9\", 1 == 1.0, \"a\" < \"b\", \"10\" == 10 }'; echo ' 3 ' | awk '$0 == 3 { print \"yes\" }'; awk 'BEGIN { print x == 0, x == \"\", length(x), !x, !\"a\", !\"\" ; print 1 \" \" -1; print 2 * 3 \"x\" 4 - 1 }'",
+        "awk 'BEGIN { print int(3.9), int(-3.9), int(\"12abc\"), sqrt(16), exp(0), log(1), sin(0), cos(0), atan2(0, -1), exp(1), log(10), sin(1), cos(2), atan2(1, 2), sqrt(2), 10 ^ -2, exp(-3.5), log(0.001) }'",
+        "awk 'BEGIN { x = y = 3; x ^= 2; y %= 2; print x, y, x++ + ++y, x, y, x--, -x, 1 - 1 - 1, 2 ^ 3 ^ 2, -2 ^ 2, !0 + 1; a = 1; a += a += 2; print a; print 1 > 2 ? 3 : 4 }' 2>/dev/null; awk 'BEGIN { print (1 > 2) ? \"a\" : \"b\"; print 1, 2 > \"/dev/stdout\" }' >/dev/null 2>&1; awk 'BEGIN { CONVFMT = \"%.2g\"; a = 3.14159; b = a \"\"; print b; OFMT = \"%.3f\"; print a, 17, 1e3 }'",
+        "awk 'BEGIN { if (1) print \"a\"; else print \"b\"; if (0) { print 1 } else if (1) print 2\nelse print 3\nfor (;;) { if (++i > 3) break }; print i } # word\n\nEND { print NR }' fruit.txt; awk 'BEGIN { print length() }' ; awk '{ print length, length() }' sub/inner.txt; awk 'BEGIN { print substr(\"hello\", 2); print \"a\" \"b\", \"c\" ; print(\"x\", \"y\") ; print (1)(2) }'",
+        "awk 'BEGIN { print index(\"a/b\", \"/\"); print \"a/b\" ~ /a\\/b/, \"a/b\" ~ \"a/b\", \"x.y\" ~ /x\\.y/, \"xay\" ~ \"x\\\\.y\"; n = 6; print n /2/ 3; print \"tab\\there\", \"q\\\"q\", \"b\\\\\" }'",
+        "awk '!seen[$1]++' numbers.txt; awk '{ a[NR] = $0 } END { for (i = NR; i > 0; i--) print a[i] }' numbers.txt; awk '{ if ($1 > m) m = $1 } END { print m }' numbers.txt; awk 'NF' mixed.txt; awk 'length > 14' fruit.txt; awk 1 sub/inner.txt; ls *.txt | awk -F. '{ print $1 }'",
+        "printf '%s\\n' '{ print \"f\", $1 }' > p.awk; awk -f p.awk sub/inner.txt; awk 'BEGIN { srand(1); x = rand(); print x >= 0 && x < 1; print srand(5), srand() }'; awk 'function g(a) { a[\"k\"] = 1 } function h(b) { g(b) } BEGIN { h(z); print z[\"k\"] }'",
+        "awk 'BEGIN { print length(\"äöü\") }' >/dev/null; awk -F'\\t' '{ print NF }' sub/inner.txt; printf 'a\\tb c\\n' | awk -F'\\t' '{ print $2 }'; printf 'a\\tb c\\n' | awk -Ft '{ print $1 }' >/dev/null; awk -F: -v OFS=, 'BEGIN { $3 = \"c\"; print; print NF }'",
+    ]);
+}
+
+/// `cargo test --release -p luneo-beam-shell --test posix -- --ignored --nocapture`: a Pi takes about five times as long.
+#[test]
+#[ignore]
+fn time_of_a_turn() {
+    std::thread::Builder::new().stack_size(64 << 20).spawn(|| {
+        let world = || {
+        let mut w = Fake::new();
+        w.slow = 0;
+        w.put("/home/n", Kind::File, (0..60_000).map(|i| format!("{} some words {}\n", i * 7919 % 60_000, i % 10)).collect::<String>().as_bytes());
+        w.put("/home/m", Kind::File, (0..9_000).map(|i| format!("{}\n", i * 7919 % 9_000)).collect::<String>().as_bytes());
+        w.put("/home/s", Kind::File, (0..9_000).map(|i| format!("{}\n", i * 7919 % 9_001)).collect::<String>().as_bytes());
+        w.put("/home/long", Kind::File, &vec![b'a'; 60_000]);
+        w
+        };
+        for line in [
+            "cat n | wc -l", "grep 'w.*[0-7]$' n | wc", "grep -c '\\(a*\\)*b' long", "sed 's/[a-z]*/<&>/g' n | wc", "sed 's/a/b/g' long | wc", "sort -n n | wc", "sort -u -k 2 n | wc", "tac m | wc", "diff m s | wc", "comm m s | wc", "paste n n | wc",
+            "fold -w 1 long | wc", "awk '{ c[$1]++ } END { for (k in c) n++; print n }' n", "awk '{ $3 = \"x\"; print }' n | wc", "awk '{ gsub(/a/, \"b\"); print length($0) }' long", "awk -F a '{ print NF }' long", "awk 'BEGIN { for (i = 0; i < 100000; i++) x = x \"a\"; print length(x) }'",
+            "awk 'BEGIN { while (i < 60000) a[i++] = i; for (k in a) s += k; print s }'", "seq 3000 | xargs -n 1 echo | wc", "xargs echo < n | wc", "expr aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa : '\\(a*\\)*b'",
+        ] {
+            // Others work on this computer, too: the best of some, for each turn.
+            let mut turns: Vec<std::time::Duration> = Vec::new();
+            let mut said = String::new();
+            for round in 0..7 {
+                let mut d = Desk::new(world(), "/home", 80);
+                d.settle();
+                d.shell.text(&format!("{line}\n"));
+                for n in 0..3_000_000 {
+                    let begin = std::time::Instant::now();
+                    d.shell.turn(&mut d.world, 80);
+                    let took = begin.elapsed();
+                    match turns.get_mut(n) {
+                        Some(t) => *t = took.min(*t),
+                        None if round == 0 => turns.push(took),
+                        None => (),
+                    }
+                    if !d.shell.is_busy() {
+                        break;
+                    }
+                }
+                said = d.last().replace('\n', " / ").chars().take(80).collect();
+            }
+            let (at, most) = turns.iter().enumerate().max_by_key(|t| t.1).unwrap();
+            println!("{most:9.1?} longest, at {at:6} of {:7} turns, {:9.1?} in all  {line}: {said}", turns.len(), turns.iter().sum::<std::time::Duration>());
+        }
+    }).unwrap().join().unwrap();
+}

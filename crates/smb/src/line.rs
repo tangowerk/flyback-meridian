@@ -47,6 +47,7 @@ pub const SET: u16 = 17;
 const PENDING: u32 = 0x103;
 
 /// One request: its command, what comes behind the head, and how many bytes go along or come back.
+#[derive(Clone)]
 pub struct Ask {
     pub command: u16,
     pub body: Vec<u8>,

@@ -35,6 +35,10 @@ fn read(note: &str) -> Option<(Stored, &str)> {
 impl Sweep {
     /// Ready: that was all. `own` is the one that is to be made, `open` are those of open machines.
     pub fn poll(&mut self, folder: &str, own: &str, open: &[String], shelf: &mut Shelf) -> Poll<()> {
+        // There is room for them on a disk, and what a journal says of its image is where that was on the card.
+        if shelf.home().is_disk() {
+            return Poll::Ready(());
+        }
         let folder = format!("/SAVES/{}", folder.to_ascii_uppercase());
         let Some(found) = &mut self.found else {
             let list = ready!(shelf.tree(User::Guest, |t| t.list(&folder))).unwrap_or_default();

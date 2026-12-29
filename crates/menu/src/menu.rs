@@ -80,6 +80,10 @@ pub enum Action {
     ToShell,
     /// The shell shows the list of those one can call.
     Dial,
+    /// Everything is written to this disk, see `Usb::number`, and it can be pulled out.
+    Eject(u32),
+    /// The shell asks, twice, and erases it. It gets exFAT then, or FAT32.
+    Format { number: u32, exfat: bool },
     /// The first player's joystick into the other port.
     SwapPorts,
     /// This one of the game's disks into this drive, both from 0; `None`: none.
@@ -104,6 +108,19 @@ pub struct Running<'a> {
     pub states: &'a States,
     /// Seconds since 1970, 0: unknown.
     pub now: u64,
+}
+
+/// A disk or stick that is plugged in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Usb {
+    /// The same as long as it is plugged in.
+    pub number: u32,
+    /// Of its first volume, or what the device calls itself.
+    pub name: String,
+    /// How large, and of which kind.
+    pub about: String,
+    /// It has files that somebody can use.
+    pub ejects: bool,
 }
 
 /// Which apps may use the network.
@@ -145,6 +162,7 @@ pub struct Facts<'a> {
     pub games: &'a Library,
     /// What `Action::Files` asked for.
     pub files: &'a Folder,
+    pub usb: &'a [Usb],
     pub game: Option<Running<'a>>,
 }
 
@@ -190,6 +208,9 @@ enum Page {
     Effects,
     System,
     Sure { restart: bool },
+    /// What is plugged in, and one of them.
+    Usb,
+    Stick { number: u32 },
 }
 
 /// A size nobody has said OK to: the place before, in which mode, and when it comes back.
@@ -227,10 +248,11 @@ enum Entry {
     Effects,
     Apps,
     Dial,
+    Usb,
 }
 
-/// The digits are the places in the list, from 0; the last two have none, but are a step or two up from the first.
-const MAIN: [(Entry, &str); 12] = [
+/// The digits are the places in the list, from 0; the last ones have none, but are a step or two up from the first.
+const MAIN: [(Entry, &str); 13] = [
     (Entry::Games, "Games"),
     (Entry::Mode, "Mode"),
     (Entry::Position, "Geometry"),
@@ -241,6 +263,7 @@ const MAIN: [(Entry, &str); 12] = [
     (Entry::Details, "Diagnostics"),
     (Entry::System, "System"),
     (Entry::Effects, "Effects"),
+    (Entry::Usb, "USB disks"),
     (Entry::Apps, "Apps"),
     (Entry::Dial, "Call a BBS"),
 ];
@@ -253,6 +276,7 @@ const DISK: usize = 9;
 const OPTIONS: usize = 10;
 /// As many rows as fit on the screen; a longer list moves.
 const LONGEST: usize = 10;
+const STICK: [&str; 3] = ["Eject", "Erase: new FAT32", "Erase: new exFAT"];
 /// What one can say to an app that asks for the network. The first one is the one that OK alone says.
 const MAY: [(&str, Option<bool>); 3] = [("Not now", None), ("Yes, always", Some(true)), ("No, never", Some(false))];
 const RESET: [&str; 3] = ["No", "Reset", "Reset, disk as new"];
@@ -565,7 +589,7 @@ impl Menu {
                 self.page = Page::Closed;
                 None
             }
-            Page::Main | Page::Games { .. } | Page::Apps | Page::Network | Page::Files(_) | Page::Game | Page::States { .. } | Page::Reset | Page::Disks { .. } | Page::Options | Page::Mode | Page::System | Page::Sure { .. } if now >= self.last_key + IDLE_US => {
+            Page::Main | Page::Games { .. } | Page::Apps | Page::Network | Page::Files(_) | Page::Game | Page::States { .. } | Page::Reset | Page::Disks { .. } | Page::Options | Page::Mode | Page::System | Page::Sure { .. } | Page::Usb | Page::Stick { .. } if now >= self.last_key + IDLE_US => {
                 self.page = Page::Closed;
                 None
             }
@@ -1068,6 +1092,39 @@ impl Menu {
                 }
                 None
             }
+            Page::Usb => {
+                match self.choose(button, facts.usb.len().clamp(1, LONGEST))? {
+                    Pick::Row(row) => {
+                        let number = facts.usb.get(row)?.number;
+                        self.open(Page::Stick { number }, 0);
+                    }
+                    Pick::Back => self.main(),
+                    Pick::Side(_) => {}
+                }
+                None
+            }
+            Page::Stick { number } => {
+                let pick = self.choose(button, STICK.len())?;
+                let Some(at) = facts.usb.iter().position(|u| u.number == number) else {
+                    self.open(Page::Usb, 0);
+                    return None;
+                };
+                match pick {
+                    Pick::Row(0) if !facts.usb[at].ejects => {
+                        self.tell(format_args!("Nothing on it is in use: it can be pulled out"), now);
+                        None
+                    }
+                    Pick::Row(row) => {
+                        self.page = Page::Closed;
+                        Some(if row == 0 { Action::Eject(number) } else { Action::Format { number, exfat: row == 2 } })
+                    }
+                    Pick::Back => {
+                        self.open(Page::Usb, at);
+                        None
+                    }
+                    Pick::Side(_) => None,
+                }
+            }
             Page::Sure { restart } => match self.choose(button, 2)? {
                 Pick::Row(1) => {
                     self.page = Page::Closed;
@@ -1101,6 +1158,7 @@ impl Menu {
             Entry::System => self.open(Page::System, 0),
             Entry::Effects => self.open(Page::Effects, 0),
             Entry::Apps => self.apps_page(facts),
+            Entry::Usb => self.open(Page::Usb, 0),
             Entry::Dial => {
                 self.page = Page::Closed;
                 return Some(Action::Dial);
@@ -1459,6 +1517,28 @@ impl Menu {
                 p.row(1, self.row == 1, "Restart");
                 p.row(2, self.row == 2, "Previous kernel");
             }
+            Page::Usb => {
+                let rows = facts.usb.len().clamp(1, LONGEST);
+                let mut p = Panel::wide(&mut v, "USB DISKS", rows, if facts.usb.is_empty() { "Back" } else { "OK select    Back" }, 26);
+                if facts.usb.is_empty() {
+                    p.row(0, false, "Nothing is plugged in");
+                }
+                for (i, usb) in facts.usb.iter().take(LONGEST).enumerate() {
+                    let mut short = Text::<14>::new();
+                    let _ = core::fmt::write(&mut short, format_args!("{}", usb.name));
+                    let y = p.row(i, i == self.row, short.bytes().utf8_chunks().next().map_or("", |c| c.valid()));
+                    p.value(y, format_args!("{}", usb.about));
+                }
+            }
+            Page::Stick { number } => {
+                let name = facts.usb.iter().find(|u| u.number == number).map_or("It is gone", |u| &u.name);
+                let mut short = Text::<21>::new();
+                let _ = core::fmt::write(&mut short, format_args!("{name}"));
+                let mut p = Panel::new(&mut v, short.bytes().utf8_chunks().next().map_or("", |c| c.valid()), STICK.len(), "OK select    Back");
+                for (i, name) in STICK.iter().enumerate() {
+                    p.row(i, i == self.row, name);
+                }
+            }
             Page::Sure { restart } => {
                 let title = if restart { "RESTART?" } else { "PREVIOUS KERNEL?" };
                 let mut p = Panel::new(&mut v, title, 2, "OK select    Back");
@@ -1789,7 +1869,25 @@ mod tests {
         });
         static FILES: Folder = Folder::new();
         static PASSES: Passes = Passes { apps: Vec::new(), given: Vec::new(), asks: None };
-        Facts { passes: &PASSES, games: *GAMES, files: &FILES, mode: Mode::from_name(mode).unwrap(), tv: true, sender: false, status: "480i60", details: "Mode\t480i60\nUp\t1 s", scenes: SceneNames::new(["", "", "Games", "", "", "", "", "", ""]), locked: false, game: None }
+        Facts { passes: &PASSES, games: *GAMES, files: &FILES, usb: &[], mode: Mode::from_name(mode).unwrap(), tv: true, sender: false, status: "480i60", details: "Mode\t480i60\nUp\t1 s", scenes: SceneNames::new(["", "", "Games", "", "", "", "", "", ""]), locked: false, game: None }
+    }
+
+    #[test]
+    fn disks() {
+        let usb = |number: u32, ejects| super::Usb { number, name: format!("DISK {number} with a long name"), about: "32G FAT32".into(), ejects };
+        let (mut m, none) = (menu(), facts("576i50"));
+        assert_eq!(press(&mut m, S, &none, &[Main, Up, Up, Up, Ok, Ok, Down, Ok]), None);
+        let both = [usb(4, true), usb(9, false)];
+        let f = Facts { usb: &both, ..facts("576i50") };
+        assert_eq!(press(&mut m, S, &f, &[Ok, Ok]), Some(Action::Eject(4)));
+        assert!(!m.is_open());
+        assert_eq!(press(&mut m, S, &f, &[Main, Up, Up, Up, Ok, Down, Ok, Down, Ok]), Some(Action::Format { number: 9, exfat: false }));
+        assert_eq!(press(&mut m, S, &f, &[Main, Up, Up, Up, Ok, Down, Ok, Down, Down, Ok]), Some(Action::Format { number: 9, exfat: true }));
+        // One without files is in nobody's way.
+        assert_eq!((press(&mut m, S, &f, &[Main, Up, Up, Up, Ok, Down, Ok, Ok]), m.is_open()), (None, true));
+        // It is pulled out meanwhile, and another one is there: nothing happens to that.
+        assert_eq!(press(&mut m, S, &Facts { usb: &both[..1], ..facts("576i50") }, &[Down, Ok]), None);
+        assert_eq!(m.page, Page::Usb);
     }
 
     #[test]

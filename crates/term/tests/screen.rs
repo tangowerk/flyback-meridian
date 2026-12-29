@@ -56,7 +56,7 @@ impl Dice {
             5 => {
                 let rows: Vec<Row> = (0..self.roll(12)).map(|n| Row { number: n * self.roll(200), line: self.line(), marked: self.roll(9)..self.roll(60), cut: (self.roll(2) == 0, self.roll(2) == 0) }).collect();
                 let cursor = (self.roll(4) > 0).then(|| (self.roll(14), self.roll(90)));
-                Part::Page(Page { rows, numbers: self.roll(5), status: self.lines(), cursor, open: self.roll(3) > 0 })
+                Part::Page(Page { rows, numbers: self.roll(5), status: self.lines(), cursor, open: self.roll(3) > 0, whole: self.roll(2) > 0 })
             }
             6 => Part::Cells(Arc::new(self.cells())),
             _ => Part::Guest { title: self.text(20), still: self.picture(), lines: self.lines() },
@@ -227,6 +227,34 @@ fn buttons_are_below_their_thing() {
     }
 }
 
+/// A text made for a larger terminal: the part with the cursor is in sight, and a click finds its letters.
+#[test]
+fn a_text_has_the_whole_screen() {
+    let mode = Mode::from_name("576i50").unwrap();
+    let mut screen = Screen::new(mode, true, faces());
+    let g = *screen.geometry();
+    let row = |n: usize| Row { number: n + 1, line: vec![Span { ink: Ink::Normal, text: "abcdefghij".repeat(10) }], ..Row::default() };
+    let page = Page { rows: (0..60).map(row).collect(), numbers: 3, status: vec![vec![Span { ink: Ink::Bright, text: "x".into() }]], cursor: Some((0, 0)), open: true, whole: true };
+    let mut t = Transcript { blocks: sample::transcript("long").blocks, ..Transcript::default() };
+    t.blocks.push(Block { parts: vec![Part::Page(page.clone())], ..Block::default() });
+    t.focus = Some(Place { block: t.blocks.len() - 1, part: 0, choice: 0 });
+    let at = |screen: &Screen, row: usize, column: usize| screen.hit((g.left + column * g.cell + 3) as i32, (g.top + row * g.pitch + 3) as i32).and_then(|h| h.letter);
+    screen.show(&t, None, 0);
+    assert_eq!((at(&screen, 0, 4), at(&screen, g.rows - 2, 9), at(&screen, g.rows - 1, 4)), (Some((0, 0)), Some((g.rows - 2, 5)), None));
+    // 36 letters beside the numbers.
+    let mut far = page;
+    far.cursor = Some((59, 99));
+    t.blocks.last_mut().unwrap().parts = vec![Part::Page(far)];
+    t.version += 1;
+    screen.show(&t, None, 0);
+    assert_eq!((at(&screen, g.rows - 2, 39), at(&screen, 0, 4)), (Some((59, 99)), Some((61 - g.rows, 64))));
+    // Closed the answers are back.
+    t.focus = None;
+    t.version += 1;
+    screen.show(&t, None, 0);
+    assert!((0..g.height as i32).any(|y| screen.letter(g.left as i32, y).is_some()));
+}
+
 #[test]
 fn the_line_can_be_hit() {
     let mode = Mode::from_name("576i50").unwrap();
@@ -341,7 +369,9 @@ fn absurd_input() {
             Part::Items { items: vec![item(&long, None), item("", bad(0, 0, 0)), item("", bad(9, 9, 3)), item("", bad(usize::MAX, usize::MAX, 1)), item("", bad(5000, 1, 5000)), item("", bad(1, 5000, 5000))], large: true },
             Part::Items { items: vec![item(&long, None)], large: false }, Part::Buttons(vec![]), Part::Buttons(vec![long.clone(), String::new()]), Part::Slider { name: long.clone(), value: i32::MAX, min: i32::MIN, max: i32::MAX },
             Part::Slider { name: String::new(), value: 5, min: 9, max: -9 }, Part::Guest { title: long.clone(), still: bad(7, 0, 0), lines: vec![vec![]; 3000] },
-            Part::Page(Page { rows: vec![Row { number: usize::MAX, line: vec![Span { ink: Ink::Dim, text: long.clone() }], marked: 5..usize::MAX, cut: (true, true) }; 99], numbers: usize::MAX, status: vec![vec![]; 99], cursor: Some((50, usize::MAX)), open: true }),
+            Part::Page(Page { rows: vec![Row { number: usize::MAX, line: vec![Span { ink: Ink::Dim, text: long.clone() }], marked: 5..usize::MAX, cut: (true, true) }; 99], numbers: usize::MAX, status: vec![vec![]; 99], cursor: Some((50, usize::MAX)), open: true, whole: false }),
+            Part::Page(Page { rows: vec![Row { number: usize::MAX, line: vec![Span { ink: Ink::Dim, text: long.clone() }], marked: 5..usize::MAX, cut: (true, true) }; 99], numbers: usize::MAX, status: vec![vec![]; 99], cursor: Some((usize::MAX, usize::MAX)), open: true, whole: true }),
+            Part::Page(Page { rows: vec![], status: vec![vec![Span { ink: Ink::Dim, text: long.clone() }]; 99], cursor: Some((3, usize::MAX)), open: true, whole: true, ..Page::default() }),
             Part::Page(Page::default()),
         ], ..Block::default() },
     ];

@@ -69,6 +69,13 @@ impl Names {
         self.given.iter().any(|(_, given, _)| given.eq_ignore_ascii_case(name))
     }
 
+    /// The volume with this number doesn't exist any more: another one may have its name.
+    pub fn forget(&mut self, number: usize) {
+        if let Some(given) = self.given.get_mut(number) {
+            *given = (Identity { serial: 0, blocks: 0, label: String::new() }, String::new(), false);
+        }
+    }
+
     /// The volume with this number is gone.
     pub fn take_back(&mut self, number: usize) {
         if let Some(given) = self.given.get_mut(number) {

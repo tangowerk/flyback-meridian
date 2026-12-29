@@ -4,7 +4,7 @@ mod common;
 
 use common::{Image, Random, Rig, fsck, mkfs};
 use luneo_beam_files::Error as Trouble;
-use luneo_beam_storage::{Error, Part, Plugged, Stock};
+use luneo_beam_storage::{Error, Media, Part, Plugged, Stock, format::{Kind, Plan}};
 use std::task::Poll;
 
 type Files = luneo_beam_files::Files<Part>;
@@ -175,4 +175,112 @@ fn says_when_the_sockets_deliver_too_little() {
     stock.unplug(1);
     plug(3, 100);
     assert!(stock.take_notice().is_none());
+}
+
+impl Table {
+    fn format(&mut self, number: u32, kind: Kind, label: &str) -> Result<String, String> {
+        let plan = Plan { kind, label: label.into(), serial: 0x1234_5678 };
+        self.until(|t| match t.stock.format(number, &plan, t.now) {
+            Poll::Ready(done) => Some(done),
+            Poll::Pending => None,
+        })
+    }
+
+    fn media(&self) -> Vec<Media> {
+        self.stock.media()
+    }
+}
+
+/// The one partition of a medium.
+fn partition(disk: &[u8]) -> &[u8] {
+    let long = |at: usize| u32::from_le_bytes(disk[at..at + 4].try_into().unwrap()) as usize;
+    assert!(disk[510..512] == [0x55, 0xAA] && disk[462..510] == [0; 48]);
+    &disk[long(454) * 512..][..long(458) * 512]
+}
+
+#[test]
+fn formatted() {
+    let two = image("format-b", "OTHER", "2");
+    for (kind, label, name) in [(Kind::Fat32, "games", "GAMES"), (Kind::Exfat, "Größe", "Größe"), (Kind::Exfat, "OLD", "OLD")] {
+        // What was on it before: a volume without a table, or nothing but noise.
+        let mut old = if label == "Größe" { Random(1).bytes(100 << 20) } else { mkfs("format-old", 16, 16, 12_000, "OLD", "1") };
+        old.resize(100 << 20, 0xEE);
+        let a = Image::new(old);
+        let mut table = Table::new(&[&a, &two]);
+        let untouched = two.0.borrow().clone();
+        let media = table.media();
+        assert_eq!((media.len(), media[0].bytes, media[1].volumes[0].name.as_str()), (2, 100 << 20, "OTHER"));
+        assert_eq!(table.format(media[0].number, kind, label), Ok(name.to_string()));
+        let data = Random(4).bytes(3_000_000);
+        table.ask(name, |f| f.write("/a.bin", 0, &data)).unwrap();
+        assert_eq!((table.media()[0].volumes[0].kind.as_str(), table.media()[0].number), (kind.name(), media[0].number));
+        assert!(table.media().len() == 2 && table.eject(name).is_ok());
+        let disk = a.0.borrow();
+        assert_eq!(fsck("format-look", partition(&disk)), "");
+        assert!(*two.0.borrow() == untouched);
+    }
+}
+
+#[test]
+fn nothing_is_formatted_that_shouldnt_be() {
+    let (small, a) = (image("format-small", "SMALL", "1"), Image::new(mkfs("format-used", 16, 16, 12_000, "USED", "1")));
+    let mut table = Table::new(&[&small, &a]);
+    let before = (small.0.borrow().clone(), a.0.borrow().clone());
+    let numbers: Vec<u32> = table.media().iter().map(|m| m.number).collect();
+    assert!(table.format(numbers[0], Kind::Fat32, "X").unwrap_err().contains("too small"));
+    assert!(table.format(numbers[1], Kind::Fat32, "a name that is too long").unwrap_err().contains("11"));
+    assert!(table.format(77, Kind::Fat32, "X").unwrap_err().contains("isn't there"));
+    // Somebody reads there.
+    let _ = table.stock.mounts.borrow_mut()[1].files.list("/");
+    assert!(table.format(numbers[1], Kind::Fat32, "X").unwrap_err().contains("using"));
+    table.ask("USED", |f| f.list("/")).unwrap();
+    // The same stick once more is another one: it may have been changed.
+    table.pull(1);
+    table.turn();
+    table.plug(&a);
+    assert!(table.format(numbers[1], Kind::Fat32, "X").unwrap_err().contains("isn't there"));
+    assert!(before == (small.0.borrow().clone(), a.0.borrow().clone()));
+}
+
+/// Pulled out in the middle: what it was before, or nothing that anybody would use, or all of the new.
+#[test]
+fn formatting_is_cut_short() {
+    for kind in [Kind::Fat32, Kind::Exfat] {
+        let old = Image::new(mkfs("format-cut", 16, 16, 12_000, "OLD", "1"));
+        let (mut turns, mut seen) = (0, [0; 3]);
+        loop {
+            let a = old.copy();
+            let mut table = Table::new(&[&a]);
+            let number = table.media()[0].number;
+            let plan = Plan { kind, label: "NEW".into(), serial: 7 };
+            let mut done = false;
+            for _ in 0..turns {
+                done |= table.stock.format(number, &plan, table.now).is_ready();
+                table.turn();
+            }
+            let mut random = Random(turns as u32 + 1);
+            table.rigs[0].as_mut().unwrap().device.units[0].cut(|_| random.below(2) == 0);
+            table.pull(0);
+            let mut table = Table::new(&[&a]);
+            let v = table.media()[0].volumes[0].clone();
+            match (v.name.as_str(), v.kind.as_str()) {
+                ("OLD", "FAT16") => {
+                    seen[0] += 1;
+                    assert!(*a.0.borrow() == *old.0.borrow());
+                }
+                ("NEW", k) if k == kind.name() => {
+                    seen[2] += 1;
+                    assert_eq!(table.ask("NEW", |f| f.list("/")), Ok(Vec::new()));
+                    assert_eq!(fsck("format-cut-look", partition(&a.0.borrow())), "");
+                }
+                ("", _) => seen[1] += 1,
+                other => panic!("{other:?} after {turns}"),
+            }
+            if done {
+                break;
+            }
+            turns += 7;
+        }
+        assert!(seen.iter().all(|n| *n > 0), "{seen:?}");
+    }
 }

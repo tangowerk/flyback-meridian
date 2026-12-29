@@ -20,6 +20,8 @@ const PORT: u16 = 445;
 /// What may be on its way: on a gigabit a server fills this in 4 ms.
 const RECEIVE: usize = 512 << 10;
 const SEND: usize = 256 << 10;
+/// So many packets go in one turn while more than one waits.
+const PACKETS: usize = 16;
 /// So long one turn works on all of them, and beside a game with sound.
 const TURN_US: u64 = 1000;
 const CAREFUL_US: u64 = 300;
@@ -369,6 +371,12 @@ impl Nets {
         };
         (net.leaves, net.waits) = (None, Some(0));
         Poll::Ready(done)
+    }
+
+    /// How many packets may go in this turn: usually a socket sends one.
+    pub fn packets(&self, sockets: &SocketSet) -> usize {
+        let waits = |s| sockets.get::<tcp::Socket>(s).send_queue() > 1460;
+        if self.all.iter().filter_map(|n| n.cable.socket).any(waits) { PACKETS } else { 1 }
     }
 
     /// Call in every turn of the main loop.

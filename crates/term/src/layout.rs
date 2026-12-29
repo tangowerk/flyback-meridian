@@ -6,10 +6,12 @@ use alloc::{string::String, sync::Arc, vec::Vec};
 use core::ops::Range;
 use luneo_beam_home::{ACTIONS, Actions, Block, Cells, Icon, Ink, Item, Letters, Line, Page, Part, Picture, Place, Transcript, grid_columns, item_width, tile_width};
 
+/// Lines of text that the picture of a guest in the shell is high.
+const GUEST: i32 = 4;
+
 /// The guest's picture and a number that changes with it.
 pub type Live<'a> = Option<(&'a Arc<Picture>, u32)>;
 
-const FROM_WIDE: usize = 60;
 /// Columns and rows of a screen that is drawn at all.
 const MOST_CELLS: usize = 500;
 
@@ -462,19 +464,15 @@ impl Pen<'_> {
 
     fn guest(&mut self, place: Place, title: &str, still: Option<&Arc<Picture>>, lines: &[Line], y: i32) -> i32 {
         let columns = self.g.columns;
-        let (wide, beside) = match (columns >= FROM_WIDE, still) {
-            // A third of the lines there are, frame included.
-            (true, None) => (24, true),
-            (true, Some(_)) => (16, true),
-            (false, still) if columns >= 30 => (columns * if still.is_some() { 3 } else { 4 } / 10, true),
-            _ => (columns, false),
-        };
-        // Lower than the screen, with a line above and below.
-        let (mut width, most) = (self.px(wide), self.g.view() as i32 - 4 * self.pitch());
-        let mut height = self.g.lines(width as usize) as i32;
+        // As high as four lines of text, what is beside it has no more. Without room for that: below it.
+        let beside = columns >= 30;
+        let most = if beside { GUEST * self.pitch() } else { self.g.view() as i32 - 4 * self.pitch() };
+        let (mut width, mut height) = (self.px(columns), self.g.lines(self.px(columns) as usize) as i32);
         if height > most {
             (width, height) = (width * most / height, most);
         }
+        // Columns of text that it takes.
+        let wide = (width as usize).div_ceil(self.px(1) as usize);
         let (side, edge) = (self.g.icon() as i32, self.dots(1));
         let (x, top) = (self.left(), y + self.dots(4));
         let (text_x, room) = if beside { (x + self.px(wide + 2), columns - wide - 2) } else { (x, columns) };
@@ -531,46 +529,91 @@ impl Pen<'_> {
             self.fill(x, status_y - self.dots(2), width, bottom - status_y + self.dots(2), colour(Ink::Shade));
         }
         self.border(x, top, width, height, colour(if page.open || focused { Ink::Normal } else { Ink::Dim }));
-        let room = Page::width(self.g.columns, numbers);
-        for (i, row) in page.rows.iter().enumerate() {
+        let room = Page::width(self.g.columns, numbers, false);
+        for i in 0..page.rows.len() {
             let y = text_y + i as i32 * self.pitch();
-            if !self.sees(y - above, self.pitch()) {
-                continue;
-            }
-            let mut text: Vec<Letter> = row.line.iter().flat_map(|span| letters(&span.text, if page.open { span.ink } else { Ink::Dim })).take(room).collect();
-            let (from, to) = (row.marked.start.min(room), row.marked.end.min(room));
-            if from < to {
-                self.fill(text_x + self.px(from), y - above, self.px(to - from), self.pitch(), colour(Ink::Normal));
-                text.iter_mut().take(to).skip(from).for_each(|l| l.1 = GROUND);
-            }
-            self.write(text_x, y, &text);
-            let here = page.cursor.is_some_and(|c| c.0 == i);
-            if numbers > 0 && row.number > 0 {
-                let mut number = String::new();
-                // Never fails.
-                let _ = core::fmt::write(&mut number, format_args!("{:1$}", row.number, numbers));
-                let number: Vec<Letter> = letters(&number, if here { Ink::Normal } else { Ink::Dim }).take(self.g.columns).collect();
-                self.write(inner, y, &number);
-            }
-            for (cut, at, sign) in [(row.cut.0, text_x - self.px(1), '←'), (row.cut.1, text_x + self.px(room), '→')] {
-                if cut {
-                    self.write(at, y, &[(font::index(sign), colour(Ink::Dim))]);
-                }
-            }
-            if here && focused {
-                self.writing(page, text_x, y, &text, room);
+            if self.sees(y - above, self.pitch()) {
+                self.page_row(page, i, (text_x, y), (0, room), focused);
             }
         }
-        for (i, line) in page.status.iter().enumerate() {
-            let y = status_y + i as i32 * self.pitch();
-            let room = Page::width(self.g.columns, 0);
-            let text: Vec<Letter> = line.iter().flat_map(|span| letters(&span.text, span.ink)).take(room).collect();
-            self.write(inner, y, &text);
-            if focused && page.cursor.is_some_and(|c| c.0 == page.rows.len() + i) {
-                self.writing(page, inner, y, &text, room);
-            }
+        for i in 0..page.status.len() {
+            self.page_status(page, i, (inner, status_y + i as i32 * self.pitch()), (0, Page::width(self.g.columns, 0, false)), focused);
         }
         height + self.dots(5)
+    }
+
+    /// A row of a text: `room` letters of it from `shift` on, with its number before it.
+    fn page_row(&mut self, page: &Page, i: usize, (x, y): (i32, i32), (shift, room): (usize, usize), focused: bool) {
+        let (row, above) = (&page.rows[i], (self.pitch() - self.dots(font::DOTS)) / 2);
+        let all = row.line.iter().flat_map(|span| letters(&span.text, if page.open { span.ink } else { Ink::Dim }));
+        let mut text: Vec<Letter> = all.skip(shift).take(room + 1).collect();
+        let more = text.len() > room;
+        text.truncate(room);
+        let [from, to] = [row.marked.start, row.marked.end].map(|at| at.saturating_sub(shift).min(room));
+        if from < to {
+            self.fill(x + self.px(from), y - above, self.px(to - from), self.pitch(), colour(Ink::Normal));
+            text.iter_mut().take(to).skip(from).for_each(|l| l.1 = GROUND);
+        }
+        self.write(x, y, &text);
+        let here = page.cursor.is_some_and(|c| c.0 == i);
+        let numbers = page.numbers.min(self.g.columns);
+        if numbers > 0 && row.number > 0 {
+            let mut number = String::new();
+            // Never fails.
+            let _ = core::fmt::write(&mut number, format_args!("{:1$}", row.number, numbers));
+            let number: Vec<Letter> = letters(&number, if here { Ink::Normal } else { Ink::Dim }).take(self.g.columns).collect();
+            self.write(x - self.px(numbers + 1), y, &number);
+        }
+        for (cut, at, sign) in [(row.cut.0 || shift > 0 && !row.line.is_empty(), x - self.px(1), '←'), (row.cut.1 || more, x + self.px(room), '→')] {
+            if cut {
+                self.write(at, y, &[(font::index(sign), colour(Ink::Dim))]);
+            }
+        }
+        if here && focused {
+            self.writing(page, x, y, &text, (shift, room));
+        }
+    }
+
+    /// A line below it.
+    fn page_status(&mut self, page: &Page, i: usize, (x, y): (i32, i32), (shift, room): (usize, usize), focused: bool) {
+        let text: Vec<Letter> = page.status[i].iter().flat_map(|span| letters(&span.text, span.ink)).skip(shift).take(room).collect();
+        self.write(x, y, &text);
+        if focused && page.cursor.is_some_and(|c| c.0 == page.rows.len() + i) {
+            self.writing(page, x, y, &text, (shift, room));
+        }
+    }
+
+    /// The whole screen for a text. If it was laid out for a larger one somewhere else, the part with the cursor.
+    pub fn whole_page(&mut self, place: Place, page: &Page) {
+        let g = self.g;
+        let status = page.status.len().min(g.rows / 2);
+        let rows = (g.rows - status).min(page.rows.len());
+        let numbers = page.numbers.min(g.columns);
+        let before = if numbers > 0 { numbers + 1 } else { 0 };
+        let (row, column) = page.cursor.unwrap_or_default();
+        // The cursor may be in the lines below: the text stays at its beginning then.
+        let in_text = row < page.rows.len();
+        let first = if in_text { (row + 1).saturating_sub(rows) } else { 0 };
+        let room = Page::width(g.columns, numbers, true);
+        let shift = |room: usize| column.saturating_add(1).saturating_sub(room);
+        let (x, top) = (self.left() + self.px(before), g.top as i32);
+        let status_y = g.height as i32 - top - status as i32 * self.pitch();
+        self.spot(0, 0, g.width as i32, g.height as i32, place, None);
+        let right = if in_text { shift(room) } else { 0 };
+        if let Some(spot) = self.frame.spots.last_mut() {
+            // Rather far to the left than a column that no screen has.
+            let right = right.min(MOST_CELLS) as i32 * g.cell as i32;
+            spot.grid = Some(Grid { x: x - right, y: top, cell: g.cell as i32, pitch: g.pitch as i32, first, rows });
+        }
+        for i in 0..rows {
+            self.page_row(page, first + i, (x, top + i as i32 * self.pitch()), (right, room), true);
+        }
+        let half = self.px(1) / 2;
+        self.fill(self.left() - half, status_y - self.dots(1), self.px(g.columns) + 2 * half, status as i32 * self.pitch() + self.dots(1), colour(Ink::Shade));
+        for i in 0..status {
+            let right = if row == page.rows.len() + i { shift(g.columns) } else { 0 };
+            self.page_status(page, i, (self.left(), status_y + i as i32 * self.pitch()), (right, g.columns), true);
+        }
     }
 
     /// Pixels and lines of a cell: all columns are always there, and all rows if it can be. `lines`: so many are free.
@@ -652,8 +695,8 @@ impl Pen<'_> {
         }
     }
 
-    fn writing(&mut self, page: &Page, x: i32, y: i32, text: &[Letter], room: usize) {
-        let column = page.cursor.map_or(0, |c| c.1).min(room.saturating_sub(1));
+    fn writing(&mut self, page: &Page, x: i32, y: i32, text: &[Letter], (shift, room): (usize, usize)) {
+        let column = page.cursor.map_or(0, |c| c.1.saturating_sub(shift)).min(room.saturating_sub(1));
         if page.open && y >= self.sight.start && y + self.dots(font::DOTS) <= self.sight.end {
             self.frame.writing = Some((x + self.px(column), y, text.get(column).map_or(font::SPACE, |l| l.0)));
         }

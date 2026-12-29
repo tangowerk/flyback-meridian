@@ -61,6 +61,12 @@ pub struct Fake {
     /// Names of sticks: `/usb/NAME`. What was written there and isn't stored yet.
     pub sticks: Vec<String>,
     pub unstored: Vec<String>,
+    pub erased: Vec<(u32, Format)>,
+    pub home: Where,
+    /// What it was set to.
+    pub homes: Vec<Option<String>>,
+    /// No game may start.
+    pub held: bool,
     /// Storage in the network, and what it was told to be opened with.
     pub mounts: Vec<Mounted>,
     pub opened: Vec<Mount>,
@@ -136,6 +142,10 @@ impl Fake {
             zone: Zone::Utc,
             sticks: Vec::new(),
             unstored: Vec::new(),
+            erased: Vec::new(),
+            home: Where::Card,
+            homes: Vec::new(),
+            held: false,
             mounts: Vec::new(),
             opened: Vec::new(),
             garbles: false,
@@ -368,6 +378,26 @@ impl World for Fake {
         (self.sticks.iter().map(|_| Device { name: "Maker Stick".into(), speed: "USB 3", milliamperes: 800 }).collect(), 1200)
     }
 
+    fn media(&self) -> Vec<Media> {
+        let volume = |n: &String| Volume { name: n.clone(), device: "Maker Stick".into(), kind: "FAT32".into(), bytes: 32 << 30, why: String::new() };
+        self.sticks.iter().zip(4..).map(|(n, number)| Media { number, name: "Maker Stick".into(), bytes: 32 << 30, protected: false, volumes: vec![volume(n)] }).collect()
+    }
+
+    fn may_format(&self, _: u32, how: &Format) -> Result<String, Fault> {
+        if how.label.len() > 11 { Err(Fault::Other("too long".into())) } else { Ok(how.label.to_uppercase()) }
+    }
+
+    fn format(&mut self, number: u32, how: &Format) -> Answer<String> {
+        slowly!(self, "format {number} {how:?}");
+        self.sticks[number as usize - 4] = how.label.clone();
+        self.erased.push((number, how.clone()));
+        Poll::Ready(Ok(how.label.clone()))
+    }
+
+    fn formatted(&self) -> Option<(u64, u64)> {
+        Some((1, 2))
+    }
+
     fn eject(&mut self, name: &str) -> Answer<Vec<String>> {
         slowly!(self, "eject {name}");
         let Some(i) = self.sticks.iter().position(|n| n.eq_ignore_ascii_case(name)) else { return Poll::Ready(Err(Fault::Other("there is no such volume".into()))) };
@@ -411,6 +441,28 @@ impl World for Fake {
     fn room(&mut self, path: &str) -> Answer<Room> {
         slowly!(self, "room {path}");
         Poll::Ready(self.folder(path).map(|()| Room { free: self.room as u64, all: 30 << 30, about: self.room_is_noted }))
+    }
+
+    fn home(&self) -> Where {
+        self.home.clone()
+    }
+
+    fn hold(&mut self, on: bool) -> Answer<()> {
+        self.held = on && self.guest.is_none();
+        if on && !self.held { Poll::Ready(Err(Fault::Other("games or apps are open: end them first".into()))) } else { Poll::Ready(Ok(())) }
+    }
+
+    fn copied(&mut self, from: &str, to: &str) -> Answer<Option<String>> {
+        slowly!(self, "copied {from} {to}");
+        assert!(self.held && self.data(from) == self.data(to));
+        Poll::Ready(Ok(from.ends_with(".hdf").then(|| format!("new old {from}\n"))))
+    }
+
+    fn set_home(&mut self, disk: Option<&str>) -> Answer<()> {
+        slowly!(self, "home {disk:?}");
+        assert!(self.held);
+        self.homes.push(disk.map(String::from));
+        Poll::Ready(Ok(()))
     }
 
     fn growth(&mut self) -> Answer<Growth> {

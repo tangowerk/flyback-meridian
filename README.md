@@ -161,25 +161,47 @@ partition and compared, and only then the new one counts, so nothing is lost if 
 everything stays as it was. `df` tells how much is free.
 
 You can also format a card yourself: **one FAT32 partition** and an MBR
-partition table (not exFAT, which cards over 32 GB come with, and not GPT), and all files of the image on it. The Raspberry Pi needs nothing else to start from it. Up to 2 TB of a card are used.
+partition table (not exFAT, which cards over 32 GB come with and the Raspberry Pi doesn't start from, and not GPT), and all files of the image on it. The Raspberry Pi needs nothing else to start from it. Up to 2 TB of a card are used.
 
 If `receive` says that the PC or this device needs an update, luneo and luneo-beam speak different versions of the
 [protocol](docs/protocol.md): bring the one it names up to date.
 
 ### USB sticks
 
-Whatever has a FAT16 or FAT32 file system can be plugged in: sticks, card readers, disks with a power supply of their own; without a partition table, with an MBR
+Whatever has a FAT16, FAT32 or exFAT file system can be plugged in: sticks, card readers, disks with a power supply of their own; without a partition table, with an MBR
 or a GPT one, up to eight volumes at once. Each is a folder with its name in `/usb`, as `/usb/HOLIDAY`; a second one of that name becomes `HOLIDAY 2`. `usb` lists what is
 plugged in, `df` how much room is left. Files are copied to it and from it like anywhere else. `mv` reads the copy again before it removes the original.
 
-**Before pulling one out: `eject`** (or `eject HOLIDAY`, if there are several). It says when everything is stored. Whoever pulls it out too early loses at most what was
+**Before pulling one out: `eject`** (or `eject HOLIDAY`, if there are several; in the menu: *USB disks*). It says when everything is stored. Whoever pulls it out too early loses at most what was
 written last: the files that were there before stay whole.
 
 - Games in `games/c64` and `games/amiga` on a stick are in the list, with its name below them; the apps show its folders `music` and `pictures`. A game whose stick is pulled out goes on as far as it
-  can. States, settings and keys are always on the SD card, never on a stick.
-- Not possible yet: exFAT, NTFS, ext4 and other file systems (they are named, and never touched), devices with blocks of 4096 bytes. Beam never formats anything.
+  can. States are on the SD card, not on the stick, unless the disk is Beam's home (below). The device's settings and keys are always on the card.
+- On exFAT files may be larger than 4 GB. If an exFAT disk was pulled out of something in the middle of a change, Beam looks through all of it before it writes there for the first time, which takes a while on a
+  full one; if two files share the same place, it is only read, and wants to be checked on a PC.
+- Not possible yet: NTFS, ext4 and other file systems (they are named, and never touched), devices with blocks of 4096 bytes. By itself Beam never formats anything.
 - A volume whose file system has errors, or that is write protected, can only be read.
 - All USB sockets of a Pi 4 together deliver 1.2 A. `usb` and the log tell when the devices may need more: then take a hub with a power supply.
+
+**`format` makes one new, and erases ALL of it.** Alone it lists what is plugged in, with numbers; `format 1` or `format HOLIDAY` begins, `format 1 exfat Holiday` says the file system and the name, too. It shows the
+maker, the size and what is on it, and asks twice: the second time the name of the disk has to be typed, so this needs a keyboard, also from the menu. The SD card isn't in the list, and what
+has a game or an app open is refused. There is one partition afterwards, on whole 4 MB, behind an **MBR**: PCs, TV sets, cameras and the Raspberry Pi's firmware all read that, while many TV sets can't read a GPT. An
+MBR reaches 2 TB; the rest of a larger disk stays unused. **FAT32** (what it takes if nothing is said) is read by everything but has no files over 4 GB, **exFAT** has them.
+
+### Beam's home on a USB disk
+
+`home /usb/NAME` copies the folders `games`, `roms`, `saves`, `music`, `pictures`, `home` and `programs` from the SD card to that disk, compares every file, and restarts Beam. From then on these folders are those of
+the disk: `/games` is the disk's, also in the list of games and over `sftp`. FAT32 and exFAT both do. On the card everything stays as it was, as `/card/games` and so on. The card still starts the
+Raspberry Pi, and keeps the kernel, `config.txt`, the settings of the device and the keys. No game can be played while it copies.
+
+**With its start Beam looks for that disk, for 8 seconds, and what it takes then it keeps until the next start:**
+
+- The disk is there: it is the home. It is known by a number that is on both, not by its name; another disk, also one that was somebody else's home, never takes its place.
+- The disk isn't there: this time it is the card, with the games and states that are on it, and Beam says so. What you save then stays on the card. If the disk comes later, it counts from the next start on.
+- It is pulled out in the middle: its folders are gone until it is back, and nothing can be saved, on the card neither. It loses at most what was written last. `eject NAME` first is better; games have to be closed for that.
+
+Nothing is ever merged: states of the card and those of the disk stay apart. `home` alone tells how it is. `home card` goes back to the card as it was; the disk keeps everything, and `home /usb/NAME` takes it again as it
+is, without a copy. To fetch something from the other one: `cp /card/games/c64/new.d64 /games/c64`.
 
 ### Storage in the network
 
@@ -198,7 +220,7 @@ demands it (Samba: `server smb encrypt = required`); else whoever listens in the
 encryption. With `mount -k` what opens the server lies in `/ssh/mounts` on the SD card: not the password itself, but a hash that does the same there. No command, app, `sftp` or `beam-mcp` gets to
 read it, but it isn't encrypted: **whoever takes the card out has it.** So give Beam a user of its own that may do nothing else on the server.
 
-Not there: Kerberos and Windows domains, AES-256, links between servers (DFS). States and settings of games are always on the SD card.
+Not there: Kerberos and Windows domains, AES-256, links between servers (DFS). States and settings of games are never kept there.
 
 ### Apps
 
@@ -223,8 +245,9 @@ or picture takes the place of the one before, and begins at its beginning. The o
   hours, the days to come, and the clock alone in large. OK opens the settings: place, Celsius or Fahrenheit, 24 or 12 hours. Without a network the last forecast stays and says from when it is.
   Weather data by [Open-Meteo.com](https://open-meteo.com/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), drawn anew and rounded here; it gets the place, rounded to
   about a kilometre, and your address in the internet, at most every 15 minutes, by plain HTTP.
-- **Web radio**: `run radio`. Stations that send MP3 by plain HTTP: search by name and country ([radio-browser.info](https://www.radio-browser.info/), which gets the words you look for and your
-  address), write an address by hand, or `run list.m3u` (or `.pls`) from the card. *Keep this station* puts the one that plays into the list, which is `/saves/RADIO/RADIO.TXT`, an M3U.
+- **Web radio**: `run radio`. Stations that send MP3 by plain HTTP: *Search for stations* takes a line of any words, `jazz berlin`, `80s` or
+  `klassik schweiz`: each has to be in the name, in a genre, or say where the station is, and a country can be set for all searches. [radio-browser.info](https://www.radio-browser.info/)
+  gets these words and your address, in up to 8 short questions. Or write an address by hand, or `run list.m3u` (or `.pls`) from the card. *Keep this station* puts the one that plays into the list, which is `/saves/RADIO/RADIO.TXT`, an M3U.
   OK switches a station on and off, left and right change the volume. The bar shows the seconds that wait against a line that stalls; if that isn't enough it says how many gaps there were.
 - **Ringlet**: `run ringlet`. Draw rings of light around the motes and darts, stay away from the thorns, never ring the violet squares. Eight directions and one button to dash; a remote's
   arrows and OK will do. Much in one ring is worth far more than one by one.
