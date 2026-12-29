@@ -17,19 +17,27 @@ const GONE: Duration = Duration::from_secs(30);
 pub struct Sockets {
     all: [SocketHandle; LINES],
     next: usize,
+    /// Every other turn is for whoever has sent something: a PC may only have 1000 bytes on their way, so each of them waits for an answer.
+    turn: bool,
 }
 
 impl Sockets {
     /// Once: their memory stays.
     pub fn new(sockets: &mut SocketSet) -> Self {
         let buffer = |n| SocketBuffer::new(vec![0u8; n].leak());
-        Self { all: core::array::from_fn(|_| sockets.add(Socket::new(buffer(RECEIVE), buffer(SEND)))), next: 0 }
+        Self { all: core::array::from_fn(|_| sockets.add(Socket::new(buffer(RECEIVE), buffer(SEND)))), next: 0, turn: false }
     }
 
     /// One of them in every turn of the main loop: a key exchange takes a millisecond, and several could come at once.
     pub fn poll(&mut self, sockets: &mut SocketSet, remote: &mut Remote, door: &Door) {
-        self.next = (self.next + 1) % LINES;
-        remote.wire(self.next, &mut Net(sockets.get_mut(self.all[self.next])), door, &time::micros);
+        self.turn = !self.turn;
+        let mut all = (1..=LINES).map(|n| (self.next + n) % LINES);
+        let has_sent = |i: &usize| sockets.get::<Socket>(self.all[*i]).can_recv();
+        let i = all.clone().find(has_sent).filter(|_| self.turn).or(all.next()).unwrap_or(0);
+        if !self.turn {
+            self.next = i;
+        }
+        remote.wire(i, &mut Net(sockets.get_mut(self.all[i])), door, &time::micros);
     }
 }
 
