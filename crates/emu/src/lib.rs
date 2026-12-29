@@ -24,6 +24,10 @@
 //! 4. A game for it in `samples` of `crates/emu-check`, a free one. `cargo test -p luneo-beam-emu-check --test every` then looks at
 //!    all that is promised here, and says how long a picture takes.
 //!
+//! If it has disk drives, two things more, and they are heard: `DRIVE_SOUND` in the list of its options, and [`Machine::drives_did`], a line for each
+//! drive with its motor and the place of its head. Whoever knows when the head moved says that, too; a new kind of drive is a table of numbers
+//! in `drives/kinds.rs`. The rest is done here for all of them: sound, loudness, silence after a state was loaded.
+//!
 //! On the Pi a guest sees only its own memory, constants and what it is told: nothing here may have a `static` that changes.
 //!
 //! An app of Beam's own is a system like the others, with `app` in its entry: it is stopped, kept, taken back and ended in the same way. What
@@ -43,6 +47,7 @@ mod amiga;
 pub mod answer;
 mod c64;
 mod crew;
+pub mod drives;
 mod input;
 mod inside;
 mod player;
@@ -187,6 +192,12 @@ pub trait Machine: Send {
         None
     }
 
+    /// What its drives did in the last picture: their noise is made of it ([`drives`]). Only asked while somebody wants to hear it. Nothing in a
+    /// machine without drives.
+    fn drives_did(&mut self, doings: &mut drives::Doings) {
+        let _ = doings;
+    }
+
     /// The machine as a folder.
     fn inside(&mut self) -> &mut dyn Inside;
 
@@ -287,11 +298,13 @@ pub fn blank_disk(system: System, name: Option<&str>) -> Option<Vec<u8>> {
 pub struct Emulator {
     system: System,
     machine: Box<dyn Machine>,
+    /// Of its drives. Outside of the machine, so that nothing in it depends on whether it is heard.
+    noise: drives::Mixer,
 }
 
 impl Clone for Emulator {
     fn clone(&self) -> Self {
-        Self { system: self.system, machine: self.machine.copy() }
+        Self { system: self.system, machine: self.machine.copy(), noise: self.noise.clone() }
     }
 }
 
@@ -312,13 +325,46 @@ impl Emulator {
         if !missing.is_empty() {
             return Err(Error::Roms(missing));
         }
-        let mut emulator = Emulator { system, machine: (core(system).load)(game, roms, changes)? };
+        let mut emulator = Emulator { system, machine: (core(system).load)(game, roms, changes)?, noise: drives::Mixer::default() };
+        emulator.set_drive_sound(system.drive_sound().map_or(0, |i| game.option(system, i)));
         emulator.set_sound_rate(sound_rate);
         Ok(emulator)
     }
 
     pub fn system(&self) -> System {
         self.system
+    }
+
+    /// How loud the drives are, one of the values of the option [`luneo_beam_systems::DRIVE_SOUND`]. At once.
+    pub fn set_drive_sound(&mut self, value: usize) {
+        self.noise.set_level(value);
+    }
+
+    // The machine's own, and the noise of its drives with it.
+
+    /// See [`Machine::run_frame`].
+    pub fn run_frame(&mut self, input: &Input, sound: &mut Vec<[i16; 2]>) {
+        self.run_frame_with(input, sound, &Alone);
+    }
+
+    /// See [`Machine::run_frame_with`].
+    pub fn run_frame_with(&mut self, input: &Input, sound: &mut Vec<[i16; 2]>, crew: &dyn Crew) {
+        let before = sound.len();
+        self.machine.run_frame_with(input, sound, crew);
+        self.noise.add(&mut *self.machine, &mut sound[before..]);
+    }
+
+    /// See [`Machine::set_sound_rate`].
+    pub fn set_sound_rate(&mut self, rate: u32) {
+        self.machine.set_sound_rate(rate);
+        self.noise.set_rate(rate);
+    }
+
+    /// See [`Machine::load_state`].
+    pub fn load_state(&mut self, state: &[u8]) -> Result<(), Error> {
+        self.machine.load_state(state)?;
+        self.noise.forget();
+        Ok(())
     }
 
     /// The changes on disk in a state, for [`Emulator::load`]: they outlive a state that can't be loaded any more.
