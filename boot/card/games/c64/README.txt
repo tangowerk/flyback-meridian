@@ -6,4 +6,4 @@ Games for the Commodore 64 go here: D64, PRG and CRT files.
   "Name_s1.d64" and "Name_s2.d64".
 - Packed files (ZIP, GZ) are not read: unpack them first.
 
-On the TV set: press OK with the menu closed, or choose Games in the menu.
+On the TV set: choose Games in the menu, or type "run" and the name.
