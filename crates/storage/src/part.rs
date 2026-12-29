@@ -1,0 +1,82 @@
+//! One volume of a medium, as a card with one partition: `luneo_beam_files::Files` can't reach anything else.
+
+use crate::{Disk, Error};
+use alloc::rc::Rc;
+use embedded_sdmmc::{Block, BlockCount, BlockDevice, BlockIdx};
+use luneo_beam_files::Device;
+
+#[derive(Clone)]
+pub struct Part {
+    disk: Rc<Disk>,
+    from: u64,
+    len: u32,
+    writable: bool,
+}
+
+impl Part {
+    pub(crate) fn new(disk: Rc<Disk>, from: u64, len: u32, writable: bool) -> Self {
+        Self { disk, from, len, writable }
+    }
+
+    pub fn disk(&self) -> &Rc<Disk> {
+        &self.disk
+    }
+
+    /// Where a block is on the medium. The first one is made up here.
+    fn place(&self, at: BlockIdx) -> Option<u64> {
+        at.0.checked_sub(1).filter(|i| *i < self.len).map(|i| self.from + i as u64)
+    }
+}
+
+impl BlockDevice for Part {
+    type Error = Error;
+
+    fn read(&self, blocks: &mut [Block], start: BlockIdx) -> Result<(), Error> {
+        for (block, index) in blocks.iter_mut().zip(start.0..) {
+            if index == 0 {
+                block.contents = [0; 512];
+                block.contents[450] = 0x0C;
+                block.contents[454..458].copy_from_slice(&1u32.to_le_bytes());
+                block.contents[458..462].copy_from_slice(&self.len.to_le_bytes());
+                block.contents[510..].copy_from_slice(&[0x55, 0xAA]);
+                continue;
+            }
+            let at = self.place(BlockIdx(index)).ok_or(Error::Read)?;
+            if !self.disk.read(at, &mut block.contents)? {
+                return Err(Error::Read);
+            }
+        }
+        Ok(())
+    }
+
+    fn write(&self, blocks: &[Block], start: BlockIdx) -> Result<(), Error> {
+        if !self.writable {
+            return Err(Error::Protected);
+        }
+        for (block, index) in blocks.iter().zip(start.0..) {
+            self.disk.write(self.place(BlockIdx(index)).ok_or(Error::Write)?, &block.contents)?;
+        }
+        Ok(())
+    }
+
+    fn num_blocks(&self) -> Result<BlockCount, Error> {
+        Ok(BlockCount(self.len.saturating_add(1)))
+    }
+}
+
+impl Device for Part {
+    fn stored(&self) -> Result<bool, Error> {
+        self.disk.has_room()
+    }
+
+    fn ready(&self, at: BlockIdx) -> Result<bool, Error> {
+        if at.0 == 0 {
+            return self.disk.why_dead().map_or(Ok(true), Err);
+        }
+        self.disk.is_there(self.place(at).ok_or(Error::Read)?)
+    }
+
+    fn barrier(&self) {
+        self.disk.barrier();
+    }
+}

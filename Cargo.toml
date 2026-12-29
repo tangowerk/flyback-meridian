@@ -3,7 +3,7 @@ resolver = "3"
 members = [
     "crates/a500", "crates/beam", "crates/control",
     "crates/badline-core", "crates/emu", "crates/emu-check", "crates/files", "crates/games", "crates/gpu", "crates/intro", "crates/mcp", "crates/menu", "crates/net", "crates/pictures", "crates/proto", "crates/remote", "crates/ringlet",
-    "crates/saves", "crates/shell", "crates/systems", "crates/term", "crates/tty",
+    "crates/saves", "crates/shell", "crates/storage", "crates/systems", "crates/term", "crates/tty",
     "crates/tool", "crates/tune", "crates/update", "crates/usb",
 ]
 # Only builds for aarch64-unknown-none, with a profile of its own (scripts/build.sh).
@@ -45,4 +45,8 @@ overflow-checks = false
 
 # Its tests play hundreds of games.
 [profile.dev.package.luneo-beam-ringlet]
+opt-level = 2
+
+# Its tests look at whole sticks after every command.
+[profile.dev.package.luneo-beam-storage]
 opt-level = 2
