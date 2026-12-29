@@ -1628,7 +1628,7 @@ def apps(qmp_path, wait, port):
     press("@0.3", "o")
     comes("Deep")
     # While it is frozen under the menu: another one, and that takes its place.
-    press("m", "@0.4", "uuu", "o")
+    press("m", "@0.4", "uuuu", "o")
     assert wait("folder /music/Old: 1 for ", 2), "not where the song is"
     press("@0.3", "b")
     assert wait("folder /music: 4 for ", 3), "not one up"
@@ -1636,7 +1636,7 @@ def apps(qmp_path, wait, port):
     comes("Amber")
     assert wait("Deep makes way"), "two players"
     # An app without a file beside it, by the main menu. Of the apps the one in front is marked.
-    press("m", "@0.4", "uu", "o", "@0.3", "uu", "o", "@0.3", "u", "o")
+    press("m", "@0.4", "uuu", "o", "@0.3", "uu", "o", "@0.3", "u", "o")
     comes("Ringlet")
     ask("opened|", 'Ok("3 /open/Ringlet front picture | 2 /open/Amber picture")')
     # The song that is on goes on, at its place; the page of the player knows where it is.
@@ -1646,7 +1646,7 @@ def apps(qmp_path, wait, port):
     comes("Amber")
     assert wait("Amber goes on"), "from the beginning"
     # Pictures.
-    press("m", "@0.4", "uu", "o", "@0.3", "uu", "o", "@0.3", "d", "o")
+    press("m", "@0.4", "uuu", "o", "@0.3", "uu", "o", "@0.3", "d", "o")
     assert wait("folder /pictures: 2 for "), "the pictures aren't read"
     press("@0.3", "d", "o")
     comes("sea")
