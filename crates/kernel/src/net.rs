@@ -16,7 +16,8 @@ use smoltcp::wire::{DhcpOption, EthernetAddress, IpAddress, IpCidr, Ipv4Address}
 static TCP_RX: Global<[u8; 65535]> = Global::new([0; 65535]);
 static TCP_TX: Global<[u8; 4096]> = Global::new([0; 4096]);
 
-const HOST_NAME: DhcpOption = DhcpOption { kind: 12, data: status::NAME.as_bytes() };
+/// Option of DHCP for the name.
+const HOST_NAME: u8 = 12;
 const LINK_CHECK_US: u64 = 250_000;
 /// A sender that is silent for this long gets no more vsync reports.
 const SENDER_TIMEOUT_US: u64 = 1_000_000;
@@ -67,7 +68,9 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
     );
     date_socket.bind(date::PORT).expect("a valid port");
     let mut asking = date::Asking::default();
-    let options = [HOST_NAME];
+    let name = card::name(boot.origin == restart::Origin::Trial).unwrap_or_else(|| status::NAME.into());
+    println!("called {name}");
+    let options = [DhcpOption { kind: HOST_NAME, data: name.as_bytes() }];
     let mut dhcp = dhcpv4::Socket::new();
     dhcp.set_outgoing_options(&options);
     // A switch may drop the first request right after the link came up, and the default is to wait 10 s.

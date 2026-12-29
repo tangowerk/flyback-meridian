@@ -285,6 +285,11 @@ pub fn receive(trial: bool) -> bool {
     with_card(|root| Ok(config::receive(Config::read(root, if trial { TRIAL } else { CONFIG })?.text()))).unwrap_or(false)
 }
 
+/// The name in the network that config.txt gives, if it does.
+pub fn name(trial: bool) -> Option<String> {
+    with_card(|root| Ok(config::name(Config::read(root, if trial { TRIAL } else { CONFIG })?.text()).map(String::from))).ok().flatten()
+}
+
 /// The build that always starts.
 pub fn build() -> Result<u64, Error> {
     with_card(|root| Ok(config::build(Config::read(root, CONFIG)?.text())))

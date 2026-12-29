@@ -46,6 +46,7 @@ retro games. The emulators on the Pi itself are a C64 and an Amiga 500; more are
    with the Raspberry Pi Imager ("Use custom") or `dd`. This deletes everything on the card.
 2. The image starts with 480p over HDMI, on the port next to USB-C. **For SCART** open `config.txt` on the card and change the line
    `# start 480p60` to `# start 576i50` (PAL) or `# start 480i60` (NTSC). It is a comment for the Raspberry Pi and a setting for luneo-beam.
+   Two of them in one network need different names: a line `# name beam-2` makes it one (else it is `luneo-beam`).
    If it is to be nothing but a screen for a PC, add a line `# receive`: then pictures from the network are shown without anybody asking for them.
 3. Put the card in, connect the network, switch on. The start screen stays until a key is pressed; then the device tells how it is, with its address, and then there is a shell.
 4. In luneo, enter it in `~/.config/luneo/luneo.toml`; it appears as a monitor:
