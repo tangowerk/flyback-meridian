@@ -31,6 +31,7 @@
 
 extern crate alloc;
 
+mod amiga;
 mod c64;
 mod crew;
 mod input;
@@ -192,6 +193,7 @@ struct Core {
 fn core(system: System) -> Core {
     match system {
         System::C64 => Core { load: |game, roms, changes| Ok(Box::new(c64::C64::load(game, roms, changes)?)), changes_in: c64::changes_in },
+        System::Amiga => Core { load: |game, roms, _| Ok(Box::new(amiga::Amiga::load(game, roms)?)), changes_in: |_| None },
         #[cfg(feature = "probe")]
         System::Probe => Core { load: |game, _, _| Ok(Box::new(probe::Probe::load(game)?)), changes_in: |_| None },
     }

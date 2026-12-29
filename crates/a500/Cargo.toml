@@ -1,0 +1,8 @@
+[package]
+name = "luneo-beam-a500"
+description = "Amiga 500 whose processor and chips share the bus clock by clock, without the standard library"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false

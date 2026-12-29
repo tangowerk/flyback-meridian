@@ -75,18 +75,18 @@ pub(crate) struct Value<C: 'static> {
     most: u16,
     /// An address, as people write it.
     hex: bool,
-    get: fn(&C) -> u16,
+    get: fn(&C) -> u32,
     /// `None`: only to look at.
     set: Option<fn(&mut C, u16)>,
 }
 
 impl<C> Value<C> {
-    pub const fn new(name: &'static str, most: u16, get: fn(&C) -> u16, set: fn(&mut C, u16)) -> Self {
+    pub const fn new(name: &'static str, most: u16, get: fn(&C) -> u32, set: fn(&mut C, u16)) -> Self {
         Self { name, most, hex: false, get, set: Some(set) }
     }
 
     /// Only to look at.
-    pub const fn fixed(name: &'static str, get: fn(&C) -> u16) -> Self {
+    pub const fn fixed(name: &'static str, get: fn(&C) -> u32) -> Self {
         Self { name, most: u16::MAX, hex: false, get, set: None }
     }
 

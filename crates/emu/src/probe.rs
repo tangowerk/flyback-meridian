@@ -275,10 +275,10 @@ impl Values for Probe {
         "video",
         &[
             Value::fixed("lines", |c| if c.small { 224 } else { 240 }),
-            Value::fixed("mouse", |c| c.mouse as u16),
+            Value::fixed("mouse", |c| c.mouse.into()),
             Value::new("red", 255, |c| c.colour[0].into(), |c, v| c.colour[0] = v as u8),
-            Value::new("small", 1, |c| c.small as u16, |c, v| c.small = v != 0),
-            Value::new("x", WIDTH as u16 - SPRITE, |c| c.x, |c, v| c.x = v),
+            Value::new("small", 1, |c| c.small.into(), |c, v| c.small = v != 0),
+            Value::new("x", WIDTH as u16 - SPRITE, |c| c.x.into(), |c, v| c.x = v),
         ],
     )];
     const MEMORY: usize = MEMORY;

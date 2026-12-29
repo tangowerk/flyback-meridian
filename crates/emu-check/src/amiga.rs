@@ -1,0 +1,314 @@
+//! A boot ROM and two disks of our own, since Commodore's Kickstart isn't free. The ROM reads the first track of the disk as a
+//! Kickstart does, starts what is on it, and can do nothing else. The program shows whatever the ports and the keyboard say.
+//!
+//! There is no assembler for the 68000 where this is built, so the instructions are written as their words, with their names beside.
+
+use alloc::{vec, vec::Vec};
+
+use luneo_beam_a500::DISK_SIZE;
+
+const ROM_SIZE: usize = 0x4_0000;
+const ROM: u32 = 0xFC_0000;
+/// Where the raw track goes, the sectors, and the picture.
+const RAW: u32 = 0x1_0000;
+const SECTORS: u32 = 0x2_0000;
+const PLANES: u32 = 0x3_0000;
+/// Bytes of a plane.
+const PLANE: u32 = 40 * 256;
+/// The code begins behind the head of the first block.
+const HEAD: usize = 12;
+
+const PORT_A: u32 = 0xBF_E001;
+const DRIVE: u32 = 0xBF_D100;
+const KEY: u32 = 0xBF_EC01;
+const KEY_CONTROL: u32 = 0xBF_EE01;
+const KEY_FLAGS: u32 = 0xBF_ED01;
+
+const BRA: u16 = 0x6000;
+const BNE: u16 = 0x6600;
+const BEQ: u16 = 0x6700;
+
+enum Part {
+    Relative,
+    Long,
+    High,
+    Low,
+}
+
+/// Words, and places in them that have names.
+struct Code {
+    base: u32,
+    words: Vec<u16>,
+    marks: Vec<(&'static str, u32)>,
+    open: Vec<(usize, &'static str, Part)>,
+}
+
+impl Code {
+    fn new(base: u32) -> Self {
+        Self { base, words: Vec::new(), marks: Vec::new(), open: Vec::new() }
+    }
+
+    fn here(&self) -> u32 {
+        self.base + 2 * self.words.len() as u32
+    }
+
+    fn mark(&mut self, name: &'static str) {
+        self.marks.push((name, self.here()));
+    }
+
+    fn w(&mut self, words: &[u16]) {
+        self.words.extend(words);
+    }
+
+    fn at(&mut self, address: u32) {
+        self.w(&[(address >> 16) as u16, address as u16]);
+    }
+
+    /// The address of a mark, or a half of it.
+    fn of(&mut self, name: &'static str, part: Part) {
+        self.open.push((self.words.len(), name, part));
+        self.w(&[0, 0][..if matches!(self.open.last(), Some((.., Part::Long))) { 2 } else { 1 }]);
+    }
+
+    fn branch(&mut self, op: u16, to: &'static str) {
+        self.w(&[op]);
+        self.of(to, Part::Relative);
+    }
+
+    /// dbra dn,to
+    fn repeat(&mut self, n: u16, to: &'static str) {
+        self.branch(0x51C8 | n, to);
+    }
+
+    /// move.w #value,register(a5)
+    fn set(&mut self, register: u16, value: u16) {
+        self.w(&[0x3B7C, value, register]);
+    }
+
+    /// move.b #value,address
+    fn byte(&mut self, address: u32, value: u8) {
+        self.w(&[0x13FC, value.into()]);
+        self.at(address);
+    }
+
+    /// btst #bit,address: BNE goes if it is set.
+    fn test(&mut self, address: u32, bit: u16) {
+        self.w(&[0x0839, bit]);
+        self.at(address);
+    }
+
+    /// lea address,an
+    fn lea(&mut self, n: u16, address: u32) {
+        self.w(&[0x41F9 | n << 9]);
+        self.at(address);
+    }
+
+    fn bytes(mut self) -> Vec<u8> {
+        for (i, name, part) in core::mem::take(&mut self.open) {
+            let to = self.marks.iter().find(|m| m.0 == name).unwrap_or_else(|| panic!("no mark {name}")).1;
+            match part {
+                Part::Relative => self.words[i] = (to.wrapping_sub(self.base + 2 * i as u32)) as u16,
+                Part::Long => (self.words[i], self.words[i + 1]) = ((to >> 16) as u16, to as u16),
+                Part::High => self.words[i] = (to >> 16) as u16,
+                Part::Low => self.words[i] = to as u16,
+            }
+        }
+        self.words.iter().flat_map(|w| w.to_be_bytes()).collect()
+    }
+}
+
+/// Two long words of MFM at (a0) and in d1's place become one in d0: `second` is the instruction that reads d1.
+fn decode(c: &mut Code, second: u16) {
+    c.w(&[0x2018, second]); // move.l (a0)+,d0 ; move.l (an)+,d1
+    c.w(&[0x0280, 0x5555, 0x5555, 0x0281, 0x5555, 0x5555]); // andi.l #$55555555,d0 and d1
+    c.w(&[0xD080, 0x8081]); // add.l d0,d0 ; or.l d1,d0
+}
+
+pub fn rom() -> Vec<u8> {
+    let mut c = Code::new(ROM);
+    c.at(0x4_0000); // stack
+    c.at(ROM + 8);
+    c.lea(5, 0xDF_F000);
+    // No interrupts, no DMA, and the memory in the place of the ROM.
+    [0x09A, 0x09C, 0x096].into_iter().for_each(|r| c.set(r, 0x7FFF));
+    c.byte(0xBF_E201, 3);
+    c.byte(PORT_A, 2);
+    c.set(0x180, 0x888);
+    // The motor follows when the drive is selected.
+    [(0xBF_D300, 0xFF), (DRIVE, 0x7F), (DRIVE, 0x77)].into_iter().for_each(|(at, value)| c.byte(at, value));
+    c.mark("ready");
+    c.test(PORT_A, 5);
+    c.branch(BNE, "ready");
+    c.mark("home");
+    c.test(PORT_A, 4);
+    c.branch(BEQ, "track");
+    c.byte(DRIVE, 0x76);
+    c.byte(DRIVE, 0x77);
+    c.w(&[0x3E3C, 3000]); // move.w #3000,d7
+    c.mark("slowly");
+    c.repeat(7, "slowly");
+    c.branch(BRA, "home");
+
+    c.mark("track");
+    c.set(0x07E, 0x4489);
+    c.set(0x09E, 0x7FFF);
+    c.set(0x09E, 0x8500);
+    c.w(&[0x2B7C]); // move.l #RAW,DSKPT(a5)
+    c.at(RAW);
+    c.w(&[0x020]);
+    c.set(0x096, 0x8210);
+    c.set(0x09C, 0x0002);
+    [0x4000, 0x9900, 0x9900].into_iter().for_each(|v| c.set(0x024, v));
+    c.mark("reads");
+    c.w(&[0x082D, 1, 0x01F]); // btst #1,INTREQR+1(a5)
+    c.branch(BEQ, "reads");
+    c.set(0x024, 0x4000);
+    c.lea(0, RAW);
+    c.w(&[0x7E0A]); // moveq #10,d7
+    c.mark("sector");
+    c.w(&[0x0C58, 0x4489]); // cmpi.w #$4489,(a0)+
+    c.branch(BNE, "sector");
+    c.w(&[0x0C50, 0x4489]); // cmpi.w #$4489,(a0)
+    c.branch(BEQ, "sector");
+    decode(&mut c, 0x2218); // d0: $FF, track, sector, how many until the gap
+    c.w(&[0x0240, 0xFF00, 0xD040]); // andi.w #$FF00,d0 ; add.w d0,d0
+    c.lea(1, SECTORS);
+    c.w(&[0xD2C0]); // adda.w d0,a1
+    c.w(&[0x41E8, 48, 0x45E8, 512]); // lea 48(a0),a0 ; lea 512(a0),a2
+    c.w(&[0x7C7F]); // moveq #127,d6
+    c.mark("long");
+    decode(&mut c, 0x221A);
+    c.w(&[0x22C0]); // move.l d0,(a1)+
+    c.repeat(6, "long");
+    c.w(&[0x204A]); // movea.l a2,a0
+    c.repeat(7, "sector");
+    // Motor off.
+    [0xFF, 0xF7, 0xFF].into_iter().for_each(|v| c.byte(DRIVE, v));
+    c.w(&[0x0CB9, 0x444F, 0x5300]); // cmpi.l #"DOS",SECTORS
+    c.at(SECTORS);
+    c.branch(BNE, "bad");
+    c.w(&[0x4EF9]); // jmp
+    c.at(SECTORS + HEAD as u32);
+    c.mark("bad");
+    c.set(0x180, 0xF00);
+    c.mark("end");
+    c.branch(BRA, "end");
+    let mut rom = c.bytes();
+    rom.resize(ROM_SIZE, 0xFF);
+    rom
+}
+
+/// A disk that starts by itself. `heavy`: all chips have as much to do as there is time for.
+pub fn disk(heavy: bool) -> Vec<u8> {
+    let mut c = Code::new(SECTORS + HEAD as u32);
+    let planes = if heavy { 6 } else { 5 };
+    c.lea(0, PLANES);
+    c.w(&[0x3E3C, (planes * PLANE / 2 - 1) as u16]); // move.w #words,d7
+    c.mark("fill");
+    c.w(&[0x3007, 0xC0C7, 0x30C0]); // move.w d7,d0 ; mulu d7,d0 ; move.w d0,(a0)+
+    c.repeat(7, "fill");
+    c.w(&[0x2B7C]); // move.l #copper,COP1LC(a5)
+    c.of("copper", Part::Long);
+    c.w(&[0x080]);
+    c.set(0x088, 0);
+    let voices = if heavy { 4 } else { 2 };
+    for voice in (0..voices).map(|v| 0x0A0 + 0x10 * v) {
+        c.w(&[0x2B7C]); // move.l #sample,AUDxLC(a5)
+        c.of("sample", Part::Long);
+        c.w(&[voice]);
+        c.set(voice + 4, 8);
+        c.set(voice + 6, 300);
+        c.set(voice + 8, 40);
+    }
+    c.set(0x096, if heavy { 0x83EF } else { 0x83A3 });
+    c.w(&[0x7800, 0x7A00]); // moveq #0,d4 ; moveq #0,d5
+
+    c.mark("picture");
+    if heavy {
+        // Something for the processor, until the picture is over.
+        c.w(&[0xCEC5, 0xDE45, 0x33C7]); // mulu d5,d7 ; add.w d5,d7 ; move.w d7,address
+        c.at(SECTORS - 2);
+    }
+    c.w(&[0x082D, 5, 0x01F]); // btst #5,INTREQR+1(a5)
+    c.branch(BEQ, "picture");
+    c.set(0x09C, 0x0020);
+    c.test(KEY_FLAGS, 3);
+    c.branch(BEQ, "no key");
+    c.w(&[0x1839]); // move.b KEY,d4
+    c.at(KEY);
+    c.w(&[0x08F9, 6]); // bset #6,KEY_CONTROL
+    c.at(KEY_CONTROL);
+    c.w(&[0x7C64]); // moveq #100,d6
+    c.mark("heard");
+    c.repeat(6, "heard");
+    c.w(&[0x08B9, 6]); // bclr #6,KEY_CONTROL
+    c.at(KEY_CONTROL);
+    c.mark("no key");
+    // d0 mouse, d1 joystick, d2 and d3 buttons, d4 the last key, d5 pictures: all of them as dots.
+    c.w(&[0x302D, 0x00A, 0x322D, 0x00C, 0x1439]); // move.w JOY0DAT(a5),d0 ; move.w JOY1DAT(a5),d1 ; move.b PORT_A,d2
+    c.at(PORT_A);
+    c.w(&[0x362D, 0x016, 0x5245]); // move.w POTGOR(a5),d3 ; addq.w #1,d5
+    c.lea(0, PLANES + 40 * 100);
+    c.w(&[0x30C0, 0x30C1, 0x30C2, 0x30C3, 0x30C4, 0x30C5]); // move.w d0,(a0)+ ... d5
+    c.w(&[0x3C04, 0xB146, 0xB346, 0x3B46, 0x182]); // move.w d4,d6 ; eor.w d0,d6 ; eor.w d1,d6 ; move.w d6,COLOR01(a5)
+    c.w(&[0x13C0]); // move.b d0,sprite+1
+    c.of("place", Part::Long);
+    c.w(&[0x3C01, 0x0246, 0x1FF, 0x0646, 0x100, 0x3B46, 0x0A6]); // move.w d1,d6 ; andi.w #$1FF,d6 ; addi.w #$100,d6 ; move.w d6,AUD0PER(a5)
+    c.w(&[0x3C04, 0x0246, 0x0FF, 0x0646, 0x100, 0x3B46, 0x0B6]); // the same of d4 for AUD1PER
+    if heavy {
+        for i in 0..3 {
+            c.mark(["blit0", "blit1", "blit2"][i]);
+            c.w(&[0x082D, 6, 0x002]); // btst #6,DMACONR(a5)
+            c.branch(BNE, ["blit0", "blit1", "blit2"][i]);
+            c.set(0x040, 0x3FCA);
+            c.set(0x042, 0x3000);
+            [(0x044, 0xFFFF), (0x046, 0xFFFF), (0x060, 0), (0x062, 0), (0x064, 0), (0x066, 0)].into_iter().for_each(|(r, v)| c.set(r, v));
+            for (register, plane) in [(0x050, 0), (0x04C, 1), (0x048, 2 + i as u32), (0x054, 2 + i as u32)] {
+                c.w(&[0x2B7C]); // move.l #plane,BLTxPT(a5)
+                c.at(PLANES + plane * PLANE + 40 * 110);
+                c.w(&[register]);
+            }
+            c.set(0x058, 140 << 6 | 20);
+        }
+    }
+    c.branch(BRA, "picture");
+
+    c.mark("sample");
+    c.w(&[0x0030, 0x5A6F, 0x7F6F, 0x5A30, 0x00D0, 0xA691, 0x8191, 0xA6D0]);
+    c.mark("sprite");
+    c.w(&[0x60]);
+    // Its horizontal place is the lower byte.
+    c.marks.push(("place", c.here() - 1));
+    c.w(&[0x7000]);
+    (0..16u16).for_each(|i| c.w(&[0xFFFF >> i, 0x8001 | 0x0180 << (i / 4)]));
+    c.mark("none");
+    c.w(&[0, 0]);
+    c.mark("copper");
+    for (register, value) in [(0x08E, 0x2C81), (0x090, 0x2CC1), (0x092, 0x38), (0x094, 0xD0), (0x102, 0), (0x104, 0x24), (0x108, 0), (0x10A, 0)] {
+        c.w(&[register, value]);
+    }
+    c.w(&[0x100, if heavy { 0x6A00 } else { 0x5200 }]);
+    for i in 0..planes {
+        let (register, at) = (0x0E0 + 4 * i as u16, PLANES + i * PLANE);
+        c.w(&[register, (at >> 16) as u16, register + 2, at as u16]);
+    }
+    for i in 0..8 {
+        let name = if i == 0 || heavy { "sprite" } else { "none" };
+        c.w(&[0x120 + 4 * i]);
+        c.of(name, Part::High);
+        c.w(&[0x122 + 4 * i]);
+        c.of(name, Part::Low);
+    }
+    // Colour 1 is the program's.
+    (0..32).filter(|i| *i != 1).for_each(|i| c.w(&[0x180 + 2 * i, (i * 0x123) & 0xFFF]));
+    for line in 0..if heavy { 100 } else { 20 } {
+        c.w(&[(0x30 + 2 * line) << 8 | 1, 0xFFFE, 0x180, (line * 0x31) & 0xFFF, 0x1A2, (line * 0x17) & 0xFFF]);
+    }
+    c.w(&[0xFFFF, 0xFFFE]);
+    let code = c.bytes();
+    assert!(HEAD + code.len() <= 11 * 512, "more than a track: {}", code.len());
+    let mut disk = vec![0; DISK_SIZE];
+    disk[..4].copy_from_slice(b"DOS\0");
+    disk[HEAD..][..code.len()].copy_from_slice(&code);
+    disk
+}

@@ -1,0 +1,194 @@
+//! The whole machine as bytes and back. Every struct names its fields once, in `kept!`, for both ways: one that is forgotten doesn't
+//! compile. Without a sum and a version: whoever keeps states adds these.
+
+use alloc::vec::Vec;
+
+use crate::Amiga;
+use crate::board::{Board, CLOCKS, Change, LINES, Taken};
+use crate::cpu::{Cpu, Flags};
+
+enum Way<'a> {
+    Out(Vec<u8>),
+    In(&'a [u8]),
+}
+
+pub(crate) struct Keeper<'a> {
+    way: Way<'a>,
+    /// There was too little, or something that can't be.
+    bad: bool,
+}
+
+impl Keeper<'_> {
+    fn bytes<const N: usize>(&mut self, bytes: &mut [u8; N]) {
+        match &mut self.way {
+            Way::Out(out) => out.extend(*bytes),
+            Way::In(rest) => match rest.split_first_chunk::<N>() {
+                Some((now, more)) => (*bytes, *rest) = (*now, more),
+                None => self.bad = true,
+            },
+        }
+    }
+
+    pub(crate) fn refuse_if(&mut self, bad: bool) {
+        self.bad |= bad;
+    }
+}
+
+pub(crate) trait Keep {
+    fn keep(&mut self, k: &mut Keeper);
+}
+
+macro_rules! numbers {
+    ($($t:ty)*) => {$(
+        impl Keep for $t {
+            // Small rather than quick: hundreds of fields.
+            #[inline(never)]
+            fn keep(&mut self, k: &mut Keeper) {
+                let mut bytes = self.to_le_bytes();
+                k.bytes(&mut bytes);
+                *self = Self::from_le_bytes(bytes);
+            }
+        }
+    )*};
+}
+numbers!(u8 i16 u16 i32 u32 i64 u64 f32);
+
+impl Keep for usize {
+    fn keep(&mut self, k: &mut Keeper) {
+        let mut n = *self as u64;
+        n.keep(k);
+        *self = n as usize;
+    }
+}
+
+impl Keep for bool {
+    fn keep(&mut self, k: &mut Keeper) {
+        let mut n = *self as u8;
+        n.keep(k);
+        *self = n != 0;
+    }
+}
+
+impl<T: Keep, const N: usize> Keep for [T; N] {
+    fn keep(&mut self, k: &mut Keeper) {
+        self.iter_mut().for_each(|t| t.keep(k));
+    }
+}
+
+impl<T: Keep + Default> Keep for Option<T> {
+    fn keep(&mut self, k: &mut Keeper) {
+        let mut is = self.is_some();
+        is.keep(k);
+        if !is {
+            *self = None;
+        } else {
+            self.get_or_insert_default().keep(k);
+        }
+    }
+}
+
+impl<T: Keep + Default + Clone> Keep for Vec<T> {
+    fn keep(&mut self, k: &mut Keeper) {
+        let mut n = self.len();
+        n.keep(k);
+        // Nothing takes less than a byte.
+        if let Way::In(rest) = &k.way {
+            let bad = n > rest.len();
+            k.bad |= bad;
+            if bad {
+                return;
+            }
+            self.clear();
+            self.resize(n, T::default());
+        }
+        self.iter_mut().for_each(|t| t.keep(k));
+    }
+}
+
+/// The fields of a struct; behind `;` those that aren't kept.
+macro_rules! kept {
+    ($t:ty { $($field:ident)* $(; $($not:ident)*)? }) => {
+        impl $crate::state::Keep for $t {
+            fn keep(&mut self, k: &mut $crate::state::Keeper) {
+                let Self { $($field,)* $($($not: _,)*)? } = self;
+                $($crate::state::Keep::keep($field, k);)*
+            }
+        }
+    };
+}
+pub(crate) use kept;
+
+/// An enum without anything in it, in an order that never changes.
+macro_rules! kept_kinds {
+    ($t:ty { $($kind:ident)* }) => {
+        impl $crate::state::Keep for $t {
+            fn keep(&mut self, k: &mut $crate::state::Keeper) {
+                let all = [$(Self::$kind),*];
+                let mut n = all.iter().position(|s| s == self).unwrap_or(0) as u8;
+                $crate::state::Keep::keep(&mut n, k);
+                k.refuse_if(n as usize >= all.len());
+                *self = all.get(n as usize).copied().unwrap_or_default();
+            }
+        }
+    };
+}
+pub(crate) use kept_kinds;
+
+impl Keep for Taken {
+    fn keep(&mut self, k: &mut Keeper) {
+        let mut code = match *self {
+            Taken::Free => [0, 0],
+            Taken::Slot(n) => [1, n],
+            Taken::Copper => [2, 0],
+            Taken::Blitter => [3, 0],
+            Taken::Cpu => [4, 0],
+            Taken::Blocked => [5, 0],
+        };
+        code.keep(k);
+        *self = match code[0] {
+            0 => Taken::Free,
+            1 => Taken::Slot(code[1]),
+            2 => Taken::Copper,
+            3 => Taken::Blitter,
+            4 => Taken::Cpu,
+            _ => Taken::Blocked,
+        };
+    }
+}
+
+kept!(Flags { x n z v c });
+kept!(Change { at reg value });
+
+impl Keep for Board {
+    fn keep(&mut self, k: &mut Keeper) {
+        let size = self.memory.len();
+        self.keep_chips(k);
+        k.refuse_if(self.memory.len() != size || self.h > CLOCKS || self.v >= LINES || !self.lists_fit());
+    }
+}
+
+impl Amiga {
+    /// All but the ROM and the disks.
+    pub fn save(&self) -> Vec<u8> {
+        let mut k = Keeper { way: Way::Out(Vec::with_capacity(self.board.memory_size() + (64 << 10))), bad: false };
+        // It is read only here, but both ways are one.
+        let mut copy = self.clone();
+        copy.cpu.keep(&mut k);
+        copy.board.keep(&mut k);
+        let Way::Out(out) = k.way else { unreachable!() };
+        out
+    }
+
+    /// The same machine as it was then, with the ROM and the disks that are in this one. `None`: it isn't one, or of a machine with
+    /// another memory.
+    pub fn restored(&self, state: &[u8]) -> Option<Amiga> {
+        let mut k = Keeper { way: Way::In(state), bad: false };
+        let mut new = self.clone();
+        new.cpu.keep(&mut k);
+        new.board.keep(&mut k);
+        let whole = matches!(k.way, Way::In([]));
+        (whole && !k.bad).then_some(new)
+    }
+}
+
+const _: fn(&mut Cpu, &mut Keeper) = Cpu::keep;

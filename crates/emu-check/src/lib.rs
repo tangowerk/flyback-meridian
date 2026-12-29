@@ -7,6 +7,8 @@
 
 extern crate alloc;
 
+pub mod amiga;
+
 use alloc::{boxed::Box, vec, vec::Vec};
 
 use badline_core::c64::sid::SidModel;
@@ -62,7 +64,7 @@ fn letters() -> Vec<u8> {
 /// Our free ROMs under the names of the real ones.
 pub fn roms() -> Roms {
     let mut roms = Roms::default();
-    for (name, data) in [("basic.rom", &[0; 0x2000][..]), ("kernal.rom", KERNAL), ("chargen.rom", &letters()), ("dos1541.rom", DOS)] {
+    for (name, data) in [("basic.rom", &[0; 0x2000][..]), ("kernal.rom", KERNAL), ("chargen.rom", &letters()), ("dos1541.rom", DOS), ("kick13.rom", &amiga::rom())] {
         assert!(roms.add(name, data), "{name}");
     }
     roms
@@ -80,6 +82,7 @@ pub fn image(size: usize) -> Vec<u8> {
 pub fn samples(system: System) -> Vec<(&'static str, Vec<u8>)> {
     match system {
         System::C64 => vec![("probe.prg", PROBE.to_vec()), ("probe.d64", image(3000)), ("heavy.prg", HEAVY.to_vec())],
+        System::Amiga => vec![("probe.adf", amiga::disk(false)), ("heavy.adf", amiga::disk(true))],
         System::Probe => vec![("one.prb", b"PRB1\x40\x80\xc0\0".to_vec()), ("other.prb", b"PRB1\x20\x10\x80\0".to_vec())],
     }
 }
