@@ -111,7 +111,14 @@ fn main() {
                 None if what.starts_with("save/") || what.starts_with("load/") => {
                     if i == *from {
                         let (way, file) = what.split_at(4);
-                        if way == "save" { fs::write(&file[1..], e.save_state()).unwrap() } else { e.load_state(&fs::read(&file[1..]).unwrap()).unwrap() }
+                        if way == "save" {
+                            let begin = Instant::now();
+                            let state = e.save_state();
+                            let took = begin.elapsed();
+                            let changes = Emulator::changes_in(system, &state).map_or(0, <[u8]>::len);
+                            println!("a state of {} KB, {} KB of them for the disks, in {took:?}", state.len() >> 10, changes >> 10);
+                            fs::write(&file[1..], state).unwrap();
+                        } else { e.load_state(&fs::read(&file[1..]).unwrap()).unwrap() }
                     }
                 }
                 None if what.starts_with("shot/") => {

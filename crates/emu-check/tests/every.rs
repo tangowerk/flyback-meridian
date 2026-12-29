@@ -1,6 +1,6 @@
 //! What every system has to do, whatever it is. A new one gets here with its line in `samples`.
 
-use luneo_beam_emu::{Choice, Crew, Emulator, Error, Game, Input, Job, Mouse, Pad, Progress, System, sum};
+use luneo_beam_emu::{Choice, Crew, Emulator, Error, Game, Input, Job, Mouse, Pad, Progress, System, blank_disk, sum};
 use luneo_beam_emu_check::{roms, samples};
 use luneo_beam_home::{Answer, Fault, Kind};
 use std::task::Poll;
@@ -458,6 +458,19 @@ fn disks_can_be_changed() {
         }
     }
     assert!(tried > 1);
+}
+
+#[test]
+fn empty_disks_go_into_the_drive() {
+    for &system in System::ALL {
+        for name in [None, Some("Mine"), Some(""), Some("\u{1f4be}/:*\"\0 a name that is much too long for every system there is")] {
+            let Some(disk) = blank_disk(system, name) else { continue };
+            let ending = system.endings().iter().find(|e| e.disk).expect("a kind of disk").name;
+            let mut e = load(system, &format!("a.{ending}"), &disk);
+            play(&mut e, 0..50);
+        }
+    }
+    assert!(blank_disk(System::C64, None).is_some() && blank_disk(System::Amiga, None).is_some());
 }
 
 #[test]
