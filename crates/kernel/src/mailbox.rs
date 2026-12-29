@@ -75,7 +75,7 @@ pub fn call(m: &mut Message) -> Result<(), Error> {
     let called = unsafe { CALLED.get() };
     let address = &raw const *called as usize;
     let len = size_of::<Message>();
-    let request = address as u32 | BUS | PROPERTY_CHANNEL;
+    let request = bus(&CALLED);
     let deadline = time::micros() + PATIENCE_US;
     // It would be taken for the answer to this one, and the memory is still the firmware's.
     if OWED.load(Relaxed) {
@@ -97,6 +97,11 @@ pub fn call(m: &mut Message) -> Result<(), Error> {
     if m.0[1] == DONE { Ok(()) } else { Err(Error::Refused) }
 }
 
+/// What a message is sent as.
+fn bus(message: &'static Global<Message>) -> u32 {
+    &raw const *message as usize as u32 | BUS | PROPERTY_CHANNEL
+}
+
 fn wait_for(request: u32, deadline: u64) -> Result<(), Error> {
     loop {
         // SAFETY: mailbox registers.
@@ -108,6 +113,12 @@ fn wait_for(request: u32, deadline: u64) -> Result<(), Error> {
             return Ok(());
         }
     }
+}
+
+/// Before another kernel starts: the firmware may still have to answer somebody who gave up, and would write into the new one's memory. The last to
+/// use the mailbox. False: it doesn't answer.
+pub fn settle() -> bool {
+    !OWED.load(Relaxed) || wait_for(bus(&CALLED), time::micros() + PATIENCE_US).inspect(|_| OWED.store(false, Relaxed)).is_ok()
 }
 
 fn timeout(deadline: u64) -> Result<(), Error> {
