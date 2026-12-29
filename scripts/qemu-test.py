@@ -1650,7 +1650,10 @@ def apps(qmp_path, wait, port):
     assert wait("folder /pictures: 2 for "), "the pictures aren't read"
     press("@0.3", "d", "o")
     comes("sea")
-    ask("opened|", 'Ok("4 /open/sea front picture | 2 /open/Amber picture | 3 /open/Ringlet picture")')
+    # Its first picture comes a moment later.
+    end = time.monotonic() + 20
+    while not answered("opened|", 'Ok("4 /open/sea front picture | 2 /open/Amber picture | 3 /open/Ringlet picture")', 1):
+        assert time.monotonic() < end, "not all three are open"
     ask("end|", 'Ok("done")')
 
 
