@@ -513,6 +513,10 @@ name = "luneo-beam-a500"
 version = "0.1.0"
 
 [[package]]
+name = "luneo-beam-app"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-control"
 version = "0.1.0"
 
@@ -576,6 +580,7 @@ dependencies = [
  "embedded-sdmmc",
  "getrandom",
  "linked_list_allocator",
+ "luneo-beam-app",
  "luneo-beam-emu",
  "luneo-beam-files",
  "luneo-beam-games",

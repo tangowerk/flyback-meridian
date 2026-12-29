@@ -13,6 +13,10 @@ linked_list_allocator = "0.10.6"
 luneo-beam-app = { path = "../app" }
 luneo-beam-emu = { path = "../emu" }
 
+[features]
+# With the made-up system for tests, never for people.
+probe = ["luneo-beam-emu/probe"]
+
 [lib]
 test = false
 bench = false
@@ -20,6 +24,12 @@ doctest = false
 
 [[bin]]
 name = "ringlet"
+test = false
+bench = false
+
+[[bin]]
+name = "probe"
+required-features = ["probe"]
 test = false
 bench = false
 

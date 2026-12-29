@@ -260,6 +260,7 @@ or later and dtc.
 ```sh
 cargo test                  # on the host
 scripts/build.sh            # target/kernel8.img
+scripts/apps.sh             # target/apps: apps that are files of their own
 scripts/qemu-test.py        # boots it in QEMU: network, pictures, modes, menu, updates (no video signal there)
 scripts/smb_test.py         # storage in the network, with a Samba of its own that only this computer can reach
 scripts/emu-qemu-test.py    # the emulators on the Pi's processor in QEMU: the same picture, sound and memory as the originals
@@ -285,6 +286,7 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/usb`, `crates/update` | key reports, signed updates |
 | `crates/tool` | `beam-update` |
 | `crates/emu` | the emulators behind one interface; how to add one is in its `lib.rs` |
+| `crates/app`, `crates/apps` | an app as one file: what is in it and whether it can be loaded, and the programs themselves (`scripts/apps.sh`); a workspace of its own |
 | `crates/a500` | the Amiga 500: 68000, chips and drives on one bus, clock by clock |
 | `crates/tune`, `crates/pictures`, `crates/ringlet` | songs and pictures for the apps, and the game; the apps themselves are in `crates/emu` beside the emulators |
 | `crates/control`, `crates/mcp` | control from afar: the protocol, and `beam-mcp` for the PC |

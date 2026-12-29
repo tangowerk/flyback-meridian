@@ -20,6 +20,7 @@ use core::fmt::Write;
 use core::marker::PhantomData;
 use core::ptr::{addr_of, read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
+use luneo_beam_app::{App, BASE, ROOM};
 use luneo_beam_emu::{Alone, Crew, Job, answer::{Answer, Bytes}};
 use luneo_beam_menu::Text;
 
@@ -67,7 +68,7 @@ static LAST_WORDS: [LastWords; CORES] = [const { LastWords(UnsafeCell::new(Text:
 unsafe extern "C" {
     static second_start: u8;
     fn second_again() -> !;
-    fn enter_guest(told: *const u8, len: usize, work: Guest, stack: usize, who: usize);
+    fn enter_guest(told: *const u8, len: usize, work: Guest, stack: usize, who: usize) -> Left;
     static parking_start: u8;
     static parking_end: u8;
 }
@@ -354,10 +355,25 @@ pub fn wait_a_moment(us: u64) {
 /// The room that core 1 works for, or worked for last.
 static VISITED: AtomicUsize = AtomicUsize::new(0);
 
-/// Whether all of this lies in that room.
-pub fn is_visited(address: usize, len: usize) -> bool {
-    let start = heap::start(VISITED.load(Ordering::Relaxed));
-    address >= start && address.checked_add(len).is_some_and(|end| end <= start + heap::SIZE)
+/// Where this is in RAM if all of it lies in that room. An app from a file has other addresses for it.
+fn visited(address: usize, len: usize) -> Option<usize> {
+    let room = VISITED.load(Ordering::Relaxed);
+    let (start, base, size) = if heap::is_app(room) { (heap::start(room), BASE, ROOM) } else { (heap::start(room), heap::start(room), heap::SIZE) };
+    let from = address.checked_sub(base)?;
+    (from.checked_add(len)? <= size).then_some(start + from)
+}
+
+/// Where in an app's program its way in is, for each room; `heap::load` has put it there.
+static ENTRIES: [AtomicUsize; heap::APPS] = [const { AtomicUsize::new(0) }; heap::APPS];
+
+/// On core 1: this app has the room from here on.
+///
+/// # Safety
+/// As `heap::load`.
+pub unsafe fn move_in(room: usize, app: &App) {
+    ENTRIES[room - heap::GUESTS].store(BASE + app.parts.entry, Ordering::Relaxed);
+    // SAFETY: the caller's word.
+    unsafe { heap::load(room, app) };
 }
 
 /// What a guest does.
@@ -368,39 +384,54 @@ pub trait Work {
 
 /// Core 1 becomes the guest in this room for a while. `tell` puts what the guest is told on the tray (`heap::tell`); `take` is the kernel again
 /// and makes values of the bytes that it has answered. `None`: they make no sense, and the guest is ended. `crew`: cores 2 and 3 go there, too,
-/// and wait for jobs.
+/// and wait for jobs. An app from a file does what its program does, all alone.
 pub fn visit<W: Work, K>(room: usize, crew: bool, tell: impl FnOnce() -> &'static [u8], take: impl FnOnce(Bytes) -> Option<K>) -> K {
-    extern "C" fn guest<W: Work>(told: *const u8, len: usize) {
-        if let Some(sheet) = heap::sheet() {
+    extern "C" fn guest<W: Work>(told: *const u8, len: usize) -> Left {
+        heap::sheet().map_or(NO_ANSWER, |sheet| {
             // SAFETY: `visit` has put it on the tray, where it stays until this returns.
             W::work(unsafe { core::slice::from_raw_parts(told, len) }, sheet);
             #[cfg(feature = "probe")]
             crate::play::spoil(sheet);
-            heap::leave(sheet);
-        }
+            Left { at: sheet.as_ptr() as usize, len: sheet.len() }
+        })
     }
     let told = tell();
     if VISITED.swap(room, Ordering::Relaxed) != room {
         clear_stacks();
     }
-    let calls = &heap::Room::of(room).calls;
-    let helping = 2..2 + if crew { helpers() } else { 0 };
-    calls.begin(1 + helping.len());
-    helping.clone().for_each(|core| give(core, help));
-    enter(room, guest::<W>, told);
-    helping.clone().for_each(|core| calls.ring(core, OVER));
-    for core in helping {
-        while WORK[core].load(Ordering::Acquire) != IDLE {
-            core::hint::spin_loop();
+    let left = if heap::is_app(room) {
+        let entry = ENTRIES[room - heap::GUESTS].load(Ordering::Relaxed);
+        // SAFETY: a number for `enter`, which lets nobody but the guest go there: in the kernel's map there is nothing.
+        enter(room, unsafe { core::mem::transmute::<usize, Guest>(entry) }, told)
+    } else {
+        let calls = &heap::Room::of(room).calls;
+        let helping = 2..2 + if crew { helpers() } else { 0 };
+        calls.begin(1 + helping.len());
+        helping.clone().for_each(|core| give(core, help));
+        let left = enter(room, guest::<W>, told);
+        helping.clone().for_each(|core| calls.ring(core, OVER));
+        for core in helping {
+            while WORK[core].load(Ordering::Acquire) != IDLE {
+                core::hint::spin_loop();
+            }
         }
-    }
+        left
+    };
     heap::empty_tray();
     if TURN.compare_exchange(GUESTS, FETCHES, Ordering::AcqRel, Ordering::Acquire) == Err(STOPS) {
         loop {
             core::hint::spin_loop();
         }
     }
-    let Some(taken) = take(Bytes::new(heap::answer(room))) else { panic!("its answer makes no sense") };
+    let answer = match left.len {
+        0 => &[][..],
+        len => {
+            let Some(at) = visited(left.at, len) else { panic!("its answer isn't in its room") };
+            // SAFETY: RAM that is mapped here, any bytes will do, and nobody is at work there.
+            unsafe { core::slice::from_raw_parts(at as *const u8, len) }
+        }
+    };
+    let Some(taken) = take(Bytes::new(answer)) else { panic!("its answer makes no sense") };
     taken
 }
 
@@ -423,37 +454,48 @@ pub fn clear_stacks() {
 
 /// Cores 2 and 3 go to the guest that core 1 is with.
 fn help() {
-    extern "C" fn guest(_: *const u8, _: usize) {
+    extern "C" fn guest(_: *const u8, _: usize) -> Left {
         if let Some(calls) = calls() {
             calls.answer();
         }
+        NO_ANSWER
     }
     enter(VISITED.load(Ordering::Relaxed), guest, &[]);
 }
 
-type Guest = extern "C" fn(*const u8, usize);
+type Guest = extern "C" fn(*const u8, usize) -> Left;
+
+/// Where a guest says that its answer is: x0 and x1.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Left {
+    at: usize,
+    len: usize,
+}
+const NO_ANSWER: Left = Left { at: 0, len: 0 };
 
 /// Feature `unguarded`: guests have all the rights of the kernel, otherwise everything is the same. To compare.
 const GUARDED: bool = !cfg!(feature = "unguarded");
 
 /// Does `work` as the guest in this room.
-fn enter(room: usize, work: Guest, told: &[u8]) {
+fn enter(room: usize, work: Guest, told: &[u8]) -> Left {
     let me = current();
     let who = heap::start(room) | VISITING | me;
     if GUARDED {
         mmu::enter(Some(room));
         // SAFETY: from here on `work` can't do anything to the kernel. It returns at most once, or this core is stopped and begins anew.
-        unsafe { enter_guest(told.as_ptr(), told.len(), work, mmu::guest_stack(me).end, who) };
+        let left = unsafe { enter_guest(told.as_ptr(), told.len(), work, mmu::guest_stack(me).end, who) };
         mmu::enter(None);
-        return;
+        return left;
     }
     let set = |who: usize| {
         // SAFETY: only says who this core is.
         unsafe { asm!("msr tpidrro_el0, {}", in(reg) who, options(nostack, preserves_flags)) };
     };
     set(who);
-    work(told.as_ptr(), told.len());
+    let left = work(told.as_ptr(), told.len());
     set(me);
+    left
 }
 
 pub fn has_crashed(core: usize) -> bool {
@@ -722,16 +764,16 @@ pub fn guest_crashed(esr: u64, elr: u64, far: u64, a: usize, b: usize) -> ! {
             // By its map it may read that itself, and it isn't longer than what `crash` has.
             let end = a.saturating_add(b);
             let stack = mmu::guest_stack(current());
-            if b > 256 || !(a >= stack.start && end <= stack.end || is_visited(a, b)) {
-                crash(format_args!("its last words aren't its own"));
-            }
+            let at = if a >= stack.start && end <= stack.end { Some(a) } else { visited(a, b) };
+            let Some(at) = at.filter(|_| b <= 256) else { crash(format_args!("its last words aren't its own")) };
             // SAFETY: RAM that this core can read.
-            let words = unsafe { core::slice::from_raw_parts(a as *const u8, b) };
+            let words = unsafe { core::slice::from_raw_parts(at as *const u8, b) };
             crash(format_args!("{}", core::str::from_utf8(words).unwrap_or("?")))
         }
         SVC => crash(format_args!("asked the kernel for something that there isn't, {place}")),
         UNKNOWN | REGISTER => crash(format_args!("used an instruction that is only for the kernel, {place}")),
         NO_DATA if mmu::is_guest_guard(at) => crash(format_args!("out of stack, {place}")),
+        NO_DATA if esr & WRITES != 0 && (BASE..BASE + ROOM).contains(&at) => crash(format_args!("wrote to {at:#x} (its program or constants), {place}")),
         NO_DATA if esr & WRITES != 0 => crash(format_args!("wrote to {at:#x} ({}), which isn't its own, {place}", mmu::name(at))),
         NO_DATA => crash(format_args!("read from {at:#x} ({}), which isn't its own, {place}", mmu::name(at))),
         NO_CODE | ODD_CODE => crash(format_args!("jumped to {at:#x} ({}), which isn't code, {place}", mmu::name(at))),

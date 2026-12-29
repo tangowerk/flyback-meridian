@@ -95,6 +95,10 @@ impl Host for Here {
         self.clock.get()
     }
 
+    fn used(&self) -> usize {
+        7
+    }
+
     fn crew(&self) -> &dyn Crew {
         &Alone
     }

@@ -18,6 +18,8 @@ pub trait Host {
     /// One of its two pictures. `None`: not so large.
     fn canvas(&self, side: usize, pixels: usize) -> Option<&'static mut [u32]>;
     fn micros(&self) -> u64;
+    /// Bytes of memory that are in use.
+    fn used(&self) -> usize;
     /// Who helps with a picture.
     fn crew(&self) -> &dyn Crew;
 }
@@ -79,7 +81,7 @@ impl Desk {
             Ask::Picture { .. } => core::mem::take(&mut self.sound),
             _ => Vec::new(),
         };
-        let report = Report { done, video: machine.map(|m| m.video()), count: self.count, sound, wish: self.wish.take(), content: self.content, facts: machine.map(facts).unwrap_or_default() };
+        let report = Report { done, video: machine.map(|m| m.video()), count: self.count, sound, wish: self.wish.take(), content: self.content, facts: machine.map(facts).unwrap_or_default(), used: host.used() };
         report.put(out);
         self.sound = report.sound;
         if let (Ask::Keep(_), Some(machine)) = (ask, &mut self.machine) {

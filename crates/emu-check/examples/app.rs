@@ -28,6 +28,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 /// Of its first pictures, smaller: each pixel is the mean of what was there.
 fn picture(system: System) -> Result<(Vec<u8>, (u16, u16)), luneo_beam_emu::Error> {
+    if !system.about().alone {
+        return Ok((Vec::new(), (0, 0)));
+    }
     let mut machine = Emulator::load(system, "", &[], &Roms::default(), 0, None)?;
     (0..WAIT).for_each(|_| machine.run_frame(&Input::default(), &mut Vec::new()));
     let video = machine.video();

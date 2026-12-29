@@ -443,6 +443,8 @@ pub struct Report {
     /// It was asked, and wants nothing of the card.
     pub content: bool,
     pub facts: Facts,
+    /// Bytes of memory that it has.
+    pub used: usize,
 }
 
 impl Answer for Report {
@@ -454,6 +456,7 @@ impl Answer for Report {
         self.content.put(out);
         self.wish.put(out);
         self.facts.put(out);
+        self.used.put(out);
         let sound = &self.sound[..self.sound.len().min(MOST_SOUND)];
         sound.len().put(out);
         out.extend(sound.iter().flat_map(|[l, r]| (*l as u16 as u32 | (*r as u16 as u32) << 16).to_le_bytes()));
@@ -463,8 +466,9 @@ impl Answer for Report {
         let (done, video) = Answer::get(from)?;
         let (count, content) = Answer::get(from)?;
         let (wish, facts) = Answer::get(from)?;
+        let used = usize::get(from)?;
         let samples = from.len(MOST_SOUND)?;
         let sound = from.take(4 * samples)?.as_chunks().0.iter().map(|[a, b, c, d]| [i16::from_le_bytes([*a, *b]), i16::from_le_bytes([*c, *d])]).collect();
-        Some(Self { done, video, count, sound, wish, content, facts })
+        Some(Self { done, video, count, sound, wish, content, facts, used })
     }
 }

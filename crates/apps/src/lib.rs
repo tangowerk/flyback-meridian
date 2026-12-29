@@ -71,6 +71,8 @@ pub unsafe fn answer(told: *const u8, len: usize, known: Known) -> Answer {
     out.clear();
     // SAFETY: the kernel's word.
     desk.answer(unsafe { core::slice::from_raw_parts(told, len) }, &Here, out);
+    #[cfg(feature = "probe")]
+    desk.spoil(out);
     Answer { at: out.as_ptr(), len: out.len() }
 }
 
@@ -88,6 +90,10 @@ impl Host for Here {
         // SAFETY: the kernel lets everybody read the counter.
         unsafe { asm!("mrs {}, cntpct_el0", "mrs {}, cntfrq_el0", out(reg) now, out(reg) frequency, options(nomem, nostack)) };
         (now as u128 * 1_000_000 / frequency.max(1) as u128) as u64
+    }
+
+    fn used(&self) -> usize {
+        HEAP.lock().used()
     }
 
     fn crew(&self) -> &dyn Crew {
@@ -115,7 +121,11 @@ impl Write for Words {
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
     let mut words = Words { text: [0; 256], len: 0 };
-    let _ = write!(words, "{info}");
+    // A person reads it, too: as in the kernel, without the folders of whoever built this.
+    let _ = match info.location() {
+        Some(at) => write!(words, "{} ({}:{})", info.message(), at.file().rsplit_once("/crates/").map_or(at.file(), |(_, file)| file), at.line()),
+        None => write!(words, "{}", info.message()),
+    };
     // SAFETY: never comes back.
     unsafe { asm!("svc #1", in("x0") words.text.as_ptr(), in("x1") words.len, options(noreturn)) }
 }

@@ -286,6 +286,8 @@ pub struct Core {
 
 impl Core {
     pub const RINGLET: Core = Core { load: |_, _, changes| Ok(Box::new(ringlet::Ringlet::load(changes)?)), changes_in: ringlet::changes_in, blank: |_| None };
+    #[cfg(feature = "probe")]
+    pub const PROBE: Core = Core { load: |game, _, _| Ok(Box::new(probe::Probe::load(game)?)), changes_in: |_| None, blank: |_| None };
 }
 
 /// The systems that a guest knows. An app from a file only has its own, and the linker leaves the others out of it.
@@ -306,7 +308,7 @@ fn core(system: System) -> Core {
         System::Weather => Core { load: |_, _, _| Ok(Box::new(weather::Weather::load())), changes_in: |_| None, blank: |_| None },
         System::Radio => Core { load: |game, _, _| Ok(Box::new(radio::Radio::load(game)?)), changes_in: |_| None, blank: |_| None },
         #[cfg(feature = "probe")]
-        System::Probe => Core { load: |game, _, _| Ok(Box::new(probe::Probe::load(game)?)), changes_in: |_| None, blank: |_| None },
+        System::Probe => Core::PROBE,
     }
 }
 

@@ -3064,6 +3064,173 @@ def test_crashes():
     check_card(CRASH_CARD)
 
 
+FILES_CARD = ROOT / "target/test-app-files-card.img"
+# What an app from a file can't do either, with its own addresses.
+APP_CRASHES = {kind: CRASHES[kind] for kind in (1, 2, 5, 6, 7, 8, 9, 11, 12, 16, 17, 19, 20, 21, 22, 25, 26, 27, 30)} | {
+    13: "wrote to 0x208002000 (nowhere), which isn't its own", 14: "read from 0x208002000 (nowhere), which isn't its own", 15: "jumped to 0x2004", 18: "wrote to 0x2000", 23: "",
+    49: "wrote to 0x2002", 50: "jumped to 0x2002", 51: "read from 0x80000 (the program), which isn't its own", 52: "read from 0x60000000 (the kernel's), which isn't its own",
+}
+
+
+def app_sum(data):
+    """As in crates/app."""
+    all_ones = (1 << 64) - 1
+
+    def step(h, v):
+        h = (h ^ v) * 0x9e3779b97f4a7c15 & all_ones
+        return (h << 29 | h >> 35) & all_ones
+
+    def part(h, data):
+        h = step(h, len(data))
+        words = len(data) // 8
+        for word in struct.unpack(f"<{words}Q", data[:words * 8]):
+            h = step(h, word)
+        for byte in data[words * 8:]:
+            h = step(h, byte)
+        return h
+
+    return part(part(0, data[:48]), data[56:])
+
+
+def bad_apps(good):
+    """Files under the names of other apps, what starts them, and what a person is told."""
+    whole = bytearray(good)
+    whole[1000] ^= 1
+    # One whose maker knows how to calculate the sum: a program of any bytes.
+    noise = bytearray(good)
+    noise[128:136] = b"PLAYER\0\0"
+    code = struct.unpack_from("<I", noise, 16)[0]
+    at = len(noise) - sum(struct.unpack_from("<3I", noise, 16))
+    noise[at:at + code] = random.Random(7).randbytes(code)
+    noise[48:56] = struct.pack("<Q", app_sum(noise))
+    return {
+        "weather": (good, "/apps/weather", "the file has another app: Ringlet"), "radio": (good[:-100], "/apps/radio", "the app's file is damaged"),
+        "viewer": (bytes(whole), "/a.png", "the app's file is damaged"), "player": (bytes(noise), "/a.mod", "crashed: "),
+    }
+
+
+def app_files(_, wait, port):
+    """An app that is a file does all that one does that is built in, beside those, and can hurt nobody."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    assert wait("a core that hangs can be stopped"), "cores can't be stopped"
+    answered, ask = asker(wait, port)
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+
+    def until_said(line, want):
+        end = time.monotonic() + 30
+        while not answered(line, want, timeout=1):
+            assert time.monotonic() < end, f"{line}: never {want}"
+
+    ask("start|/apps/ringlet", 'Ok("done")')
+    assert wait("Ringlet comes from a file, version 1.0"), "not the file"
+    press("=28")
+    until_said("read|/ringlet/game/level", 'Ok("1 \\"1')
+    ask("write|/ringlet/game/pilot|0|1", 'Ok("done")')
+    ask("freeze|", 'Ok("done")')
+    ask("write|/ringlet/memory|0|\u0007", 'Ok("done")')
+    # Damaged ones, and one of nothing but noise: a clear word, and the one that is open goes on.
+    for _, path, why in bad_apps((ROOT / "target/apps/ringlet.app").read_bytes()).values():
+        ask(f"start|{path}", f'Err(Other("{why}')
+        ask("list|/", 'Ok("')
+    # Four rooms for files in 2 GB: the fifth one takes that of the one that was used longest ago.
+    for n in range(1, 5):
+        ask(f"start|/p{n}.prb", 'Ok("done")')
+        ask("read|/probe/video/red", f'Ok("2 \\"{20 + n}')
+    assert wait("Ringlet makes room"), "no room was made"
+    ask("read|/open/p1/video/red", 'Ok("2 \\"21')
+    # It goes on from its state.
+    ask("start|/apps/ringlet", 'Ok("done")')
+    ask("read|/ringlet/memory|0", 'Ok("64 \\"\\\\u{7}')
+    assert wait("p1 makes room"), "no room was made"
+    # Those that are built in have their own.
+    ask("start|/games/c64/Probe.prg", 'Ok("done")')
+    ask("read|/open/p3/video/red", 'Ok("2 \\"23')
+    for kind, why in APP_CRASHES.items():
+        ask(f"start|{'/games/probe/' if kind in DISKS else '/'}crash{kind}{' (Disk 1 of 2)' if kind in DISKS else ''}.prb", "Err(Other(\"crashed: made to (" if kind == 8 else 'Ok("done")')
+        if kind == 7:
+            ask("read|/probe/memory", "Err(NoGuest)")
+        elif kind == 25:
+            ask("entry|/probe/boom", "Err(NoGuest)")
+        elif kind == 26:
+            ask("list|/probe/card", "Err(NoGuest)")
+        elif kind in DISKS:
+            ask("insert|1", 'Ok("done")')
+        elif kind != 8:
+            ask("read|/probe/video/red", 'Ok("2 \\"64')
+            press("=40", "@0.1", "=40")
+        assert wait(f"crash{kind} crashed: {why}", 1, 20), f"crash {kind} not seen"
+        ask("guest|", 'Ok("None ')
+        press("=2c", "@0.2", ENTER, *typed("clear"), ENTER, "@0.3")
+        ask("list|/", 'Ok("')
+        ask("read|/open/Probe/memory|0", 'Ok("64 ')
+    ask("start|/p4.prb", 'Ok("done")')
+    ask("read|/probe/video/red", 'Ok("2 \\"24')
+    quiet(answered)
+
+
+def other_beams(_, wait, port):
+    """Apps that were made for another Beam say so."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    _, ask = asker(wait, port)
+    ask("start|/apps/ringlet", "Err(Other(\"the app needs a newer Beam")
+    ask("start|/apps/weather", "Err(Other(\"the app is too old for this Beam")
+    ask("start|/apps/radio", "Err(Other(\"not an app")
+    ask("start|/a.png", "Err(Other(\"the app is too large")
+
+
+def without_files(_, wait, port):
+    """The same card without the files: the app that is built in goes on where the file has left off."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    _, ask = asker(wait, port)
+    ask("start|/apps/ringlet", 'Ok("done")')
+    ask("read|/ringlet/memory|0", 'Ok("64 \\"\\\\u{7}')
+
+
+def test_app_files():
+    subprocess.run([ROOT / "scripts/apps.sh"], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([ROOT / "scripts/apps.sh", "probe"], check=True, stdout=subprocess.DEVNULL)
+    fill_states(FILES_CARD)
+    card = f"{FILES_CARD}@@1048576"
+    with tempfile.TemporaryDirectory() as tmp:
+        (apps := pathlib.Path(tmp, "apps")).mkdir()
+        for name in ("ringlet", "probe"):
+            shutil.copy(ROOT / f"target/apps/{name}.app", apps)
+        for name, (data, _, _) in bad_apps((apps / "ringlet.app").read_bytes()).items():
+            (apps / f"{name}.app").write_bytes(data)
+        subprocess.run(["mcopy", "-s", "-i", card, apps, "::"], check=True)
+        for name in ("a.png", "a.mod"):
+            (path := pathlib.Path(tmp, name)).write_bytes(bytes(2000))
+            subprocess.run(["mcopy", "-i", card, path, "::"], check=True)
+        games = {f"p{n}": (20 + n, 0) for n in range(1, 5)} | {f"crash{kind}": (64, kind) for kind in APP_CRASHES}
+        for name, (red, kind) in games.items():
+            (path := pathlib.Path(tmp, f"{name}.prb")).write_bytes(b"PRB1" + bytes([red, 0x80, 0xc0, kind]))
+            subprocess.run(["mcopy", "-i", card, path, "::"], check=True)
+        (disks := pathlib.Path(tmp, "probe")).mkdir()
+        for kind, n in itertools.product(DISKS, (1, 2)):
+            (disks / f"crash{kind} (Disk {n} of 2).prb").write_bytes(b"PRB1" + bytes([0x40, 0x80, 0xc0, kind]))
+        subprocess.run(["mcopy", "-s", "-i", card, disks, "::games/"], check=True)
+    extra = ("-drive", f"if=sd,format=raw,file={FILES_CARD}")
+    log = run("app files", "systems", "ready", app_files, extra)
+    assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1 and "never came back" not in log, "not only the app"
+    assert log.count(" of memory wiped") == len(APP_CRASHES) + 1, log.count(" of memory wiped")
+    assert log.count("(its program or constants)") == 2 and log.count("(its data), which isn't code") == 2, "not for the right reason"
+    check_card(FILES_CARD)
+    subprocess.run(["mdeltree", "-i", card, "::apps"], check=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        (apps := pathlib.Path(tmp, "apps")).mkdir()
+        good = (ROOT / "target/apps/ringlet.app").read_bytes()
+        files = {"ringlet": good[:8] + struct.pack("<I", 1000) + good[12:], "weather": good[:8] + bytes(4) + good[12:], "radio": b"", "viewer": bytes((32 << 20) + 1)}
+        for name, data in files.items():
+            (apps / f"{name}.app").write_bytes(data)
+        subprocess.run(["mcopy", "-s", "-i", card, apps, "::"], check=True)
+    log = run("apps for other Beams", "systems", "ready", other_beams, extra)
+    assert "PANIC" not in log and "EXCEPTION" not in log
+    subprocess.run(["mdeltree", "-i", card, "::apps"], check=True)
+    log = run("without app files", "systems", "ready", without_files, extra)
+    assert "comes from a file" not in log and "PANIC" not in log and "EXCEPTION" not in log
+    check_card(FILES_CARD)
+
+
 HOSTILE_CARD = ROOT / "target/test-hostile-card.img"
 # Those that don't crash but hurt (probe.rs), and what they do.
 HOSTILE = {
@@ -3869,7 +4036,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_faults, test_sticks, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_viewer, test_ringlet, test_weather, test_radio, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_faults, test_sticks, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_viewer, test_ringlet, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):
