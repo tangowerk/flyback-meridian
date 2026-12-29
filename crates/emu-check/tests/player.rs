@@ -87,7 +87,7 @@ impl Table {
 /// eight.mod, heavy.xm, probe.mod, probe.xm.
 fn folder() -> Vec<(&'static str, Vec<u8>)> {
     let mut all = songs::all();
-    all.retain(|(n, _)| !n.ends_with(".sid"));
+    all.retain(|(n, _)| !n.ends_with(".sid") && *n != "early.mod");
     all.sort_by_key(|(n, _)| *n);
     all
 }

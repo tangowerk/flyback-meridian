@@ -483,7 +483,9 @@ impl Sid {
         [line, cycle, rate, quiet, muted].into_iter().for_each(|n| n.field(s));
         [ready, due, heard, home].into_iter().for_each(|b| b.field(s));
         [model, width].into_iter().for_each(|b| b.field(s));
-        (song.field(s), phase.field(s), limit.field(s));
+        song.field(s);
+        phase.field(s);
+        limit.field(s);
     }
 }
 

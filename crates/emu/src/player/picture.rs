@@ -291,7 +291,7 @@ impl Scene {
             if muted {
                 self.text(Size::Small, end + 12, y + 1, 48, "MUTE", DIM);
             } else if above > 0 {
-                self.text(Size::Small, end + 12, y + 1, x + width - end - 12, &player.tune.module().map_or_else(|| player.tune.sid().and_then(|s| s.voice(i as usize)).map_or("", wave_name), |m| song.name(m.sounds(i as usize)).trim_start()), ink);
+                self.text(Size::Small, end + 12, y + 1, x + width - end - 12, player.tune.module().map_or_else(|| player.tune.sid().and_then(|s| s.voice(i as usize)).map_or("", wave_name), |m| song.name(m.sounds(i as usize)).trim_start()), ink);
             }
             let left = if above > 0 { 10 } else { 40 };
             let columns = self.columns.len();

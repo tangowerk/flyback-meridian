@@ -89,6 +89,13 @@ fn sheet(title: &'static str, channels: usize) -> Sheet {
     Sheet { title, channels, linear: true, speed: 6, tempo: 125, orders: vec![0, 1, 1, 2], patterns: vec![wide(pattern(0)), wide(pattern(1)), wide(pattern(2))], voices: voices() }
 }
 
+/// For the first Soundtrackers, which had no lower notes than the C-3 here.
+fn early() -> Vec<u8> {
+    let mut sheet = sheet("Four Old Lamps", 4);
+    sheet.patterns.iter_mut().flatten().filter(|c| (1..37).contains(&c.note)).for_each(|c| c.note += 12);
+    sheet.early()
+}
+
 /// The program in c64/tunes.asm.
 const TUNES: &[u8] = include_bytes!("../c64/tunes.bin");
 
@@ -133,5 +140,5 @@ pub fn sid(head: Head) -> Vec<u8> {
 
 /// One of each kind; the last one has every channel there can be.
 pub fn all() -> Vec<(&'static str, Vec<u8>)> {
-    vec![("probe.xm", sheet("Evening Beam", 8).xm()), ("probe.mod", sheet("Four Lamps", 4).module()), ("eight.mod", sheet("Eight Lamps", 8).module()), ("probe.sid", sid(PSID)), ("itself.sid", sid(RSID)), ("samples.sid", sid(SAMPLES)), ("two.sid", sid(TWO)), ("heavy.xm", sheet("Thirty-two", 32).xm())]
+    vec![("probe.xm", sheet("Evening Beam", 8).xm()), ("probe.mod", sheet("Four Lamps", 4).module()), ("eight.mod", sheet("Eight Lamps", 8).module()), ("early.mod", early()), ("probe.sid", sid(PSID)), ("itself.sid", sid(RSID)), ("samples.sid", sid(SAMPLES)), ("two.sid", sid(TWO)), ("heavy.xm", sheet("Thirty-two", 32).xm())]
 }

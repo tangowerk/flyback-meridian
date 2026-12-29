@@ -694,7 +694,7 @@ impl Machine for Player {
         // Only at the end, so that a bad one changes nothing.
         let mut new = self.twin();
         Self::keep(&mut new.desk, &mut new.spectrum, old, &mut reader);
-        (new.wanted, new.resume, new.leaving, new.over) = (None, None, None, false);
+        (new.wanted, new.resume, new.leaving, new.message, new.over) = (None, None, None, None, false);
         if mark == self.record.mark {
             new.record.name = name;
             new.tune = Music::new(&self.record.source, RATE);
