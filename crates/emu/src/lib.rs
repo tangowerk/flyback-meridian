@@ -40,7 +40,7 @@
 extern crate alloc;
 
 mod amiga;
-pub use amiga::journal::note as journal_note;
+pub mod answer;
 mod c64;
 mod crew;
 mod input;
@@ -58,6 +58,7 @@ use alloc::{boxed::Box, string::String, vec::Vec};
 use core::fmt;
 use core::ops::{Deref, DerefMut};
 
+pub use amiga::journal::note as journal_note;
 pub use luneo_beam_systems::has_ending;
 
 pub use luneo_beam_systems::{DRIVES, Drives, OPTIONS, app_of};
@@ -142,6 +143,12 @@ pub trait Machine: Send {
     fn set_sound_rate(&mut self, rate: u32);
 
     fn progress(&self) -> &Progress;
+
+    /// For the probe: damages what the kernel is answered.
+    #[cfg(feature = "probe")]
+    fn spoil(&mut self, answer: &mut Vec<u8>) {
+        let _ = answer;
+    }
 
     /// The whole machine with everything in it, also the system's ROMs: such files are not for others. Of a disk only what
     /// differs from its image.

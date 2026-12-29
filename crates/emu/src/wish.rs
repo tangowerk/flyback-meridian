@@ -19,6 +19,18 @@ pub enum Wish {
     Journal,
 }
 
+impl Wish {
+    /// The journal lies on the card as blocks of 512 bytes, and is read and written in whole ones. Other files don't.
+    pub fn is_in_blocks(&self) -> bool {
+        let good = |from: u64, len: usize| len > 0 && len.is_multiple_of(512) && from.is_multiple_of(512);
+        match self {
+            Wish::Read { file, from, len } if file == JOURNAL => good(*from, *len),
+            Wish::Write { file, from, data } if file == JOURNAL => good(*from, data.len()),
+            _ => true,
+        }
+    }
+}
+
 /// No file can have this name.
 pub const JOURNAL: &str = "*";
 

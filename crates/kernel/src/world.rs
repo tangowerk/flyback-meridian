@@ -2,10 +2,10 @@
 //!
 //! `Beam` stays, `Turn` borrows for one turn of the main loop what the answers need, and is the `World`.
 
-use crate::{audio::Audio, card::{Shelf, User}, date, heap::Own, play::Play, println, time};
+use crate::{audio::Audio, card::{Shelf, User}, date, play::Play, println, time};
 use alloc::{format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::task::{Poll, ready};
-use luneo_beam_emu::{Inside, System};
+use luneo_beam_emu::{answer::Answer as Answered, Inside, System};
 use luneo_beam_gpu::Effect;
 use luneo_beam_home::{Answer, Choice, Disks, Door, Entry, Fault, Guest, Kind, Net, Open, Picture, Setting, World, Zone};
 use luneo_beam_menu::{Age, Menu};
@@ -207,16 +207,18 @@ struct Starting {
     asked: u64,
 }
 
-/// So long nobody has to ask for it until it is given up. Far longer than a turn, also one that waits for a slow card: whoever still
-/// waits would begin the same start again. Nobody else is kept waiting by it once there is a result.
-const LEFT_US: u64 = 10_000_000;
+/// So long nobody has to ask for it until it is given up: longer than any turn.
+const LEFT_US: u64 = 1_000_000;
+/// For whoever asks for the same again: making room for a journal may be one turn of seconds, and nobody could ask meanwhile.
+const LATE_US: u64 = 10_000_000;
 
 impl Turn<'_> {
     /// What became of the start this user has begun with `what`. While somebody else's isn't over nobody gets another one.
     fn started(&mut self, what: &str) -> Option<Answer<()>> {
         let now = time::micros();
         // Nobody waits for it any more.
-        self.beam.starting.take_if(|s| now > s.asked + LEFT_US);
+        let same = |s: &Starting| s.user == self.user && s.what == what;
+        self.beam.starting.take_if(|s| now > s.asked + if same(s) { LATE_US } else { LEFT_US });
         let starting = self.beam.starting.as_mut()?;
         let mine = starting.user == self.user;
         if mine && starting.what != what {
@@ -296,7 +298,7 @@ impl Turn<'_> {
     }
 
     /// Something in the machine, which can read nothing here: what `ask` needs must be its own. Without one there is nothing but the states.
-    fn inside<T: Own + 'static>(&mut self, whose: Whose, ask: impl Fn(&mut dyn Inside) -> Answer<T> + Clone + 'static) -> Answer<T> {
+    fn inside<T: Answered + 'static>(&mut self, whose: Whose, ask: impl Fn(&mut dyn Inside) -> Answer<T> + Clone + 'static) -> Answer<T> {
         match whose.id {
             Some(id) => self.play.inside(id, ask),
             None => Poll::Ready(Err(Fault::NoGuest)),
@@ -304,7 +306,7 @@ impl Turn<'_> {
     }
 
     /// The same for something that changes the machine.
-    fn alter<T: Own + 'static>(&mut self, whose: Whose, ask: impl Fn(&mut dyn Inside) -> Answer<T> + Clone + 'static) -> Answer<T> {
+    fn alter<T: Answered + 'static>(&mut self, whose: Whose, ask: impl Fn(&mut dyn Inside) -> Answer<T> + Clone + 'static) -> Answer<T> {
         whose.id.into_iter().for_each(|id| self.play.alter(id));
         self.inside(whose, ask)
     }

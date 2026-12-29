@@ -3,20 +3,17 @@
 //! touched halfway.
 //!
 //! The kernel takes from its own part, a guest from its room (cores.rs `visit`). Neither gives anything back to the other: the kernel looks at
-//! what a guest leaves in its room and takes a copy (`Own`), and what a guest is told lies in the tray, which it can only read.
+//! the bytes that a guest leaves in its room and makes values of its own of them (`emu::answer`), and what a guest is told lies in the tray, which it can only read.
 
 use crate::{cores, gic::Masked};
-use alloc::{boxed::Box, string::String, vec::Vec};
+use alloc::{boxed::Box, vec::Vec};
 use core::alloc::{GlobalAlloc, Layout};
-use core::any::Any;
 use core::cell::UnsafeCell;
 use core::ops::Range;
 use core::ptr::{NonNull, null_mut};
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering::{Acquire, Relaxed, Release}};
-use core::task::Poll;
 use linked_list_allocator::Heap;
-use luneo_beam_emu::{Error, MOST, Wish};
-use luneo_beam_home::{Entry, Fault};
+pub use luneo_beam_emu::answer::LARGEST_PICTURE;
 
 /// Free RAM on every Pi 4, also one with 1 GiB: behind the graphics chip's, before the firmware's.
 pub const KERNEL: Range<usize> = 0x2100_0000..0x2800_0000;
@@ -30,8 +27,6 @@ pub const TRAY: Range<usize> = 0x1400_0000..0x1800_0000;
 /// map, which never changes for them.
 pub const PICTURES: Range<usize> = 0x1800_0000..0x1A00_0000;
 const PICTURE: usize = 2 << 20;
-/// Pixels of the largest one: as `Machine::video` says.
-pub const LARGEST_PICTURE: (usize, usize) = (768, 576);
 const _: () = assert!(PICTURES.end - PICTURES.start == GUESTS * 2 * PICTURE && LARGEST_PICTURE.0 * LARGEST_PICTURE.1 * 4 <= PICTURE);
 
 struct Part {
@@ -77,8 +72,9 @@ pub struct Room {
     pub calls: cores::Calls,
     /// Where the guest has what it is.
     root: AtomicPtr<()>,
-    /// Its last answer: the kernel may still look at it, so it is given back when the guest works again.
-    answer: UnsafeCell<Option<Box<dyn Any>>>,
+    /// Its last answer (`emu::answer`), and for the kernel where that lies and how long it is.
+    sheet: UnsafeCell<Vec<u8>>,
+    answer: [AtomicUsize; 2],
 }
 const HEAD: usize = 4096;
 const _: () = assert!(size_of::<Room>() <= HEAD);
@@ -211,7 +207,7 @@ pub unsafe fn wipe(guest: usize) {
     let (part, calls, root) = (Part::new(), cores::Calls::new(), AtomicPtr::new(null_mut()));
     // SAFETY: nobody is there, see above.
     unsafe {
-        (at as *mut Room).write(Room { part, calls, root, answer: UnsafeCell::new(None) });
+        (at as *mut Room).write(Room { part, calls, root, sheet: UnsafeCell::new(Vec::new()), answer: [const { AtomicUsize::new(0) }; 2] });
         (*Room::at(at).part.heap.get()).init((at + HEAD) as *mut u8, SIZE - HEAD);
     }
 }
@@ -252,7 +248,7 @@ pub fn empty_tray() {
     unsafe { core::ptr::write_bytes(TRAY.start as *mut u8, 0, FILLED.swap(0, Relaxed)) };
 }
 
-/// Guest: a value of its own, made by the first who asks. The kernel can find it (`root`).
+/// Guest: a value of its own, made by the first who asks.
 pub fn own_root<T: Default>() -> Option<&'static mut T> {
     let room = Room::at(cores::room()?);
     if room.root.load(Relaxed).is_null() {
@@ -262,141 +258,36 @@ pub fn own_root<T: Default>() -> Option<&'static mut T> {
     Some(unsafe { &mut *room.root.load(Relaxed).cast() })
 }
 
-/// Guest: keeps an answer until it works again.
-pub fn leave<R: 'static>(answer: R) -> *const R {
-    let answer = Box::new(answer);
-    let at = &raw const *answer;
+/// Guest: where its answer goes, still empty. The last one isn't needed any more once it works again.
+pub fn sheet() -> Option<&'static mut Vec<u8>> {
+    /// Usual answers go without asking for memory.
+    const KEPT: usize = 64 << 10;
+    // SAFETY: only core 1 comes here, once in each piece of work.
+    let sheet = unsafe { &mut *Room::at(cores::room()?).sheet.get() };
+    if sheet.capacity() > KEPT {
+        *sheet = Vec::new();
+    }
+    sheet.clear();
+    Some(sheet)
+}
+
+/// Guest: that is its answer.
+pub fn leave(answer: &[u8]) {
     if let Some(room) = cores::room() {
-        // SAFETY: only core 1 comes here.
-        unsafe { *Room::at(room).answer.get() = Some(answer) };
-    }
-    at
-}
-
-/// Guest: gives back its last answer.
-pub fn forget_answer() {
-    if let Some(room) = cores::room() {
-        // SAFETY: as in `leave`; the kernel doesn't look any more.
-        drop(unsafe { (*Room::at(room).answer.get()).take() });
+        let room = Room::at(room);
+        room.answer[0].store(answer.as_ptr() as usize, Relaxed);
+        room.answer[1].store(answer.len(), Relaxed);
     }
 }
 
-/// Kernel, on core 1: what lies in the room of the guest that has just worked. No guest can make the kernel look elsewhere with it.
-///
-/// # Safety
-/// The guest must have put a `T` there. What it refers to is to be looked at with `check` only.
-pub unsafe fn left<'a, T>(at: *const T) -> &'a T {
-    assert!(size_of::<T>() == 0 || at.is_aligned() && cores::is_visited(at as usize, size_of::<T>()), "its answer isn't in its room");
-    // SAFETY: see above.
-    unsafe { &*at }
-}
-
-/// The root of the guest that has just worked.
-///
-/// # Safety
-/// It must be a `T`.
-pub unsafe fn root<'a, T>(guest: usize) -> Option<&'a T> {
-    let at = Room::of(guest).root.load(Relaxed);
-    // SAFETY: see above.
-    (!at.is_null()).then(|| unsafe { left(at.cast()) })
-}
-
-/// The same for a slice.
-pub fn check<T>(slice: &[T]) -> &[T] {
-    assert!(slice.is_empty() || cores::is_visited(slice.as_ptr() as usize, size_of_val(slice)), "a part of its answer isn't in its room");
-    slice
-}
-
-/// A copy of what a guest has left, with nothing in it that is still the guest's.
-pub trait Own {
-    fn own(&self) -> Self;
-}
-
-macro_rules! plain {
-    ($($t:ty)*) => { $(impl Own for $t { fn own(&self) -> Self { *self } })* };
-}
-plain!(() bool u8 u32 u64 usize);
-
-impl Own for String {
-    fn own(&self) -> Self {
-        String::from_utf8_lossy(check(self.as_bytes())).into_owned()
+/// Kernel, on core 1: what the guest that has just worked has left. Nothing but bytes, and it can't make the kernel look elsewhere.
+pub fn answer<'a>(guest: usize) -> &'a [u8] {
+    // Each is read once.
+    let [at, len] = Room::of(guest).answer.each_ref().map(|n| n.load(Relaxed));
+    if len == 0 {
+        return &[];
     }
-}
-
-impl<T: Own> Own for Vec<T> {
-    fn own(&self) -> Self {
-        check(self).iter().map(Own::own).collect()
-    }
-}
-
-impl<T: Own> Own for Option<T> {
-    fn own(&self) -> Self {
-        self.as_ref().map(Own::own)
-    }
-}
-
-impl<T: Own, E: Own> Own for Result<T, E> {
-    fn own(&self) -> Self {
-        self.as_ref().map(Own::own).map_err(Own::own)
-    }
-}
-
-impl<T: Own> Own for Poll<T> {
-    fn own(&self) -> Self {
-        match self {
-            Poll::Ready(value) => Poll::Ready(value.own()),
-            Poll::Pending => Poll::Pending,
-        }
-    }
-}
-
-impl<A: Own, B: Own> Own for (A, B) {
-    fn own(&self) -> Self {
-        (self.0.own(), self.1.own())
-    }
-}
-
-impl Own for Entry {
-    /// Without a picture: machines have none, and it would be shared.
-    fn own(&self) -> Self {
-        Self { name: self.name.own(), kind: self.kind, size: self.size, time: self.time, picture: None }
-    }
-}
-
-impl Own for Fault {
-    fn own(&self) -> Self {
-        match self {
-            Fault::Other(why) => Fault::Other(why.own()),
-            // Nothing but a number.
-            other => other.clone(),
-        }
-    }
-}
-
-impl Own for Error {
-    fn own(&self) -> Self {
-        match self {
-            Error::Game(why) => Error::Game(why.own()),
-            Error::Roms(roms) => Error::Roms(check(roms).to_vec()),
-            other => other.clone(),
-        }
-    }
-}
-
-impl Own for Wish {
-    fn own(&self) -> Self {
-        match self {
-            Wish::Names => Wish::Names,
-            Wish::Journal => Wish::Journal,
-            Wish::Read { file, from, len } => {
-                // Core 0 makes room for it.
-                assert!(*len <= MOST, "it wants to read {len} bytes at once");
-                Wish::Read { file: file.own(), from: *from, len: *len }
-            }
-            Wish::Write { file, from, data } => {
-                assert!(data.len() <= MOST, "it wants to write {} bytes at once", data.len());
-                Wish::Write { file: file.own(), from: *from, data: check(data).to_vec() }
-            }
-        }
-    }
+    assert!(cores::is_visited(at, len), "its answer isn't in its room");
+    // SAFETY: RAM that is mapped here, any bytes will do, and nobody is at work there.
+    unsafe { core::slice::from_raw_parts(at as *const u8, len) }
 }

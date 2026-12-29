@@ -10,6 +10,7 @@ import fcntl
 import functools
 import getpass
 import hashlib
+import itertools
 import json
 import os
 import pathlib
@@ -826,7 +827,11 @@ def states(again, qmp_path, wait, port):
         before = sprite(qmp_path)
         press(*["=4f"] * 10)
         time.sleep(0.5)
-        return until("moved", lambda at: at and at != before)
+        at = until("moved", lambda at: at and at != before)
+        # On a busy computer some of the keys come later.
+        while (now := (time.sleep(1), sprite(qmp_path))[1]) != at:
+            at = now
+        return at
 
     press("m0")
     assert wait("2 games and 4 ROMs read in"), "list not read"
@@ -933,7 +938,8 @@ def asker(wait, port):
         return done
 
     def ask(line, want):
-        assert answered(line, want), f"{line}: not {want}"
+        # On a busy computer the card alone may take ten times as long as usual.
+        assert answered(line, want, 60), f"{line}: not {want}"
 
     return answered, ask
 
@@ -2095,7 +2101,11 @@ CRASHES |= {
     13: "wrote to 0x", 14: "read from 0x", 15: "jumped to 0x", 16: "jumped to 0x1234567890 (nowhere), which isn't code", 17: "jumped to 0x80002 (the program), which isn't code",
     18: "wrote to 0x", 19: "wrote to 0x14000000 (what it was told)", 20: "wrote to 0xfe200000 (a device)", 21: "used an instruction that is only for the kernel",
     22: "asked the kernel for something that there isn't", 23: "", 24: "wrote to 0x21000100 (the kernel's memory), which isn't its own",
+    # Answers that can't be: a fault and a file of no kind, one that ends too early, any bytes.
+    **dict.fromkeys((25, 26, 27, 30), "its answer makes no sense"),
 }
+# Those that need a second disk.
+DISKS = (9, 27)
 
 
 def crashes(qmp_path, wait, port):
@@ -2105,11 +2115,15 @@ def crashes(qmp_path, wait, port):
     _, ask = asker(wait, port)
     press = functools.partial(keys.press, "127.0.0.1", port=port)
     for kind, why in CRASHES.items():
-        path = "/games/probe/crash9 (Disk 1 of 2).prb" if kind == 9 else f"/crash{kind}.prb"
+        path = f"/games/probe/crash{kind} (Disk 1 of 2).prb" if kind in DISKS else f"/crash{kind}.prb"
         ask(f"start|{path}", "Err(Other(\"crashed: made to (" if kind == 8 else 'Ok("done")')
         if kind == 7:
             ask("read|/probe/memory", "Err(NoGuest)")
-        elif kind == 9:
+        elif kind == 25:
+            ask("entry|/probe/boom", "Err(NoGuest)")
+        elif kind == 26:
+            ask("list|/probe/card", "Err(NoGuest)")
+        elif kind in DISKS:
             ask("insert|1", 'Ok("done")')
         elif kind != 8:
             ask("read|/probe/video/red", 'Ok("2 \\"64')
@@ -2129,6 +2143,33 @@ def crashes(qmp_path, wait, port):
     ask("guest|", 'Ok("None ')
 
 
+# Far too much sound, and a wrong byte in every answer: nobody can say what comes of that, but the kernel goes on.
+ODD = (28, 29)
+
+
+def odd(_, wait, port):
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    ask("start|/crash28.prb", 'Ok("done")')
+    press("=40", "@0.5", "=40")
+    # Only left out: the game goes on.
+    ask("read|/probe/video/red", 'Ok("2 \\"64')
+    ask("end|", 'Ok("done")')
+    for _ in range(12):
+        ask("start|/crash29.prb", "")
+        press("=40", "@0.1", "=40")
+        for line in ("list|/probe/card", "entry|/probe/boom", "read|/probe/video/red", "room|/probe", "list|/open", "read|/probe/memory"):
+            ask(line, "")
+        ask("freeze|", "")
+        ask("end|", "")
+        # The last pictures go, as in `crashes`.
+        press("=2c", "@0.2", ENTER, *typed("clear"), ENTER, "@0.3")
+        ask("start|/good.prb", 'Ok("done")')
+        ask("read|/probe/video/red", 'Ok("2 \\"32')
+        ask("list|/", 'Ok("')
+
+
 def leaves(_, wait, port):
     """Another kernel comes while a game hangs on all cores, in the middle of its room: they have to find the way out of there."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
@@ -2142,13 +2183,13 @@ def leaves(_, wait, port):
 def test_crashes():
     make_card(CRASH_CARD)
     with tempfile.TemporaryDirectory() as tmp:
-        for kind in (*CRASHES, 0):
+        for kind in (*CRASHES, *ODD, 0):
             path = pathlib.Path(tmp, f"crash{kind}.prb" if kind else "good.prb")
             path.write_bytes(b"PRB1" + bytes([0x40 if kind else 0x20, 0x80, 0xc0, kind]))
             subprocess.run(["mcopy", "-i", f"{CRASH_CARD}@@1048576", path, "::"], check=True)
         (disks := pathlib.Path(tmp, "games/probe")).mkdir(parents=True)
-        for n in (1, 2):
-            pathlib.Path(disks, f"crash9 (Disk {n} of 2).prb").write_bytes(b"PRB1" + bytes([0x40, 0x80, 0xc0, 9]))
+        for kind, n in itertools.product(DISKS, (1, 2)):
+            pathlib.Path(disks, f"crash{kind} (Disk {n} of 2).prb").write_bytes(b"PRB1" + bytes([0x40, 0x80, 0xc0, kind]))
         subprocess.run(["mcopy", "-s", "-i", f"{CRASH_CARD}@@1048576", disks.parent, "::"], check=True)
     log = run("crashes", "systems", "ready", crashes, ("-drive", f"if=sd,format=raw,file={CRASH_CARD}"))
     assert "guests are kept in their rooms" in log, "guests have the kernel's rights"
@@ -2158,6 +2199,13 @@ def test_crashes():
     # From the second one on the good game is open besides them.
     kept = [int(k) for k in re.findall(r"wiped, (\d+) KB are the kernel's", log)][1:]
     assert kept[-1] - kept[0] < 100, f"the kernel's memory grows with every crash: {kept} KB"
+    check_card(CRASH_CARD)
+    log = run("odd", "systems", "ready", odd, ("-drive", f"if=sd,format=raw,file={CRASH_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1 and "crash28 crashed" not in log, "not only the game"
+    kept = [int(k) for k in re.findall(r"crash29 crashed.* wiped, (\d+) KB are the kernel's", log)][1:]
+    assert len(kept) > 2, "nothing was damaged"
+    # What was fetched before the damage was found is given back.
+    assert kept[-1] - kept[0] < 100, f"the kernel's memory grows with every answer that is refused: {kept} KB"
     check_card(CRASH_CARD)
     log = run("leaves", "systems", "ready", leaves, ("-drive", f"if=sd,format=raw,file={CRASH_CARD}"))
     # Only then it was still hanging.

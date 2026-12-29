@@ -31,6 +31,9 @@ pub struct Probe {
     trouble: u8,
     high: bool,
     wish: Option<Wish>,
+    /// For `spoil`: it has begun, and any number.
+    spoils: bool,
+    noise: u32,
 }
 
 /// Ways to crash, for the test that nothing else goes down with a machine.
@@ -54,6 +57,15 @@ mod trouble {
     pub const WILD: u8 = 11;
     /// The same by a core that helps.
     pub const HELPER_WILD: u8 = 24;
+    /// Answers that nobody can have meant, see `spoil`: a fault of an unknown kind, a file of an unknown kind, one that ends too early,
+    pub const FAULT: u8 = 25;
+    pub const KIND: u8 = 26;
+    pub const SHORT: u8 = 27;
+    /// far too much sound, which is only left out,
+    pub const SOUND: u8 = 28;
+    /// a wrong byte somewhere in each of them, and nothing but any bytes.
+    pub const BYTE: u8 = 29;
+    pub const NOISE: u8 = 30;
     pub const KEY: u8 = 0x40;
 
     /// Where the kernel for the Pi has things (its heap.rs, mmu.rs).
@@ -134,7 +146,7 @@ mod trouble {
                     all.push(core::hint::black_box(alloc::vec![1u8; 1 << 20]));
                 }
             }
-            WILD.. => wild(kind),
+            WILD..=HELPER_WILD => wild(kind),
             _ => {}
         }
     }
@@ -176,7 +188,7 @@ impl Probe {
         assert!(trouble != trouble::LOAD, "made to");
         let disks = disks.into_iter().map(|(colour, _)| colour).collect();
         let chips = Chips { colour, disks: [game.first as u8 + 1, 0], x: 120, y: 100, ..Chips::default() };
-        Ok(Self { id: sum(game.data()), disks, chips, memory: vec![0; MEMORY], rate: 0, trouble, high: game.option(crate::System::Probe, 0) == 1, wish: None })
+        Ok(Self { id: sum(game.data()), disks, chips, memory: vec![0; MEMORY], rate: 0, trouble, high: game.option(crate::System::Probe, 0) == 1, wish: None, spoils: false, noise: 0 })
     }
 
     fn height(&self) -> usize {
@@ -226,6 +238,10 @@ impl Machine for Probe {
         if trouble == trouble::HELPER_MEMORY {
             trouble::memory_at_once(crew);
         }
+        if trouble == trouble::SOUND {
+            *sound = vec![[0; 2]; 2_000_000];
+        }
+        self.spoils |= trouble != 0;
         // The upper half; the lower one can be written by hand.
         let mut parts: Vec<_> = self.memory[MEMORY / 2..].chunks_mut(MEMORY / 8).zip(self.chips.frames..).map(|(part, seed)| move || stir(part, seed)).collect();
         crew.work(&mut parts.iter_mut().map(|p| p as Job).collect::<Vec<_>>());
@@ -282,6 +298,25 @@ impl Machine for Probe {
         &Progress::Running
     }
 
+    fn spoil(&mut self, answer: &mut Vec<u8>) {
+        let mut any = || {
+            self.noise = self.noise.wrapping_mul(0x9E37_79B1).rotate_left(11) ^ self.chips.frames ^ 0x5A5A;
+            self.noise as usize
+        };
+        match (self.trouble, &mut answer[..]) {
+            // Whether there is a machine, whether it is ready, whether all went well; then the kind of the fault, or how many files there are.
+            (trouble::FAULT, [1, 1, 0, kind]) => *kind = 200,
+            (trouble::KIND, [1, 1, 1, _, _, _, _, _, _, _, _, kind, ..]) => *kind = 90,
+            (trouble::SHORT, [.., _]) if self.spoils => _ = answer.pop(),
+            (trouble::BYTE, all @ [_, ..]) if self.spoils => {
+                let at = any() % all.len();
+                all[at] = any() as u8;
+            }
+            (trouble::NOISE, all) if self.spoils => all.iter_mut().for_each(|b| *b = any() as u8),
+            _ => {}
+        }
+    }
+
     fn drives(&self) -> usize {
         2
     }
@@ -292,6 +327,7 @@ impl Machine for Probe {
 
     fn insert(&mut self, drive: usize, disk: Option<usize>) -> bool {
         assert!(self.trouble != trouble::INSERT, "made to");
+        self.spoils = true;
         if drive > 1 || disk.is_some_and(|d| d >= self.disks.len()) {
             return false;
         }
