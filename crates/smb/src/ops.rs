@@ -466,6 +466,8 @@ impl Core {
         if patches && end > open.size.get() || !patches && from != open.size.get() {
             return Err(other(if patches { "it is shorter than that" } else { "it isn't as long any more as it was" }).into());
         }
+        // Whoever reads there may have asked for these bytes already, and knows how long it was.
+        self.quiet(|o| !o.writes && o.path == open.path).await?;
         open.dirty.set(true);
         let (mut calls, mut at) = (Vec::new(), from);
         for piece in data.chunks(self.most_write.get()) {

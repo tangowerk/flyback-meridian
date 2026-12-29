@@ -302,6 +302,18 @@ fn a_good_one() {
     t.ask(|s| s.settle(1, "/")).unwrap();
     assert!(t.share.is_quiet());
     assert_eq!(t.server.files["c"], vec![3; 600_000]);
+    // What was read ahead isn't old after somebody wrote there.
+    let mut buffer = vec![0; 50_000];
+    for i in 0..14 {
+        assert_eq!(t.ask(|s| s.read(1, "/a", i * 50_000, &mut buffer)), Ok(50_000));
+        assert_eq!(buffer, vec![if i > 2 { 9 } else { 7 }; 50_000], "{i}");
+        // The second time the file is open for that already.
+        if i == 0 || i == 2 {
+            t.ask(|s| s.patch(2, "/a", 150_000, &vec![7 + i as u8; 550_000])).unwrap();
+        }
+    }
+    t.ask(|s| s.write(1, "/a", 700_000, b"end")).unwrap();
+    assert_eq!(t.ask(|s| s.read(1, "/a", 700_000, &mut buffer)), Ok(3));
     let room = t.ask(|s| s.room(1)).unwrap();
     assert_eq!((room.all, room.free), (4_096_000, 2_048_000));
     assert_eq!(t.read("/none").unwrap_err(), "not found");
