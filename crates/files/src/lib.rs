@@ -11,6 +11,7 @@
 extern crate alloc;
 
 mod card;
+mod exchange;
 mod exdir;
 pub mod exfat;
 mod exwork;
@@ -22,6 +23,7 @@ pub use folder::dos_time;
 
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 use card::Core;
+pub use exchange::exchange;
 use core::pin::Pin;
 use core::task::{Context, Poll, Waker};
 use embedded_sdmmc::{Block, BlockDevice, BlockIdx};
