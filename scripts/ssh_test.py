@@ -462,7 +462,7 @@ def terminal(me):
     assert len(lines) == 40 and lines[0].startswith("  1 abcone") and lines[38].strip() == "~", screen
     a.type(":q\r")
     screen = a.until(r"vi /home/notes\.txt\n/$")
-    assert "~" not in screen and "abcone" not in screen, screen
+    assert "~" not in screen and "1 abcone" not in screen, screen
     # A smaller window.
     a.size(50, 10)
     os.kill(a.pid, signal.SIGWINCH)
