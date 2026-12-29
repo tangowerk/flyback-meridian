@@ -6,7 +6,6 @@ Arguments: names of single tests, e.g. pictures modes. The picture is kept in ta
 import collections
 import contextlib
 import concurrent.futures
-import contextlib
 import fcntl
 import functools
 import getpass
