@@ -158,6 +158,8 @@ pub(crate) struct Core<D> {
     /// As on the card: local.
     pub time: Cell<u64>,
     pub zone: Cell<luneo_beam_home::Zone>,
+    /// A block that somebody else has just read of a file, to go on from there: `LOST` as soon as its cluster is given back.
+    pub place: RefCell<Rc<Cell<u32>>>,
     /// The one of the files that the Pi starts from which may be changed: only `exchange` does that.
     pub mine: RefCell<Option<alloc::string::String>>,
     /// The block that counts is written.
@@ -175,7 +177,7 @@ pub(crate) async fn pause() {
 impl<D: Device> Core<D> {
     pub fn new(device: D) -> Self {
         Self {
-            device, mine: RefCell::default(), shape: Cell::new(None), bounds: Cell::new((0, 0)), is_ex: Cell::new(None), ex: Default::default(), tables: RefCell::default(), next: Cell::new(2), counted: Cell::new((0, 0)), counted_now: Cell::new(0), noted: Cell::new(None), more: Cell::new(0), more_now: Cell::new(0),
+            device, place: RefCell::default(), mine: RefCell::default(), shape: Cell::new(None), bounds: Cell::new((0, 0)), is_ex: Cell::new(None), ex: Default::default(), tables: RefCell::default(), next: Cell::new(2), counted: Cell::new((0, 0)), counted_now: Cell::new(0), noted: Cell::new(None), more: Cell::new(0), more_now: Cell::new(0),
             tail: RefCell::default(), hurry: Cell::new(false), open: RefCell::default(), time: Cell::new(0), zone: Cell::default(), committed: Cell::new(false), halfway: Cell::new(false),
         }
     }
@@ -426,6 +428,10 @@ impl<D: Device> Core<D> {
         self.table(shape, index).await?;
         if let Some(t) = self.tables.borrow_mut().get_mut(&index) {
             t.changed = true;
+            let place = self.place.borrow();
+            if value == 0 && place.get().wrapping_sub(shape.block(cluster)) < shape.per_cluster {
+                place.set(crate::LOST);
+            }
             // Those that aren't counted yet will be.
             if index < self.counted.get().0 {
                 self.counted_now.set(self.counted_now.get() + (value == 0) as i64 - shape.is_free(&t.data, cluster) as i64);

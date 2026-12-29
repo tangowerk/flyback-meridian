@@ -109,7 +109,7 @@ pub fn cut_how(args: &mut Vec<crate::parse::Word>, usage: &str) -> Res<CutHow> {
         match option.next() {
             None => rest.push(w),
             Some('s') if option.as_str().is_empty() => only = true,
-            Some(c @ ('d' | 'f' | 'c')) => {
+            Some(c @ ('d' | 'f' | 'c' | 'b')) => {
                 let value = match option.as_str() {
                     "" => words.next().map(|w| w.text).ok_or_else(|| format!("cut: -{c} what? {usage}"))?,
                     v => v.into(),
@@ -418,28 +418,64 @@ impl Stream for Tee {
     }
 }
 
+/// What `find` asks of each file, as a tree.
+pub enum Test {
+    Name(String),
+    Path(String),
+    Folder(bool),
+    /// More, less or as many of these units, rounded up.
+    Size(Ordering, u64, u64),
+    /// So many days old, and what time it is.
+    Days(Ordering, u64, u64),
+    Newer(u64),
+    /// All of them, one after the other.
+    All(Vec<Test>),
+    Any(Vec<Test>),
+    Not(Box<Test>),
+    /// Shows it, however it goes on.
+    Print,
+    /// Doesn't go into this folder.
+    Prune,
+}
+
+#[derive(Default)]
+struct Told {
+    print: bool,
+    prune: bool,
+}
+
+impl Test {
+    fn fits(&self, f: &Found, told: &mut Told) -> bool {
+        match self {
+            Self::Name(n) => path::fits(n, path::name(&f.path)),
+            Self::Path(p) => path::fits(p, &f.entry.name),
+            Self::Folder(folder) => *folder == f.is_folder(),
+            Self::Size(order, n, unit) => !f.is_folder() && f.entry.size.div_ceil(*unit).cmp(n) == *order,
+            Self::Days(order, n, now) => (now.saturating_sub(f.entry.time) / 86_400).cmp(n) == *order,
+            Self::Newer(time) => f.entry.time > *time,
+            Self::All(all) => all.iter().all(|t| t.fits(f, told)),
+            Self::Any(all) => all.iter().any(|t| t.fits(f, told)),
+            Self::Not(t) => !t.fits(f, told),
+            Self::Print => {
+                told.print = true;
+                true
+            }
+            Self::Prune => {
+                told.prune = true;
+                true
+            }
+        }
+    }
+}
+
 /// What `find` looks for.
 #[derive(Default)]
 pub struct Wanted {
-    pub names: Vec<String>,
-    pub paths: Vec<String>,
-    pub folder: Option<bool>,
+    pub test: Option<Test>,
+    /// There is a `-print`: only what gets there is shown.
+    pub prints: bool,
+    pub least: usize,
     pub deepest: Option<usize>,
-    /// More, less or as many of these units, rounded up.
-    pub size: Option<(Ordering, u64, u64)>,
-    /// So many days old, and what time it is.
-    pub days: Option<(Ordering, u64, u64)>,
-    pub newer: Option<u64>,
-}
-
-impl Wanted {
-    fn fits(&self, f: &Found) -> bool {
-        self.folder.is_none_or(|folder| folder == f.is_folder()) && self.names.iter().all(|n| path::fits(n, path::name(&f.path)))
-            && self.paths.iter().all(|p| path::fits(p, &f.entry.name))
-            && self.size.is_none_or(|(order, n, unit)| !f.is_folder() && f.entry.size.div_ceil(unit).cmp(&n) == order)
-            && self.days.is_none_or(|(order, n, now)| (now.saturating_sub(f.entry.time) / 86_400).cmp(&n) == order)
-            && self.newer.is_none_or(|time| f.entry.time > time)
-    }
 }
 
 /// Goes through folders and all in them. Its entries are named by the way to them.
@@ -479,12 +515,14 @@ impl Stream for Find {
                         None => break,
                     },
                 };
-                let goes_on = f.is_folder() && self.wanted.deepest.is_none_or(|d| depth < d);
+                let mut told = Told::default();
+                let fits = depth >= self.wanted.least && self.wanted.test.as_ref().is_none_or(|t| t.fits(&f, &mut told));
+                let goes_on = f.is_folder() && !told.prune && self.wanted.deepest.is_none_or(|d| depth < d);
                 if goes_on {
                     let all = self.ctx.list(&f.path).await?;
                     self.walk.enter((f.path.clone(), f.entry.name.clone()), all).map_err(|why| format!("find: {why}"))?;
                 }
-                if !f.entry.name.is_empty() && self.wanted.fits(&f) {
+                if !f.entry.name.is_empty() && if self.wanted.prints { told.print } else { fits } {
                     out.push(Thing::Entry(f));
                 }
                 if goes_on && !out.is_empty() || out.len() >= 128 {

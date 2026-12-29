@@ -897,6 +897,10 @@ impl World for Turn<'_> {
         Poll::Pending
     }
 
+    fn save(&mut self, id: u32, place: u8) -> Answer<()> {
+        self.play.save_of(id, place, self.shelf)
+    }
+
     fn close(&mut self, id: u32) -> Result<(), Fault> {
         self.play.close(id).then_some(()).ok_or(Fault::NoGuest)
     }
@@ -1150,12 +1154,15 @@ impl Test {
             "home" => Poll::Ready(Ok(format!("{:?}", World::home(w)))),
             "quiet" => if w.shelf.is_quiet() { Poll::Ready(Ok("yes".to_string())) } else { Poll::Pending },
             "bring" => w.bring(path.parse().unwrap_or(0)).map(small),
+            "save" => w.save(path.parse().unwrap_or(0), from as u8).map(small),
             "shut" => Poll::Ready(small(w.close(path.parse().unwrap_or(0)))),
             "unhost" => {
                 w.door().hosts.retain(|h| !h.name.trim_start_matches('[').starts_with(path));
                 w.door().hosts_changed = true;
                 Poll::Ready(Ok(format!("{} left", w.door().hosts.len())))
             }
+            // `on`: something changes on the card before every piece that is loaded. The answer is how often it was until now.
+            "restless" => Poll::Ready(Ok(crate::card::RESTLESS.swap((path == "on").into(), core::sync::atomic::Ordering::Relaxed).saturating_sub(1).to_string())),
             // The card's line has a fault, so many steps from now.
             "stumble" => {
                 crate::sd::STUMBLE.store(path.parse().unwrap_or(1), core::sync::atomic::Ordering::Relaxed);

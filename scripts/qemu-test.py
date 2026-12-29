@@ -940,6 +940,83 @@ def disk_states(qmp_path, wait, port):
     assert wait("game in 384x272", 3, timeout=10), "no reset"
 
 
+def place_states(qmp_path, wait, port):
+    """The commands `save` and `load`, typed in the shell: the game in front, and one behind another."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+
+    def until(what, good):
+        end = time.monotonic() + 60
+        while not good(at := sprite(qmp_path)):
+            assert time.monotonic() < end, f"{what}: the sprite is at {at}"
+            time.sleep(0.3)
+        return at
+
+    def still():
+        """Where the sprite is, once it stays there."""
+        at = until("the game", bool)
+        while (now := (time.sleep(1), sprite(qmp_path))[1]) != at:
+            at = now
+        return at
+
+    def freeze():
+        begun = wait.log().count("mode 480p60 after")
+        ask("freeze|", 'Ok("done")')
+        assert wait("mode 480p60 after", begun + 1, timeout=30), "the screen is still the game's"
+        time.sleep(0.5)
+
+    def line(text):
+        press(*typed(text), "=28")
+
+    def saves(text, file):
+        written = lambda: len(re.findall(rf"\.{file}: \d+ KB written", wait.log()))
+        begun, end = written(), time.monotonic() + 60
+        line(text)
+        while written() == begun:
+            assert time.monotonic() < end, f"{text}: nothing written"
+            time.sleep(0.1)
+
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
+    ask("start|/games/c64/Probe.prg", 'Ok("done")')
+    first = still()
+    freeze()
+    ask("entry|/c64/states/4", "Err(NotFound)")
+    saves("save 4", "S4")
+    ask("guest|", 'Ok("Some(Guest { title: \\"Probe\\", folder: \\"/c64\\", frozen: true')
+    ask("entry|/c64/states/4", 'Ok("Entry { name: \\"4, ')
+    line("go")
+    still()
+    press(*["=4f"] * 10)
+    until("moved", lambda at: at and at != first)
+    second = still()
+    freeze()
+    line("load 4")
+    until("load 4", lambda at: at == first)
+    # As after the menu's: its Undo takes it back.
+    press("m3", "@0.3", "9")
+    until("undone", lambda at: at == second)
+
+    # Behind another one, which stays in front.
+    freeze()
+    ask("start|/games/c64/Disk.d64", 'Ok("done")')
+    freeze()
+    saves("save 5 probe", "S5")
+    ask("guest|", 'Ok("Some(Guest { title: \\"Disk\\"')
+    line("load 4 probe")
+    until("load 4 probe", lambda at: at == first)
+    freeze()
+    line("load 5")
+    until("load 5", lambda at: at == second)
+    freeze()
+    number = re.search(r"(\d+) /open/Probe", (ask("opened|", "Ok("), wait.log())[1].rsplit("WORLD opened|", 1)[1])[1]
+    ask(f"save|{number}|9", "Err(NotFound)")
+    ask("save|99|1", "Err(NoGuest)")
+    ask(f"save|{number}|4", 'Ok("done")')
+    quiet(answered)
+
+
 def fill_states(card, mb=64):
     make_card(card, mb)
     ours = ROOT / "crates/emu-check/c64"
@@ -958,7 +1035,7 @@ def test_states():
     fill_states(STATES_CARD)
     result = []
     extra = ("-drive", f"if=sd,format=raw,file={STATES_CARD}")
-    for name, after in (("states", lambda *a: result.append(states(None, *a))), ("states again", lambda *a: states(result[0], *a)), ("states of a disk", disk_states)):
+    for name, after in (("states", lambda *a: result.append(states(None, *a))), ("states again", lambda *a: states(result[0], *a)), ("states of a disk", disk_states), ("states by command", place_states)):
         log = run(name, "keys", "ready", after, extra)
         assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log, name
         check_card(STATES_CARD)
@@ -2219,6 +2296,23 @@ def harddisk(folder, step, qmp_path, wait, port):
             n += 1
         assert n > 1, "nobody has written"
         leave()
+        # Something changes before every single piece, as when somebody uploads a thousand small files. Nobody has fetched the answer to the start
+        # above: with the same letters this one would get it, and nothing begin.
+        def blocks():
+            ask("counts|", 'Ok("[')
+            return int(re.findall(r"WORLD counts\| = Ok\(\"\[\d+, (\d+)", wait.log())[-1])
+
+        ask("restless|on", 'Ok("0")')
+        begun, before, now = wait.log().count("game in "), blocks(), time.monotonic()
+        ask("start|/games/amiga/HEARD.scp", 'Ok("done")')
+        assert wait("game in ", begun + 1, timeout=60), "a disk isn't loaded beside changes without a pause"
+        read, now = blocks() - before, time.monotonic() - now
+        ask("restless|off", 'Ok("')
+        changes = int(re.findall(r'WORLD restless\|off = Ok\("(\d+)', wait.log())[-1])
+        print(f"harddisk: {changes} changes while a disk of 28672 blocks was loaded, {read} blocks read, {now:.1f} s")
+        # However many there were: every block once, its part of the table, and what was read ahead for nothing.
+        assert changes > 100 and 28672 <= read < 3 * 28672, f"{changes} changes, {read} blocks"
+        leave()
         quiet(answered)
     if step > 1:
         # Only step 1 ends with a power cut: here nothing may be lost.
@@ -2376,7 +2470,20 @@ def housed(folder, all, step, qmp_path, wait, port):
         begun = wait.log().count("game in ")
         ask(game, 'Ok("done")')
         assert wait("game in ", begun + 1, timeout=30)
-        now = until(45)
+        until(45)
+        # A place of its own, on the disk, too: the hard disk is as it was then.
+        ask("opened|", "Ok(")
+        number = re.search(r"(\d+) /open/", wait.log().rsplit("WORLD opened|", 1)[1])[1]
+        ask(f"save|{number}|3", 'Ok("done")')
+        assert re.search(r"\.S3: \d+ KB written in \d+ ms, at home", wait.log()), "the state isn't on the disk"
+        kept = value("d5")
+        until(kept + 15)
+        ask("start|/amiga/states/3", 'Ok("done")')
+        by("freeze|", 'Ok("done")')
+        assert 45 <= value("d5") < kept + 15, "it doesn't go on from there"
+        ask("go on|", 'Ok("done")')
+        until(kept + 5)
+        assert value("d3") == 0
         ask("eject|T7", 'Err(Other("Beam\'s home is there')
         # Out in the middle of it.
         ask("pull|0", "Ok(")
@@ -2384,6 +2491,7 @@ def housed(folder, all, step, qmp_path, wait, port):
         ask("home|", 'Ok("Gone')
         ask("write|/saves/x.txt|0|text", 'Err(Other("Beam\'s home, the disk T7')
         ask("list|/card/saves", 'Ok("AMIGA')
+        assert answered(f"save|{number}|4", "Err(", 60), "saved without its disk"
         ask("end|", 'Ok("done")')
         time.sleep(3)
         ask(plug, 'Ok("done")')
@@ -3407,6 +3515,11 @@ def several(_, wait, port):
     assert wait("G1 makes room") and wait("G2 makes room"), "no room was made"
     ask("read|/open/G1/video/red", "Err(Other(\"G1 is on the card")
     ask("list|/open/G1", 'Ok("states:Folder:0")')
+    # A state in a place while another one plays: of one that had to make room, and of one that is still in memory.
+    ask("save|3|6", 'Ok("done")')
+    ask("entry|/open/G2/states/6", 'Ok("Entry { name: \\"6, ')
+    ask("save|4|2", 'Ok("done")')
+    ask("write|/open/G3/video/red|0|89", 'Ok("done")')
     # It is loaded again, with what was changed behind the others; another one makes room for it.
     ask("bring|2", 'Ok("done")')
     red("G1", 77)
@@ -3462,6 +3575,12 @@ def several(_, wait, port):
     comes(title("G3", "true"), "F11")
     press(alt_tab)
     comes(title("G1"), "after F11")
+    ask("start|/open/G2/states/6", 'Ok("done")')
+    red("G2", 22)
+    ask("start|/open/G3/states/2", 'Ok("done")')
+    end = time.monotonic() + 30
+    while not answered("read|/open/G3/video/red", 'Ok("2 \\"88', 1):
+        assert time.monotonic() < end, "G3 doesn't go back to its state"
     # What is still being written shall not be cut off.
     ask("freeze|", 'Ok("done")')
     quiet(answered)

@@ -301,6 +301,7 @@ fn completion() {
     assert_eq!(tab("ls /g", 2), "ls /games/c64/");
     assert_eq!(tab("cat ~/ein", 1), "cat \"~/Ein Brief.txt\" ");
     assert_eq!(tab("nothing/x", 2), "nothing/x");
+    assert_eq!((tab("load l", 1), tab("load b", 1), tab("save 3", 1)), ("load last ".into(), "load before ".into(), "save 3 ".into()));
     assert_eq!(d.run("cat \"~/Ein Brief.txt\" "), "Schöne Grüße");
 
     // The hint, and taking it.

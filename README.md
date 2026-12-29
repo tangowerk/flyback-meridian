@@ -46,6 +46,7 @@ retro games. The emulators on the Pi itself are a C64 and an Amiga 500; more are
    with the Raspberry Pi Imager ("Use custom") or `dd`. This deletes everything on the card.
 2. The image starts with 480p over HDMI, on the port next to USB-C. **For SCART** open `config.txt` on the card and change the line
    `# start 480p60` to `# start 576i50` (PAL) or `# start 480i60` (NTSC). It is a comment for the Raspberry Pi and a setting for luneo-beam.
+   Two of them in one network need different names: a line `# name beam-2` makes it one (else it is `luneo-beam`).
    If it is to be nothing but a screen for a PC, add a line `# receive`: then pictures from the network are shown without anybody asking for them.
 3. Put the card in, connect the network, switch on. The start screen stays until a key is pressed; then the device tells how it is, with its address, and then there is a shell.
 4. In luneo, enter it in `~/.config/luneo/luneo.toml`; it appears as a monitor:
@@ -147,7 +148,7 @@ long as nothing is on the hard disk, up to eight can be changed with `disk`. Und
 disk of its time, too, as long as less than about 4 MB were written since then; an older one can't be loaded any more, and what was written after a state is gone when you go back to it.
 
 A game goes on where you stopped, also after a power cut: its state is saved every minute, when the menu opens and when the game ends. *Reset* starts it from the
-beginning. There are eight more places for states of your own, and *Undo* in *Load state* takes back the last loading or reset. What a game writes to its disk
+beginning. There are eight more places for states of your own (in the menu, or with `save 1` and `load 1` in the shell), and *Undo* in *Load state* takes back the last loading or reset. What a game writes to its disk
 (high scores, for example) is part of the state; the disk image itself is never changed (a hard disk's is). All of it is in `SAVES` on the card: whoever wants to keep it copies that folder.
 The dates come from the router if it answers questions for the time (NTP); nobody else is asked.
 

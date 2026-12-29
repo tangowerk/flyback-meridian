@@ -8,6 +8,7 @@ const KERNEL: &[u8] = b"kernel=";
 const BUILD: &[u8] = b"# build ";
 const START: &[u8] = b"# start ";
 const RECEIVE: &[u8] = b"# receive";
+const NAME: &[u8] = b"# name ";
 
 fn lines(config: &[u8]) -> impl Iterator<Item = &[u8]> {
     config.split(|&b| b == b'\n').map(<[u8]>::trim_ascii)
@@ -37,6 +38,13 @@ pub fn receive(config: &[u8]) -> bool {
     lines(config).any(|l| l == RECEIVE)
 }
 
+/// What the device calls itself in the network, if it is to be something else than usual: letters, digits and hyphens.
+pub fn name(config: &[u8]) -> Option<&str> {
+    let name = lines(config).find_map(|l| l.strip_prefix(NAME))?;
+    let good = matches!(name, [a, .., z] if name.len() <= 32 && a.is_ascii_alphanumeric() && z.is_ascii_alphanumeric());
+    core::str::from_utf8(name).ok().filter(|_| good && name.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'-'))
+}
+
 /// Copies a config, with another kernel and build, and with another mode after power on if `start` is given. Leaves out
 /// comments if it would get too long otherwise. `None` if that isn't enough, or without a line for the kernel.
 pub fn make(from: &[u8], kernel: usize, build: u64, start: Option<&str>, out: &mut [u8; MAX_CONFIG]) -> Option<usize> {
@@ -55,7 +63,7 @@ fn copy(from: &[u8], kernel: usize, build: u64, start: Option<&str>, comments: b
         if line.starts_with(BUILD) || start.is_some() && line.starts_with(START) {
             continue;
         }
-        if !comments && (line.is_empty() || line.starts_with(b"#") && !line.starts_with(START) && line != RECEIVE) {
+        if !comments && (line.is_empty() || line.starts_with(b"#") && !line.starts_with(START) && !line.starts_with(NAME) && line != RECEIVE) {
             continue;
         }
         if line.starts_with(KERNEL) {
