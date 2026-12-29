@@ -343,6 +343,10 @@ impl Board {
         }
         for i in 0..15 {
             if self.irq_at[i] <= now {
+                if i == 1 && self.disk_waits_for_the_picture() {
+                    self.irq_at[i] = now + 227;
+                    continue;
+                }
                 self.irq_at[i] = NEVER;
                 self.request(i);
             }
@@ -1166,5 +1170,25 @@ mod tests {
         assert_eq!(left(0x1000), 0);
         assert!(left(0x1000) > 0x1500 && left(0x1000) > 0x1500);
         assert_eq!(left(0x5000), 0);
+    }
+
+    /// Until the interrupt of the picture is over, but not forever.
+    #[test]
+    fn the_end_of_a_transfer_at_once_waits_for_the_picture() {
+        for (taken, least, most) in [(true, 5000, 5300), (false, 20_000, 30_000)] {
+            let mut amiga = with_a_fast_disk();
+            let board = &mut amiga.board;
+            for (reg, value) in [(0x09A, 0xC010), (0x09C, 0x8010), (0x09C, 0x0002), (0x022, 0x1000), (0x024, 0x821E), (0x024, 0x821E)] {
+                board.set(reg, value);
+            }
+            let ends = (0..60_000).find(|i| {
+                if *i == 5000 && taken {
+                    board.set(0x09C, 0x0010);
+                }
+                board.tick();
+                board.intreq & 2 != 0
+            });
+            assert!(ends.is_some_and(|n| (least..most).contains(&n)), "{ends:?}");
+        }
     }
 }

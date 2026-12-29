@@ -64,6 +64,7 @@ pub struct Controller {
     /// What is read or written is there at once instead of after some turns of the disk.
     pub fast: bool,
     /// How far that is for this transfer: [`TRIED`], in vain perhaps, or the slots until then and one more. 0 in states of old: now.
+    /// Afterwards the lines that its end was held back.
     wait: u8,
     /// The last one of a whole track that was done at once: where to, how much, which track.
     last: (u32, u16, usize),
@@ -590,6 +591,15 @@ impl Board {
             // does. Otherwise it would always be the one after that, and some never.
             self.disk.at = self.now + (most - left).min(SECTOR) as u64 * BYTE;
         }
+    }
+
+    /// Some interrupts of the picture end by taking back all that was requested meanwhile, and the program waits for its disk forever. A disk seldom
+    /// hits that moment; one that is always there at once does so again and again. Not for long: a program without interrupts never takes them back.
+    #[cold]
+    pub(crate) fn disk_waits_for_the_picture(&mut self) -> bool {
+        let waits = self.disk.fast && self.disk.wait < 100 && self.intena & 0x4000 != 0 && self.intena & self.intreq & 0x70 != 0;
+        self.disk.wait += waits as u8;
+        waits
     }
 
     /// DSKLEN: it has to be written twice.
