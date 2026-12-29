@@ -530,6 +530,9 @@ version = "0.1.0"
 [[package]]
 name = "luneo-beam-intro"
 version = "0.1.0"
+dependencies = [
+ "luneo-beam-tune",
+]
 
 [[package]]
 name = "luneo-beam-menu"
@@ -608,6 +611,10 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-tty"
+version = "0.1.0"
+
+[[package]]
+name = "luneo-beam-tune"
 version = "0.1.0"
 
 [[package]]
