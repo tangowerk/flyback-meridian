@@ -10,6 +10,8 @@ use crate::{DRIVES, Error, MOST, OPTIONS, Rom, System, Video, Wish};
 
 /// Bytes of a name, a path or a reason.
 pub const MOST_TEXT: usize = 4 << 10;
+/// Of the name of a thing in a folder: a file on the card can't have more either. Whoever lists a folder has a lot of them.
+pub const MOST_NAME: usize = 255;
 /// Things in a folder of a guest, and ROMs that are missing.
 pub const MOST_ENTRIES: usize = 4096;
 /// Samples for one answer: a fifth of a second. More than a picture has, also a slow one.
@@ -218,13 +220,13 @@ impl Answer for Kind {
 impl Answer for Entry {
     fn put(&self, out: &mut Vec<u8>) {
         self.kind.put(out);
-        self.name.put(out);
+        put_slice(&self.name.as_bytes()[..self.name.floor_char_boundary(MOST_NAME)], out);
         self.size.put(out);
         self.time.put(out);
     }
 
     fn get(from: &mut Bytes) -> Option<Self> {
-        Some(Self { kind: Kind::get(from)?, name: String::get(from)?, size: u64::get(from)?, time: u64::get(from)?, picture: None })
+        Some(Self { kind: Kind::get(from)?, name: String::from_utf8_lossy(from.slice(MOST_NAME)?).into_owned(), size: u64::get(from)?, time: u64::get(from)?, picture: None })
     }
 }
 
