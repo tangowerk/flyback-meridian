@@ -766,7 +766,7 @@ async fn usb(ctx: &Ctx) -> Res<Input> {
     let sum: u32 = devices.iter().map(|d| d.milliamperes).sum();
     let mut lines: Vec<String> = devices.into_iter().map(|d| {
         let takes = if d.milliamperes > 0 { format!(", up to {} mA", d.milliamperes) } else { String::new() };
-        format!("{}: {}{takes}", d.name, d.speed)
+        format!("{}: {}{takes}", if d.name.is_empty() { "(without a name)" } else { &d.name }, d.speed)
     }).collect();
     if sum > most {
         lines.push(format!("Together they may take {sum} mA, the sockets deliver {most} mA: use a hub with a power supply."));

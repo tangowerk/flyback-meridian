@@ -23,6 +23,7 @@ const HUB_CLASS: u8 = 9;
 const HUB_DESCRIPTOR: u8 = 0x29;
 
 const GET_DESCRIPTOR: [u8; 2] = [0x80, 6];
+const GET_STATUS: [u8; 2] = [0x80, 0];
 const SET_CONFIGURATION: [u8; 2] = [0, 9];
 const SET_INTERFACE: [u8; 2] = [1, 11];
 const HID_GET_DESCRIPTOR: [u8; 2] = [0x81, 6];
@@ -280,6 +281,8 @@ struct Tree<'k> {
     roots: [Root; ROOTS],
     /// The first is the Pi's own.
     hubs: [Option<Hub>; HUBS],
+    /// The hub before the device that is being opened has a supply of its own, so the Pi has nothing to give.
+    supplied: bool,
     /// Memory for each device, and the slot that uses it.
     places: [(Place, Option<u8>); SLOTS],
 }
@@ -316,7 +319,7 @@ async fn serve(keys: &Keys, sticks: &Sticks, anew: bool) -> Result<core::convert
         time::until(2_000_000, || usb.connected()).await.ok_or(Error::Timeout("hub"))?;
     }
     let places = core::array::from_fn(|_| (usb.place(), None));
-    let mut tree = Tree { usb, roots: [Root::default(); ROOTS], hubs: [const { None }; HUBS], places };
+    let mut tree = Tree { usb, roots: [Root::default(); ROOTS], hubs: [const { None }; HUBS], supplied: false, places };
     let result = tree.watch(anew).await;
     // Before anything is given back that the controller may write to.
     pcie::stop();
@@ -546,11 +549,13 @@ impl Tree<'_> {
         };
         let root = self.hubs[h].as_ref().map_or(1, |hub| hub.root);
         let path = self.hubs[h].as_ref().and_then(|hub| hub.path.behind(hub.slot.id, number as u8, (hub.slot.speed == HIGH, speed == HIGH)));
+        self.supplied = self.has_supply(h).await?;
         let result = match path {
             _ if status & ENABLED == 0 => Err(Error::Unsupported("no device after the reset, status", status)),
             None => Err(Error::Unsupported("too many hubs in a row", h as u32)),
             Some(path) => self.attach(root, path, speed).await,
         };
+        self.supplied = false;
         match result {
             Ok(child) => (port.child, port.since) = (Some(child), time::micros()),
             Err(e @ Error::Timeout("command")) => return Err(e), // the controller itself
@@ -569,6 +574,18 @@ impl Tree<'_> {
         }
         self.keep(h, number, port);
         Ok(())
+    }
+
+    /// Whether a hub has a supply of its own right now. The one in the Pi has only the Pi's.
+    async fn has_supply(&mut self, h: usize) -> Result<bool, Error> {
+        const OWN: u8 = 1;
+        let Some(mut slot) = self.hubs[h].as_ref().filter(|hub| hub.path != Path::ROOT || !pcie::HAS_HUB).map(|hub| hub.slot) else { return Ok(false) };
+        let mut status = [0; 2];
+        let known = self.usb.try_control(&mut slot, setup(GET_STATUS, 0, 0, 2), &mut status).await?;
+        if let Some(hub) = &mut self.hubs[h] {
+            hub.slot = slot;
+        }
+        Ok(known && status[0] & OWN != 0)
     }
 
     fn keep(&mut self, h: usize, number: usize, port: Port) {
@@ -683,7 +700,7 @@ impl Tree<'_> {
             *out = Some(this);
         }
         let storage = bulk(all, |kind| kind == STORAGE);
-        let power = milliamperes(all, slot.speed >= SUPER);
+        let power = if self.supplied { 0 } else { milliamperes(all, slot.speed >= SUPER) };
         if let Some(storage) = storage {
             // The VL805 has trouble with bursts to a device.
             for (index, line, burst) in [(storage.output.number as usize * 2, storage.output, 0), (storage.input.number as usize * 2 + 1, storage.input, storage.input.burst)] {
