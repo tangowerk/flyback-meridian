@@ -21,6 +21,10 @@ struct Pi {
     hdmi: Mode,
     /// The firmware's output is on: without it nobody gets memory.
     hdmi_on: bool,
+    /// It comes on so long after the answer to a timing, and when it does.
+    wakes_after: u64,
+    wakes: Option<u64>,
+    given: bool,
     ignores: Option<Mode>,
     buffer: (usize, usize),
     left_to_clear: u32,
@@ -38,7 +42,7 @@ struct Pi {
 impl Pi {
     fn new(hardware: bool) -> Self {
         Self {
-            now: Cell::new(5_000_000), scart: hardware, hardware, slow: 30_000, asked: None, hdmi: Mode::Hdmi480p60, hdmi_on: true, ignores: None, buffer: (0, 0), left_to_clear: 0, left_to_flush: 3, runs: None, looked: 0, wrong: None,
+            now: Cell::new(5_000_000), scart: hardware, hardware, slow: 30_000, asked: None, hdmi: Mode::Hdmi480p60, hdmi_on: true, wakes_after: 12_000, wakes: None, given: true, ignores: None, buffer: (0, 0), left_to_clear: 0, left_to_flush: 3, runs: None, looked: 0, wrong: None,
             pins: None, fields: 0,
         }
     }
@@ -75,7 +79,8 @@ impl Chip for Pi {
     }
 
     fn has_timing(&self, mode: Mode) -> bool {
-        self.hdmi == mode && self.hdmi_on
+        // As on the real one: the registers don't say whether it is on.
+        self.hdmi == mode
     }
 
     fn flush(&mut self) -> bool {
@@ -86,7 +91,6 @@ impl Chip for Pi {
 
     fn ask_buffer(&mut self, width: usize, height: usize) {
         assert!(self.asked.is_none(), "one question at a time");
-        assert!(self.hdmi_on, "the firmware doesn't answer without HDMI");
         assert!(self.left_to_flush == 0, "memory in the cache goes back to the firmware");
         self.asked = Some((Asked::Buffer(width, height), self.now.get() + self.slow));
     }
@@ -97,16 +101,27 @@ impl Chip for Pi {
             return false;
         }
         self.asked = None;
+        if self.wakes.is_some_and(|at| at <= self.now.get()) {
+            (self.hdmi_on, self.wakes) = (true, None);
+        }
         match asked {
-            Asked::Timing(mode) if self.ignores != Some(mode) => (self.hdmi, self.hdmi_on) = (mode, true),
+            Asked::Timing(mode) if self.ignores != Some(mode) => (self.hdmi, self.wakes) = (mode, Some(self.now.get() + self.wakes_after)),
             Asked::Timing(_) => {}
-            Asked::Buffer(w, h) => self.buffer = (w, h),
+            Asked::Buffer(w, h) => {
+                self.given = self.hdmi_on;
+                if self.given {
+                    self.buffer = (w, h);
+                }
+            }
         }
         true
     }
 
-    fn take_buffer(&mut self) {
-        self.left_to_flush = 3;
+    fn take_buffer(&mut self) -> bool {
+        if self.given {
+            self.left_to_flush = 3;
+        }
+        self.given
     }
 
     fn shows_buffer(&self) -> bool {
@@ -127,7 +142,7 @@ impl Chip for Pi {
     }
 
     fn dark(&mut self) {
-        (self.pins, self.runs, self.hdmi_on) = (None, None, false);
+        (self.pins, self.runs, self.hdmi_on, self.wakes) = (None, None, false, None);
     }
 
     fn take_over(&mut self) {
@@ -302,6 +317,23 @@ fn a_firmware_that_does_nothing() {
     assert_eq!(finish(&mut switch, &mut pi, busy).0, End::Failed);
     set(&mut switch, "480p60");
     assert!(matches!(finish(&mut switch, &mut pi, busy).0, End::Shown { .. }));
+}
+
+#[test]
+fn hdmi_that_never_comes_on_again() {
+    let (mut switch, mut pi) = (Switch::default(), Pi::new(true));
+    set(&mut switch, "576i50");
+    finish(&mut switch, &mut pi, busy);
+    pi.wakes_after = 60_000_000;
+    set(&mut switch, "480p60");
+    let (end, took, longest) = finish(&mut switch, &mut pi, busy);
+    assert_eq!((end, pi.pins), (End::Failed, None));
+    assert!(took < 700_000 && longest < 2300, "{took} us, {longest} us in one turn");
+    // It does so late: the next change finds it.
+    pi.wakes = Some(pi.now.get() + 100_000);
+    set(&mut switch, "576i50");
+    assert!(matches!(finish(&mut switch, &mut pi, busy).0, End::Shown { .. }));
+    assert_eq!(pi.pins, mode("576i50").placed(Place::default()));
 }
 
 #[test]

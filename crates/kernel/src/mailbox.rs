@@ -112,9 +112,12 @@ fn note(value: u32) {
     }
 }
 
-/// Sends a whole message, whose answer `answer` has in a later turn: for what takes the firmware long. One at a time.
+/// Sends a whole message, whose answer `answer` has in a later turn: for what takes the firmware long. One at a time. If the firmware never
+/// answered the one before, that memory is still its own: nothing is sent, and `answer` says `Timeout` again.
 pub fn send(m: Message) {
-    assert!(!is_busy());
+    if is_busy() {
+        return;
+    }
     // SAFETY: nobody else has a reference, and the firmware is done with the one before.
     let sent = unsafe { SENT.get() };
     *sent = m;
@@ -148,7 +151,6 @@ pub fn answer() -> Option<Result<&'static [u32; 48], Error>> {
     }
     let since = SINCE.load(Relaxed);
     if !ARRIVED.load(Relaxed) {
-        // It may still write to the message: nothing is ever sent again.
         return (time::micros() > since + 1_000_000).then_some(Err(Error::Timeout));
     }
     if time::micros() < since + SLOW_US {

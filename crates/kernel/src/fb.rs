@@ -2,7 +2,7 @@
 //! few for all pages of 720p below each other.
 
 use crate::mailbox::{self, Error, Message};
-use crate::mmu;
+use crate::{mmu, println, time};
 use alloc::{vec, vec::Vec};
 
 const SET_PHYSICAL_SIZE: u32 = 0x0004_8003;
@@ -35,11 +35,23 @@ pub struct Framebuffer {
 impl Framebuffer {
     /// Allocates the framebuffer. That frees the memory of the one before, which must not be used any more.
     pub fn new(width: u32, height: u32) -> Result<Self, Error> {
-        let mut m = Self::request(width, height);
-        mailbox::call(&mut m)?;
-        let fb = Self::from_answer(&m.0, width, height)?;
-        fb.flush();
-        Ok(fb)
+        // The kernel before may have had HDMI off, and the firmware needs a moment to have it on again: until then it gives nothing, or refuses.
+        let begin = time::micros();
+        loop {
+            let mut m = Self::request(width, height);
+            let fb = match mailbox::call(&mut m) {
+                Err(Error::Timeout) => return Err(Error::Timeout),
+                Err(e) => Err(e),
+                Ok(()) => Self::from_answer(&m.0, width, height),
+            };
+            match fb {
+                Err(e) if time::micros() < begin + 500_000 => {
+                    println!("no framebuffer yet after {} us: {e:?}, {:x} {:x}", time::micros() - begin, m.0[1], m.0[4]);
+                    time::sleep(20_000);
+                }
+                fb => return fb.inspect(Self::flush),
+            }
+        }
     }
 
     /// Asks for one. `from_answer` makes it of the answer.

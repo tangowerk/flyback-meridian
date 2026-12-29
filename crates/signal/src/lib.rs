@@ -27,8 +27,8 @@ pub trait Chip {
     fn ask_buffer(&mut self, width: usize, height: usize);
     /// The answer to either is there. Asked until it is, and then not again.
     fn is_answered(&mut self) -> bool;
-    /// Takes the memory that the firmware has given.
-    fn take_buffer(&mut self);
+    /// Takes the memory that the firmware has given. False: it has given none, as its HDMI isn't on yet.
+    fn take_buffer(&mut self) -> bool;
     /// The firmware shows it.
     fn shows_buffer(&self) -> bool;
     /// The first page is that of the new mode from now on, and black from line 0 to the end after some calls. True: that was all.
@@ -73,6 +73,10 @@ const FRAME_US: u64 = 20_000;
 const CLOCK_US: u64 = 10_000;
 /// How long the new timing may take to appear.
 const TIMING_US: u64 = 500_000;
+/// The registers may have had the new timing all along while HDMI was off, so they don't tell when it is on again. Until then the firmware
+/// gives no memory, and is asked again after a while.
+const BUFFER_US: u64 = 500_000;
+const AGAIN_US: u64 = 3_000;
 const SHOWS_US: u64 = 200_000;
 /// After power on the firmware takes a while to put the picture into the display list.
 const FIND_US: u64 = 3_000_000;
@@ -87,7 +91,9 @@ enum Step {
     Timing,
     /// Its answer was there: the hardware tells.
     Changes { until: u64 },
-    Buffer,
+    Buffer { until: u64 },
+    /// It gave none.
+    NoBuffer { at: u64, until: u64 },
     Clear,
     /// For SCART after HDMI: the firmware may show the memory only after its answer. Taking over before that would put its display list over ours.
     Shows { until: u64 },
@@ -126,7 +132,7 @@ impl Switch {
 
     /// Changes to this mode, also in the middle of another change. `signal`: that of a mode over SCART, with the picture in its place.
     pub fn set(&mut self, mode: Mode, signal: Option<Signal>) {
-        let waits = self.change.as_ref().is_some_and(|c| matches!(c.step, Step::Timing | Step::Buffer));
+        let waits = self.change.as_ref().is_some_and(|c| matches!(c.step, Step::Timing | Step::Buffer { .. }));
         match &mut self.change {
             Some(change) if waits => (change.mode, change.signal, change.again) = (mode, signal, true),
             _ => self.change = Some(Change { mode, signal, step: Step::Begin, again: false, refused: false }),
@@ -172,7 +178,7 @@ impl Switch {
                     if !c.mode.is_scart() && chip.ask_timing(c.mode, was_scart) {
                         c.step = Step::Timing;
                     } else {
-                        self.ask_buffer(c, scart, chip);
+                        self.ask_buffer(c, scart, now + BUFFER_US, chip);
                     }
                 }
             }
@@ -183,16 +189,30 @@ impl Switch {
             }
             Step::Changes { until } => {
                 if chip.has_timing(c.mode) {
-                    self.ask_buffer(c, scart, chip);
+                    self.ask_buffer(c, scart, now + BUFFER_US, chip);
                 } else if now > *until {
                     return Poll::Ready(End::Failed);
                 }
             }
-            Step::Buffer => {
+            Step::Buffer { until } => {
                 if chip.is_answered() {
-                    chip.take_buffer();
                     // Also for a mode that nobody wants any more: who comes next may have use for it.
-                    c.step = if c.again { Step::Begin } else { Step::Clear };
+                    let given = chip.take_buffer();
+                    self.shared &= given;
+                    c.step = match (c.again, given) {
+                        (true, _) => Step::Begin,
+                        (_, true) => Step::Clear,
+                        (_, false) => Step::NoBuffer { at: now + AGAIN_US, until: *until },
+                    };
+                }
+            }
+            Step::NoBuffer { at, until } => {
+                if now > *until {
+                    return Poll::Ready(End::Failed);
+                }
+                if now >= *at {
+                    let until = *until;
+                    self.ask_buffer(c, scart, until, chip);
                 }
             }
             Step::Clear => {
@@ -271,11 +291,11 @@ impl Switch {
         Poll::Pending
     }
 
-    fn ask_buffer(&mut self, c: &mut Change, scart: bool, chip: &mut impl Chip) {
+    fn ask_buffer(&mut self, c: &mut Change, scart: bool, until: u64, chip: &mut impl Chip) {
         let size = if scart { Mode::SCART_576I50 } else { c.mode };
         self.shared = scart;
         chip.ask_buffer(size.width(), size.height());
-        c.step = Step::Buffer;
+        c.step = Step::Buffer { until };
     }
 
     /// The standard's signal instead, or none.

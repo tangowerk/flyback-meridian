@@ -577,19 +577,18 @@ impl Chip for Display {
         self.answer.is_some()
     }
 
-    fn take_buffer(&mut self) {
+    fn take_buffer(&mut self) -> bool {
         let (width, height) = self.asked;
         let fb = match self.answer.take() {
             Some(Ok(answer)) => Framebuffer::from_answer(answer, width, height),
             Some(Err(e)) => Err(e),
             None => Err(mailbox::Error::NoAnswer),
         };
-        match fb {
-            Ok(fb) => self.fb = fb,
-            Err(e) => panic!("no framebuffer of {width}x{height}: {e:?}"),
-        }
+        let Ok(fb) = fb else { return false };
+        self.fb = fb;
         self.fb.go_away(self.mode.width(), self.mode.height());
         self.raw = true;
+        true
     }
 
     /// Scaled to the HDMI mode, so the address is not where it is otherwise.

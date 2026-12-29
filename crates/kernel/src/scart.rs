@@ -195,6 +195,8 @@ pub fn stop() -> bool {
         return false;
     }
     give_back();
+    // For the start of a kernel: the one before may have left another clock.
+    uart::init();
     true
 }
 
