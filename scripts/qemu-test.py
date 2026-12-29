@@ -1488,13 +1488,13 @@ def sayer(port):
     """A function that types a line, and gives what it says."""
     press = functools.partial(keys.press, "127.0.0.1", port=port)
 
-    def says(line):
+    def says(line, patience=20):
         with socket.create_server(("127.0.0.1", 0)) as server:
-            server.settimeout(20)
+            server.settimeout(patience)
             press(*typed(f"{line} | nc 10.0.2.2 {server.getsockname()[1]}"), ENTER)
             there, _ = server.accept()
             with there:
-                there.settimeout(20)
+                there.settimeout(patience)
                 said = b""
                 while some := there.recv(4096):
                     said += some
@@ -1690,7 +1690,7 @@ def nas(again, server, big, qmp_path, wait, port):
     if again:
         # Nobody has pressed a key.
         assert wait("/net/Work: SMB 3.1.1, signed", 1, 40), "it doesn't come back"
-        ask("read|/net/work/small.txt|0", 'Ok("small')
+        ask("read|/net/work/small.txt|0", 'Ok("5 \\"small\\""')
         assert wait("/net/Work: 1 files of games found", 1, 40), "its games aren't in the list"
     press("=2c")
     assert wait("post: over"), "the start was never told to its end"
@@ -1724,14 +1724,17 @@ def nas(again, server, big, qmp_path, wait, port):
     ask("room|/net/work", 'Ok("Room { free: ')
     said = says("df")
     assert "  /net/Public" in said and "  /net/Work" in said, said
-    # To the card, within the network, and back; also into folders.
-    assert says("cp /net/work/big.bin /big.bin") == "1 file\n"
-    assert says("cp /big.bin /net/public/back.bin") == "1 file\n"
+    # To the card, within the network, and back; also into folders. QEMU's card takes 0.2 to 0.5 MB in a second.
+    assert says("cp /net/work/big.bin /big.bin", 90) == "1 file\n"
+    assert says("cp /big.bin /net/public/back.bin", 90) == "1 file\n"
+    assert (server.folder / "open/back.bin").read_bytes() == big
+    # Within the network it takes longest until all of it is stored, and its folder is looked through meanwhile.
+    assert says("cp /net/work/big.bin /net/public/back.bin -f", 90) == "1 file\n"
     assert (server.folder / "open/back.bin").read_bytes() == big
     assert says("mkdir -p /net/public/a/b; cp -r /net/work/games /net/public/a/b; find /net/public/a -type f").endswith("Net Game.prg\n")
     assert says("mv /net/public/back.bin /net/public/a/other.bin; ls /net/public/a") != ""
     assert not (server.folder / "open/back.bin").exists() and (server.folder / "open/a/other.bin").read_bytes() == big
-    says("echo hello > /net/work/new.txt; echo you >> /net/work/new.txt; rm -r /net/public/a")
+    says("echo hello > /net/work/new.txt; echo you >> /net/work/new.txt; rm -rf /net/public/a")
     assert (there / "new.txt").read_text() == "hello\nyou\n" and list((server.folder / "open").iterdir()) == []
     # Games: from its path, and from the list.
     assert wait("/net/Work: 1 files of games found", 1, 40), "its games aren't in the list"
@@ -1751,7 +1754,7 @@ def nas(again, server, big, qmp_path, wait, port):
     assert wait("/net/Work: the connection is gone"), "nobody noticed"
     server.start()
     time.sleep(4)
-    until("read|/net/work/small.txt|0", 'Ok("small')
+    until("read|/net/work/small.txt|0", 'Ok("5 \\"small\\""')
     assert says("umount public") == "Public is gone\n"
     quiet(answered)
 
@@ -1764,7 +1767,13 @@ def test_nas():
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as folder, smb_test.Samba(folder, password="geheim7") as server:
         there = server.folder / "files"
         (there / "games/c64").mkdir(parents=True)
-        shutil.copy(ROOT / "crates/emu-check/c64/probe.prg", there / "games/c64/Net Game.prg")
+        ours = ROOT / "crates/emu-check/c64"
+        shutil.copy(ours / "probe.prg", there / "games/c64/Net Game.prg")
+        roms = pathlib.Path(folder) / "roms/c64"
+        roms.mkdir(parents=True)
+        for name, data in {"basic.rom": bytes(8192), "kernal.rom": (ours / "kernal.bin").read_bytes(), "chargen.rom": bytes(4096)}.items():
+            (roms / name).write_bytes(data)
+        subprocess.run(["mcopy", "-s", "-i", f"{NAS_CARD}@@1048576", roms.parent, "::"], check=True)
         (there / "big.bin").write_bytes(big)
         (there / "small.txt").write_text("small")
         for again in (False, True):
@@ -3834,7 +3843,7 @@ test_key("test")
 os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
 KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe", "sticks": "test-keys,qemu-card,probe,usb-sim"}
 # What single tests need, if it isn't all: building takes longer than most of them.
-NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "menu", "broken_card", "modes")}
+NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "menu", "broken_card", "modes", "nas", "net")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote")}
 NEEDS |= {name: {"systems"} for name in ("harddisk", "open", "crashes", "hostile", "systems", "viewer", "ringlet", "player", "apps", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
