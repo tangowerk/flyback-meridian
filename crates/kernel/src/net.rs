@@ -2,8 +2,8 @@
 //!
 //! No pairing yet: any host in the network can send a picture.
 
-use crate::{audio::Audio, card::{self, Shelf}, cores, date, front::Front, display::Display, eth::Ethernet, global::Global, led, load::Loader, osd::{self, Keys, Osd, Report}, ota::Ota, picture::Picture, post::Facts, println, restart::{self, Start}, status::{self, Status}, time, uart, usb};
-use alloc::{format, vec::Vec};
+use crate::{audio::Audio, card::{self, Shelf}, cores, date, front::Front, display::Display, eth::Ethernet, global::Global, led, load::Loader, osd::{self, Keys, Osd, Report}, ota::Ota, picture::Picture, post::Facts, println, restart::{self, Start}, status::{self, Status}, sticks::Sticks, time, uart, usb};
+use alloc::{boxed::Box, format, vec::Vec};
 use core::{fmt::Write, future::Future, pin::pin, task::{Context, Waker}};
 use luneo_beam_home::Link;
 use luneo_beam_menu::Settings;
@@ -100,10 +100,11 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
     osd.beam.receive(cfg!(feature = "receive") || card::receive(boot.origin == restart::Origin::Trial));
     let mut front = Front::new(&display, &osd);
     let mut next_words = 0;
+    let sticks: &'static Sticks = Box::leak(Box::default());
     // SAFETY: the caller calls once.
-    let mut shelf = unsafe { Shelf::new() };
+    let mut shelf = unsafe { Shelf::new(sticks) };
     let (mut report, mut next_report, mut last) = (Report::default(), 0, Second::default());
-    let mut usb = pin!(usb::run(&keys));
+    let mut usb = pin!(usb::run(&keys, sticks));
     let mut usb_longest = 0;
     let mut last_turn = time::micros();
     loop {
@@ -318,6 +319,10 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         }
         let before = time::micros();
         let _ = usb.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+        sticks.poll(time::micros());
+        for line in sticks.take_log() {
+            println!("usb: {line}");
+        }
         usb_longest = usb_longest.max(time::micros() - before);
         uart::poll();
         loader.poll();

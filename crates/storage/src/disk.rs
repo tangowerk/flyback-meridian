@@ -96,6 +96,8 @@ struct State {
     flying: Option<Flying>,
     waiting: usize,
     dead: Option<Error>,
+    /// Somebody was told to wait.
+    waits: bool,
     now: u64,
     /// Buffers to be used again.
     spare: Vec<Buffer>,
@@ -181,6 +183,7 @@ impl Disk {
             if s.reading.is_none_or(|(from, count)| !(from..from + count as u64).contains(&at)) {
                 s.wanted = Some(at);
             }
+            s.waits = true;
             return Ok(false);
         };
         run.used = clock;
@@ -234,8 +237,15 @@ impl Disk {
 
     /// Whether more may be written.
     pub fn has_room(&self) -> Result<bool, Error> {
-        let s = self.state.borrow();
-        s.alive().map(|()| s.waiting < WAITING)
+        let s = &mut *self.state.borrow_mut();
+        s.alive()?;
+        s.waits |= s.waiting >= WAITING;
+        Ok(s.waiting < WAITING)
+    }
+
+    /// Whether somebody had to wait for the device since this was asked: then it is no use to ask again in the same turn.
+    pub fn take_waits(&self) -> bool {
+        core::mem::take(&mut self.state.borrow_mut().waits)
     }
 
     /// Ends a round: what was written before is on the medium before what will be written after.

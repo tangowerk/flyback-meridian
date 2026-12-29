@@ -20,8 +20,10 @@ pub struct Mount<D: Device> {
     /// Its folder in /usb.
     pub name: String,
     /// The same one has the same number when it comes back.
-    pub number: u16,
-    /// Never the same twice: whoever is in the middle of something goes on only if this hasn't changed.
+    number: usize,
+    /// Of this volume and hardly any other, today and next year.
+    pub identity: u64,
+    /// Never 0, and never the same twice: whoever is in the middle of something goes on only if this hasn't changed.
     pub mount: u32,
     pub files: Files<D>,
     pub disk: Rc<Disk>,
@@ -194,16 +196,15 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
             };
             match part {
                 Ok(part) => {
-                    let (number, name) = self.names.borrow_mut().give(&Identity { serial: v.serial, blocks: v.blocks, label: v.label });
+                    let identity = Identity { serial: v.serial, blocks: v.blocks, label: v.label };
+                    let (number, name) = self.names.borrow_mut().give(&identity);
                     self.say(format!("/usb/{name}: {}, {} MB on {:?}{}", v.kind, v.blocks * 512 / 1_000_000, disk.about.name, v.locked.map(|l| format!(", only to be read: {l}")).unwrap_or_default()));
                     self.notice(match v.locked {
                         Some(why) => format!("/usb/{name} is there, only to be read: {why}"),
                         None => format!("/usb/{name} is there"),
                     });
                     let mount = self.next_mount.replace(self.next_mount.get().wrapping_add(1).max(1));
-                    // 0 is the card.
-                    let number = number as u16 + 1;
-                    self.mounts.borrow_mut().push(Mount { name, number, mount, files: Files::new(D::from(part)), disk: disk.clone(), kind: v.kind, blocks: v.blocks, locked: v.locked, leaves: false, calm: None });
+                    self.mounts.borrow_mut().push(Mount { name, number, identity: identity.hash(), mount, files: Files::new(D::from(part)), disk: disk.clone(), kind: v.kind, blocks: v.blocks, locked: v.locked, leaves: false, calm: None });
                 }
                 Err(why) => {
                     self.say(format!("{}, {} MB: {why}", disk.about.name, info.bytes / 1_000_000));
@@ -232,7 +233,7 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
             is_gone.is_none()
         });
         for (name, number, leaves, why, disk) in gone {
-            self.names.borrow_mut().take_back(number as usize - 1);
+            self.names.borrow_mut().take_back(number);
             let s = disk.stats();
             self.say(format!("/usb/{name} is gone: {why}; read {} KB, written {} KB, {} commands, stored {} times", s.read >> 10, s.written >> 10, s.commands, s.syncs));
             if s.lost > 0 {
@@ -259,6 +260,11 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
     /// The volume with this name, as a person writes it.
     pub fn find(&self, name: &str) -> Option<usize> {
         self.mounts.borrow().iter().position(|m| !m.leaves && m.name.eq_ignore_ascii_case(name))
+    }
+
+    /// Whether a volume had this name, now or before.
+    pub fn was_there(&self, name: &str) -> bool {
+        self.names.borrow().is_known(name)
     }
 
     /// Whether everything that was written is on the medium. One that isn't there has nothing to wait for.

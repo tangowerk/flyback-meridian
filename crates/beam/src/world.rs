@@ -128,6 +128,29 @@ pub struct Setting {
     pub max: i32,
 }
 
+/// Storage that is plugged in: a volume with files, or something that can't be used.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Volume {
+    /// Its folder in `/usb`; empty: it has none.
+    pub name: String,
+    /// What the device calls itself.
+    pub device: String,
+    /// `FAT32`, or what it is instead.
+    pub kind: String,
+    pub bytes: u64,
+    /// Why it can't be used, or only be read. Empty: nothing is wrong.
+    pub why: String,
+}
+
+/// A device at a USB socket.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Device {
+    pub name: String,
+    pub speed: &'static str,
+    /// What it may take; 0: it doesn't say.
+    pub milliamperes: u32,
+}
+
 /// All paths are whole ones, without `.`, `..` or `~`: `/`, `/games/c64/Name.d64`, `/c64/disk/scores.seq`. Letters: upper and lower
 /// case are the same, but kept.
 pub trait World {
@@ -147,6 +170,21 @@ pub trait World {
     fn replace(&mut self, from: &str, to: &str) -> Answer<()>;
     /// Free and all bytes of what `path` lies on.
     fn room(&mut self, path: &str) -> Answer<(u64, u64)>;
+    /// Whether everything that was written at this path is there for good: a stick may still be busy with it.
+    fn settle(&mut self, _path: &str) -> Answer<()> {
+        Poll::Ready(Ok(()))
+    }
+    fn volumes(&self) -> Vec<Volume> {
+        Vec::new()
+    }
+    /// What is at the USB sockets, and how much current they all can deliver.
+    fn devices(&self) -> (Vec<Device>, u32) {
+        (Vec::new(), 0)
+    }
+    /// Writes what is still to be written and ends the use of a volume and all others on the same device: their names.
+    fn eject(&mut self, _name: &str) -> Answer<Vec<String>> {
+        Poll::Ready(Err(Fault::NotFound))
+    }
     /// What an empty disk of the kind that the name's ending says has in it: formatted with a name, or as it comes out of the box. `None`: there is
     /// no such kind.
     fn blank_disk(&self, _path: &str, _name: Option<&str>) -> Option<Vec<u8>> {

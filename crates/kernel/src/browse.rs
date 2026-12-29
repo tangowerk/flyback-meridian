@@ -1,6 +1,6 @@
 //! Folders of the card for the menu: files for an app, read a piece in every turn of the main loop.
 
-use crate::{card::{Shelf, User}, println, time};
+use crate::{card::{Shelf, User}, println, sticks, time};
 use alloc::{format, string::{String, ToString}, vec::Vec};
 use core::task::Poll;
 use luneo_beam_emu::System;
@@ -35,7 +35,11 @@ fn parent(path: &str) -> (&str, &str) {
     (if folder.is_empty() { "/" } else { folder }, name)
 }
 
+/// `name` is a whole path if it is somewhere else: on a stick.
 fn join(folder: &str, name: &str) -> String {
+    if name.starts_with('/') {
+        return name.to_string();
+    }
     format!("{}/{name}", folder.trim_end_matches('/'))
 }
 
@@ -92,18 +96,31 @@ impl Browse {
         let begin = time::micros();
         let (path, system) = (self.folder.path.clone(), self.folder.system);
         let top = self.folder.is_top();
-        let new = match shelf.tree(User::Menu, |t| t.list(&path)) {
+        let volumes = |shelf: &Shelf| -> Vec<Item> { shelf.sticks.mounts.borrow().iter().map(|m| Item { name: m.name.clone(), is_folder: true }).collect() };
+        if sticks::split(&path).is_some_and(|(name, _)| name.is_empty()) {
+            self.folder.fill(volumes(shelf), &self.marked);
+            return true;
+        }
+        let on_stick = sticks::split(&path).is_some();
+        let new = match shelf.at(User::Menu, &path, |t, p| t.list(p)) {
             Poll::Pending => false,
             Poll::Ready(Ok(list)) => {
                 let ours = |name: &str| name.starts_with('.') || top && OURS.iter().any(|o| o.eq_ignore_ascii_case(name));
                 let items = list.into_iter().map(|f| Item { is_folder: f.entry.kind == Kind::Folder, name: f.entry.name });
-                let items: Vec<Item> = items.filter(|i| if i.is_folder { !ours(&i.name) } else { !i.name.starts_with('.') && system.can_load(&i.name) }).collect();
+                let mut items: Vec<Item> = items.filter(|i| if i.is_folder { !ours(&i.name) } else { !i.name.starts_with('.') && system.can_load(&i.name) }).collect();
+                // What is on sticks, at the places where people look for it.
+                if top && !volumes(shelf).is_empty() {
+                    items.retain(|i| !i.name.eq_ignore_ascii_case(sticks::USB));
+                    items.insert(0, Item { name: sticks::USB.to_string(), is_folder: true });
+                } else if path.trim_matches('/').eq_ignore_ascii_case(system.about().home) {
+                    items.splice(0..0, shelf.homes(system.about().home).into_iter().map(|name| Item { name, is_folder: true }));
+                }
                 println!("folder {path}: {} for {}, read in {} ms, longest piece {} us", items.len(), system.name(), (begin - self.began) / 1000, self.longest.max(time::micros() - begin));
                 self.folder.fill(items, &self.marked);
                 true
             }
             // It isn't there any more, or never was: what is above it.
-            Poll::Ready(Err(Fault::NotFound | Fault::NotAFolder)) if !top => {
+            Poll::Ready(Err(why)) if !top && (on_stick || matches!(why, Fault::NotFound | Fault::NotAFolder)) => {
                 self.read(system, parent(&path).0.to_string(), String::new());
                 true
             }

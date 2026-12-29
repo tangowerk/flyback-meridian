@@ -13,6 +13,13 @@ pub struct Identity {
     pub label: String,
 }
 
+impl Identity {
+    pub fn hash(&self) -> u64 {
+        let bytes = self.serial.to_le_bytes().into_iter().chain(self.blocks.to_le_bytes()).chain(self.label.bytes());
+        bytes.fold(0xCBF2_9CE4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01B3))
+    }
+}
+
 /// Who has which name. A volume that comes back gets the one it had, and nobody else ever gets it: whoever is still busy with what was
 /// `/usb/STICK` a moment ago can't end up on another one.
 #[derive(Default)]
@@ -55,6 +62,11 @@ impl Names {
                 (self.given.len() - 1, new)
             }
         }
+    }
+
+    /// Whether somebody has or had this name.
+    pub fn is_known(&self, name: &str) -> bool {
+        self.given.iter().any(|(_, given, _)| given.eq_ignore_ascii_case(name))
     }
 
     /// The volume with this number is gone.

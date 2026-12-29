@@ -22,6 +22,7 @@ luneo-beam-net = { path = "../net" }
 luneo-beam-proto = { path = "../proto" }
 luneo-beam-saves = { path = "../saves" }
 luneo-beam-shell = { path = "../shell" }
+luneo-beam-storage = { path = "../storage" }
 luneo-beam-term = { path = "../term" }
 luneo-beam-update = { path = "../update" }
 luneo-beam-usb = { path = "../usb" }
@@ -155,4 +156,7 @@ opt-level = "s"
 opt-level = "s"
 
 [profile.release.package.luneo-beam-systems]
+opt-level = "s"
+
+[profile.release.package.luneo-beam-storage]
 opt-level = "s"

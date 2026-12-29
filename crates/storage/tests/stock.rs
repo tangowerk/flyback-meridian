@@ -126,7 +126,7 @@ fn eight_volumes_on_four_devices() {
 fn a_stick_that_comes_back_is_the_same_and_another_one_is_not() {
     let (a, b) = (image("back-a", "STICK", "1"), image("back-b", "STICK", "2"));
     let mut table = Table::new(&[&a]);
-    let first = (table.stock.mounts.borrow()[0].number, table.stock.mounts.borrow()[0].mount);
+    let first = (table.stock.mounts.borrow()[0].identity, table.stock.mounts.borrow()[0].mount);
     table.ask("STICK", |f| f.write("/a.txt", 0, b"text")).unwrap();
     table.pull(0);
     table.turn();
@@ -141,7 +141,7 @@ fn a_stick_that_comes_back_is_the_same_and_another_one_is_not() {
     let changed = mkfs("back-c", 16, 4, 5000, "STICK", "1");
     *a.0.borrow_mut() = changed;
     table.plug(&a);
-    let again = (table.stock.mounts.borrow()[1].number, table.stock.mounts.borrow()[1].mount);
+    let again = (table.stock.mounts.borrow()[1].identity, table.stock.mounts.borrow()[1].mount);
     assert_eq!((table.names()[1].as_str(), again.0, again.1 != first.1), ("STICK", first.0, true));
     assert_eq!(table.ask("STICK", |f| f.list("/")), Ok(Vec::new()));
 }
