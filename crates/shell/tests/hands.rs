@@ -465,7 +465,7 @@ fn tab_knows_names() {
     d.run("run galaga");
     d.world.freeze();
     d.settle();
-    d.world.options = vec![Choice { name: "chips", values: &["ocs", "ecs"], now: 0, at_once: false }, Choice { name: "memory", values: &["512k", "1m", "2m"], now: 1, at_once: false }];
+    d.world.options = vec![Choice { name: "chips", values: &["ocs", "ecs"], now: 0, at_once: false, means: None }, Choice { name: "memory", values: &["512k", "1m", "2m"], now: 1, at_once: false, means: None }];
     for (line, whole) in [
         ("option ch", "option chips "), ("option ", "option chips "), ("option chips e", "option chips ecs "), ("option CHIPS ", "option CHIPS ocs "), ("option memory 1", "option memory 1m "),
         ("option speed ", "option speed "), ("option chips ecs ", "option chips ecs "),

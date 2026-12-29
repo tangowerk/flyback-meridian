@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """Cuts the recordings of disk drives (crates/emu/src/drives/recorded.bin and recorded.rs) out of their originals:
 
-    tools/drives/make.py DRIVE_SOUND_C FOLDER_WITH_OGG
+    tools/drives/make.py DRIVE_SOUND_C FOLDER_WITH_WAV
 
 DRIVE_SOUND_C: vice/src/drive/drive-sound.c of VICE (https://vice-emu.sourceforge.io), a 1541, by Kajtar Zsolt, GPL-2.0-or-later.
-FOLDER_WITH_OGG: "Amiga 600 floppy drive sounds" by asie, CC0, unpacked (https://opengameart.org/content/amiga-600-floppy-drive-sounds).
+FOLDER_WITH_WAV: drive_click.wav, drive_snatch.wav, drive_startup.wav and drive_spin.wav of WinUAE (https://www.winuae.net, also in Amiberry,
+https://github.com/BlitterStudio/amiberry), an Amiga's drive, by James Bagg and Toni Wilen, GPL.
 
-Needs numpy, scipy and ffmpeg. The same originals give the same files. What is where is said in recorded.rs, the sources again in SOURCES.md.
+Needs numpy and scipy. The same originals give the same files. What is where is said in recorded.rs, the sources again in SOURCES.md.
 """
 import re
-import subprocess
 import sys
+import wave
 from pathlib import Path
 
 import numpy as np
@@ -55,12 +56,6 @@ def fade_out(x, ms):
     return np.concatenate([x[:-n], x[-n:] * np.cos(np.linspace(0, np.pi / 2, n)) ** 2])
 
 
-def blend(a, b, n):
-    """a, then b, over n samples, for sounds that have nothing to do with each other."""
-    w = np.linspace(0, np.pi / 2, n)
-    return np.concatenate([a[:-n], a[-n:] * np.cos(w) + b[:n] * np.sin(w), b[n:]])
-
-
 # --- 1541 ---
 text = Path(sys.argv[1]).read_text(errors="replace")
 vice = {name: np.array([int(n) for n in re.findall(r"-?\d+", body)]) / 128 for name, body in re.findall(r"signed char (\w+)\[\] = \{([^}]*)\}", text)}
@@ -75,70 +70,41 @@ write("C1541_UP", "Clip", clip(half(up[int(0.045 * SOURCE):])), "1541: the motor
 write("C1541_DOWN", "Clip", clip(fade_out(half(vice["spindown"]), 20)), "1541: it stops.")
 # Two steps were recorded, on the outer and, softer, on the inner tracks. What is between them is a mixture, so that a seek changes little by little.
 outer, inner = vice["stepping"][:681], vice["stepping2"] * 1.5
-steps = [f"    Seek {{ clip: {clip(fade_out(half(outer * (1 - w) + inner * w), 2))}, step: 0, steps: 1, end: Clip::NONE }},\n" for w in (0, 0.33, 0.67, 1)]
-write("C1541_STEPS", f"[Seek; {len(steps)}]", "[\n" + "".join(steps) + "]", "1541: a half step, from the outer to the inner tracks.")
+steps = [f"    {clip(fade_out(half(outer * (1 - w) + inner * w), 2))},\n" for w in (0, 0.33, 0.67, 1)]
+write("C1541_STEPS", f"[Clip; {len(steps)}]", "[\n" + "".join(steps) + "]", "1541: a half step, from the outer to the inner tracks.")
 write("C1541_BUMP", "Clip", clip(fade_out(half(vice["bump"]), 6)), "1541: the head against the stop, with all its rebounds.")
 
 
 # --- Amiga ---
-def ogg(name):
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(Path(sys.argv[2]) / f"floppy_{name}.ogg"), "-ac", "1", "-ar", str(SOURCE), "-f", "f32le", "-"], check=True, capture_output=True).stdout
-    return signal.sosfiltfilt(signal.butter(2, 60, "high", fs=SOURCE, output="sos"), np.frombuffer(raw, "<f4").astype(float))
+def piece(x):
+    """As it is, at its own rate: blocks of 16 samples of 8 bits with a scale of 16 bits, in 128ths."""
+    start = len(blob)
+    for block in np.pad(x, (0, -len(x) % 16)).reshape(-1, 16):
+        # The scale that comes closest, of those that reach the loudest.
+        least = max(1, int(np.ceil(np.abs(block).max() * 128 / 127.49)))
+        tries = np.unique(np.linspace(least, least * 1.12, 40).astype(int))
+        packed = [np.clip(np.round(block * 128 / scale), -127, 127) for scale in tries]
+        off = [np.sum((p * scale / 128 - block) ** 2) for p, scale in zip(packed, tries)]
+        best = int(np.argmin(off))
+        blob.extend(int(tries[best]).to_bytes(2, "little") + packed[best].astype(np.int8).tobytes())
+    return f"Piece {{ from: {start}, len: {len(x)} }}"
 
 
-def level(x, ms):
-    n = int(ms * SOURCE / 1000)
-    return np.sqrt(np.maximum(signal.fftconvolve(x * x, np.ones(n) / n, "same"), 0))
+def original(name):
+    with wave.open(str(Path(sys.argv[2]) / f"drive_{name}.wav")) as file:
+        assert file.getparams()[:3] == (1, 2, SOURCE), name
+        return np.frombuffer(file.readframes(file.getnframes()), "<i2").astype(float)
 
 
-def seek(name, begin, end):
-    """One seek between two times: where its steps are, 4.2 ms apart as the system makes them, and how it dies away after the last one."""
-    x = ogg(name)
-    a, b = int(begin * SOURCE), int(end * SOURCE)
-    e = level(x, 1)
-    loud = np.median(e[a:b][e[a:b] > 0.02])
-    first = a + int(np.argmax(e[a:b] > 0.08 * loud))
-    last = a + int(np.flatnonzero(e[a:b] > 0.6 * loud)[-1])
-    # The time from step to step: the strikes repeat themselves.
-    burst = signal.sosfiltfilt(signal.butter(4, 2000, "high", fs=SOURCE, output="sos"), x[first:last])
-    strikes = signal.sosfiltfilt(signal.butter(2, 1200, fs=SOURCE, output="sos"), np.abs(burst))
-    strikes -= strikes.mean()
-    alike = signal.fftconvolve(strikes, strikes[::-1])[len(strikes) - 1:]
-    lags = np.linspace(0.0040, 0.0044, 81) * SOURCE
-    fits = [sum(np.interp(k * lag, np.arange(len(alike)), alike) for k in range(1, 7)) for lag in lags]
-    step = lags[int(np.argmax(fits))]
-    # Cut just before the strikes, from the one before the first that is heard to the last loud one, which begins the end.
-    turns = np.array([np.mean(np.interp(np.arange(at, len(strikes) - 1, step), np.arange(len(strikes)), strikes)) for at in range(int(step))])
-    strike = first + int(np.argmax(turns)) - int(0.0008 * SOURCE)
-    begin = strike + int(np.ceil((first - strike) / step)) * step
-    begin += step if begin - first < 0.6 * step else 0
-    begin = begin - step
-    steps = int((last - 0.001 * SOURCE - begin) // step)
-    cut = round(begin + steps * step)
-    first = round(begin)
-    # A little more than the last step has, for whoever comes late, and the end from the same moment on.
-    whole = clip(half(x[first:cut + 88]))
-    tail = clip(fade_out(half(x[cut:cut + int(0.1 * SOURCE)]), 40))
-    print(f"{name}: {steps} steps of {step / SOURCE * 1000:.2f} ms", file=sys.stderr)
-    return f"Seek {{ clip: {whole}, step: {round(step / 2 * 256)}, steps: {steps}, end: {tail} }}"
-
-
-seeks = [seek("access1", 0.06, 0.3), seek("access2", 0.72, 0.95), seek("access3", 0.34, 0.65), seek("access6", 0.075, 0.33)]
-write("AMIGA_STEPS", f"[Seek; {len(seeks)}]", "[\n    " + ",\n    ".join(seeks) + ",\n]", "Amiga: whole seeks, one step after the other.")
-# Between two accesses only the motor is heard. Two of the longest, one after the other, some two turns of the disk; the hiss of the room above it is
-# mostly taken off.
-parts = [ogg("access6")[int(0.905 * SOURCE):int(1.15 * SOURCE)], ogg("access2")[int(0.51 * SOURCE):int(0.73 * SOURCE)]]
-parts = [p * parts[0].std() / p.std() for p in parts]
-n = int(0.03 * SOURCE)
-motor = blend(blend(parts[0], parts[1], n), parts[0][:2 * n], n)
-# The end is the beginning again, a little later: turned so that the ring closes in the blend.
-motor = motor[n:-n]
-ring = signal.sosfilt(signal.butter(2, 3500, fs=SOURCE, output="sos"), np.tile(motor, 2))[len(motor):]
-write("AMIGA_RUN", "Clip", clip(loop(ring)), "Amiga: the running motor, a ring.")
-write("AMIGA_IN", "Clip", clip(fade_out(half(ogg("insert")[int(0.130 * SOURCE):int(0.32 * SOURCE)]), 60)), "Amiga: a disk goes in.")
-write("AMIGA_OUT", "Clip", clip(fade_out(half(ogg("eject")[int(0.19 * SOURCE):int(0.36 * SOURCE)]), 50)), "Amiga: a disk comes out.")
+click = original("click")
+# WinUAE plays the first half of it, 0.1 s.
+write("AMIGA_CLICK", "Piece", piece(click[:len(click) // 2]), "Amiga: a step.")
+write("AMIGA_SNATCH", "Piece", piece(original("snatch")), "Amiga: the motor takes hold of a disk that is new.")
+write("AMIGA_START", "Piece", piece(original("startup")), "Amiga: the motor starts.")
+# With and without a disk they are the same recording there.
+write("AMIGA_SPIN", "Piece", piece(original("spin")), "Amiga: one turn of the running motor, a ring.")
 
 (OUT / "recorded.bin").write_bytes(blob)
-head = "//! Where things are in recorded.bin. Made by tools/drives/make.py, not by hand; the sources are in SOURCES.md.\n\nuse super::kinds::{Clip, Seek};\n\n"
+head = "//! Where things are in recorded.bin. Made by tools/drives/make.py, not by hand; the sources are in SOURCES.md.\n\nuse super::kinds::{Clip, Piece};\n\n"
 (OUT / "recorded.rs").write_text(head + "\n".join(lines))
 print(len(blob), "bytes", file=sys.stderr)

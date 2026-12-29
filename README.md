@@ -75,7 +75,7 @@ that starts a game goes on when the game is frozen or ends. Not there: `&`. `hel
 - Several games can be open: starting another one freezes the one before. Alt+Tab (on a pad select with the right shoulder button) goes to the next one at once, round and round,
   and the shell is one of them. `open` shows them all, `go gal` and `stop gal` mean one of them, and each has its folder: `/open/Galaga`. Eight stay in memory;
   then the one that wasn't used for longest makes room, and is loaded from its state by `go`. After switching on nothing is open.
-- `volume`, `letters` (2: large ones, for the sofa), `keyboard` (1 German, 2 US) and `effect` are settings: alone a slider, with a number a new value.
+- `volume`, `letters` (2: large ones, for the sofa), `keyboard` (1 German, 2 US) and `effect` are settings: alone a slider, with a number a new value. `drive-sound` is one with words: `set drive-sound off`.
 - `zone cet` sets the clock to Central Europe, `zone uk` to the United Kingdom, both with summer time, `zone +5:30` to any other zone. Until then all times are UTC. The files on the card get this local time, too, as PCs expect it.
 
 Pictures from the network are off until somebody wants them: F10 switches them on and off from anywhere (it freezes a game), and the program `receive` shows them until
@@ -127,8 +127,9 @@ type `disk 2` in the shell. What was written to each of them is kept.
 Some systems can be set for each game alone: *Settings* on the game's page, or `option` in the shell (`option floppy fast`, `option chips ecs`). It holds from the next `reset` on
 and is kept beside the game's states. For the music player and the pictures it is one setting for all files, and what is changed within them is kept as well. An Amiga with `option drives 2` has two drives: `disk 2 2` puts the second disk into the second one, `disk none 2` takes it out.
 
-The disk drives of the C64 and the Amiga can be heard: motor, steps of the head, the rattle at the first track. `option drive-sound off`, `soft` (as long as nothing is said), `normal` or `loud`, for each game alone and at once, without a reset.
-The sounds are recordings of real drives, a 1541 and one of an Amiga 600. What is loaded faster than it was, as a C64's first program is, stays silent.
+The disk drives of the C64 and the Amiga can be heard: motor, steps of the head, the rattle at the first track. `set drive-sound off`, `soft`, `normal` (as long as nothing is said) or `loud` is for all
+games, as is *Disk drives* on the menu's page *Sound*. A game may differ: `option drive-sound loud`, and `option drive-sound as set` to follow the others again. Both hold at once, without a reset.
+The sounds are recordings of real drives, that of the Amiga the one that WinUAE has. What is loaded faster than it was, as a C64's first program is, stays silent.
 
 A hard disk for the Amiga is an image of a single partition (HDF). `mkdisk work.hdf 20M` makes an empty one; put it into a folder with the disks (ADF) to start from: the first of them is in the drive as
 long as nothing is on the hard disk, up to eight can be changed with `disk`. Under Workbench 1.3 `format drive dh0: name Work` in the CLI makes it ready. Unlike a disk the image itself is written. A state brings back the hard
@@ -235,4 +236,4 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 
 ## License
 
-GPL-3.0-only; `crates/badline-core` and `crates/emu-check/c64/heavy.*` are from badline, MIT OR Apache-2.0. The sounds of the disk drives (`crates/emu/src/drives/SOURCES.md`): the 1541 from [VICE](https://vice-emu.sourceforge.io), recorded by Kajtar Zsolt, GPL-2.0-or-later; the Amiga's from [Amiga 600 floppy drive sounds](https://opengameart.org/content/amiga-600-floppy-drive-sounds) by asie, CC0. The card image also has the Raspberry Pi's boot firmware in it, under its own license (`LICENCE.broadcom` on the card): only for use with a Raspberry Pi.
+GPL-3.0-only; `crates/badline-core` and `crates/emu-check/c64/heavy.*` are from badline, MIT OR Apache-2.0. The sounds of the disk drives (`crates/emu/src/drives/SOURCES.md`): the 1541 from [VICE](https://vice-emu.sourceforge.io), recorded by Kajtar Zsolt, GPL-2.0-or-later; the Amiga's from [WinUAE](https://www.winuae.net) by James Bagg and Toni Wilen, GPL, also in [Amiberry](https://github.com/BlitterStudio/amiberry), GPL-3.0. The card image also has the Raspberry Pi's boot firmware in it, under its own license (`LICENCE.broadcom` on the card): only for use with a Raspberry Pi.

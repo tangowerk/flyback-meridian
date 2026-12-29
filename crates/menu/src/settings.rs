@@ -2,7 +2,7 @@
 
 use crate::view::Text;
 use core::fmt::Write;
-use luneo_beam_games::{Picture, System};
+use luneo_beam_games::{DRIVE_SOUND_STANDARD, DRIVE_SOUNDS, Picture, System};
 use luneo_beam_gpu::{Effect, Look};
 use luneo_beam_home::Zone;
 use luneo_beam_proto::{Mode, Place, Scart, Shape};
@@ -48,6 +48,8 @@ pub struct Settings {
     pub large: bool,
     pub us: bool,
     pub zone: Zone,
+    /// How loud disk drives are, one of `DRIVE_SOUNDS`, in all games that don't say something else.
+    pub drive_sound: usize,
     /// What pictures over HDMI go through.
     pub effect: Effect,
     /// How each effect is set, in the order of `Effect::ALL`.
@@ -69,7 +71,7 @@ impl Default for Settings {
             // Some are a preset, which is there already.
             *mode = made_for(p.width.into(), p.height.into(), p.ticks as u64 * 1_000_000_000 / p.clock as u64).filter(|m| m.name().is_none());
         }
-        Self { number: 0, volume: 100, start: None, large: false, us: false, zone: Zone::Utc, effect: Effect::Off, looks, places: [None; PRESETS], shapes: [None; PRESETS], made, made_places: [None; MADE] }
+        Self { number: 0, volume: 100, start: None, large: false, us: false, zone: Zone::Utc, drive_sound: DRIVE_SOUND_STANDARD, effect: Effect::Off, looks, places: [None; PRESETS], shapes: [None; PRESETS], made, made_places: [None; MADE] }
     }
 }
 
@@ -188,6 +190,9 @@ impl Settings {
         if self.zone != Zone::Utc {
             let _ = writeln!(t, "zone {}", self.zone);
         }
+        if self.drive_sound != DRIVE_SOUND_STANDARD {
+            let _ = writeln!(t, "drive-sound {}", DRIVE_SOUNDS[self.drive_sound]);
+        }
         pictures().zip(self.made_places).for_each(|(p, place)| write_place(&mut t, p.name, place));
         close(t, &mut out[2 * PART..]);
         out
@@ -211,9 +216,10 @@ impl Settings {
             });
         }
         if let Some(part) = parts.next() {
-            further(part, PICTURES)?.for_each(|line| match line.strip_prefix("zone ") {
-                Some(zone) => s.zone = Zone::parse(zone).unwrap_or_default(),
-                None => _ = s.read_place(line),
+            further(part, PICTURES)?.for_each(|line| match line.split_once(' ') {
+                Some(("zone", zone)) => s.zone = Zone::parse(zone).unwrap_or_default(),
+                Some(("drive-sound", word)) => s.drive_sound = DRIVE_SOUNDS.iter().position(|w| *w == word).unwrap_or(DRIVE_SOUND_STANDARD),
+                _ => _ = s.read_place(line),
             });
         }
         Some(s)
@@ -312,7 +318,7 @@ mod tests {
 
     #[test]
     fn come_back_as_written() {
-        let mut s = Settings { number: 4_000_000_000, volume: 35, start: Some("240p60-384"), large: true, us: true, zone: Zone::Fixed(-570), ..Default::default() };
+        let mut s = Settings { number: 4_000_000_000, volume: 35, start: Some("240p60-384"), large: true, us: true, zone: Zone::Fixed(-570), drive_sound: 1, ..Default::default() };
         for effect in Effect::ALL.into_iter().skip(1) {
             s.set_look(Look { effect, controls: [100; 6] });
         }
@@ -338,6 +344,12 @@ mod tests {
         let c64 = read.made().find(|(name, _)| *name == "C64").unwrap().1;
         assert_eq!((read.place(c64), read.large), (Place { x: 27, y: -5, wide: -10, high: 10 }, true));
         assert_eq!(Settings::read(&read.write()), Some(read));
+        // As written before the drives were heard: nobody has said anything of them. The third part of a kernel that knows them has a line that the
+        // kernels before leave out, as all they don't know.
+        assert_eq!(read.drive_sound, DRIVE_SOUND_STANDARD);
+        let third = |lines: &str| Settings::read((two.clone() + &part(format!("{PICTURES}\nnumber 13\nshift C64 1 1 0 0\n{lines}"))).as_bytes()).unwrap();
+        assert_eq!((third("").drive_sound, third("drive-sound off\n").drive_sound, third("drive-sound deafening\n").drive_sound), (2, 0, 2));
+        assert_eq!(third("something new\n"), third(""));
         // As written before there was a size.
         let text = format!("{TITLE}\nnumber 3\nvolume 80\nshift 480i60 2 1\n");
         let old = format!("{text}sum {:08x}\n", sum(text.as_bytes()));

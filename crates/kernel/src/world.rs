@@ -18,7 +18,7 @@ const MOST: usize = 16 << 10;
 /// After this long the rest is left for the next turn.
 const PIECE_US: u64 = 1000;
 /// `letters`: 1 small, 2 large. `keyboard`: 1 German, 2 US.
-const SETTINGS: [&str; 4] = ["volume", "letters", "keyboard", "effect"];
+const SETTINGS: [&str; 5] = ["volume", "letters", "keyboard", "effect", "drive-sound"];
 
 /// What stays from one turn to the next.
 pub struct Beam {
@@ -681,7 +681,8 @@ impl World for Turn<'_> {
     }
 
     fn options(&self) -> Vec<Choice> {
-        self.play.options().map(|(c, now)| Choice { name: c.name, values: c.values, now, at_once: c.at_once() }).collect()
+        let all = luneo_beam_emu::DRIVE_SOUNDS[self.menu.settings.drive_sound];
+        self.play.options().map(|(c, now)| Choice { name: c.name, values: c.values, now, at_once: c.at_once(), means: (*c == luneo_beam_emu::DRIVE_SOUND).then_some(all) }).collect()
     }
 
     fn set_option(&mut self, name: &str, value: usize) -> Result<(), Fault> {
@@ -728,11 +729,12 @@ impl World for Turn<'_> {
     fn setting(&self, name: &str) -> Option<Setting> {
         let settings = &self.menu.settings;
         match name {
-            "volume" => Some(Setting { value: if self.menu.muted { 0 } else { settings.volume.into() }, min: 0, max: 100 }),
-            "letters" => Some(Setting { value: 1 + settings.large as i32, min: 1, max: 2 }),
-            "keyboard" => Some(Setting { value: 1 + settings.us as i32, min: 1, max: 2 }),
+            "volume" => Some(Setting { value: if self.menu.muted { 0 } else { settings.volume.into() }, min: 0, max: 100, words: &[] }),
+            "letters" => Some(Setting { value: 1 + settings.large as i32, min: 1, max: 2, words: &[] }),
+            "keyboard" => Some(Setting { value: 1 + settings.us as i32, min: 1, max: 2, words: &[] }),
             // Over HDMI: how the picture is drawn.
-            "effect" => Some(Setting { value: Effect::ALL.iter().position(|e| *e == settings.effect)? as i32, min: 0, max: Effect::ALL.len() as i32 - 1 }),
+            "effect" => Some(Setting { value: Effect::ALL.iter().position(|e| *e == settings.effect)? as i32, min: 0, max: Effect::ALL.len() as i32 - 1, words: &[] }),
+            "drive-sound" => Some(Setting { value: settings.drive_sound as i32, min: 0, max: luneo_beam_emu::DRIVE_SOUNDS.len() as i32 - 1, words: &luneo_beam_emu::DRIVE_SOUNDS }),
             _ => None,
         }
     }
@@ -751,6 +753,7 @@ impl World for Turn<'_> {
             }
             "letters" => self.menu.change(now, |s| s.large = value == 2),
             "keyboard" => self.menu.change(now, |s| s.us = value == 2),
+            "drive-sound" => self.menu.change(now, |s| s.drive_sound = value as usize),
             _ => self.menu.change(now, |s| s.effect = Effect::ALL[value as usize]),
         }
         Ok(())
@@ -821,7 +824,7 @@ impl Test {
             "disks" => Poll::Ready(Ok(format!("{:?}", w.disks()))),
             // `insert|DISK|DRIVE`, a disk that is no number takes it out.
             "insert" => Poll::Ready(small(w.insert_disk(from as usize, path.parse().ok()))),
-            "options" => Poll::Ready(Ok(w.options().iter().map(|o| format!("{} {}", o.name, o.values[o.now])).collect::<Vec<_>>().join(" | "))),
+            "options" => Poll::Ready(Ok(w.options().iter().map(|o| format!("{} {}", o.name, o.said(o.now))).collect::<Vec<_>>().join(" | "))),
             "option" => Poll::Ready(small(w.set_option(path, from as usize))),
             "reset" => Poll::Ready(small(w.reset())),
             "go on" => Poll::Ready(small(w.go_on())),

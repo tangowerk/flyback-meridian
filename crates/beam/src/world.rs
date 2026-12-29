@@ -1,6 +1,7 @@
 //! Files, guests and settings, as the shell sees them.
 
 use crate::{Door, Net, Zone};
+use alloc::format;
 use alloc::{string::String, sync::Arc, vec::Vec};
 use core::fmt;
 use core::task::Poll;
@@ -131,6 +132,18 @@ pub struct Choice {
     pub now: usize,
     /// It doesn't wait for that.
     pub at_once: bool,
+    /// What the first value comes to, if it only says that it is as for all games.
+    pub means: Option<&'static str>,
+}
+
+impl Choice {
+    /// This value for a person: `as set (normal)`.
+    pub fn said(&self, i: usize) -> String {
+        match self.means {
+            Some(all) if i == 0 => format!("{} ({all})", self.values[0]),
+            _ => self.values[i].into(),
+        }
+    }
 }
 
 /// What is in the drives of the game in front.
@@ -148,6 +161,8 @@ pub struct Setting {
     pub value: i32,
     pub min: i32,
     pub max: i32,
+    /// Each value has a word, from `min` on: then it is no slider. Else empty.
+    pub words: &'static [&'static str],
 }
 
 /// All paths are whole ones, without `.`, `..` or `~`: `/`, `/games/c64/Name.d64`, `/c64/disk/scores.seq`. Letters: upper and lower

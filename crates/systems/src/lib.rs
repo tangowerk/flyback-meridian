@@ -35,8 +35,17 @@ pub struct About {
     pub options: &'static [Choice],
 }
 
-/// How loud its disk drives are: in the options of every system that has some. The only option of an emulator that holds at once.
-pub const DRIVE_SOUND: Choice = Choice { name: "drive-sound", values: &["off", "soft", "normal", "loud"], standard: 1 };
+/// How loud the disk drives are, one setting for all games, and which of them holds if nobody has said anything.
+pub const DRIVE_SOUNDS: [&str; 4] = ["off", "soft", "normal", "loud"];
+pub const DRIVE_SOUND_STANDARD: usize = 2;
+
+/// The same for one game, which may differ: in the options of every system that has disk drives. The only option of an emulator that holds at once.
+pub const DRIVE_SOUND: Choice = Choice { name: "drive-sound", values: &["as set", "off", "soft", "normal", "loud"], standard: 0 };
+
+/// Which of [`DRIVE_SOUNDS`] holds in a game with this value of [`DRIVE_SOUND`], if `all` is set for all games.
+pub fn drive_sound(own: usize, all: usize) -> usize {
+    own.checked_sub(1).unwrap_or(all).min(DRIVE_SOUNDS.len() - 1)
+}
 
 /// Most options of a system.
 pub const OPTIONS: usize = 8;
@@ -56,7 +65,7 @@ pub struct Drives {
 /// Something that can be set for a game, one of a few words. Kept by these words: they are never changed, others may be added.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Choice {
-    /// Small letters, digits and `-`.
+    /// Small letters, digits and `-`; in the values single spaces, too.
     pub name: &'static str,
     pub values: &'static [&'static str],
     /// Which of `values` holds if nobody has said anything.
@@ -383,12 +392,14 @@ mod tests {
             assert!(s.options().len() <= OPTIONS);
             for o in s.options() {
                 assert!(o.values.len() > 1 && o.standard < o.values.len(), "{}", o.name);
-                let words = o.values.iter().chain([&o.name]);
+                assert!(!o.name.contains(' '));
+                let words = o.values.iter().flat_map(|v| v.split(' ')).chain([o.name]);
                 assert!(words.clone().all(|w| !w.is_empty() && w.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')), "{}", o.name);
             }
             // Whoever has drives has them heard, all in the same way.
             assert_eq!(s.drive_sound().is_some(), s.endings().iter().any(|e| e.disk), "{}", s.name());
             assert!(s.drive_sound().is_none_or(|i| s.options()[i] == DRIVE_SOUND));
+            assert!(DRIVE_SOUND.values[1..] == DRIVE_SOUNDS && (0..4).all(|i| drive_sound(0, i) == i && drive_sound(i + 1, 2) == i));
             for rom in s.roms() {
                 assert!(rom.size > 0 && !rom.files.is_empty() && rom.files.iter().all(|f| *f == f.to_ascii_lowercase()), "{}", rom.name);
                 assert!(rom.only.iter().all(|e| s.can_load(&std::format!("a.{e}"))), "{}", rom.name);

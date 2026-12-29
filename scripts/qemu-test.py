@@ -1446,7 +1446,8 @@ def systems(again, qmp_path, wait, port):
         assert wait("goes on"), "didn't go on"
         ask("freeze|", 'Ok("done")')
         ask("read|/probe/video/red", 'Ok("2 \\"99')
-        ask("options|", 'Ok("tone high | drive-sound soft")')
+        ask("options|", 'Ok("tone high | drive-sound loud")')
+        ask("setting|drive-sound", 'Ok("Some(Setting { value: 0')
         return
     # From the list, where both are.
     press("m0")
@@ -1487,13 +1488,26 @@ def systems(again, qmp_path, wait, port):
     ask("write|/probe/video/wide|0|0", 'Ok("done")')
     until("in the usual one", lambda width, height, _: (width, height) == (256, 240))
     # Its settings: from a reset on, and for this game alone.
-    ask("options|", 'Ok("tone low | drive-sound soft")')
+    ask("options|", 'Ok("tone low | drive-sound as set (normal)")')
     ask("option|tone|1", 'Ok("done")')
     ask("option|tone|2", "Err(NotFound)")
     ask("write|/probe/video/red|0|5", 'Ok("done")')
     ask("reset|", 'Ok("done")')
     until_said("read|/probe/video/red", 'Ok("2 \\"64')
-    ask("options|", 'Ok("tone high | drive-sound soft")')
+    # How loud its drives are: as for all games, at once, until it has a word of its own, which stays when that for all changes.
+    ask("options|", 'Ok("tone high | drive-sound as set (normal)")')
+    assert wait("drives: normal"), "not as loud as usual"
+    ask("setting|drive-sound", 'Ok("Some(Setting { value: 2, min: 0, max: 3')
+    ask("set|drive-sound|0", 'Ok("done")')
+    assert wait("drives: off"), "still heard"
+    ask("options|", 'Ok("tone high | drive-sound as set (off)")')
+    ask("option|drive-sound|4", 'Ok("done")')
+    assert wait("drives: loud"), "its own word isn't heard"
+    ask("set|drive-sound|1", 'Ok("done")')
+    ask("set|drive-sound|4", "Err(Other")
+    ask("options|", 'Ok("tone high | drive-sound loud")')
+    ask("set|drive-sound|0", 'Ok("done")')
+    assert "drives: soft" not in wait.log(), "its own word doesn't hold"
     ask("write|/probe/video/red|0|99", 'Ok("done")')
     # Another size in the middle of the game: 224 whole lines in the middle of the screen.
     ask("write|/probe/video/small|0|1", 'Ok("done")')

@@ -66,7 +66,7 @@ use core::ops::{Deref, DerefMut};
 pub use amiga::journal::note as journal_note;
 pub use luneo_beam_systems::has_ending;
 
-pub use luneo_beam_systems::{DRIVES, Drives, OPTIONS, app_of};
+pub use luneo_beam_systems::{DRIVE_SOUND, DRIVE_SOUND_STANDARD, DRIVE_SOUNDS, DRIVES, Drives, drive_sound, OPTIONS, app_of};
 
 pub use crew::{Alone, Crew, Job};
 pub use input::{Input, Keys, Mouse, Pad};
@@ -326,7 +326,7 @@ impl Emulator {
             return Err(Error::Roms(missing));
         }
         let mut emulator = Emulator { system, machine: (core(system).load)(game, roms, changes)?, noise: drives::Mixer::default() };
-        emulator.set_drive_sound(system.drive_sound().map_or(0, |i| game.option(system, i)));
+        emulator.set_drive_sound(system.drive_sound().map_or(0, |i| drive_sound(game.option(system, i), DRIVE_SOUND_STANDARD)));
         emulator.set_sound_rate(sound_rate);
         Ok(emulator)
     }
@@ -335,7 +335,7 @@ impl Emulator {
         self.system
     }
 
-    /// How loud the drives are, one of the values of the option [`luneo_beam_systems::DRIVE_SOUND`]. At once.
+    /// How loud the drives are, one of [`luneo_beam_systems::DRIVE_SOUNDS`]. At once.
     pub fn set_drive_sound(&mut self, value: usize) {
         self.noise.set_level(value);
     }

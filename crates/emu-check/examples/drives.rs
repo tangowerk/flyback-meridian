@@ -1,11 +1,12 @@
 //! The noise of disk drives as WAV files, to judge it without a Pi: `drives DIR [KICKSTART BASIC,KERNAL,CHARGEN,DOS DISK.adf DISK.d64]`.
-//! Without ROMs only what is made up by hand (seek, knock against the stop); with them what the real systems do.
+//! What the drives of an Amiga did goes into NAME.steps beside them, for tools/drives/reference.py. Without ROMs only what is made up by hand (seek, knock against the stop); with them what the real systems do.
 
 use luneo_beam_emu::drives::{Doings, Mixer, kinds};
 use luneo_beam_emu::{Emulator, Game, Input, Progress, Roms, System};
-use std::{env, fs, path::Path, time::Instant};
+use std::{env, fmt::Write as _, fs, path::Path, sync::LazyLock, time::Instant};
 
-const RATE: u32 = 48_000;
+/// Samples a second: 48,000, or what the variable RATE says.
+static RATE: LazyLock<u32> = LazyLock::new(|| env::var("RATE").map_or(48_000, |rate| rate.parse().unwrap()));
 type Sound = Vec<[i16; 2]>;
 
 fn wav(path: &Path, sound: &Sound) {
@@ -13,23 +14,35 @@ fn wav(path: &Path, sound: &Sound) {
     let mut wav = b"RIFF".to_vec();
     wav.extend((36 + bytes.len() as u32).to_le_bytes());
     wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x02\0");
-    wav.extend([RATE, 4 * RATE].map(u32::to_le_bytes).as_flattened());
+    wav.extend([*RATE, 4 * *RATE].map(u32::to_le_bytes).as_flattened());
     wav.extend(b"\x04\0\x10\0data");
     wav.extend((bytes.len() as u32).to_le_bytes());
     wav.extend(bytes);
     fs::write(path, wav).unwrap();
 }
 
+/// A line for each drive in each picture: number of the picture, its samples and ticks, which drive, motor, disk, head, and the times of its steps.
+fn tell(steps: &mut String, picture: u32, samples: usize, ticks: u32, disk: impl Fn(usize) -> Option<usize>, doings: &Doings) {
+    for (place, doing) in doings.0.iter().enumerate() {
+        let Some(doing) = doing else { continue };
+        write!(steps, "{picture} {samples} {ticks} {place} {} {} {}", doing.motor as u8, disk(place).map_or(-1, |d| d as i32), doing.head).unwrap();
+        doing.hits.iter().for_each(|(at, _)| write!(steps, " {at}").unwrap());
+        steps.push('\n');
+    }
+}
+
 /// So many pictures of 20 ms; `each` says what the drives do in one, in microseconds.
-fn by_hand(level: usize, pictures: u32, mut each: impl FnMut(u32, &mut Doings)) -> Sound {
+fn by_hand(level: usize, pictures: u32, mut each: impl FnMut(u32, &mut Doings)) -> (Sound, String) {
+    let mut steps = String::new();
     let mut mixer = Mixer::default();
     mixer.set_level(level);
-    mixer.set_rate(RATE);
+    mixer.set_rate(*RATE);
     let mut all = Sound::new();
     let mut times = Vec::new();
     for i in 0..pictures {
-        let (mut doings, mut sound) = (Doings::default(), vec![[0; 2]; RATE as usize / 50]);
+        let (mut doings, mut sound) = (Doings::default(), vec![[0; 2]; *RATE as usize / 50]);
         each(i, &mut doings);
+        tell(&mut steps, i, sound.len(), 20_000, |_| Some(0), &doings);
         let begin = Instant::now();
         mixer.mix(&mut doings, |_| Some(0), 20_000, &mut sound);
         times.push(begin.elapsed());
@@ -38,11 +51,11 @@ fn by_hand(level: usize, pictures: u32, mut each: impl FnMut(u32, &mut Doings)) 
     // The middle one, as other programs take their part of the time.
     times.sort_unstable();
     println!("{:?} a picture, 95 of 100 below {:?}", times[times.len() / 2], times[times.len() * 95 / 100]);
-    all
+    (all, steps)
 }
 
 /// Tracks to go to, one after the other, `every` so many microseconds, with a rest between.
-fn seek(level: usize, kind: &'static kinds::Kind, every: u32, ways: &[(u16, u16)]) -> Sound {
+fn seek(level: usize, kind: &'static kinds::Kind, every: u32, ways: &[(u16, u16)]) -> (Sound, String) {
     let mut times = Vec::new();
     let mut now = 1_200_000;
     for (from, to) in ways {
@@ -64,25 +77,33 @@ struct Machine<'a> {
 }
 
 /// Only the drives: the difference to the same machine without them.
-fn machine(roms: &Roms, m: &Machine, level: usize, pictures: u32, whole: bool, mut each: impl FnMut(u32, &mut Emulator)) -> Sound {
+fn machine(roms: &Roms, m: &Machine, level: usize, pictures: u32, whole: bool, mut each: impl FnMut(u32, &mut Emulator)) -> (Sound, String) {
+    let mut steps = String::new();
     let mut options: Vec<usize> = m.system.standard().collect();
     for (name, value) in m.set {
         let i = m.system.options().iter().position(|o| o.name == *name).unwrap();
         options[i] = m.system.options()[i].values.iter().position(|v| v == value).unwrap();
     }
     let sounds = [0, level].map(|level| {
-        let mut e = Emulator::load_game(m.system, &Game { name: m.name, disks: m.disks, first: 0, options: &options }, roms, RATE, None).unwrap();
+        let mut e = Emulator::load_game(m.system, &Game { name: m.name, disks: m.disks, first: 0, options: &options }, roms, *RATE, None).unwrap();
         e.set_drive_sound(level);
         let (mut sound, begin) = (Vec::new(), Instant::now());
         for i in 0..pictures {
             each(i, &mut e);
+            let before = sound.len();
             e.run_frame(&Input::default(), &mut sound);
+            if level == 0 {
+                let mut doings = Doings::default();
+                e.drives_did(&mut doings);
+                tell(&mut steps, i, sound.len() - before, e.video().ticks, |place| e.disk(place), &doings);
+            }
         }
         println!("{} at {level}: {:?} a picture, {}", m.name, begin.elapsed() / pictures, if *e.progress() == Progress::Running { "runs" } else { "still starting" });
         sound
     });
     let [off, on] = sounds;
-    if whole { on } else { on.iter().zip(&off).map(|(a, b)| [a[0].saturating_sub(b[0]), a[1].saturating_sub(b[1])]).collect() }
+    let sound = if whole { on } else { on.iter().zip(&off).map(|(a, b)| [a[0].saturating_sub(b[0]), a[1].saturating_sub(b[1])]).collect() };
+    (sound, steps)
 }
 
 fn main() {
@@ -91,7 +112,12 @@ fn main() {
     let dir = Path::new(dir);
     fs::create_dir_all(dir).unwrap();
     for (level, word) in [(1, "soft"), (3, "loud")] {
-        let put = |name: &str, sound: Sound| wav(&dir.join(format!("{name}-{word}.wav")), &sound);
+        let put = |name: &str, (sound, steps): (Sound, String)| {
+            wav(&dir.join(format!("{name}-{word}.wav")), &sound);
+            if name.starts_with("amiga") {
+                fs::write(dir.join(format!("{name}.steps")), steps).unwrap();
+            }
+        };
         put("amiga-seek", seek(level, &kinds::AMIGA, 4200, &[(0, 79), (79, 40), (40, 41), (41, 42), (42, 43), (43, 0)]));
         put("1541-seek", seek(level, &kinds::C1541, 15_000, &[(0, 34), (34, 36), (36, 38), (38, 68), (68, 0)]));
         let [kickstart, c64, adf, d64] = files else { continue };

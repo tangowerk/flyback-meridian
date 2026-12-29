@@ -612,6 +612,7 @@ impl Osd {
     fn play(&mut self, keys: &Keys, sender: bool, display: &mut Display, picture: &mut Picture, audio: &mut Audio, shelf: &mut Shelf) {
         let (paused, look) = (self.menu.is_open(), self.menu.settings.look());
         let mode = display.mode();
+        self.play.drive_sound = self.menu.settings.drive_sound;
         let event = self.play.poll(paused, self.tv, look, keys, &mut self.gpu, shelf, display, picture, audio);
         if display.mode() != mode {
             self.gone();

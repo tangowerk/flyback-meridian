@@ -695,6 +695,8 @@ enum Drawing {
 
 pub struct Play {
     stage: Stage,
+    /// How loud disk drives are in all games that don't say something else, one of `emu::DRIVE_SOUNDS`.
+    pub drive_sound: usize,
     /// Of the game in front, and the last one given away.
     id: u32,
     ids: u32,
@@ -902,6 +904,7 @@ fn saved(head: &Head, file: &[u8]) -> Saved {
 impl Play {
     pub fn new() -> Self {
         Self {
+            drive_sound: emu::DRIVE_SOUND_STANDARD,
             stage: Stage::Idle, id: 0, ids: 0, parked: Vec::new(), parks: false, anew: false, quick: false, room: 0, wanted: None, beside: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Shot::None, size: (0, 0), fresh: false, drawing: Drawing::None,
             pace: Pace { machine: 1, display: 1, locked: false, behind: 0, due: false, vsyncs: 0 }, before: None, hands: Hands::default(), failed: false, began: 0, loads: false, stats: Stats::default(), memory: Memory::default(),
             mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), notes_folder: NotesFolder::Unknown, crash: None, ending: None,
@@ -1752,7 +1755,10 @@ impl Play {
                     self.pace.due = false;
                     (bench.input, bench.rate) = (self.hands.input(), self.pace.rate());
                     // The only option that doesn't wait for a reset.
-                    bench.drive_sound = self.system.drive_sound().and_then(|i| self.memory.options.get(i).copied()).unwrap_or(0);
+                    let drive_sound = self.system.drive_sound().map_or(0, |i| emu::drive_sound(self.memory.options.get(i).copied().unwrap_or(0), self.drive_sound));
+                    if core::mem::replace(&mut bench.drive_sound, drive_sound) != drive_sound {
+                        println!("drives: {}", emu::DRIVE_SOUNDS[drive_sound]);
+                    }
                     give(bench);
                 }
                 self.remember(paused);
