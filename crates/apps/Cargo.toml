@@ -1,0 +1,32 @@
+# A workspace of its own: it only builds for aarch64-unknown-none (scripts/apps.sh), with its own profile.
+[package]
+name = "luneo-beam-apps"
+description = "Apps of the luneo-beam receiver as files of their own"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/tangowerk/luneo-beam"
+publish = false
+
+[dependencies]
+linked_list_allocator = "0.10.6"
+luneo-beam-app = { path = "../app" }
+luneo-beam-emu = { path = "../emu" }
+
+[lib]
+test = false
+bench = false
+doctest = false
+
+[[bin]]
+name = "ringlet"
+test = false
+bench = false
+
+[workspace]
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"

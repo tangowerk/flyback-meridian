@@ -538,6 +538,7 @@ version = "0.1.0"
 dependencies = [
  "badline-core",
  "luneo-beam-a500",
+ "luneo-beam-app",
  "luneo-beam-emu",
  "luneo-beam-home",
  "luneo-beam-proto",

@@ -16,6 +16,8 @@
 
 extern crate alloc;
 
+pub mod elf;
+
 use alloc::vec::Vec;
 use core::fmt;
 use core::ops::Range;
@@ -30,6 +32,9 @@ pub const ROOM: usize = 128 << 20;
 pub const BLOCK: usize = 2 << 20;
 /// At least so much is left for what it asks for while it runs.
 pub const LEAST_HEAP: usize = 1 << 20;
+/// Its two pictures are at the end of the room: it draws one while the other is shown.
+pub const PICTURE: usize = 2 << 20;
+pub const PICTURES: usize = ROOM - 2 * PICTURE;
 pub const ENDING: &str = "app";
 /// No file is larger: whoever reads one needs to know before.
 pub const MOST: usize = 32 << 20;
@@ -110,7 +115,7 @@ impl Plan {
         let (code, constants) = (blocks(code), blocks(constants));
         let start = code.checked_add(constants)?.checked_mul(BLOCK)?;
         let heap = start.checked_add(data)?.checked_add(zeros)?.checked_next_multiple_of(16)?;
-        (heap.checked_add(LEAST_HEAP)? <= ROOM).then_some(Self { code, constants, data: start, heap })
+        (heap.checked_add(LEAST_HEAP)? <= PICTURES).then_some(Self { code, constants, data: start, heap })
     }
 }
 

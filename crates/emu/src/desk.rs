@@ -8,7 +8,7 @@ use luneo_beam_proto::Sample;
 
 use crate::answer::{Answer, Facts, Report, put_slice};
 use crate::ask::{Ask, Look, Start};
-use crate::{Crew, DRIVES, Emulator, Error, Game, Inside, Input, Progress, Told, Wish};
+use crate::{Crew, DRIVES, Emulator, Error, Game, Input, Inside, Known, Progress, Told, Wish};
 
 /// While a system starts, it computes pictures without sound for so long at a time.
 const FAST_US: u64 = 14_000;
@@ -23,8 +23,8 @@ pub trait Host {
 }
 
 /// What a guest has in its memory.
-#[derive(Default)]
 pub struct Desk {
+    known: Known,
     machine: Option<Emulator>,
     sound: Vec<Sample>,
     /// Pictures computed for the last question.
@@ -36,6 +36,11 @@ pub struct Desk {
 }
 
 impl Desk {
+    /// Of a guest that knows these systems.
+    pub fn new(known: Known) -> Self {
+        Self { known, machine: None, sound: Vec::new(), count: 0, wish: None, waits: false, content: false }
+    }
+
     /// `out` is empty, and has the answer then.
     pub fn answer(&mut self, asked: &[u8], host: &dyn Host, out: &mut Vec<u8>) {
         match &Ask::whole(asked).expect("a question that it doesn't know") {
@@ -58,7 +63,7 @@ impl Desk {
                 self.machine.as_mut().map(|m| (m.insert(*drive, *disk), drives(m))).put(out);
             }
             Ask::Changes { system, state } => {
-                let changes = Emulator::changes_in(*system, state);
+                let changes = Emulator::changes_known(self.known, *system, state);
                 changes.is_some().put(out);
                 changes.iter().for_each(|c| put_slice(c, out));
             }
@@ -86,7 +91,7 @@ impl Desk {
     fn do_it(&mut self, ask: &Ask, host: &dyn Host) -> Result<bool, Error> {
         match ask {
             Ask::Load(start) => {
-                let (machine, resumed) = begin(start)?;
+                let (machine, resumed) = begin(self.known, start)?;
                 self.machine = Some(machine);
                 return Ok(resumed);
             }
@@ -159,10 +164,10 @@ impl Desk {
 }
 
 /// True: it goes on from a state.
-fn begin(start: &Start) -> Result<(Emulator, bool), Error> {
+fn begin(known: Known, start: &Start) -> Result<(Emulator, bool), Error> {
     let (system, roms) = (start.system, start.roms());
     let game = Game { name: start.name, disks: &start.disks, first: start.first, options: &start.options };
-    let load = |changes| Emulator::load_game(system, &game, &roms, 0, changes);
+    let load = |changes| Emulator::load_known(known, system, &game, &roms, 0, changes);
     if let Some(state) = start.state {
         let mut machine = load(None)?;
         if machine.load_state(state).is_ok() {
@@ -172,7 +177,7 @@ fn begin(start: &Start) -> Result<(Emulator, bool), Error> {
         }
     }
     // From another version of the emulator, perhaps: then at least the disk is as it was.
-    let changes = start.changes.or_else(|| Emulator::changes_in(system, start.state?));
+    let changes = start.changes.or_else(|| Emulator::changes_known(known, system, start.state?));
     match load(changes) {
         Err(Error::Changes) => load(None),
         loaded => loaded,

@@ -169,7 +169,7 @@ impl cores::Work for BuiltIn {
 
 /// As a guest.
 fn desk() -> &'static mut Desk {
-    heap::own_root().expect("not a guest")
+    heap::own_root(|| Desk::new(emu::all)).expect("not a guest")
 }
 
 struct Here;

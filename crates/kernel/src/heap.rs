@@ -250,10 +250,10 @@ pub fn empty_tray() {
 }
 
 /// Guest: a value of its own, made by the first who asks.
-pub fn own_root<T: Default>() -> Option<&'static mut T> {
+pub fn own_root<T>(make: impl FnOnce() -> T) -> Option<&'static mut T> {
     let room = Room::at(cores::room()?);
     if room.root.load(Relaxed).is_null() {
-        room.root.store(Box::into_raw(Box::<T>::default()).cast(), Relaxed);
+        room.root.store(Box::into_raw(Box::new(make())).cast(), Relaxed);
     }
     // SAFETY: only core 1 asks, once in each piece of work, always for the same type.
     Some(unsafe { &mut *room.root.load(Relaxed).cast() })

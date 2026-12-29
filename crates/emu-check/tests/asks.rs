@@ -4,7 +4,7 @@
 use luneo_beam_emu::answer::{Bytes, Report};
 use luneo_beam_emu::ask::{Ask, Look, Start};
 use luneo_beam_emu::desk::{Desk, Host};
-use luneo_beam_emu::{Alone, Crew, Input, Keys, Mouse, Pad, Roms, System, Told};
+use luneo_beam_emu::{Alone, Crew, Input, Keys, Mouse, Pad, Roms, System, Told, all};
 use luneo_beam_home::{Calling, Entry, Fault};
 use std::cell::{Cell, RefCell};
 use std::task::Poll;
@@ -102,7 +102,7 @@ impl Host for Here {
 
 #[test]
 fn a_game_is_played_with_nothing_but_bytes() {
-    let (mut desk, host) = (Desk::default(), Here { clock: Cell::new(0), canvas: RefCell::default() });
+    let (mut desk, host) = (Desk::new(all), Here { clock: Cell::new(0), canvas: RefCell::default() });
     let say = |desk: &mut Desk, ask: Ask| {
         let mut out = Vec::new();
         desk.answer(&put(&ask), &host, &mut out);
@@ -129,7 +129,7 @@ fn a_game_is_played_with_nothing_but_bytes() {
     assert!(matches!(read, Some(Poll::Ready(Ok(data))) if data.len() == 16));
 
     // Another one goes on from there, and is the same from then on.
-    let mut other = Desk::default();
+    let mut other = Desk::new(all);
     assert_eq!(whole(say(&mut other, Ask::Load(start(System::Ringlet, Some(&state))))).done, Ok(true));
     // The first one, too: that it goes on from a state is a part of its next state, for the scores.
     assert_eq!(whole(say(&mut desk, Ask::Restore(&state))).done, Ok(false));

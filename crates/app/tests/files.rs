@@ -1,6 +1,6 @@
 //! Files that are whole, damaged, cut off, and made by somebody who means it.
 
-use luneo_beam_app::{App, BLOCK, CONTRACT, Error, LEAST_HEAP, MOST, Parts, Plan, ROOM, contract, write};
+use luneo_beam_app::{App, BLOCK, CONTRACT, Error, LEAST_HEAP, MOST, Parts, PICTURES, Plan, ROOM, contract, write};
 
 const PICTURE: [u8; 4 * 2 * 3] = [7; 24];
 
@@ -28,7 +28,7 @@ fn is_safe(app: &App) {
     let (p, plan) = (&app.parts, app.plan);
     assert!(p.code.len() <= plan.code * BLOCK && p.constants.len() <= plan.constants * BLOCK);
     assert_eq!(plan.data, (plan.code + plan.constants) * BLOCK);
-    assert!(plan.data + p.data.len() + p.zeros <= plan.heap && plan.heap + LEAST_HEAP <= ROOM && plan.heap.is_multiple_of(16));
+    assert!(plan.data + p.data.len() + p.zeros <= plan.heap && plan.heap + LEAST_HEAP <= PICTURES && plan.heap.is_multiple_of(16));
     assert!(p.entry.is_multiple_of(4) && p.entry + 4 <= p.code.len());
     assert!((1..=8).contains(&p.name.len()) && p.name.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()), "{:?}", p.name);
     assert!(!p.title.chars().chain(p.version.chars()).any(char::is_control));
@@ -122,7 +122,7 @@ fn another_contract_is_said_before_anything_else() {
 #[test]
 fn what_doesnt_fit() {
     assert_eq!(write(&Parts { zeros: ROOM, ..parts() }), Err(Error::TooLarge));
-    let most = ROOM - LEAST_HEAP - 2 * BLOCK - 64;
+    let most = PICTURES - LEAST_HEAP - 2 * BLOCK - 64;
     assert!(write(&Parts { zeros: most, ..parts() }).is_ok());
     assert_eq!(write(&Parts { zeros: most + 64, ..parts() }), Err(Error::TooLarge));
     assert_eq!(write(&Parts { code: &vec![0; MOST], ..parts() }), Err(Error::TooLarge));
