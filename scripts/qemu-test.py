@@ -1206,6 +1206,11 @@ def systems(again, qmp_path, wait, port):
                 for x, y, inside in ((left + 1, top + 1, True), (left + 14, top + 14, True), (left - 2, top + 8, False), (left + 18, top + 8, False), (left + 8, top - 2, False), (left + 8, top + 18, False)))
         return good
 
+    def until_said(line, want):
+        end = time.monotonic() + 20
+        while not answered(line, want, timeout=1):
+            assert time.monotonic() < end, f"{line}: never {want}"
+
     c64 = lambda what: until(what, lambda width, height, _: (width, height) == (384, 272) and sprite(qmp_path, "qemu-systems") == (168, 145))
     if again:
         ask("last|", 'Ok("(\\"One\\", \\"/games/probe/One.prb\\")")')
@@ -1215,6 +1220,7 @@ def systems(again, qmp_path, wait, port):
         assert wait("goes on"), "didn't go on"
         ask("freeze|", 'Ok("done")')
         ask("read|/probe/video/red", 'Ok("2 \\"99')
+        ask("options|", 'Ok("tone high")')
         return
     # From the list, where both are.
     press("m0")
@@ -1226,7 +1232,7 @@ def systems(again, qmp_path, wait, port):
     ask("freeze|", 'Ok("done")')
     ask("list|/", 'Ok("games:Folder:0 | open:Folder:0 | probe:Folder:0 | ')
     ask("list|/c64", "Err(NotFound)")
-    ask("list|/probe", 'Ok("states:Folder:0 | video:Folder:0 | memory:File:2048")')
+    ask("list|/probe", 'Ok("card:Folder:0 | states:Folder:0 | video:Folder:0 | memory:File:2048")')
     ask("read|/probe/disk", "Err(NotFound)")
     ask("write|/probe/video/x|0|40", 'Ok("done")')
     ask("go on|", 'Ok("done")')
@@ -1243,7 +1249,25 @@ def systems(again, qmp_path, wait, port):
     ask("read|/probe/video/mouse", 'Ok("1 \\"1')
     press("~0,0")
     ask("read|/probe/video/mouse", 'Ok("1 \\"0')
-    ask("disks|", 'Ok("None")')
+    ask("disks|", 'Ok("Some(Disks { count: 1, drives: [Some(0), None] })")')
+    # What it wants of the card: the names in its folder, and the last one of them.
+    ask("write|/probe/card/files|0|1", 'Ok("done")')
+    until_said("read|/probe/card/bytes", 'Ok("1 \\"8')
+    ask("read|/probe/card/files", 'Ok("1 \\"3')
+    # A mode of its choice, and back.
+    ask("write|/probe/video/wide|0|1", 'Ok("done")')
+    assert wait("One wants 240p60-384"), "it can't choose a mode"
+    until("in its own mode", lambda width, height, _: (width, height) == (384, 240))
+    ask("write|/probe/video/wide|0|0", 'Ok("done")')
+    until("in the usual one", lambda width, height, _: (width, height) == (256, 240))
+    # Its settings: from a reset on, and for this game alone.
+    ask("options|", 'Ok("tone low")')
+    ask("option|tone|1", 'Ok("done")')
+    ask("option|tone|2", "Err(NotFound)")
+    ask("write|/probe/video/red|0|5", 'Ok("done")')
+    ask("reset|", 'Ok("done")')
+    until_said("read|/probe/video/red", 'Ok("2 \\"64')
+    ask("options|", 'Ok("tone high")')
     ask("write|/probe/video/red|0|99", 'Ok("done")')
     # Another size in the middle of the game: 224 whole lines in the middle of the screen.
     ask("write|/probe/video/small|0|1", 'Ok("done")')
@@ -1258,7 +1282,7 @@ def systems(again, qmp_path, wait, port):
     ask("list|/saves", 'Ok("C64:Folder:0 | PROBE:Folder:0 | last.txt:File:')
     ask("freeze|", 'Ok("done")')
     # The one before stays open.
-    ask("list|/probe", 'Ok("states:Folder:0 | video:Folder:0 | memory:File:2048")')
+    ask("list|/probe", 'Ok("card:Folder:0 | states:Folder:0 | video:Folder:0 | memory:File:2048")')
     ask("list|/open", 'Ok("One:Folder:0:picture | Probe:Folder:0:picture")')
     ask("list|/c64", 'Ok("cpu:Folder:0 | sound:Folder:0 | states:Folder:0 | video:Folder:0 | memory:File:65536")')
     ask("go on|", 'Ok("done")')
@@ -1274,10 +1298,10 @@ def systems(again, qmp_path, wait, port):
     ask("read|/probe/video/red", 'Ok("2 \\"99')
     # A game with two disks: changed while it runs, in the menu, and while it is frozen; a state remembers which one is in the drive.
     ask("start|/games/probe/Two (Disk 1 of 2).prb", 'Ok("done")')
-    ask("disks|", 'Ok("Some((0, 2))")')
+    ask("disks|", 'Ok("Some(Disks { count: 2, drives: [Some(0), None] })")')
     ask("read|/probe/video/red", 'Ok("2 \\"16')
-    press("m", "@0.3", "u", "o", "@0.3", "o")
-    assert wait("disk 2 of 2 is in the drive"), "not changed in the menu"
+    press("m", "@0.3", "u", "u", "o", "@0.3", "o")
+    assert wait("disk 2 of 2 is in drive 1"), "not changed in the menu"
     ask("read|/probe/video/red", 'Ok("2 \\"80')
     press("m2", "@0.3", "1")
     assert wait("S1: ", 2), "not saved"
@@ -1285,10 +1309,16 @@ def systems(again, qmp_path, wait, port):
     ask("insert|0", 'Ok("done")')
     ask("read|/probe/video/red", 'Ok("2 \\"16')
     ask("insert|2", "Err(NotFound)")
+    # The other drive, and none in the first one.
+    ask("insert|1|1", 'Ok("done")')
+    ask("insert|none", 'Ok("done")')
+    ask("disks|", 'Ok("Some(Disks { count: 2, drives: [None, Some(1)] })")')
+    ask("read|/probe/video/red", 'Ok("1 \\"0')
+    ask("insert|0", 'Ok("done")')
     ask("start|/probe/states/1", 'Ok("done")')
     # Before it is loaded the one of now is kept.
     end = time.monotonic() + 20
-    while not answered("disks|", 'Ok("Some((1, 2))")', timeout=1):
+    while not answered("disks|", 'Ok("Some(Disks { count: 2, drives: [Some(1), None] })")', timeout=1):
         assert time.monotonic() < end, "the state doesn't bring its disk back"
     ask("read|/probe/video/red", 'Ok("2 \\"80')
     # A file outside the folders of games is known by its ending.

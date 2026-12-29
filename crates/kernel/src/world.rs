@@ -7,7 +7,7 @@ use alloc::{format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::task::{Poll, ready};
 use luneo_beam_emu::{Inside, System};
 use luneo_beam_gpu::Effect;
-use luneo_beam_home::{Answer, Door, Entry, Fault, Guest, Kind, Net, Open, Picture, Setting, World};
+use luneo_beam_home::{Answer, Choice, Disks, Door, Entry, Fault, Guest, Kind, Net, Open, Picture, Setting, World};
 use luneo_beam_menu::{Age, Menu};
 use luneo_beam_net::Lines;
 use luneo_beam_remote::{FOLDER, SECRETS};
@@ -107,6 +107,9 @@ enum Place<'a> {
     Guest(Whose, &'a str),
     States(Whose),
     State(Whose, &'a str),
+    /// All apps that need no file, and one of them.
+    Apps,
+    App(System),
 }
 
 /// The name of a folder for a game: what a file couldn't be called is left out.
@@ -118,6 +121,8 @@ fn folder_name(title: &str) -> String {
 
 /// The folder with all open games.
 const OPEN: &str = "open";
+/// The apps that start without a file, as if they were files.
+const APPS: &str = "apps";
 
 fn is_game(name: &str) -> bool {
     System::of_file(name).is_some()
@@ -128,6 +133,14 @@ fn with_kind(mut entry: Entry) -> Entry {
         entry.kind = Kind::Game;
     }
     entry
+}
+
+fn apps() -> impl Iterator<Item = Entry> {
+    System::ALL.iter().filter(|s| s.about().alone).map(|s| app(*s))
+}
+
+fn app(system: System) -> Entry {
+    Entry { kind: Kind::Game, ..folder(system.folder()) }
 }
 
 fn folder(name: &str) -> Entry {
@@ -188,6 +201,9 @@ impl Turn<'_> {
         }
         let path = path.trim_matches('/');
         let (first, rest) = path.split_once('/').unwrap_or((path, ""));
+        if first.eq_ignore_ascii_case(APPS) && apps().next().is_some() {
+            return if rest.is_empty() { Place::Apps } else { System::alone(rest).map_or(Place::Nowhere, Place::App) };
+        }
         let (whose, rest) = if first.eq_ignore_ascii_case(OPEN) {
             if rest.is_empty() {
                 return Place::Open;
@@ -326,6 +342,9 @@ impl World for Turn<'_> {
                         if self.play.opened().next().is_some() {
                             insert(&mut list, folder(OPEN));
                         }
+                        if apps().next().is_some() {
+                            insert(&mut list, folder(APPS));
+                        }
                     }
                     list
                 })
@@ -338,6 +357,12 @@ impl World for Turn<'_> {
                 Ok(list)
             }
             Place::Nowhere => Err(Fault::NotFound),
+            Place::Apps => {
+                let mut list = Vec::new();
+                apps().for_each(|a| insert(&mut list, a));
+                Ok(list)
+            }
+            Place::App(_) => Err(Fault::NotAFolder),
             Place::Guest(whose, "") => {
                 // One that made room has only its states here.
                 let whole = self.play.opened().any(|o| Some(o.id) == whose.id && o.whole);
@@ -358,6 +383,8 @@ impl World for Turn<'_> {
         Poll::Ready(match self.place(path) {
             Place::Card => ready!(self.shelf.tree(self.user, |t| t.find(path))).map(|f| with_kind(f.entry)),
             Place::Open => Ok(folder(OPEN)),
+            Place::Apps => Ok(folder(APPS)),
+            Place::App(system) => Ok(app(system)),
             Place::Nowhere => Err(Fault::NotFound),
             Place::Guest(whose, "") => {
                 let own = path.trim_matches('/').contains('/');
@@ -375,7 +402,8 @@ impl World for Turn<'_> {
             Place::Card if self.user != User::Remote && is_secret(path) => Poll::Ready(Err(Fault::Other("nobody gets to read this key".to_string()))),
             Place::Card => self.shelf.tree(self.user, |t| t.read(path, from, buffer)),
             Place::Nowhere => Poll::Ready(Err(Fault::NotFound)),
-            Place::Guest(_, "") | Place::States(_) | Place::Open => Poll::Ready(Err(Fault::IsAFolder)),
+            Place::App(_) => Poll::Ready(Ok(0)),
+            Place::Guest(_, "") | Place::States(_) | Place::Open | Place::Apps => Poll::Ready(Err(Fault::IsAFolder)),
             Place::Guest(whose, path) => {
                 let n = buffer.len().min(MOST);
                 self.inside(whose, |i| i.read(path, from, &mut buffer[..n]))
@@ -395,16 +423,16 @@ impl World for Turn<'_> {
         match self.place(path) {
             Place::Card => self.change(path, |t| t.write(path, from, data)),
             Place::Nowhere => Poll::Ready(Err(Fault::NotFound)),
-            Place::Guest(_, "") | Place::States(_) | Place::Open => Poll::Ready(Err(Fault::IsAFolder)),
+            Place::Guest(_, "") | Place::States(_) | Place::Open | Place::Apps => Poll::Ready(Err(Fault::IsAFolder)),
             Place::Guest(whose, path) => self.alter(whose, |i| i.write(path, from, data)),
-            Place::State(..) => Poll::Ready(Err(Fault::ReadOnly)),
+            Place::State(..) | Place::App(_) => Poll::Ready(Err(Fault::ReadOnly)),
         }
     }
 
     fn make_folder(&mut self, path: &str) -> Answer<()> {
         match self.place(path) {
             Place::Card => self.change(path, |t| t.make_folder(path)),
-            Place::Guest(_, "") | Place::States(_) | Place::Open => Poll::Ready(Err(Fault::Exists)),
+            Place::Guest(_, "") | Place::States(_) | Place::Open | Place::Apps => Poll::Ready(Err(Fault::Exists)),
             _ => Poll::Ready(Err(Fault::ReadOnly)),
         }
     }
@@ -413,7 +441,7 @@ impl World for Turn<'_> {
         match self.place(path) {
             Place::Card => self.change(path, |t| t.remove(path)),
             Place::Nowhere => Poll::Ready(Err(Fault::NotFound)),
-            Place::Guest(_, "") | Place::States(_) | Place::Open => Poll::Ready(Err(Fault::ReadOnly)),
+            Place::Guest(_, "") | Place::States(_) | Place::Open | Place::Apps | Place::App(_) => Poll::Ready(Err(Fault::ReadOnly)),
             Place::Guest(whose, path) => self.alter(whose, |i| i.remove(path)),
             Place::State(whose, name) => {
                 let state = ready!(self.state(whose, name))?;
@@ -480,6 +508,7 @@ impl World for Turn<'_> {
                     _ => return Poll::Ready(Err(Fault::NoGuest)),
                 }
             }
+            Place::App(_) => self.play.start_file(path, None),
             Place::State(whose, name) => {
                 let state = ready!(self.state(whose, name))?;
                 if let Some(id) = whose.id.filter(|_| self.play.sum() != Some(whose.game)) {
@@ -551,12 +580,27 @@ impl World for Turn<'_> {
         Ok(())
     }
 
-    fn disks(&self) -> Option<(usize, usize)> {
-        self.play.disks()
+    fn disks(&self) -> Option<Disks> {
+        self.play.drives().map(|d| Disks { count: d.disks, drives: d.inside[..d.count].to_vec() })
     }
 
-    fn insert_disk(&mut self, disk: usize) -> Result<(), Fault> {
-        self.play.insert(disk).then_some(()).ok_or(Fault::NotFound)
+    fn insert_disk(&mut self, drive: usize, disk: Option<usize>) -> Result<(), Fault> {
+        self.play.insert(drive, disk).then_some(()).ok_or(Fault::NotFound)
+    }
+
+    fn options(&self) -> Vec<Choice> {
+        self.play.options().map(|(c, now)| Choice { name: c.name, values: c.values, now }).collect()
+    }
+
+    fn set_option(&mut self, name: &str, value: usize) -> Result<(), Fault> {
+        let i = self.play.options().position(|(c, _)| c.name == name);
+        i.is_some_and(|i| self.play.set_option(i, value)).then_some(()).ok_or(Fault::NotFound)
+    }
+
+    fn reset(&mut self) -> Result<(), Fault> {
+        self.play.guest().ok_or(Fault::NoGuest)?;
+        self.play.reset(false);
+        Ok(())
     }
 
     fn door(&mut self) -> &mut Door {
@@ -669,7 +713,11 @@ impl Test {
             "guest" => Poll::Ready(Ok(format!("{:?} {:?}", w.guest(), w.guest_picture().map(|p| (p.width, p.height))))),
             "freeze" => Poll::Ready(small(w.freeze())),
             "disks" => Poll::Ready(Ok(format!("{:?}", w.disks()))),
-            "insert" => Poll::Ready(small(w.insert_disk(path.parse().unwrap_or(usize::MAX)))),
+            // `insert|DISK|DRIVE`, a disk that is no number takes it out.
+            "insert" => Poll::Ready(small(w.insert_disk(from as usize, path.parse().ok()))),
+            "options" => Poll::Ready(Ok(w.options().iter().map(|o| format!("{} {}", o.name, o.values[o.now])).collect::<Vec<_>>().join(" | "))),
+            "option" => Poll::Ready(small(w.set_option(path, from as usize))),
+            "reset" => Poll::Ready(small(w.reset())),
             "go on" => Poll::Ready(small(w.go_on())),
             "end" => Poll::Ready(small(w.end())),
             "last" => w.last_game().map_or(Poll::Pending, |l| Poll::Ready(Ok(format!("{l:?}")))),

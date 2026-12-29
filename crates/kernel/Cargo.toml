@@ -121,3 +121,22 @@ opt-level = "s"
 
 [profile.release.package.snafu]
 opt-level = "s"
+
+# Waits for the card, the network and people.
+[profile.release.package.luneo-beam-files]
+opt-level = "s"
+
+[profile.release.package.luneo-beam-net]
+opt-level = "s"
+
+[profile.release.package.luneo-beam-menu]
+opt-level = "s"
+
+[profile.release.package.luneo-beam-games]
+opt-level = "s"
+
+[profile.release.package.luneo-beam-usb]
+opt-level = "s"
+
+[profile.release.package.embedded-sdmmc]
+opt-level = "s"
