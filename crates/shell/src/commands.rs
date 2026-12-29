@@ -257,6 +257,9 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             args.options("")?;
             args.at_most(1)?;
             let name = args.words.first().ok_or_else(|| format!("{command}: which file? {}", args.usage()))?;
+            if ctx.elsewhere {
+                return Err(format!("{command}: only somebody in the shell can write there. scp or sftp bring a text here"));
+            }
             crate::page::edit(ctx, &name.text, command == "vi").await.map(|()| none())
         }
         "hex" => {

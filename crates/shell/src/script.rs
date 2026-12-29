@@ -218,7 +218,7 @@ pub async fn elsewhere(ctx: Ctx, state: Rc<RefCell<State>>, line: String) -> Res
 impl Env {
     pub fn ctx(&self) -> Ctx {
         let s = self.state.borrow();
-        Ctx { port: self.port.clone(), folder: s.folder.clone(), columns: self.columns, screen: false, sure: s.sure, moved: Rc::default() }
+        Ctx { port: self.port.clone(), folder: s.folder.clone(), columns: self.columns, screen: false, elsewhere: matches!(self.errors, Errors::Elsewhere), sure: s.sure, moved: Rc::default() }
     }
 
     /// Changes in there stay in there.
