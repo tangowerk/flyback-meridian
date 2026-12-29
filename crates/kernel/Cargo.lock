@@ -513,7 +513,15 @@ name = "luneo-beam-a500"
 version = "0.1.0"
 
 [[package]]
+name = "luneo-beam-app"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-control"
+version = "0.1.0"
+
+[[package]]
+name = "luneo-beam-crew"
 version = "0.1.0"
 
 [[package]]
@@ -561,6 +569,13 @@ name = "luneo-beam-grow"
 version = "0.1.0"
 
 [[package]]
+name = "luneo-beam-heap"
+version = "0.1.0"
+dependencies = [
+ "linked_list_allocator",
+]
+
+[[package]]
 name = "luneo-beam-home"
 version = "0.1.0"
 
@@ -582,11 +597,14 @@ dependencies = [
  "embedded-sdmmc",
  "getrandom",
  "linked_list_allocator",
+ "luneo-beam-app",
+ "luneo-beam-crew",
  "luneo-beam-emu",
  "luneo-beam-files",
  "luneo-beam-games",
  "luneo-beam-gpu",
  "luneo-beam-grow",
+ "luneo-beam-heap",
  "luneo-beam-home",
  "luneo-beam-intro",
  "luneo-beam-menu",

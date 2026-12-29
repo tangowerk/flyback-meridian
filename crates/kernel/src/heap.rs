@@ -13,6 +13,7 @@ use core::ops::Range;
 use core::ptr::{NonNull, null_mut};
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering::{Acquire, Relaxed, Release}};
 use linked_list_allocator::Heap;
+use luneo_beam_app::{self as app, App};
 pub use luneo_beam_emu::answer::LARGEST_PICTURE;
 
 /// Free RAM on every Pi 4, also one with 1 GiB: behind the graphics chip's, before the firmware's.
@@ -21,30 +22,34 @@ pub const GUEST: Range<usize> = 0x2800_0000..0x3800_0000;
 /// So many can be open, and what each of them has.
 pub const GUESTS: usize = 8;
 pub const SIZE: usize = (GUEST.end - GUEST.start) / GUESTS;
+/// Apps from files have larger rooms, behind what a recording takes, as many as there is RAM for. They are numbered behind the others, and what
+/// is in them is only the app's business: program, heap, and the pictures at the end (`luneo_beam_app`).
+const APP: usize = 0x6000_0000;
+pub const APPS: usize = 8;
 /// What the guest is told for one piece of work. post.rs tests the RAM behind it.
 pub const TRAY: Range<usize> = 0x1400_0000..0x1800_0000;
 /// Two pictures for each guest, beside its room and as open to it: it draws one while the kernel shows the other. Whole blocks of the memory
 /// map, which never changes for them.
 pub const PICTURES: Range<usize> = 0x1800_0000..0x1A00_0000;
 const PICTURE: usize = 2 << 20;
-const _: () = assert!(PICTURES.end - PICTURES.start == GUESTS * 2 * PICTURE && LARGEST_PICTURE.0 * LARGEST_PICTURE.1 * 4 <= PICTURE);
+const _: () = assert!(PICTURE == app::PICTURE && PICTURES.end - PICTURES.start == GUESTS * 2 * PICTURE && LARGEST_PICTURE.0 * LARGEST_PICTURE.1 * 4 <= PICTURE);
 
-struct Part {
+struct Part<H = Heap> {
     /// The core that is at it, or FREE.
     owner: AtomicUsize,
-    heap: UnsafeCell<Heap>,
+    heap: UnsafeCell<H>,
 }
 // SAFETY: `with` lets one core at a time at the heap.
-unsafe impl Sync for Part {}
+unsafe impl<H> Sync for Part<H> {}
 const FREE: usize = usize::MAX;
 
-impl Part {
-    const fn new() -> Self {
-        Self { owner: AtomicUsize::new(FREE), heap: UnsafeCell::new(Heap::empty()) }
+impl<H> Part<H> {
+    const fn new(heap: H) -> Self {
+        Self { owner: AtomicUsize::new(FREE), heap: UnsafeCell::new(heap) }
     }
 
     /// `None`: another core has crashed in here. Only core 0 is told, the others wait until it stops them.
-    fn with<T>(&self, work: impl FnOnce(&mut Heap) -> T) -> Option<T> {
+    fn with<T>(&self, work: impl FnOnce(&mut H) -> T) -> Option<T> {
         let me = cores::current();
         loop {
             // Whoever is stopped with the lock would leave the heap halfway changed; whoever waits for it can be stopped. A guest can't
@@ -72,9 +77,8 @@ pub struct Room {
     pub calls: cores::Calls,
     /// Where the guest has what it is.
     root: AtomicPtr<()>,
-    /// Its last answer (`emu::answer`), and for the kernel where that lies and how long it is.
+    /// Its last answer (`emu::answer`).
     sheet: UnsafeCell<Vec<u8>>,
-    answer: [AtomicUsize; 2],
 }
 const HEAD: usize = 4096;
 const _: () = assert!(size_of::<Room>() <= HEAD);
@@ -92,12 +96,28 @@ impl Room {
 
 /// Where a room begins.
 pub fn start(guest: usize) -> usize {
-    GUEST.start + guest.min(GUESTS - 1) * SIZE
+    if is_app(guest) { APP + (guest - GUESTS).min(APPS - 1) * app::ROOM } else { GUEST.start + guest * SIZE }
+}
+
+/// Whether this room is for an app from a file.
+pub fn is_app(guest: usize) -> bool {
+    guest >= GUESTS
+}
+
+/// The rooms for apps from files. None on a Pi with 1 GB.
+pub fn apps() -> Range<usize> {
+    let there = if cfg!(feature = "unguarded") { 0 } else { crate::post::size().min(APP + APPS * app::ROOM).saturating_sub(APP) / app::ROOM };
+    GUESTS..GUESTS + there
+}
+
+/// Whether an app has been in there: the test of the RAM stays away from it.
+pub fn is_used(part: Range<usize>) -> bool {
+    LOADED.iter().enumerate().any(|(n, loaded)| loaded.load(Relaxed) && part.start < start(GUESTS + n) + app::ROOM && start(GUESTS + n) < part.end)
 }
 
 /// Where a guest has its two pictures.
 pub fn pictures(guest: usize) -> Range<usize> {
-    let start = PICTURES.start + guest.min(GUESTS - 1) * 2 * PICTURE;
+    let start = if is_app(guest) { start(guest) + app::PICTURES } else { PICTURES.start + guest * 2 * PICTURE };
     start..start + 2 * PICTURE
 }
 
@@ -116,12 +136,16 @@ pub fn drawn(guest: usize, side: usize, pixels: usize) -> &'static [u32] {
     unsafe { core::slice::from_raw_parts((pictures(guest).start + (side & 1) * PICTURE) as *const u32, pixels) }
 }
 
-struct Kernel(Part);
+/// Its shell takes and gives back tens of thousands of small blocks, beside a game whose sound can't wait.
+struct Kernel(Part<luneo_beam_heap::Heap>);
 
 #[global_allocator]
-static KERNELS: Kernel = Kernel(Part::new());
+static KERNELS: Kernel = Kernel(Part::new(luneo_beam_heap::Heap::empty()));
 /// Rooms that are whole: the firmware may leave less.
 static THERE: AtomicUsize = AtomicUsize::new(0);
+static LOADED: [AtomicBool; APPS] = [const { AtomicBool::new(false) }; APPS];
+/// Bytes that a guest has, by its own word, after its last work.
+static USED: [AtomicUsize; GUESTS + APPS] = [const { AtomicUsize::new(0) }; GUESTS + APPS];
 /// Core 1 puts something on the tray, and how much there is.
 static FILLING: AtomicBool = AtomicBool::new(false);
 static FILLED: AtomicUsize = AtomicUsize::new(0);
@@ -129,12 +153,12 @@ static FILLED: AtomicUsize = AtomicUsize::new(0);
 // SAFETY: heaps that don't overlap; the address tells which one a block is of.
 unsafe impl GlobalAlloc for Kernel {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let part = match cores::room() {
-            Some(room) => &Room::at(room).part,
+        let block = match cores::room() {
+            Some(room) => Room::at(room).part.with(|heap| heap.allocate_first_fit(layout).ok()),
             None if FILLING.load(Relaxed) && cores::current() == 1 => return on_tray(layout),
-            None => &self.0,
+            None => self.0.with(|heap| heap.allocate(layout)),
         };
-        match part.with(|heap| heap.allocate_first_fit(layout)) {
+        match block {
             Some(block) => block.map_or(null_mut(), |block| block.as_ptr()),
             None => broken(),
         }
@@ -142,15 +166,18 @@ unsafe impl GlobalAlloc for Kernel {
 
     unsafe fn dealloc(&self, block: *mut u8, layout: Layout) {
         let address = block as usize;
-        let part = match cores::room() {
-            Some(room) if (room..room + SIZE).contains(&address) => &Room::at(room).part,
+        // SAFETY: no block is at 0.
+        let block = unsafe { NonNull::new_unchecked(block) };
+        let done = match cores::room() {
+            // SAFETY: the caller's word that it is one of ours.
+            Some(room) if (room..room + SIZE).contains(&address) => Room::at(room).part.with(|heap| unsafe { heap.deallocate(block, layout) }),
             Some(_) => panic!("gives back {address:#x}, which isn't its own"),
             // The tray is emptied in one go, and so is a room. The kernel stays away from a list that a guest can write.
             None if TRAY.contains(&address) || GUEST.contains(&address) => return,
-            None => &self.0,
+            // SAFETY: the caller's word that it is one of ours.
+            None => self.0.with(|heap| unsafe { heap.deallocate(block, layout) }),
         };
-        // SAFETY: the caller's word that it is one of ours.
-        if part.with(|heap| unsafe { heap.deallocate(NonNull::new_unchecked(block), layout) }).is_none() {
+        if done.is_none() {
             broken();
         }
     }
@@ -184,13 +211,21 @@ pub fn is_broken() -> bool {
 
 /// Bytes that a guest has, by its own word.
 pub fn guest_used(guest: usize) -> usize {
-    // SAFETY: a number in RAM. Whoever runs there may change it meanwhile: nothing depends on it.
-    unsafe { (*Room::of(guest).part.heap.get()).used() }.min(SIZE)
+    USED.get(guest).map_or(0, |used| used.load(Relaxed))
 }
 
-/// Bytes that the kernel may still take.
+pub fn note_used(guest: usize, bytes: usize) {
+    USED[guest].store(bytes.min(if is_app(guest) { app::ROOM } else { SIZE }), Relaxed);
+}
+
+/// Guest: bytes that it has.
+pub fn used() -> usize {
+    cores::room().and_then(|room| Room::at(room).part.with(|heap| heap.used())).unwrap_or(0)
+}
+
+/// Bytes that the kernel may still take, for whatever it is.
 pub fn kernel_free() -> usize {
-    KERNEL.len() - kernel_used()
+    KERNELS.0.with(|heap| heap.free()).unwrap_or(0)
 }
 
 /// Bytes that the kernel has.
@@ -203,11 +238,15 @@ pub fn kernel_used() -> usize {
 /// # Safety
 /// No core may be at work for this guest.
 pub unsafe fn wipe(guest: usize) {
+    // Nothing of ours is in there, and `load` makes it empty.
+    if is_app(guest) {
+        return;
+    }
     let at = start(guest);
-    let (part, calls, root) = (Part::new(), cores::Calls::new(), AtomicPtr::new(null_mut()));
+    let (part, calls, root) = (Part::new(Heap::empty()), cores::Calls::new(), AtomicPtr::new(null_mut()));
     // SAFETY: nobody is there, see above.
     unsafe {
-        (at as *mut Room).write(Room { part, calls, root, sheet: UnsafeCell::new(Vec::new()), answer: [const { AtomicUsize::new(0) }; 2] });
+        (at as *mut Room).write(Room { part, calls, root, sheet: UnsafeCell::new(Vec::new()) });
         (*Room::at(at).part.heap.get()).init((at + HEAD) as *mut u8, SIZE - HEAD);
     }
 }
@@ -225,6 +264,25 @@ pub unsafe fn scrub(guest: usize) {
     }
 }
 
+/// Puts an app from a file into its room, where nothing is left of the one before. Takes some 50 ms.
+///
+/// # Safety
+/// As `wipe`; a room for apps that there is.
+pub unsafe fn load(guest: usize, app: &App) {
+    let (at, plan) = (start(guest), app.plan);
+    LOADED[guest - GUESTS].store(true, Relaxed);
+    // SAFETY: RAM for this, see above; the slice is gone before the app comes.
+    let room = unsafe { core::slice::from_raw_parts_mut(at as *mut u8, app::ROOM) };
+    room.fill(0);
+    let parts = &app.parts;
+    for (from, part) in [(0, parts.code), (plan.code * app::BLOCK, parts.constants), (plan.data, parts.data)] {
+        room[from..from + part.len()].copy_from_slice(part);
+    }
+    crate::mmu::make_code(at, parts.code.len());
+    // SAFETY: nobody is there.
+    unsafe { crate::mmu::open_app(guest, at, &plan) };
+}
+
 fn on_tray(layout: Layout) -> *mut u8 {
     let from = (TRAY.start + FILLED.load(Relaxed)).next_multiple_of(layout.align());
     let Some(end) = from.checked_add(layout.size()).filter(|end| *end <= TRAY.end) else { return null_mut() };
@@ -232,13 +290,14 @@ fn on_tray(layout: Layout) -> *mut u8 {
     from as *mut u8
 }
 
-/// On core 1: what `make` makes, all of it on the tray. It must not refer to anything elsewhere: an `Arc` that is cloned does.
-pub fn fill_tray<A>(make: impl FnOnce() -> A) -> *const A {
+/// On core 1: what `put` writes, `most` bytes or a little more, on the tray.
+pub fn tell(most: usize, put: impl FnOnce(&mut Vec<u8>)) -> &'static [u8] {
     empty_tray();
     FILLING.store(true, Relaxed);
-    let made = Box::into_raw(Box::new(make()));
+    let mut told = Vec::with_capacity(most);
+    put(&mut told);
     FILLING.store(false, Relaxed);
-    made
+    told.leak()
 }
 
 /// The next guest shall not read what this one was told.
@@ -249,10 +308,10 @@ pub fn empty_tray() {
 }
 
 /// Guest: a value of its own, made by the first who asks.
-pub fn own_root<T: Default>() -> Option<&'static mut T> {
+pub fn own_root<T>(make: impl FnOnce() -> T) -> Option<&'static mut T> {
     let room = Room::at(cores::room()?);
     if room.root.load(Relaxed).is_null() {
-        room.root.store(Box::into_raw(Box::<T>::default()).cast(), Relaxed);
+        room.root.store(Box::into_raw(Box::new(make())).cast(), Relaxed);
     }
     // SAFETY: only core 1 asks, once in each piece of work, always for the same type.
     Some(unsafe { &mut *room.root.load(Relaxed).cast() })
@@ -269,25 +328,4 @@ pub fn sheet() -> Option<&'static mut Vec<u8>> {
     }
     sheet.clear();
     Some(sheet)
-}
-
-/// Guest: that is its answer.
-pub fn leave(answer: &[u8]) {
-    if let Some(room) = cores::room() {
-        let room = Room::at(room);
-        room.answer[0].store(answer.as_ptr() as usize, Relaxed);
-        room.answer[1].store(answer.len(), Relaxed);
-    }
-}
-
-/// Kernel, on core 1: what the guest that has just worked has left. Nothing but bytes, and it can't make the kernel look elsewhere.
-pub fn answer<'a>(guest: usize) -> &'a [u8] {
-    // Each is read once.
-    let [at, len] = Room::of(guest).answer.each_ref().map(|n| n.load(Relaxed));
-    if len == 0 {
-        return &[];
-    }
-    assert!(cores::is_visited(at, len), "its answer isn't in its room");
-    // SAFETY: RAM that is mapped here, any bytes will do, and nobody is at work there.
-    unsafe { core::slice::from_raw_parts(at as *const u8, len) }
 }

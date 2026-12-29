@@ -232,6 +232,10 @@ finds what is in these two and in `apps` from any folder, and Tab finishes the n
 An app that wants to use the network asks once at the TV set, and the answer is kept; *Network for apps* there or `allow` in the shell changes it.
 The app never gets a connection of its own: Beam makes it, only to addresses outside of the home network, and only while the app is the one that is on.
 
+An app can also come as a file of its own: `scp ringlet.app ADDRESS:/apps/` brings a newer version, which counts from its next start on, instead of the one that is built in; its
+states and settings stay. `rm /apps/ringlet.app` goes back. A file that is damaged or made for another version of Beam says so and doesn't start, and whatever an app does, it
+only has its own memory. This needs a Pi with 2 GB or more; with 1 GB the ones that are built in run.
+
 They are open like games: Alt+Tab goes through all of them, and one that is left goes on where it was. There is one music player and one picture viewer: another song
 or picture takes the place of the one before, and begins at its beginning. The one that is on already just goes on.
 
@@ -299,6 +303,7 @@ or later and dtc.
 ```sh
 cargo test                  # on the host
 scripts/build.sh            # target/kernel8.img
+scripts/apps.sh             # target/apps: apps that are files of their own
 scripts/qemu-test.py        # boots it in QEMU: network, pictures, modes, menu, updates (no video signal there)
 scripts/smb_test.py         # storage in the network, with a Samba of its own that only this computer can reach
 scripts/emu-qemu-test.py    # the emulators on the Pi's processor in QEMU: the same picture, sound and memory as the originals
@@ -318,12 +323,14 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/files` | all files and folders on the card with long names, for reading and changing |
 | `crates/storage` | USB sticks: SCSI, partitions, what is still to be written, and a made-up device to test all of it |
 | `crates/grow` | gives the files the whole card, with the first start or when somebody wants it |
+| `crates/heap` | the kernel's memory: small blocks are found at once, however many there are |
 | `crates/shell`, `crates/remote` | the shell, and the same one over SSH with `sftp` |
 | `crates/net` | connections of the shell to others: TCP, UDP, echoes, SSH |
 | `crates/smb` | storage in the network: a client for SMB, and a made-up server that does everything wrong |
 | `crates/usb`, `crates/update` | key reports, signed updates |
 | `crates/tool` | `beam-update` |
 | `crates/emu` | the emulators behind one interface; how to add one is in its `lib.rs` |
+| `crates/app`, `crates/apps` | an app as one file: what is in it and whether it can be loaded, and the programs themselves (`scripts/apps.sh`); a workspace of its own |
 | `crates/a500` | the Amiga 500: 68000, chips and drives on one bus, clock by clock |
 | `crates/tune`, `crates/pictures`, `crates/ringlet` | songs and pictures for the apps, and the game; the apps themselves are in `crates/emu` beside the emulators |
 | `crates/control`, `crates/mcp` | control from afar: the protocol, and `beam-mcp` for the PC |

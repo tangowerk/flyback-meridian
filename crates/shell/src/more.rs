@@ -113,10 +113,19 @@ async fn all_lines(input: Input, of: &str) -> Res<Vec<String>> {
     Ok(all)
 }
 
+/// Ten thousand lines at once take milliseconds to give back.
+async fn give_back(mut all: Vec<String>) {
+    while !all.is_empty() {
+        all.truncate(all.len().saturating_sub(1000));
+        pause().await;
+    }
+}
+
 pub fn tac(input: Input) -> Input {
     made(|mouth| async move {
-        for line in all_lines(input, "tac").await?.iter().rev() {
-            mouth.line(line).await;
+        let mut all = all_lines(input, "tac").await?;
+        while let Some(line) = all.pop() {
+            mouth.line(&line).await;
         }
         Ok(())
     })
@@ -372,6 +381,8 @@ pub fn diff(ctx: &Ctx, a: Input, b: Input, names: Option<(String, String)>) -> I
                     mouth.line(&format!("> {line}")).await;
                 }
             }
+            give_back(a).await;
+            give_back(b).await;
             return Ok(());
         };
         const AROUND: usize = 3;
@@ -410,6 +421,8 @@ pub fn diff(ctx: &Ctx, a: Input, b: Input, names: Option<(String, String)>) -> I
                 mouth.line(&format!(" {line}")).await;
             }
         }
+        give_back(a).await;
+        give_back(b).await;
         Ok(())
     })
 }

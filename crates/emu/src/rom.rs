@@ -35,9 +35,8 @@ impl Roms {
         self.0.push((rom, Arc::from(data)));
     }
 
-    /// With memory of its own, unlike a clone.
-    pub fn copy(&self) -> Self {
-        Self(self.0.iter().map(|(rom, data)| (*rom, Arc::from(&**data))).collect())
+    pub fn iter(&self) -> impl Iterator<Item = (&'static Rom, &[u8])> {
+        self.0.iter().map(|(rom, data)| (*rom, &**data))
     }
 
     pub fn get(&self, rom: &Rom) -> Option<&[u8]> {
