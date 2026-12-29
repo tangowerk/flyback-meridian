@@ -517,7 +517,9 @@ def menu(qmp_path, wait, port):
                 return size[2]
 
     marked = b"\xff\xa8\x20"
-    # The start screen makes way for the shell, whose first menu hangs from the bar: 48 lines, then 20 for each entry.
+    # The first menu of the shell hangs from the bar: 48 lines, then 20 for each entry.
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
     press("m")
     at = seen(lambda at: at(40, 58) == marked)
     assert at(40, 58) == marked, at(40, 58)
@@ -3519,21 +3521,21 @@ def clicker(wait, port):
 
 
 def with_the_mouse(press, click, look, frozen, plays):
-    """A frozen game goes on by a click on its picture, and by the menu that the right button opens; a click puts the cursor into the line. In the end the game runs."""
+    """A frozen game goes on by a click on its name, and by the menu that the right button opens; a click puts the cursor into the line. In the end the game runs."""
     press(*typed("clear"), ENTER, "@0.5", *typed("open"), ENTER, "@1.5", *typed("echo 13 > /home/klick.txt"))
     # On the 3.
-    click(106, 234)
+    click(106, 101)
     press(*typed("2"), "@0.2")
     look("line")
     press(ENTER, "@1.5")
-    click(100, 128, 2)
+    click(60, 82, 2)
     look("menu")
     # Go on, the first entry.
     press("=51", ENTER)
     plays()
     press(F11)
     frozen()
-    click(100, 128)
+    click(60, 82)
     plays()
 
 
@@ -3663,11 +3665,17 @@ def shell(again, qmp_path, wait, port):
     screenshot(qmp_path, "qemu-shell")
     ground = (ROOT / "target/qemu-shell.ppm").read_bytes().split(b"\n", 3)[3][(60 * 384 + 60) * 3:][:3]
     assert ground[1] > ground[0] and ground[1] > ground[2], f"the background isn't green: {ground.hex()}"
-    # The bar comes over the game when the mouse is pushed on at the upper edge, and goes with it. Its last line is amber.
+    # The bar comes over the game when the mouse is pushed on at the upper edge, and goes with it. Its last line is amber. The game stands still
+    # meanwhile, and into a standing picture QEMU doesn't mix what is over it: the page's points tell.
     def has_bar():
-        screenshot(qmp_path, "qemu-shell-over")
-        red, green, blue = (ROOT / "target/qemu-shell-over.ppm").read_bytes().split(b"\n", 3)[3][(25 * 384 + 5) * 3:][:3]
-        return red > 0xF0 and 0x98 < green < 0xB8 and blue < 0x40
+        # Those of the first lines: the log has no room for all of them at once.
+        n = wait.log().count("POINTS 4 ")
+        press("p")
+        if not wait("POINTS 4 ", n + 1, 2):
+            return False
+        # Line 25 of 272, dithered for six bits.
+        red, green, blue = bytes.fromhex(wait.log().rsplit("POINTS 3 ", 1)[1][:6])
+        return red > 0xF8 and 0xA0 < green < 0xB0 and 0x18 < blue < 0x28
 
     for way, wanted in ("0,-120", True), ("0,30", False):
         press("~" + ";".join([way] * 9))
