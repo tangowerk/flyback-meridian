@@ -371,6 +371,9 @@ pub trait World {
     fn opened(&self) -> Vec<Open>;
     /// To the front, where it goes on; the guest that is there stays open.
     fn bring(&mut self, id: u32) -> Answer<()>;
+    /// Keeps the state of one that is open in one of the places, 1 to 8, whatever was there. It stays where it is: in front or not, frozen or not. Ready
+    /// when it is on the card.
+    fn save(&mut self, id: u32, place: u8) -> Answer<()>;
     /// Ends one that is open; its state is kept for the next time.
     fn close(&mut self, id: u32) -> Result<(), Fault>;
     /// Ends the guest in the same way.

@@ -23,6 +23,9 @@ pub struct Fake {
     pub parked: Vec<(u32, String)>,
     ids: u32,
     most: u32,
+    /// Which game in which place.
+    pub saved: Vec<(String, u8)>,
+    pub started: Vec<String>,
     /// Why the guest went, if it wasn't ended.
     pub crash: Option<String>,
     /// Somebody else has another one started, and it is still loading.
@@ -114,7 +117,7 @@ impl Fake {
             guest: None,
             parked: vec![],
             ids: 0,
-            most: 0,
+            saved: Vec::new(), started: Vec::new(), most: 0,
             crash: None,
             on_screen: false,
             values: values.map(|(n, min, max, value)| (n, Setting { value, min, max, words: &[] })).into(),
@@ -487,6 +490,9 @@ impl World for Fake {
             return Poll::Ready(Err(Fault::NoGuest));
         }
         let title = node.name.rsplit_once('.').map_or(node.name.as_str(), |n| n.0).to_string();
+        // A state of an open one.
+        let title = path.strip_prefix("/open/").and_then(|p| p.split('/').next()).map_or(title, String::from);
+        self.started.push(path.into());
         self.last = Some((title.clone(), path.into()));
         self.park();
         // One that is open keeps its number.
@@ -520,6 +526,23 @@ impl World for Fake {
         self.ids = id;
         self.guest = Some(Guest { id, title, folder: "/c64".into(), frozen: false, frame: 1 });
         self.on_screen = true;
+        Poll::Ready(Ok(()))
+    }
+
+    fn save(&mut self, id: u32, place: u8) -> Answer<()> {
+        slowly!(self, "save {id} {place}");
+        let title = self.opened().into_iter().find(|o| o.id == id).ok_or(Fault::NoGuest)?.title;
+        if !matches!(self.home, Where::Card | Where::Disk(_)) {
+            return Poll::Ready(Err(Fault::NoCard));
+        }
+        if self.room < 1000 {
+            return Poll::Ready(Err(Fault::Full));
+        }
+        for folder in ["/open".into(), format!("/open/{title}"), format!("/open/{title}/states")] {
+            self.put(&folder, Kind::Folder, b"");
+        }
+        self.saved.push((title.clone(), place));
+        self.put(&format!("/open/{title}/states/{place}"), Kind::State, b"state");
         Poll::Ready(Ok(()))
     }
 

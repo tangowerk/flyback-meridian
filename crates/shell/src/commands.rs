@@ -20,7 +20,7 @@ use crate::{
 };
 use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
 use core::{future::Future, iter::Peekable, pin::Pin};
-use luneo_beam_home::{Choice, Disks, Entry, Fault, Ink, Kind, Line, Open, Setting, Zone};
+use luneo_beam_home::{Choice, Disks, Entry, Fault, Ink, Kind, Line, Open, Setting, Where, Zone};
 
 /// Name, how it is typed, what it does in a few words.
 pub const COMMANDS: &[(&str, &str, &str)] = &[
@@ -75,6 +75,8 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("reset", "reset", "the running game or app from the beginning"),
     ("open", "open", "all games and apps that are open"),
     ("go", "go [name]", "go on with what is frozen, or with another open one"),
+    ("save", "save [1-8] [name]", "keep a state of the game in a place, or show them"),
+    ("load", "load [1-8|last|before] [name]", "go back to a state of the game"),
     ("stop", "stop [name]", "end a game or an app, keep its state"),
     ("intro", "intro", "the start screen, until a key is pressed"),
     ("receive", "receive", "show the picture of a PC in the network"),
@@ -116,6 +118,7 @@ pub const GRAMMAR: &[(&str, &[&str])] = &[
     ("grow", &["A card from the image has one small partition. grow makes one of the whole card behind it and copies all files there.", "They are compared before the new one counts: if the power goes, all files are still there.", "It asks first, and restarts for it. A fresh card does it by itself."]),
     ("telnet", &["telnet bbs.example 6400: a terminal for BBS systems, 80x25 with the letters of a PC; -t petscii: a C64 with 40 columns.", "F9, Back on a remote: files (ZMODEM, YMODEM, XMODEM, Punter) and hang up. Enter ~ . hangs up at once.", "A file that is sent with ZMODEM comes by itself, into the folder one was in."]),
     ("ssh", &["ssh user@name: a terminal there; with a command only what it says, also through pipes. F9 and Enter ~ . as in telnet.", "ssh key shows the key of this device, for authorized_keys there. ssh hosts [forget name]: computers that are known.", "ssh pair lets a PC in here, ssh forget 1 never again, ssh off nobody."]),
+    ("save load", &["save 2 keeps the game that was used last in place 2, whatever was there; save 2 gal means another open one.", "load 2 goes on from there. Undo in the menu under Load state takes it back.", "load last, load before: the states that Beam keeps by itself. save or load alone shows all."]),
     ("script", &["A script is a text whose name ends in .sh, with commands as they are typed here.", "Its name starts it, here or from /programs. $1 $2 are the words behind it.", "help if, for, while, case, fn, values; also: test read sleep set local export"]),
     ("apps", &["run song.xm: the music player, with all songs of the folder. XM, MOD and SID, best in /music", "run photo.jpg: the same with pictures, best in /pictures", "ls /apps: those that need no file, run starts them", "Without typing: Apps in the menu"]),
     ("if then elif else fi", &["if [ -e notes.txt ]; then cat notes.txt; else echo none; fi", "a && b: b only if a went well; a || b: only if not"]),
@@ -133,7 +136,7 @@ const ABOUT: &str = "Beam, the system of luneo-beam.\nCopyright (C) 2026 tangowe
 /// The commands by what they are for, and what `help` explains besides.
 pub const GROUPS: &[(&str, &[&str])] = &[
     ("files", &["ls", "cd", "pwd", "cat", "edit", "vi", "cp", "mv", "rm", "mkdir", "touch", "mkdisk", "find", "du", "df", "usb", "eject", "format", "home", "mount", "umount", "grow"]),
-    ("games", &["run", "freeze", "go", "stop", "open", "reset", "disk", "option", "apps"]),
+    ("games", &["run", "freeze", "go", "stop", "save", "load", "open", "reset", "disk", "option", "apps"]),
     ("network", &["ssh", "telnet", "dial", "receive", "allow", "ping", "traceroute", "nslookup", "dig", "nc"]),
     ("device", &["set", "columns", "date", "zone", "intro", "about", "history", "clear", "help"]),
     ("texts", &["echo", "grep", "sed", "awk", "head", "tail", "from", "sort", "uniq", "cut", "paste", "fold", "tr", "tac", "rev", "nl", "wc", "tee", "comm", "cmp", "diff", "hex", "printf", "seq", "expr", "basename", "dirname"]),
@@ -155,7 +158,7 @@ const FOREIGN: &[(&str, &str)] = &[
     ("mkfs fdisk parted sfdisk diskpart", "format"),
     ("nano emacs pico", "edit"),
     ("vim", "vi"),
-    ("play load start launch", "run"),
+    ("play start launch", "run"),
     ("pause", "freeze"),
     ("fg", "go"),
     ("kill", "stop"),
@@ -714,6 +717,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         "go" => {
             go(ctx, args.name()).await
         }
+        "save" | "load" => places(ctx, args).await,
         "stop" => {
             let title = match args.name() {
                 None => {
@@ -1598,6 +1602,11 @@ async fn start(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
     if !is_game(found.entry.kind) {
         return Err(format!("{}: isn't a game, a song, a picture or a state", path::shown(&found.path)));
     }
+    launch(ctx, found).await
+}
+
+/// A game or a state, in front of everything.
+async fn launch(ctx: &Ctx, found: Found) -> Res<Input> {
     let old = ctx.now(|w| w.guest_picture()).await;
     let p = found.path.clone();
     ctx.port.borrow_mut().leaving = true;
@@ -1628,6 +1637,56 @@ async fn opened(ctx: &Ctx, command: &str, typed: &str) -> Res<Open> {
         1 => Ok(open.remove(0)),
         n => Err(format!("{typed}: {n} open ones start like this")),
     }
+}
+
+/// `save` and `load`: the places for states of an open game.
+async fn places(ctx: &Ctx, mut args: Args) -> Res<Input> {
+    const PLACES: u8 = 8;
+    args.options("")?;
+    let command = args.command;
+    let loads = command == "load";
+    let place = match args.words.first().map(|w| w.text.to_lowercase()) {
+        Some(p) if loads && (p == "last" || p == "before") => Some(p),
+        Some(p) => match p.parse::<u8>() {
+            Ok(n) if (1..=PLACES).contains(&n) => Some(format!("{n}")),
+            Ok(_) => return Err(format!("{command}: a place from 1 to {PLACES}")),
+            // Only the name of a game: what there is of it.
+            Err(_) => None,
+        },
+        None => None,
+    };
+    if place.is_some() {
+        args.words.remove(0);
+    }
+    let game = match args.name() {
+        Some(name) => opened(ctx, command, &name).await?,
+        None => ctx.now(|w| w.opened()).await.into_iter().next().ok_or_else(|| format!("{command}: nothing is open. run starts a game"))?,
+    };
+    let (title, folder) = (game.title, path::join(&game.folder, "states"));
+    let Some(place) = place else {
+        let all = ctx.list(&folder).await?;
+        if all.is_empty() {
+            return Ok(say(format!("{title} has no states yet. save 1 keeps one")));
+        }
+        let mut listed = Listed::default();
+        listed.add(&folder, all).map_err(|why| format!("{command}: {why}"))?;
+        return Ok(listed.on());
+    };
+    if loads {
+        let state = ctx.look(&path::join(&folder, &place)).await?;
+        let state = state.ok_or_else(|| if place.len() == 1 { format!("load: place {place} of {title} is empty") } else { format!("load: {title} has no such state yet") })?;
+        return launch(ctx, state).await;
+    }
+    let (id, n) = (game.id, place.parse().unwrap_or(1));
+    if let Err(why) = ctx.world(move |w| w.save(id, n)).await {
+        let why = match (why, ctx.now(|w| w.home()).await) {
+            (_, Where::Gone(disk)) => format!("Beam's home, the disk {disk}, was pulled out"),
+            (Fault::Full, Where::Disk(disk)) => format!("the disk {disk} is full"),
+            (why, _) => format!("{why}"),
+        };
+        return Err(format!("save: {title} isn't saved: {why}"));
+    }
+    Ok(say(format!("{title} is saved in place {place}. load {place} goes back to it")))
 }
 
 async fn go(ctx: &Ctx, name: Option<String>) -> Res<Input> {
