@@ -204,7 +204,7 @@ impl Keyboard {
         m.buttons = buttons & 7;
     }
 
-    fn to_keyboard(&mut self, v: u8) {
+    fn tell_keyboard(&mut self, v: u8) {
         // Whoever talks to it doesn't want to hear old keys.
         match core::mem::take(&mut self.waiting[1]) {
             0 => {}
@@ -238,7 +238,7 @@ impl Keyboard {
         }
     }
 
-    fn to_mouse(&mut self, v: u8) {
+    fn tell_mouse(&mut self, v: u8) {
         let m = &mut self.mouse;
         match core::mem::take(&mut self.waiting[2]) {
             0 => {}
@@ -272,7 +272,7 @@ impl Keyboard {
         }
     }
 
-    fn to_controller(&mut self, v: u8) {
+    fn tell_controller(&mut self, v: u8) {
         match v {
             0x20 => self.answers.push_back(self.command),
             0x60 | 0xD1..=0xD4 => self.waiting[0] = v,
@@ -294,7 +294,7 @@ impl Keyboard {
         self.status_command = port & 4 != 0;
         if self.status_command {
             self.waiting[0] = 0;
-            self.to_controller(v);
+            self.tell_controller(v);
             // Its own answers are there at once.
             self.next = self.next.min(now + PAUSE / 8);
             return self.advance(now);
@@ -302,7 +302,7 @@ impl Keyboard {
         match core::mem::take(&mut self.waiting[0]) {
             0 => {
                 self.command &= !KEYS_OFF;
-                self.to_keyboard(v);
+                self.tell_keyboard(v);
             }
             0x60 => self.command = v,
             0xD1 => {
@@ -311,7 +311,7 @@ impl Keyboard {
             }
             0xD2 => self.keys.push_front(v),
             0xD3 => self.clicks.push_front(v),
-            _ => self.to_mouse(v),
+            _ => self.tell_mouse(v),
         }
         self.next = self.next.max(now + PAUSE / 8);
     }
@@ -369,7 +369,7 @@ mod tests {
 
     /// All that comes until `until`.
     fn read(k: &mut Keyboard, from: u64, until: u64) -> Vec<u8> {
-        (from..until).step_by(100).filter_map(|t| (k.read(0x64, t) & 1 != 0).then(|| k.read(0x60, t))).collect()
+        (from..until).step_by(100).filter_map(|t| if k.read(0x64, t) & 1 != 0 { Some(k.read(0x60, t)) } else { None }).collect()
     }
 
     #[test]
