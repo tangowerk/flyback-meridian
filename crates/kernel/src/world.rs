@@ -647,7 +647,7 @@ impl World for Turn<'_> {
     }
 
     fn options(&self) -> Vec<Choice> {
-        self.play.options().map(|(c, now)| Choice { name: c.name, values: c.values, now }).collect()
+        self.play.options().map(|(c, now)| Choice { name: c.name, values: c.values, now, at_once: c.at_once() }).collect()
     }
 
     fn set_option(&mut self, name: &str, value: usize) -> Result<(), Fault> {

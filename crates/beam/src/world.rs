@@ -109,6 +109,8 @@ pub struct Choice {
     pub values: &'static [&'static str],
     /// Which one holds from the next start or reset on.
     pub now: usize,
+    /// It doesn't wait for that.
+    pub at_once: bool,
 }
 
 /// What is in the drives of the game in front.

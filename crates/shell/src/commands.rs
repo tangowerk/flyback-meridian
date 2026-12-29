@@ -431,8 +431,9 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             let Some(value) = args.words.get(1).map(|w| w.text.clone()) else { return Ok(say(line(option))) };
             let at = option.values.iter().position(|v| v.eq_ignore_ascii_case(&value)).ok_or_else(|| format!("option: {} is {}", option.name, option.values.join(" or ")))?;
             let name = option.name;
+            let when = if option.at_once { "from now on" } else { "from the next reset on" };
             ctx.now(move |w| w.set_option(name, at)).await.map_err(|f| format!("option: {f}"))?;
-            Ok(say(format!("{name} {} from the next reset on", option.values[at])))
+            Ok(say(format!("{name} {} {when}", option.values[at])))
         }
         "reset" => {
             args.at_most(0)?;

@@ -735,10 +735,11 @@ fn a_game_has_settings_of_its_own() {
     assert!(d.run("option").contains("nothing is running") && d.run("reset").contains("nothing is running"));
     let mut d = guest();
     assert!(d.run("option").contains("nothing to set"));
-    d.world.options = vec![Choice { name: "chips", values: &["ocs", "ecs"], now: 0 }, Choice { name: "memory", values: &["512k", "1m", "2m"], now: 1 }];
+    d.world.options = vec![Choice { name: "chips", values: &["ocs", "ecs"], now: 0, at_once: false }, Choice { name: "memory", values: &["512k", "1m", "2m"], now: 1, at_once: true }];
     assert_eq!(d.run("option"), "chips ocs (ecs)\nmemory 1m (512k, 2m)");
     assert_eq!(d.run("option CHIPS ecs"), "chips ecs from the next reset on");
     assert_eq!(d.run("option chips"), "chips ecs (ocs)");
+    assert_eq!(d.run("option memory 2m"), "memory 2m from now on");
     assert!(d.run("option chips aga").contains("ocs or ecs") && d.run("option speed").contains("there is no speed"));
     d.run("reset");
     assert_eq!(d.world.resets, 1);

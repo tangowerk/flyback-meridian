@@ -1286,7 +1286,7 @@ def systems(again, qmp_path, wait, port):
         assert wait("goes on"), "didn't go on"
         ask("freeze|", 'Ok("done")')
         ask("read|/probe/video/red", 'Ok("2 \\"99')
-        ask("options|", 'Ok("tone high")')
+        ask("options|", 'Ok("tone high | drive-sound soft")')
         return
     # From the list, where both are.
     press("m0")
@@ -1327,13 +1327,13 @@ def systems(again, qmp_path, wait, port):
     ask("write|/probe/video/wide|0|0", 'Ok("done")')
     until("in the usual one", lambda width, height, _: (width, height) == (256, 240))
     # Its settings: from a reset on, and for this game alone.
-    ask("options|", 'Ok("tone low")')
+    ask("options|", 'Ok("tone low | drive-sound soft")')
     ask("option|tone|1", 'Ok("done")')
     ask("option|tone|2", "Err(NotFound)")
     ask("write|/probe/video/red|0|5", 'Ok("done")')
     ask("reset|", 'Ok("done")')
     until_said("read|/probe/video/red", 'Ok("2 \\"64')
-    ask("options|", 'Ok("tone high")')
+    ask("options|", 'Ok("tone high | drive-sound soft")')
     ask("write|/probe/video/red|0|99", 'Ok("done")')
     # Another size in the middle of the game: 224 whole lines in the middle of the screen.
     ask("write|/probe/video/small|0|1", 'Ok("done")')
