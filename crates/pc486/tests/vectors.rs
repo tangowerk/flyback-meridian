@@ -14,14 +14,16 @@ impl Bus for Plain {
     fn map(&self, page: u32) -> Map {
         Map::Ram((page & 0xFFF) << 12)
     }
-    fn read(&mut self, _: &mut [u8], _: u32, _: u8, _: u64) -> u32 {
+    fn read(&mut self, _: &mut [u8], _: u32, _: u8, _: &mut u64) -> u32 {
         !0
     }
-    fn write(&mut self, _: &mut [u8], _: u32, _: u8, _: u32, _: u64) {}
-    fn input(&mut self, _: u16, _: u8, _: u64) -> u32 {
+    fn write(&mut self, _: &mut [u8], _: u32, _: u8, _: u32, _: &mut u64) {}
+    fn input(&mut self, _: u16, _: u8, _: &mut u64) -> u32 {
         !0
     }
-    fn output(&mut self, _: u16, _: u8, _: u32, _: u64) {}
+    fn output(&mut self, _: &mut [u8], _: u16, _: u8, _: u32, _: &mut u64) -> bool {
+        true
+    }
     fn acknowledge(&mut self) -> u8 {
         0
     }

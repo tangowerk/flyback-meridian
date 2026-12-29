@@ -164,7 +164,7 @@ impl<B: Bus> Cpu<B> {
     fn physical_load(&mut self, at: u32) -> u32 {
         match self.bus.map(at >> 12) {
             Map::Ram(to) | Map::Rom(to) => get::<2>(&self.mem, (to + (at & PAGE)) as usize).unwrap_or(!0),
-            Map::Bus => self.bus.read(&mut self.mem, at, 2, self.count),
+            Map::Bus => self.bus.read(&mut self.mem, at, 2, &mut self.count),
         }
     }
 
@@ -203,14 +203,14 @@ impl<B: Bus> Cpu<B> {
                 }
                 .unwrap_or(!0))
             }
-            Map::Bus => Some(self.bus.read(&mut self.mem, at, size, self.count) & !0 >> (32 - 8 * bytes)),
+            Map::Bus => Some(self.bus.read(&mut self.mem, at, size, &mut self.count) & !0 >> (32 - 8 * bytes)),
         }
     }
 
     pub(crate) fn physical_byte(&mut self, at: u32) -> u32 {
         match self.bus.map(at >> 12) {
             Map::Ram(to) | Map::Rom(to) => self.mem.get((to + (at & PAGE)) as usize).copied().unwrap_or(0xFF) as u32,
-            Map::Bus => self.bus.read(&mut self.mem, at, 0, self.count) & 0xFF,
+            Map::Bus => self.bus.read(&mut self.mem, at, 0, &mut self.count) & 0xFF,
         }
     }
 
@@ -250,7 +250,7 @@ impl<B: Bus> Cpu<B> {
                 };
             }
             Map::Rom(_) => {}
-            Map::Bus => self.bus.write(&mut self.mem, at, size, value, self.count),
+            Map::Bus => self.bus.write(&mut self.mem, at, size, value, &mut self.count),
         }
     }
 

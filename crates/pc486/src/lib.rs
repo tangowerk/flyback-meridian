@@ -37,12 +37,13 @@ use memory::Entry;
 pub trait Bus: Sized {
     /// What is at this page (4 KB) of the physical addresses. After a change: [`Cpu::remap`].
     fn map(&self, page: u32) -> Map;
-    /// Memory that isn't plain, `size` 0 to 2 for 1, 2 or 4 bytes, never over the end of a page.
-    fn read(&mut self, mem: &mut [u8], at: u32, size: u8, now: u64) -> u32;
-    fn write(&mut self, mem: &mut [u8], at: u32, size: u8, value: u32, now: u64);
-    fn input(&mut self, port: u16, size: u8, now: u64) -> u32;
-    /// The processor comes back from [`Cpu::run`] after it: the times of all devices may be others now.
-    fn output(&mut self, port: u16, size: u8, value: u32, now: u64);
+    /// Memory that isn't plain, `size` 0 to 2 for 1, 2 or 4 bytes, never over the end of a page. `now` is [`Cpu::count`]: what lets
+    /// the processor wait adds to it.
+    fn read(&mut self, mem: &mut [u8], at: u32, size: u8, now: &mut u64) -> u32;
+    fn write(&mut self, mem: &mut [u8], at: u32, size: u8, value: u32, now: &mut u64);
+    fn input(&mut self, port: u16, size: u8, now: &mut u64) -> u32;
+    /// True: the processor comes back from [`Cpu::run`], as somebody has to look at the devices now. `mem` is there for a graphics card that draws.
+    fn output(&mut self, mem: &mut [u8], port: u16, size: u8, value: u32, now: &mut u64) -> bool;
     /// The number of the interrupt that is asked for by [`Cpu::intr`].
     fn acknowledge(&mut self) -> u8;
 }
@@ -221,7 +222,7 @@ impl<B: Bus> Cpu<B> {
         self.seg[segment & 7] = Segment::real(selector);
     }
 
-    /// Runs until `count` is at least `until`, or something was written to a port. Interrupts are looked for before every block.
+    /// Runs until `count` is at least `until`, or a port that was written to says so. Interrupts are looked for before every block.
     pub fn run(&mut self, until: u64) {
         (self.until, self.away) = (until, false);
         while !self.shut_down && !self.away {

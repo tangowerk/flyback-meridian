@@ -12,15 +12,16 @@ impl Bus for Board {
     fn map(&self, page: u32) -> Map {
         if page < 0x100 { Map::Ram(page << 12) } else { Map::Bus }
     }
-    fn read(&mut self, _: &mut [u8], _: u32, _: u8, _: u64) -> u32 {
+    fn read(&mut self, _: &mut [u8], _: u32, _: u8, _: &mut u64) -> u32 {
         !0
     }
-    fn write(&mut self, _: &mut [u8], _: u32, _: u8, _: u32, _: u64) {}
-    fn input(&mut self, _: u16, _: u8, _: u64) -> u32 {
+    fn write(&mut self, _: &mut [u8], _: u32, _: u8, _: u32, _: &mut u64) {}
+    fn input(&mut self, _: u16, _: u8, _: &mut u64) -> u32 {
         !0
     }
-    fn output(&mut self, _: u16, _: u8, value: u32, _: u64) {
+    fn output(&mut self, _: &mut [u8], _: u16, _: u8, value: u32, _: &mut u64) -> bool {
         self.out.push(value);
+        true
     }
     fn acknowledge(&mut self) -> u8 {
         self.asked += 1;

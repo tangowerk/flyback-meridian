@@ -23,19 +23,20 @@ impl Bus for Board {
             _ => Map::Bus,
         }
     }
-    fn read(&mut self, _: &mut [u8], _: u32, _: u8, _: u64) -> u32 {
+    fn read(&mut self, _: &mut [u8], _: u32, _: u8, _: &mut u64) -> u32 {
         !0
     }
-    fn write(&mut self, _: &mut [u8], _: u32, _: u8, _: u32, _: u64) {}
-    fn input(&mut self, _: u16, _: u8, _: u64) -> u32 {
+    fn write(&mut self, _: &mut [u8], _: u32, _: u8, _: u32, _: &mut u64) {}
+    fn input(&mut self, _: u16, _: u8, _: &mut u64) -> u32 {
         !0
     }
-    fn output(&mut self, port: u16, _: u8, value: u32, _: u64) {
+    fn output(&mut self, _: &mut [u8], port: u16, _: u8, value: u32, _: &mut u64) -> bool {
         match port {
             0x190 => self.post.push(value as u8),
             0xE9 => self.text.push(value as u8),
             _ => {}
         }
+        true
     }
     fn acknowledge(&mut self) -> u8 {
         0

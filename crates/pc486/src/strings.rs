@@ -88,13 +88,12 @@ impl<B: Bus> Cpu<B> {
             }
             INS => {
                 self.may_store(ES as u8, di, size)?;
-                let v = self.bus.input(self.r[2] as u16, S, self.count);
+                let v = self.bus.input(self.r[2] as u16, S, &mut self.count);
                 self.store::<S>(ES as u8, di, cut::<S>(v))?;
             }
             _ => {
                 let v = self.load::<S>(o.seg, si)?;
-                self.bus.output(self.r[2] as u16, S, v, self.count);
-                self.away = true;
+                self.away |= self.bus.output(&mut self.mem, self.r[2] as u16, S, v, &mut self.count);
             }
         }
         if matches!(O, MOVS | CMPS | LODS | OUTS) {

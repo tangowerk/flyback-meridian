@@ -97,7 +97,7 @@ ops! {
     fn input[S: u8, I: bool](c, o) {
         let port = if I { o.imm } else { c.r[2] } as u16;
         c.may_port(port, S)?;
-        let v = c.bus.input(port, S, c.count);
+        let v = c.bus.input(port, S, &mut c.count);
         c.set_reg::<S>(0, v);
         Some(())
     }
@@ -239,8 +239,7 @@ jumps! {
         let port = if I { o.imm } else { c.r[2] } as u16;
         c.may_port(port, S)?;
         let v = c.reg::<S>(0);
-        c.bus.output(port, S, v, c.count);
-        c.away = true;
+        c.away |= c.bus.output(&mut c.mem, port, S, v, &mut c.count);
         c.leave(o)
     }
     fn lmsw[M: u8](c, o) {
