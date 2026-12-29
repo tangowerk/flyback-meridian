@@ -825,7 +825,11 @@ def states(again, qmp_path, wait, port):
         before = sprite(qmp_path)
         press(*["=4f"] * 10)
         time.sleep(0.5)
-        return until("moved", lambda at: at and at != before)
+        at = until("moved", lambda at: at and at != before)
+        # On a busy computer some of the keys come later.
+        while (now := (time.sleep(1), sprite(qmp_path))[1]) != at:
+            at = now
+        return at
 
     press("m0")
     assert wait("2 games and 4 ROMs read in"), "list not read"
@@ -932,7 +936,8 @@ def asker(wait, port):
         return done
 
     def ask(line, want):
-        assert answered(line, want), f"{line}: not {want}"
+        # On a busy computer the card alone may take ten times as long as usual.
+        assert answered(line, want, 60), f"{line}: not {want}"
 
     return answered, ask
 

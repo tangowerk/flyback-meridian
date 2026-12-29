@@ -209,13 +209,16 @@ struct Starting {
 
 /// So long nobody has to ask for it until it is given up: longer than any turn.
 const LEFT_US: u64 = 1_000_000;
+/// For whoever asks for the same again: making room for a journal may be one turn of seconds, and nobody could ask meanwhile.
+const LATE_US: u64 = 10_000_000;
 
 impl Turn<'_> {
     /// What became of the start this user has begun with `what`. While somebody else's isn't over nobody gets another one.
     fn started(&mut self, what: &str) -> Option<Answer<()>> {
         let now = time::micros();
         // Nobody waits for it any more.
-        self.beam.starting.take_if(|s| now > s.asked + LEFT_US);
+        let same = |s: &Starting| s.user == self.user && s.what == what;
+        self.beam.starting.take_if(|s| now > s.asked + if same(s) { LATE_US } else { LEFT_US });
         let starting = self.beam.starting.as_mut()?;
         let mine = starting.user == self.user;
         if mine && starting.what != what {
