@@ -5,7 +5,7 @@ use crate::{
     work::{Out, Target},
 };
 use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
-use luneo_beam_home::{Block, Guest, Ink, Line, Page, Part, Picture, Place, Transcript, World, grid_columns};
+use luneo_beam_home::{Block, Cells, Guest, Ink, Item, Line, Page, Part, Picture, Place, Transcript, World, grid_columns};
 
 #[derive(Clone, Debug)]
 pub enum Means {
@@ -17,6 +17,8 @@ pub enum Means {
     Answer,
     /// A text that was edited: its path, and whether with the keys of vi.
     Page(String, bool),
+    /// A line for each that is open; `None` is the shell itself.
+    Overview(Vec<Option<String>>),
     /// `live`: the guest that is there now, otherwise a picture of it. `path`: what was started.
     Guest { path: Option<String>, live: bool },
 }
@@ -127,14 +129,6 @@ impl Answers {
         self.change().starting = starting;
     }
 
-    /// Buttons with lines behind them, for Enter on the empty line.
-    pub fn offer(&mut self, lines: Vec<(String, String)>) {
-        let id = self.push(Block::default(), None);
-        self.add_buttons(id, lines);
-        let block = self.transcript.blocks.len() - 1;
-        self.set_focus(Some(Place { block, part: 0, choice: 0 }));
-    }
-
     pub fn id(&self, block: usize) -> Option<u32> {
         self.live.get(block).map(|l| l.id)
     }
@@ -207,9 +201,11 @@ impl Answers {
             }
             Out::Clear => self.clear(None),
             Out::Started { title, path, old } => {
-                self.still(old, "Enter starts it again");
-                self.add(id, Part::Guest { title, still: None, lines: guest_lines(false) }, Means::Guest { path: Some(path), live: true });
+                self.still(old, STAYS);
+                let path = path.or_else(|| self.path_of(&title));
+                self.add(id, Part::Guest { title, still: None, lines: guest_lines(false) }, Means::Guest { path, live: true });
             }
+            Out::Cells(cells) => self.cells(id, cells),
             // The shell's own.
             Out::Folder(_) => (),
         }
@@ -239,6 +235,30 @@ impl Answers {
             self.set_focus(open.then_some(Place { block, part, choice: 0 }));
             self.set_back(0);
         }
+    }
+
+    /// The screen of another computer, instead of what it showed before. While it is open what was asked and answered below goes away.
+    fn cells(&mut self, id: u32, cells: Arc<Cells>) {
+        let Some(block) = self.index(id) else { return };
+        self.drop_status(block);
+        let open = cells.open;
+        let part = match self.transcript.blocks[block].parts.iter().rposition(|p| matches!(p, Part::Cells(_))) {
+            Some(part) => part,
+            None => {
+                // Enter calls again.
+                let line = self.transcript.blocks[block].typed.clone().unwrap_or_default();
+                self.add(id, Part::Cells(cells.clone()), Means::Targets(vec![Target::Line(line)]));
+                self.transcript.blocks[block].parts.len() - 1
+            }
+        };
+        let parts = &mut self.change().blocks[block].parts;
+        parts[part] = Part::Cells(cells);
+        if open {
+            parts.truncate(part + 1);
+            self.live[block].means.truncate(part + 1);
+            self.set_back(0);
+        }
+        self.set_focus(open.then_some(Place { block, part, choice: 0 }));
     }
 
     /// The command of a block ended.
@@ -448,6 +468,39 @@ impl Answers {
         }
     }
 
+    /// What was started when a game of this name came last.
+    fn path_of(&self, wanted: &str) -> Option<String> {
+        let parts = self.live.iter().zip(&self.transcript.blocks).rev().flat_map(|(l, b)| l.means.iter().zip(&b.parts));
+        parts.filter_map(|(m, p)| match (m, p) {
+            (Means::Guest { path: Some(path), .. }, Part::Guest { title, .. }) if title == wanted => Some(path.clone()),
+            _ => None,
+        }).next()
+    }
+
+    /// All open games and the shell side by side, the one at `at` chosen.
+    pub fn overview(&mut self, items: Vec<Item>, means: Vec<Option<String>>, at: usize) {
+        self.drop_overview();
+        let id = self.push(Block::default(), None);
+        self.add(id, Part::Items { items, large: true }, Means::Overview(means));
+        let block = self.transcript.blocks.len() - 1;
+        self.set_focus(Some(Place { block, part: 0, choice: at }));
+        self.set_back(0);
+    }
+
+    /// Whether the overview is there and has the focus.
+    pub fn in_overview(&self) -> bool {
+        self.transcript.focus.is_some_and(|p| matches!(self.means(p), Some(Means::Overview(_))))
+    }
+
+    pub fn drop_overview(&mut self) {
+        let Some(i) = self.live.iter().position(|l| l.means.iter().any(|m| matches!(m, Means::Overview(_)))) else { return };
+        self.live.remove(i);
+        let block = self.change().blocks.remove(i);
+        self.gone.push(block);
+        let focus = self.transcript.focus.filter(|f| f.block != i).map(|f| Place { block: f.block - (f.block > i) as usize, ..f });
+        self.set_focus(focus);
+    }
+
     fn live_guest(&self) -> Option<Place> {
         let find = |l: &Live| l.means.iter().position(|m| matches!(m, Means::Guest { live: true, .. }));
         self.live.iter().enumerate().rev().find_map(|(block, l)| find(l).map(|part| Place { block, part, choice: 0 }))
@@ -484,7 +537,7 @@ impl Answers {
         let is_same = |p: &Place| matches!(self.part(*p), Some(Part::Guest { title, .. }) if *title == guest.title);
         let same = place.as_ref().is_some_and(is_same);
         if !same || guest.frozen && place.is_some_and(|p| p.block != last) {
-            let path = self.still(if same { picture() } else { None }, "Enter starts it again").filter(|_| same);
+            let path = self.still(if same { picture() } else { None }, STAYS).filter(|_| same).or_else(|| self.path_of(&guest.title));
             let id = self.push(Block::default(), None);
             self.add(id, Part::Guest { title: guest.title.clone(), still: None, lines: vec![] }, Means::Guest { path, live: true });
             place = self.live_guest();
@@ -525,6 +578,9 @@ impl Answers {
         self.bounded = self.transcript.version;
     }
 }
+
+/// Below the picture of a game that another one took the place of.
+const STAYS: &str = "stays open. Enter goes on";
 
 fn guest_lines(frozen: bool) -> Vec<Line> {
     if frozen { vec![text::line(Ink::Normal, "frozen"), text::line(Ink::Dim, format!("{:6}goes on", "Enter"))] } else { vec![text::line(Ink::Normal, "running")] }

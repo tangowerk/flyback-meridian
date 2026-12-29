@@ -65,6 +65,9 @@ panic = "abort"
 [profile.release.package.luneo-beam-shell]
 opt-level = "s"
 
+[profile.release.package.luneo-beam-tty]
+opt-level = "s"
+
 [profile.release.package.luneo-beam-remote]
 opt-level = "s"
 

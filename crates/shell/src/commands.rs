@@ -12,7 +12,7 @@ use crate::{
     work::{Ctx, Found, Out, Res, Target, Thing, pause, says},
 };
 use alloc::{format, string::String, vec, vec::Vec};
-use luneo_beam_home::{Fault, Ink, Kind, Line, Setting};
+use luneo_beam_home::{Entry, Fault, Ink, Kind, Line, Open, Setting};
 
 /// Name, how it is typed, what it does (short: the list has to fit into 40 columns).
 pub const COMMANDS: &[(&str, &str, &str)] = &[
@@ -44,15 +44,17 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("run", "run game", "start a game or a state"),
     ("freeze", "freeze", "stop the running game for a while"),
     ("disk", "disk [number]", "change the disk of a game that has several"),
-    ("go", "go", "go on with a frozen game"),
-    ("stop", "stop", "end a game, keep its state"),
+    ("open", "open", "all games that are open"),
+    ("go", "go [name]", "go on with a frozen game, or another open one"),
+    ("stop", "stop [name]", "end a game, keep its state"),
     ("receive", "receive", "show the picture of a PC in the network"),
     ("ping", "ping [-c n] [-i s] [-s n] [-t n] [-W s] name", "whether a computer answers"),
     ("traceroute", "traceroute [-n] [-m n] [-q n] [-w s] name", "the way to a computer"),
     ("nslookup", "nslookup name|address [server]", "the address of a name"),
     ("dig", "dig [@server] name [kind] [+short] | -x address", "all that is known of a name"),
     ("nc", "nc [-u] [-w s] name port | -l port | -z name 1-99", "talk to a port, or listen at one"),
-    ("ssh", "ssh [pair|on|off|forget number]", "let PCs in over the network"),
+    ("telnet", "telnet [-t ansi|petscii|amiga|xterm] [-c columns] [-e] name [port]", "call a BBS or another computer"),
+    ("ssh", "ssh [-p port] user@name [command] | pair|on|off|forget n|hosts|key", "go to a computer, or let PCs in"),
     ("set", "set [name [value]]", "volume and the like"),
     ("history", "history", "the lines from before"),
     ("date", "date [+%Y-%m-%d]", "what time it is"),
@@ -67,6 +69,8 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
 /// What isn't a command: names, and what `help` says about them.
 pub const GRAMMAR: &[(&str, &[&str])] = &[
     ("vi", &["i a o: write, Esc: commands again. h j k l w b e 0 $ gg G: go.", "d c y with a way (dw, c$, yy), x p J r ~ u . and Ctrl+R; v V: mark. 3 in front: three times.", "/word n N: find. :w :q :q! :x :w name :%s/old/new/g :12. Words as they are, no patterns."]),
+    ("telnet", &["telnet bbs.example 6400: a terminal for BBS systems, 80x25 with the letters of a PC; -t petscii: a C64 with 40 columns.", "F9, Back on a remote: files (ZMODEM, YMODEM, XMODEM, Punter) and hang up. Enter ~ . hangs up at once.", "A file that is sent with ZMODEM comes by itself, into the folder one was in."]),
+    ("ssh", &["ssh user@name: a terminal there; with a command only what it says, also through pipes. F9 and Enter ~ . as in telnet.", "ssh key shows the key of this device, for authorized_keys there. ssh hosts [forget name]: computers that are known.", "ssh pair lets a PC in here, ssh forget 1 never again, ssh off nobody."]),
     ("script", &["A script is a text whose name ends in .sh, with commands as they are typed here.", "Its name starts it, here or from /programs. $1 $2 are the words behind it.", "help if, for, while, case, fn, values; also: test read sleep set local export"]),
     ("if then elif else fi", &["if [ -e notes.txt ]; then cat notes.txt; else echo none; fi", "a && b: b only if a went well; a || b: only if not"]),
     ("for do done in", &["for f in *.d64; do echo \"$f\"; done", "for n in $(seq 10); do echo $n; done"]),
@@ -324,18 +328,41 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             ctx.now(move |w| w.insert_disk(wanted - 1)).await.map_err(|f| format!("disk: {f}"))?;
             Ok(say(format!("Disk {wanted} of {count} is in the drive")))
         }
-        "ssh" => crate::ssh::ssh(ctx, &args.texts()).await,
-        "go" => {
+        "telnet" => crate::call::telnet(ctx, args.words.into_iter().map(|w| w.text).collect(), last).await.map(|()| none()),
+        "ssh" => match crate::call::ssh(ctx, args.words.iter().map(|w| w.text.clone()).collect(), input, last).await? {
+            Some(input) => Ok(input),
+            None => crate::ssh::ssh(ctx, &args.texts()).await,
+        },
+        "open" => {
             args.at_most(0)?;
-            ctx.port.borrow_mut().leaving = true;
-            let gone = ctx.now(|w| w.go_on()).await;
-            ctx.port.borrow_mut().leaving = gone.is_ok();
-            gone.map(|()| none()).map_err(|_| "go: no game is frozen".into())
+            let open = ctx.now(|w| w.opened()).await;
+            if open.is_empty() {
+                return Ok(say("Nothing is open. run starts a game."));
+            }
+            Ok(Fixed::of(open.into_iter().map(|o| {
+                let entry = Entry { name: path::name(&o.folder).into(), kind: Kind::Folder, size: 0, time: 0, picture: o.picture };
+                let note = if o.front { "in front" } else if o.whole { "" } else { "on the card" };
+                Thing::Entry(Found { note: Some(note.into()), ..Found::new(o.folder, entry) })
+            })))
+        }
+        "go" => {
+            args.at_most(1)?;
+            go(ctx, args.words.first().map(|w| w.text.clone())).await
         }
         "stop" => {
-            args.at_most(0)?;
-            let title = ctx.now(|w| w.guest()).await.ok_or("stop: no game is running")?.title;
-            ctx.now(|w| w.end()).await.map_err(|f| format!("{title}: {f}"))?;
+            args.at_most(1)?;
+            let title = match args.words.first() {
+                None => {
+                    let title = ctx.now(|w| w.guest()).await.ok_or("stop: no game is running")?.title;
+                    ctx.now(|w| w.end()).await.map_err(|f| format!("{title}: {f}"))?;
+                    title
+                }
+                Some(w) => {
+                    let Open { id, title, .. } = opened(ctx, "stop", &w.text).await?;
+                    ctx.now(move |w| w.close(id)).await.map_err(|f| format!("{title}: {f}"))?;
+                    title
+                }
+            };
             Ok(say(format!("{title} ended. Its state is kept.")))
         }
         "set" => set(ctx, args).await,
@@ -832,8 +859,50 @@ async fn start(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
     }
     started.map_err(|f| says(&found.path, &f))?;
     let title = ctx.now(|w| w.guest()).await.map_or(found.entry.name, |g| g.title);
-    ctx.out(Out::Started { title, path: found.path, old });
+    ctx.out(Out::Started { title, path: Some(found.path), old });
     Ok(none())
+}
+
+/// The open game that is meant: by its folder, its number, its whole name, or the start of it if that is enough.
+async fn opened(ctx: &Ctx, command: &str, typed: &str) -> Res<Open> {
+    let mut open = ctx.now(|w| w.opened()).await;
+    let whole = ctx.whole(typed);
+    // The folder first: two may have the same title.
+    let folder = |o: &Open| path::same(&o.folder, &whole) || path::same(path::name(&o.folder), typed);
+    let title = |o: &Open| path::same(&o.title, typed);
+    let number = |o: &Open| typed.parse() == Ok(o.id);
+    if let Some(i) = open.iter().position(folder).or_else(|| open.iter().position(title)).or_else(|| open.iter().position(number)) {
+        return Ok(open.swap_remove(i));
+    }
+    open.retain(|o| path::behind(path::name(&o.folder), typed).is_some());
+    match open.len() {
+        0 => Err(format!("{command}: {typed} isn't open")),
+        1 => Ok(open.remove(0)),
+        n => Err(format!("{typed}: {n} open games start like this")),
+    }
+}
+
+async fn go(ctx: &Ctx, name: Option<String>) -> Res<Input> {
+    let wanted = match name {
+        Some(name) => Some(opened(ctx, "go", &name).await?),
+        // Without one in front the one used last is meant.
+        None => ctx.now(|w| w.opened()).await.into_iter().next().filter(|o| !o.front),
+    };
+    let old = ctx.now(|w| w.guest_picture()).await;
+    ctx.port.borrow_mut().leaving = true;
+    let gone = match wanted.filter(|o| !o.front) {
+        None => ctx.now(|w| w.go_on()).await.map_err(|_| String::from("go: no game is frozen")),
+        Some(open) => {
+            let id = open.id;
+            let gone = ctx.world(move |w| w.bring(id)).await.map_err(|f| format!("{}: {f}", open.title));
+            if gone.is_ok() {
+                ctx.out(Out::Started { title: open.title, path: None, old });
+            }
+            gone
+        }
+    };
+    ctx.port.borrow_mut().leaving = gone.is_ok();
+    gone.map(|()| none())
 }
 
 fn setting_name(all: &'static [&'static str], typed: &str) -> Option<&'static str> {
@@ -920,6 +989,8 @@ pub fn line_for(folder: &str, target: &Target) -> Option<String> {
     let (path, command) = match target {
         Target::Line(line) => return Some(line.clone()),
         Target::Path(path, kind) => match kind {
+            // One that is open: `/open/Galaga`
+            Kind::Folder if path::same(path::parent(path), "/open") => return Some(format!("go {}", parse::quote(path::name(path), false))),
             Kind::Folder => (path, "ls"),
             Kind::Game | Kind::State => (path, "run"),
             Kind::File => (path, if is_script(path::name(path)) { "run" } else { "cat" }),

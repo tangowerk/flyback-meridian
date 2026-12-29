@@ -583,6 +583,7 @@ name = "luneo-beam-shell"
 version = "0.1.0"
 dependencies = [
  "luneo-beam-home",
+ "luneo-beam-tty",
 ]
 
 [[package]]
@@ -604,6 +605,10 @@ dependencies = [
  "luneo-beam-proto",
  "luneo-beam-update",
 ]
+
+[[package]]
+name = "luneo-beam-tty"
+version = "0.1.0"
 
 [[package]]
 name = "luneo-beam-update"

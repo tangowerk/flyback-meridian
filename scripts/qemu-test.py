@@ -673,8 +673,8 @@ def games(big, qmp_path, wait, port):
     press = functools.partial(keys.press, "127.0.0.1", port=port)
 
     def page(want):
-        """Waits until the page's title ends with this place in the list."""
-        end = time.monotonic() + 4
+        """Waits until the page's title ends with this place in the list. With all tests at once QEMU has a few pictures a second, many half drawn."""
+        end = time.monotonic() + 15
         while True:
             screenshot(qmp_path, "qemu-games")
             title, rows, foot = page_text("qemu-games")
@@ -1014,7 +1014,7 @@ def world(again, qmp_path, wait, port):
     ask("start|/games/c64/Probe.prg", 'Ok("done")')
     ask("remove|/home/grüße.txt", 'Ok("done")')
     ask("remove|/home", 'Ok("done")')
-    ask("list|/", 'Ok("c64:Folder:0 | games:Folder:0 | roms:Folder:0 | SAVES:Folder:0 | ')
+    ask("list|/", 'Ok("c64:Folder:0 | games:Folder:0 | open:Folder:0 | roms:Folder:0 | SAVES:Folder:0 | ')
     ask("room|/", 'Ok("(')
     # What follows from the changes, and the note which game was the last.
     time.sleep(3)
@@ -1223,7 +1223,7 @@ def systems(again, qmp_path, wait, port):
     until("its picture", sprite_at(120, 100))
     ask("guest|", 'Ok("Some(Guest { title: \\"One\\", folder: \\"/probe\\", frozen: false')
     ask("freeze|", 'Ok("done")')
-    ask("list|/", 'Ok("games:Folder:0 | probe:Folder:0 | ')
+    ask("list|/", 'Ok("games:Folder:0 | open:Folder:0 | probe:Folder:0 | ')
     ask("list|/c64", "Err(NotFound)")
     ask("list|/probe", 'Ok("states:Folder:0 | video:Folder:0 | memory:File:2048")')
     ask("read|/probe/disk", "Err(NotFound)")
@@ -1256,7 +1256,9 @@ def systems(again, qmp_path, wait, port):
     c64("the C64")
     ask("list|/saves", 'Ok("C64:Folder:0 | PROBE:Folder:0 | last.txt:File:')
     ask("freeze|", 'Ok("done")')
-    ask("list|/probe", "Err(NotFound)")
+    # The one before stays open.
+    ask("list|/probe", 'Ok("states:Folder:0 | video:Folder:0 | memory:File:2048")')
+    ask("list|/open", 'Ok("One:Folder:0:picture | Probe:Folder:0:picture")')
     ask("list|/c64", 'Ok("cpu:Folder:0 | sound:Folder:0 | states:Folder:0 | video:Folder:0 | memory:File:65536")')
     ask("go on|", 'Ok("done")')
     ask("start|/games/probe/One.prb", 'Ok("done")')
@@ -1413,9 +1415,101 @@ def test_crashes():
     log = run("crashes", "systems", "ready", crashes, ("-drive", f"if=sd,format=raw,file={CRASH_CARD}"))
     assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1 and "never came back" not in log, "not only the game"
     assert log.count(" of memory wiped") == len(CRASHES), log.count(" of memory wiped")
-    kept = [int(k) for k in re.findall(r"wiped, (\d+) KB are the kernel's", log)]
-    assert max(kept) - min(kept) < 100, f"the kernel's memory grows with every crash: {kept} KB"
+    # From the second one on the good game is open besides them.
+    kept = [int(k) for k in re.findall(r"wiped, (\d+) KB are the kernel's", log)][1:]
+    assert kept[-1] - kept[0] < 100, f"the kernel's memory grows with every crash: {kept} KB"
     check_card(CRASH_CARD)
+
+
+OPEN_CARD = ROOT / "target/test-open-card.img"
+BEHIND = 8
+
+
+def several(qmp_path, wait, port):
+    """Ten games open, eight of them in memory. Whatever happens to one of them, the others don't notice."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    assert wait("a core that hangs can be stopped"), "cores can't be stopped"
+    _, ask = asker(wait, port)
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    ask("opened|", 'Ok("")')
+    ask("list|/open", 'Ok("")')
+
+    def red(name, value):
+        ask(f"read|/open/{name}/video/red", f'Ok("{len(str(value))} \\"{value}')
+
+    for n in range(4):
+        ask(f"start|/G{n}.prb", 'Ok("done")')
+        red(f"G{n}", 20 + n)
+    # Those behind can be looked into and changed, too.
+    red("G0", 20)
+    ask("write|/open/G1/video/red|0|77", 'Ok("done")')
+    ask("write|/open/G3/video/red|0|88", 'Ok("done")')
+    ask("read|/probe/video/red", 'Ok("2 \\"88')
+    # The same file again is the same game.
+    ask("start|/G0.prb", 'Ok("done")')
+    ask("start|/G3.prb", 'Ok("done")')
+    red("G3", 88)
+    for n in range(4, 10):
+        ask(f"start|/G{n}.prb", 'Ok("done")')
+    assert wait("G1 makes room") and wait("G2 makes room"), "no room was made"
+    ask("read|/open/G1/video/red", "Err(Other(\"G1 is on the card")
+    ask("list|/open/G1", 'Ok("states:Folder:0")')
+    # It is loaded again, with what was changed behind the others; another one makes room for it.
+    ask("bring|2", 'Ok("done")')
+    red("G1", 77)
+    assert wait("G0 makes room"), "no room was made"
+    red("G9", 29)
+    ask("shut|10", 'Ok("done")')
+    ask("read|/open/G9/video/red", "Err(NotFound)")
+    ask("bring|10", "Err(NoGuest)")
+    # One that crashes behind the others, because somebody looks into it: the one in front goes on.
+    # Several times, as it may happen while that one waits for its next picture, or has one that nobody has fetched yet.
+    for n in range(BEHIND):
+        ask("start|/crash7.prb", 'Ok("done")')
+        ask("bring|2", 'Ok("done")')
+        ask("read|/open/crash7/memory", "Err(NoGuest)")
+        assert wait("crash7 crashed behind the others: made to (", n + 1), "crash not seen"
+        red("G1", 77)
+    ask("guest|", 'Ok("Some(Guest { title: \\"G1\\", folder: \\"/probe\\", frozen: false')
+    # And one in front.
+    ask("start|/crash1.prb", 'Ok("done")')
+    red("crash1", 64)
+    press("=40", "@0.1", "=40")
+    assert wait("crash1 crashed: made to ("), "crash not seen"
+    ask("guest|", 'Ok("None ')
+    red("G1", 77)
+    ask("start|/G8.prb", 'Ok("done")')
+    red("G8", 28)
+    # Two of the same name.
+    ask("start|/games/probe/G8.prb", 'Ok("done")')
+    red("G8 2", 99)
+    red("G8", 28)
+    # By the keys of a person: Alt+Tab shows them all, the one before is chosen.
+    press("=2b+e2", "@1")
+    screenshot(qmp_path, "qemu-overview")
+    press(ENTER)
+    assert wait("G8 goes on"), "not to the one before"
+    time.sleep(1)
+    ask("read|/probe/video/red", 'Ok("2 \\"28')
+    press("=2b+e2", "@0.5", "=2b+e2", "@0.3", ENTER)
+    assert wait("G1 goes on", 2), "not to the third"
+    ask("guest|", 'Ok("Some(Guest { title: \\"G1\\", folder: \\"/probe\\", frozen: false')
+
+
+def test_open():
+    make_card(OPEN_CARD)
+    with tempfile.TemporaryDirectory() as tmp:
+        games = {f"G{n}": (20 + n, 0) for n in range(10)} | {"crash1": (64, 1), "crash7": (64, 7)}
+        for name, (red, kind) in games.items():
+            (path := pathlib.Path(tmp, f"{name}.prb")).write_bytes(b"PRB1" + bytes([red, 0x80, 0xc0, kind]))
+            subprocess.run(["mcopy", "-i", f"{OPEN_CARD}@@1048576", path, "::"], check=True)
+        (same := pathlib.Path(tmp, "games/probe/G8.prb")).parent.mkdir(parents=True)
+        same.write_bytes(b"PRB1\x63\x80\xc0\0")
+        subprocess.run(["mcopy", "-s", "-i", f"{OPEN_CARD}@@1048576", same.parents[1], "::"], check=True)
+    log = run("open", "systems", "ready", several, ("-drive", f"if=sd,format=raw,file={OPEN_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1 and "never came back" not in log and "not written" not in log
+    assert log.count(" of memory wiped") == 1 and log.count("crashed behind the others") == BEHIND, "not only the two that crashed"
+    check_card(OPEN_CARD)
 
 
 SHELL_CARD = ROOT / "target/test-shell-card.img"
@@ -1426,7 +1520,7 @@ def typed(text):
     """The keys of a German keyboard for this, shift and AltGr included."""
     plain = {" ": 0x2C, "-": 0x38, ".": 0x37, ",": 0x36, "#": 0x32, "+": 0x30, "<": 0x64} | {str(i): 0x1D + (i or 10) for i in range(10)}
     shifted = {"/": 0x24, "=": 0x27, ">": (0x64, 1), "$": 0x21, "*": 0x30, '"': 0x1F, ";": 0x36, ":": 0x37, "_": 0x38, "'": 0x32, "!": 0x1E, "%": 0x22, "&": 0x23, "(": 0x25, ")": 0x26, "?": 0x2D}
-    right = {"|": 0x64, "{": 0x24, "[": 0x25, "]": 0x26, "}": 0x27, "\\": 0x2D}
+    right = {"|": 0x64, "{": 0x24, "[": 0x25, "]": 0x26, "}": 0x27, "\\": 0x2D, "@": 0x14, "~": 0x30}
     result = []
     for c in text:
         usage, extra = plain.get(c), None
@@ -1467,8 +1561,10 @@ def shell(again, qmp_path, wait, port):
     time.sleep(0.5)
     look("fresh-again" if again else "fresh")
     if again:
-        press(ENTER)
-        assert wait("goes on"), "the last game wasn't offered"
+        # Nothing is open after a start, and the game goes on where it was once somebody starts it.
+        line("open")
+        line("run probe")
+        assert wait("goes on"), "the last game didn't go on"
         until("goes on", lambda at: at == (168, 145))
         return
     line("ls")
@@ -1571,6 +1667,126 @@ def test_shell():
         assert text == said, (name, text)
     names = subprocess.run(["mdir", "-b", "-i", f"{SHELL_CARD}@@1048576", "::home"], check=True, stdout=subprocess.PIPE, text=True).stdout
     assert ".new" not in names, names
+
+
+CALL_CARD = ROOT / "target/test-call-card.img"
+CALL_FILE = bytes(random.Random(1).randbytes(60_000))
+
+
+def call(folder, server, qmp_path, wait, port):
+    """`telnet` and `ssh` as somebody at the keyboard uses them; this computer is the other side."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
+    time.sleep(0.5)
+
+    def heard(there, end):
+        said = b""
+        while not said.endswith(end):
+            some = there.recv(4096)
+            assert some, said
+            said += some
+        return said
+
+    @contextlib.contextmanager
+    def called(line):
+        with socket.create_server(("127.0.0.1", 0)) as s:
+            s.settimeout(20)
+            press(*typed(line.replace("PORT", str(s.getsockname()[1]))), ENTER)
+            there, _ = s.accept()
+            with there:
+                there.settimeout(20)
+                yield there
+
+    # A BBS for the C64, with the letters of the card.
+    with called("telnet -t petscii 10.0.2.2 PORT") as there:
+        there.sendall(b"\x93\x0E\x05hELLO FROM A c64\r\x12\x9F                    \x92\r")
+        time.sleep(1)
+        press(*typed("aB"), ENTER)
+        assert heard(there, b"\r") == b"\x41\xc2\r"
+        assert wait("shell: the C64's own letters are here"), "not the letters of the card"
+        time.sleep(0.5)
+        screenshot(qmp_path, "qemu-call-petscii")
+        _, size, _, data = (ROOT / "target/qemu-call-petscii.ppm").read_bytes().split(b"\n", 3)
+        width, height = map(int, size.split())
+        # The bar of 20 of 40 columns in the C64's cyan.
+        cyan = [sum(abs(data[at + i] - c) < 24 for i, c in enumerate((0x75, 0xCE, 0xC8))) == 3 for at in range(0, len(data), 3)]
+        most = max(sum(cyan[y * width:(y + 1) * width]) for y in range(height))
+        assert width * 0.3 < most < width * 0.55, f"{most} of {width} are cyan"
+        press(*typed("~."))
+        assert there.recv(100) == b"", "it isn't hung up"
+    if shutil.which("lrzsz-sz") or shutil.which("lsz"):
+        sz, rz = (shutil.which(f"lrzsz-{n}") or shutil.which(f"l{n}") for n in ("sz", "rz"))
+        pathlib.Path(folder, "there.bin").write_bytes(CALL_FILE)
+        with called("telnet 10.0.2.2:PORT") as there:
+            there.settimeout(None)
+            subprocess.run([sz, "-q", "there.bin"], cwd=folder, stdin=there, stdout=there, timeout=60, check=True)
+            time.sleep(2)
+            (back := pathlib.Path(folder, "back")).mkdir()
+            press("=42", *typed("f"), "@0.3", *typed("s"), "@0.3", *typed("z"), "@0.3", *typed("there.bin"), ENTER)
+            subprocess.run([rz, "-q"], cwd=back, stdin=there, stdout=there, timeout=60, check=True)
+            assert (back / "there.bin").read_bytes() == CALL_FILE
+            time.sleep(1)
+            press(ENTER, *typed("~."))
+            time.sleep(1)
+    else:
+        print("no lrzsz here: files over telnet aren't tested")
+    if not server:
+        return
+    with called("ssh key | nc 10.0.2.2 PORT") as there:
+        key = b""
+        while some := there.recv(1000):
+            key += some
+    assert key.startswith(b"ssh-ed25519 "), key
+    pathlib.Path(folder, "known").write_bytes(key)
+    me = f"{getpass.getuser()}@10.0.2.2"
+    press(*typed(f"ssh -p {server} {me}"), ENTER)
+    # Yes, it is that one.
+    time.sleep(4)
+    screenshot(qmp_path, "qemu-call-host")
+    press(ENTER)
+    assert log_of(folder, "Accepted publickey"), "not let in"
+    time.sleep(2)
+    press(*typed(f"echo $TERM $(stty size) > {folder}/said; exit"), ENTER)
+    end = time.monotonic() + 10
+    while not (said := pathlib.Path(folder, "said")).exists() or not said.read_text():
+        assert time.monotonic() < end, "the shell there got nothing"
+        time.sleep(0.1)
+    assert said.read_text() == "xterm-256color 25 80\n", said.read_text()
+    time.sleep(1.5)
+    screenshot(qmp_path, "qemu-call-ssh")
+    # Now it is known: the command's words come through a pipe.
+    with called(f"ssh -p {server} {me} seq 5000 | nc 10.0.2.2 PORT") as there:
+        said = b""
+        while some := there.recv(4096):
+            said += some
+    assert said == b"".join(b"%d\n" % i for i in range(1, 5001)), (len(said), said[-40:])
+
+
+def log_of(folder, words, seconds=20):
+    """Waits for them in the log of the `sshd` in there."""
+    end = time.monotonic() + seconds
+    while words not in pathlib.Path(folder, "log").read_text():
+        if time.monotonic() > end:
+            return False
+        time.sleep(0.1)
+    return True
+
+
+def test_call():
+    make_card(CALL_CARD)
+    with tempfile.TemporaryDirectory() as folder:
+        # Not the real letters: any will do that aren't the built in ones.
+        pathlib.Path(folder, "chargen.rom").write_bytes(random.Random(2).randbytes(4096))
+        card = f"{CALL_CARD}@@1048576"
+        subprocess.run(["mmd", "-i", card, "::roms", "::roms/c64"], check=True)
+        subprocess.run(["mcopy", "-i", card, f"{folder}/chargen.rom", "::roms/c64/"], check=True)
+        there = sshd(folder) if shutil.which("sshd", path="/usr/sbin:/usr/bin") else contextlib.nullcontext()
+        with there as server:
+            log = run("call", "keys", "ready", functools.partial(call, folder, server), ("-drive", f"if=sd,format=raw,file={CALL_CARD}"))
+        assert "PANIC" not in log and "EXCEPTION" not in log
+        check_card(CALL_CARD)
 
 
 SSH_CARD = ROOT / "target/test-ssh-card.img"
@@ -1731,6 +1947,8 @@ os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
 KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe"}
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "play", "states", "menu", "broken_card", "modes")}
+NEEDS["games"] = {"keys"}
+NEEDS |= {name: {"systems"} for name in ("open", "crashes", "systems")}
 wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]))
 for name, features in KERNELS.items():
     if name in wanted:
@@ -1792,7 +2010,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_net, test_systems, test_game_modes, test_crashes, test_shell, test_ssh, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_net, test_call, test_systems, test_game_modes, test_crashes, test_open, test_shell, test_ssh, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 # QEMU's timing suffers when more of them run than there are processors, so other checkouts wait for their turn.
 turn = open(pathlib.Path(tempfile.gettempdir()) / f"luneo-beam-qemu-{os.getuid()}.lock", "w")
