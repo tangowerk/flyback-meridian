@@ -39,7 +39,7 @@ pub enum Out {
     Folder(String),
     Clear,
     /// A game was started; the last picture of the one before.
-    Started { title: String, path: String, old: Option<alloc::sync::Arc<Picture>> },
+    Started { title: String, path: Option<String>, old: Option<alloc::sync::Arc<Picture>> },
 }
 
 /// The words of a line that came from elsewhere, as they go back there.

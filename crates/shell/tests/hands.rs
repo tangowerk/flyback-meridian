@@ -36,16 +36,88 @@ fn a_fresh_shell() {
     d.press(ENTER);
     assert_eq!(d.shell.transcript().blocks.len(), 1);
 
+    // What was played before the start is nobody's business but the user's.
     let mut w = Fake::new();
     w.last = Some(("Giana Sisters".into(), "/games/c64/Giana Sisters.d64".into()));
-    let mut d = Desk::new(w, "/home", 40);
-    assert_eq!(d.last(), "<Go on with Giana Sisters>");
+    let d = Desk::new(w, "/home", 40);
+    assert_eq!(d.last(), "Beam. help tells what it can do.");
+    assert_eq!(d.focus(), None);
+}
+
+/// Alt+Tab, from a game: the kernel has frozen it.
+fn overview(d: &mut Desk) {
+    if d.world.on_screen {
+        d.world.freeze();
+    }
+    d.shell.overview();
+    d.settle();
+}
+
+#[test]
+fn from_one_game_to_the_other() {
+    let mut d = Desk::new(Fake::new(), "/games/c64", 80);
+    overview(&mut d);
+    assert_eq!(d.last(), "Nothing is open. run starts a game.");
+    d.run("run galaga");
+    d.settle();
+    overview(&mut d);
+    // The only one, and the shell next to it: that is where one wants to go.
+    assert_eq!(d.focus().as_deref(), Some("Shell"));
+    d.press(ENTER);
+    assert!(!d.world.on_screen && d.focus().is_none());
+    d.run("run krakout");
+    d.settle();
+    let blocks = d.shell.transcript().blocks.len();
+    overview(&mut d);
+    assert_eq!(d.focus().as_deref(), Some("Galaga"));
     d.press(ENTER);
     assert!(d.world.on_screen);
-    let typed = d.shell.transcript().blocks.last().unwrap().typed.clone();
-    assert_eq!(typed.as_deref(), Some("run \"/games/c64/Giana Sisters.d64\""));
+    assert_eq!(d.world.guest.as_ref().unwrap().title, "Galaga");
+    d.settle();
+    // From the shell to the last one; the same keys once more go on to the next.
+    d.world.freeze();
+    d.settle();
+    d.run("pwd");
+    overview(&mut d);
+    assert_eq!(d.focus().as_deref(), Some("Galaga"));
+    overview(&mut d);
+    assert_eq!(d.focus().as_deref(), Some("Krakout"));
+    d.press(ENTER);
+    assert_eq!(d.world.guest.as_ref().unwrap().title, "Krakout");
+    d.settle();
+    assert!(d.shell.transcript().blocks.len() <= blocks + 5);
+    // There is never more than one of them.
+    let grids = d.shell.transcript().blocks.iter().flat_map(|b| &b.parts).filter(|p| matches!(p, Part::Items { .. })).count();
+    assert_eq!(grids, 0);
+}
 
-    // Letters go to the line all the same.
+#[test]
+fn several_games_by_name() {
+    let mut d = Desk::new(Fake::new(), "/games/c64", 80);
+    assert_eq!(d.run("open"), "Nothing is open. run starts a game.");
+    for game in ["galaga", "giana", "krakout"] {
+        d.run(&format!("run {game}"));
+        d.world.freeze();
+        d.settle();
+    }
+    let open = d.run("open");
+    assert!(open.find("Krakout") < open.find("Giana") && open.find("Giana") < open.find("Galaga"), "{open}");
+    assert_eq!(d.run("go tetris"), "go: tetris isn't open");
+    assert_eq!(d.run("go g"), "g: 2 open games start like this");
+    d.run("go gal");
+    assert_eq!(d.world.guest.as_ref().unwrap().title, "Galaga");
+    assert!(d.world.on_screen);
+    d.world.freeze();
+    d.settle();
+    assert_eq!(d.run("stop giana"), "Giana Sisters ended. Its state is kept.");
+    assert_eq!(d.run("stop"), "Galaga ended. Its state is kept.");
+    // Without one in front the last one is meant.
+    d.run("go");
+    assert_eq!(d.world.guest.as_ref().unwrap().title, "Krakout");
+}
+
+#[test]
+fn letters_go_to_the_line() {
     let mut w = Fake::new();
     w.last = Some(("Galaga".into(), "/games/c64/Galaga.d64".into()));
     let mut d = Desk::new(w, "/home", 40);
@@ -72,9 +144,9 @@ fn the_start_is_told_first() {
     assert_eq!(lines, ["Memory      948 MB", "Network     no cable !"]);
     shell.begin();
     shell.turn(&mut w, 40);
-    // The report, the greeting, and the game to go on with.
-    assert_eq!(shell.transcript().blocks.len(), 3);
-    assert!(shell.transcript().focus.is_some() && !shell.transcript().starting);
+    // The report and the greeting.
+    assert_eq!(shell.transcript().blocks.len(), 2);
+    assert!(shell.transcript().focus.is_none() && !shell.transcript().starting);
 }
 
 #[test]
@@ -108,14 +180,6 @@ fn pictures_from_the_network() {
         d.settle();
         assert_eq!(d.shell.transcript().blocks.len(), blocks);
     }
-}
-
-#[test]
-fn the_card_comes_late() {
-    let mut d = Desk::new(Fake::new(), "/", 40);
-    d.world.last = Some(("Galaga".into(), "/games/c64/Galaga.d64".into()));
-    d.settle();
-    assert_eq!(d.focus().as_deref(), Some("Go on with Galaga"));
 }
 
 #[test]

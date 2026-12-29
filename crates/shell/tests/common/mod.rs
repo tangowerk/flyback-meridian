@@ -19,6 +19,9 @@ pub struct Fake {
     /// By the path in lower case.
     pub nodes: BTreeMap<String, Node>,
     pub guest: Option<Guest>,
+    /// Others that are open, the one used last at the end.
+    pub parked: Vec<(u32, String)>,
+    ids: u32,
     /// Why the guest went, if it wasn't ended.
     pub crash: Option<String>,
     pub on_screen: bool,
@@ -59,11 +62,19 @@ pub fn picture(ink: u32) -> Arc<Picture> {
 }
 
 impl Fake {
+    fn park(&mut self) {
+        if let Some(guest) = self.guest.take() {
+            self.parked.push((self.ids, guest.title));
+        }
+    }
+
     pub fn empty() -> Self {
         let values = [("volume", 0, 100, 65), ("brightness", 0, 20, 10), ("scanlines", 0, 1, 1)];
         Self {
             nodes: BTreeMap::new(),
             guest: None,
+            parked: vec![],
+            ids: 0,
             crash: None,
             on_screen: false,
             values: values.map(|(n, min, max, value)| (n, Setting { value, min, max })).into(),
@@ -292,6 +303,9 @@ impl World for Fake {
         }
         let title = node.name.rsplit_once('.').map_or(node.name.as_str(), |n| n.0).to_string();
         self.last = Some((title.clone(), path.into()));
+        self.park();
+        self.parked.retain(|p| p.1 != title);
+        self.ids += 1;
         self.guest = Some(Guest { title, folder: "/c64".into(), frozen: false, frame: 1 });
         self.on_screen = true;
         for folder in ["/c64", "/c64/video", "/c64/disk", "/c64/states"] {
@@ -304,6 +318,32 @@ impl World for Fake {
         self.put("/c64/disk/scores.seq", Kind::File, b"AAA 100\rBBB 90\r");
         self.put("/c64/states/1", Kind::State, b"state");
         Poll::Ready(Ok(()))
+    }
+
+    fn opened(&self) -> Vec<Open> {
+        let one = |id, title: &str, front| Open { id, title: title.into(), folder: format!("/open/{title}"), front, whole: true, picture: Some(picture(title.len() as u32)) };
+        let front = self.guest.iter().map(|g| one(self.ids, &g.title, true));
+        front.chain(self.parked.iter().rev().map(|(id, title)| one(*id, title, false))).collect()
+    }
+
+    fn bring(&mut self, id: u32) -> Answer<()> {
+        slowly!(self, "bring {id}");
+        let at = self.parked.iter().position(|p| p.0 == id).ok_or(Fault::NoGuest)?;
+        let (id, title) = self.parked.remove(at);
+        self.park();
+        self.ids = id;
+        self.guest = Some(Guest { title, folder: "/c64".into(), frozen: false, frame: 1 });
+        self.on_screen = true;
+        Poll::Ready(Ok(()))
+    }
+
+    fn close(&mut self, id: u32) -> Result<(), Fault> {
+        if self.guest.is_some() && id == self.ids {
+            return self.end();
+        }
+        let at = self.parked.iter().position(|p| p.0 == id).ok_or(Fault::NoGuest)?;
+        self.parked.remove(at);
+        Ok(())
     }
 
     fn guest(&self) -> Option<Guest> {

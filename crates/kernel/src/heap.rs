@@ -1,7 +1,8 @@
-//! Memory, in two parts: the kernel's own, and that of the guest that runs on the other cores. When a guest crashes nobody can tell what in its
-//! part is still whole, so that is thrown away in one piece (`wipe`), and the kernel's must never have been touched halfway.
+//! Memory, in parts: the kernel's own, and one for each guest that is open; one of them runs on the other cores, or answers there. When it
+//! crashes nobody can tell what in its part is still whole, so that is thrown away in one piece (`wipe`), and the others must never have been
+//! touched halfway.
 //!
-//! Core 0 takes from the kernel's part, the others from the guest's, unless they make something that the kernel keeps (`for_kernel`).
+//! Core 0 takes from the kernel's part, the others from that of the guest in front (`choose`), unless they make something that the kernel keeps (`for_kernel`).
 //! Everybody can give back everything.
 
 use crate::{cores, gic::Masked};
@@ -15,6 +16,9 @@ use linked_list_allocator::Heap;
 /// Free RAM on every Pi 4, also one with 1 GiB: behind the graphics chip's, before the firmware's.
 const KERNEL: Range<usize> = 0x2100_0000..0x2800_0000;
 const GUEST: Range<usize> = 0x2800_0000..0x3800_0000;
+/// So many can be open, and what each of them has.
+pub const GUESTS: usize = 8;
+const SIZE: usize = (GUEST.end - GUEST.start) / GUESTS;
 
 struct Part {
     /// The core that is at it, or FREE.
@@ -53,20 +57,23 @@ impl Part {
 
 struct Parts {
     kernel: Part,
-    guest: Part,
+    guests: [Part; GUESTS],
 }
 
 #[global_allocator]
-static PARTS: Parts = Parts { kernel: Part::new(), guest: Part::new() };
+static PARTS: Parts = Parts { kernel: Part::new(), guests: [const { Part::new() }; GUESTS] };
+/// The one the other cores work for.
+static IN: AtomicUsize = AtomicUsize::new(0);
 /// Whether a core makes something for the kernel right now.
 static LENT: [AtomicBool; cores::CORES] = [const { AtomicBool::new(false) }; cores::CORES];
-static END: AtomicUsize = AtomicUsize::new(0);
+/// Parts that are whole: the firmware may leave less.
+static THERE: AtomicUsize = AtomicUsize::new(0);
 
-// SAFETY: two heaps that don't overlap; the address tells which one a block is of.
+// SAFETY: heaps that don't overlap; the address tells which one a block is of.
 unsafe impl GlobalAlloc for Parts {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let core = cores::current();
-        let part = if core == 0 || LENT[core].load(Relaxed) { &self.kernel } else { &self.guest };
+        let part = if core == 0 || LENT[core].load(Relaxed) { &self.kernel } else { &self.guests[IN.load(Relaxed)] };
         match part.with(|heap| heap.allocate_first_fit(layout)) {
             Some(block) => block.map_or(null_mut(), |block| block.as_ptr()),
             None => broken(),
@@ -75,7 +82,7 @@ unsafe impl GlobalAlloc for Parts {
 
     unsafe fn dealloc(&self, block: *mut u8, layout: Layout) {
         let guests = GUEST.contains(&(block as usize));
-        let part = if guests { &self.guest } else { &self.kernel };
+        let part = if guests { &self.guests[(block as usize - GUEST.start) / SIZE] } else { &self.kernel };
         // SAFETY: the caller's word that it is one of ours.
         let done = part.with(|heap| unsafe { heap.deallocate(NonNull::new_unchecked(block), layout) });
         // The guest's will be wiped.
@@ -91,13 +98,23 @@ fn broken() -> ! {
 
 /// `memory`: end of the RAM the firmware leaves us in the first GiB. Call once, with the MMU on.
 pub fn init(memory: usize) {
-    let end = GUEST.end.min(memory);
-    assert!(end > GUEST.start, "only {memory:#x} bytes of memory");
-    END.store(end, Relaxed);
+    let there = memory.saturating_sub(GUEST.start).min(GUEST.len()) / SIZE;
+    assert!(there > 0, "only {memory:#x} bytes of memory");
+    THERE.store(there, Relaxed);
     // SAFETY: RAM that nothing else uses.
     PARTS.kernel.with(|heap| unsafe { heap.init(KERNEL.start as *mut u8, KERNEL.len()) });
     // SAFETY: the same.
-    unsafe { wipe() };
+    (0..there).for_each(|n| unsafe { wipe(n) });
+}
+
+/// How many guests have room.
+pub fn guests() -> usize {
+    THERE.load(Relaxed)
+}
+
+/// The guest whose memory the other cores take from now on. Only while they have nothing to do.
+pub fn choose(guest: usize) {
+    IN.store(guest.min(guests() - 1), Relaxed);
 }
 
 /// What this core makes in `work` may stay with the kernel after the guest is gone.
@@ -119,14 +136,14 @@ pub fn is_broken() -> bool {
     !matches!(PARTS.kernel.owner.load(Acquire), FREE | 0)
 }
 
-/// Of the guest's memory, after the others were stopped: one of them may have had the lock. It is still to be wiped.
+/// Of the guests' memory, after the others were stopped: one of them may have had the lock. That of the guest in front is still to be wiped.
 pub fn unlock_guests() {
-    PARTS.guest.owner.store(FREE, Release);
+    PARTS.guests.iter().for_each(|g| g.owner.store(FREE, Release));
 }
 
-/// Bytes that the guest has.
-pub fn guest_used() -> usize {
-    PARTS.guest.with(|heap| heap.used()).unwrap_or(0)
+/// Bytes that a guest has.
+pub fn guest_used(guest: usize) -> usize {
+    PARTS.guests[guest].with(|heap| heap.used()).unwrap_or(0)
 }
 
 /// Bytes that the kernel has.
@@ -134,15 +151,16 @@ pub fn kernel_used() -> usize {
     PARTS.kernel.with(|heap| heap.used()).unwrap_or(0)
 }
 
-/// All of the guest's memory is free again.
+/// All of a guest's memory is free again.
 ///
 /// # Safety
 /// Nobody may have anything of it any more, not even to give it back, and no other core may be at work.
-pub unsafe fn wipe() {
+pub unsafe fn wipe(guest: usize) {
     // SAFETY: only core 0 is here, see above.
     unsafe {
-        *PARTS.guest.heap.get() = Heap::empty();
-        (*PARTS.guest.heap.get()).init(GUEST.start as *mut u8, END.load(Relaxed) - GUEST.start);
+        let heap = &mut *PARTS.guests[guest].heap.get();
+        *heap = Heap::empty();
+        heap.init((GUEST.start + guest * SIZE) as *mut u8, SIZE);
     }
     unlock_guests();
 }

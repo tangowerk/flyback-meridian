@@ -1223,7 +1223,7 @@ def systems(again, qmp_path, wait, port):
     until("its picture", sprite_at(120, 100))
     ask("guest|", 'Ok("Some(Guest { title: \\"One\\", folder: \\"/probe\\", frozen: false')
     ask("freeze|", 'Ok("done")')
-    ask("list|/", 'Ok("games:Folder:0 | probe:Folder:0 | ')
+    ask("list|/", 'Ok("games:Folder:0 | open:Folder:0 | probe:Folder:0 | ')
     ask("list|/c64", "Err(NotFound)")
     ask("list|/probe", 'Ok("states:Folder:0 | video:Folder:0 | memory:File:2048")')
     ask("read|/probe/disk", "Err(NotFound)")
@@ -1256,7 +1256,9 @@ def systems(again, qmp_path, wait, port):
     c64("the C64")
     ask("list|/saves", 'Ok("C64:Folder:0 | PROBE:Folder:0 | last.txt:File:')
     ask("freeze|", 'Ok("done")')
-    ask("list|/probe", "Err(NotFound)")
+    # The one before stays open.
+    ask("list|/probe", 'Ok("states:Folder:0 | video:Folder:0 | memory:File:2048")')
+    ask("list|/open", 'Ok("One:Folder:0:picture | Probe:Folder:0:picture")')
     ask("list|/c64", 'Ok("cpu:Folder:0 | sound:Folder:0 | states:Folder:0 | video:Folder:0 | memory:File:65536")')
     ask("go on|", 'Ok("done")')
     ask("start|/games/probe/One.prb", 'Ok("done")')
@@ -1413,9 +1415,98 @@ def test_crashes():
     log = run("crashes", "systems", "ready", crashes, ("-drive", f"if=sd,format=raw,file={CRASH_CARD}"))
     assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1 and "never came back" not in log, "not only the game"
     assert log.count(" of memory wiped") == len(CRASHES), log.count(" of memory wiped")
-    kept = [int(k) for k in re.findall(r"wiped, (\d+) KB are the kernel's", log)]
-    assert max(kept) - min(kept) < 100, f"the kernel's memory grows with every crash: {kept} KB"
+    # From the second one on the good game is open besides them.
+    kept = [int(k) for k in re.findall(r"wiped, (\d+) KB are the kernel's", log)][1:]
+    assert kept[-1] - kept[0] < 100, f"the kernel's memory grows with every crash: {kept} KB"
     check_card(CRASH_CARD)
+
+
+OPEN_CARD = ROOT / "target/test-open-card.img"
+
+
+def several(qmp_path, wait, port):
+    """Ten games open, eight of them in memory. Whatever happens to one of them, the others don't notice."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    assert wait("a core that hangs can be stopped"), "cores can't be stopped"
+    _, ask = asker(wait, port)
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    ask("opened|", 'Ok("")')
+    ask("list|/open", 'Ok("")')
+
+    def red(name, value):
+        ask(f"read|/open/{name}/video/red", f'Ok("{len(str(value))} \\"{value}')
+
+    for n in range(4):
+        ask(f"start|/G{n}.prb", 'Ok("done")')
+        red(f"G{n}", 20 + n)
+    # Those behind can be looked into and changed, too.
+    red("G0", 20)
+    ask("write|/open/G1/video/red|0|77", 'Ok("done")')
+    ask("write|/open/G3/video/red|0|88", 'Ok("done")')
+    ask("read|/probe/video/red", 'Ok("2 \\"88')
+    # The same file again is the same game.
+    ask("start|/G0.prb", 'Ok("done")')
+    ask("start|/G3.prb", 'Ok("done")')
+    red("G3", 88)
+    for n in range(4, 10):
+        ask(f"start|/G{n}.prb", 'Ok("done")')
+    assert wait("G1 makes room") and wait("G2 makes room"), "no room was made"
+    ask("read|/open/G1/video/red", "Err(Other(\"G1 is on the card")
+    ask("list|/open/G1", 'Ok("states:Folder:0")')
+    # It is loaded again, with what was changed behind the others; another one makes room for it.
+    ask("bring|2", 'Ok("done")')
+    red("G1", 77)
+    assert wait("G0 makes room"), "no room was made"
+    red("G9", 29)
+    ask("shut|10", 'Ok("done")')
+    ask("read|/open/G9/video/red", "Err(NotFound)")
+    ask("bring|10", "Err(NoGuest)")
+    # One that crashes behind the others, because somebody looks into it: the one in front goes on.
+    ask("start|/crash7.prb", 'Ok("done")')
+    ask("bring|2", 'Ok("done")')
+    ask("read|/open/crash7/memory", "Err(NoGuest)")
+    assert wait("crash7 crashed behind the others: made to ("), "crash not seen"
+    red("G1", 77)
+    ask("guest|", 'Ok("Some(Guest { title: \\"G1\\", folder: \\"/probe\\", frozen: false')
+    # And one in front.
+    ask("start|/crash1.prb", 'Ok("done")')
+    red("crash1", 64)
+    press("=40", "@0.1", "=40")
+    assert wait("crash1 crashed: made to ("), "crash not seen"
+    ask("guest|", 'Ok("None ')
+    red("G1", 77)
+    ask("start|/G8.prb", 'Ok("done")')
+    red("G8", 28)
+    # Two of the same name.
+    ask("start|/games/probe/G8.prb", 'Ok("done")')
+    red("G8 2", 99)
+    red("G8", 28)
+    # By the keys of a person: Alt+Tab shows them all, the one before is chosen.
+    press("=2b+e2", "@1")
+    screenshot(qmp_path, "qemu-overview")
+    press(ENTER)
+    assert wait("G8 goes on"), "not to the one before"
+    time.sleep(1)
+    ask("read|/probe/video/red", 'Ok("2 \\"28')
+    press("=2b+e2", "@0.5", "=2b+e2", "@0.3", ENTER)
+    assert wait("G1 goes on", 2), "not to the third"
+    ask("guest|", 'Ok("Some(Guest { title: \\"G1\\", folder: \\"/probe\\", frozen: false')
+
+
+def test_open():
+    make_card(OPEN_CARD)
+    with tempfile.TemporaryDirectory() as tmp:
+        games = {f"G{n}": (20 + n, 0) for n in range(10)} | {"crash1": (64, 1), "crash7": (64, 7)}
+        for name, (red, kind) in games.items():
+            (path := pathlib.Path(tmp, f"{name}.prb")).write_bytes(b"PRB1" + bytes([red, 0x80, 0xc0, kind]))
+            subprocess.run(["mcopy", "-i", f"{OPEN_CARD}@@1048576", path, "::"], check=True)
+        (same := pathlib.Path(tmp, "games/probe/G8.prb")).parent.mkdir(parents=True)
+        same.write_bytes(b"PRB1\x63\x80\xc0\0")
+        subprocess.run(["mcopy", "-s", "-i", f"{OPEN_CARD}@@1048576", same.parents[1], "::"], check=True)
+    log = run("open", "systems", "ready", several, ("-drive", f"if=sd,format=raw,file={OPEN_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1 and "never came back" not in log and "not written" not in log
+    assert log.count(" of memory wiped") == 2, "not only the two that crashed"
+    check_card(OPEN_CARD)
 
 
 SHELL_CARD = ROOT / "target/test-shell-card.img"
@@ -1467,8 +1558,10 @@ def shell(again, qmp_path, wait, port):
     time.sleep(0.5)
     look("fresh-again" if again else "fresh")
     if again:
-        press(ENTER)
-        assert wait("goes on"), "the last game wasn't offered"
+        # Nothing is open after a start, and the game goes on where it was once somebody starts it.
+        line("open")
+        line("run probe")
+        assert wait("goes on"), "the last game didn't go on"
         until("goes on", lambda at: at == (168, 145))
         return
     line("ls")
@@ -1731,6 +1824,7 @@ os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
 KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe"}
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "play", "states", "menu", "broken_card", "modes")}
+NEEDS |= {name: {"systems"} for name in ("open", "crashes", "systems")}
 wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]))
 for name, features in KERNELS.items():
     if name in wanted:
@@ -1792,7 +1886,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_net, test_systems, test_game_modes, test_crashes, test_shell, test_ssh, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_net, test_systems, test_game_modes, test_crashes, test_open, test_shell, test_ssh, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 # QEMU's timing suffers when more of them run than there are processors, so other checkouts wait for their turn.
 turn = open(pathlib.Path(tempfile.gettempdir()) / f"luneo-beam-qemu-{os.getuid()}.lock", "w")
