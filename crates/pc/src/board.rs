@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use luneo_beam_pc486::{Bus, Map};
+use luneo_beam_pc486::{Bus, Map, kept};
 
 use crate::clock::{self, Clock};
 use crate::disk::Disk;
@@ -19,15 +19,15 @@ const STEP: u64 = 240;
 #[derive(Clone)]
 pub struct Board {
     /// Instructions for a tick.
-    speed: u64,
-    ram: u32,
+    pub speed: u64,
+    pub ram: u32,
     pub interrupts: Interrupts,
     timer: Timer,
     pub dma: Dma,
     pub keyboard: Keyboard,
     clock: Clock,
     pub disk: Disk,
-    has_disk: bool,
+    pub has_disk: bool,
     pub vga: Vga,
     /// Port 61h: the gate of the third counter, and whether the speaker hears it.
     speaker: u8,
@@ -35,6 +35,8 @@ pub struct Board {
     reset: bool,
     pub said: Option<Vec<u8>>,
 }
+
+kept!(Board { speed ram interrupts timer dma keyboard clock disk has_disk vga speaker fast_a20 reset; said });
 
 impl Board {
     pub fn new(config: &Config, ram: usize) -> Self {

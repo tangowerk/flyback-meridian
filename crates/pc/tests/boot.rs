@@ -97,3 +97,26 @@ fn a_copy_goes_the_same_way() {
     assert_eq!((m.pc.cpu.count, m.pc.cpu.r, m.pc.cpu.eip), (other.pc.cpu.count, other.pc.cpu.r, other.pc.cpu.eip));
     assert!(m.pc.cpu.mem == other.pc.cpu.mem && m.pc.picture() == other.pc.picture());
 }
+
+#[test]
+fn a_state_goes_the_same_way() {
+    for pictures in [2, 15, 90, 200] {
+        let mut m = switched_on();
+        m.run(pictures / 2);
+        m.press(0x04);
+        m.run(pictures / 2);
+        let state = m.pc.save();
+        assert!(state.len() < 3 << 20 && state == m.pc.save());
+        let mut other = Machine { pc: switched_on().pc.restored(&state).expect("its own"), disk: m.disk.clone() };
+        for m in [&mut m, &mut other] {
+            m.run(60);
+            m.press(0x2C);
+            m.run(60);
+        }
+        assert_eq!((m.pc.cpu.count, m.pc.cpu.r, m.pc.cpu.eip), (other.pc.cpu.count, other.pc.cpu.r, other.pc.cpu.eip), "{pictures}");
+        assert!(m.pc.save() == other.pc.save() && m.pc.picture() == other.pc.picture(), "{pictures}");
+        assert!(m.pc.restored(&state[1..]).is_none() && m.pc.restored(&state[..state.len() - 1]).is_none() && m.pc.restored(&[]).is_none());
+    }
+    let state = switched_on().pc.save();
+    assert!(Pc::new(&Config { sectors: 100, ..Config::default() }).restored(&state).is_none());
+}

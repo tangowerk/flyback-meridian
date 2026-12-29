@@ -34,6 +34,8 @@ pub struct Fpu {
     opcode: u16,
 }
 
+crate::kept!(Fpu { regs used top control status code data opcode });
+
 impl Default for Fpu {
     fn default() -> Self {
         Self { regs: [Float::PLUS_ZERO; 8], used: 0, top: 0, control: 0x37F, status: 0, code: (0, 0), data: (0, 0), opcode: 0 }
@@ -41,6 +43,10 @@ impl Default for Fpu {
 }
 
 impl Fpu {
+    pub(crate) fn is_impossible(&self) -> bool {
+        self.top > 7
+    }
+
     fn init(&mut self) {
         *self = Self { regs: self.regs, ..Self::default() };
     }

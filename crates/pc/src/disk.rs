@@ -3,6 +3,9 @@
 
 use alloc::vec::Vec;
 
+use luneo_beam_pc486::keep::{Keep, Keeper};
+use luneo_beam_pc486::kept;
+
 pub const SECTOR: usize = 512;
 
 /// Whole sectors.
@@ -48,6 +51,31 @@ pub struct Disk {
     quiet: bool,
     in_reset: bool,
     asks: bool,
+}
+
+kept!(Disk { sectors heads track r error status command several data at from len asked done quiet in_reset asks });
+
+impl Default for Asked {
+    fn default() -> Self {
+        Asked::Read { from: 0, len: 0 }
+    }
+}
+
+impl Keep for Asked {
+    fn keep(&mut self, k: &mut Keeper) {
+        let (mut from, mut len, mut data) = match self {
+            Asked::Read { from, len } => (*from, *len, None),
+            Asked::Write { from, data } => (*from, 0, Some(core::mem::take(data))),
+        };
+        from.keep(k);
+        len.keep(k);
+        data.keep(k);
+        k.refuse_if(len > 256 * SECTOR);
+        *self = match data {
+            None => Asked::Read { from, len },
+            Some(data) => Asked::Write { from, data },
+        };
+    }
 }
 
 impl Disk {

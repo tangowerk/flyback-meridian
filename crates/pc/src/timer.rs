@@ -1,5 +1,7 @@
 //! The three counters of the 8254. Nothing counts here: what a counter shows follows from the time, which comes in its own ticks.
 
+use luneo_beam_pc486::kept;
+
 /// Ticks a second.
 pub const RATE: u32 = 1_193_182;
 const NEVER: u64 = !0;
@@ -24,6 +26,8 @@ struct Counter {
     rise: u64,
     rose: bool,
 }
+
+kept!(Counter { mode bytes upper_next low from start next held status gate decimal rise rose });
 
 impl Default for Counter {
     fn default() -> Self {
@@ -135,6 +139,8 @@ impl Counter {
 pub struct Timer {
     counters: [Counter; 3],
 }
+
+kept!(Timer { counters });
 
 impl Timer {
     /// Ports 40h to 43h.

@@ -1,5 +1,7 @@
 //! The two interrupt controllers (8259): lines 0 to 7 at the first, 8 to 15 at the second, which hangs on line 2 of the first.
 
+use luneo_beam_pc486::kept;
+
 #[derive(Clone, Default)]
 struct Controller {
     /// Asked for, being served, not wanted.
@@ -100,10 +102,14 @@ impl Controller {
     }
 }
 
+kept!(Controller { asked served masked lines vector setup fourth by_itself special_mask read_served first });
+
 #[derive(Clone, Default)]
 pub struct Interrupts {
     both: [Controller; 2],
 }
+
+kept!(Interrupts { both });
 
 impl Interrupts {
     pub fn line(&mut self, line: u8, up: bool) {

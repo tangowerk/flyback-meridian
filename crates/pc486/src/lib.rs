@@ -18,6 +18,7 @@ mod decode;
 pub mod flags;
 pub mod float;
 mod fpu;
+pub mod keep;
 mod memory;
 mod ops;
 mod segments;
@@ -31,6 +32,7 @@ pub use memory::Map;
 pub use segments::{CS, DS, ES, FS, GS, SS, Segment};
 
 use blocks::Blocks;
+use keep::{KeepAll, Keeper};
 use memory::Entry;
 
 /// What is around the processor.
@@ -242,6 +244,29 @@ impl<B: Bus> Cpu<B> {
             }
             self.go();
         }
+    }
+
+    /// All but the memory and the bus, between two calls of [`Cpu::run`]. What is only remembered to be quicker is forgotten here, in the one
+    /// that is kept as well: so both do the same from now on.
+    pub fn keep_state(&mut self, k: &mut Keeper) {
+        let Self {
+            seg, r, eip, flags, stack, user, cpl, mem: _, count, until, intr, shadow, halted, shut_down, away, fault, back, switched, quiet, cr0, cr2, cr3, dr, tr, gdt, idt, ldt, task,
+            task_is_wide, a20, fpu, fpu_error, blocks: _, tlb: _, bus: _,
+        } = self;
+        k.refuse_if(fault.is_some());
+        (seg, r, eip, flags, stack).keep_all(k);
+        (user, cpl, count, until, intr).keep_all(k);
+        (shadow, halted, shut_down, away, back).keep_all(k);
+        (switched, quiet, cr0, cr2, cr3).keep_all(k);
+        (dr, tr, gdt, idt, ldt).keep_all(k);
+        (task, task_is_wide, a20, fpu, fpu_error).keep_all(k);
+        k.refuse_if(self.user != 0 && self.user != memory::USER || self.cpl > 3 || self.fpu.is_impossible());
+        // A register that is always 0.
+        self.r[8..].fill(0);
+        if k.is_reading() {
+            self.blocks.clear();
+        }
+        self.remap();
     }
 
     /// From block to block, until something has to be looked at.

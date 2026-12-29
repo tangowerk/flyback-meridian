@@ -24,6 +24,7 @@ mod vga;
 use alloc::vec::Vec;
 
 use luneo_beam_pc486::Cpu;
+use luneo_beam_pc486::keep::{Keep, Keeper};
 
 pub use board::Board;
 pub use clock::Date;
@@ -116,6 +117,30 @@ impl Pc {
         cpu.set_a20(cpu.bus.a20());
         cpu.bus.advance(cpu.count, core::mem::take(&mut cpu.fpu_error));
         cpu.intr = cpu.bus.interrupts.wanted();
+    }
+
+    /// The whole machine but for its ROMs and the sectors of its disk.
+    pub fn save(&mut self) -> Vec<u8> {
+        let mut k = Keeper::writer();
+        self.keep(&mut k);
+        k.written()
+    }
+
+    fn keep(&mut self, k: &mut Keeper) {
+        self.cpu.keep_state(k);
+        self.cpu.bus.keep(k);
+        let end = self.cpu.mem.len() - ROMS;
+        k.memory(&mut self.cpu.mem[..end]);
+    }
+
+    /// The one that was saved, if this one is of the same kind. `None`: that isn't one, or a damaged one.
+    pub fn restored(&self, state: &[u8]) -> Option<Self> {
+        let mut new = self.clone();
+        let mut k = Keeper::reader(state);
+        new.keep(&mut k);
+        let (old, now) = (&self.cpu.bus, &new.cpu.bus);
+        let fits = old.speed == now.speed && old.ram == now.ram && old.disk.sectors == now.disk.sectors && old.has_disk == now.has_disk && now.vga.is_possible();
+        (k.is_done() && fits).then_some(new)
     }
 
     /// What of the disk is needed.

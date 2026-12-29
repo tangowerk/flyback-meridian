@@ -1,5 +1,7 @@
 //! The clock with its battery (MC146818) and the 128 bytes of memory in it, in which a PC notes what is built in.
 
+use luneo_beam_pc486::kept;
+
 /// A date and a time of day.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Date {
@@ -58,6 +60,9 @@ pub struct Clock {
     flags: u8,
     seen: u64,
 }
+
+kept!(Date { year month day hour minute second });
+kept!(Clock { at memory start flags seen });
 
 impl Clock {
     pub fn new(start: Date) -> Self {

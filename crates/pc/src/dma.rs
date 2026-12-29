@@ -1,5 +1,7 @@
 //! The two DMA controllers (8237): channels 0 to 3 move bytes, 5 to 7 words. Here they only know where; who moves something asks [`Dma::next`].
 
+use luneo_beam_pc486::kept;
+
 #[derive(Clone, Copy, Default)]
 struct Channel {
     base: [u16; 2],
@@ -16,6 +18,9 @@ pub struct Dma {
     channels: [Channel; 8],
     upper: [bool; 2],
 }
+
+kept!(Channel { base now page mode masked done });
+kept!(Dma { channels upper });
 
 /// Channels of the page registers 80h to 8Fh.
 const PAGES: [u8; 16] = [8, 2, 3, 1, 8, 8, 8, 0, 8, 6, 7, 5, 8, 8, 8, 4];

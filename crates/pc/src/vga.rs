@@ -4,7 +4,9 @@
 //! knows (13h, "chain 4") a program sees it as one row of 64 KB. That row has a place of its own, so that the processor can write to it as to
 //! any memory; it is brought back to the planes when the mode ends.
 
-use crate::draw::Picture;
+use luneo_beam_pc486::kept;
+
+use crate::draw::{HEIGHT, Picture, WIDTH};
 
 /// Of all four planes.
 pub const SIZE: usize = 256 << 10;
@@ -57,6 +59,12 @@ pub struct Vga {
     pub picture: Picture,
 }
 
+// Another machine has its memory in the same places and waits as long.
+kept!(Vga {
+    misc seq seq_at gfx gfx_at crtc crtc_at attr attr_at attr_data dac dac_mask dac_at dac_reads latch chained plain changed origin period picture;
+    planes row waits
+});
+
 impl Vga {
     pub fn new(planes: usize, row: usize, period: u64, waits: [u64; 2]) -> Self {
         Self {
@@ -85,6 +93,12 @@ impl Vga {
             waits,
             picture: Picture::new(),
         }
+    }
+
+    /// What counts places in the picture or divides by something is as it may be.
+    pub fn is_possible(&self) -> bool {
+        let p = &self.picture;
+        self.period > 0 && self.dac_at.iter().all(|at| *at < 768) && p.wide <= WIDTH && p.high <= HEIGHT && p.width <= WIDTH && p.height <= HEIGHT && p.step > 0
     }
 
     // The memory as programs see it.

@@ -2,6 +2,8 @@
 
 use alloc::collections::VecDeque;
 
+use luneo_beam_pc486::kept;
+
 /// Of the controller's command byte.
 const KEY_ASKS: u8 = 1;
 const MOUSE_ASKS: u8 = 2;
@@ -14,7 +16,7 @@ const PAUSE: u64 = 400;
 const ROOM: usize = 16;
 
 /// The key that is held, and when it comes again.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Repeat {
     usage: u8,
     at: u64,
@@ -58,6 +60,10 @@ pub struct Keyboard {
     pub a20: bool,
     pub reset: bool,
 }
+
+kept!(Repeat { usage at });
+kept!(Mouse { streams way buttons told rate steps double next });
+kept!(Keyboard { command waiting data full from_mouse answers keys clicks next scans repeat delay pace mouse status_command a20 reset });
 
 impl Mouse {
     fn new() -> Self {

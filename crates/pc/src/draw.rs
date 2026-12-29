@@ -3,10 +3,12 @@
 
 use alloc::{vec, vec::Vec};
 
+use luneo_beam_pc486::kept;
+
 use crate::vga::Vga;
 
-pub const WIDTH: usize = 800;
-pub const HEIGHT: usize = 600;
+pub const WIDTH: usize = 720;
+pub const HEIGHT: usize = 512;
 
 #[derive(Clone)]
 pub struct Picture {
@@ -15,10 +17,10 @@ pub struct Picture {
     pub width: usize,
     pub height: usize,
     next: Vec<u32>,
-    wide: usize,
-    high: usize,
+    pub wide: usize,
+    pub high: usize,
     /// Lines of the card for one of the picture.
-    step: u32,
+    pub step: u32,
     line: u32,
     /// Address of the line's beginning, and which line of a letter it is.
     start: u32,
@@ -31,6 +33,9 @@ pub struct Picture {
     /// Pictures so far: for what blinks.
     pub count: u32,
 }
+
+// The pictures themselves aren't kept: the next one comes soon.
+kept!(Picture { width height wide high step line start row second split recolour count; pixels next colours });
 
 impl Picture {
     pub fn new() -> Self {
