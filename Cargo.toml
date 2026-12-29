@@ -59,3 +59,10 @@ opt-level = 2
 # Its tests look at whole sticks after every command.
 [profile.dev.package.luneo-beam-storage]
 opt-level = 2
+
+# scripts/ssh_test.py copies large files with them.
+[profile.dev.package.sunset-chacha]
+opt-level = 3
+
+[profile.dev.package.poly1305]
+opt-level = 3

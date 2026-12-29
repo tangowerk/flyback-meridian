@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The shell over SSH with the real `ssh` of this computer, against the made-up world of crates/remote/examples/serve.rs: scripts/ssh_test.py [-v]"""
 import base64
+import contextlib
 import fcntl
 import json
 import os
@@ -222,7 +223,103 @@ def main():
             log.seek(0)
             if VERBOSE:
                 print(log.read())
+        with serving(folder, "--fast") as (me, _):
+            large(me, folder)
+        with serving(folder, "--crawl") as (me, log):
+            crawl(me, folder, log)
     print("OK")
+
+
+@contextlib.contextmanager
+def serving(folder, how):
+    """A device of its own, and somebody who is paired with it."""
+    port = free_port()
+    with tempfile.TemporaryDirectory(dir=folder) as own, open(f"{own}/log", "w+") as log:
+        me = Pc(own, "me", port)
+        server = subprocess.Popen([ROOT / "target/debug/examples/serve", str(port), how, "ssh pair"], stderr=log)
+        try:
+            time.sleep(0.5)
+            assert me.says("echo in") == "in\n"
+            yield me, log
+            assert server.poll() is None
+        finally:
+            server.kill()
+            server.wait()
+            log.seek(0)
+            if VERBOSE:
+                print(log.read())
+
+
+def large(me, folder):
+    """Large files: how much is on its way at once, other sizes of packets, new keys in the middle, several together, and one that is cut off."""
+    source, back = pathlib.Path(folder, "large"), pathlib.Path(folder, "back")
+    data = random.Random(2).randbytes(20_000_001)
+    source.write_bytes(data)
+
+    def both(*options, size=len(data)):
+        begin = time.monotonic()
+        source.write_bytes(data[:size])
+        for words in ((source, "me:/home/large"), ("me:/home/large", back)):
+            r = me.copy(*options, *words)
+            assert r.returncode == 0, (options, r)
+        assert back.read_bytes() == data[:size], options
+        back.unlink()
+        if VERBOSE:
+            print(f"{size} bytes there and back with {options}: {time.monotonic() - begin:.2f} s")
+        return time.monotonic() - begin
+
+    # With 1000 bytes at a time it was slow on every device: the numbers tell, whatever else this computer does.
+    r = subprocess.run(["ssh", "-vvv", *me.options, "-s", me.host, "sftp"], stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+    window, packet = map(int, re.search(rb"open confirm rwindow (\d+) rmax (\d+)", r.stderr).groups())
+    more = int(re.search(rb"rcvd adjust (\d+)", r.stderr)[1])
+    assert packet >= 16384 and window <= 16384 and window + more >= 1 << 18, (window, packet, more)
+    r = subprocess.run(["ssh", "-vvv", *me.options, me.host, "echo x"], stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+    assert b"rcvd adjust" not in r.stderr, r.stderr
+    # Ten times as long as it takes here.
+    assert (took := both()) < 20, took
+    for cipher in ("chacha20-poly1305@openssh.com", "aes256-ctr"):
+        both("-c", cipher, size=3_000_000)
+    # What OpenSSH does after 1 GB: every megabyte, both ways.
+    both("-o", "RekeyLimit=1M")
+    # Requests of other sizes, one after the other and many at once. More than 32 KB is more than the device says it takes.
+    for size, requests in ((700, 64), (8000, 1), (20_001, 16), (32768, 200)):
+        both("-X", f"buffer={size}", "-X", f"nrequests={requests}", size=2_000_000)
+    # Several at a time, and somebody in the shell.
+    source.write_bytes(data)
+    several = [subprocess.Popen(["scp", "-q", *me.options, str(source), f"{me.host}:/home/several{i}"], stdin=subprocess.DEVNULL) for i in range(3)]
+    waits = []
+    while any(p.poll() is None for p in several):
+        begin = time.monotonic()
+        assert me.says("echo beside") == "beside\n"
+        waits.append(time.monotonic() - begin)
+    assert all(p.returncode == 0 for p in several) and max(waits) < 5, waits
+    for i in range(3):
+        assert me.copy(f"me:/home/several{i}", back).returncode == 0 and back.read_bytes() == data, i
+    # A line that is cut off in the middle, in both directions: what came is there, and the next one gets in.
+    for words in ((str(source), f"{me.host}:/home/cut"), (f"{me.host}:/home/several0", str(back))):
+        cut = subprocess.Popen(["scp", "-q", "-l", "20000", *me.options, *words], stdin=subprocess.DEVNULL, start_new_session=True)
+        time.sleep(1.5)
+        assert cut.poll() is None, "it was over already"
+        os.killpg(cut.pid, signal.SIGKILL)
+        cut.wait()
+    assert me.copy("me:/home/cut", back).returncode == 0
+    begun = back.read_bytes()
+    assert 0 < len(begun) < len(data) and data.startswith(begun), len(begun)
+    both(size=1_000_000)
+
+
+def crawl(me, folder, log):
+    """A card that is much slower than the network: the PC waits, not the memory of the device."""
+    source = pathlib.Path(folder, "large")
+    source.write_bytes(bytes(6_000_000))
+    copy = subprocess.Popen(["scp", "-q", *me.options, str(source), f"{me.host}:/home/slow"], stdin=subprocess.DEVNULL)
+    time.sleep(1)
+    begin = time.monotonic()
+    assert me.says("echo beside") == "beside\n" and time.monotonic() - begin < 3
+    assert copy.wait(timeout=40) == 0
+    log.seek(0)
+    waited = max(map(int, re.findall(r"(\d+) bytes wait", log.read())))
+    assert waited < 1_500_000, waited
 
 
 def check(me, other):
