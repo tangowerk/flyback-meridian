@@ -12,7 +12,7 @@ use crate::{
     work::{Ctx, Found, Out, Res, Target, Thing, pause, says},
 };
 use alloc::{format, string::String, vec, vec::Vec};
-use luneo_beam_home::{Choice, Disks, Entry, Fault, Ink, Kind, Line, Open, Setting};
+use luneo_beam_home::{Choice, Disks, Entry, Fault, Ink, Kind, Line, Open, Setting, Zone};
 
 /// Name, how it is typed, what it does (short: the list has to fit into 40 columns).
 pub const COMMANDS: &[(&str, &str, &str)] = &[
@@ -61,6 +61,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("set", "set [name [value]]", "volume and the like"),
     ("history", "history", "the lines from before"),
     ("date", "date [+%Y-%m-%d]", "what time it is"),
+    ("zone", "zone [cet|uk|utc|+5:30]", "the time zone of the clock; cet and uk have summer time"),
     ("seq", "seq [first [step]] last", "numbers, one a line"),
     ("printf", "printf text ...", "text in columns: %s %5d %x"),
     ("basename", "basename path [ending]", "the last name of a path"),
@@ -449,18 +450,37 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         "date" => {
             args.at_most(1)?;
             let pattern = args.texts().first().map(|p| p.strip_prefix('+').map(String::from).ok_or_else(|| args.usage())).transpose()?;
-            match ctx.now(|w| w.now()).await {
-                0 => Err("date: the clock isn't set".into()),
-                now if pattern.is_some() => Ok(say(tools::date(&pattern.unwrap_or_default(), now)?)),
-                now => Ok(say(format!("{} {} UTC", text::date(now), text::clock(now)))),
+            match ctx.now(|w| (w.now(), w.zone())).await {
+                (0, _) => Err("date: the clock isn't set. The router tells the time, if it knows it".into()),
+                (now, zone) => Ok(say(tools::date(pattern.as_deref().unwrap_or("%F %H:%M %Z"), now, zone)?)),
             }
         }
+        "zone" => zone(ctx, &args, last).await,
         "clear" => {
             ctx.out(Out::Clear);
             Ok(none())
         }
         _ => help(args),
     }
+}
+
+/// Shows the zone, or sets it.
+async fn zone(ctx: &Ctx, args: &Args, last: bool) -> Res<Input> {
+    args.at_most(1)?;
+    if let Some(w) = args.words.first() {
+        let zone = Zone::parse(&w.text).ok_or_else(|| format!("zone: {} isn't known. {}", w.text, args.usage()))?;
+        ctx.now(move |w| w.set_zone(zone)).await;
+    }
+    let (now, zone) = ctx.now(|w| (w.now(), w.zone())).await;
+    let title = Zone::NAMED.iter().find(|n| n.1 == zone).map_or_else(|| format!("UTC{zone}"), |n| n.2.into());
+    let time = if now == 0 { String::new() } else { format!(". It is {}", tools::date("%H:%M %Z", now, zone)?) };
+    let words = format!("{title}{time}");
+    if !args.words.is_empty() || !last || ctx.sure {
+        return Ok(say(words));
+    }
+    ctx.out(Out::Lines(vec![text::line(Ink::Normal, words), text::line(Ink::Dim, "Another one: zone +5:30")]));
+    ctx.out(Out::Buttons(Zone::NAMED.iter().map(|n| (n.2.into(), format!("zone {}", n.0))).collect()));
+    Ok(none())
 }
 
 /// The files of the words, with patterns in the last part of a path filled in.
@@ -538,8 +558,10 @@ async fn ls(ctx: &Ctx, mut args: Args) -> Res<Input> {
         }
     }
     if long {
+        let zone = ctx.now(|w| w.zone()).await;
         for f in &mut all {
-            let time = if f.entry.time == 0 { String::new() } else { format!("  {} {}", text::date(f.entry.time), text::clock(f.entry.time)) };
+            let time = zone.local(f.entry.time);
+            let time = if time == 0 { String::new() } else { format!("  {} {}", text::date(time), text::clock(time)) };
             let size = if f.is_folder() { "folder".into() } else { text::size(f.entry.size) };
             // A line each, so that the columns stand below each other.
             f.note = Some(format!("{size}{time}"));

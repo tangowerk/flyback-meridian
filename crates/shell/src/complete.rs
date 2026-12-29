@@ -7,7 +7,7 @@ use crate::{
     script::QUICK,
 };
 use alloc::{format, string::String, vec::Vec};
-use luneo_beam_home::{Entry, Kind};
+use luneo_beam_home::{Entry, Kind, Zone};
 
 /// The word in front of the cursor.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,7 +44,7 @@ pub fn spot(before: &str) -> Option<Spot> {
 
 impl Spot {
     fn wants_words(&self) -> bool {
-        matches!(self.command.as_str(), "" | "help" | "set") && !self.text.contains('/')
+        matches!(self.command.as_str(), "" | "help" | "set" | "zone") && !self.text.contains('/')
     }
 
     /// Apps, songs and pictures may be meant from any folder.
@@ -65,6 +65,10 @@ impl Spot {
     fn candidates(&self, settings: &[&str], entries: &[Entry]) -> Vec<Candidate> {
         let mut all = Vec::new();
         if self.wants_words() {
+            if self.command == "zone" {
+                let fitting = Zone::NAMED.iter().filter(|z| path::behind(z.0, &self.text).is_some());
+                return fitting.map(|z| Candidate { text: z.0.into(), open: false }).collect();
+            }
             let topics = GRAMMAR.iter().filter(|_| self.command == "help").flat_map(|g| g.0.split(' '));
             let commands = COMMANDS.iter().chain(QUICK).map(|c| c.0).chain(topics).filter(|_| self.command != "set");
             let settings = settings.iter().copied().filter(|_| self.command != "help");
@@ -155,6 +159,7 @@ mod tests {
         assert_eq!(all("echo x > mi"), ["echo x > mirror.txt "]);
         assert_eq!(all("ls ~"), ["ls ~/"]);
         assert_eq!(all("help mk"), ["help mkdir "]);
+        assert_eq!(all("zone c"), ["zone cet "]);
         assert_eq!(all("help wh"), ["help while "]);
         assert_eq!(all("for f in *; do pw"), ["for f in *; do pwd "]);
         assert_eq!(all("x=$(pw"), ["x=$(pwd "]);

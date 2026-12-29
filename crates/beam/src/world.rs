@@ -1,6 +1,6 @@
 //! Files, guests and settings, as the shell sees them.
 
-use crate::{Door, Net};
+use crate::{Door, Net, Zone};
 use alloc::{string::String, sync::Arc, vec::Vec};
 use core::fmt;
 use core::task::Poll;
@@ -200,4 +200,7 @@ pub trait World {
     fn settings(&self) -> &'static [&'static str];
     /// Seconds since 1970, 0: unknown.
     fn now(&self) -> u64;
+    /// Where the clock of whoever looks at it is; stays when the power goes.
+    fn zone(&self) -> Zone;
+    fn set_zone(&mut self, zone: Zone);
 }

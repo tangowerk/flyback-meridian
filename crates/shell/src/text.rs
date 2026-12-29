@@ -1,7 +1,7 @@
 //! Pieces of lines, sizes and times as a person reads them.
 
 use alloc::{format, string::String, vec, vec::Vec};
-use luneo_beam_home::{Ink, Line, Span};
+use luneo_beam_home::{Ink, Line, Span, Zone, day};
 
 pub fn span(ink: Ink, text: impl Into<String>) -> Span {
     Span { ink, text: text.into() }
@@ -64,8 +64,8 @@ const MINUTE: u64 = 60;
 const HOUR: u64 = 60 * MINUTE;
 const DAY: u64 = 24 * HOUR;
 
-/// How long ago: there is no time zone to tell the hour in.
-pub fn age(now: u64, then: u64) -> String {
+/// How long ago, or the day it was there.
+pub fn age(now: u64, then: u64, zone: Zone) -> String {
     if then == 0 {
         return String::new();
     }
@@ -75,19 +75,14 @@ pub fn age(now: u64, then: u64) -> String {
         Some(a @ ..HOUR) => format!("{} min ago", a / MINUTE),
         Some(a @ ..DAY) => format!("{} h ago", a / HOUR),
         Some(a) if a < 14 * DAY => format!("{} ago", count((a / DAY) as usize, "day")),
-        _ => date(then),
+        _ => date(zone.local(then)),
     }
 }
 
-/// 2026-12-28 (Howard Hinnant's civil_from_days)
+/// 2026-12-28
 pub fn date(time: u64) -> String {
-    let z = time / DAY + 719_468;
-    let (era, doe) = (z / 146_097, z % 146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    format!("{}-{month:02}-{:02}", yoe + era * 400 + (month <= 2) as u64, doy - (153 * mp + 2) / 5 + 1)
+    let (y, m, d) = day(time);
+    format!("{y}-{m:02}-{d:02}")
 }
 
 pub fn clock(time: u64) -> String {
@@ -165,8 +160,8 @@ mod tests {
         assert_eq!([0, 999, 1000, 174_848, 1 << 21, 30 << 30].map(size), ["0", "999", "0.9k", "170k", "2.0M", "30G"]);
         assert_eq!((number("$0400"), number("0x10"), number("12"), number("x"), number("+1"), number("$")), (Some(1024), Some(16), Some(12), None, None, None));
         assert_eq!((date(1_798_416_000), clock(1_798_416_000 + 3_720)), ("2026-12-28".into(), "01:02".into()));
-        assert_eq!(age(10_000, 9_990), "just now");
-        assert_eq!((age(100_000, 10_000), age(5, 86_400), age(5, 0)), ("1 day ago".into(), "1970-01-02".into(), "".into()));
+        assert_eq!(age(10_000, 9_990, Zone::Utc), "just now");
+        assert_eq!((age(100_000, 10_000, Zone::Utc), age(5, 86_400, Zone::Utc), age(5, 0, Zone::Utc)), ("1 day ago".into(), "1970-01-02".into(), "".into()));
     }
 
     #[test]

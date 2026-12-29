@@ -557,7 +557,7 @@ fn lines_from_before() {
 fn the_rest() {
     let mut d = desk();
     assert_eq!(d.run("date"), "2026-12-28 00:00 UTC");
-    for command in ["ls", "cd", "pwd", "cat", "hex", "head", "tail", "from", "grep", "sort", "wc", "echo", "cp", "mv", "rm", "mkdir", "df", "run", "go", "stop", "set", "date", "clear", "help", "find", "du", "uniq", "cut", "tr", "tee", "history"] {
+    for command in ["ls", "cd", "pwd", "cat", "hex", "head", "tail", "from", "grep", "sort", "wc", "echo", "cp", "mv", "rm", "mkdir", "df", "run", "go", "stop", "set", "date", "zone", "clear", "help", "find", "du", "uniq", "cut", "tr", "tee", "history"] {
         assert!(d.run("help").contains(&format!("\n{command} ")) || command == "ls", "{command}");
         assert!(d.run(&format!("help {command}")).starts_with(command));
     }
@@ -571,6 +571,22 @@ fn the_rest() {
     d.shell.text("yes\n");
     d.settle();
     assert_eq!(d.last(), "yes");
+}
+
+#[test]
+fn zones() {
+    let mut d = Desk::new(Fake::new(), "/games", 80);
+    // Not set by anybody.
+    assert_eq!(d.run("zone").lines().next(), Some("UTC. It is 00:00 UTC"));
+    assert_eq!(d.run("zone cet"), "Central Europe. It is 01:00 CET");
+    assert_eq!((d.run("date"), d.run("date +%z")), ("2026-12-28 01:00 CET".into(), "+0100".into()));
+    assert!(d.run("ls -l").contains("list.txt  27  2026-12-27 23:00"));
+    assert_eq!(d.run("zone -3:30; date"), "UTC-3:30. It is 20:30 UTC-3:30\n2026-12-27 20:30 UTC-3:30");
+    // In a pipe only the words, with a person a choice.
+    assert_eq!(d.run("zone | wc -l"), "1");
+    assert!(d.run("zone").contains("Central Europe"));
+    assert_eq!(d.run("zone mars"), "zone: mars isn't known. Use: zone [cet|uk|utc|+5:30]");
+    assert_eq!(d.run("zone UTC"), "UTC. It is 00:00 UTC");
 }
 
 #[test]

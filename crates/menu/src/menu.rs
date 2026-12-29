@@ -1136,7 +1136,7 @@ impl Menu {
             }
             Page::States { save } => {
                 if let Some(game) = facts.game {
-                    states::view(&mut v, game.states, save, self.row, game.now);
+                    states::view(&mut v, game.states, save, self.row, (game.now, self.settings.zone));
                 }
             }
             Page::Reset => {

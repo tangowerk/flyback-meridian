@@ -224,7 +224,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
             }
         }
         osd.poll(&keys, &report, sender.is_some(), &mut display, &mut picture, &mut audio, &mut shelf);
-        let facts = Facts { mbit: eth.link().map(|l| l.mbit), address: interface.ipv4_addr() };
+        let facts = Facts { mbit: eth.link().map(|l| l.mbit), address: interface.ipv4_addr(), zone: osd.zone() };
         front.poll(facts, &keys, sender.is_some(), &mut osd, &mut status, &mut display, &mut picture, &mut audio, &mut shelf);
         picture.menu_open = osd.is_open();
         ota.poll(sockets.get_mut::<tcp::Socket>(tcp), PORT, &mut audio);

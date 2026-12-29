@@ -11,6 +11,7 @@ use core::cell::{Cell, RefCell};
 use core::fmt::Write;
 use luneo_beam_gpu::{demo, plain};
 use luneo_beam_games::Name;
+use luneo_beam_home::Zone;
 use luneo_beam_menu::{Action, Button, Facts, Menu, Running, Settings, Sign, Text, View};
 use luneo_beam_proto::{Desk, KeptNames, Mode, Remote, dither};
 use luneo_beam_usb::{Key, Look, Pad, Players, Typed};
@@ -272,6 +273,10 @@ impl Osd {
             #[cfg(feature = "test-keys")]
             watch: scart::Watch::new(),
         }
+    }
+
+    pub fn zone(&self) -> Zone {
+        self.menu.settings.zone
     }
 
     /// Files, the game and settings, for the shell: for this turn of the main loop.

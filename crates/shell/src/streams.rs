@@ -7,8 +7,8 @@ use crate::{
     work::{Ctx, Found, Out, Res, Target, Thing, pause, says},
 };
 use alloc::{boxed::Box, collections::VecDeque, format, string::String, vec, vec::Vec};
-use core::{future::Future, pin::Pin};
-use luneo_beam_home::{Fault, Icon, Ink, Item, Kind, Line};
+use core::{future::{Future, poll_fn}, pin::Pin, task::Poll::{Pending, Ready}};
+use luneo_beam_home::{Fault, Icon, Ink, Item, Kind, Line, Zone};
 
 pub enum Batch {
     Bytes(Vec<u8>),
@@ -594,7 +594,7 @@ pub async fn show(ctx: &Ctx, input: Input, nothing: &str) -> Res<()> {
     let mut input = Lines { or_else: Some((ctx.clone(), format!("hex {typed}"))), ..Lines::on(input) };
     let mut any = false;
     let mut entries: Vec<Found> = Vec::new();
-    let (mut now, mut more) = (0, 0);
+    let (mut now, mut zone, mut more) = (0, Zone::Utc, 0);
     while let Some(some) = things(&mut input).await? {
         any |= !some.is_empty();
         let mut rows = Vec::new();
@@ -608,9 +608,9 @@ pub async fn show(ctx: &Ctx, input: Input, nothing: &str) -> Res<()> {
                             Kind::Value => text::decode(&ctx.read(&f.path, 0, 24).await?).trim().into(),
                             Kind::State => {
                                 if now == 0 {
-                                    now = ctx.now(|w| w.now()).await;
+                                    (now, zone) = ctx.now(|w| (w.now(), w.zone())).await;
                                 }
-                                text::age(now, f.entry.time)
+                                text::age(now, f.entry.time, zone)
                             }
                             Kind::File | Kind::Game => text::size(f.entry.size),
                         });

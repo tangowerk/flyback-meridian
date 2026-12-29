@@ -50,6 +50,7 @@ pub struct Fake {
     pub disks: Option<Disks>,
     pub options: Vec<Choice>,
     pub resets: u32,
+    pub zone: Zone,
     /// Path and end of the last writing.
     written: Option<(String, u64)>,
 }
@@ -106,6 +107,7 @@ impl Fake {
             disks: None,
             options: Vec::new(),
             resets: 0,
+            zone: Zone::Utc,
             written: None,
         }
     }
@@ -459,6 +461,14 @@ impl World for Fake {
 
     fn now(&self) -> u64 {
         NOW
+    }
+
+    fn zone(&self) -> Zone {
+        self.zone
+    }
+
+    fn set_zone(&mut self, zone: Zone) {
+        self.zone = zone;
     }
 }
 
