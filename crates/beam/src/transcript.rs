@@ -125,6 +125,16 @@ pub struct Place {
     pub choice: usize,
 }
 
+/// `Place::part` of the buttons in `Transcript::actions`; they are in the block of their thing.
+pub const ACTIONS: usize = usize::MAX;
+
+/// What can be done with a thing: a row of buttons below it. The focus is always on one of them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Actions {
+    pub of: Place,
+    pub names: Vec<String>,
+}
+
 /// Everything there is to draw. The newest block is the last one, and below it the line that is being typed.
 #[derive(Clone, Debug, Default)]
 pub struct Transcript {
@@ -137,6 +147,7 @@ pub struct Transcript {
     pub hint: String,
     /// `None`: the keys go to the line. The screen keeps what has the focus in sight.
     pub focus: Option<Place>,
+    pub actions: Option<Actions>,
     /// Lines the screen was moved back, 0: the end is in sight.
     pub back: usize,
     /// The system still tells how its start went: no line to type in yet.

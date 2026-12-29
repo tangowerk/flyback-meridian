@@ -29,6 +29,8 @@ pub struct Screen {
     numbers: u64,
     /// Version of what was laid out, number of the guest's picture, and whether what blinks was there.
     shown: Option<(u32, Option<u32>, bool)>,
+    /// What had the pointer then.
+    hovered: Option<Place>,
     /// Lines from the lower margin to the end of the transcript; less than 0 if all of it fits.
     up: i32,
     scrolling: bool,
@@ -38,6 +40,8 @@ pub struct Screen {
     pub smooth: bool,
     /// Tip of the mouse pointer, in pixels.
     pub pointer: Option<(i32, i32)>,
+    /// What is under it, if a click does something with it.
+    pub hover: Option<Place>,
 }
 
 impl Screen {
@@ -54,11 +58,13 @@ impl Screen {
             known: Vec::new(),
             numbers: 0,
             shown: None,
+            hovered: None,
             up: 0,
             scrolling: false,
             last: None,
             smooth: true,
             pointer: None,
+            hover: None,
             geometry,
         }
     }
@@ -80,7 +86,8 @@ impl Screen {
         let new = Some((t.version, live.map(|l| l.1), lit));
         // Without anything that blinks the clock changes nothing.
         let same = |was: (u32, Option<u32>, bool)| Some((was.0, was.1, if self.frame.blinks { was.2 } else { lit })) == new;
-        if !self.shown.is_some_and(same) || self.scrolling {
+        if !self.shown.is_some_and(same) || self.scrolling || self.hovered != self.hover {
+            self.hovered = self.hover;
             self.lay_out(t, live, lit);
             self.shown = new;
         }
@@ -90,7 +97,7 @@ impl Screen {
     /// Lines `back` can go at most: more shows nothing new. Measures everything.
     pub fn most_back(&mut self, t: &Transcript) -> usize {
         let mut frame = Frame::default();
-        let mut pen = Pen { g: &self.geometry, frame: &mut frame, known: &mut self.known, numbers: &mut self.numbers, live: None, faces: &self.faces, lit: true, sight: i32::MAX..i32::MAX, focus: None, found: None };
+        let mut pen = Pen { g: &self.geometry, frame: &mut frame, known: &mut self.known, numbers: &mut self.numbers, live: None, faces: &self.faces, lit: true, sight: i32::MAX..i32::MAX, focus: None, actions: t.actions.as_ref(), hover: None, asks: false, found: None };
         let all = t.blocks.iter().enumerate().fold(pen.typing(t, 0), |sum, (n, block)| sum.saturating_add(pen.block(n, block, 0)));
         (all as usize).saturating_sub(self.geometry.view()).div_ceil(self.geometry.pitch)
     }
@@ -99,7 +106,7 @@ impl Screen {
         let g = self.geometry;
         let (height, view, margin) = (g.height as i32, g.view() as i32, g.top as i32);
         self.frame.clear();
-        let mut pen = Pen { g: &g, frame: &mut self.frame, known: &mut self.known, numbers: &mut self.numbers, live, faces: &self.faces, lit, sight: i32::MAX..i32::MAX, focus: t.focus, found: None };
+        let mut pen = Pen { g: &g, frame: &mut self.frame, known: &mut self.known, numbers: &mut self.numbers, live, faces: &self.faces, lit, sight: i32::MAX..i32::MAX, focus: t.focus, actions: t.actions.as_ref(), hover: self.hover, asks: false, found: None };
 
         // Another computer's screen, while the keys go there.
         let open = t.focus.and_then(|f| t.blocks.get(f.block)?.parts.get(f.part).map(|p| (f, p)));
@@ -169,7 +176,7 @@ impl Screen {
             }
         }
         // Measuring left its place, not that on the screen.
-        pen.frame.cursor = None;
+        (pen.frame.cursor, pen.frame.line) = (None, None);
         pen.typing(t, end - typing);
         self.laid_out();
     }
@@ -258,6 +265,11 @@ impl Screen {
     /// What can be chosen at this pixel.
     pub fn hit(&self, x: i32, y: i32) -> Option<Hit> {
         self.frame.hit(x, y)
+    }
+
+    /// In front of which letter of the typed line this pixel is.
+    pub fn letter(&self, x: i32, y: i32) -> Option<usize> {
+        self.frame.letter(x, y)
     }
 
     /// The value of a slider that is held while the pointer is at `x`, wherever it is from top to bottom.

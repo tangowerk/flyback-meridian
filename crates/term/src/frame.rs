@@ -104,6 +104,8 @@ pub struct Frame {
     /// Signs of work: they move.
     pub busy: Vec<(i32, i32)>,
     pub cursor: Option<(i32, i32, u8)>,
+    /// The line that is typed, with the letters of the prompt before it, and columns of a row.
+    pub line: Option<(Grid, usize, usize)>,
     /// The one in a text that is written.
     pub writing: Option<(i32, i32, u8)>,
 }
@@ -121,12 +123,19 @@ impl Frame {
         self.pictures.clear();
         self.spots.clear();
         self.busy.clear();
-        (self.cursor, self.writing) = (None, None);
+        (self.cursor, self.writing, self.line) = (None, None, None);
     }
 
     pub fn hit(&self, x: i32, y: i32) -> Option<Hit> {
         let inside = |s: &&Spot| (s.x..s.x + s.width).contains(&x) && (s.y..s.y + s.height).contains(&y);
         self.spots.iter().rev().find(inside).map(|s| Hit { place: s.place, value: s.bar.map(|b| b.value(x)), letter: s.grid.and_then(|g| g.at(x, y)) })
+    }
+
+    /// The letter of the line that is typed at this place; behind its end, too.
+    pub fn letter(&self, x: i32, y: i32) -> Option<usize> {
+        let (grid, before, columns) = self.line?;
+        let (row, column) = grid.at(x, y)?;
+        Some((row * columns + column.min(columns.saturating_sub(1))).saturating_sub(before))
     }
 
     /// The same for elements that look the same, wherever they are from top to bottom.

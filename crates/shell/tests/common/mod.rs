@@ -615,10 +615,18 @@ impl Desk {
         self.shell.transcript().blocks.last().map_or(String::new(), |b| parts(&b.parts, self.columns))
     }
 
+    /// The buttons below a thing.
+    pub fn actions(&self) -> Vec<&str> {
+        self.shell.transcript().actions.iter().flat_map(|a| &a.names).map(String::as_str).collect()
+    }
+
     /// Name of what has the focus.
     pub fn focus(&self) -> Option<String> {
         let t = self.shell.transcript();
         let f = t.focus?;
+        if f.part == ACTIONS {
+            return Some(format!("<{}>", t.actions.as_ref().unwrap().names[f.choice]));
+        }
         Some(match &t.blocks[f.block].parts[f.part] {
             Part::Items { items, .. } => items[f.choice].name.clone(),
             Part::Buttons(names) => names[f.choice].clone(),

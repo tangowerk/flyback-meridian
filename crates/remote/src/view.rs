@@ -3,7 +3,7 @@
 use alloc::{format, string::String, vec, vec::Vec};
 use core::fmt::Write;
 use core::ops::Range;
-use luneo_beam_home::{Block, Cells, Ink, Letters, Line, Page, Part, Place, Transcript, grid_columns, item_width};
+use luneo_beam_home::{ACTIONS, Block, Cells, Ink, Letters, Line, Page, Part, Place, Transcript, grid_columns, item_width};
 
 /// Colours of its own: letter, ground; underlined, blinking.
 type Own = (u32, u32, bool, bool);
@@ -98,6 +98,11 @@ impl Laid {
         self.rows.push(row);
     }
 
+    /// The buttons that a thing has below it, and the focus is on.
+    fn buttons(&mut self, names: &[String], chosen: Option<usize>) {
+        self.things(names.iter().map(|n| cells(&format!("[{n}]"), BRIGHT).collect()), chosen, 1);
+    }
+
     fn screen(&mut self, cells: &Cells, columns: usize, height: usize, chosen: bool) {
         let top = self.rows.len();
         // A screen with more lines than there are: those down to the cursor.
@@ -163,13 +168,15 @@ impl Laid {
 }
 
 /// `grid`: columns of the shell, by which it goes up and down among things.
-fn block(b: &Block, focus: Option<(usize, usize)>, columns: usize, height: usize, grid: usize) -> Laid {
+/// `row`: the thing that has buttons below it, their names, and the one with the focus.
+fn block(b: &Block, focus: Option<(usize, usize)>, row: Option<((usize, usize), &[String], usize)>, columns: usize, height: usize, grid: usize) -> Laid {
     let mut l = Laid { rows: Vec::new(), focus: None, cursor: None };
     if let Some(typed) = &b.typed {
         wrap(cells(&b.folder, DIM).chain(cells(" ", DIM)).chain(cells(typed, BRIGHT)).collect(), columns, &mut l.rows);
     }
     for (i, part) in b.parts.iter().enumerate() {
-        let chosen = focus.filter(|f| f.0 == i).map(|f| f.1);
+        let row = row.filter(|r| r.0.0 == i);
+        let chosen = row.map(|r| r.0).or(focus).filter(|f| f.0 == i).map(|f| f.1);
         match part {
             Part::Text(lines) => lines.iter().for_each(|line| wrap(letters(line), columns, &mut l.rows)),
             Part::Items { items, large } => {
@@ -186,6 +193,9 @@ fn block(b: &Block, focus: Option<(usize, usize)>, columns: usize, height: usize
                     if *large && some.iter().any(|i| !i.note.is_empty()) {
                         l.things(some.iter().map(|i| fit(cells(&i.note, DIM).collect(), width - 1)), None, 1);
                     }
+                    if let (Some(_), Some((_, names, choice))) = (at, row) {
+                        l.buttons(names, Some(choice));
+                    }
                 }
             }
             Part::Slider { name, value, min, max } => {
@@ -194,13 +204,16 @@ fn block(b: &Block, focus: Option<(usize, usize)>, columns: usize, height: usize
                 let text = format!("{name} [{}{}] {value}", "#".repeat(full), "-".repeat(BAR - full));
                 l.things([cells(&text, PLAIN).collect()].into_iter(), chosen, 0);
             }
-            Part::Buttons(names) => l.things(names.iter().map(|n| cells(&format!("[{n}]"), BRIGHT).collect()), chosen, 1),
+            Part::Buttons(names) => l.buttons(names, chosen),
             Part::Guest { title, lines, .. } => {
                 l.things([cells(&format!("[{title}]"), BRIGHT).collect()].into_iter(), chosen, 0);
                 lines.iter().for_each(|line| wrap(letters(line), columns, &mut l.rows));
             }
             Part::Page(page) => l.page(page, columns),
             Part::Cells(cells) => l.screen(cells, columns, height, chosen.is_some()),
+        }
+        if let Some((_, names, choice)) = row.filter(|_| !matches!(part, Part::Items { .. })) {
+            l.buttons(names, Some(choice));
         }
     }
     if b.busy {
@@ -236,7 +249,9 @@ fn lay_out(t: &Transcript, columns: usize, height: usize, grid: usize) -> (Vec<R
             break;
         }
         let place = |f: Place| (f.part, f.choice);
-        let l = block(b, t.focus.filter(|f| f.block == n).map(place), columns, height, grid);
+        let here = t.focus.filter(|f| f.block == n);
+        let row = t.actions.as_ref().zip(here).filter(|(_, f)| f.part == ACTIONS).map(|(a, f)| (place(a.of), &a.names[..], f.choice));
+        let l = block(b, here.map(place), row, columns, height, grid);
         all += l.rows.len();
         if let Some(f) = &l.focus {
             // Counted from the end.
@@ -370,6 +385,21 @@ mod tests {
             for height in 1..12 {
                 text(&t, (width, height));
             }
+        }
+    }
+
+    #[test]
+    fn buttons_are_below_their_thing() {
+        use luneo_beam_home::Actions;
+        let mut t = sample();
+        for (of, wanted) in [(Place { block: 0, part: 0, choice: 1 }, ["a 2 KB   bb 2 KB", "[Open] [Delete]", "c 2 KB", "/ volume"]), (Place { block: 1, part: 0, choice: 0 }, ["c 2 KB", "/ volume", "volume [##########--", "[Open] [Delete]"])] {
+            t.actions = Some(Actions { of, names: vec!["Open".into(), "Delete".into()] });
+            t.focus = Some(Place { block: of.block, part: ACTIONS, choice: 1 });
+            let all = text(&t, (20, 60));
+            assert!(all.windows(4).any(|w| w == wanted), "{all:?}");
+            let (rows, cursor) = lay_out(&t, 20, 60, 20);
+            let row = rows.iter().find(|r| r.len() > 5 && r[1].0 == 'O').unwrap();
+            assert!(!row[1].1.1 && row[8].1.1 && cursor.is_none());
         }
     }
 

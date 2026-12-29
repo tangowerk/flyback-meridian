@@ -148,6 +148,7 @@ fn a_bbs() {
     d.shell.button(Button::Down, true);
     d.shell.button(Button::Down, false);
     d.shell.button(Button::Ok, true);
+    d.shell.button(Button::Ok, false);
     turns(&mut d, 40);
     assert_eq!(net.heard(), b"\x1B[B\r\0");
     // Back asks; the letter of a button chooses it, Escape goes on.

@@ -1,13 +1,14 @@
 //! The transcript, and what the things in it stand for.
 
 use crate::{
+    actions::Act,
     path,
     streams::LONGEST,
     text,
     work::{Out, Target},
 };
 use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
-use luneo_beam_home::{Block, Cells, Guest, Ink, Item, Line, Open, Page, Part, Picture, Place, Transcript, World, grid_columns};
+use luneo_beam_home::{ACTIONS, Actions, Block, Cells, Guest, Ink, Item, Line, Open, Page, Part, Picture, Place, Transcript, World, grid_columns};
 
 #[derive(Clone, Debug)]
 pub enum Means {
@@ -86,6 +87,8 @@ const MOST_PARTS: usize = 200;
 #[derive(Default)]
 pub struct Answers {
     pub transcript: Transcript,
+    /// What the buttons of `Transcript::actions` do.
+    acts: Vec<Act>,
     live: Vec<Live>,
     next_id: u32,
     /// The block whose sliders are looked at next.
@@ -113,6 +116,36 @@ impl Answers {
     pub fn set_focus(&mut self, focus: Option<Place>) {
         if self.transcript.focus != focus {
             self.change().focus = focus;
+        }
+        if self.transcript.actions.is_some() && focus.is_none_or(|f| f.part != ACTIONS) {
+            self.change().actions = None;
+            self.acts.clear();
+        }
+    }
+
+    /// A row of buttons below a thing, the first of them with the focus.
+    pub fn set_actions<'a>(&mut self, of: Place, row: impl IntoIterator<Item = (&'a str, Act)>) {
+        let (names, acts): (Vec<String>, Vec<Act>) = row.into_iter().map(|(name, act)| (name.into(), act)).unzip();
+        if !names.is_empty() {
+            self.change().actions = Some(Actions { of, names });
+            self.acts = acts;
+            self.set_focus(Some(Place { block: of.block, part: ACTIONS, choice: 0 }));
+        }
+    }
+
+    /// The thing that has such a row now.
+    pub fn acting(&self) -> Option<Place> {
+        self.transcript.actions.as_ref().map(|a| a.of)
+    }
+
+    pub fn act(&self, choice: usize) -> Option<Act> {
+        self.acts.get(choice).cloned()
+    }
+
+    /// The row goes, and the focus back to its thing.
+    pub fn close_actions(&mut self) {
+        if let Some(of) = self.acting() {
+            self.set_focus(Some(of));
         }
     }
 
@@ -422,9 +455,13 @@ impl Answers {
         self.live.get(p.block)?.means.get(p.part)
     }
 
+    pub fn is_there(&self, p: Place) -> bool {
+        p.choice < self.choices(p) && (p.part != ACTIONS || self.acting().is_some_and(|of| of.block == p.block))
+    }
+
     /// False: there is nothing to choose.
     pub fn choose(&mut self, p: Place) -> bool {
-        let there = self.part(p).is_some_and(|part| p.choice < part.choices());
+        let there = self.is_there(p);
         if there {
             self.set_focus(Some(p));
         }
@@ -474,6 +511,9 @@ impl Answers {
     }
 
     fn choices(&self, p: Place) -> usize {
+        if p.part == ACTIONS {
+            return self.acts.len();
+        }
         self.part(p).map_or(0, Part::choices)
     }
 
@@ -664,7 +704,14 @@ impl Answers {
         for l in &mut self.live {
             l.origin = l.origin.and_then(|(of, p)| if of == id { Some((of, moved(p)?)) } else { Some((of, p)) });
         }
-        if let Some(f) = self.transcript.focus.filter(|f| f.block == block) {
+        if let Some(actions) = &mut self.transcript.actions {
+            if actions.of.block == block {
+                match moved(actions.of) {
+                    Some(of) => actions.of = of,
+                    None => self.set_focus(None),
+                }
+            }
+        } else if let Some(f) = self.transcript.focus.filter(|f| f.block == block) {
             self.set_focus(moved(f));
         }
     }
@@ -711,7 +758,9 @@ impl Answers {
             bytes -= self.live.remove(0).bytes;
             let t = self.change();
             let block = t.blocks.remove(0);
-            t.focus = t.focus.and_then(|f| Some(Place { block: f.block.checked_sub(1)?, ..f }));
+            let moved = |p: Place| Some(Place { block: p.block.checked_sub(1)?, ..p });
+            t.focus = t.focus.and_then(moved);
+            t.actions = t.actions.take().and_then(|a| Some(Actions { of: moved(a.of)?, ..a }));
             self.gone.push(block);
         }
         self.bounded = self.transcript.version;

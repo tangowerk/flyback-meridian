@@ -41,7 +41,7 @@ pub enum Key {
     End,
     PageUp,
     PageDown,
-    /// These three only while another computer has the keys.
+    /// F2 is always there, the rest of these three only while another computer has the keys.
     Insert,
     F(u8),
     /// With the left Alt.
@@ -94,7 +94,7 @@ impl Keyboard {
         }
         let keys = self.press(usage);
         self.repeat = None;
-        if !matches!(keys[..], [] | [Key::Enter | Key::Escape | Key::Tab { .. } | Key::Ctrl(_)]) {
+        if !matches!(keys[..], [] | [Key::Enter | Key::Escape | Key::Tab { .. } | Key::Ctrl(_) | Key::F(2)]) {
             self.hold(Held::Usage(usage));
         }
         keys
@@ -170,6 +170,7 @@ impl Keyboard {
             0x51 => Key::Down { shift },
             0x52 => Key::Up { shift },
             0x49 if self.raw => Key::Insert,
+            0x3B => Key::F(2),
             0x3A..=0x45 if self.raw => Key::F(usage - 0x39),
             _ => {
                 let Some(c) = letter(self.layout, usage, shift, alt_gr) else { return vec![] };

@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 extern crate alloc;
 
+mod actions;
 mod answers;
 mod calc;
 mod call;
@@ -43,6 +44,7 @@ use alloc::{
     vec,
     vec::Vec,
 };
+use actions::Act;
 use answers::{Answers, Card, Means};
 use complete::{Names, Spot};
 use core::{
@@ -53,7 +55,7 @@ use core::{
 };
 use edit::Editor;
 use keys::Held;
-use luneo_beam_home::{Entry, Guest, Ink, Kind, Part, Picture, Place, Transcript, World};
+use luneo_beam_home::{ACTIONS, Entry, Guest, Ink, Kind, Part, Picture, Place, Transcript, World};
 use walk::MOST_FILES;
 use work::{Ctx, Port, Res, Target, pause};
 
@@ -105,6 +107,8 @@ enum Past {
 const MOST_WAITING: usize = 8;
 /// How a line went that somebody ended, as elsewhere with Ctrl+C.
 const STOPPED: i32 = 130;
+/// A long press, in microseconds.
+const LONG: u64 = 500_000;
 /// Lines for a key.
 const PAGE: usize = 10;
 
@@ -163,6 +167,8 @@ pub struct Shell {
     went_back: bool,
     /// Somebody works here from elsewhere: it goes on while a game is in front.
     apart: bool,
+    /// Since when a pad holds OK on a thing: a short press chooses it, a long one asks what else there is.
+    held: Option<u64>,
 }
 
 impl Shell {
@@ -199,6 +205,7 @@ impl Shell {
             greeted: false,
             went_back: false,
             apart: false,
+            held: None,
         };
         shell.sync();
         shell
@@ -234,6 +241,12 @@ impl Shell {
     /// Microseconds that only grow: before keys and `turn`. Repeats what is held.
     pub fn time(&mut self, now: u64) {
         self.port.borrow_mut().now = now;
+        if self.held.is_some_and(|since| now >= since + LONG) {
+            self.held = None;
+            self.touched();
+            self.toggle_actions();
+            self.sync();
+        }
         match self.keyboard.time(now) {
             Some(Held::Usage(usage)) => {
                 self.keyboard.raw = self.is_calling();
@@ -257,7 +270,16 @@ impl Shell {
     /// A button of a remote or a pad.
     pub fn button(&mut self, button: Button, down: bool) {
         if !down {
+            if button == Button::Ok && self.held.take().is_some() {
+                self.push(button);
+            }
             return self.keyboard.let_go(Held::Button(button));
+        }
+        // Whatever else is pressed meanwhile, it was no long press.
+        self.held = None;
+        if button == Button::Ok && !self.transcript().starting && !self.is_writing() && self.transcript().focus.is_some_and(|p| !self.actions(p).is_empty()) {
+            self.held = Some(self.port.borrow().now);
+            return;
         }
         if !matches!(button, Button::Ok | Button::Back) {
             self.keyboard.hold(Held::Button(button));
@@ -313,6 +335,7 @@ impl Shell {
 
     /// Nothing is held any more: somebody else gets the keys now.
     pub fn release(&mut self) {
+        self.held = None;
         self.keyboard.release();
     }
 
@@ -364,6 +387,93 @@ impl Shell {
                 self.ok(place);
             }
             self.sync();
+        }
+    }
+
+    /// Whether a click does something with it.
+    pub fn does(&self, place: Place) -> bool {
+        if self.transcript().starting || !self.answers.is_there(place) {
+            return false;
+        }
+        if self.is_writing() {
+            return self.answers.question().is_some_and(|q| (q.block, q.part) == (place.block, place.part));
+        }
+        place.part == ACTIONS || match self.answers.means(place) {
+            None | Some(Means::Nothing) => false,
+            Some(Means::Guest(card)) => card.live || card.open.is_some() || card.path.is_some(),
+            Some(_) => true,
+        }
+    }
+
+    /// The other button of the mouse: what can be done with the thing, in a row below it. Once more, or on nothing: away with it.
+    pub fn context(&mut self, place: Option<Place>) {
+        self.touched();
+        if self.transcript().starting || self.is_writing() || self.answers.is_question() {
+            return;
+        }
+        let was = self.answers.acting();
+        self.answers.close_actions();
+        if let Some(place) = place.filter(|p| p.part != ACTIONS && was != Some(*p)) {
+            self.open_actions(place);
+        }
+        self.sync();
+    }
+
+    /// The thing's name into the line, where the cursor is.
+    pub fn take_name(&mut self, place: Place) {
+        self.touched();
+        if self.transcript().starting || self.is_writing() || self.answers.is_question() || self.port.borrow().secret {
+            return;
+        }
+        let place = self.answers.acting().filter(|_| place.part == ACTIONS).unwrap_or(place);
+        let title = self.answers.part(place).and_then(|p| if let Part::Guest { title, .. } = p { Some(title.as_str()) } else { None });
+        let Some(name) = self.answers.means(place).and_then(|m| actions::name(m, place.choice, title, &self.folder)) else { return };
+        // Not to the end: more names may follow.
+        self.answers.set_focus(None);
+        let before = self.editor.cursor.checked_sub(1).and_then(|i| self.editor.text().chars().nth(i));
+        let space = before.is_some_and(|c| !c.is_whitespace()).then_some(' ');
+        space.into_iter().chain(name.chars()).for_each(|c| self.editor.insert(c));
+        self.sync();
+    }
+
+    fn actions(&self, place: Place) -> Vec<(&'static str, Act)> {
+        self.answers.means(place).map_or(Vec::new(), |m| actions::of(m, place.choice, self.guest.as_ref(), &self.folder))
+    }
+
+    fn open_actions(&mut self, place: Place) {
+        let row = self.actions(place);
+        if !row.is_empty() && self.answers.is_there(place) {
+            self.answers.set_actions(place, row);
+        }
+    }
+
+    /// The same without a mouse: for what has the focus, or for the newest thing.
+    fn toggle_actions(&mut self) {
+        if self.answers.acting().is_some() {
+            return self.answers.close_actions();
+        }
+        if self.answers.is_question() {
+            return;
+        }
+        if self.answers.transcript.focus.is_none() {
+            self.answers.enter();
+        }
+        if let Some(place) = self.answers.transcript.focus {
+            self.open_actions(place);
+        }
+    }
+
+    fn act(&mut self, choice: usize) {
+        let (Some(of), Some(act)) = (self.answers.acting(), self.answers.act(choice)) else { return };
+        match act {
+            Act::Choose => {
+                self.answers.close_actions();
+                self.ok(of);
+            }
+            Act::Line(line) => self.submit_from(line, of),
+            Act::Take => self.take_name(of),
+            Act::Sure(yes, line) => self.answers.set_actions(of, [(yes, Act::Line(line)), ("No", Act::No)]),
+            Act::No => self.answers.close_actions(),
         }
     }
 
@@ -554,6 +664,7 @@ impl Shell {
         if state(&now) == state(&self.guest) {
             // One behind it may have ended.
             if core::mem::take(&mut self.look_again) {
+                self.close_guest_actions();
                 self.answers.opened(&world.opened());
             }
             return;
@@ -562,6 +673,7 @@ impl Shell {
         if self.port.borrow().leaving && now.as_ref().is_some_and(|g| !g.frozen) {
             return;
         }
+        self.close_guest_actions();
         match &now {
             Some(g) => {
                 let asked = self.answers.is_question() || self.is_writing();
@@ -587,6 +699,13 @@ impl Shell {
         self.answers.opened(&world.opened());
         self.guest = now;
         self.offers = None;
+    }
+
+    /// What could be done with it may be something else now.
+    fn close_guest_actions(&mut self) {
+        if self.answers.acting().is_some_and(|of| matches!(self.answers.means(of), Some(Means::Guest(_)))) {
+            self.answers.close_actions();
+        }
     }
 
     /// Puts what a command said into its block.
@@ -811,7 +930,24 @@ impl Shell {
         if self.is_writing() {
             return self.write(key);
         }
+        if self.answers.acting().is_some() {
+            match key {
+                Key::Tab { back } => {
+                    self.answers.sideways(!back);
+                    return self.sync();
+                }
+                Key::Left { .. } | Key::Right { .. } | Key::Home | Key::End | Key::Enter | Key::F(_) => (),
+                // Back to its thing, and from there on as ever.
+                _ => self.answers.close_actions(),
+            }
+            if matches!(key, Key::Escape | Key::Up { .. }) {
+                return self.sync();
+            }
+        }
         match key {
+            Key::F(2) => self.toggle_actions(),
+            // Nothing is on them here, also if somebody elsewhere has them.
+            Key::F(_) | Key::Insert | Key::Alt(_) => (),
             Key::Tab { back } if self.answers.transcript.focus.is_some() => self.answers.next_part(back),
             Key::Tab { .. } if self.editor.is_empty() => self.answers.enter(),
             Key::Tab { back } => {
@@ -878,6 +1014,13 @@ impl Shell {
         let offers = self.offers.take();
         let on_line = self.answers.transcript.focus.is_none();
         let empty = self.editor.is_empty() || offers.is_some();
+        if self.answers.acting().is_some() && !matches!(button, Button::Left | Button::Right | Button::Ok) {
+            self.answers.close_actions();
+            if matches!(button, Button::Back | Button::Up) {
+                self.touched();
+                return self.sync();
+            }
+        }
         if button == Button::Back {
             self.cycle = None;
             self.tab = None;
@@ -1002,6 +1145,9 @@ impl Shell {
 
     /// Does what the thing is there for.
     fn ok(&mut self, place: Place) {
+        if place.part == ACTIONS {
+            return self.act(place.choice);
+        }
         let target = match self.answers.means(place) {
             Some(Means::Targets(all)) => all.get(place.choice).cloned(),
             Some(Means::Answer) => {
@@ -1026,14 +1172,18 @@ impl Shell {
             }
             Some(target) => {
                 if let Some(line) = commands::line_for(&self.folder, &target) {
-                    // What is on the line stays there.
-                    let typed = (self.editor.text(), self.editor.cursor);
-                    self.submit(line, Some(place), true);
-                    self.editor.set(&typed.0, typed.1);
+                    self.submit_from(line, place);
                 }
             }
             None => (),
         }
+    }
+
+    /// Runs a line for a thing. What is on the line stays there.
+    fn submit_from(&mut self, line: String, place: Place) {
+        let typed = (self.editor.text(), self.editor.cursor);
+        self.submit(line, Some(place), true);
+        self.editor.set(&typed.0, typed.1);
     }
 
     /// Out of a question, to the thing one came from, to the line, and there the line away.

@@ -131,6 +131,7 @@ impl Decoder {
             (b'~', 5) => Key::PageUp,
             (b'~', 6) => Key::PageDown,
             (b'~', 2) if self.raw => Key::Insert,
+            (b'Q', _) | (b'~', 12) => Key::F(2),
             (c @ b'P'..=b'S', _) if self.raw => Key::F(c - b'O'),
             // There are gaps in it.
             (b'~', n @ (11..=15 | 17..=21 | 23..=24)) if self.raw => Key::F((n - 10 - u32::from(n > 16) - u32::from(n > 22)) as u8),
@@ -161,6 +162,7 @@ mod tests {
             Key::Up { shift: false }, Key::Down { shift: false }, Key::Right { word: true }, Key::Left { word: false }, Key::Home, Key::End, Key::Delete { word: false }, Key::PageUp, Key::PageDown,
             Key::Tab { back: true }
         ]);
+        assert_eq!(keys(b"\x1bOQ\x1b[12~"), [Key::F(2), Key::F(2)]);
         // Unknown ones, damaged letters and answers of the terminal say nothing.
         assert_eq!(keys(b"\x1b[24~\x1b[?1;2c\xffx\xc3(y\x00"), [Key::Char('x'), Key::Char('('), Key::Char('y')]);
         assert_eq!(keys(&[b"\x1b[".as_slice(), &[b'1'; 100], b"xz"].concat()).last(), Some(&Key::Char('z')));

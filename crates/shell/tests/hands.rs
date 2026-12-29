@@ -112,6 +112,7 @@ fn the_start_is_told_first() {
     // Keys that only want to get on do nothing else.
     shell.text("\n ");
     shell.button(Button::Ok, true);
+    shell.button(Button::Ok, false);
     shell.turn(&mut w, 40);
     assert_eq!(shell.transcript().blocks.len(), 1);
     let Part::Text(lines) = &shell.transcript().blocks[0].parts[0] else { panic!() };
