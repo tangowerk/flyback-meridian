@@ -1483,7 +1483,8 @@ def harddisk(folder, step, qmp_path, wait, port):
     def leave():
         ends = wait.log().count("mode 480p60 after")
         ask("end|", 'Ok("done")')
-        assert wait("mode 480p60 after", ends + 1), "it doesn't end"
+        # Up to eight seconds for the disk, and the state after it.
+        assert wait("mode 480p60 after", ends + 1, timeout=30), "it doesn't end"
 
     ask("start|/games/amiga/hard/Work.hdf", 'Ok("done")')
     assert wait("game in ", timeout=20), "no game"
@@ -1620,6 +1621,8 @@ def ringlet(again, qmp_path, wait, port):
     # Out of the game, and out of the title.
     press("=29", "@0.5", "=29")
     until_said("guest|", 'Ok("None')
+    # Not in the middle of what it writes.
+    time.sleep(3)
 
 
 def test_ringlet():

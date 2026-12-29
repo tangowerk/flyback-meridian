@@ -237,10 +237,11 @@ impl Bench {
             Order::Restore(_) => (self.wish, self.told) = (None, None),
             Order::Load(_) => {}
         }
-        let Now { starting, failed, drives, has_disk, screen, over, file } = &desk.now;
+        let Now { starting, failed, drives, has_disk, screen, over, file, options, set: _ } = &desk.now;
         let drives = Drives { disks: self.now.drives.disks, count: drives.count.min(DRIVES), ..*drives };
         assert!(screen.is_none_or(|s| mmu::is_constant(s.as_ptr() as usize, s.len())), "a mode that can't be");
-        self.now = Now { starting: *starting, failed: failed.own(), drives, has_disk: *has_disk, screen: *screen, over: *over, file: file.own() };
+        let set = self.now.options.iter().zip(options).enumerate().fold(self.now.set, |set, (i, (old, new))| set | ((old.is_some() && old != new) as u8) << i);
+        self.now = Now { starting: *starting, failed: failed.own(), drives, has_disk: *has_disk, screen: *screen, over: *over, file: file.own(), options: *options, set };
     }
 }
 
@@ -334,11 +335,7 @@ impl Desk {
         if self.now.file.as_deref() != machine.file() {
             self.now.file = machine.file().map(str::to_string);
         }
-        for (i, old) in self.now.options.iter_mut().enumerate() {
-            let new = machine.option(i);
-            self.now.set |= ((old.is_some() && *old != new) as u8) << i;
-            *old = new;
-        }
+        self.now.options = core::array::from_fn(|i| machine.option(i));
     }
 
     fn draw(&mut self, side: usize) {
