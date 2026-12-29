@@ -9,8 +9,10 @@ mod files;
 mod folder;
 mod library;
 mod name;
+mod slow;
 
 pub use files::{Error, Files, Load, Stored};
 pub use library::{Disk, FILES, Game, GameId, Kind, Library, OneOf, Rom, State};
 pub use luneo_beam_systems::{Choice, DRIVE_SOUND, DRIVE_SOUND_STANDARD, DRIVE_SOUNDS, DRIVES, Drives, Picture, System};
 pub use name::Name;
+pub use slow::Slow;
