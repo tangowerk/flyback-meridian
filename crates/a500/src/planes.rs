@@ -78,6 +78,9 @@ impl Default for Fetch {
 
 impl Fetch {
     fn signal(&mut self, h: usize, what: u16, con0: u16) {
+        if h >= CLOCKS {
+            return;
+        }
         let place = self.signals[..self.count].iter().position(|s| s.h >= h).unwrap_or(self.count);
         if place < self.count && self.signals[place].h == h {
             let s = &mut self.signals[place];

@@ -31,11 +31,13 @@ pub struct Look {
     regs: [u16; 256],
     /// Sprites that wait for their place.
     armed: u8,
+    /// DIWHIGH was written after DIWSTRT, after DIWSTOP: it counts until the next write to them.
+    high: [bool; 2],
 }
 
 impl Default for Look {
     fn default() -> Self {
-        Self { regs: [0; 256], armed: 0 }
+        Self { regs: [0; 256], armed: 0, high: [false; 2] }
     }
 }
 
@@ -43,6 +45,11 @@ impl Look {
     #[inline(always)]
     pub fn set(&mut self, reg: u16, value: u16) {
         self.regs[(reg >> 1) as usize & 0xFF] = value;
+        match reg {
+            0x08E | 0x090 => self.high[(reg as usize - 0x8E) / 2] = false,
+            0x1E4 => self.high = [true; 2],
+            _ => {}
+        }
         if (0x140..0x180).contains(&reg) {
             let n = (reg - 0x140) >> 3;
             match reg & 6 {
@@ -69,6 +76,9 @@ pub struct Log {
     /// One line before each part begins.
     before: [Look; PARTS],
     ecs: bool,
+    /// Super high resolution as three versions of another emulator show it, for comparisons: 1, the upper bits of every other pixel; 2, one
+    /// colour for four pixels; 3, every other pixel with its own colour.
+    pub sharp: u8,
     /// It has a line more, and in an interlaced picture its lines are the upper ones.
     pub long: bool,
     pub laced: bool,
@@ -83,6 +93,7 @@ impl Log {
             first: Look::default(),
             before: Default::default(),
             ecs: false,
+            sharp: 0,
             long: true,
             laced: false,
         }
@@ -112,6 +123,7 @@ impl Log {
     /// The lines of one part, 0x00RRGGBB.
     pub fn draw(&self, part: usize, out: &mut [u32]) {
         let mut painter = Painter::new(&self.before[part], self.ecs);
+        painter.sharp = self.sharp;
         let first = TOP + part * PART;
         painter.line(self.row(first - 1), None, None);
         for (y, out) in out.chunks_exact_mut(WIDTH).enumerate().take(PART) {
@@ -144,8 +156,8 @@ const SPREAD: [u64; 256] = {
 };
 
 const BYTES: u64 = 0x0101_0101_0101_0101;
-/// The colour of a border without one.
-const BLACK: u8 = 64;
+/// The border: colour 0, or black.
+const BORDER: u8 = 64;
 /// Nothing is there: every sprite is in front of it.
 const NOTHING: u8 = 255;
 
@@ -198,7 +210,9 @@ struct Painter {
     /// As the colours and priorities see them, which is a little later.
     con0: u16,
     con2: u16,
+    con3: u16,
     ecs: bool,
+    sharp: u8,
     window: bool,
     start: usize,
     stop: usize,
@@ -227,7 +241,9 @@ impl Painter {
             look: look.clone(),
             con0: look.get(0x100),
             con2: look.get(0x104),
+            con3: look.get(0x106),
             ecs,
+            sharp: 0,
             window: false,
             start: 0,
             stop: 0,
@@ -239,27 +255,29 @@ impl Painter {
             painted: [(ROW, 0); 4],
         };
         (0..32).for_each(|i| p.colour(i, look.get(0x180 + 2 * i)));
-        for reg in [0x08E, 0x090, 0x1E4] {
-            // The last one only counts if it was written after the others: it is in the log then.
-            if reg != 0x1E4 {
-                p.set_window(reg, look.get(reg));
-            }
-        }
+        p.place_window();
         p.set_mode();
         p
     }
 
     fn colour(&mut self, i: usize, value: u16) {
         self.colours[i] = rgb(value);
+        if i == 0 {
+            self.colour_border();
+        }
         self.colours[32 + i] = rgb(value) >> 1 & 0x7F_7F7F;
     }
 
-    fn set_window(&mut self, reg: usize, value: u16) {
-        self.look.regs[reg >> 1] = value;
+    fn colour_border(&mut self) {
+        let black = self.ecs && self.con0 & 1 != 0 && self.con3 & 0x20 != 0;
+        self.colours[BORDER as usize] = if black { 0 } else { self.colours[0] };
+    }
+
+    fn place_window(&mut self) {
         let (start, stop) = (self.look.get(0x08E) as usize & 0xFF, self.look.get(0x090) as usize & 0xFF);
-        let high = value as usize;
-        let (a, b) = if reg == 0x1E4 { ((high >> 5 & 1) << 8, (high >> 13 & 1) << 8) } else { (0, 0x100) };
-        (self.start, self.stop) = (window_place(start | a), window_place(stop | b));
+        let (high, counts) = (self.look.get(0x1E4) as usize, self.look.high);
+        self.start = window_place(start | if counts[0] { (high >> 5 & 1) << 8 } else { 0 });
+        self.stop = window_place(stop | if counts[1] { (high >> 13 & 1) << 8 } else { 0x100 });
     }
 
     /// What the bits of the planes mean.
@@ -269,11 +287,11 @@ impl Painter {
         let (front, back) = (depth(con2 & 7), depth(con2 >> 3 & 7));
         self.mode = if con0 & 0x40 != 0 && self.ecs {
             Mode::Super
-        } else if con0 & 0x400 != 0 {
-            Mode::Mapped
         } else if con0 & 0x8800 == 0x800 {
             Mode::Ham
-        } else if back == NOTHING {
+        } else if con0 & 0x400 != 0 {
+            Mode::Mapped
+        } else if back == NOTHING || self.ecs && con2 & 0x200 != 0 {
             Mode::Mapped
         } else {
             Mode::Plain
@@ -293,10 +311,14 @@ impl Painter {
                 // The fifth plane wins over the four below.
                 to = i & 0x30;
             }
+            if con0 & 0xF4C0 == 0x6000 && self.ecs && con2 & 0x200 != 0 {
+                // KILLEHB: 32 colours twice instead of half as bright ones.
+                to = i & 31;
+            }
             (self.map[i as usize], self.depth[i as usize]) = (to, depth);
         }
-        self.map[BLACK as usize] = BLACK;
-        self.depth[BLACK as usize] = NOTHING;
+        self.map[BORDER as usize] = BORDER;
+        self.depth[BORDER as usize] = NOTHING;
     }
 
     fn planes(&self) -> usize {
@@ -363,10 +385,12 @@ impl Painter {
         let (a, b) = (self.look.get(r + 4), self.look.get(r + 6));
         let one = (self.look.get(0x142 + 8 * (n | 1)) as u8 & 0x80) >> 3;
         let (shift, keep) = if n & 1 == 0 { (0, 0xFC) } else { (2, 0xF3) };
+        // In super high resolution the newer chip draws them half as wide.
+        let width = if self.ecs && self.look.get(0x100) & 0x40 != 0 { 1 } else { 2 };
         let row = &mut self.sprites[n / 2];
-        for (i, two) in row[x..x + 32].as_chunks_mut::<2>().0.iter_mut().enumerate() {
+        for (i, pixels) in row[x..x + 16 * width].chunks_exact_mut(width).enumerate() {
             let v = ((a >> (15 - i) & 1 | (b >> (15 - i) & 1) << 1) as u8) << shift | one;
-            two.iter_mut().for_each(|p| *p = *p & keep & 0x0F | v);
+            pixels.iter_mut().for_each(|p| *p = *p & keep & 0x0F | v);
         }
         let p = &mut self.painted[n / 2];
         *p = (p.0.min(x), p.1.max(x + 32));
@@ -406,6 +430,7 @@ impl Painter {
                     match reg {
                         0x100 => changes.add((x - 4).max(0), e.reg, e.value),
                         0x104 => changes.add(x + 4, e.reg, e.value),
+                        0x106 => changes.add((x - 4).max(0), e.reg, e.value),
                         _ => {}
                     }
                 }
@@ -424,8 +449,7 @@ impl Painter {
         if self.look.armed != 0 {
             (0..8).for_each(|n| self.sprite(n, since[n], ROW as i32));
         }
-        let blank = self.ecs && self.look.get(0x100) & 1 != 0 && self.look.get(0x106) & 0x20 != 0;
-        let open = self.border(&mut row, &windows, opened, if blank { BLACK } else { 0 }, drawn);
+        let open = self.border(&mut row, &windows, opened, drawn);
         if let Some(found) = collisions {
             self.collide(&row, open, found);
         }
@@ -467,7 +491,7 @@ impl Painter {
     }
 
     /// Clears what is outside of the window. Gives where it is open, from the first opening to the last closing.
-    fn border(&mut self, row: &mut [u8; ROW], windows: &Changes<64>, opened: usize, colour: u8, drawn: bool) -> (usize, usize) {
+    fn border(&mut self, row: &mut [u8; ROW], windows: &Changes<64>, opened: usize, drawn: bool) -> (usize, usize) {
         let mut open = (ROW, 0);
         let mut from = 0;
         let (mut clear_from, mut clear) = (0, !self.window);
@@ -480,7 +504,7 @@ impl Painter {
             for (at, opens) in turns.into_iter().filter(|t| (from..to).contains(&t.0)) {
                 if opens && clear {
                     let at = at.max(opened);
-                    self.clear(row, clear_from, at, colour);
+                    self.clear(row, clear_from, at);
                     (clear, clear_from) = (false, at);
                     open.0 = open.0.min(at);
                 } else if !opens && !clear {
@@ -491,16 +515,17 @@ impl Painter {
             }
             if i < windows.count {
                 let (_, reg, value) = windows.list[i];
-                self.set_window(reg as usize * 2, value);
+                self.look.set(reg as u16 * 2, value);
+                self.place_window();
             }
             from = to;
         }
         if clear {
-            self.clear(row, clear_from, ROW, colour);
+            self.clear(row, clear_from, ROW);
         } else {
             if open.0 == ROW {
                 // It was open all the time.
-                self.clear(row, 0, opened, colour);
+                self.clear(row, 0, opened);
                 open.0 = opened;
             }
             open.1 = ROW;
@@ -508,10 +533,10 @@ impl Painter {
         if !drawn { (ROW, 0) } else { open }
     }
 
-    fn clear(&mut self, row: &mut [u8; ROW], from: usize, to: usize, colour: u8) {
+    fn clear(&mut self, row: &mut [u8; ROW], from: usize, to: usize) {
         let to = to.min(ROW);
         if from < to {
-            row[from..to].fill(colour);
+            row[from..to].fill(BORDER);
             for (sprites, painted) in self.sprites.iter_mut().zip(&self.painted) {
                 let (a, b) = (from.max(painted.0), to.min(painted.1));
                 if a < b {
@@ -526,10 +551,15 @@ impl Painter {
             0x100 => {
                 self.con0 = value;
                 self.set_mode();
+                self.colour_border();
             }
             0x104 => {
                 self.con2 = value;
                 self.set_mode();
+            }
+            0x106 => {
+                self.con3 = value;
+                self.colour_border();
             }
             _ => self.colour(reg as usize & 31, value),
         }
@@ -565,13 +595,15 @@ impl Painter {
             Mode::Mapped => out.iter_mut().zip(pixels).for_each(|(o, p)| *o = self.colours[self.map[*p as usize & 127] as usize & 127]),
             Mode::Ham => {
                 for (o, &p) in out.iter_mut().zip(pixels) {
-                    let n = (p & 15) as u32 * 0x11;
+                    // The map only differs with two playfields at once.
+                    let c = self.map[p as usize & 127] & 15;
+                    let n = c as u32 * 0x11;
                     *held = match p >> 4 & 7 {
-                        0 => self.colours[p as usize & 15],
+                        0 => self.colours[c as usize],
                         1 => *held & 0xFF_FF00 | n,
                         2 => *held & 0x00_FFFF | n << 16,
                         3 => *held & 0xFF_00FF | n << 8,
-                        _ => self.colours[BLACK as usize],
+                        _ => self.colours[BORDER as usize],
                     };
                     *o = *held;
                 }
@@ -580,8 +612,22 @@ impl Painter {
                 for (i, o) in out.iter_mut().enumerate() {
                     let x = from + i;
                     let (a, b) = (row[x & !1], row[x | 1]);
-                    if (a | b) & BLACK != 0 {
+                    if (a | b) & BORDER != 0 {
                         *o = self.colours[row[x] as usize & 127];
+                        continue;
+                    }
+                    if self.sharp == 3 {
+                        *o = self.colours[row[x] as usize & 3];
+                        continue;
+                    }
+                    if self.sharp == 1 {
+                        let c = self.colours[(row[x] & 3 | (row[x + 1] & 3) << 2) as usize];
+                        *o = (c >> 6 & 0x03_0303) * 0x55;
+                        continue;
+                    }
+                    if self.sharp == 2 {
+                        let c = self.colours[(a & 3 | (b & 3) << 2) as usize];
+                        *o = ((c >> 6 & 0x03_0303) + (c >> 4 & 0x03_0303)) * 0x2A;
                         continue;
                     }
                     // Four pixels make two numbers of colours; of each colour the left ones show the upper bits, the right ones the lower.

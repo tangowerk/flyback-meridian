@@ -100,15 +100,19 @@ fn test(rom: &[u8], kept: &Kept, script: &Path, out: Option<&Path>) -> Result {
                 (core::mem::take(&mut done)..n.parse::<u32>().unwrap_or(9) * 50).for_each(|_| amiga.run_picture());
             }
             ["screenshot", "save", _] => {
-                let Some(amiga) = &amiga else { continue };
+                let Some(amiga) = &mut amiga else { continue };
                 let Ok(wanted) = fs::read(script.with_extension("raw")) else { return Result::Skipped("no picture of theirs") };
                 if wanted.len() != W * HEIGHT * 3 {
                     return Result::Skipped("another size");
                 }
-                let mut pixels = vec![0u32; WIDTH * HEIGHT];
-                pixels.chunks_mut(WIDTH * HEIGHT / PARTS).enumerate().for_each(|(i, p)| amiga.board.shown.draw(i, p));
-                let ours: Vec<u8> = pixels.chunks(WIDTH).flat_map(|r| &r[LEFT..LEFT + W]).flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();
-                let (count, lines, first) = CURVES.iter().map(|c| differences(&ours, &wanted, c)).min().unwrap();
+                let pictures = [1, 2, 3].map(|sharp| {
+                    amiga.board.shown.sharp = sharp;
+                    let mut pixels = vec![0u32; WIDTH * HEIGHT];
+                    pixels.chunks_mut(WIDTH * HEIGHT / PARTS).enumerate().for_each(|(i, p)| amiga.board.shown.draw(i, p));
+                    let ours: Vec<u8> = pixels.chunks(WIDTH).flat_map(|r| &r[LEFT..LEFT + W]).flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();
+                    (CURVES.iter().map(|c| differences(&ours, &wanted, c)).min().unwrap(), ours)
+                });
+                let ((count, lines, first), ours) = pictures.into_iter().min().unwrap();
                 if let Some(out) = out.filter(|_| count > 0) {
                     let mut ppm = format!("P6 {} {HEIGHT} 255\n", 2 * W).into_bytes();
                     for (a, b) in ours.chunks(W * 3).zip(wanted.chunks(W * 3)) {
