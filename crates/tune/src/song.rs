@@ -12,6 +12,8 @@ pub const HIGHEST_PERIOD: i32 = 120 * SEMITONE;
 pub const AMIGA: i32 = 4;
 /// Rows of a song that never comes around, before the look at its length gives up.
 const MOST_ROWS: usize = 40_000;
+/// Bytes in front of the patterns of a MOD with 15 sounds.
+const EARLY: usize = 600;
 /// So far apart are the channels of a MOD, of 100. An Amiga has each on one side only, which hurts with headphones.
 const MOD_WIDTH: u8 = 50;
 
@@ -156,6 +158,8 @@ pub struct Song {
     four: usize,
     /// By the rules of ProTracker, otherwise of FastTracker 2.
     pub is_mod: bool,
+    /// By those of its first ancestor.
+    ultimate: bool,
     /// Periods are linear, or those of the Amiga.
     pub linear: bool,
     /// The lowest and the highest period.
@@ -201,13 +205,40 @@ fn channels(tag: &[u8]) -> Option<usize> {
     (1..=CHANNELS).contains(&count).then_some(count)
 }
 
+/// The MOD of the first Soundtrackers: 15 sounds, four channels, and no letters that say so. All of it has to fit instead: every number in the
+/// head, every single note, and the size of the file.
+fn is_early(file: &[u8]) -> bool {
+    let Some((head, rest)) = file.split_at_checked(EARLY) else { return false };
+    let is_text = |s: &[u8]| s.iter().all(|b| *b == 0 || *b >= b' ');
+    let (sounds, orders) = (head[20..470].as_chunks::<30>().0, &head[472..]);
+    let bytes: usize = sounds.iter().map(|h| u16::from_be_bytes([h[22], h[23]]) as usize * 2).sum();
+    let sizes = |h: &[u8; 30]| h[24] == 0 && h[25] <= 64 && h[22] < 0x80 && h[26] < 0x80 && h[28] < 0x80;
+    let patterns = orders.iter().max().map_or(0, |n| *n as usize + 1) * 1024;
+    let good = is_text(&head[..20]) && (1..=128).contains(&head[470]) && patterns <= 64 * 1024 && sounds.iter().all(|h| is_text(&h[..22]) && sizes(h));
+    // A little may be missing or too much.
+    if !good || bytes == 0 || rest.len() < patterns || rest.len() + 128 < patterns + bytes || rest.len() > patterns + bytes + 1024 {
+        return false;
+    }
+    let mut notes = 0;
+    let cells = rest[..patterns].as_chunks::<4>().0;
+    cells.iter().all(|[a, b, _, _]| {
+        let period = u16::from_be_bytes([*a, *b]);
+        notes += (period > 0) as usize;
+        period == 0 || (113..=856).contains(&period)
+    }) && notes > 0
+}
+
 impl Song {
     /// Reads the file. Before it can be heard, `unpack` has to be through.
     pub fn read(file: Vec<u8>) -> Result<Song, &'static str> {
+        let mut early = false;
         let mut song = if file.starts_with(b"Extended Module: ") {
             Self::read_xm(&file).ok_or("this XM file is damaged or of an old version")
         } else if let Some(count) = file.get(1080..).and_then(channels) {
-            Self::read_mod(&file, count).ok_or("this MOD file is damaged")
+            Self::read_mod(&file, count, 31).ok_or("this MOD file is damaged")
+        } else if is_early(&file) {
+            early = true;
+            Self::read_mod(&file, 4, 15).ok_or("this MOD file is damaged")
         } else {
             Err("neither an XM nor a MOD of a kind that is known")
         }?;
@@ -215,6 +246,9 @@ impl Song {
         if song.is_mod {
             // Nothing to undo.
             song.work.sample = usize::MAX;
+            if early {
+                song.find_ultimate(song.file[471]);
+            }
             song.limit();
         }
         song.measure();
@@ -224,6 +258,11 @@ impl Song {
     /// Nothing, for the time without a song.
     pub fn silence() -> Song {
         Self::empty()
+    }
+
+    /// Names of instruments that there are none of: for another kind of music, which only shows itself as a song.
+    pub fn set_names(&mut self, names: impl IntoIterator<Item = String>) {
+        self.instruments = names.into_iter().map(|name| Instrument { name, ..Instrument::default() }).collect();
     }
 
     fn empty() -> Song {
@@ -241,6 +280,7 @@ impl Song {
             patterns: Vec::new(),
             four: 16,
             is_mod: false,
+            ultimate: false,
             linear: true,
             range: (0, HIGHEST_PERIOD),
             instruments: Vec::new(),
@@ -339,29 +379,32 @@ impl Song {
         Some(song)
     }
 
-    fn read_mod(file: &[u8], channels: usize) -> Option<Song> {
-        const PATTERNS: usize = 1084;
+    fn read_mod(file: &[u8], channels: usize, sounds: usize) -> Option<Song> {
+        // Behind the sounds: how many orders, where it goes on, the orders, and the four letters.
+        let middle = 20 + sounds * 30;
+        let early = sounds == 15;
+        let patterns = if early { EARLY } else { 1084 };
         // Startrekker's: a pattern of eight is two of four, one behind the other. Read as such, they are put together here.
-        let double = channels == 8 && matches!(&file[1080..1084], b"FLT8" | b"EXO8");
-        let orders = &file[952..1080];
+        let double = !early && channels == 8 && matches!(&file[1080..1084], b"FLT8" | b"EXO8");
+        let orders = &file[middle + 2..][..128];
         let count = orders.iter().max().map_or(0, |n| *n as usize + 1);
         let count = if double { count.next_multiple_of(2) } else { count };
         let row = if double { 16 } else { channels * 4 };
         let mut song = Self::empty();
         song.title = text(&file[..20]).trim_start().into();
-        song.tracker = alloc::format!("{} channels, {}", channels, text(&file[1080..1084]));
-        let length = (file[950] as usize).clamp(1, 128);
+        song.tracker = if early { "Soundtracker, 15 sounds".into() } else { alloc::format!("{} channels, {}", channels, text(&file[1080..1084])) };
+        let length = (file[middle] as usize).clamp(1, 128);
         song.orders = orders[..length].iter().map(|n| if double { n / 2 } else { *n }).collect();
-        song.restart = if (file[951] as usize) < length { file[951] as usize } else { 0 };
+        song.restart = if !early && (file[middle + 1] as usize) < length { file[middle + 1] as usize } else { 0 };
         (song.channels, song.is_mod, song.linear, song.width) = (channels, true, false, MOD_WIDTH);
         // Left, right, right, left.
         song.pans = (0..channels).map(|i| if matches!(i % 4, 0 | 3) { 0 } else { 255 }).collect();
         for i in 0..if double { count / 2 } else { count } {
             song.patterns.push((song.rows.len() as u32, 64));
-            let first = PATTERNS + if double { i * 2048 } else { i * 64 * row };
+            let first = patterns + if double { i * 2048 } else { i * 64 * row };
             song.rows.extend((0..64).map(|r| (first + r * row) as u32));
         }
-        let mut data = PATTERNS + count * 64 * row;
+        let mut data = patterns + count * 64 * row;
         if data > file.len() + row * 64 {
             return None;
         }
@@ -369,7 +412,7 @@ impl Song {
             // One pattern further.
             song.four = 1024;
         }
-        for h in file[20..950].as_chunks::<30>().0 {
+        for h in file[20..middle].as_chunks::<30>().0 {
             let word = |i: usize| u16::from_be_bytes([h[i], h[i + 1]]) as u32 * 2;
             let bytes = word(22);
             let there = bytes.min(file.len().saturating_sub(data) as u32);
@@ -377,13 +420,34 @@ impl Song {
             let mut sample = Sample { name: text(&h[..22]), start: data.min(file.len()), bytes: there as usize, volume: h[25].min(64), fine: fine * 16, ..Sample::default() };
             // Two bytes are none.
             let around = word(28);
-            sample.set_loop(there, word(26), around, (around > 2) as u8);
+            sample.set_loop(there, if early { word(26) / 2 } else { word(26) }, around, (around > 2) as u8);
+            if early && sample.kind != Loop::None {
+                // The first ones counted its start in bytes, and what is in front of a loop was never heard.
+                let start = core::mem::take(&mut sample.loop_start);
+                (sample.start, sample.bytes, sample.end) = (sample.start + start as usize, sample.bytes - start as usize, sample.end - start);
+            }
             let first = song.samples.len() as u16;
             song.instruments.push(Instrument { name: sample.name.clone(), keys: vec![0; 96], first, count: 1, ..Instrument::default() });
             song.samples.push(sample);
             data += bytes as usize;
         }
         Some(song)
+    }
+
+    /// They had their own clock. The very first one, Ultimate Soundtracker, had only two effects, by other numbers.
+    fn find_ultimate(&mut self, clock: u8) {
+        let mut seen = 0u16;
+        for row in 0..self.rows.len() {
+            for cell in (0..self.channels).map(|c| self.cell_at(row, c)) {
+                seen |= ((cell.value > 0) as u16) << cell.effect;
+            }
+        }
+        self.ultimate = seen & 2 != 0 && seen & !0b110 == 0;
+        // 120 is the 50 Hz of the picture.
+        if (1..220).contains(&clock) && clock != 120 {
+            let ticks = (240 - clock as u32) * 122;
+            self.tempo = ((709_379 * 5 / 2 + ticks / 2) / ticks).clamp(32, 255);
+        }
     }
 
     /// Who stays within an Amiga's notes means its limits, too.
@@ -472,7 +536,14 @@ impl Song {
             at = at.saturating_add(channel % 4 * 4 + channel / 4 * self.four);
             let [a, b, c, d] = [0, 1, 2, 3].map(|i| get(at.saturating_add(i)));
             let period = u16::from_be_bytes([a & 15, b]);
-            return Cell { note: note_of(period), instrument: a & 0xF0 | c >> 4, volume: 0, effect: c & 15, value: d, period };
+            let (effect, value) = match (c & 15, d) {
+                (1, _) if self.ultimate => (0, d),
+                // Down by the first digit, or up by the second one.
+                (2, 1..16) if self.ultimate => (1, d),
+                (2, _) if self.ultimate => (2, d >> 4),
+                usual => usual,
+            };
+            return Cell { note: note_of(period), instrument: a & 0xF0 | c >> 4, volume: 0, effect, value, period };
         }
         if at >= self.file.len() {
             return Cell::default();

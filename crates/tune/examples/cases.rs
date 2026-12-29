@@ -74,6 +74,20 @@ fn main() {
         let patterns = one.patterns.iter().map(|p| p.iter().flat_map(|c| [*c, Cell::default(), e(14, 0x01), Cell::default()]).collect()).collect();
         std::fs::write(format!("{dir}/{name}.mod"), Sheet { channels: 4, patterns, ..one }.module()).unwrap();
     }
+    // For the first Soundtrackers; one with the effects of the very first.
+    let early: [(&str, &[Cell]); 3] = [
+        ("early", &[n, e(0, 0x37), e(12, 20), cell(56, 2, 0, 0, 0), cell(49, 6, 0, 0, 0), e(0, 0), n, e(15, 3)]),
+        ("ultimate", &[n, e(1, 0x37), e(0, 0), e(2, 0x40), e(2, 0x40), e(2, 0x04), e(2, 0x04), cell(53, 1, 0, 0, 0)]),
+        ("early-loop", &[cell(49, 6, 0, 0, 0), e(0, 0), e(0, 0), e(12, 10), cell(56, 6, 0, 12, 40), e(3, 0)]),
+    ];
+    for (name, cells) in early {
+        let mut one = sheet(cells, false, false);
+        // The very first one knew no longer ones.
+        one.voices.iter_mut().for_each(|v| (v.fine, _) = (0, v.wave.truncate(4000)));
+        one.voices.push(Voice { from: 2000, ..Voice::new("half a loop", long[..4000].to_vec(), Loop::Forward) });
+        let patterns = one.patterns.iter().map(|p| p.iter().flat_map(|c| [*c, Cell::default(), Cell::default(), Cell::default()]).collect()).collect();
+        std::fs::write(format!("{dir}/{name}.mod"), Sheet { channels: 4, patterns, ..one }.early()).unwrap();
+    }
     for (name, cells) in both.iter().chain(&xm) {
         std::fs::write(format!("{dir}/{name}.xm"), sheet(cells, true, true).xm()).unwrap();
         std::fs::write(format!("{dir}/{name}-amiga.xm"), sheet(cells, true, false).xm()).unwrap();

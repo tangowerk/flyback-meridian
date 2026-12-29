@@ -1499,6 +1499,61 @@ def test_ringlet():
         check_card(RINGLET_CARD)
 
 
+PLAYER_CARD = ROOT / "target/test-player-card.img"
+
+
+def player(again, qmp_path, wait, port):
+    """Songs of a folder, the tunes of a SID file, and its state after a restart (`again`)."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    answered, ask = asker(wait, port)
+
+    def until_said(line, want):
+        end = time.monotonic() + 30
+        while not answered(line, want, timeout=1):
+            assert time.monotonic() < end, f"{line}: never {want}"
+
+    if again:
+        ask("start|/player/states/last", 'Ok("done")')
+        until_said("read|/player/song/title", 'Ok("12 \\"Three Voices')
+        until_said("read|/player/song/tune", 'Ok("1 \\"3')
+        return
+    ask("start|/games/player/probe.xm", 'Ok("done")')
+    until_said("read|/player/song/songs", 'Ok("1 \\"3')
+    # The file before it is a SID file. It has three tunes: then right is the next one of these, not the next file.
+    press("=50")
+    until_said("read|/player/song/title", 'Ok("12 \\"Three Voices')
+    until_said("read|/player/song/author", 'Ok("10 \\"luneo-beam')
+    press("=4f")
+    until_said("read|/player/song/tune", 'Ok("1 \\"2')
+    ask("write|/player/song/tune|0|3", 'Ok("done")')
+    until_said("read|/player/song/tune", 'Ok("1 \\"3')
+    press("=06")
+    until_said("read|/player/sound/chip", 'Ok("1 \\"1')
+    time.sleep(1)
+    screenshot(qmp_path, "qemu-player")
+    press("=29")
+    until_said("guest|", 'Ok("None')
+    # Its state is still on its way to the card.
+    time.sleep(3)
+
+
+def test_player():
+    make_card(PLAYER_CARD)
+    with tempfile.TemporaryDirectory() as tmp:
+        (made := pathlib.Path(tmp, "made")).mkdir()
+        (songs := pathlib.Path(tmp, "games/player")).mkdir(parents=True)
+        subprocess.run([ROOT / "target/release/examples/player", "make", made], check=True)
+        for name in ("itself.sid", "probe.sid", "probe.xm"):
+            shutil.copy(made / name, songs)
+        subprocess.run(["mcopy", "-s", "-i", f"{PLAYER_CARD}@@1048576", songs.parent, "::"], check=True)
+    extra = ("-drive", f"if=sd,format=raw,file={PLAYER_CARD}")
+    for again in (False, True):
+        log = run("player again" if again else "player", "systems", "ready", functools.partial(player, again), extra)
+        assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log
+        check_card(PLAYER_CARD)
+
+
 MCP_CARD = ROOT / "target/test-mcp-card.img"
 
 
@@ -2318,7 +2373,7 @@ def test_key(name):
                    check=True)
 
 
-subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "image"], cwd=ROOT, check=True)
+subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "image", "--example", "player"], cwd=ROOT, check=True)
 subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-tool", "--package", "luneo-beam-mcp", "--package", "luneo-beam-proto",
                 "--bins", "--example", "send", "--target-dir", "target"], cwd=ROOT, check=True)
 subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-term", "--example", "render", "--target-dir", "target"], cwd=ROOT, check=True)
@@ -2330,6 +2385,7 @@ KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,s
 NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "play", "states", "menu", "broken_card", "modes")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote")}
 NEEDS |= {name: {"systems"} for name in ("open", "crashes", "systems", "viewer", "ringlet", "mcp")}
+NEEDS |= {name: {"systems"} for name in ("open", "crashes", "systems", "ringlet", "player", "mcp")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]))
 for name, features in KERNELS.items():
@@ -2392,7 +2448,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_net, test_call, test_systems, test_viewer, test_ringlet, test_game_modes, test_crashes, test_open, test_shell, test_ssh, test_mcp, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_net, test_call, test_systems, test_viewer, test_ringlet, test_player, test_game_modes, test_crashes, test_open, test_shell, test_ssh, test_mcp, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 # QEMU's timing suffers when more of them run than there are processors, so other checkouts wait for their turn.
 turn = open(pathlib.Path(tempfile.gettempdir()) / f"luneo-beam-qemu-{os.getuid()}.lock", "w")
