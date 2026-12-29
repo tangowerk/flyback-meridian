@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """The shell over SSH with the real `ssh` of this computer, against the made-up world of crates/remote/examples/serve.rs: scripts/ssh_test.py [-v]"""
+import base64
 import fcntl
+import json
 import os
 import pathlib
 import pty
@@ -15,6 +17,7 @@ import sys
 import tempfile
 import termios
 import time
+import zlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 VERBOSE = "-v" in sys.argv
@@ -125,6 +128,60 @@ class Terminal:
         return os.waitstatus_to_exitcode(done[1])
 
 
+class Mcp:
+    """An AI's client of beam-mcp, which goes to the device as this PC."""
+
+    def __init__(self, pc, program):
+        self.process = subprocess.Popen([program, *pc.options, pc.host], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.count = 0
+        hello = self.ask("initialize", protocolVersion="2025-06-18", capabilities={}, clientInfo={"name": "test", "version": "1"})
+        assert hello["serverInfo"]["name"] == "luneo-beam" and "status" in hello["instructions"], hello
+        self.process.stdin.write(b'{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
+        self.tools = [t["name"] for t in self.ask("tools/list")["tools"]]
+
+    def ask(self, method, **params):
+        self.count += 1
+        self.process.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.count, "method": method, "params": params}).encode() + b"\n")
+        self.process.stdin.flush()
+        answer = json.loads(self.process.stdout.readline())
+        assert answer["id"] == self.count and "error" not in answer, answer
+        return answer["result"]
+
+    def call(self, tool, fails=False, **arguments):
+        """What it says; a picture is in `picture` after that: width, height, and red, green and blue of all pixels."""
+        begin = time.monotonic()
+        r = self.ask("tools/call", name=tool, arguments=arguments)
+        words = "\n".join(c["text"] for c in r["content"] if c["type"] == "text")
+        if VERBOSE:
+            print(f"{tool} {arguments}: {words} ({time.monotonic() - begin:.2f} s)")
+        assert r.get("isError", False) == fails, (tool, arguments, words)
+        for c in r["content"]:
+            if c["type"] == "image":
+                self.picture = png(base64.b64decode(c["data"]))
+        return words
+
+    def close(self):
+        self.process.stdin.close()
+        assert self.process.wait(timeout=5) == 0
+
+
+def png(data):
+    """Of one without filters, as beam-mcp makes them."""
+    assert data.startswith(b"\x89PNG\r\n\x1a\n"), data[:8]
+    at, packed = 8, b""
+    while at < len(data):
+        size, kind = struct.unpack_from(">I4s", data, at)
+        chunk = data[at + 8:at + 8 + size]
+        assert zlib.crc32(kind + chunk) == struct.unpack_from(">I", data, at + 8 + size)[0], kind
+        if kind == b"IHDR":
+            width, height = struct.unpack_from(">II", chunk)
+        packed += chunk if kind == b"IDAT" else b""
+        at += 12 + size
+    lines, step = zlib.decompress(packed), width * 3 + 1
+    assert len(lines) == step * height and not any(lines[::step])
+    return width, height, b"".join(lines[i + 1:i + step] for i in range(0, len(lines), step))
+
+
 def free_port():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -133,6 +190,7 @@ def free_port():
 
 def main():
     subprocess.run(["cargo", "build", "--quiet", "-p", "luneo-beam-remote", "--example", "serve"], cwd=ROOT, check=True)
+    subprocess.run(["cargo", "build", "--quiet", "-p", "luneo-beam-mcp"], cwd=ROOT, check=True)
     port = free_port()
     with tempfile.TemporaryDirectory() as folder:
         me, other = Pc(folder, "me", port), Pc(folder, "other", port)
@@ -155,7 +213,57 @@ def check(me, other):
     assert r.returncode == 255 and b"Permission denied" in r.stderr, r
     commands(me)
     files(me, other)
+    control(me, other)
     terminal(me)
+
+
+def control(me, other):
+    """The made-up screen of `serve` shows the line that is typed: 8 lines as bright as each letter."""
+    program = ROOT / "target/debug/beam-mcp"
+    mcp = Mcp(me, program)
+    line = lambda: bytes(mcp.picture[2][y * 720 * 3] for y in range(0, 576, 16)).rstrip(b"\0").decode()
+    assert "the shell" in mcp.call("status")
+    text = "echo 'a|b' > ~/x{1}; öÄß @\\"
+    mcp.call("type", text=text)
+    assert mcp.call("wait", **{"for": "still"}).startswith("The picture stands still")
+    assert mcp.call("screenshot").startswith("720x288 pixels, here every pixel 1 wide and 2 high")
+    assert mcp.picture[:2] == (720, 576) and line() == text, line()
+    assert "Nothing changed" in mcp.call("wait", timeout_ms=200, **{"for": "change"})
+    mcp.call("press", keys=["ctrl+u"], look=True)
+    assert line() == ""
+    # Two at once: the second one hears why not.
+    second = Mcp(me, program)
+    assert "Another program controls" in second.call("status", fails=True)
+    # Its shell and files are free all the same.
+    assert second.call("run", command="echo beside; exit 3") == "beside\n\n[exit status 3]"
+    second.close()
+    # Somebody at the device takes the keys.
+    mcp.call("press", keys=["shift"], action="down")
+    mcp.call("run", command="brightness 13")
+    assert "Somebody at the TV set" in mcp.call("press", fails=True, keys=["a"])
+    assert "A person" in mcp.call("status")
+    time.sleep(2)
+    mcp.call("press", keys=["a"], look=True)
+    assert line() == "a"
+    mcp.call("press", keys=["backspace"])
+    with tempfile.TemporaryDirectory() as folder:
+        there = pathlib.Path(folder, 'it\'s [a] "file"*')
+        there.write_bytes(b"\0\1\2" * 5000)
+        mcp.call("put_file", **{"from": str(there), "to": f"/home/{there.name}"})
+        back = pathlib.Path(folder, "back")
+        mcp.call("get_file", **{"from": f"/home/{there.name}", "to": str(back)})
+        assert back.read_bytes() == there.read_bytes()
+        assert "there already" in mcp.call("get_file", fails=True, **{"from": f"/home/{there.name}", "to": str(back)})
+        assert "not found" in mcp.call("get_file", fails=True, **{"from": "/home/none", "to": f"{folder}/none"})
+    for wrong in ({"command": 5}, {}, {"command": "ls", "timeout_seconds": 0}):
+        mcp.call("run", fails=True, **wrong)
+    # No option for `ssh`: a word for the shell, which doesn't know it.
+    assert "exit status" in mcp.call("run", command="-oProxyCommand=false")
+    mcp.close()
+    stranger = Mcp(other, program)
+    for tool, args in (("status", {}), ("run", {"command": "ls"}), ("screenshot", {})):
+        assert "isn't paired" in stranger.call(tool, fails=True, **args)
+    stranger.close()
 
 
 def commands(me):
@@ -242,6 +350,13 @@ def terminal(me):
     b.until("50|100")
     b.type("\x03")
     b.until("stopped")
+    # What a command asks for isn't meant for the connection.
+    b.type("clear\r")
+    b.until(r"\A/\Z")
+    b.type("read x; echo got $x\r")
+    time.sleep(0.5)
+    b.type("\x04exit\r")
+    b.until(r"^got exit\n/$")
     b.type("exit\r")
     assert b.ends() == 0 and b.raw.count(b"\x1b[?1049l") == 1
     c = Terminal(me)

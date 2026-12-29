@@ -272,6 +272,13 @@ fn games_are_found_from_anywhere() {
     assert_eq!(d.run("run nothing"), "/nothing: not found");
     assert_eq!(d.run("run g"), "g: 2 games start like this");
     assert_eq!(d.run("run galaga"), "(Galaga: running)");
+    // An app without a file, also if there is a folder of its name.
+    let mut d = desk();
+    d.world.put("/apps", Kind::Folder, b"");
+    d.world.put("/apps/ringlet", Kind::Game, b"");
+    d.world.put("/ringlet", Kind::Folder, b"");
+    assert_eq!(d.run("run home"), "~: isn't a game or a state");
+    assert_eq!(d.run("run ringlet"), "(ringlet: running)");
 }
 
 #[test]
@@ -484,6 +491,12 @@ fn the_rest() {
     assert_eq!(d.run("ls }; fi"), "fi without if");
     d.run("clear");
     assert!(d.shell.transcript().blocks.is_empty());
+    // What the same line says after it is seen, also a question.
+    assert_eq!((d.run("echo a; clear; echo b; clear; echo c"), d.shell.transcript().blocks.len()), ("c".into(), 1));
+    d.run("clear; read x; clear; echo $x");
+    d.shell.text("yes\n");
+    d.settle();
+    assert_eq!(d.last(), "yes");
 }
 
 #[test]

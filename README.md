@@ -19,10 +19,12 @@ and emulators, and nothing underneath. It is made for one person, one screen and
   menu shows them with a demo picture. The shaders are compiled on a PC (`tools/shaders`), the chip needs no driver but ours.
 - **Games on the SD card** in a list on the TV set, disks of one game together. A C64 (the core of [badline](https://github.com/tangowerk/badline)) plays them on the Pi
   itself, on a CRT at its own 50.12 Hz. No sound over HDMI yet.
+- **Apps of its own**: a music player (XM, MOD), a picture viewer that chooses the mode of the TV set for each picture, and Ringlet, a game made for the tube. Bare
+  metal, too.
 - **A game that crashes takes only itself along.** The shell says why, and everything else goes on.
 - **Updates over the network**, signed. A new kernel starts on trial; if it doesn't work, the old one comes back.
 
-**Status: early (0.1).** It runs daily with one Raspberry Pi 4, one Pi2SCART HAT and one TV set. Today it needs a sender: that is
+**Status: early (0.1).** It runs daily with one Raspberry Pi 4, one Pi2SCART HAT and one TV set. The sender for pictures from a PC is
 [luneo](https://github.com/tangowerk/luneo), a desktop for Arch Linux, for which the TV set is one more monitor and a screen for
 retro games. The emulators on the Pi itself are a C64 and an Amiga 500; more are the plan.
 
@@ -87,6 +89,11 @@ From then on `ssh ADDRESS` gives the shell, `ssh ADDRESS 'ls /games'` the answer
 files. What the device starts from (files in `/`, `overlays`, `ssh`) can only be read there. A running game goes on meanwhile; `freeze` stops it, `go` lets it go on. There is one shell, so a second PC takes the place of the first
 one; files can be copied beside it. `ssh` alone tells who may come in, `ssh forget 1` takes that back, `ssh off` closes the door until `ssh on`.
 
+### By an AI
+
+`beam-mcp ADDRESS` on a paired PC is an MCP server: Claude Code or another client sees the picture, presses keys, moves the mouse, runs lines in the shell and copies files. The TV set shows a sign while that
+happens, and any key there goes first. [docs/mcp.md](docs/mcp.md) tells how to set it up.
+
 ### To other computers and BBS systems
 
 `ssh user@name` opens a terminal on another computer (80x25, 256 colours), `ssh user@name command` only brings what the command says, also through pipes. `ssh key` shows the key of the device for the other side's `authorized_keys`;
@@ -100,7 +107,7 @@ files with ZMODEM, YMODEM, XMODEM or Punter, and hangs up; a file sent with ZMOD
 
 ### Games
 
-Copy them to the SD card in a PC, into `games/c64` (D64, PRG, CRT; folders in it are fine) or `games/amiga` (ADF). System ROMs belong into `roms/c64` and `roms/amiga` (Kickstart 1.3, for example as `kick13.rom`); none are included. *Games* in the
+Copy them to the SD card in a PC, into `games/c64` (D64, PRG, CRT; folders in it are fine) or `games/amiga` (ADF). System ROMs belong into `roms/c64` (`basic.rom`, `kernal.rom`, `chargen.rom`, and `dos1541.rom` for disks) and `roms/amiga` (Kickstart 1.3, for example as `kick13.rom`); none are included. They are known by their contents, so any name will do; changed ones for the C64 need these names. What is missing or wrong is said when a game starts. *Games* in the
 menu shows the list, `run name` in the shell starts one without it. It holds up to 32768 files in 1024 folders and says so if something was left out.
 While a game runs, the arrows with the right control key, the keypad, a remote's arrows with OK and a controller are the joystick, and a keyboard is the C64's
 (Escape: RUN/STOP, page up: RESTORE). F11 or Back on a remote freeze the game and go to the shell, F11 goes on. The menu key, F12 or Guide on a
@@ -112,6 +119,9 @@ modes under the system's name: *Geometry* moves and stretches it, in the game or
 
 Disks whose names differ only in their number (`Name (Disk 1 of 2).d64`) are one game. When it asks for another one, choose it under *Disk* on the game's page, or
 type `disk 2` in the shell. What was written to each of them is kept.
+
+Some systems can be set for each game alone: *Settings* on the game's page, or `option` in the shell (`option floppy fast`, `option chips ecs`). It holds from the next `reset` on
+and is kept beside the game's states. An Amiga with `option drives 2` has two drives: `disk 2 2` puts the second disk into the second one, `disk none 2` takes it out.
 
 A game goes on where you stopped, also after a power cut: its state is saved every minute, when the menu opens and when the game ends. *Reset* starts it from the
 beginning. There are eight more places for states of your own, and *Undo* in *Load state* takes back the last loading or reset. What a game writes to its disk
@@ -128,12 +138,16 @@ partition table (not exFAT, which cards over 32 GB come with, and not GPT), and 
 If `receive` says that the PC or this device needs an update, luneo and luneo-beam speak different versions of the
 [protocol](docs/protocol.md): bring the one it names up to date.
 
-### Pictures
+### Apps
 
-`run /photos/tree.jpg` (any folder on the card) shows a picture: JPEG with its turn from the camera, PNG, GIF (the first one), BMP and the Amiga's IFF with HAM and half-bright, up to 12 MB.
-Photos come in 576i50 with less flicker, screens of old machines in the mode that has whole lines and pixels for them. Left and right go through the folder, up goes nearer, and then the
-arrows move and OK goes nearer still. OK starts and ends a slide show, up and down change its seconds. F: whole, full screen, dot by dot. M: another mode. I: name and size. Backspace goes back by one
-step, Escape ends. In the shell `/viewer` has the same as files, `slideshow` and `zoom` for example.
+They are open like games: Alt+Tab goes through all of them, the menu keeps their states, and one that is left goes on where it was.
+
+- **Music**: `run song.xm` or `run song.mod`; the other songs of the folder follow. Left and right change the song, up and down show the list, space pauses, Page up and Page down
+  go back and forth in the song, Tab changes the view (waves, notes, names), 1 to 0 mute a channel, Escape ends it.
+- **Pictures**: `run photo.jpg` (JPEG, PNG, GIF, BMP and the Amiga's IFF); the arrows go through the folder. Enter starts a slide show, up goes nearer, F changes how it fits, I tells the
+  name and size. Each picture gets the mode that suits it: 240p for pixel art, all the lines there are for a photo.
+- **Ringlet**: `run ringlet`. Draw rings of light around the motes and darts, stay away from the thorns, never ring the violet squares. Eight directions and one button to dash; a remote's
+  arrows and OK will do. Much in one ring is worth far more than one by one.
 
 ### Updates
 
@@ -147,7 +161,7 @@ In the image that is the project's. For kernels of your own put your own there (
 
 ### Safety
 
-There is no pairing and no encryption: anybody in the network can send a picture while nobody else does, and read the log. Use it at home, not in
+Sending pictures needs no pairing and has no encryption: anybody in the network can send a picture while nobody else does, and read the log. Use it at home, not in
 a network with strangers.
 
 ## The menu
@@ -155,7 +169,7 @@ a network with strangers.
 The menu key (F1 on a keyboard) opens it over the picture. *Games* is a list: up and down, left and right or page up and down for a whole page, a letter on a keyboard
 jumps to it, 0 reads the card again. A mode is on trial for 15 seconds: without OK the old one comes back. *Geometry* moves and
 stretches the picture, with an image that shows how many percent the TV set hides; *Shape* straightens its sides. Then there are test images, test
-tones, a lag test, diagnostics, the start mode and a restart. In lists the digits jump, on the first page from 0. Volume and mute work any time. With the menu closed the digits 1 to 9 call scenes:
+tones, a lag test, diagnostics, the start mode and a restart, and last the list of `dial`: whom to call. In lists the digits jump, on the first page from 0. Volume and mute work any time. With the menu closed the digits 1 to 9 call scenes:
 what they do is up to the sender. Settings are kept on the card.
 
 ## Build
@@ -187,8 +201,9 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/usb`, `crates/update` | key reports, signed updates |
 | `crates/tool` | `beam-update` |
 | `crates/emu` | the emulators behind one interface; how to add one is in its `lib.rs` |
-| `crates/pictures` | decoders for JPEG, PNG, GIF, BMP and IFF, a step at a time, and scaling for the screen |
 | `crates/a500` | the Amiga 500: 68000, chips and drives on one bus, clock by clock |
+| `crates/tune`, `crates/pictures`, `crates/ringlet` | songs and pictures for the apps, and the game; the apps themselves are in `crates/emu` beside the emulators |
+| `crates/control`, `crates/mcp` | control from afar: the protocol, and `beam-mcp` for the PC |
 | `crates/badline-core` | the C64 of [badline](https://github.com/tangowerk/badline) without the standard library, made by `scripts/sync-badline.sh` |
 | `crates/emu-check` | what every system has to do, and scenarios that must give the same as with the original badline (`scripts/badline-hashes.sh`) |
 

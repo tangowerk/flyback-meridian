@@ -71,6 +71,9 @@ pub struct Ending {
     pub name: &'static str,
     /// Such files may be the disks of one game: "Name (Disk 2 of 3)".
     pub disk: bool,
+    /// Loaded before the game starts. If not, the machine reads and writes it in pieces (`Wish` in crates/emu), it may be of any size, and the
+    /// disks of the game are those beside it: the files of its folder with an ending that is a disk, or none.
+    pub whole: bool,
 }
 
 /// What a system needs besides the game. None of it is in this project: the user brings it.
@@ -78,9 +81,13 @@ pub struct Ending {
 pub struct Rom {
     /// For people, e.g. "KERNAL".
     pub name: &'static str,
-    /// The names a file with it may have, the usual one first, in small letters.
+    /// The names a file with it usually has, the usual one first, in small letters.
     pub files: &'static [&'static str],
     pub size: usize,
+    /// Of its contents (`sum` in crates/emu): by it a file is known, whatever its name.
+    pub sum: u64,
+    /// Changed ones are in use, too: with one of its names a file counts whatever is in it.
+    pub changed: bool,
     /// Endings of the games that need it; empty: all.
     pub only: &'static [&'static str],
 }
@@ -90,14 +97,14 @@ impl Rom {
         self.only.is_empty() || self.only.iter().any(|e| has_ending(game, e))
     }
 
-    /// Whether a file of this name can be it.
+    /// Whether a file with it usually has this name.
     pub fn is_file(&self, name: &str) -> bool {
         self.files.iter().any(|f| f.eq_ignore_ascii_case(name))
     }
 
-    /// The name to tell people: a short one, the long ones are for those who have them already.
+    /// The name to tell people: a short one, which needs no spaces, the long ones are for those who have them already.
     pub fn file(&self) -> &'static str {
-        self.files.iter().find(|n| n.ends_with(".rom")).or(self.files.first()).unwrap_or(&"")
+        self.files.iter().find(|n| n.ends_with(".rom") && !n.contains(' ')).or(self.files.first()).unwrap_or(&"")
     }
 }
 
@@ -129,21 +136,25 @@ systems! {
         app: false,
         alone: false,
         options: &[],
-        endings: &[Ending { name: "D64", disk: true }, Ending { name: "PRG", disk: false }, Ending { name: "CRT", disk: false }],
+        endings: &[Ending { name: "D64", disk: true, whole: true }, Ending { name: "PRG", disk: false, whole: true }, Ending { name: "CRT", disk: false, whole: true }],
         // Usual names first (as the archives and VICE have them), then short ones that a card without long names can hold.
         roms: &[
-            Rom { name: "BASIC", files: &["basic.901226-01.bin", "basic-901226-01.bin", "basic.rom", "basic.bin", "basic"], size: 0x2000, only: &[] },
-            Rom { name: "KERNAL", files: &["kernal.901227-03.bin", "kernal-901227-03.bin", "kernal.rom", "kernal.bin", "kernal"], size: 0x2000, only: &[] },
+            Rom { name: "BASIC", files: &["basic.901226-01.bin", "basic-901226-01.bin", "basic.rom", "basic.bin", "basic"], size: 0x2000, sum: 0xf64d_3d86_49fd_7b13, changed: true, only: &[] },
+            Rom { name: "KERNAL", files: &["kernal.901227-03.bin", "kernal-901227-03.bin", "kernal.rom", "kernal.bin", "kernal"], size: 0x2000, sum: 0xb6f8_d474_f55e_922c, changed: true, only: &[] },
             Rom {
                 name: "character set",
                 files: &["characters.901225-01.bin", "chargen-901225-01.bin", "chargen.rom", "chargen.bin", "chargen"],
                 size: 0x1000,
+                sum: 0xbc27_0670_7f80_b3bd,
+                changed: true,
                 only: &[],
             },
             Rom {
                 name: "1541 DOS",
                 files: &["1541-ii.251968-03.bin", "dos1541ii-251968-03.bin", "dos1541.rom", "dos1541.bin", "dos1541-ii", "dos1541"],
                 size: 0x4000,
+                sum: 0xb6af_988f_26bd_05df,
+                changed: true,
                 only: &["d64"],
             },
         ],
@@ -156,8 +167,16 @@ systems! {
         folder: "amiga",
         app: false,
         alone: false,
-        options: &[],
-        endings: &[Ending { name: "ADF", disk: true }],
+        options: &[
+            // OCS with 1 MB of chip memory has the newer Agnus, as the last A500s had it: the older one doesn't know so much.
+            Choice { name: "chips", values: &["ocs", "ecs"], standard: 0 },
+            Choice { name: "chip-memory", values: &["512k", "1m"], standard: 0 },
+            Choice { name: "slow-memory", values: &["none", "512k"], standard: 1 },
+            // Fast: a disk doesn't take its time to turn. Some programs notice.
+            Choice { name: "floppy", values: &["normal", "fast"], standard: 0 },
+            Choice { name: "drives", values: &["1", "2"], standard: 0 },
+        ],
+        endings: &[Ending { name: "ADF", disk: true, whole: true }, Ending { name: "HDF", disk: false, whole: false }],
         roms: &[Rom {
             name: "Kickstart 1.3",
             files: &[
@@ -169,12 +188,41 @@ systems! {
                 "kick.rom",
             ],
             size: 0x4_0000,
+            // Version 34.5
+            sum: 0x4eaf_3a47_908f_4712,
+            changed: false,
             only: &[],
         }],
         // Its memory of 1 MB, if it doesn't pack at all.
         state_kb: 1088,
         // All that a TV set shows, in high resolution; the lines of an interlaced picture come one half after the other.
         pictures: &[Picture { name: "AMIGA", width: 720, height: 285, clock: 3_546_895, ticks: 227 * 313 }],
+    };
+    // A game of our own, crates/ringlet.
+    Ringlet: About {
+        name: "Ringlet",
+        title: "Ringlet",
+        folder: "ringlet",
+        app: true,
+        alone: true,
+        options: &[],
+        endings: &[],
+        roms: &[],
+        state_kb: 24,
+        pictures: &[],
+    };
+    Player: About {
+        name: "PLAYER",
+        title: "Music player",
+        folder: "player",
+        app: true,
+        alone: false,
+        options: &[],
+        endings: &[Ending { name: "XM", disk: false, whole: true }, Ending { name: "MOD", disk: false, whole: true }],
+        roms: &[],
+        state_kb: 32,
+        // It has one of the modes that are in the list anyway.
+        pictures: &[],
     };
     // The name of a file says less than its first bytes: each of them may have any picture in it.
     Viewer: About {
@@ -185,8 +233,8 @@ systems! {
         alone: false,
         options: &[],
         endings: &[
-            Ending { name: "JPG", disk: false }, Ending { name: "JPEG", disk: false }, Ending { name: "PNG", disk: false }, Ending { name: "GIF", disk: false },
-            Ending { name: "BMP", disk: false }, Ending { name: "IFF", disk: false }, Ending { name: "ILBM", disk: false }, Ending { name: "LBM", disk: false },
+            Ending { name: "JPG", disk: false, whole: true }, Ending { name: "JPEG", disk: false, whole: true }, Ending { name: "PNG", disk: false, whole: true }, Ending { name: "GIF", disk: false, whole: true },
+            Ending { name: "BMP", disk: false, whole: true }, Ending { name: "IFF", disk: false, whole: true }, Ending { name: "ILBM", disk: false, whole: true }, Ending { name: "LBM", disk: false, whole: true },
         ],
         roms: &[],
         state_kb: 4,
@@ -195,7 +243,7 @@ systems! {
     #[cfg(feature = "probe")]
     Probe: About { name: "PROBE", title: "Probe", folder: "probe", app: false, alone: false, options: &[
             Choice { name: "tone", values: &["low", "high"], standard: 0 },
-        ], endings: &[Ending { name: "PRB", disk: true }], roms: &[], state_kb: 16,
+        ], endings: &[Ending { name: "PRB", disk: true, whole: true }], roms: &[], state_kb: 16,
         pictures: &[Picture { name: "PROBE", width: 256, height: 240, clock: 1_789_773, ticks: 29_781 }] };
 }
 
@@ -305,7 +353,7 @@ mod tests {
     fn roms_by_file() {
         let [basic, .., dos] = System::C64.roms() else { panic!() };
         assert!(basic.is_file("BASIC.ROM") && !basic.is_file("basic.txt"));
-        assert_eq!((basic.file(), dos.file()), ("basic.rom", "dos1541.rom"));
+        assert_eq!((basic.file(), dos.file(), System::Amiga.roms()[0].file()), ("basic.rom", "dos1541.rom", "kick13.rom"));
         assert!(basic.needed_by("a.prg") && dos.needed_by("a.D64") && !dos.needed_by("a.prg"));
     }
 

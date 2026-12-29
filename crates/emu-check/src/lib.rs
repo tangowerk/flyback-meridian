@@ -8,6 +8,7 @@
 extern crate alloc;
 
 pub mod amiga;
+pub mod songs;
 
 use alloc::{boxed::Box, vec, vec::Vec};
 
@@ -66,9 +67,10 @@ fn letters() -> Vec<u8> {
 /// Our free ROMs under the names of the real ones.
 pub fn roms() -> Roms {
     let mut roms = Roms::default();
-    for (name, data) in [("basic.rom", &[0; 0x2000][..]), ("kernal.rom", KERNAL), ("chargen.rom", &letters()), ("dos1541.rom", DOS), ("kick13.rom", &amiga::rom())] {
+    for (name, data) in [("basic.rom", &[0; 0x2000][..]), ("kernal.rom", KERNAL), ("chargen.rom", &letters()), ("dos1541.rom", DOS)] {
         assert!(roms.add(name, data), "{name}");
     }
+    roms.put(&System::Amiga.roms()[0], &amiga::rom());
     roms
 }
 
@@ -88,6 +90,9 @@ pub fn samples(system: System) -> Vec<(&'static str, Vec<u8>)> {
             use amiga::Kind::*;
             [("probe.adf", Plain), ("heavy.adf", Heavy), ("writes.adf", Writes)].map(|(name, kind)| (name, amiga::disk(kind))).into()
         },
+        // Without a file.
+        System::Ringlet => vec![("", Vec::new())],
+        System::Player => songs::all(),
         System::Viewer => vec![("screen.bmp", bitmap(320, 200)), ("small.jpg", JPEG.to_vec()), ("photo.bmp", bitmap(1500, 1000))],
         System::Probe => vec![("one.prb", b"PRB1\x40\x80\xc0\0".to_vec()), ("other.prb", b"PRB1\x20\x10\x80\0".to_vec())],
     }

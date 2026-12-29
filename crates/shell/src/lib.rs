@@ -50,11 +50,11 @@ use core::{
     task::{Context, Poll, Waker},
 };
 use edit::Editor;
-use keys::{Held, Keyboard};
+use keys::Held;
 use luneo_beam_home::{Entry, Guest, Ink, Kind, Part, Picture, Place, Transcript, World};
 use work::{Ctx, Port, Res, Target};
 
-pub use keys::{Button, Key, Layout};
+pub use keys::{Button, Key, Keyboard, Layout};
 pub use work::Heard;
 
 type Flow<T> = Pin<Box<dyn Future<Output = T>>>;
@@ -322,6 +322,19 @@ impl Shell {
         for c in text.chars() {
             self.press(if c == '\n' { Key::Enter } else { Key::Char(c) });
         }
+    }
+
+    /// Runs a line that was chosen elsewhere at the device; what was being typed stays. False: something open has the keys.
+    pub fn run(&mut self, line: &str) -> bool {
+        if self.transcript().starting || self.is_writing() || self.is_reading() || self.waiting.len() >= MOST_WAITING {
+            return false;
+        }
+        self.touched();
+        let typed = self.editor.text();
+        self.submit(line.into(), None, true);
+        self.editor.show(&typed);
+        self.sync();
+        true
     }
 
     /// Chooses the thing and does what it is there for.
@@ -699,6 +712,11 @@ impl Shell {
     pub fn is_calling(&self) -> bool {
         let port = self.port.borrow();
         port.call.is_some() && !port.reading
+    }
+
+    /// A command wants a line or a password: what is typed is meant for it.
+    pub fn is_reading(&self) -> bool {
+        self.port.borrow().reading
     }
 
     fn write(&mut self, key: Key) {

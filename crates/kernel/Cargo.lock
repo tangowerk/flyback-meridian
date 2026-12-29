@@ -501,6 +501,10 @@ name = "luneo-beam-a500"
 version = "0.1.0"
 
 [[package]]
+name = "luneo-beam-control"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-emu"
 version = "0.1.0"
 dependencies = [
@@ -509,8 +513,10 @@ dependencies = [
  "luneo-beam-home",
  "luneo-beam-pictures",
  "luneo-beam-proto",
+ "luneo-beam-ringlet",
  "luneo-beam-systems",
  "luneo-beam-term",
+ "luneo-beam-tune",
  "lz4_flex",
 ]
 
@@ -541,6 +547,9 @@ version = "0.1.0"
 [[package]]
 name = "luneo-beam-intro"
 version = "0.1.0"
+dependencies = [
+ "luneo-beam-tune",
+]
 
 [[package]]
 name = "luneo-beam-kernel"
@@ -600,11 +609,16 @@ version = "0.1.0"
 name = "luneo-beam-remote"
 version = "0.1.0"
 dependencies = [
+ "luneo-beam-control",
  "luneo-beam-home",
  "luneo-beam-shell",
  "sha2",
  "sunset",
 ]
+
+[[package]]
+name = "luneo-beam-ringlet"
+version = "0.1.0"
 
 [[package]]
 name = "luneo-beam-saves"
@@ -636,6 +650,10 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-tty"
+version = "0.1.0"
+
+[[package]]
+name = "luneo-beam-tune"
 version = "0.1.0"
 
 [[package]]

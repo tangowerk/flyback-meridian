@@ -4,8 +4,9 @@
 use crate::fb::PAGES;
 use crate::{display::Display, picture::Picture, time};
 use alloc::{sync::Arc, vec::Vec};
-use crate::{card::Shelf, println};
-use luneo_beam_games::{Load, System};
+use crate::{card::{Shelf, User}, println, roms::Finder};
+use core::task::Poll;
+use luneo_beam_games::System;
 use luneo_beam_home::{Letters, Part, Picture as Still, Place, Transcript};
 use luneo_beam_proto::{Mode, dither};
 use luneo_beam_term::{Faces, Hit, Screen};
@@ -159,13 +160,15 @@ impl Home {
     }
 }
 
+/// The ROM with them.
+const LETTERS: &str = "character set";
+
 /// The C64's own letters, if its character ROM is on the card: read when the first screen of one is there.
 #[derive(Default)]
 pub struct OwnLetters {
     /// The transcript that was looked through.
     seen: u32,
-    load: Option<Load>,
-    data: Vec<u8>,
+    finder: Option<Finder>,
     done: bool,
 }
 
@@ -175,32 +178,29 @@ impl OwnLetters {
         if self.done {
             return;
         }
-        let Some(load) = &mut self.load else {
+        let Some(finder) = &mut self.finder else {
             if core::mem::replace(&mut self.seen, t.version) == t.version {
                 return;
             }
             // What is new is at the end.
             let is_c64 = |p: &Part| matches!(p, Part::Cells(c) if c.letters == Letters::Petscii);
             if t.blocks.iter().rev().take(2).flat_map(|b| &b.parts).any(is_c64) {
-                let (system, library) = (System::C64, shelf.library());
-                let wanted = system.roms().iter().find(|r| r.name == "character set");
-                let found = wanted.and_then(|r| library.roms().find(|f| f.system == system && f.stored.size as usize == r.size && r.is_file(f.name)));
-                self.load = found.map(|f| Load::new(f.stored));
-                self.done = self.load.is_none();
-                self.data = alloc::vec![0; self.load.as_ref().map_or(0, Load::len)];
+                self.finder = Some(Finder::new(System::C64, System::C64.roms().iter().filter(|r| r.name == LETTERS)));
             }
             return;
         };
-        match shelf.load(load, &mut self.data) {
-            Ok(false) => return,
-            Ok(true) => {
+        match finder.poll(User::Letters, shelf) {
+            Poll::Pending => return,
+            Poll::Ready(Ok(())) => {
+                // Without them the built in ones are fine.
+                let found = self.finder.take().and_then(|f| f.finish().ok());
                 let mut faces = Faces::clone(home.faces());
-                if faces.read_rom(Letters::Petscii, &self.data) {
+                if found.as_ref().and_then(|roms| roms.get(System::C64.roms().iter().find(|r| r.name == LETTERS)?)).is_some_and(|rom| faces.read_rom(Letters::Petscii, rom)) {
                     println!("shell: the C64's own letters are here");
                     home.set_faces(faces);
                 }
             }
-            Err(e) => println!("shell: the C64's letters: {e:?}"),
+            Poll::Ready(Err(why)) => println!("shell: the C64's letters: {why}"),
         }
         *self = Self { done: true, ..Self::default() };
     }

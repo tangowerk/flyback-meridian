@@ -874,8 +874,9 @@ async fn start(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
         Some(w) => {
             let whole = ctx.whole(&w.text);
             match ctx.look(&whole).await? {
-                Some(f) => f,
-                None => {
+                // The folder of a machine may have the name of its app.
+                Some(f) if is_game(f.entry.kind) || w.text.contains('/') => f,
+                other => {
                     // The start of a name is enough if only one game has it: here, or else anywhere below the games.
                     let start = path::name(&whole);
                     let mut games = beginning(ctx, path::parent(&whole).into(), start, false).await?;
@@ -888,7 +889,7 @@ async fn start(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
                         }
                     }
                     match games.len() {
-                        0 => return Err(says(&whole, &Fault::NotFound)),
+                        0 => other.ok_or_else(|| says(&whole, &Fault::NotFound))?,
                         1 => games.remove(0),
                         n => return Err(format!("{}: {n} games start like this", w.text)),
                     }

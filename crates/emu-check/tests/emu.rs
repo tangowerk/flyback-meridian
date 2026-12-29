@@ -213,7 +213,7 @@ fn missing_roms_are_named() {
     assert!(!some.add("kernal.rom", KERNAL), "there is one");
     assert_eq!(names(&some, "a.prg"), ["BASIC", "character set"]);
     let error = Emulator::load(System::C64, "a.prg", PROBE, &some, RATE, None).err().unwrap();
-    assert_eq!(error.to_string(), "missing: BASIC (basic.901226-01.bin), character set (characters.901225-01.bin)");
+    assert_eq!(error.to_string(), "missing: BASIC (basic.rom), character set (chargen.rom)");
 
     for (name, data) in [("basic", &[0; 0x2000][..]), ("chargen", &[0; 0x1000])] {
         assert!(some.add(name, data));

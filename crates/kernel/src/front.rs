@@ -1,10 +1,10 @@
 //! The shell on the screen and at the keys, whenever neither a game nor a sender has them. Before it comes the start screen, until
 //! somebody presses a key, and after a long time without one again: a tube doesn't like the same letters for hours.
 
-use crate::{audio::Audio, card::{Shelf, User}, display::Display, home::{Home, OwnLetters}, osd::{Keys, Mouse, Osd}, picture::Picture, post::{Facts, Post}, println, status::Status, time};
+use crate::{audio::Audio, card::{Shelf, User}, display::Display, far::Eye, home::{Home, OwnLetters}, osd::{Keys, Mouse, Osd}, picture::Picture, post::{Facts, Post}, println, status::Status, time};
 use luneo_beam_home::World;
 use luneo_beam_menu::Button;
-use luneo_beam_remote::Remote;
+use luneo_beam_remote::{Remote, Scene, Stage};
 use luneo_beam_shell::{Button as shell, Layout, Shell};
 
 /// So long without a key, and the start screen comes back.
@@ -75,6 +75,13 @@ impl Front {
             (self.started, self.used) = (true, now);
         }
         self.keys(keys, free, osd, now);
+        if osd.take_dial() {
+            self.post.skip(&mut self.shell);
+            (self.started, self.used) = (true, now);
+            if !self.shell.run("dial") {
+                osd.tell(format_args!("Close what is open in the shell first"));
+            }
+        }
         if self.shown {
             self.post.poll(self.hurry, now, facts, keys, display, status, shelf, &mut self.shell);
         } else {
@@ -120,6 +127,15 @@ impl Front {
             }
         }
         self.shown = shown;
+        let scene = match () {
+            _ if picture.playing => Scene::Game,
+            _ if shown => Scene::Shell,
+            _ if sender => Scene::Sender,
+            _ => Scene::Start,
+        };
+        let mut eye = Eye { display, keys, scene, menu: osd.is_open(), us: keyboard };
+        self.remote.control(&mut osd.world(User::Remote, shelf, audio), &mut eye, &time::micros);
+        osd.sign(self.remote.controls(), eye.paused().is_some());
         if shown {
             self.home.pointer = self.home.pointer.filter(|_| now < self.moved + POINTER_US);
             self.letters.poll(self.shell.transcript(), shelf, &mut self.home);
@@ -142,7 +158,7 @@ impl Front {
     /// What was pressed since the last turn.
     fn keys(&mut self, keys: &Keys, free: bool, osd: &mut Osd, now: u64) {
         let mine = free && !osd.is_open();
-        keys.give_to_shell(mine);
+        keys.give_to_shell(mine, self.shell.is_calling());
         let (buttons, mouse) = (osd.take_buttons(), keys.mouse());
         if !mine || !self.keys {
             // What was typed before, or is held, isn't meant for it.
@@ -161,7 +177,8 @@ impl Front {
         let awake = self.awake;
         keys.typed(|usage, down| {
             used = true;
-            if awake {
+            // F11 and F12 are never the shell's, also when it gives the other F keys to somebody it called.
+            if awake && !(down && matches!(usage, 0x44 | 0x45)) {
                 self.hurry |= down;
                 self.shell.key(usage, down);
             }

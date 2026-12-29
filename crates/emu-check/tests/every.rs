@@ -1,8 +1,9 @@
 //! What every system has to do, whatever it is. A new one gets here with its line in `samples`.
 
-use luneo_beam_emu::{Crew, Emulator, Error, Game, Input, Job, Mouse, Pad, Progress, System, sum};
+use luneo_beam_emu::{Choice, Crew, Emulator, Error, Game, Input, Job, Mouse, Pad, Progress, System, blank_disk, sum};
 use luneo_beam_emu_check::{roms, samples};
 use luneo_beam_home::{Answer, Fault, Kind};
+use luneo_beam_proto::Mode;
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
@@ -79,13 +80,17 @@ fn pictures_fit_the_receiver() {
     }
 }
 
-/// The list of modes and the settings know them before a game was ever started.
+/// The list of modes and the settings know them before a game was ever started. An app may take one of the modes that are there anyway.
 #[test]
 fn its_picture_is_in_the_list_of_systems() {
     for (name, e) in running() {
         let v = e.video();
-        // An app says which mode it wants.
-        if e.system().about().app && e.screen().is_some() {
+        // One that names a mode of the general ones has just that size and rate.
+        if let Some(mode) = e.screen() {
+            let mode = Mode::from_name(mode).unwrap_or_else(|| panic!("{name}: no mode {mode}"));
+            assert_eq!((mode.width(), mode.height()), (v.width, v.height), "{name}");
+            let period = v.ticks as i64 * 1_000_000_000 / v.clock as i64;
+            assert!((mode.period_ns() as i64 - period).abs() < 1000, "{name}: {period} ns, not {}", mode.period_ns());
             continue;
         }
         let known = e.system().about().pictures.iter().any(|p| (p.width as usize, p.height as usize, p.clock, p.ticks) == (v.width, v.height, v.clock, v.ticks));
@@ -307,6 +312,89 @@ fn the_amiga_writes_to_a_disk() {
     }
 }
 
+/// Every value of every setting, and what they do together: the machine runs and takes its own states.
+#[test]
+fn settings_make_another_machine() {
+    let mut tried = 0;
+    for &system in System::ALL {
+        let options = system.options();
+        let (name, data) = &samples(system)[0];
+        let start = |set: &[usize]| {
+            let game = Game { name, disks: &[data], first: 0, options: set };
+            Emulator::load_game(system, &game, &roms(), RATE, None).unwrap_or_else(|e| panic!("{name} {set:?}: {e}"))
+        };
+        let standard: Vec<usize> = system.standard().collect();
+        assert!(start(&[]).save_state() == start(&standard).save_state(), "{name}: nothing said isn't the standard");
+        // What can't be is as usual.
+        assert!(start(&vec![usize::MAX; options.len()]).save_state() == start(&standard).save_state(), "{name}");
+        let mut all = vec![vec![]];
+        for option in options {
+            all = all.iter().flat_map(|set: &Vec<usize>| (0..option.values.len()).map(move |v| [&set[..], &[v]].concat())).collect();
+        }
+        for set in all.iter().filter(|_| !options.is_empty()) {
+            let mut e = start(set);
+            play(&mut e, 0..30);
+            let state = e.save_state();
+            let after = play(&mut e, 30..45);
+            let mut fresh = start(set);
+            fresh.load_state(&state).unwrap_or_else(|e| panic!("{name} {set:?}: {e}"));
+            assert_eq!(play(&mut fresh, 30..45), after, "{name} {set:?}");
+            tried += 1;
+        }
+    }
+    assert!(tried > 32);
+}
+
+fn amiga(disks: &[&[u8]], set: &[(&str, &str)], changes: Option<&[u8]>) -> Emulator {
+    let value = |o: &Choice| set.iter().find(|(name, _)| *name == o.name).map_or(o.standard, |(_, v)| o.values.iter().position(|value| value == v).unwrap());
+    let options: Vec<usize> = System::Amiga.options().iter().map(value).collect();
+    Emulator::load_game(System::Amiga, &Game { name: "a.adf", disks, first: 0, options: &options }, &roms(), RATE, changes).unwrap()
+}
+
+#[test]
+fn an_amigas_state_is_of_one_machine() {
+    let (_, data) = &samples(System::Amiga)[0];
+    let disks = [&data[..]];
+    let state = amiga(&disks, &[], None).save_state();
+    for set in [("chips", "ecs"), ("chip-memory", "1m"), ("slow-memory", "none"), ("drives", "2")] {
+        assert_eq!(amiga(&disks, &[set], None).load_state(&state), Err(Error::State), "{set:?}");
+    }
+    // Only that the disks are faster now changes nothing in the machine, and it is so afterwards.
+    let mut e = amiga(&disks, &[("floppy", "fast")], None);
+    e.load_state(&state).unwrap();
+    let mut byte = [0];
+    assert_eq!((e.inside().read("drive/fast", 0, &mut byte), byte), (Poll::Ready(Ok(1)), *b"1"));
+}
+
+/// What is written stays with the disk, in whichever drive it is.
+#[test]
+fn the_amiga_has_two_drives() {
+    let (_, writes) = samples(System::Amiga).into_iter().find(|(name, _)| *name == "writes.adf").unwrap();
+    let (_, plain) = &samples(System::Amiga)[0];
+    let disks = [&writes[..], plain];
+    let two = [("drives", "2")];
+    let mut e = amiga(&disks, &two, None);
+    assert_eq!((e.drives(), e.disk(0), e.disk(1), e.disk(2)), (2, Some(0), Some(1), None));
+    assert_eq!(amiga(&disks[..1], &two, None).disk(1), None, "there is no second one");
+    play(&mut e, 0..150);
+    let changes = e.save_changes().expect("it has written");
+    // To the other drive: the first one is empty then.
+    assert!(e.insert(1, Some(0)) && !e.insert(2, None) && !e.insert(0, Some(2)));
+    assert_eq!((e.disk(0), e.disk(1)), (None, Some(0)));
+    let on_its_way = e.save_state();
+    play(&mut e, 0..60);
+    let there = e.save_state();
+    assert!(e.insert(1, None));
+    let out = e.save_state();
+    for (state, inside) in [(on_its_way, Some(0)), (there, Some(0)), (out, None)] {
+        assert_eq!(Emulator::changes_in(System::Amiga, &state), Some(&changes[..]));
+        let mut fresh = amiga(&disks, &two, None);
+        fresh.load_state(&state).unwrap();
+        assert_eq!((fresh.disk(0), fresh.disk(1)), (None, inside));
+        assert!(fresh.save_state() == state);
+    }
+}
+
 /// Every job on a thread of its own, and the later ones first.
 struct Threads;
 
@@ -382,9 +470,22 @@ fn disks_can_be_changed() {
 }
 
 #[test]
+fn empty_disks_go_into_the_drive() {
+    for &system in System::ALL {
+        for name in [None, Some("Mine"), Some(""), Some("\u{1f4be}/:*\"\0 a name that is much too long for every system there is")] {
+            let Some(disk) = blank_disk(system, name) else { continue };
+            let ending = system.endings().iter().find(|e| e.disk).expect("a kind of disk").name;
+            let mut e = load(system, &format!("a.{ending}"), &disk);
+            play(&mut e, 0..50);
+        }
+    }
+    assert!(blank_disk(System::C64, None).is_some() && blank_disk(System::Amiga, None).is_some());
+}
+
+#[test]
 fn nonsense_is_refused() {
     for &system in System::ALL {
-        for ending in system.endings() {
+        for ending in system.endings().iter().filter(|e| e.whole) {
             let name = format!("a.{}", ending.name);
             for data in [&[][..], &[0]] {
                 assert!(matches!(Emulator::load(system, &name, data, &roms(), RATE, None), Err(Error::Game(_))), "{name} of {} bytes", data.len());

@@ -85,9 +85,11 @@ impl Button {
         }
     }
 
-    /// While the shell has the keys: a keyboard's are to type with, but for the menu key, F1 and F10 to F12.
-    pub fn in_shell(key: Key) -> Option<Self> {
+    /// While the shell has the keys: a keyboard's are to type with, but for the menu key, F1 and F10 to F12. A computer that is `called` has
+    /// uses for F1 and F10, too.
+    pub fn in_shell(key: Key, called: bool) -> Option<Self> {
         match key {
+            Key::Keyboard(0x3A | 0x43) if called => None,
             Key::Keyboard(0x65 | 0x3A | 0x45) => Some(Self::Main),
             Key::Keyboard(0x44) => Some(Self::Shell),
             Key::Keyboard(0x43) => Some(Self::Receive),
@@ -113,6 +115,7 @@ mod tests {
         assert_eq!(keys.map(|key| Button::from_key(Key::Pad(key))), wanted.map(Some));
         assert_eq!(keys.map(|key| Button::in_game(Key::Pad(key))), [None, None, None, None, None, None, Some(Button::Main)]);
         assert_eq!([0x3A, 0x29, 0x45, 0x44].map(|usage| Button::in_game(Key::Keyboard(usage))), [None, None, Some(Button::Main), Some(Button::Shell)]);
-        assert_eq!([0x3A, 0x29, 0x44, 0x28].map(|usage| Button::in_shell(Key::Keyboard(usage))), [Some(Button::Main), None, Some(Button::Shell), None]);
+        assert_eq!([0x3A, 0x29, 0x44, 0x28].map(|usage| Button::in_shell(Key::Keyboard(usage), false)), [Some(Button::Main), None, Some(Button::Shell), None]);
+        assert_eq!([0x3A, 0x43, 0x44, 0x45, 0x65].map(|usage| Button::in_shell(Key::Keyboard(usage), true)), [None, None, Some(Button::Shell), Some(Button::Main), Some(Button::Main)]);
     }
 }

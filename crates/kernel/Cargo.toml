@@ -141,12 +141,15 @@ opt-level = "s"
 [profile.release.package.embedded-sdmmc]
 opt-level = "s"
 
+[profile.release.package.luneo-beam-ringlet]
+opt-level = "z"
+
 [profile.release.package.luneo-beam-pictures]
+opt-level = "s"
+
+# Around the machines; what is quick is in crates of its own.
+[profile.release.package.luneo-beam-emu]
 opt-level = "s"
 
 [profile.release.package.luneo-beam-systems]
 opt-level = "s"
-
-# Only what is around the machines, which are crates of their own: 2.5 % more instructions in all, 80 KB less.
-[profile.release.package.luneo-beam-emu]
-opt-level = "z"

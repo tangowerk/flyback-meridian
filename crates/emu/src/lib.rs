@@ -9,7 +9,7 @@
 //! roms.add("readme.txt", b"not a ROM"); // offer every file of the ROM directory, it takes what it knows
 //! let system = System::of_file(name).unwrap();
 //! for rom in roms.missing(system, name) {
-//!     println!("{} is missing: {}", rom.name, rom.files[0]);
+//!     println!("{} is missing: {}", rom.name, rom.file());
 //! }
 //! assert!(matches!(Emulator::load(system, name, &data, &roms, 48_000, None), Err(Error::Roms(_))));
 //! ```
@@ -39,8 +39,10 @@ mod c64;
 mod crew;
 mod input;
 mod inside;
+mod player;
 #[cfg(feature = "probe")]
 mod probe;
+mod ringlet;
 mod rom;
 mod state;
 mod viewer;
@@ -58,7 +60,7 @@ pub use crew::{Alone, Crew, Job};
 pub use input::{Input, Keys, Mouse, Pad};
 pub use inside::Inside;
 pub use luneo_beam_systems::{Choice, Rom, System};
-pub use rom::Roms;
+pub use rom::{Roms, Search};
 pub use wish::{MOST, Told, Wish};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,7 +102,7 @@ impl fmt::Display for Error {
             Error::Ending => f.write_str("unknown kind of file"),
             Error::Roms(roms) => {
                 f.write_str("missing:")?;
-                roms.iter().enumerate().try_for_each(|(i, r)| write!(f, "{} {} ({})", if i > 0 { "," } else { "" }, r.name, r.files[0]))
+                roms.iter().enumerate().try_for_each(|(i, r)| write!(f, "{} {} ({})", if i > 0 { "," } else { "" }, r.name, r.file()))
             }
             Error::Game(why) => f.write_str(why),
             Error::Changes => f.write_str("the changes on disk don't fit the game"),
@@ -229,16 +231,26 @@ struct Core {
     load: Load,
     /// See [`Emulator::changes_in`].
     changes_in: fn(state: &[u8]) -> Option<&[u8]>,
+    /// See [`blank_disk`].
+    blank: fn(name: Option<&str>) -> Option<Vec<u8>>,
 }
 
 fn core(system: System) -> Core {
     match system {
-        System::C64 => Core { load: |game, roms, changes| Ok(Box::new(c64::C64::load(game, roms, changes)?)), changes_in: c64::changes_in },
-        System::Amiga => Core { load: |game, roms, changes| Ok(Box::new(amiga::Amiga::load(game, roms, changes)?)), changes_in: amiga::changes_in },
-        System::Viewer => Core { load: |game, _, _| Ok(Box::new(viewer::Viewer::load(game)?)), changes_in: |_| None },
+        System::C64 => Core { load: |game, roms, changes| Ok(Box::new(c64::C64::load(game, roms, changes)?)), changes_in: c64::changes_in, blank: c64::blank_disk },
+        System::Amiga => Core { load: |game, roms, changes| Ok(Box::new(amiga::Amiga::load(game, roms, changes)?)), changes_in: amiga::changes_in, blank: |name| Some(luneo_beam_a500::blank_disk(name)) },
+        System::Ringlet => Core { load: |_, _, changes| Ok(Box::new(ringlet::Ringlet::load(changes)?)), changes_in: ringlet::changes_in, blank: |_| None },
+        System::Player => Core { load: |game, _, _| Ok(Box::new(player::Player::load(game)?)), changes_in: |_| None, blank: |_| None },
+        System::Viewer => Core { load: |game, _, _| Ok(Box::new(viewer::Viewer::load(game)?)), changes_in: |_| None, blank: |_| None },
         #[cfg(feature = "probe")]
-        System::Probe => Core { load: |game, _, _| Ok(Box::new(probe::Probe::load(game)?)), changes_in: |_| None },
+        System::Probe => Core { load: |game, _, _| Ok(Box::new(probe::Probe::load(game)?)), changes_in: |_| None, blank: |_| None },
     }
+}
+
+/// The image of an empty disk for this system, a file with the first ending that is a disk: formatted, with this name (what the system doesn't
+/// know in it is left out), or unformatted. `None`: there are none.
+pub fn blank_disk(system: System, name: Option<&str>) -> Option<Vec<u8>> {
+    (core(system).blank)(name)
 }
 
 /// A running game. A copy costs little (0.2 ms on the Pi): for read-ahead and rewind.

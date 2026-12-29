@@ -5,7 +5,7 @@
 use alloc::{collections::BTreeMap, sync::Arc, vec::Vec};
 
 use crate::board::{Board, NEVER, Taken, slot};
-use crate::state::{kept, kept_kinds};
+use crate::state::{Keep, Keeper, kept, kept_kinds};
 
 pub const DISK_SIZE: usize = 80 * 2 * 11 * 512;
 pub const TRACK: usize = 12_668;
@@ -123,16 +123,20 @@ impl Track {
 }
 
 /// The even and the odd bits of a block apart, with room for the clock bits.
+// None of these is inlined: a track is made once in a while, and that would take 25 KB.
+#[inline(never)]
 fn halves(block: &[u8], out: &mut Vec<u8>) {
     out.extend(block.iter().map(|b| b >> 1 & 0x55));
     out.extend(block.iter().map(|b| b & 0x55));
 }
 
+#[inline(never)]
 fn sum(coded: &[u8]) -> [u8; 4] {
     coded.as_chunks::<4>().0.iter().fold([0; 4], |s, c| core::array::from_fn(|i| s[i] ^ c[i]))
 }
 
 /// A clock bit is set between two zeros. The marks break this rule on purpose: they are left out. A track is a ring.
+#[inline(never)]
 fn with_clock(track: &mut [u8]) {
     let mut before = track.last().copied().unwrap_or(0);
     for (i, b) in track.iter_mut().enumerate() {
@@ -504,7 +508,17 @@ impl Board {
 }
 
 kept_kinds!(State { Off Waits Reads Writes });
-kept!(Controller { at pt sync length state shift bits fifo held byte synced lines used fast tried });
+impl Keep for Controller {
+    fn keep(&mut self, k: &mut Keeper) {
+        let Self { at, pt, sync, length, state, shift, bits, fifo, held, byte, synced, lines, used, fast, tried } = self;
+        at.keep(k); pt.keep(k); sync.keep(k); length.keep(k); state.keep(k); shift.keep(k); bits.keep(k); fifo.keep(k); held.keep(k); byte.keep(k); synced.keep(k); lines.keep(k);
+        if k.old {
+            (*used, *fast, *tried) = (true, false, false);
+        } else {
+            used.keep(k); fast.keep(k); tried.keep(k);
+        }
+    }
+}
 kept!(Drive { connected cylinder side motor since selected changed stepped offset; disk track track_is dirty written wrote });
 
 #[cfg(test)]

@@ -4,7 +4,7 @@
 //! before the vsync after it. The machine travels between the cores in a box, so only one of them has it at a time.
 
 use crate::v3d::{Gpu, Progress as Drawn};
-use crate::{audio::Audio, card::{Shelf, User}, cores, date, display::Display, heap, osd::Keys, picture::Picture, println, time};
+use crate::{audio::Audio, card::{Shelf, User}, cores, date, display::Display, heap, osd::Keys, picture::Picture, println, roms, time};
 use alloc::{boxed::Box, format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::cell::{Cell, RefCell, UnsafeCell};
 use core::task::Poll;
@@ -279,8 +279,10 @@ struct Files {
     /// Only its ending says something.
     name: String,
     stored: Stored,
-    /// The ROMs with their names, then the disks of the game, whose names are empty.
-    loads: Vec<(String, Load)>,
+    /// Looks for the ROMs, before anything else.
+    finder: Option<roms::Finder>,
+    /// The disks of the game, the last one first.
+    loads: Vec<Load>,
     data: Vec<u8>,
     /// Those that are read, and the number of `stored`.
     disks: Vec<Vec<u8>>,
@@ -1260,7 +1262,7 @@ impl Play {
                     self.write_notes(shelf);
                     return None;
                 }
-                // The ROMs are known when the whole list is.
+                // Its title and its other disks are known when the whole list is.
                 match shelf.library().state() {
                     State::New => shelf.read(),
                     State::Reading => {}
@@ -1623,22 +1625,16 @@ impl Play {
         if name.is_empty() {
             return Ok(Box::new(Files { system, stored, ..Files::nothing() }));
         }
-        let mut loads = Vec::new();
-        for rom in system.roms().iter().filter(|r| r.needed_by(&name)) {
-            let found = library.roms().find(|f| f.system == system && f.stored.size as usize == rom.size && rom.is_file(f.name));
-            let found = found.ok_or_else(|| format!("missing: roms/{}/{}", system.folder(), rom.file()))?;
-            loads.push((found.name.to_string(), Load::new(found.stored)));
-        }
         // The others of its game, if it is in the list.
         let set = (0..library.len()).filter_map(|i| library.get(i)).map(|g| library.disks(g.id).map(|d| d.stored).collect::<Vec<_>>()).find(|d| d.contains(&stored));
         let set = set.unwrap_or_else(|| vec![stored]);
         let first = set.iter().position(|d| *d == stored).unwrap_or(0);
-        loads.extend(set.iter().map(|d| (String::new(), Load::new(*d))));
-        loads.reverse();
+        let loads = set.iter().rev().map(|d| Load::new(*d)).collect();
+        let finder = Some(roms::Finder::new(system, system.roms().iter().filter(|r| r.needed_by(&name))));
         if set.iter().map(|d| d.size as usize).sum::<usize>() > LARGEST {
             return Err("the file is too large".to_string());
         }
-        Ok(Box::new(Files { system, name, stored, loads, data: Vec::new(), disks: Vec::new(), first, ..Files::nothing() }))
+        Ok(Box::new(Files { system, name, stored, finder, loads, data: Vec::new(), disks: Vec::new(), first, ..Files::nothing() }))
     }
 
     /// What core 1 has done.
@@ -1876,12 +1872,18 @@ impl Pace {
 
 impl Files {
     fn nothing() -> Self {
-        Self { system: System::ALL[0], name: String::new(), stored: Stored::default(), loads: Vec::new(), data: Vec::new(), disks: Vec::new(), first: 0, roms: Roms::default(), sum: None }
+        Self { system: System::ALL[0], name: String::new(), stored: Stored::default(), finder: None, loads: Vec::new(), data: Vec::new(), disks: Vec::new(), first: 0, roms: Roms::default(), sum: None }
     }
 
     /// True: all are there.
     fn poll(&mut self, shelf: &mut Shelf) -> Result<bool, String> {
-        let Some((name, load)) = self.loads.last_mut() else { return Ok(true) };
+        if let Some(finder) = &mut self.finder {
+            if finder.poll(User::Play, shelf)?.is_pending() {
+                return Ok(false);
+            }
+            self.roms = self.finder.take().map_or(Ok(Roms::default()), roms::Finder::finish)?;
+        }
+        let Some(load) = self.loads.last_mut() else { return Ok(true) };
         if self.data.len() != load.len() {
             self.data = vec![0; load.len()];
         }
@@ -1889,16 +1891,12 @@ impl Files {
             Ok(false) => return Ok(false),
             Ok(true) => {}
             Err(e) => {
-                println!("{name}: {e:?}");
+                println!("the game: {e:?}");
                 return Err("the card can't be read".to_string());
             }
         }
         let data = core::mem::take(&mut self.data);
-        if name.is_empty() {
-            self.disks.push(data);
-        } else {
-            self.roms.add(name, &data);
-        }
+        self.disks.push(data);
         self.loads.pop();
         Ok(self.loads.is_empty())
     }

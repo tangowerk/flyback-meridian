@@ -12,3 +12,8 @@ badline-core = { path = "../badline-core" }
 luneo-beam-emu = { path = "../emu", features = ["probe"] }
 luneo-beam-a500 = { path = "../a500" }
 luneo-beam-home = { path = "../beam" }
+luneo-beam-systems = { path = "../systems" }
+luneo-beam-tune = { path = "../tune", features = ["make"] }
+
+[dev-dependencies]
+luneo-beam-proto = { path = "../proto" }

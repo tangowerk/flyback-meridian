@@ -1,10 +1,10 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/a500", "crates/beam",
-    "crates/badline-core", "crates/emu", "crates/emu-check", "crates/files", "crates/games", "crates/gpu", "crates/intro", "crates/menu", "crates/net", "crates/pictures", "crates/proto", "crates/remote",
+    "crates/a500", "crates/beam", "crates/control",
+    "crates/badline-core", "crates/emu", "crates/emu-check", "crates/files", "crates/games", "crates/gpu", "crates/intro", "crates/mcp", "crates/menu", "crates/net", "crates/pictures", "crates/proto", "crates/remote", "crates/ringlet",
     "crates/saves", "crates/shell", "crates/systems", "crates/term", "crates/tty",
-    "crates/tool", "crates/update", "crates/usb",
+    "crates/tool", "crates/tune", "crates/update", "crates/usb",
 ]
 # Only builds for aarch64-unknown-none, with a profile of its own (scripts/build.sh).
 exclude = ["crates/kernel"]
@@ -42,3 +42,7 @@ overflow-checks = false
 
 [profile.dev.package.embedded-sdmmc-types]
 overflow-checks = false
+
+# Its tests play hundreds of games.
+[profile.dev.package.luneo-beam-ringlet]
+opt-level = 2

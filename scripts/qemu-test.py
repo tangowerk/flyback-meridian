@@ -682,7 +682,10 @@ def games(big, qmp_path, wait, port):
             if title.endswith(want) and "Reading" not in foot[2]:
                 print("--- games\n" + "\n".join([title, *rows, *foot]))
                 return title, rows, foot
-            assert time.monotonic() < end, f"no {want}: {title!r} {rows} {foot}"
+            if time.monotonic() > end:
+                # Seen once, not understood: does the kernel have the right page, and only the screen an old one? Its points get into the log.
+                press("p", "@1")
+                raise AssertionError(f"no {want}: {title!r} {rows} {foot}")
             time.sleep(0.1)
 
     count = GAMES + 2
@@ -755,7 +758,7 @@ def play(qmp_path, wait, port):
 
     border = lambda size, data: data[(10 * 384 + 10) * 3:][:3] if size == b"384 272" else None
     press("m0")
-    assert wait("2 games and 3 ROMs read in"), "list not read"
+    assert wait("3 games and 4 ROMs read in"), "list not read"
     press("Po")
     assert wait("game in 384x272"), "no game"
     # The border is white, with the fire button black: right control on the keyboard.
@@ -770,7 +773,12 @@ def play(qmp_path, wait, port):
     assert wait("mode 480p60"), "the mode before isn't back"
     # A disk needs one more ROM.
     press("@0.5", "m0", "@0.2", "D", "o")
-    assert wait("missing: roms/c64/dos1541.rom"), "nothing said"
+    assert wait("missing: roms/c64/dos1541.rom (1541 DOS, 16384 bytes)"), "nothing said"
+    # The Amiga's is there, but another one.
+    press("@0.5", "m0", "@0.2", "Z", "o")
+    assert wait("wrong ROM: roms/amiga/old.rom is Kickstart 1.2, 33.180. Needed: Kickstart 1.3, 262144 bytes, for example as kick13.rom"), "not looked at"
+    time.sleep(1)
+    screenshot(qmp_path, "qemu-play")
 
 
 def test_play():
@@ -778,7 +786,8 @@ def test_play():
     ours = ROOT / "crates/emu-check/c64"
     with tempfile.TemporaryDirectory() as tmp:
         for name, data in {"games/c64/Probe.prg": (ours / "probe.prg").read_bytes(), "games/c64/Disk.d64": bytes(174848), "roms/c64/basic.rom": bytes(8192),
-                           "roms/c64/kernal.rom": (ours / "kernal.bin").read_bytes(), "roms/c64/chargen.rom": bytes(4096)}.items():
+                           "roms/c64/kernal.rom": (ours / "kernal.bin").read_bytes(), "roms/c64/chargen.rom": bytes(4096), "games/amiga/Zoo.adf": bytes(901120),
+                           "roms/amiga/old.rom": bytes.fromhex("11114ef900fc00d20000ffff002100b4") + bytes((256 << 10) - 16)}.items():
             path = pathlib.Path(tmp, name)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
@@ -943,7 +952,7 @@ def world(again, qmp_path, wait, port):
 
     if again:
         ask("last|", 'Ok("(\\"Probe\\", \\"/games/c64/Probe.prg\\")")')
-        ask("list|/", 'Ok("c64:Folder:0 | ')
+        ask("list|/", 'Ok("apps:Folder:0 | c64:Folder:0 | ')
         ask("list|/c64", 'Ok("states:Folder:0")')
         ask("read|/c64/cpu/a", "Err(NoGuest)")
         ask("list|/c64/states", 'Ok("last, ')
@@ -952,7 +961,7 @@ def world(again, qmp_path, wait, port):
         ask("read|/c64/video/background", 'Ok("1 \\"5')
         ask("end|", 'Ok("done")')
         return
-    ask("list|/", 'Ok("games:Folder:0 | roms:Folder:0 | ')
+    ask("list|/", 'Ok("apps:Folder:0 | games:Folder:0 | roms:Folder:0 | ')
     ask("list|/games/c64", 'Ok("Disk.d64:Game:174848 | Probe.prg:Game:')
     ask("guest|", 'Ok("None None")')
     ask("folder|/home", 'Ok("done")')
@@ -1015,7 +1024,7 @@ def world(again, qmp_path, wait, port):
     ask("start|/games/c64/Probe.prg", 'Ok("done")')
     ask("remove|/home/grüße.txt", 'Ok("done")')
     ask("remove|/home", 'Ok("done")')
-    ask("list|/", 'Ok("c64:Folder:0 | games:Folder:0 | open:Folder:0 | roms:Folder:0 | SAVES:Folder:0 | ')
+    ask("list|/", 'Ok("apps:Folder:0 | c64:Folder:0 | games:Folder:0 | open:Folder:0 | roms:Folder:0 | SAVES:Folder:0 | ')
     ask("room|/", 'Ok("(')
     # What follows from the changes, and the note which game was the last.
     time.sleep(3)
@@ -1116,6 +1125,46 @@ def sshd(folder):
         server.wait()
 
 
+# Root only in there: accounts of its own over those of this computer, and what else sshd wants to be root's.
+OWN_ACCOUNTS = """for n in passwd shadow group; do mount --bind "$0/$n" /etc/$n || exit; done
+for d in /usr/share/empty.sshd /run/sshd; do [ ! -d $d ] || mount -t tmpfs -o mode=755 none $d || exit; done
+mount -t devpts -o newinstance,ptmxmode=666 none /dev/pts && mount --bind /dev/pts/ptmx /dev/ptmx || exit
+exec "$@\""""
+
+
+@contextlib.contextmanager
+def password_sshd():
+    """Another one, that lets `guest` in with a password: its port and the password. None if a namespace of one's own isn't allowed here. Nothing on this computer changes."""
+    alone = ["unshare", "--user", "--map-root-user", "--map-auto", "--mount", "sh", "-c", OWN_ACCOUNTS]
+    program, password = shutil.which("sshd", path="/usr/sbin:/usr/bin"), random.SystemRandom().randbytes(6).hex()
+    with tempfile.TemporaryDirectory() as folder:
+        at = lambda name: pathlib.Path(folder, name)
+        at("passwd").write_text("root:x:0:0::/:/bin/sh\nsshd:x:22:22::/:/bin/false\nguest:x:0:0::/tmp:/bin/sh\n")
+        at("group").write_text("root:x:0:\nsshd:x:22:\ntty:x:5:\n")
+        at("shadow").write_text("")
+        if not program or not shutil.which("unshare") or subprocess.run([*alone, folder, "true"], stderr=subprocess.DEVNULL).returncode:
+            print("no sshd with accounts of its own here: passwords aren't tested")
+            yield None
+            return
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", at("host")], check=True)
+        secret = subprocess.run(["openssl", "passwd", "-6", "-stdin"], input=password, check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
+        at("shadow").write_text(f"guest:{secret}:20000::::::\n")
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        at("config").write_text(f"ListenAddress 127.0.0.1:{port}\nHostKey {folder}/host\nStrictModes no\nUsePAM no\nPidFile none\nPermitRootLogin yes\nPasswordAuthentication yes\nKbdInteractiveAuthentication no\n")
+        server = subprocess.Popen([*alone, folder, program, "-D", "-e", "-f", at("config")], stderr=open(at("log"), "w"))
+        try:
+            end = time.monotonic() + 5
+            while "listening" not in at("log").read_text():
+                assert time.monotonic() < end and server.poll() is None, at("log").read_text()
+                time.sleep(0.05)
+            yield port, password
+        finally:
+            server.terminate()
+            server.wait()
+
+
 def net_ssh(again, folder, server, qmp_path, wait, port):
     """From the device to this computer. `again`: after a restart it knows the host and has its key."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
@@ -1214,7 +1263,7 @@ def systems(again, qmp_path, wait, port):
     c64 = lambda what: until(what, lambda width, height, _: (width, height) == (384, 272) and sprite(qmp_path, "qemu-systems") == (168, 145))
     if again:
         ask("last|", 'Ok("(\\"One\\", \\"/games/probe/One.prb\\")")')
-        ask("list|/", 'Ok("games:Folder:0 | probe:Folder:0 | ')
+        ask("list|/", 'Ok("apps:Folder:0 | games:Folder:0 | probe:Folder:0 | ')
         ask("list|/c64", "Err(NotFound)")
         ask("start|/probe/states/last", 'Ok("done")')
         assert wait("goes on"), "didn't go on"
@@ -1230,7 +1279,7 @@ def systems(again, qmp_path, wait, port):
     until("its picture", sprite_at(120, 100))
     ask("guest|", 'Ok("Some(Guest { title: \\"One\\", folder: \\"/probe\\", frozen: false')
     ask("freeze|", 'Ok("done")')
-    ask("list|/", 'Ok("games:Folder:0 | open:Folder:0 | probe:Folder:0 | ')
+    ask("list|/", 'Ok("apps:Folder:0 | games:Folder:0 | open:Folder:0 | probe:Folder:0 | ')
     ask("list|/c64", "Err(NotFound)")
     ask("list|/probe", 'Ok("card:Folder:0 | states:Folder:0 | video:Folder:0 | memory:File:2048")')
     ask("read|/probe/disk", "Err(NotFound)")
@@ -1360,7 +1409,7 @@ def viewer(qmp_path, wait, port):
     """Pictures of a folder that isn't one of games: the next one, modes, a slide show, and the end."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     press = functools.partial(keys.press, "127.0.0.1", port=port)
-    _, ask = asker(wait, port)
+    answered, ask = asker(wait, port)
 
     def until(what, want, colour):
         end = time.monotonic() + 30
@@ -1388,7 +1437,9 @@ def viewer(qmp_path, wait, port):
     ask("write|/viewer/slideshow|0|0", 'Ok("done")')
     ask("guest|", 'Ok("Some(Guest { title: \\"a\\"')
     press("=29")
-    ask("guest|", 'Ok("None")')
+    end = time.monotonic() + 10
+    while not answered("guest|", 'Ok("None', timeout=1):
+        assert time.monotonic() < end, "Escape doesn't end it"
 
 
 def test_viewer():
@@ -1402,6 +1453,169 @@ def test_viewer():
     log = run("viewer", "systems", "ready", viewer, ("-drive", f"if=sd,format=raw,file={VIEWER_CARD}"))
     assert "PANIC" not in log and "EXCEPTION" not in log
     check_card(VIEWER_CARD)
+
+
+RINGLET_CARD = ROOT / "target/test-ringlet-card.img"
+
+
+def ringlet(again, qmp_path, wait, port):
+    """An app without a file: starts by its name, plays, is left by Escape, and its table outlives a reset and the power. `again`: after that."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    answered, ask = asker(wait, port)
+
+    def until_said(line, want):
+        end = time.monotonic() + 30
+        while not answered(line, want, timeout=1):
+            assert time.monotonic() < end, f"{line}: never {want}"
+
+    ask("start|/apps/ringlet", 'Ok("done")')
+    until_said("read|/ringlet/memory|0", 'Ok("64 ')
+    if again:
+        until_said("read|/ringlet/memory|0", 'Ok("64 \\"\\\\u{7}')
+        return
+    # Enter starts a game: the border begins to burn.
+    press("=28")
+    until_said("read|/ringlet/game/level", 'Ok("1 \\"1')
+    ask("write|/ringlet/game/pilot|0|1", 'Ok("done")')
+    time.sleep(3)
+    screenshot(qmp_path, "qemu-ringlet")
+    # The first number of the table, as somebody would earn it.
+    ask("freeze|", 'Ok("done")')
+    ask("write|/ringlet/memory|0|\u0007", 'Ok("done")')
+    ask("go on|", 'Ok("done")')
+    # Out of the game, and out of the title.
+    press("=29", "@0.5", "=29")
+    until_said("guest|", 'Ok("None')
+
+
+def test_ringlet():
+    fill_states(RINGLET_CARD)
+    extra = ("-drive", f"if=sd,format=raw,file={RINGLET_CARD}")
+    for again in (False, True):
+        log = run("ringlet again" if again else "ringlet", "systems", "ready", functools.partial(ringlet, again), extra)
+        assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log
+        check_card(RINGLET_CARD)
+
+
+MCP_CARD = ROOT / "target/test-mcp-card.img"
+
+
+def mcp(me, other, qmp_path, wait, port):
+    """An AI on a PC sees the screen and has the keys, as soon as that PC may come in, and a person at the TV set goes first."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    program = ROOT / "target/release/beam-mcp"
+    for pc in (me, other):
+        pc.call(ssh_ports[port])
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
+    stranger = ssh_test.Mcp(other, program)
+    # Nobody is known: it isn't even at the door.
+    assert "`ssh pair` there" in stranger.call("screenshot", fails=True)
+    press(*typed("ssh pair"), ENTER)
+    time.sleep(1)
+    with concurrent.futures.ThreadPoolExecutor() as pool:
+        first = pool.submit(me.run, "echo in")
+        assert wait("asks to be let in"), "nobody asks"
+        time.sleep(0.7)
+        press(ENTER)
+        assert first.result().returncode == 0
+    assert "isn't paired" in stranger.call("status", fails=True)
+    stranger.close()
+
+    ai = ssh_test.Mcp(me, program)
+    signs = lambda: (screenshot(qmp_path, "qemu-mcp"), (ROOT / "target/qemu-mcp.ppm").read_bytes().split(b"\n", 3)[3].count(b"\xe0\x20\x20"))[1]
+    assert not signs(), "a sign before anybody is there"
+    # A person has just used the keys.
+    assert "A person at the TV set" in ai.call("status")
+    assert "Somebody at the TV set" in ai.call("type", fails=True, text="x")
+    time.sleep(5)
+    said = ai.call("status")
+    assert "On the screen: the shell" in said and "A person" not in said, said
+    ai.call("screenshot")
+    before = ai.picture
+    assert before[:2] == (720, 480), before[:2]
+    ai.call("type", text="mkdir /afar; echo \"{done}\" | cat\n", look=True)
+    assert ai.picture != before, "nothing on the screen"
+    assert "afar" in ai.call("run", command="ls /")
+    end = time.monotonic() + 5
+    while not signs():
+        assert time.monotonic() < end, "no sign on the TV set"
+    shutil.copy(ROOT / "target/qemu-mcp.ppm", ROOT / "target/qemu-mcp-sign.ppm")
+
+    # A game: what it shows is what comes, and its pads and its mouse are ours.
+    ai.call("run", command="run one")
+    assert wait("game in 240p60-256 of 256x240"), "no game"
+    value = lambda name: int(ai.call("run", command=f"cat /probe/video/{name}"))
+    x = value("x")
+    ai.call("pad", buttons=["right"], ms=300)
+    assert value("x") > x, "the pad does nothing"
+    ai.call("mouse", from_corner=True, dx=40, dy=30)
+    assert value("x") == 40, "the mouse went somewhere else"
+    ai.call("mouse", action="down", button="right", look=True)
+    assert value("mouse") == 2
+    width, height, data = ai.picture
+    assert (width, height) == (512, 480)
+    at = lambda x, y: data[(y * 2 * width + x * 2) * 3:][:3]
+    assert at(0, 0) == b"\x40\x80\xc0" and at(39, 35) == at(0, 0) != at(40, 35) == at(55, 45), "not the picture of the game"
+    assert len({data[i:i + 3] for i in range(0, len(data), 3)}) == 2, "the sign is in the picture"
+    assert "It changed" not in ai.call("wait", timeout_ms=300, **{"for": "change"})
+    # Somebody takes the keys: the button isn't held any more, and nothing else gets in.
+    press("=04")
+    assert value("mouse") == 0, "still held"
+    x = value("x")
+    said = ai.call("pad", fails=True, buttons=["right"])
+    assert "Somebody at the TV set" in said and value("x") == x, said
+    time.sleep(5.2)
+    ai.call("press", keys=["F11"])
+    assert wait("mode 480p60"), "not to the shell"
+    ai.call("wait", **{"for": "still"}, still_ms=500)
+    assert "the shell" in ai.call("status")
+    ai.call("open", name="ONE")
+    assert "a game" in ai.call("status")
+    ai.call("open", name="shell")
+    said = ai.call("run", command="run '/games/probe/Two (Disk 1 of 2).prb'")
+    assert "Disk 1 of 2" in ai.call("status"), said
+    ai.call("insert_disk", disk=2)
+    ai.call("wait", **{"for": "still"}, still_ms=300)
+    assert value("red") == 0x50
+    assert "not found" in ai.call("insert_disk", fails=True, disk=3)
+    assert "nothing that is open" in ai.call("open", fails=True, name="three")
+    # Pictures without an end, for the longest turn in the log.
+    count, begin = 0, time.monotonic()
+    while time.monotonic() < begin + 5:
+        ai.call("screenshot")
+        count += 1
+    print(f"mcp: {count / 5} pictures of a game a second")
+    # Whether another PC may come in is for people only.
+    ai.call("open", name="shell")
+    ai.call("type", text="ssh pair\n")
+    with concurrent.futures.ThreadPoolExecutor() as pool:
+        first = pool.submit(other.run, "echo in")
+        assert wait("asks to be let in", 2), "nobody asks"
+        time.sleep(0.5)
+        assert "only a person" in ai.call("press", fails=True, keys=["Return"])
+        press("=4f", ENTER)
+        assert first.result().returncode == 1
+    ai.close()
+    assert wait("control: over"), "it is never over"
+    end = time.monotonic() + 5
+    while signs():
+        assert time.monotonic() < end, "the sign stays"
+
+
+def test_mcp():
+    fill_states(MCP_CARD)
+    with tempfile.TemporaryDirectory() as folder:
+        for name, colour in (("One", 0x40), ("Two (Disk 1 of 2)", 0x10), ("Two (Disk 2 of 2)", 0x50)):
+            (game := pathlib.Path(folder, f"games/probe/{name}.prb")).parent.mkdir(parents=True, exist_ok=True)
+            game.write_bytes(b"PRB1" + bytes([colour, 0x80, 0xc0, 0]))
+        subprocess.run(["mcopy", "-s", "-i", f"{MCP_CARD}@@1048576", game.parent, "::games/"], check=True)
+        me, other = ssh_test.Pc(folder, "me", 0), ssh_test.Pc(folder, "other", 0)
+        log = run("mcp", "systems", "ready", functools.partial(mcp, me, other), ("-drive", f"if=sd,format=raw,file={MCP_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log and "crashed" not in log
+    check_card(MCP_CARD)
 
 
 MODES_CARD = ROOT / "target/test-modes-card.img"
@@ -1576,22 +1790,32 @@ def several(_, wait, port):
     red("G8", 28)
     # By the keys of a person: Alt+Tab goes round in the order they were opened, only through those in memory, and through the shell.
     alt_tab = "=2b+e2"
+
+    def comes(want, what):
+        """After a key: it takes its time on a busy computer."""
+        end = time.monotonic() + 15
+        while not answered("guest|", want, 1):
+            assert time.monotonic() < end, f"{what}: not {want}"
+
     title = lambda name, frozen="false": f'Ok("Some(Guest {{ title: \\"{name}\\", folder: \\"/probe\\", frozen: {frozen}'
     press(alt_tab)
-    ask("guest|", title("G8", "true"))
+    comes(title("G8", "true"), "to the shell")
     # While nobody plays the states of those that were left in a hurry get to the card.
     time.sleep(0.5)
     ask("list|/open/G1/states", 'Ok("last')
     order = ["G1", "G3", "G4", "G5", "G6", "G7", "G8", "G8"]
     for n, name in enumerate([*order, None, *order[:2]]):
         press(alt_tab, "@0.1")
-        assert answered("guest|", title(name) if name else title("G8", "true")), f"{n}: not at {name or 'the shell'}"
+        comes(title(name) if name else title("G8", "true"), n)
     ask("read|/open/G1/video/red", 'Ok("2 \\"77')
     # F11 and Alt+Tab get along.
     press(F11, "@0.3")
-    ask("guest|", title("G3", "true"))
+    comes(title("G3", "true"), "F11")
     press(alt_tab)
-    ask("guest|", title("G1"))
+    comes(title("G1"), "after F11")
+    # What is still being written shall not be cut off.
+    ask("freeze|", 'Ok("done")')
+    time.sleep(3)
 
 
 def test_open():
@@ -1771,7 +1995,7 @@ CALL_CARD = ROOT / "target/test-call-card.img"
 CALL_FILE = bytes(random.Random(1).randbytes(60_000))
 
 
-def call(folder, server, qmp_path, wait, port):
+def call(folder, server, guest, qmp_path, wait, port):
     """`telnet` and `ssh` as somebody at the keyboard uses them; this computer is the other side."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     press = functools.partial(keys.press, "127.0.0.1", port=port)
@@ -1803,6 +2027,9 @@ def call(folder, server, qmp_path, wait, port):
         time.sleep(1)
         press(*typed("aB"), ENTER)
         assert heard(there, b"\r") == b"\x41\xc2\r"
+        # F1 is the BBS's, not the menu's; F10 means nothing to a C64, and doesn't let pictures in.
+        press("=3a", "=43", ENTER)
+        assert heard(there, b"\r") == b"\x85\r"
         assert wait("shell: the C64's own letters are here"), "not the letters of the card"
         time.sleep(0.5)
         screenshot(qmp_path, "qemu-call-petscii")
@@ -1817,6 +2044,15 @@ def call(folder, server, qmp_path, wait, port):
     press(*typed("clear"), ENTER, *typed("dial add 'Somebody else' ssh me@far.example; dial"), ENTER)
     time.sleep(1.5)
     screenshot(qmp_path, "qemu-call-dial")
+    # The last row of the menu shows the list, too: its first entry has the focus, and OK calls it.
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        s.settimeout(20)
+        press(*typed(f"dial remove the hub; dial remove somebody else; dial add Another telnet 10.0.2.2 {s.getsockname()[1]}; clear"), ENTER, "@2")
+        press("m", "@0.3", "u", "o", "@2")
+        screenshot(qmp_path, "qemu-call-menu")
+        press(ENTER)
+        s.accept()[0].close()
+        time.sleep(1.5)
     if shutil.which("lrzsz-sz") or shutil.which("lsz"):
         sz, rz = (shutil.which(f"lrzsz-{n}") or shutil.which(f"l{n}") for n in ("sz", "rz"))
         pathlib.Path(folder, "there.bin").write_bytes(CALL_FILE)
@@ -1863,6 +2099,17 @@ def call(folder, server, qmp_path, wait, port):
         while some := there.recv(4096):
             said += some
     assert said == b"".join(b"%d\n" % i for i in range(1, 5001)), (len(said), said[-40:])
+    if not guest:
+        return
+    # With a password, a wrong one first.
+    press(*typed(f"clear; ssh -p {guest[0]} guest@10.0.2.2"), ENTER, "@4", ENTER, "@3", *typed("wrong"), ENTER, "@4")
+    screenshot(qmp_path, "qemu-call-password")
+    press(*typed(guest[1]), ENTER, "@3", *typed(f"echo $USER > {folder}/guest; exit"), ENTER)
+    end = time.monotonic() + 10
+    while not (said := pathlib.Path(folder, "guest")).exists() or not said.read_text():
+        assert time.monotonic() < end, "not in with a password"
+        time.sleep(0.1)
+    assert said.read_text() == "guest\n", said.read_text()
 
 
 def log_of(folder, words, seconds=20):
@@ -1884,9 +2131,9 @@ def test_call():
         subprocess.run(["mmd", "-i", card, "::roms", "::roms/c64"], check=True)
         subprocess.run(["mcopy", "-i", card, f"{folder}/chargen.rom", "::roms/c64/"], check=True)
         there = sshd(folder) if shutil.which("sshd", path="/usr/sbin:/usr/bin") else contextlib.nullcontext()
-        with there as server:
-            log = run("call", "keys", "ready", functools.partial(call, folder, server), ("-drive", f"if=sd,format=raw,file={CALL_CARD}"))
-        assert "PANIC" not in log and "EXCEPTION" not in log
+        with there as server, password_sshd() as guest:
+            log = run("call", "keys", "ready", functools.partial(call, folder, server, guest), ("-drive", f"if=sd,format=raw,file={CALL_CARD}"))
+        assert "PANIC" not in log and "EXCEPTION" not in log and "receive:" not in log
         check_card(CALL_CARD)
 
 
@@ -1929,7 +2176,32 @@ def pairing(me, other, qmp_path, wait, port):
     assert other.run("ls").returncode == 255
 
 
-def elsewhere(me, other, qmp_path, wait, port):
+def onward(me, guest):
+    """From this computer to the device, and from its shell back to this computer."""
+    terminal = ssh_test.Terminal(me)
+    terminal.until(r"^/$")
+    terminal.type(f"ssh -p {guest[0]} guest@10.0.2.2\r")
+    terminal.until("isn't known yet", 20)
+    terminal.type("\r")
+    terminal.until("Password for guest@10.0.2.2", 20)
+    # The answer to a question, not the end of the connection.
+    terminal.type("\x04exit\r")
+    terminal.until("That wasn't right", 20)
+    terminal.type(guest[1] + "\r")
+    # The other shell's; the line with F9 is below what 24 rows can show.
+    terminal.until(r"[#$] ?$", 20)
+    terminal.type("echo $USER $((6 * 7))\r")
+    terminal.until("^guest 42")
+    terminal.type("exit\r")
+    # That was the other shell: this one goes on.
+    terminal.until(r"^/$")
+    terminal.type("clear; echo back\r")
+    terminal.until(r"^back\n/$")
+    terminal.type("exit\r")
+    assert terminal.ends() == 0
+
+
+def elsewhere(me, other, guest, qmp_path, wait, port):
     """After a restart the PC is still known. It works while a game goes on here, and nobody presses a key."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     for pc in (me, other):
@@ -1939,13 +2211,20 @@ def elsewhere(me, other, qmp_path, wait, port):
     assert other.run("ls").returncode == 255
     text = "".join(f"line {i}\n" for i in range(1, 2001))
     assert me.says("mkdir /home; for i in $(seq 2000); do echo line $i; done > /home/long.txt; cat /home/long.txt") == text
+    if guest:
+        onward(me, guest)
     with tempfile.TemporaryDirectory() as folder:
         ssh_test.copy(me, folder, "/home")
         small = f"{folder}/small"
         for path in ("/config.txt", "/new.txt", "/ssh/host", "/overlays/x"):
             assert me.copy(small, f"me:{path}").returncode != 0, path
         assert me.copy("me:/ssh/host", f"{folder}/key").returncode != 0, "the secret key is copied"
-    me.says("run probe")
+    # A ROM that has only just come is there, although the list of games is read again later.
+    me.says("mv /roms/c64/kernal.rom /home")
+    assert wait("ROMs read in", 2), "the list isn't read again"
+    r = me.run("run probe")
+    assert r.returncode != 0 and b"missing: roms/c64/kernal.rom (KERNAL, 8192 bytes)" in r.stdout + r.stderr, r
+    me.says("mv /home/kernal.rom /roms/c64; run probe")
     assert wait("game in 384x272"), "no game"
     terminal = ssh_test.Terminal(me)
     terminal.until(r"^/$")
@@ -1972,10 +2251,10 @@ def elsewhere(me, other, qmp_path, wait, port):
 def test_ssh():
     fill_states(SSH_CARD)
     extra = ("-drive", f"if=sd,format=raw,file={SSH_CARD}")
-    with tempfile.TemporaryDirectory() as folder:
+    with tempfile.TemporaryDirectory() as folder, password_sshd() as guest:
         me, other = ssh_test.Pc(folder, "me", 0), ssh_test.Pc(folder, "other", 0)
-        for name, does in (("ssh pair", pairing), ("ssh", elsewhere)):
-            log = run(name, "keys", "ready", functools.partial(does, me, other), extra)
+        for name, does in (("ssh pair", functools.partial(pairing, me, other)), ("ssh", functools.partial(elsewhere, me, other, guest))):
+            log = run(name, "keys", "ready", does, extra)
             assert "PANIC" not in log and "EXCEPTION" not in log, name
             check_card(SSH_CARD)
 
@@ -2039,7 +2318,7 @@ def test_key(name):
 
 
 subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "image"], cwd=ROOT, check=True)
-subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-tool", "--package", "luneo-beam-proto",
+subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-tool", "--package", "luneo-beam-mcp", "--package", "luneo-beam-proto",
                 "--bins", "--example", "send", "--target-dir", "target"], cwd=ROOT, check=True)
 subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-term", "--example", "render", "--target-dir", "target"], cwd=ROOT, check=True)
 test_key("other")
@@ -2049,7 +2328,7 @@ KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,s
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "play", "states", "menu", "broken_card", "modes")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote")}
-NEEDS |= {name: {"systems"} for name in ("open", "crashes", "systems", "viewer")}
+NEEDS |= {name: {"systems"} for name in ("open", "crashes", "systems", "viewer", "ringlet", "mcp")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]))
 for name, features in KERNELS.items():
@@ -2112,7 +2391,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_net, test_call, test_systems, test_viewer, test_game_modes, test_crashes, test_open, test_shell, test_ssh, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_net, test_call, test_systems, test_viewer, test_ringlet, test_game_modes, test_crashes, test_open, test_shell, test_ssh, test_mcp, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 # QEMU's timing suffers when more of them run than there are processors, so other checkouts wait for their turn.
 turn = open(pathlib.Path(tempfile.gettempdir()) / f"luneo-beam-qemu-{os.getuid()}.lock", "w")

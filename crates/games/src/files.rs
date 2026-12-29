@@ -212,6 +212,15 @@ impl<D: BlockDevice> Files<D> {
         Ok(())
     }
 
+    fn go_to(&mut self, slot: Slot, at: usize) -> Result<(), Error<D::Error>> {
+        let file = self.open[slot as usize].ok_or(Error::Damaged)?;
+        self.manager.file_seek_from_start(file, at as u32).map_err(|_| Error::Damaged)
+    }
+
+    fn is_open(&self, slot: Slot) -> bool {
+        self.open[slot as usize].is_some()
+    }
+
     pub(crate) fn close(&mut self, slot: Slot) {
         if let Some(file) = self.open[slot as usize].take() {
             let _ = self.manager.close_file(file);
@@ -264,8 +273,10 @@ impl Load {
             files.close(Slot::File);
             return Ok(true);
         }
-        if !self.open {
+        // Whoever writes to the card makes all others forget theirs: on from where it was.
+        if !self.open || !files.is_open(Slot::File) {
             files.open(Slot::File, self.stored)?;
+            files.go_to(Slot::File, self.got)?;
             self.open = true;
         }
         let end = (self.got + Block::LEN).min(buffer.len());

@@ -207,6 +207,75 @@ pub enum Kind {
     Writes,
 }
 
+/// Rounds of [`hard_disk_user`], and the sectors that each writes and reads.
+pub const ROUNDS: u32 = 120;
+pub const WRITES: u32 = 8;
+pub const READS: u32 = 32;
+/// Its places on the hard disk are below this.
+pub const SECTORS_USED: u32 = 0x2000;
+
+/// A disk whose program finds our hard disk controller, and then does in each round: 8 sectors full of numbers written, 32 others read and added
+/// up. The sum is in d4, the round in d5, and at the end d5 is [`ROUNDS`]. What went wrong is in d3.
+pub fn hard_disk_user() -> Vec<u8> {
+    const CARD: u32 = 0xE9_0000;
+    const REQUEST: u32 = 0x5_0000;
+    const DATA: u32 = 0x6_0000;
+    let mut c = Code::new(SECTORS + HEAD as u32);
+    c.w(&[0x7600, 0x7800, 0x7A00]); // moveq #0,d3 ; moveq #0,d4 ; moveq #0,d5
+    // Zorro II, a ROM, 64 KB; then it gets its address, the lower half first.
+    c.w(&[0x3039]); // move.w $E80000,d0
+    c.at(0xE8_0000);
+    c.w(&[0x0240, 0xF000, 0x0C40, 0xD000]); // andi.w #$F000,d0 ; cmpi.w #$D000,d0
+    c.branch(BNE, "bad");
+    c.byte(0xE8_004A, 0x90);
+    c.byte(0xE8_0048, 0xE0);
+    c.w(&[0x0C79, 0x9000]); // cmpi.w #$9000,ROM
+    c.at(CARD + 0x1000);
+    c.branch(BNE, "bad");
+
+    c.mark("round");
+    c.lea(0, DATA);
+    c.w(&[0x3E3C, (WRITES * 128 - 1) as u16]); // move.w #longs,d7
+    c.mark("fill");
+    c.w(&[0x5284, 0x20C4]); // addq.l #1,d4 ; move.l d4,(a0)+
+    c.repeat(7, "fill");
+    for (command, factor, sectors) in [(3u16, 1237u16, WRITES), (2, 3571, READS)] {
+        c.w(&[0x2005, 0xC0FC, factor]); // move.l d5,d0 ; mulu #factor,d0
+        c.w(&[0x0280, 0, (SECTORS_USED - 1) as u16, 0x7209, 0xE3A8]); // andi.l #sectors-1,d0 ; moveq #9,d1 ; lsl.l d1,d0
+        c.lea(0, REQUEST);
+        c.w(&[0x2140, 44]); // move.l d0,44(a0)
+        c.w(&[0x317C, command, 28]); // move.w #command,28(a0)
+        c.w(&[0x217C]); // move.l #length,36(a0)
+        c.at(sectors * 512);
+        c.w(&[36, 0x217C]); // move.l #DATA,40(a0)
+        c.at(DATA);
+        c.w(&[40, 0x23C8]); // move.l a0,CARD+$4000
+        c.at(CARD + 0x4000);
+        c.mark(["waits", "waits too"][(command == 2) as usize]);
+        c.w(&[0x4A79]); // tst.w CARD+$4004
+        c.at(CARD + 0x4004);
+        c.branch(0x6B00, ["waits", "waits too"][(command == 2) as usize]); // bmi
+        c.w(&[0x8628, 31]); // or.b 31(a0),d3
+    }
+    c.lea(0, DATA);
+    c.w(&[0x3E3C, (READS * 128 - 1) as u16]);
+    c.mark("sum");
+    c.w(&[0xD898]); // add.l (a0)+,d4
+    c.repeat(7, "sum");
+    c.w(&[0x3B44, 0x180, 0x5285, 0x0C85, 0, ROUNDS as u16]); // move.w d4,COLOR00(a5) ; addq.l #1,d5 ; cmpi.l #ROUNDS,d5
+    c.branch(BNE, "round");
+    c.mark("end");
+    c.branch(BRA, "end");
+    c.mark("bad");
+    c.w(&[0x7663]); // moveq #99,d3
+    c.branch(BRA, "end");
+    let code = c.bytes();
+    let mut disk = vec![0; DISK_SIZE];
+    disk[..4].copy_from_slice(b"DOS\0");
+    disk[HEAD..][..code.len()].copy_from_slice(&code);
+    disk
+}
+
 /// A disk that starts by itself.
 pub fn disk(kind: Kind) -> Vec<u8> {
     let heavy = kind == Kind::Heavy;

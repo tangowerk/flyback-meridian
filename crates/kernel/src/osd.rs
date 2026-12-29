@@ -1,5 +1,6 @@
 //! The menu on the screen: keys in, settings to the card, the pages of `luneo-beam-menu` over the picture.
 
+use crate::far::Hand;
 use crate::play::{Event, Play};
 use crate::world::{Beam, Turn};
 use crate::{audio::Audio, card::{self, Shelf}, date, display::Display, picture::Picture, println, restart, scart, time};
@@ -9,7 +10,7 @@ use core::cell::{Cell, RefCell};
 use core::fmt::Write;
 use luneo_beam_gpu::{demo, plain};
 use luneo_beam_games::Name;
-use luneo_beam_menu::{Action, Button, Facts, Menu, Running, Settings, Text, View};
+use luneo_beam_menu::{Action, Button, Facts, Menu, Running, Settings, Sign, Text, View};
 use luneo_beam_proto::{Desk, KeptNames, Mode, Remote, dither};
 use luneo_beam_usb::{Key, Look, Pad, Players, Typed};
 
@@ -46,9 +47,13 @@ pub struct Keys {
     game: Cell<bool>,
     /// The keys belong to the shell, but for a few.
     shell: Cell<bool>,
+    /// And the shell gives them to a computer it called.
+    called: Cell<bool>,
     mouse: Cell<Mouse>,
     /// Its buttons as bits: held now, and pressed since the last look.
     clicks: Cell<(u8, u8)>,
+    /// Those from afar, and whether a person goes first (far.rs).
+    pub hand: Hand,
     /// Ctrl+Alt+Del was pressed.
     reset: Cell<bool>,
     #[cfg(feature = "test-keys")]
@@ -60,7 +65,7 @@ pub struct Keys {
 impl Keys {
     pub const fn new() -> Self {
         Self {
-            waiting: Cell::new([None; WAITING]), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None), name: RefCell::new(String::new()), game: Cell::new(false), shell: Cell::new(false), mouse: Cell::new(Mouse { x: 0, y: 0, wheel: 0 }), clicks: Cell::new((0, 0)), reset: Cell::new(false),
+            waiting: Cell::new([None; WAITING]), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None), name: RefCell::new(String::new()), game: Cell::new(false), shell: Cell::new(false), called: Cell::new(false), mouse: Cell::new(Mouse { x: 0, y: 0, wheel: 0 }), clicks: Cell::new((0, 0)), hand: Hand::NONE, reset: Cell::new(false),
             #[cfg(feature = "test-keys")]
             points: Cell::new(false),
             #[cfg(feature = "test-keys")]
@@ -69,6 +74,7 @@ impl Keys {
     }
 
     pub fn push(&self, key: Key, down: bool) {
+        self.person_presses(down);
         if let Key::Button(n @ 0..8) = key {
             change(&self.clicks, |(held, clicked)| if down { (*held, *clicked) = (*held | 1 << n, *clicked | 1 << n) } else { *held &= !(1 << n) });
         }
@@ -92,7 +98,7 @@ impl Keys {
         // What the menu has seen going down it must see going up.
         let game = self.game.get() && down;
         let shell = self.shell.get() && down;
-        let Some(button) = (if game { Button::in_game(key) } else if shell { Button::in_shell(key) } else { Button::from_key(key) }) else {
+        let Some(button) = (if game { Button::in_game(key) } else if shell { Button::in_shell(key, self.called.get()) } else { Button::from_key(key) }) else {
             if down && !game && !matches!(key, Key::Keyboard(_)) {
                 println!("no use for the key {key}");
             }
@@ -110,6 +116,7 @@ impl Keys {
     }
 
     pub fn move_mouse(&self, x: i8, y: i8, wheel: i8) {
+        self.person_moves(x, y, wheel);
         change(&self.mouse, |m| *m = Mouse { x: m.x.saturating_add(x.into()), y: m.y.saturating_add(y.into()), wheel: m.wheel.saturating_add(wheel.into()) });
     }
 
@@ -122,8 +129,9 @@ impl Keys {
         change(&self.clicks, |(held, clicked)| (*held, core::mem::take(clicked)))
     }
 
-    pub fn give_to_shell(&self, shell: bool) {
+    pub fn give_to_shell(&self, shell: bool, called: bool) {
         self.shell.set(shell);
+        self.called.set(called);
     }
 
     fn take(&self) -> [Option<(Button, bool)>; WAITING] {
@@ -143,7 +151,7 @@ impl Keys {
 
     /// What controller 0 or 1 is doing, with every button pressed since the last call. None: not plugged in. Only one may ask.
     pub fn pad(&self, player: usize) -> Option<Look> {
-        change(&self.players, |players| players.look(player))
+        self.hand.pad(player, change(&self.players, |players| players.look(player)))
     }
 
     /// A number for a new controller, if there is one left.
@@ -152,10 +160,12 @@ impl Keys {
     }
 
     pub fn update_pad(&self, player: usize, pad: Pad) {
+        self.person_plays(player, &pad);
         change(&self.players, |players| players.update(player, pad, |key, down| self.push(key, down)));
     }
 
     pub fn unplug_pad(&self, player: usize) {
+        self.person_plays(player, &Pad::default());
         change(&self.players, |players| players.unplug(player, |key, down| self.push(key, down)));
     }
 
@@ -175,7 +185,7 @@ impl Keys {
     }
 }
 
-fn change<T: Copy, R>(cell: &Cell<T>, f: impl FnOnce(&mut T) -> R) -> R {
+pub fn change<T: Copy, R>(cell: &Cell<T>, f: impl FnOnce(&mut T) -> R) -> R {
     let mut value = cell.get();
     let result = f(&mut value);
     cell.set(value);
@@ -218,6 +228,8 @@ pub struct Osd {
     /// The page on the screen, if any.
     shown: Option<usize>,
     refresh: u64,
+    /// There is nothing but this sign of somebody's control: it needs no new page.
+    signed: Option<Sign>,
     /// The mode before the one on trial.
     before: Option<Mode>,
     /// When somebody last sent sound.
@@ -235,6 +247,8 @@ pub struct Osd {
     later: Option<Action>,
     /// What a remote or a controller has for the shell.
     for_shell: Vec<(Button, bool)>,
+    /// The shell has to show whom one can call.
+    dial: bool,
     /// The pages were given up: a new mode, or the signal began anew.
     replaced: bool,
     pub beam: Beam,
@@ -248,7 +262,7 @@ impl Osd {
         display.set_places(settings);
         let tv = scart::present() || !display.has_hardware();
         Self {
-            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: None, later: None, for_shell: Vec::new(), replaced: false, beam: Beam::default(),
+            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: None, later: None, for_shell: Vec::new(), dial: false, replaced: false, beam: Beam::default(),
             #[cfg(feature = "test-keys")]
             test: Default::default(),
             #[cfg(feature = "test-keys")]
@@ -266,12 +280,29 @@ impl Osd {
         (self.menu.settings.large, self.menu.settings.us)
     }
 
+    /// Who controls this device from afar, for the TV set, and whether they have to wait for a person here.
+    pub fn sign(&mut self, name: Option<&str>, waits: bool) {
+        if self.menu.sign.as_ref().map(|s| (&s.name[..], s.waits)) != name.map(|n| (n, waits)) {
+            self.menu.sign = name.map(|n| Sign { name: n.to_string(), waits });
+            self.refresh = 0;
+        }
+    }
+
     pub fn take_replaced(&mut self) -> bool {
         core::mem::take(&mut self.replaced)
     }
 
     pub fn take_buttons(&mut self) -> Vec<(Button, bool)> {
         core::mem::take(&mut self.for_shell)
+    }
+
+    pub fn take_dial(&mut self) -> bool {
+        core::mem::take(&mut self.dial)
+    }
+
+    /// A line over the picture, for a moment.
+    pub fn tell(&mut self, message: core::fmt::Arguments) {
+        self.menu.tell(message, time::micros());
     }
 
     /// While the menu is open a mode chosen in it stays, whatever the sender asks for.
@@ -472,6 +503,11 @@ impl Osd {
             Action::LoadState(_) => self.later = Some(action),
             Action::EndGame => self.play.end(),
             Action::ToShell => self.play.freeze(),
+            Action::Dial => {
+                self.play.freeze();
+                self.beam.receive(false);
+                self.dial = true;
+            }
             Action::SwapPorts => self.play.swap_ports(),
             Action::InsertDisk { drive, disk } => _ = self.play.insert(drive.into(), disk.map(usize::from)),
             Action::SetOption { option, value } => _ = self.play.set_option(option.into(), value.into()),
@@ -565,6 +601,11 @@ impl Osd {
         let now = time::micros();
         if self.drawing.is_none() && display.overlay_is_shown() && (now >= self.refresh || self.menu.moves()) {
             self.refresh = now + REFRESH_US;
+            let sign = self.menu.only_sign().cloned();
+            if self.shown.is_some() && sign.is_some() && sign == self.signed {
+                return;
+            }
+            self.signed = sign;
             // On the screen from the next vsync on, and in its middle half a frame later.
             let view = self.menu.view(size, now + facts.mode.period_ns() * 3 / 2000, display.count(), facts);
             if view.is_empty() {
