@@ -1356,6 +1356,13 @@ def shell(again, qmp_path, wait, port):
     look("leave")
     press(*typed("d"))
     time.sleep(0.5)
+    # The mouse, from the middle of the screen to the right with its button held; a letter takes the place of what is marked.
+    line("edit /home/maus.txt", 1)
+    press("~2,0", "~0,0,1", *["~8,0,1"] * 8, "~0,0", "~0,60", "=32", CTRL_S)
+    time.sleep(1.5)
+    look("marked")
+    press(ESCAPE)
+    time.sleep(0.5)
     line("volume 40")
     line("fn twice(n) { echo $((n * 2)); }")
     line("for n in 3 4; do twice $n; done > /home/zahlen.txt")
@@ -1391,6 +1398,11 @@ def shell(again, qmp_path, wait, port):
 
 def test_shell():
     fill_states(SHELL_CARD)
+    row = "abcdefghijklmnopqrstuvwxyz0123456789" * 2
+    with tempfile.TemporaryDirectory() as tmp:
+        (mouse := pathlib.Path(tmp, "maus.txt")).write_text(f"{row}\n" * 40)
+        subprocess.run(["mmd", "-i", f"{SHELL_CARD}@@1048576", "::home"], check=True)
+        subprocess.run(["mcopy", "-i", f"{SHELL_CARD}@@1048576", mouse, "::home/maus.txt"], check=True)
     extra = ("-drive", f"if=sd,format=raw,file={SHELL_CARD}")
     for name, again in (("shell", False), ("shell again", True)):
         log = run(name, "keys", "ready", functools.partial(shell, again), extra)
@@ -1398,6 +1410,11 @@ def test_shell():
         check_card(SHELL_CARD)
     text = subprocess.run(["mtype", "-i", f"{SHELL_CARD}@@1048576", "::home/gruss.txt"], check=True, stdout=subprocess.PIPE, text=True).stdout
     assert text.strip() == "Hallo Welt", text
+    text = subprocess.run(["mtype", "-i", f"{SHELL_CARD}@@1048576", "::home/maus.txt"], check=True, stdout=subprocess.PIPE, text=True).stdout
+    marked = [line.split("#") for line in text.split() if line != row]
+    assert len(text.split()) == 40 and len(marked) == 1 and len(marked[0]) == 2, marked
+    before, after = marked[0]
+    assert row.startswith(before) and row.endswith(after) and 3 <= len(row) - len(before + after) <= 10, marked
     text = subprocess.run(["mtype", "-i", f"{SHELL_CARD}@@1048576", "::home/neu.sh"], check=True, stdout=subprocess.PIPE, text=True).stdout
     assert text == "if test 1\n  echo Hallo\n  fi", text
     for name, said in (("zahlen.txt", "6\n8\n"), ("ende.txt", "3000 6 8\n"), ("danach.txt", "zurueck\n")):
