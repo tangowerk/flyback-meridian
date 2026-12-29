@@ -598,6 +598,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-pc486"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "miniz_oxide",
+]
+
+[[package]]
 name = "luneo-beam-pictures"
 version = "0.1.0"
 

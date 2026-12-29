@@ -1,0 +1,352 @@
+//! An Intel 486 for the PC: real, protected and virtual 8086 mode, paging, tasks. Plain computation: no clock, no files; the same input always
+//! gives the same.
+//!
+//! Instructions are decoded once, in blocks up to the next jump ([`blocks`]), and each one goes straight on to the next. What a block is
+//! depends only on where it begins, never on what was decoded before: interrupts come between blocks, so a machine that goes on from a
+//! state does the same as the one it was taken from. Time is the number of instructions ([`Cpu::count`]).
+//!
+//! The processor knows the rest of the PC as a [`Bus`], and all memory as one piece, [`Cpu::mem`].
+#![no_std]
+#![deny(unsafe_code)]
+
+extern crate alloc;
+
+mod alu;
+mod blocks;
+mod decode;
+pub mod flags;
+pub mod float;
+mod fpu;
+mod memory;
+mod ops;
+mod segments;
+mod strings;
+mod system;
+mod tasks;
+
+use alloc::{vec, vec::Vec};
+
+pub use memory::Map;
+pub use segments::{CS, DS, ES, FS, GS, SS, Segment};
+
+use blocks::Blocks;
+use memory::Entry;
+
+/// What is around the processor.
+pub trait Bus: Sized {
+    /// What is at this page (4 KB) of the physical addresses. After a change: [`Cpu::remap`].
+    fn map(&self, page: u32) -> Map;
+    /// Memory that isn't plain, `size` 0 to 2 for 1, 2 or 4 bytes, never over the end of a page.
+    fn read(&mut self, mem: &mut [u8], at: u32, size: u8, now: u64) -> u32;
+    fn write(&mut self, mem: &mut [u8], at: u32, size: u8, value: u32, now: u64);
+    fn input(&mut self, port: u16, size: u8, now: u64) -> u32;
+    /// The processor comes back from [`Cpu::run`] after it: the times of all devices may be others now.
+    fn output(&mut self, port: u16, size: u8, value: u32, now: u64);
+    /// The number of the interrupt that is asked for by [`Cpu::intr`].
+    fn acknowledge(&mut self) -> u8;
+}
+
+/// `None`: the instruction isn't done, or it is and the block ends here. `Cpu::fault` says which.
+type Done = Option<()>;
+
+/// An exception.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Fault {
+    vector: u8,
+    code: Option<u16>,
+}
+
+/// EAX, ECX, EDX, EBX, ESP, EBP, ESI, EDI.
+pub const ESP: usize = 4;
+
+#[derive(Clone)]
+pub struct Cpu<B: Bus> {
+    /// The eight registers; number 8 is always 0, for addresses without a base or index.
+    pub r: [u32; 16],
+    /// Of the block that runs.
+    pub eip: u32,
+    flags: flags::Flags,
+    pub(crate) seg: [Segment; 8],
+    /// Which part of ESP counts.
+    stack: u32,
+    /// Where the entries of the current privilege begin.
+    user: usize,
+    cpl: u8,
+    tlb: [Entry; memory::ENTRIES],
+    /// Instructions so far. The only clock.
+    pub count: u64,
+    until: u64,
+    /// The line of the interrupt controller.
+    pub intr: bool,
+    /// No interrupt before the next instruction is done: after STI and a load of SS.
+    shadow: bool,
+    pub halted: bool,
+    /// It has given up after three faults in a row: the PC resets then.
+    pub shut_down: bool,
+    /// The bus was written to: whoever runs the processor wants to know.
+    away: bool,
+    fault: Option<Fault>,
+    /// How far the end of the instruction that ended a block early is behind its beginning.
+    back: u32,
+    /// A task was changed: a fault from then on belongs to the new one, which hasn't begun.
+    switched: bool,
+    pub cr0: u32,
+    pub cr2: u32,
+    pub cr3: u32,
+    pub dr: [u32; 8],
+    tr: [u32; 8],
+    gdt: (u32, u32),
+    idt: (u32, u32),
+    ldt: Segment,
+    task: Segment,
+    /// Of 32 bits.
+    task_is_wide: bool,
+    a20: u32,
+    pub fpu: fpu::Fpu,
+    /// The coprocessor asks for an interrupt (13 of a PC): whoever answers it takes this back.
+    pub fpu_error: bool,
+    pub(crate) blocks: Blocks<B>,
+    /// All memory that the [`Map`] of the bus points into: RAM, ROM, that of the graphics card.
+    pub mem: Vec<u8>,
+    pub bus: B,
+}
+
+pub const PE: u32 = 1;
+const MP: u32 = 2;
+const EM: u32 = 4;
+const TS: u32 = 8;
+const NE: u32 = 0x20;
+const WP: u32 = 1 << 16;
+pub const PG: u32 = 1 << 31;
+
+impl<B: Bus> Cpu<B> {
+    /// Switched on. `mem` is as it will stay.
+    pub fn new(bus: B, mem: Vec<u8>) -> Self {
+        let pages = mem.len() >> 12;
+        let mut cpu = Self {
+            r: [0; 16],
+            eip: 0,
+            flags: Default::default(),
+            seg: [Segment::default(); 8],
+            stack: 0xFFFF,
+            user: 0,
+            cpl: 0,
+            tlb: [Entry::NONE; memory::ENTRIES],
+            count: 0,
+            until: 0,
+            intr: false,
+            shadow: false,
+            halted: false,
+            shut_down: false,
+            away: false,
+            fault: None,
+            back: 0,
+            switched: false,
+            cr0: 0,
+            cr2: 0,
+            cr3: 0,
+            dr: [0; 8],
+            tr: [0; 8],
+            gdt: (0, 0xFFFF),
+            idt: (0, 0x3FF),
+            ldt: Segment::default(),
+            task: Segment::default(),
+            task_is_wide: true,
+            a20: !0,
+            fpu: Default::default(),
+            fpu_error: false,
+            blocks: Blocks::new(pages),
+            mem,
+            bus,
+        };
+        cpu.reset();
+        cpu
+    }
+
+    /// The line or the keyboard's reset: memory stays.
+    pub fn reset(&mut self) {
+        self.r = [0; 16];
+        // A 486 DX2.
+        self.r[2] = 0x432;
+        self.eip = 0xFFF0;
+        self.flags.set(0);
+        self.seg = [Segment::real(0); 8];
+        self.seg[CS] = Segment { base: 0xFFFF_0000, ..Segment::real(0xF000) };
+        (self.stack, self.user, self.cpl) = (0xFFFF, 0, 0);
+        (self.intr, self.shadow, self.halted, self.shut_down, self.away, self.fault) = (false, false, false, false, false, None);
+        // Caches off, extension type.
+        (self.cr0, self.cr2, self.cr3) = (0x6000_0010, 0, 0);
+        (self.dr, self.tr) = ([0, 0, 0, 0, 0, 0, 0xFFFF_0FF0, 0], [0; 8]);
+        (self.gdt, self.idt) = ((0, 0xFFFF), (0, 0x3FF));
+        (self.ldt, self.task) = (Segment::default(), Segment::default());
+        (self.fpu, self.fpu_error) = (Default::default(), false);
+        self.blocks.clear();
+        self.remap();
+    }
+
+    /// The bus has other memory at some page than before.
+    pub fn remap(&mut self) {
+        self.tlb = [Entry::NONE; memory::ENTRIES];
+        self.blocks.unlink();
+    }
+
+    pub fn set_a20(&mut self, on: bool) {
+        let mask = if on { !0 } else { !(1 << 20) };
+        if self.a20 != mask {
+            self.a20 = mask;
+            self.remap();
+        }
+    }
+
+    pub fn eflags(&self) -> u32 {
+        self.flags.get()
+    }
+
+    pub fn set_eflags(&mut self, value: u32) {
+        self.flags.set(value);
+    }
+
+    pub fn selector(&self, segment: usize) -> u16 {
+        self.seg[segment & 7].selector
+    }
+
+    /// Goes to an address of real mode, as a boot loader is started.
+    pub fn set_real(&mut self, segment: usize, selector: u16) {
+        self.seg[segment & 7] = Segment::real(selector);
+    }
+
+    /// Runs until `count` is at least `until`, or something was written to a port. Interrupts are looked for before every block.
+    pub fn run(&mut self, until: u64) {
+        (self.until, self.away) = (until, false);
+        while !self.shut_down && !self.away {
+            if self.intr && !self.shadow && self.flags.interrupts() {
+                self.halted = false;
+                let vector = self.bus.acknowledge();
+                self.intr = false;
+                self.interrupt(vector, None, false);
+                continue;
+            }
+            if self.count >= until {
+                return;
+            }
+            if self.halted {
+                self.count = until;
+                return;
+            }
+            self.go();
+        }
+    }
+
+    /// From block to block, until something has to be looked at.
+    fn go(&mut self) {
+        let single = self.shadow || self.flags.trap();
+        self.shadow = false;
+        let trap = self.flags.trap();
+        let Some(mut at) = self.find(single) else { return self.trouble() };
+        loop {
+            if self.run_block(at).is_none() {
+                if self.fault.is_some() {
+                    return self.trouble();
+                }
+                if trap && !self.away {
+                    self.debug_trap();
+                }
+                return;
+            }
+            if single {
+                if trap {
+                    self.debug_trap();
+                }
+                return;
+            }
+            if self.count >= self.until || self.intr {
+                return;
+            }
+            let linear = self.seg[CS].base.wrapping_add(self.eip);
+            at = match self.blocks.linked(at, linear) {
+                Some(next) => next,
+                None => match self.find(false) {
+                    Some(next) => {
+                        self.blocks.link(at, linear, next);
+                        next
+                    }
+                    None => return self.trouble(),
+                },
+            };
+        }
+    }
+
+    fn debug_trap(&mut self) {
+        self.dr[6] |= 1 << 14;
+        self.interrupt(1, None, false);
+    }
+
+    /// Something couldn't be done: its exception, and if that isn't possible either the next worse one.
+    #[cold]
+    fn trouble(&mut self) {
+        self.eip = self.eip.wrapping_add(self.back);
+        self.back = 0;
+        if let Some(fault) = self.fault.take() {
+            self.raise(fault);
+        }
+    }
+
+    fn raise(&mut self, fault: Fault) {
+        // Both of a kind that can't follow each other: divide, 10 to 13, page.
+        let heavy = |v: u8| matches!(v, 0 | 10..=13);
+        if self.deliver(fault.vector, fault.code, false).is_some() {
+            return;
+        }
+        let Some(next) = self.fault.take() else { return };
+        let double = heavy(fault.vector) && heavy(next.vector) || fault.vector == 14 && (heavy(next.vector) || next.vector == 14);
+        if fault.vector == 8 {
+            self.shut_down = true;
+        } else if double {
+            self.raise(Fault { vector: 8, code: Some(0) });
+        } else {
+            self.raise(next);
+        }
+    }
+
+    fn interrupt(&mut self, vector: u8, code: Option<u16>, soft: bool) {
+        self.back = 0;
+        if self.deliver(vector, code, soft).is_none() {
+            self.trouble();
+        }
+    }
+
+    /// An exception of the instruction that runs.
+    #[cold]
+    #[inline(never)]
+    fn fail<T>(&mut self, vector: u8, code: Option<u16>) -> Option<T> {
+        self.fault = Some(Fault { vector, code });
+        None
+    }
+
+    /// General protection.
+    fn gp<T>(&mut self, code: u16) -> Option<T> {
+        self.fail(13, Some(code))
+    }
+
+    fn undefined<T>(&mut self) -> Option<T> {
+        self.fail(6, None)
+    }
+
+    fn protected(&self) -> bool {
+        self.cr0 & PE != 0
+    }
+
+    fn virtual_8086(&self) -> bool {
+        self.flags.vm()
+    }
+
+    /// Protected mode with descriptors.
+    fn descriptors(&self) -> bool {
+        self.protected() && !self.virtual_8086()
+    }
+}
+
+/// Some memory of plain bytes.
+pub fn memory(size: usize) -> Vec<u8> {
+    vec![0; size]
+}
