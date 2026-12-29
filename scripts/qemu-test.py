@@ -1347,6 +1347,63 @@ def test_systems():
         check_card(SYSTEMS_CARD)
 
 
+VIEWER_CARD = ROOT / "target/test-viewer-card.img"
+
+
+def bitmap(width, height, colour):
+    """A BMP of one colour with a white frame."""
+    line = lambda y: b"".join(b"\xFF" * 3 if min(x, y, width - 1 - x, height - 1 - y) < 7 else bytes(colour[::-1]) for x in range(width)) + bytes(-width * 3 % 4)
+    return b"BM" + struct.pack("<13I", 0, 0, 54, 40, width, height, 24 << 16 | 1, *[0] * 6) + b"".join(map(line, range(height)))
+
+
+def viewer(qmp_path, wait, port):
+    """Pictures of a folder that isn't one of games: the next one, modes, a slide show, and the end."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    _, ask = asker(wait, port)
+
+    def until(what, want, colour):
+        end = time.monotonic() + 30
+        while True:
+            screenshot(qmp_path, "qemu-viewer")
+            _, size, _, data = (ROOT / "target/qemu-viewer.ppm").read_bytes().split(b"\n", 3)
+            width, height = map(int, size.split())
+            middle = data[(height // 2 * width + width // 2) * 3:][:3]
+            if (width, height) == want and all(abs(a - b) <= 16 for a, b in zip(middle, colour)):
+                return
+            assert time.monotonic() < end, f"{what}: {width}x{height}, {middle.hex()}"
+            time.sleep(0.2)
+
+    ask("start|/pictures/a.bmp", 'Ok("done")')
+    until("a large one", (720, 576), (0xC0, 0, 0))
+    ask("read|/viewer/width", 'Ok("4 \\"1200')
+    press("=4f")
+    until("a small one", (320, 240), (0, 0xC0, 0))
+    press("=4f")
+    until("the third", (720, 576), (0, 0, 0xC0))
+    # The slide show keeps the mode.
+    ask("write|/viewer/slideshow|0|2", 'Ok("done")')
+    until("on its own", (720, 576), (0xC0, 0, 0))
+    until("and on", (720, 576), (0, 0xC0, 0))
+    ask("write|/viewer/slideshow|0|0", 'Ok("done")')
+    ask("guest|", 'Ok("Some(Guest { title: \\"a\\"')
+    press("=29")
+    ask("guest|", 'Ok("None")')
+
+
+def test_viewer():
+    make_card(VIEWER_CARD)
+    with tempfile.TemporaryDirectory() as tmp:
+        (folder := pathlib.Path(tmp, "pictures")).mkdir()
+        for name, picture in {"c.bmp": (1000, 700, (0, 0, 0xC0)), "B.bmp": (320, 200, (0, 0xC0, 0)), "a.bmp": (1200, 900, (0xC0, 0, 0))}.items():
+            (folder / name).write_bytes(bitmap(*picture))
+        (folder / "notes.txt").write_text("no picture")
+        subprocess.run(["mcopy", "-s", "-i", f"{VIEWER_CARD}@@1048576", folder, "::"], check=True)
+    log = run("viewer", "systems", "ready", viewer, ("-drive", f"if=sd,format=raw,file={VIEWER_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log
+    check_card(VIEWER_CARD)
+
+
 MODES_CARD = ROOT / "target/test-modes-card.img"
 
 
@@ -1992,7 +2049,7 @@ KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,s
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "play", "states", "menu", "broken_card", "modes")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote")}
-NEEDS |= {name: {"systems"} for name in ("open", "crashes", "systems")}
+NEEDS |= {name: {"systems"} for name in ("open", "crashes", "systems", "viewer")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]))
 for name, features in KERNELS.items():
@@ -2055,7 +2112,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_net, test_call, test_systems, test_game_modes, test_crashes, test_open, test_shell, test_ssh, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_net, test_call, test_systems, test_viewer, test_game_modes, test_crashes, test_open, test_shell, test_ssh, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 # QEMU's timing suffers when more of them run than there are processors, so other checkouts wait for their turn.
 turn = open(pathlib.Path(tempfile.gettempdir()) / f"luneo-beam-qemu-{os.getuid()}.lock", "w")

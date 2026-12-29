@@ -128,6 +128,13 @@ partition table (not exFAT, which cards over 32 GB come with, and not GPT), and 
 If `receive` says that the PC or this device needs an update, luneo and luneo-beam speak different versions of the
 [protocol](docs/protocol.md): bring the one it names up to date.
 
+### Pictures
+
+`run /photos/tree.jpg` (any folder on the card) shows a picture: JPEG with its turn from the camera, PNG, GIF (the first one), BMP and the Amiga's IFF with HAM and half-bright, up to 12 MB.
+Photos come in 576i50 with less flicker, screens of old machines in the mode that has whole lines and pixels for them. Left and right go through the folder, up goes nearer, and then the
+arrows move and OK goes nearer still. OK starts and ends a slide show, up and down change its seconds. F: whole, full screen, dot by dot. M: another mode. I: name and size. Backspace goes back by one
+step, Escape ends. In the shell `/viewer` has the same as files, `slideshow` and `zoom` for example.
+
 ### Updates
 
 ```sh
@@ -180,6 +187,7 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/usb`, `crates/update` | key reports, signed updates |
 | `crates/tool` | `beam-update` |
 | `crates/emu` | the emulators behind one interface; how to add one is in its `lib.rs` |
+| `crates/pictures` | decoders for JPEG, PNG, GIF, BMP and IFF, a step at a time, and scaling for the screen |
 | `crates/a500` | the Amiga 500: 68000, chips and drives on one bus, clock by clock |
 | `crates/badline-core` | the C64 of [badline](https://github.com/tangowerk/badline) without the standard library, made by `scripts/sync-badline.sh` |
 | `crates/emu-check` | what every system has to do, and scenarios that must give the same as with the original badline (`scripts/badline-hashes.sh`) |
