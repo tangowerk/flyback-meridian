@@ -4,8 +4,9 @@
  of its own with a shell
  and a script language
 *Write texts with edit
-*C64 games from the card,
- for keyboard and gamepad
+*C64 and Amiga 500 games
+ from the card, for keys,
+ mouse and gamepad
 *Nine places to save a game
  and one step of undo
 *SSH and SFTP from a PC,

@@ -24,7 +24,7 @@ and emulators, and nothing underneath. It is made for one person, one screen and
 
 **Status: early (0.1).** It runs daily with one Raspberry Pi 4, one Pi2SCART HAT and one TV set. Today it needs a sender: that is
 [luneo](https://github.com/tangowerk/luneo), a desktop for Arch Linux, for which the TV set is one more monitor and a screen for
-retro games. The first emulator on the Pi itself is a C64; more are the plan.
+retro games. The emulators on the Pi itself are a C64 and an Amiga 500; more are the plan.
 
 ## What you need
 
@@ -100,7 +100,7 @@ files with ZMODEM, YMODEM, XMODEM or Punter, and hangs up; a file sent with ZMOD
 
 ### Games
 
-Copy them to the SD card in a PC, into `games/c64` (D64, PRG, CRT; folders in it are fine). System ROMs belong into `roms/c64`; none are included. *Games* in the
+Copy them to the SD card in a PC, into `games/c64` (D64, PRG, CRT; folders in it are fine) or `games/amiga` (ADF). System ROMs belong into `roms/c64` and `roms/amiga` (Kickstart 1.3, for example as `kick13.rom`); none are included. *Games* in the
 menu shows the list, `run name` in the shell starts one without it. It holds up to 32768 files in 1024 folders and says so if something was left out.
 While a game runs, the arrows with the right control key, the keypad, a remote's arrows with OK and a controller are the joystick, and a keyboard is the C64's
 (Escape: RUN/STOP, page up: RESTORE). F11 or Back on a remote freeze the game and go to the shell, F11 goes on. The menu key, F12 or Guide on a
@@ -180,6 +180,7 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/usb`, `crates/update` | key reports, signed updates |
 | `crates/tool` | `beam-update` |
 | `crates/emu` | the emulators behind one interface; how to add one is in its `lib.rs` |
+| `crates/a500` | the Amiga 500: 68000, chips and drives on one bus, clock by clock |
 | `crates/badline-core` | the C64 of [badline](https://github.com/tangowerk/badline) without the standard library, made by `scripts/sync-badline.sh` |
 | `crates/emu-check` | what every system has to do, and scenarios that must give the same as with the original badline (`scripts/badline-hashes.sh`) |
 
