@@ -50,6 +50,8 @@ pub struct Front {
     over: bool,
     /// The mouse is moved from afar, where a push into the corner is how a program finds out where the pointer is.
     afar: bool,
+    #[cfg(feature = "test-keys")]
+    trial: crate::pull::Trial,
     /// Held on the screen of another computer.
     there: Option<MouseButton>,
     pub remote: Remote,
@@ -62,7 +64,10 @@ impl Front {
         let mut shell = Shell::new(Layout::German, "/");
         shell.wait();
         Self {
-            shell, post: Post::default(), hurry: false, home: Home::new(display.mode(), false), letters: OwnLetters::default(), awake: false, started: false, intro: false, receiving: osd.beam.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None, marks: None, tip: None, pace: Pace::default(), push: Push::default(), over: false, afar: false, there: None,
+            shell, post: Post::default(), hurry: false, home: Home::new(display.mode(), false), letters: OwnLetters::default(), awake: false, started: false, intro: false, receiving: osd.beam.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None, marks: None, tip: None, pace: Pace::default(), push: Push::default(), over: false, afar: false,
+            #[cfg(feature = "test-keys")]
+            trial: Default::default(),
+            there: None,
             remote: Remote::default(), longest: 0, logged: time::micros(),
         }
     }
@@ -152,6 +157,12 @@ impl Front {
         self.shown = shown;
         let has_bar = self.shell.is_bar_here();
         osd.show_bar(has_bar, (has_bar && !free).then_some(&self.shell.transcript().bar), now);
+        #[cfg(feature = "test-keys")]
+        let mode = display.mode();
+        #[cfg(feature = "test-keys")]
+        if self.trial.poll(keys.pull.take(), || self.home.anew(mode), self.shell.transcript(), display, picture) {
+            self.home.gone();
+        }
         let scene = match () {
             _ if picture.playing => Scene::Game,
             _ if shown => Scene::Shell,

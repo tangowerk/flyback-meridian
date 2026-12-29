@@ -232,6 +232,12 @@ pub fn log_colours() {
     println!("colours {:?} of 1000, list {list:x?}", on.map(|c| c as u64 * 1000 / n as u64));
 }
 
+/// Whether the highest bit of red is on at the pins.
+#[cfg(feature = "test-keys")]
+pub fn is_red() -> bool {
+    read(GPIO + 0x34) >> 21 & 1 != 0
+}
+
 /// Follows red at the pins, one look per turn of the main loop: in a standing picture every two fields have as much of it.
 #[cfg(feature = "test-keys")]
 pub struct Watch {

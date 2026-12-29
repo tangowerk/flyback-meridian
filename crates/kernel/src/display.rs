@@ -13,6 +13,9 @@ use luneo_beam_proto::{Mode, Place, Signal};
 
 const HVS: usize = PERIPHERALS + 0x40_0000;
 const LISTS: usize = HVS + 0x20;
+#[cfg(feature = "test-keys")]
+/// The one that each channel is at: another takes over with the next picture or field.
+const LISTS_NOW: usize = HVS + 0x30;
 const CHANNELS: usize = HVS + 0x40;
 const LIST_MEMORY: usize = HVS + 0x4000;
 /// Of a plane without scaling in a display list.
@@ -26,6 +29,15 @@ const END: u32 = 0x8000_0000;
 const OVERLAY: usize = 0x1200_0000;
 const OVERLAY_PAGE: usize = 4 << 20;
 const TRANSPARENT: usize = OVERLAY + 2 * OVERLAY_PAGE;
+#[cfg(feature = "test-keys")]
+/// What is behind a picture that was pulled down.
+const STILL: usize = OVERLAY + 3 * OVERLAY_PAGE;
+#[cfg(feature = "test-keys")]
+/// Lists of our own signal take turns: only the pointers in one that is on the screen may change.
+const OWN_LISTS: [u32; 3] = [scart::LIST_AT, scart::LIST_AT + 0x40, scart::LIST_AT + 0x80];
+#[cfg(feature = "test-keys")]
+/// So many lines of a picture that was pulled down stay on the screen.
+const LEAST: usize = 32;
 
 /// Registers of a pixel valve: back porch and sync, front porch and visible part; pixels in pairs.
 const HORIZONTAL: usize = 0x0C;
@@ -70,6 +82,8 @@ struct Hardware {
     channel: usize,
     /// The list has the plane over the picture.
     has_overlay: bool,
+    /// The picture begins so many lines further down.
+    pulled: usize,
 }
 
 pub struct Display {
@@ -257,6 +271,38 @@ impl Display {
         self.change = self.change.wrapping_add(1);
         self.overlay = page;
         self.overlay_from = self.seq.wrapping_add(1);
+    }
+
+    #[cfg(feature = "test-keys")]
+    /// Moves the picture and what lies over it so many lines down, from the next vsync on; behind it the still comes out. The lines go: how many it
+    /// is now. Only with a signal of our own.
+    pub fn pull(&mut self, lines: usize) -> Option<usize> {
+        // An interlaced picture goes down by even lines, or its fields change places.
+        let lines = lines.min(self.fb.height.saturating_sub(LEAST)) & !(self.mode.timing().interlaced as usize);
+        let hardware = self.hardware.as_mut().filter(|_| self.mode.is_scart())?;
+        if hardware.pulled != lines {
+            let overlay = self.overlay.map(|p| OVERLAY + p * OVERLAY_PAGE);
+            if !hardware.arrange(&self.fb, self.presented, overlay, lines) {
+                return Some(hardware.pulled);
+            }
+            self.tick();
+            self.change = self.change.wrapping_add(1);
+        }
+        Some(lines)
+    }
+
+    #[cfg(feature = "test-keys")]
+    /// A line of the still behind the picture. What is drawn there is seen after `show_still`.
+    pub fn still_line(&mut self, y: usize) -> &mut [u32] {
+        let width = self.fb.width;
+        assert!(y < self.fb.height && width * self.fb.height * 4 <= OVERLAY_PAGE);
+        // SAFETY: inside the page, which only this function hands out, one line at a time.
+        unsafe { core::slice::from_raw_parts_mut((STILL + y * width * 4) as *mut u32, width) }
+    }
+
+    #[cfg(feature = "test-keys")]
+    pub fn show_still(&self) {
+        mmu::clean(STILL, self.fb.width * self.fb.height * 4);
     }
 
     /// If the mode only differs in the place of the picture: moves it and goes on.
@@ -523,7 +569,7 @@ impl Hardware {
         let (pointer, channel) = find()?;
         // The status only shows enabled interrupts. None reach the CPU: they are masked there.
         write(pixel_valve + INTERRUPT_ENABLE, FRONT_PORCH);
-        let found = Self { pixel_valve, pointer, channel, has_overlay: false };
+        let found = Self { pixel_valve, pointer, channel, has_overlay: false, pulled: 0 };
         // Still there after a vsync: not the list of the mode before.
         (found.wait() && find() == Some((pointer, channel))).then_some(found)
     }
@@ -536,12 +582,37 @@ impl Hardware {
         }
     }
 
+    #[cfg(feature = "test-keys")]
+    /// A new list of our own: the still down to `lines`, the picture below it, and what lies over that. False: none is free yet.
+    fn arrange(&mut self, fb: &Framebuffer, page: usize, overlay: Option<usize>, lines: usize) -> bool {
+        let taken = [LISTS_NOW, LISTS].map(|r| read(r + self.channel * 4) & 0xFFF);
+        let Some(list) = OWN_LISTS.into_iter().find(|l| !taken.contains(l)) else { return false };
+        let below = fb.height - lines;
+        // Format and size, position, alpha, source size, status, address, status, pitch: as in scart.rs.
+        let plane = |y: usize, height: usize, alpha: u32, address: usize, pitch: usize| -> [u32; PLANE] {
+            [scart::PLANE_FORMAT, (y as u32) << 16, alpha, (height as u32) << 16 | fb.width as u32, 0, address as u32 | BUS, 0, pitch as u32]
+        };
+        const OPAQUE: u32 = 0x4000_FFF0;
+        let planes = [
+            (lines > 0).then(|| plane(0, lines, OPAQUE, STILL, fb.width * 4)),
+            Some(plane(lines, below, OPAQUE, fb.page_address(page), fb.pitch)),
+            self.has_overlay.then(|| plane(lines, below, 0xFFF0, overlay.unwrap_or(TRANSPARENT), fb.width * 4)),
+        ];
+        let start = LIST_MEMORY + list as usize * 4;
+        let words = planes.into_iter().flatten().flatten().chain([END]);
+        words.enumerate().for_each(|(i, word)| write(start + i * 4, word));
+        self.pointer = start + ((lines > 0) as usize * PLANE + POINTER_WORD) * 4;
+        self.pulled = lines;
+        write(LISTS + self.channel * 4, list);
+        true
+    }
+
     /// Adds a second plane to the display list, as large as the picture and mixed by its own alpha. It stays until the
     /// next mode.
     fn add_overlay(&mut self, fb: &Framebuffer) -> bool {
         let mut list = self.pointer - POINTER_WORD * 4;
         let own = LIST_MEMORY + scart::LIST_AT as usize * 4;
-        if list != own {
+        if list < own {
             // The firmware's list has no room behind it: a copy of our own takes over.
             if read(list) >> 24 & 0x3F != PLANE as u32 {
                 return false;
@@ -559,9 +630,9 @@ impl Hardware {
         unsafe { core::ptr::write_bytes(TRANSPARENT as *mut u8, 0, len) };
         mmu::clean(TRANSPARENT, len);
         let over = list + PLANE * 4;
-        let size = (fb.height as u32) << 16 | fb.width as u32;
+        let size = ((fb.height - self.pulled) as u32) << 16 | fb.width as u32;
         // As in scart.rs, but with the alpha of each pixel.
-        let words = [scart::PLANE_FORMAT, 0, 0xFFF0, size, 0, TRANSPARENT as u32 | BUS, 0, fb.width as u32 * 4];
+        let words = [scart::PLANE_FORMAT, (self.pulled as u32) << 16, 0xFFF0, size, 0, TRANSPARENT as u32 | BUS, 0, fb.width as u32 * 4];
         write(over + PLANE * 4, END);
         for (i, word) in words.into_iter().enumerate().skip(1) {
             write(over + i * 4, word);

@@ -44,6 +44,12 @@ impl Home {
         Self { screen: Screen::new(mode, large, faces.clone()), faces, mode, large, keys: Default::default(), drawing: None, seq: None, pointer: None, hover: None, lines: 0 }
     }
 
+    /// Another screen with the same letters.
+    #[cfg(feature = "test-keys")]
+    pub fn anew(&self, mode: Mode) -> Screen {
+        Screen::new(mode, self.large, self.faces.clone())
+    }
+
     pub fn faces(&self) -> &Arc<Faces> {
         &self.faces
     }

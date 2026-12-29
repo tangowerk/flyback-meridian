@@ -63,6 +63,8 @@ pub struct Keys {
     reset: Cell<bool>,
     #[cfg(feature = "test-keys")]
     points: Cell<bool>,
+    #[cfg(feature = "test-keys")]
+    pub pull: Cell<Option<crate::pull::Asked>>,
     /// Buttons of its mouse.
     #[cfg(feature = "test-keys")]
     pressed: Cell<u8>,
@@ -76,6 +78,8 @@ impl Keys {
             events: RefCell::new(Events::NONE), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None), name: RefCell::new(String::new()), game: Cell::new(false), shell: Cell::new(false), called: Cell::new(false), clicks: RefCell::new(Events::NONE), wheel: Cell::new(0), hand: Hand::NONE, reset: Cell::new(false),
             #[cfg(feature = "test-keys")]
             points: Cell::new(false),
+            #[cfg(feature = "test-keys")]
+            pull: Cell::new(None),
             #[cfg(feature = "test-keys")]
             pressed: Cell::new(0),
             #[cfg(feature = "test-keys")]
@@ -933,6 +937,10 @@ pub fn test_key(keys: &Keys, data: &[u8]) -> bool {
             let held = keys.pressed.replace(buttons);
             (0..3).filter(|n| (held ^ buttons) >> n & 1 != 0).for_each(|n| keys.push(Key::Button(n), buttons >> n & 1 != 0));
         }
+        return true;
+    }
+    if let Some(what) = data.strip_prefix(b"LB-PULL ") {
+        keys.pull.set(crate::pull::Asked::from(what));
         return true;
     }
     // A question for the world.
