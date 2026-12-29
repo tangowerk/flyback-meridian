@@ -1,6 +1,6 @@
 //! What lies where on the screen, and how a line of it is drawn.
 
-use crate::{GROUND, cells::{self, Drawn}, font::Font, icons::Art};
+use crate::{GROUND, cells::{self, Drawn}, font::Font, pointer::Art};
 use alloc::{sync::Arc, vec::Vec};
 use luneo_beam_home::{Picture, Place};
 

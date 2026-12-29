@@ -207,8 +207,9 @@ impl Shelf {
         };
         if let Err(why) = &result {
             println!("{} not written: {why}", save.name);
-            if let Some(part) = save.part {
-                self.tickets.1 = part.ticket;
+            match save.part {
+                Some(part) => self.tickets.1 = part.ticket,
+                None => self.lost = Some((save.name.clone(), why.clone())),
             }
         } else if save.part.is_none() {
             self.states = self.states.wrapping_add(1);

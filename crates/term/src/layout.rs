@@ -1,10 +1,10 @@
 //! Puts the parts of a transcript on the screen. The same code measures: with nothing in sight it only counts lines.
 
 use crate::frame::{Bar, Element, Frame, Grid, Kind, Spot, is_whole};
-use crate::{Faces, GROUND, Geometry, HOVER, colour, font, icons};
+use crate::{Faces, GROUND, Geometry, HOVER, colour, font};
 use alloc::{string::String, sync::Arc, vec::Vec};
 use core::ops::Range;
-use luneo_beam_home::{ACTIONS, Actions, Block, Cells, Icon, Ink, Item, Letters, Line, Page, Part, Picture, Place, Transcript, grid_columns, item_width, tile_width};
+use luneo_beam_home::{Block, Cells, Ink, Item, Letters, Line, Page, Part, Picture, Place, Transcript, grid_columns, item_width};
 
 /// Lines of text that the picture of a guest in the shell is high.
 const GUEST: i32 = 4;
@@ -28,8 +28,6 @@ pub struct Pen<'a> {
     /// Lines that are drawn: none when measuring.
     pub sight: Range<i32>,
     pub focus: Option<Place>,
-    /// The row of buttons below a thing.
-    pub actions: Option<&'a Actions>,
     /// What the pointer is on.
     pub hover: Option<Place>,
     /// Drawing on the ground of a question.
@@ -108,7 +106,7 @@ impl Pen<'_> {
 
     /// Four lines around the inside of a rectangle.
     fn border(&mut self, x: i32, y: i32, width: i32, height: i32, colour: u32) {
-        let (side, edge) = (self.g.icon() as i32, self.dots(1));
+        let (side, edge) = (self.g.side() as i32, self.dots(1));
         self.fill(x, y, width, edge, colour);
         self.fill(x, y + height - edge, width, edge, colour);
         self.fill(x, y + edge, side, height - 2 * edge, colour);
@@ -165,23 +163,13 @@ impl Pen<'_> {
         if self.sees(y, height) {
             self.frame.spots.push(Spot { x, y, width, height, place, bar, grid: None });
         }
-        // Of a row of buttons and its thing both are to be seen, if there is room.
-        let focused = self.focus == Some(place) || self.actions.is_some_and(|a| a.of == place);
+        let focused = self.focus == Some(place);
         if focused {
-            let both = self.found.take().map(|f| f.start.min(y)..f.end.max(y + height)).filter(|f| f.end - f.start <= self.g.view() as i32);
-            self.found = Some(both.unwrap_or(y..y + height));
+            self.found = Some(y..y + height);
         } else if self.hover == Some(place) {
             self.fill(x, y, width, height, if self.asks { GROUND } else { HOVER });
         }
         focused
-    }
-
-    /// The row of buttons, if it belongs below this thing. Returns its height.
-    fn row_below(&mut self, thing: impl FnOnce(Place) -> bool, y: i32) -> i32 {
-        match self.actions {
-            Some(a) if thing(a.of) => self.buttons(Place { part: ACTIONS, choice: 0, ..a.of }, &a.names, y),
-            _ => 0,
-        }
     }
 
     /// The ground and the frame of what has the focus.
@@ -242,18 +230,13 @@ impl Pen<'_> {
                         None => self.lines(self.left(), at, self.g.columns, lines),
                     }
                 }
-                Part::Items { items, large: false } => self.names(place, items, at),
-                Part::Items { items, large: true } => self.tiles(place, items, at),
+                Part::Items(items) => self.names(place, items, at),
                 Part::Slider { name, value, min, max } => self.slider(place, named, name, *value, (*min, *max), at),
                 Part::Buttons(names) => self.buttons(place, names, at),
                 Part::Guest { title, still, lines } => self.guest(place, title, still.as_ref(), lines, at),
                 Part::Page(page) => self.page(place, page, at),
                 Part::Cells(cells) => self.cells(place, cells, at),
             };
-            // In a grid it is below its row.
-            if !matches!(p, Part::Items { .. }) {
-                at += self.row_below(|of| (of.block, of.part) == (n, part), at);
-            }
         }
         if block.busy {
             if self.sees(at, self.pitch()) {
@@ -265,24 +248,20 @@ impl Pen<'_> {
     }
 
     fn names(&mut self, place: Place, items: &[Item], y: i32) -> i32 {
-        let columns = grid_columns(items, false, self.g.columns);
+        let columns = grid_columns(items, self.g.columns);
         // The space between two isn't part of either.
         let width = item_width(items, self.g.columns);
         let room = width.saturating_sub(2).max(1);
-        let mut below = 0;
         for (i, item) in items.iter().enumerate() {
-            if i > 0 && i % columns == 0 {
-                below += self.row_below(|of| is_in(of, place, i - columns..i), y + (i / columns) as i32 * self.pitch() + below);
-            }
-            let (x, y) = (self.left() + self.px(i % columns * width), y + (i / columns) as i32 * self.pitch() + below);
+            let (x, y) = (self.left() + self.px(i % columns * width), y + (i / columns) as i32 * self.pitch());
             let above = (self.pitch() - self.dots(font::DOTS)) / 2;
-            let focused = self.spot(x - self.g.icon() as i32, y - above, self.px(room) + 2 * self.g.icon() as i32, self.pitch(), Place { choice: i, ..place }, None);
+            let focused = self.spot(x - self.g.side() as i32, y - above, self.px(room) + 2 * self.g.side() as i32, self.pitch(), Place { choice: i, ..place }, None);
             if !self.sees(y, self.pitch()) {
                 continue;
             }
-            let (ink, note) = if focused { (GROUND, GROUND) } else { (colour(if item.icon == Icon::Folder { Ink::Bright } else { Ink::Normal }), colour(Ink::Dim)) };
+            let (ink, note) = if focused { (GROUND, GROUND) } else { (colour(if item.is_folder { Ink::Bright } else { Ink::Normal }), colour(Ink::Dim)) };
             if focused {
-                self.fill(x - self.g.icon() as i32, y - above, self.px(room) + 2 * self.g.icon() as i32, self.pitch(), colour(Ink::Normal));
+                self.fill(x - self.g.side() as i32, y - above, self.px(room) + 2 * self.g.side() as i32, self.pitch(), colour(Ink::Normal));
             }
             let mut text: Vec<Letter> = item.name.chars().map(|c| (font::index(c), ink)).collect();
             if !item.note.is_empty() {
@@ -294,77 +273,7 @@ impl Pen<'_> {
             cut(&mut text, room);
             self.write(x, y, &text);
         }
-        let height = items.len().div_ceil(columns) as i32 * self.pitch() + below;
-        let last = items.len().saturating_sub(1) / columns * columns;
-        height + self.row_below(|of| is_in(of, place, last..items.len()), y + height)
-    }
-
-    fn tiles(&mut self, place: Place, items: &[Item], y: i32) -> i32 {
-        let columns = grid_columns(items, true, self.g.columns);
-        let pictures = items.iter().any(|i| i.picture.is_some());
-        // As in `grid_columns`; one column stays free between two.
-        let width = tile_width(items, self.g.columns).min(self.g.columns.max(4));
-        let (outer, inner) = (width - 1, width - 3 + !pictures as usize);
-        let picture = self.px(width - 3);
-        let above = self.dots(3);
-        let image = if pictures { (self.g.lines(picture as usize) as i32).min(self.g.view() as i32) } else { self.dots(icons::SIZE) };
-        let small = self.dots(9).min(self.pitch());
-        let mut at = y + self.dots(2);
-        for (row, items) in items.chunks(columns).enumerate() {
-            let names: Vec<(Vec<Letter>, usize)> = items
-                .iter()
-                .map(|item| {
-                    let mut text: Vec<Letter> = letters(&item.name, Ink::Normal).collect();
-                    let (_, next) = wrap(&text, 0, inner, true);
-                    let mut second = text.split_off(next);
-                    cut(&mut second, inner);
-                    text.extend(second);
-                    (text, next)
-                })
-                .collect();
-            let lines = if names.iter().any(|(text, next)| text.len() > *next) { 2 } else { 1 };
-            let noted = items.iter().any(|i| !i.note.is_empty()) as i32;
-            let height = above + image + self.dots(3) + (lines + noted) * small + self.dots(1);
-            for (i, (item, (mut text, next))) in items.iter().zip(names).enumerate() {
-                let x = self.left() + self.px(i * width);
-                let focused = self.spot(x, at, self.px(outer), height, Place { choice: row * columns + i, ..place }, None);
-                if !self.sees(at, height) {
-                    continue;
-                }
-                if focused {
-                    self.focus_box(x, at, self.px(outer), height);
-                    text.iter_mut().for_each(|l| l.1 = colour(Ink::Bright));
-                }
-                let line = colour(if focused { Ink::Normal } else { Ink::Dim });
-                if let Some(p) = &item.picture {
-                    let (side, edge) = (self.g.icon() as i32, self.dots(1));
-                    let x = x + self.px(1);
-                    self.picture(x, at + above, picture, image, Some((p, None)));
-                    self.border(x - side, at + above - edge, picture + 2 * side, image + 2 * edge, line);
-                } else {
-                    let across = self.g.icon();
-                    let size = (icons::SIZE * across) as i32;
-                    let (x, y) = (x + (self.px(outer) - size) / 2, at + above + (image - self.dots(icons::SIZE)) / 2);
-                    self.push(x, y, size, self.dots(icons::SIZE), line, Kind::Art { art: icons::icon(item.icon), across });
-                }
-                // Below a picture from its left, below an icon in the middle.
-                let start = |pen: &Self, len: usize| if pictures { x + pen.px(1) } else { x + (pen.px(outer) - pen.px(len)) / 2 };
-                let mut y = at + above + image + self.dots(3);
-                let first = text[..next].iter().rposition(|l| l.0 != font::SPACE).map_or(0, |n| n + 1);
-                self.write(start(self, first), y, &text[..first]);
-                y += small;
-                if text.len() > next {
-                    self.write(start(self, text.len() - next), y, &text[next..]);
-                    y += small;
-                }
-                let mut note: Vec<Letter> = letters(&item.note, if focused { Ink::Normal } else { Ink::Dim }).collect();
-                cut(&mut note, inner);
-                self.write(start(self, note.len()), y, &note);
-            }
-            at += height + self.dots(2);
-            at += self.row_below(|of| is_in(of, place, row * columns..row * columns + items.len()), at);
-        }
-        at + self.dots(2) - y
+        items.len().div_ceil(columns) as i32 * self.pitch()
     }
 
     fn slider(&mut self, place: Place, named: usize, name: &str, value: i32, (min, max): (i32, i32), y: i32) -> i32 {
@@ -396,7 +305,8 @@ impl Pen<'_> {
             let number: Vec<Letter> = letters(&number, if focused { Ink::Bright } else { Ink::Normal }).collect();
             self.write(bar.x + bar.width + self.px(2), y + self.dots(4), &number);
         }
-        height
+        // Names below begin a little above their text.
+        height + self.dots(1)
     }
 
     /// Columns of a button.
@@ -473,7 +383,7 @@ impl Pen<'_> {
         }
         // Columns of text that it takes.
         let wide = (width as usize).div_ceil(self.px(1) as usize);
-        let (side, edge) = (self.g.icon() as i32, self.dots(1));
+        let (side, edge) = (self.g.side() as i32, self.dots(1));
         let (x, top) = (self.left(), y + self.dots(4));
         let (text_x, room) = if beside { (x + self.px(wide + 2), columns - wide - 2) } else { (x, columns) };
         let text_y = if beside { top } else { top + height + self.dots(3) };
@@ -519,16 +429,11 @@ impl Pen<'_> {
             return height + self.dots(5);
         }
         if let Some(spot) = self.frame.spots.last_mut() {
-            spot.grid = page.open.then_some(Grid { x: text_x, y: text_y, cell: self.g.cell as i32, pitch: self.g.pitch as i32, first: 0, rows: page.rows.len() });
-        }
-        if focused && !page.open {
-            self.fill(x, top, width, height, colour(Ink::Shade));
+            spot.grid = Some(Grid { x: text_x, y: text_y, cell: self.g.cell as i32, pitch: self.g.pitch as i32, first: 0, rows: page.rows.len() });
         }
         let above = (self.pitch() - self.dots(font::DOTS)) / 2;
-        if page.open {
-            self.fill(x, status_y - self.dots(2), width, bottom - status_y + self.dots(2), colour(Ink::Shade));
-        }
-        self.border(x, top, width, height, colour(if page.open || focused { Ink::Normal } else { Ink::Dim }));
+        self.fill(x, status_y - self.dots(2), width, bottom - status_y + self.dots(2), colour(Ink::Shade));
+        self.border(x, top, width, height, colour(Ink::Normal));
         let room = Page::width(self.g.columns, numbers, false);
         for i in 0..page.rows.len() {
             let y = text_y + i as i32 * self.pitch();
@@ -545,7 +450,7 @@ impl Pen<'_> {
     /// A row of a text: `room` letters of it from `shift` on, with its number before it.
     fn page_row(&mut self, page: &Page, i: usize, (x, y): (i32, i32), (shift, room): (usize, usize), focused: bool) {
         let (row, above) = (&page.rows[i], (self.pitch() - self.dots(font::DOTS)) / 2);
-        let all = row.line.iter().flat_map(|span| letters(&span.text, if page.open { span.ink } else { Ink::Dim }));
+        let all = row.line.iter().flat_map(|span| letters(&span.text, span.ink));
         let mut text: Vec<Letter> = all.skip(shift).take(room + 1).collect();
         let more = text.len() > room;
         text.truncate(room);
@@ -650,7 +555,7 @@ impl Pen<'_> {
         }
         let size = self.cell(cells, self.g.view());
         let (width, height) = ((cells.columns.max(1) * size.0) as i32, (cells.rows.max(1) * size.1) as i32);
-        let (side, edge) = (self.g.icon() as i32, self.dots(1));
+        let (side, edge) = (self.g.side() as i32, self.dots(1));
         let (x, top) = ((self.g.width as i32 - width) / 2, y + self.dots(3));
         let focused = self.spot(x - side, top - edge, width + 2 * side, height + 2 * edge, place, None);
         self.rows(cells, 0, cells.rows, (x, top), size);
@@ -697,7 +602,7 @@ impl Pen<'_> {
 
     fn writing(&mut self, page: &Page, x: i32, y: i32, text: &[Letter], (shift, room): (usize, usize)) {
         let column = page.cursor.map_or(0, |c| c.1.saturating_sub(shift)).min(room.saturating_sub(1));
-        if page.open && y >= self.sight.start && y + self.dots(font::DOTS) <= self.sight.end {
+        if y >= self.sight.start && y + self.dots(font::DOTS) <= self.sight.end {
             self.frame.writing = Some((x + self.px(column), y, text.get(column).map_or(font::SPACE, |l| l.0)));
         }
     }
@@ -724,11 +629,6 @@ impl Pen<'_> {
         self.frame.line = Some((Grid { x: self.left(), y: y - above, cell: self.g.cell as i32, pitch: self.pitch(), first: 0, rows }, before, columns));
         rows as i32 * self.pitch()
     }
-}
-
-/// Whether a thing is one of these of a part.
-fn is_in(of: Place, part: Place, choices: Range<usize>) -> bool {
-    (of.block, of.part) == (part.block, part.part) && choices.contains(&of.choice)
 }
 
 fn prompt(folder: &str) -> impl Iterator<Item = Letter> + '_ {

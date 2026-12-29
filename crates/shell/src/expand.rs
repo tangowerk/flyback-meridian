@@ -308,7 +308,7 @@ impl Names for Known {
     }
 }
 
-async fn math(env: &Env, text: &str) -> Res<i64> {
+pub async fn math(env: &Env, text: &str) -> Res<i64> {
     if text.len() > LONGEST_MATH {
         return Err("$((: that is too long".into());
     }

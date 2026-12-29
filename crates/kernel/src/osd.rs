@@ -2,6 +2,7 @@
 
 use crate::browse::{Browse, Wish};
 use crate::far::Hand;
+use crate::over::Over;
 use crate::play::{Event, Play};
 use crate::world::{Beam, Turn};
 use crate::{audio::Audio, card::{self, Shelf}, date, display::Display, picture::Picture, println, restart, scart, time};
@@ -12,8 +13,7 @@ use core::ops::Range;
 use core::task::Poll;
 use core::fmt::Write;
 use luneo_beam_gpu::{demo, plain};
-use luneo_beam_games::Name;
-use luneo_beam_home::Zone;
+use luneo_beam_home::{Bar, Wish as Asked, Zone};
 use luneo_beam_menu::{Action, Button, Facts, Menu, Passes, Running, Settings, Sign, Text, Usb, View};
 use luneo_beam_proto::{Desk, KeptNames, Mode, Remote, dither};
 use luneo_beam_usb::{Events, Key, Look, Pad, Players, Typed, Way};
@@ -156,6 +156,13 @@ impl Keys {
         change(&self.typed, |typed| typed.take_one(tell));
     }
 
+    /// The same for a game that stands still: what is typed meanwhile may be the shell's.
+    pub fn forget_game(&self) {
+        if !self.shell.get() {
+            self.forget_typed();
+        }
+    }
+
     /// Calls `tell` for every key of the keyboards that went down (true) or up since the last call, by its usage in the HID tables.
     /// The menu gets its keys all the same.
     pub fn typed(&self, tell: impl FnMut(u8, bool)) {
@@ -277,7 +284,11 @@ pub struct Osd {
     notches: (i32, u64),
     /// What a remote or a controller has for the shell.
     for_shell: Events<Did>,
-    /// The shell has to show whom one can call.
+    /// The bar has the keys: in the shell, or over something else.
+    bar: bool,
+    pub over: Over,
+    /// `is_used` in the last turn.
+    used: bool,
     /// A command for the shell.
     type_in: Option<String>,
     /// A stick that is to be ejected.
@@ -295,7 +306,7 @@ impl Osd {
         display.set_places(settings);
         let tv = scart::present() || !display.has_hardware();
         Self {
-            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: false, leaving: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, type_in: None, eject: None, replaced: false, beam: Beam::default(),
+            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: false, leaving: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, bar: false, over: Over::new(display.mode()), used: false, type_in: None, eject: None, replaced: false, beam: Beam::default(),
             #[cfg(feature = "test-keys")]
             test: Default::default(),
             #[cfg(feature = "test-keys")]
@@ -351,9 +362,27 @@ impl Osd {
         self.menu.tell(message, time::micros());
     }
 
-    /// While the menu is open a mode chosen in it stays, whatever the sender asks for.
+    /// A page of the menu is open.
     pub fn is_open(&self) -> bool {
         self.menu.is_open()
+    }
+
+    /// Or the bar, or it is about to be: a mode chosen there stays as long, whatever the sender asks for, and a game stands still.
+    pub fn is_used(&self) -> bool {
+        self.menu.is_open() || self.menu.is_returning() || self.bar || !self.beam.wishes.is_empty()
+    }
+
+    /// A page is over that was chosen in the bar.
+    pub fn take_return(&mut self) -> bool {
+        self.menu.take_return()
+    }
+
+    /// Whether the bar has the keys now, and what of it is to be seen over the picture that isn't the shell's.
+    pub fn show_bar(&mut self, has_keys: bool, over: Option<&Bar>, now: u64) {
+        self.bar = has_keys;
+        if self.over.show(over, now) {
+            self.refresh = 0;
+        }
     }
 
     /// Whether the texts are on the screen; writing them costs time.
@@ -422,20 +451,21 @@ impl Osd {
         self.play(keys, sender, display, picture, audio, shelf);
         self.play.network(&mut self.beam.lines, &mut self.beam.door);
         let passes = Passes { apps: self.beam.door.apps.clone(), given: self.beam.door.passes.clone(), asks: self.beam.door.app_asks.clone() };
-        let (title, swapped) = (Name::new(self.play.title().unwrap_or("")), self.play.swapped());
         // A copy, as a key may change them; the pictures in it are shared.
         let (states, disk) = self.play.states();
-        let states = if self.menu.is_open() { states.clone() } else { Default::default() };
-        let options = if self.menu.is_open() { self.play.options().collect::<Vec<_>>() } else { Vec::new() };
+        let opens = self.menu.is_open() || !self.beam.wishes.is_empty();
+        let states = if opens { states.clone() } else { Default::default() };
+        let options = if opens { self.play.options().collect::<Vec<_>>() } else { Vec::new() };
         let system = self.play.system_shown();
-        let game = self.play.title().map(|_| Running { title: title.as_str(), system, swapped, drives: self.play.drives(), options: &options, disk, states: &states, now: date::now() });
+        let frozen = self.play.title().is_none();
+        let game = (!frozen || self.play.guest().is_some()).then(|| Running { system, frozen, drives: self.play.drives(), options: &options, disk, states: &states, now: date::now() });
         #[cfg(feature = "test-keys")]
         if display.has_hardware() {
             self.watch.poll(display.period_ns() * 2 / 1000, display.count());
         }
         let text = |t| core::str::from_utf8(t).unwrap_or("");
         let scenes = self.scenes;
-        let usb = if self.menu.is_open() { plugged(shelf) } else { Vec::new() };
+        let usb = if opens { plugged(shelf) } else { Vec::new() };
         // Keys only change it from the next turn on.
         let browse = core::mem::take(&mut self.browse);
         let mut facts = Facts {
@@ -452,10 +482,22 @@ impl Osd {
             usb: &usb,
             game,
         };
+        for wish in core::mem::take(&mut self.beam.wishes) {
+            self.refresh = 0;
+            let action = match wish {
+                Asked::Show(sheet) => self.menu.open_sheet(sheet, now, &facts),
+                other => {
+                    self.asked(other, sender, picture);
+                    None
+                }
+            };
+            self.act(action, display, picture, audio, shelf);
+            facts.mode = display.mode();
+        }
         let was_open = self.menu.is_open();
         let (events, rest) = keys.take();
         for (way, did) in events.into_iter().map(|(way, did)| (way, Some(did))).chain([(rest, None)]) {
-            let action = self.mouse(way, keys, now, &facts);
+            let action = self.mouse(way, now, &facts);
             if action.is_some() {
                 self.act(action, display, picture, audio, shelf);
                 facts.mode = display.mode();
@@ -468,6 +510,11 @@ impl Osd {
                 }
                 None => continue,
             };
+            if button == Button::Main && !self.menu.is_open() {
+                self.for_shell.push(Did::Button(button, down), !down);
+                self.bar |= down;
+                continue;
+            }
             if button == Button::Receive {
                 if down && !self.menu.is_open() {
                     self.beam.receive(!self.beam.receiving);
@@ -499,7 +546,8 @@ impl Osd {
                 continue;
             }
             use Button::*;
-            if keys.shell.get() && !self.menu.is_open() && matches!(button, Up | Down | Left | Right | Ok | Click | Back | PageUp | PageDown | Context | Middle) {
+            let is_shells = (keys.shell.get() || self.bar) && matches!(button, Up | Down | Left | Right | Ok | Click | Back | PageUp | PageDown | Context | Middle) || self.bar && matches!(button, Digit(_) | Letter(_));
+            if is_shells && !self.menu.is_open() {
                 self.for_shell.push(Did::Button(button, down), !down);
                 continue;
             }
@@ -517,7 +565,8 @@ impl Osd {
         }
         self.act(action, display, picture, audio, shelf);
         facts.mode = display.mode();
-        if was_open && !self.menu.is_open() && sender && !picture.playing {
+        let used = self.is_used();
+        if core::mem::replace(&mut self.used, used) && !used && sender && !picture.playing {
             picture.release(display, audio);
             facts.mode = display.mode();
         }
@@ -585,7 +634,6 @@ impl Osd {
                 self.menu.tell(format_args!("Loading ..."), time::micros());
                 self.play.start(game);
             }
-            Action::OpenApp(app) => self.open_file(&format!("/apps/{}", app.folder())),
             Action::Answer(may) => self.beam.door.app_told = Some(may),
             Action::Pass { app, may } => {
                 if let Some(app) = self.beam.door.apps.get(app).cloned() {
@@ -599,13 +647,6 @@ impl Osd {
             Action::ResetGame { new_disk } => self.play.reset(new_disk),
             Action::SaveState(n) => self.play.save(n),
             Action::LoadState(_) => self.later = Some(action),
-            Action::EndGame => self.play.end(),
-            Action::ToShell => self.play.freeze(),
-            Action::Dial => {
-                self.play.freeze();
-                self.beam.receive(false);
-                self.type_in = Some("dial".into());
-            }
             Action::Eject(number) => {
                 let name = shelf.sticks.media().into_iter().find(|m| m.number == number).and_then(|m| m.volumes.into_iter().map(|v| v.name).find(|n| !n.is_empty()));
                 if self.play.has_any() && name.as_ref().is_some_and(|n| shelf.home().is_on(n)) {
@@ -621,7 +662,6 @@ impl Osd {
                 self.beam.receive(false);
                 self.type_in = Some(format!("format {number} {}", if exfat { "exfat" } else { "fat32" }));
             }
-            Action::SwapPorts => self.play.swap_ports(),
             Action::InsertDisk { drive, disk } => _ = self.play.insert(drive.into(), disk.map(usize::from)),
             Action::SetOption { option, value } => _ = self.play.set_option(option.into(), value.into()),
             Action::PreviousKernel => match card::previous().and_then(|()| restart::request_trial().map_err(card::Error::Restart)) {
@@ -631,6 +671,22 @@ impl Osd {
                     self.menu.failed(time::micros());
                 }
             },
+        }
+    }
+
+    /// What no page of the menu does.
+    fn asked(&mut self, wish: Asked, sender: bool, picture: &Picture) {
+        match wish {
+            Asked::Show(_) | Asked::SwapPorts => {}
+            Asked::GoOn => _ = self.play.go_on(),
+            Asked::ToShell if picture.playing => self.play.freeze(),
+            Asked::ToShell => {
+                if sender {
+                    self.beam.receive(false);
+                }
+            }
+            Asked::End => self.play.end(),
+            Asked::Start(path) => self.open_file(&path),
         }
     }
 
@@ -684,7 +740,11 @@ impl Osd {
                 crate::uart::flush();
                 restart::restart()
             }
-            Some(Action::LoadState(n)) => self.play.load(n),
+            Some(Action::LoadState(n)) => {
+                self.play.load(n);
+                // Chosen in the shell: one wants to play from there.
+                self.play.go_on();
+            }
             _ => {}
         }
     }
@@ -694,14 +754,13 @@ impl Osd {
     }
 
     /// The mouse went this way: over the menu, or it is the shell's.
-    fn mouse(&mut self, way: Way, keys: &Keys, now: u64, facts: &Facts) -> Option<Action> {
+    fn mouse(&mut self, way: Way, now: u64, facts: &Facts) -> Option<Action> {
         if way == Way::NONE {
             return None;
         }
         if !self.menu.is_open() {
-            if keys.shell.get() {
-                self.for_shell.go(way);
-            }
+            // Also over a game: at the upper edge is the bar.
+            self.for_shell.go(way);
             return None;
         }
         self.refresh = 0;
@@ -735,7 +794,7 @@ impl Osd {
     }
 
     fn play(&mut self, keys: &Keys, sender: bool, display: &mut Display, picture: &mut Picture, audio: &mut Audio, shelf: &mut Shelf) {
-        let (paused, look) = (self.menu.is_open(), self.menu.settings.look());
+        let (paused, look) = (self.is_used(), self.menu.settings.look());
         let mode = display.mode();
         self.play.drive_sound = self.menu.settings.drive_sound;
         let event = self.play.poll(paused, self.tv, look, keys, &mut self.gpu, shelf, display, picture, audio);
@@ -795,14 +854,15 @@ impl Osd {
         let now = time::micros();
         if self.drawing.is_none() && display.overlay_is_shown() && (now >= self.refresh || self.menu.moves()) {
             self.refresh = now + REFRESH_US;
-            let sign = self.menu.only_sign().cloned();
+            let bar = self.over.begin(facts.mode, self.menu.settings.large, now);
+            let sign = self.menu.only_sign().filter(|_| !bar).cloned();
             if self.shown.is_some() && sign.is_some() && sign == self.signed {
                 return;
             }
             self.signed = sign;
             // On the screen from the next vsync on, and in its middle half a frame later.
             let view = self.menu.view(size, now + facts.mode.period_ns() * 3 / 2000, display.count(), facts);
-            if view.is_empty() {
+            if view.is_empty() && !bar {
                 if self.shown.take().is_some() {
                     display.show_overlay(None);
                 }
@@ -834,6 +894,7 @@ impl Osd {
                 plain((demo::WIDTH, demo::HEIGHT), size, y, line, &mut [0; demo::WIDTH], demo::line);
             }
             view.draw(y, line);
+            self.over.draw(y, line);
             if six_bits {
                 dither(line, y, facts.mode.timing().interlaced);
             }

@@ -516,19 +516,21 @@ def menu(qmp_path, wait, port):
             if is_right(size[2]) or time.monotonic() > end:
                 return size[2]
 
-    amber = b"\xe6\x8e\x0d"
+    marked = b"\xff\xa8\x20"
+    # The first menu of the shell hangs from the bar: 48 lines, then 20 for each entry.
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
     press("m")
-    at = seen(lambda at: at(62, 92) == amber)
-    # The mark at the first row: panel at 24, 20 in pixels of 2 by 2, rows from 24 on, 12 pixels each as there are 13.
-    assert at(62, 92) == amber, at(62, 92)
+    at = seen(lambda at: at(40, 58) == marked)
+    assert at(40, 58) == marked, at(40, 58)
     press("d")
-    at = seen(lambda at: at(62, 124) == amber)
-    assert at(62, 92) != amber and at(62, 124) == amber
-    # A click on Sound, and the right button back: then the mark is there.
-    clicker(wait, port)(200, 222)
+    at = seen(lambda at: at(40, 78) == marked)
+    assert at(40, 58) != marked and at(40, 78) == marked
+    # A click on Diagnostics, and the right button back: then the mark is there.
+    clicker(wait, port)(100, 148)
     press("~0,0,2", "~0,0")
-    at = seen(lambda at: at(62, 222) == amber)
-    assert at(62, 124) != amber and at(62, 222) == amber, "the menu doesn't hear the mouse"
+    at = seen(lambda at: at(40, 148) == marked)
+    assert at(40, 78) != marked and at(40, 148) == marked, "the menu doesn't hear the mouse"
     # Effects need the graphics chip, which QEMU doesn't have: the demo picture without one.
     press("b", "m9", "r")
     demo = lambda at: [at(*p) for p in [(700, 240), (610, 470), (540, 396)]]
@@ -938,6 +940,83 @@ def disk_states(qmp_path, wait, port):
     assert wait("game in 384x272", 3, timeout=10), "no reset"
 
 
+def place_states(qmp_path, wait, port):
+    """The commands `save` and `load`, typed in the shell: the game in front, and one behind another."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+
+    def until(what, good):
+        end = time.monotonic() + 60
+        while not good(at := sprite(qmp_path)):
+            assert time.monotonic() < end, f"{what}: the sprite is at {at}"
+            time.sleep(0.3)
+        return at
+
+    def still():
+        """Where the sprite is, once it stays there."""
+        at = until("the game", bool)
+        while (now := (time.sleep(1), sprite(qmp_path))[1]) != at:
+            at = now
+        return at
+
+    def freeze():
+        begun = wait.log().count("mode 480p60 after")
+        ask("freeze|", 'Ok("done")')
+        assert wait("mode 480p60 after", begun + 1, timeout=30), "the screen is still the game's"
+        time.sleep(0.5)
+
+    def line(text):
+        press(*typed(text), "=28")
+
+    def saves(text, file):
+        written = lambda: len(re.findall(rf"\.{file}: \d+ KB written", wait.log()))
+        begun, end = written(), time.monotonic() + 60
+        line(text)
+        while written() == begun:
+            assert time.monotonic() < end, f"{text}: nothing written"
+            time.sleep(0.1)
+
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
+    ask("start|/games/c64/Probe.prg", 'Ok("done")')
+    first = still()
+    freeze()
+    ask("entry|/c64/states/4", "Err(NotFound)")
+    saves("save 4", "S4")
+    ask("guest|", 'Ok("Some(Guest { title: \\"Probe\\", folder: \\"/c64\\", frozen: true')
+    ask("entry|/c64/states/4", 'Ok("Entry { name: \\"4, ')
+    line("go")
+    still()
+    press(*["=4f"] * 10)
+    until("moved", lambda at: at and at != first)
+    second = still()
+    freeze()
+    line("load 4")
+    until("load 4", lambda at: at == first)
+    # As after the menu's: its Undo takes it back.
+    press("m3", "@0.3", "9")
+    until("undone", lambda at: at == second)
+
+    # Behind another one, which stays in front.
+    freeze()
+    ask("start|/games/c64/Disk.d64", 'Ok("done")')
+    freeze()
+    saves("save 5 probe", "S5")
+    ask("guest|", 'Ok("Some(Guest { title: \\"Disk\\"')
+    line("load 4 probe")
+    until("load 4 probe", lambda at: at == first)
+    freeze()
+    line("load 5")
+    until("load 5", lambda at: at == second)
+    freeze()
+    number = re.search(r"(\d+) /open/Probe", (ask("opened|", "Ok("), wait.log())[1].rsplit("WORLD opened|", 1)[1])[1]
+    ask(f"save|{number}|9", "Err(NotFound)")
+    ask("save|99|1", "Err(NoGuest)")
+    ask(f"save|{number}|4", 'Ok("done")')
+    quiet(answered)
+
+
 def fill_states(card, mb=64):
     make_card(card, mb)
     ours = ROOT / "crates/emu-check/c64"
@@ -956,7 +1035,7 @@ def test_states():
     fill_states(STATES_CARD)
     result = []
     extra = ("-drive", f"if=sd,format=raw,file={STATES_CARD}")
-    for name, after in (("states", lambda *a: result.append(states(None, *a))), ("states again", lambda *a: states(result[0], *a)), ("states of a disk", disk_states)):
+    for name, after in (("states", lambda *a: result.append(states(None, *a))), ("states again", lambda *a: states(result[0], *a)), ("states of a disk", disk_states), ("states by command", place_states)):
         log = run(name, "keys", "ready", after, extra)
         assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log, name
         check_card(STATES_CARD)
@@ -1415,7 +1494,7 @@ def sticks(all, big, qmp_path, wait, port):
     until("entry|/usb/Fresh", 'Ok("Entry')
     line("cp /usb/holiday/big.bin /usb/fresh")
     until("entry|/usb/Fresh/big.bin", f'Ok("Entry {{ name: \\"big.bin\\", kind: File, size: {len(big)}')
-    keys.press("127.0.0.1", "muuuo", "@0.3", "ddo", "@0.3", "o", port=port)
+    keys.press("127.0.0.1", "m", "@0.3", "U", "o", "@0.3", "ddo", "@0.3", "o", port=port)
     until("list|/usb", 'Ok("HOLIDAY:Folder:0 | HOLIDAY 2:Folder:0")')
     until("pull|2", 'Ok("0 blocks in its cache")')
     all.fetch(qmp_path, 2)
@@ -1929,7 +2008,7 @@ def systems(again, qmp_path, wait, port):
     ask("list|/saves", 'Ok("C64:Folder:0 | PROBE:Folder:0 | last.txt:File:')
     # The one before stays open.
     ask("list|/probe", 'Ok("card:Folder:0 | states:Folder:0 | video:Folder:0 | memory:File:2048")')
-    ask("list|/open", 'Ok("One:Folder:0:picture | Probe:Folder:0:picture")')
+    ask("list|/open", 'Ok("One:Folder:0 | Probe:Folder:0")')
     ask("list|/c64", 'Ok("cpu:Folder:0 | sound:Folder:0 | states:Folder:0 | video:Folder:0 | memory:File:65536")')
     ask("go on|", 'Ok("done")')
     ask("start|/games/probe/One.prb", 'Ok("done")')
@@ -1946,7 +2025,7 @@ def systems(again, qmp_path, wait, port):
     ask("start|/games/probe/Two (Disk 1 of 2).prb", 'Ok("done")')
     ask("disks|", 'Ok("Some(Disks { count: 2, drives: [Some(0), None] })")')
     ask("read|/probe/video/red", 'Ok("2 \\"16')
-    press("m", "@0.3", "u", "u", "o", "@0.3", "o")
+    press("m", "@0.3", "D", "o", "@0.3", "o")
     assert wait("disk 2 of 2 is in drive 1"), "not changed in the menu"
     ask("read|/probe/video/red", 'Ok("2 \\"80')
     press("m2", "@0.3", "1")
@@ -2217,6 +2296,23 @@ def harddisk(folder, step, qmp_path, wait, port):
             n += 1
         assert n > 1, "nobody has written"
         leave()
+        # Something changes before every single piece, as when somebody uploads a thousand small files. Nobody has fetched the answer to the start
+        # above: with the same letters this one would get it, and nothing begin.
+        def blocks():
+            ask("counts|", 'Ok("[')
+            return int(re.findall(r"WORLD counts\| = Ok\(\"\[\d+, (\d+)", wait.log())[-1])
+
+        ask("restless|on", 'Ok("0")')
+        begun, before, now = wait.log().count("game in "), blocks(), time.monotonic()
+        ask("start|/games/amiga/HEARD.scp", 'Ok("done")')
+        assert wait("game in ", begun + 1, timeout=60), "a disk isn't loaded beside changes without a pause"
+        read, now = blocks() - before, time.monotonic() - now
+        ask("restless|off", 'Ok("')
+        changes = int(re.findall(r'WORLD restless\|off = Ok\("(\d+)', wait.log())[-1])
+        print(f"harddisk: {changes} changes while a disk of 28672 blocks was loaded, {read} blocks read, {now:.1f} s")
+        # However many there were: every block once, its part of the table, and what was read ahead for nothing.
+        assert changes > 100 and 28672 <= read < 3 * 28672, f"{changes} changes, {read} blocks"
+        leave()
         quiet(answered)
     if step > 1:
         # Only step 1 ends with a power cut: here nothing may be lost.
@@ -2374,7 +2470,20 @@ def housed(folder, all, step, qmp_path, wait, port):
         begun = wait.log().count("game in ")
         ask(game, 'Ok("done")')
         assert wait("game in ", begun + 1, timeout=30)
-        now = until(45)
+        until(45)
+        # A place of its own, on the disk, too: the hard disk is as it was then.
+        ask("opened|", "Ok(")
+        number = re.search(r"(\d+) /open/", wait.log().rsplit("WORLD opened|", 1)[1])[1]
+        ask(f"save|{number}|3", 'Ok("done")')
+        assert re.search(r"\.S3: \d+ KB written in \d+ ms, at home", wait.log()), "the state isn't on the disk"
+        kept = value("d5")
+        until(kept + 15)
+        ask("start|/amiga/states/3", 'Ok("done")')
+        by("freeze|", 'Ok("done")')
+        assert 45 <= value("d5") < kept + 15, "it doesn't go on from there"
+        ask("go on|", 'Ok("done")')
+        until(kept + 5)
+        assert value("d3") == 0
         ask("eject|T7", 'Err(Other("Beam\'s home is there')
         # Out in the middle of it.
         ask("pull|0", "Ok(")
@@ -2382,6 +2491,7 @@ def housed(folder, all, step, qmp_path, wait, port):
         ask("home|", 'Ok("Gone')
         ask("write|/saves/x.txt|0|text", 'Err(Other("Beam\'s home, the disk T7')
         ask("list|/card/saves", 'Ok("AMIGA')
+        assert answered(f"save|{number}|4", "Err(", 60), "saved without its disk"
         ask("end|", 'Ok("done")')
         time.sleep(3)
         ask(plug, 'Ok("done")')
@@ -2800,8 +2910,8 @@ def apps(qmp_path, wait, port):
             assert time.monotonic() < end, f"no {want}: {title!r} {rows} {foot}"
             time.sleep(0.1)
 
-    # Apps is the last but one; the music player the second of them.
-    press("m", "@0.3", "uu", "o", "@0.3", "d", "o")
+    # The last menu of the bar has the apps.
+    press("m", "@0.3", "l", "@0.3", "M", "o")
     assert wait("folder /music: 4 for "), "the songs aren't read"
     title, rows, foot = page("1/4")
     assert title.startswith("Music player") and [r.split()[0] for r in rows[:4]] == ["Old", "Amber", "Birch", "Cedar"], (title, rows)
@@ -2815,25 +2925,25 @@ def apps(qmp_path, wait, port):
     press("@0.3", "o")
     comes("Deep")
     # While it is frozen under the menu: another one, and that takes its place.
-    press("m", "@0.4", "uuuu", "o")
+    press("m", "@0.4", "O", "o")
     assert wait("folder /music/Old: 1 for ", 2), "not where the song is"
     press("@0.3", "b")
     assert wait("folder /music: 4 for ", 3), "not one up"
     press("@0.3", "d", "o")
     comes("Amber")
     assert wait("Deep makes way"), "two players"
-    # An app without a file beside it, by the main menu. Of the apps the one in front is marked.
-    press("m", "@0.4", "uuu", "o", "@0.3", "uu", "o", "@0.3", "u", "o")
+    # An app without a file beside it: its menu is right of theirs.
+    press("m", "@0.4", "l", "@0.3", "R", "o")
     comes("Ringlet")
     ask("opened|", 'Ok("3 /open/Ringlet front picture | 2 /open/Amber picture")')
     # The song that is on goes on, at its place; the page of the player knows where it is.
-    press("m", "@0.4", "uuu", "o", "@0.3", "d", "o")
+    press("m", "@0.4", "l", "@0.3", "M", "o")
     assert wait("folder /music: 4 for ", 4), "not where the song is"
     press("@0.3", "o")
     comes("Amber")
     assert wait("Amber goes on"), "from the beginning"
     # Pictures.
-    press("m", "@0.4", "uuu", "o", "@0.3", "uu", "o", "@0.3", "d", "o")
+    press("m", "@0.4", "l", "@0.3", "P", "o")
     assert wait("folder /pictures: 2 for "), "the pictures aren't read"
     press("@0.3", "d", "o")
     comes("sea")
@@ -3062,10 +3172,11 @@ def record(folder, me, qmp_path, wait, port):
         while recorder.poll() is None and not wait("record: ends", timeout=0.4):
             assert time.monotonic() < end, "it never ends"
             if not is_interlaced and wait("mode 480p60 after", timeout=0):
-                # By a person, while the script sleeps: the fields of an interlaced one take turns.
+                # By a person, while the script sleeps: the fields of an interlaced one take turns. The menu key opens the menu of the game that
+                # has just been left; the one beside it has the digits of the pages.
                 is_interlaced = True
                 time.sleep(2)
-                press("m1", "@0.3", "3o", "bb")
+                press("mr1", "@0.3", "3o", "bb")
             screenshot(qmp_path, "qemu-record")
             head, data = (shot := (ROOT / "target/qemu-record.ppm").read_bytes()).split(b"\n255\n", 1)
             shots.append((head.split(b"\n")[1].decode().replace(" ", "x"), hashlib.sha256(data).digest()))
@@ -3152,10 +3263,10 @@ def game_modes(again, qmp_path, wait, port):
     # In the game: its picture moves, that of the others doesn't.
     ask("start|/games/c64/Probe.prg", 'Ok("done")')
     until("the game's own mode", lambda *a: a[:2] == (384, 272))
-    press("m8", "@0.3", "2", "@0.3", "rr", "d", "@0.3", "b", "m")
+    press("m", "@0.3", "ll", "@0.3", "G", "o", "@0.3", "rr", "d", "@0.3", "b", "@0.3", "m")
     assert wait("settings 1 saved", timeout=20), "not saved while a game runs"
     # Any other mode for a moment, with whole lines.
-    press("m8", "@0.3", "1", "@0.3", "8", "@0.5", "o", "@0.3", "m")
+    press("m", "@0.3", "ll", "@0.3", "M", "o", "@0.3", "8", "@0.5", "o", "@0.3", "m")
     until("cut at the border", cut)
 
 
@@ -3596,6 +3707,11 @@ def several(_, wait, port):
     assert wait("G1 makes room") and wait("G2 makes room"), "no room was made"
     ask("read|/open/G1/video/red", "Err(Other(\"G1 is on the card")
     ask("list|/open/G1", 'Ok("states:Folder:0")')
+    # A state in a place while another one plays: of one that had to make room, and of one that is still in memory.
+    ask("save|3|6", 'Ok("done")')
+    ask("entry|/open/G2/states/6", 'Ok("Entry { name: \\"6, ')
+    ask("save|4|2", 'Ok("done")')
+    ask("write|/open/G3/video/red|0|89", 'Ok("done")')
     # It is loaded again, with what was changed behind the others; another one makes room for it.
     ask("bring|2", 'Ok("done")')
     red("G1", 77)
@@ -3651,6 +3767,12 @@ def several(_, wait, port):
     comes(title("G3", "true"), "F11")
     press(alt_tab)
     comes(title("G1"), "after F11")
+    ask("start|/open/G2/states/6", 'Ok("done")')
+    red("G2", 22)
+    ask("start|/open/G3/states/2", 'Ok("done")')
+    end = time.monotonic() + 30
+    while not answered("read|/open/G3/video/red", 'Ok("2 \\"88', 1):
+        assert time.monotonic() < end, "G3 doesn't go back to its state"
     # What is still being written shall not be cut off.
     ask("freeze|", 'Ok("done")')
     quiet(answered)
@@ -3711,21 +3833,21 @@ def clicker(wait, port):
 
 
 def with_the_mouse(press, click, look, frozen, plays):
-    """A frozen game goes on by a click on its card, and by the row of actions below it; a click puts the cursor into the line. In the end the game runs."""
+    """A frozen game goes on by a click on its name, and by the menu that the right button opens; a click puts the cursor into the line. In the end the game runs."""
     press(*typed("clear"), ENTER, "@0.5", *typed("open"), ENTER, "@1.5", *typed("echo 13 > /home/klick.txt"))
     # On the 3.
-    click(106, 206)
+    click(106, 101)
     press(*typed("2"), "@0.2")
     look("line")
     press(ENTER, "@1.5")
-    click(100, 100, 2)
-    look("actions")
-    # Go on, the first of them.
-    press(ENTER)
+    click(60, 82, 2)
+    look("menu")
+    # Go on, the first entry.
+    press("=51", ENTER)
     plays()
     press(F11)
     frozen()
-    click(100, 100)
+    click(60, 82)
     plays()
 
 
@@ -3855,8 +3977,26 @@ def shell(again, qmp_path, wait, port):
     screenshot(qmp_path, "qemu-shell")
     ground = (ROOT / "target/qemu-shell.ppm").read_bytes().split(b"\n", 3)[3][(60 * 384 + 60) * 3:][:3]
     assert ground[1] > ground[0] and ground[1] > ground[2], f"the background isn't green: {ground.hex()}"
-    # The remote's way: the page of the game, its last row.
-    press("m9")
+    # The bar comes over the game when the mouse is pushed on at the upper edge, and goes with it. Its last line is amber. The game stands still
+    # meanwhile, and into a standing picture QEMU doesn't mix what is over it: the page's points tell.
+    def has_bar():
+        # Those of the first lines: the log has no room for all of them at once.
+        n = wait.log().count("POINTS 4 ")
+        press("p")
+        if not wait("POINTS 4 ", n + 1, 2):
+            return False
+        # Line 25 of 272, dithered for six bits.
+        red, green, blue = bytes.fromhex(wait.log().rsplit("POINTS 3 ", 1)[1][:6])
+        return red > 0xF8 and 0xA0 < green < 0xB0 and 0x18 < blue < 0x28
+
+    for way, wanted in ("0,-120", True), ("0,30", False):
+        press("~" + ";".join([way] * 9))
+        end = time.monotonic() + 10
+        while has_bar() != wanted:
+            assert time.monotonic() < end, "no bar over the game" if wanted else "the bar stays"
+            time.sleep(0.2)
+    # The remote's way: the menu of the game, its last entry.
+    press("m", "@0.3", "u", "o")
     assert wait("mode 480p60", 3), "not frozen by the menu"
     time.sleep(1)
     # As on a PC, from anywhere; the game keeps its state.
@@ -3946,11 +4086,11 @@ def call(folder, server, guest, qmp_path, wait, port):
     press(*typed("clear"), ENTER, *typed("dial add 'Somebody else' ssh me@far.example; dial"), ENTER)
     time.sleep(1.5)
     screenshot(qmp_path, "qemu-call-dial")
-    # The last row of the menu shows the list, too: its first entry has the focus, and OK calls it.
+    # The menu shows the list, too: its first entry has the focus, and OK calls it.
     with socket.create_server(("127.0.0.1", 0)) as s:
         s.settimeout(20)
         press(*typed(f"dial remove the hub; dial remove somebody else; dial add Another telnet 10.0.2.2 {s.getsockname()[1]}; clear"), ENTER, "@2")
-        press("m", "@0.3", "u", "o", "@2")
+        press("m", "@0.3", "l", "@0.3", "CC", "o", "@2")
         screenshot(qmp_path, "qemu-call-menu")
         press(ENTER)
         s.accept()[0].close()
