@@ -214,6 +214,19 @@ fn pixels_on_the_screen() {
     }
 }
 
+/// Nothing of it is seen, on either side.
+#[test]
+fn beside_the_screen() {
+    let p = read(FILES[12].1, Goal::Screen, 1 << 20).unwrap();
+    for at in [-40_000, -200, 80, 40_000] {
+        let (x, y) = (axis(80, 91, 200, at), axis(60, 61, 150, 0));
+        let mut canvas = Canvas::new(80, 60);
+        canvas.draw(&Levels::default(), &p, (&x, &y), x.seen(), y.seen());
+        assert!(shown(&canvas, (&x, &y)).iter().all(|p| *p == 0));
+        assert!(shown(&canvas, (&y, &x)).iter().all(|p| *p == 0));
+    }
+}
+
 /// Going on by some pixels gives the same as drawing all of it.
 #[test]
 fn going_on_draws_only_the_edges() {

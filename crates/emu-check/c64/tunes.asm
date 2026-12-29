@@ -2,7 +2,8 @@
 ; +0 init, A = tune; +3 play, once in a picture or by the timer; +6 init that makes its own interrupt; +9 the same, and samples
 ; through the volume by the other timer.
 ; 0: a round of four chords, goes on for ever. 1: five notes, then silence. 2: as 0, but twice as often called.
-; Everything is first written to a copy of the registers. If the last byte is 1 a second chip at $D420 gets the same a bit higher.
+; Everything is first written to a copy of the registers. The last byte says how many chips more there are: the one at $D420 gets the same a
+; bit higher, the one at $D440 with the lead an octave lower.
 !cpu 6510
 * = $1000
 regs = $40          ; 25
@@ -236,14 +237,17 @@ gate    ; the key of the lead is let go
 +       ldx #0
 -       lda regs,x
         sta $d400,x
-        ldy two
+        ldy more
         beq +
         sta $d420,x
-+        inx
+        dey
+        beq +
+        sta $d440,x
++       inx
         cpx #25
         bne -
         ; the other chip a bit higher
-        lda two
+        lda more
         beq +
         lda regs
         clc
@@ -253,6 +257,15 @@ gate    ; the key of the lead is let go
         clc
         adc #7
         sta $d427
+        lda more
+        cmp #2
+        bne +
+        lda regs+8
+        lsr
+        sta $d448
+        lda regs+7
+        ror
+        sta $d447
 +       rts
 
 ; note A for the voice whose registers begin at X
@@ -290,4 +303,4 @@ lead    !byte 76,0,0,79, 0,0,81,0, 79,0,76,0, 72,0,0,0, 71,0,0,72, 0,0,76,0, 74,
 short   !byte 60,64,67,0, 72,0,0,0, 79,0,0,0, 0,0,0,0
 low     !for i, 0, 95 { !byte <int(16.3516 * 2 ^ (float(i) / 12) * 16777216 / 985248 + 0.5) }
 high    !for i, 0, 95 { !byte >int(16.3516 * 2 ^ (float(i) / 12) * 16777216 / 985248 + 0.5) }
-two     !byte 0             ; 1: there is a second chip
+more    !byte 0

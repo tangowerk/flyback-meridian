@@ -5,6 +5,7 @@ use alloc::{boxed::Box, sync::Arc, vec, vec::Vec};
 use badline_core::c64::psid::SidTune;
 use luneo_beam_tune::{Player as Tune, Reader, Song, Waves};
 
+use super::lengths::md5;
 use super::sid::{self, Sid};
 
 /// A file that was read. A SID file shows itself as a song without notes.
@@ -12,21 +13,24 @@ use super::sid::{self, Sid};
 pub struct Source {
     pub song: Arc<Song>,
     pub sid: Option<Arc<SidTune>>,
+    /// Of a SID file, for the list of lengths.
+    pub sum: Option<[u8; 16]>,
 }
 
 /// The same while its samples still have to be undone.
 pub struct Raw {
     song: Song,
     sid: Option<Arc<SidTune>>,
+    sum: Option<[u8; 16]>,
 }
 
 impl Raw {
     pub fn read(data: Vec<u8>) -> Result<Self, &'static str> {
         if data.starts_with(b"PSID") || data.starts_with(b"RSID") {
             let (song, tune) = sid::read(&data)?;
-            return Ok(Self { song, sid: Some(tune) });
+            return Ok(Self { song, sid: Some(tune), sum: Some(md5(&data)) });
         }
-        Ok(Self { song: Song::read(data)?, sid: None })
+        Ok(Self { song: Song::read(data)?, sid: None, sum: None })
     }
 
     pub fn unpack(&mut self, most: usize) -> bool {
@@ -34,13 +38,13 @@ impl Raw {
     }
 
     pub fn ready(self) -> Source {
-        Source { song: Arc::new(self.song), sid: self.sid }
+        Source { song: Arc::new(self.song), sid: self.sid, sum: self.sum }
     }
 }
 
 impl Source {
     pub fn silence() -> Self {
-        Self { song: Arc::new(Song::silence()), sid: None }
+        Self { song: Arc::new(Song::silence()), sid: None, sum: None }
     }
 }
 

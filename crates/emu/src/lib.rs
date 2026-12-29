@@ -27,7 +27,8 @@
 //! On the Pi a guest sees only its own memory, constants and what it is told: nothing here may have a `static` that changes.
 //!
 //! An app of Beam's own is a system like the others, with `app` in its entry: it is stopped, kept, taken back and ended in the same way. What
-//! an emulator doesn't need is at the end of [`Machine`]: files of its folder ([`Machine::wants`]) and a mode of its choice ([`Machine::screen`]).
+//! an emulator doesn't need is at the end of [`Machine`]: files of its folder ([`Machine::wants`]), a mode of its
+//! choice ([`Machine::screen`]) and options that are changed within ([`Machine::option`]).
 //!
 //! Then run it: `cargo test`, and a game on the card (`scripts/qemu-test.py systems` is the example). `probe.rs` is the smallest
 //! system there is, a place to begin.
@@ -58,7 +59,7 @@ use core::ops::{Deref, DerefMut};
 
 pub use luneo_beam_systems::has_ending;
 
-pub use luneo_beam_systems::{DRIVES, Drives, app_of};
+pub use luneo_beam_systems::{DRIVES, Drives, OPTIONS, app_of};
 
 pub use crew::{Alone, Crew, Job};
 pub use input::{Input, Keys, Mouse, Pad};
@@ -190,6 +191,18 @@ pub trait Machine: Send {
     /// For an app that goes from file to file: the name of the one it is at, in the folder of the first one.
     fn file(&self) -> Option<&str> {
         None
+    }
+
+    /// Which value of an option holds now, by their places in [`System::options`], if it can be set within: people do that in an app, and it is
+    /// to be the same with the next file. Between two of its values the nearest one.
+    fn option(&self, i: usize) -> Option<usize> {
+        let _ = i;
+        None
+    }
+
+    /// Sets one that [`Machine::option`] tells: after a state was loaded, which has its own.
+    fn set_option(&mut self, i: usize, value: usize) {
+        let _ = (i, value);
     }
 
     /// Something of the card it needs, asked for after every picture. One at a time: the next one only when it was told about this one. A
@@ -329,6 +342,11 @@ impl DerefMut for Emulator {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut *self.machine
     }
+}
+
+/// Place of the value that is nearest to this one.
+fn nearest(values: &[u16], to: u16) -> usize {
+    (0..values.len()).min_by_key(|i| values[*i].abs_diff(to)).unwrap_or(0)
 }
 
 /// A sum that tells contents apart and finds damage. Not against people who mean it.

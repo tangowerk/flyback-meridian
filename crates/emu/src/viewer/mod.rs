@@ -27,7 +27,7 @@ use self::folder::Folder;
 use self::look::{Fit, LEVELS, Look, MODES, PHOTO, Screen};
 use self::text::{Letters, Text};
 use crate::state::{self, Reader};
-use crate::{Error, Game, Input, Inside, Machine, Pad, Progress, Told, Video, Wish, sum};
+use crate::{Error, Game, Input, Inside, Machine, Pad, Progress, System, Told, Video, Wish, nearest, sum};
 
 const STATE: &[u8; 4] = b"LBV1";
 /// What drawing may take of a picture, see `Canvas::lines`.
@@ -203,7 +203,7 @@ impl Viewer {
         // It is only known for sure when all of it was read.
         let art = head.exact && head.width <= WIDEST && head.height <= 576;
         let set = Set {
-            name: game.name.into(), forward: true, mode: None, fit: Fit::Whole, level: 0, at: None, slides: false, seconds: 5, seen: 0, tell: false, held: 0, long: 0, screen: look::best(&head, art),
+            name: game.name.into(), forward: true, mode: None, fit: Fit::Whole, level: 0, at: None, slides: false, seconds: TIMES[game.option(System::Viewer, 0)], seen: 0, tell: false, held: 0, long: 0, screen: look::best(&head, art),
             fade: 0, light: 32, rest: 0,
         };
         Ok(Self {
@@ -562,6 +562,14 @@ impl Machine for Viewer {
 
     fn file(&self) -> Option<&str> {
         Some(&self.set.name)
+    }
+
+    fn option(&self, i: usize) -> Option<usize> {
+        (i == 0).then(|| nearest(&TIMES, self.set.seconds))
+    }
+
+    fn set_option(&mut self, _: usize, value: usize) {
+        self.set.seconds = TIMES[value];
     }
 
     fn wants(&mut self) -> Option<Wish> {

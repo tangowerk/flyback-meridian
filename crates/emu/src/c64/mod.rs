@@ -206,6 +206,15 @@ impl Disks {
     }
 }
 
+/// Whether its numbers can be those of a machine: the beam within the picture, and the sound at most a second behind. It would
+/// compute all that is missing in one go.
+fn goes_on(core: &Core) -> bool {
+    let (vic, now) = (&core.bus.vic, core.cpu.cycles);
+    let t = vic.timing();
+    let sids = core.bus.extra_sids.iter().map(|x| &x.sid).chain([&core.bus.sid]);
+    (1..=t.cycles).contains(&vic.cycle) && vic.line < t.lines && now < 1 << 40 && sids.into_iter().all(|s| now.saturating_sub(s.time) < 1_000_000)
+}
+
 /// Puts back what was taken out of the disk in the drive.
 fn put_tracks(core: &mut Core, tracks: Vec<FluxTrack>) {
     if let Some(disk) = core.disk_mut(8) {
@@ -339,7 +348,7 @@ impl Machine for C64 {
         };
         let (typing, failed) = (text()?.to_vec(), String::from_utf8_lossy(text()?).into_owned());
         // Only now, so that a bad state changes nothing.
-        let mut core = Core::from_state(rest.0).map_err(|_| Error::State)?;
+        let mut core = Core::from_state(rest.0).ok().filter(goes_on).ok_or(Error::State)?;
         if let Game::Disks(now) = &mut self.game {
             let mut disks = Disks { images: now.images.clone(), inside: now.inside, away: vec![None; now.images.len()] };
             disk::apply_all(&mut disks, changes).ok_or(Error::State)?;

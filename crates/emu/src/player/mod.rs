@@ -17,6 +17,7 @@
 //! While a song plays the next one is read already, in pieces, and undone in pieces: it begins with the very next sample. What is on the
 //! screen is in picture.rs.
 
+mod lengths;
 mod music;
 mod picture;
 mod sid;
@@ -28,7 +29,8 @@ use luneo_beam_tune::{BARS, Bar, Keep, Kept, Player as Tune, Reader, Spectrum, W
 
 use crate::inside::Inside;
 use crate::state;
-use crate::{Error, Game, Input, MOST, Machine, Pad, Progress, System, Told, Video, Wish, sum};
+use crate::{Error, Game, Input, MOST, Machine, Pad, Progress, System, Told, Video, Wish, nearest, sum};
+use lengths::Lengths;
 use music::{Music, Raw, Source};
 use picture::{Fonts, Scene};
 
@@ -51,6 +53,8 @@ const HEAD: usize = 1 << 16;
 
 /// Seconds that a tune of a SID file plays, by the option.
 const LENGTHS: [u16; 6] = [60, 120, 180, 300, 600, 0];
+/// Place of the last one.
+const ENDLESS: usize = LENGTHS.len() - 1;
 
 /// Pictures that the list stays without a key, and a message.
 const LIST: u16 = 300;
@@ -133,6 +137,8 @@ enum Asked {
     /// Of the file that is being read; of one that nobody wants any more.
     Piece,
     Stale,
+    /// Of the list of lengths.
+    Lengths,
 }
 
 /// Where a state goes on, once its song is there.
@@ -194,6 +200,7 @@ pub struct Player {
     asked: Asked,
     load: Option<Load>,
     ready: Option<Record>,
+    lengths: Lengths,
     /// The song to play as soon as it is ready, and which way to go if it can't be played.
     wanted: Option<(usize, bool)>,
     resume: Option<Resume>,
@@ -219,8 +226,8 @@ impl Player {
             again: false,
             volume: 100,
             view: 0,
-            chip: game.option(System::Player, 0) as u8,
-            length: LENGTHS[game.option(System::Player, 1)],
+            chip: 0,
+            length: 0,
             list: 0,
             chosen: 0,
             held: 0,
@@ -247,6 +254,7 @@ impl Player {
             asked: Asked::Nothing,
             load: None,
             ready: None,
+            lengths: Lengths::default(),
             wanted: None,
             resume: None,
             message: None,
@@ -254,6 +262,8 @@ impl Player {
             fonts: Arc::new(Fonts::new()),
             scene: Scene::default(),
         };
+        player.lengths.look_for(player.record.source.sum);
+        (0..System::Player.options().len()).for_each(|i| player.set_option(i, game.option(System::Player, i)));
         player.draw();
         Ok(player)
     }
@@ -274,6 +284,7 @@ impl Player {
             asked: Asked::Nothing,
             load: None,
             ready: self.ready.clone(),
+            lengths: self.lengths.clone(),
             wanted: self.wanted,
             resume: self.resume.clone(),
             message: self.message.clone(),
@@ -297,6 +308,11 @@ impl Player {
         self.songs().iter().position(|(n, _)| n.eq_ignore_ascii_case(&self.record.name)).unwrap_or(0)
     }
 
+    /// The song that plays had to make room for another one, which isn't there yet.
+    fn is_gone(&self) -> bool {
+        self.record.source.sid.is_none() && self.record.source.song.size() == 0
+    }
+
     fn is_broken(&self, i: usize) -> bool {
         self.songs().get(i).is_none_or(|(name, size)| *size > LARGEST || self.broken.contains(name))
     }
@@ -309,7 +325,7 @@ impl Player {
 
     fn play_song(&mut self, i: usize, back: bool) {
         self.resume = None;
-        if i == self.playing() {
+        if i == self.playing() && !self.is_gone() {
             self.wanted = None;
             self.tune.seek(0);
         } else {
@@ -445,6 +461,10 @@ impl Player {
         }
         self.ready = None;
         let Some(load) = &mut self.load else {
+            // Without its size nobody knows whether there is room.
+            if self.names.is_none() {
+                return;
+            }
             let size = self.songs().iter().find(|(n, _)| *n == name).map_or(0, |s| s.1);
             if size + self.record.source.song.size() as u64 > ROOM {
                 self.quieten();
@@ -465,15 +485,25 @@ impl Player {
         }
     }
 
+    /// Seconds until a SID file's tune is over, 0: never. What the list says, and then it gets softer.
+    fn limit(&self) -> u16 {
+        match (self.desk.length, self.tune.sid().and_then(|s| self.lengths.all.get(s.song()))) {
+            (0, _) => 0,
+            (_, Some(known)) => known.saturating_add(sid::FADE as u16),
+            (length, None) => length,
+        }
+    }
+
     /// The song that was to come can't be played.
     fn fail(&mut self, why: &str) {
         let Some(load) = self.load.take() else { return };
         self.say(format!("{}: {why}", load.name));
         self.broken.push(load.name);
         self.resume = None;
-        if let Some((i, back)) = self.wanted {
-            self.wanted = self.beside(i, back).map(|i| (i, back));
-        }
+        // Another one, or the one again that had to go for it.
+        let next = self.wanted.and_then(|(i, back)| Some((self.beside(i, back)?, back)));
+        let old = Some(self.playing()).filter(|i| self.is_gone() && !self.is_broken(*i));
+        self.wanted = next.or(old.map(|i| (i, false)));
     }
 
     /// Makes room.
@@ -491,6 +521,7 @@ impl Player {
         old.hold();
         self.leaving = Some((old, 1.0, 1.0 / (fade * self.hz() as f32)));
         self.record = record;
+        self.lengths.look_for(self.record.source.sum);
         self.wanted = None;
         self.desk.lamps = [0; 32];
     }
@@ -505,6 +536,7 @@ impl Player {
         }
         tune.set_rate(self.hz());
         (self.tune, self.record) = (tune, record);
+        self.lengths.look_for(self.record.source.sum);
     }
 
     /// Goes on by so many samples; without a list time only passes.
@@ -522,8 +554,9 @@ impl Player {
         let mut done = 0;
         let mut to_end = !self.desk.again;
         let tunes = self.record.source.song.orders.len();
+        let limit = self.limit();
         if let Music::Sid(sid) = &mut self.tune {
-            (sid.model, sid.limit) = (self.desk.chip, self.desk.length);
+            (sid.model, sid.limit) = (self.desk.chip, limit);
         }
         if let Some(sid) = self.tune.sid() {
             // Where nothing follows it goes on, as it has no end of its own.
@@ -609,6 +642,9 @@ impl Player {
             desk.length.keep(to);
         }
         desk.keep(to);
+        // Whatever was read, it goes on.
+        (desk.volume, desk.view, desk.list) = (desk.volume.min(100), desk.view % picture::VIEWS, desk.list.min(LIST));
+        [&mut desk.open, &mut desk.limit].into_iter().filter(|n| !(0.0..=1.0).contains(*n)).for_each(|n| *n = 1.0);
         spectrum.keep(to);
     }
 }
@@ -668,7 +704,12 @@ impl Machine for Player {
 
     fn save_state(&mut self) -> Vec<u8> {
         let mut out = state::begin(STATE, self.id);
-        let (name, mark) = self.resume.as_ref().map_or((&self.record.name, self.record.mark), |r| (&r.name, r.mark));
+        let (name, mark) = match &self.resume {
+            Some(r) => (&r.name, r.mark),
+            // Nothing plays until the next one is there: then from its start, as no song has this mark.
+            None if self.is_gone() => (self.wanted.and_then(|(i, _)| self.songs().get(i)).map_or(&self.record.name, |s| &s.0), 0),
+            None => (&self.record.name, self.record.mark),
+        };
         name.as_bytes().to_vec().keep(&mut out);
         { mark }.keep(&mut out);
         Self::keep(&mut self.desk, &mut self.spectrum, false, &mut out);
@@ -695,7 +736,7 @@ impl Machine for Player {
         let mut new = self.twin();
         Self::keep(&mut new.desk, &mut new.spectrum, old, &mut reader);
         (new.wanted, new.resume, new.leaving, new.message, new.over) = (None, None, None, None, false);
-        if mark == self.record.mark {
+        if mark == self.record.mark && !self.is_gone() {
             new.record.name = name;
             new.tune = Music::new(&self.record.source, RATE);
             if !new.tune.load(reader.left, RATE) {
@@ -726,6 +767,30 @@ impl Machine for Player {
         Some(self.resume.as_ref().map_or(&self.record.name, |r| &r.name))
     }
 
+    fn option(&self, i: usize) -> Option<usize> {
+        let desk = &self.desk;
+        Some(match i {
+            0 => desk.chip.into(),
+            1 if desk.length == 0 => ENDLESS,
+            1 => nearest(&LENGTHS[..ENDLESS], desk.length),
+            2 => desk.view.into(),
+            3 => (desk.volume as usize + 5) / 10,
+            4 => desk.again.into(),
+            _ => return None,
+        })
+    }
+
+    fn set_option(&mut self, i: usize, value: usize) {
+        let desk = &mut self.desk;
+        match i {
+            0 => desk.chip = value as u8,
+            1 => desk.length = LENGTHS[value],
+            2 => desk.view = value as u8,
+            3 => desk.volume = value as u8 * 10,
+            _ => desk.again = value != 0,
+        }
+    }
+
     fn wants(&mut self) -> Option<Wish> {
         if self.asked != Asked::Nothing {
             return None;
@@ -734,7 +799,11 @@ impl Machine for Player {
             self.asked = Asked::Names;
             return Some(Wish::Names);
         }
-        let load = self.load.as_ref().filter(|l| !l.whole)?;
+        let Some(load) = self.load.as_ref().filter(|l| !l.whole) else {
+            let (file, from) = self.lengths.wants()?;
+            self.asked = Asked::Lengths;
+            return Some(Wish::Read { file: file.into(), from, len: lengths::PIECE });
+        };
         self.asked = Asked::Piece;
         Some(Wish::Read { file: load.name.clone(), from: load.data.len() as u64, len: MOST })
     }
@@ -745,14 +814,16 @@ impl Machine for Player {
             (Asked::Names, _) => self.names = Some(Vec::new()),
             (Asked::Piece, Told::Read(piece)) => {
                 if let Some(load) = &mut self.load {
+                    // It has grown since its size was told: there is no room for that.
+                    if load.data.len() + piece.len() > load.data.capacity() {
+                        return self.fail("there is no room for it");
+                    }
                     load.data.extend_from_slice(piece);
                     load.whole = piece.len() < MOST;
-                    if load.data.len() as u64 > LARGEST {
-                        self.fail("too large");
-                    }
                 }
             }
             (Asked::Piece, Told::Failed(why)) => self.fail(why),
+            (Asked::Lengths, _) => self.lengths.told(answer),
             _ => {}
         }
     }

@@ -107,38 +107,39 @@ pub struct Head {
     /// Of its entries.
     pub init: u16,
     pub play: u16,
-    /// Bits 2 and 3: PAL, NTSC; 4 and 5: 6581, 8580; 6 and 7: the same for the second chip.
+    /// Bits 2 and 3: PAL, NTSC; 4 and 5: 6581, 8580; 6 and 7: the same for the second chip, and 8 and 9 for the third.
     pub flags: u16,
-    /// The second chip is there.
-    pub two: bool,
+    /// How many there are.
+    pub chips: u8,
 }
 
-pub const PSID: Head = Head { title: "Three Voices", rsid: false, init: 0x1000, play: 0x1003, flags: 0b01_01_00, two: false };
+pub const PSID: Head = Head { title: "Three Voices", rsid: false, init: 0x1000, play: 0x1003, flags: 0b01_01_00, chips: 1 };
 /// It makes its own interrupt.
-pub const RSID: Head = Head { title: "By Itself", rsid: true, init: 0x1006, play: 0, flags: 0b10_01_00, two: false };
+pub const RSID: Head = Head { title: "By Itself", rsid: true, init: 0x1006, play: 0, flags: 0b10_01_00, chips: 1 };
 /// And samples as well.
 pub const SAMPLES: Head = Head { title: "Four Voices", init: 0x1009, ..RSID };
-pub const TWO: Head = Head { title: "Six Voices", flags: 0b10_01_01_00, two: true, ..PSID };
+pub const TWO: Head = Head { title: "Six Voices", flags: 0b10_01_01_00, chips: 2, ..PSID };
+pub const THREE: Head = Head { title: "Nine Voices", flags: 0b01_10_01_01_00, chips: 3, ..PSID };
 
 /// Three tunes: the second one ends after some notes, the third one goes by the timer.
 pub fn sid(head: Head) -> Vec<u8> {
     let mut file = if head.rsid { b"RSID".to_vec() } else { b"PSID".to_vec() };
     // Version, where the data begins, no address: it is in front of the data. Then the entries, how many tunes, and the first.
-    for word in [if head.two { 3 } else { 2 }, 0x7C, 0, head.init, head.play, 3, 1, 0, if head.rsid { 0 } else { 0b100 }] {
+    for word in [head.chips as u16 + 1, 0x7C, 0, head.init, head.play, 3, 1, 0, if head.rsid { 0 } else { 0b100 }] {
         file.extend(u16::to_be_bytes(word));
     }
     for text in [head.title, "luneo-beam", "2026 for its tests"] {
         file.extend(text.bytes().chain(core::iter::repeat(0)).take(32));
     }
     file.extend(head.flags.to_be_bytes());
-    file.extend([0, 0, if head.two { 0x42 } else { 0 }, 0]);
+    file.extend([0, 0, if head.chips > 1 { 0x42 } else { 0 }, if head.chips > 2 { 0x44 } else { 0 }]);
     file.extend(0x1000u16.to_le_bytes());
     file.extend(&TUNES[..TUNES.len() - 1]);
-    file.push(head.two as u8);
+    file.push(head.chips - 1);
     file
 }
 
 /// One of each kind; the last one has every channel there can be.
 pub fn all() -> Vec<(&'static str, Vec<u8>)> {
-    vec![("probe.xm", sheet("Evening Beam", 8).xm()), ("probe.mod", sheet("Four Lamps", 4).module()), ("eight.mod", sheet("Eight Lamps", 8).module()), ("early.mod", early()), ("probe.sid", sid(PSID)), ("itself.sid", sid(RSID)), ("samples.sid", sid(SAMPLES)), ("two.sid", sid(TWO)), ("heavy.xm", sheet("Thirty-two", 32).xm())]
+    vec![("probe.xm", sheet("Evening Beam", 8).xm()), ("probe.mod", sheet("Four Lamps", 4).module()), ("eight.mod", sheet("Eight Lamps", 8).module()), ("early.mod", early()), ("probe.sid", sid(PSID)), ("itself.sid", sid(RSID)), ("samples.sid", sid(SAMPLES)), ("two.sid", sid(TWO)), ("three.sid", sid(THREE)), ("heavy.xm", sheet("Thirty-two", 32).xm())]
 }

@@ -175,8 +175,11 @@ impl Inflate {
 
     /// The next `n` bytes, or an error if there aren't so many.
     pub fn take(&mut self, n: usize, next: &mut Source) -> Result<&[u8], Fault> {
+        // Blocks may be empty, but nobody writes millions of them for one line.
+        let mut parts = 200 + n / 8;
         while self.out.len() - self.taken < n {
-            if self.at == At::End {
+            parts -= 1;
+            if self.at == At::End || parts == 0 {
                 return Err(DAMAGED);
             }
             self.run(n, next)?;

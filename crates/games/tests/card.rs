@@ -347,6 +347,23 @@ fn a_game_loads_while_others_write() {
     assert!(buffer == bytes(174_848, 3) && steps < 400);
 }
 
+/// With clusters of one block the way to where it was is long.
+#[test]
+fn a_large_one_loads_while_others_write() {
+    let card = || Maker::card(true, 1, vec![Folder("games", vec![Folder("amiga", vec![File("large.adf", bytes(901_120, 5))])])]);
+    let (mut l, mut files) = (library(), Files::new(card()).unwrap());
+    read(&mut l, &mut files);
+    let stored = l.disks(id(&l, "large")).next().unwrap().stored;
+    let (mut loading, mut buffer, mut steps) = (Load::new(stored), vec![0; stored.size as usize], 0);
+    while !loading.step(&mut files, &mut buffer).unwrap() {
+        steps += 1;
+        if steps % 300 == 0 {
+            files = Files::new(card()).unwrap();
+        }
+    }
+    assert!(buffer == bytes(901_120, 5));
+}
+
 #[test]
 fn nothing_there() {
     let mut l = library();
