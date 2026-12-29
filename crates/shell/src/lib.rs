@@ -50,7 +50,7 @@ use core::{
 };
 use edit::Editor;
 use keys::{Held, Keyboard};
-use luneo_beam_home::{Entry, Guest, Icon, Ink, Item, Kind, Part, Picture, Place, Transcript, World};
+use luneo_beam_home::{Entry, Guest, Ink, Kind, Part, Picture, Place, Transcript, World};
 use work::{Ctx, Port, Res, Target};
 
 pub use keys::{Button, Key, Layout};
@@ -143,10 +143,6 @@ pub struct Shell {
     offers: Option<(Vec<String>, usize)>,
     settings: &'static [&'static str],
     guest: Option<Guest>,
-    /// It was seen running, and nobody has done anything in the shell since.
-    played: bool,
-    /// Somebody wants to see all that is open.
-    overview: bool,
     /// Of the guest when it was frozen: nobody can ask for it any more once it ended.
     picture: Option<Arc<Picture>>,
     last_game: Option<(String, String)>,
@@ -186,8 +182,6 @@ impl Shell {
             offers: None,
             settings: &[],
             guest: None,
-            played: false,
-            overview: false,
             picture: None,
             last_game: None,
             fresh: true,
@@ -420,7 +414,6 @@ impl Shell {
         }
         self.greet(world);
         self.watch(world);
-        self.show_overview(world);
         for want in core::mem::take(&mut self.wants) {
             let failed = match &want {
                 Want::Deaf => {
@@ -509,39 +502,6 @@ impl Shell {
         }
     }
 
-    /// All open games and the shell side by side, to choose from. Once more: the next one.
-    pub fn overview(&mut self) {
-        self.overview = !self.transcript().starting;
-    }
-
-    fn show_overview(&mut self, world: &mut dyn World) {
-        if !core::mem::take(&mut self.overview) {
-            return;
-        }
-        let played = core::mem::take(&mut self.played);
-        if self.is_writing() {
-            // A text or a call has the whole screen: between that and the game, to and fro.
-            if !played && self.guest.is_some() {
-                self.wants.push(Want::Go);
-            }
-            return;
-        }
-        self.touched();
-        if self.answers.in_overview() {
-            return self.answers.sideways(true);
-        }
-        let open = world.opened();
-        if open.is_empty() {
-            return self.answers.say(text::line(Ink::Normal, "Nothing is open. run starts a game."));
-        }
-        // From a game to the one before it, from the shell to the last one.
-        let at = (played && open.first().is_some_and(|o| o.front)) as usize;
-        let means = open.iter().map(|o| Some(format!("go {}", parse::quote(path::name(&o.folder), false)))).chain([None]).collect();
-        let shell = Item { name: "Shell".into(), note: String::new(), icon: Icon::Machine, picture: None };
-        let items = open.into_iter().map(|o| Item { name: path::name(&o.folder).into(), note: if o.whole { "" } else { "on the card" }.into(), icon: Icon::Game, picture: o.picture }).chain([shell]).collect();
-        self.answers.overview(items, means, at);
-    }
-
     /// Says so when a key has switched the pictures from the network on or off, and how they get on.
     fn watch_receiver(&mut self, world: &mut dyn World) {
         let now = world.receiving();
@@ -567,10 +527,6 @@ impl Shell {
         }
         match &now {
             Some(g) => {
-                if !g.frozen {
-                    self.played = true;
-                    self.answers.drop_overview();
-                }
                 let asked = self.answers.is_question() || self.is_writing();
                 let place = self.answers.guest(g, || world.guest_picture());
                 if g.frozen {
@@ -724,7 +680,7 @@ impl Shell {
 
     /// Before everything that somebody does.
     fn touched(&mut self) {
-        (self.fresh, self.went_back, self.tab, self.cycle, self.played) = (false, false, None, None, false);
+        (self.fresh, self.went_back, self.tab, self.cycle) = (false, false, None, None);
     }
 
     /// Back to the line.
@@ -996,15 +952,6 @@ impl Shell {
             Some(Means::Answer) => {
                 self.answers.answered(place);
                 self.port.borrow_mut().answer = Some(place.choice);
-                return;
-            }
-            Some(Means::Overview(all)) => {
-                let wanted = all.get(place.choice).cloned().flatten();
-                self.answers.drop_overview();
-                self.leave();
-                if let Some(line) = wanted {
-                    self.waiting.push_back(Waiting { line, origin: None, lead: true, elsewhere: false });
-                }
                 return;
             }
             Some(Means::Setting(_)) => return self.leave(),

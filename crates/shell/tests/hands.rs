@@ -44,69 +44,26 @@ fn a_fresh_shell() {
     assert_eq!(d.focus(), None);
 }
 
-/// Alt+Tab, from a game: the kernel has frozen it.
-fn overview(d: &mut Desk) {
-    if d.world.on_screen {
-        d.world.freeze();
-    }
-    d.shell.overview();
-    d.settle();
-}
-
 #[test]
 fn from_one_game_to_the_other() {
     let mut d = Desk::new(Fake::new(), "/games/c64", 80);
-    overview(&mut d);
-    assert_eq!(d.last(), "Nothing is open. run starts a game.");
     d.run("run galaga");
+    d.world.freeze();
     d.settle();
-    overview(&mut d);
-    // The only one, and the shell next to it: that is where one wants to go.
-    assert_eq!(d.focus().as_deref(), Some("Shell"));
-    d.press(ENTER);
-    assert!(!d.world.on_screen && d.focus().is_none());
     d.run("run krakout");
     d.settle();
     let blocks = d.shell.transcript().blocks.len();
-    overview(&mut d);
-    assert_eq!(d.focus().as_deref(), Some("Galaga"));
-    d.press(ENTER);
-    assert!(d.world.on_screen);
-    assert_eq!(d.world.guest.as_ref().unwrap().title, "Galaga");
-    d.settle();
-    // From the shell to the last one; the same keys once more go on to the next.
-    d.world.freeze();
-    d.settle();
-    d.run("pwd");
-    overview(&mut d);
-    assert_eq!(d.focus().as_deref(), Some("Galaga"));
-    overview(&mut d);
-    assert_eq!(d.focus().as_deref(), Some("Krakout"));
-    d.press(ENTER);
-    assert_eq!(d.world.guest.as_ref().unwrap().title, "Krakout");
-    d.settle();
-    assert!(d.shell.transcript().blocks.len() <= blocks + 5);
-    // There is never more than one of them.
-    let grids = d.shell.transcript().blocks.iter().flat_map(|b| &b.parts).filter(|p| matches!(p, Part::Items { .. })).count();
-    assert_eq!(grids, 0);
-}
-
-#[test]
-fn between_a_text_and_a_game() {
-    let mut d = Desk::new(Fake::new(), "/games/c64", 80);
-    d.run("run galaga");
-    d.settle();
-    d.world.freeze();
-    d.settle();
-    d.run("edit /new.txt");
-    assert!(d.shell.is_writing());
-    // To the game, back to the text, and to the game again.
-    for _ in 0..2 {
-        overview(&mut d);
-        assert!(d.world.on_screen);
-        overview(&mut d);
-        assert!(!d.world.on_screen && d.shell.is_writing());
+    // The kernel does it, by a key; the shell only sees another guest. However often, it is one block.
+    for (n, title) in ["Galaga", "Krakout", "Galaga"].into_iter().enumerate() {
+        let id = d.world.opened().iter().find(|o| o.title == title).unwrap().id;
+        while d.world.bring(id).is_pending() {}
+        d.settle();
+        assert_eq!(d.shell.transcript().blocks.len(), blocks + 1, "{n}");
+        assert_eq!(d.last(), format!("({title}: running)"));
     }
+    d.world.freeze();
+    d.settle();
+    assert_eq!(d.focus().as_deref(), Some("Galaga"));
 }
 
 #[test]

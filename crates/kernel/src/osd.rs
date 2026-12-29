@@ -81,7 +81,7 @@ impl Keys {
         };
         if key == Key::Keyboard(0x2B) && down && change(&self.typed, |typed| typed.is_alt()) {
             // Alt+Tab, wherever one is. Nobody else hears of this Tab.
-            return self.press(Button::Overview, true);
+            return self.press(Button::Next, true);
         }
         if let Some(usage) = typed {
             change(&self.typed, |typed| typed.push(usage, down));
@@ -235,8 +235,6 @@ pub struct Osd {
     later: Option<Action>,
     /// What a remote or a controller has for the shell.
     for_shell: Vec<(Button, bool)>,
-    /// Somebody wants to see all open games.
-    overview: bool,
     /// The pages were given up: a new mode, or the signal began anew.
     replaced: bool,
     pub beam: Beam,
@@ -250,7 +248,7 @@ impl Osd {
         display.set_places(settings);
         let tv = scart::present() || !display.has_hardware();
         Self {
-            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: None, later: None, for_shell: Vec::new(), overview: false, replaced: false, beam: Beam::default(),
+            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: None, later: None, for_shell: Vec::new(), replaced: false, beam: Beam::default(),
             #[cfg(feature = "test-keys")]
             test: Default::default(),
             #[cfg(feature = "test-keys")]
@@ -270,10 +268,6 @@ impl Osd {
 
     pub fn take_replaced(&mut self) -> bool {
         core::mem::take(&mut self.replaced)
-    }
-
-    pub fn take_overview(&mut self) -> bool {
-        core::mem::take(&mut self.overview)
     }
 
     pub fn take_buttons(&mut self) -> Vec<(Button, bool)> {
@@ -368,10 +362,9 @@ impl Osd {
                 }
                 continue;
             }
-            if button == Button::Overview {
+            if button == Button::Next {
                 if down && !self.menu.is_open() && (!sender || picture.playing) {
-                    self.play.freeze();
-                    self.overview = true;
+                    self.play.next();
                 }
                 continue;
             }

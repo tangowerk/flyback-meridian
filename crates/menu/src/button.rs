@@ -14,8 +14,8 @@ pub enum Button {
     Main,
     /// From the game to the shell, and back to the game.
     Shell,
-    /// All open games side by side.
-    Overview,
+    /// To the next open game.
+    Next,
     /// Pictures from the network, on and off.
     Receive,
     Home,
@@ -65,7 +65,7 @@ impl Button {
                 PadKey::Ok => Self::Ok,
                 PadKey::Back => Self::Back,
                 PadKey::Main => Self::Main,
-                PadKey::Overview => Self::Overview,
+                PadKey::Next => Self::Next,
             },
             _ => return None,
         })
@@ -80,7 +80,7 @@ impl Button {
             Key::Keyboard(0x44) | Key::Consumer(0x224) => Some(Self::Shell),
             Key::Keyboard(0x43) => Some(Self::Receive),
             Key::Consumer(0x41) => None,
-            Key::Consumer(_) | Key::Pad(PadKey::Main | PadKey::Overview) => Self::from_key(key),
+            Key::Consumer(_) | Key::Pad(PadKey::Main | PadKey::Next) => Self::from_key(key),
             _ => None,
         }
     }

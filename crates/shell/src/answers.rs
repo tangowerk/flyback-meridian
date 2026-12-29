@@ -5,7 +5,7 @@ use crate::{
     work::{Out, Target},
 };
 use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
-use luneo_beam_home::{Block, Cells, Guest, Ink, Item, Line, Page, Part, Picture, Place, Transcript, World, grid_columns};
+use luneo_beam_home::{Block, Cells, Guest, Ink, Line, Page, Part, Picture, Place, Transcript, World, grid_columns};
 
 #[derive(Clone, Debug)]
 pub enum Means {
@@ -17,8 +17,6 @@ pub enum Means {
     Answer,
     /// A text that was edited: its path, and whether with the keys of vi.
     Page(String, bool),
-    /// A line for each that is open; `None` is the shell itself.
-    Overview(Vec<Option<String>>),
     /// `live`: the guest that is there now, otherwise a picture of it. `path`: what was started.
     Guest { path: Option<String>, live: bool },
 }
@@ -477,30 +475,6 @@ impl Answers {
         }).next()
     }
 
-    /// All open games and the shell side by side, the one at `at` chosen.
-    pub fn overview(&mut self, items: Vec<Item>, means: Vec<Option<String>>, at: usize) {
-        self.drop_overview();
-        let id = self.push(Block::default(), None);
-        self.add(id, Part::Items { items, large: true }, Means::Overview(means));
-        let block = self.transcript.blocks.len() - 1;
-        self.set_focus(Some(Place { block, part: 0, choice: at }));
-        self.set_back(0);
-    }
-
-    /// Whether the overview is there and has the focus.
-    pub fn in_overview(&self) -> bool {
-        self.transcript.focus.is_some_and(|p| matches!(self.means(p), Some(Means::Overview(_))))
-    }
-
-    pub fn drop_overview(&mut self) {
-        let Some(i) = self.live.iter().position(|l| l.means.iter().any(|m| matches!(m, Means::Overview(_)))) else { return };
-        self.live.remove(i);
-        let block = self.change().blocks.remove(i);
-        self.gone.push(block);
-        let focus = self.transcript.focus.filter(|f| f.block != i).map(|f| Place { block: f.block - (f.block > i) as usize, ..f });
-        self.set_focus(focus);
-    }
-
     fn live_guest(&self) -> Option<Place> {
         let find = |l: &Live| l.means.iter().position(|m| matches!(m, Means::Guest { live: true, .. }));
         self.live.iter().enumerate().rev().find_map(|(block, l)| find(l).map(|part| Place { block, part, choice: 0 }))
@@ -536,7 +510,17 @@ impl Answers {
         let mut place = self.live_guest();
         let is_same = |p: &Place| matches!(self.part(*p), Some(Part::Guest { title, .. }) if *title == guest.title);
         let same = place.as_ref().is_some_and(is_same);
-        if !same || guest.frozen && place.is_some_and(|p| p.block != last) {
+        let own = place.filter(|p| p.block == last && self.transcript.blocks[last].typed.is_none());
+        if let Some(p) = own.filter(|_| !same) {
+            // From one to the next with a key: that isn't worth a block for each.
+            let known = self.path_of(&guest.title);
+            if let Means::Guest { path, .. } = &mut self.live[p.block].means[p.part] {
+                *path = known;
+            }
+            if let Part::Guest { title, .. } = &mut self.change().blocks[p.block].parts[p.part] {
+                *title = guest.title.clone();
+            }
+        } else if !same || guest.frozen && place.is_some_and(|p| p.block != last) {
             let path = self.still(if same { picture() } else { None }, STAYS).filter(|_| same).or_else(|| self.path_of(&guest.title));
             let id = self.push(Block::default(), None);
             self.add(id, Part::Guest { title: guest.title.clone(), still: None, lines: vec![] }, Means::Guest { path, live: true });

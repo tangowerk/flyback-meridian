@@ -1425,11 +1425,11 @@ OPEN_CARD = ROOT / "target/test-open-card.img"
 BEHIND = 8
 
 
-def several(qmp_path, wait, port):
+def several(_, wait, port):
     """Ten games open, eight of them in memory. Whatever happens to one of them, the others don't notice."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     assert wait("a core that hangs can be stopped"), "cores can't be stopped"
-    _, ask = asker(wait, port)
+    answered, ask = asker(wait, port)
     press = functools.partial(keys.press, "127.0.0.1", port=port)
     ask("opened|", 'Ok("")')
     ask("list|/open", 'Ok("")')
@@ -1484,16 +1484,24 @@ def several(qmp_path, wait, port):
     ask("start|/games/probe/G8.prb", 'Ok("done")')
     red("G8 2", 99)
     red("G8", 28)
-    # By the keys of a person: Alt+Tab shows them all, the one before is chosen.
-    press("=2b+e2", "@1")
-    screenshot(qmp_path, "qemu-overview")
-    press(ENTER)
-    assert wait("G8 goes on"), "not to the one before"
-    time.sleep(1)
-    ask("read|/probe/video/red", 'Ok("2 \\"28')
-    press("=2b+e2", "@0.5", "=2b+e2", "@0.3", ENTER)
-    assert wait("G1 goes on", 2), "not to the third"
-    ask("guest|", 'Ok("Some(Guest { title: \\"G1\\", folder: \\"/probe\\", frozen: false')
+    # By the keys of a person: Alt+Tab goes round in the order they were opened, only through those in memory, and through the shell.
+    alt_tab = "=2b+e2"
+    title = lambda name, frozen="false": f'Ok("Some(Guest {{ title: \\"{name}\\", folder: \\"/probe\\", frozen: {frozen}'
+    press(alt_tab)
+    ask("guest|", title("G8", "true"))
+    # While nobody plays the states of those that were left in a hurry get to the card.
+    time.sleep(0.5)
+    ask("list|/open/G1/states", 'Ok("last')
+    order = ["G1", "G3", "G4", "G5", "G6", "G7", "G8", "G8"]
+    for n, name in enumerate([*order, None, *order[:2]]):
+        press(alt_tab, "@0.1")
+        assert answered("guest|", title(name) if name else title("G8", "true")), f"{n}: not at {name or 'the shell'}"
+    ask("read|/open/G1/video/red", 'Ok("2 \\"77')
+    # F11 and Alt+Tab get along.
+    press(F11, "@0.3")
+    ask("guest|", title("G3", "true"))
+    press(alt_tab)
+    ask("guest|", title("G1"))
 
 
 def test_open():

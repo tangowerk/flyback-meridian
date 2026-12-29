@@ -156,13 +156,9 @@ impl Front {
             }
             return;
         }
-        let overview = osd.take_overview();
-        let mut used = overview || !buttons.is_empty() || mouse != Mouse::default();
+        let mut used = !buttons.is_empty() || mouse != Mouse::default();
         // The first key only ends the start screen.
         let awake = self.awake;
-        if overview && awake {
-            self.shell.overview();
-        }
         keys.typed(|usage, down| {
             used = true;
             if awake {

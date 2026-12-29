@@ -171,7 +171,7 @@ impl Pad {
             PadKey::Ok => held.has(Buttons::A),
             PadKey::Back => held.has(Buttons::B),
             PadKey::Main => held.has(Buttons::GUIDE) || held.has(Buttons::START | Buttons::BACK),
-            PadKey::Overview => held.has(Buttons::BACK | Buttons::RIGHT_SHOULDER),
+            PadKey::Next => held.has(Buttons::BACK | Buttons::RIGHT_SHOULDER),
         })
         .fold(0, |keys, key| keys | 1 << key as u8)
     }

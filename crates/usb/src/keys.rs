@@ -26,12 +26,12 @@ pub enum PadKey {
     Ok,
     Back,
     Main,
-    /// All that is open.
-    Overview,
+    /// The next one that is open.
+    Next,
 }
 
 impl PadKey {
-    pub(crate) const ALL: [Self; 8] = [Self::Up, Self::Down, Self::Left, Self::Right, Self::Ok, Self::Back, Self::Main, Self::Overview];
+    pub(crate) const ALL: [Self; 8] = [Self::Up, Self::Down, Self::Left, Self::Right, Self::Ok, Self::Back, Self::Main, Self::Next];
 }
 
 // Report ids of the first remote. Read from the report descriptor once other devices are to work, too.
