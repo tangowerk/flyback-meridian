@@ -294,6 +294,35 @@ systems! {
         state_kb: 4,
         pictures: &[],
     };
+    Weather: About {
+        name: "WEATHER",
+        title: "Clock and weather",
+        folder: "weather",
+        app: true,
+        alone: true,
+        home: "",
+        shared: &[],
+        options: &[],
+        endings: &[],
+        roms: &[],
+        state_kb: 16,
+        pictures: &[],
+    };
+    // It starts by itself, or with a list of stations.
+    Radio: About {
+        name: "RADIO",
+        title: "Web radio",
+        folder: "radio",
+        app: true,
+        alone: true,
+        home: "music",
+        shared: &[],
+        options: &[],
+        endings: &[Ending { name: "M3U", disk: false, whole: true }, Ending { name: "PLS", disk: false, whole: true }],
+        roms: &[],
+        state_kb: 32,
+        pictures: &[],
+    };
     #[cfg(feature = "probe")]
     Probe: About { name: "PROBE", title: "Probe", folder: "probe", app: false, alone: false, home: "", shared: &[], options: &[
             Choice { name: "tone", values: &["low", "high"], standard: 0 }, DRIVE_SOUND,
@@ -335,11 +364,12 @@ impl System {
 
     /// An app that wants to call into the network. Whether it may is what a person says.
     pub fn may_call(self) -> bool {
-        #[cfg(feature = "probe")]
-        if self == System::Probe {
-            return true;
+        match self {
+            System::Weather | System::Radio => true,
+            #[cfg(feature = "probe")]
+            System::Probe => true,
+            _ => false,
         }
-        false
     }
 
     /// The app of this name that starts without a file.

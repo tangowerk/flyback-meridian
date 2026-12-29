@@ -201,3 +201,14 @@ fn a_silent_server_for_names_is_no_wait_for_ever() {
     });
     assert!(end.is_some_and(|t| (70..100).contains(&t)) && net.open.is_empty(), "{end:?}");
 }
+
+#[test]
+fn a_line_that_never_opens_says_why() {
+    let (mut net, mut door, mut calls) = (Fake::default(), door(Some(true)), Calls::default());
+    calls.poll(&mut net, &mut door, "weather", 0);
+    let id = calls.call("93.184.216.34", 80, 0).unwrap();
+    (1..4).for_each(|i| calls.poll(&mut net, &mut door, "weather", i));
+    net.open.values_mut().for_each(|c| (c.1, c.2) = (Vec::new(), Stage::Failed(Fault::NotFound)));
+    // Also for whoever only looks.
+    assert_eq!(calls.take(&mut net, id, 0, 5).1, Calling::Failed(Fault::NotFound.to_string()));
+}

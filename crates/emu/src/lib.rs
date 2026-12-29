@@ -52,13 +52,16 @@ mod crew;
 pub mod drives;
 mod input;
 mod inside;
+mod page;
 mod player;
 #[cfg(feature = "probe")]
 mod probe;
+mod radio;
 mod ringlet;
 mod rom;
 mod state;
 mod viewer;
+mod weather;
 mod wish;
 
 use alloc::{boxed::Box, string::String, vec::Vec};
@@ -285,6 +288,8 @@ fn core(system: System) -> Core {
         System::Ringlet => Core { load: |_, _, changes| Ok(Box::new(ringlet::Ringlet::load(changes)?)), changes_in: ringlet::changes_in, blank: |_| None },
         System::Player => Core { load: |game, _, _| Ok(Box::new(player::Player::load(game)?)), changes_in: |_| None, blank: |_| None },
         System::Viewer => Core { load: |game, _, _| Ok(Box::new(viewer::Viewer::load(game)?)), changes_in: |_| None, blank: |_| None },
+        System::Weather => Core { load: |_, _, _| Ok(Box::new(weather::Weather::load())), changes_in: |_| None, blank: |_| None },
+        System::Radio => Core { load: |game, _, _| Ok(Box::new(radio::Radio::load(game)?)), changes_in: |_| None, blank: |_| None },
         #[cfg(feature = "probe")]
         System::Probe => Core { load: |game, _, _| Ok(Box::new(probe::Probe::load(game)?)), changes_in: |_| None, blank: |_| None },
     }

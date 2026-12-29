@@ -29,6 +29,7 @@ import traceback
 import types
 import zlib
 
+import fake_web
 import keys
 import ssh_test
 
@@ -2198,6 +2199,122 @@ def test_ringlet():
         check_card(RINGLET_CARD)
 
 
+WEATHER_CARD = ROOT / "target/test-weather-card.img"
+
+
+def weather(again, server, qmp_path, wait, port):
+    """An app that uses the network: a person is asked, the place is searched, and what was answered outlives the power."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    answered, ask = asker(wait, port)
+
+    def until_said(line, want):
+        end = time.monotonic() + 40
+        while not answered(line, want, timeout=1):
+            assert time.monotonic() < end, f"{line}: never {want}"
+
+    web = fake_web.Web
+    web.asked.clear()
+    ask(f"detour|10.0.2.2:{server.server_port}", "Ok")
+    ask("start|/apps/weather", 'Ok("done")')
+    if again:
+        # The last answer, from before, and the person isn't asked again.
+        until_said("read|/weather/weather/sky", 'Ok("4 \\"Rain')
+        ask("passes|", 'Ok("[Pass { app: \\"weather\\", may: true }] None')
+        return
+    until_said("guest|", 'Ok("Some')
+    time.sleep(1)
+    # "berlin", then Enter.
+    press(*"=05 @0.1 =08 @0.1 =15 @0.1 =0f @0.1 =0c @0.1 =11 @0.1 =28".split())
+    until_said("passes|", 'Ok("[] Some(\\"weather')
+    time.sleep(1)
+    screenshot(qmp_path, "qemu-weather-asks")
+    assert not web.asked, "it went into the network without asking"
+    # Yes, always.
+    press("=51", "@0.3", "=28")
+    until_said("passes|", 'Ok("[Pass { app: \\"weather\\", may: true }] None')
+    end = time.monotonic() + 30
+    while not web.asked:
+        assert time.monotonic() < end, "the place was never asked for"
+        time.sleep(0.2)
+    time.sleep(1.5)
+    screenshot(qmp_path, "qemu-weather-places")
+    press("=28")
+    until_said("read|/weather/weather/sky", 'Ok("4 \\"Rain')
+    time.sleep(1)
+    screenshot(qmp_path, "qemu-weather")
+    assert [host for host, _ in web.asked] == ["geocoding-api.open-meteo.com", "api.open-meteo.com"], web.asked
+    # Until the notes are written.
+    time.sleep(4)
+    quiet(answered)
+
+
+def test_weather():
+    fill_states(WEATHER_CARD)
+    server = fake_web.start()
+    for again in (False, True):
+        log = run("weather again" if again else "weather", "systems", "ready", functools.partial(weather, again, server), ("-drive", f"if=sd,format=raw,file={WEATHER_CARD}"))
+        assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log
+        check_card(WEATHER_CARD)
+    server.shutdown()
+
+
+RADIO_CARD = ROOT / "target/test-radio-card.img"
+
+
+def radio(server, qmp_path, wait, port):
+    """An address by hand, a person who says yes, sound without a gap, a station that stalls, and an app that ends its line when it is closed."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    answered, ask = asker(wait, port)
+
+    def until_said(line, want, seconds=40):
+        end = time.monotonic() + seconds
+        while not answered(line, want, timeout=1):
+            assert time.monotonic() < end, f"{line}: never {want}"
+
+    web = fake_web.Web
+    ask(f"detour|10.0.2.2:{server.server_port}", "Ok")
+    ask("start|/apps/radio", 'Ok("done")')
+    until_said("guest|", 'Ok("Some')
+    time.sleep(1)
+    # The last line of the list, "a.example/good", Enter.
+    press(*"=52 @0.2 =28 @0.3 =04 @0.1 =37 @0.1 =08 @0.1 =1b @0.1 =04 @0.1 =24+e1 @0.1 =0a @0.1 =12 @0.1 =12 @0.1 =07 @0.2 =28".split())
+    until_said("passes|", 'Ok("[] Some(\\"radio')
+    time.sleep(1)
+    press("=51", "@0.3", "=28")
+    until_said("read|/radio/radio/says", 'Ok("18 \\"Playing, 64 kbit/s')
+    time.sleep(12)
+    screenshot(qmp_path, "qemu-radio")
+    ask("read|/radio/radio/gaps", 'Ok("1 \\"0')
+    ask("read|/radio/radio/station", 'Ok("9 \\"Test good')
+    assert web.lines == 1, web.lines
+    # Off, and the line is gone.
+    ask("write|/radio/radio/on|0|0", 'Ok("done")')
+    end = time.monotonic() + 20
+    while web.lines:
+        assert time.monotonic() < end, "the line is still open"
+        time.sleep(0.2)
+    ask("write|/radio/radio/on|0|1", 'Ok("done")')
+    until_said("read|/radio/radio/says", 'Ok("18 \\"Playing, 64 kbit/s')
+    press("=29")
+    until_said("guest|", 'Ok("None')
+    end = time.monotonic() + 20
+    while web.lines:
+        assert time.monotonic() < end, "a closed app still listens"
+        time.sleep(0.2)
+    quiet(answered)
+
+
+def test_radio():
+    fill_states(RADIO_CARD)
+    server = fake_web.start()
+    log = run("radio", "systems", "ready", functools.partial(radio, server), ("-drive", f"if=sd,format=raw,file={RADIO_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log
+    check_card(RADIO_CARD)
+    server.shutdown()
+
+
 PLAYER_CARD = ROOT / "target/test-player-card.img"
 
 
@@ -3599,7 +3716,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_sticks, test_net, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_viewer, test_ringlet, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_sticks, test_net, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_viewer, test_ringlet, test_weather, test_radio, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):

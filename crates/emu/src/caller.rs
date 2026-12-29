@@ -50,11 +50,13 @@ pub struct Get {
     pub state: State,
     follows: u8,
     silent: u32,
+    /// Before more is said: whether the line is open.
+    look: bool,
 }
 
 impl Get {
     fn new(url: Url, more: &'static str, limit: usize, stream: bool) -> Self {
-        let mut get = Self { url, more, limit, stream, step: Step::New, reader: Reader::default(), body: Vec::new(), state: State::Working, follows: 0, silent: 0 };
+        let mut get = Self { url, more, limit, stream, step: Step::New, reader: Reader::default(), body: Vec::new(), state: State::Working, follows: 0, silent: 0, look: true };
         get.check();
         get
     }
@@ -88,7 +90,7 @@ impl Get {
                 self.step = Step::Calls;
                 Some(Wish::Call { host: self.url.host.clone(), port: self.url.port })
             }
-            Step::Says(call, data) if self.state == State::Working && !data.is_empty() => Some(Wish::Say { call: *call, data: data[..data.len().min(PIECE)].to_vec() }),
+            Step::Says(call, data) if !self.look => Some(Wish::Say { call: *call, data: data[..data.len().min(PIECE)].to_vec() }),
             Step::Says(call, _) => Some(Wish::Take { call: *call, len: 0 }),
             Step::Hears(call) if !self.stream || self.body.len() + PIECE <= self.limit => Some(Wish::Take { call: *call, len: PIECE }),
             _ => None,
@@ -101,17 +103,16 @@ impl Get {
         match told {
             Told::Call(call) => {
                 let request = format!("GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {NAME}\r\nAccept: */*\r\nConnection: close\r\n{}\r\n", self.url.path, self.url.place(), self.more);
-                // Until the first look nobody knows whether a person is asked.
-                (self.step, self.state) = (Step::Says(*call, request.into_bytes()), State::Asks);
+                (self.step, self.look) = (Step::Says(*call, request.into_bytes()), true);
             }
             Told::Said(n) => {
                 if let Step::Says(call, data) = &mut self.step {
                     data.drain(..(*n).min(data.len()));
                     if data.is_empty() {
                         self.step = Step::Hears(*call);
-                    } else if *n == 0 {
-                        // It isn't open yet, or not any more.
-                        self.state = State::Asks;
+                    } else {
+                        // Not all of it had room, or the line is gone.
+                        self.look = true;
                     }
                 }
             }
@@ -125,8 +126,8 @@ impl Get {
                 }
                 match calling {
                     Calling::Asks => (self.state, self.silent) = (State::Asks, 0),
-                    // With something to say it is tried after every look.
-                    Calling::Opening | Calling::Open => self.state = State::Working,
+                    Calling::Opening => self.state = State::Working,
+                    Calling::Open => (self.state, self.look) = (State::Working, false),
                     Calling::Ended | Calling::Failed(_) if self.reader.end() && self.head().is_some() => self.finish(),
                     Calling::Ended => self.fail("the server hung up"),
                     Calling::Failed(why) => self.fail(why),
@@ -380,6 +381,8 @@ mod tests {
         c.get(0, Url::parse("a.example").unwrap(), "", 10);
         c.wants();
         c.told(&Told::Call(1));
+        c.wants();
+        c.told(&Told::Taken(vec![], Calling::Asks));
         // A person may take their time.
         (0..100_000).for_each(|_| c.pass(20));
         assert_eq!(c.at(0).unwrap().state, State::Asks);

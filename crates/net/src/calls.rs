@@ -137,7 +137,8 @@ impl Calls {
         let data = call.rest.drain(..taken).collect();
         let state = match net.stage(line) {
             Stage::Opening => Calling::Opening,
-            _ if !call.rest.is_empty() || taken == most => Calling::Open,
+            // There may be more: how it ended is said once all of it was taken.
+            _ if !call.rest.is_empty() || taken == most && most > 0 => Calling::Open,
             Stage::Open(_) | Stage::Asks(_) => Calling::Open,
             Stage::Ended(_) => Calling::Ended,
             Stage::Failed(why) => Calling::Failed(why.to_string()),
