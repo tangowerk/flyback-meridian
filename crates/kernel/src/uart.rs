@@ -26,6 +26,11 @@ const BAUD: u32 = 115_200;
 pub fn init() {
     // The firmware's default is the same rate; this only guards against a config.txt that changes it.
     let _ = mailbox::property(mailbox::SET_CLOCK_RATE, [UART_CLOCK, CLOCK_HZ, 0]);
+    start();
+}
+
+/// Takes the pins again after `stop`.
+pub fn start() {
     // SAFETY: GPIO and UART registers, only used here.
     unsafe {
         write_volatile(CONTROL, 0);
@@ -40,15 +45,19 @@ pub fn init() {
     }
 }
 
-/// Whether an adapter is on the pins: its output holds ours high also against a pull-down.
-pub fn connected() -> bool {
-    const LEVEL: *const u32 = (GPIO + 0x34) as _;
-    let pull = |up: u32| {
-        // SAFETY: a GPIO register, only used here.
-        unsafe { write_volatile(PULL_0, read_volatile(PULL_0) & !(0b11 << 30) | up << 30) }
-    };
+fn pull(up: u32) {
+    // SAFETY: a GPIO register, only used here.
+    unsafe { write_volatile(PULL_0, read_volatile(PULL_0) & !(0b11 << 30) | up << 30) }
+}
+
+/// Pulls the input down, a millisecond at least before `is_connected`.
+pub fn ask_connected() {
     pull(0b10);
-    crate::time::sleep(1000);
+}
+
+/// Whether an adapter is on the pins: its output holds ours high also against a pull-down.
+pub fn is_connected() -> bool {
+    const LEVEL: *const u32 = (GPIO + 0x34) as _;
     // SAFETY: a GPIO register.
     let high = unsafe { read_volatile(LEVEL) } >> 15 & 1 == 1;
     pull(if high { 0b01 } else { 0 });
@@ -61,6 +70,12 @@ pub fn stop() {
     drain();
     // SAFETY: a UART register.
     unsafe { write_volatile(CONTROL, 0) };
+}
+
+/// Whether `stop` has nothing to wait for.
+pub fn is_quiet() -> bool {
+    // SAFETY: UART registers.
+    unsafe { read_volatile(CONTROL) & 1 == 0 || read_volatile(FLAGS) & BUSY == 0 && queue(|q| q.len) == 0 }
 }
 
 /// Text waiting for the UART once `buffer` was called: 115200 baud would hold up the network.

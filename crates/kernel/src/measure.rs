@@ -51,6 +51,10 @@ impl Bench {
         let hops = matches!(verb, "hop" | "dab");
         let all = if hops { much } else { much << 20 };
         while self.done < all {
+            // A stick takes many small pieces at once.
+            if time::micros() > now + 1000 {
+                return Poll::Pending;
+            }
             // Anywhere in the first 64 MB, or in a smaller file at its beginning.
             let far = |size: u64| self.done.wrapping_mul(2_654_435_761) % (size / piece as u64).max(1) * piece as u64;
             match verb {

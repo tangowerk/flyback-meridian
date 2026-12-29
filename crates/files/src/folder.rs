@@ -190,6 +190,14 @@ fn set_contents(e: &mut [u8], cluster: u32, size: u32) {
 }
 
 impl<D: Device> Core<D> {
+    /// The short name, first cluster and size that an entry has now. `None`: there is none.
+    pub async fn item_at(&self, shape: &Shape, place: Place) -> Result<Option<(Short, u32, u32)>, D::Error> {
+        let data = self.read_block(place.block).await?;
+        let e = &data[place.index * ENTRY..][..ENTRY];
+        let cluster = (if shape.fat32 { short(e, 20) as u32 } else { 0 }) << 16 | short(e, 26) as u32;
+        Ok((!matches!(e[0], 0 | GONE)).then(|| (core::array::from_fn(|i| e[i]), cluster, long(e, 28))))
+    }
+
     /// The next block of a folder. `None`: there is no more.
     pub async fn next_block(&self, shape: &Shape, walk: &mut Walk) -> Result<Option<u32>, D::Error> {
         if walk.folder.cluster == 0 {

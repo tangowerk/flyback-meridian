@@ -5,7 +5,7 @@ use crate::{
     filters::{self, Cut, Find, Tee, Test, Tr, Uniq, Wanted},
     awk::Source,
     grep::{Grep, How, MOST_AROUND},
-    history, more,
+    history, marks, more,
     parse::{self, Word},
     script::QUICK,
     path,
@@ -50,6 +50,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("cmp", "cmp [-s] file file", "whether two files are the same"),
     ("diff", "diff [-u] [-q] file file", "the lines that differ"),
     ("tee", "tee [-a] file ...", "into files, and on through the pipe"),
+    ("clip", "clip [file]", "into the clipboard, or out of it"),
     ("wc", "wc [-l] [-w] [-c] [file ...]", "count lines and words"),
     ("echo", "echo [-n] [-e] text", "say something"),
     ("cp", "cp from ... to", "copy files and folders"),
@@ -118,6 +119,7 @@ pub const GRAMMAR: &[(&str, &[&str])] = &[
     ("grow", &["A card from the image has one small partition. grow makes one of the whole card behind it and copies all files there.", "They are compared before the new one counts: if the power goes, all files are still there.", "It asks first, and restarts for it. A fresh card does it by itself."]),
     ("telnet", &["telnet bbs.example 6400: a terminal for BBS systems, 80x25 with the letters of a PC; -t petscii: a C64 with 40 columns.", "F9, Back on a remote: files (ZMODEM, YMODEM, XMODEM, Punter) and hang up. Enter ~ . hangs up at once.", "A file that is sent with ZMODEM comes by itself, into the folder one was in."]),
     ("ssh", &["ssh user@name: a terminal there; with a command only what it says, also through pipes. F9 and Enter ~ . as in telnet.", "ssh key shows the key of this device, for authorized_keys there. ssh hosts [forget name]: computers that are known.", "ssh pair lets a PC in here, ssh forget 1 never again, ssh off nobody."]),
+    ("clip", &["ls | clip keeps what comes, clip alone says it again, clip > notes.txt writes it down.", "With the mouse: hold the left button over text and let go; the middle button puts it into the line. Keys: Ctrl+Shift+C and Ctrl+Shift+V.", "Several lines stay several, and run with Enter."]),
     ("save load", &["save 2 keeps the game that was used last in place 2, whatever was there; save 2 gal means another open one.", "load 2 goes on from there. Undo in the menu under Load state takes it back.", "load last, load before: the states that Beam keeps by itself. save or load alone shows all."]),
     ("script", &["A script is a text whose name ends in .sh, with commands as they are typed here.", "Its name starts it, here or from /programs. $1 $2 are the words behind it.", "help if, for, while, case, fn, values; also: test read sleep set local export"]),
     ("apps", &["run song.xm: the music player, with all songs of the folder. XM, MOD and SID, best in /music", "run photo.jpg: the same with pictures, best in /pictures", "ls /apps: those that need no file, run starts them", "A file there, like ringlet.app, is a newer one: it counts instead of the one that is built in. rm takes it away again.", "Without typing: F2, Apps"]),
@@ -139,7 +141,7 @@ pub const GROUPS: &[(&str, &[&str])] = &[
     ("games", &["run", "freeze", "go", "stop", "save", "load", "open", "reset", "disk", "option", "apps"]),
     ("network", &["ssh", "telnet", "dial", "receive", "allow", "ping", "traceroute", "nslookup", "dig", "nc"]),
     ("device", &["set", "columns", "date", "zone", "intro", "about", "history", "clear", "help"]),
-    ("texts", &["echo", "grep", "sed", "awk", "head", "tail", "from", "sort", "uniq", "cut", "paste", "fold", "tr", "tac", "rev", "nl", "wc", "tee", "comm", "cmp", "diff", "hex", "printf", "seq", "expr", "basename", "dirname"]),
+    ("texts", &["echo", "grep", "sed", "awk", "head", "tail", "from", "sort", "uniq", "cut", "paste", "fold", "tr", "tac", "rev", "nl", "wc", "tee", "clip", "comm", "cmp", "diff", "hex", "printf", "seq", "expr", "basename", "dirname"]),
     ("scripts", &["script", "values", "if", "for", "while", "case", "fn"]),
 ];
 
@@ -284,7 +286,7 @@ pub fn usage(command: &str) -> String {
 }
 
 /// These work on what comes in if no file is named.
-pub const FILTERS: &[&str] = &["cat", "hex", "head", "tail", "from", "grep", "sed", "awk", "sort", "uniq", "cut", "tr", "tee", "wc", "nc", "tac", "rev", "nl", "fold", "paste", "comm", "diff"];
+pub const FILTERS: &[&str] = &["cat", "hex", "head", "tail", "from", "grep", "sed", "awk", "sort", "uniq", "cut", "tr", "tee", "clip", "wc", "nc", "tac", "rev", "nl", "fold", "paste", "comm", "diff"];
 
 pub fn is_known(command: &str) -> bool {
     COMMANDS.iter().any(|c| path::same(c.0, command))
@@ -542,6 +544,23 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             let append = args.options("a")?.contains('a');
             let input = input.ok_or_else(|| format!("tee: takes what comes through a pipe. {}", args.usage()))?;
             Tee::on(ctx, input, append, &args.texts()).await
+        }
+        "clip" => {
+            args.options("")?;
+            if input.is_none() && args.words.is_empty() {
+                let text = ctx.port.borrow().clipboard.clone();
+                return Ok(tools::raw(text));
+            }
+            let (mut from, mut all) = (read_from(ctx, &args, input).await?, Vec::new());
+            while let Some(batch) = from.next().await? {
+                all.extend(batch.bytes());
+                if all.len() > marks::MOST {
+                    return Err(format!("clip: takes up to {}", text::size(marks::MOST as u64)));
+                }
+                pause().await;
+            }
+            ctx.port.borrow_mut().clipboard = text::decode(&all);
+            Ok(none())
         }
         "find" => find(ctx, args).await,
         "du" => {
@@ -1204,8 +1223,8 @@ pub(crate) struct Done {
 }
 
 const PIECE: usize = 16 * 1024;
-/// Of files that are copied: each piece costs some blocks more for the tables and the folder, and larger ones don't fit into the cache.
-const LARGE: usize = 64 * 1024;
+/// Of files that are copied: the longest that a card writes in one command. Each one costs it 2 ms beside its data.
+const LARGE: usize = 256 * 1024;
 /// To a share: each piece is a way there and back, however long. What comes from one is on its way before it is asked for.
 const FAR: usize = 512 * 1024;
 

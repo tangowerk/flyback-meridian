@@ -406,6 +406,9 @@ enum Reply {
     Crashed,
 }
 
+/// So many bytes of a buffer are made in one turn.
+const ZEROED: usize = 1 << 20;
+
 /// What the game is loaded from.
 struct Files {
     system: System,
@@ -558,6 +561,8 @@ struct Parked {
     altered: bool,
     /// Core 1 makes this one.
     keeping: Option<Keep>,
+    /// It was pulled away, so it is behind the shell, until that is in front.
+    sunk: bool,
     /// Nobody sees it any more: it goes as soon as its state is on its way to the card.
     closing: bool,
 }
@@ -771,6 +776,8 @@ pub struct Play {
     anew: bool,
     /// Without a state on the card: nobody shall wait.
     quick: bool,
+    /// The one in front is being pulled away, for the wanted one.
+    sinks: bool,
     /// Memory of the game in front.
     room: usize,
     /// To be started next.
@@ -1034,7 +1041,7 @@ impl Play {
         Self {
             held: false,
             drive_sound: emu::DRIVE_SOUND_STANDARD,
-            stage: Stage::Idle, id: 0, ids: 0, parked: Vec::new(), parks: false, anew: false, quick: false, room: 0, wanted: None, beside: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Shot::None, size: (0, 0), fresh: false, drawing: Drawing::None,
+            stage: Stage::Idle, id: 0, ids: 0, parked: Vec::new(), parks: false, anew: false, quick: false, sinks: false, room: 0, wanted: None, beside: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Shot::None, size: (0, 0), fresh: false, drawing: Drawing::None,
             pace: Pace { machine: 1, display: 1, locked: false, behind: 0, due: false, vsyncs: 0 }, before: None, hands: Hands::default(), failed: false, began: 0, loads: false, stats: Stats::default(), memory: Memory::default(),
             mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), notes_folder: NotesFolder::Unknown, noted: 0, crash: None, ending: None,
             granted: false, questions: Vec::new(), spent: 0, paused: false, given: 0, silent: false, left: None, slow: Slow::default(), on_display: false, told: None, screens: 0, from_file: None, back: None, reading: None, calls: Calls::default(),
@@ -1060,7 +1067,7 @@ impl Play {
         self.anew = from.is_none() && !matches!(choice, Choice::Open(_));
         // It may be another file by now.
         self.beside = None;
-        (self.wanted, self.from, self.from_file, self.result, self.quick, self.began) = (Some(choice), from, None, None, false, time::micros());
+        (self.wanted, self.from, self.from_file, self.result, self.quick, self.sinks, self.began) = (Some(choice), from, None, None, false, false, time::micros());
         self.wind_up();
         // One that is reset has nothing to stay open for, nor one that isn't whole yet.
         self.parks = (runs || self.parks) && self.memory.new_disk.is_none();
@@ -1104,6 +1111,26 @@ impl Play {
                 self.quick = true;
             }
             None => self.freeze(),
+        }
+    }
+
+    /// The open game that is right behind the shell, if that is in front, or behind the game in front; `None`: there the shell is. All of them lie
+    /// upon each other: whatever comes to the front leaves the order of the others as it is, only what is pulled away goes behind the shell.
+    pub fn behind(&self) -> Option<u32> {
+        if self.runs() && self.frozen {
+            return Some(self.id);
+        }
+        self.parked.iter().rev().find(|p| !p.closing && !p.sunk && p.shown.is_some()).map(|p| p.id)
+    }
+
+    /// An open game comes to the front, and the one that was there was pulled away.
+    pub fn come(&mut self, id: u32) {
+        if self.runs() && id == self.id {
+            self.go_on();
+        } else if let Some(p) = self.parked.iter().find(|p| p.id == id && !p.closing) {
+            let (whole, sinks) = (p.bench.is_some(), self.runs() && !self.frozen);
+            self.choose(Choice::Open(id), None);
+            (self.quick, self.sinks) = (whole, sinks);
         }
     }
 
@@ -1362,7 +1389,7 @@ impl Play {
         println!("{} stays open, {} KB; {} others", self.title, heap::guest_used(self.room) >> 10, self.parked.len());
         self.parked.push(Parked {
             id: self.id, choice: self.game.take(), title: core::mem::take(&mut self.title), system: self.system, bench: Some(bench), shown, memory: core::mem::take(&mut self.memory), mode: self.mode, stored: self.stored,
-            drives: self.drives, screen: self.screen, asking: self.asking.take(), frame: self.frame, swapped: self.hands.swapped, period: self.pace.machine, last, altered, keeping: None, closing: false,
+            drives: self.drives, screen: self.screen, asking: self.asking.take(), frame: self.frame, swapped: self.hands.swapped, period: self.pace.machine, last, altered, keeping: None, sunk: core::mem::take(&mut self.sinks), closing: false,
         });
         // The first ones have made room long ago.
         if self.parked.len() > MOST_OPEN
@@ -1581,6 +1608,11 @@ impl Play {
         let bench = if self.runs() && self.system == app { (&self.bench, &self.game) } else { self.parked.iter().find(|p| p.system == app && !p.closing).map(|p| (&p.bench, &p.choice))? };
         let Some(Choice::File(path)) = bench.1 else { return None };
         Some(at_file(path, bench.0.as_ref().and_then(|b| b.now.file.as_deref())))
+    }
+
+    /// Nothing runs, and nothing is about to.
+    fn is_shell_in_front(&self) -> bool {
+        matches!(self.stage, Stage::Idle) && self.wanted.is_none()
     }
 
     fn runs(&self) -> bool {
@@ -2011,10 +2043,8 @@ impl Play {
         self.before.get_or_insert(display.mode());
         picture.playing = true;
         audio.music(false);
-        if let Some(mode) = self.mode.filter(|m| *m != display.mode())
-            && !picture.hold(mode, display, audio)
-        {
-            println!("no {mode} for the game");
+        if let Some(mode) = self.mode.filter(|m| *m != display.mode()) {
+            picture.hold(mode, display);
         }
         keys.forget_typed();
         self.hands = Hands { swapped: self.hands.swapped, ..Hands::default() };
@@ -2035,7 +2065,11 @@ impl Play {
         self.questions.retain(|q| matches!(q.reply, Reply::Waits) || now < q.last + LEFT_US);
         (self.spent, self.paused, self.on_display) = (0, paused, display.has_hardware());
         self.sweep_closed();
+        if self.frozen || self.is_shell_in_front() {
+            self.parked.iter_mut().for_each(|p| p.sunk = false);
+        }
         shelf.careful = self.runs() && !self.frozen;
+        crate::sd::be_careful(shelf.careful);
         // First, so that nothing below meets a machine that has just crashed.
         if let Some(why) = cores::take_failure()
             && let Some(event) = self.guest_crashed(why, audio)
@@ -2072,7 +2106,7 @@ impl Play {
                                 self.wanted = None;
                                 self.unpark(at, shelf, keys, display, picture, audio)
                             }
-                            Found::Not(why) => self.fail(why, display, picture, audio),
+                            Found::Not(why) => self.fail(why, display, picture),
                         };
                     }
                 }
@@ -2084,7 +2118,7 @@ impl Play {
                     let state = match self.look_back(shelf) {
                         Poll::Pending => return None,
                         Poll::Ready(Ok(state)) => state,
-                        Poll::Ready(Err(why)) => return self.fail(why, display, picture, audio),
+                        Poll::Ready(Err(why)) => return self.fail(why, display, picture),
                     };
                     if !cores::is_free() {
                         return None;
@@ -2115,13 +2149,13 @@ impl Play {
                     }), cores::PATIENCE_US);
                     None
                 }
-                Err(why) => self.fail(why, display, picture, audio),
+                Err(why) => self.fail(why, display, picture),
             },
             Stage::Building => {
                 let bench = self.bench.as_mut()?;
                 if let Some(e) = bench.error.take() {
                     self.bench = None;
-                    return self.fail(e.to_string(), display, picture, audio);
+                    return self.fail(e.to_string(), display, picture);
                 }
                 let (resumed, changed) = (bench.resumed, bench.changed);
                 if let Some(version) = &bench.version {
@@ -2177,15 +2211,13 @@ impl Play {
                         println!("{} wants {mode}", self.title);
                         self.screens = self.screens.max(now) + SCREEN_US;
                         self.drawing = Drawing::None;
-                        if !picture.hold(mode, display, audio) {
-                            println!("no {mode} for the game");
-                        }
+                        picture.hold(mode, display);
                         (self.pace.vsyncs, self.pace.due, self.pace.display, self.fresh) = (display.count(), true, 0, true);
                     }
                 }
                 if self.frozen && event.is_none() && self.before.is_some() && !matches!(self.drawing, Drawing::Chip(..)) {
                     self.drawing = Drawing::None;
-                    return self.leave(display, picture, audio);
+                    return self.leave(display, picture);
                 }
                 if !self.frozen && self.before.is_none() {
                     self.take_tv(keys, display, picture, audio);
@@ -2273,7 +2305,7 @@ impl Play {
                 }
                 (self.drawing, self.stage, self.ending, self.left) = (Drawing::None, Stage::Idle, None, None);
                 // The next one takes over the TV set.
-                if self.wanted.is_some() { None } else { self.leave(display, picture, audio) }
+                if self.wanted.is_some() { None } else { self.leave(display, picture) }
             }
         }
     }
@@ -2479,19 +2511,19 @@ impl Play {
         true
     }
 
-    fn fail(&mut self, why: String, display: &mut Display, picture: &mut Picture, audio: &mut Audio) -> Option<Event> {
+    fn fail(&mut self, why: String, display: &mut Display, picture: &mut Picture) -> Option<Event> {
         println!("game not started: {why}");
         (self.result, self.from) = (Some(Err(why.clone())), None);
         self.stage = Stage::Idle;
-        self.leave(display, picture, audio);
+        self.leave(display, picture);
         Some(Event::Failed(why))
     }
 
     /// Gives the TV set back.
-    fn leave(&mut self, display: &mut Display, picture: &mut Picture, audio: &mut Audio) -> Option<Event> {
+    fn leave(&mut self, display: &mut Display, picture: &mut Picture) -> Option<Event> {
         let before = self.before.take()?;
         picture.playing = false;
-        picture.hold(before, display, audio);
+        picture.hold(before, display);
         Some(Event::Ended)
     }
 
@@ -2750,19 +2782,10 @@ impl Play {
             let out = display.fb.line(page, y);
             let pixels = self.picture.pixels();
             let from = |y: usize| &pixels[y * width..][..width];
-            let fit = (Fit::new(width, size.0), Fit::new(self.size.1, size.1));
-            if self.size == size {
+            if mode.is_scart() {
+                fit(pixels, self.size, size, y, out);
+            } else if self.size == size {
                 out.copy_from_slice(from(y));
-            } else if mode.is_scart() {
-                match fit.1.whole(y) {
-                    None => out.fill(0),
-                    Some(y) => {
-                        let line = &from(y)[fit.0.first..];
-                        // The width of a pixel is whatever the mode makes of it, so the picture may as well fill the line.
-                        let seen = width.min(size.0);
-                        out.iter_mut().enumerate().for_each(|(x, p)| *p = line[x * seen / size.0]);
-                    }
-                }
             } else {
                 plain(self.size, size, y, out, &mut [0; 1024], |y, line| line.copy_from_slice(from(y)));
             }
@@ -2984,6 +3007,23 @@ impl Fit {
     }
 }
 
+/// Line `y` of a picture that has another size than the mode, over SCART.
+pub fn fit(pixels: &[u32], (width, height): (usize, usize), size: (usize, usize), y: usize, out: &mut [u32]) {
+    let from = |y: usize| &pixels[y * width..][..width];
+    if (width, height) == size {
+        return out.copy_from_slice(from(y));
+    }
+    match Fit::new(height, size.1).whole(y) {
+        None => out.fill(0),
+        Some(y) => {
+            let line = &from(y)[Fit::new(width, size.0).first..];
+            // The width of a pixel is whatever the mode makes of it, so the picture may as well fill the line.
+            let seen = width.min(size.0);
+            out.iter_mut().enumerate().for_each(|(x, p)| *p = line[x * seen / size.0]);
+        }
+    }
+}
+
 /// Samples kept in reserve for the picture that takes longest, 10 ms; without a common pace a picture may stay for two vsyncs.
 const LEAD: u16 = 480;
 const LEAD_UNLOCKED: u16 = 1200;
@@ -3049,7 +3089,14 @@ impl Files {
         }
         let Some(load) = self.loads.last_mut() else { return Ok(true) };
         if self.data.len() != load.len() {
-            self.data = vec![0; load.len()];
+            if self.data.is_empty() {
+                self.data.reserve_exact(load.len());
+            }
+            // All of a hard disk at once takes longer than a turn may.
+            self.data.resize(load.len().min(self.data.len() + ZEROED), 0);
+            if self.data.len() != load.len() {
+                return Ok(false);
+            }
         }
         match shelf.load(load, &mut self.data) {
             Ok(false) => return Ok(false),

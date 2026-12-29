@@ -3,11 +3,12 @@
 use crate::browse::{Browse, Wish};
 use crate::far::Hand;
 use crate::over::Over;
+use crate::pull::Behind;
 use crate::play::{Event, Play};
 use crate::world::{Beam, Turn};
 use crate::{audio::Audio, card::{self, Shelf}, date, display::Display, picture::Picture, println, restart, scart, time};
 use crate::v3d::{Gpu, Progress};
-use alloc::{format, string::{String, ToString}, vec::Vec};
+use alloc::{format, string::{String, ToString}, sync::Arc, vec::Vec};
 use core::cell::{Cell, RefCell};
 use core::ops::Range;
 use core::task::Poll;
@@ -61,6 +62,9 @@ pub struct Keys {
     pub hand: Hand,
     /// Ctrl+Alt+Del was pressed.
     reset: Cell<bool>,
+    /// The pointer is beside the picture of the game, or on the bar: the buttons of the mouse aren't the game's. As bits those that went down then.
+    beside: Cell<bool>,
+    aside: Cell<u8>,
     #[cfg(feature = "test-keys")]
     points: Cell<bool>,
     /// Buttons of its mouse.
@@ -73,7 +77,7 @@ pub struct Keys {
 impl Keys {
     pub const fn new() -> Self {
         Self {
-            events: RefCell::new(Events::NONE), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None), name: RefCell::new(String::new()), game: Cell::new(false), shell: Cell::new(false), called: Cell::new(false), clicks: RefCell::new(Events::NONE), wheel: Cell::new(0), hand: Hand::NONE, reset: Cell::new(false),
+            events: RefCell::new(Events::NONE), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None), name: RefCell::new(String::new()), game: Cell::new(false), shell: Cell::new(false), called: Cell::new(false), clicks: RefCell::new(Events::NONE), wheel: Cell::new(0), hand: Hand::NONE, reset: Cell::new(false), beside: Cell::new(false), aside: Cell::new(0),
             #[cfg(feature = "test-keys")]
             points: Cell::new(false),
             #[cfg(feature = "test-keys")]
@@ -86,6 +90,11 @@ impl Keys {
     pub fn push(&self, key: Key, down: bool) {
         self.person_presses(down);
         if let Key::Button(n @ 0..8) = key {
+            let (bit, aside) = (1 << n, self.aside.get());
+            if if down { self.beside.get() } else { aside & bit != 0 } {
+                self.aside.set(if down { aside | bit } else { aside & !bit });
+                return Button::from_key(key).into_iter().for_each(|b| self.press(b, down));
+            }
             self.clicks.borrow_mut().push((n, down), !down);
         }
         // A remote's OK is the fire button next to its arrows, which are a keyboard's.
@@ -140,6 +149,11 @@ impl Keys {
     /// What the mouse did since the last call, for a game: its buttons are 0 left, 1 right, 2 middle.
     pub fn clicks(&self) -> (Vec<(Way, (u8, bool))>, Way) {
         self.clicks.borrow_mut().take()
+    }
+
+    /// See `beside`.
+    pub fn set_beside(&self, beside: bool) {
+        self.beside.set(beside);
     }
 
     pub fn give_to_shell(&self, shell: bool, called: bool) {
@@ -262,6 +276,8 @@ pub struct Osd {
     private: [Private; 2],
     /// The mode before the one on trial.
     before: Option<Mode>,
+    /// The picture was moved or stretched, and the signal starts anew for it.
+    places: bool,
     /// When somebody last sent sound.
     heard: u64,
     #[cfg(feature = "test-keys")]
@@ -284,11 +300,15 @@ pub struct Osd {
     notches: (i32, u64),
     /// What a remote or a controller has for the shell.
     for_shell: Events<Did>,
+    /// Pressed after a page was chosen, before it was open.
+    first: Vec<Button>,
     /// The bar has the keys: in the shell, or over something else.
     bar: bool,
     pub over: Over,
     /// `is_used` in the last turn.
     used: bool,
+    /// The picture is to be pulled down with keys.
+    pull: bool,
     /// A command for the shell.
     type_in: Option<String>,
     /// A stick that is to be ejected.
@@ -306,9 +326,10 @@ impl Osd {
         display.set_places(settings);
         let tv = scart::present() || !display.has_hardware();
         Self {
-            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: false, leaving: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, bar: false, over: Over::new(display.mode()), used: false, type_in: None, eject: None, replaced: false, beam: Beam::default(),
+            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: false, leaving: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, first: Vec::new(), bar: false, over: Over::new(display.mode()), used: false, pull: false, type_in: None, eject: None, replaced: false, beam: Beam::default(),
             #[cfg(feature = "test-keys")]
             test: Default::default(),
+            places: false,
             #[cfg(feature = "test-keys")]
             watch: scart::Watch::new(),
         }
@@ -349,8 +370,43 @@ impl Osd {
         self.for_shell.take()
     }
 
+    /// The page that was just asked for gets these as soon as it is open.
+    pub fn press_first(&mut self, buttons: impl Iterator<Item = Button>) {
+        self.first.extend(buttons);
+    }
+
     pub fn take_intro(&mut self) -> bool {
         core::mem::take(&mut self.beam.intro)
+    }
+
+    pub fn take_pull(&mut self) -> bool {
+        core::mem::take(&mut self.pull)
+    }
+
+    /// What is right behind the shell, or behind the game in front.
+    pub fn behind(&self, game: bool) -> Option<Behind> {
+        self.play.behind().map(Behind::Program).or(game.then_some(Behind::Shell))
+    }
+
+    /// Which program goes on, and has the screen.
+    pub fn front(&self) -> Option<u32> {
+        self.play.opened().next().map(|o| o.id).filter(|_| self.play.guest().is_some_and(|(_, frozen, _)| !frozen))
+    }
+
+    pub fn is_changing(&self) -> bool {
+        self.play.is_changing()
+    }
+
+    pub fn picture_of(&self, id: u32) -> Option<Arc<luneo_beam_home::Picture>> {
+        self.play.picture_of(id)
+    }
+
+    /// The one in front was pulled away.
+    pub fn bring(&mut self, behind: Behind) {
+        match behind {
+            Behind::Shell => self.play.freeze(),
+            Behind::Program(id) => self.play.come(id),
+        }
     }
 
     pub fn take_command(&mut self) -> Option<String> {
@@ -495,6 +551,15 @@ impl Osd {
             facts.mode = display.mode();
         }
         let was_open = self.menu.is_open();
+        for button in core::mem::take(&mut self.first) {
+            // Any of them may have closed it.
+            if self.menu.is_open() {
+                let action = self.menu.key(button, true, now, &facts);
+                self.menu.key(button, false, now, &facts);
+                self.act(action, display, picture, audio, shelf);
+                facts.mode = display.mode();
+            }
+        }
         let (events, rest) = keys.take();
         for (way, did) in events.into_iter().map(|(way, did)| (way, Some(did))).chain([(rest, None)]) {
             let action = self.mouse(way, now, &facts);
@@ -546,7 +611,8 @@ impl Osd {
                 continue;
             }
             use Button::*;
-            let is_shells = (keys.shell.get() || self.bar) && matches!(button, Up | Down | Left | Right | Ok | Click | Back | PageUp | PageDown | Context | Middle) || self.bar && matches!(button, Digit(_) | Letter(_));
+            // Of a game's there are none, but those beside its picture.
+            let is_shells = picture.playing && matches!(button, Click | Context | Middle) || (keys.shell.get() || self.bar) && matches!(button, Up | Down | Left | Right | Ok | Click | Back | PageUp | PageDown | Context | Middle) || self.bar && matches!(button, Digit(_) | Letter(_));
             if is_shells && !self.menu.is_open() {
                 self.for_shell.push(Did::Button(button, down), !down);
                 continue;
@@ -567,7 +633,7 @@ impl Osd {
         facts.mode = display.mode();
         let used = self.is_used();
         if core::mem::replace(&mut self.used, used) && !used && sender && !picture.playing {
-            picture.release(display, audio);
+            picture.release(display);
             facts.mode = display.mode();
         }
         // The game still stands: once it goes on, writing takes longer than its sound can wait.
@@ -604,26 +670,20 @@ impl Osd {
         let Some(action) = action else { return };
         match action {
             Action::Try(mode) => {
-                let before = display.mode();
-                if picture.hold(mode, display, audio) {
-                    self.before = Some(before);
-                } else {
-                    self.menu.failed(time::micros());
-                }
+                self.before = Some(display.mode());
+                picture.hold(mode, display);
                 self.gone();
             }
             Action::Revert => {
                 if let Some(mode) = self.before.take() {
-                    picture.hold(mode, display, audio);
+                    picture.hold(mode, display);
                     self.gone();
                 }
             }
             Action::Place => {
-                if picture.place(self.menu.settings, display, audio) {
+                if picture.place(self.menu.settings, display) {
                     self.gone();
-                    if display.refused() {
-                        self.menu.failed(time::micros());
-                    }
+                    self.places = true;
                 }
             }
             Action::Volume => audio.set_volume(if self.menu.muted { 0 } else { self.menu.settings.volume }),
@@ -678,6 +738,7 @@ impl Osd {
     fn asked(&mut self, wish: Asked, sender: bool, picture: &Picture) {
         match wish {
             Asked::Show(_) | Asked::SwapPorts => {}
+            Asked::Pull => self.pull = true,
             Asked::GoOn => _ = self.play.go_on(),
             Asked::ToShell if picture.playing => self.play.freeze(),
             Asked::ToShell => {
@@ -795,6 +856,19 @@ impl Osd {
 
     fn play(&mut self, keys: &Keys, sender: bool, display: &mut Display, picture: &mut Picture, audio: &mut Audio, shelf: &mut Shelf) {
         let (paused, look) = (self.is_used(), self.menu.settings.look());
+        // What has become of a change that was begun some turns ago.
+        if display.take_failed() {
+            self.before = None;
+            picture.fell_back(display);
+            self.menu.failed(time::micros());
+            self.gone();
+        }
+        if !display.is_changing() {
+            let refused = display.take_refused();
+            if core::mem::take(&mut self.places) && refused {
+                self.menu.failed(time::micros());
+            }
+        }
         let mode = display.mode();
         self.play.drive_sound = self.menu.settings.drive_sound;
         let event = self.play.poll(paused, self.tv, look, keys, &mut self.gpu, shelf, display, picture, audio);
@@ -807,7 +881,7 @@ impl Osd {
             Some(Event::Started(true)) => self.menu.tell(format_args!("Goes on where you stopped"), time::micros()),
             Some(Event::Started(false)) => self.menu.hush(),
             Some(Event::NotLoaded(n)) => self.not_loaded(n),
-            Some(Event::Ended) if sender => picture.release(display, audio),
+            Some(Event::Ended) if sender => picture.release(display),
             _ => {}
         }
         if let Some(told) = self.play.take_told() {

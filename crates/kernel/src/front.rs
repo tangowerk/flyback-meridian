@@ -1,12 +1,13 @@
 //! The shell on the screen and at the keys, whenever neither a game nor a sender has them. Before it comes the start screen, until
 //! somebody presses a key, and after a long time without one again: a tube doesn't like the same letters for hours.
 
-use crate::{audio::Audio, card::{Shelf, User}, display::Display, far::Eye, home::{Home, OwnLetters}, osd::{Did, Keys, Osd}, over::POINTER_US, picture::Picture, post::{Facts, Post}, println, status::Status, time};
+use crate::{audio::Audio, card::{Shelf, User}, display::Display, far::Eye, home::{Home, OwnLetters}, osd::{Did, Keys, Osd}, over::POINTER_US, picture::Picture, post::{Facts, Post}, println, pull::{self, Behind, Pull, Source}, status::Status, time};
+use alloc::boxed::Box;
 use luneo_beam_home::{BarSpot, World};
 use luneo_beam_menu::{Button, Pace, Push};
 use luneo_beam_remote::{Remote, Scene, Stage};
-use luneo_beam_usb::Way;
-use luneo_beam_shell::{Button as shell, Layout, MouseAct, MouseButton, NOTCH, Shell};
+use luneo_beam_usb::{Key, Way};
+use luneo_beam_shell::{Button as shell, Key as Typed, Layout, MouseAct, MouseButton, NOTCH, Shell};
 
 /// So long without a key, and the start screen comes back.
 const IDLE_US: u64 = 600_000_000;
@@ -42,6 +43,8 @@ pub struct Front {
     drag: Option<luneo_beam_home::Place>,
     /// The text that is being marked with the button held.
     marks: Option<luneo_beam_home::Place>,
+    /// Where the left button went down on the shell's text, as long as the pointer has hardly moved since.
+    pressed: Option<(i32, i32)>,
     /// Where the pointer was last, also while it is hidden.
     tip: Option<(i32, i32)>,
     pace: Pace,
@@ -50,6 +53,7 @@ pub struct Front {
     over: bool,
     /// The mouse is moved from afar, where a push into the corner is how a program finds out where the pointer is.
     afar: bool,
+    pull: Pull,
     /// Held on the screen of another computer.
     there: Option<MouseButton>,
     pub remote: Remote,
@@ -62,7 +66,9 @@ impl Front {
         let mut shell = Shell::new(Layout::German, "/");
         shell.wait();
         Self {
-            shell, post: Post::default(), hurry: false, home: Home::new(display.mode(), false), letters: OwnLetters::default(), awake: false, started: false, intro: false, receiving: osd.beam.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None, marks: None, tip: None, pace: Pace::default(), push: Push::default(), over: false, afar: false, there: None,
+            shell, post: Post::default(), hurry: false, home: Home::new(display.mode(), false), letters: OwnLetters::default(), awake: false, started: false, intro: false, receiving: osd.beam.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None, marks: None, pressed: None, tip: None, pace: Pace::default(), push: Push::default(), over: false, afar: false,
+            pull: Pull::new(),
+            there: None,
             remote: Remote::default(), longest: 0, logged: time::micros(),
         }
     }
@@ -78,6 +84,7 @@ impl Front {
         let now = time::micros();
         let free = !sender && !picture.playing;
         self.shell.time(now);
+        self.shell.set_pull(self.pull.can());
         if picture.playing {
             self.post.skip(&mut self.shell);
             (self.used, self.intro) = (now, false);
@@ -92,6 +99,9 @@ impl Front {
             (self.started, self.used, self.intro) = (true, now, false);
         }
         self.keys(keys, free, sender, osd, now);
+        if self.shell.is_grabbing() {
+            self.mark();
+        }
         if let Some(command) = osd.take_command() {
             self.post.skip(&mut self.shell);
             (self.started, self.used, self.intro) = (true, now, false);
@@ -142,6 +152,11 @@ impl Front {
         let shown = self.awake && free && !(status.waits(now, self.used));
         // A copy, which takes a millisecond: only for whoever shows it.
         let live = if shown { world.guest().zip(world.guest_picture()).map(|(guest, still)| (still, guest.frame)) } else { None };
+        if let Some(rest) = self.shell.take_page_keys() {
+            // It opens in the next turn: until then its keys are nobody else's.
+            osd.press_first(rest.into_iter().filter_map(for_page));
+            self.hand_over(false, keys);
+        }
         if shown != self.shown || osd.take_replaced() {
             self.home.gone();
             if shown {
@@ -151,14 +166,16 @@ impl Front {
         }
         self.shown = shown;
         let has_bar = self.shell.is_bar_here();
-        osd.show_bar(has_bar, (has_bar && !free).then_some(&self.shell.transcript().bar), now);
+        self.pull(free, shown, osd, display, now);
+        let is_pulled = self.pull.is_there();
+        osd.show_bar(has_bar || self.pull.way.has_keys(), ((has_bar || is_pulled) && !free).then_some(&self.shell.transcript().bar), now);
         let scene = match () {
             _ if picture.playing => Scene::Game,
             _ if shown => Scene::Shell,
             _ if sender => Scene::Sender,
             _ => Scene::Start,
         };
-        let mut eye = Eye { display, keys, scene, menu: osd.is_open() || has_bar && !free, us: keyboard };
+        let mut eye = Eye { display, keys, scene, menu: osd.is_open() || (has_bar || is_pulled) && !free, us: keyboard, private: osd.private().1.clone() };
         self.remote.control(&mut osd.world(User::Remote, shelf, audio), &mut eye, &time::micros);
         osd.sign(self.remote.controls(), eye.paused().is_some());
         if shown {
@@ -177,9 +194,60 @@ impl Front {
         }
         self.longest = self.longest.max(time::micros() - now);
         if now > self.logged + 60_000_000 {
-            println!("shell: longest turn {} us, {} lines drawn", core::mem::take(&mut self.longest), self.home.take_lines());
+            println!("shell: longest turn {} us, {} lines drawn; pull: {} us", core::mem::take(&mut self.longest), self.home.take_lines(), self.pull.take_longest());
             self.logged = now;
         }
+    }
+
+    /// The picture in front goes down or up, and what is behind it is drawn.
+    fn pull(&mut self, free: bool, shown: bool, osd: &mut Osd, display: &mut Display, now: u64) {
+        if osd.take_pull() && self.pull.can() {
+            self.pull.way.take_keys(now);
+        }
+        let front = match () {
+            _ if osd.is_changing() => pull::Front::Changes,
+            _ if !free => osd.front().map_or(pull::Front::Other, pull::Front::Program),
+            _ if shown => pull::Front::Shell,
+            _ => pull::Front::Other,
+        };
+        let bar = &self.shell.transcript().bar;
+        let tip = if !free { osd.over.pointer(now) } else { self.tip.filter(|_| now < self.moved + POINTER_US) };
+        let state = pull::Now {
+            front,
+            behind: osd.behind(!free),
+            large: self.large,
+            menu: bar.open.is_some().then(|| if free { self.home.depth(bar) } else { osd.over.depth(bar) }),
+            page: osd.is_open(),
+            tip,
+        };
+        let (home, shell, at) = (&self.home, &self.shell, self.pull.at());
+        let mode = display.mode();
+        let source = |behind| match behind {
+            Behind::Shell => Some(Source::Shell(Box::new(home.still(mode, shell.transcript(), now)))),
+            Behind::Program(id) => osd.picture_of(id).map(Source::Program),
+        };
+        let up = self.pull.poll(&state, source, display);
+        if up != 0 {
+            osd.over.shift(-up);
+            self.tip = self.tip.map(|(x, y)| (x, (y - up).max(0)));
+        }
+        let is_there = self.pull.is_there();
+        let at_now = self.pull.at();
+        osd.over.set_pulled(is_there.then_some(at_now));
+        if at != at_now || is_there != self.home.pulled {
+            self.home.pulled = is_there;
+            self.point();
+            if !display.has_hardware() {
+                // It is drawn into the pages there.
+                self.home.gone();
+            }
+        }
+    }
+
+    /// Where the pointer is in the shell's picture: nowhere, if it is above it.
+    fn point(&mut self) {
+        let at = self.pull.at();
+        self.home.pointer = self.home.pointer.and(self.tip).filter(|(_, y)| *y >= at).map(|(x, y)| (x, y - at));
     }
 
     /// Gives the keys to the shell, or takes them away.
@@ -201,6 +269,9 @@ impl Front {
         if self.over {
             self.home.pointer = None;
         }
+        if osd.is_open() && self.pull.way.is_held() {
+            self.pull.way.let_go(self.pull.room());
+        }
         if osd.is_open() {
             // Also a page that came by itself.
             self.shell.close_bar();
@@ -208,7 +279,7 @@ impl Front {
         } else if osd.take_return() {
             self.shell.reopen_bar();
         }
-        let is_mine = |front: &Self, osd: &Osd| (free || front.shell.is_bar_here()) && !osd.is_open();
+        let is_mine = |front: &Self, osd: &Osd| (free || front.shell.is_bar_here() || front.pull.way.has_keys()) && !osd.is_open();
         let mine = is_mine(self, osd);
         let had = self.keys;
         self.hand_over(mine, keys);
@@ -219,12 +290,12 @@ impl Front {
         let mut pressed = false;
         for (way, did) in events {
             // The key for the menu comes from everywhere, and the others are the bar's from then on.
-            let is_for_it = mine && had || self.shell.is_bar_here();
+            let is_for_it = mine && had || self.shell.is_bar_here() || self.shell.waits_for_page() || self.pull.is_there();
             self.go(way, (awake || self.over) && is_for_it, sender, osd, now);
             match did {
                 Did::Key => keys.typed_one(|usage, down| {
                     pressed |= down;
-                    self.typed(usage, down);
+                    self.typed(usage, down, osd, now);
                 }),
                 Did::Button(Button::Main, down) => {
                     if down && !osd.is_open() {
@@ -232,12 +303,16 @@ impl Front {
                         self.hurry |= free;
                         self.home.pointer = None;
                         osd.over.hide();
-                        self.shell.menu_key();
+                        if self.pull.way.has_keys() {
+                            self.let_go(osd);
+                        } else {
+                            self.shell.menu_key();
+                        }
                     }
                 }
                 Did::Button(button, down) if is_for_it => {
                     pressed |= down;
-                    if awake || self.shell.is_bar_here() {
+                    if awake || self.shell.is_bar_here() || self.shell.waits_for_page() {
                         self.hurry |= down && free;
                         self.button(button, down, osd, now);
                     }
@@ -250,7 +325,7 @@ impl Front {
             keys.typed(|usage, down| {
                 used = true;
                 pressed |= down;
-                self.typed(usage, down);
+                self.typed(usage, down, osd, now);
             });
         }
         self.go(rest, (awake || self.over) && mine && had, sender, osd, now);
@@ -265,11 +340,45 @@ impl Front {
         }
         let mine = is_mine(self, osd);
         self.hand_over(mine, keys);
+        // The buttons are the game's only within its picture.
+        let is_beside = osd.over.pointer(now).is_some_and(|(_, y)| y < self.pull.at()) || osd.over.hit().is_some();
+        keys.set_beside(self.over && self.pull.is_there() && (is_beside && osd.over.is_seen(now) || self.pull.way.has_mouse()));
     }
 
-    fn typed(&mut self, usage: u8, down: bool) {
+    /// The picture stays there, or what is behind it comes.
+    fn let_go(&mut self, osd: &mut Osd) {
+        if self.pull.way.let_go(self.pull.room()) {
+            self.bring(osd);
+        }
+    }
+
+    fn bring(&mut self, osd: &mut Osd) {
+        if let Some(behind) = self.pull.leave() {
+            osd.bring(behind);
+        }
+    }
+
+    /// A key or button while the arrows pull. False: they don't.
+    fn pulls(&mut self, button: Option<Button>, down: bool, osd: &mut Osd, now: u64) -> bool {
+        if !self.pull.way.has_keys() {
+            return false;
+        }
+        let room = self.pull.room();
+        match button {
+            Some(b @ (Button::Up | Button::Down)) => self.pull.way.arrow(b == Button::Down, down, now, room),
+            Some(Button::Ok | Button::Click) if down => self.let_go(osd),
+            Some(Button::Back | Button::Context) if down => self.pull.way.give_up(),
+            _ => (),
+        }
+        true
+    }
+
+    fn typed(&mut self, usage: u8, down: bool, osd: &mut Osd, now: u64) {
+        if self.pulls(Button::from_key(Key::Keyboard(usage)), down, osd, now) {
+            return;
+        }
         // F11 and F12 are never the shell's, also when it gives the other F keys to somebody it called.
-        if (self.awake || self.shell.is_bar_here()) && !(down && matches!(usage, 0x44 | 0x45)) {
+        if (self.awake || self.shell.is_bar_here() || self.shell.waits_for_page()) && !(down && matches!(usage, 0x44 | 0x45)) {
             self.hurry |= down && !self.over;
             self.shell.key(usage, down);
         }
@@ -284,8 +393,12 @@ impl Front {
             return;
         }
         let far = if sender { NEAR } else { FAR };
-        if osd.over.go(way, far, now) && !self.afar {
+        if osd.over.go(way, far, now) && !self.afar && !self.pull.is_there() {
             self.shell.call_bar();
+        }
+        if let Some((_, y)) = osd.over.pointer(now).filter(|_| self.drags(way)) {
+            self.pull.way.drag(y, self.pull.room());
+            return;
         }
         if mine && (way.x, way.y) != (0, 0) {
             let spot = osd.over.hit();
@@ -294,6 +407,38 @@ impl Front {
                 self.shell.leave_bar();
             }
         }
+    }
+
+    /// The mouse holds the bar. From its first step on that isn't somebody who only called the bar: what is in front goes on.
+    fn drags(&mut self, way: Way) -> bool {
+        let drags = self.pull.way.has_mouse() && (way.x, way.y) != (0, 0);
+        if drags {
+            self.shell.close_bar();
+        }
+        drags
+    }
+
+    /// The left button on the bar between the titles, or on what is behind. True: it is for nobody else.
+    fn grips(&mut self, button: Button, down: bool, spot: Option<Option<BarSpot>>, tip: Option<(i32, i32)>, osd: &mut Osd) -> bool {
+        let is_left = matches!(button, Button::Ok | Button::Click);
+        if self.pull.way.has_mouse() {
+            if is_left && !down {
+                self.let_go(osd);
+            }
+            return true;
+        }
+        let Some((_, y)) = tip.filter(|_| !self.shell.bar_covers()) else { return false };
+        if y < self.pull.at() {
+            if is_left && down {
+                self.bring(osd);
+            }
+            return matches!(button, Button::Ok | Button::Click | Button::Context | Button::Middle);
+        }
+        let grips = is_left && down && spot == Some(Some(BarSpot::Ground)) && self.pull.can();
+        if grips {
+            self.pull.way.grab(y);
+        }
+        grips
     }
 
     /// The buttons that are the bar's. `spot`: what of it is under the pointer, if there is one. False: they are for what is below.
@@ -328,17 +473,29 @@ impl Front {
     }
 
     fn button(&mut self, button: Button, down: bool, osd: &mut Osd, now: u64) {
+        if self.pulls(Some(button), down, osd, now) {
+            return;
+        }
         let is_way = matches!(button, Button::Up | Button::Down | Button::Left | Button::Right | Button::PageUp | Button::PageDown);
         if is_way && self.shell.is_bar_here() {
             // Now OK is for what these mark.
             self.home.pointer = None;
             osd.over.hide();
         }
+        // Wherever the pointer is by now.
+        if !down && matches!(button, Button::Ok | Button::Click) && self.shell.is_grabbing() {
+            self.mark();
+            return self.shell.let_go();
+        }
         let spot = match self.over {
             true => osd.over.is_seen(now).then(|| osd.over.hit()),
             false => self.home.pointer.map(|(x, y)| self.home.bar(x, y)),
         };
-        let was_open = self.shell.is_bar_here();
+        let tip = if self.over { osd.over.pointer(now) } else { self.tip.filter(|_| now < self.moved + POINTER_US && self.pull.is_there() || self.home.pointer.is_some()) };
+        if self.grips(button, down, spot, tip, osd) {
+            return;
+        }
+        let was_open = self.shell.is_bar_here() || self.shell.waits_for_page();
         if (was_open || spot.flatten().is_some()) && self.bar(button, down, spot) {
             return;
         }
@@ -354,7 +511,9 @@ impl Front {
         if matches!(button, Button::Context | Button::Middle) && self.home.pointer.is_none() {
             // Only a mouse has these: it is where it was.
             let (width, height) = self.home.size();
-            (self.home.pointer, self.moved) = (Some(self.tip.unwrap_or((width / 2, height / 2))), now);
+            (self.tip, self.moved) = (Some(self.tip.unwrap_or((width / 2, height / 2))), now);
+            self.home.pointer = self.tip;
+            self.point();
         }
         if let (Some(b), Some((x, y))) = (of_mouse, self.home.pointer)
             && let Some(hit) = self.home.hit(x, y)
@@ -368,7 +527,7 @@ impl Front {
             let hit = self.home.hit(x, y).filter(|_| down).map(|h| h.place);
             match button {
                 Button::Context if down => self.shell.context(hit),
-                Button::Middle => hit.into_iter().for_each(|p| self.shell.take_name(p)),
+                Button::Middle if down => self.shell.middle(hit),
                 _ => (),
             }
             return;
@@ -376,9 +535,11 @@ impl Front {
         // A remote's OK is the button of its mouse, too.
         if let (Button::Ok | Button::Click, Some((x, y))) = (button, self.home.pointer) {
             (self.drag, self.marks) = (None, None);
-            if let Some(cursor) = self.home.letter(x, y).filter(|_| down) {
-                self.shell.click_line(cursor);
-            } else if let Some(hit) = self.home.hit(x, y).filter(|_| down) {
+            if !down {
+                return;
+            }
+            let hit = self.home.hit(x, y);
+            if let Some(hit) = hit.as_ref().filter(|h| h.value.is_some() || h.letter.is_some()) {
                 match (hit.value, hit.letter) {
                     (Some(value), _) => {
                         self.shell.drag(hit.place, value);
@@ -388,8 +549,11 @@ impl Front {
                         self.shell.click_text(hit.place, row, column);
                         self.marks = Some(hit.place);
                     }
-                    (None, None) => self.shell.click(hit.place),
+                    (None, None) => (),
                 }
+            } else {
+                self.shell.grab(self.home.touch(x, y).0, hit.map(|h| h.place), self.home.letter(x, y));
+                self.pressed = Some((x, y));
             }
             return;
         }
@@ -407,6 +571,21 @@ impl Front {
         self.shell.button(button, down);
     }
 
+    /// Marks up to the pointer, once it has gone a little.
+    fn mark(&mut self) {
+        // Also above the picture, if that is pulled down, and when the pointer isn't seen any more.
+        let Some((x, on_screen)) = self.tip else { return };
+        let (y, (width, height)) = (on_screen - self.pull.at(), self.home.size());
+        if self.pressed.is_some_and(|(from_x, from_y)| (x - from_x).abs() < width / 160 && (y - from_y).abs() < height / 72) {
+            return;
+        }
+        self.pressed = None;
+        let (touch, beyond) = self.home.touch(x, y);
+        // The lower edge is that of the screen.
+        let beyond = if beyond < 0 { beyond } else { self.home.touch(x, on_screen).1.max(0) };
+        self.shell.pull(touch, self.home.hit(x, y).map(|h| h.place), beyond);
+    }
+
     fn mouse(&mut self, mouse: Way, now: u64) {
         if mouse.wheel != 0 && !self.shell.is_bar_here() {
             self.shell.wheel(mouse.wheel.saturating_mul(NOTCH as i32));
@@ -416,17 +595,23 @@ impl Front {
         }
         let (width, height) = self.home.size();
         // The mode may be another one since.
-        let (x, y) = self.home.pointer.or(self.tip).unwrap_or((width / 2, height / 2));
+        let (x, y) = self.tip.unwrap_or((width / 2, height / 2));
         self.moved = now;
-        self.home.pointer = Some((x.saturating_add(mouse.x).clamp(0, width - 1), y.saturating_add(self.pace.down(mouse.y, (width as usize, height as usize))).clamp(0, height - 1)));
-        self.tip = self.home.pointer;
+        let step = self.pace.down(mouse.y, (width as usize, height as usize));
+        self.tip = Some((x.saturating_add(mouse.x).clamp(0, width - 1), y.saturating_add(step).clamp(0, height - 1)));
+        self.home.pointer = self.tip;
+        self.point();
+        if let Some((_, y)) = self.tip.filter(|_| self.drags(mouse)) {
+            self.pull.way.drag(y, self.pull.room());
+            return;
+        }
         // Where a text has the whole screen the bar comes as it does over a game.
-        let beyond = if self.shell.transcript().is_whole() { -y.saturating_add(mouse.y) } else { 0 };
+        let beyond = if self.shell.transcript().is_whole() && !self.pull.is_there() { -y.saturating_add(mouse.y) } else { 0 };
         if self.push.go(beyond, NEAR * height, now) && !self.afar {
             self.shell.call_bar();
         }
-        let spot = self.tip.and_then(|(x, y)| self.home.bar(x, y));
-        if self.drag.is_none() && self.marks.is_none() && (self.shell.bar_move(spot) || spot.is_some()) {
+        let spot = self.home.pointer.and_then(|(x, y)| self.home.bar(x, y));
+        if self.drag.is_none() && self.marks.is_none() && !self.shell.is_grabbing() && (self.shell.bar_move(spot) || spot.is_some()) {
             return;
         }
         if spot.is_none() {
@@ -450,4 +635,22 @@ impl Front {
             self.shell.drag_text(place, row, column);
         }
     }
+}
+
+/// What was typed for a page of the menu before it was there.
+fn for_page(key: Typed) -> Option<Button> {
+    Some(match key {
+        Typed::Char(c @ '0'..='9') => Button::Digit(c as u8 - b'0'),
+        Typed::Char(c) if c.is_ascii_alphabetic() => Button::Letter(c.to_ascii_uppercase() as u8),
+        Typed::Enter => Button::Ok,
+        Typed::Escape | Typed::Backspace { .. } => Button::Back,
+        Typed::Up { .. } => Button::Up,
+        Typed::Down { .. } => Button::Down,
+        Typed::Left { .. } => Button::Left,
+        Typed::Right { .. } => Button::Right,
+        Typed::Home => Button::Home,
+        Typed::PageUp => Button::PageUp,
+        Typed::PageDown => Button::PageDown,
+        _ => return None,
+    })
 }

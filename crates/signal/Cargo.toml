@@ -1,0 +1,10 @@
+[package]
+name = "luneo-beam-signal"
+description = "How the luneo-beam receiver changes its video mode, step by step"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+luneo-beam-proto = { path = "../proto" }

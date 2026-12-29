@@ -103,6 +103,8 @@ pub struct Port {
     pub farewell: Vec<String>,
     /// Lines into the network that are to be closed.
     pub hung: crate::net::Hung,
+    /// What was copied or cut out last, in a text, with the mouse or by `clip`.
+    pub clipboard: String,
     /// The text that `edit` has open.
     pub page: Option<crate::page::Page>,
     /// The terminal of another computer that has the screen.

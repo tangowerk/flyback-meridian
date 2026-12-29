@@ -31,15 +31,16 @@ const EMPTY: u32 = 16;
 const NEW: u32 = 32;
 
 enum Handle {
-    File { path: String, writes: bool, appends: bool, size: u64 },
+    /// `to`: what it is called in the end, if it is written beside an old one. `own`: nothing in it is older than this handle.
+    File { path: String, to: Option<String>, writes: bool, appends: bool, own: bool, size: u64 },
     /// Its path, and what isn't told yet.
     Folder(String, vec::IntoIter<Entry>),
 }
 
 enum What {
     Open(String, u32),
-    /// The file is there and gets something new, or there is none yet.
-    Empty(String),
+    /// There is no such file yet, or it is a new one beside that of the second name.
+    Empty(String, Option<String>),
     Folder(String),
     Entry(String),
     Read(String, u64, usize),
@@ -47,8 +48,19 @@ enum What {
     Remove { path: String, folder: bool, seen: bool },
     MakeFolder(String),
     Rename { from: String, to: String, over: bool, clash: bool },
-    /// The PC may believe that this is stored.
-    Close(String),
+    /// The PC may believe that this is stored, and is what the second name says.
+    Close { path: String, to: Option<String>, step: Step },
+}
+
+/// Of closing a file.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Store,
+    Replace,
+    /// After the old one made way.
+    StoreAgain,
+    /// That failed: the new one goes.
+    GiveUp,
 }
 
 /// One connection's.
@@ -261,7 +273,7 @@ impl Files {
             4 => {
                 let i = f.handle()?;
                 match self.handles.get_mut(i).and_then(Option::take) {
-                    Some(Handle::File { path, writes: true, .. }) => Ok(What::Close(path)),
+                    Some(Handle::File { path, to, writes: true, .. }) => Ok(What::Close { path, to, step: Step::Store }),
                     Some(_) => Err(status(id, OK, "done")),
                     None => gone(),
                 }
@@ -334,6 +346,33 @@ impl Files {
         if is_open(&from, true) && is_open(&to, true) { Ok(What::Rename { from, to, over, clash: false }) } else { Err(fault(id, &Fault::ReadOnly)) }
     }
 
+    /// Where a new one is written while this one stays. `None`: it takes everything at once by itself, or can't have anything beside it.
+    fn beside(&self, path: &str, there: &Entry, world: &dyn World) -> Option<String> {
+        let guests = world.guest().is_some_and(|g| path.strip_prefix(g.folder.as_str()).is_some_and(|rest| rest.starts_with('/')));
+        if guests || matches!(there.kind, Kind::Folder | Kind::Value) {
+            return None;
+        }
+        let (folder, name) = path.rsplit_once('/')?;
+        let stem: String = name.chars().take(100).collect();
+        let is_taken = |new: &String| self.handles.iter().flatten().any(|h| matches!(h, Handle::File { path, .. } if path == new));
+        (0..=MOST_HANDLES).map(|n| format!("{folder}/{stem}.sent{}~", if n > 0 { n.to_string() } else { String::new() })).find(|new| !is_taken(new))
+    }
+
+    /// The PC is gone: what it hadn't finished beside an old file, for whoever clears up.
+    pub fn litter(&mut self) -> Vec<String> {
+        let mut all: Vec<String> = self.handles.iter_mut().filter_map(Option::take).filter_map(|h| match h {
+            Handle::File { path, to: Some(_), .. } => Some(path),
+            _ => None,
+        }).collect();
+        match self.job.take() {
+            Some((_, What::Empty(path, Some(_)))) => all.push(path),
+            // Not if it has its name already.
+            Some((_, What::Close { path, to: Some(_), step })) if step != Step::StoreAgain => all.push(path),
+            _ => {}
+        }
+        all
+    }
+
     fn keep(&mut self, id: u32, handle: Handle) -> Vec<u8> {
         match self.handles.iter().position(Option::is_none) {
             Some(i) => {
@@ -375,14 +414,17 @@ impl Files {
                 match ask!(entry(world, path)) {
                     Ok(e) if is_folder(&e) => ready(fault(id, &Fault::IsAFolder)),
                     Ok(_) if writes && *flags & NEW != 0 => ready(fault(id, &Fault::Exists)),
-                    Ok(_) if writes && *flags & EMPTY != 0 => Poll::Ready(Err(What::Empty(core::mem::take(path)))),
-                    Ok(e) => ready(self.keep(id, Handle::File { path: core::mem::take(path), writes, appends, size: e.size })),
-                    Err(Fault::NotFound) if writes && *flags & CREATE != 0 => Poll::Ready(Err(What::Empty(core::mem::take(path)))),
+                    Ok(e) if writes && *flags & EMPTY != 0 => Poll::Ready(Err(match self.beside(path, &e, world) {
+                        Some(new) => What::Empty(new, Some(core::mem::take(path))),
+                        None => What::Empty(core::mem::take(path), None),
+                    })),
+                    Ok(e) => ready(self.keep(id, Handle::File { path: core::mem::take(path), to: None, writes, appends, own: false, size: e.size })),
+                    Err(Fault::NotFound) if writes && *flags & CREATE != 0 => Poll::Ready(Err(What::Empty(core::mem::take(path), None))),
                     Err(why) => ready(fault(id, &why)),
                 }
             }
-            What::Empty(path) => match ask!(world.write(path, 0, &[])) {
-                Ok(()) => ready(self.keep(id, Handle::File { path: core::mem::take(path), writes: true, appends: false, size: 0 })),
+            What::Empty(path, to) => match ask!(world.write(path, 0, &[])) {
+                Ok(()) => ready(self.keep(id, Handle::File { path: core::mem::take(path), to: to.take(), writes: true, appends: false, own: true, size: 0 })),
                 Err(why) => ready(fault(id, &why)),
             },
             What::Folder(path) => match ask!(world.list(path)) {
@@ -408,6 +450,22 @@ impl Files {
                 }
             }
             What::Write(i, from, data) => {
+                if let Some(Some(Handle::File { path, to: None, own: false, size: 1.., .. })) = self.handles.get(*i)
+                    && *from == 0
+                {
+                    // All of the old one makes way, but not before the new one is whole.
+                    let old = path.clone();
+                    let new = match ask!(entry(world, &old)) {
+                        Ok(e) => self.beside(&old, &e, world),
+                        Err(why) => return ready(fault(id, &why)),
+                    };
+                    if let Some(Some(Handle::File { path, to, own, .. })) = self.handles.get_mut(*i) {
+                        *own = true;
+                        if let Some(new) = new {
+                            (*path, *to) = (new, Some(old));
+                        }
+                    }
+                }
                 let Some(Some(Handle::File { path, size, .. })) = self.handles.get_mut(*i) else { return ready(status(id, FAILED, "no such handle")) };
                 let done = ask!(world.write(path, *from, data));
                 if done.is_ok() {
@@ -415,7 +473,24 @@ impl Files {
                 }
                 ready(answer(id, done))
             }
-            What::Close(path) => ready(answer(id, ask!(world.settle(path)))),
+            What::Close { path, to, step } => loop {
+                let done = match (*step, &*to) {
+                    (Step::Store, _) => ask!(world.settle(path)),
+                    (Step::Replace, Some(to)) => ask!(world.replace(path, to)),
+                    (Step::StoreAgain, Some(to)) => ask!(world.settle(to)),
+                    (Step::GiveUp, _) => {
+                        let _ = ask!(world.remove(path));
+                        return ready(status(id, FAILED, "not written, the old one is still there"));
+                    }
+                    (_, None) => Ok(()),
+                };
+                *step = match (*step, done) {
+                    (Step::Store, Ok(())) if to.is_some() => Step::Replace,
+                    (Step::Replace, Ok(())) => Step::StoreAgain,
+                    (Step::Store | Step::Replace, Err(_)) if to.is_some() => Step::GiveUp,
+                    (_, done) => return ready(answer(id, done)),
+                };
+            },
             What::Remove { path, folder, seen } => {
                 if !*seen {
                     match ask!(world.entry(path)) {
@@ -474,6 +549,53 @@ mod tests {
         assert_eq!((some[4], &some[9..13], &some[17..18]), (104, &50u32.to_be_bytes()[..], &b"0"[..]));
         assert_eq!(ask(4, &first[13..])[12], 0);
         assert_eq!(ask(11, b"/many")[4], 102);
+    }
+
+    fn ask(files: &mut Files, world: &mut crate::common::Fake, packet: Reply) -> Vec<u8> {
+        files.feed(packet.done());
+        (0..1000).find_map(|_| files.turn(world).unwrap()).expect("an answer")
+    }
+
+    /// With and without the wish to empty it first: both kinds of `scp` do that.
+    #[test]
+    fn an_old_file_stays_until_the_new_one_is_whole() {
+        for flags in [WRITE | CREATE | EMPTY, WRITE | CREATE] {
+            let mut world = crate::common::Fake::empty();
+            world.put("/games", Kind::Folder, b"");
+            world.put("/games/a.d64", Kind::Game, b"all of the old");
+            let names = |world: &crate::common::Fake| world.nodes.keys().cloned().collect::<Vec<_>>();
+            let before = names(&world);
+            let read = |world: &crate::common::Fake| world.nodes["/games/a.d64"].data.clone();
+            let mut files = Files::default();
+            let open = || Reply::new(3, 1).string(b"/games/a.d64").number(flags).number(0);
+            let write = |handle: &[u8], from: u64| Reply::new(6, 2).string(handle).long(from).string(b"new");
+            // The PC goes away in the middle, or in the middle of a question.
+            for turns in [0, 1] {
+                let handle = ask(&mut files, &mut world, open())[13..].to_vec();
+                assert_eq!(ask(&mut files, &mut world, write(&handle, 0))[12], 0);
+                assert_eq!(read(&world), b"all of the old");
+                if turns > 0 {
+                    files.feed(Reply::new(4, 3).string(&handle).done());
+                    let _ = files.turn(&mut world).unwrap();
+                }
+                for path in files.litter() {
+                    while world.remove(&path).is_pending() {}
+                }
+                files = Files::default();
+                assert_eq!((names(&world), read(&world)), (before.clone(), b"all of the old".to_vec()));
+            }
+            let handle = ask(&mut files, &mut world, open())[13..].to_vec();
+            for from in [0, 3] {
+                assert_eq!(ask(&mut files, &mut world, write(&handle, from))[12], 0);
+            }
+            assert_eq!(read(&world), b"all of the old");
+            assert_eq!(ask(&mut files, &mut world, Reply::new(4, 3).string(&handle))[12], 0);
+            assert_eq!((names(&world), read(&world)), (before, b"newnew".to_vec()));
+            // Behind its end it is still the same file.
+            let handle = ask(&mut files, &mut world, Reply::new(3, 1).string(b"/games/a.d64").number(WRITE).number(0))[13..].to_vec();
+            assert_eq!(ask(&mut files, &mut world, write(&handle, 6))[12], 0);
+            assert_eq!(read(&world), b"newnewnew");
+        }
     }
 
     #[test]

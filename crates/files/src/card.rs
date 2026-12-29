@@ -151,6 +151,8 @@ pub(crate) struct Core<D> {
     more_now: Cell<i64>,
     /// What a file has got that its folder doesn't know yet.
     pub tail: RefCell<Option<Tail>>,
+    /// That is from before the card was started anew.
+    pub doubts: Cell<bool>,
     /// It is to know soon.
     pub hurry: Cell<bool>,
     /// The files used last, the last one at the end.
@@ -178,7 +180,7 @@ impl<D: Device> Core<D> {
     pub fn new(device: D) -> Self {
         Self {
             device, place: RefCell::default(), mine: RefCell::default(), shape: Cell::new(None), bounds: Cell::new((0, 0)), is_ex: Cell::new(None), ex: Default::default(), tables: RefCell::default(), next: Cell::new(2), counted: Cell::new((0, 0)), counted_now: Cell::new(0), noted: Cell::new(None), more: Cell::new(0), more_now: Cell::new(0),
-            tail: RefCell::default(), hurry: Cell::new(false), open: RefCell::default(), time: Cell::new(0), zone: Cell::default(), committed: Cell::new(false), halfway: Cell::new(false),
+            tail: RefCell::default(), doubts: Cell::new(false), hurry: Cell::new(false), open: RefCell::default(), time: Cell::new(0), zone: Cell::default(), committed: Cell::new(false), halfway: Cell::new(false),
         }
     }
 
@@ -407,7 +409,7 @@ impl<D: Device> Core<D> {
         Ok(blocks.iter().zip(index..).map(|(block, index)| known(index).unwrap_or(block.contents)).collect())
     }
 
-    async fn value(&self, shape: &Shape, cluster: u32) -> Result<u32, D::Error> {
+    pub async fn value(&self, shape: &Shape, cluster: u32) -> Result<u32, D::Error> {
         let (index, at) = (cluster / shape.per_table(), (cluster % shape.per_table()) as usize);
         self.table(shape, index).await?;
         Ok(self.tables.borrow().get(&index).map_or(END, |t| if shape.fat32 { long(&t.data[..], at * 4) & END } else { short(&t.data[..], at * 2) as u32 }))
@@ -605,8 +607,8 @@ impl<D: Device> Core<D> {
         self.tail.borrow().as_ref().map(|t| t.size as u64).or_else(|| self.ex.tail.borrow().as_ref().map(|t| t.size))
     }
 
-    pub fn is_lazy(&self) -> bool {
-        self.device.is_lazy()
+    pub fn is_lazy(&self, len: usize) -> bool {
+        self.device.is_lazy(len)
     }
 
     pub fn is_untidy(&self) -> bool {

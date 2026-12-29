@@ -63,9 +63,9 @@ pub trait Device: BlockDevice {
     /// or put blocks together; doesn't wait.
     fn barrier(&self) {}
 
-    /// Whether what is written is only sure to be on the medium when whoever wrote it has asked for that: then a file that grows gets its new
-    /// length now and then, and not with every piece. See `Files::settle`.
-    fn is_lazy(&self) -> bool {
+    /// Whether a piece of so many bytes at the end of a file is only sure to be there when whoever wrote it has asked for that: then the file gets
+    /// its new length now and then, and not with every piece. See `Files::settle`.
+    fn is_lazy(&self, _len: usize) -> bool {
         false
     }
 
@@ -183,10 +183,14 @@ impl<D: Device + 'static> Files<D> {
     }
 
     /// Begins anew with a card that was started again, or that somebody else has changed. What had no answer yet is begun again when it is
-    /// asked for, unless it counts already.
-    pub fn renew(&mut self, device: D) {
+    /// asked for, unless it counts already. `same`: it is the card of before, and still has what no folder knows yet.
+    pub fn renew(&mut self, device: D, same: bool) {
         let committed = self.is_committed();
         let core = Core::new(device);
+        if same {
+            core.tail.swap(&self.core.tail);
+            core.doubts.set(core.tail.borrow().is_some());
+        }
         core.time.set(self.core.time.get());
         core.zone.set(self.core.zone.get());
         core.place.swap(&self.core.place);

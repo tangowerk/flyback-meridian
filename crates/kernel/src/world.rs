@@ -1079,9 +1079,19 @@ impl World for Turn<'_> {
     }
 }
 
-/// The longest turn of the main loop since somebody asked, and of that the network, the menu with the game, and the shell. In microseconds.
+/// The longest turn of the main loop since somebody asked, and of that the network, the menu with the game, the shell, and USB. In microseconds.
 #[cfg(feature = "test-keys")]
-pub static PARTS: [core::sync::atomic::AtomicU64; 4] = [const { core::sync::atomic::AtomicU64::new(0) }; 4];
+pub static PARTS: [core::sync::atomic::AtomicU64; 5] = [const { core::sync::atomic::AtomicU64::new(0) }; 5];
+
+/// A mode that a test wants, whatever is on the screen: for a TV set only one over SCART.
+#[cfg(feature = "test-keys")]
+pub static MODE: AskedMode = AskedMode(core::cell::Cell::new(None));
+
+#[cfg(feature = "test-keys")]
+pub struct AskedMode(pub core::cell::Cell<Option<luneo_beam_proto::Mode>>);
+// SAFETY: only for core 0, which has no interrupts.
+#[cfg(feature = "test-keys")]
+unsafe impl Sync for AskedMode {}
 
 /// Takes a line from the network and logs what the world answers, for scripts/qemu-test.py: `list /`, `write /a.txt 0 text`.
 #[cfg(feature = "test-keys")]
@@ -1146,9 +1156,13 @@ impl Test {
             }
             // The longest turns, and how often the sound had nothing to play: that of the system, and that of the game.
             "turns" => {
-                let [all, net, game, shell] = PARTS.each_ref().map(|n| n.swap(0, core::sync::atomic::Ordering::Relaxed));
-                Poll::Ready(Ok(format!("{all} us, net {net}, game {game}, shell {shell}, sound away {}, gaps {}", w.audio.away(), w.audio.gaps())))
+                let [all, net, game, shell, usb] = PARTS.each_ref().map(|n| n.swap(0, core::sync::atomic::Ordering::Relaxed));
+                Poll::Ready(Ok(format!("{all} us, net {net}, game {game}, shell {shell}, usb {usb}, sound away {}, gaps {}", w.audio.away(), w.audio.gaps())))
             }
+            "mode" => Poll::Ready(luneo_beam_proto::Mode::from_name(path).ok_or(Fault::NotFound).map(|mode| {
+                MODE.0.set(Some(mode));
+                "asked".to_string()
+            })),
             // `card|` what it is; `card|START|BLOCKS|COMMANDS`, behind it `far` or `self`, see `Card::measure`.
             "card" => Poll::Ready(crate::sd::Card::started().and_then(|card| if path.is_empty() { Ok(card.about()) } else {
                 let (each, count) = (from as usize, b.parse().unwrap_or(1));

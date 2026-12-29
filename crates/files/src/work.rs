@@ -4,7 +4,7 @@ use crate::card::{BLOCK, Core, Next, Shape, damaged, pause};
 use crate::folder::{ENTRY, FILE, FOLDER, Folder, Item, LOCKED, Place, Survey, TWIN, entry};
 use crate::name::{self, New};
 use crate::{Device, Done, Error, Found, Request, Result, Run};
-use alloc::{collections::{BTreeMap, BTreeSet}, rc::Rc, string::{String, ToString}, vec::Vec};
+use alloc::{collections::{BTreeMap, BTreeSet}, format, rc::Rc, string::{String, ToString}, vec::Vec};
 use luneo_beam_home::{Entry, Fault, Kind, Room, Zone};
 
 /// Files that are remembered: a guest's, and those of others beside it.
@@ -86,6 +86,9 @@ impl<D: Device> Core<D> {
         if !request.only_reads() {
             self.open.borrow_mut().retain(|o| !o.item.place.is_nowhere());
         }
+        if self.doubts.take() {
+            self.look_at_tail(shape).await.inspect_err(|_| self.doubts.set(self.tail.borrow().is_some()))?;
+        }
         if !self.leaves_tail(&request) {
             self.settle(shape).await?;
         }
@@ -137,6 +140,37 @@ impl<D: Device> Core<D> {
         };
         self.done();
         Ok(done)
+    }
+
+    /// After a new start of the card: whether the tail still belongs to what is there. If not, nothing of it may be written.
+    async fn look_at_tail(&self, shape: &Shape) -> Result<(), D::Error> {
+        let Some(tail) = self.tail.borrow().clone() else { return Ok(()) };
+        let there = self.item_at(shape, tail.item.place).await?;
+        let is_it = there.is_some_and(|(short, cluster, _)| short == tail.item.short && cluster == tail.item.cluster);
+        let size = there.map_or(0, |t| t.2);
+        if is_it && size == tail.size {
+            // It was just told, and nobody has heard of that.
+            self.tail.take();
+            return Ok(());
+        }
+        let mut good = is_it && size == tail.item.size;
+        // Its chain may be there already, or a part of it, but nothing else.
+        let chain = core::iter::once(&tail.last).chain(&tail.list);
+        for (i, cluster) in chain.enumerate() {
+            if !good {
+                break;
+            }
+            good = match self.next(shape, *cluster).await? {
+                Next::To(next) => tail.list.get(i) == Some(&next),
+                Next::End => i == 0 || i == tail.list.len(),
+                Next::Nothing => i > 0 && self.value(shape, *cluster).await? == 0,
+            };
+        }
+        if !good {
+            self.tail.take();
+            return Err(Fault::Other(format!("{}: the card isn't as it was, the end is missing", tail.path)).into());
+        }
+        Ok(())
     }
 
     /// Whether something can be done although the folder doesn't know yet how long a file is.
@@ -398,7 +432,8 @@ impl<D: Device> Core<D> {
             return Err(Fault::Other("a file has no gaps".to_string()).into());
         }
         let (size, each) = (self.fits(from + data.len() as u64)?, shape.cluster_size());
-        let lazy = self.is_lazy() && from == old && open.item.flags & TWIN == 0;
+        // The rest of what is behind already comes to it.
+        let lazy = (self.tail.borrow().is_some() || self.is_lazy(data.len())) && from == old && open.item.flags & TWIN == 0;
         // The cluster with the last byte that stays, those behind it (only while something is written again there are any), and new ones.
         let last = ((from - 1) / each as u64) as u32;
         let mut clusters = Vec::from([self.seek(shape, &mut open, last).await?]);
