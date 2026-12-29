@@ -20,6 +20,7 @@ mod net;
 mod page;
 mod parse;
 mod path;
+mod purse;
 mod safe;
 mod script;
 mod sheet;

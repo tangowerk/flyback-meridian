@@ -4,6 +4,7 @@ use crate::{
     calc::{self, Names},
     parse,
     path,
+    purse::{Args, EACH, Held, MOST_TEXT},
     script::{Env, State, capture},
     syntax::{How, Piece, Word, is_name},
     text,
@@ -16,6 +17,10 @@ use core::{cell::RefCell, future::Future, mem::take, pin::Pin};
 pub type Letter = (char, bool);
 
 const MOST_WORDS: usize = 10_000;
+/// Letters of `$(( ))`.
+const LONGEST_MATH: usize = 10_000;
+/// Letters that are compared in one turn.
+const AT_ONCE: usize = 50_000;
 
 /// Words that are being made.
 struct Fields {
@@ -23,6 +28,9 @@ struct Fields {
     now: Field,
     /// What it is split at; `None`: it stays one.
     split: Option<String>,
+    held: Held,
+    /// Letters so far.
+    len: usize,
 }
 
 #[derive(Default)]
@@ -33,40 +41,65 @@ struct Field {
 }
 
 impl Fields {
-    fn push(&mut self, text: &str, quoted: bool) {
+    fn new(env: &Env, split: Option<String>) -> Res<Self> {
+        let held = env.state.borrow().purse.take(0)?;
+        Ok(Self { done: Vec::new(), now: Field::default(), split, held, len: 0 })
+    }
+
+    fn room(&mut self, text: &str) -> Res<()> {
+        self.len += text.len();
+        if self.len > MOST_TEXT {
+            return Err(format!("too much text at once: {} is the most", text::size(MOST_TEXT as u64)));
+        }
+        self.held.more(text.len() * size_of::<Letter>())
+    }
+
+    fn push(&mut self, text: &str, quoted: bool) -> Res<()> {
+        self.room(text)?;
         self.now.quoted |= quoted;
         self.now.letters.extend(text.chars().map(|c| (c, quoted)));
+        Ok(())
     }
 
-    fn next(&mut self) {
-        if self.now.quoted || !self.now.letters.is_empty() {
-            self.done.push(take(&mut self.now));
+    fn end(&mut self) -> Res<()> {
+        if self.done.len() == MOST_WORDS {
+            return Err(format!("more than {MOST_WORDS} words"));
         }
+        self.held.more(EACH)?;
+        self.done.push(take(&mut self.now));
+        Ok(())
     }
 
-    fn value(&mut self, value: &str, quoted: bool) {
+    fn next(&mut self) -> Res<()> {
+        if self.now.quoted || !self.now.letters.is_empty() { self.end() } else { Ok(()) }
+    }
+
+    fn value(&mut self, value: &str, quoted: bool) -> Res<()> {
         let Some(at) = self.split.clone().filter(|_| !quoted) else { return self.push(value, quoted) };
+        self.room(value)?;
         for c in value.chars() {
             if !at.contains(c) {
                 self.now.letters.push((c, false));
             } else if c.is_whitespace() {
-                self.next();
+                self.next()?;
             } else {
                 // Two of them have an empty word between them.
-                self.done.push(take(&mut self.now));
+                self.end()?;
             }
         }
+        Ok(())
     }
 
-    fn all(&mut self, args: &[String], quoted: bool) {
+    fn all(&mut self, args: &[String], quoted: bool) -> Res<()> {
         for (i, a) in args.iter().enumerate() {
             if i > 0 && self.split.is_some() {
-                self.done.push(take(&mut self.now));
+                self.end()?;
             } else if i > 0 {
-                self.push(" ", quoted);
+                self.push(" ", quoted)?;
             }
-            self.value(a, quoted);
+            self.value(a, quoted)?;
         }
+        Ok(())
     }
 }
 
@@ -76,14 +109,14 @@ fn pieces<'a>(env: &'a Env, word: &'a Word, within: bool, out: &'a mut Fields) -
     Box::pin(async move {
         for piece in word {
             match piece {
-                Piece::Text { text, quoted } => out.push(text, *quoted || within),
+                Piece::Text { text, quoted } => out.push(text, *quoted || within)?,
                 Piece::Run { list, quoted } => {
                     let text = capture(env, list.clone()).await?;
-                    out.value(&text, *quoted || within);
+                    out.value(&text, *quoted || within)?;
                 }
                 Piece::Math { word, quoted } => {
                     let text = one(env, word).await?;
-                    out.value(&format!("{}", math(env, &text).await?), *quoted || within);
+                    out.value(&format!("{}", math(env, &text).await?), *quoted || within)?;
                 }
                 Piece::Value { name, how, quoted } => value(env, name, how, *quoted || within, out).await?,
             }
@@ -94,10 +127,9 @@ fn pieces<'a>(env: &'a Env, word: &'a Word, within: bool, out: &'a mut Fields) -
 
 async fn value(env: &Env, name: &str, how: &How, quoted: bool, out: &mut Fields) -> Res<()> {
     if name == "@" && matches!(how, How::Plain) {
-        let args = env.state.borrow().args.clone();
+        let args: Args = env.state.borrow().args.clone();
         // Nothing at all is no word, not an empty one.
-        out.all(&args, quoted);
-        return Ok(());
+        return out.all(args.list(), quoted);
     }
     let known = find(env, name).await;
     if known.is_none() && matches!(how, How::Plain | How::Length) && env.state.borrow().strict {
@@ -105,10 +137,10 @@ async fn value(env: &Env, name: &str, how: &How, quoted: bool, out: &mut Fields)
         return Err(format!("{name}: has no value"));
     }
     match how {
-        How::Plain => out.value(&known.unwrap_or_default(), quoted),
+        How::Plain => out.value(&known.unwrap_or_default(), quoted)?,
         How::Length => {
-            let n = if matches!(name, "@" | "*") { env.state.borrow().args.len() } else { known.map_or(0, |v| v.chars().count()) };
-            out.push(&format!("{n}"), quoted);
+            let n = if matches!(name, "@" | "*") { env.state.borrow().args.list().len() } else { known.map_or(0, |v| v.chars().count()) };
+            out.push(&format!("{n}"), quoted)?;
         }
         How::Else(sign, empty, word) => {
             let there = known.filter(|v| !(*empty && v.is_empty()));
@@ -117,10 +149,10 @@ async fn value(env: &Env, name: &str, how: &How, quoted: bool, out: &mut Fields)
                 ('+', None) => (),
                 ('=', None) => {
                     let new = one(env, word).await?;
-                    env.state.borrow_mut().vars.insert(name.into(), new.clone());
-                    out.value(&new, quoted);
+                    env.state.borrow_mut().set(name, new.clone())?;
+                    out.value(&new, quoted)?;
                 }
-                (_, Some(v)) => out.value(&v, quoted),
+                (_, Some(v)) => out.value(&v, quoted)?,
                 (_, None) => {
                     let why = one(env, word).await?;
                     env.state.borrow_mut().fatal = true;
@@ -133,9 +165,21 @@ async fn value(env: &Env, name: &str, how: &How, quoted: bool, out: &mut Fields)
             let text: Vec<char> = known.unwrap_or_default().chars().collect();
             let n = text.len();
             let fits = |cut: &usize| if *end { matches(&pattern, &text[n - cut..], false) } else { matches(&pattern, &text[..*cut], false) };
-            let cut = if *longest { (0..=n).rev().find(fits) } else { (0..=n).find(fits) }.unwrap_or(0);
+            let (mut cut, mut looked) = (0, 0);
+            for i in 0..=n {
+                let i = if *longest { n - i } else { i };
+                if fits(&i) {
+                    cut = i;
+                    break;
+                }
+                looked += i;
+                if looked > AT_ONCE {
+                    looked = 0;
+                    pause().await;
+                }
+            }
             let left: String = if *end { &text[..n - cut] } else { &text[cut..] }.iter().collect();
-            out.value(&left, quoted);
+            out.value(&left, quoted)?;
         }
     }
     Ok(())
@@ -151,19 +195,19 @@ async fn find(env: &Env, name: &str) -> Option<String> {
     let (folder, setting) = {
         let mut s = env.state.borrow_mut();
         if let Ok(n) = name.parse::<usize>() {
-            return if n == 0 { Some(s.name.clone()) } else { s.args.get(n - 1).cloned() };
+            return if n == 0 { Some(s.name.clone()) } else { s.args.list().get(n - 1).cloned() };
         }
         match name {
-            "#" => return Some(format!("{}", s.args.len())),
+            "#" => return Some(format!("{}", s.args.list().len())),
             "?" => return Some(format!("{}", s.status)),
-            "@" | "*" => return Some(s.args.join(" ")),
+            "@" | "*" => return Some(s.args.list().join(" ")),
             "$" => return Some("1".into()),
             "!" | "-" => return Some(String::new()),
             "RANDOM" => return Some(format!("{}", s.random())),
             _ => (),
         }
         if let Some(v) = s.vars.get(name) {
-            return Some(v.clone());
+            return Some(v.it.clone());
         }
         (s.folder.clone(), s.settings.iter().copied().find(|x| *x == name))
     };
@@ -181,32 +225,41 @@ async fn find(env: &Env, name: &str) -> Option<String> {
 struct Known {
     state: Rc<RefCell<State>>,
     more: BTreeMap<String, String>,
+    failed: Res<()>,
 }
 
 impl Names for Known {
     fn get(&self, name: &str) -> Option<String> {
-        self.state.borrow().vars.get(name).or_else(|| self.more.get(name)).cloned()
+        self.state.borrow().vars.get(name).map(|v| &v.it).or_else(|| self.more.get(name)).cloned()
     }
 
     fn set(&mut self, name: &str, value: String) {
-        self.state.borrow_mut().vars.insert(name.into(), value);
+        let set = self.state.borrow_mut().set(name, value);
+        self.failed = core::mem::replace(&mut self.failed, Ok(())).and(set);
     }
 }
 
 async fn math(env: &Env, text: &str) -> Res<i64> {
+    if text.len() > LONGEST_MATH {
+        return Err("$((: that is too long".into());
+    }
     let mut more = BTreeMap::new();
     for name in calc::names(text) {
         if let Some(v) = find(env, &name).await {
-            more.insert(name, v);
+            // No number is as long.
+            more.insert(name, v.chars().take(100).collect());
         }
     }
-    calc::calc(text, &mut Known { state: env.state.clone(), more })
+    let mut known = Known { state: env.state.clone(), more, failed: Ok(()) };
+    let n = calc::calc(text, &mut known)?;
+    known.failed.map(|()| n)
 }
 
 /// Of one word that stays one, with what was in quotes.
 pub async fn letters(env: &Env, word: &Word) -> Res<Vec<Letter>> {
-    let mut out = Fields { done: Vec::new(), now: Field::default(), split: None };
+    let mut out = Fields::new(env, None)?;
     pieces(env, word, false, &mut out).await?;
+    env.state.borrow_mut().worked(out.len);
     home(&mut out.now.letters);
     Ok(out.now.letters)
 }
@@ -229,14 +282,16 @@ fn is_pattern(letters: &[Letter]) -> bool {
 }
 
 /// Words for a command. `finds`: it looks for files by itself, and tells if there are none.
-pub async fn words(env: &Env, all: &[Word], finds: impl Fn(&str) -> bool) -> Res<Vec<parse::Word>> {
+pub async fn words(env: &Env, all: &[Word], finds: impl Fn(&str) -> bool) -> Res<(Vec<parse::Word>, Held)> {
     let mut words: Vec<parse::Word> = Vec::new();
-    let mut patterns = false;
+    let (mut patterns, mut len) = (false, 0);
+    let mut held = env.state.borrow().purse.take(0)?;
     for word in all {
-        let split = env.state.borrow().vars.get("IFS").cloned().unwrap_or(" \t\n".into());
-        let mut out = Fields { done: Vec::new(), now: Field::default(), split: Some(split) };
+        let split = env.state.borrow().vars.get("IFS").map_or(" \t\n".into(), |v| v.it.clone());
+        let mut out = Fields { len, ..Fields::new(env, Some(split))? };
         pieces(env, word, false, &mut out).await?;
-        out.next();
+        out.next()?;
+        len = out.len;
         if words.len() + out.done.len() > MOST_WORDS {
             return Err(format!("more than {MOST_WORDS} words"));
         }
@@ -249,6 +304,7 @@ pub async fn words(env: &Env, all: &[Word], finds: impl Fn(&str) -> bool) -> Res
             }
             let pattern = is_pattern(&field.letters);
             let simple = !field.quoted && !is_pattern(&field.letters[..last]) && !typed.contains('[');
+            held.more(typed.len() + EACH)?;
             if patterns && (!pattern || simple) {
                 words.push(parse::Word { text: typed, quoted: field.quoted });
                 continue;
@@ -261,10 +317,12 @@ pub async fn words(env: &Env, all: &[Word], finds: impl Fn(&str) -> bool) -> Res
             if words.len() + found.len() > MOST_WORDS {
                 return Err(format!("{typed}: more than {MOST_WORDS} names"));
             }
+            held.more(found.iter().map(|f| f.len() + EACH).sum())?;
             words.extend(found.into_iter().map(|text| parse::Word { text, quoted: true }));
         }
     }
-    Ok(words)
+    env.state.borrow_mut().worked(len);
+    Ok((words, held))
 }
 
 /// Names of files, as they would have been typed, in order.
@@ -300,6 +358,9 @@ async fn glob(env: &Env, pattern: &[Letter]) -> Res<Vec<String>> {
                 }
                 let hidden = e.name.starts_with('.') && part[0].0 != '.';
                 if !hidden && matches(part, &e.name.chars().collect::<Vec<_>>(), true) {
+                    if next.len() + names.len() == MOST_WORDS {
+                        return Err(format!("{}: more than {MOST_WORDS} names", pattern.iter().map(|l| l.0).collect::<String>()));
+                    }
                     names.push(e.name);
                 }
             }
@@ -363,8 +424,7 @@ pub async fn assign(env: &Env, name: &str, value: String) -> Res<()> {
     match setting {
         Some(name) => crate::commands::change(&env.ctx(), name, &value).await,
         None => {
-            env.state.borrow_mut().vars.insert(name.into(), value);
-            Ok(())
+            env.state.borrow_mut().set(name, value)
         }
     }
 }

@@ -189,6 +189,7 @@ fn letters(typed: &str) -> Res<Vec<char>> {
         ("[:upper:]", &["AZ", "ÄÄ", "ÖÖ", "ÜÜ"]), ("[:lower:]", &["az", "ää", "öö", "üü"]), ("[:digit:]", &["09"]), ("[:space:]", &["\t\r", "  "]), ("[:blank:]", &["\t\t", "  "]),
         ("[:alpha:]", &["AZ", "az", "ÄÄ", "ÖÖ", "ÜÜ", "ää", "öö", "üü", "ßß"]), ("[:alnum:]", &["09", "AZ", "az", "ÄÄ", "ÖÖ", "ÜÜ", "ää", "öö", "üü", "ßß"]),
     ];
+    const MOST: usize = 2000;
     let (mut all, mut rest) = (Vec::new(), typed);
     let one = |rest: &mut &str| -> Option<char> {
         let mut chars = rest.chars();
@@ -206,6 +207,9 @@ fn letters(typed: &str) -> Res<Vec<char>> {
         Some(c)
     };
     while !rest.is_empty() {
+        if all.len() > MOST {
+            return Err(format!("tr: more than {MOST} letters"));
+        }
         if let Some((name, ranges)) = CLASSES.iter().find(|c| rest.starts_with(c.0)) {
             rest = &rest[name.len()..];
             for r in *ranges {

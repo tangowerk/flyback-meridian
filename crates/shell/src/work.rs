@@ -307,6 +307,15 @@ pub enum Thing {
 }
 
 impl Thing {
+    /// Bytes it needs, by and large.
+    pub fn len(&self) -> usize {
+        100 + match self {
+            Thing::Row(line, _) => text::bytes(line),
+            Thing::Entry(f) => f.path.len() + f.entry.name.len() + size_of_val(f),
+            Thing::Setting(name, _) => name.len(),
+        }
+    }
+
     pub fn text(&self) -> String {
         match self {
             Thing::Row(line, _) => text::flat(line),

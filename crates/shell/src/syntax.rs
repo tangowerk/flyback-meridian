@@ -42,6 +42,8 @@ pub struct Function {
     /// Names for `$1`, `$2` ...
     pub names: Vec<String>,
     pub body: Rc<Stage>,
+    /// Bytes it needs, by and large.
+    pub size: usize,
 }
 
 #[derive(Debug)]
@@ -78,12 +80,20 @@ pub enum How {
 }
 
 const DEEPEST: usize = 40;
+/// Letters of a script.
+pub const LARGEST: usize = 64 * 1024;
+/// Words, values and commands in it, and the bytes that each needs by and large.
+const MOST_THINGS: usize = 30_000;
+const THING: usize = 100;
+/// Commands with `|` between them.
+const MOST_STAGES: usize = 50;
 const RESERVED: &[&str] = &["then", "elif", "else", "fi", "do", "done", "esac", "}"];
 
 struct Parser {
     chars: Vec<char>,
     at: usize,
     depth: usize,
+    things: usize,
     /// A typed line: a quote that is still open ends with it.
     typed: bool,
     /// Where the line ends whose `<<` were read last, and where it goes on behind their texts.
@@ -98,11 +108,20 @@ pub fn waits(text: &str) -> Option<String> {
     p.list().err().and(p.waits)
 }
 
+#[cfg(test)]
 pub fn parse(text: &str, typed: bool) -> Result<List, String> {
+    sized(text, typed).map(|(list, _)| list)
+}
+
+/// With the bytes that the tree needs, by and large.
+pub fn sized(text: &str, typed: bool) -> Result<(List, usize), String> {
+    if text.len() > LARGEST {
+        return Err("too large for a script".into());
+    }
     let mut p = Parser::new(text, typed);
     let list = p.list()?;
     match p.peek() {
-        None => Ok(list),
+        None => Ok((list, p.things * THING + text.len())),
         Some(')') => Err(p.says(") without (")),
         Some(';') => Err(p.says(";; belongs into case")),
         Some(_) => {
@@ -148,7 +167,7 @@ impl Parser {
     }
 
     fn within(chars: Vec<char>, depth: usize, typed: bool) -> Self {
-        Self { chars, at: 0, depth, typed, here: None, waits: None }
+        Self { chars, at: 0, depth, things: 0, typed, here: None, waits: None }
     }
 
     fn peek(&self) -> Option<char> {
@@ -170,6 +189,12 @@ impl Parser {
     fn says(&self, what: &str) -> String {
         let line = 1 + self.chars[..self.at.min(self.chars.len())].iter().filter(|c| **c == '\n').count();
         if self.typed { what.into() } else { format!("line {line}: {what}") }
+    }
+
+    /// One more word, value or command.
+    fn thing(&mut self) -> Result<(), String> {
+        self.things += 1;
+        if self.things > MOST_THINGS { Err(self.says("too large for a script")) } else { Ok(()) }
     }
 
     fn deeper(&mut self) -> Result<(), String> {
@@ -275,11 +300,16 @@ impl Parser {
             }
             self.at += 1;
             self.lines();
+            if stages.len() == MOST_STAGES {
+                return Err(self.says(&format!("more than {MOST_STAGES} commands in a pipe")));
+            }
             stages.push(Rc::new(self.stage()?));
         }
     }
 
     fn stage(&mut self) -> Result<Stage, String> {
+        self.things += 2;
+        self.thing()?;
         let command = match self.plain().as_str() {
             "if" => self.choice()?,
             "for" => self.each()?,
@@ -419,6 +449,7 @@ impl Parser {
     }
 
     fn function(&mut self, names: bool) -> Result<Command, String> {
+        let (at, things) = (self.at, self.things);
         let name = self.name("fn")?;
         self.blanks();
         if !self.eat("(") {
@@ -435,6 +466,7 @@ impl Parser {
             if !names || !is_name(name) {
                 return Err(self.says(&format!("{}: names of values belong between ( and )", if names { "fn" } else { "()" })));
             }
+            self.thing()?;
             all.push(name.into());
             self.at += typed.chars().count();
         }
@@ -445,7 +477,7 @@ impl Parser {
         self.deeper()?;
         let body = Rc::new(self.stage()?);
         self.depth -= 1;
-        Ok(Command::Function(name, Rc::new(Function { names: all, body })))
+        Ok(Command::Function(name, Rc::new(Function { names: all, body, size: (self.things - things) * THING + self.at - at })))
     }
 
     fn redirect(&mut self) -> Result<Option<Redirect>, String> {
@@ -511,7 +543,9 @@ impl Parser {
         }
         self.deeper()?;
         let mut word = Vec::new();
-        Self::within(text, self.depth, true).quoted_up_to(None, &mut word)?;
+        let mut inner = Self { things: self.things, ..Self::within(text, self.depth, true) };
+        inner.quoted_up_to(None, &mut word)?;
+        self.things = inner.things;
         self.depth -= 1;
         Ok(Redirect::Here(word))
     }
@@ -573,6 +607,7 @@ impl Parser {
 
     /// Up to a character outside quotes that ends it.
     fn until(&mut self, ends: impl Fn(char) -> bool) -> Result<Word, String> {
+        self.thing()?;
         let mut word = Vec::new();
         let start = self.at;
         while let Some(c) = self.peek().filter(|c| !ends(*c)) {
@@ -598,9 +633,10 @@ impl Parser {
                     if end.is_none() && !self.typed {
                         return Err(self.says("a ' isn't closed"));
                     }
-                    let text = rest[..end.unwrap_or(rest.len())].iter().collect();
-                    word.push(Piece::Text { text, quoted: true });
-                    self.at += 2 + end.unwrap_or(rest.len());
+                    let len = end.unwrap_or(rest.len());
+                    word.push(Piece::Text { text: rest[..len].iter().collect(), quoted: true });
+                    self.at += 2 + len;
+                    self.thing()?;
                 }
                 '"' => {
                     self.at += 1;
@@ -615,6 +651,8 @@ impl Parser {
             }
         }
         self.at = self.at.min(self.chars.len());
+        // Most are one piece, and there are many.
+        word.shrink_to_fit();
         Ok(word)
     }
 
@@ -625,6 +663,7 @@ impl Parser {
 
     /// `None`: all there is.
     fn quoted_up_to(&mut self, end: Option<char>, word: &mut Word) -> Result<(), String> {
+        self.thing()?;
         let line = self.at;
         // Also if there is nothing in it.
         word.push(Piece::Text { text: String::new(), quoted: true });
@@ -661,8 +700,9 @@ impl Parser {
         let text: String = rest[..end].iter().collect();
         self.at += end + 2;
         self.deeper()?;
-        let mut inner = Parser::within(text.chars().collect(), self.depth, self.typed);
+        let mut inner = Self { things: self.things + 1, ..Parser::within(text.chars().collect(), self.depth, self.typed) };
         let list = inner.list()?;
+        self.things = inner.things;
         self.depth -= 1;
         if inner.peek().is_some() {
             return Err(self.says("what stands in ` ` isn't whole"));
@@ -673,6 +713,7 @@ impl Parser {
 
     /// At a `$`.
     fn dollar(&mut self, word: &mut Word, quoted: bool) -> Result<(), String> {
+        self.thing()?;
         self.at += 1;
         if self.eat("((") {
             let from = self.at;
@@ -695,9 +736,10 @@ impl Parser {
                 return Err(self.says("$((: )) is missing"));
             }
             self.deeper()?;
-            let mut inner = Parser::within(inner, self.depth, true);
+            let mut inner = Self { things: self.things, ..Parser::within(inner, self.depth, true) };
             let mut math = Vec::new();
             inner.quoted(&mut math)?;
+            self.things = inner.things;
             self.depth -= 1;
             word.push(Piece::Math { word: math, quoted });
             return Ok(());

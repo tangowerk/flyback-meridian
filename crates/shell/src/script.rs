@@ -4,8 +4,9 @@ use crate::{
     commands::{self, FILTERS},
     expand::{self, assign, letters, matches, one, words},
     parse, path,
+    purse::{Args, EACH, Held, Kept, MOST_TEXT, Purse},
     streams::{self, Batch, Files, Fixed, Input, Lines, Step, Stream},
-    syntax::{self, Command, Function, List, Pipeline, Redirect, Stage, bare},
+    syntax::{self, Command, Function, LARGEST, List, Pipeline, Redirect, Stage, bare},
     text, tools,
     work::{Ctx, Out, Port, Res, Thing, pause, says},
 };
@@ -31,24 +32,37 @@ use luneo_beam_home::{Fault, Ink, Kind, Line};
 const DEEPEST: usize = 100;
 /// Steps that need no turn of their own, until there is one all the same.
 const STEPS: u32 = 24;
-const LARGEST: usize = 64 * 1024;
-/// What `$( )` may give.
-const MOST_TEXT: usize = 256 * 1024;
-/// Batches that wait in a pipe.
+/// So many letters are as much work as a step.
+const LETTERS: usize = 1024;
+/// Batches that wait in a pipe, and bytes or letters.
 const WAITING: usize = 4;
+const MOST_WAITING: usize = 64 << 10;
+/// Letters of an error.
+const LONGEST_ERROR: usize = 500;
+/// Names that one function keeps for itself.
+const MOST_LOCALS: usize = 1000;
 const PROGRAMS: &str = "/programs";
 const NULL: &str = "/dev/null";
+
+type Value = Rc<Kept<String>>;
+/// Names and what they were.
+type Before = Vec<(String, Option<Value>)>;
+type Program = Rc<Kept<Rc<List>>>;
 
 /// What a script remembers.
 #[derive(Clone, Default)]
 pub struct State {
     pub folder: String,
-    pub vars: BTreeMap<String, String>,
+    /// Shared by all that run inside each other.
+    pub purse: Purse,
+    pub vars: BTreeMap<String, Value>,
     exported: BTreeSet<String>,
-    functions: BTreeMap<String, Rc<Function>>,
+    functions: BTreeMap<String, Rc<Kept<Rc<Function>>>>,
+    /// For the names, which every one of them has for itself.
+    _names: Option<Rc<Held>>,
     /// `$0`
     pub name: String,
-    pub args: Vec<String>,
+    pub args: Args,
     pub status: i32,
     pub settings: &'static [&'static str],
     /// `set -e`, `set -u`
@@ -57,7 +71,7 @@ pub struct State {
     /// An error that ends the script.
     pub fatal: bool,
     /// Of each function that runs: names and what they were before.
-    locals: Vec<Vec<(String, Option<String>)>>,
+    locals: Vec<Before>,
     /// A script knows what it does: nobody is asked before something is replaced or removed.
     sure: bool,
     steps: u32,
@@ -68,15 +82,41 @@ pub struct State {
 
 #[derive(Clone, Default)]
 struct Traps {
-    exit: Option<Rc<List>>,
+    exit: Option<Program>,
     /// When somebody stops it.
-    stop: Option<Rc<List>>,
+    stop: Option<Program>,
 }
 
 impl State {
     pub fn random(&mut self) -> u32 {
         self.seed = self.seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
         self.seed >> 16 & 0x7FFF
+    }
+
+    /// So many letters were handled.
+    pub fn worked(&mut self, letters: usize) {
+        self.steps += (letters / LETTERS) as u32;
+    }
+
+    pub fn set(&mut self, name: &str, value: String) -> Res<()> {
+        self.change(name, value).map(|_| ())
+    }
+
+    /// Gives what it was before.
+    fn change(&mut self, name: &str, value: String) -> Res<Option<Value>> {
+        if value.len() > MOST_TEXT {
+            return Err(format!("{name}: too much text for a value"));
+        }
+        let held = self.purse.take(name.len() + value.len() + EACH).map_err(|why| format!("{name}: {why}"))?;
+        Ok(self.vars.insert(name.into(), Kept::new(value, held)))
+    }
+
+    /// The same once more, for what may change it.
+    fn copy(&self) -> Res<Self> {
+        let names = self.vars.keys().chain(self.functions.keys()).chain(&self.exported);
+        let names = self.purse.take(names.map(|n| n.len() + EACH / 2).sum())?;
+        // What the functions around it were before is theirs.
+        Ok(Self { _names: Some(Rc::new(names)), traps: None, locals: vec![Vec::new(); self.locals.len().min(1)], ..self.clone() })
     }
 
     fn local(&mut self, name: &str) {
@@ -86,7 +126,7 @@ impl State {
         }
     }
 
-    fn restore(&mut self, all: Vec<(String, Option<String>)>) {
+    fn restore(&mut self, all: Before) {
         for (name, old) in all.into_iter().rev() {
             match old {
                 Some(v) => self.vars.insert(name, v),
@@ -158,7 +198,8 @@ pub async fn line(ctx: Ctx, state: Rc<RefCell<State>>, line: String) -> Res<()> 
             line = format!("{line}\n{}", ctx.ask_line().await);
         }
     }
-    let list = syntax::parse(&line, true)?;
+    let (list, size) = syntax::sized(&line, true)?;
+    let _held = state.borrow().purse.take(size)?;
     let talks = matches!(&list[..], [c] if c.rest.is_empty() && c.first.stages.iter().all(|s| matches!(s.command, Command::Simple { .. })));
     {
         let mut s = state.borrow_mut();
@@ -178,11 +219,10 @@ const MOST_SHOWN: usize = 200;
 
 /// A line from elsewhere: it changes nothing for the prompt, asks nobody, and its words go back as text. The screen shows them, too.
 pub async fn elsewhere(ctx: Ctx, state: Rc<RefCell<State>>, line: String) -> Res<()> {
-    let list = Rc::new(syntax::parse(&line, true)?);
-    let state = {
-        let s = state.borrow();
-        Rc::new(RefCell::new(State { folder: ctx.folder.clone(), sure: true, fatal: false, steps: 0, status: 0, locals: Vec::new(), ..s.clone() }))
-    };
+    let (list, size) = syntax::sized(&line, true)?;
+    let list = Rc::new(list);
+    let _held = state.borrow().purse.take(size)?;
+    let state = Rc::new(RefCell::new(State { folder: ctx.folder.clone(), sure: true, fatal: false, steps: 0, status: 0, locals: Vec::new(), ..state.borrow().copy()? }));
     let env = Env { port: ctx.port.clone(), columns: ctx.columns, state: state.clone(), sink: None, input: None, errors: Errors::Elsewhere, elsewhere: true, apart: true, talks: false, asked: false, depth: 0 };
     let mut running = Running::new(env, |env| run(env, list));
     // Bytes may end within a line.
@@ -229,9 +269,9 @@ impl Env {
     }
 
     /// Changes in there stay in there.
-    fn apart(&self) -> Self {
-        let state = Rc::new(RefCell::new(State { traps: None, ..self.state.borrow().clone() }));
-        Self { state, apart: true, talks: false, ..self.clone() }
+    fn apart(&self) -> Res<Self> {
+        let state = Rc::new(RefCell::new(self.state.borrow().copy()?));
+        Ok(Self { state, apart: true, talks: false, ..self.clone() })
     }
 
     fn status(&self, status: i32) {
@@ -251,9 +291,9 @@ impl Env {
         let steps = {
             let mut s = self.state.borrow_mut();
             s.steps += 1;
-            s.steps
+            if s.steps >= STEPS { take(&mut s.steps) } else { 0 }
         };
-        if steps.is_multiple_of(STEPS) {
+        if steps > 0 {
             pause().await;
         }
         self.port.borrow_mut().leaving = false;
@@ -263,7 +303,7 @@ impl Env {
     async fn report(&self, why: String) {
         self.status(1);
         let ctx = self.ctx();
-        let line = text::line(Ink::Normal, why);
+        let line = text::line(Ink::Normal, text::short(why, LONGEST_ERROR));
         match (&self.errors, &self.sink) {
             (Errors::Null, _) => (),
             (Errors::File(path), _) => {
@@ -306,7 +346,8 @@ impl Env {
 
 async fn pump(pipe: &Pipe, mut input: Input) -> Res<()> {
     while let Some(batch) = input.next().await? {
-        poll_fn(|_| if pipe.borrow().len() < WAITING { Poll::Ready(()) } else { Poll::Pending }).await;
+        let full = |p: &VecDeque<Batch>| p.len() >= WAITING || p.iter().map(Batch::len).sum::<usize>() >= MOST_WAITING;
+        poll_fn(|_| if full(&pipe.borrow()) { Poll::Pending } else { Poll::Ready(()) }).await;
         pipe.borrow_mut().push_back(batch);
     }
     Ok(())
@@ -355,6 +396,31 @@ impl Stream for Running {
     }
 }
 
+/// Whatever its words need, until it is over.
+struct Holds(Input, #[expect(dead_code)] Held);
+
+impl Stream for Holds {
+    fn next(&mut self) -> Step<'_> {
+        self.0.next()
+    }
+
+    fn seek(&mut self, at: u64) -> bool {
+        self.0.seek(at)
+    }
+
+    fn address(&mut self, at: u64) -> bool {
+        self.0.address(at)
+    }
+
+    fn is_open(&self) -> bool {
+        self.0.is_open()
+    }
+
+    fn is_talk(&self) -> bool {
+        self.0.is_talk()
+    }
+}
+
 struct Shared(Source);
 
 impl Stream for Shared {
@@ -387,11 +453,13 @@ async fn read_line(source: &Source) -> Res<Option<Thing>> {
 
 /// What the commands in `$( )` say.
 pub async fn capture(env: &Env, list: Rc<List>) -> Res<String> {
-    let inner = env.apart();
+    let inner = env.apart()?;
     let state = inner.state.clone();
+    let mut held = state.borrow().purse.take(0)?;
     let mut running = Running::new(inner, |env| run(env, list));
     let mut bytes = Vec::new();
     while let Some(batch) = running.next().await? {
+        let before = bytes.len();
         match batch {
             Batch::Bytes(b) => bytes.extend(b),
             Batch::Things(t) => t.iter().for_each(|t| bytes.extend((t.text() + "\n").bytes())),
@@ -399,6 +467,7 @@ pub async fn capture(env: &Env, list: Rc<List>) -> Res<String> {
         if bytes.len() > MOST_TEXT {
             return Err("$(: that is too much text".into());
         }
+        held.more(bytes.len() - before)?;
     }
     env.status(state.borrow().status);
     Ok(text::decode(&bytes).trim_end_matches('\n').into())
@@ -458,7 +527,7 @@ async fn stages(env: &Env, p: &Pipeline) -> Res<Flow> {
     let (last, before) = p.stages.split_last().ok_or("a command is missing")?;
     for stage in before {
         // How it went counts for nobody, and what it changes neither.
-        input = Some(open(&Env { asked: true, ..env.apart() }, stage.clone(), input).await?);
+        input = Some(open(&Env { asked: true, ..env.apart()? }, stage.clone(), input).await?);
     }
     close(env, last.clone(), input).await
 }
@@ -470,10 +539,10 @@ async fn open(env: &Env, stage: Rc<Stage>, input: Option<Input>) -> Res<Input> {
         && stage.redirects.is_empty()
     {
         env.port.borrow_mut().code = None;
-        let words = words(env, all, commands::finds_files).await?;
+        let (words, held) = words(env, all, commands::finds_files).await?;
         if words.first().is_some_and(|w| commands::is_known(&w.text) && !env.state.borrow().functions.contains_key(&w.text)) {
             let input = input.or_else(|| shared(env, &words[0].text));
-            return stream(env, words, input, false, false).await;
+            return Ok(Box::new(Holds(stream(env, words, input, false, false).await?, held)));
         }
     }
     let input = input.map(|i| env.with_input(Some(i)).input).unwrap_or(env.input.clone());
@@ -526,7 +595,11 @@ async fn ways(env: &mut Env, all: &[Redirect]) -> Res<Ways> {
                 let ctx = env.ctx();
                 ways.input = Some(if name == NULL { Fixed::of([]) } else { Files::of(&ctx, vec![ctx.find(&ctx.whole(&name)).await?])? });
             }
-            Redirect::Here(word) => ways.input = Some(tools::raw(one(env, word).await?)),
+            Redirect::Here(word) => {
+                let text = one(env, word).await?;
+                let held = env.state.borrow().purse.take(text.len())?;
+                ways.input = Some(Box::new(Holds(tools::raw(text), held)));
+            }
             Redirect::Out(word, append) => {
                 // Two files get something: the last one all, the others are only made.
                 let old = ways.out.replace((one(env, word).await?, *append));
@@ -639,7 +712,7 @@ async fn inside(env: &Env, command: &Command) -> Res<Flow> {
         Command::Simple { .. } => (),
         Command::Group(list) => return Ok(run(env.clone(), list.clone()).await),
         Command::Sub(list) => {
-            let inner = env.apart();
+            let inner = env.apart()?;
             let state = inner.state.clone();
             run_to_end(inner, list.clone()).await;
             env.status(state.borrow().status);
@@ -660,13 +733,16 @@ async fn inside(env: &Env, command: &Command) -> Res<Flow> {
             }
         }
         Command::For { name, words: all, body } => {
-            let all: Vec<String> = match all {
-                Some(all) => words(env, all, |_| false).await?.into_iter().map(|w| w.text).collect(),
+            let all = match all {
+                Some(all) => {
+                    let (all, _held) = words(env, all, |_| false).await?;
+                    Args::new(&env.state.borrow().purse, all.into_iter().map(|w| w.text).collect())?
+                }
                 None => env.state.borrow().args.clone(),
             };
             env.status(0);
-            for value in all {
-                assign(env, name, value).await?;
+            for value in all.list() {
+                assign(env, name, value.clone()).await?;
                 if let Some(flow) = turn(run(env.clone(), body.clone()).await) {
                     return Ok(flow);
                 }
@@ -703,7 +779,10 @@ async fn inside(env: &Env, command: &Command) -> Res<Flow> {
             }
         }
         Command::Function(name, function) => {
-            env.state.borrow_mut().functions.insert(name.clone(), function.clone());
+            let mut s = env.state.borrow_mut();
+            let held = s.purse.take(function.size + name.len() + EACH)?;
+            s.functions.insert(name.clone(), Kept::new(function.clone(), held));
+            drop(s);
             env.status(0);
         }
     }
@@ -762,7 +841,7 @@ async fn simple(env: &Env, stage: &Stage, input: Option<Input>, out: Option<(Str
     }
     // `$( )` in it may say otherwise.
     env.status(if all.is_empty() { 0 } else { env.state.borrow().status });
-    let words = words(env, all, commands::finds_files).await?;
+    let (words, _held) = words(env, all, commands::finds_files).await?;
     let Some(first) = words.first().map(|w| w.text.clone()) else {
         for (name, word) in assigns {
             let value = one(env, word).await?;
@@ -777,8 +856,14 @@ async fn simple(env: &Env, stage: &Stage, input: Option<Input>, out: Option<(Str
     let mut before = Vec::new();
     for (name, word) in assigns {
         let value = one(env, word).await?;
-        let mut s = env.state.borrow_mut();
-        before.push((name.clone(), s.vars.insert(name.clone(), value)));
+        let old = env.state.borrow_mut().change(name, value);
+        match old {
+            Ok(old) => before.push((name.clone(), old)),
+            Err(why) => {
+                env.state.borrow_mut().restore(before);
+                return Err(why);
+            }
+        }
     }
     let result = command(env, &first, words, input, out).await;
     env.state.borrow_mut().restore(before);
@@ -787,26 +872,29 @@ async fn simple(env: &Env, stage: &Stage, input: Option<Input>, out: Option<(Str
 
 async fn command(env: &Env, first: &str, words: Vec<parse::Word>, input: Option<Input>, out: Option<(String, bool)>) -> Res<Flow> {
     let function = env.state.borrow().functions.get(first).cloned();
+    let purse = env.state.borrow().purse.clone();
     let args = |words: &[parse::Word]| words[1..].iter().map(|w| w.text.clone()).collect::<Vec<_>>();
     if let Some(f) = function {
-        let going = |env: Env| call(env, f, args(&words));
+        let args = Args::new(&purse, args(&words))?;
+        let going = |env: Env| call(env, f, args);
         return through(env.with_input(input), out, going).await;
     }
     if first == "eval" || first == "." {
         let list = if first == "eval" {
-            Rc::new(syntax::parse(&args(&words).join(" "), true)?)
+            let (list, size) = syntax::sized(&args(&words).join(" "), true)?;
+            Kept::new(Rc::new(list), purse.take(size)?)
         } else {
             let name = &words.get(1).ok_or(". which file?")?.text;
             let file = script_file(env, name).await?.ok_or_else(|| says(&env.ctx().whole(name), &Fault::NotFound))?;
             load(env, &file).await?
         };
-        if list.is_empty() {
+        if list.it.is_empty() {
             env.status(0);
         }
         let ends = first == ".";
         let going = |env| -> Going {
             Box::pin(async move {
-                let flow = run(env, list).await;
+                let flow = run(env, list.it.clone()).await;
                 if ends && flow == Flow::Return { Flow::Next } else { flow }
             })
         };
@@ -823,14 +911,15 @@ async fn command(env: &Env, first: &str, words: Vec<parse::Word>, input: Option<
         && !env.state.borrow().settings.iter().any(|s| path::same(s, first))
         && let Some(file) = script_file(env, first).await?
     {
-        let going = |env: Env| script(env, file, args(&words));
+        let args = Args::new(&purse, args(&words))?;
+        let going = |env: Env| script(env, file, args);
         return through(env.with_input(input), out, going).await;
     }
     if path::same(first, "run")
         && let Some(name) = words.get(1)
         && let Some(file) = script_file(env, &name.text).await?
     {
-        let args = args(&words[1..]);
+        let args = Args::new(&purse, args(&words[1..]))?;
         return through(env.with_input(input), out, |env| script(env, file, args)).await;
     }
     let nothing = match first {
@@ -860,19 +949,26 @@ async fn through(env: Env, out: Option<(String, bool)>, make: impl FnOnce(Env) -
     Ok(end.get())
 }
 
-fn call(env: Env, function: Rc<Function>, args: Vec<String>) -> Going {
+fn call(env: Env, function: Rc<Kept<Rc<Function>>>, args: Args) -> Going {
     Box::pin(async move {
         let env = Env { depth: env.depth + 1, ..env };
+        let mut set = Ok(());
         let old = {
             let mut s = env.state.borrow_mut();
             s.locals.push(Vec::new());
-            for (i, name) in function.names.iter().enumerate() {
+            for (i, name) in function.it.names.iter().enumerate() {
                 s.local(name);
-                s.vars.insert(name.clone(), args.get(i).cloned().unwrap_or_default());
+                set = set.and(s.set(name, args.list().get(i).cloned().unwrap_or_default()));
             }
             core::mem::replace(&mut s.args, args)
         };
-        let flow = compound(env.clone(), function.body.clone()).await;
+        let flow = match set {
+            Ok(()) => compound(env.clone(), function.it.body.clone()).await,
+            Err(why) => {
+                env.report(why).await;
+                Flow::Next
+            }
+        };
         let mut s = env.state.borrow_mut();
         s.args = old;
         let locals = s.locals.pop().unwrap_or_default();
@@ -909,7 +1005,7 @@ async fn script_file(env: &Env, typed: &str) -> Res<Option<String>> {
     Ok(None)
 }
 
-async fn load(env: &Env, path: &str) -> Res<Rc<List>> {
+async fn load(env: &Env, path: &str) -> Res<Program> {
     let ctx = env.ctx();
     let mut bytes = Vec::new();
     loop {
@@ -922,8 +1018,10 @@ async fn load(env: &Env, path: &str) -> Res<Rc<List>> {
             return Err(format!("{}: too large for a script", path::shown(path)));
         }
     }
-    let list = syntax::parse(&text::decode(&bytes), false).map_err(|why| format!("{}, {why}", path::name(path)))?;
-    Ok(Rc::new(list))
+    let named = |why| format!("{}, {why}", path::name(path));
+    let (list, size) = syntax::sized(&text::decode(&bytes), false).map_err(named)?;
+    let held = env.state.borrow().purse.take(size).map_err(named)?;
+    Ok(Kept::new(Rc::new(list), held))
 }
 
 /// A script or `( )`, and what it wanted to be done at its end.
@@ -946,7 +1044,7 @@ async fn at_exit(env: &Env) {
         s.status
     };
     // How the script went stays, unless it says `exit` once more.
-    if run(env.clone(), list).await != Flow::Exit {
+    if run(env.clone(), list.it.clone()).await != Flow::Exit {
         env.status(status);
     }
 }
@@ -968,7 +1066,7 @@ pub fn stopped(port: &Rc<RefCell<Port>>) -> Option<Pin<Box<dyn Future<Output = R
                 (s.status, s.fatal, s.fails) = (130, false, false);
             }
             if let Some(list) = list {
-                run(env.clone(), list).await;
+                run(env.clone(), list.it.clone()).await;
             }
             at_exit(&env).await;
         }
@@ -977,7 +1075,7 @@ pub fn stopped(port: &Rc<RefCell<Port>>) -> Option<Pin<Box<dyn Future<Output = R
 }
 
 /// Runs a file. It has values of its own, and only gets those that are exported.
-fn script(env: Env, path: String, args: Vec<String>) -> Going {
+fn script(env: Env, path: String, args: Args) -> Going {
     Box::pin(async move {
         let list = match load(&env, &path).await {
             Ok(list) => list,
@@ -990,10 +1088,10 @@ fn script(env: Env, path: String, args: Vec<String>) -> Going {
             let mut s = env.state.borrow_mut();
             let vars = s.exported.iter().filter_map(|n| Some((n.clone(), s.vars.get(n)?.clone()))).collect();
             let seed = s.random();
-            State { folder: s.folder.clone(), vars, exported: s.exported.clone(), name: path, args, settings: s.settings, sure: true, seed, ..State::default() }
+            State { purse: s.purse.clone(), folder: s.folder.clone(), vars, exported: s.exported.clone(), name: path, args, settings: s.settings, sure: true, seed, ..State::default() }
         };
         let state = Rc::new(RefCell::new(state));
-        run_to_end(Env { state: state.clone(), apart: true, talks: false, asked: false, ..env.clone() }, list).await;
+        run_to_end(Env { state: state.clone(), apart: true, talks: false, asked: false, ..env.clone() }, list.it.clone()).await;
         env.status(state.borrow().status);
         Flow::Next
     })
@@ -1027,9 +1125,7 @@ async fn quick(env: &Env, first: &str, words: &[parse::Word]) -> Res<Option<Flow
         }
         "shift" => {
             let n = number(1)?.max(0) as usize;
-            let mut s = env.state.borrow_mut();
-            let n = n.min(s.args.len());
-            s.args.drain(..n);
+            env.state.borrow_mut().args.shift(n);
         }
         "local" | "export" => {
             for a in &args {
@@ -1042,12 +1138,18 @@ async fn quick(env: &Env, first: &str, words: &[parse::Word]) -> Res<Option<Flow
                     if s.locals.is_empty() {
                         return Err("local: only inside a function".into());
                     }
+                    if s.locals.last().is_some_and(|l| l.len() == MOST_LOCALS) {
+                        return Err(format!("local: more than {MOST_LOCALS} names"));
+                    }
                     s.local(name);
-                    s.vars.insert(name.into(), new.unwrap_or_default().into());
+                    s.set(name, new.unwrap_or_default().into())?;
                 } else {
+                    if s.exported.len() == MOST_LOCALS {
+                        return Err(format!("export: more than {MOST_LOCALS} names"));
+                    }
                     s.exported.insert(name.into());
                     if let Some(new) = new {
-                        s.vars.insert(name.into(), new.into());
+                        s.set(name, new.into())?;
                     }
                 }
             }
@@ -1064,7 +1166,7 @@ async fn quick(env: &Env, first: &str, words: &[parse::Word]) -> Res<Option<Flow
             let mut s = env.state.borrow_mut();
             for (i, a) in args.iter().enumerate() {
                 if *a == "--" {
-                    s.args = args[i + 1..].iter().map(|a| String::from(*a)).collect();
+                    s.args = Args::new(&s.purse, args[i + 1..].iter().map(|a| String::from(*a)).collect())?;
                     break;
                 }
                 for c in a.chars().skip(1) {
@@ -1079,7 +1181,12 @@ async fn quick(env: &Env, first: &str, words: &[parse::Word]) -> Res<Option<Flow
         "trap" => {
             let (what, when) = args.split_first().filter(|(_, w)| !w.is_empty()).ok_or("trap: what and when? Use: trap 'rm x' EXIT")?;
             // Nothing can be left out here: whoever stops it always does.
-            let list = if matches!(*what, "-" | "") { None } else { Some(Rc::new(syntax::parse(what, true)?)) };
+            let list = if matches!(*what, "-" | "") {
+                None
+            } else {
+                let (list, size) = syntax::sized(what, true)?;
+                Some(Kept::new(Rc::new(list), env.state.borrow().purse.take(size)?))
+            };
             let mut s = env.state.borrow_mut();
             let traps = s.traps.as_mut().ok_or("trap: only in a script or in ( )")?;
             for when in when {
@@ -1115,7 +1222,7 @@ async fn quick(env: &Env, first: &str, words: &[parse::Word]) -> Res<Option<Flow
                 None => Some(env.ctx().ask_line().await),
             };
             status = line.is_none() as i32;
-            let at = env.state.borrow().vars.get("IFS").cloned().unwrap_or(" \t\n".into());
+            let at = env.state.borrow().vars.get("IFS").map_or(" \t\n".into(), |v| v.it.clone());
             let parts = expand::parts(&line.unwrap_or_default(), &at, names.len());
             for (name, part) in names.into_iter().zip(parts) {
                 assign(env, name, part).await?;
