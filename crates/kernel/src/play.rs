@@ -2095,6 +2095,9 @@ impl Play {
         }
         audio.play(&bench.sound, if self.pace.locked { LEAD } else { LEAD_UNLOCKED });
         let video = bench.video;
+        if matches!(self.picture, Shot::None) {
+            println!("first picture {} ms after its choice", (time::micros() - self.began) / 1000);
+        }
         self.picture = Shot::Of { room: bench.room, side: bench.side, size: video.map_or((0, 0), |v| (v.width, v.height)) };
         (self.fresh, self.frame) = (true, self.frame.wrapping_add(1));
         let s = &mut self.stats;

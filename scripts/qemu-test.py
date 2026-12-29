@@ -705,7 +705,8 @@ def games(big, qmp_path, wait, port):
     assert wait("game in 384x272"), "no game"
     # Its ROMs are noise. From the first game up to the last one, which is in a folder.
     # One that hasn't come to its first picture has no state to keep.
-    press("@2", "m6")
+    assert wait("first picture", timeout=30), "no picture"
+    press("@0.5", "m6")
     assert wait("mode 480p60", timeout=20), "the mode before isn't back"
     assert wait("KB written", timeout=20), "no state is kept"
     press("@0.5", "m0", "A", "u", "@0.5")
