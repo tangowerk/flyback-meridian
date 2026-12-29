@@ -548,7 +548,12 @@ impl Board {
     }
 
     pub(crate) fn dma_changed(&mut self) {
+        // The slots of this cycle and the next one stay as they were.
+        let near = self.h..(self.h + 2).min(CLOCKS);
+        let before = self.fixed;
         self.set_fixed(self.fixed_dma());
+        self.fixed[near.clone()].copy_from_slice(&before[near]);
+        self.fixed_for = u16::MAX;
         self.plan();
     }
 
