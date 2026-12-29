@@ -143,7 +143,7 @@ impl Tv {
                 });
                 read.map_or_else(|e| Told::Failed(e.to_string()), |_| Told::Read(data))
             }
-            Wish::Write { .. } | Wish::Journal => Told::Failed("only read".into()),
+            _ => Told::Failed("only read".into()),
         }
     }
 }

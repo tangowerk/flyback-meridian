@@ -83,6 +83,8 @@ of your own are made in the menu, and `run` starts one from `/c64/states`.
 - **BBS systems**: `telnet name port`, with `-t petscii` as a C64 and `-t amiga` as an Amiga. F9 sends and gets files. `dial add` keeps an address, `dial` shows the list,
   `dial name` calls.
 - **Is it there?** `ping name`, `nslookup name`, `traceroute name`.
+- **Apps in the network**: an app that wants to go there asks once, at the TV set, and Beam keeps the answer. `allow` shows who may, `allow weather yes`, `no` or `ask`
+  changes it. Apps never reach the devices at home, only the world outside.
 - `receive` shows the picture of a PC that sends one.
 
 ## Scripts

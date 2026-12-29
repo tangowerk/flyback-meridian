@@ -32,7 +32,8 @@
 //!
 //! An app of Beam's own is a system like the others, with `app` in its entry: it is stopped, kept, taken back and ended in the same way. What
 //! an emulator doesn't need is at the end of [`Machine`]: files of its folder ([`Machine::wants`]), a mode of its
-//! choice ([`Machine::screen`]) and options that are changed within ([`Machine::option`]).
+//! choice ([`Machine::screen`]) and options that are changed within ([`Machine::option`]). One that wants to call into the network is in
+//! `System::may_call`.
 //!
 //! Then run it: `cargo test`, and a game on the card (`scripts/qemu-test.py systems` is the example). `probe.rs` is the smallest
 //! system there is, a place to begin.
@@ -46,17 +47,21 @@ extern crate alloc;
 mod amiga;
 pub mod answer;
 mod c64;
+mod caller;
 mod crew;
 pub mod drives;
 mod input;
 mod inside;
+mod page;
 mod player;
 #[cfg(feature = "probe")]
 mod probe;
+mod radio;
 mod ringlet;
 mod rom;
 mod state;
 mod viewer;
+mod weather;
 mod wish;
 
 use alloc::{boxed::Box, string::String, vec::Vec};
@@ -73,7 +78,7 @@ pub use input::{Input, Keys, Mouse, Pad};
 pub use inside::Inside;
 pub use luneo_beam_systems::{Choice, Rom, System};
 pub use rom::{Roms, Search};
-pub use wish::{JOURNAL, MOST, Told, Wish};
+pub use wish::{Calling, JOURNAL, MOST, PIECE, Told, Wish};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Video {
@@ -283,6 +288,8 @@ fn core(system: System) -> Core {
         System::Ringlet => Core { load: |_, _, changes| Ok(Box::new(ringlet::Ringlet::load(changes)?)), changes_in: ringlet::changes_in, blank: |_| None },
         System::Player => Core { load: |game, _, _| Ok(Box::new(player::Player::load(game)?)), changes_in: |_| None, blank: |_| None },
         System::Viewer => Core { load: |game, _, _| Ok(Box::new(viewer::Viewer::load(game)?)), changes_in: |_| None, blank: |_| None },
+        System::Weather => Core { load: |_, _, _| Ok(Box::new(weather::Weather::load())), changes_in: |_| None, blank: |_| None },
+        System::Radio => Core { load: |game, _, _| Ok(Box::new(radio::Radio::load(game)?)), changes_in: |_| None, blank: |_| None },
         #[cfg(feature = "probe")]
         System::Probe => Core { load: |game, _, _| Ok(Box::new(probe::Probe::load(game)?)), changes_in: |_| None, blank: |_| None },
     }

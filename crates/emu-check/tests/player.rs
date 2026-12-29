@@ -49,7 +49,7 @@ impl Table {
                         None => Told::Failed("no such file".into()),
                     }
                 }
-                Wish::Write { .. } | Wish::Journal => panic!("it never writes"),
+                _ => panic!("it never writes"),
             };
             self.e.told(&told);
         }

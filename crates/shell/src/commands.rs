@@ -68,6 +68,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("dial", "dial [name] | add [name telnet|ssh ...] | remove name", "a list of BBS systems to call"),
     ("telnet", "telnet [-t ansi|petscii|amiga|xterm] [-c columns] [-e] name [port]", "call a BBS or another computer"),
     ("ssh", "ssh [-p port] user@name [command] | pair|on|off|forget n|hosts|key", "go to a computer, or let PCs in"),
+    ("allow", "allow [app yes|no|ask]", "which apps may use the network"),
     ("set", "set [name [value]]", "volume and the like"),
     ("about", "about", "what this is, whose work is in it, and the licenses"),
     ("history", "history", "the lines from before"),
@@ -107,7 +108,7 @@ const ABOUT: &str = "Beam, the system of luneo-beam.\nCopyright (C) 2026 tangowe
 pub const GROUPS: &[(&str, &[&str])] = &[
     ("files", &["ls", "cd", "pwd", "cat", "edit", "vi", "cp", "mv", "rm", "mkdir", "mkdisk", "find", "du", "df", "usb", "eject", "mount", "umount", "grow"]),
     ("games", &["run", "freeze", "go", "stop", "open", "reset", "disk", "option", "apps"]),
-    ("network", &["ssh", "telnet", "dial", "receive", "ping", "traceroute", "nslookup", "dig", "nc"]),
+    ("network", &["ssh", "telnet", "dial", "receive", "allow", "ping", "traceroute", "nslookup", "dig", "nc"]),
     ("device", &["set", "date", "zone", "intro", "about", "history", "clear", "help"]),
     ("texts", &["echo", "grep", "head", "tail", "from", "sort", "uniq", "cut", "tr", "wc", "tee", "hex", "printf", "seq", "basename", "dirname"]),
     ("scripts", &["script", "values", "if", "for", "while", "case", "fn"]),
@@ -485,6 +486,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         }
         "dial" => crate::dial::dial(ctx, args.words.into_iter().map(|w| w.text).collect(), last).await,
         "telnet" => crate::call::telnet(ctx, args.words.into_iter().map(|w| w.text).collect(), false).await.map(|()| none()),
+        "allow" => allow(ctx, &args.texts()).await,
         "ssh" => match crate::call::ssh(ctx, args.words.iter().map(|w| w.text.clone()).collect(), input, last, false).await? {
             Some(input) => Ok(input),
             None => crate::ssh::ssh(ctx, &args.texts()).await,
@@ -810,6 +812,44 @@ async fn eject(ctx: &Ctx, name: Option<String>) -> Res<Input> {
         *ctx.moved.borrow_mut() = Some("/".into());
     }
     Ok(say(format!("{} can be pulled out", names.join(" and "))))
+}
+
+/// Which apps may use the network. The first time each of them asks by itself.
+async fn allow(ctx: &Ctx, words: &[&str]) -> Res<Input> {
+    match words {
+        [] => (),
+        [app, said @ ("yes" | "no" | "ask")] => {
+            let (app, may) = (String::from(*app), if *said == "ask" { None } else { Some(*said == "yes") });
+            let known = ctx.now(move |w| {
+                let door = w.door();
+                let known = door.apps.iter().any(|a| path::same(a, &app));
+                if known {
+                    door.set_pass(&app, may);
+                }
+                known
+            });
+            if !known.await {
+                return Err(format!("allow: there is no app {} that wants to use the network. allow shows them", words[0]));
+            }
+        }
+        _ => return Err(format!("allow: {}", usage("allow"))),
+    }
+    let all = ctx.now(|w| {
+        let door = &*w.door();
+        door.apps.iter().map(|a| (a.clone(), door.may_call(a))).collect::<Vec<_>>()
+    });
+    let all = all.await;
+    if all.is_empty() {
+        return Ok(say("No app wants to use the network."));
+    }
+    Ok(Fixed::of(all.into_iter().map(|(app, may)| {
+        let may = match may {
+            Some(true) => "yes",
+            Some(false) => "no",
+            None => "it asks the first time",
+        };
+        Thing::Row([text::span(Ink::Normal, format!("{app:<10}")), text::span(Ink::Dim, may)].into(), None)
+    })))
 }
 
 /// The stick, the share or machine that a path belongs to, `None`: the card. Nothing can be renamed from one to the other.

@@ -529,7 +529,9 @@ dependencies = [
  "luneo-beam-systems",
  "luneo-beam-term",
  "luneo-beam-tune",
+ "luneo-beam-web",
  "lz4_flex",
+ "nanomp3-core",
 ]
 
 [[package]]
@@ -718,6 +720,10 @@ name = "luneo-beam-usb"
 version = "0.1.0"
 
 [[package]]
+name = "luneo-beam-web"
+version = "0.1.0"
+
+[[package]]
 name = "lz4_flex"
 version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -773,6 +779,12 @@ dependencies = [
  "num-traits",
  "zeroize",
 ]
+
+[[package]]
+name = "nanomp3-core"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63fa2238e662d3d3c1a71168b3278f23422cf9bf76f6943ee6b1c2581d74eb5c"
 
 [[package]]
 name = "num-traits"

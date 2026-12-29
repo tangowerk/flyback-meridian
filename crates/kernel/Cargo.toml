@@ -160,6 +160,9 @@ opt-level = "s"
 [profile.release.package.luneo-beam-systems]
 opt-level = "s"
 
+[profile.release.package.luneo-beam-web]
+opt-level = "s"
+
 [profile.release.package.luneo-beam-storage]
 opt-level = "s"
 

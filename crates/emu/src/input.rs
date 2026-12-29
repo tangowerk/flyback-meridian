@@ -70,7 +70,7 @@ impl core::ops::BitOr for Pad {
 /// Keys by their USB usage (HID usage tables, page 7: 0x04 is A, 0xe1 the left shift), that is by their place on the
 /// keyboard and not by what is printed on them. Each system lays its own keyboard over them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Keys([u32; 8]);
+pub struct Keys(pub(crate) [u32; 8]);
 
 impl Keys {
     pub fn set(&mut self, usage: u8, held: bool) {

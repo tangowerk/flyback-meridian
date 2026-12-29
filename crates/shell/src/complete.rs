@@ -13,6 +13,7 @@ use luneo_beam_home::{Entry, Kind};
 const WORDS: &[(&str, &[&str])] = &[
     ("ssh", &["pair", "on", "off", "forget", "hosts", "key"]),
     ("dial", &["add", "remove"]),
+    ("allow", &["weather", "radio"]),
     ("zone", &["cet", "uk", "utc"]),
     ("disk", &["none"]),
     ("telnet ping traceroute nslookup dig nc", &[]),

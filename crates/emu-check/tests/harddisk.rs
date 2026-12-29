@@ -65,6 +65,7 @@ impl Card {
                 self.file(&file)[from as usize..][..data.len()].copy_from_slice(&data);
                 Told::Written
             }
+            other => panic!("a disk needs only files, not {other:?}"),
         }
     }
 }
