@@ -23,8 +23,9 @@ pub use cells::Faces;
 pub use font::{DOTS, index as letter, wide as letters};
 pub use frame::Hit;
 pub use geometry::Geometry;
+pub use pointer::{Image, image as pointer};
 pub use screen::Screen;
-pub use strip::Strip;
+pub use strip::{Strip, depth};
 
 use luneo_beam_home::Ink;
 

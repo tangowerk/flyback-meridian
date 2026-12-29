@@ -1,7 +1,9 @@
 //! Property calls to the VideoCore firmware.
 
+use crate::global::Global;
 use crate::{PERIPHERALS, mmu, time};
 use core::ptr::{read_volatile, write_volatile};
+use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 pub const BOARD_REVISION: u32 = 0x0001_0002;
 pub const MAC_ADDRESS: u32 = 0x0001_0003;
@@ -60,29 +62,51 @@ pub fn property<const N: usize>(tag: u32, args: [u32; N]) -> Result<[u32; N], Er
     Ok(out)
 }
 
+/// The message under way: the firmware may still write to it when nobody waits for the answer any more, so never on the stack.
+static CALLED: Global<Message> = Global::new(Message([0; 48]));
+/// The answer to the last one didn't come in time.
+static OWED: AtomicBool = AtomicBool::new(false);
+/// A new timing for HDMI takes the firmware about 1.4 s, and everybody else waits behind it.
+const PATIENCE_US: u64 = 3_000_000;
+
 /// Sends a whole message, which may hold several tags, and waits for the answer.
 pub fn call(m: &mut Message) -> Result<(), Error> {
-    let address = &raw mut *m as usize;
+    // SAFETY: only core 0 calls, and nobody keeps the reference.
+    let called = unsafe { CALLED.get() };
+    let address = &raw const *called as usize;
     let len = size_of::<Message>();
     let request = address as u32 | BUS | PROPERTY_CHANNEL;
-    let deadline = time::micros() + 1_000_000;
+    let deadline = time::micros() + PATIENCE_US;
+    // It would be taken for the answer to this one, and the memory is still the firmware's.
+    if OWED.load(Relaxed) {
+        wait_for(request, deadline)?;
+        OWED.store(false, Relaxed);
+    }
+    called.0 = m.0;
     mmu::clean_invalidate(address, len);
-    // SAFETY: mailbox registers; the message is aligned, below 1 GiB and stays borrowed until the answer.
+    // SAFETY: mailbox registers; the message is aligned, below 1 GiB and nobody touches it until the answer.
     unsafe {
         while read_volatile(STATUS) & FULL != 0 {
             timeout(deadline)?;
         }
         write_volatile(WRITE, request);
-        loop {
-            while read_volatile(STATUS) & EMPTY != 0 {
-                timeout(deadline)?;
-            }
-            if read_volatile(READ) == request {
-                break;
-            }
+    }
+    wait_for(request, deadline).inspect_err(|_| OWED.store(true, Relaxed))?;
+    mmu::clean_invalidate(address, len);
+    m.0 = called.0;
+    if m.0[1] == DONE { Ok(()) } else { Err(Error::Refused) }
+}
+
+fn wait_for(request: u32, deadline: u64) -> Result<(), Error> {
+    loop {
+        // SAFETY: mailbox registers.
+        while unsafe { read_volatile(STATUS) } & EMPTY != 0 {
+            timeout(deadline)?;
         }
-        mmu::clean_invalidate(address, len);
-        if read_volatile(&m.0[1]) == DONE { Ok(()) } else { Err(Error::Refused) }
+        // SAFETY: as above.
+        if unsafe { read_volatile(READ) } == request {
+            return Ok(());
+        }
     }
 }
 
