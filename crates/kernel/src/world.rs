@@ -561,6 +561,11 @@ impl Test {
                 w.door().wants_login = true;
                 w.door().login.clone().map_or(Poll::Pending, |l| Poll::Ready(Ok(l)))
             }
+            "unhost" => {
+                w.door().hosts.retain(|h| !h.name.trim_start_matches('[').starts_with(path));
+                w.door().hosts_changed = true;
+                Poll::Ready(Ok(format!("{} left", w.door().hosts.len())))
+            }
             _ => net(w.net(), verb, path, a, b),
         };
         (self.longest, self.turns) = (self.longest.max(time::micros() - begin), self.turns + 1);
