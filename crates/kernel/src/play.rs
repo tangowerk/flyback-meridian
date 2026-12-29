@@ -2030,6 +2030,7 @@ impl Play {
         (self.spent, self.paused, self.on_display) = (0, paused, display.has_hardware());
         self.sweep_closed();
         shelf.careful = self.runs() && !self.frozen;
+        crate::sd::be_careful(shelf.careful);
         // First, so that nothing below meets a machine that has just crashed.
         if let Some(why) = cores::take_failure()
             && let Some(event) = self.guest_crashed(why, audio)

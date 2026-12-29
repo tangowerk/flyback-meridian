@@ -101,7 +101,7 @@ impl Device for Part {
         }
     }
 
-    fn is_lazy(&self) -> bool {
+    fn is_lazy(&self, _: usize) -> bool {
         true
     }
 

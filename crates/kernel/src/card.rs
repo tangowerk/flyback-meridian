@@ -311,6 +311,8 @@ const TRIES: u32 = 3;
 const LEFT_US: u64 = 200_000;
 /// So long after the last change of the folders what follows from it is done.
 const SETTLED_US: u64 = 1_000_000;
+/// The same for a file that has grown by large pieces.
+const BEHIND_US: u64 = 100_000;
 
 /// All files and folders on the card or on a stick, with long names.
 pub type Tree = luneo_beam_files::Files<Medium>;
@@ -384,6 +386,8 @@ pub struct Shelf {
     place: (Rc<Cell<u32>>, u32),
     /// The start of the card that it knows of.
     tree_of: u32,
+    /// Which card that is.
+    tree_on: u32,
     /// How long `tree` and those who read and write past it had the card in this turn, and the longest of all turns since `longest_turn`.
     spent: u64,
     most: u64,
@@ -587,7 +591,7 @@ impl Shelf {
             // SAFETY: the caller calls once.
             library: unsafe { LIBRARY.get() },
             files: None, wanted: Cell::new(false), began: 0, longest: 0, saves: VecDeque::new(), lost: None, rooms: Vec::new(),
-            tree: None, place: Default::default(), tree_of: 0, spent: 0, most: 0, careful: false, user: (User::Shell, 0), faults: 0, changed: None, old: false, states: 0, reserves: false, counts: false, tickets: (0, 0),
+            tree: None, place: Default::default(), tree_of: 0, tree_on: 0, spent: 0, most: 0, careful: false, user: (User::Shell, 0), faults: 0, changed: None, old: false, states: 0, reserves: false, counts: false, tickets: (0, 0),
             home: Home::Unknown, start: time::micros(), moved: Moved::default(), looked: Vec::new(), look: None, long: Vec::new(), making: None, folders: 0,
         }
     }
@@ -920,10 +924,10 @@ impl Shelf {
             if self.tree.is_none() || self.tree_of != sd::starts() {
                 let Ok(card) = Card::started().map(Medium::Card) else { return Poll::Ready(Err(Fault::NoCard)) };
                 match &mut self.tree {
-                    Some(tree) => tree.renew(card),
+                    Some(tree) => tree.renew(card, self.tree_on == sd::cards()),
                     None => self.tree.insert(Tree::new(card)).watch(self.place.0.clone()),
                 }
-                self.tree_of = sd::starts();
+                (self.tree_of, self.tree_on) = (sd::starts(), sd::cards());
             }
             let Some(tree) = &mut self.tree else { return Poll::Pending };
             tree.set_time(date::now(), date::zone());
@@ -1017,7 +1021,10 @@ impl Shelf {
         if nas::split(path).is_some_and(|(name, _)| !name.is_empty()) {
             return self.at(user, path, |t, p| t.settle(p));
         }
-        let Some((name, _)) = sticks::split(path).filter(|(name, _)| !name.is_empty()) else { return Poll::Ready(Ok(())) };
+        let Some((name, _)) = sticks::split(path).filter(|(name, _)| !name.is_empty()) else {
+            // What the card has taken it has stored.
+            return if self.tree.as_ref().is_some_and(|t| t.is_behind() || t.is_settling()) { self.tree(user, |t| t.settle()) } else { Poll::Ready(Ok(())) };
+        };
         // The folder knows of all of it.
         ready!(self.at(user, path, |t, p| t.settle(p)))?;
         match self.sticks.is_stored(name) {
@@ -1227,6 +1234,13 @@ impl Shelf {
                 // It may not be what is noted.
                 self.changed = Some(start);
             }
+        }
+        // Nobody writes on: the end of a file shouldn't be only in memory for long, and whoever reads the folders past that knows nothing of it.
+        if self.tree.as_ref().is_some_and(|t| t.is_behind() && !t.is_busy()) && self.changed.is_none_or(|at| time::micros() > at + BEHIND_US)
+            || self.user.0 == User::Tidy && self.tree.as_ref().is_some_and(|t| t.is_settling())
+        {
+            let _ = self.tree(User::Tidy, |t| t.settle());
+            return;
         }
         if self.changed.is_none_or(|at| time::micros() < at + SETTLED_US) || self.library.state() == State::Reading {
             return;

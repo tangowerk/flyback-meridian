@@ -140,6 +140,10 @@ const NOT_ITSELF: u32 = 1;
 /// Blocks in one command: whoever needs the card for something else waits for the end of it, no more than 2 ms.
 const LONG: usize = 64;
 const LONG_IF_SLOW: usize = 32;
+/// Written in one command while no game needs its time: each costs the card 2 ms beside its data, so short ones are 9 MB/s and these 18.
+const LONGEST: usize = 512;
+/// A smaller piece at the end of a file is in its folder at once.
+const LARGE: usize = 16 << 10;
 /// The same for those who wait in place, and the least that is read ahead.
 const RUN: usize = 8;
 const WAITED: usize = 32;
@@ -169,14 +173,20 @@ struct Run {
 
 static AHEAD: Global<Ahead> = Global::new(Ahead { runs: [const { Run { start: 0, count: 0, used: 0, follows: false } }; RUNS], clock: 0, single: false });
 
-/// For each run, and one more for what is written.
-static AREAS: Global<[Area; RUNS + 1]> = Global::new([const { Area([0; LONG * 512]) }; RUNS + 1]);
+/// For each run, and at the end those for what is written.
+static AREAS: Global<[Area; RUNS + LONGEST / LONG]> = Global::new([const { Area([0; LONG * 512]) }; RUNS + LONGEST / LONG]);
 const OUT: usize = RUNS;
 
-/// Of the controller's list: how, how much, where. All of an area fits into one.
+/// The controller's list: how, how much, where, for each area.
 #[repr(align(64))]
-struct Item([u32; 16]);
-static ITEM: Global<Item> = Global::new(Item([0; 16]));
+struct List([[u32; 2]; LONGEST / LONG]);
+static LIST_OUT: Global<List> = Global::new(List([[0; 2]; LONGEST / LONG]));
+
+/// A game needs its time.
+static CAREFUL: AtomicBool = AtomicBool::new(false);
+/// Of the card that was started last, and how often it was another one than before.
+static NAME: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+static CARDS: AtomicU32 = AtomicU32::new(0);
 
 fn ahead() -> &'static mut Ahead {
     // SAFETY: only core 0 uses the card, and nobody keeps the reference while calling something that asks for it again.
@@ -186,6 +196,14 @@ fn ahead() -> &'static mut Ahead {
 fn area(i: usize) -> &'static mut [u8; LONG * 512] {
     // SAFETY: as above; the controller has no part of one that somebody looks at, see `Flight`.
     unsafe { &mut AREAS.get()[i].0 }
+}
+
+/// All that is written in one command.
+fn out() -> &'static mut [u8] {
+    // SAFETY: as above.
+    let areas = unsafe { &mut AREAS.get()[OUT..] };
+    // SAFETY: an `Area` is nothing but its bytes, whose number is a multiple of what it is aligned to.
+    unsafe { core::slice::from_raw_parts_mut(areas.as_mut_ptr().cast(), size_of_val(areas)) }
 }
 
 impl Run {
@@ -228,7 +246,7 @@ impl Flight {
             return Err(Error::Command(self.index(), 0xBAD));
         }
         if !self.by_itself {
-            return if self.area == OUT { self.feed.step(area(OUT)) } else { self.feed.take(area(self.area)) };
+            return if self.area == OUT { self.feed.step(out()) } else { self.feed.take(area(self.area)) };
         }
         let status = read(INTERRUPT);
         if status & ERRORS != 0 {
@@ -308,6 +326,16 @@ pub fn take_waits() -> bool {
     WAITS.swap(false, Relaxed)
 }
 
+/// Another number: another card.
+pub fn cards() -> u32 {
+    CARDS.load(Relaxed)
+}
+
+/// Whether a game needs its time: whoever wants something else of the card must not wait for long.
+pub fn be_careful(careful: bool) {
+    CAREFUL.store(careful, Relaxed);
+}
+
 pub fn starts() -> u32 {
     STARTS.load(Relaxed)
 }
@@ -379,6 +407,10 @@ impl Card {
             time::sleep(1000);
         };
         command(2, R2, 0)?;
+        let name: [u32; 4] = core::array::from_fn(|i| read(RESPONSE + 4 * i));
+        if NAME.iter().zip(name).fold(false, |other, (n, new)| n.swap(new, Relaxed) != new || other) {
+            CARDS.fetch_add(1, Relaxed);
+        }
         let address = command(3, R1, 0)? & 0xFFFF_0000;
         ADDRESS.store(address, Relaxed);
         // One that doesn't say it can be used all the same.
@@ -478,11 +510,15 @@ impl Card {
         if by_itself {
             let (address, len) = (self::area(area).as_ptr() as usize, count * 512);
             // SAFETY: only core 0 uses the card, and the controller has nothing to do.
-            let item = unsafe { ITEM.get() };
-            // The last one, with data, and valid.
-            (item.0[0], item.0[1]) = (0x23 | (len as u32) << 16, address as u32 + offset);
-            let list = &raw const *item as usize;
-            mmu::clean(list, 8);
+            let list = unsafe { LIST_OUT.get() };
+            let parts = count.div_ceil(LONG);
+            for (i, line) in list.0.iter_mut().enumerate().take(parts) {
+                let at = i * LONG * 512;
+                // With data, and valid; the last one says so.
+                *line = [0x21 | if i + 1 == parts { 2 } else { 0 } | ((len - at).min(LONG * 512) as u32) << 16, (address + at) as u32 + offset];
+            }
+            let list = &raw const *list as usize;
+            mmu::clean(list, size_of::<List>());
             mmu::clean_invalidate(address, len);
             write(LIST, list as u32 + offset);
             kind |= BY_ITSELF;
@@ -749,7 +785,7 @@ impl Device for Card {
 
     fn begin_many(&self, data: &Rc<[u8]>, from: usize, count: usize, at: BlockIdx) -> Result<(), Error> {
         let _ = finish();
-        area(OUT)[..count * 512].copy_from_slice(&data[from..][..count * 512]);
+        out()[..count * 512].copy_from_slice(&data[from..][..count * 512]);
         self.launch(OUT, at.0, count, false)
     }
 
@@ -795,7 +831,11 @@ impl Device for Card {
     }
 
     fn writes(&self) -> usize {
-        self.long()
+        if FAST.load(Relaxed) && !CAREFUL.load(Relaxed) { LONGEST } else { self.long() }
+    }
+
+    fn is_lazy(&self, len: usize) -> bool {
+        len >= LARGE
     }
 
     fn is_free(&self) -> bool {
