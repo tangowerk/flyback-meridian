@@ -214,9 +214,14 @@ impl Player {
         for channel in &mut self.channels {
             channel.keep(to);
         }
-        // Nothing may be divided by zero.
-        self.flow.speed = self.flow.speed.max(1);
-        self.flow.tempo = self.flow.tempo.max(32);
+        // Nothing may be divided by zero, or overflow.
+        self.flow.speed = self.flow.speed.clamp(1, 255);
+        self.flow.tempo = self.flow.tempo.clamp(32, 1000);
+        self.flow.time = self.flow.time.min(1 << 60);
+        self.flow.row = self.flow.row.min(255);
+        self.flow.order = self.flow.order.min(255);
+        self.tick = self.tick.min(1 << 16);
+        self.wait = self.wait.min(1 << 24);
     }
 }
 
@@ -365,6 +370,11 @@ mod tests {
         assert_eq!(peak(&hear(&mut player, 500)), 0.0);
     }
 
+    /// `FUZZ=100000 cargo test -p luneo-beam-tune survives` looks longer.
+    fn rounds(usual: usize) -> usize {
+        std::env::var("FUZZ").ok().and_then(|n| n.parse().ok()).unwrap_or(usual)
+    }
+
     /// Cut or damaged files: an error or odd sounds, never a panic.
     #[test]
     fn survives_damage() {
@@ -377,12 +387,13 @@ mod tests {
                 assert!(Song::read(good[..len].to_vec()).is_err() || len + 5000 > good.len());
             }
             let mut random = 1u32;
-            for _ in 0..3000 {
+            for _ in 0..rounds(3000) {
                 let mut bad = good.clone();
                 for _ in 0..4 {
                     random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                    let at = (random >> 8) as usize % bad.len();
-                    bad[at] = random as u8;
+                    // Half of it where the numbers are.
+                    let at = (random >> 8) as usize % if random >> 31 == 0 { bad.len() } else { bad.len().min(1300) };
+                    bad[at] = [random as u8, 0xFF, 0x7F, 0][(random >> 6) as usize % 4];
                 }
                 if let Ok(mut song) = Song::read(bad) {
                     while !song.unpack(usize::MAX) {}
@@ -391,6 +402,38 @@ mod tests {
                     player.seek(1);
                     hear(&mut player, 3000);
                 }
+            }
+        }
+    }
+
+    /// A state with wrong numbers in it, as from another version.
+    #[test]
+    fn survives_wrong_states() {
+        let cells = [cell(49, 1, 0, 9, 1), cell(50, 1, 0x62, 27, 0x92), cell(49, 1, 0xF3, 14, 0x93), cell(97, 1, 0x62, 0, 0x37), cell(49, 1, 0, 7, 0x44), cell(0, 0, 0, 14, 0x61), cell(0, 0, 0, 29, 0x11)];
+        let mut sheet = sheet(&[&cells, &cells]);
+        sheet.voices[0].envelope = vec![(0, 64), (20, 10), (40, 64)];
+        let mut random = 7u32;
+        let mut next = |most: usize| {
+            random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (random >> 8) as usize % most
+        };
+        for file in [sheet.xm(), sheet.module()] {
+            let mut player = Player::new(song(file), RATE as u32);
+            for _ in 0..rounds(2000) {
+                hear(&mut player, 960);
+                let mut state = Vec::new();
+                player.keep(&mut state);
+                for _ in 0..next(4) {
+                    let at = next(state.len());
+                    state[at] = [0xFF, 0x7F, 0x80, next(256) as u8][next(4)];
+                }
+                let mut other = player.clone();
+                other.keep(&mut Reader::new(&state));
+                let start = std::time::Instant::now();
+                hear(&mut other, 3000);
+                other.seek(1);
+                hear(&mut other, 3000);
+                assert!(start.elapsed().as_millis() < 500);
             }
         }
     }

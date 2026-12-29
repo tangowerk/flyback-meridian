@@ -411,9 +411,7 @@ impl Song {
             {
                 *mark = Some(Mark { time: flow.time, row: flow.row, speed: flow.speed, tempo: flow.tempo, loudness: flow.loudness });
             }
-            for channel in 0..self.channels {
-                flow.effect(channel, self.cell(flow.pattern(self), flow.row, channel), self.is_mod);
-            }
+            self.cells(flow.pattern(self), flow.row, |channel, cell| flow.effect(channel, cell, self.is_mod));
             flow.pass(self);
             if flow.rounds > 0 {
                 break;
@@ -465,25 +463,44 @@ impl Song {
         }
     }
 
+    /// All of a row: in an XM each is behind the one before.
+    fn cells(&self, pattern: usize, row: u16, mut to: impl FnMut(usize, Cell)) {
+        let Some((first, _)) = self.patterns.get(pattern).filter(|p| row < p.1) else { return };
+        let row = *first as usize + row as usize;
+        let mut at = self.place(row);
+        (0..self.channels).for_each(|channel| to(channel, if self.is_mod { self.cell_at(row, channel) } else { self.next_cell(&mut at) }));
+    }
+
+    fn get(&self, at: usize) -> u8 {
+        self.file.get(at).copied().unwrap_or(0)
+    }
+
+    fn place(&self, row: usize) -> usize {
+        self.rows.get(row).map_or(usize::MAX, |r| *r as usize)
+    }
+
     fn cell_at(&self, row: usize, channel: usize) -> Cell {
-        let mut at = self.rows.get(row).map_or(usize::MAX, |r| *r as usize);
-        let get = |at: usize| self.file.get(at).copied().unwrap_or(0);
+        let mut at = self.place(row);
         if self.is_mod {
             at = at.saturating_add(channel % 4 * 4 + channel / 4 * self.four);
-            let [a, b, c, d] = [0, 1, 2, 3].map(|i| get(at.saturating_add(i)));
+            let [a, b, c, d] = [0, 1, 2, 3].map(|i| self.get(at.saturating_add(i)));
             let period = u16::from_be_bytes([a & 15, b]);
             return Cell { note: note_of(period), instrument: a & 0xF0 | c >> 4, volume: 0, effect: c & 15, value: d, period };
         }
-        if at >= self.file.len() {
+        for _ in 0..channel {
+            let first = self.get(at);
+            at = at.saturating_add(if first & 128 != 0 { 1 + (first & 31).count_ones() as usize } else { 5 });
+        }
+        self.next_cell(&mut at)
+    }
+
+    fn next_cell(&self, at: &mut usize) -> Cell {
+        if *at >= self.file.len() {
             return Cell::default();
         }
-        for _ in 0..channel {
-            let first = get(at);
-            at += if first & 128 != 0 { 1 + (first & 31).count_ones() as usize } else { 5 };
-        }
         let mut next = || {
-            at += 1;
-            get(at - 1)
+            *at += 1;
+            self.get(*at - 1)
         };
         let first = next();
         let (here, note) = if first & 128 != 0 { (first, None) } else { (0b1_1111, Some(first)) };

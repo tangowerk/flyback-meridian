@@ -626,5 +626,13 @@ impl Kept for Channel {
             self.steps, self.retrigger_count, self.tremor_count, self.quiet, self.volume_tick, self.pan_tick, self.fade_out, self.own_depth, self.own_at, self.gain,
             self.want, self.last, self.tail, self.fade,
         );
+        // Nothing may overflow. None of them ever is that large.
+        const MOST: i32 = 1 << 16;
+        for n in [&mut self.volume, &mut self.period, &mut self.target, &mut self.bend, &mut self.tremble, &mut self.fade_out, &mut self.own_depth] {
+            *n = (*n).clamp(-MOST, MOST);
+        }
+        (self.at, self.step) = (self.at.min(1 << 62), self.step.min(1 << 60));
+        [&mut self.vibrato_speed, &mut self.vibrato_depth, &mut self.tremolo_speed, &mut self.tremolo_depth].into_iter().for_each(|n| *n &= 15);
+        (self.arpeggio, self.retrigger_count) = (self.arpeggio.clamp(0, 15), self.retrigger_count.min(15));
     }
 }
