@@ -39,6 +39,10 @@ const PAGES: Reg = Reg(29);
 const FA: Reg = Reg(13);
 const FB: Reg = Reg(14);
 const FR: Reg = Reg(15);
+/// Between two blocks: how the flags come from those three ([`held`]); 0: they are in `Cpu::flags`.
+const FK: Reg = Reg(18);
+/// Where a call goes, while its way back is stored.
+const TO: Reg = Reg(6);
 /// An offset in a segment; what is loaded and stored. Everything else up to 12, 16 and 17 is free at any time.
 const AT: Reg = Reg(0);
 const VALUE: Reg = Reg(10);
@@ -71,11 +75,19 @@ enum Kind {
 enum State {
     /// In `Cpu::flags`.
     Memory,
+    /// As the block before has left them: FK says how.
+    Held,
     /// Nobody will ask before they are set again.
     Dead,
     /// To be worked out. `keeps`: the carry isn't of this, and in `Cpu::flags`. Of Logic only `r` counts; without `r` it is a - b.
     From { kind: Kind, size: u8, a: V, b: V, r: Option<V>, keeps: bool },
 }
+
+/// For FK.
+const fn held(kind: Kind, size: u8, result: bool, keeps: bool) -> usize {
+    1 | (kind as usize) << 1 | (size as usize) << 3 | (result as usize) << 5 | (keeps as usize) << 6
+}
+const HELD: usize = 128;
 
 /// What an instruction is.
 #[derive(Clone, Copy, PartialEq)]
@@ -268,6 +280,16 @@ fn look<B: Bus>(o: &Op<B>) -> Insn {
     }
 }
 
+/// Whether the ARM's flags after a comparison tell this condition.
+fn can_compare(state: State, c: u8) -> bool {
+    let State::From { kind, keeps, .. } = state else { return false };
+    match c >> 1 {
+        5 => false,
+        1 | 3 => !keeps && kind != Kind::Add,
+        _ => true,
+    }
+}
+
 impl Insn {
     /// Somebody else than the code may see the flags as they are before it, or it needs them.
     fn needs_flags(&self) -> bool {
@@ -334,6 +356,10 @@ pub(crate) struct Places {
     pub gone: usize,
     pub beside: usize,
     pub planes: usize,
+    /// Brings the flags that FK tells of to `Cpu::flags`.
+    pub flags: usize,
+    /// `Cpu::flat` now.
+    pub flat: u32,
     /// A [`WAY`] for each number of [`JUMPS`]: for jumps that don't always go to the same place.
     pub jumps: usize,
     /// Only for this block: a [`WAY`] for each of two ways out.
@@ -354,11 +380,13 @@ pub(crate) struct Translator {
     /// Where the next way out has its [`WAY`].
     exits: usize,
     at: Places,
+    /// `Cpu::flat` when this was made.
+    flat: u32,
 }
 
 impl Default for Translator {
     fn default() -> Self {
-        Self { a: Asm::default(), state: State::Memory, cold: Vec::new(), seeks: Vec::new(), exits: 0, at: Places::default() }
+        Self { a: Asm::default(), state: State::Memory, cold: Vec::new(), seeks: Vec::new(), exits: 0, at: Places::default(), flat: 0 }
     }
 }
 
@@ -367,9 +395,35 @@ const CARRY: usize = offset_of!(Flags, carry);
 const OVERFLOW: usize = offset_of!(Flags, overflow);
 const ADJUST: usize = offset_of!(Flags, adjust);
 
-/// Everything that code of all blocks has in common, as places in it: the first five of [`Places`]. `code`: the bits of `Blocks::code`.
-pub(crate) fn frame<B: Bus>(a: &mut Asm, code: usize) -> [usize; 5] {
-    a.clear();
+/// Everything that code of all blocks has in common, as places in it: the first six of [`Places`]. `code`: the bits of `Blocks::code`.
+pub(crate) fn frame<B: Bus>(t: &mut Translator, at: usize, code: usize) -> [usize; 6] {
+    t.a.clear();
+    let table = t.a.label();
+    // First, as the rest needs it.
+    let flags = t.a.len();
+    t.a.adr(Reg(16), table);
+    t.a.add_by(X, Reg(16), Reg(16), FK, Shift::Lsl(2));
+    t.a.br(Reg(16));
+    let mut ways = [None; HELD];
+    for kind in [Kind::Add, Kind::Sub, Kind::Logic] {
+        for (size, more) in (0..3).flat_map(|size| (0..4).map(move |more| (size, more))) {
+            let (result, keeps) = (more & 1 != 0, more & 2 != 0);
+            let label = t.a.label();
+            t.a.place(label);
+            t.work_out::<B>(State::From { kind, size, a: V::Temp(FA), b: V::Temp(FB), r: result.then_some(V::Temp(FR)), keeps });
+            t.a.ret();
+            ways[held(kind, size, result, keeps)] = Some(label);
+        }
+    }
+    t.a.place(table);
+    for way in ways {
+        match way {
+            Some(way) => t.a.b(way),
+            None => t.a.ret(),
+        }
+    }
+    let a = &mut t.a;
+    let enter = a.len();
     a.sub_num(X, ZR, ZR, FRAME);
     let saved = |i: u8| (Reg(19 + 2 * i), Reg(20 + 2 * i), 16 * i as isize);
     for (x, y, at) in (0..6).map(saved) {
@@ -379,12 +433,19 @@ pub(crate) fn frame<B: Bus>(a: &mut Asm, code: usize) -> [usize; 5] {
     a.mov(X, MEM, Reg(2));
     a.mov(X, PAGES, Reg(3));
     registers::<B>(a, true);
+    a.mov_num(W, FK, 0);
     a.br(Reg(1));
     // As if the other block had found nobody: register 9 is still from there.
     let gone = a.len();
     a.mov(X, Reg(0), Reg(9));
     a.mov_num(X, Reg(1), FOLLOW);
     let out = a.len();
+    a.mov(X, Reg(9), Reg(0));
+    a.mov(X, Reg(10), Reg(1));
+    a.mov_num(X, Reg(16), (at + 4 * flags) as u64);
+    a.blr(Reg(16));
+    a.mov(X, Reg(0), Reg(9));
+    a.mov(X, Reg(1), Reg(10));
     registers::<B>(a, false);
     for (x, y, at) in (0..6).map(saved) {
         a.ldp(X, x, y, ZR, at);
@@ -395,7 +456,7 @@ pub(crate) fn frame<B: Bus>(a: &mut Asm, code: usize) -> [usize; 5] {
     beside_code::<B>(a, code);
     let planes = a.len();
     planes_code::<B>(a);
-    [0, out, gone, beside, planes]
+    [enter, out, gone, beside, planes, flags]
 }
 
 /// As [`beside_code`], but writes VALUE itself, to where `Cpu::planes` is. Changes 1 to 5, 9, 11, 16 and 17.
@@ -512,7 +573,8 @@ impl Translator {
         self.seeks.clear();
         self.exits = places.exits;
         self.at = places;
-        self.state = State::Memory;
+        self.flat = places.flat;
+        self.state = State::Held;
         let insns: Vec<Insn> = ops.iter().map(look).collect();
         let count = insns.iter().zip(ops).position(|(i, o)| i.ends() || o.ends).unwrap_or(ops.len() - 1);
         // The end of a block without a jump isn't an instruction.
@@ -638,6 +700,11 @@ impl Translator {
 
     // Memory.
 
+    /// This segment is all there is of addresses. While that is so, this code is used.
+    fn is_flat(&self, seg: u8) -> bool {
+        self.flat >> (seg & 7) & 1 != 0
+    }
+
     /// Register 1 becomes the place in memory; everything that isn't usual goes to the label.
     fn find<B: Bus>(&mut self, seg: u8, at: Reg, size: u8, write: bool, cold: Label) {
         let s = field!(seg) + (seg & 7) as usize * size_of::<Segment>();
@@ -649,24 +716,28 @@ impl Translator {
             self.seeks.push(Seek { from, found, other: core::mem::replace(&mut cold, from), seg, size });
             found
         });
-        self.a.ldr(2, x(2), CPU, s + end);
-        self.a.ldr(2, x(3), CPU, s + offset_of!(Segment, base));
-        self.a.cmp(W, at, x(2));
-        self.a.b_if(Cond::Hs, cold);
-        self.a.add(W, place, at, x(3));
-        self.a.ubfx(W, x(3), place, 12, 8);
+        let flat = self.is_flat(seg) && !(write && (seg & 7) as usize == CS);
+        if !flat {
+            self.a.ldr(2, x(2), CPU, s + end);
+            self.a.ldr(2, x(3), CPU, s + offset_of!(Segment, base));
+            self.a.cmp(W, at, x(2));
+            self.a.b_if(Cond::Hs, cold);
+            self.a.add(W, place, at, x(3));
+        }
+        let linear = if flat { at } else { place };
+        self.a.ubfx(W, x(3), linear, 12, 8);
         self.a.add_by(X, x(3), PAGES, x(3), Shift::Lsl(3));
         self.a.ldr(3, x(4), x(3), if write { WRITE * size_of::<Entry>() } else { 0 });
         let last = if size == 0 {
-            place
+            linear
         } else {
-            self.a.add_num(W, x(5), place, (1 << size) - 1);
+            self.a.add_num(W, x(5), linear, (1 << size) - 1);
             x(5)
         };
         self.a.and_ones(x(5), last, 12, 20);
         self.a.cmp(W, x(5), x(4));
         self.a.b_if(Cond::Ne, cold);
-        self.a.add_by(X, place, place, x(4), Shift::Lsr(32));
+        self.a.add_by(X, place, linear, x(4), Shift::Lsr(32));
         if let Some(found) = found {
             self.a.place(found);
         }
@@ -751,6 +822,9 @@ impl Translator {
     }
 
     fn work_out<B: Bus>(&mut self, state: State) {
+        if state == State::Held {
+            return self.call(self.at.flags);
+        }
         let State::From { kind, size, a, b, r, keeps } = state else { return };
         let f = field!(flags);
         let x = |n| Reg(n);
@@ -816,8 +890,34 @@ impl Translator {
         }
     }
 
+    /// The end of a block: they stay as they are, and FK says it.
+    fn hold(&mut self) {
+        let k = match self.state {
+            State::Held => return,
+            State::From { kind, size, a, b, r, keeps } => {
+                // Each of them is in its own register already, or in none of the three.
+                let list = if kind == Kind::Logic { [(None, FA), (None, FB), (Some(r.unwrap_or(a)), FR)] } else { [(Some(a), FA), (Some(b), FB), (r, FR)] };
+                for (v, to) in list {
+                    match v {
+                        Some(V::Num(n)) => self.a.mov_num(W, to, n as u64),
+                        Some(V::Guest(n)) => self.a.mov(W, to, guest(n)),
+                        Some(V::Temp(from)) if from != to => self.a.mov(W, to, from),
+                        _ => {}
+                    }
+                }
+                held(kind, size, kind == Kind::Logic || r.is_some(), keeps)
+            }
+            State::Memory | State::Dead => 0,
+        };
+        self.a.mov_num(W, FK, k as u64);
+        self.state = State::Held;
+    }
+
     /// Only the carry goes to `Cpu::flags`: what comes next leaves it as it is.
     fn settle_carry<B: Bus>(&mut self) {
+        if self.state == State::Held {
+            return self.settle::<B>();
+        }
         let State::From { kind, size, a, b, r, keeps: false } = self.state else { return };
         self.state = State::From { kind, size, a, b, r, keeps: true };
         let to = field!(flags) + CARRY;
@@ -846,13 +946,15 @@ impl Translator {
         self.state = State::Memory;
     }
 
-    /// Goes there if the condition of a Jcc is true. `state`: what the flags come from; they are in `Cpu::flags`, too.
-    fn jump_when<B: Bus>(&mut self, state: State, c: u8, to: Label) {
-        if self.compare(state, c) {
+    /// Goes there if the condition of a Jcc is true.
+    fn jump_when<B: Bus>(&mut self, c: u8, to: Label) {
+        if can_compare(self.state, c) {
+            self.compare(self.state, c);
             use Cond::*;
             let cond = [Vs, Vc, Lo, Hs, Eq, Ne, Ls, Hi, Mi, Pl, Vs, Vc, Lt, Ge, Le, Gt][c as usize & 15];
             return self.a.b_if(cond, to);
         }
+        debug_assert!(self.state == State::Memory);
         let f = field!(flags);
         let (x, y, z) = (Reg(1), Reg(2), Reg(3));
         let no = c & 1 != 0;
@@ -914,20 +1016,13 @@ impl Translator {
         }
     }
 
-    /// Lets the processor compare what the flags come from. False: its flags don't tell this condition.
-    fn compare(&mut self, state: State, c: u8) -> bool {
-        let State::From { kind, size, a, b, r, keeps } = state else { return false };
+    /// Lets the processor compare what the flags come from, if it can.
+    fn compare(&mut self, state: State, c: u8) {
+        let State::From { kind, size, a, b, r, .. } = state else { return };
         let (which, up) = (c >> 1, 32 - bits(size));
-        let with_carry = matches!(which, 1 | 3);
-        if which == 5 || with_carry && keeps {
-            return false;
-        }
         let x = |n| Reg(n);
         if kind == Kind::Logic || matches!(which, 2 | 4) && r.is_some() {
             // Nothing is carried and nothing overflows when 0 is taken away; that there is no borrow is so in both.
-            if kind != Kind::Logic && !matches!(which, 2 | 4) {
-                return false;
-            }
             let mut r = self.in_reg(r.unwrap_or(a), x(1));
             if up != 0 {
                 self.a.lsl_num(W, x(1), r, up);
@@ -937,11 +1032,7 @@ impl Translator {
                 r = x(1);
                 self.a.mov_num(W, r, 0);
             }
-            self.a.cmp_num(W, r, 0);
-            return true;
-        }
-        if kind == Kind::Add && with_carry {
-            return false;
+            return self.a.cmp_num(W, r, 0);
         }
         let (mut a, b) = (self.in_reg(a, x(1)), self.in_reg(b, x(2)));
         if up != 0 {
@@ -953,7 +1044,6 @@ impl Translator {
         } else {
             self.a.subs_by(W, ZR, a, b, Shift::Lsl(up));
         }
-        true
     }
 
     // Instructions.
@@ -1134,7 +1224,9 @@ impl Translator {
         let size = i.size;
         if matches!(i.what, AluRmReg(2 | 3) | AluRegRm(2 | 3) | AluRmImm(2 | 3) | Inc | Dec) {
             // It outlives the rest, before their registers are used again.
-            self.settle_carry::<B>();
+            if needed || !matches!(i.what, Inc | Dec) {
+                self.settle_carry::<B>();
+            }
         }
         match i.what {
             AluRmReg(7) => {
@@ -1446,6 +1538,7 @@ impl Translator {
                 if o.short != 0 {
                     self.a.and_ones(n, n, 0, 16);
                 }
+                self.hold();
                 let taken = self.a.label();
                 if zero { self.a.cbz(W, n, taken) } else { self.a.cbnz(W, n, taken) }
                 let count = |t: &mut Self| {
@@ -1584,11 +1677,12 @@ impl Translator {
                 self.set_reg(2, size, VALUE);
             }
             SetIf(c) => {
-                let state = self.state;
-                self.settle::<B>();
+                if !can_compare(self.state, c) {
+                    self.settle::<B>();
+                }
                 let yes = self.a.label();
                 let done = self.a.label();
-                self.jump_when::<B>(state, c, yes);
+                self.jump_when::<B>(c, yes);
                 self.a.mov_num(W, VALUE, 0);
                 self.a.b(done);
                 self.a.place(yes);
@@ -1603,30 +1697,29 @@ impl Translator {
             }
             Nop => {}
             JumpIf(c) => {
-                let state = self.state;
-                self.settle::<B>();
-                let taken = self.a.label();
-                self.jump_when::<B>(state, c, taken);
+                if !can_compare(self.state, c) {
+                    self.settle::<B>();
+                }
+                let (state, taken) = (self.state, self.a.label());
+                self.jump_when::<B>(c, taken);
                 self.eip::<B>(o, V::Num(0));
                 self.leave::<B>(false);
                 self.a.place(taken);
+                self.state = state;
                 self.jump(o, k, size);
                 return false;
             }
             Jump => {
-                self.settle::<B>();
                 self.jump(o, k, size);
                 return false;
             }
             End => {
-                self.settle::<B>();
                 self.eip::<B>(o, V::Num(0));
                 self.leave::<B>(false);
                 return false;
             }
             JumpRm => {
                 let v = self.read(o, k, i, size, VALUE);
-                self.settle::<B>();
                 self.a.mov(W, AT, v);
                 self.in_bounds::<B>(k);
                 self.leave::<B>(true);
@@ -1635,7 +1728,6 @@ impl Translator {
             Call | CallRm => {
                 // Where to, which outlives the store on the stack.
                 if i.what == Call {
-                    self.settle::<B>();
                     let imm = self.number(o, false, Reg(7));
                     self.eip::<B>(o, imm);
                     if size != 2 {
@@ -1643,25 +1735,20 @@ impl Translator {
                     }
                 } else {
                     let v = self.read(o, k, i, size, VALUE);
-                    self.settle::<B>();
                     self.a.mov(W, AT, v);
                 }
                 self.in_bounds::<B>(k);
-                self.a.mov(W, FA, AT);
+                self.a.mov(W, TO, AT);
                 self.eip::<B>(o, V::Num(0));
                 self.a.mov(W, VALUE, AT);
                 self.top::<B>(1 << size);
-                // Something for FA to be kept for.
-                self.state = State::Dead;
                 self.store::<B>(k, SS as u8, AT, size, false);
-                self.state = State::Memory;
                 self.set_sp::<B>(AT);
-                self.a.mov(W, AT, FA);
+                self.a.mov(W, AT, TO);
                 self.leave::<B>(i.what == CallRm);
                 return false;
             }
             Ret => {
-                self.settle::<B>();
                 self.top::<B>(0);
                 self.load::<B>(k, SS as u8, AT, size);
                 self.a.mov(W, AT, VALUE);
@@ -1790,6 +1877,9 @@ impl Translator {
 
     /// AT is in the code's segment, or the interpreter does it.
     fn in_bounds<B: Bus>(&mut self, k: usize) {
+        if self.is_flat(CS as u8) {
+            return;
+        }
         let (cold, _) = self.cold(k, 0, Job::Fail);
         self.a.ldr(2, Reg(1), CPU, field!(seg) + CS * size_of::<Segment>() + offset_of!(Segment, limit));
         self.a.cmp(W, AT, Reg(1));
@@ -1801,9 +1891,15 @@ impl Translator {
     fn leave<B: Bus>(&mut self, far: bool) {
         let x = |n| Reg(n);
         let (cs, out) = (field!(seg) + CS * size_of::<Segment>(), self.a.label());
+        self.hold();
         self.a.str(2, AT, CPU, field!(eip));
-        self.a.ldr(2, x(4), CPU, cs + offset_of!(Segment, base));
-        self.a.add(W, x(4), x(4), AT);
+        let flat = self.is_flat(CS as u8);
+        if flat {
+            self.a.mov(W, x(4), AT);
+        } else {
+            self.a.ldr(2, x(4), CPU, cs + offset_of!(Segment, base));
+            self.a.add(W, x(4), x(4), AT);
+        }
         if far {
             self.a.eor_by(W, x(3), x(4), x(4), Shift::Lsr(11));
             self.a.and_ones(x(3), x(3), 0, JUMPS.trailing_zeros() as u8);
@@ -1817,10 +1913,12 @@ impl Translator {
         self.a.ldr(3, x(2), CPU, field!(count));
         self.a.cmp(X, x(2), x(1));
         self.a.b_if(Cond::Hs, out);
-        self.a.ldr(2, x(3), CPU, cs + offset_of!(Segment, limit));
-        self.a.add_num(X, x(5), AT, crate::blocks::NEAR_END);
-        self.a.cmp(X, x(5), x(3));
-        self.a.b_if(Cond::Hi, out);
+        if !flat {
+            self.a.ldr(2, x(3), CPU, cs + offset_of!(Segment, limit));
+            self.a.add_num(X, x(5), AT, crate::blocks::NEAR_END);
+            self.a.cmp(X, x(5), x(3));
+            self.a.b_if(Cond::Hi, out);
+        }
         self.a.ldr(2, x(6), CPU, field!(blocks) + offset_of!(Blocks<B>, stamp));
         self.a.ldp(W, x(7), x(8), x(9), 0);
         self.a.cmp(W, x(7), x(4));
@@ -1985,6 +2083,10 @@ impl Translator {
                 if let Some(op) = op {
                     t.a.mov_num(X, x(0), op as u64);
                 }
+                if what != FOLLOW {
+                    // They are where the interpreter looks for them.
+                    t.a.mov_num(W, FK, 0);
+                }
                 t.a.mov_num(X, x(1), what);
                 t.a.b_far(at, out);
             };
@@ -2030,9 +2132,10 @@ impl Translator {
                         self.call(self.at.planes);
                         self.a.cbz(X, x(9), c.back);
                     }
-                    self.work_out::<B>(c.state);
                     self.a.stp(W, FA, FB, ZR, KEPT);
                     self.a.stp(W, FR, AT, ZR, KEPT + 8);
+                    self.a.stp(W, TO, FK, ZR, KEPT + 16);
+                    self.work_out::<B>(c.state);
                     self.a.mov(W, x(1), AT);
                     self.a.mov_num(W, x(2), (seg | c.size << 4) as u64);
                     self.a.mov(W, x(3), VALUE);
@@ -2042,6 +2145,7 @@ impl Translator {
                     self.a.mov(X, x(9), x(0));
                     self.a.ldp(W, FA, FB, ZR, KEPT);
                     self.a.ldp(W, FR, AT, ZR, KEPT + 8);
+                    self.a.ldp(W, TO, FK, ZR, KEPT + 16);
                     if loads {
                         self.a.mov(W, VALUE, x(9));
                         self.a.lsr_num(X, x(9), x(9), 32);
@@ -2049,9 +2153,7 @@ impl Translator {
                     self.a.cbz(W, x(9), c.back);
                     let changed = self.a.label();
                     self.a.tbz(x(9), 0, changed);
-                    self.a.mov_num(X, x(0), op as u64);
-                    self.a.mov_num(X, x(1), FAULT);
-                    self.a.b_far(at, out);
+                    finish(self, FAULT, Some(op));
                     self.a.place(changed);
                     if let Job::Store { push, .. } = c.job {
                         if ops[c.op].ends {

@@ -22,6 +22,9 @@ const PAIRS: usize = 1 << 13;
 /// After so many times a block is translated, usually.
 const HOT: u16 = 24;
 
+/// After so many times with other segments it is made again for those.
+const OTHERS: u16 = 200;
+
 /// Of a block's first instruction.
 pub(crate) struct Head<B: Bus> {
     /// Its function, which `Op::run` isn't any more.
@@ -30,6 +33,8 @@ pub(crate) struct Head<B: Bus> {
     entry: usize,
     /// For other code, which looks it up here.
     chained: usize,
+    /// Segments that it takes for flat ones: only while they are, it may run.
+    flat: u32,
     /// Still to go before it is translated.
     left: u16,
 }
@@ -65,11 +70,12 @@ impl<B: Bus> Native<B> {
     fn empty(&mut self) {
         self.zone.clear();
         self.pairs.clear();
-        let places = translate::frame::<B>(self.translator.asm(), self.code);
+        let begin = self.zone.next(1).expect("a zone isn't empty");
+        let places = translate::frame::<B>(&mut self.translator, begin, self.code);
         let at = self.zone.put(self.translator.asm()).expect("a zone is larger than this");
-        let [enter, out, gone, beside, planes] = places.map(|p| at + 4 * p);
+        let [enter, out, gone, beside, planes, flags] = places.map(|p| at + 4 * p);
         let jumps = self.zone.data(JUMPS * WAY).expect("and than this");
-        self.at = Places { enter, out, gone, beside, planes, jumps, exits: 0 };
+        self.at = Places { enter, out, gone, beside, planes, flags, flat: 0, jumps, exits: 0 };
     }
 
     pub fn set_hot(&mut self, times: u16) {
@@ -84,7 +90,7 @@ impl<B: Bus> Native<B> {
 
     /// A new block, whose first instruction this is.
     pub fn add(&mut self, first: &Op<B>) {
-        self.heads.push(Head { plain: first.run.get(), entry: 0, chained: self.at.gone, left: self.hot });
+        self.heads.push(Head { plain: first.run.get(), entry: 0, chained: self.at.gone, flat: 0, left: self.hot });
         first.run.set(warm::<B>);
     }
 
@@ -130,16 +136,18 @@ impl<B: Bus> Cpu<B> {
         if self.blocks.with_native(block).1.is_some_and(|n| n.zone.next(LARGEST + DATA).is_none()) {
             self.blocks.drop_code();
         }
+        let flat = self.flat;
         let (ops, Some(native)) = self.blocks.with_native(block) else { return };
         let Some(at) = native.zone.next(LARGEST + DATA) else { return };
         let Some(data) = native.zone.data(2 * translate::WAY) else { return };
-        let made = native.translator.block(ops, native.heads[block as usize].plain, &mut native.pairs, block, at, Places { exits: data, ..native.at });
+        let made = native.translator.block(ops, native.heads[block as usize].plain, &mut native.pairs, block, at, Places { exits: data, flat, ..native.at });
         if native.translator.asm().len() > LARGEST {
             return;
         }
         let Some(at) = native.zone.put(native.translator.asm()) else { return };
         let head = &mut native.heads[block as usize];
-        (head.entry, head.chained) = (at + 4 * made.entry, at + 4 * made.chained);
+        (head.entry, head.chained, head.flat) = (at + 4 * made.entry, at + 4 * made.chained, flat);
+        head.left = OTHERS;
         ops[0].run.set(translated::<B>);
     }
 }
@@ -161,8 +169,19 @@ fn warm<B: Bus>(c: &mut Cpu<B>, o: Step<B>) -> Done {
 }
 
 /// The same with code: runs it, and all that it goes on to.
-fn translated<B: Bus>(c: &mut Cpu<B>, _o: Step<B>) -> Done {
+fn translated<B: Bus>(c: &mut Cpu<B>, o: Step<B>) -> Done {
     let block = c.current_block();
+    let flat = c.flat;
+    if let Some(head) = c.blocks.head(block)
+        && head.flat & !flat != 0
+    {
+        let plain = head.plain;
+        head.left -= 1;
+        if head.left == 0 {
+            c.blocks.give_up_code(block);
+        }
+        return plain(c, o);
+    }
     let user = c.user;
     let (enter, entry) = c.blocks.ways(block);
     let (mem, pages) = (c.mem.as_mut_ptr(), (&raw const c.tlb[user]).cast::<u8>());
@@ -184,7 +203,7 @@ fn translated<B: Bus>(c: &mut Cpu<B>, _o: Step<B>) -> Done {
             match c.following() {
                 Some(next) => {
                     let to = c.current_block();
-                    c.blocks.go_on(back.at as usize, linear, to);
+                    c.blocks.go_on(back.at as usize, linear, c.flat, to);
                     next.go(c)
                 }
                 None => {
@@ -194,7 +213,7 @@ fn translated<B: Bus>(c: &mut Cpu<B>, _o: Step<B>) -> Done {
                     {
                         // Not one of the last two: whoever comes here again finds it at once.
                         c.blocks.link(c.current_block(), linear, to);
-                        c.blocks.go_on(back.at as usize, linear, to);
+                        c.blocks.go_on(back.at as usize, linear, c.flat, to);
                     }
                     Some(())
                 }
@@ -261,11 +280,11 @@ pub(crate) unsafe extern "C" fn whole_anew<B: Bus>(c: *mut Cpu<B>, o: *const Op<
 pub(crate) unsafe extern "C" fn whole<B: Bus>(c: *mut Cpu<B>, o: *const Op<B>) -> u64 {
     // SAFETY: as above; `o` is the first of a pair.
     let c = unsafe { &mut *c };
-    let lost = c.blocks.lost;
+    let (lost, flat) = (c.blocks.lost, c.flat);
     let done = Step::at(o).go(c);
     match done {
         None => 1,
-        Some(()) if c.blocks.lost != lost => 2,
+        Some(()) if c.blocks.lost != lost || c.flat != flat => 2,
         Some(()) => 0,
     }
 }
@@ -281,8 +300,8 @@ impl<B: Bus> Native<B> {
     }
 
     /// Code that comes to its end at `data` goes on to this block next time, if it is the same address and nothing has changed.
-    pub fn go_on(&mut self, data: usize, linear: u32, stamp: u32, block: u32) {
-        if let Some(head) = self.heads.get(block as usize).filter(|h| h.entry != 0) {
+    pub fn go_on(&mut self, data: usize, linear: u32, stamp: u32, flat: u32, block: u32) {
+        if let Some(head) = self.heads.get(block as usize).filter(|h| h.entry != 0 && h.flat & !flat == 0) {
             self.zone.set(data + 8, (&raw const head.chained) as u64);
             self.zone.set(data, linear as u64 | (stamp as u64) << 32);
         }

@@ -66,7 +66,7 @@ impl Segment {
         self.access & BIG != 0
     }
 
-    fn is_code(&self) -> bool {
+    pub(crate) fn is_code(&self) -> bool {
         self.access & (NORMAL | CODE) == NORMAL | CODE
     }
 

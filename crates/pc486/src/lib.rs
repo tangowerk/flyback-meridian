@@ -116,6 +116,8 @@ pub struct Cpu<B: Bus> {
     /// Blocks go on to the next one by themselves while `count` is less than this: `until`, or 0.
     chain: u64,
     planes: Planes,
+    /// A bit for each segment that is all of the 4 GB: for these nothing has to be added or compared.
+    flat: u32,
     /// Something else than memory was asked or changed.
     touched: bool,
     /// The line of the interrupt controller.
@@ -182,6 +184,7 @@ impl<B: Bus> Cpu<B> {
             until: 0,
             chain: 0,
             planes: Planes::default(),
+            flat: 0,
             intr: false,
             shadow: false,
             halted: false,
@@ -241,6 +244,18 @@ impl<B: Bus> Cpu<B> {
         self.tlb = [Entry::NONE; memory::ENTRIES];
         self.blocks.unlink();
         self.see_planes();
+        self.see_flat();
+    }
+
+    /// In real mode segments change all the time, and code doesn't look at more than their base then.
+    fn see_flat(&mut self) {
+        // CS is only read, all others may be written, too.
+        let all = |i: usize, s: &Segment| s.base == 0 && s.limit == !0 && s.readable == !0 - 2 && if i == CS { s.is_code() } else { s.writable == s.readable };
+        let bits = |segments: &[Segment]| segments.iter().enumerate().map(|(i, s)| (all(i, s) as u32) << i).sum();
+        let flat = if self.protected() { bits(&self.seg) } else { 0 };
+        if core::mem::replace(&mut self.flat, flat) != flat {
+            self.blocks.new_stamp();
+        }
     }
 
     /// Only where addresses are what they are on the bus.
@@ -310,7 +325,7 @@ impl<B: Bus> Cpu<B> {
     /// that is kept as well: so both do the same from now on.
     pub fn keep_state(&mut self, k: &mut Keeper) {
         let Self {
-            seg, r, eip, flags, stack, user, cpl, mem: _, count, until, chain: _, planes: _, intr, shadow, halted, shut_down, away, fault, back, switched, quiet, cr0, cr2, cr3, dr, tr, gdt, idt, ldt, task,
+            seg, r, eip, flags, stack, user, cpl, mem: _, count, until, chain: _, planes: _, flat: _, intr, shadow, halted, shut_down, away, fault, back, switched, quiet, cr0, cr2, cr3, dr, tr, gdt, idt, ldt, task,
             task_is_wide, a20, fpu, fpu_error, blocks: _, tlb: _, watching: _, touched: _, patience: _, bus: _,
         } = self;
         k.refuse_if(fault.is_some());

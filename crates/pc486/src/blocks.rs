@@ -208,7 +208,7 @@ impl<B: Bus> Blocks<B> {
         self.new_stamp();
     }
 
-    fn new_stamp(&mut self) {
+    pub fn new_stamp(&mut self) {
         self.stamp = self.stamp.wrapping_add(1).max(1);
     }
 
@@ -249,10 +249,10 @@ impl<B: Bus> Blocks<B> {
         (&self.ops[b.first as usize..][..b.ops as usize], self.native.as_mut())
     }
 
-    pub fn go_on(&mut self, data: usize, linear: u32, block: u32) {
+    pub fn go_on(&mut self, data: usize, linear: u32, flat: u32, block: u32) {
         let stamp = self.stamp;
         if let Some(native) = &mut self.native {
-            native.go_on(data, linear, stamp, block);
+            native.go_on(data, linear, stamp, flat, block);
         }
     }
 
@@ -262,6 +262,14 @@ impl<B: Bus> Blocks<B> {
             native.drop_code(|i| blocks.get(i).filter(|b| b.key != DEAD).and_then(|b| ops.get(b.first as usize)).map(|op| op as *const _));
         }
         self.new_stamp();
+    }
+
+    /// Its code was made for something else than what there is now.
+    pub fn give_up_code(&mut self, block: u32) {
+        let first = self.blocks[block as usize].first as usize;
+        if let Some(native) = &mut self.native {
+            native.give_up(block as usize, &self.ops[first], 1);
+        }
     }
 
     /// Before the instructions of this block change.

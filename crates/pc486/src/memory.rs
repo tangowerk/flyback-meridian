@@ -374,5 +374,6 @@ impl<B: Bus> Cpu<B> {
         if i == SS {
             self.stack = if s.big() { !0 } else { 0xFFFF };
         }
+        self.see_flat();
     }
 }
