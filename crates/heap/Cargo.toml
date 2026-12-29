@@ -1,0 +1,10 @@
+[package]
+name = "luneo-beam-heap"
+description = "Memory of the luneo-beam receiver's kernel: small blocks are found at once, however many there are"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+linked_list_allocator = { version = "0.10.6", default-features = false }
