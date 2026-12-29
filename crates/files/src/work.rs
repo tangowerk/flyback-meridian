@@ -4,7 +4,7 @@ use crate::card::{BLOCK, Core, Next, Shape, damaged, pause};
 use crate::folder::{ENTRY, FILE, FOLDER, Folder, Item, LOCKED, Place, Survey, TWIN, entry};
 use crate::name::{self, New};
 use crate::{Device, Done, Error, Found, Request, Result, Run};
-use alloc::{collections::BTreeMap, rc::Rc, string::{String, ToString}, vec::Vec};
+use alloc::{collections::{BTreeMap, BTreeSet}, rc::Rc, string::{String, ToString}, vec::Vec};
 use luneo_beam_home::{Entry, Fault, Kind, Room, Zone};
 
 /// Files that are remembered: a guest's, and those of others beside it.
@@ -32,6 +32,26 @@ impl Open {
     }
 }
 
+/// The end of a file that grows, as long as only the memory knows of it. Its clusters are still free for everybody who reads the card: if the
+/// power goes the file is as long as it was, and nothing is lost but these last pieces.
+#[derive(Clone)]
+pub(crate) struct Tail {
+    path: String,
+    /// As it is in the folder, but for the size.
+    item: Item,
+    /// The last cluster that its chain has on the card.
+    last: u32,
+    /// Those behind it, in their order.
+    list: Vec<u32>,
+    /// The same, to be found quickly.
+    pub new: BTreeSet<u32>,
+    pub size: u32,
+}
+
+/// So many bytes or clusters of a tail at most.
+const LONGEST: usize = 8 << 20;
+const MOST: usize = 2048;
+
 fn found(item: Item, zone: Zone) -> Found {
     let folder = item.is_folder();
     let entry = Entry { name: item.name, kind: if folder { Kind::Folder } else { Kind::File }, size: if folder { 0 } else { item.size as u64 }, time: zone.utc(item.time), picture: None };
@@ -56,7 +76,11 @@ impl<D: Device> Core<D> {
         if !request.only_reads() {
             self.open.borrow_mut().retain(|o| !o.item.place.is_nowhere());
         }
+        if !self.leaves_tail(&request) {
+            self.settle(shape).await?;
+        }
         let done = match request {
+            Request::Settle => Done::Nothing,
             Request::List(path) => Done::List(self.list(shape, &path).await?),
             Request::Find(path) => match name::split(&path) {
                 None => Done::Found(Found { entry: Entry { name: "/".to_string(), kind: Kind::Folder, size: 0, time: 0, picture: None }, cluster: 0, stamp: 0 }),
@@ -105,6 +129,38 @@ impl<D: Device> Core<D> {
         Ok(done)
     }
 
+    /// Whether something can be done although the folder doesn't know yet how long a file is.
+    fn leaves_tail(&self, request: &Request) -> bool {
+        let tail = self.tail.borrow();
+        let Some(tail) = &*tail else { return true };
+        match request {
+            Request::Write(path, from, _) => *path == tail.path && *from == tail.size as u64,
+            // Another one, whose place is known.
+            Request::Read(path, ..) => *path != tail.path && self.open.borrow().iter().any(|o| o.path == *path),
+            Request::Contents(cluster, ..) => *cluster != tail.item.cluster,
+            _ => false,
+        }
+    }
+
+    /// Tells the folder of the tail, in the same order as if it had been written in one piece: the clusters are full and have their chain, then the
+    /// file has them, then it is longer.
+    async fn settle(&self, shape: &Shape) -> Result<(), D::Error> {
+        let Some(tail) = self.tail.borrow().clone() else { return Ok(()) };
+        if let Some(first) = tail.list.first() {
+            self.chain(shape, &tail.list).await?;
+            self.flush(shape).await?;
+            self.link(shape, tail.last, Some(*first)).await?;
+            self.flush(shape).await?;
+        }
+        self.change(tail.item.place, tail.item.flags, tail.item.cluster, tail.size).await?;
+        self.tail.take();
+        self.hurry.set(false);
+        self.done();
+        // That was it: what comes now hasn't begun yet.
+        self.committed.set(false);
+        Ok(())
+    }
+
     async fn folder(&self, shape: &Shape, path: &str) -> Result<Folder, D::Error> {
         let mut folder = Folder::root(shape);
         for part in name::parts(path) {
@@ -142,6 +198,12 @@ impl<D: Device> Core<D> {
         // Whoever gives up leaves nothing behind that may be wrong.
         if let Some(open) = self.open.borrow_mut().extract_if(.., |o| o.path == path).next() {
             return Ok(open);
+        }
+        // Its folder has an older length.
+        if let Some(tail) = self.tail.borrow().as_ref().filter(|t| t.path == path) {
+            let last = tail.list.last().copied().unwrap_or(tail.last);
+            let at = Some(((tail.size - 1) / shape.cluster_size() as u32, last));
+            return Ok(Open { at, ..Open::new(path, Item { size: tail.size, ..tail.item.clone() }) });
         }
         let (_, item) = self.item(shape, path).await?;
         if item.is_folder() { Err(Fault::IsAFolder.into()) } else { Ok(Open::new(path, item)) }
@@ -325,6 +387,7 @@ impl<D: Device> Core<D> {
             return Err(Fault::Other("a file has no gaps".to_string()).into());
         }
         let (size, each) = (self.fits(from + data.len() as u64)?, shape.cluster_size());
+        let lazy = self.is_lazy() && from == old && open.item.flags & TWIN == 0;
         // The cluster with the last byte that stays, those behind it (only while something is written again there are any), and new ones.
         let last = ((from - 1) / each as u64) as u32;
         let mut clusters = Vec::from([self.seek(shape, &mut open, last).await?]);
@@ -335,7 +398,7 @@ impl<D: Device> Core<D> {
         }
         let there = clusters.len();
         // Before anything is written: there may be no more.
-        clusters.extend(self.take(shape, count - there).await?);
+        clusters.extend(if lazy { self.find_free(shape, count - there).await? } else { self.take(shape, count - there).await? });
         // To the end of the block where it begins, to the end of that cluster, then whole ones.
         let (mut at, mut done) = (from as usize - last as usize * each, 0);
         let (place, begin) = (shape.block(clusters[0]), at % BLOCK);
@@ -354,6 +417,21 @@ impl<D: Device> Core<D> {
         }
         if done < data.len() {
             self.fill(shape, &clusters[1..], data, done).await?;
+        }
+        if lazy {
+            let new = &clusters[there..];
+            let much = {
+                let mut tail = self.tail.borrow_mut();
+                let tail = tail.get_or_insert_with(|| Tail { path: path.to_string(), item: open.item.clone(), last: clusters[0], list: Vec::new(), new: BTreeSet::new(), size });
+                tail.list.extend(new);
+                tail.new.extend(new);
+                tail.size = size;
+                tail.list.len() >= MOST || (size - tail.item.size) as usize >= LONGEST
+            };
+            open.item.size = size;
+            open.at = Some(((size - 1) / each as u32, clusters[count - 1]));
+            self.remember(open);
+            return if much || self.hurry.get() { self.settle(shape).await } else { Ok(()) };
         }
         if count > there {
             // The one before keeps its end until the new ones are all there.

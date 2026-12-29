@@ -52,6 +52,12 @@ pub trait Device: BlockDevice {
     /// or put blocks together; doesn't wait.
     fn barrier(&self) {}
 
+    /// Whether what is written is only sure to be on the medium when whoever wrote it has asked for that: then a file that grows gets its new
+    /// length now and then, and not with every piece. See `Files::settle`.
+    fn is_lazy(&self) -> bool {
+        false
+    }
+
     /// Reads blocks that follow each other, no more than `reads`. False: a device that needs a while doesn't have them yet; ask the same again.
     fn fetch(&self, blocks: &mut [Block], at: BlockIdx) -> core::result::Result<bool, Self::Error> {
         self.read(blocks, at).map(|()| true)
@@ -112,6 +118,7 @@ pub(crate) enum Request {
     /// True: counted, whatever is noted.
     Room(bool),
     Tidy,
+    Settle,
 }
 
 impl Request {
@@ -276,6 +283,31 @@ impl<D: Device + 'static> Files<D> {
     /// Notes on the card how much is free. Other systems want to know, but it can wait until nobody writes any more.
     pub fn tidy(&mut self) -> Answer<(), D::Error> {
         self.change(|r| *r == Request::Tidy, || Request::Tidy)
+    }
+
+    /// Whether a file has more than its folder knows: only on a lazy device.
+    pub fn is_behind(&self) -> bool {
+        self.core.is_behind()
+    }
+
+    /// How long that file is, for whoever wants to see whether it still grows.
+    pub fn behind(&self) -> Option<u32> {
+        self.core.behind()
+    }
+
+    /// Tells the folder of it. After that the device has everything, whether it has stored it or not.
+    pub fn settle(&mut self) -> Answer<(), D::Error> {
+        if self.is_behind() || self.is_settling() { self.change(|r| *r == Request::Settle, || Request::Settle) } else { Poll::Ready(Ok(())) }
+    }
+
+    /// `settle` is begun, or its answer waits to be fetched.
+    pub fn is_settling(&self) -> bool {
+        self.job.as_ref().is_some_and(|(r, _)| *r == Request::Settle)
+    }
+
+    /// The next piece of a file that grows tells its folder. For whoever has a clock: a file shouldn't be behind for long.
+    pub fn hurry(&self) {
+        self.core.hurry.set(self.is_behind());
     }
 
     /// `tidy` is begun and has no answer yet.

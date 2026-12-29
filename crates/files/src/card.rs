@@ -1,6 +1,6 @@
 //! Blocks and tables of the card.
 
-use crate::{Device, Error, Result, work::Open};
+use crate::{Device, Error, Result, work::{Open, Tail}};
 use alloc::{boxed::Box, collections::BTreeMap, rc::Rc, string::ToString, vec, vec::Vec};
 use core::cell::{Cell, RefCell};
 use core::task::Poll;
@@ -140,6 +140,10 @@ pub(crate) struct Core<D> {
     /// How many more are free than noted. The second one is that of the operation that is running.
     more: Cell<i64>,
     more_now: Cell<i64>,
+    /// What a file has got that its folder doesn't know yet.
+    pub tail: RefCell<Option<Tail>>,
+    /// It is to know soon.
+    pub hurry: Cell<bool>,
     /// The files used last, the last one at the end.
     pub open: RefCell<Vec<Open>>,
     /// As on the card: local.
@@ -161,7 +165,7 @@ impl<D: Device> Core<D> {
     pub fn new(device: D) -> Self {
         Self {
             device, shape: Cell::new(None), tables: RefCell::default(), next: Cell::new(2), counted: Cell::new((0, 0)), counted_now: Cell::new(0), noted: Cell::new(None), more: Cell::new(0), more_now: Cell::new(0),
-            open: RefCell::default(), time: Cell::new(0), zone: Cell::default(), committed: Cell::new(false), halfway: Cell::new(false),
+            tail: RefCell::default(), hurry: Cell::new(false), open: RefCell::default(), time: Cell::new(0), zone: Cell::default(), committed: Cell::new(false), halfway: Cell::new(false),
         }
     }
 
@@ -410,8 +414,17 @@ impl<D: Device> Core<D> {
 
     /// Free clusters, made into a chain in memory.
     pub async fn take(&self, shape: &Shape, count: usize) -> Result<Vec<u32>, D::Error> {
+        let found = self.find_free(shape, count).await?;
+        self.chain(shape, &found).await?;
+        Ok(found)
+    }
+
+    /// Free clusters that belong to nobody yet. They are free as long as nothing says otherwise: see `Tail`.
+    pub async fn find_free(&self, shape: &Shape, count: usize) -> Result<Vec<u32>, D::Error> {
+        let taken = |c: &u32| self.tail.borrow().as_ref().is_some_and(|t| t.new.contains(c));
+        let many = self.tail.borrow().as_ref().map_or(0, |t| t.new.len());
         // Then nobody has to look through the whole table.
-        if self.free_counted(shape).is_some_and(|free| (free as usize) < count) {
+        if self.free_counted(shape).is_some_and(|free| (free as usize) < count + many) {
             return Err(Fault::Full.into());
         }
         let mut found = Vec::new();
@@ -427,7 +440,7 @@ impl<D: Device> Core<D> {
                 let end = ((index + 1) * per).min(shape.clusters + 2).min(at + left);
                 left -= end - at;
                 let before = found.len();
-                found.extend((at..end).filter(|c| shape.is_free(data, *c)).take(count - before));
+                found.extend((at..end).filter(|c| shape.is_free(data, *c) && !taken(c)).take(count - before));
                 if found.len() > before {
                     self.keep(index, data);
                 }
@@ -441,14 +454,22 @@ impl<D: Device> Core<D> {
         if found.len() < count {
             return Err(Fault::Full.into());
         }
-        for (i, cluster) in found.iter().enumerate() {
-            self.set(shape, *cluster, found.get(i + 1).copied().unwrap_or(END)).await?;
-        }
         if let Some(last) = found.last() {
             self.next.set(if shape.contains(last + 1) { last + 1 } else { 2 });
         }
-        self.more_now.set(self.more_now.get() - count as i64);
         Ok(found)
+    }
+
+    /// Makes them a chain, only in memory.
+    pub async fn chain(&self, shape: &Shape, clusters: &[u32]) -> Result<(), D::Error> {
+        for (i, cluster) in clusters.iter().enumerate() {
+            self.set(shape, *cluster, clusters.get(i + 1).copied().unwrap_or(END)).await?;
+            if i % 512 == 511 {
+                pause().await;
+            }
+        }
+        self.more_now.set(self.more_now.get() - clusters.len() as i64);
+        Ok(())
     }
 
     /// Only in memory.
@@ -506,8 +527,21 @@ impl<D: Device> Core<D> {
         self.free_counted(shape).map(|free| (free, false)).or_else(|| Some((self.free()?.min(shape.clusters), true)))
     }
 
+    /// Whether a file has more than its folder knows.
+    pub fn is_behind(&self) -> bool {
+        self.tail.borrow().is_some()
+    }
+
+    pub fn behind(&self) -> Option<u32> {
+        self.tail.borrow().as_ref().map(|t| t.size)
+    }
+
+    pub fn is_lazy(&self) -> bool {
+        self.device.is_lazy()
+    }
+
     pub fn is_untidy(&self) -> bool {
-        self.shape.get().is_some_and(|s| s.info.is_some()) && self.free() != self.noted.get()
+        self.is_behind() || self.shape.get().is_some_and(|s| s.info.is_some()) && self.free() != self.noted.get()
     }
 
     /// Free clusters, as far as anybody knows.
