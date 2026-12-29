@@ -480,13 +480,14 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             Ok(say(said))
         }
         "touch" => {
-            args.options("c")?;
+            // -c: none is made, and there is no other use of it here.
+            let makes = args.options("c")?.is_empty();
             if args.words.is_empty() {
                 return Err(format!("touch: which file? {}", args.usage()));
             }
             for w in &args.words {
                 let whole = ctx.whole(&w.text);
-                if ctx.look(&whole).await?.is_none() {
+                if makes && ctx.look(&whole).await?.is_none() {
                     ctx.write(&whole, 0, Vec::new()).await?;
                 }
             }
