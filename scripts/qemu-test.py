@@ -6,6 +6,7 @@ Arguments: names of single tests, e.g. pictures modes. The picture is kept in ta
 import collections
 import contextlib
 import concurrent.futures
+import contextlib
 import fcntl
 import functools
 import getpass
@@ -17,6 +18,7 @@ import pathlib
 import random
 import re
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -44,6 +46,10 @@ def build(name, features=""):
 
 # Where the shell of a receiver answers, by its port for pictures.
 ssh_ports = {}
+
+
+class QemuCrashed(Exception):
+    """QEMU itself, with a segmentation fault: a screenshot that meets a change of the mode can do that (framebuffer_update_display). No fault of the kernel."""
 
 
 def run(name, kernel, until, after=None, extra=(), network=True):
@@ -75,12 +81,20 @@ def run(name, kernel, until, after=None, extra=(), network=True):
             wait.log = lambda: log.decode(errors="replace")
             if wait(until) and after:
                 after(qmp_path, wait, port)
+        except (ConnectionError, json.JSONDecodeError):
+            # It may be about to end by itself; a memory dump takes a while.
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                qemu.wait(20)
+            raise
         finally:
+            ended = qemu.poll()
             qemu.kill()
             qemu.wait()
             reader.join()
             text = log.decode(errors="replace").replace("\r", "")
             print(f"--- {name}\n{text.strip()}")
+            if ended == -signal.SIGSEGV:
+                raise QemuCrashed(name)
     if until not in text:
         raise AssertionError(f"FAILED {name}: no {until!r} within {TIMEOUT} s")
     return text
@@ -3068,6 +3082,16 @@ def test_home():
 
 TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_net, test_call, test_systems, test_grow, test_harddisk, test_viewer, test_ringlet, test_player, test_apps, test_game_modes, test_crashes, test_open, test_shell, test_ssh, test_mcp, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
+
+def attempt(test):
+    """The whole test once more if QEMU has crashed, not the kernel; a second time counts."""
+    try:
+        test()
+    except QemuCrashed as e:
+        print(f"QEMU CRASHED in {e}, {test.__name__} begins anew", flush=True)
+        test()
+
+
 # QEMU's timing suffers when more of them run than there are processors, so other checkouts wait for their turn.
 turn = open(pathlib.Path(tempfile.gettempdir()) / f"luneo-beam-qemu-{os.getuid()}.lock", "w")
 try:
@@ -3077,7 +3101,7 @@ except BlockingIOError:
     fcntl.flock(turn, fcntl.LOCK_EX)
 
 with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(TESTS), os.process_cpu_count() or 1)) as pool:
-    tests = [pool.submit(test) for test in TESTS if not sys.argv[1:] or test.__name__.removeprefix("test_") in sys.argv[1:]]
+    tests = [pool.submit(attempt, test) for test in TESTS if not sys.argv[1:] or test.__name__.removeprefix("test_") in sys.argv[1:]]
 failed = [test.exception() for test in tests if test.exception()]
 del os.environ["LUNEO_BEAM_UPDATE_PUB"]
 subprocess.run([ROOT / "scripts/build.sh"], check=True, stdout=subprocess.DEVNULL)  # leave the normal kernel
