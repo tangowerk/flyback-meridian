@@ -19,7 +19,7 @@ and emulators, and nothing underneath. It is made for one person, one screen and
   menu shows them with a demo picture. The shaders are compiled on a PC (`tools/shaders`), the chip needs no driver but ours.
 - **Games on the SD card** in a list on the TV set, disks of one game together. A C64 (the core of [badline](https://github.com/tangowerk/badline)) plays them on the Pi
   itself, on a CRT at its own 50.12 Hz. No sound over HDMI yet.
-- **Apps of its own**: a music player (XM, MOD), a picture viewer that chooses the mode of the TV set for each picture, and Ringlet, a game made for the tube. Bare
+- **Apps of its own**: a music player (XM, MOD, SID), a picture viewer that chooses the mode of the TV set for each picture, and Ringlet, a game made for the tube. Bare
   metal, too.
 - **A game that crashes takes only itself along.** The shell says why, and everything else goes on.
 - **Updates over the network**, signed. A new kernel starts on trial; if it doesn't work, the old one comes back.
@@ -142,8 +142,10 @@ If `receive` says that the PC or this device needs an update, luneo and luneo-be
 
 They are open like games: Alt+Tab goes through all of them, the menu keeps their states, and one that is left goes on where it was.
 
-- **Music**: `run song.xm` or `run song.mod`; the other songs of the folder follow. Left and right change the song, up and down show the list, space pauses, Page up and Page down
+- **Music**: `run song.xm`, `run song.mod` or `run song.sid`; the other songs of the folder follow. Left and right change the song, up and down show the list, space pauses, Page up and Page down
   go back and forth in the song, Tab changes the view (waves, notes, names), 1 to 0 mute a channel, Escape ends it.
+  A SID file often has several tunes: left and right go through them first, and C changes the sound chip (as the file says, 6581, 8580). It doesn't say how long it is, so
+  each tune plays for three minutes or until it is silent (`option sid-minutes`).
 - **Pictures**: `run photo.jpg` (JPEG, PNG, GIF, BMP and the Amiga's IFF); the arrows go through the folder. Enter starts a slide show, up goes nearer, F changes how it fits, I tells the
   name and size. Each picture gets the mode that suits it: 240p for pixel art, all the lines there are for a photo.
 - **Ringlet**: `run ringlet`. Draw rings of light around the motes and darts, stay away from the thorns, never ring the violet squares. Eight directions and one button to dash; a remote's
