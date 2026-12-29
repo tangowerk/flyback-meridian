@@ -115,7 +115,7 @@ fn instruction(r: &mut Random, big: bool) -> Vec<u8> {
         o.extend(&n[..if size == 0 { 1 } else if long { 4 } else { 2 }]);
     };
     let reg = r.below(8);
-    match r.below(34) {
+    match r.below(48) {
         0..4 => {
             o.push((r.below(8) << 3 | r.below(2) << 1 | wide) as u8);
             operand(r, reg, big, &mut o);
@@ -226,6 +226,88 @@ fn instruction(r: &mut Random, big: bool) -> Vec<u8> {
         }
         // Over some bytes, whatever they are.
         32 => o.extend([(0x70 | r.below(16)) as u8, r.below(12) as u8]),
+        // PUSH and POP in memory.
+        33 | 34 => {
+            let size = o.clone();
+            for (code, reg) in [(0xFF, 6), (0x8F, 0)] {
+                o.push(code);
+                operand(r, reg, big, &mut o);
+                if code == 0xFF {
+                    o.extend(&size);
+                }
+            }
+        }
+        // From a segment register, and back to one: ES, DS, FS, GS.
+        35 | 36 => {
+            let size = o.clone();
+            let from = [0x06, 0x0E, 0x16, 0x1E, 0xA0, 0xA8][r.below(6) as usize];
+            let to = [0x07, 0x1F, 0xA1, 0xA9][r.below(4) as usize];
+            if from >= 0xA0 {
+                o.push(0x0F);
+            }
+            o.push(from);
+            o.extend(size);
+            if to >= 0xA0 {
+                o.push(0x0F);
+            }
+            o.push(to);
+        }
+        37 => {
+            o.push(0x8C);
+            let what = r.below(6);
+            operand(r, what, big, &mut o);
+        }
+        // To one: a small number, that later addresses stay in memory; and back again.
+        38 => {
+            let what = [0, 3, 4, 5][r.below(4) as usize];
+            o.clear();
+            if big {
+                o.push(0x66);
+            }
+            o.extend([0xB8 | reg as u8, if big { 0x10 } else { r.below(4) as u8 }, 0, 0x8E, (0xC0 | what << 3 | reg) as u8]);
+        }
+        39 => {
+            let code = [&[0xC4][..], &[0xC5], &[0x0F, 0xB4], &[0x0F, 0xB5]][r.below(4) as usize];
+            let mut rest = vec![0xC0];
+            while rest[0] >= 0xC0 {
+                rest.clear();
+                operand(r, reg, big, &mut rest);
+            }
+            o.extend(code);
+            o.extend(rest);
+        }
+        // ENTER and LEAVE.
+        40 => {
+            let size = o.clone();
+            o.extend([0xC8, r.below(32) as u8, 0, (r.below(8) == 0) as u8]);
+            o.extend(size);
+            o.push(0xC9);
+        }
+        41 => o.extend([[0xE2, 0xE3, 0xE1][r.below(3) as usize], r.below(12) as u8]),
+        // MOV CL, and something by CL.
+        42 => {
+            o.splice(0..0, [0xB1, r.below(40) as u8]);
+            o.push(0xD2 | wide as u8);
+            operand(r, reg, big, &mut o);
+        }
+        // Strings, once or a few times, with addresses in the data.
+        43..46 => {
+            o.clear();
+            for index in [0xBE, 0xBF] {
+                let at = (0x8000 + r.below(64) + if r.below(12) == 0 { 0x2000 - 32 } else { 0 }).to_le_bytes();
+                o.push(index);
+                o.extend(&at[..if big { 4 } else { 2 }]);
+            }
+            if other {
+                o.push(0x66);
+            }
+            if r.below(4) == 0 {
+                o.splice(0..0, [0xB9, 5, 0, 0, 0].into_iter().take(if big { 5 } else { 3 }));
+                o.push(0xF3);
+            }
+            o.push([0xA4, 0xAA, 0xAC, 0xA6, 0xAE][r.below(5) as usize] | wide as u8);
+        }
+        46 => o.push([0xFC, 0xFD, 0xFA, 0xD7, 0xEC][r.below(5) as usize]),
         // Keeps the registers for addresses small: AND EBX,3Fh or AND ESI,3Fh.
         _ => {
             o.clear();

@@ -8,10 +8,11 @@ use core::mem::{offset_of, size_of};
 
 use luneo_beam_jit::{Asm, Cond, Label, Reg, Shift, Size::*, ZR};
 
-use crate::blocks::{Blocks, Op};
-use crate::flags::Flags;
-use crate::memory::{Entry, WRITE};
-use crate::segments::{CS, SS, Segment};
+use crate::blocks::{Blocks, Op, Run};
+use crate::flags::{DF, Flags, IF};
+use crate::memory::{self, Entry, WRITE};
+use crate::segments::{CS, ES, SS, Segment};
+use crate::strings::{LODS, MOVS, ONCE, STOS};
 use crate::{Bus, Cpu, native};
 
 /// How code comes back; see `native.rs`.
@@ -41,6 +42,10 @@ const FR: Reg = Reg(15);
 /// An offset in a segment; what is loaded and stored. Everything else up to 12, 16 and 17 is free at any time.
 const AT: Reg = Reg(0);
 const VALUE: Reg = Reg(10);
+
+macro_rules! field {
+    ($($f:tt)*) => { offset_of!(Cpu<B>, $($f)*) };
+}
 
 const fn guest(n: u8) -> Reg {
     Reg(19 + (n & 7))
@@ -105,6 +110,25 @@ enum What {
     Widen,
     WidenTwice,
     SetIf(u8),
+    /// By CL.
+    ShiftBy(u8),
+    /// ROL, ROR, RCL, RCR (0 to 3) by one.
+    Turn(u8),
+    /// AL, AX times the operand; signed.
+    MulSmall(bool),
+    PushMem,
+    PopMem,
+    PushSeg,
+    PopSeg,
+    /// From and to a segment register.
+    MovRmSeg,
+    MovSegRm,
+    LoadPointer,
+    Enter,
+    Leave,
+    Xlat,
+    /// Of the carry: 0, 1, the other one (2). Of the direction: 3 up, 4 down.
+    Flag(u8),
     Nop,
     JumpIf(u8),
     Jump,
@@ -112,12 +136,21 @@ enum What {
     Call,
     CallRm,
     Ret,
+    /// LOOP; JCXZ.
+    Loop(bool),
+    Cli,
+    /// One MOVS, STOS or LODS.
+    Once(u8),
     /// Of a block without a jump.
     End,
     /// Its function does it.
     Other,
 }
 use What::*;
+
+/// Bits of `Flags::kept`.
+const DIRECTION: u8 = DF.trailing_zeros() as u8;
+const INTERRUPTS: u8 = IF.trailing_zeros() as u8;
 
 /// Of `Op::code`: what `decode` saw. 0: nothing that is known here.
 pub(crate) const fn code(b: u8, two: bool, long: bool, memory: bool) -> u16 {
@@ -146,6 +179,9 @@ fn look<B: Bus>(o: &Op<B>) -> Insn {
     if two {
         return match b {
             0x80..=0x8F => of(JumpIf(b & 15), z, false),
+            0xA0 | 0xA8 if z == 1 => of(PushSeg, z, false),
+            0xA1 | 0xA9 => of(PopSeg, z, false),
+            0xB4 | 0xB5 => of(LoadPointer, z, true),
             0x90..=0x9F => of(SetIf(b & 15), 0, m),
             0xA4 | 0xAC if !m && z == 2 && !o.loose.get() && o.imm.get() & 31 != 0 => of(ShiftDouble(b == 0xA4), 2, false),
             0xAF => of(ImulReg, z, m),
@@ -154,7 +190,11 @@ fn look<B: Bus>(o: &Op<B>) -> Insn {
             _ => of(Other, z, m),
         };
     }
+    let fixed = |least: u32| !o.loose.get() && o.imm.get() & 31 >= least;
     match b {
+        0x06 | 0x0E | 0x16 | 0x1E if z == 1 => of(PushSeg, z, false),
+        0x07 | 0x1F => of(PopSeg, z, false),
+        0x06 | 0x0E | 0x16 | 0x1E | 0x17 | 0x27 | 0x2F | 0x37 | 0x3F => of(Other, z, false),
         0x00..=0x3F if b & 7 < 2 => of(AluRmReg(b >> 3), s, m),
         0x00..=0x3F if b & 7 < 4 => of(AluRegRm(b >> 3), s, m),
         0x00..=0x3F if b & 7 < 6 => of(AluRmImm(b >> 3), s, false),
@@ -171,7 +211,10 @@ fn look<B: Bus>(o: &Op<B>) -> Insn {
         0x88 | 0x89 => of(MovRmReg, s, m),
         0x8A | 0x8B => of(MovRegRm, s, m),
         0x8D => of(Lea, z, true),
+        0x8C => of(MovRmSeg, z, m),
+        0x8E if o.reg != SS as u8 => of(MovSegRm, 1, m),
         0x8F if !m => of(Pop, z, false),
+        0x8F if o.base != 4 => of(PopMem, z, true),
         0x90 => of(Nop, z, false),
         0x91..=0x97 => of(XchgReg, z, false),
         0x98 => of(Widen, z, false),
@@ -181,7 +224,19 @@ fn look<B: Bus>(o: &Op<B>) -> Insn {
         0xA8 | 0xA9 => of(TestImm, s, false),
         0xB0..=0xB7 => of(MovImm, 0, false),
         0xB8..=0xBF => of(MovImm, z, false),
-        0xC0 | 0xC1 | 0xD0 | 0xD1 if matches!(o.reg, 4 | 5 | 7) && o.imm.get() & 31 != 0 && !m && !o.loose.get() => of(Shift(o.reg), s, false),
+        0xA4 | 0xA5 | 0xAA..=0xAD if o.x == ONCE => of(Once(match b & 0xFE { 0xA4 => MOVS, 0xAA => STOS, _ => LODS }), s, false),
+        0xC0 | 0xC1 | 0xD0 | 0xD1 if matches!(o.reg, 4 | 5 | 7) && fixed(1) => of(Shift(o.reg), s, m),
+        0xC0 | 0xC1 | 0xD0 | 0xD1 if o.reg < 4 && fixed(1) && o.imm.get() & 31 == 1 => of(Turn(o.reg), s, m),
+        0xD2 | 0xD3 if matches!(o.reg, 4 | 5 | 7) && !m => of(ShiftBy(o.reg), s, false),
+        0xC4 | 0xC5 => of(LoadPointer, z, true),
+        0xC8 if !o.loose.get() && o.imm.get() >> 16 & 31 == 0 => of(Enter, z, false),
+        0xC9 => of(Leave, z, false),
+        0xD7 => of(Xlat, 0, true),
+        0xE2 | 0xE3 => of(Loop(b == 0xE3), z, false),
+        0xF8 | 0xF9 => of(Flag(b & 1), z, false),
+        0xF5 => of(Flag(2), z, false),
+        0xFC | 0xFD => of(Flag(3 + (b & 1)), z, false),
+        0xFA => of(Cli, z, false),
         0xC2 | 0xC3 => of(Ret, z, false),
         0xC6 | 0xC7 => of(MovImm, s, m),
         0xE8 => of(Call, z, false),
@@ -191,6 +246,7 @@ fn look<B: Bus>(o: &Op<B>) -> Insn {
             2 => of(Not, s, m),
             3 => of(Neg, s, m),
             4 | 5 if s == 2 => of(Mul(o.reg == 5), 2, m),
+            4 | 5 => of(MulSmall(o.reg == 5), s, m),
             _ => of(Other, s, m),
         },
         0xFE | 0xFF => match o.reg {
@@ -198,7 +254,7 @@ fn look<B: Bus>(o: &Op<B>) -> Insn {
             1 => of(Dec, s, m),
             2 if b == 0xFF => of(CallRm, z, m),
             4 if b == 0xFF => of(JumpRm, z, m),
-            6 if b == 0xFF && !m => of(Push, z, false),
+            6 if b == 0xFF && m => of(PushMem, z, true),
             _ => of(Other, s, m),
         },
         _ => of(Other, z, m),
@@ -208,16 +264,17 @@ fn look<B: Bus>(o: &Op<B>) -> Insn {
 impl Insn {
     /// Somebody else than the code may see the flags as they are before it, or it needs them.
     fn needs_flags(&self) -> bool {
-        self.memory && self.what != Lea || matches!(self.what, AluRmReg(2 | 3) | AluRegRm(2 | 3) | AluRmImm(2 | 3) | Inc | Dec | Push | PushImm | Pop | SetIf(_) | JumpIf(_) | Jump | JumpRm | Call | CallRm | Ret | End | Other)
+        self.memory && self.what != Lea || matches!(self.what, AluRmReg(2 | 3) | AluRegRm(2 | 3) | AluRmImm(2 | 3) | Inc | Dec | Push | PushImm | Pop | SetIf(_) | JumpIf(_) | Jump | JumpRm | Call | CallRm | Ret | End | Other
+            | ShiftBy(_) | Turn(_) | PushSeg | PopSeg | MovRmSeg | MovSegRm | Enter | Leave | Flag(_) | Loop(_) | Cli | Once(_))
     }
 
     /// All of them are others after it.
     fn sets_flags(&self) -> bool {
-        matches!(self.what, AluRmReg(_) | AluRegRm(_) | AluRmImm(_) | TestReg | TestImm | Neg | Shift(_) | ShiftDouble(_) | ImulReg | ImulImm | Mul(_))
+        matches!(self.what, AluRmReg(_) | AluRegRm(_) | AluRmImm(_) | TestReg | TestImm | Neg | Shift(_) | ShiftDouble(_) | ImulReg | ImulImm | Mul(_) | MulSmall(_))
     }
 
     fn ends(&self) -> bool {
-        matches!(self.what, JumpIf(_) | Jump | JumpRm | Call | CallRm | Ret | End)
+        matches!(self.what, JumpIf(_) | Jump | JumpRm | Call | CallRm | Ret | End | Loop(_) | Cli | Once(_))
     }
 }
 
@@ -230,6 +287,15 @@ struct Cold {
     /// Its size, and more by what it is.
     size: u8,
     job: Job,
+}
+
+/// A place to write to that the table doesn't have: perhaps it is in a page with code, but beside it.
+struct Seek {
+    from: Label,
+    found: Label,
+    other: Label,
+    seg: u8,
+    size: u8,
 }
 
 #[derive(Clone, Copy)]
@@ -252,22 +318,40 @@ pub(crate) struct Made {
     pub chained: usize,
 }
 
+/// Addresses of what all code has in common.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Places {
+    /// The way in; the way out; what is there instead of a block whose code is gone; [`Seek`]'s part.
+    pub enter: usize,
+    pub out: usize,
+    pub gone: usize,
+    pub beside: usize,
+    /// A [`WAY`] for each number of [`JUMPS`]: for jumps that don't always go to the same place.
+    pub jumps: usize,
+    /// Only for this block: a [`WAY`] for each of two ways out.
+    pub exits: usize,
+}
+
+/// A power of 2.
+pub(crate) const JUMPS: usize = 1 << 11;
+
+/// An instruction that its function does, and one that does nothing: what `native::whole` calls.
+pub(crate) type Pair<B> = [Op<B>; 2];
+
 pub(crate) struct Translator {
     a: Asm,
     state: State,
     cold: Vec<Cold>,
+    seeks: Vec<Seek>,
     /// Where the next way out has its [`WAY`].
     exits: usize,
+    at: Places,
 }
 
 impl Default for Translator {
     fn default() -> Self {
-        Self { a: Asm::default(), state: State::Memory, cold: Vec::new(), exits: 0 }
+        Self { a: Asm::default(), state: State::Memory, cold: Vec::new(), seeks: Vec::new(), exits: 0, at: Places::default() }
     }
-}
-
-macro_rules! field {
-    ($($f:tt)*) => { offset_of!(Cpu<B>, $($f)*) };
 }
 
 const RESULT: usize = offset_of!(Flags, result);
@@ -275,9 +359,8 @@ const CARRY: usize = offset_of!(Flags, carry);
 const OVERFLOW: usize = offset_of!(Flags, overflow);
 const ADJUST: usize = offset_of!(Flags, adjust);
 
-/// Everything that code of all blocks has in common, as places in it: the way in; the way out; and what is there instead of a block whose code
-/// is gone.
-pub(crate) fn frame<B: Bus>(a: &mut Asm) -> [usize; 3] {
+/// Everything that code of all blocks has in common, as places in it: the first four of [`Places`]. `code`: the bits of `Blocks::code`.
+pub(crate) fn frame<B: Bus>(a: &mut Asm, code: usize) -> [usize; 4] {
     a.clear();
     a.sub_num(X, ZR, ZR, FRAME);
     let saved = |i: u8| (Reg(19 + 2 * i), Reg(20 + 2 * i), 16 * i as isize);
@@ -300,7 +383,51 @@ pub(crate) fn frame<B: Bus>(a: &mut Asm) -> [usize; 3] {
     }
     a.add_num(X, ZR, ZR, FRAME);
     a.ret();
-    [0, out, gone]
+    let beside = a.len();
+    beside_code::<B>(a, code);
+    [0, out, gone, beside]
+}
+
+/// Register 12: a segment; AT: an offset in it; 11: how many bytes, 17: the same as bits. Register 9 is 0 afterwards if they can simply be
+/// written and nothing was decoded from them, and register 1 is their place. Changes 1 to 5, 9 and 16.
+fn beside_code<B: Bus>(a: &mut Asm, code: usize) {
+    let x = |n| Reg(n);
+    let no = a.label();
+    a.ldr(2, x(2), x(12), offset_of!(Segment, writable));
+    a.ldr(2, x(3), x(12), offset_of!(Segment, base));
+    a.cmp(W, AT, x(2));
+    a.b_if(Cond::Hs, no);
+    a.add(W, x(1), AT, x(3));
+    // `PLAIN + user / 2` of the table.
+    a.ldr(3, x(4), CPU, field!(user));
+    a.mov_num(X, x(5), (field!(tlb) + memory::PLAIN * size_of::<Entry>()) as u64);
+    a.add(X, x(5), x(5), CPU);
+    a.add_by(X, x(5), x(5), x(4), Shift::Lsl(2));
+    a.ubfx(W, x(3), x(1), 12, 8);
+    a.add_by(X, x(5), x(5), x(3), Shift::Lsl(3));
+    a.ldr(3, x(4), x(5), 0);
+    a.add(W, x(5), x(1), x(11));
+    a.sub_num(W, x(5), x(5), 1);
+    a.and_ones(x(5), x(5), 12, 20);
+    a.cmp(W, x(5), x(4));
+    a.b_if(Cond::Ne, no);
+    a.add_by(X, x(1), x(1), x(4), Shift::Lsr(32));
+    a.mov(W, x(1), x(1));
+    // All in one word of 64 bits.
+    a.and_ones(x(2), x(1), 0, 6);
+    a.add(W, x(2), x(2), x(11));
+    a.cmp_num(W, x(2), 64);
+    a.b_if(Cond::Hi, no);
+    a.mov_num(X, x(3), code as u64);
+    a.lsr_num(W, x(2), x(1), 6);
+    a.lsl_num(W, x(2), x(2), 3);
+    a.ldr_at(3, x(3), x(3), x(2));
+    a.lsr(X, x(3), x(3), x(1));
+    a.and(X, x(9), x(3), x(17));
+    a.ret();
+    a.place(no);
+    a.mov_num(W, x(9), 1);
+    a.ret();
 }
 
 fn registers<B: Bus>(a: &mut Asm, load: bool) {
@@ -319,11 +446,13 @@ impl Translator {
         &mut self.a
     }
 
-    /// `ops`: with the one behind the last. `at`: where it will be; `out`: where the common way out is; `data`: a [`WAY`] for each of two ways out.
-    pub fn block<B: Bus>(&mut self, ops: &[Op<B>], number: u32, at: usize, out: usize, data: usize) -> Made {
+    /// `ops`: with the one behind the last. `plain`: what the first one's function is. `at`: where it will be.
+    pub fn block<B: Bus>(&mut self, ops: &[Op<B>], plain: Run<B>, pairs: &mut Vec<Pair<B>>, number: u32, at: usize, places: Places) -> Made {
         self.a.clear();
         self.cold.clear();
-        self.exits = data;
+        self.seeks.clear();
+        self.exits = places.exits;
+        self.at = places;
         self.state = State::Memory;
         let insns: Vec<Insn> = ops.iter().map(look).collect();
         let count = insns.iter().zip(ops).position(|(i, o)| i.ends() || o.ends).unwrap_or(ops.len() - 1);
@@ -342,7 +471,7 @@ impl Translator {
                 break;
             }
         }
-        self.cold_ones(ops, at, out);
+        self.cold_ones(ops, plain, pairs, at);
         Made { entry, chained }
     }
 
@@ -455,6 +584,12 @@ impl Translator {
         let s = field!(seg) + (seg & 7) as usize * size_of::<Segment>();
         let (place, x) = (Reg(1), |n| Reg(n));
         let end = if write { offset_of!(Segment, writable) } else { offset_of!(Segment, readable) };
+        let mut cold = cold;
+        let found = write.then(|| {
+            let (from, found) = (self.a.label(), self.a.label());
+            self.seeks.push(Seek { from, found, other: core::mem::replace(&mut cold, from), seg, size });
+            found
+        });
         self.a.ldr(2, x(2), CPU, s + end);
         self.a.ldr(2, x(3), CPU, s + offset_of!(Segment, base));
         self.a.cmp(W, at, x(2));
@@ -473,6 +608,41 @@ impl Translator {
         self.a.cmp(W, x(5), x(4));
         self.a.b_if(Cond::Ne, cold);
         self.a.add_by(X, place, place, x(4), Shift::Lsr(32));
+        if let Some(found) = found {
+            self.a.place(found);
+        }
+    }
+
+    /// Into VALUE, or to the label.
+    fn load_or<B: Bus>(&mut self, seg: u8, at: Reg, size: u8, cold: Label) {
+        if at != AT {
+            self.a.mov(W, AT, at);
+        }
+        self.find::<B>(seg, AT, size, false, cold);
+        self.a.ldr_at(size, VALUE, MEM, Reg(1));
+    }
+
+    /// The place of a segment register's field.
+    fn segment<B: Bus>(n: usize, f: usize) -> usize {
+        field!(seg) + (n & 7) * size_of::<Segment>() + f
+    }
+
+    /// To the label unless loading this segment register only changes its selector and its base, as it does in real mode.
+    fn is_real<B: Bus>(&mut self, n: usize, cold: Label) {
+        self.a.ldr(2, Reg(1), CPU, field!(cr0));
+        self.a.tbnz(Reg(1), 0, cold);
+        self.a.ldr(1, Reg(1), CPU, Self::segment::<B>(n, offset_of!(Segment, access)));
+        // Whether it is one of 32 bits makes no difference.
+        self.a.bfi(W, Reg(1), ZR, 14, 1);
+        self.a.cmp_num(W, Reg(1), 0x93);
+        self.a.b_if(Cond::Ne, cold);
+    }
+
+    /// `selector`: 16 bits.
+    fn set_segment<B: Bus>(&mut self, n: usize, selector: Reg) {
+        self.a.str(1, selector, CPU, Self::segment::<B>(n, offset_of!(Segment, selector)));
+        self.a.lsl_num(W, Reg(1), selector, 4);
+        self.a.str(2, Reg(1), CPU, Self::segment::<B>(n, offset_of!(Segment, base)));
     }
 
     fn cold(&mut self, op: usize, size: u8, job: Job) -> (Label, Label) {
@@ -857,6 +1027,12 @@ impl Translator {
         if size == 2 { V::Guest(n) } else { V::Temp(self.reg(n, size, free)) }
     }
 
+    /// To the first label if its function has to do it after all, which comes back at the second one. The flags are in `Cpu::flags` in both.
+    fn whole<B: Bus>(&mut self, k: usize, size: u8) -> (Label, Label) {
+        self.settle::<B>();
+        self.cold(k, size, Job::Whole)
+    }
+
     /// Something that becomes something else, in a register or in memory. `f` gets the old value and leaves the new one in the register, or in VALUE.
     fn modify<B: Bus>(&mut self, o: &Op<B>, k: usize, i: &Insn, f: impl FnOnce(&mut Self, V, Option<u8>)) {
         if !i.memory {
@@ -1008,7 +1184,273 @@ impl Translator {
                 self.set_reg(o.rm, size, VALUE);
             }
             Neg => self.modify(o, k, i, |t, a, to| t.alu::<B>(5, size, V::Num(0), a, to, needed)),
-            Shift(op) => self.shift::<B>(o, op, size, needed),
+            Shift(op) if i.memory => self.modify(o, k, i, |t, a, _| {
+                let a = t.in_reg(a, FA);
+                t.shift::<B>(o, op, size, a, needed);
+                t.a.mov(W, VALUE, Reg(8));
+            }),
+            Shift(op) => {
+                let a = self.reg(o.rm, size, FA);
+                self.shift::<B>(o, op, size, a, needed);
+                self.set_reg(o.rm, size, Reg(8));
+            }
+            ShiftBy(op) => self.shift_by::<B>(o, op, size),
+            Turn(op) => {
+                self.settle::<B>();
+                self.modify(o, k, i, |t, a, to| {
+                    let a = t.in_reg(a, FA);
+                    t.turn::<B>(op, size, a);
+                    match to {
+                        Some(n) => t.set_reg(n, size, Reg(8)),
+                        None => t.a.mov(W, VALUE, Reg(8)),
+                    }
+                });
+            }
+            MulSmall(signed) => {
+                let a = self.read(o, k, i, size, VALUE);
+                if signed {
+                    self.a.sbfx(X, Reg(6), a, 0, bits(size));
+                    self.a.sbfx(X, Reg(7), guest(0), 0, bits(size));
+                } else {
+                    self.a.ubfx(X, Reg(6), a, 0, bits(size));
+                    self.a.ubfx(X, Reg(7), guest(0), 0, bits(size));
+                }
+                self.a.mul(X, Reg(8), Reg(6), Reg(7));
+                self.state = State::Dead;
+                if needed && signed {
+                    self.product::<B>(size);
+                } else if needed {
+                    self.a.lsr_num(W, Reg(6), Reg(8), bits(size));
+                    self.a.cmp_num(W, Reg(6), 0);
+                    self.a.cset(Reg(6), Cond::Ne);
+                    self.a.lsl_num(W, Reg(7), Reg(6), 31);
+                    let r = self.with_sign(Reg(8), size, Reg(11));
+                    self.set_all::<B>(r, Reg(6), Reg(7));
+                }
+                self.set_reg(0, 1, Reg(8));
+                if size == 1 {
+                    self.a.lsr_num(X, Reg(8), Reg(8), 16);
+                    self.set_reg(2, 1, Reg(8));
+                }
+            }
+            PushMem => {
+                self.read(o, k, i, size, VALUE);
+                self.top::<B>(1 << size);
+                self.store::<B>(k, SS as u8, AT, size, true);
+                self.set_sp::<B>(AT);
+            }
+            PopMem => {
+                let (cold, back) = self.whole::<B>(k, size);
+                self.top::<B>(0);
+                self.load_or::<B>(SS as u8, AT, size, cold);
+                let at = self.address(o);
+                if at != AT {
+                    self.a.mov(W, AT, at);
+                }
+                self.find::<B>(o.seg, AT, size, true, cold);
+                self.a.str_at(size, VALUE, MEM, Reg(1));
+                self.a.add_num(W, Reg(9), guest(4), 1 << size);
+                self.set_sp::<B>(Reg(9));
+                self.a.place(back);
+            }
+            PushSeg => {
+                let (cold, back) = self.whole::<B>(k, size);
+                self.top::<B>(1 << size);
+                self.find::<B>(SS as u8, AT, size, true, cold);
+                self.a.ldr(1, VALUE, CPU, Self::segment::<B>(o.reg as usize, offset_of!(Segment, selector)));
+                self.a.str_at(size, VALUE, MEM, Reg(1));
+                self.set_sp::<B>(AT);
+                self.a.place(back);
+            }
+            PopSeg => {
+                let (cold, back) = self.whole::<B>(k, size);
+                self.is_real::<B>(o.reg as usize, cold);
+                self.top::<B>(0);
+                self.load_or::<B>(SS as u8, AT, 1, cold);
+                self.set_segment::<B>(o.reg as usize, VALUE);
+                self.a.add_num(W, Reg(9), guest(4), 1 << size);
+                self.set_sp::<B>(Reg(9));
+                self.a.place(back);
+            }
+            MovRmSeg => {
+                self.settle::<B>();
+                let from = Self::segment::<B>(o.reg as usize, offset_of!(Segment, selector));
+                if i.memory {
+                    let at = self.address(o);
+                    self.a.ldr(1, VALUE, CPU, from);
+                    self.store::<B>(k, o.seg, at, 1, false);
+                } else {
+                    self.a.ldr(1, VALUE, CPU, from);
+                    self.set_reg(o.rm, size, VALUE);
+                }
+            }
+            MovSegRm => {
+                let (cold, back) = self.whole::<B>(k, size);
+                self.is_real::<B>(o.reg as usize, cold);
+                if i.memory {
+                    let at = self.address(o);
+                    self.load_or::<B>(o.seg, at, 1, cold);
+                } else {
+                    self.reg(o.rm, 1, VALUE);
+                }
+                self.set_segment::<B>(o.reg as usize, VALUE);
+                self.a.place(back);
+            }
+            LoadPointer => {
+                let (cold, back) = self.whole::<B>(k, size);
+                if o.x == SS as u8 {
+                    self.a.b(cold);
+                } else {
+                    self.is_real::<B>(o.x as usize, cold);
+                    let at = self.address(o);
+                    self.load_or::<B>(o.seg, at, size, cold);
+                    self.a.mov(W, Reg(6), VALUE);
+                    self.a.add_num(W, AT, AT, 1 << size);
+                    if o.short != 0 {
+                        self.a.and_ones(AT, AT, 0, 16);
+                    }
+                    self.load_or::<B>(o.seg, AT, 1, cold);
+                    self.set_segment::<B>(o.x as usize, VALUE);
+                    self.set_reg(o.reg, size, Reg(6));
+                }
+                self.a.place(back);
+            }
+            Enter => {
+                let (cold, back) = self.whole::<B>(k, size);
+                let room = o.imm.get() & 0xFFFF;
+                // The new top has to be there, too.
+                self.top::<B>((1 << size) + room);
+                self.find::<B>(SS as u8, AT, size, true, cold);
+                self.top::<B>(1 << size);
+                self.find::<B>(SS as u8, AT, size, true, cold);
+                self.a.str_at(size, guest(5), MEM, Reg(1));
+                self.a.add_any(Reg(6), AT, room.wrapping_neg(), Reg(9));
+                self.set_sp::<B>(Reg(6));
+                if size == 2 {
+                    self.a.bic(W, Reg(8), guest(4), Reg(11));
+                    self.a.orr(W, guest(5), Reg(8), AT);
+                } else {
+                    self.set_reg(5, 1, AT);
+                }
+                self.a.place(back);
+            }
+            Leave => {
+                let (cold, back) = self.whole::<B>(k, size);
+                self.a.ldr(2, Reg(11), CPU, field!(stack));
+                self.a.and(W, AT, guest(5), Reg(11));
+                self.load_or::<B>(SS as u8, AT, size, cold);
+                self.a.add_num(W, Reg(9), guest(5), 1 << size);
+                self.set_sp::<B>(Reg(9));
+                self.set_reg(5, size, VALUE);
+                self.a.place(back);
+            }
+            Xlat => {
+                self.a.ubfx(W, AT, guest(0), 0, 8);
+                self.a.add(W, AT, AT, guest(3));
+                if o.short != 0 {
+                    self.a.and_ones(AT, AT, 0, 16);
+                }
+                self.load::<B>(k, o.seg, AT, 0);
+                self.set_reg(0, 0, VALUE);
+            }
+            Flag(what) => {
+                self.settle::<B>();
+                let place = field!(flags) + if what < 3 { CARRY } else { offset_of!(Flags, kept) };
+                if what != 0 {
+                    self.a.ldr(2, Reg(1), CPU, place);
+                }
+                let v = match what {
+                    0 => ZR,
+                    1 => {
+                        self.a.mov_num(W, Reg(1), 1);
+                        Reg(1)
+                    }
+                    2 => {
+                        self.a.eor_ones(Reg(1), Reg(1), 0, 1);
+                        Reg(1)
+                    }
+                    3 => {
+                        self.a.bfi(W, Reg(1), ZR, DIRECTION, 1);
+                        Reg(1)
+                    }
+                    _ => {
+                        self.a.orr_ones(Reg(1), Reg(1), DIRECTION, 1);
+                        Reg(1)
+                    }
+                };
+                self.a.str(2, v, CPU, place);
+            }
+            Loop(zero) => {
+                self.settle::<B>();
+                let n = Reg(6);
+                if zero { self.a.mov(W, n, guest(1)) } else { self.a.sub_num(W, n, guest(1), 1) }
+                if o.short != 0 {
+                    self.a.and_ones(n, n, 0, 16);
+                }
+                let taken = self.a.label();
+                if zero { self.a.cbz(W, n, taken) } else { self.a.cbnz(W, n, taken) }
+                let count = |t: &mut Self| {
+                    if !zero {
+                        t.set_reg(1, if o.short != 0 { 1 } else { 2 }, n);
+                    }
+                };
+                count(self);
+                self.eip::<B>(o, V::Num(0));
+                self.leave::<B>(false);
+                self.a.place(taken);
+                self.target(o, k, size);
+                count(self);
+                self.leave::<B>(false);
+                return false;
+            }
+            Cli => {
+                self.settle::<B>();
+                let (cold, _) = self.cold(k, size, Job::Fail);
+                self.a.ldr(2, Reg(1), CPU, field!(cr0));
+                self.a.tbnz(Reg(1), 0, cold);
+                let kept = field!(flags) + offset_of!(Flags, kept);
+                self.a.ldr(2, Reg(1), CPU, kept);
+                self.a.bfi(W, Reg(1), ZR, INTERRUPTS, 1);
+                self.a.str(2, Reg(1), CPU, kept);
+                self.eip::<B>(o, V::Num(0));
+                self.leave::<B>(false);
+                return false;
+            }
+            Once(what) => {
+                self.settle::<B>();
+                let at = |t: &mut Self, n: u8| if o.short != 0 { t.a.and_ones(AT, guest(n), 0, 16) } else { t.a.mov(W, AT, guest(n)) };
+                if what == STOS {
+                    let v = self.reg(0, size, VALUE);
+                    if v != VALUE {
+                        self.a.mov(W, VALUE, v);
+                    }
+                } else {
+                    at(self, 6);
+                    self.load::<B>(k, o.seg, AT, size);
+                }
+                if what != LODS {
+                    at(self, 7);
+                    self.store::<B>(k, ES as u8, AT, size, false);
+                }
+                // Up or down.
+                self.a.ldr(2, Reg(6), CPU, field!(flags) + offset_of!(Flags, kept));
+                self.a.ubfx(W, Reg(6), Reg(6), DIRECTION, 1);
+                self.a.lsl_num(W, Reg(6), Reg(6), size + 1);
+                self.a.mov_num(W, Reg(7), 1 << size);
+                self.a.sub(W, Reg(7), Reg(7), Reg(6));
+                for (n, moves) in [(6, what != STOS), (7, what != LODS)] {
+                    if moves {
+                        self.a.add(W, Reg(8), guest(n), Reg(7));
+                        self.set_reg(n, if o.short != 0 { 1 } else { 2 }, Reg(8));
+                    }
+                }
+                if what == LODS {
+                    self.set_reg(0, size, VALUE);
+                }
+                self.eip::<B>(o, V::Num(0));
+                self.leave::<B>(false);
+                return false;
+            }
             ShiftDouble(left) => self.shift_double::<B>(o, left, needed),
             ImulReg | ImulImm => {
                 let a = self.read(o, k, i, size, VALUE);
@@ -1107,7 +1549,7 @@ impl Translator {
                 let taken = self.a.label();
                 self.jump_when::<B>(state, c, taken);
                 self.eip::<B>(o, V::Num(0));
-                self.leave::<B>();
+                self.leave::<B>(false);
                 self.a.place(taken);
                 self.jump(o, k, size);
                 return false;
@@ -1120,7 +1562,7 @@ impl Translator {
             End => {
                 self.settle::<B>();
                 self.eip::<B>(o, V::Num(0));
-                self.leave::<B>();
+                self.leave::<B>(false);
                 return false;
             }
             JumpRm => {
@@ -1128,7 +1570,7 @@ impl Translator {
                 self.settle::<B>();
                 self.a.mov(W, AT, v);
                 self.in_bounds::<B>(k);
-                self.leave::<B>();
+                self.leave::<B>(true);
                 return false;
             }
             Call | CallRm => {
@@ -1156,7 +1598,7 @@ impl Translator {
                 self.state = State::Memory;
                 self.set_sp::<B>(AT);
                 self.a.mov(W, AT, FA);
-                self.leave::<B>();
+                self.leave::<B>(i.what == CallRm);
                 return false;
             }
             Ret => {
@@ -1175,7 +1617,7 @@ impl Translator {
                     }
                 }
                 self.set_sp::<B>(Reg(9));
-                self.leave::<B>();
+                self.leave::<B>(true);
                 return false;
             }
             Other => {
@@ -1185,7 +1627,7 @@ impl Translator {
                     self.a.b(cold);
                     return false;
                 }
-                let (cold, back) = self.cold(k, size, Job::Whole);
+                let (cold, back) = self.whole::<B>(k, size);
                 self.a.b(cold);
                 self.a.place(back);
             }
@@ -1207,13 +1649,18 @@ impl Translator {
     }
 
     fn jump<B: Bus>(&mut self, o: &Op<B>, k: usize, size: u8) {
+        self.target(o, k, size);
+        self.leave::<B>(false);
+    }
+
+    /// AT: where the jump goes.
+    fn target<B: Bus>(&mut self, o: &Op<B>, k: usize, size: u8) {
         let by = self.number(o, false, Reg(7));
         self.eip::<B>(o, by);
         if size != 2 {
             self.a.and_ones(AT, AT, 0, 16);
         }
         self.in_bounds::<B>(k);
-        self.leave::<B>();
     }
 
     /// AT is in the code's segment, or the interpreter does it.
@@ -1225,23 +1672,30 @@ impl Translator {
     }
 
     /// The block is over, and AT is the new EIP: to the code of the next one if it was here the last time and nobody has to look around, as
-    /// `Cpu::follow` does it.
-    fn leave<B: Bus>(&mut self) {
+    /// `Cpu::follow` does it. `far`: it isn't always the same one.
+    fn leave<B: Bus>(&mut self, far: bool) {
         let x = |n| Reg(n);
         let (cs, out) = (field!(seg) + CS * size_of::<Segment>(), self.a.label());
         self.a.str(2, AT, CPU, field!(eip));
-        self.a.mov_num(X, x(9), self.exits as u64);
-        self.exits += 8 * WAY;
+        self.a.ldr(2, x(4), CPU, cs + offset_of!(Segment, base));
+        self.a.add(W, x(4), x(4), AT);
+        if far {
+            self.a.eor_by(W, x(3), x(4), x(4), Shift::Lsr(11));
+            self.a.and_ones(x(3), x(3), 0, JUMPS.trailing_zeros() as u8);
+            self.a.mov_num(X, x(9), self.at.jumps as u64);
+            self.a.add_by(X, x(9), x(9), x(3), Shift::Lsl(4));
+        } else {
+            self.a.mov_num(X, x(9), self.exits as u64);
+            self.exits += 8 * WAY;
+        }
         self.a.ldr(3, x(1), CPU, field!(chain));
         self.a.ldr(3, x(2), CPU, field!(count));
         self.a.cmp(X, x(2), x(1));
         self.a.b_if(Cond::Hs, out);
         self.a.ldr(2, x(3), CPU, cs + offset_of!(Segment, limit));
-        self.a.ldr(2, x(4), CPU, cs + offset_of!(Segment, base));
         self.a.add_num(X, x(5), AT, crate::blocks::NEAR_END);
         self.a.cmp(X, x(5), x(3));
         self.a.b_if(Cond::Hi, out);
-        self.a.add(W, x(4), x(4), AT);
         self.a.ldr(2, x(6), CPU, field!(blocks) + offset_of!(Blocks<B>, stamp));
         self.a.ldp(W, x(7), x(8), x(9), 0);
         self.a.cmp(W, x(7), x(4));
@@ -1267,10 +1721,10 @@ impl Translator {
         self.set_all::<B>(x(11), x(6), x(7));
     }
 
-    fn shift<B: Bus>(&mut self, o: &Op<B>, op: u8, size: u8, needed: bool) {
+    /// Register 8 becomes the result.
+    fn shift<B: Bus>(&mut self, o: &Op<B>, op: u8, size: u8, a: Reg, needed: bool) {
         // Its number may be 0 when the program has changed it; `look` has seen to it that it isn't now.
         let (n, x) = ((o.imm.get() & 31) as u8, |n| Reg(n));
-        let a = self.reg(o.rm, size, FA);
         self.state = State::Dead;
         let top = bits(size) - 1;
         match op {
@@ -1303,7 +1757,64 @@ impl Translator {
             let r = self.with_sign(x(8), size, x(11));
             self.set_all::<B>(r, x(12), if op == 7 { ZR } else { x(2) });
         }
+    }
+
+    /// By CL. By nothing the flags stay as they are.
+    fn shift_by<B: Bus>(&mut self, o: &Op<B>, op: u8, size: u8) {
+        self.settle::<B>();
+        let x = |n| Reg(n);
+        let (n, less, done) = (x(9), x(7), self.a.label());
+        self.a.and_ones(n, guest(1), 0, 5);
+        self.a.cbz(W, n, done);
+        let a = self.reg(o.rm, size, FA);
+        let top = bits(size) - 1;
+        if op == 4 {
+            self.a.mov(W, x(6), a);
+            self.a.lsl(X, x(8), x(6), n);
+            self.a.ubfx(X, x(12), x(8), bits(size), 1);
+            self.a.eor_by(W, x(2), x(12), x(8), Shift::Lsr(top));
+            self.a.lsl_num(W, x(2), x(2), 31);
+        } else {
+            self.a.sub_num(W, less, n, 1);
+            let a = if op == 7 { self.with_sign(a, size, x(6)) } else { a };
+            if op == 7 {
+                self.a.asr(W, x(12), a, less);
+                self.a.asr(W, x(8), a, n);
+            } else {
+                self.a.lsr(W, x(12), a, less);
+                self.a.ubfx(W, x(2), a, top, 1);
+                self.a.lsl_num(W, x(2), x(2), 31);
+                self.a.lsr(W, x(8), a, n);
+            }
+            self.a.and_ones(x(12), x(12), 0, 1);
+        }
+        let r = self.with_sign(x(8), size, x(11));
+        self.set_all::<B>(r, x(12), if op == 7 { ZR } else { x(2) });
         self.set_reg(o.rm, size, x(8));
+        self.a.place(done);
+    }
+
+    /// By one: only carry and overflow change, which are in `Cpu::flags`. Register 8 becomes the result.
+    fn turn<B: Bus>(&mut self, op: u8, size: u8, a: Reg) {
+        let (x, top, f) = (|n| Reg(n), bits(size) - 1, field!(flags));
+        // What comes in at the other end.
+        if op > 1 {
+            self.a.ldr(2, x(6), CPU, f + CARRY);
+        } else {
+            self.a.ubfx(W, x(6), a, if op == 0 { top } else { 0 }, 1);
+        }
+        self.a.ubfx(W, x(12), a, if op & 1 == 0 { top } else { 0 }, 1);
+        if op & 1 == 0 {
+            self.a.orr_by(W, x(8), x(6), a, Shift::Lsl(1));
+            self.a.eor_by(W, x(2), x(12), x(8), Shift::Lsr(top));
+        } else {
+            self.a.lsr_num(W, x(8), a, 1);
+            self.a.orr_by(W, x(8), x(8), x(6), Shift::Lsl(top));
+            self.a.lsr_num(W, x(2), x(8), top - 1);
+            self.a.eor_by(W, x(2), x(2), x(8), Shift::Lsr(top));
+        }
+        self.a.lsl_num(W, x(2), x(2), 31);
+        self.a.stp(W, x(12), x(2), CPU, (f + CARRY) as isize);
     }
 
     fn shift_double<B: Bus>(&mut self, o: &Op<B>, left: bool, needed: bool) {
@@ -1325,9 +1836,22 @@ impl Translator {
 
     // Behind the code.
 
-    fn cold_ones<B: Bus>(&mut self, ops: &[Op<B>], at: usize, out: usize) {
+    fn cold_ones<B: Bus>(&mut self, ops: &[Op<B>], plain: Run<B>, pairs: &mut Vec<Pair<B>>, at: usize) {
+        let out = self.at.out;
         let x = |n| Reg(n);
         let cpu = |t: &mut Self| t.a.mov(X, x(0), CPU);
+        let mut seeks = core::mem::take(&mut self.seeks);
+        for s in seeks.drain(..) {
+            self.a.place(s.from);
+            self.a.mov_num(X, x(12), Self::segment::<B>(s.seg as usize, 0) as u64);
+            self.a.add(X, x(12), x(12), CPU);
+            self.a.mov_num(W, x(11), 1 << s.size);
+            self.a.mov_num(W, x(17), (1 << (1 << s.size)) - 1);
+            self.call(self.at.beside);
+            self.a.cbz(X, x(9), s.found);
+            self.a.b(s.other);
+        }
+        self.seeks = seeks;
         let mut list = core::mem::take(&mut self.cold);
         for c in list.drain(..) {
             self.a.place(c.from);
@@ -1353,8 +1877,16 @@ impl Translator {
                     self.work_out::<B>(c.state);
                     registers::<B>(&mut self.a, false);
                     cpu(self);
-                    self.a.mov_num(X, x(1), op as u64);
-                    self.call(native::whole::<B> as *const () as usize);
+                    // What may change in it isn't copied beforehand.
+                    if !ops[c.op].loose.get() && pairs.len() < pairs.capacity() {
+                        let run = if c.op == 0 { plain } else { ops[c.op].run.get() };
+                        pairs.push(native::pair(&ops[c.op], run));
+                        self.a.mov_num(X, x(1), pairs[pairs.len() - 1].as_ptr() as u64);
+                        self.call(native::whole::<B> as *const () as usize);
+                    } else {
+                        self.a.mov_num(X, x(1), op as u64);
+                        self.call(native::whole_anew::<B> as *const () as usize);
+                    }
                     self.a.mov(X, x(9), x(0));
                     registers::<B>(&mut self.a, true);
                     self.a.cbz(W, x(9), c.back);

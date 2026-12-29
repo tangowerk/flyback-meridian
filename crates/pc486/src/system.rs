@@ -98,8 +98,10 @@ ops! {
         let port = if I { o.imm.get() } else { c.r[2] } as u16;
         c.may_port(port, S)?;
         c.touched |= S > 0 || !c.bus.is_steady(port);
+        let before = c.count;
         let v = c.bus.input(port, S, &mut c.count);
         c.set_reg::<S>(0, v);
+        if S == 0 && !I { c.ask_again(o, port, v, c.count - before); }
         Some(())
     }
     /// SGDT, SIDT.

@@ -4,6 +4,7 @@
 
 use alloc::vec::Vec;
 
+use crate::blocks::Step;
 use crate::flags::Flags;
 use crate::fpu::Fpu;
 use crate::segments::Segment;
@@ -16,6 +17,8 @@ const BEGINS: [u32; 3] = [12, 48, 112];
 const NOTES: usize = 128;
 /// After that many failures in a row it is tried only at every so many calls.
 const SELDOM: u32 = 16;
+/// Whoever asks something outside so often isn't waiting, or at least not in a way that is seen here.
+const TOUCHES: u32 = 6;
 
 /// All that decides what a program does next, but for the memory.
 #[derive(PartialEq)]
@@ -65,6 +68,44 @@ impl<B: Bus> Cpu<B> {
         }
     }
 
+    /// Behind an IN AL,DX: if the program asks this port again and again until a bit is another one, and it will stay as it is for a while,
+    /// these rounds are only counted. `took`: what the port has cost.
+    #[inline]
+    pub(crate) fn ask_again(&mut self, o: Step<B>, port: u16, v: u32, took: u64) {
+        // Nobody may want to look around before the next block.
+        if self.count >= self.chain {
+            return;
+        }
+        let steady = self.bus.steady_for(port, self.count);
+        if steady > 0
+            && let Some(instructions) = self.asks_until(o, v)
+        {
+            let round = instructions + took;
+            self.count += (steady.min(self.chain - self.count) - 1) / round * round;
+        }
+    }
+
+    /// Whether the block that runs is nothing but [MOV DX,n;] IN AL,DX; TEST AL,n; JZ or JNZ to its beginning, and goes on with this value:
+    /// how many instructions that are.
+    fn asks_until(&self, o: Step<B>, v: u32) -> Option<u64> {
+        let (begin, count) = self.blocks.now()?;
+        let next = o.next as usize;
+        let block = self.mem.get(begin..begin + next + 4)?;
+        let before = match (o.len, next) {
+            (1, 1) => 0,
+            // The number has 2 or 4 bytes: either way there is nothing else.
+            (1, 4 | 6) if block[0] == 0xBA && count == 4 => 1,
+            _ => return None,
+        };
+        let [test, bits, jump, by] = block[next..] else { return None };
+        let goes_on = match jump {
+            0x74 => v as u8 & bits == 0,
+            0x75 => v as u8 & bits != 0,
+            _ => false,
+        };
+        (test == 0xA8 && goes_on && by as i8 as isize == -(next as isize + 4) && count == before + 3).then_some(count)
+    }
+
     fn word(&self, at: u32) -> u32 {
         self.mem.get(at as usize..at as usize + 4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
     }
@@ -103,8 +144,13 @@ impl<B: Bus> Cpu<B> {
         let (mut begin, mut from) = (self.moment(), self.count);
         self.patience.notes.clear();
         self.touched = false;
+        let mut touches = 0;
         for n in 0..MOST {
             if !self.turn::<true>() {
+                return false;
+            }
+            touches += self.touched as u32;
+            if touches == TOUCHES {
                 return false;
             }
             if self.touched || BEGINS.contains(&n) {

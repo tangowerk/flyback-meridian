@@ -10,13 +10,15 @@ use core::mem::transmute;
 use luneo_beam_jit::Zone;
 
 use crate::blocks::{Op, Run, Step};
-use crate::translate::{self, DONE, FAULT, FOLLOW, PLAIN, RUN, Translator};
+use crate::translate::{self, DONE, FAULT, FOLLOW, JUMPS, PLAIN, Pair, Places, RUN, Translator, WAY};
 use crate::{Bus, Cpu, Done, ops};
 
 /// Words that a block may take at most.
 const LARGEST: usize = 16 << 10;
 /// And its data.
 const DATA: usize = 16;
+/// Instructions that are run by their functions from within code: more than these take a little longer.
+const PAIRS: usize = 1 << 13;
 /// After so many times a block is translated, usually.
 const HOT: u16 = 24;
 
@@ -35,13 +37,15 @@ pub(crate) struct Head<B: Bus> {
 pub(crate) struct Native<B: Bus> {
     zone: Zone,
     /// Of the frame.
-    enter: usize,
-    out: usize,
-    gone: usize,
+    at: Places,
+    /// The bits of `Blocks::code`, which stay where they are.
+    code: usize,
     hot: u16,
     /// One for each of `Blocks::blocks`.
     pub heads: Vec<Head<B>>,
     translator: Translator,
+    /// Code has their addresses: the list never moves.
+    pairs: Vec<Pair<B>>,
 }
 
 #[repr(C)]
@@ -51,8 +55,8 @@ struct Back {
 }
 
 impl<B: Bus> Native<B> {
-    pub fn new(zone: Zone, blocks: usize) -> Self {
-        let mut new = Self { zone, enter: 0, out: 0, gone: 0, hot: HOT, heads: Vec::with_capacity(blocks), translator: Translator::default() };
+    pub fn new(zone: Zone, blocks: usize, code: &[u64]) -> Self {
+        let mut new = Self { zone, at: Places::default(), code: code.as_ptr() as usize, hot: HOT, heads: Vec::with_capacity(blocks), translator: Translator::default(), pairs: Vec::with_capacity(PAIRS) };
         new.empty();
         new
     }
@@ -60,9 +64,12 @@ impl<B: Bus> Native<B> {
     /// No code but the frame.
     fn empty(&mut self) {
         self.zone.clear();
-        let places = translate::frame::<B>(self.translator.asm());
+        self.pairs.clear();
+        let places = translate::frame::<B>(self.translator.asm(), self.code);
         let at = self.zone.put(self.translator.asm()).expect("a zone is larger than this");
-        [self.enter, self.out, self.gone] = places.map(|p| at + 4 * p);
+        let [enter, out, gone, beside] = places.map(|p| at + 4 * p);
+        let jumps = self.zone.data(JUMPS * WAY).expect("and than this");
+        self.at = Places { enter, out, gone, beside, jumps, exits: 0 };
     }
 
     pub fn set_hot(&mut self, times: u16) {
@@ -77,7 +84,7 @@ impl<B: Bus> Native<B> {
 
     /// A new block, whose first instruction this is.
     pub fn add(&mut self, first: &Op<B>) {
-        self.heads.push(Head { plain: first.run.get(), entry: 0, chained: self.gone, left: self.hot });
+        self.heads.push(Head { plain: first.run.get(), entry: 0, chained: self.at.gone, left: self.hot });
         first.run.set(warm::<B>);
     }
 
@@ -87,7 +94,7 @@ impl<B: Bus> Native<B> {
         let had = head.entry != 0;
         if had {
             // Other code may still want to go on to it.
-            (head.entry, head.chained) = (0, self.gone);
+            (head.entry, head.chained) = (0, self.at.gone);
             first.run.set(warm::<B>);
         }
         head.left = head.left.max(self.hot.saturating_mul(times));
@@ -126,7 +133,7 @@ impl<B: Bus> Cpu<B> {
         let (ops, Some(native)) = self.blocks.with_native(block) else { return };
         let Some(at) = native.zone.next(LARGEST + DATA) else { return };
         let Some(data) = native.zone.data(2 * translate::WAY) else { return };
-        let made = native.translator.block(ops, block, at, native.out, data);
+        let made = native.translator.block(ops, native.heads[block as usize].plain, &mut native.pairs, block, at, Places { exits: data, ..native.at });
         if native.translator.asm().len() > LARGEST {
             return;
         }
@@ -180,7 +187,17 @@ fn translated<B: Bus>(c: &mut Cpu<B>, _o: Step<B>) -> Done {
                     c.blocks.go_on(back.at as usize, linear, to);
                     next.go(c)
                 }
-                None => Some(()),
+                None => {
+                    if c.count < c.chain
+                        && !c.near_end()
+                        && let Some(to) = c.find(false)
+                    {
+                        // Not one of the last two: whoever comes here again finds it at once.
+                        c.blocks.link(c.current_block(), linear, to);
+                        c.blocks.go_on(back.at as usize, linear, to);
+                    }
+                    Some(())
+                }
             }
         }
         FAULT => ops::stop(c, step(back.at)),
@@ -223,17 +240,29 @@ pub(crate) unsafe extern "C" fn store<B: Bus>(c: *mut Cpu<B>, offset: u32, how: 
     }
 }
 
-/// One instruction by its function, not the last of its block. Bit 0: the block is over, as after its function has said so. Bit 1: as above.
-pub(crate) unsafe extern "C" fn whole<B: Bus>(c: *mut Cpu<B>, o: *const Op<B>) -> u64 {
+/// An instruction by itself.
+pub(crate) fn pair<B: Bus>(o: &Op<B>, run: Run<B>) -> Pair<B> {
     fn enough<B: Bus>(_: &mut Cpu<B>, _: Step<B>) -> Done {
         Some(())
     }
-    // SAFETY: as above, and it is an instruction of the block that runs, which stays where it is.
-    let (c, o) = unsafe { (&mut *c, &*o) };
-    let lost = c.blocks.lost;
     // Its function goes on to the next one: that is one that does nothing.
-    let two = [o.copy(c.blocks.plain(o)), o.copy(enough::<B>)];
-    let done = Step::at(&raw const two[0]).go(c);
+    [o.copy(run), o.copy(enough::<B>)]
+}
+
+/// The same for one that may have changed since.
+pub(crate) unsafe extern "C" fn whole_anew<B: Bus>(c: *mut Cpu<B>, o: *const Op<B>) -> u64 {
+    // SAFETY: as above, and it is an instruction of the block that runs, which stays where it is.
+    let two = unsafe { pair(&*o, (*c).blocks.plain(&*o)) };
+    // SAFETY: as here.
+    unsafe { whole(c, two.as_ptr()) }
+}
+
+/// One instruction by its function, not the last of its block. Bit 0: the block is over, as after its function has said so. Bit 1: as above.
+pub(crate) unsafe extern "C" fn whole<B: Bus>(c: *mut Cpu<B>, o: *const Op<B>) -> u64 {
+    // SAFETY: as above; `o` is the first of a pair.
+    let c = unsafe { &mut *c };
+    let lost = c.blocks.lost;
+    let done = Step::at(o).go(c);
     match done {
         None => 1,
         Some(()) if c.blocks.lost != lost => 2,
@@ -248,7 +277,7 @@ impl<B: Bus> Native<B> {
     }
 
     pub fn ways(&self, block: u32) -> (usize, usize) {
-        (self.enter, self.heads[block as usize].entry)
+        (self.at.enter, self.heads[block as usize].entry)
     }
 
     /// Code that comes to its end at `data` goes on to this block next time, if it is the same address and nothing has changed.
@@ -271,7 +300,7 @@ impl<B: Bus> Native<B> {
             }
         }
         self.empty();
-        let gone = self.gone;
+        let gone = self.at.gone;
         self.heads.iter_mut().for_each(|h| h.chained = gone);
     }
 }

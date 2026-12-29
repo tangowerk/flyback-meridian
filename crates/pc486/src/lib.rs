@@ -53,6 +53,10 @@ pub trait Bus: Sized {
     fn is_steady(&self, _port: u16) -> bool {
         false
     }
+    /// For so long after `now` reading a byte from this port again gives the same, and does nothing else. 0: who knows.
+    fn steady_for(&self, _port: u16, _now: u64) -> u64 {
+        0
+    }
     /// True: the processor comes back from [`Cpu::run`], as somebody has to look at the devices now. `mem` is there for a graphics card that draws.
     fn output(&mut self, mem: &mut [u8], port: u16, size: u8, value: u32, now: &mut u64) -> bool;
     /// The number of the interrupt that is asked for by [`Cpu::intr`].

@@ -212,7 +212,7 @@ impl<B: Bus> Blocks<B> {
     }
 
     pub fn use_native(&mut self, zone: Zone) {
-        self.native = Some(Native::new(zone, BLOCKS));
+        self.native = Some(Native::new(zone, BLOCKS, &self.code));
         self.clear();
     }
 
@@ -281,9 +281,15 @@ impl<B: Bus> Blocks<B> {
         (Step(&raw const self.ops[b.first as usize..][0]), b.count as u64)
     }
 
+    /// Of the block that runs: where in `mem` it begins, and how many instructions it has.
+    pub fn now(&self) -> Option<(usize, u64)> {
+        self.blocks.get(self.current.get() as usize).map(|b| ((b.key >> 1) as usize, b.count as u64))
+    }
+
     #[inline(always)]
     pub fn linked(&self, at: u32, linear: u32) -> Option<u32> {
-        let b = &self.blocks[at as usize];
+        // It may be gone, when all blocks were given up after it ran.
+        let b = self.blocks.get(at as usize)?;
         let to = if b.links[0].0 == linear { b.links[0].1 } else if b.links[1].0 == linear { b.links[1].1 } else { NONE };
         (b.epoch == self.epoch && self.blocks.get(to as usize)?.key != DEAD).then_some(to)
     }

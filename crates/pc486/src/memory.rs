@@ -17,7 +17,7 @@ pub enum Map {
 }
 
 /// One for each of 256 pages: reading and writing, supervisor and user.
-const PLAIN: usize = 1024;
+pub(crate) const PLAIN: usize = 1024;
 /// And twice more: pages with code, where every write has to be looked at.
 pub(crate) const ENTRIES: usize = PLAIN + 512;
 pub(crate) const USER: usize = 512;
@@ -295,6 +295,8 @@ impl<B: Bus> Cpu<B> {
     /// Every write is seen from now on.
     pub(crate) fn see_writes(&mut self) {
         self.tlb[..PLAIN].as_chunks_mut::<WRITE>().0.iter_mut().skip(1).step_by(2).flatten().for_each(|e| *e = Entry::NONE);
+        // Translated code writes beside code by itself.
+        self.tlb[PLAIN..].fill(Entry::NONE);
     }
 
     /// Code was decoded in this page: every write to it has to be seen from now on.

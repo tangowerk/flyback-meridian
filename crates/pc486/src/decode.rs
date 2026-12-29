@@ -423,6 +423,8 @@ fn instruction<B: Bus>(code: &mut Reader, big: bool) -> Option<(Op<B>, bool)> {
         };
     let bad = lock && !lockable || run as usize == undefined::<B> as Run<B> as usize;
     o.run = Cell::new(if bad { undefined::<B> } else { run });
+    // The long form of PUSH: `reg` isn't which of its group it is any more.
+    let b = if !two && b == 0xFF && g == 6 && !m { 0x50 | o.reg } else { b };
     o.code = Cell::new(if bad { 0 } else { crate::translate::code(b, two, z == 2, m) });
     Some((o, ends || bad))
 }

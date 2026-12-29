@@ -273,6 +273,18 @@ impl Vga {
         dark as u8 | ((end < long.max(1)) as u8) << 3
     }
 
+    /// How long its status stays as it is: at least up to the end of the beam's line, or to where the line gets dark.
+    pub fn steady_for(&self, port: u16, now: u64) -> u64 {
+        if !self.is_mine(port) || now < self.origin || now >= self.origin + self.period {
+            return 0;
+        }
+        let steps = self.lines() as u64 * 256;
+        let far = (now - self.origin) * steps / self.period;
+        let dark = ((self.crtc[1] as u64 + 1) * 256).div_ceil(self.crtc[0] as u64 + 5);
+        let next = (far & !0xFF) + if far & 0xFF < dark { dark.min(256) } else { 256 };
+        self.origin + (next * self.period).div_ceil(steps) - now
+    }
+
     // The ports.
 
     /// Those of a monochrome screen are elsewhere.

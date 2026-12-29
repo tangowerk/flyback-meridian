@@ -7,6 +7,9 @@ use luneo_beam_pc486::{Bus, Cpu, Map, PE, PG};
 struct Board {
     out: Vec<u32>,
     asked: usize,
+    /// Whether it says how long port 3DAh stays as it is, and how often that was asked.
+    tells: bool,
+    reads: usize,
 }
 
 impl Bus for Board {
@@ -17,8 +20,13 @@ impl Bus for Board {
         !0
     }
     fn write(&mut self, _: &mut [u8], _: u32, _: u8, _: u32, _: &mut u64) {}
-    fn input(&mut self, _: u16, _: u8, _: &mut u64) -> u32 {
-        !0
+    fn input(&mut self, port: u16, _: u8, now: &mut u64) -> u32 {
+        *now += 23;
+        self.reads += 1;
+        if port == 0x3DA { (*now / 1000 % 16) as u32 } else { !0 }
+    }
+    fn steady_for(&self, port: u16, now: u64) -> u64 {
+        if self.tells && port == 0x3DA { 1000 - now % 1000 } else { 0 }
     }
     fn output(&mut self, _: &mut [u8], _: u16, _: u8, value: u32, _: &mut u64) -> bool {
         self.out.push(value);
@@ -147,7 +155,7 @@ fn pages_change_under_a_program() {
 fn moved(cpu: &mut Cpu<Board>) -> Cpu<Board> {
     let mut k = Keeper::writer(Vec::new());
     cpu.keep_state(&mut k);
-    let mut new = Cpu::new(Board { out: cpu.bus.out.clone(), asked: cpu.bus.asked }, cpu.mem.clone());
+    let mut new = Cpu::new(Board { out: cpu.bus.out.clone(), asked: cpu.bus.asked, ..Board::default() }, cpu.mem.clone());
     let state = k.written();
     new.keep_state(&mut Keeper::reader(&state));
     new
@@ -238,6 +246,22 @@ fn waiting_is_only_counted() {
     cpu.changed(0x6000, 1);
     cpu.run(cpu.count + 100);
     assert!(cpu.halted);
+}
+
+/// Whoever asks a port until a bit changes gets there at the same time, whether each question is asked or not.
+#[test]
+fn asking_a_port_is_only_counted() {
+    // L: MOV DX,3DAh; IN AL,DX; TEST AL,8; JZ L; M: IN AL,DX; TEST AL,8; JNZ M; INC BX; JMP L.
+    let code = [0xBA, 0xDA, 3, 0xEC, 0xA8, 8, 0x74, 0xF8, 0xEC, 0xA8, 8, 0x75, 0xFB, 0x43, 0xEB, 0xF0];
+    let (mut one, mut other) = (machine(&code), machine(&code));
+    one.bus.tells = true;
+    for n in 1..400u64 {
+        // Sometimes the time is over in the middle of it.
+        let until = n * 1237 + n % 7;
+        (one.run(until), other.run(until));
+        assert_eq!((one.count, one.eip, one.r, one.eflags()), (other.count, other.eip, other.r, other.eflags()), "{n}");
+    }
+    assert!(one.r[3] > 20 && one.bus.reads * 5 < other.bus.reads, "{} {} {}", one.r[3], one.bus.reads, other.bus.reads);
 }
 
 /// An exception whose handler has no code either: time goes on all the same.
