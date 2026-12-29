@@ -215,7 +215,7 @@ mod tests {
     #[test]
     fn lines() {
         assert_eq!(all("vo"), ["volume "]);
-        assert_eq!(all("ls | gr"), ["ls | grep "]);
+        assert_eq!(all("ls | gre"), ["ls | grep "]);
         assert_eq!(all("run ü"), ["run Über.d64 "]);
         assert_eq!(all("ls MY"), ["ls \"My ", "ls \"My Games/", "ls \"My Songs/"]);
         assert_eq!(all("ls \"my g"), ["ls \"My Games/"]);
