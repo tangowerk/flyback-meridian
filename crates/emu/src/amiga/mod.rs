@@ -1,4 +1,4 @@
-//! The Amiga 500 of `crates/a500` with disks in its drive.
+//! The Amiga 500 of `crates/a500` with disks in its drives. What is written belongs to the disk, whichever drive it is in.
 //!
 //! The first pad is in port 2, where games look for it, the mouse in port 1. The second pad takes port 1 as soon as it is used, until
 //! the mouse moves.
@@ -19,7 +19,9 @@ use crate::input::Keys;
 use crate::state::{self, Reader};
 use crate::{Alone, Crew, Error, Game, Input, Inside, Job, Machine, Pad, Progress, Roms, System, Video, sum};
 
-const STATE: &[u8; 4] = b"LBA2";
+const STATE: &[u8; 4] = b"LBA3";
+/// Those before it that are still taken: without anything about written disks, then without settings and a second drive.
+const OLD: [&[u8; 4]; 2] = [b"LBA1", b"LBA2"];
 /// Colour clocks a second.
 const CLOCK: u32 = 3_546_895;
 const LINE: u32 = 227;
@@ -27,23 +29,54 @@ const LINE: u32 = 227;
 const START: u32 = 500;
 /// Pictures without a disk when it is changed: programs look now and then whether there is one.
 const EMPTY: u32 = 50;
+/// In a state, instead of a disk.
+const NONE: u8 = 0xFF;
 /// The counters of the mouse have 8 bits: in one picture it can't go further, the rest comes in the next one.
 const FAR: i32 = 100;
 
 type Disk = (Arc<[u8]>, u64);
 
+/// The value of each of `System::Amiga.options()`.
+type Settings = [u8; 5];
+/// Their places. All but the speed say what the machine is made of.
+const CHIPS: usize = 0;
+const CHIP_MEMORY: usize = 1;
+const SLOW_MEMORY: usize = 2;
+const SPEED: usize = 3;
+const DRIVES: usize = 4;
+/// What there was before anything could be set.
+const FIRST: Settings = [0, 0, 1, 0, 0];
+
+fn config(s: &Settings) -> Config {
+    let (ecs, large) = (s[CHIPS] != 0, s[CHIP_MEMORY] != 0);
+    Config { chip_kb: if large { 1024 } else { 512 }, slow_kb: 512 * s[SLOW_MEMORY] as usize, ecs_agnus: ecs || large, ecs_denise: ecs }
+}
+
+/// A drive from outside.
+#[derive(Clone, Copy, Default)]
+struct Slot {
+    disk: Option<usize>,
+    /// Pictures until the disk is in it.
+    empty: u32,
+}
+
+impl Slot {
+    fn now(&self) -> Option<usize> {
+        self.disk.filter(|_| self.empty == 0)
+    }
+}
+
 #[derive(Clone)]
 pub struct Amiga {
     core: Core,
     id: u64,
+    settings: Settings,
     disks: Arc<[Disk]>,
-    inside: usize,
-    /// What was written to the disks that aren't in the drive.
+    slots: [Slot; 2],
+    /// What was written to the disks that aren't in a drive.
     away: Vec<Written>,
     /// Something may have been written that nobody has fetched with `save_changes`.
     altered: bool,
-    /// Pictures until the disk is in the drive.
-    empty: u32,
     /// Pictures since it was switched on, up to `START`, which is also set when it reads from a disk.
     started: u32,
     held: Keys,
@@ -71,23 +104,25 @@ impl Amiga {
         });
         let disks = disks.collect::<Result<Arc<[Disk]>, _>>()?;
         // The caller has checked that it is there.
-        let mut core = Core::new(Config::default(), roms.get(&System::Amiga.roms()[0]).unwrap_or_default());
-        let first = disks.get(game.first).ok_or(Error::Game("no disk".into()))?;
-        let mut away = match changes {
+        let settings = core::array::from_fn(|i| game.option(System::Amiga, i) as u8);
+        let mut core = Core::new(config(&settings), roms.get(&System::Amiga.roms()[0]).unwrap_or_default());
+        core.board.disk.fast = settings[SPEED] != 0;
+        core.board.drives[1].connected = settings[DRIVES] != 0;
+        if game.first >= disks.len() {
+            return Err(Error::Game("no disk".into()));
+        }
+        let away = match changes {
             Some(changes) => disk::unpack(&disks, changes).ok_or(Error::Changes)?,
             None => vec![Written::new(); disks.len()],
         };
-        let drive = &mut core.board.drives[0];
-        drive.insert(None);
-        drive.holds(Some(first.0.clone()), take(&mut away[game.first]));
-        Ok(Self {
+        let mut amiga = Self {
             core,
             id: sum(game.data()),
-            inside: game.first,
+            settings,
+            slots: [Slot::default(); 2],
             disks,
             away,
             altered: false,
-            empty: 0,
             started: 0,
             held: Keys::default(),
             caps: false,
@@ -95,7 +130,12 @@ impl Amiga {
             way: [0; 2],
             counters: [0; 2],
             pixels: Arc::new(vec![0; WIDTH * HEIGHT]),
-        })
+        };
+        for drive in 0..amiga.drives() {
+            amiga.slots[drive].disk = Some(game.first + drive).filter(|d| *d < amiga.disks.len());
+            amiga.put_in(drive);
+        }
+        Ok(amiga)
     }
 
     fn take_input(&mut self, input: &Input) {
@@ -134,20 +174,44 @@ impl Amiga {
     }
 
     /// The disk is in the drive now, if it is time.
-    fn put_in(&mut self) {
-        let drive = &mut self.core.board.drives[0];
-        if self.empty == 0 {
-            drive.holds(Some(self.disks[self.inside].0.clone()), take(&mut self.away[self.inside]));
-        } else {
-            drive.holds(None, Written::new());
+    fn put_in(&mut self, drive: usize) {
+        let (disk, written) = match self.slots[drive].now() {
+            Some(d) => (Some(self.disks[d].0.clone()), take(&mut self.away[d])),
+            None => (None, Written::new()),
+        };
+        self.core.board.drives[drive].holds(disk, written);
+    }
+
+    fn take_out(&mut self, drive: usize) {
+        if let Some(d) = take(&mut self.slots[drive]).now() {
+            self.away[d] = self.core.board.drives[drive].written().clone();
         }
+        self.core.board.drives[drive].insert(None);
+    }
+
+    /// The disk of a state, by its sum: there may be more disks now, or in another order.
+    fn find(&self, r: &mut Reader) -> Result<Option<usize>, Error> {
+        let (place, sum) = (r.byte()?, r.take(8)?);
+        if place == NONE {
+            return Ok(None);
+        }
+        let is = |i: &usize| self.disks.get(*i).is_some_and(|d| d.1.to_le_bytes() == *sum);
+        Some(place as usize).filter(is).or_else(|| (0..self.disks.len()).find(is)).ok_or(Error::State).map(Some)
+    }
+
+    fn name_disk(&self, drive: usize, out: &mut Vec<u8>) {
+        let disk = self.slots[drive].disk;
+        out.push(disk.map_or(NONE, |d| d as u8));
+        out.extend(disk.map_or(0, |d| self.disks[d].1).to_le_bytes());
     }
 
     /// Of all disks.
     fn changes(&mut self) -> Vec<u8> {
         let mut all: Vec<&Written> = self.away.iter().collect();
-        if self.empty == 0 {
-            all[self.inside] = self.core.board.drives[0].written();
+        for (slot, drive) in self.slots.iter().zip(&mut self.core.board.drives) {
+            if let Some(d) = slot.now() {
+                all[d] = drive.written();
+            }
         }
         disk::pack(&self.disks, &all)
     }
@@ -155,7 +219,7 @@ impl Amiga {
 
 /// See [`crate::Emulator::changes_in`].
 pub fn changes_in(state: &[u8]) -> Option<&[u8]> {
-    let mut r = Reader(state::peek(state, STATE)?);
+    let mut r = Reader(state::peek(state, STATE).or_else(|| state::peek(state, OLD[1]))?);
     let size = r.number().ok()? as usize;
     r.take(size).ok()
 }
@@ -171,10 +235,13 @@ impl Machine for Amiga {
 
     fn run_frame_with(&mut self, input: &Input, sound: &mut Vec<[i16; 2]>, crew: &dyn Crew) {
         self.take_input(input);
-        if self.empty > 0 {
-            self.empty -= 1;
-            if self.empty == 0 {
-                self.put_in();
+        for drive in 0..2 {
+            let empty = &mut self.slots[drive].empty;
+            if *empty > 0 {
+                *empty -= 1;
+                if *empty == 0 {
+                    self.put_in(drive);
+                }
             }
         }
         self.core.run_picture();
@@ -211,37 +278,54 @@ impl Machine for Amiga {
         let changes = self.changes();
         out.extend((changes.len() as u32).to_le_bytes());
         out.extend(changes);
-        out.push(self.inside as u8);
-        out.extend(self.disks[self.inside].1.to_le_bytes());
+        self.name_disk(0, &mut out);
         out.extend([self.caps as u8, self.second as u8, self.counters[0], self.counters[1]]);
-        [self.empty, self.started, self.way[0] as u32, self.way[1] as u32].iter().for_each(|n| out.extend(n.to_le_bytes()));
+        [self.slots[0].empty, self.started, self.way[0] as u32, self.way[1] as u32].iter().for_each(|n| out.extend(n.to_le_bytes()));
         out.extend((0..32).map(|i| (0..8).fold(0u8, |b, bit| b | (self.held.has(i * 8 + bit) as u8) << bit)));
+        out.extend(self.settings);
+        self.name_disk(1, &mut out);
+        out.extend(self.slots[1].empty.to_le_bytes());
         out.extend(self.core.save());
         state::finish(out)
     }
 
     fn load_state(&mut self, state: &[u8]) -> Result<(), Error> {
-        let mut r = Reader(state::open(state, STATE, self.id)?);
-        let size = r.number()? as usize;
-        let away = disk::unpack(&self.disks, r.take(size)?).ok_or(Error::State)?;
-        let inside = r.byte()? as usize;
-        let disk = r.take(8)?;
-        // By its sum: there may be more disks now, or in another order.
-        let is = |i: &usize| self.disks.get(*i).is_some_and(|d| d.1.to_le_bytes() == *disk);
-        let inside = Some(inside).filter(is).or_else(|| (0..self.disks.len()).find(is)).ok_or(Error::State)?;
+        let version = OLD.iter().position(|m| state.starts_with(*m)).unwrap_or(OLD.len());
+        let mut r = Reader(state::open(state, OLD.get(version).unwrap_or(&STATE), self.id)?);
+        let away = if version == 0 {
+            vec![Written::new(); self.disks.len()]
+        } else {
+            let size = r.number()? as usize;
+            disk::unpack(&self.disks, r.take(size)?).ok_or(Error::State)?
+        };
+        let first = self.find(&mut r)?;
         let (caps, second, counters) = (r.byte()? != 0, r.byte()? != 0, [r.byte()?, r.byte()?]);
         let (empty, started, way) = (r.number()?, r.number()?, [r.number()? as i32, r.number()? as i32]);
         let mut held = Keys::default();
         r.take(32)?.iter().enumerate().for_each(|(i, b)| (0..8).for_each(|bit| held.set((i * 8 + bit) as u8, b >> bit & 1 != 0)));
-        if empty > EMPTY || way.iter().any(|w| w.unsigned_abs() > 5 * FAR as u32) {
+        let (mut settings, mut slots) = (FIRST, [Slot { disk: first, empty }, Slot::default()]);
+        if version == OLD.len() {
+            settings = *r.take(settings.len())?.first_chunk().ok_or(Error::State)?;
+            slots[1] = Slot { disk: self.find(&mut r)?, empty: r.number()? };
+        }
+        // Another machine. Only the disks may be faster or slower now than they were.
+        let slower = settings[SPEED] != self.settings[SPEED];
+        settings[SPEED] = self.settings[SPEED];
+        if settings != self.settings || slots[0].disk.is_some() && slots[0].disk == slots[1].disk {
+            return Err(Error::State);
+        }
+        if slots.iter().any(|s| s.empty > EMPTY) || way.iter().any(|w| w.unsigned_abs() > 5 * FAR as u32) {
             return Err(Error::State);
         }
         // Only now, so that a bad one changes nothing.
-        self.core = self.core.restored(r.0).ok_or(Error::State)?;
-        (self.inside, self.caps, self.second, self.counters) = (inside, caps, second, counters);
-        (self.empty, self.started, self.way, self.held) = (empty, started, way, held);
+        self.core = self.core.restored(r.0, version == 0).ok_or(Error::State)?;
+        if slower {
+            self.core.board.disk.fast = settings[SPEED] != 0;
+        }
+        (self.slots, self.caps, self.second, self.counters) = (slots, caps, second, counters);
+        (self.started, self.way, self.held) = (started, way, held);
         (self.away, self.altered) = (away, true);
-        self.put_in();
+        (0..2).for_each(|drive| self.put_in(drive));
         Ok(())
     }
 
@@ -250,26 +334,27 @@ impl Machine for Amiga {
     }
 
     fn save_changes(&mut self) -> Option<Vec<u8>> {
-        let wrote = take(&mut self.core.board.drives[0].wrote);
+        let wrote = self.core.board.drives.iter_mut().fold(false, |any, d| any | take(&mut d.wrote));
         (take(&mut self.altered) || wrote).then(|| self.changes())
     }
 
     fn drives(&self) -> usize {
-        1
+        1 + self.settings[DRIVES] as usize
     }
 
     fn disk(&self, drive: usize) -> Option<usize> {
-        (drive == 0).then_some(self.inside)
+        self.slots.get(drive)?.disk
     }
 
     fn insert(&mut self, drive: usize, disk: Option<usize>) -> bool {
-        let Some(disk) = disk.filter(|d| drive == 0 && *d < self.disks.len()) else { return false };
-        let drive = &mut self.core.board.drives[0];
-        if self.empty == 0 {
-            self.away[self.inside] = drive.written().clone();
+        if drive >= self.drives() || disk.is_some_and(|d| d >= self.disks.len()) {
+            return false;
         }
-        drive.insert(None);
-        (self.inside, self.empty) = (disk, EMPTY);
+        if let Some(other) = (0..2).find(|other| *other != drive && disk.is_some() && self.slots[*other].disk == disk) {
+            self.take_out(other);
+        }
+        self.take_out(drive);
+        self.slots[drive] = Slot { disk, empty: if disk.is_some() { EMPTY } else { 0 } };
         true
     }
 

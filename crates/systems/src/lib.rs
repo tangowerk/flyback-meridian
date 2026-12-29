@@ -156,7 +156,15 @@ systems! {
         folder: "amiga",
         app: false,
         alone: false,
-        options: &[],
+        options: &[
+            // OCS with 1 MB of chip memory has the newer Agnus, as the last A500s had it: the older one doesn't know so much.
+            Choice { name: "chips", values: &["ocs", "ecs"], standard: 0 },
+            Choice { name: "chip-memory", values: &["512k", "1m"], standard: 0 },
+            Choice { name: "slow-memory", values: &["none", "512k"], standard: 1 },
+            // Fast: a disk doesn't take its time to turn. Some programs notice.
+            Choice { name: "floppy", values: &["normal", "fast"], standard: 0 },
+            Choice { name: "drives", values: &["1", "2"], standard: 0 },
+        ],
         endings: &[Ending { name: "ADF", disk: true }],
         roms: &[Rom {
             name: "Kickstart 1.3",
