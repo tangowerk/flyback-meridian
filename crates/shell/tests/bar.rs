@@ -380,6 +380,21 @@ fn from_afar() {
     assert_eq!(d.marked().1, "Help");
 }
 
+/// The menu is open while the start is still being told: what it couldn't do then it can do after that.
+#[test]
+fn while_the_start_is_told() {
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    d.shell.wait();
+    d.shell.menu_key();
+    d.settle();
+    assert_eq!(d.marked(), ("Beam", "Sound..."));
+    assert!(!d.menu().contains(&"Help"));
+    d.shell.begin();
+    d.settle();
+    assert_eq!(d.marked(), ("Beam", "Sound..."));
+    assert!(d.menu().contains(&"Help"));
+}
+
 #[test]
 fn the_clock() {
     let mut d = Desk::new(Fake::new(), "/home", 80);

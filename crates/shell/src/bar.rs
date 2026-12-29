@@ -62,6 +62,8 @@ enum Mark {
 pub(crate) struct State {
     which: Option<Menu>,
     does: Vec<Does>,
+    /// It was made when no line could be run.
+    busy: bool,
     /// It has to be made, with this mark.
     make: Option<Mark>,
     /// Keys since then.
@@ -485,6 +487,10 @@ impl Shell {
         if self.is_bar_open() && self.port.borrow().now > self.bar.used + IDLE {
             self.close_bar();
         }
+        if self.bar.which.is_some() && self.bar.make.is_none() && self.bar.busy != self.is_shut() {
+            // The start was told, or a text was closed from elsewhere: more can be done now, or less.
+            self.bar.make = Some(self.hanging().and_then(|h| h.mark).map_or(Mark::None, Mark::At));
+        }
         while let (Some(which), Some(mark)) = (self.bar.which, self.bar.make.take()) {
             let list = self.fill(which, world);
             let mark = match mark {
@@ -493,7 +499,7 @@ impl Shell {
                 Mark::At(i) => next(&list.entries, i.checked_sub(1), true, |_| true),
             };
             let title = (0..=MENUS.len()).find(|i| self.menu_at(*i) == Some(which)).unwrap_or(0);
-            self.bar.does = list.does;
+            (self.bar.does, self.bar.busy) = (list.does, list.busy);
             self.answers.change().bar.open = Some(Hanging { title, entries: list.entries, mark });
             for key in core::mem::take(&mut self.bar.keys) {
                 // Any of them may close it, or open the next one.
@@ -503,8 +509,13 @@ impl Shell {
         core::mem::take(&mut self.bar.wishes).into_iter().for_each(|w| world.wish(w));
     }
 
+    /// No line can be run now.
+    fn is_shut(&self) -> bool {
+        self.transcript().starting || self.is_writing() || self.is_reading()
+    }
+
     fn fill(&mut self, which: Menu, world: &mut dyn World) -> List {
-        let mut l = List { entries: Vec::new(), does: Vec::new(), busy: self.transcript().starting || self.is_writing() || self.is_reading(), far: self.bar.far };
+        let mut l = List { entries: Vec::new(), does: Vec::new(), busy: self.is_shut(), far: self.bar.far };
         match which {
             Menu::Beam => {
                 l.line("About Beam", "about".into());
