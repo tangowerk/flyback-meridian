@@ -1,4 +1,4 @@
-//! Reads and changes the files in an image of a partition: `image FILE sums` lists all with a sum of each, `image FILE work SEED` writes, moves and
+//! Reads and changes the files in an image of a partition: `volume FILE sums` lists all with a sum of each, `volume FILE work SEED` writes, moves and
 //! removes some. For scripts/exfat-linux.py, which has Linux do the same.
 
 use embedded_sdmmc::{Block, BlockCount, BlockDevice, BlockIdx};

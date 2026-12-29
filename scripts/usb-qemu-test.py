@@ -287,7 +287,7 @@ def several(kernel, folder):
 
 def exfat(kernel, folder):
     """A stick with exFAT, written here and read by code that has nothing to do with USB; pulled out in the middle, too."""
-    subprocess.run(["cargo", "build", "--quiet", "--release", "--locked", "-p", "luneo-beam-files", "--example", "image"], check=True, cwd=ROOT)
+    subprocess.run(["cargo", "build", "--quiet", "--release", "--locked", "-p", "luneo-beam-files", "--example", "volume"], check=True, cwd=ROOT)
     rig = Rig(kernel, folder, "qemu-xhci,p2=4,p3=4", [])
     image = f"{folder}/a.img"
     with open(image, "wb") as f:
@@ -319,7 +319,7 @@ def exfat(kernel, folder):
             rig.expect("usb: slot .* gone", since=since)
             code, out = run("fsck.exfat", "-n", image)
             assert code == 0 and b": clean." in out, out.decode()
-        code, out = run(ROOT / "target/release/examples/image", image, "sums")
+        code, out = run(ROOT / "target/release/examples/volume", image, "sums")
         found = {line.rsplit(" ", 3)[0]: line.rsplit(" ", 1)[1] for line in out.decode().splitlines()}
         assert code == 0 and all(found[name] == value for name, value in sums.items()), out.decode()
         rig.forget(node)

@@ -86,8 +86,8 @@ def main():
         names = b"init\nexfat.ko\n"
         with open(work / "initrd", "wb") as out:
             subprocess.run(["cpio", "-o", "-H", "newc", "--quiet"], input=names, stdout=out, cwd=files, check=True)
-        subprocess.run(["cargo", "build", "--release", "-q", "-p", "luneo-beam-files", "--example", "image"], cwd=ROOT, check=True)
-        tool = ROOT / "target/release/examples/image"
+        subprocess.run(["cargo", "build", "--release", "-q", "-p", "luneo-beam-files", "--example", "volume"], cwd=ROOT, check=True)
+        tool = ROOT / "target/release/examples/volume"
 
         def linux(image, *args):
             command = ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-m", "512", "-kernel", modules / "vmlinuz", "-initrd", work / "initrd", "-nographic", "-no-reboot",
