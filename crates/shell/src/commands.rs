@@ -53,6 +53,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("nslookup", "nslookup name|address [server]", "the address of a name"),
     ("dig", "dig [@server] name [kind] [+short] | -x address", "all that is known of a name"),
     ("nc", "nc [-u] [-w s] name port | -l port | -z name 1-99", "talk to a port, or listen at one"),
+    ("dial", "dial [name] | add [name telnet|ssh ...] | remove name", "a list of BBS systems to call"),
     ("telnet", "telnet [-t ansi|petscii|amiga|xterm] [-c columns] [-e] name [port]", "call a BBS or another computer"),
     ("ssh", "ssh [-p port] user@name [command] | pair|on|off|forget n|hosts|key", "go to a computer, or let PCs in"),
     ("set", "set [name [value]]", "volume and the like"),
@@ -69,6 +70,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
 /// What isn't a command: names, and what `help` says about them.
 pub const GRAMMAR: &[(&str, &[&str])] = &[
     ("vi", &["i a o: write, Esc: commands again. h j k l w b e 0 $ gg G: go.", "d c y with a way (dw, c$, yy), x p J r ~ u . and Ctrl+R; v V: mark. 3 in front: three times.", "/word n N: find. :w :q :q! :x :w name :%s/old/new/g :12. Words as they are, no patterns."]),
+    ("dial", &["dial shows the list, OK calls. dial name calls at once, the beginning of a name is enough.", "dial add asks; or: dial add \"My BBS\" telnet -t petscii bbs.example 6400", "The list is the text /home/dial.txt, a line for each: My BBS: telnet bbs.example 6400"]),
     ("telnet", &["telnet bbs.example 6400: a terminal for BBS systems, 80x25 with the letters of a PC; -t petscii: a C64 with 40 columns.", "F9, Back on a remote: files (ZMODEM, YMODEM, XMODEM, Punter) and hang up. Enter ~ . hangs up at once.", "A file that is sent with ZMODEM comes by itself, into the folder one was in."]),
     ("ssh", &["ssh user@name: a terminal there; with a command only what it says, also through pipes. F9 and Enter ~ . as in telnet.", "ssh key shows the key of this device, for authorized_keys there. ssh hosts [forget name]: computers that are known.", "ssh pair lets a PC in here, ssh forget 1 never again, ssh off nobody."]),
     ("script", &["A script is a text whose name ends in .sh, with commands as they are typed here.", "Its name starts it, here or from /programs. $1 $2 are the words behind it.", "help if, for, while, case, fn, values; also: test read sleep set local export"]),
@@ -328,6 +330,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             ctx.now(move |w| w.insert_disk(wanted - 1)).await.map_err(|f| format!("disk: {f}"))?;
             Ok(say(format!("Disk {wanted} of {count} is in the drive")))
         }
+        "dial" => crate::dial::dial(ctx, args.words.into_iter().map(|w| w.text).collect(), last).await,
         "telnet" => crate::call::telnet(ctx, args.words.into_iter().map(|w| w.text).collect(), last).await.map(|()| none()),
         "ssh" => match crate::call::ssh(ctx, args.words.iter().map(|w| w.text.clone()).collect(), input, last).await? {
             Some(input) => Ok(input),

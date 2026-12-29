@@ -9,6 +9,7 @@ mod calc;
 mod call;
 mod commands;
 mod complete;
+mod dial;
 mod dns;
 mod edit;
 mod expand;
@@ -255,8 +256,8 @@ impl Shell {
     }
 
     /// A key of a terminal, with what is held besides it.
-    pub fn press_key(&mut self, key: Key, shift: bool, ctrl: bool) {
-        let held = self.keyboard.pretend(shift, ctrl);
+    pub fn press_key(&mut self, key: Key, shift: bool, ctrl: bool, alt: bool) {
+        let held = self.keyboard.pretend(shift, ctrl, alt);
         self.press(key);
         self.keyboard.put_back(held);
     }
@@ -695,7 +696,7 @@ impl Shell {
     }
 
     /// The same for the terminal of another computer. It wants a line now and then, too: then the line has them.
-    fn is_calling(&self) -> bool {
+    pub fn is_calling(&self) -> bool {
         let port = self.port.borrow();
         port.call.is_some() && !port.reading
     }
@@ -902,7 +903,7 @@ impl Shell {
                 let fixed = [frozen.then(|| "go".into()), last, Some("ls".into()), Some("ls /".into()), home];
                 let recent = self.editor.history().take(5).map(String::from);
                 let settings = self.settings.iter().take(3).map(|s| String::from(*s));
-                for line in fixed.into_iter().flatten().chain(settings).chain(["receive".into(), "set".into(), "help".into()]).chain(recent) {
+                for line in fixed.into_iter().flatten().chain(settings).chain(["dial".into(), "receive".into(), "set".into(), "help".into()]).chain(recent) {
                     if !all.contains(&line) {
                         all.push(line);
                     }

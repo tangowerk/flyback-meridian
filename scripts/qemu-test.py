@@ -1707,8 +1707,8 @@ def call(folder, server, qmp_path, wait, port):
                 there.settimeout(20)
                 yield there
 
-    # A BBS for the C64, with the letters of the card.
-    with called("telnet -t petscii 10.0.2.2 PORT") as there:
+    # A BBS for the C64, with the letters of the card, from the list of `dial`.
+    with called("dial add 'The Hub' telnet -t petscii 10.0.2.2 PORT; dial; sleep 1; dial the") as there:
         there.sendall(b"\x93\x0E\x05hELLO FROM A c64\r\x12\x9F                    \x92\r")
         time.sleep(1)
         press(*typed("aB"), ENTER)
@@ -1724,6 +1724,9 @@ def call(folder, server, qmp_path, wait, port):
         assert width * 0.3 < most < width * 0.55, f"{most} of {width} are cyan"
         press(*typed("~."))
         assert there.recv(100) == b"", "it isn't hung up"
+    press(*typed("clear"), ENTER, *typed("dial add 'Somebody else' ssh me@far.example; dial"), ENTER)
+    time.sleep(1.5)
+    screenshot(qmp_path, "qemu-call-dial")
     if shutil.which("lrzsz-sz") or shutil.which("lsz"):
         sz, rz = (shutil.which(f"lrzsz-{n}") or shutil.which(f"l{n}") for n in ("sz", "rz"))
         pathlib.Path(folder, "there.bin").write_bytes(CALL_FILE)

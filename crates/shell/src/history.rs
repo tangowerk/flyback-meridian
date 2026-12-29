@@ -16,12 +16,12 @@ const PIECE: usize = 8 << 10;
 
 /// Oldest first. `None`: there is no card, or it can't be read.
 pub async fn load(ctx: Ctx) -> Option<Vec<String>> {
-    let from = match size(&ctx).await {
+    let from = match size(&ctx, FILE).await {
         Ok(size) => size.unwrap_or(0).saturating_sub(2 * LARGE),
         Err(_) => return None,
     };
     let mut data = Vec::new();
-    while size(&ctx).await.ok().flatten().is_some_and(|s| s > from + data.len() as u64) {
+    while size(&ctx, FILE).await.ok().flatten().is_some_and(|s| s > from + data.len() as u64) {
         let piece = ctx.read(FILE, from + data.len() as u64, PIECE).await.ok()?;
         if piece.is_empty() {
             break;
@@ -34,8 +34,8 @@ pub async fn load(ctx: Ctx) -> Option<Vec<String>> {
 }
 
 /// `None`: there is none yet.
-async fn size(ctx: &Ctx) -> Result<Option<u64>, Fault> {
-    match ctx.world(|w| w.entry(FILE)).await {
+pub async fn size(ctx: &Ctx, file: &'static str) -> Result<Option<u64>, Fault> {
+    match ctx.world(|w| w.entry(file)).await {
         Ok(e) => Ok(Some(e.size)),
         Err(Fault::NotFound | Fault::NotAFolder) => Ok(None),
         Err(why) => Err(why),
@@ -45,7 +45,7 @@ async fn size(ctx: &Ctx) -> Result<Option<u64>, Fault> {
 /// Writes `new` behind the others. `all`: what is known, with the new ones.
 pub async fn add(ctx: Ctx, new: String, all: String) -> Res<()> {
     let fault = |_| String::new();
-    match size(&ctx).await.map_err(fault)? {
+    match size(&ctx, FILE).await.map_err(fault)? {
         None => {
             // A new card has no home yet. If there is one, or none can be made, the writing tells.
             let _ = ctx.make_folder(path::HOME).await;

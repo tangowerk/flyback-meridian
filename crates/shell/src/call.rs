@@ -153,6 +153,21 @@ impl Words {
     }
 }
 
+/// Whether a line of the list of `dial` can be run.
+pub fn check(command: &str, words: Vec<String>) -> Res<()> {
+    let (command, port, kind) = match command {
+        "telnet" => ("telnet", 23, Kind::Ansi),
+        "ssh" => ("ssh", 22, Kind::Xterm),
+        _ => return Err(format!("{command}: telnet or ssh")),
+    };
+    let mut words = Words::of(command, words)?;
+    words.target(port, kind)?;
+    match words.words.pop_front() {
+        Some(typed) if command == "telnet" => net::port(&typed).map(|_| ()),
+        _ => Ok(()),
+    }
+}
+
 /// Only somebody at the screen can use a terminal.
 fn needs_person(ctx: &Ctx, command: &str, last: bool) -> Res<()> {
     if ctx.sure || !last || ctx.port.borrow().call.is_some() { Err(format!("{command}: a terminal needs the screen and somebody in front of it")) } else { Ok(()) }

@@ -433,6 +433,53 @@ fn hosts_and_the_own_key() {
     assert_eq!(d.last(), "ssh-ed25519 AAAA beam");
 }
 
+#[test]
+fn a_list_to_dial() {
+    let (mut d, net) = desk();
+    assert_eq!(d.run("dial"), "Nobody is in the list yet.\n<Add> <Change the list>");
+    // Asked for one after the other.
+    d.run("dial add");
+    d.shell.text("The Hub\n");
+    d.settle();
+    assert!(d.last().ends_with("<PC> <C64> <Amiga> <SSH>"), "{}", d.last());
+    d.shell.text("c");
+    d.settle();
+    d.shell.text("198.51.100.7 6400\n");
+    d.settle();
+    assert!(d.last().ends_with("The Hub is in the list: telnet -t petscii 198.51.100.7 6400"), "{}", d.last());
+    d.run("dial add 'The Pit' ssh -p 2222 me@198.51.100.7");
+    let text = |d: &Desk| String::from_utf8(d.world.nodes["/home/dial.txt"].data.clone()).unwrap();
+    assert!(text(&d).starts_with("# Who") && text(&d).ends_with("\nThe Hub: telnet -t petscii 198.51.100.7 6400\nThe Pit: ssh -p 2222 me@198.51.100.7\n"), "{}", text(&d));
+    for (line, says) in [
+        ("dial add 'the hub' telnet x", "in the list already"), ("dial add A rm -r /", "telnet or ssh"), ("dial add A telnet", "which computer"), ("dial add A:B telnet x", "can't be a name"),
+        ("dial add A telnet x 0", "port is a number"), ("dial the", "2 begin with"), ("dial nobody", "isn't in the list"), ("dial remove The", "isn't in the list"),
+    ] {
+        let before = text(&d);
+        assert!(d.run(line).contains(says) && text(&d) == before, "{line}: {}", d.last());
+    }
+    assert_eq!(d.run("dial | grep Pit"), "The Pit: ssh -p 2222 me@198.51.100.7");
+    // From the list with a remote: up to it, and OK.
+    d.run("dial");
+    for button in [Button::Up, Button::Up, Button::Up, Button::Ok] {
+        d.shell.button(button, true);
+        d.shell.button(button, false);
+        turns(&mut d, 20);
+    }
+    turns(&mut d, 100);
+    assert_eq!((net.0.borrow().way.clone(), screen(&d).letters), (Some(Way::Tcp(SocketAddrV4::new(*TO.ip(), 6400))), Letters::Petscii), "{}", d.last());
+    d.shell.text("~.");
+    is_over(&mut d, &net);
+    // By the beginning of its name; what somebody wrote into the list is only run if it is a call.
+    d.run("dial the p");
+    assert!(matches!(&net.0.borrow().way, Some(Way::Ssh { to, .. }) if to.port() == 2222));
+    d.shell.text("~.");
+    is_over(&mut d, &net);
+    d.world.put("/home/dial.txt", Kind::File, b"# mine\nBad: rm -r /home\r\nnonsense\n Good :telnet 198.51.100.7");
+    assert!(d.run("dial bad").contains("telnet or ssh") && d.world.has("/home/notes.txt"));
+    assert_eq!(d.run("dial remove GOOD"), "GOOD is out of the list");
+    assert_eq!(text(&d), "# mine\nBad: rm -r /home\nnonsense\n");
+}
+
 /// Stopped at any moment nothing stays open.
 #[test]
 fn stopped() {

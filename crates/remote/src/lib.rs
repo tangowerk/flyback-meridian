@@ -342,6 +342,7 @@ impl Remote {
             return;
         };
         let input = core::mem::take(&mut line.input);
+        t.decoder.raw = shell.is_calling();
         let mut presses = t.decoder.feed(&input, now);
         presses.extend(t.decoder.time(now));
         let mut leaves = false;
@@ -355,11 +356,11 @@ impl Remote {
             match p.key {
                 Key::Ctrl('d') if on_line && typed.is_empty() => leaves = true,
                 Key::Enter if on_line && matches!(typed, "exit" | "logout") => {
-                    shell.press_key(Key::End, false, false);
-                    shell.press_key(Key::Ctrl('u'), false, true);
+                    shell.press_key(Key::End, false, false, false);
+                    shell.press_key(Key::Ctrl('u'), false, true, false);
                     leaves = true;
                 }
-                _ => shell.press_key(p.key, p.shift, p.ctrl),
+                _ => shell.press_key(p.key, p.shift, p.ctrl, p.alt),
             }
             if leaves {
                 break;
