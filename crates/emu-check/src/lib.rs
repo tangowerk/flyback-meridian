@@ -25,6 +25,8 @@ const HEAVY: &[u8] = include_bytes!("../c64/heavy.prg");
 /// Where HEAVY begins.
 const HEAVY_START: u16 = 2061;
 
+const JPEG: &[u8] = include_bytes!("../../pictures/tests/files/progressive.jpg");
+
 pub const EXPECTED: &str = include_str!("../expected.txt");
 type Scenario = (&'static str, fn() -> u64);
 pub const SCENARIOS: [Scenario; 6] = [
@@ -86,8 +88,23 @@ pub fn samples(system: System) -> Vec<(&'static str, Vec<u8>)> {
             use amiga::Kind::*;
             [("probe.adf", Plain), ("heavy.adf", Heavy), ("writes.adf", Writes)].map(|(name, kind)| (name, amiga::disk(kind))).into()
         },
+        System::Viewer => vec![("screen.bmp", bitmap(320, 200)), ("small.jpg", JPEG.to_vec()), ("photo.bmp", bitmap(1500, 1000))],
         System::Probe => vec![("one.prb", b"PRB1\x40\x80\xc0\0".to_vec()), ("other.prb", b"PRB1\x20\x10\x80\0".to_vec())],
     }
+}
+
+/// A picture with a circle, as a BMP.
+fn bitmap(width: u32, height: u32) -> Vec<u8> {
+    let mut data = b"BM".to_vec();
+    [0, 0, 54, 40, width, height, 24 << 16 | 1, 0, 0, 0, 0, 0, 0].iter().for_each(|n: &u32| data.extend(n.to_le_bytes()));
+    for y in 0..height {
+        for x in 0..width {
+            let far = x.abs_diff(width / 2).pow(2) + y.abs_diff(height / 2).pow(2);
+            data.extend([(x * 255 / width) as u8, (y * 255 / height) as u8, if far < height * height / 9 { 230 } else { 40 }]);
+        }
+        data.resize(54 + (data.len() - 54).next_multiple_of(4), 0);
+    }
+    data
 }
 
 /// Picture, sound and memory of `frames` pictures, with a copy that runs ahead and a state on the way.

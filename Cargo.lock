@@ -489,7 +489,10 @@ dependencies = [
  "badline-core",
  "luneo-beam-a500",
  "luneo-beam-home",
+ "luneo-beam-pictures",
+ "luneo-beam-proto",
  "luneo-beam-systems",
+ "luneo-beam-term",
  "lz4_flex 0.14.2",
 ]
 

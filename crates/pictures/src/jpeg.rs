@@ -422,7 +422,7 @@ impl Jpeg {
             },
             At::Skip => {
                 let rest = data.get(self.bits.at..).unwrap_or_default();
-                let some = &rest[..rest.len().min(1 << 20)];
+                let some = &rest[..rest.len().min(1 << 18)];
                 match some.windows(2).position(|w| w[0] == 0xFF && !matches!(w[1], 0 | 0xFF | 0xD0..=0xD7)) {
                     Some(n) => (self.bits.at, self.at) = (self.bits.at + n, At::Markers),
                     None if some.len() < 2 => self.at = At::Out(0),
@@ -714,10 +714,14 @@ fn refine(bits: &mut Bits, data: &[u8], ac: &Codes, scan: &mut Scan, places: &[u
         }
     }
     if scan.empty > 0 {
-        (k..=scan.to).filter(|k| *there >> k & 1 != 0).for_each(|k| more(bits, k, block));
+        let mut left = if k > scan.to { 0 } else { *there >> k << k & (u64::MAX >> (63 - scan.to)) };
+        while left != 0 {
+            more(bits, left.trailing_zeros() as usize, block);
+            left &= left - 1;
+        }
         scan.empty -= 1;
     }
-    work + 2
+    work + (k - scan.from) as i32 / 2 + 2
 }
 
 /// The pixels of a block with `side` a side, from as many cosines.

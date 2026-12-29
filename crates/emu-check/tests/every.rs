@@ -84,6 +84,10 @@ fn pictures_fit_the_receiver() {
 fn its_picture_is_in_the_list_of_systems() {
     for (name, e) in running() {
         let v = e.video();
+        // An app says which mode it wants.
+        if e.system().about().app && e.screen().is_some() {
+            continue;
+        }
         let known = e.system().about().pictures.iter().any(|p| (p.width as usize, p.height as usize, p.clock, p.ticks) == (v.width, v.height, v.clock, v.ticks));
         assert!(known, "{name}: {v:?}");
     }

@@ -7,7 +7,7 @@ use crate::sink::Sink;
 use crate::{DAMAGED, Fault, be16, be32};
 
 /// Bytes of a step.
-const STEP: usize = 100_000;
+const STEP: usize = 60_000;
 /// What shines through: neither black nor white letters vanish on it.
 const GROUND: u32 = 0x50;
 
