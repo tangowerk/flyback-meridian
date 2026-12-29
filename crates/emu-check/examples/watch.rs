@@ -1,4 +1,4 @@
-//! Plays a game without a window and lays its pictures side by side: `watch ROM DISK[,DISK...] SECONDS OUT.ppm [PLAN]`.
+//! Plays a game without a window and lays its pictures side by side: `watch ROM 'DISK[|DISK...]' SECONDS OUT.ppm [PLAN]`.
 //!
 //! PLAN: `12:fire,14.5:click,20:disk2,25:key28,30:right`: from this second on for a fifth of one, `right*3` for three seconds. Without a
 //! plan fire and the mouse button are pressed in turn, every two seconds.
@@ -25,8 +25,8 @@ fn hold(input: &mut Input, what: &str) {
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
-    let [rom, disks, seconds, out, plan @ ..] = &args[..] else { return eprintln!("watch ROM DISK[,DISK...] SECONDS OUT.ppm [PLAN]") };
-    let names: Vec<&str> = disks.split(',').collect();
+    let [rom, disks, seconds, out, plan @ ..] = &args[..] else { return eprintln!("watch ROM 'DISK[|DISK...]' SECONDS OUT.ppm [PLAN]") };
+    let names: Vec<&str> = disks.split('|').collect();
     let system = System::of_file(names[0]).expect("a file of a system");
     let mut roms = Roms::default();
     for rom in rom.split(',') {
