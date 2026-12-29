@@ -1252,6 +1252,11 @@ impl Shelf {
         if !self.saves.is_empty() {
             return Ok(false);
         }
+        #[cfg(feature = "test-keys")]
+        if RESTLESS.load(core::sync::atomic::Ordering::Relaxed) > 0 {
+            RESTLESS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            self.changed("/restless");
+        }
         let start = time::micros();
         // Until the change that takes the place away is done, some of it still looks as before: no place is good for longer than now.
         let is_lost = self.place.0.get() == LOST && load.got() > 0;
@@ -1315,6 +1320,10 @@ impl Shelf {
         done
     }
 }
+
+/// For tests, if it isn't 0: something else on the card changes before every piece that is loaded, and this grows.
+#[cfg(feature = "test-keys")]
+pub static RESTLESS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 pub type GamesError = luneo_beam_games::Error<Trouble>;
 
