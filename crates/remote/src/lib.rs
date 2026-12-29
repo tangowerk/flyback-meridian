@@ -351,7 +351,7 @@ impl Remote {
             if asked && p.key != Key::Ctrl('c') {
                 continue;
             }
-            let on_line = !shell.is_writing() && shell.transcript().focus.is_none();
+            let on_line = !shell.is_writing() && !shell.is_reading() && shell.transcript().focus.is_none();
             let typed = shell.transcript().typing.trim();
             match p.key {
                 Key::Ctrl('d') if on_line && typed.is_empty() => leaves = true,
