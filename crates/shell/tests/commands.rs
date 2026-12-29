@@ -625,6 +625,14 @@ fn a_stranger_is_helped() {
     assert!(d.world.guest.is_some());
 }
 
+#[test]
+fn whose_work_it_is() {
+    let said = desk().run("about");
+    for words in ["General Public License, version 3", "no warranty", "github.com/tangowerk/luneo-beam", "/licenses.txt"] {
+        assert!(said.replace('\n', " ").contains(words), "{words}: {said}");
+    }
+}
+
 /// Not while a game has the screen.
 #[test]
 fn start_screen() {

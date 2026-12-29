@@ -12,6 +12,6 @@ mkdir -p "$dir"
 gh release download "$tag" --repo $repo --dir "$dir"
 (cd "$dir" && sha256sum --quiet -c sha256sums.txt)
 cargo run --quiet --release --package luneo-beam-tool -- pack --key "$key" "$dir/luneo-beam.update" --kernel "$dir/kernel8.img"
-(cd "$dir" && sha256sum luneo-beam.img.zip kernel8.img luneo-beam.update > sha256sums.txt)
+(cd "$dir" && sha256sum luneo-beam.img.zip kernel8.img licenses.txt luneo-beam.update > sha256sums.txt)
 gh release upload "$tag" --repo $repo --clobber "$dir/luneo-beam.update" "$dir/sha256sums.txt"
 gh release edit "$tag" --repo $repo --draft=false

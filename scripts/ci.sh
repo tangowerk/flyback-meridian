@@ -11,7 +11,7 @@ deps=(base-devel git rustup)
 case "${1:-}" in
     test) deps+=(mtools dosfstools python openssh) ;;
     qemu) deps+=(qemu-system-aarch64 python openssh dtc mtools dosfstools) ;;
-    image) deps+=(mtools dosfstools zip) ;;
+    image) deps+=(mtools dosfstools python zip) ;;
     *) sed -n '2,5p' "$0"; exit 2 ;;
 esac
 pacman -Syu --noconfirm --needed "${deps[@]}" >/dev/null
@@ -22,6 +22,7 @@ case "$1" in
 test)
     cargo build --release --workspace --locked
     cargo test --release --workspace --locked
+    scripts/licenses.py target/licenses.txt
     scripts/ssh_test.py
     ;;
 qemu)
@@ -33,8 +34,8 @@ image)
     mkdir -p "$out"
     # The own tune, never a song from the builder's home.
     LUNEO_BEAM_SONG= scripts/sdcard.sh
-    cp target/kernel8.img "$out/"
+    cp target/kernel8.img target/licenses.txt "$out/"
     (cd target && zip -q -9 "$out/luneo-beam.img.zip" luneo-beam.img)
-    (cd "$out" && sha256sum luneo-beam.img.zip kernel8.img > sha256sums.txt && cat sha256sums.txt)
+    (cd "$out" && sha256sum luneo-beam.img.zip kernel8.img licenses.txt > sha256sums.txt && cat sha256sums.txt)
     ;;
 esac
