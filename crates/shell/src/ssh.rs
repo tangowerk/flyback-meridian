@@ -30,6 +30,7 @@ fn state(door: &Door) -> Vec<Line> {
     }
     all.extend(door.host.as_ref().map(|print| row("device", print)));
     all.extend(door.here.as_ref().map(|name| row("here", name)));
+    all.extend(door.records.as_ref().map(|name| row("recorded", format!("by {name}: pictures and sound"))));
     all.extend(door.known.iter().enumerate().map(|(i, k)| row(&format!("{}", i + 1), format!("{}  {}", k.name, k.print))));
     all
 }

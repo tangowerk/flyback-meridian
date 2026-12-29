@@ -301,6 +301,11 @@ impl Osd {
         }
     }
 
+    /// Whether nothing but that is over the picture.
+    pub fn has_only_sign(&self) -> bool {
+        self.signed.is_some()
+    }
+
     pub fn take_replaced(&mut self) -> bool {
         core::mem::take(&mut self.replaced)
     }
