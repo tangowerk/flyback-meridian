@@ -18,6 +18,8 @@ struct There {
     replies: Vec<Reply>,
     open: bool,
     size: Option<(u16, u16)>,
+    /// Takes nothing.
+    deaf: bool,
 }
 
 #[derive(Clone)]
@@ -54,7 +56,7 @@ impl Net for Net1 {
     }
 
     fn send(&mut self, _: LineId, data: &[u8]) -> usize {
-        let n = data.len().min(700);
+        let n = if self.0.borrow().deaf { 0 } else { data.len().min(700) };
         self.0.borrow_mut().heard.extend(&data[..n]);
         n
     }
@@ -91,7 +93,7 @@ impl Net for Net1 {
 const TO: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(198, 51, 100, 7), 23);
 
 fn desk() -> (Desk, Net1) {
-    let net = Net1(Rc::new(RefCell::new(There { way: None, says: VecDeque::new(), heard: vec![], stage: Stage::Open(Some(TO)), then: VecDeque::new(), replies: vec![], open: false, size: None })));
+    let net = Net1(Rc::new(RefCell::new(There { way: None, says: VecDeque::new(), heard: vec![], stage: Stage::Open(Some(TO)), then: VecDeque::new(), replies: vec![], open: false, size: None, deaf: false })));
     let mut world = Fake::new();
     world.net = Box::new(net.clone());
     (Desk::new(world, "/home", 80), net)
@@ -214,6 +216,24 @@ fn who_doesnt_echo() {
     d.shell.text("look\n");
     turns(&mut d, 100);
     assert_eq!((screen(&d).text(0), screen(&d).cursor), ("> look".into(), Some((1, 0))));
+}
+
+/// Asks who we are, all the time, and never takes the answer.
+#[test]
+fn who_never_listens() {
+    let (mut d, net) = desk();
+    d.shell.text("telnet 198.51.100.7\n");
+    turns(&mut d, 100);
+    net.0.borrow_mut().deaf = true;
+    for _ in 0..200 {
+        net.say(&b"\x1b[c\xFF\xFD\x2A".repeat(1000));
+        turns(&mut d, 2);
+    }
+    net.0.borrow_mut().deaf = false;
+    net.heard();
+    turns(&mut d, 2000);
+    let heard = net.heard().len();
+    assert!((1000..100_000).contains(&heard), "{heard}");
 }
 
 /// Plays the other side of a transfer until it is over; its files.

@@ -42,6 +42,15 @@ pub fn clean(line: Line) -> Line {
     line.into_iter().map(&mut piece).collect()
 }
 
+/// Not more letters than this.
+pub fn short(mut text: String, most: usize) -> String {
+    if let Some((at, _)) = text.char_indices().nth(most) {
+        text.truncate(at);
+        text += " ...";
+    }
+    text
+}
+
 pub fn size(bytes: u64) -> String {
     const K: u64 = 1024;
     let tenths = |unit: u64, name: char| match bytes * 10 / unit {
@@ -117,7 +126,39 @@ pub fn decode(mut bytes: &[u8]) -> String {
     }
 }
 
-/// The line with every place where `needle` (lower case) is in it, brighter. `None`: it isn't.
+/// Bytes it needs, by and large.
+pub fn bytes(line: &Line) -> usize {
+    size_of::<Line>() + line.iter().map(|s| s.text.len() + size_of::<Span>()).sum::<usize>()
+}
+
+/// In pieces of so many letters.
+pub fn cut(line: Line, most: usize) -> Vec<Line> {
+    if line.iter().map(|s| s.text.len()).sum::<usize>() <= most {
+        return vec![line];
+    }
+    let (mut all, mut now, mut room) = (Vec::new(), Vec::new(), most);
+    for s in line {
+        let mut rest = s.text.as_str();
+        while !rest.is_empty() {
+            if room == 0 {
+                all.push(core::mem::take(&mut now));
+                room = most;
+            }
+            let end = rest.char_indices().nth(room).map_or(rest.len(), |(i, _)| i);
+            let (piece, behind) = rest.split_at(end);
+            room -= piece.chars().count();
+            now.push(span(s.ink, piece));
+            rest = behind;
+        }
+    }
+    all.push(now);
+    all
+}
+
+/// Places that are marked in one line: each needs more than its letters.
+const MOST_MARKS: usize = 100;
+
+/// The line with every place, if there aren't too many, where `needle` (lower case) is in it, brighter. `None`: it isn't.
 pub fn mark(line: &Line, needle: &[char]) -> Option<Line> {
     let text = flat(line);
     let chars: Vec<char> = text.chars().collect();
@@ -137,8 +178,10 @@ pub fn mark(line: &Line, needle: &[char]) -> Option<Line> {
             marked.push(span(ink, piece.iter().collect::<String>()));
         }
     };
-    while at + needle.len() <= lower.len() {
+    let mut n = 0;
+    while at + needle.len() <= lower.len() && n < MOST_MARKS {
         if lower[at..].starts_with(needle) {
+            n += 1;
             push(ink, &chars[from..at]);
             push(Ink::Bright, &chars[at..at + needle.len()]);
             at += needle.len();

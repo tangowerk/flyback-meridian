@@ -1,11 +1,13 @@
 //! The transcript, and what the things in it stand for.
 
 use crate::{
-    path, text,
+    path,
+    streams::LONGEST,
+    text,
     work::{Out, Target},
 };
 use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
-use luneo_beam_home::{Block, Cells, Guest, Ink, Line, Open, Page, Part, Picture, Place, Transcript, World, grid_columns};
+use luneo_beam_home::{Block, Cells, Guest, Ink, Item, Line, Open, Page, Part, Picture, Place, Transcript, World, grid_columns};
 
 #[derive(Clone, Debug)]
 pub enum Means {
@@ -43,6 +45,26 @@ struct Live {
     status: bool,
     /// Its command emptied the screen: without anything after that nothing stays of it.
     cleared: bool,
+    /// That all of it needs, by and large.
+    bytes: usize,
+}
+
+/// Every so many pixels one of them.
+fn smaller(p: &Picture) -> Picture {
+    let by = p.width.div_ceil(SMALL).max(1);
+    let (width, height) = (p.width / by, p.height / by);
+    let pixels = (0..width * height).filter_map(|i| p.pixels.get((i / width * p.width + i % width) * by).copied()).collect();
+    Picture { width, height, pixels }
+}
+
+/// Bytes that a part needs, by and large.
+fn weight(part: &Part) -> usize {
+    100 + match part {
+        Part::Text(lines) => lines.iter().map(text::bytes).sum(),
+        // What each stands for has its path.
+        Part::Items { items, .. } => items.iter().map(|i| 2 * i.name.len() + i.note.len() + size_of::<Item>() + size_of::<Target>() + i.picture.as_ref().map_or(0, |p| p.pixels.len() * 4)).sum(),
+        _ => 0,
+    }
 }
 
 const MOST_BLOCKS: usize = 100;
@@ -52,6 +74,14 @@ const MOST: usize = 6000;
 const PICTURE: usize = 200;
 /// Lines of one text.
 const MOST_LINES: usize = 2000;
+/// Bytes of one block, and of all.
+const MOST_TEXT: usize = 512 << 10;
+const MOST_BYTES: usize = 4 << 20;
+/// Bytes of the last pictures of games: the ones before are kept as small ones.
+const MOST_STILLS: usize = 6 << 20;
+const SMALL: usize = 96;
+/// Parts of one block.
+const MOST_PARTS: usize = 200;
 
 #[derive(Default)]
 pub struct Answers {
@@ -114,7 +144,8 @@ impl Answers {
     fn push(&mut self, block: Block, origin: Option<(u32, Place)>) -> u32 {
         self.next_id += 1;
         let means = vec![Means::Nothing; block.parts.len()];
-        self.live.push(Live { id: self.next_id, means, origin, status: false, cleared: false });
+        let bytes = block.typed.as_ref().map_or(0, String::len);
+        self.live.push(Live { id: self.next_id, means, origin, status: false, cleared: false, bytes });
         self.change().blocks.push(block);
         self.next_id
     }
@@ -153,6 +184,7 @@ impl Answers {
         let Some(i) = self.index(id) else { return };
         self.drop_status(i);
         self.live[i].means.push(means);
+        self.live[i].bytes += weight(&part);
         self.change().blocks[i].parts.push(part);
     }
 
@@ -174,9 +206,20 @@ impl Answers {
 
     /// `behind`: on the last line, if there is one.
     pub fn add_words(&mut self, id: u32, mut line: Line, behind: bool) {
-        let last = self.index(id).filter(|_| behind).and_then(|i| self.change().blocks[i].parts.last_mut());
-        match last.and_then(|p| if let Part::Text(lines) = p { lines.last_mut() } else { None }) {
-            Some(last) => last.append(&mut line),
+        let Some(i) = self.index(id) else { return };
+        let last = self.change().blocks[i].parts.last_mut().filter(|_| behind);
+        // A line that never ends goes on in the next one.
+        let room = |l: &&mut Line| text::bytes(l) + text::bytes(&line) <= LONGEST + size_of::<Line>() * 8;
+        match last.and_then(|p| if let Part::Text(lines) = p { lines.last_mut() } else { None }).filter(room) {
+            Some(last) => {
+                let bytes = text::bytes(&line);
+                // Letters that come one by one are one piece.
+                match (last.last_mut(), &line[..]) {
+                    (Some(end), [new]) if end.ink == new.ink => end.text += &new.text,
+                    _ => last.append(&mut line),
+                }
+                self.live[i].bytes += bytes;
+            }
             None => self.add_line(id, line),
         }
     }
@@ -184,12 +227,21 @@ impl Answers {
     fn add_lines(&mut self, id: u32, new: Vec<Line>) {
         let Some(i) = self.index(id) else { return };
         self.drop_status(i);
+        let new: Vec<Line> = new.into_iter().flat_map(|l| text::cut(l, LONGEST)).collect();
+        let mut bytes = self.live[i].bytes + new.iter().map(text::bytes).sum::<usize>();
+        if !matches!(self.transcript.blocks[i].parts.last(), Some(Part::Text(_))) {
+            self.add(id, Part::Text(Vec::new()), Means::Nothing);
+        }
         if let Some(Part::Text(lines)) = self.change().blocks[i].parts.last_mut() {
             lines.extend(new);
-            lines.drain(..lines.len().saturating_sub(MOST_LINES));
-            return;
+            let (mut old, many) = (0, lines.len().saturating_sub(MOST_LINES));
+            while old < many || bytes > MOST_TEXT && old + 1 < lines.len() {
+                bytes = bytes.saturating_sub(text::bytes(&lines[old]));
+                old += 1;
+            }
+            lines.drain(..old);
         }
-        self.add(id, Part::Text(new), Means::Nothing);
+        self.live[i].bytes = bytes;
     }
 
     pub fn publish(&mut self, id: u32, out: Out, world: &mut dyn World) {
@@ -220,6 +272,7 @@ impl Answers {
                     let live = &mut self.live[i];
                     (live.status, live.cleared) = (false, true);
                     live.means.clear();
+                    live.bytes = 0;
                     self.change().blocks[i].parts.clear();
                 }
             }
@@ -602,11 +655,43 @@ impl Answers {
         Some(p)
     }
 
+    fn drop_first(&mut self, block: usize) {
+        let id = self.live[block].id;
+        let part = self.change().blocks[block].parts.remove(0);
+        self.live[block].means.remove(0);
+        self.live[block].bytes = self.live[block].bytes.saturating_sub(weight(&part));
+        let moved = |p: Place| Some(Place { part: p.part.checked_sub(1)?, ..p });
+        for l in &mut self.live {
+            l.origin = l.origin.and_then(|(of, p)| if of == id { Some((of, moved(p)?)) } else { Some((of, p)) });
+        }
+        if let Some(f) = self.transcript.focus.filter(|f| f.block == block) {
+            self.set_focus(moved(f));
+        }
+    }
+
     /// Old blocks go away, but never the one that is at work.
     pub fn bound(&mut self, busy: Option<u32>) {
         self.gone.pop();
         if self.bounded == self.transcript.version {
             return;
+        }
+        // One that goes on and on loses its beginning.
+        for i in 0..self.live.len() {
+            while self.live[i].bytes > MOST_TEXT && self.live[i].means.len() > 4 || self.live[i].means.len() > MOST_PARTS {
+                self.drop_first(i);
+            }
+        }
+        let mut stills = 0;
+        for part in self.transcript.blocks.iter_mut().rev().flat_map(|b| b.parts.iter_mut().rev()) {
+            // Whoever else has it needs it anyway: it is open, or in sight.
+            if let Part::Guest { still: Some(still), .. } = part
+                && Arc::strong_count(still) == 1
+            {
+                stills += still.pixels.len() * 4;
+                if stills > MOST_STILLS && still.width > SMALL {
+                    *still = Arc::new(smaller(still));
+                }
+            }
         }
         let cost = |b: &Block| -> usize {
             let part = |p: &Part| match p {
@@ -620,9 +705,10 @@ impl Answers {
             1 + b.parts.iter().map(part).sum::<usize>()
         };
         let mut all: usize = self.transcript.blocks.iter().map(cost).sum();
-        while self.live.len() > 1 && (self.live.len() > MOST_BLOCKS || all > MOST) && Some(self.live[0].id) != busy {
+        let mut bytes: usize = self.live.iter().map(|l| l.bytes).sum();
+        while self.live.len() > 1 && (self.live.len() > MOST_BLOCKS || all > MOST || bytes > MOST_BYTES) && Some(self.live[0].id) != busy {
             all -= cost(&self.transcript.blocks[0]);
-            self.live.remove(0);
+            bytes -= self.live.remove(0).bytes;
             let t = self.change();
             let block = t.blocks.remove(0);
             t.focus = t.focus.and_then(|f| Some(Place { block: f.block.checked_sub(1)?, ..f }));

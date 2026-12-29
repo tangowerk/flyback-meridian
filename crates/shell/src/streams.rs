@@ -18,6 +18,14 @@ pub enum Batch {
 pub type Step<'a> = Pin<Box<dyn Future<Output = Res<Option<Batch>>> + 'a>>;
 
 impl Batch {
+    /// Bytes it needs, by and large.
+    pub fn len(&self) -> usize {
+        match self {
+            Batch::Bytes(b) => b.len(),
+            Batch::Things(t) => t.iter().map(Thing::len).sum(),
+        }
+    }
+
     /// As they get into a file.
     pub fn bytes(self) -> Vec<u8> {
         match self {
@@ -62,6 +70,8 @@ pub const LONGEST: usize = 1000;
 const HALF_US: u64 = 200_000;
 /// Things at a time.
 const SOME: usize = 256;
+/// What `tail` and `sort` keep, in bytes.
+const MOST_KEPT: usize = 3 << 20;
 const MOST_TO_SORT: usize = 10_000;
 
 /// What is known at once.
@@ -298,7 +308,10 @@ impl Stream for Hex {
         Box::pin(async {
             loop {
                 let mut end = false;
-                match self.input.next().await? {
+                // A row is many times as large as its bytes.
+                let waits = self.rest.len() as u64 >= self.skip + (SOME * self.width) as u64;
+                let next = if waits { Some(Batch::Bytes(Vec::new())) } else { self.input.next().await? };
+                match next {
                     Some(Batch::Bytes(b)) => self.rest.extend(b),
                     Some(Batch::Things(t)) => t.iter().for_each(|t| self.rest.extend((t.text() + "\n").bytes())),
                     None => end = true,
@@ -306,7 +319,10 @@ impl Stream for Hex {
                 let skipped = self.skip.min(self.rest.len() as u64);
                 self.rest.drain(..skipped as usize);
                 self.skip -= skipped;
-                let whole = if end { self.rest.len() } else { self.rest.len() / self.width * self.width };
+                if waits {
+                    pause().await;
+                }
+                let whole = if end { self.rest.len() } else { self.rest.len().min(SOME * self.width) / self.width * self.width };
                 let rows: Vec<Thing> = self.rest[..whole].chunks(self.width).zip(0..).map(|(b, i)| self.row(self.at + i * self.width as u64, b)).collect();
                 self.rest.drain(..whole);
                 self.at += whole as u64;
@@ -433,12 +449,13 @@ pub struct Tail {
     input: Lines,
     n: usize,
     last: VecDeque<Thing>,
+    bytes: usize,
     ended: bool,
 }
 
 impl Tail {
     pub fn on(input: Input, n: usize) -> Input {
-        Box::new(Self { input: Lines::on(input), n: n.min(MOST_TO_SORT), last: VecDeque::new(), ended: false })
+        Box::new(Self { input: Lines::on(input), n: n.min(MOST_TO_SORT), last: VecDeque::new(), bytes: 0, ended: false })
     }
 }
 
@@ -447,10 +464,17 @@ impl Stream for Tail {
         Box::pin(async {
             while !self.ended {
                 match things(&mut self.input).await? {
-                    Some(some) => self.last.extend(some),
+                    Some(some) => {
+                        self.bytes += some.iter().map(Thing::len).sum::<usize>();
+                        self.last.extend(some);
+                    }
                     None => self.ended = true,
                 }
-                self.last.drain(..self.last.len().saturating_sub(self.n));
+                let old = self.last.drain(..self.last.len().saturating_sub(self.n));
+                self.bytes -= old.map(|t| t.len()).sum::<usize>();
+                if self.bytes > MOST_KEPT {
+                    return Err("tail: too much text, ask for fewer lines".into());
+                }
             }
             pause().await;
             let some: Vec<Thing> = self.last.drain(..self.last.len().min(SOME)).collect();
@@ -501,9 +525,13 @@ impl Sort {
     /// In small steps: runs that are sorted, then two of them into one until there is only one.
     async fn sort(&mut self) -> Res<VecDeque<Keyed>> {
         let mut runs: VecDeque<VecDeque<Keyed>> = VecDeque::new();
-        let mut n = 0;
+        let (mut n, mut bytes) = (0, 0);
         while let Some(some) = things(&mut self.input).await? {
             n += some.len();
+            bytes += some.iter().map(Thing::len).sum::<usize>();
+            if bytes > MOST_KEPT {
+                return Err("sort: too much text".into());
+            }
             if n > MOST_TO_SORT {
                 return Err(format!("sort: more than {MOST_TO_SORT} lines"));
             }

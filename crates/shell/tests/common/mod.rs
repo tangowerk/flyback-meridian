@@ -50,6 +50,8 @@ pub struct Fake {
     pub disks: Option<Disks>,
     pub options: Vec<Choice>,
     pub resets: u32,
+    /// Of the pictures of a guest.
+    pub size: (usize, usize),
     pub zone: Zone,
     /// Path and end of the last writing.
     written: Option<(String, u64)>,
@@ -107,6 +109,7 @@ impl Fake {
             disks: None,
             options: Vec::new(),
             resets: 0,
+            size: (1, 1),
             zone: Zone::Utc,
             written: None,
         }
@@ -381,7 +384,8 @@ impl World for Fake {
     }
 
     fn guest_picture(&self) -> Option<Arc<Picture>> {
-        self.guest.as_ref().map(|g| picture(g.title.len() as u32))
+        let (width, height) = self.size;
+        self.guest.as_ref().map(|g| Arc::new(Picture { width, height, pixels: vec![g.title.len() as u32; width * height] }))
     }
 
     fn freeze(&mut self) -> Result<(), Fault> {

@@ -2,6 +2,7 @@
 
 use crate::{
     calc,
+    purse::MOST_TEXT,
     streams::{Batch, Input, Step, Stream},
     text,
     work::{Ctx, Res, Thing, pause},
@@ -11,6 +12,9 @@ use luneo_beam_home::{Ink, Zone};
 
 /// Whether what stands in `[ ]` is true.
 pub async fn test(ctx: &Ctx, args: &[&str]) -> Res<bool> {
+    if args.len() > 200 {
+        return Err("test: too many words".into());
+    }
     // `-o` is the loosest, then `-a`.
     let split = |by: &str| args.iter().enumerate().position(|(i, a)| *a == by && i > 0 && i + 1 < args.len() && !(args.len() == 3 && i == 1 && by == "="));
     if args.len() > 3 {
@@ -81,6 +85,9 @@ pub fn printf(args: &[&str]) -> Res<String> {
         let before = args.len();
         let mut rest = pattern.chars().peekable();
         while let Some(c) = rest.next() {
+            if out.len() > MOST_TEXT {
+                return Err("printf: that is too much text".into());
+            }
             match c {
                 '\\' => escape(&mut rest, &mut out),
                 '%' if rest.next_if_eq(&'%').is_some() => out.push('%'),

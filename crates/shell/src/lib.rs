@@ -20,6 +20,7 @@ mod net;
 mod page;
 mod parse;
 mod path;
+mod purse;
 mod safe;
 mod script;
 mod sheet;
@@ -29,11 +30,12 @@ mod syntax;
 mod text;
 mod tools;
 mod vi;
+mod walk;
 mod work;
 
 use alloc::{
     boxed::Box,
-    collections::VecDeque,
+    collections::{BTreeSet, VecDeque},
     format,
     rc::Rc,
     string::String,
@@ -52,7 +54,8 @@ use core::{
 use edit::Editor;
 use keys::Held;
 use luneo_beam_home::{Entry, Guest, Ink, Kind, Part, Picture, Place, Transcript, World};
-use work::{Ctx, Port, Res, Target};
+use walk::MOST_FILES;
+use work::{Ctx, Port, Res, Target, pause};
 
 pub use keys::{Button, Key, Keyboard, Layout};
 pub use work::Heard;
@@ -1129,9 +1132,11 @@ impl Shell {
                 }
                 let mut entries = ctx.list(&folder).await.unwrap_or_default();
                 for other in commands::OFFERED.iter().filter(|o| apps && !path::same(o, &folder)) {
-                    let mut more = ctx.list(other).await.unwrap_or_default();
-                    more.retain(|m| m.kind == Kind::Game && !entries.iter().any(|e| path::same(&e.name, &m.name)));
-                    entries.append(&mut more);
+                    let there: BTreeSet<String> = entries.iter().map(|e| e.name.to_lowercase()).collect();
+                    pause().await;
+                    let more = ctx.list(other).await.unwrap_or_default();
+                    let more = more.into_iter().filter(|m| m.kind == Kind::Game && !there.contains(&m.name.to_lowercase()));
+                    entries.extend(more.take(MOST_FILES.saturating_sub(there.len())));
                 }
                 Listing { names: None, folder, apps, entries }
             }));
