@@ -580,8 +580,8 @@ def menu(qmp_path, wait, port):
     press("m")
     assert wait("mode 480p60 after", 3), "the sender's mode doesn't come back"
     assert sender.wait() == 0
-    # Where the sender's picture ends just now, the page takes a moment: digits before that are the shell's.
-    press("m8", "@0.7", "2", "@0.3", "2")
+    # Where the sender's picture ends just now, the page takes a moment: the digits wait for it.
+    press("m8", "2", "2")
     assert wait("luneo-beam 0", 2, timeout=20), "no restart"
 
 
