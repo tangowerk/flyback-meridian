@@ -77,6 +77,7 @@ What the device starts from can't be changed or removed here.
 | | |
 |---|---|
 | `run name` | a game, a song, a picture or an app (`ls /apps`) |
+| `cp /usb/T7/ringlet.app /apps` | a newer version of an app, instead of the one that is built in; `rm /apps/ringlet.app` goes back |
 | F11, or Back on a remote | from the game to the shell and back. The game stands still meanwhile |
 | Alt+Tab | the next game or app that is open; the shell is one of them |
 | `save 1`, `load 1` | keeps the state of the game in one of eight places, goes back to it |

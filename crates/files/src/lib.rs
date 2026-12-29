@@ -22,6 +22,7 @@ mod work;
 pub use folder::dos_time;
 
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
+use core::cell::Cell;
 use card::Core;
 pub use exchange::exchange;
 use core::pin::Pin;
@@ -96,6 +97,9 @@ impl<E> From<Fault> for Error<E> {
         Self::Fault(fault)
     }
 }
+
+/// See `Files::watch`.
+pub const LOST: u32 = u32::MAX;
 
 /// Blocks one after the other: the first one, and how many.
 pub type Run = (u32, u32);
@@ -185,6 +189,7 @@ impl<D: Device + 'static> Files<D> {
         let core = Core::new(device);
         core.time.set(self.core.time.get());
         core.zone.set(self.core.zone.get());
+        core.place.swap(&self.core.place);
         self.core = Rc::new(core);
         self.job = self.job.take().and_then(|(request, job)| match job {
             // This one has more to say than that it is done, and can be asked for twice.
@@ -192,6 +197,12 @@ impl<D: Device + 'static> Files<D> {
             Job::Working(_) => None,
             done => Some((request, done)),
         });
+    }
+
+    /// `place` has a block of a file that somebody else reads, past this. It becomes `LOST` when that is given back, before anybody can get
+    /// it: the file is removed, shorter or a new one. As long as it doesn't, what follows that block is still the same.
+    pub fn watch(&self, place: Rc<Cell<u32>>) {
+        *self.core.place.borrow_mut() = place;
     }
 
     /// Seconds since 1970 for whatever is written from now on, 0: unknown. On the card is what a clock in this zone shows, as other systems

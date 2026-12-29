@@ -1,0 +1,158 @@
+//! What every app from a file has around its machine: the way in and out, memory, last words. `app!` makes a program of a machine.
+//!
+//! The kernel jumps to `_start` for each question, on core 1, on a stack of its own, with the question's address and length in x0 and x1
+//! (`emu::ask`). The answer (`emu::answer`) goes back with `svc #0` in the same way, and `svc #1` with a text says why it gives up. Everything
+//! else is a fault that ends it. Memory stays as it is between two questions.
+//!
+//! With a picture come cores 2 and 3, as many as x2 says, in the same way but without a question: x0 is 0, and x1 their number. They help until
+//! the answer is there, and leave with `svc #0`, too.
+
+#![no_std]
+
+extern crate alloc;
+
+use alloc::vec::Vec;
+use core::arch::{asm, global_asm};
+use core::cell::UnsafeCell;
+use core::fmt::Write;
+use core::panic::PanicInfo;
+use linked_list_allocator::LockedHeap;
+use luneo_beam_app::{BASE, PICTURE, PICTURES};
+use luneo_beam_emu::desk::{Desk, Host};
+use luneo_beam_crew::Calls;
+use luneo_beam_emu::{Crew, Job};
+pub use luneo_beam_emu::{Core, Known, System};
+
+/// The program of a machine: `app!(System::Ringlet, Core::RINGLET);`
+#[macro_export]
+macro_rules! app {
+    ($system:expr, $core:expr) => {
+        #[unsafe(no_mangle)]
+        extern "C" fn answer(told: *const u8, len: usize, hands: usize) -> $crate::Answer {
+            // SAFETY: only `_start` calls this, with what the kernel says.
+            unsafe { $crate::answer(told, len, hands, |system| (system == $system).then_some($core)) }
+        }
+    };
+}
+
+global_asm!(".section .text.start, \"ax\"", ".global _start", "_start:", "bl answer", "svc #0");
+
+/// Where it is: x0 and x1.
+#[repr(C)]
+pub struct Answer {
+    at: *const u8,
+    len: usize,
+}
+
+#[global_allocator]
+static HEAP: LockedHeap = LockedHeap::empty();
+
+struct Mine(UnsafeCell<Option<(Desk, Vec<u8>)>>);
+// SAFETY: only core 1 comes here, and never twice at a time.
+unsafe impl Sync for Mine {}
+static MINE: Mine = Mine(UnsafeCell::new(None));
+
+unsafe extern "C" {
+    static __heap: u8;
+}
+
+/// # Safety
+/// Once for each question, which is at `told`; and by each processor that helps with it, without one.
+pub unsafe fn answer(told: *const u8, len: usize, hands: usize, known: Known) -> Answer {
+    if told.is_null() {
+        CALLS.help(len);
+        return Answer { at: told, len: 0 };
+    }
+    CALLS.begin(hands);
+    // SAFETY: see Mine.
+    let mine = unsafe { &mut *MINE.0.get() };
+    let (desk, out) = mine.get_or_insert_with(|| {
+        let start = &raw const __heap as usize;
+        // SAFETY: from there to the pictures nothing else is in the room (link.ld).
+        unsafe { HEAP.lock().init(start as *mut u8, BASE + PICTURES - start) };
+        (Desk::new(known), Vec::new())
+    });
+    /// Usual answers go without asking for memory.
+    const KEPT: usize = 64 << 10;
+    if out.capacity() > KEPT {
+        *out = Vec::new();
+    }
+    out.clear();
+    // SAFETY: the kernel's word.
+    desk.answer(unsafe { core::slice::from_raw_parts(told, len) }, &Here, out);
+    #[cfg(feature = "probe")]
+    desk.spoil(out);
+    // The kernel waits until they have gone.
+    CALLS.end();
+    Answer { at: out.as_ptr(), len: out.len() }
+}
+
+/// What this processor and those that help tell each other.
+static CALLS: Calls = Calls::new();
+
+struct Helpers;
+
+impl Crew for Helpers {
+    fn hands(&self) -> usize {
+        CALLS.hands()
+    }
+
+    fn work(&self, jobs: &mut [Job]) {
+        // SAFETY: only `Desk::answer` has it, on the processor that was asked. Jobs have no crew.
+        unsafe { CALLS.work(jobs) };
+    }
+}
+
+struct Here;
+
+impl Host for Here {
+    fn canvas(&self, side: usize, pixels: usize) -> Option<&'static mut [u32]> {
+        let start = BASE + PICTURES + (side & 1) * PICTURE;
+        // SAFETY: RAM for this at the end of the room; the kernel shows the other one.
+        (pixels <= PICTURE / 4).then(|| unsafe { core::slice::from_raw_parts_mut(start as *mut u32, pixels) })
+    }
+
+    fn micros(&self) -> u64 {
+        let (now, frequency): (u64, u64);
+        // SAFETY: the kernel lets everybody read the counter.
+        unsafe { asm!("mrs {}, cntpct_el0", "mrs {}, cntfrq_el0", out(reg) now, out(reg) frequency, options(nomem, nostack)) };
+        (now as u128 * 1_000_000 / frequency.max(1) as u128) as u64
+    }
+
+    fn used(&self) -> usize {
+        HEAP.lock().used()
+    }
+
+    fn crew(&self) -> &dyn Crew {
+        &Helpers
+    }
+}
+
+/// As much as the kernel takes.
+struct Words {
+    text: [u8; 256],
+    len: usize,
+}
+
+impl Write for Words {
+    fn write_str(&mut self, text: &str) -> core::fmt::Result {
+        for c in text.chars() {
+            let Some(place) = self.text.get_mut(self.len..self.len + c.len_utf8()) else { return Err(core::fmt::Error) };
+            c.encode_utf8(place);
+            self.len += c.len_utf8();
+        }
+        Ok(())
+    }
+}
+
+#[panic_handler]
+fn panic(info: &PanicInfo) -> ! {
+    let mut words = Words { text: [0; 256], len: 0 };
+    // A person reads it, too: as in the kernel, without the folders of whoever built this.
+    let _ = match info.location() {
+        Some(at) => write!(words, "{} ({}:{})", info.message(), at.file().rsplit_once("/crates/").map_or(at.file(), |(_, file)| file), at.line()),
+        None => write!(words, "{}", info.message()),
+    };
+    // SAFETY: never comes back.
+    unsafe { asm!("svc #1", in("x0") words.text.as_ptr(), in("x1") words.len, options(noreturn)) }
+}

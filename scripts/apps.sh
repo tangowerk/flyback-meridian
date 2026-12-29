@@ -1,0 +1,21 @@
+#!/bin/sh
+# Builds the apps that are files of their own (crates/apps), each as target/apps/NAME.app: program, name, picture, version, licence.
+# With "probe": the one for tests, and nothing else.
+set -eu
+cd "$(dirname "$0")/.."
+target=aarch64-unknown-none
+# As in build.sh.
+export CARGO_TARGET_AARCH64_UNKNOWN_NONE_RUSTFLAGS="-C target-cpu=cortex-a72 -C target-feature=-aes,-sha2 --remap-path-prefix=$HOME=/home/user"
+mkdir -p target/apps
+app() {
+    name=$1 version=$2
+    shift 2
+    cargo build --quiet --release --locked --manifest-path crates/apps/Cargo.toml --target-dir target --target $target --bin "$name" "$@"
+    cargo run --quiet --release -p luneo-beam-emu-check --example app -- "$name" "$version" "target/$target/release/$name" "target/apps/$name.app"
+}
+if [ "${1-}" = probe ]; then
+    app probe 1 --features probe
+    exit
+fi
+# Folder of the system, version: raise it with every change that people get to see.
+app ringlet 1.0

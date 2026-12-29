@@ -73,6 +73,14 @@ impl core::ops::BitOr for Pad {
 pub struct Keys(pub(crate) [u32; 8]);
 
 impl Keys {
+    pub(crate) fn words(&self) -> [u32; 8] {
+        self.0
+    }
+
+    pub(crate) fn of_words(words: [u32; 8]) -> Self {
+        Self(words)
+    }
+
     pub fn set(&mut self, usage: u8, held: bool) {
         let (word, bit) = (&mut self.0[usage as usize / 32], 1 << (usage % 32));
         if held { *word |= bit } else { *word &= !bit }
