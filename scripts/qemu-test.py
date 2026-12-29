@@ -580,7 +580,8 @@ def menu(qmp_path, wait, port):
     press("m")
     assert wait("mode 480p60 after", 3), "the sender's mode doesn't come back"
     assert sender.wait() == 0
-    press("m8", "2", "2")
+    # Where the sender's picture ends just now, the page takes a moment: digits before that are the shell's.
+    press("m8", "@0.7", "2", "@0.3", "2")
     assert wait("luneo-beam 0", 2, timeout=20), "no restart"
 
 
@@ -760,9 +761,14 @@ def games(big, qmp_path, wait, port):
     press("m0", "@0.2", "0")
     assert wait(f"{count} games and 4 ROMs read in", 2, timeout=20), "not read again"
     page(f"1/{count}")
-    press("bb", "@0.5")
-    screenshot(qmp_path, "qemu-games")
-    assert not page_text("qemu-games")[0].startswith("GAMES"), "still open"
+    press("bb")
+    for _ in range(10):
+        time.sleep(0.5)
+        screenshot(qmp_path, "qemu-games")
+        if not page_text("qemu-games")[0].startswith("GAMES"):
+            break
+    else:
+        raise AssertionError("still open")
 
 
 def test_games():
@@ -2478,9 +2484,15 @@ def housed(folder, all, step, qmp_path, wait, port):
         assert re.search(r"\.S3: \d+ KB written in \d+ ms, at home", wait.log()), "the state isn't on the disk"
         kept = value("d5")
         until(kept + 15)
+        begun = wait.log().count("state Undo")
         ask("start|/amiga/states/3", 'Ok("done")')
+        # What it was is kept first, and one step later the state is in it.
+        assert wait("state Undo", begun + 1, timeout=30), "what it was isn't kept"
         by("freeze|", 'Ok("done")')
-        assert 45 <= value("d5") < kept + 15, "it doesn't go on from there"
+        end = time.monotonic() + 10
+        while (at := value("d5")) >= kept + 15 and time.monotonic() < end:
+            time.sleep(0.2)
+        assert 45 <= at < kept + 15, "it doesn't go on from there"
         ask("go on|", 'Ok("done")')
         until(kept + 5)
         assert value("d3") == 0
