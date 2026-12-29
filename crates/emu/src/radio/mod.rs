@@ -209,6 +209,14 @@ impl Radio {
         self.change();
     }
 
+    /// A new one, on the main page: the line where it can be kept is chosen.
+    fn show_and_play(&mut self, station: Station) {
+        let at = self.desk.favourites.iter().position(|f| f.url == station.url);
+        self.switch_on(station);
+        self.desk.screen = Screen::Main;
+        self.desk.row = at.unwrap_or(self.desk.favourites.len()) as u8;
+    }
+
     fn switch_off(&mut self) {
         self.desk.on = false;
         self.desk.title.clear();
@@ -405,8 +413,7 @@ impl Radio {
                 (Typed::Close, _) => self.desk.screen = Screen::Search,
                 (Typed::Done, Field::Address) => match Url::parse(&text) {
                     Ok(url) => {
-                        self.desk.screen = Screen::Main;
-                        self.switch_on(Station { name: url.host.clone(), url: url.to_string() });
+                        self.show_and_play(Station { name: url.host.clone(), url: url.to_string() });
                     }
                     Err(why) => self.desk.trouble = why.to_string(),
                 },
@@ -492,10 +499,7 @@ impl Radio {
                 } else if has(OK)
                     && let Some(found) = self.desk.found.get(self.desk.row as usize).cloned()
                 {
-                    self.switch_on(found.station);
-                    self.desk.screen = Screen::Main;
-                    // Where it can be kept.
-                    self.desk.row = self.rows().iter().position(|r| *r == Row::Keep).or(self.desk.favourites.iter().position(|f| Some(f) == self.desk.station.as_ref())).unwrap_or(0) as u8;
+                    self.show_and_play(found.station);
                 }
             }
             Screen::Entry => {}

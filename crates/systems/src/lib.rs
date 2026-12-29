@@ -427,7 +427,8 @@ mod tests {
             assert!(System::ALL[..i].iter().all(|o| o.folder() != s.folder()));
             assert!((s.about().alone || !s.endings().is_empty()) && s.endings().iter().all(|e| e.name.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())));
             assert!(!s.about().alone || s.about().app);
-            assert_eq!(s.is_for_files(), !s.about().home.is_empty());
+            // Whoever can open files has a folder for them, also an app that starts without one.
+            assert_eq!(s.about().app && !s.endings().is_empty(), !s.about().home.is_empty(), "{}", s.name());
             assert!(s.options().len() <= OPTIONS);
             for o in s.options() {
                 assert!(o.values.len() > 1 && o.standard < o.values.len(), "{}", o.name);
