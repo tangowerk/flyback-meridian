@@ -501,6 +501,7 @@ dependencies = [
  "luneo-beam-a500",
  "luneo-beam-emu",
  "luneo-beam-home",
+ "luneo-beam-systems",
 ]
 
 [[package]]

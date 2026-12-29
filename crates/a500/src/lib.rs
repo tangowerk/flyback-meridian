@@ -15,6 +15,7 @@ mod copper;
 pub mod cpu;
 pub mod denise;
 pub mod floppy;
+pub mod harddisk;
 mod keyboard;
 pub mod paula;
 mod planes;
@@ -39,11 +40,20 @@ impl Amiga {
 
     /// Up to the end of the picture. It is in [`Board::shown`] then.
     pub fn run_picture(&mut self) {
-        let now = self.board.pictures;
+        self.run_from(self.board.pictures);
+    }
+
+    /// The same for the picture with this number ([`Board::pictures`] at its beginning). False: it stopped on the way, because it needs the hard
+    /// disk ([`Board::asked`]). After the answer it goes on with the same number.
+    pub fn run_from(&mut self, now: u32) -> bool {
         while self.board.pictures == now || self.board.h < 0x12 {
             self.cpu.step(&mut self.board);
+            if self.board.hard.as_ref().is_some_and(|h| h.waits()) {
+                return false;
+            }
         }
         let now = self.board.now;
         self.board.mixer.run(now);
+        true
     }
 }

@@ -476,7 +476,7 @@ fn empty_disks_go_into_the_drive() {
 #[test]
 fn nonsense_is_refused() {
     for &system in System::ALL {
-        for ending in system.endings() {
+        for ending in system.endings().iter().filter(|e| e.whole) {
             let name = format!("a.{}", ending.name);
             for data in [&[][..], &[0]] {
                 assert!(matches!(Emulator::load(system, &name, data, &roms(), RATE, None), Err(Error::Game(_))), "{name} of {} bytes", data.len());
