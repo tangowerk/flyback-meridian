@@ -2,7 +2,7 @@
 mod common;
 
 use common::{Desk, Fake, flat};
-use luneo_beam_home::{Format, Choice, Disks, Growth, Kind, Part, Setting, World};
+use luneo_beam_home::{Format, Choice, Disks, Growth, Kind, Part, Setting, Where, World};
 use luneo_beam_shell::Button;
 
 fn desk() -> Desk {
@@ -492,7 +492,7 @@ fn parts_of_lines() {
         ("echo a | cut", "cut: which parts? Use: cut -f 1,3-5 [-d :] | -c 1-9 [file ...]"),
         ("echo a | cut -c 0", "cut: 0 isn't like 1,3-5"),
         ("printf 'a\\na\\nb\\na\\n' | uniq", "a\nb\na"),
-        ("printf 'a\\na\\nb\\nA\\n' | sort | uniq -ci", "   3 a\n   1 b"),
+        ("printf 'a\\na\\nb\\nA\\n' | sort | uniq -ci", "   3 A\n   1 b"),
         ("printf 'a\\na\\nb\\n' | uniq -d; printf 'a\\na\\nb\\n' | uniq -u", "a\nb"),
         ("echo Grüße aus Köln | tr a-zäöü A-ZÄÖÜ", "GRÜßE AUS KÖLN"),
         ("echo Über | tr [:upper:] [:lower:]", "über"),
@@ -1031,4 +1031,48 @@ fn storage_in_the_network() {
     assert_eq!(d.run("umount /net/MUSIC/"), "music is gone");
     assert_eq!(d.shell.folder(), "/");
     assert_eq!(d.run("umount"), "pub is gone");
+}
+
+/// `save` and `load`: the places of an open game.
+#[test]
+fn places_for_states() {
+    let mut d = desk();
+    assert_eq!(d.run("save 1"), "save: nothing is open. run starts a game");
+    assert_eq!(d.run("load last"), "load: nothing is open. run starts a game");
+    d.run("run gal");
+    d.world.freeze();
+    assert_eq!(d.run("load 1"), "load: place 1 of Galaga is empty");
+    assert_eq!(d.run("load before"), "load: Galaga has no such state yet");
+    for line in ["save 0", "load 9", "save 200"] {
+        assert!(d.run(line).ends_with(": a place from 1 to 8"), "{line}");
+    }
+    assert_eq!(d.run("save 1"), "Galaga is saved in place 1. load 1 goes back to it");
+    // Whoever saves stays in the shell, whoever loads is in the game.
+    assert!(d.world.guest.as_ref().unwrap().frozen && !d.world.on_screen);
+    d.run("load 1");
+    assert_eq!(d.world.started.last().unwrap(), "/open/Galaga/states/1");
+    assert!(d.world.on_screen && !d.world.guest.as_ref().unwrap().frozen);
+    d.world.freeze();
+
+    // Another one by its name; it doesn't come to the front.
+    d.run("run krak");
+    d.world.freeze();
+    assert_eq!(d.run("save 3 gal"), "Galaga is saved in place 3. load 3 goes back to it");
+    assert_eq!(d.world.guest.as_ref().unwrap().title, "Krakout");
+    assert_eq!(d.run("save 2"), "Krakout is saved in place 2. load 2 goes back to it");
+    assert_eq!(d.world.saved, [("Galaga".into(), 1), ("Galaga".into(), 3), ("Krakout".into(), 2)]);
+    assert_eq!(d.run("save 3 nothing"), "save: nothing isn't open");
+    assert!(d.run("load gal").contains('3') && !d.run("save").contains('3'));
+    d.run("load 3 gal");
+    assert_eq!(d.world.guest.as_ref().unwrap().title, "Galaga");
+    d.world.freeze();
+
+    // What can go wrong is said, and a script can ask for it.
+    assert_eq!(d.run("load 7 2>/dev/null || echo empty"), "empty");
+    d.world.room = 0;
+    assert_eq!(d.run("save 1"), "save: Galaga isn't saved: the card is full");
+    d.world.home = Where::Disk("T7".into());
+    assert_eq!(d.run("save 1"), "save: Galaga isn't saved: the disk T7 is full");
+    d.world.home = Where::Gone("T7".into());
+    assert_eq!(d.run("save 1"), "save: Galaga isn't saved: Beam's home, the disk T7, was pulled out");
 }

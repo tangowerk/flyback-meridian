@@ -897,6 +897,10 @@ impl World for Turn<'_> {
         Poll::Pending
     }
 
+    fn save(&mut self, id: u32, place: u8) -> Answer<()> {
+        self.play.save_of(id, place, self.shelf)
+    }
+
     fn close(&mut self, id: u32) -> Result<(), Fault> {
         self.play.close(id).then_some(()).ok_or(Fault::NoGuest)
     }
@@ -1150,6 +1154,7 @@ impl Test {
             "home" => Poll::Ready(Ok(format!("{:?}", World::home(w)))),
             "quiet" => if w.shelf.is_quiet() { Poll::Ready(Ok("yes".to_string())) } else { Poll::Pending },
             "bring" => w.bring(path.parse().unwrap_or(0)).map(small),
+            "save" => w.save(path.parse().unwrap_or(0), from as u8).map(small),
             "shut" => Poll::Ready(small(w.close(path.parse().unwrap_or(0)))),
             "unhost" => {
                 w.door().hosts.retain(|h| !h.name.trim_start_matches('[').starts_with(path));

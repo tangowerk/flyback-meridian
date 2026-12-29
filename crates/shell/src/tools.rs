@@ -204,6 +204,7 @@ struct Seq {
     at: i64,
     step: i64,
     last: i64,
+    width: usize,
     end: bool,
 }
 
@@ -213,7 +214,7 @@ impl Stream for Seq {
             pause().await;
             let mut some = VecDeque::new();
             while some.len() < 256 && !self.end && if self.step > 0 { self.at <= self.last } else { self.at >= self.last } {
-                some.push_back(Thing::Row(text::line(Ink::Normal, format!("{}", self.at)), None));
+                some.push_back(Thing::Row(text::line(Ink::Normal, format!("{:01$}", self.at, self.width)), None));
                 match self.at.checked_add(self.step) {
                     Some(next) => self.at = next,
                     None => self.end = true,
@@ -226,6 +227,8 @@ impl Stream for Seq {
 
 pub fn seq(args: &[&str]) -> Res<Input> {
     let mut n = Vec::new();
+    // -w: all as wide as the widest, with zeros in front.
+    let (wide, args) = if args.first() == Some(&"-w") { (true, &args[1..]) } else { (false, args) };
     for a in args {
         n.push(calc::value(a).ok_or_else(|| format!("seq: {a} isn't a number"))?);
     }
@@ -236,7 +239,8 @@ pub fn seq(args: &[&str]) -> Res<Input> {
         [at, step, last] => (at, step, last),
         _ => return Err("seq: from where to where? Use: seq [first [step]] last".into()),
     };
-    Ok(Box::new(Seq { at, step, last, end: false }))
+    let width = if wide { [at, last].iter().map(|n| format!("{n}").len()).max().unwrap_or(0) } else { 0 };
+    Ok(Box::new(Seq { at, step, last, width, end: false }))
 }
 
 /// `%Y-%m-%d`

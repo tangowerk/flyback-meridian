@@ -79,13 +79,17 @@ What the device starts from can't be changed or removed here.
 | `run name` | a game, a song, a picture or an app (`ls /apps`) |
 | F11, or Back on a remote | from the game to the shell and back. The game stands still meanwhile |
 | Alt+Tab | the next game or app that is open; the shell is one of them |
+| `save 1`, `load 1` | keeps the state of the game in one of eight places, goes back to it |
 | `open`, `go gal`, `stop gal` | what is open, on with one of them, end one. It goes on there next time |
 | `disk 2` | the second disk, when a game asks for it |
 | `option`, `option floppy fast` | what can be set for this game alone, from the next `reset` on (`drive-sound` at once; `as set`: as `set drive-sound` says for all games) |
 | `reset` | from the beginning |
 
-An open game is a folder, too: `ls /c64` shows its memory, disks, picture and states, and `/c64/video/border = 2` changes a colour. Eight can be open at once. States
-of your own are made in its menu (*Save state*), and `run` starts one from `/c64/states`.
+`save 1` keeps the game that was used last in place 1 of the menu, `load 1` goes back to it; `load last` and `load before` are the two states that Beam keeps by itself. `save 1 gal` means
+another open one, and `save` or `load` alone shows what there is. *Undo* in the menu under *Load state* takes back a `load`, too.
+
+An open game is a folder, too: `ls /c64` shows its memory, disks, picture and states, and `/c64/video/border = 2` changes a colour. Eight can be open at once. Its
+states are in `/c64/states`, and `run` starts one from there.
 
 ## Network
 
@@ -109,6 +113,7 @@ edit /programs/evening.sh
 
 It is the language of every Unix shell, so what you find in books mostly works. `x=5` keeps a value and `$x` is it, `$1` is the first word behind the script's name. `help script` has
 the rest on a few lines.
+`sh file` runs a script whose name doesn't end in `.sh`, too.
 What is there and what isn't, compared with other systems: [posix.md](posix.md).
 
 **Not so loud, large letters, and a game.** `evening` starts Galaga, `evening krakout` another one:
