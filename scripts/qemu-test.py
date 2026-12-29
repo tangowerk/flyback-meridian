@@ -2213,7 +2213,7 @@ def weather(again, server, qmp_path, wait, port):
         while not answered(line, want, timeout=1):
             assert time.monotonic() < end, f"{line}: never {want}"
 
-    web = fake_web.Web
+    web = server.web
     web.asked.clear()
     ask(f"detour|10.0.2.2:{server.server_port}", "Ok")
     ask("start|/apps/weather", 'Ok("done")')
@@ -2273,7 +2273,7 @@ def radio(server, qmp_path, wait, port):
         while not answered(line, want, timeout=1):
             assert time.monotonic() < end, f"{line}: never {want}"
 
-    web = fake_web.Web
+    web = server.web
     ask(f"detour|10.0.2.2:{server.server_port}", "Ok")
     ask("start|/apps/radio", 'Ok("done")')
     until_said("guest|", 'Ok("Some')

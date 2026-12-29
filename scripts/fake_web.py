@@ -56,7 +56,7 @@ class Web(http.server.BaseHTTPRequestHandler):
         self.wfile.write(b"Content-Type: " + {"aac": b"audio/aacp", "page": b"text/html"}.get(name, b"audio/mpeg") + b"\r\nicy-name: Test " + name.encode() + b"\r\n" + (b"icy-metaint: 8000\r\n" if icy else b"") + b"\r\n")
         self.close_connection = True
         start, sent, until_title, titles, stalled = time.monotonic(), 0, 8000, 0, 0
-        Web.lines += 1
+        type(self).lines += 1
         try:
             while True:
                 second = sent / (TONE_KBITS * 125)
@@ -65,7 +65,7 @@ class Web(http.server.BaseHTTPRequestHandler):
                     time.sleep(stalled)
                 if name == "cut" and second > 12:
                     return
-                time.sleep(max(0, start + stalled + second - Web.burst - time.monotonic()))
+                time.sleep(max(0, start + stalled + second - type(self).burst - time.monotonic()))
                 piece = bytes(random.randrange(256) for _ in range(500)) if name == "rubbish" else TONE[sent % len(TONE):][:min(500, until_title)]
                 self.wfile.write(piece)
                 sent += len(piece)
@@ -78,17 +78,17 @@ class Web(http.server.BaseHTTPRequestHandler):
         except OSError:
             pass
         finally:
-            Web.lines -= 1
+            type(self).lines -= 1
 
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
         query = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
-        Web.asked.append((self.headers["Host"], self.path))
-        if Web.mood == "silent":
+        type(self).asked.append((self.headers["Host"], self.path))
+        if type(self).mood == "silent":
             time.sleep(60)
-        elif Web.mood == "error":
+        elif type(self).mood == "error":
             self.send_error(503)
-        elif Web.mood == "rubbish":
+        elif type(self).mood == "rubbish":
             self.wfile.write(b"\x00\xff" * 5000)
             self.close_connection = True
         elif url.path == "/v1/forecast":
@@ -131,8 +131,11 @@ class Web(http.server.BaseHTTPRequestHandler):
 
 
 def start(port=0):
-    """The server, which runs beside; its port is `server_port`."""
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Web)
+    """The server, which runs beside; its port is `server_port`, what it was asked in `web`."""
+    # Each has its own list of what was asked: tests run side by side.
+    web = type("Web", (Web,), {"asked": [], "lines": 0})
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), web)
+    server.web = web
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
@@ -143,5 +146,5 @@ if __name__ == "__main__":
     print(f"on port {server.server_port}", flush=True)
     while True:
         time.sleep(1)
-        while Web.asked:
-            print(*Web.asked.pop(0), flush=True)
+        while server.web.asked:
+            print(*server.web.asked.pop(0), flush=True)
