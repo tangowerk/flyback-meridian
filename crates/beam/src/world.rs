@@ -98,6 +98,24 @@ pub struct Open {
     pub picture: Option<Arc<Picture>>,
 }
 
+/// Something that can be set for the game in front, one of a few words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Choice {
+    pub name: &'static str,
+    pub values: &'static [&'static str],
+    /// Which one holds from the next start or reset on.
+    pub now: usize,
+}
+
+/// What is in the drives of the game in front.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Disks {
+    /// How many disks the game has.
+    pub count: usize,
+    /// The one in each drive, from 0.
+    pub drives: Vec<Option<usize>>,
+}
+
 /// Something with a value between two others, for a slider.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Setting {
@@ -138,10 +156,15 @@ pub trait World {
     fn freeze(&mut self) -> Result<(), Fault>;
     /// Lets a frozen guest go on, on the whole screen.
     fn go_on(&mut self) -> Result<(), Fault>;
-    /// The guest's disk in the drive, from 0, and how many it has. `None`: there is nothing to change.
-    fn disks(&self) -> Option<(usize, usize)>;
-    /// Changes it, as a person would do it at the drive.
-    fn insert_disk(&mut self, disk: usize) -> Result<(), Fault>;
+    /// `None`: there is nothing to change.
+    fn disks(&self) -> Option<Disks>;
+    /// Changes the disk in a drive, as a person would do it; `None` takes it out.
+    fn insert_disk(&mut self, drive: usize, disk: Option<usize>) -> Result<(), Fault>;
+    /// What can be set for the guest, for this game alone.
+    fn options(&self) -> Vec<Choice>;
+    fn set_option(&mut self, name: &str, value: usize) -> Result<(), Fault>;
+    /// The guest from the beginning, with its disks as it left them.
+    fn reset(&mut self) -> Result<(), Fault>;
     /// All that are open: the guest first, then the one used last.
     fn opened(&self) -> Vec<Open>;
     /// To the front, where it goes on; the guest that is there stays open.

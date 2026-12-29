@@ -650,6 +650,20 @@ fn lists_and_faults() {
     assert_eq!(wait(card, || f.write("/games", 0, b"")), Err(Fault::IsAFolder));
     assert_eq!(wait(card, || f.write("/games/A.prg", 6, b"x")), Err(Fault::Other("a file has no gaps".into())));
     assert_eq!(wait(card, || f.write("/games/new", 6, b"x")), Err(Fault::NotFound));
+    // In its place, and never longer.
+    assert_eq!(wait(card, || f.patch("/games/new", 0, b"x")), Err(Fault::NotFound));
+    assert_eq!(wait(card, || f.patch("/games", 0, b"x")), Err(Fault::IsAFolder));
+    assert_eq!(wait(card, || f.patch("/games/A.prg", 4, b"xy")), Err(Fault::Full));
+    let long: Vec<u8> = (0..30_000).map(|i| (i % 251) as u8).collect();
+    assert_eq!(wait(card, || f.write("/games/long", 0, &long)), Ok(()));
+    let mut want = long.clone();
+    for (from, len) in [(0, 512), (700, 9), (29_999, 1), (4090, 5000), (511, 2), (12_288, 8192)] {
+        let new = vec![0xA0 + len as u8 % 7; len];
+        assert_eq!(wait(card, || f.patch("/games/long", from as u64, &new)), Ok(()));
+        want[from..from + len].copy_from_slice(&new);
+        assert!(look(card).unwrap().0["/games/long"].as_deref() == Some(&want[..]), "{len} bytes at {from}");
+    }
+    assert_eq!(wait(card, || f.remove("/games/long")), Ok(()));
     assert_eq!(wait(card, || f.write("/games/A.prg/x", 0, b"x")), Err(Fault::NotAFolder));
     assert_eq!(wait(card, || f.write("/games/a:b", 0, b"x")), Err(Fault::BadName));
     for path in ["/games", "/GAMES/z", "/games/a.prg", "/"] {
@@ -670,6 +684,7 @@ fn lists_and_faults() {
         assert_eq!(wait(card, || f.remove(path)), Err(Fault::ReadOnly), "{path}");
         assert_eq!(wait(card, || f.write(path, 0, b"")), Err(Fault::ReadOnly), "{path}");
         assert_eq!(wait(card, || f.write(path, 4, b"x")), Err(Fault::ReadOnly), "{path}");
+        assert_eq!(wait(card, || f.patch(path, 0, b"x")), Err(Fault::ReadOnly), "{path}");
         assert_eq!(wait(card, || f.rename(path, "/x")), Err(Fault::ReadOnly), "{path}");
         assert_eq!(wait(card, || f.replace("/games/A.prg", path)), Err(Fault::ReadOnly), "{path}");
     }

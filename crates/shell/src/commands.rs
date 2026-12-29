@@ -12,7 +12,7 @@ use crate::{
     work::{Ctx, Found, Out, Res, Target, Thing, pause, says},
 };
 use alloc::{format, string::String, vec, vec::Vec};
-use luneo_beam_home::{Entry, Fault, Ink, Kind, Line, Open, Setting};
+use luneo_beam_home::{Choice, Disks, Entry, Fault, Ink, Kind, Line, Open, Setting};
 
 /// Name, how it is typed, what it does (short: the list has to fit into 40 columns).
 pub const COMMANDS: &[(&str, &str, &str)] = &[
@@ -43,7 +43,9 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("df", "df [folder]", "how much room is left"),
     ("run", "run game", "start a game or a state"),
     ("freeze", "freeze", "stop the running game for a while"),
-    ("disk", "disk [number]", "change the disk of a game that has several"),
+    ("disk", "disk [number|none [drive]]", "change the disk of a game that has several"),
+    ("option", "option [name [value]]", "settings of the running game alone"),
+    ("reset", "reset", "the running game from the beginning"),
     ("open", "open", "all games that are open"),
     ("go", "go [name]", "go on with a frozen game, or another open one"),
     ("stop", "stop [name]", "end a game, keep its state"),
@@ -85,6 +87,7 @@ pub const GRAMMAR: &[(&str, &[&str])] = &[
 
 /// Where games are looked for that are not in the folder one is in.
 const GAMES: &str = "/games";
+const APPS: &str = "/apps";
 const ERASE: &[&str] = &["Remove", "Keep"];
 
 struct Args {
@@ -151,6 +154,10 @@ fn none() -> Input {
 
 fn say(words: impl Into<String>) -> Input {
     Fixed::row(text::line(Ink::Normal, words))
+}
+
+fn say_all(lines: impl IntoIterator<Item = String>) -> Input {
+    Fixed::of(lines.into_iter().map(|l| Thing::Row(text::line(Ink::Normal, l), None)))
 }
 
 /// `last`: how it went counts for the whole line.
@@ -322,13 +329,47 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             frozen.map(|()| none()).map_err(|_| "freeze: no game is running".into())
         }
         "disk" => {
-            args.at_most(1)?;
+            args.at_most(2)?;
             let guest = ctx.now(|w| w.guest()).await.ok_or("disk: no game is running")?;
-            let (inside, count) = ctx.now(|w| w.disks()).await.ok_or_else(|| format!("disk: {} has nothing to change", guest.title))?;
-            let Some(number) = args.words.first().map(|w| w.text.clone()) else { return Ok(say(format!("Disk {} of {count}", inside + 1))) };
+            let Disks { count, drives } = ctx.now(|w| w.disks()).await.ok_or_else(|| format!("disk: {} has nothing to change", guest.title))?;
+            let name = |i: usize| if drives.len() > 1 { format!("drive {}", i + 1) } else { "the drive".into() };
+            let Some(number) = args.words.first().map(|w| w.text.clone()) else {
+                let disk = |d: &Option<usize>| d.map_or("Empty".into(), |d| format!("Disk {} of {count}", d + 1));
+                let line = |(i, d)| if drives.len() > 1 { format!("Drive {}: {}", i + 1, disk(d)) } else { disk(d) };
+                return Ok(say_all(drives.iter().enumerate().map(line)));
+            };
+            let drive = args.words.get(1).map_or(Some(1), |w| w.text.parse().ok()).filter(|n| (1..=drives.len()).contains(n)).ok_or_else(|| format!("disk: a drive from 1 to {}", drives.len()))? - 1;
+            if number == "none" {
+                ctx.now(move |w| w.insert_disk(drive, None)).await.map_err(|_| format!("disk: {} can't be empty", name(drive)))?;
+                return Ok(say(format!("Nothing is in {}", name(drive))));
+            }
             let wanted = number.parse::<usize>().ok().filter(|n| (1..=count).contains(n)).ok_or_else(|| format!("disk: a number from 1 to {count}"))?;
-            ctx.now(move |w| w.insert_disk(wanted - 1)).await.map_err(|f| format!("disk: {f}"))?;
-            Ok(say(format!("Disk {wanted} of {count} is in the drive")))
+            ctx.now(move |w| w.insert_disk(drive, Some(wanted - 1))).await.map_err(|f| format!("disk: {f}"))?;
+            Ok(say(format!("Disk {wanted} of {count} is in {}", name(drive))))
+        }
+        "option" => {
+            args.at_most(2)?;
+            let guest = ctx.now(|w| w.guest()).await.ok_or("option: no game is running")?;
+            let options = ctx.now(|w| w.options()).await;
+            if options.is_empty() {
+                return Ok(say(format!("{} has nothing to set", guest.title)));
+            }
+            let line = |o: &Choice| {
+                let others: Vec<_> = o.values.iter().enumerate().filter(|(i, _)| *i != o.now).map(|(_, v)| *v).collect();
+                format!("{} {} ({})", o.name, o.values[o.now], others.join(", "))
+            };
+            let Some(name) = args.words.first().map(|w| w.text.clone()) else { return Ok(say_all(options.iter().map(line))) };
+            let option = options.iter().find(|o| o.name.eq_ignore_ascii_case(&name)).ok_or_else(|| format!("option: there is no {name}"))?;
+            let Some(value) = args.words.get(1).map(|w| w.text.clone()) else { return Ok(say(line(option))) };
+            let at = option.values.iter().position(|v| v.eq_ignore_ascii_case(&value)).ok_or_else(|| format!("option: {} is {}", option.name, option.values.join(" or ")))?;
+            let name = option.name;
+            ctx.now(move |w| w.set_option(name, at)).await.map_err(|f| format!("option: {f}"))?;
+            Ok(say(format!("{name} {} from the next reset on", option.values[at])))
+        }
+        "reset" => {
+            args.at_most(0)?;
+            ctx.now(|w| w.reset()).await.map_err(|_| "reset: no game is running")?;
+            Ok(none())
         }
         "dial" => crate::dial::dial(ctx, args.words.into_iter().map(|w| w.text).collect(), last).await,
         "telnet" => crate::call::telnet(ctx, args.words.into_iter().map(|w| w.text).collect(), last).await.map(|()| none()),
@@ -839,7 +880,12 @@ async fn start(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
                     let start = path::name(&whole);
                     let mut games = beginning(ctx, path::parent(&whole).into(), start, false).await?;
                     if games.is_empty() && !w.text.contains('/') {
-                        games = beginning(ctx, GAMES.into(), start, true).await.unwrap_or_default();
+                        games = beginning(ctx, APPS.into(), start, false).await.unwrap_or_default();
+                        if !games.iter().any(|g| path::same(&g.entry.name, start)) {
+                            games.extend(beginning(ctx, GAMES.into(), start, true).await.unwrap_or_default());
+                        } else {
+                            games.retain(|g| path::same(&g.entry.name, start));
+                        }
                     }
                     match games.len() {
                         0 => return Err(says(&whole, &Fault::NotFound)),

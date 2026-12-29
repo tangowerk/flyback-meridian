@@ -333,7 +333,8 @@ impl Osd {
         // A copy, as a key may change them; the pictures in it are shared.
         let (states, disk) = self.play.states();
         let states = if self.menu.is_open() { states.clone() } else { Default::default() };
-        let game = self.play.title().map(|_| Running { title: title.as_str(), swapped, disks: self.play.disks(), disk, states: &states, now: date::now() });
+        let options = if self.menu.is_open() { self.play.options().collect::<Vec<_>>() } else { Vec::new() };
+        let game = self.play.title().map(|_| Running { title: title.as_str(), swapped, drives: self.play.drives(), options: &options, disk, states: &states, now: date::now() });
         #[cfg(feature = "test-keys")]
         if display.has_hardware() {
             self.watch.poll(display.period_ns() * 2 / 1000, display.count());
@@ -472,7 +473,8 @@ impl Osd {
             Action::EndGame => self.play.end(),
             Action::ToShell => self.play.freeze(),
             Action::SwapPorts => self.play.swap_ports(),
-            Action::InsertDisk(n) => _ = self.play.insert(n.into()),
+            Action::InsertDisk { drive, disk } => _ = self.play.insert(drive.into(), disk.map(usize::from)),
+            Action::SetOption { option, value } => _ = self.play.set_option(option.into(), value.into()),
             Action::PreviousKernel => match card::previous().and_then(|()| restart::request_trial().map_err(card::Error::Restart)) {
                 Ok(()) => self.later = Some(Action::Restart),
                 Err(e) => {

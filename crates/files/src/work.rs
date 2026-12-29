@@ -49,6 +49,10 @@ impl<D: Device> Core<D> {
                 }
                 Done::Nothing
             }
+            Request::Patch(path, from, data) => {
+                self.patch(shape, &path, from, &data).await?;
+                Done::Nothing
+            }
             Request::MakeFolder(path) => self.make_folder(shape, &path).await?,
             Request::Remove(path) => self.remove(shape, &path).await?,
             Request::Rename(from, to) => self.rename(shape, &from, &to).await?,
@@ -135,6 +139,33 @@ impl<D: Device> Core<D> {
         }
         self.open.replace(Some(open));
         Ok(out)
+    }
+
+    async fn patch(&self, shape: &Shape, path: &str, from: u64, data: &[u8]) -> Result<(), D::Error> {
+        let mut open = self.open(shape, path).await?;
+        let (folder, file) = name::split(path).ok_or(Fault::IsAFolder)?;
+        let folder = if name::parts(folder).next().is_none() { Folder::root(shape) } else { Folder { cluster: 0, root: false } };
+        self.may_change(folder, file, Some(&open.item))?;
+        // Two names for the same blocks, left by a power cut.
+        if open.item.flags & TWIN != 0 {
+            return Err(Fault::ReadOnly.into());
+        }
+        if from.saturating_add(data.len() as u64) > open.item.size as u64 {
+            return Err(Fault::Full.into());
+        }
+        let mut done = 0;
+        while done < data.len() {
+            let at = from as usize + done;
+            let cluster = self.seek(shape, &mut open, (at / shape.cluster_size()) as u32).await?;
+            let (block, first) = (shape.block(cluster) + (at % shape.cluster_size() / BLOCK) as u32, at % BLOCK);
+            let n = (BLOCK - first).min(data.len() - done);
+            let mut new = if n == BLOCK { [0; BLOCK] } else { self.read_block(block).await? };
+            new[first..first + n].copy_from_slice(&data[done..done + n]);
+            self.write_block(block, &new).await?;
+            done += n;
+        }
+        self.open.replace(Some(open));
+        Ok(())
     }
 
     /// Checks whether something may be changed.
