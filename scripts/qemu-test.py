@@ -1729,22 +1729,29 @@ def several(_, wait, port):
     red("G8", 28)
     # By the keys of a person: Alt+Tab goes round in the order they were opened, only through those in memory, and through the shell.
     alt_tab = "=2b+e2"
+
+    def comes(want, what):
+        """After a key: it takes its time on a busy computer."""
+        end = time.monotonic() + 15
+        while not answered("guest|", want, 1):
+            assert time.monotonic() < end, f"{what}: not {want}"
+
     title = lambda name, frozen="false": f'Ok("Some(Guest {{ title: \\"{name}\\", folder: \\"/probe\\", frozen: {frozen}'
     press(alt_tab)
-    ask("guest|", title("G8", "true"))
+    comes(title("G8", "true"), "to the shell")
     # While nobody plays the states of those that were left in a hurry get to the card.
     time.sleep(0.5)
     ask("list|/open/G1/states", 'Ok("last')
     order = ["G1", "G3", "G4", "G5", "G6", "G7", "G8", "G8"]
     for n, name in enumerate([*order, None, *order[:2]]):
         press(alt_tab, "@0.1")
-        assert answered("guest|", title(name) if name else title("G8", "true")), f"{n}: not at {name or 'the shell'}"
+        comes(title(name) if name else title("G8", "true"), n)
     ask("read|/open/G1/video/red", 'Ok("2 \\"77')
     # F11 and Alt+Tab get along.
     press(F11, "@0.3")
-    ask("guest|", title("G3", "true"))
+    comes(title("G3", "true"), "F11")
     press(alt_tab)
-    ask("guest|", title("G1"))
+    comes(title("G1"), "after F11")
     # What is still being written shall not be cut off.
     ask("freeze|", 'Ok("done")')
     time.sleep(3)

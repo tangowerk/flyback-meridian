@@ -218,10 +218,26 @@ systems! {
         app: true,
         alone: false,
         options: &[],
-        endings: &[Ending { name: "XM", disk: false }, Ending { name: "MOD", disk: false }],
+        endings: &[Ending { name: "XM", disk: false, whole: true }, Ending { name: "MOD", disk: false, whole: true }],
         roms: &[],
         state_kb: 32,
         // It has one of the modes that are in the list anyway.
+        pictures: &[],
+    };
+    // The name of a file says less than its first bytes: each of them may have any picture in it.
+    Viewer: About {
+        name: "VIEWER",
+        title: "Pictures",
+        folder: "viewer",
+        app: true,
+        alone: false,
+        options: &[],
+        endings: &[
+            Ending { name: "JPG", disk: false, whole: true }, Ending { name: "JPEG", disk: false, whole: true }, Ending { name: "PNG", disk: false, whole: true }, Ending { name: "GIF", disk: false, whole: true },
+            Ending { name: "BMP", disk: false, whole: true }, Ending { name: "IFF", disk: false, whole: true }, Ending { name: "ILBM", disk: false, whole: true }, Ending { name: "LBM", disk: false, whole: true },
+        ],
+        roms: &[],
+        state_kb: 4,
         pictures: &[],
     };
     #[cfg(feature = "probe")]

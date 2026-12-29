@@ -143,3 +143,10 @@ opt-level = "s"
 
 [profile.release.package.luneo-beam-ringlet]
 opt-level = "z"
+
+[profile.release.package.luneo-beam-pictures]
+opt-level = "s"
+
+# Around the machines; what is quick is in crates of its own.
+[profile.release.package.luneo-beam-emu]
+opt-level = "s"

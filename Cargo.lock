@@ -505,6 +505,8 @@ dependencies = [
  "badline-core",
  "luneo-beam-a500",
  "luneo-beam-home",
+ "luneo-beam-pictures",
+ "luneo-beam-proto",
  "luneo-beam-ringlet",
  "luneo-beam-systems",
  "luneo-beam-term",
@@ -588,6 +590,10 @@ dependencies = [
  "smoltcp",
  "sunset",
 ]
+
+[[package]]
+name = "luneo-beam-pictures"
+version = "0.1.0"
 
 [[package]]
 name = "luneo-beam-proto"

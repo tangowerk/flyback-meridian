@@ -18,6 +18,8 @@ pub mod sample;
 mod screen;
 
 pub use cells::Faces;
+/// The wide letters, for others that write over a picture.
+pub use font::{DOTS, index as letter, wide as letters};
 pub use frame::Hit;
 pub use geometry::Geometry;
 pub use screen::Screen;
