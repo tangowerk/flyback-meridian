@@ -277,17 +277,22 @@ pub struct Hex {
 }
 
 impl Hex {
+    /// Rows in one turn: each has three pieces of text.
+    const ROWS: usize = 64;
+
     pub fn on(input: Input, columns: usize, screen_codes: bool) -> Input {
         let width = if columns >= 74 { 16 } else { 8 };
         Box::new(Self { input, rest: Vec::new(), at: 0, skip: 0, width, screen_codes })
     }
 
     fn row(&self, at: u64, bytes: &[u8]) -> Thing {
-        let mut numbers = String::new();
+        let mut numbers = String::with_capacity(3 * self.width);
         for i in 0..self.width {
             let gap = if i == 0 { "" } else if i == 8 { "  " } else { " " };
             numbers += gap;
-            numbers += &bytes.get(i).map_or("  ".into(), |b| format!("{b:02x}"));
+            // Without `format!`: it took most of the time, and a memory has many bytes.
+            let digit = |n: u8| char::from(b"0123456789abcdef"[n as usize]);
+            numbers.extend(bytes.get(i).map_or([' '; 2], |b| [digit(b >> 4), digit(b & 15)]));
         }
         let letter = |b: &u8| match *b {
             1..=26 if self.screen_codes => char::from(b + 64),
@@ -310,7 +315,7 @@ impl Stream for Hex {
             loop {
                 let mut end = false;
                 // A row is many times as large as its bytes.
-                let waits = self.rest.len() as u64 >= self.skip + (SOME * self.width) as u64;
+                let waits = self.rest.len() as u64 >= self.skip + (Self::ROWS * self.width) as u64;
                 let next = if waits { Some(Batch::Bytes(Vec::new())) } else { self.input.next().await? };
                 match next {
                     Some(Batch::Bytes(b)) => self.rest.extend(b),
@@ -323,7 +328,7 @@ impl Stream for Hex {
                 if waits {
                     pause().await;
                 }
-                let whole = if end { self.rest.len() } else { self.rest.len().min(SOME * self.width) / self.width * self.width };
+                let whole = if end { self.rest.len() } else { self.rest.len().min(Self::ROWS * self.width) / self.width * self.width };
                 let rows: Vec<Thing> = self.rest[..whole].chunks(self.width).zip(0..).map(|(b, i)| self.row(self.at + i * self.width as u64, b)).collect();
                 self.rest.drain(..whole);
                 self.at += whole as u64;
