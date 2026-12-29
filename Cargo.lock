@@ -661,6 +661,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-signal"
+version = "0.1.0"
+dependencies = [
+ "luneo-beam-proto",
+]
+
+[[package]]
 name = "luneo-beam-storage"
 version = "0.1.0"
 dependencies = [
