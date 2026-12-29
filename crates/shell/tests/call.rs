@@ -378,7 +378,7 @@ fn ssh() {
     net.0.borrow_mut().then = [Stage::Failed(Fault::Other("no".into()))].into();
     d.run("ssh me@198.51.100.7");
     assert!(d.last().contains("CAREFUL"), "{}", d.last());
-    d.press(0x11);
+    d.press(ENTER);
     assert!(d.last().ends_with("not gone there"), "{}", d.last());
     is_over(&mut d, &net);
     // Escape at a question is enough, too.

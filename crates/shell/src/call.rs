@@ -262,12 +262,15 @@ async fn meet(ctx: &Ctx, wire: &Wire, who: &str) -> Res<Vec<u8>> {
                 return Err(format!("this computer {why}: {fingerprint}. Go there from the screen first"));
             }
             Ask::Host { fingerprint, changed } => {
+                let host = who.rsplit('@').next().unwrap_or_default();
                 let words = if changed {
-                    format!("CAREFUL: {who} has another key than before. Somebody may pretend to be it. The new one is {fingerprint}. Is that right?")
+                    format!("CAREFUL: {host} has another key than before. Somebody may pretend to be it. The new one is {fingerprint}. Is that right?")
                 } else {
-                    format!("{who} isn't known yet. Its key is {fingerprint}. Is that right?")
+                    format!("{host} isn't known yet. Its key is {fingerprint}. Is that right?")
                 };
-                if ctx.ask(words, YES).await == 0 {
+                // Who only presses Enter doesn't go to a wrong one.
+                let choices = if changed { &["No", "Yes"] } else { YES };
+                if choices[ctx.ask(words, choices).await] == "Yes" {
                     Reply::Yes
                 } else {
                     wire.answer(Reply::No).await;

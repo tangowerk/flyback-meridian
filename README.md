@@ -84,6 +84,14 @@ From then on `ssh ADDRESS` gives the shell, `ssh ADDRESS 'ls /games'` the answer
 files. What the device starts from (files in `/`, `overlays`, `ssh`) can only be read there. A running game goes on meanwhile; `freeze` stops it, `go` lets it go on. There is one shell, so a second PC takes the place of the first
 one; files can be copied beside it. `ssh` alone tells who may come in, `ssh forget 1` takes that back, `ssh off` closes the door until `ssh on`.
 
+### To other computers and BBS systems
+
+`ssh user@name` opens a terminal on another computer (80x25, 256 colours), `ssh user@name command` only brings what the command says, also through pipes. `ssh key` shows the key of the device for the other side's `authorized_keys`;
+passwords work, too. The other side needs an ed25519 key of its own.
+
+`telnet name port` calls a BBS: 80x25 with the letters and colours of a PC, `-t petscii` a C64 with 40 columns, `-t amiga` an Amiga. If the C64's character set is in `roms/c64`, its own letters are used. F9 (Back on a remote) sends and receives
+files with ZMODEM, YMODEM, XMODEM or Punter, and hangs up; a file sent with ZMODEM comes by itself. Enter `~` `.` hangs up at once.
+
 ### Games
 
 Copy them to the SD card in a PC, into `games/c64` (D64, PRG, CRT; folders in it are fine). System ROMs belong into `roms/c64`; none are included. *Games* in the
