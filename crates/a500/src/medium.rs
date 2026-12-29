@@ -25,6 +25,11 @@ pub struct Ring {
     pub(crate) pace: Arc<[u16]>,
 }
 
+/// No pace of its own. Not `Arc::default`: all empty ones share a counter among the program's variables, which a machine must not touch.
+pub(crate) fn no_pace() -> Arc<[u16]> {
+    Arc::new([])
+}
+
 impl Ring {
     pub(crate) fn new(bits: &[u8], len: usize) -> Option<Self> {
         let mut bits: Vec<u8> = bits.get(..len.div_ceil(8))?.into();
@@ -34,7 +39,7 @@ impl Ring {
         if let Some(last) = bits.last_mut().filter(|_| !len.is_multiple_of(8)) {
             *last &= !(0xFF >> (len % 8));
         }
-        Some(Self { bits: bits.into(), len, pace: Arc::default() })
+        Some(Self { bits: bits.into(), len, pace: no_pace() })
     }
 }
 

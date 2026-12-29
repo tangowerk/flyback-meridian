@@ -5,7 +5,7 @@
 use alloc::{collections::BTreeMap, sync::Arc, vec::Vec};
 
 use crate::board::{Board, NEVER, Taken, slot};
-use crate::medium::{Disk, LONGEST, SILENCE, time};
+use crate::medium::{self, Disk, LONGEST, SILENCE, time};
 use crate::state::{Keep, Keeper, kept_kinds};
 
 pub const DISK_SIZE: usize = 80 * 2 * 11 * 512;
@@ -250,7 +250,7 @@ impl Drive {
             track_is: usize::MAX,
             length: 8 * TRACK,
             offset: 0,
-            pace: Arc::default(),
+            pace: medium::no_pace(),
             dirty: false,
             written: Written::new(),
             wrote: false,
@@ -323,7 +323,7 @@ impl Drive {
             }
         };
         // Whoever writes doesn't change how fast the bits go by.
-        self.pace = ring.filter(|r| r.len == length).map(|r| r.pace.clone()).unwrap_or_default();
+        self.pace = ring.filter(|r| r.len == length).map_or_else(medium::no_pace, |r| r.pace.clone());
         if length != self.length {
             // The disk hasn't turned meanwhile.
             self.offset = self.offset * length / self.length;
@@ -627,7 +627,7 @@ const RINGS: u8 = 2;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::medium::{Medium, Ring, TRACK_DATA};
+    use crate::medium::{self, Medium, Ring, TRACK_DATA};
 
     #[test]
     fn a_written_track_is_kept_whole() {
