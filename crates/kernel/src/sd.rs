@@ -234,8 +234,8 @@ impl Card {
         command(2, R2, 0)?;
         let address = command(3, R1, 0)? & 0xFFFF_0000;
         ADDRESS.store(address, Relaxed);
-        command(9, R2, address)?;
-        SIZE.store(size(core::array::from_fn(|i| read(RESPONSE + 4 * i))), Relaxed);
+        // One that doesn't say it can be used all the same.
+        SIZE.store(command(9, R2, address).map_or(0, |_| size(core::array::from_fn(|i| read(RESPONSE + 4 * i)))), Relaxed);
         command(7, R1_BUSY, address)?;
         command(16, R1, 512)?;
         command(55, R1, address)?;
