@@ -45,7 +45,7 @@ row, the wheel or a click on `<` and `>` changes its value, and the right button
 
 | | |
 |---|---|
-| `ls -l` | with size and date |
+| `ls -l` | with size, date and time, saved states of games, too (`ls -l /c64/states`) |
 | `cat notes.txt` | shows a text |
 | `edit notes.txt` | writes one. Ctrl+S saves, Escape leaves. `vi` is there, too, on the whole screen; `:q` gives it back |
 | `cp a.txt b.txt`, `mv a.txt texts` | copy, move or rename. Folders go along as a whole |

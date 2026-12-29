@@ -78,6 +78,9 @@ fn bytes() {
     d.run("clear");
     assert_eq!(d.run("hex /c64/memory | from $0400 | head 2"), "0400 13 03 0f 12 05 20 34 32 SCORE 42\n0408 00 00 00 00 00 00 00 00 ........");
     d.columns = 80;
+    // When a state was saved.
+    let states = d.run("ls -l /c64/states");
+    assert!(states.starts_with("1  5  2026-") && states.contains(':'), "{states}");
     assert_eq!(d.run("hex ~/notes.txt | head 1"), "0000  6f 6e 65 0a 74 77 6f 20  77 6f 72 64 73 0a 74 68  one.two words.th");
     assert_eq!(d.run("echo AB | hex"), format!("0000  41 42 0a {}AB.", " ".repeat(5 * 3 + 1 + 8 * 3 + 1)));
     // It went straight to the address.
