@@ -34,12 +34,6 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 TIMEOUT = 6
 
 
-def free_port():
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
 def build(name, features=""):
     """Every variant is a file of its own, so that the tests can run at the same time."""
     subprocess.run([ROOT / "scripts/build.sh", *(["--features", features] if features else [])], check=True,
@@ -53,7 +47,7 @@ ssh_ports = {}
 
 def run(name, kernel, until, after=None, extra=(), network=True):
     """Boots target/test-KERNEL.img, waits until the log has `until`, calls after(qmp, wait, port), returns the log."""
-    port = free_port()
+    port = ssh_test.free_port()
     ssh_ports[port] = ssh_test.free_port()
     with tempfile.TemporaryDirectory() as tmp:
         qmp_path = f"{tmp}/qmp"

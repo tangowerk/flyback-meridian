@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import termios
+import threading
 import time
 import zlib
 
@@ -182,10 +183,23 @@ def png(data):
     return width, height, b"".join(lines[i + 1:i + step] for i in range(0, len(lines), step))
 
 
+given = set()
+giving = threading.Lock()
+
+
 def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """Free for TCP and UDP, and never the same one twice: tests that run at the same time ask before they use it."""
+    while True:
+        with giving, socket.socket() as tcp, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+            tcp.bind(("127.0.0.1", 0))
+            port = tcp.getsockname()[1]
+            try:
+                udp.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+            if port not in given:
+                given.add(port)
+                return port
 
 
 def main():
