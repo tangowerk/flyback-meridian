@@ -823,12 +823,8 @@ struct Done {
 }
 
 const PIECE: usize = 16 * 1024;
-/// To a stick and from there: a device takes a long piece nearly as fast as a short one.
+/// Of files that are copied: each piece costs some blocks more for the tables and the folder, and larger ones don't fit into the cache.
 const LARGE: usize = 64 * 1024;
-
-fn piece(path: &str) -> usize {
-    if path::inside(path, STICKS).is_some() { LARGE } else { PIECE }
-}
 /// So many bytes until it tells how far it is.
 const TELL: u64 = 256 * 1024;
 
@@ -982,9 +978,9 @@ async fn copy_file(ctx: &Ctx, from: &str, to: &str, over: bool, done: &mut Done)
 }
 
 async fn copy_pieces(ctx: &Ctx, from: &str, to: &str, writer: &mut Writer, done: &mut Done) -> Res<()> {
-    let (mut at, most) = (0, piece(from).max(piece(to)));
+    let mut at = 0;
     loop {
-        let data = ctx.read(from, at, most).await?;
+        let data = ctx.read(from, at, LARGE).await?;
         let len = data.len() as u64;
         if len == 0 {
             break;
@@ -1009,9 +1005,9 @@ async fn copy_pieces(ctx: &Ctx, from: &str, to: &str, writer: &mut Writer, done:
 async fn check(ctx: &Ctx, from: &str, copy: &str, to: &str) -> Res<()> {
     // Else it may come from memory.
     ctx.settle(copy).await?;
-    let (mut at, len) = (0, piece(from).max(piece(copy)));
+    let mut at = 0;
     loop {
-        let (a, b) = (ctx.read(from, at, len).await?, ctx.read(copy, at, len).await?);
+        let (a, b) = (ctx.read(from, at, LARGE).await?, ctx.read(copy, at, LARGE).await?);
         if a != b {
             return Err(format!("{}: the copy isn't the same, nothing was moved", path::shown(to)));
         }
