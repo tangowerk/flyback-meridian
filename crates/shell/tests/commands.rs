@@ -756,3 +756,49 @@ fn a_game_has_settings_of_its_own() {
     d.run("reset");
     assert_eq!(d.world.resets, 1);
 }
+
+#[test]
+fn sticks() {
+    let mut d = desk();
+    assert_eq!((d.run("usb"), d.run("eject")), ("Nothing is plugged in.".into(), "eject: no stick is plugged in".into()));
+    let card = d.run("df");
+    d.world.plug("HOLIDAY");
+    assert_eq!(d.run("eject x"), "x: there is no such volume");
+    assert_eq!(d.run("usb"), "Maker Stick: USB 3, up to 800 mA\n/usb/HOLIDAY  32G FAT32\nMaker Disk  64G exFAT: can't be read yet");
+    assert_eq!(d.run("df"), format!("{card}  /\n{card}  /usb/HOLIDAY"));
+    assert_eq!(d.run("df /usb/holiday"), card);
+    // Copies, and moves with a look at the copy.
+    let long: Vec<u8> = (0..700_000u32).map(|i| (i * 7 / 5) as u8).collect();
+    d.world.put("/games/long.bin", Kind::File, &long);
+    let list = d.world.data("/games/list.txt");
+    assert_eq!(d.run("cp /games/list.txt /usb/holiday"), "1 file");
+    assert!(d.world.unstored.is_empty() && d.world.data("/usb/HOLIDAY/list.txt") == list);
+    assert_eq!(d.run("mv /games/long.bin /usb/holiday/there.bin"), "");
+    assert!(!d.world.has("/games/long.bin") && d.world.data("/usb/HOLIDAY/there.bin").into_bytes() == String::from_utf8_lossy(&long).into_owned().into_bytes());
+    d.world.plug("OTHER");
+    assert_eq!(d.run("mv -f /usb/holiday/list.txt /games/list.txt"), "");
+    assert_eq!((d.world.data("/games/list.txt"), d.world.has("/usb/holiday/list.txt")), (list.clone(), false));
+    // Within one it only gets another name.
+    assert_eq!(d.run("mv /usb/holiday/there.bin /usb/HOLIDAY/here.bin"), "");
+    d.world.garbles = true;
+    assert_eq!(d.run("mv /games/list.txt /usb/other"), "/usb/OTHER/list.txt: the copy isn't the same, nothing was moved");
+    d.world.garbles = false;
+    assert_eq!((d.world.data("/games/list.txt"), d.world.has("/usb/other/list.txt")), (list, false));
+    assert_eq!(d.run("mv /usb/holiday/here.bin /usb/other"), "");
+    assert!(d.world.has("/usb/other/here.bin") && !d.world.has("/usb/holiday/here.bin"));
+    // What is on none but a stick is found there.
+    for folder in ["games", "games/c64"] {
+        d.world.put(&format!("/usb/OTHER/{folder}"), Kind::Folder, b"");
+    }
+    d.world.put("/usb/OTHER/games/c64/Quite alone.d64", Kind::Game, b"");
+    d.run("run quite");
+    assert_eq!(d.world.guest().unwrap().title, "Quite alone");
+    d.world.freeze();
+    d.settle();
+    // The names of sticks for Tab, and nothing is left where one was.
+    assert_eq!(d.run("eject"), "eject: which one? HOLIDAY, OTHER");
+    d.run("cd /usb/other");
+    assert_eq!(d.run("eject /usb/other/"), "OTHER can be pulled out");
+    assert_eq!(d.shell.folder(), "/");
+    assert_eq!(d.run("eject"), "HOLIDAY can be pulled out");
+}

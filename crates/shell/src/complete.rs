@@ -16,7 +16,7 @@ const WORDS: &[(&str, &[&str])] = &[
     ("zone", &["cet", "uk", "utc"]),
     ("disk", &["none"]),
     ("telnet ping traceroute nslookup dig nc", &[]),
-    ("date history seq sleep tr pwd clear open freeze reset option receive", &[]),
+    ("date history seq sleep tr pwd clear open freeze reset option receive usb", &[]),
 ];
 
 /// So many lines are offered one after the other.
@@ -82,6 +82,11 @@ impl Spot {
         matches!(self.command.as_str(), "go" | "stop") && !self.text.contains('/')
     }
 
+    /// The name of a stick, without its folder.
+    fn wants_stick(&self) -> bool {
+        self.command == "eject" && !self.text.contains('/')
+    }
+
     /// Names that are in no folder: settings of the guest and their values, and who is in the list of `dial`.
     pub fn names(&self) -> Option<Names> {
         match (self.command.as_str(), self.before) {
@@ -97,6 +102,9 @@ impl Spot {
     pub fn folder(&self, here: &str) -> String {
         if self.wants_open() {
             return "/open".into();
+        }
+        if self.wants_stick() {
+            return "/usb".into();
         }
         let dir = self.text.rfind('/').map_or("", |i| &self.text[..=i]);
         path::whole(here, dir)
@@ -139,13 +147,13 @@ impl Spot {
         }
         let (dir, start) = self.text.split_at(self.text.rfind('/').map_or(0, |i| i + 1));
         let fits = |e: &&Entry| match self.command.as_str() {
-            "cd" | "mkdir" => e.kind == Kind::Folder,
+            "cd" | "mkdir" | "eject" => e.kind == Kind::Folder,
             "run" => matches!(e.kind, Kind::Folder | Kind::Game | Kind::State) || is_script(&e.name),
             _ => true,
         };
         let fitting = entries.iter().filter(fits).filter(|e| path::behind(&e.name, start).is_some() && (start.starts_with('.') || !path::is_hidden(&e.name)));
         all.extend(fitting.take(most).map(|e| {
-            let open = e.kind == Kind::Folder && !self.wants_open();
+            let open = e.kind == Kind::Folder && !self.wants_open() && !self.wants_stick();
             Candidate { text: format!("{dir}{}{}", e.name, if open { "/" } else { "" }), open }
         }));
         all
@@ -212,6 +220,7 @@ mod tests {
         assert_eq!(all("ls MY"), ["ls \"My ", "ls \"My Games/", "ls \"My Songs/"]);
         assert_eq!(all("ls \"my g"), ["ls \"My Games/"]);
         assert_eq!(all("cd mi"), [""; 0]);
+        assert_eq!(all("eject \"my g"), ["eject \"My Games\" "]);
         assert_eq!(all("cat a/mi"), ["cat a/mirror.txt "]);
         assert_eq!(all("echo x > mi"), ["echo x > mirror.txt "]);
         assert_eq!(all("ls ~"), ["ls ~/"]);

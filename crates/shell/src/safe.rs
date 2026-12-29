@@ -35,6 +35,11 @@ impl Writer {
         Ok(())
     }
 
+    /// Where it is until `finish`.
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
     /// All of it is written.
     pub async fn finish(&mut self) -> Result<(), Fault> {
         if !self.begun {

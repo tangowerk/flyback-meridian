@@ -19,6 +19,7 @@ and emulators, and nothing underneath. It is made for one person, one screen and
   menu shows them with a demo picture. The shaders are compiled on a PC (`tools/shaders`), the chip needs no driver but ours.
 - **Games on the SD card** in a list on the TV set, disks of one game together. A C64 (the core of [badline](https://github.com/tangowerk/badline)) and an Amiga 500 play them on the Pi
   itself, on a CRT at their own 50.12 and 49.92 Hz. No sound over HDMI yet.
+- **USB sticks**, several at once: each volume is a folder in `/usb`, for the shell, the games, the apps and `sftp`.
 - **Apps of its own**: a music player (XM, MOD, SID), a picture viewer that chooses the mode of the TV set for each picture, and Ringlet, a game made for the tube. Bare
   metal, too.
 - **A game that crashes takes only itself along.** Every game and app runs in a room of its own, guarded by the processor: it can't touch the system, a device or another game.
@@ -146,6 +147,21 @@ partition table (not exFAT, which cards over 32 GB come with, and not GPT), and 
 If `receive` says that the PC or this device needs an update, luneo and luneo-beam speak different versions of the
 [protocol](docs/protocol.md): bring the one it names up to date.
 
+### USB sticks
+
+Whatever has a FAT16 or FAT32 file system can be plugged in: sticks, card readers, disks with a power supply of their own; without a partition table, with an MBR
+or a GPT one, up to eight volumes at once. Each is a folder with its name in `/usb`, as `/usb/HOLIDAY`; a second one of that name becomes `HOLIDAY 2`. `usb` lists what is
+plugged in, `df` how much room is left. Files are copied to it and from it like anywhere else. `mv` reads the copy again before it removes the original.
+
+**Before pulling one out: `eject`** (or `eject HOLIDAY`, if there are several). It says when everything is stored. Whoever pulls it out too early loses at most what was
+written last: the files that were there before stay whole.
+
+- Games in `games/c64` and `games/amiga` on a stick are in the list, with its name below them; the apps show its folders `music` and `pictures`. A game whose stick is pulled out goes on as far as it
+  can. States, settings and keys are always on the SD card, never on a stick.
+- Not possible yet: exFAT, NTFS, ext4 and other file systems (they are named, and never touched), devices with blocks of 4096 bytes. Beam never formats anything.
+- A volume whose file system has errors, or that is write protected, can only be read.
+- All USB sockets of a Pi 4 together deliver 1.2 A. `usb` and the log tell when the devices may need more: then take a hub with a power supply.
+
 ### Apps
 
 *Apps* in the menu starts them with a remote or a controller: for music and pictures it goes through the folders of the card, `music` and `pictures` first. In the shell `run`
@@ -212,6 +228,7 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/systems` | the one list of systems: names, folders, files, ROMs |
 | `crates/games` | the list of games, folders and files on the SD card |
 | `crates/files` | all files and folders on the card with long names, for reading and changing |
+| `crates/storage` | USB sticks: SCSI, partitions, what is still to be written, and a made-up device to test all of it |
 | `crates/shell`, `crates/remote` | the shell, and the same one over SSH with `sftp` |
 | `crates/net` | connections of the shell to others: TCP, UDP, echoes, SSH |
 | `crates/usb`, `crates/update` | key reports, signed updates |

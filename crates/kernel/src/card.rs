@@ -829,6 +829,7 @@ impl Shelf {
                 (last.1, last.2) = (user, now);
                 if let Poll::Ready(done) = ask(&mut mount.files) {
                     break Poll::Ready(done.map_err(|e| match e {
+                        luneo_beam_files::Error::Fault(Fault::Full) => Fault::Other("the stick is full".into()),
                         luneo_beam_files::Error::Fault(why) => why,
                         luneo_beam_files::Error::Card(why) => Fault::Other(alloc::format!("/usb/{}: {why}", mount.name)),
                     }));

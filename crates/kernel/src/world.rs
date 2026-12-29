@@ -836,6 +836,17 @@ impl Test {
             "remove" => w.remove(path).map(small),
             "rename" => w.rename(path, a).map(small),
             "replace" => w.replace(path, a).map(small),
+            #[cfg(feature = "usb-sim")]
+            "plug" => Poll::Ready(crate::usb_sim::plug(w.shelf.sticks, path.parse().unwrap_or(9), from).map(|()| "done".to_string()).ok_or(Fault::NotFound)),
+            #[cfg(feature = "usb-sim")]
+            "pull" => Poll::Ready(crate::usb_sim::pull(w.shelf.sticks, path.parse().unwrap_or(9)).ok_or(Fault::NotFound)),
+            "settle" => w.settle(path).map(small),
+            "eject" => w.eject(path).map_ok(|names| names.join(", ")),
+            "volumes" => Poll::Ready(Ok(w.volumes().iter().map(|v| format!("{} {} {} {}", v.name, v.kind, v.bytes, v.why)).collect::<Vec<_>>().join(" | "))),
+            "games" => {
+                let l = w.shelf.library();
+                Poll::Ready(Ok((0..l.len()).filter_map(|i| l.get(i)).map(|g| format!("{} in {}", g.title, g.folder)).collect::<Vec<_>>().join(" | ")))
+            }
             // Commands and blocks for reading, commands and blocks for writing, since the start.
             "counts" => Poll::Ready(Ok(format!("{:?}", crate::sd::COUNTS.each_ref().map(|n| n.load(core::sync::atomic::Ordering::Relaxed))))),
             "room" => w.room(path).map_ok(|r| format!("{r:?}")),

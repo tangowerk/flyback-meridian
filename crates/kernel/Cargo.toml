@@ -47,6 +47,8 @@ fault-test = []
 receive = []
 # The SD card where QEMU has it.
 qemu-card = []
+# Sticks for tests in QEMU, whose images are in RAM: see usb_sim.rs.
+usb-sim = []
 # A trial without a network fails after 3 s, not 60 s, to test the way back.
 short-trial = []
 

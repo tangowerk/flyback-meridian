@@ -26,6 +26,8 @@ const HELLO_US: u64 = 500_000;
 
 /// How often the texts of the menu are written while they are on the screen.
 const REPORT_US: u64 = 500_000;
+/// Every notice about a stick stays for a while.
+const NOTICE_US: u64 = 2_500_000;
 
 /// What the last second brought.
 #[derive(Default)]
@@ -104,6 +106,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
     // SAFETY: the caller calls once.
     let mut shelf = unsafe { Shelf::new(sticks) };
     let (mut report, mut next_report, mut last) = (Report::default(), 0, Second::default());
+    let mut told = 0;
     let mut usb = pin!(usb::run(&keys, sticks));
     let mut usb_longest = 0;
     let mut last_turn = time::micros();
@@ -319,7 +322,13 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         }
         let before = time::micros();
         let _ = usb.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+        #[cfg(feature = "usb-sim")]
+        crate::usb_sim::poll(sticks, before);
         sticks.poll(time::micros());
+        if before > told + NOTICE_US && let Some(notice) = sticks.take_notice() {
+            told = before;
+            osd.tell(format_args!("{notice}"));
+        }
         for line in sticks.take_log() {
             println!("usb: {line}");
         }
