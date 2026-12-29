@@ -679,7 +679,7 @@ def games(big, qmp_path, wait, port):
         while True:
             screenshot(qmp_path, "qemu-games")
             title, rows, foot = page_text("qemu-games")
-            if title.endswith(want) and "Reading" not in foot[2]:
+            if title.endswith(want) and foot[2] and "Reading" not in foot[2]:
                 print("--- games\n" + "\n".join([title, *rows, *foot]))
                 return title, rows, foot
             if time.monotonic() > end:
@@ -1469,7 +1469,8 @@ def apps(qmp_path, wait, port):
         while True:
             screenshot(qmp_path, "qemu-apps")
             title, rows, foot = page_text("qemu-apps")
-            if title.endswith(want):
+            # The last line is drawn last.
+            if title.endswith(want) and foot[2]:
                 return title, rows, foot
             assert time.monotonic() < end, f"no {want}: {title!r} {rows} {foot}"
             time.sleep(0.1)
@@ -1737,6 +1738,8 @@ def crashes(qmp_path, wait, port):
         slow = kind == 10 and wait("crash10 crashed: ", 1, 20) and wait("crash10 crashed: it doesn't answer any more", 1, 0.5)
         assert slow or wait(f"crash{kind} crashed: {why}", 1, 20), f"crash {kind} not seen"
         ask("guest|", 'Ok("None ')
+        # Its last picture stays in the shell, up to a limit. Without it nothing may be left, see `kept`. The first key only ends the start screen.
+        press("=2c", "@0.2", ENTER, *typed("clear"), ENTER, "@0.3")
         # Everybody else is still there.
         ask("list|/", 'Ok("')
         ask("start|/good.prb", 'Ok("done")')
