@@ -1,8 +1,9 @@
 //! Between a drive and the endpoints of its device: which transfers make a command, and what to do when one of them doesn't end well.
 //!
-//! The command and its data go to the controller at once, the status is asked for when the data are through: nobody asks earlier, and what no
-//! device ever saw some may not survive (QEMU's doesn't). The buffers come back from there in any case, as it writes to them: an
-//! answer is only given when nothing of the data is under way any more.
+//! The command and what is to be written go to the controller at once. An answer, data or status, is only asked for when what comes before it
+//! is through: the two directions are two endpoints, and the controller may ask for the answer before it has sent the command (the VL805 does now
+//! and then). Real devices then stall both of them, and QEMU's doesn't survive it. The buffers come back from there in any case, as it writes to
+//! them: an answer is only given when nothing of the data is under way any more.
 
 use crate::port::{Answer, BLOCK, Broken, Buffer, Data, Job, Outcome, PAGE, STATUS, Stage, Way, Why, pages};
 use crate::Drive;
@@ -44,6 +45,8 @@ pub enum Service {
 
 struct Exchange {
     data: Option<Data>,
+    /// What to ask for when the device has the command.
+    after: Option<Data>,
     got: usize,
     status: Option<([u8; STATUS], usize)>,
     broken: Option<Broken>,
@@ -93,7 +96,7 @@ impl Line {
             Job::Exchange { command, data, us } => {
                 // An old status still under way would take what belongs to this one.
                 if !self.under_way.is_empty() {
-                    self.exchange = Some(Exchange { data: Some(data), got: 0, status: None, broken: Some(Broken { stage: Stage::Command, why: Why::Failed }), us, end: None });
+                    self.exchange = Some(Exchange { data: Some(data), after: None, got: 0, status: None, broken: Some(Broken { stage: Stage::Command, why: Why::Failed }), us, end: None });
                     self.service = Some(Service::Stop);
                     return;
                 }
@@ -102,24 +105,17 @@ impl Line {
                     page.0[..command.len()].copy_from_slice(&command);
                 }
                 self.send(Way::Out, Stage::Command, page, command.len());
-                let data = match data {
-                    Data::None => {
-                        self.ask_status();
-                        Some(Data::None)
-                    }
-                    Data::In(buffer, len) => {
-                        self.send(Way::In, Stage::Data, buffer, len);
-                        None
-                    }
+                let after = match data {
                     Data::Out(buffer, len) => {
                         self.send(Way::Out, Stage::Data, buffer, len);
                         None
                     }
+                    after => Some(after),
                 };
-                self.exchange = Some(Exchange { data, got: 0, status: None, broken: None, us, end: Some(now + us) });
+                self.exchange = Some(Exchange { data: None, after, got: 0, status: None, broken: None, us, end: Some(now + us) });
             }
             Job::Status { us } => {
-                self.exchange = Some(Exchange { data: Some(Data::None), got: 0, status: None, broken: None, us, end: Some(now + us) });
+                self.exchange = Some(Exchange { data: Some(Data::None), after: None, got: 0, status: None, broken: None, us, end: Some(now + us) });
                 if self.under_way.is_empty() {
                     self.ask_status();
                 }
@@ -164,7 +160,23 @@ impl Line {
             }
         }
         match (stage, &mut self.exchange) {
-            (Stage::Command, _) => self.command = Some(data),
+            (Stage::Command, exchange) => {
+                self.command = Some(data);
+                if let Some(exchange) = exchange
+                    && let Some(after) = exchange.after.take()
+                {
+                    let goes_on = self.service.is_none() && exchange.broken.is_none();
+                    match after {
+                        Data::In(buffer, len) if goes_on => self.send(Way::In, Stage::Data, buffer, len),
+                        after => {
+                            exchange.data = Some(after);
+                            if goes_on {
+                                self.ask_status();
+                            }
+                        }
+                    }
+                }
+            }
             (Stage::Status, _) => self.status = Some(data),
             (Stage::Data, Some(exchange)) => {
                 exchange.got = n;

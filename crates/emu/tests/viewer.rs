@@ -2,7 +2,7 @@
 
 use std::task::Poll;
 
-use luneo_beam_emu::{Emulator, Input, MOST, Pad, Progress, Roms, System, Told, Wish};
+use luneo_beam_emu::{Emulator, Input, MOST, Mouse, Pad, Progress, Roms, System, Told, Wish};
 
 /// A BMP of one colour with a white frame.
 fn bitmap(width: u32, height: u32, colour: [u8; 3]) -> Vec<u8> {
@@ -65,7 +65,7 @@ impl Tv {
                             None => Told::Failed("it is gone".to_string()),
                         }
                     }
-                    Wish::Write { .. } | Wish::Journal => panic!("it only looks"),
+                    _ => panic!("it only looks"),
                 });
                 self.asked.push(wish);
             }
@@ -122,6 +122,18 @@ fn goes_through_the_folder() {
     tv.press(Pad::LEFT);
     tv.press(Pad::LEFT);
     assert_eq!(tv.middle(), BLUE);
+}
+
+#[test]
+fn the_right_button_goes_back() {
+    let mut tv = Tv::new("a.bmp");
+    let right = Input { mouse: Mouse { right: true, ..Mouse::default() }, ..Input::default() };
+    tv.press(Pad::UP);
+    tv.run(&right, 2);
+    assert_eq!((tv.viewer.progress(), tv.middle()), (&Progress::Running, RED));
+    tv.wait(2);
+    tv.run(&right, 1);
+    assert_eq!(tv.viewer.progress(), &Progress::Over);
 }
 
 /// The next one is read before anybody asks for it: it comes at once.

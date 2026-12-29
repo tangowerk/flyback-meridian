@@ -113,6 +113,7 @@ fn a_hard_disk_that_changes() {
                     }
                     None => Told::Failed("beyond the end".into()),
                 },
+                other => panic!("{other:?}"),
             });
         }
         if let Progress::Failed(why) = e.progress() {

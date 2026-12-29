@@ -9,6 +9,10 @@
 #![no_std]
 extern crate alloc;
 
+mod calls;
+
+pub use calls::*;
+
 use alloc::{boxed::Box, collections::VecDeque, format, string::{String, ToString}, vec, vec::Vec};
 use core::mem;
 use luneo_beam_home::{Ask, Door, Fault, Host, Ipv4Addr, LineId, Link, MOST_LINES, NO_ANSWER, Net, News, PACKET, REFUSED, Reply, SocketAddrV4, Stage, Way, Why};
@@ -115,7 +119,6 @@ impl Cable {
                     SocketAddrV4::new(ip, e.port)
                 });
                 socket.set_timeout(Some(GONE));
-                socket.set_keep_alive(Some(ASK));
                 self.stage = Stage::Open(peer);
             } else if state == tcp::State::Closed {
                 let late = now >= self.began + PATIENCE_US;
@@ -390,6 +393,9 @@ fn plug(c: &mut Cable, interface: &mut Interface, sockets: &mut SocketSet) -> Op
         Kind::Tcp { to, .. } => {
             let mut socket = tcp::Socket::new(tcp::SocketBuffer::new(vec![0; RECEIVE]), tcp::SocketBuffer::new(vec![0; SEND]));
             socket.set_nagle_enabled(false);
+            // Not once it is open: smoltcp then asks at once, with an old number and a byte of rubbish. As the first packet after the greeting
+            // that is the end: servers that remember nothing of a greeting (SYN cookies) take it for a stranger, and hang up or stay silent.
+            socket.set_keep_alive(Some(ASK));
             let done = match to {
                 Some(to) => {
                     socket.set_timeout(Some(Duration::from_micros(PATIENCE_US)));

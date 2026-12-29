@@ -1,0 +1,100 @@
+//! The bar of the shell over whatever else is on the screen: a program, or the picture of a PC. It is there when somebody calls it, with the
+//! menu key or by pushing the pointer on at the upper edge. osd.rs puts it into the page over the picture.
+
+use luneo_beam_home::{Bar, BarSpot};
+use luneo_beam_menu::{Pace, Push};
+use luneo_beam_proto::Mode;
+use luneo_beam_term::{Geometry, Strip};
+use luneo_beam_usb::Way;
+
+/// The pointer goes when nobody moves it.
+pub const POINTER_US: u64 = 4_000_000;
+
+pub struct Over {
+    strip: Strip,
+    of: (Mode, bool),
+    bar: Option<Bar>,
+    /// Tip of the pointer, also while nobody sees it.
+    tip: (i32, i32),
+    /// Until then it is seen.
+    until: u64,
+    /// As it is in the page that is being drawn.
+    pointer: Option<(i32, i32)>,
+    pace: Pace,
+    push: Push,
+}
+
+impl Over {
+    pub fn new(mode: Mode) -> Self {
+        Self { strip: Strip::new(Geometry::new(mode, false)), of: (mode, false), bar: None, tip: (0, 0), until: 0, pointer: None, pace: Pace::default(), push: Push::default() }
+    }
+
+    fn size(&self) -> (i32, i32) {
+        (self.of.0.width() as i32, self.of.0.height() as i32)
+    }
+
+    /// The mouse went this way. True: it was pushed on at the upper edge for so many lines.
+    pub fn go(&mut self, way: Way, far: i32, now: u64) -> bool {
+        if (way.x, way.y) == (0, 0) {
+            return false;
+        }
+        let (width, height) = self.size();
+        let y = self.tip.1.saturating_add(self.pace.down(way.y, (width as usize, height as usize)));
+        self.tip = (self.tip.0.saturating_add(way.x).clamp(0, width - 1), y.clamp(0, height - 1));
+        self.until = now + POINTER_US;
+        self.push.go(-y, far * height, now)
+    }
+
+    /// Somebody goes on with keys.
+    pub fn hide(&mut self) {
+        self.until = 0;
+    }
+
+    pub fn is_seen(&self, now: u64) -> bool {
+        now < self.until
+    }
+
+    /// What is under the pointer, of what is on the screen.
+    pub fn hit(&self) -> Option<BarSpot> {
+        self.strip.hit(self.tip.0, self.tip.1)
+    }
+
+    /// The pointer is well below the bar.
+    pub fn is_low(&self) -> bool {
+        self.tip.1 > self.size().1 / 6
+    }
+
+    /// What is to be there from now on. True: it has to be drawn.
+    pub fn show(&mut self, bar: Option<&Bar>, now: u64) -> bool {
+        let same = self.bar.as_ref() == bar && (bar.is_none() || self.pointer == self.seen(now));
+        if self.bar.as_ref() != bar {
+            self.bar = bar.cloned();
+        }
+        !same
+    }
+
+    fn seen(&self, now: u64) -> Option<(i32, i32)> {
+        self.is_seen(now).then_some(self.tip)
+    }
+
+    /// Before a new page. False: there is nothing to draw.
+    pub fn begin(&mut self, mode: Mode, large: bool, now: u64) -> bool {
+        if self.of != (mode, large) {
+            (self.strip, self.of) = (Strip::new(Geometry::new(mode, large)), (mode, large));
+        }
+        self.strip.show(self.bar.as_ref());
+        self.pointer = self.seen(now);
+        self.is_there()
+    }
+
+    pub fn is_there(&self) -> bool {
+        self.bar.is_some()
+    }
+
+    /// Line `y` of the page, as it was at `begin`.
+    pub fn draw(&self, y: usize, line: &mut [u32]) {
+        if !self.strip.is_empty() {
+            self.strip.draw_over(self.pointer, y, line);
+        }
+    }
+}

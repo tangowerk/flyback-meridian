@@ -54,6 +54,10 @@ fn desk() -> Desk {
     Desk::new(Fake::new(), "/home", 40)
 }
 
+fn is_open(d: &Desk) -> bool {
+    d.shell.transcript().blocks.iter().flat_map(|b| &b.parts).any(|p| matches!(p, Part::Page(_)))
+}
+
 fn asks(d: &Desk) -> bool {
     d.shell.transcript().blocks.last().unwrap().parts.iter().any(|p| matches!(p, Part::Buttons(_)))
 }
@@ -76,14 +80,11 @@ fn a_new_file() {
     assert!(!d.world.has("/home/hello.sh.new~"));
     assert!(d.last().contains("=saved"), "{}", d.last());
     d.press(ESCAPE);
-    assert_eq!((d.focus(), d.page().open, asks(&d)), (None, false, false));
+    // Only the line stays that opened it.
+    assert_eq!((d.focus(), is_open(&d), d.last().as_str()), (None, false, ""));
     assert_eq!(d.run("pwd"), "/home");
-    // Chosen, it opens again.
-    d.press(TAB);
-    assert_eq!(d.focus().as_deref(), Some("the text"));
-    d.press(ENTER);
-    assert_eq!(d.shell.transcript().blocks.last().unwrap().typed.as_deref(), Some("edit hello.sh"));
-    assert!(d.page().open && d.page().rows[0].line[0].ink == Ink::Bright);
+    d.run("edit hello.sh");
+    assert!(is_open(&d) && d.page().rows[0].line[0].ink == Ink::Bright);
 }
 
 #[test]
@@ -109,26 +110,25 @@ fn leaving_asks() {
     d.settle();
     assert!(asks(&d));
     d.ctrl('c');
-    assert!(d.page().open && !asks(&d));
+    assert!(is_open(&d) && !asks(&d));
     d.push(Button::Back);
     d.push(Button::Right);
     d.push(Button::Ok);
-    assert_eq!((d.focus(), d.page().open), (None, false));
-    assert_eq!(text(d.page())[0], "one", "what is on the card");
+    assert_eq!((d.focus(), d.last().as_str()), (None, ""));
     assert_eq!(d.world.data("/home/notes.txt"), before);
 
     d.run("edit notes.txt");
     d.shell.text("x");
     d.press(ESCAPE);
     d.press(ENTER);
-    assert_eq!((d.world.data("/home/notes.txt"), d.page().open), (format!("x{before}"), false));
+    assert_eq!((d.world.data("/home/notes.txt"), is_open(&d)), (format!("x{before}"), false));
 
     // What was taken back isn't a change.
     d.run("edit notes.txt");
     d.shell.text("y");
     d.ctrl('z');
     d.press(ESCAPE);
-    assert!(!asks(&d) && !d.page().open);
+    assert!(!asks(&d) && !is_open(&d));
 }
 
 #[test]
@@ -144,7 +144,7 @@ fn a_full_card_keeps_the_old_one() {
     assert!(!d.world.has("/home/notes.txt.new~"));
     d.press(ESCAPE);
     d.press(ENTER);
-    assert!(d.page().open && !asks(&d), "it stays open if it can't be saved");
+    assert!(is_open(&d) && !asks(&d), "it stays open if it can't be saved");
     d.world.room = 1000;
     d.ctrl('s');
     assert_eq!(d.world.data("/home/notes.txt"), format!("new {before}"));
@@ -188,7 +188,7 @@ fn line_ends_and_large_texts() {
     d.press(ESCAPE);
     assert!(asks(&d), "the 2 isn't saved");
     d.press(ENTER);
-    assert!(d.world.data("/home/long") == format!("12{long}") && !d.page().open);
+    assert!(d.world.data("/home/long") == format!("12{long}") && !is_open(&d));
 }
 
 #[test]
@@ -321,7 +321,7 @@ fn finding() {
     d.press(BACKSPACE);
     d.press(BACKSPACE);
     d.press(ESCAPE);
-    assert!(d.page().open);
+    assert!(is_open(&d));
     d.shell.text("X");
     d.settle();
     assert_eq!(text(d.page())[0], "Xne");
@@ -332,7 +332,7 @@ fn only_what_is_in_sight() {
     let mut d = Desk::new(Fake::new(), "/home", 80);
     let all: String = (1..=500).map(|i| format!("{i} {}\n", "abc ".repeat(i % 40))).collect();
     d.world.put("/home/all.txt", Kind::File, all.as_bytes());
-    d.shell.set_rows(25);
+    d.shell.set_rows(25, 25);
     d.run("edit all.txt");
     assert_eq!((d.page().rows.len(), d.page().numbers, d.page().status.len()), (20, 3, 1));
     d.press(PAGE_DOWN);
@@ -341,7 +341,7 @@ fn only_what_is_in_sight() {
     // Longer than the screen is wide.
     d.press(END);
     let row = &d.page().rows[19];
-    assert_eq!((row.cut, d.page().cursor.unwrap().1 < Page::width(80, 3)), ((true, false), true));
+    assert_eq!((row.cut, d.page().cursor.unwrap().1 < Page::width(80, 3, false)), ((true, false), true));
     d.press(HOME);
     assert_eq!(d.page().rows[19].cut, (false, true));
     // The wheel leaves the cursor where it is, a click takes it along, and a key goes back to it.
@@ -362,15 +362,14 @@ fn only_what_is_in_sight() {
     assert_eq!(d.page().cursor, Some((0, 0)));
     // In another size.
     d.columns = 40;
-    d.shell.set_rows(19);
+    d.shell.set_rows(19, 19);
     d.settle();
     assert_eq!((d.page().rows.len(), d.page().numbers, d.page().status.len()), (13, 0, 2));
     assert!(parts(&[Part::Page(d.page().clone())], 40).lines().all(|l| l.chars().count() <= 39));
     // Another thing leaves it first.
     d.shell.click(Place { block: 0, part: 0, choice: 0 });
     d.settle();
-    assert!(!d.page().open);
-    assert_eq!(d.page().rows.len(), 8);
+    assert!(!is_open(&d));
 }
 
 /// Whatever is typed, on a slow card: it is saved as it is, and can be taken back up to the beginning.
@@ -484,7 +483,7 @@ fn saved_under_another_name() {
     d.press(ESCAPE);
     d.settle();
     assert_eq!(d.world.data("/home/b.txt"), "other");
-    assert!(d.page().open && flat(&d.page().status[0]).contains("c.sh"));
+    assert!(is_open(&d) && flat(&d.page().status[0]).contains("c.sh"));
     d.ctrl('o');
     (0..4).for_each(|_| d.press(BACKSPACE));
     d.shell.text("b.txt\n");

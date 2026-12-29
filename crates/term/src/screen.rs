@@ -3,9 +3,9 @@
 use crate::font::{self, Font};
 use crate::frame::{Element, Frame, Hit, Kind, mix};
 use crate::layout::{Live, Pen};
-use crate::{Faces, GROUND, Geometry, colour, icons};
+use crate::{Faces, GROUND, Geometry, Strip, colour, pointer};
 use alloc::{sync::Arc, vec, vec::Vec};
-use luneo_beam_home::{Ink, Part, Picture, Place, Transcript};
+use luneo_beam_home::{BarSpot, Ink, Part, Picture, Place, Transcript};
 use luneo_beam_proto::Mode;
 
 const BLINK_US: u64 = 500_000;
@@ -14,7 +14,11 @@ const BUSY_US: u64 = 200_000;
 const BUSY: usize = 3;
 
 pub struct Screen {
+    /// Of the text; with the bar there is less of it.
     geometry: Geometry,
+    /// Of all of the picture.
+    bare: Geometry,
+    strip: Strip,
     font: Font,
     faces: Arc<Faces>,
     frame: Frame,
@@ -29,6 +33,8 @@ pub struct Screen {
     numbers: u64,
     /// Version of what was laid out, number of the guest's picture, and whether what blinks was there.
     shown: Option<(u32, Option<u32>, bool)>,
+    /// What had the pointer then.
+    hovered: Option<Place>,
     /// Lines from the lower margin to the end of the transcript; less than 0 if all of it fits.
     up: i32,
     scrolling: bool,
@@ -38,6 +44,8 @@ pub struct Screen {
     pub smooth: bool,
     /// Tip of the mouse pointer, in pixels.
     pub pointer: Option<(i32, i32)>,
+    /// What is under it, if a click does something with it.
+    pub hover: Option<Place>,
 }
 
 impl Screen {
@@ -47,19 +55,23 @@ impl Screen {
         Self {
             font: Font::new(geometry.cell, geometry.dot),
             faces,
-            frame: Frame::default(),
+            frame: Frame { soft: mode.timing().interlaced, ..Frame::default() },
             keys: vec![0; geometry.height],
             over: Vec::new(),
             letters: 0,
             known: Vec::new(),
             numbers: 0,
             shown: None,
+            hovered: None,
             up: 0,
             scrolling: false,
             last: None,
             smooth: true,
             pointer: None,
+            hover: None,
             geometry,
+            bare: geometry,
+            strip: Strip::new(geometry),
         }
     }
 
@@ -68,38 +80,47 @@ impl Screen {
         (self.faces, self.shown) = (faces, None);
     }
 
-    /// The shell needs its `columns`.
-    pub fn geometry(&self) -> &Geometry {
-        &self.geometry
+    /// Of all of the screen, as if there were no bar. The shell needs its `columns`.
+    pub fn bare(&self) -> &Geometry {
+        &self.bare
     }
 
     /// Call once per picture, and before `key` and `draw`. Lays out again only what a new `version`, a new picture of the guest
     /// (picture and its number) or scrolling asks for.
     pub fn show(&mut self, t: &Transcript, live: Option<(&Arc<Picture>, u32)>, now_us: u64) {
         let lit = (now_us / BLINK_US).is_multiple_of(2);
+        let is_whole = t.is_whole();
+        self.geometry = self.room(t);
+        self.strip.show(Some(&t.bar).filter(|b| !is_whole || b.called));
         let new = Some((t.version, live.map(|l| l.1), lit));
         // Without anything that blinks the clock changes nothing.
         let same = |was: (u32, Option<u32>, bool)| Some((was.0, was.1, if self.frame.blinks { was.2 } else { lit })) == new;
-        if !self.shown.is_some_and(same) || self.scrolling {
+        if !self.shown.is_some_and(same) || self.scrolling || self.hovered != self.hover {
+            self.hovered = self.hover;
             self.lay_out(t, live, lit);
             self.shown = new;
         }
         self.lay_over(t.focus.is_none(), now_us);
     }
 
+    /// Where the text is.
+    fn room(&self, t: &Transcript) -> Geometry {
+        if t.is_whole() || t.bar.titles.is_empty() { self.bare } else { self.bare.below_bar() }
+    }
+
     /// Lines `back` can go at most: more shows nothing new. Measures everything.
     pub fn most_back(&mut self, t: &Transcript) -> usize {
-        let mut frame = Frame::default();
-        let mut pen = Pen { g: &self.geometry, frame: &mut frame, known: &mut self.known, numbers: &mut self.numbers, live: None, faces: &self.faces, lit: true, sight: i32::MAX..i32::MAX, focus: None, found: None };
+        let (mut frame, geometry) = (Frame::default(), self.room(t));
+        let mut pen = Pen { g: &geometry, frame: &mut frame, known: &mut self.known, numbers: &mut self.numbers, live: None, faces: &self.faces, lit: true, sight: i32::MAX..i32::MAX, focus: None, hover: None, asks: false, found: None };
         let all = t.blocks.iter().enumerate().fold(pen.typing(t, 0), |sum, (n, block)| sum.saturating_add(pen.block(n, block, 0)));
-        (all as usize).saturating_sub(self.geometry.view()).div_ceil(self.geometry.pitch)
+        (all as usize).saturating_sub(geometry.view()).div_ceil(geometry.pitch)
     }
 
     fn lay_out(&mut self, t: &Transcript, live: Live, lit: bool) {
         let g = self.geometry;
         let (height, view, margin) = (g.height as i32, g.view() as i32, g.top as i32);
         self.frame.clear();
-        let mut pen = Pen { g: &g, frame: &mut self.frame, known: &mut self.known, numbers: &mut self.numbers, live, faces: &self.faces, lit, sight: i32::MAX..i32::MAX, focus: t.focus, found: None };
+        let mut pen = Pen { g: &g, frame: &mut self.frame, known: &mut self.known, numbers: &mut self.numbers, live, faces: &self.faces, lit, sight: i32::MAX..i32::MAX, focus: t.focus, hover: self.hover, asks: false, found: None };
 
         // Another computer's screen, while the keys go there.
         let open = t.focus.and_then(|f| t.blocks.get(f.block)?.parts.get(f.part).map(|p| (f, p)));
@@ -108,6 +129,13 @@ impl Screen {
         {
             pen.sight = 0..height;
             pen.whole(place, cells);
+            (self.scrolling, self.last) = (false, None);
+            return self.laid_out();
+        }
+
+        if let Some((place, page)) = t.whole_page() {
+            pen.sight = 0..height;
+            pen.whole_page(place, page);
             (self.scrolling, self.last) = (false, None);
             return self.laid_out();
         }
@@ -157,19 +185,20 @@ impl Screen {
         self.scrolling = self.up != up;
         self.last = tops.first().map(|&top| (t.blocks.len() - 1, top));
 
-        pen.sight = 0..height;
+        let first = if g.first > g.top { g.bar() as i32 } else { 0 };
+        pen.sight = first..height;
         let end = height - margin + self.up;
         for (&top, (n, block)) in tops.iter().zip(t.blocks.iter().enumerate().rev()) {
             let y = end - top;
             if y < height {
                 pen.block(n, block, y);
             }
-            if y <= 0 {
+            if y <= first {
                 break;
             }
         }
         // Measuring left its place, not that on the screen.
-        pen.frame.cursor = None;
+        (pen.frame.cursor, pen.frame.line) = (None, None);
         pen.typing(t, end - typing);
         self.laid_out();
     }
@@ -218,19 +247,8 @@ impl Screen {
                 over.push(Element { x: x + i as i32 * cell * 3 / 2, y: y + 2 * g.dot as i32, width: cell, height: 4 * g.dot as i32, colour: colour(ink), kind: Kind::Fill });
             }
         }
-        if let Some((x, y)) = self.pointer {
-            let (x, y) = (x.clamp(0, g.width as i32), y.clamp(0, g.height as i32));
-            let across = ((g.cell + 4) / 8).max(1);
-            for (art, colour) in [(&icons::AROUND, GROUND), (&icons::POINTER, colour(Ink::Bright))] {
-                over.push(Element {
-                    x: x - across as i32,
-                    y: y - g.dot as i32,
-                    width: (art.width * across) as i32,
-                    height: (art.rows.len() * g.dot) as i32,
-                    colour,
-                    kind: Kind::Art { art, across },
-                });
-            }
+        if let Some(tip) = self.pointer {
+            over.extend(pointer::elements(tip, &g));
         }
         let frame = &self.frame;
         self.over.extend(over.into_iter().map(|e| (e, frame.key(&e))));
@@ -242,7 +260,10 @@ impl Screen {
 
     /// Lines with the same key look the same, in all pictures of this screen.
     pub fn key(&self, y: usize) -> u64 {
-        let line = self.keys.get(y).copied().unwrap_or(0);
+        let line = self.keys.get(y).map_or(0, |line| match self.strip.key(y) {
+            0 => *line,
+            strip => mix(*line, strip),
+        });
         // Not 0, for pages with something else on them.
         self.over(y).fold(line, |line, (e, key)| mix(line, key.wrapping_add(if matches!(e.kind, Kind::Fill) { 0 } else { (y as i32 - e.y) as u64 }))) | 1
     }
@@ -250,14 +271,31 @@ impl Screen {
     /// Draws line `y` as 0x00RRGGBB.
     pub fn draw(&self, y: usize, line: &mut [u32]) {
         self.frame.draw_line(y as i32, &self.font, self.geometry.dot, line);
-        for (e, _) in self.over(y) {
-            self.frame.draw(e, y as i32, &self.font, self.geometry.dot, line);
+        // The pointer is above the bar, the cursor isn't.
+        let is_pointer = |e: &Element| matches!(e.kind, Kind::Art { .. });
+        for pointer in [false, true] {
+            if pointer {
+                self.strip.draw(y, line);
+            }
+            for (e, _) in self.over(y).filter(|(e, _)| is_pointer(e) == pointer) {
+                self.frame.draw(e, y as i32, &self.font, self.geometry.dot, line);
+            }
         }
     }
 
-    /// What can be chosen at this pixel.
+    /// What of the bar and its menu is at this pixel.
+    pub fn bar(&self, x: i32, y: i32) -> Option<BarSpot> {
+        self.strip.hit(x, y)
+    }
+
+    /// What can be chosen at this pixel, if it isn't the bar's.
     pub fn hit(&self, x: i32, y: i32) -> Option<Hit> {
         self.frame.hit(x, y)
+    }
+
+    /// In front of which letter of the typed line this pixel is.
+    pub fn letter(&self, x: i32, y: i32) -> Option<usize> {
+        self.frame.letter(x, y)
     }
 
     /// The value of a slider that is held while the pointer is at `x`, wherever it is from top to bottom.

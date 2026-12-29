@@ -18,7 +18,7 @@ enum Token {
 
 /// Longer ones first.
 const SIGNS: &[&str] = &[
-    "<<=", ">>=", "&&", "||", "==", "!=", "<=", ">=", "<<", ">>", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "++", "--", "+", "-", "*", "/", "%", "<", ">", "=", "!", "~", "&", "|", "^",
+    "<<=", ">>=", "**", "&&", "||", "==", "!=", "<=", ">=", "<<", ">>", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "++", "--", "+", "-", "*", "/", "%", "<", ">", "=", "!", "~", "&", "|", "^",
     "?", ":", "(", ")", ",",
 ];
 /// From loose to tight.
@@ -144,7 +144,7 @@ impl Calc<'_> {
     }
 
     fn level(&mut self, level: usize) -> Result<i64, String> {
-        let Some(signs) = LEVELS.get(level) else { return self.one() };
+        let Some(signs) = LEVELS.get(level) else { return self.power() };
         let mut left = self.level(level + 1)?;
         while let Some(sign) = self.sign(signs) {
             // What doesn't count any more isn't done either.
@@ -180,6 +180,22 @@ impl Calc<'_> {
             "&&" => (a != 0 && b != 0) as i64,
             _ => (a != 0 || b != 0) as i64,
         })
+    }
+
+    /// `2 ** 3`, as bash has it: from the right.
+    fn power(&mut self) -> Result<i64, String> {
+        let left = self.one()?;
+        if self.sign(&["**"]).is_none() {
+            return Ok(left);
+        }
+        self.depth += 1;
+        if self.depth > DEEPEST {
+            return Err("$((: too many things inside each other".into());
+        }
+        let right = self.power()?;
+        self.depth -= 1;
+        let right = u32::try_from(right).map_err(|_| String::from("$((: ** with a number below 0"))?;
+        Ok(left.wrapping_pow(right))
     }
 
     fn one(&mut self) -> Result<i64, String> {

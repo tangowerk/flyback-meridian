@@ -1,0 +1,14 @@
+[package]
+name = "luneo-beam-record"
+description = "Pictures and sound of luneo-beam on their way to a PC that records them: what is said, packing, sealing, and the device's side"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+chacha20poly1305 = { version = "0.11", default-features = false }
+
+[dev-dependencies]
+luneo-beam-intro = { path = "../intro" }
+luneo-beam-proto = { path = "../proto" }

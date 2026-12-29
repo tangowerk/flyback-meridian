@@ -32,7 +32,7 @@ fn each_below(most: isize, world: impl Fn() -> Fake, lines: &[&str], deaf: bool)
                         d.shell.hear();
                     }
                     if d.shell.transcript().focus.is_some() {
-                        // There is more, or it asks something: yes.
+                        // It asks something: yes.
                         d.shell.button(luneo_beam_shell::Button::Ok, true);
                         d.shell.button(luneo_beam_shell::Button::Ok, false);
                     }
@@ -90,8 +90,16 @@ fn scripts() {
         "printf \"$(seq 40000)\" | hex",
         "cat /numbers | sort; tail -n 9999 /numbers; hex /numbers",
         "cat /none; sort /none; hex /none | sort; cat /none | tr a b | grep b",
+        "grep -n 9 /numbers | tail; grep -C 5 7 /numbers | head; grep -c a /a; sed 's/9/99/g' /numbers | tail; sed -n 'H;$x;$p' /numbers; sed ':a;N;$!ba;s/x/y/' /numbers; sed 's/a/bb/g' /a",
+        "awk '{ a[NR] = $0 } END { print NR }' /numbers", "awk 'BEGIN { x = \"ab\"; while (1) x = x x }'", "awk 'BEGIN { while (1) a[i++] = i }'", "awk '{ s = s $0 } END { print length(s) }' /numbers", "awk 'function f(n) { return f(n + 1) } BEGIN { f(1) }'",
+        "awk '{ print }' /a; awk -F '' '{ print NF }' /a; awk 'BEGIN { RS = \"x\" } 1' /a", "awk 'BEGIN { $20000 = 1; while (1) $1 = $0 }'", "awk 'BEGIN { printf \"%999999999d\", 1 }' | wc; awk 'BEGIN { while (1) print \"aaaaaaaaaaaaaaaa\" }' | sort",
+        "tac /numbers; rev /a; diff /numbers /a; diff /numbers /none; paste /numbers /numbers | tail; comm /numbers /a; nl /numbers | tail; fold -w 1 /a | tail; paste -s /numbers; cmp /none /a", "cat /a | xargs echo; cat /numbers | xargs echo | tail; sort -u -k 1 /numbers",
         "cat /a; cat /a | grep a; sort /a; tail -n 9999 /a; x=$(cat /a); while read x; do echo $x; done < /a | tail",
         "x=abcdefgh; for i in $(seq 14); do x=$x$x; done; echo $((${x%c*})) ${x##*a}; tr $x b < /dev/null; hex /$x; [ $x -eq 2 ]",
+        "x=aaaaaaaa; for i in $(seq 14); do x=$x$x; done; y=${x//a/$x}; y=${x//a*b/c}; echo ${x:1:100000} ${x^^} | wc",
+        "set -x; x=abcdefgh; for i in $(seq 14); do x=$x$x; done; echo $x | cat | wc",
+        "echo -e '\\0101' $(seq 40000) | wc; printf '%1000.1000f' $(seq 9999)",
+        "while :; do { echo a; } | true; done",
         "[ a $(for i in $(seq 4000); do echo -a a; done) ]",
         "trap 'echo x' EXIT; f() { local $(for i in $(seq 9000); do echo a$i; done); f; }; f",
     ]);

@@ -1,7 +1,7 @@
 //! One device at a socket, with one medium or several: a card reader has a unit for each kind of card.
 
 use crate::disk::{About, Disk, Order};
-use crate::port::{Answer, BLOCK, Data, Job, Port};
+use crate::port::{Answer, BLOCK, Data, Job, MOST, Port};
 use crate::scsi::{Capacity, Fault, Inquiry, Scsi, Sense};
 use crate::{Error, pause, words};
 use alloc::{boxed::Box, format, rc::Rc, string::String, vec::Vec};
@@ -45,6 +45,7 @@ pub struct Drive {
     shared: Rc<Shared>,
     disks: Rc<RefCell<Vec<Option<Rc<Disk>>>>>,
     eject: Rc<RefCell<Vec<usize>>>,
+    most: Rc<Cell<usize>>,
     flow: Pin<Box<dyn Future<Output = ()>>>,
 }
 
@@ -62,6 +63,8 @@ struct Flow {
     shared: Rc<Shared>,
     disks: Rc<RefCell<Vec<Option<Rc<Disk>>>>>,
     eject: Rc<RefCell<Vec<usize>>>,
+    /// Bytes in one command.
+    most: Rc<Cell<usize>>,
 }
 
 impl Default for Drive {
@@ -73,13 +76,19 @@ impl Default for Drive {
 impl Drive {
     pub fn new() -> Self {
         let (port, shared, disks, eject) = (Rc::new(Port::default()), Rc::new(Shared::default()), Rc::default(), Rc::default());
-        let flow = Flow { scsi: Scsi::new(port.clone()), port: port.clone(), shared: shared.clone(), disks: Rc::clone(&disks), eject: Rc::clone(&eject) };
+        let most = Rc::new(Cell::new(MOST));
+        let flow = Flow { most: Rc::clone(&most), scsi: Scsi::new(port.clone()), port: port.clone(), shared: shared.clone(), disks: Rc::clone(&disks), eject: Rc::clone(&eject) };
         let over = shared.clone();
         let flow = async move {
             let _ = flow.run().await;
             over.over.set(true);
         };
-        Self { port, shared, disks, eject, flow: Box::pin(flow) }
+        Self { port, shared, disks, eject, most, flow: Box::pin(flow) }
+    }
+
+    /// So many bytes in one command, for media that are found from now on.
+    pub fn set_most(&self, bytes: usize) {
+        self.most.set(bytes);
     }
 
     /// Goes on, and says what is to be done now. After a job comes its answer, before the next one.
@@ -223,17 +232,22 @@ impl Flow {
         }
         let mut turn = 0;
         loop {
+            let mut busy = false;
             for i in 0..units.len() {
                 // In turns, so that no unit waits for another one that always has something to do.
                 let unit = (turn + i) % units.len();
-                self.work(&mut units[unit], unit).await?;
+                busy |= self.work(&mut units[unit], unit).await?;
             }
             turn = turn.wrapping_add(1);
-            pause().await;
+            // After a command the next one goes at once: it has waited for its device already.
+            if !busy {
+                pause().await;
+            }
         }
     }
 
-    async fn work(&mut self, unit: &mut Unit, i: usize) -> Result<(), Over> {
+    /// True: there was a command for blocks.
+    async fn work(&mut self, unit: &mut Unit, i: usize) -> Result<bool, Over> {
         let now = self.port.now.get();
         let eject = self.eject.borrow_mut().extract_if(.., |e| *e == i).count() > 0;
         if eject && self.disk(i).is_some() {
@@ -241,18 +255,18 @@ impl Flow {
             let _ = survives(self.scsi.stop(unit.lun).await)?;
             self.lose(i, Error::Gone, State::Ejected);
             unit.next_look = now + LOOK_US;
-            return Ok(());
+            return Ok(false);
         }
         let Some(disk) = self.disk(i) else {
             if now >= unit.next_look {
                 unit.next_look = now + LOOK_US;
                 self.look(unit, i).await?;
             }
-            return Ok(());
+            return Ok(false);
         };
         if let Some(order) = disk.next(now) {
             unit.next_look = now + LOOK_US;
-            return self.order(unit, i, &disk, order).await;
+            return self.order(unit, i, &disk, order).await.map(|()| true);
         }
         if disk.why_dead().is_some() {
             self.lose(i, Error::Gone, State::No("it doesn't store anything any more".into()));
@@ -264,7 +278,7 @@ impl Flow {
                 Err(_) => self.doubt(),
             }
         }
-        Ok(())
+        Ok(false)
     }
 
     /// Every unit has gone through the same reset.
@@ -303,10 +317,23 @@ impl Flow {
                 disk.has_stored(done.is_ok());
                 (String::from("storing"), done)
             }
+            Order::Stop => {
+                let done = match self.scsi.stop(lun).await {
+                    // Many have nothing that could stop.
+                    Err(Fault::Refused(_)) => Ok(()),
+                    done => done,
+                };
+                // Nobody waits for one that fails at that.
+                disk.has_stopped();
+                (String::from("stopping"), done)
+            }
         };
         let Err(fault) = survives(done)? else { return Ok(()) };
         self.doubt();
-        self.say(format!("unit {i}: {what}: {fault:x?}"));
+        match self.scsi.lost.take() {
+            Some(lost) => self.say(format!("unit {i}: {what}: {fault:?}, {lost:x?}")),
+            None => self.say(format!("unit {i}: {what}: {fault:x?}")),
+        }
         if let Fault::Refused(sense) = fault {
             if self.look_out(i, sense) {
                 return Ok(());
@@ -333,6 +360,16 @@ impl Flow {
             }
             // Whoever wants it again pulls it out first.
             _ if ejected => return Ok(()),
+            // It was stopped, and its power stayed on.
+            Err(Fault::Refused(sense)) if sense.is_stopped() => {
+                let _ = survives(self.scsi.start(unit.lun).await)?;
+                unit.next_look = now;
+                if now >= *unit.since.get_or_insert(now) + START_US {
+                    unit.next_look = now + LOOK_US;
+                    self.state(i, State::No("it doesn't get ready".into()));
+                }
+                return Ok(());
+            }
             Ok(()) => unit.since = None,
             Err(_) => {
                 self.doubt();
@@ -364,7 +401,7 @@ impl Flow {
             }
         };
         let Ok(protected) = survives(self.scsi.is_protected(unit.lun).await)? else { return Ok(()) };
-        let disk = Rc::new(Disk::new(About { name: words(&unit.inquiry.name), blocks, protected }));
+        let disk = Rc::new(Disk::new(About { name: words(&unit.inquiry.name), blocks, protected }, self.most.get()));
         self.say(format!("unit {i}: {} MB{}", blocks * BLOCK as u64 / 1_000_000, if protected { ", write protected" } else { "" }));
         self.state(i, State::Ready);
         if let Some(place) = self.disks.borrow_mut().get_mut(i) {

@@ -3,6 +3,7 @@
 
 Arguments: names of single tests, e.g. pictures modes. The picture is kept in target/qemu.ppm. QEMU has no HDMI or DPI timing: this proves nothing about the signal.
 """
+import collections
 import contextlib
 import concurrent.futures
 import fcntl
@@ -28,7 +29,9 @@ import traceback
 import types
 import zlib
 
+import fake_web
 import keys
+import smb_test
 import ssh_test
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -44,6 +47,7 @@ def build(name, features=""):
 
 # Where the shell of a receiver answers, by its port for pictures.
 ssh_ports = {}
+record_ports = {}
 
 
 class QemuCrashed(Exception):
@@ -53,13 +57,13 @@ class QemuCrashed(Exception):
 def run(name, kernel, until, after=None, extra=(), network=True):
     """Boots target/test-KERNEL.img, waits until the log has `until`, calls after(qmp, wait, port), returns the log."""
     port = ssh_test.free_port()
-    ssh_ports[port] = ssh_test.free_port()
+    ssh_ports[port], record_ports[port] = ssh_test.free_port(), ssh_test.free_port()
     with tempfile.TemporaryDirectory() as tmp:
         qmp_path = f"{tmp}/qmp"
         qemu = subprocess.Popen(
             ["qemu-system-aarch64", "-M", "raspi4b", "-kernel", ROOT / f"target/test-{kernel}.img", "-display", "none",
              "-serial", "stdio", "-qmp", f"unix:{qmp_path},server=on,wait=off", *extra, "-nic",
-             f"user,hostfwd=udp:127.0.0.1:{port}-:24198,hostfwd=tcp:127.0.0.1:{port}-:24198,hostfwd=tcp:127.0.0.1:{ssh_ports[port]}-:22" if network else "none"],
+             f"user,hostfwd=udp:127.0.0.1:{port}-:24198,hostfwd=tcp:127.0.0.1:{port}-:24198,hostfwd=tcp:127.0.0.1:{ssh_ports[port]}-:22,hostfwd=tcp:127.0.0.1:{record_ports[port]}-:24199" if network else "none"],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         log = bytearray()
 
@@ -396,18 +400,18 @@ def card_file(name):
     return subprocess.run(["mtype", "-i", CARD_FILES, f"::{name}"], check=True, stdout=subprocess.PIPE).stdout
 
 
-def check_card(card=CARD, cut=False):
-    """`cut`: the power went while something was written. Then clusters may be left that nobody has."""
+def check_card(card=CARD, cut=False, behind=False):
+    """`cut`: the power went while something was written. Then clusters may be left that nobody has. `behind`: and the second table may be older."""
     with tempfile.NamedTemporaryFile() as f:
         f.write(card.read_bytes()[1 << 20:])
         f.flush()
-        check_files(f.name, cut)
+        check_files(f.name, cut, behind)
 
 
-def check_files(path, cut=False):
+def check_files(path, cut=False, behind=False):
     r = subprocess.run(["fsck.fat", "-n", path], stdout=subprocess.PIPE, text=True)
     # embedded-sdmmc 0.10 counts one freed cluster too few when it empties a file: only a hint, nothing is lost.
-    hint = ("Free cluster summary wrong", "  Auto-correcting.", "Leaving filesystem unchanged.")
+    hint = ("Free cluster summary wrong", "  Auto-correcting.", "Leaving filesystem unchanged.") + (("FATs differ but appear to be intact.", "  Using first FAT.") if behind else ())
     rest = [line for line in r.stdout.splitlines()[1:-1] if line and not line.startswith(hint) and not (cut and re.fullmatch(r"Reclaimed \d+ unused clusters? \(\d+ bytes\)\.", line))]
     assert not rest, r.stdout
 
@@ -512,14 +516,21 @@ def menu(qmp_path, wait, port):
             if is_right(size[2]) or time.monotonic() > end:
                 return size[2]
 
-    amber = b"\xe6\x8e\x0d"
+    marked = b"\xff\xa8\x20"
+    # The first menu of the shell hangs from the bar: 48 lines, then 20 for each entry.
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
     press("m")
-    at = seen(lambda at: at(62, 92) == amber)
-    # The mark at the first row: panel at 24, 20 in pixels of 2 by 2, rows from 24 on.
-    assert at(62, 92) == amber, at(62, 92)
+    at = seen(lambda at: at(40, 58) == marked)
+    assert at(40, 58) == marked, at(40, 58)
     press("d")
-    at = seen(lambda at: at(62, 124) == amber)
-    assert at(62, 92) != amber and at(62, 124) == amber
+    at = seen(lambda at: at(40, 78) == marked)
+    assert at(40, 58) != marked and at(40, 78) == marked
+    # A click on Diagnostics, and the right button back: then the mark is there.
+    clicker(wait, port)(100, 148)
+    press("~0,0,2", "~0,0")
+    at = seen(lambda at: at(40, 148) == marked)
+    assert at(40, 78) != marked and at(40, 148) == marked, "the menu doesn't hear the mouse"
     # Effects need the graphics chip, which QEMU doesn't have: the demo picture without one.
     press("b", "m9", "r")
     demo = lambda at: [at(*p) for p in [(700, 240), (610, 470), (540, 396)]]
@@ -732,8 +743,18 @@ def games(big, qmp_path, wait, port):
     press("@0.5", "m0", "A", "u", "@0.5")
     _, rows, foot = page(f"{count}/{count}")
     assert foot[:2] == ["Zebra Crossing", "in Carts"] and rows[-1].endswith("CRT"), (rows, foot)
+    _, ask = asker(wait, port)
+
+    def commands():
+        """For reading, that the card got since the start."""
+        ask("counts|", 'Ok("[')
+        return int(re.findall(r"WORLD counts\| = Ok\(\"\[(\d+)", wait.log())[-1])
+
+    before = commands()
     press("o")
     assert wait(f"sum {zlib.adler32(big[names[2]]):08x}", timeout=15), "the cartridge arrived wrong"
+    # 2048 blocks and their part of the table: many at once, whatever was read before.
+    assert (n := commands() - before) < 400, f"{n} commands for reading the cartridge"
     assert wait("game not started"), "noise is no cartridge"
     # The list can be read again, and Back leaves no page behind.
     press("m0", "@0.2", "0")
@@ -919,6 +940,83 @@ def disk_states(qmp_path, wait, port):
     assert wait("game in 384x272", 3, timeout=10), "no reset"
 
 
+def place_states(qmp_path, wait, port):
+    """The commands `save` and `load`, typed in the shell: the game in front, and one behind another."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+
+    def until(what, good):
+        end = time.monotonic() + 60
+        while not good(at := sprite(qmp_path)):
+            assert time.monotonic() < end, f"{what}: the sprite is at {at}"
+            time.sleep(0.3)
+        return at
+
+    def still():
+        """Where the sprite is, once it stays there."""
+        at = until("the game", bool)
+        while (now := (time.sleep(1), sprite(qmp_path))[1]) != at:
+            at = now
+        return at
+
+    def freeze():
+        begun = wait.log().count("mode 480p60 after")
+        ask("freeze|", 'Ok("done")')
+        assert wait("mode 480p60 after", begun + 1, timeout=30), "the screen is still the game's"
+        time.sleep(0.5)
+
+    def line(text):
+        press(*typed(text), "=28")
+
+    def saves(text, file):
+        written = lambda: len(re.findall(rf"\.{file}: \d+ KB written", wait.log()))
+        begun, end = written(), time.monotonic() + 60
+        line(text)
+        while written() == begun:
+            assert time.monotonic() < end, f"{text}: nothing written"
+            time.sleep(0.1)
+
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
+    ask("start|/games/c64/Probe.prg", 'Ok("done")')
+    first = still()
+    freeze()
+    ask("entry|/c64/states/4", "Err(NotFound)")
+    saves("save 4", "S4")
+    ask("guest|", 'Ok("Some(Guest { title: \\"Probe\\", folder: \\"/c64\\", frozen: true')
+    ask("entry|/c64/states/4", 'Ok("Entry { name: \\"4, ')
+    line("go")
+    still()
+    press(*["=4f"] * 10)
+    until("moved", lambda at: at and at != first)
+    second = still()
+    freeze()
+    line("load 4")
+    until("load 4", lambda at: at == first)
+    # As after the menu's: its Undo takes it back.
+    press("m3", "@0.3", "9")
+    until("undone", lambda at: at == second)
+
+    # Behind another one, which stays in front.
+    freeze()
+    ask("start|/games/c64/Disk.d64", 'Ok("done")')
+    freeze()
+    saves("save 5 probe", "S5")
+    ask("guest|", 'Ok("Some(Guest { title: \\"Disk\\"')
+    line("load 4 probe")
+    until("load 4 probe", lambda at: at == first)
+    freeze()
+    line("load 5")
+    until("load 5", lambda at: at == second)
+    freeze()
+    number = re.search(r"(\d+) /open/Probe", (ask("opened|", "Ok("), wait.log())[1].rsplit("WORLD opened|", 1)[1])[1]
+    ask(f"save|{number}|9", "Err(NotFound)")
+    ask("save|99|1", "Err(NoGuest)")
+    ask(f"save|{number}|4", 'Ok("done")')
+    quiet(answered)
+
+
 def fill_states(card, mb=64):
     make_card(card, mb)
     ours = ROOT / "crates/emu-check/c64"
@@ -937,7 +1035,7 @@ def test_states():
     fill_states(STATES_CARD)
     result = []
     extra = ("-drive", f"if=sd,format=raw,file={STATES_CARD}")
-    for name, after in (("states", lambda *a: result.append(states(None, *a))), ("states again", lambda *a: states(result[0], *a)), ("states of a disk", disk_states)):
+    for name, after in (("states", lambda *a: result.append(states(None, *a))), ("states again", lambda *a: states(result[0], *a)), ("states of a disk", disk_states), ("states by command", place_states)):
         log = run(name, "keys", "ready", after, extra)
         assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log, name
         check_card(STATES_CARD)
@@ -1096,6 +1194,7 @@ def test_grow():
 
 
 WORLD_CARD = ROOT / "target/test-world-card.img"
+FAULTS_CARD = ROOT / "target/test-faults-card.img"
 
 
 def asker(wait, port):
@@ -1113,6 +1212,19 @@ def asker(wait, port):
         assert answered(line, want, 60), f"{line}: not {want}"
 
     return answered, ask
+
+
+def poured(kb, mb):
+    """The sum of what `pour` writes, as `drink` tells it (measure.rs)."""
+    most, total = (1 << 64) - 1, 0
+    piece = bytes((i * 2_654_435_761 & 0xFFFFFFFF) >> 24 for i in range(kb << 10))
+    words = struct.unpack(f"<{len(piece) // 8}Q", piece)
+    for block in range(mb << 11):
+        at = block % (kb * 2) * 64
+        for word in (block, *words[at + 1:at + 64]):
+            total = (total ^ word) * 0x9E3779B97F4A7C15 & most
+            total = (total << 29 | total >> 35) & most
+    return f"{total:016x}"
 
 
 def quiet(answered):
@@ -1226,6 +1338,34 @@ def test_world():
         check_card(WORLD_CARD)
 
 
+def faults(qmp_path, wait, port):
+    """Faults of the card's line, while it writes and while it reads: the first one makes it slower, and all of it is as it should be."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
+    ask("folder|/home", 'Ok("done")')
+    ask("pour|/home/a.bin|64|2", 'Ok("2048 KB')
+    ask("drink|/home/a.bin|64|2", 'Ok("2048 KB')
+    for steps in (3, 40, 90):
+        ask(f"stumble|{steps}", 'Ok("done")')
+        ask("pour|/home/b.bin|64|2", 'Ok("2048 KB')
+        ask(f"stumble|{steps + 1}", 'Ok("done")')
+        ask("drink|/home/b.bin|64|2", 'Ok("2048 KB')
+    assert "at 50 MHz, from now on 25 MHz" in wait.log(), "the card was never fast, or no fault was seen"
+    sums = re.findall(r"WORLD drink\|/home/.* sum (\w+)", wait.log())
+    assert sums == [poured(64, 2)] * 4, f"not what was written: {sums}, not {poured(64, 2)}"
+    ask("remove|/home/a.bin", 'Ok("done")')
+    ask("remove|/home/b.bin", 'Ok("done")')
+    quiet(answered)
+
+
+def test_faults():
+    fill_states(FAULTS_CARD)
+    log = run("faults", "keys", "ready", faults, ("-drive", f"if=sd,format=raw,file={FAULTS_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log
+    # What a fault interrupts is written anew: the rest is as after a power cut.
+    check_card(FAULTS_CARD, cut=True, behind=True)
+
+
 def command(qmp_path, name, **arguments):
     """One command for QEMU itself."""
     with socket.socket(socket.AF_UNIX) as s:
@@ -1260,6 +1400,19 @@ class Sticks:
         subprocess.run(["mkfs.fat", "-F", str(fat), "-s", "1" if fat == 32 else "4", "-n", label, *(["--offset", "2048"] if table else []), file, str((STICK_MB << 10) - (self.at[n] >> 10))],
                        check=True, stdout=subprocess.DEVNULL)
 
+    def make_exfat(self, n, label):
+        file = self.files[n] = self.folder / f"stick{n}.img"
+        self.at[n] = 1 << 20
+        part = self.folder / "part.img"
+        for f, size in ((file, STICK_MB << 20), (part, (STICK_MB - 1) << 20)):
+            with f.open("wb") as f:
+                f.truncate(size)
+        subprocess.run(["sfdisk", "--quiet", "--label", "dos", file], input=b"start=2048, type=7", check=True)
+        subprocess.run(["mkfs.exfat", "-L", label, part], check=True, stdout=subprocess.DEVNULL)
+        with file.open("r+b") as f:
+            f.seek(1 << 20)
+            f.write(part.read_bytes())
+
     def put(self, n, *files, to="::"):
         subprocess.run(["mcopy", "-s", "-i", f"{self.files[n]}@@{self.at[n]}", *files, to], check=True)
 
@@ -1273,6 +1426,15 @@ class Sticks:
         """What is on the stick now."""
         file = self.files[n]
         command(qmp_path, "pmemsave", val=0x4000_0000 + n * 0x0800_0000, size=STICK_MB << 20, filename=str(file))
+
+    def check_exfat(self, n, files=None):
+        part = self.folder / "check.img"
+        with self.files[n].open("rb") as f:
+            start, size = (int.from_bytes(f.read(512)[at:at + 4], "little") * 512 for at in (454, 458) if not f.seek(0))
+            f.seek(start)
+            part.write_bytes(f.read(size))
+        out = subprocess.run(["fsck.exfat", "-n", part], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        assert out.returncode == 0 and ": clean." in out.stdout and (files is None or f"files {files}" in out.stdout), out.stdout
 
     def check(self, n, cut=False):
         whole = self.folder / "check.img"
@@ -1304,7 +1466,7 @@ def sticks(all, big, qmp_path, wait, port):
     plug(0, "HOLIDAY")
     plug(1, "HOLIDAY 2")
     ask(f"plug|2|{kb}", 'Ok("done")')
-    assert wait("exFAT: can't be read yet") or wait("exFAT"), "the third isn't named"
+    assert wait("NTFS: can't be read yet"), "the third isn't named"
     ask("list|/usb", 'Ok("HOLIDAY:Folder:0 | HOLIDAY 2:Folder:0")')
     ask("list|/", 'Ok("apps:Folder:0 | games:Folder:0 | roms:Folder:0 | usb:Folder:0 | ')
     ask("list|/usb/holiday", 'Ok("games:Folder:0 | ')
@@ -1323,6 +1485,20 @@ def sticks(all, big, qmp_path, wait, port):
     keys.press("127.0.0.1", "=2c", port=port)
     assert wait("post: over"), "the start was never told to its end"
     time.sleep(0.5)
+    # The third one is made new: the shell asks twice. It leaves by the menu.
+    line("format 3 exfat Fresh")
+    time.sleep(1)
+    keys.press("127.0.0.1", "=4f", "=28", port=port)
+    time.sleep(1)
+    line("made up stick of nothing")
+    until("entry|/usb/Fresh", 'Ok("Entry')
+    line("cp /usb/holiday/big.bin /usb/fresh")
+    until("entry|/usb/Fresh/big.bin", f'Ok("Entry {{ name: \\"big.bin\\", kind: File, size: {len(big)}')
+    keys.press("127.0.0.1", "m", "@0.3", "U", "o", "@0.3", "ddo", "@0.3", "o", port=port)
+    until("list|/usb", 'Ok("HOLIDAY:Folder:0 | HOLIDAY 2:Folder:0")')
+    until("pull|2", 'Ok("0 blocks in its cache")')
+    all.fetch(qmp_path, 2)
+    all.check_exfat(2, 1)
     # From one stick to the other, and to the card.
     line("cp /usb/holiday/big.bin \"/usb/holiday 2\"")
     until("entry|/usb/HOLIDAY 2/big.bin", f'Ok("Entry {{ name: \\"big.bin\\", kind: File, size: {len(big)}')
@@ -1359,6 +1535,7 @@ def sticks(all, big, qmp_path, wait, port):
     while sprite(qmp_path, "qemu-sticks") != (168, 145):
         assert time.monotonic() < end, "the disk doesn't start"
         time.sleep(0.3)
+    ask("may format|1", 'Err(Other("a game or an app from it is open')
     ask("pull|0", "Ok(")
     time.sleep(1)
     assert sprite(qmp_path, "qemu-sticks") == (168, 145), "the game has ended"
@@ -1403,10 +1580,29 @@ def test_sticks():
         all.make(1, "HOLIDAY", fat=16, table=False)
         all.make(2, "NONE", table=False)
         with all.files[2].open("r+b") as f:
-            f.write(b"\xeb\x76\x90EXFAT   " + bytes(53))
+            f.write(b"\xeb\x52\x90NTFS    " + bytes(53))
         log = run("sticks", "sticks", "ready", functools.partial(sticks, all, big), ("-drive", f"if=sd,format=raw,file={STICKS_CARD}", *all.extra()))
     assert "PANIC" not in log and "EXCEPTION" not in log and "NOT everything" not in log
     check_card(STICKS_CARD)
+
+
+def sayer(port):
+    """A function that types a line, and gives what it says."""
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+
+    def says(line, patience=20):
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            server.settimeout(patience)
+            press(*typed(f"{line} | nc 10.0.2.2 {server.getsockname()[1]}"), ENTER)
+            there, _ = server.accept()
+            with there:
+                there.settimeout(patience)
+                said = b""
+                while some := there.recv(4096):
+                    said += some
+                return said.decode()
+
+    return says
 
 
 def net(qmp_path, wait, port):
@@ -1454,18 +1650,7 @@ def net(qmp_path, wait, port):
     assert wait("post: over"), "the start was never told to its end"
     time.sleep(0.5)
 
-    def says(line):
-        with socket.create_server(("127.0.0.1", 0)) as server:
-            server.settimeout(20)
-            press(*typed(f"{line} | nc 10.0.2.2 {server.getsockname()[1]}"), ENTER)
-            there, _ = server.accept()
-            with there:
-                there.settimeout(20)
-                said = b""
-                while some := there.recv(4096):
-                    said += some
-                return said.decode()
-
+    says = sayer(port)
     said = says("ping -c 2 -i 0.2 10.0.2.2")
     assert "2: 56 bytes from 10.0.2.2, ttl " in said and "2 sent, 2 came back, 0 % lost" in said, said
     said = says("seq 9000")
@@ -1595,6 +1780,110 @@ def test_net():
             assert "PANIC" not in log and "EXCEPTION" not in log
 
 
+NAS_CARD = ROOT / "target/test-nas-card.img"
+
+
+def nas(again, server, big, qmp_path, wait, port):
+    """Storage of this computer in /net: files, games, a server that goes away in the middle. `again`: what was kept is back after a start."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
+    there = server.folder / "files"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    if again:
+        # Nobody has pressed a key.
+        assert wait("/net/Work: SMB 3.1.1, signed", 1, 40), "it doesn't come back"
+        ask("read|/net/work/small.txt|0", 'Ok("5 \\"small\\""')
+        assert wait("/net/Work: 1 files of games found", 1, 40), "its games aren't in the list"
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
+    time.sleep(0.5)
+    says = sayer(port)
+
+    def until(line, want):
+        end = time.monotonic() + 60
+        while not answered(line, want, 1):
+            assert time.monotonic() < end, f"{line}: never {want}"
+
+    if again:
+        said = says("mount")
+        assert f"//10.0.2.2:{server.port}/FILES as {server.user}, kept: SMB 3.1.1, signed" in said, said
+        assert says("umount work") == "Work is gone\n"
+        assert wait("ssh: who has storage for us is on the card"), "not forgotten"
+        ask("list|/net", 'Ok("")')
+        return
+    ask("read|/ssh/mounts|0", 'Err(Other("nobody gets to read this key"))')
+    assert says(f"mount //10.0.2.2:{server.port}/OPEN Public") == "/net/Public is there\n"
+    # What went wrong is told on the screen, and nothing would go into the pipe.
+    said = says("mount //10.0.2.2:1/x; echo $?")
+    assert said == "1\n", said
+    press(*typed(f"mount //10.0.2.2:{server.port}/FILES Work -k -u {server.user}"), ENTER, "@1", *typed("geheim7"), ENTER)
+    until("entry|/net/work/big.bin", f'Ok("Entry {{ name: \\"big.bin\\", kind: File, size: {len(big)}')
+    assert "geheim7" not in wait.log()
+    assert wait("ssh: who has storage for us is on the card"), "not kept"
+    ask("read|/ssh/mounts|0", 'Err(Other("nobody gets to read this key"))')
+    ask("list|/net", 'Ok("Public:Folder:0 | Work:Folder:0")')
+    ask("remove|/net/Work", "Err(ReadOnly)")
+    ask("room|/net/work", 'Ok("Room { free: ')
+    said = says("df")
+    assert "  /net/Public" in said and "  /net/Work" in said, said
+    # To the card, within the network, and back; also into folders. QEMU's card takes 0.2 to 0.5 MB in a second.
+    assert says("cp /net/work/big.bin /big.bin", 90) == "1 file\n"
+    assert says("cp /big.bin /net/public/back.bin", 90) == "1 file\n"
+    assert (server.folder / "open/back.bin").read_bytes() == big
+    # Within the network it takes longest until all of it is stored, and its folder is looked through meanwhile.
+    assert says("cp /net/work/big.bin /net/public/back.bin -f", 90) == "1 file\n"
+    assert (server.folder / "open/back.bin").read_bytes() == big
+    assert says("mkdir -p /net/public/a/b; cp -r /net/work/games /net/public/a/b; find /net/public/a -type f").endswith("Net Game.prg\n")
+    assert says("mv /net/public/back.bin /net/public/a/other.bin; ls /net/public/a") != ""
+    assert not (server.folder / "open/back.bin").exists() and (server.folder / "open/a/other.bin").read_bytes() == big
+    says("echo hello > /net/work/new.txt; echo you >> /net/work/new.txt; rm -rf /net/public/a")
+    assert (there / "new.txt").read_text() == "hello\nyou\n" and list((server.folder / "open").iterdir()) == []
+    # Games: from its path, and from the list.
+    assert wait("/net/Work: 1 files of games found", 1, 40), "its games aren't in the list"
+    ask("start|/net/WORK/games/c64/Net Game.prg", 'Ok("done")')
+    assert wait("play /net/WORK/games/c64/Net Game.prg")
+    press("=44", "@1", *typed("stop"), ENTER, "@1")
+    # The server goes in the middle of a copy.
+    press(*typed("cp /big.bin /net/work/half.bin; cp /big.bin /net/work/half.bin; echo so weit > /home/after.txt"), ENTER)
+    end = time.monotonic() + 30
+    while not list(there.glob("half.bin*")):
+        assert time.monotonic() < end, "nothing comes"
+        time.sleep(0.002)
+    server.stop()
+    whole = [p for p in there.glob("half.bin") if p.read_bytes() != big]
+    assert not whole, "half a file looks whole"
+    until("entry|/home/after.txt", 'Ok("Entry')
+    assert wait("/net/Work: the connection is gone"), "nobody noticed"
+    server.start()
+    time.sleep(4)
+    until("read|/net/work/small.txt|0", 'Ok("5 \\"small\\""')
+    assert says("umount public") == "Public is gone\n"
+    quiet(answered)
+
+
+def test_nas():
+    if not smb_test.there_is_samba():
+        return print("no smbd here: storage in the network isn't tested")
+    make_card(NAS_CARD)
+    big = random.Random(5).randbytes(6 << 20)
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as folder, smb_test.Samba(folder, password="geheim7") as server:
+        there = server.folder / "files"
+        (there / "games/c64").mkdir(parents=True)
+        ours = ROOT / "crates/emu-check/c64"
+        shutil.copy(ours / "probe.prg", there / "games/c64/Net Game.prg")
+        roms = pathlib.Path(folder) / "roms/c64"
+        roms.mkdir(parents=True)
+        for name, data in {"basic.rom": bytes(8192), "kernal.rom": (ours / "kernal.bin").read_bytes(), "chargen.rom": bytes(4096)}.items():
+            (roms / name).write_bytes(data)
+        subprocess.run(["mcopy", "-s", "-i", f"{NAS_CARD}@@1048576", roms.parent, "::"], check=True)
+        (there / "big.bin").write_bytes(big)
+        (there / "small.txt").write_text("small")
+        for again in (False, True):
+            log = run("nas again" if again else "nas", "keys", "ready", functools.partial(nas, again, server, big), ("-drive", f"if=sd,format=raw,file={NAS_CARD}"))
+            assert "PANIC" not in log and "EXCEPTION" not in log
+    check_card(NAS_CARD)
+
+
 SYSTEMS_CARD = ROOT / "target/test-systems-card.img"
 
 
@@ -1719,7 +2008,7 @@ def systems(again, qmp_path, wait, port):
     ask("list|/saves", 'Ok("C64:Folder:0 | PROBE:Folder:0 | last.txt:File:')
     # The one before stays open.
     ask("list|/probe", 'Ok("card:Folder:0 | states:Folder:0 | video:Folder:0 | memory:File:2048")')
-    ask("list|/open", 'Ok("One:Folder:0:picture | Probe:Folder:0:picture")')
+    ask("list|/open", 'Ok("One:Folder:0 | Probe:Folder:0")')
     ask("list|/c64", 'Ok("cpu:Folder:0 | sound:Folder:0 | states:Folder:0 | video:Folder:0 | memory:File:65536")')
     ask("go on|", 'Ok("done")')
     ask("start|/games/probe/One.prb", 'Ok("done")')
@@ -1736,14 +2025,15 @@ def systems(again, qmp_path, wait, port):
     ask("start|/games/probe/Two (Disk 1 of 2).prb", 'Ok("done")')
     ask("disks|", 'Ok("Some(Disks { count: 2, drives: [Some(0), None] })")')
     ask("read|/probe/video/red", 'Ok("2 \\"16')
-    press("m", "@0.3", "u", "u", "o", "@0.3", "o")
+    press("m", "@0.3", "D", "o", "@0.3", "o")
     assert wait("disk 2 of 2 is in drive 1"), "not changed in the menu"
     ask("read|/probe/video/red", 'Ok("2 \\"80')
     press("m2", "@0.3", "1")
     assert wait("S1: ", 2), "not saved"
     ask("freeze|", 'Ok("done")')
     ask("insert|0", 'Ok("done")')
-    ask("read|/probe/video/red", 'Ok("2 \\"16')
+    # As soon as core 1 has nothing else to do: a state may just be made there.
+    until_said("read|/probe/video/red", 'Ok("2 \\"16')
     ask("insert|2", "Err(NotFound)")
     # The other drive, and none in the first one.
     ask("insert|1|1", 'Ok("done")')
@@ -2006,6 +2296,23 @@ def harddisk(folder, step, qmp_path, wait, port):
             n += 1
         assert n > 1, "nobody has written"
         leave()
+        # Something changes before every single piece, as when somebody uploads a thousand small files. Nobody has fetched the answer to the start
+        # above: with the same letters this one would get it, and nothing begin.
+        def blocks():
+            ask("counts|", 'Ok("[')
+            return int(re.findall(r"WORLD counts\| = Ok\(\"\[\d+, (\d+)", wait.log())[-1])
+
+        ask("restless|on", 'Ok("0")')
+        begun, before, now = wait.log().count("game in "), blocks(), time.monotonic()
+        ask("start|/games/amiga/HEARD.scp", 'Ok("done")')
+        assert wait("game in ", begun + 1, timeout=60), "a disk isn't loaded beside changes without a pause"
+        read, now = blocks() - before, time.monotonic() - now
+        ask("restless|off", 'Ok("')
+        changes = int(re.findall(r'WORLD restless\|off = Ok\("(\d+)', wait.log())[-1])
+        print(f"harddisk: {changes} changes while a disk of 28672 blocks was loaded, {read} blocks read, {now:.1f} s")
+        # However many there were: every block once, its part of the table, and what was read ahead for nothing.
+        assert changes > 100 and 28672 <= read < 3 * 28672, f"{changes} changes, {read} blocks"
+        leave()
         quiet(answered)
     if step > 1:
         # Only step 1 ends with a power cut: here nothing may be lost.
@@ -2084,6 +2391,177 @@ def test_stick_disk():
         log = run("stick disk", "sticks", "ready", functools.partial(stick_disk, folder, all), ("-drive", f"if=sd,format=raw,file={STICK_DISK_CARD}", *all.extra()))
     assert "PANIC" not in log and "EXCEPTION" not in log and "crashed" not in log
     check_card(STICK_DISK_CARD)
+
+
+def housed(folder, all, step, qmp_path, wait, port):
+    """Beam's home on a USB disk: copied, broken off and copied again; then it is there, pulled out and back; then it isn't there at the start."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
+    value, until = rounds(wait, port)
+    game = "start|/games/amiga/hard/Work.hdf"
+
+    def by(line, want, seconds=60):
+        end = time.monotonic() + seconds
+        while not answered(line, want, timeout=1):
+            assert time.monotonic() < end, f"{line}: never {want}"
+            time.sleep(0.1)
+
+    def line(text):
+        time.sleep(0.5)
+        keys.press("127.0.0.1", *typed(text), "=28", port=port)
+
+    def yes():
+        time.sleep(3)
+        keys.press("127.0.0.1", "=4f", "@0.2", "=28", port=port)
+
+    def leave():
+        begun = wait.log().count("mode 480p60 after")
+        ask("end|", 'Ok("done")')
+        assert wait("mode 480p60 after", begun + 1, timeout=30), "it doesn't end"
+        quiet(answered)
+
+    def restarts():
+        assert wait("usb: everything stored", timeout=60) and wait("card: all written"), "no restart"
+        # QEMU stops there, and the sticks are as they were left.
+        time.sleep(1)
+        all.fetch(qmp_path, 0)
+
+    plug = f"plug|0|{STICK_MB << 10}"
+    if step == 0:
+        by("home|", 'Ok("Card")')
+        ask(plug, 'Ok("done")')
+        by("list|/usb", 'Ok("T7:Folder:0")')
+        ask(game, 'Ok("done")')
+        assert wait("game in ", timeout=20), "no game"
+        until(20)
+        leave()
+        # Pulled out while it copies: the card stays the home, and the next time it goes on.
+        line("home T7")
+        yes()
+        by("entry|/usb/T7/games/c64", "Ok(")
+        ask("pull|0", "Ok(")
+        time.sleep(2)
+        by("home|", 'Ok("Card")')
+        ask(plug, 'Ok("done")')
+        by("list|/usb", 'Ok("T7:Folder:0")')
+        line("home T7")
+        yes()
+        assert wait("home: /usb/T7, with the next start", timeout=90), "not copied"
+        restarts()
+    elif step == 1:
+        # One with another number isn't it.
+        ask(f"plug|1|{STICK_MB << 10}", 'Ok("done")')
+        assert answered("list|/games", "Ok", timeout=2) is False, "it doesn't wait for its home"
+        ask(plug, 'Ok("done")')
+        assert wait("Beam's home is /usb/T7"), "no home"
+        ask("home|", 'Ok("Disk(\\"T7\\")")')
+        by("list|/", 'Ok("amiga:Folder:0 | apps:Folder:0 | card:Folder:0 | games:Folder:0 | home:Folder:0 | roms:Folder:0 | saves:Folder:0 | usb:Folder:0 | ')
+        by("list|/card", 'Ok("games:Folder:0 | home:Folder:0 | roms:Folder:0 | saves:Folder:0")')
+        by("games|", 'Ok("Disk in  | Probe in  | User in hard | Work in hard")')
+        # The state and the journal of the original are those of the copy.
+        ask(game, 'Ok("done")')
+        assert wait(", goes on", timeout=30), "its state isn't there"
+        assert value("d5") >= 20
+        until(35)
+        leave()
+        assert wait("at home"), "its state isn't written there"
+        ask("write|/home/note.txt|0|text", 'Ok("done")')
+        ask("eject|T7x", "Err(")
+        begun = wait.log().count("game in ")
+        ask(game, 'Ok("done")')
+        assert wait("game in ", begun + 1, timeout=30)
+        until(45)
+        # A place of its own, on the disk, too: the hard disk is as it was then.
+        ask("opened|", "Ok(")
+        number = re.search(r"(\d+) /open/", wait.log().rsplit("WORLD opened|", 1)[1])[1]
+        ask(f"save|{number}|3", 'Ok("done")')
+        assert re.search(r"\.S3: \d+ KB written in \d+ ms, at home", wait.log()), "the state isn't on the disk"
+        kept = value("d5")
+        until(kept + 15)
+        ask("start|/amiga/states/3", 'Ok("done")')
+        by("freeze|", 'Ok("done")')
+        assert 45 <= value("d5") < kept + 15, "it doesn't go on from there"
+        ask("go on|", 'Ok("done")')
+        until(kept + 5)
+        assert value("d3") == 0
+        ask("eject|T7", 'Err(Other("Beam\'s home is there')
+        # Out in the middle of it.
+        ask("pull|0", "Ok(")
+        assert wait("Beam's home T7 is gone"), "nobody says so"
+        ask("home|", 'Ok("Gone')
+        ask("write|/saves/x.txt|0|text", 'Err(Other("Beam\'s home, the disk T7')
+        ask("list|/card/saves", 'Ok("AMIGA')
+        assert answered(f"save|{number}|4", "Err(", 60), "saved without its disk"
+        ask("end|", 'Ok("done")')
+        time.sleep(3)
+        ask(plug, 'Ok("done")')
+        assert wait("Beam's home is /usb/T7", 2), "it isn't the home again"
+        by("read|/home/note.txt|0", 'Ok("4 ')
+        begun = wait.log().count("game in ")
+        ask(game, 'Ok("done")')
+        assert wait("game in ", begun + 1, timeout=30), "no game after that"
+        assert value("d5") >= 35 and value("d3") == 0
+        until(value("d5") + 5)
+        assert value("d3") == 0
+        leave()
+        ask("eject|T7", 'Ok("T7")')
+        all.fetch(qmp_path, 0)
+    else:
+        assert wait("isn't there. This time it is the card", timeout=60), "nobody says that it is the card"
+        ask("home|", 'Ok("Missed(\\"T7\\", false)')
+        by("games|", 'Ok("Disk in  | Probe in  | ')
+        ask(game, 'Ok("done")')
+        assert wait(", goes on", timeout=30), "the card's own state isn't there"
+        assert 20 <= value("d5") < 35, "that is the state of the disk"
+        until(40)
+        leave()
+        assert "at home" not in wait.log()
+        ask(plug, 'Ok("done")')
+        assert wait("It counts from the next start on"), "nobody says that it came late"
+        ask("home|", 'Ok("Missed(\\"T7\\", true)')
+        ask("may format|1", 'Err(Other("it is Beam\'s home')
+        line("home card")
+        yes()
+        assert wait("home: the card, with the next start"), "it doesn't go back"
+        restarts()
+
+
+def test_housed():
+    subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "harddisk"], cwd=ROOT, check=True)
+    for kind in ("exfat", "fat"):
+        card = ROOT / f"target/test-housed-{kind}.img"
+        fill_states(card, 128)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            made = subprocess.run([ROOT / "target/release/examples/harddisk", tmp], check=True, stdout=subprocess.PIPE, text=True).stdout.split()
+            folder = types.SimpleNamespace(sum=int(made[0], 16), rounds=int(made[1], 16))
+            image = lambda *words, **more: subprocess.run([words[0], "-i", f"{card}@@1048576", *words[1:]], check=True, **more)
+            image("mmd", "::roms/amiga", "::games/amiga", "::games/amiga/hard")
+            image("mcopy", tmp / "free.rom", "::roms/amiga/")
+            image("mcopy", tmp / "user.adf", "::games/amiga/hard/User.adf")
+            image("mcopy", tmp / "work.hdf", "::games/amiga/hard/Work.hdf")
+            all = Sticks(tmp)
+            all.make_exfat(0, "T7") if kind == "exfat" else all.make(0, "T7")
+            all.make(1, "OTHER")
+            (tmp / "beam-home.txt").write_text(f"id: {7:032x}\ndisk: T7\n")
+            all.put(1, tmp / "beam-home.txt")
+
+            def tree(name):
+                shutil.rmtree(tmp / name, ignore_errors=True)
+                (tmp / name).mkdir()
+                image("mcopy", "-s", "-n", "-Q", "::SAVES", "::games", tmp / name)
+                return {str(f.relative_to(tmp / name)): f.read_bytes() for f in (tmp / name).rglob("*") if f.is_file()}
+
+            for step in range(3):
+                extra = ("-drive", f"if=sd,format=raw,file={card}", "-action", "reboot=shutdown,shutdown=pause", *all.extra())
+                before = tree("before") if step == 1 else None
+                log = run(f"housed {kind} {step}", "sticks", "ready", functools.partial(housed, folder, all, step), extra)
+                for bad in ("PANIC", "EXCEPTION", "crashed", "NOT everything", "not all written"):
+                    assert bad not in log, bad
+                check_card(card)
+                all.check_exfat(0) if kind == "exfat" else all.check(0, cut=True)
+                assert before is None or before == tree("after"), "the card was changed although the home is the disk"
+            assert subprocess.run(["mtype", "-i", f"{card}@@1048576", "::beam-home.txt"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode, "the card still knows the disk"
 
 
 HARD_CARD = ROOT / "target/test-hard-card.img"
@@ -2188,6 +2666,135 @@ def test_ringlet():
         log = run("ringlet again" if again else "ringlet", "systems", "ready", functools.partial(ringlet, again), extra)
         assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log
         check_card(RINGLET_CARD)
+
+
+WEATHER_CARD = ROOT / "target/test-weather-card.img"
+
+
+def weather(again, server, qmp_path, wait, port):
+    """An app that uses the network: a person is asked, the place is searched, and what was answered outlives the power."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    answered, ask = asker(wait, port)
+
+    def until_said(line, want):
+        end = time.monotonic() + 40
+        while not answered(line, want, timeout=1):
+            assert time.monotonic() < end, f"{line}: never {want}"
+
+    web = server.web
+    web.asked.clear()
+    ask(f"detour|10.0.2.2:{server.server_port}", "Ok")
+    ask("start|/apps/weather", 'Ok("done")')
+    if again:
+        # The last answer, from before, and the person isn't asked again.
+        until_said("read|/weather/weather/sky", 'Ok("4 \\"Rain')
+        ask("passes|", 'Ok("[Pass { app: \\"weather\\", may: true }] None')
+        return
+    until_said("guest|", 'Ok("Some')
+    time.sleep(1)
+    # "berlin", then Enter.
+    press(*"=05 @0.1 =08 @0.1 =15 @0.1 =0f @0.1 =0c @0.1 =11 @0.1 =28".split())
+    until_said("passes|", 'Ok("[] Some(\\"weather')
+    time.sleep(1)
+    screenshot(qmp_path, "qemu-weather-asks")
+    assert not web.asked, "it went into the network without asking"
+    # Yes, always.
+    press("=51", "@0.3", "=28")
+    until_said("passes|", 'Ok("[Pass { app: \\"weather\\", may: true }] None')
+    end = time.monotonic() + 30
+    while not web.asked:
+        assert time.monotonic() < end, "the place was never asked for"
+        time.sleep(0.2)
+    time.sleep(1.5)
+    screenshot(qmp_path, "qemu-weather-places")
+    press("=28")
+    until_said("read|/weather/weather/sky", 'Ok("4 \\"Rain')
+    time.sleep(1)
+    screenshot(qmp_path, "qemu-weather")
+    assert [host for host, _ in web.asked] == ["geocoding-api.open-meteo.com", "api.open-meteo.com"], web.asked
+    # Until the notes are written.
+    time.sleep(4)
+    quiet(answered)
+
+
+def test_weather():
+    fill_states(WEATHER_CARD)
+    server = fake_web.start()
+    for again in (False, True):
+        log = run("weather again" if again else "weather", "systems", "ready", functools.partial(weather, again, server), ("-drive", f"if=sd,format=raw,file={WEATHER_CARD}"))
+        assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log
+        check_card(WEATHER_CARD)
+    server.shutdown()
+
+
+RADIO_CARD = ROOT / "target/test-radio-card.img"
+
+
+def radio(server, qmp_path, wait, port):
+    """An address by hand, a person who says yes, sound without a gap, a station that stalls, and an app that ends its line when it is closed."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    answered, ask = asker(wait, port)
+
+    def until_said(line, want, seconds=40):
+        end = time.monotonic() + seconds
+        while not answered(line, want, timeout=1):
+            assert time.monotonic() < end, f"{line}: never {want}"
+
+    web = server.web
+    ask(f"detour|10.0.2.2:{server.server_port}", "Ok")
+    ask("start|/apps/radio", 'Ok("done")')
+    until_said("guest|", 'Ok("Some')
+    time.sleep(1)
+    # The last line of the list, "a.example/good", Enter.
+    press(*"=52 @0.2 =28 @0.3 =04 @0.1 =37 @0.1 =08 @0.1 =1b @0.1 =04 @0.1 =24+e1 @0.1 =0a @0.1 =12 @0.1 =12 @0.1 =07 @0.2 =28".split())
+    until_said("passes|", 'Ok("[] Some(\\"radio')
+    time.sleep(1)
+    press("=51", "@0.3", "=28")
+    until_said("read|/radio/radio/says", 'Ok("18 \\"Playing, 64 kbit/s')
+    time.sleep(12)
+    screenshot(qmp_path, "qemu-radio")
+    ask("read|/radio/radio/gaps", 'Ok("1 \\"0')
+    ask("read|/radio/radio/station", 'Ok("9 \\"Test good')
+    assert web.lines == 1, web.lines
+    # Off, and the line is gone.
+    ask("write|/radio/radio/on|0|0", 'Ok("done")')
+    end = time.monotonic() + 20
+    while web.lines:
+        assert time.monotonic() < end, "the line is still open"
+        time.sleep(0.2)
+    ask("write|/radio/radio/on|0|1", 'Ok("done")')
+    until_said("read|/radio/radio/says", 'Ok("18 \\"Playing, 64 kbit/s')
+    # Two words, a genre and a place: one station has both. It is in no name, and the best one that stalls isn't from there.
+    press(*"=51 @0.3 =28 @0.3 =28 @0.3 =0d @0.1 =04 @0.1 =1c @0.1 =1c @0.1 =2c @0.1 =05 @0.1 =08 @0.1 =15 @0.1 =0f @0.1 =0c @0.1 =11 @0.2 =28".split())
+    end = time.monotonic() + 30
+    while len(asked := [path.split("?")[1].split("&codec")[0] for host, path in web.asked if host == "all.api.radio-browser.info"]) < 5:
+        assert time.monotonic() < end, asked
+        time.sleep(0.2)
+    assert asked == ["name=jazz%20berlin", "tagList=berlin,jazz", "name=berlin", "tag=berlin", "state=berlin"], asked
+    time.sleep(3)
+    screenshot(qmp_path, "qemu-radio-found")
+    press("=28")
+    until_said("read|/radio/radio/says", 'Ok("18 \\"Playing, 64 kbit/s')
+    ask("read|/radio/radio/station", 'Ok("9 \\"Test good')
+    assert ("radio.example", "/good") in web.asked, web.asked
+    press("=29")
+    until_said("guest|", 'Ok("None')
+    end = time.monotonic() + 20
+    while web.lines:
+        assert time.monotonic() < end, "a closed app still listens"
+        time.sleep(0.2)
+    quiet(answered)
+
+
+def test_radio():
+    fill_states(RADIO_CARD)
+    server = fake_web.start()
+    log = run("radio", "systems", "ready", functools.partial(radio, server), ("-drive", f"if=sd,format=raw,file={RADIO_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log
+    check_card(RADIO_CARD)
+    server.shutdown()
 
 
 PLAYER_CARD = ROOT / "target/test-player-card.img"
@@ -2303,8 +2910,8 @@ def apps(qmp_path, wait, port):
             assert time.monotonic() < end, f"no {want}: {title!r} {rows} {foot}"
             time.sleep(0.1)
 
-    # Apps is the last but one; the music player the second of them.
-    press("m", "@0.3", "uu", "o", "@0.3", "d", "o")
+    # The last menu of the bar has the apps.
+    press("m", "@0.3", "l", "@0.3", "M", "o")
     assert wait("folder /music: 4 for "), "the songs aren't read"
     title, rows, foot = page("1/4")
     assert title.startswith("Music player") and [r.split()[0] for r in rows[:4]] == ["Old", "Amber", "Birch", "Cedar"], (title, rows)
@@ -2318,25 +2925,25 @@ def apps(qmp_path, wait, port):
     press("@0.3", "o")
     comes("Deep")
     # While it is frozen under the menu: another one, and that takes its place.
-    press("m", "@0.4", "uuuu", "o")
+    press("m", "@0.4", "O", "o")
     assert wait("folder /music/Old: 1 for ", 2), "not where the song is"
     press("@0.3", "b")
     assert wait("folder /music: 4 for ", 3), "not one up"
     press("@0.3", "d", "o")
     comes("Amber")
     assert wait("Deep makes way"), "two players"
-    # An app without a file beside it, by the main menu. Of the apps the one in front is marked.
-    press("m", "@0.4", "uuu", "o", "@0.3", "uu", "o", "@0.3", "u", "o")
+    # An app without a file beside it: its menu is right of theirs.
+    press("m", "@0.4", "l", "@0.3", "R", "o")
     comes("Ringlet")
     ask("opened|", 'Ok("3 /open/Ringlet front picture | 2 /open/Amber picture")')
     # The song that is on goes on, at its place; the page of the player knows where it is.
-    press("m", "@0.4", "uuu", "o", "@0.3", "d", "o")
+    press("m", "@0.4", "l", "@0.3", "M", "o")
     assert wait("folder /music: 4 for ", 4), "not where the song is"
     press("@0.3", "o")
     comes("Amber")
     assert wait("Amber goes on"), "from the beginning"
     # Pictures.
-    press("m", "@0.4", "uuu", "o", "@0.3", "uu", "o", "@0.3", "d", "o")
+    press("m", "@0.4", "l", "@0.3", "P", "o")
     assert wait("folder /pictures: 2 for "), "the pictures aren't read"
     press("@0.3", "d", "o")
     comes("sea")
@@ -2493,6 +3100,132 @@ def test_mcp():
     check_card(MCP_CARD)
 
 
+RECORD_CARD = ROOT / "target/test-record-card.img"
+# What the device does by itself while it is recorded: start screen, shell, a game, another mode, and an interlaced one.
+RECORD_SCRIPT = '''
+until start
+sleep 4
+wake
+until shell within 60
+until still within 60
+enter echo hello
+until text hello within 20
+until still
+sleep 2
+enter run one
+until game one
+sleep 3
+pad right down 1.5
+sleep 1
+press f11
+until shell
+sleep 9
+'''
+
+
+def record(folder, me, qmp_path, wait, port):
+    """Whole pictures and all of the sound, from the first picture after a restart on, and nobody else gets them."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    me.call(ssh_ports[port])
+    press("=2c")
+    assert wait("post: over", timeout=30), "the start was never told to its end"
+    press(*typed("ssh pair"), ENTER)
+    time.sleep(1)
+    with concurrent.futures.ThreadPoolExecutor() as pool:
+        first = pool.submit(me.run, "echo in")
+        assert wait("asks to be let in", timeout=20), "nobody asks"
+        time.sleep(0.7)
+        press(ENTER)
+        assert first.result().returncode == 0
+    time.sleep(5)  # so long the keys are a person's
+    # A recording starts for this PC only, and without the key of the stream there is nothing to be had.
+    ask = lambda *question: subprocess.run(["ssh", *me.options, "-s", me.host, "record"], input=bytes(question), capture_output=True, timeout=20).stdout
+    assert b"different versions" in ask(99, 1) and b"no sense" in ask(1, 9)
+    ready = ask(1, 1)
+    assert ready[:3] == b"\1" + (24199).to_bytes(2, "little") and len(ready) == 67, ready
+    assert b"runs already" in ask(1, 1)
+    with socket.create_connection(("127.0.0.1", record_ports[port]), timeout=10) as s:
+        challenge = s.recv(100)
+        s.sendall(bytes(16))
+        try:
+            more = s.recv(100)
+        except ConnectionResetError:
+            more = b""
+        assert len(challenge) == 12 and not more, (challenge, more)
+    assert wait("record: somebody without the key was here"), "anybody may listen"
+    assert "recorded" in me.says("ssh"), "nobody says that somebody records"
+    press(*typed("ssh off"), ENTER)
+    assert wait("record: over: that PC isn't let in any more"), "it goes on for a PC that may not come in"
+    press(*typed("ssh on"), ENTER)
+    time.sleep(6)
+    program = [ROOT / "target/release/beam-record", *me.options, "--port", str(record_ports[port]), me.host]
+    script = pathlib.Path(folder, "script")
+    script.write_text(RECORD_SCRIPT)
+    recorder = subprocess.Popen([*program, f"{folder}/rec.mkv", "--restart", "--raw", "--keep", "--script", script], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        assert wait("luneo-beam 0", 2, timeout=30), "no restart"
+        assert wait("record: for the PC that asked before the start"), "the note is lost"
+        assert wait(" is here, ", timeout=60), "the PC never came"
+        shots, is_interlaced = [], False
+        end = time.monotonic() + 240
+        while recorder.poll() is None and not wait("record: ends", timeout=0.4):
+            assert time.monotonic() < end, "it never ends"
+            if not is_interlaced and wait("mode 480p60 after", timeout=0):
+                # By a person, while the script sleeps: the fields of an interlaced one take turns. The menu key opens the menu of the game that
+                # has just been left; the one beside it has the digits of the pages.
+                is_interlaced = True
+                time.sleep(2)
+                press("mr1", "@0.3", "3o", "bb")
+            screenshot(qmp_path, "qemu-record")
+            head, data = (shot := (ROOT / "target/qemu-record.ppm").read_bytes()).split(b"\n255\n", 1)
+            shots.append((head.split(b"\n")[1].decode().replace(" ", "x"), hashlib.sha256(data).digest()))
+        said = recorder.communicate(timeout=240)[0]
+    finally:
+        recorder.kill()
+    print(said)
+    assert recorder.returncode == 0 and "exactly those of the device" in said and "script ended early" not in said, "not whole"
+    # QEMU's clock and its sound are the same one: whatever is between them was lost on the way.
+    assert abs(int(re.search(r"device's clock went (-?\d+) us", said)[1])) < 1000, "picture and sound drift apart"
+    # Each picture of each mode, as ffmpeg has kept it.
+    seen = collections.defaultdict(set)
+    for file, size in re.findall(r"^(\S+\.mkv): (\d+x\d+)", said, re.M):
+        width, height = map(int, size.split("x"))
+        with subprocess.Popen(["ffmpeg", "-loglevel", "error", "-i", file, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as ffmpeg:
+            while len(picture := ffmpeg.stdout.read(width * height * 3)) == width * height * 3:
+                seen[size].add(hashlib.sha256(picture).digest())
+    results = [(size, digest in seen[size]) for size, digest in shots]
+    # What the device had to drop can't be there; with a calm computer that is nearly nothing.
+    dropped, shown = map(int, re.search(r"Dropped: (\d+) of the (\d+)", said).groups())
+    missing = sum(not good for _, good in results)
+    assert missing / len(results) <= dropped / shown + 0.1, f"{missing} of {len(results)} pictures differ from the screen, but only {dropped} of {shown} were dropped"
+    print("record:", {size: len(all) for size, all in seen.items()}, "pictures,", [f"{size}{'' if good else ' MISSING'}" for size, good in results])
+    assert "720x480 interlaced" in said and "mode 480i60 after" in wait.log(), "no interlaced mode"
+    # The same as a video: as long as the sound, and all modes in one.
+    subprocess.run([ROOT / "target/release/beam-record", "--from", f"{folder}/rec.beam", f"{folder}/all.mp4"], check=True, stdin=subprocess.DEVNULL, timeout=600)
+    probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name,pix_fmt,width,height,r_frame_rate,duration", "-of", "json", f"{folder}/all.mp4"], check=True, stdout=subprocess.PIPE).stdout
+    video, sound = json.loads(probe)["streams"]
+    assert (video["codec_name"], video["pix_fmt"], video["width"], video["height"], video["r_frame_rate"], sound["codec_name"]) == ("h264", "yuv420p", 1440, 1080, "60/1", "aac"), probe
+    assert abs(float(video["duration"]) - float(sound["duration"])) < 0.05, probe
+    shutil.copy(f"{folder}/all.mp4", ROOT / "target/test-record.mp4")
+    return results
+
+
+def test_record():
+    fill_states(RECORD_CARD)
+    with tempfile.TemporaryDirectory() as folder:
+        (game := pathlib.Path(folder, "games/probe/One.prb")).parent.mkdir(parents=True)
+        game.write_bytes(b"PRB1" + bytes([0x40, 0x80, 0xc0, 0]))
+        subprocess.run(["mcopy", "-s", "-i", f"{RECORD_CARD}@@1048576", game.parent, "::games/"], check=True)
+        results = []
+        me = ssh_test.Pc(folder, "me", 0)
+        log = run("record", "systems", "ready", lambda *a: results.extend(record(folder, me, *a)), ("-drive", f"if=sd,format=raw,file={RECORD_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log and "crashed" not in log
+    check_card(RECORD_CARD)
+    for size in ("720x480", "256x240"):
+        assert any(good for s, good in results if s == size), f"no picture of {size} is as on the screen"
+
+
 MODES_CARD = ROOT / "target/test-modes-card.img"
 
 
@@ -2530,10 +3263,10 @@ def game_modes(again, qmp_path, wait, port):
     # In the game: its picture moves, that of the others doesn't.
     ask("start|/games/c64/Probe.prg", 'Ok("done")')
     until("the game's own mode", lambda *a: a[:2] == (384, 272))
-    press("m8", "@0.3", "2", "@0.3", "rr", "d", "@0.3", "b", "m")
+    press("m", "@0.3", "ll", "@0.3", "G", "o", "@0.3", "rr", "d", "@0.3", "b", "@0.3", "m")
     assert wait("settings 1 saved", timeout=20), "not saved while a game runs"
     # Any other mode for a moment, with whole lines.
-    press("m8", "@0.3", "1", "@0.3", "8", "@0.5", "o", "@0.3", "m")
+    press("m", "@0.3", "ll", "@0.3", "M", "o", "@0.3", "8", "@0.5", "o", "@0.3", "m")
     until("cut at the border", cut)
 
 
@@ -2668,6 +3401,87 @@ def test_crashes():
     check_card(CRASH_CARD)
 
 
+HOSTILE_CARD = ROOT / "target/test-hostile-card.img"
+# Those that don't crash but hurt (probe.rs), and what they do.
+HOSTILE = {
+    31: "a second for every answer", 32: "writes on all cores", 33: "reads on all cores", 34: "zeroes on all cores", 35: "locks on all cores", 36: "barriers on all cores",
+    37: "the largest answers", 38: "asks for names", 39: "asks for files", 40: "50 ms a picture", 41: "4.6 s a picture", 42: "other modes", 43: "other sizes", 44: "takes its whole room",
+    45: "hangs while it is saved", 46: "hangs when somebody looks", 47: "a long folder", 48: "options that change",
+}
+# Longest turn of the main loop, in ms. On a Pi it is a few; here a processor may be away for a while. What waits for a guest takes 1000.
+MOST_TURN = 300
+
+
+def turns(wait, ask):
+    """The longest turn of the main loop since the last call, in ms, and the whole answer."""
+    all_said = lambda: re.findall(r'WORLD turns\| = Ok\("(\d+) us(.*?)"\)', wait.log())
+    before = len(all_said())
+    ask("turns|", 'Ok("')
+    # The rest of the line may still be on its way.
+    end = time.monotonic() + 10
+    while len(all_said()) == before:
+        assert time.monotonic() < end, "half a line in the log"
+        time.sleep(0.02)
+    said = all_said()[before]
+    return int(said[0]) / 1000, f"{said[0]} us{said[1]}"
+
+
+def hostile(_, wait, port):
+    """However badly a game behaves, the main loop goes on, and so do keys, files and the shell."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    ask("start|/good.prb", 'Ok("done")')
+    for kind, what in HOSTILE.items():
+        ask(f"start|/hurt{kind}.prb", 'Ok("done")')
+        press("=40", "@0.2", "=40")
+        turns(wait, ask)
+        time.sleep(1.5)
+        playing, all_playing = turns(wait, ask)
+        ask("count|/probe", "Err(NoGuest)" if kind == 46 else 'Ok("')
+        ask("list|/", 'Ok("')
+        looking, all_looking = turns(wait, ask)
+        # What a person is told.
+        if kind == 40:
+            assert wait("hurt40 is too slow", 1, 20), "too slow, and nobody says so"
+        if kind == 41:
+            assert wait("hurt41 doesn't answer", 1, 20), "nobody says who is waited for"
+        # To the shell and back by the keys, and away while it works.
+        begin = time.monotonic()
+        press("=2b+e2")
+        ask("guest|", 'Ok("')
+        press("=2b+e2")
+        ask("freeze|", "")  # it may have been stopped
+        ask("read|/open/good/video/red", 'Ok("2 \\"32')
+        frozen, all_frozen = turns(wait, ask)
+        ask("start|/good.prb", 'Ok("done")')
+        ask("read|/probe/video/red", 'Ok("2 \\"32')
+        switched, all_switched = turns(wait, ask)
+        seconds = time.monotonic() - begin
+        print(f"HOSTILE {kind} {what}: playing {all_playing}; looking {all_looking}; frozen {all_frozen}; switched {all_switched}; {seconds:.1f} s for leaving", flush=True)
+        assert max(playing, looking, frozen, switched) < MOST_TURN, f"{kind} {what}: the main loop waited"
+        assert seconds < 30, f"{kind} {what}: {seconds:.1f} s until another game runs"
+        # Out of memory, so that every kind meets the same.
+        ask("opened|", 'Ok("')
+        for number in re.findall(rf"(\d+) \S*hurt{kind}\b", re.findall(r"WORLD opened\| = .*", wait.log())[-1]):
+            ask(f"shut|{number}", 'Ok("done")')
+
+
+def test_hostile():
+    make_card(HOSTILE_CARD)
+    with tempfile.TemporaryDirectory() as tmp:
+        for kind in (*HOSTILE, 0):
+            path = pathlib.Path(tmp, f"hurt{kind}.prb" if kind else "good.prb")
+            path.write_bytes(b"PRB1" + bytes([0x40 if kind else 0x20, 0x80, 0xc0, kind]))
+            subprocess.run(["mcopy", "-i", f"{HOSTILE_CARD}@@1048576", path, "::"], check=True)
+        (path := pathlib.Path(tmp, "large.prb")).write_bytes(bytes(300_000))
+        subprocess.run(["mcopy", "-i", f"{HOSTILE_CARD}@@1048576", path, "::"], check=True)
+    log = run("hostile", "systems", "ready", hostile, ("-drive", f"if=sd,format=raw,file={HOSTILE_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1 and "never came back" not in log, "not only the game"
+    assert "good is too slow" not in log, "a good game is called slow"
+    check_card(HOSTILE_CARD)
+
+
 OPEN_CARD = ROOT / "target/test-open-card.img"
 BEHIND = 8
 
@@ -2701,6 +3515,11 @@ def several(_, wait, port):
     assert wait("G1 makes room") and wait("G2 makes room"), "no room was made"
     ask("read|/open/G1/video/red", "Err(Other(\"G1 is on the card")
     ask("list|/open/G1", 'Ok("states:Folder:0")')
+    # A state in a place while another one plays: of one that had to make room, and of one that is still in memory.
+    ask("save|3|6", 'Ok("done")')
+    ask("entry|/open/G2/states/6", 'Ok("Entry { name: \\"6, ')
+    ask("save|4|2", 'Ok("done")')
+    ask("write|/open/G3/video/red|0|89", 'Ok("done")')
     # It is loaded again, with what was changed behind the others; another one makes room for it.
     ask("bring|2", 'Ok("done")')
     red("G1", 77)
@@ -2756,6 +3575,12 @@ def several(_, wait, port):
     comes(title("G3", "true"), "F11")
     press(alt_tab)
     comes(title("G1"), "after F11")
+    ask("start|/open/G2/states/6", 'Ok("done")')
+    red("G2", 22)
+    ask("start|/open/G3/states/2", 'Ok("done")')
+    end = time.monotonic() + 30
+    while not answered("read|/open/G3/video/red", 'Ok("2 \\"88', 1):
+        assert time.monotonic() < end, "G3 doesn't go back to its state"
     # What is still being written shall not be cut off.
     ask("freeze|", 'Ok("done")')
     quiet(answered)
@@ -2799,6 +3624,39 @@ def typed(text):
                 usage = usage[0]
         result.append(f"={usage:02x}" + (f"+{extra:02x}" if extra else ""))
     return result
+
+
+def clicker(wait, port):
+    """A click at a place, and the pointer goes on, all in one turn of the main loop. Before it the pointer goes into the upper left corner, in a
+    turn of its own: the ways of one turn are added up, and a sum knows nothing of the edges."""
+    press, (_, ask) = functools.partial(keys.press, "127.0.0.1", port=port), asker(wait, port)
+
+    def click(x, y, button=1):
+        press("~" + ";".join(["-120,-120"] * 7))
+        ask("guest|", "Ok(")
+        way = [f"{min(100, max(0, x - i))},{min(100, max(0, y - i))}" for i in range(0, max(x, y), 100)]
+        press("~" + ";".join(way + [f"0,0,{button}", "0,0", "90,70"]), "@0.5")
+
+    return click
+
+
+def with_the_mouse(press, click, look, frozen, plays):
+    """A frozen game goes on by a click on its name, and by the menu that the right button opens; a click puts the cursor into the line. In the end the game runs."""
+    press(*typed("clear"), ENTER, "@0.5", *typed("open"), ENTER, "@1.5", *typed("echo 13 > /home/klick.txt"))
+    # On the 3.
+    click(106, 101)
+    press(*typed("2"), "@0.2")
+    look("line")
+    press(ENTER, "@1.5")
+    click(60, 82, 2)
+    look("menu")
+    # Go on, the first entry.
+    press("=51", ENTER)
+    plays()
+    press(F11)
+    frozen()
+    click(60, 82)
+    plays()
 
 
 def shell(again, qmp_path, wait, port):
@@ -2868,13 +3726,20 @@ def shell(again, qmp_path, wait, port):
     look("leave")
     press(*typed("d"))
     time.sleep(0.5)
-    # The mouse, from the middle of the screen to the right with its button held; a letter takes the place of what is marked.
+    # The mouse, from the middle of the screen to the right with its button held, and down without it, all in one turn; a letter takes the place of what is marked.
     line("edit /home/maus.txt", 1)
-    press("~2,0", "~0,0,1", *["~8,0,1"] * 8, "~0,0", "~0,60", "=32", CTRL_S)
+    press("~2,0;0,0,1;" + "8,0,1;" * 8 + "0,0;0,60", "=32", CTRL_S)
     time.sleep(1.5)
     look("marked")
     press(ESCAPE)
     time.sleep(0.5)
+    # vi has the whole screen, and gives it back.
+    line("printf 'one\\ntwo\\n' > /home/vi.txt")
+    line("vi /home/vi.txt", 1)
+    look("vi")
+    press(*typed("ihallo "), ESCAPE, *typed(":wq"), ENTER)
+    time.sleep(1.5)
+    look("after-vi")
     line("volume 40")
     line("fn twice(n) { echo $((n * 2)); }")
     line("for n in 3 4; do twice $n; done > /home/zahlen.txt")
@@ -2911,14 +3776,36 @@ def shell(again, qmp_path, wait, port):
     line("hex /c64/memory | from $0800 | head 3", 1.5)
     line("/c64/video/background = 5")
     look("guest")
-    press(F11)
-    until("goes on", lambda at: at == (168, 145))
+
+    def frozen():
+        assert wait("mode 480p60", 2), "not frozen again"
+        time.sleep(1)
+
+    with_the_mouse(press, clicker(wait, port), look, frozen, lambda: until("goes on", lambda at: at == (168, 145)))
     screenshot(qmp_path, "qemu-shell")
     ground = (ROOT / "target/qemu-shell.ppm").read_bytes().split(b"\n", 3)[3][(60 * 384 + 60) * 3:][:3]
     assert ground[1] > ground[0] and ground[1] > ground[2], f"the background isn't green: {ground.hex()}"
-    # The remote's way: the page of the game, its last row.
-    press("m9")
-    assert wait("mode 480p60", 2), "not frozen by the menu"
+    # The bar comes over the game when the mouse is pushed on at the upper edge, and goes with it. Its last line is amber. The game stands still
+    # meanwhile, and into a standing picture QEMU doesn't mix what is over it: the page's points tell.
+    def has_bar():
+        # Those of the first lines: the log has no room for all of them at once.
+        n = wait.log().count("POINTS 4 ")
+        press("p")
+        if not wait("POINTS 4 ", n + 1, 2):
+            return False
+        # Line 25 of 272, dithered for six bits.
+        red, green, blue = bytes.fromhex(wait.log().rsplit("POINTS 3 ", 1)[1][:6])
+        return red > 0xF8 and 0xA0 < green < 0xB0 and 0x18 < blue < 0x28
+
+    for way, wanted in ("0,-120", True), ("0,30", False):
+        press("~" + ";".join([way] * 9))
+        end = time.monotonic() + 10
+        while has_bar() != wanted:
+            assert time.monotonic() < end, "no bar over the game" if wanted else "the bar stays"
+            time.sleep(0.2)
+    # The remote's way: the menu of the game, its last entry.
+    press("m", "@0.3", "u", "o")
+    assert wait("mode 480p60", 3), "not frozen by the menu"
     time.sleep(1)
     # As on a PC, from anywhere; the game keeps its state.
     press("=4c+e0+e2")
@@ -2946,7 +3833,7 @@ def test_shell():
     assert row.startswith(before) and row.endswith(after) and 3 <= len(row) - len(before + after) <= 10, marked
     text = subprocess.run(["mtype", "-i", f"{SHELL_CARD}@@1048576", "::home/neu.sh"], check=True, stdout=subprocess.PIPE, text=True).stdout
     assert text == "if test 1\n  echo Hallo\n  fi", text
-    for name, said in (("zahlen.txt", "6\n8\n"), ("ende.txt", "3000 6 8\n"), ("danach.txt", "zurueck\n"), ("zone.txt", "Central Europe")):
+    for name, said in (("vi.txt", "hallo one\ntwo\n"), ("zahlen.txt", "6\n8\n"), ("ende.txt", "3000 6 8\n"), ("danach.txt", "zurueck\n"), ("klick.txt", "123\n"), ("zone.txt", "Central Europe")):
         text = subprocess.run(["mtype", "-i", f"{SHELL_CARD}@@1048576", f"::home/{name}"], check=True, stdout=subprocess.PIPE, text=True).stdout
         # The time stands behind the zone, if the network tells it.
         assert text == said or name == "zone.txt" and text.startswith(said), (name, text)
@@ -3007,11 +3894,11 @@ def call(folder, server, guest, qmp_path, wait, port):
     press(*typed("clear"), ENTER, *typed("dial add 'Somebody else' ssh me@far.example; dial"), ENTER)
     time.sleep(1.5)
     screenshot(qmp_path, "qemu-call-dial")
-    # The last row of the menu shows the list, too: its first entry has the focus, and OK calls it.
+    # The menu shows the list, too: its first entry has the focus, and OK calls it.
     with socket.create_server(("127.0.0.1", 0)) as s:
         s.settimeout(20)
         press(*typed(f"dial remove the hub; dial remove somebody else; dial add Another telnet 10.0.2.2 {s.getsockname()[1]}; clear"), ENTER, "@2")
-        press("m", "@0.3", "u", "o", "@2")
+        press("m", "@0.3", "l", "@0.3", "CC", "o", "@2")
         screenshot(qmp_path, "qemu-call-menu")
         press(ENTER)
         s.accept()[0].close()
@@ -3281,7 +4168,7 @@ def test_key(name):
 
 
 subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "image", "--example", "player"], cwd=ROOT, check=True)
-subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-tool", "--package", "luneo-beam-mcp", "--package", "luneo-beam-proto",
+subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-tool", "--package", "luneo-beam-mcp", "--package", "luneo-beam-video", "--package", "luneo-beam-proto",
                 "--bins", "--example", "send", "--target-dir", "target"], cwd=ROOT, check=True)
 subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-term", "--example", "render", "--target-dir", "target"], cwd=ROOT, check=True)
 test_key("other")
@@ -3289,11 +4176,12 @@ test_key("test")
 os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
 KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe", "sticks": "test-keys,qemu-card,probe,usb-sim"}
 # What single tests need, if it isn't all: building takes longer than most of them.
-NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "play", "states", "menu", "broken_card", "modes")}
+NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "menu", "broken_card", "modes", "nas", "net")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote")}
-NEEDS |= {name: {"systems"} for name in ("harddisk", "open", "crashes", "systems", "viewer", "ringlet", "player", "apps", "mcp")}
+NEEDS |= {name: {"systems"} for name in ("harddisk", "open", "crashes", "hostile", "systems", "viewer", "ringlet", "player", "apps", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
-NEEDS |= {name: {"sticks"} for name in ("sticks", "stick_disk")}
+NEEDS |= {"installs": {"card", "short-trial"}}
+NEEDS |= {name: {"sticks"} for name in ("sticks", "stick_disk", "housed")}
 wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]))
 for name, features in KERNELS.items():
     if name in wanted:
@@ -3355,7 +4243,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_sticks, test_net, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_viewer, test_ringlet, test_player, test_apps, test_game_modes, test_crashes, test_open, test_shell, test_ssh, test_mcp, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_faults, test_sticks, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_ringlet, test_weather, test_radio, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):

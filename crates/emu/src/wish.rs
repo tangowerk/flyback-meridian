@@ -1,9 +1,15 @@
-//! What a guest wants of the card: a hard disk, or the next picture of a folder. It never waits for it.
+//! What a guest wants of the card: a hard disk, or the next picture of a folder. It never waits for it. An app also gets the time, a page for
+//! notes and calls into the network.
 
 use alloc::{string::String, vec::Vec};
 
+pub use luneo_beam_home::Calling;
+
 /// Most bytes of one wish. The card gives about 20 MB a second, and more than one turn of the main loop is never spent on it.
 pub const MOST: usize = 256 << 10;
+
+/// Bytes of the notes of an app, and of one piece of a call.
+pub const PIECE: usize = 16 << 10;
 
 /// Files are those in the folder of the file the guest was started with, by their names there. An app without a file has none.
 /// Those of `About::shared` can be read, too, by their paths.
@@ -17,9 +23,28 @@ pub enum Wish {
     Write { file: String, from: u64, data: Vec<u8> },
     /// A file for itself that nobody else sees, kept as long as its states: from then on it is called [`JOURNAL`].
     Journal,
+    /// Of the day.
+    Time,
+    /// What this app has noted with `Note`, a text of [`PIECE`] bytes at most. It outlives its states: what a person has set there.
+    Notes,
+    /// All of its notes from now on.
+    Note(String),
+    /// Calls a computer somewhere in the network, by TCP. Beam asks a person the first time: apps never see an address, and never reach a
+    /// device at home. The answer is a number at once, and `Take` says how it stands. All calls are over when the app isn't in front any more.
+    Call { host: String, port: u16 },
+    /// [`PIECE`] bytes at most. Only some of them may be taken.
+    Say { call: u32, data: Vec<u8> },
+    /// What has come since, [`PIECE`] bytes at most; it isn't waited for.
+    Take { call: u32, len: usize },
+    HangUp(u32),
 }
 
 impl Wish {
+    /// It is about the network, not about the card.
+    pub fn is_call(&self) -> bool {
+        matches!(self, Wish::Call { .. } | Wish::Say { .. } | Wish::Take { .. } | Wish::HangUp(_))
+    }
+
     /// The journal lies on the card as blocks of 512 bytes, and is read and written in whole ones. Other files don't.
     pub fn is_in_blocks(&self) -> bool {
         let good = |from: u64, len: usize| len > 0 && len.is_multiple_of(512) && from.is_multiple_of(512);
@@ -44,6 +69,16 @@ pub enum Told {
     /// Its size; which file the guest was started with: another number as soon as somebody else has written it; and a number that nobody has
     /// been told before. The note stands in the journal's first block, for whoever finds it later and wants to know whether it is still of use.
     Journal { size: u64, whose: u64, seed: u64, note: String },
+    /// Seconds since 1970, 0: nobody knows; and seconds to add for a clock here.
+    Time { now: u64, zone: i32 },
+    /// Empty: there are none yet.
+    Notes(String),
+    /// The number of the call.
+    Call(u32),
+    /// So many bytes.
+    Said(usize),
+    Taken(Vec<u8>, Calling),
+    HungUp,
     /// In words for a person.
     Failed(String),
 }

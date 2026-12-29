@@ -82,6 +82,13 @@ pub struct Display {
     period_ns: u64,
     shown: usize,
     presented: usize,
+    /// Counts all that changes what is to be seen, and that of what is seen since the last vsync.
+    change: u32,
+    shown_change: u32,
+    /// Counts the signals. Pages of the one before are gone.
+    signals: u32,
+    /// Somebody has drawn a page: no longer the pattern of the start.
+    drawn: bool,
     /// Per page: free again from this vsync on.
     free_from: [u32; PAGES],
     /// How each mode is moved and stretched.
@@ -110,6 +117,10 @@ impl Display {
             period_ns: 0,
             shown: 0,
             presented: 0,
+            change: 0,
+            shown_change: 0,
+            signals: 0,
+            drawn: false,
             free_from: [0; PAGES],
             places: Settings::default(),
             signal: None,
@@ -143,6 +154,8 @@ impl Display {
         };
         self.period_ns = self.signal.map_or(mode.period_ns(), |s| s.period_ns());
         (self.shown, self.presented, self.overlay) = (0, 0, None);
+        (self.change, self.signals) = (self.change.wrapping_add(1), self.signals.wrapping_add(1));
+        self.shown_change = self.change;
     }
 
     pub fn mode(&self) -> Mode {
@@ -241,6 +254,7 @@ impl Display {
             h.show_overlay(page.map(|p| OVERLAY + p * OVERLAY_PAGE), &self.fb);
         }
         self.tick();
+        self.change = self.change.wrapping_add(1);
         self.overlay = page;
         self.overlay_from = self.seq.wrapping_add(1);
     }
@@ -335,6 +349,7 @@ impl Display {
         self.seq = self.seq.wrapping_add(passed as u32);
         self.time_ns = now.min(self.time_ns + passed * self.period_ns + 1000);
         self.shown = self.presented;
+        self.shown_change = self.change;
     }
 
     /// A page that is neither on the screen nor about to be.
@@ -346,6 +361,23 @@ impl Display {
 
     pub fn presented(&self) -> usize {
         self.presented
+    }
+
+    /// The page on the screen since the last vsync.
+    pub fn shown(&self) -> usize {
+        self.shown
+    }
+
+    /// Another number whenever the vsync brought something else to the screen, and another one for every start of a signal. `None`: there is
+    /// only the pattern of the start.
+    pub fn changes(&self) -> Option<(u32, u32)> {
+        self.drawn.then_some((self.shown_change, self.signals))
+    }
+
+    /// Whether a page that was on the screen is still as it was, and the one over it. What `free_page` gives away isn't.
+    pub fn stands(&self, page: usize, overlay: Option<usize>) -> bool {
+        let is_mine = page == self.presented || page == self.shown || (self.seq.wrapping_sub(self.free_from[page]) as i32) < 0;
+        is_mine && (overlay.is_none() || overlay == self.overlay || !self.overlay_is_shown())
     }
 
     /// Without the compositor what lies over the picture is drawn into it. A standing picture doesn't get it; that is
@@ -382,6 +414,8 @@ impl Display {
         self.tick();
         self.free_from[self.presented] = self.seq.wrapping_add(1);
         self.presented = page;
+        self.change = self.change.wrapping_add(1);
+        self.drawn = true;
     }
 }
 

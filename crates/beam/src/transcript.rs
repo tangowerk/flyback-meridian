@@ -1,6 +1,6 @@
 //! What was typed and answered. Answers stay alive: whoever goes back to one can still use it.
 
-use crate::{Cells, Picture};
+use crate::{Bar, Cells, Picture};
 use alloc::{string::String, sync::Arc, vec::Vec};
 use core::ops::Range;
 
@@ -25,23 +25,12 @@ pub struct Span {
 /// Longer ones than the screen is wide are wrapped by the screen.
 pub type Line = Vec<Span>;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Icon {
-    Folder,
-    File,
-    Game,
-    Machine,
-    Value,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
     pub name: String,
-    /// Below or behind the name, dim: a size, an age.
+    /// Behind the name, dim: a size, an age.
     pub note: String,
-    pub icon: Icon,
-    /// Instead of the icon.
-    pub picture: Option<Arc<Picture>>,
+    pub is_folder: bool,
 }
 
 /// A line of a text that is written.
@@ -57,7 +46,7 @@ pub struct Row {
     pub cut: (bool, bool),
 }
 
-/// A text that is written in its block, or was: only what is in sight of it, so that it is quickly copied and compared.
+/// A text that is written in its block, as long as it is open: only what is in sight of it, so that it is quickly copied and compared.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Page {
     pub rows: Vec<Row>,
@@ -67,14 +56,14 @@ pub struct Page {
     pub status: Vec<Line>,
     /// Row and column; the lines of `status` follow those of `rows`.
     pub cursor: Option<(usize, usize)>,
-    /// The keys go there. Otherwise it can be opened again.
-    pub open: bool,
+    /// It has the whole screen while it has the focus.
+    pub whole: bool,
 }
 
 impl Page {
-    /// Letters in a row on a screen of so many columns: a frame is around them.
-    pub fn width(columns: usize, numbers: usize) -> usize {
-        columns.saturating_sub(2 + if numbers > 0 { numbers + 1 } else { 0 }).max(1)
+    /// Letters in a row on a screen of so many columns: a frame is around them, unless it has the whole screen.
+    pub fn width(columns: usize, numbers: usize, whole: bool) -> usize {
+        columns.saturating_sub(if whole { 0 } else { 2 } + if numbers > 0 { numbers + 1 } else { 0 }).max(1)
     }
 }
 
@@ -82,8 +71,8 @@ impl Page {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Part {
     Text(Vec<Line>),
-    /// Side by side, `grid_columns` in a row. `large`: with icons or pictures, otherwise names with notes only.
-    Items { items: Vec<Item>, large: bool },
+    /// Names with their notes side by side, `grid_columns` in a row.
+    Items(Vec<Item>),
     Slider { name: String, value: i32, min: i32, max: i32 },
     /// Buttons in one row.
     Buttons(Vec<String>),
@@ -99,7 +88,7 @@ impl Part {
     pub fn choices(&self) -> usize {
         match self {
             Part::Text(_) => 0,
-            Part::Items { items, .. } => items.len(),
+            Part::Items(items) => items.len(),
             Part::Buttons(names) => names.len(),
             Part::Slider { .. } | Part::Guest { .. } | Part::Page(_) | Part::Cells(_) => 1,
         }
@@ -137,6 +126,7 @@ pub struct Transcript {
     pub hint: String,
     /// `None`: the keys go to the line. The screen keeps what has the focus in sight.
     pub focus: Option<Place>,
+    pub bar: Bar,
     /// Lines the screen was moved back, 0: the end is in sight.
     pub back: usize,
     /// The system still tells how its start went: no line to type in yet.
@@ -145,20 +135,32 @@ pub struct Transcript {
     pub version: u32,
 }
 
-/// Letters of an item's name and note in a grid without pictures, with the space behind it.
+impl Transcript {
+    /// A text or another computer has the whole screen: the bar isn't there, unless it is called.
+    pub fn is_whole(&self) -> bool {
+        let part = self.focus.and_then(|f| self.blocks.get(f.block)?.parts.get(f.part));
+        matches!(part, Some(Part::Cells(c)) if c.open) || self.whole_page().is_some()
+    }
+
+    /// The text that has the whole screen just now.
+    pub fn whole_page(&self) -> Option<(Place, &Page)> {
+        let place = self.focus?;
+        match self.blocks.get(place.block)?.parts.get(place.part)? {
+            Part::Page(page) if page.whole => Some((place, page)),
+            _ => None,
+        }
+    }
+}
+
+/// Letters of an item's name and note in a grid, with the space behind it.
 pub fn item_width(items: &[Item], columns: usize) -> usize {
     let longest = items.iter().map(|i| i.name.chars().count() + if i.note.is_empty() { 0 } else { 1 + i.note.chars().count() }).max().unwrap_or(0);
     (longest + 2).clamp(1, columns.max(1))
 }
 
 /// How many items are side by side on a screen of so many columns. The shell moves the focus by it, and the screen draws by it.
-pub fn grid_columns(items: &[Item], large: bool, columns: usize) -> usize {
-    let width = match large {
-        false => item_width(items, columns),
-        true if items.iter().any(|i| i.picture.is_some()) => 19,
-        true => 13,
-    };
-    (columns / width).max(1)
+pub fn grid_columns(items: &[Item], columns: usize) -> usize {
+    (columns / item_width(items, columns)).max(1)
 }
 
 #[cfg(test)]
@@ -168,10 +170,9 @@ mod tests {
 
     #[test]
     fn grids_fit() {
-        let item = |name: &str| Item { name: name.into(), note: "12".into(), icon: Icon::File, picture: None };
+        let item = |name: &str| Item { name: name.into(), note: "12".into(), is_folder: false };
         let items = vec![item("a"), item("scores.seq")];
-        assert_eq!((item_width(&items, 40), grid_columns(&items, false, 40), grid_columns(&items, false, 80)), (15, 2, 5));
-        assert_eq!((grid_columns(&items, true, 40), grid_columns(&items, true, 80), grid_columns(&items, false, 3)), (3, 6, 1));
-        assert_eq!(grid_columns(&[], false, 40), 20);
+        assert_eq!((item_width(&items, 40), grid_columns(&items, 40), grid_columns(&items, 80), grid_columns(&items, 3)), (15, 2, 5, 1));
+        assert_eq!(grid_columns(&[], 40), 20);
     }
 }

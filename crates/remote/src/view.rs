@@ -3,7 +3,7 @@
 use alloc::{format, string::String, vec, vec::Vec};
 use core::fmt::Write;
 use core::ops::Range;
-use luneo_beam_home::{Block, Cells, Ink, Letters, Line, Page, Part, Place, Transcript, grid_columns, item_width};
+use luneo_beam_home::{Bar, Block, Cells, Ink, Letters, Line, Page, Part, Place, Transcript, bar::Kind, grid_columns, item_width};
 
 /// Colours of its own: letter, ground; underlined, blinking.
 type Own = (u32, u32, bool, bool);
@@ -98,6 +98,10 @@ impl Laid {
         self.rows.push(row);
     }
 
+    fn buttons(&mut self, names: &[String], chosen: Option<usize>) {
+        self.things(names.iter().map(|n| cells(&format!("[{n}]"), BRIGHT).collect()), chosen, 1);
+    }
+
     fn screen(&mut self, cells: &Cells, columns: usize, height: usize, chosen: bool) {
         let top = self.rows.len();
         // A screen with more lines than there are: those down to the cursor.
@@ -152,13 +156,11 @@ impl Laid {
             row.truncate(columns);
             self.rows.push(row);
         }
-        if page.open {
-            self.focus = Some(top..self.rows.len());
-            self.cursor = page.cursor.map(|(row, column)| {
-                let left = if row < page.rows.len() && page.numbers > 0 { page.numbers + 1 } else { 0 };
-                (top + row, (left + column).min(columns - 1))
-            });
-        }
+        self.focus = Some(top..self.rows.len());
+        self.cursor = page.cursor.map(|(row, column)| {
+            let left = if row < page.rows.len() && page.numbers > 0 { page.numbers + 1 } else { 0 };
+            (top + row, (left + column).min(columns - 1))
+        });
     }
 }
 
@@ -172,20 +174,12 @@ fn block(b: &Block, focus: Option<(usize, usize)>, columns: usize, height: usize
         let chosen = focus.filter(|f| f.0 == i).map(|f| f.1);
         match part {
             Part::Text(lines) => lines.iter().for_each(|line| wrap(letters(line), columns, &mut l.rows)),
-            Part::Items { items, large } => {
-                let across = grid_columns(items, *large, grid);
-                let width = if *large { grid / across } else { item_width(items, grid) };
+            Part::Items(items) => {
+                let (across, width) = (grid_columns(items, grid), item_width(items, grid));
                 for (n, some) in items.chunks(across).enumerate() {
                     let at = chosen.and_then(|c| c.checked_sub(n * across)).filter(|c| *c < some.len());
-                    // As the grid of the screen has them, but the note of an icon stands below its name.
-                    let name = |i: &luneo_beam_home::Item| match large {
-                        true => cells(&i.name, PLAIN).collect(),
-                        false => cells(&i.name, PLAIN).chain(cells(" ", DIM)).chain(cells(&i.note, DIM)).collect::<Row>(),
-                    };
+                    let name = |i: &luneo_beam_home::Item| cells(&i.name, PLAIN).chain(cells(" ", DIM)).chain(cells(&i.note, DIM)).collect();
                     l.things(some.iter().map(|i| fit(name(i), width - 1)), at, 1);
-                    if *large && some.iter().any(|i| !i.note.is_empty()) {
-                        l.things(some.iter().map(|i| fit(cells(&i.note, DIM).collect(), width - 1)), None, 1);
-                    }
                 }
             }
             Part::Slider { name, value, min, max } => {
@@ -194,7 +188,7 @@ fn block(b: &Block, focus: Option<(usize, usize)>, columns: usize, height: usize
                 let text = format!("{name} [{}{}] {value}", "#".repeat(full), "-".repeat(BAR - full));
                 l.things([cells(&text, PLAIN).collect()].into_iter(), chosen, 0);
             }
-            Part::Buttons(names) => l.things(names.iter().map(|n| cells(&format!("[{n}]"), BRIGHT).collect()), chosen, 1),
+            Part::Buttons(names) => l.buttons(names, chosen),
             Part::Guest { title, lines, .. } => {
                 l.things([cells(&format!("[{title}]"), BRIGHT).collect()].into_iter(), chosen, 0);
                 lines.iter().for_each(|line| wrap(letters(line), columns, &mut l.rows));
@@ -225,6 +219,13 @@ fn typing(t: &Transcript, columns: usize) -> Laid {
 
 /// What is in sight.
 fn lay_out(t: &Transcript, columns: usize, height: usize, grid: usize) -> (Vec<Row>, Option<(usize, usize)>) {
+    if let Some((_, page)) = t.whole_page() {
+        let mut l = Laid { rows: Vec::new(), focus: None, cursor: None };
+        l.page(page, columns);
+        // Made for another size until the shell has heard of this one: the part with the cursor.
+        let first = l.cursor.map_or(0, |c| (c.0 + 1).saturating_sub(height));
+        return (l.rows.into_iter().skip(first).take(height).collect(), l.cursor.map(|c| (c.0 - first, c.1)));
+    }
     let last = typing(t, columns);
     // From the end: only what may be in sight.
     let mut laid = vec![last];
@@ -236,7 +237,8 @@ fn lay_out(t: &Transcript, columns: usize, height: usize, grid: usize) -> (Vec<R
             break;
         }
         let place = |f: Place| (f.part, f.choice);
-        let l = block(b, t.focus.filter(|f| f.block == n).map(place), columns, height, grid);
+        let here = t.focus.filter(|f| f.block == n);
+        let l = block(b, here.map(place), columns, height, grid);
         all += l.rows.len();
         if let Some(f) = &l.focus {
             // Counted from the end.
@@ -270,6 +272,55 @@ fn lay_out(t: &Transcript, columns: usize, height: usize, grid: usize) -> (Vec<R
     (rows, writing.or(cursor.filter(|_| t.focus.is_none())))
 }
 
+/// The menu that is open, over the upper lines. A terminal has no bar as long as nobody asks for it.
+fn hang(bar: &Bar, columns: usize, height: usize, rows: &mut Vec<Row>) {
+    let Some(open) = &bar.open else { return };
+    let mut titles = Row::new();
+    let mut at = 0;
+    for (i, title) in bar.titles.iter().enumerate() {
+        if i == open.title {
+            at = titles.len();
+        }
+        titles.push((' ', PLAIN));
+        titles.extend(cells(title, BRIGHT).map(|(c, look)| (c, (look.0, i == open.title, None))));
+        titles.push((' ', PLAIN));
+    }
+    let room = height.saturating_sub(1).min(open.entries.len());
+    rows.resize(rows.len().max(room + 1).min(height), Row::new());
+    if let Some(row) = rows.first_mut() {
+        *row = fit(titles, columns);
+    }
+    let width = Bar::width(&open.entries);
+    // Down to the one that is marked.
+    let first = open.mark.map_or(0, |m| (m + 1).saturating_sub(room));
+    let at = at.min(columns.saturating_sub(width + 4));
+    for (n, (row, e)) in rows.iter_mut().skip(1).zip(open.entries.iter().skip(first)).enumerate() {
+        let look = if e.kind == Kind::Dim { DIM } else { BRIGHT };
+        let mut entry: Row = match e.kind {
+            Kind::Rule => cells(&"-".repeat(width), DIM).collect(),
+            _ => {
+                let sign = if Bar::indent(&open.entries) == 0 { "" } else if e.is_on { "* " } else { "  " };
+                let left = width.saturating_sub(sign.len() + e.note.chars().count());
+                cells(sign, look).chain(fit(cells(&e.name, look).collect(), left)).chain(cells(&e.note, DIM)).collect()
+            }
+        };
+        if open.mark == Some(first + n) {
+            entry.iter_mut().for_each(|c| c.1.1 = true);
+        }
+        let frame = |row: Row| cells("| ", DIM).chain(row).chain(cells(" |", DIM)).collect::<Row>();
+        row.resize(row.len().max(at + width + 4), (' ', PLAIN));
+        row.splice(at..at + width + 4, frame(entry));
+        row.truncate(columns);
+    }
+}
+
+/// All of it, and the cursor if the keys go there.
+fn all(t: &Transcript, columns: usize, height: usize, grid: usize) -> (Vec<Row>, Option<(usize, usize)>) {
+    let (mut rows, cursor) = lay_out(t, columns, height, grid);
+    hang(&t.bar, columns, height, &mut rows);
+    (rows, cursor.filter(|_| t.bar.open.is_none()))
+}
+
 /// One terminal.
 #[derive(Default)]
 pub struct View {
@@ -282,7 +333,7 @@ impl View {
     /// `None`: nothing changed.
     pub fn show(&mut self, t: &Transcript, size: (usize, usize), grid: usize) -> Option<String> {
         let (columns, height) = (size.0.max(1), size.1.max(1));
-        let (rows, cursor) = lay_out(t, columns, height, grid.clamp(1, columns));
+        let (rows, cursor) = all(t, columns, height, grid.clamp(1, columns));
         let mut out = String::new();
         if !self.begun || self.size != size {
             out += if self.begun { "\x1b[0m\x1b[2J" } else { ENTER };
@@ -330,10 +381,10 @@ impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use luneo_beam_home::{Icon, Item, Span};
+    use luneo_beam_home::{Item, Span};
 
     fn text(t: &Transcript, size: (usize, usize)) -> Vec<String> {
-        let (rows, _) = lay_out(t, size.0, size.1, size.0);
+        let (rows, _) = all(t, size.0, size.1, size.0);
         assert!(rows.len() <= size.1 && rows.iter().all(|r| r.len() <= size.0));
         rows.iter().map(|r| r.iter().map(|c| c.0).collect::<String>().trim_end().into()).collect()
     }
@@ -343,9 +394,9 @@ mod tests {
     }
 
     fn sample() -> Transcript {
-        let item = |n: &str| Item { name: n.into(), note: "2 KB".into(), icon: Icon::File, picture: None };
+        let item = |n: &str| Item { name: n.into(), note: "2 KB".into(), is_folder: false };
         let blocks = vec![
-            Block { folder: "/".into(), typed: Some("ls".into()), parts: vec![Part::Items { items: vec![item("a"), item("bb"), item("c")], large: false }], busy: false },
+            Block { folder: "/".into(), typed: Some("ls".into()), parts: vec![Part::Items(vec![item("a"), item("bb"), item("c")])], busy: false },
             Block { folder: "/".into(), typed: Some("volume".into()), parts: vec![Part::Slider { name: "volume".into(), value: 50, min: 0, max: 100 }], busy: false },
             Block { folder: "/".into(), typed: Some("cat a".into()), parts: vec![Part::Text((0..30).map(|i| line(&format!("line {i}"))).collect())], busy: true },
         ];
@@ -371,6 +422,27 @@ mod tests {
                 text(&t, (width, height));
             }
         }
+    }
+
+    #[test]
+    fn a_menu_is_over_the_first_lines() {
+        use luneo_beam_home::bar::{Entry, Hanging};
+        let mut t = sample();
+        t.bar.titles = ["Beam", "File"].map(String::from).into();
+        let before = text(&t, (40, 12));
+        assert!(!before[0].contains("Beam"));
+        let entry = |name: &str, note: &str, kind| Entry { name: name.into(), note: note.into(), kind, is_on: false };
+        t.bar.open = Some(Hanging { title: 1, entries: vec![entry("Open", "Enter", Kind::Choice), entry("", "", Kind::Rule), entry("Delete", "", Kind::Choice)], mark: Some(2) });
+        let (rows, cursor) = all(&t, 40, 12, 40);
+        assert!(cursor.is_none() && rows[3][8].1.1 && !rows[1][8].1.1 && rows[0][7].1.1 && !rows[0][1].1.1);
+        let after = text(&t, (40, 12));
+        assert_eq!(after[0], " Beam  File");
+        assert!(after[1][6..].starts_with("| Open  Enter |") && after[2][6..].starts_with("| ----------- |") && after[3][6..].starts_with("| Delete      |"), "{after:?}");
+        assert_eq!(after[4..], before[4..]);
+        // One marked further down, and hardly any room.
+        assert!(text(&t, (12, 3))[2].contains("Delete"));
+        text(&t, (1, 1));
+        text(&t, (5, 2));
     }
 
     #[test]

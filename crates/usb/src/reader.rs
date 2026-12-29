@@ -16,6 +16,11 @@ enum Make {
     Hid(Hid),
 }
 
+pub(crate) fn whole_packets(len: usize, packet: usize) -> usize {
+    let packet = packet.clamp(1, MAX_TRANSFER);
+    len.clamp(1, MAX_TRANSFER).next_multiple_of(packet).min(MAX_TRANSFER / packet * packet)
+}
+
 impl Reader {
     /// None if it isn't a controller. `descriptor`: the report descriptor of a HID device.
     pub fn new(kind: Kind, descriptor: &[u8], (vendor, product): (u16, u16)) -> Option<Self> {
@@ -28,11 +33,8 @@ impl Reader {
 
     /// Bytes to ask for at once: whole packets, as many as the longest report needs. A shorter packet ends it before.
     pub fn transfer_len(&self, max_packet: u16) -> usize {
-        let packet = (max_packet as usize).clamp(1, MAX_TRANSFER);
-        match &self.0 {
-            Make::Hid(hid) => hid.report_len().clamp(1, MAX_TRANSFER).next_multiple_of(packet).min(MAX_TRANSFER / packet * packet),
-            _ => packet,
-        }
+        let packet = max_packet as usize;
+        whole_packets(if let Make::Hid(hid) = &self.0 { hid.report_len() } else { packet }, packet)
     }
 
     /// The state after a report; None if it says nothing about it.

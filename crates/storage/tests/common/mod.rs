@@ -3,7 +3,7 @@
 
 use luneo_beam_files::{Answer as Ask, Error as Trouble, Files, Found};
 use luneo_beam_home::Kind;
-use luneo_beam_storage::{Answer, Broken, Data, Disk, End, Error, Job, Line, Look, Outcome, Part, STATUS, Service, Stage, Transfer, Volume, Way, What, Why, sim::{Device, Medium, Unit}};
+use luneo_beam_storage::{Answer, Broken, Data, Disk, End, Error, Job, Line, Look, Outcome, Part, STATUS, Service, Stage, Transfer, Volume, Way, pages, What, Why, sim::{Device, Medium, Unit}};
 use std::collections::VecDeque;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -49,6 +49,9 @@ pub fn run(command: &mut Command) -> (bool, String) {
 
 /// A file system without a partition table. `serial` as in mkfs.
 pub fn mkfs(name: &str, fat: u32, per_cluster: u32, clusters: u32, label: &str, serial: &str) -> Vec<u8> {
+    if fat == EXFAT {
+        return mkfs_exfat(name, per_cluster, clusters, label, serial);
+    }
     let path = temp(name);
     let blocks = clusters * per_cluster + 32 + 2 * clusters.div_ceil(if fat == 32 { 128 } else { 256 }) + 64;
     std::fs::write(&path, []).unwrap();
@@ -65,8 +68,36 @@ pub fn mkfs(name: &str, fat: u32, per_cluster: u32, clusters: u32, label: &str, 
     data
 }
 
+/// In place of the 16 or 32 of a FAT.
+pub const EXFAT: u32 = 64;
+
+fn mkfs_exfat(name: &str, per_cluster: u32, clusters: u32, label: &str, serial: &str) -> Vec<u8> {
+    let path = temp(name);
+    let file = std::fs::File::create(&path).unwrap();
+    file.set_len(clusters as u64 * per_cluster as u64 * 512 + (1 << 20)).unwrap();
+    let (ok, text) = run(Command::new("mkfs.exfat").args(["-q", "-b", "4K", "-c", &(per_cluster * 512).to_string(), "-L", label, "-i", &format!("0x{serial}")]).arg(&path));
+    assert!(ok, "{text}");
+    let data = std::fs::read(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    data
+}
+
+/// What fsck.exfat says of one that was pulled out.
+fn fsck_exfat(name: &str, data: &[u8]) -> String {
+    let path = temp(name);
+    std::fs::write(&path, data).unwrap();
+    let (_, text) = run(Command::new("fsck.exfat").arg("-n").arg(&path));
+    std::fs::remove_file(&path).unwrap();
+    // What crates/files may leave behind: see its tests.
+    let fine = ["unknown entry type 0xc", "more clusters are allocated", "follows unused entry", "filename is duplicated"];
+    text.lines().filter(|l| l.contains("ERROR") && !fine.iter().any(|f| l.contains(f))).collect::<Vec<_>>().join("\n")
+}
+
 /// What fsck.fat says of a file system, without lost clusters and counts, which a pulled stick may have.
 pub fn fsck(name: &str, data: &[u8]) -> String {
+    if data[3..8] == *b"EXFAT" {
+        return fsck_exfat(name, data);
+    }
     let path = temp(name);
     std::fs::write(&path, data).unwrap();
     let (_, text) = run(Command::new("fsck.fat").arg("-n").arg(&path));
@@ -186,9 +217,11 @@ impl Rig {
         let data = match (len, command[12]) {
             (0, _) => Data::None,
             (_, 0) => Data::Out(self.queue[1].data.clone(), len),
-            _ => Data::In(self.queue[1].data.clone(), len),
+            _ => Data::In(pages(len), len),
         };
-        assert!(len == 0 || self.queue[1].len == len && self.queue[1].way == if command[12] == 0 { Way::Out } else { Way::In });
+        // Nothing is asked for before the device has the command.
+        assert!(self.queue.iter().all(|t| t.way == Way::Out) && self.queue.len() == 1 + matches!(data, Data::Out(..)) as usize);
+        assert!(self.queue.get(1).is_none_or(|t| t.len == len));
         let Answer::Outcome(Outcome { data, got, status }) = self.device.run(Job::Exchange { command, data, us: 0 }) else { panic!() };
         match status {
             Err(Broken { stage: Stage::Command, why: Why::Stall }) => return self.back(Way::Out, End::Stall(0)),
@@ -198,6 +231,9 @@ impl Rig {
                 return;
             }
             _ => self.back(Way::Out, End::Moved(31)),
+        }
+        while let Some(transfer) = self.line.next(self.now) {
+            self.queue.push_back(transfer);
         }
         if matches!(status, Err(Broken { why: Why::Timeout, .. })) {
             return;

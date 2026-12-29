@@ -9,10 +9,11 @@ repository.workspace = true
 [dependencies]
 luneo-beam-control = { path = "../control" }
 luneo-beam-home = { path = "../beam" }
+luneo-beam-record = { path = "../record" }
 luneo-beam-shell = { path = "../shell" }
 sha2 = { version = "0.11", default-features = false }
 # 0.6.0 can neither close a channel nor say how a command went.
-sunset = { git = "https://github.com/mkj/sunset", rev = "bf8dd1f", features = ["alloc"] }
+sunset = { path = "../../vendor/sunset", features = ["alloc"] }
 
 [dev-dependencies]
-sunset = { git = "https://github.com/mkj/sunset", rev = "bf8dd1f", features = ["std"] }
+sunset = { path = "../../vendor/sunset", features = ["std"] }

@@ -1,0 +1,51 @@
+# From the first picture to two games: beam-record --restart --script docs/demo.beamscript luneo-beam demo.mkv
+# Galaga and Pac Man stand for what is on your card.
+
+# The start screen with its music.
+until start
+sleep 12
+wake
+until shell
+until still within 20
+sleep 1.5
+
+# A look around, as somebody would type it.
+enter help
+sleep 3
+enter ls /games
+sleep 3
+enter run galaga
+until game galaga
+sleep 6
+
+# A little play: a coin's worth of the joystick.
+pad fire 0.2
+sleep 3
+pad left 0.6
+pad left fire 0.4
+pad right 0.9
+pad right fire 0.4
+pad fire 0.2
+sleep 4
+
+# Back to the shell while the game stands still, and the next one.
+press f11
+until shell
+sleep 1.5
+enter run "pac man"
+until game pac
+sleep 6
+pad fire 0.2
+pad left 1.0
+pad up 0.8
+sleep 3
+
+# From one to the other.
+press alt+tab
+until game galaga
+sleep 4
+press f11
+until shell
+sleep 1
+enter open
+sleep 3

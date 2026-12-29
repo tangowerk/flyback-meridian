@@ -1,12 +1,7 @@
 //! An MCP server for one luneo-beam: an AI on this PC sees its screen, presses keys and works with its files and its shell. JSON-RPC over
 //! stdio, one message a line; to the device it goes over the system's `ssh`, so only a PC that is paired gets in.
 
-mod keys;
-mod link;
-mod picture;
-mod tools;
-
-use link::Beam;
+use luneo_beam_mcp::{link::Beam, tools};
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::sync::mpsc::{RecvTimeoutError, channel};

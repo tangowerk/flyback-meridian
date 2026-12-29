@@ -615,6 +615,7 @@ mod tests {
                     }
                     Told::Written
                 }
+                _ => panic!("a disk needs only files"),
             };
             image.told(&told);
             true

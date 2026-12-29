@@ -40,6 +40,13 @@ impl Ota {
         Self { state: START, heard: 0, boot, confirmed: false, began: time::micros() }
     }
 
+    /// Restarts the device as after an install: what runs is ended first, and answers still get out.
+    pub fn restart(&mut self) {
+        if !matches!(self.state, State::Starting { .. }) {
+            self.state = State::Starting { kernel: None, at: time::micros() + GOODBYE_US };
+        }
+    }
+
     fn on_trial(&self) -> bool {
         self.boot.origin == Origin::Trial && !self.confirmed
     }
@@ -67,10 +74,10 @@ impl Ota {
         restart::restart();
     }
 
-    /// `port`: where to listen. `leave`: ends what runs here, true when that is done.
-    pub fn poll(&mut self, socket: &mut tcp::Socket, port: u16, audio: &mut Audio, mut leave: impl FnMut() -> bool) {
+    /// `port`: where to listen. `leave`: ends what runs here, true when that is done; it is told whether the power of the USB sockets goes, too.
+    pub fn poll(&mut self, socket: &mut tcp::Socket, port: u16, audio: &mut Audio, mut leave: impl FnMut(bool) -> bool) {
         if let State::Starting { kernel, at } = self.state {
-            if time::micros() > at && leave() {
+            if time::micros() > at && leave(kernel.is_none()) {
                 println!("starting the update");
                 match kernel {
                     Some(len) => load::start(load::STAGING + HEADER, len, self.boot.tree),

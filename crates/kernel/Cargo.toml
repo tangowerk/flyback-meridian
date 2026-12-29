@@ -21,14 +21,16 @@ luneo-beam-intro = { path = "../intro" }
 luneo-beam-menu = { path = "../menu" }
 luneo-beam-net = { path = "../net" }
 luneo-beam-proto = { path = "../proto" }
+luneo-beam-record = { path = "../record" }
 luneo-beam-saves = { path = "../saves" }
 luneo-beam-shell = { path = "../shell" }
+luneo-beam-smb = { path = "../smb" }
 luneo-beam-storage = { path = "../storage" }
 luneo-beam-term = { path = "../term" }
 luneo-beam-update = { path = "../update" }
 luneo-beam-usb = { path = "../usb" }
 smoltcp = { version = "0.14", default-features = false, features = [
-    "medium-ethernet", "proto-ipv4", "proto-dhcpv4", "socket-udp", "socket-tcp", "socket-dhcpv4", "auto-icmp-echo-reply",
+    "medium-ethernet", "proto-ipv4", "proto-dhcpv4", "socket-udp", "socket-tcp", "socket-dhcpv4", "socket-dns", "auto-icmp-echo-reply",
 ] }
 getrandom = "0.4"
 luneo-beam-remote = { path = "../remote" }
@@ -68,8 +70,10 @@ codegen-units = 1
 panic = "abort"
 
 # Much code that seldom runs. What the kernel weighs takes its time over the network and to the card.
+# "z" saves 350 KB against "s". `time_of_a_turn` in its tests, on a PC: most turns as long as before, a few with
+# patterns or very long lines up to 1.6 times (0.4 ms at most), sort shorter.
 [profile.release.package.luneo-beam-shell]
-opt-level = "s"
+opt-level = "z"
 
 [profile.release.package.luneo-beam-tty]
 opt-level = "s"
@@ -99,12 +103,6 @@ opt-level = "s"
 opt-level = "s"
 
 [profile.release.package.x25519-dalek]
-opt-level = "s"
-
-[profile.release.package.chacha20]
-opt-level = "s"
-
-[profile.release.package.poly1305]
 opt-level = "s"
 
 [profile.release.package.aes]
@@ -164,5 +162,21 @@ opt-level = "s"
 [profile.release.package.luneo-beam-systems]
 opt-level = "s"
 
+[profile.release.package.luneo-beam-web]
+opt-level = "s"
+
 [profile.release.package.luneo-beam-storage]
+opt-level = "s"
+
+# Seldom runs: what is in the transcript (not how it is drawn), tables of states, updates.
+[profile.release.package.luneo-beam-home]
+opt-level = "s"
+
+[profile.release.package.luneo-beam-saves]
+opt-level = "s"
+
+[profile.release.package.luneo-beam-update]
+opt-level = "s"
+
+[profile.release.package.luneo-beam-smb]
 opt-level = "s"

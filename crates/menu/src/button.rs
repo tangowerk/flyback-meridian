@@ -9,6 +9,8 @@ pub enum Button {
     Left,
     Right,
     Ok,
+    /// The left button of a mouse, or a remote's OK while its pointer is on: where nothing is under a pointer it is the same as `Ok`.
+    Click,
     Back,
     /// Opens and closes the menu.
     Main,
@@ -29,6 +31,10 @@ pub enum Button {
     VolumeUp,
     VolumeDown,
     Mute,
+    /// The right button of a mouse: what else there is. In the menu it goes back.
+    Context,
+    /// The one in the middle.
+    Middle,
 }
 
 impl Button {
@@ -38,8 +44,9 @@ impl Button {
             Key::Keyboard(0x51) => Self::Down,
             Key::Keyboard(0x50) => Self::Left,
             Key::Keyboard(0x4F) => Self::Right,
-            // Enter, on the keypad too. The remote's OK is the mouse button while its pointer is on.
-            Key::Keyboard(0x28 | 0x58) | Key::Consumer(0x41) | Key::Button(0) => Self::Ok,
+            // Enter, on the keypad too
+            Key::Keyboard(0x28 | 0x58) | Key::Consumer(0x41) => Self::Ok,
+            Key::Button(0) => Self::Click,
             // Escape, backspace
             Key::Keyboard(0x29 | 0x2A) | Key::Consumer(0x224) => Self::Back,
             // Also F1, as not every keyboard has a menu key, and F12, which opens it in a game
@@ -54,6 +61,10 @@ impl Button {
             Key::Keyboard(0x4E) => Self::PageDown,
             Key::Keyboard(usage @ 0x1E..=0x27) => Self::Digit((usage - 0x1D) % 10),
             Key::Keyboard(usage @ 0x04..=0x1D) => Self::Letter(usage - 0x04 + b'A'),
+            Key::Button(1) => Self::Context,
+            Key::Button(2) => Self::Middle,
+            // The one at its side
+            Key::Button(3) => Self::Back,
             Key::Consumer(0xE9) => Self::VolumeUp,
             Key::Consumer(0xEA) => Self::VolumeDown,
             Key::Consumer(0xE2) => Self::Mute,

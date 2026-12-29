@@ -1,0 +1,719 @@
+diff --git a/chacha/Cargo.toml b/chacha/Cargo.toml
+new file mode 100644
+index 0000000..76e47d3
+--- /dev/null
++++ b/chacha/Cargo.toml
+@@ -0,0 +1,16 @@
++[package]
++name = "sunset-chacha"
++version = "0.1.0"
++edition = "2024"
++repository = "https://github.com/mkj/sunset"
++license = "0BSD"
++description = "ChaCha20 for Sunset, four blocks at a time in portable code that compilers turn into SIMD"
++
++[lib]
++bench = false
++
++[dependencies]
++zeroize = { version = "1", default-features = false }
++
++[dev-dependencies]
++chacha20 = "0.10"
+diff --git a/chacha/src/lib.rs b/chacha/src/lib.rs
+new file mode 100644
+index 0000000..8bec404
+--- /dev/null
++++ b/chacha/src/lib.rs
+@@ -0,0 +1,90 @@
++//! ChaCha20 (RFC 8439), four blocks at a time.
++//!
++//! Every word of the state is a vector of four, one for each block: NEON on
++//! aarch64, elsewhere plain arrays, which some compilers turn into vectors. It is
++//! a crate of its own so that it can be optimised for speed in a build that is
++//! otherwise optimised for size.
++//!
++//! No secret decides about a branch or an index, as in every ChaCha20.
++#![no_std]
++#![deny(unsafe_code)]
++#![deny(unsafe_op_in_unsafe_fn)]
++
++use zeroize::Zeroize;
++
++const BLOCK: usize = 64;
++/// Blocks at a time.
++const WIDE: usize = 4;
++
++#[cfg(all(target_arch = "aarch64", target_feature = "neon", target_endian = "little"))]
++mod neon;
++#[cfg(all(target_arch = "aarch64", target_feature = "neon", target_endian = "little"))]
++use neon::Word;
++
++#[cfg(not(all(target_arch = "aarch64", target_feature = "neon", target_endian = "little")))]
++mod plain;
++#[cfg(not(all(target_arch = "aarch64", target_feature = "neon", target_endian = "little")))]
++use plain::Word;
++
++/// `to += with; turned = (turned ^ to) <<< BY`
++#[inline(always)]
++fn step<const BY: i32>(s: &mut [Word; 16], to: usize, with: usize, turned: usize) {
++    s[to] = s[to].add(s[with]);
++    s[turned] = s[turned].xor(s[to]).turn::<BY>();
++}
++
++#[inline(always)]
++fn quarters(s: &mut [Word; 16], of: [[usize; 4]; 4]) {
++    // All four together: they don't wait for each other.
++    of.iter().for_each(|&[a, b, _, d]| step::<16>(s, a, b, d));
++    of.iter().for_each(|&[_, b, c, d]| step::<12>(s, c, d, b));
++    of.iter().for_each(|&[a, b, _, d]| step::<8>(s, a, b, d));
++    of.iter().for_each(|&[_, b, c, d]| step::<7>(s, c, d, b));
++}
++
++/// XORs the key stream from block `counter` on over `data`.
++///
++/// The stream starts with the beginning of a block and may end anywhere. The
++/// counter wraps after 256 GB.
++#[inline(never)]
++pub fn apply(key: &[u8; 32], nonce: &[u8; 12], counter: u32, data: &mut [u8]) {
++    let mut start = [0u32; 16];
++    let words = b"expand 32-byte k".chunks_exact(4).chain(key.chunks_exact(4));
++    for (w, b) in start.iter_mut().zip(words) {
++        *w = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
++    }
++    start[12] = counter;
++    for (w, b) in start[13..].iter_mut().zip(nonce.chunks_exact(4)) {
++        *w = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
++    }
++
++    let (chunks, rest) = data.as_chunks_mut::<{ WIDE * BLOCK }>();
++    for chunk in chunks {
++        blocks(&start, chunk);
++        start[12] = start[12].wrapping_add(WIDE as u32);
++    }
++    if !rest.is_empty() {
++        let mut last = [0; WIDE * BLOCK];
++        blocks(&start, &mut last);
++        rest.iter_mut().zip(&last).for_each(|(d, k)| *d ^= k);
++        last.zeroize();
++    }
++    start.zeroize();
++}
++
++/// XORs four blocks of key stream over `data`.
++#[inline(always)]
++fn blocks(start: &[u32; 16], data: &mut [u8; WIDE * BLOCK]) {
++    let mut first = start.map(Word::all);
++    first[12] = first[12].add(Word::COUNT);
++    let mut s = first;
++    for _ in 0..10 {
++        quarters(&mut s, [[0, 4, 8, 12], [1, 5, 9, 13], [2, 6, 10, 14], [3, 7, 11, 15]]);
++        quarters(&mut s, [[0, 5, 10, 15], [1, 6, 11, 12], [2, 7, 8, 13], [3, 4, 9, 14]]);
++    }
++    // From one vector per word to one per block, for each quarter of them.
++    let of = [0, 4, 8, 12].map(|at| Word::across([0, 1, 2, 3].map(|i| s[at + i].add(first[at + i]))));
++    for (block, data) in data.as_chunks_mut::<BLOCK>().0.iter_mut().enumerate() {
++        Word::over([of[0][block], of[1][block], of[2][block], of[3][block]], data);
++    }
++}
+diff --git a/chacha/src/neon.rs b/chacha/src/neon.rs
+new file mode 100644
+index 0000000..6e6955b
+--- /dev/null
++++ b/chacha/src/neon.rs
+@@ -0,0 +1,80 @@
++//! Four words in a NEON register.
++#![allow(unsafe_code)]
++// SAFETY of all of it: the module only exists where NEON is there at compile time,
++// and `over` stays inside an array of 64 bytes.
++
++use core::arch::aarch64::*;
++
++#[derive(Clone, Copy)]
++pub struct Word(uint32x4_t);
++
++impl Word {
++    pub const COUNT: Self =
++        Self(unsafe { core::mem::transmute::<[u32; 4], uint32x4_t>([0, 1, 2, 3]) });
++
++    #[inline(always)]
++    pub fn all(word: u32) -> Self {
++        Self(unsafe { vdupq_n_u32(word) })
++    }
++
++    #[inline(always)]
++    pub fn add(self, other: Self) -> Self {
++        Self(unsafe { vaddq_u32(self.0, other.0) })
++    }
++
++    #[inline(always)]
++    pub fn xor(self, other: Self) -> Self {
++        Self(unsafe { veorq_u32(self.0, other.0) })
++    }
++
++    /// Rotates to the left.
++    #[inline(always)]
++    pub fn turn<const BY: i32>(self) -> Self {
++        let w = self.0;
++        Self(unsafe {
++            match BY {
++                16 => vreinterpretq_u32_u16(vrev32q_u16(vreinterpretq_u16_u32(w))),
++                12 => vsriq_n_u32::<20>(vshlq_n_u32::<12>(w), w),
++                8 => vsriq_n_u32::<24>(vshlq_n_u32::<8>(w), w),
++                7 => vsriq_n_u32::<25>(vshlq_n_u32::<7>(w), w),
++                _ => unreachable!(),
++            }
++        })
++    }
++
++    /// Rows become columns.
++    #[inline(always)]
++    pub fn across(w: [Self; 4]) -> [Self; 4] {
++        unsafe {
++            let wide = |v| vreinterpretq_u64_u32(v);
++            let (a, b) = (vtrn1q_u32(w[0].0, w[1].0), vtrn2q_u32(w[0].0, w[1].0));
++            let (c, d) = (vtrn1q_u32(w[2].0, w[3].0), vtrn2q_u32(w[2].0, w[3].0));
++            [
++                vtrn1q_u64(wide(a), wide(c)),
++                vtrn1q_u64(wide(b), wide(d)),
++                vtrn2q_u64(wide(a), wide(c)),
++                vtrn2q_u64(wide(b), wide(d)),
++            ]
++            .map(|v| Self(vreinterpretq_u32_u64(v)))
++        }
++    }
++
++    /// XORs them over bytes.
++    ///
++    /// The `x4` forms are always one instruction. The simple ones are a single
++    /// byte at a time on targets with `strict-align`, such as `aarch64-unknown-none`.
++    #[inline(always)]
++    pub fn over(words: [Self; 4], data: &mut [u8; 64]) {
++        let k = words.map(|w| w.0);
++        unsafe {
++            let old = vld1q_u8_x4(data.as_ptr());
++            let new = uint8x16x4_t(
++                veorq_u8(old.0, vreinterpretq_u8_u32(k[0])),
++                veorq_u8(old.1, vreinterpretq_u8_u32(k[1])),
++                veorq_u8(old.2, vreinterpretq_u8_u32(k[2])),
++                veorq_u8(old.3, vreinterpretq_u8_u32(k[3])),
++            );
++            vst1q_u8_x4(data.as_mut_ptr(), new);
++        }
++    }
++}
+diff --git a/chacha/src/plain.rs b/chacha/src/plain.rs
+new file mode 100644
+index 0000000..3bfd756
+--- /dev/null
++++ b/chacha/src/plain.rs
+@@ -0,0 +1,46 @@
++//! Four words without vector instructions.
++
++use core::array::from_fn;
++
++#[derive(Clone, Copy)]
++pub struct Word([u32; 4]);
++
++impl Word {
++    pub const COUNT: Self = Self([0, 1, 2, 3]);
++
++    #[inline(always)]
++    pub fn all(word: u32) -> Self {
++        Self([word; 4])
++    }
++
++    #[inline(always)]
++    pub fn add(self, other: Self) -> Self {
++        Self(from_fn(|i| self.0[i].wrapping_add(other.0[i])))
++    }
++
++    #[inline(always)]
++    pub fn xor(self, other: Self) -> Self {
++        Self(from_fn(|i| self.0[i] ^ other.0[i]))
++    }
++
++    /// Rotates to the left.
++    #[inline(always)]
++    pub fn turn<const BY: i32>(self) -> Self {
++        Self(self.0.map(|w| w.rotate_left(BY as u32)))
++    }
++
++    /// Rows become columns.
++    #[inline(always)]
++    pub fn across(w: [Self; 4]) -> [Self; 4] {
++        from_fn(|to| Self(from_fn(|from| w[from].0[to])))
++    }
++
++    /// XORs them over bytes.
++    #[inline(always)]
++    pub fn over(words: [Self; 4], data: &mut [u8; 64]) {
++        let words = words.iter().flat_map(|w| w.0);
++        for (d, k) in data.as_chunks_mut::<4>().0.iter_mut().zip(words) {
++            *d = (u32::from_le_bytes(*d) ^ k).to_le_bytes();
++        }
++    }
++}
+diff --git a/chacha/tests/same.rs b/chacha/tests/same.rs
+new file mode 100644
+index 0000000..1d1f2ad
+--- /dev/null
++++ b/chacha/tests/same.rs
+@@ -0,0 +1,50 @@
++//! Against the `chacha20` crate, and the numbers of RFC 8439.
++
++use chacha20::ChaCha20;
++use chacha20::cipher::{KeyIvInit, StreamCipher, StreamCipherSeek};
++
++#[test]
++fn rfc8439() {
++    // 2.3.2
++    let key = std::array::from_fn(|i| i as u8);
++    let nonce = [0, 0, 0, 9, 0, 0, 0, 0x4a, 0, 0, 0, 0];
++    let mut block = [0; 64];
++    sunset_chacha::apply(&key, &nonce, 1, &mut block);
++    let first = [0x10, 0xf1, 0xe7, 0xe4, 0xd1, 0x3b, 0x59, 0x15];
++    let last = [0xa2, 0x50, 0x3c, 0x4e];
++    assert_eq!((&block[..8], &block[60..]), (&first[..], &last[..]));
++}
++
++/// All lengths around the limits of blocks, and counters from the first to where they wrap.
++#[test]
++fn as_the_other() {
++    let mut seed = 1u32;
++    let mut random = move || {
++        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
++        (seed >> 24) as u8
++    };
++    for len in (0..1100).chain([4095, 4096, 4097, 32768, 35000]) {
++        let key = std::array::from_fn(|_| random());
++        let nonce = std::array::from_fn(|_| random());
++        let counter = [0, 1, 2, 77, 0x7FFF_FFFF, 0xFFFF_0000][len % 6];
++        let mut data: Vec<u8> = (0..len).map(|_| random()).collect();
++        let mut other = data.clone();
++        sunset_chacha::apply(&key, &nonce, counter, &mut data);
++        let mut c = ChaCha20::new((&key).into(), (&nonce).into());
++        c.seek(counter as u64 * 64);
++        c.apply_keystream(&mut other);
++        assert!(data == other, "{len} bytes from block {counter}");
++    }
++}
++
++#[test]
++fn wraps() {
++    let (key, nonce) = ([1; 32], [2; 12]);
++    let mut all = [0; 64 * 8];
++    sunset_chacha::apply(&key, &nonce, u32::MAX - 2, &mut all);
++    for (i, part) in all.chunks(64).enumerate() {
++        let mut one = [0; 64];
++        sunset_chacha::apply(&key, &nonce, (u32::MAX - 2).wrapping_add(i as u32), &mut one);
++        assert_eq!(part, one, "block {i}");
++    }
++}
+diff --git a/src/channel.rs b/src/channel.rs
+index ada988b..6100a8a 100644
+--- a/src/channel.rs
++++ b/src/channel.rs
+@@ -27,11 +27,45 @@ use traffic::TrafSend;
+ pub(crate) struct Channels {
+     ch: [Option<Channel>; config::MAX_CHANNELS],
+     is_client: bool,
++    /// Receive window and maximum packet of channels that will be opened.
++    recv_window: usize,
++    recv_max_packet: usize,
+ }
+ 
+ impl Channels {
+     pub fn new(is_client: bool) -> Self {
+-        Channels { ch: Default::default(), is_client }
++        Channels {
++            ch: Default::default(),
++            is_client,
++            recv_window: config::DEFAULT_WINDOW,
++            recv_max_packet: config::DEFAULT_MAX_PACKET,
++        }
++    }
++
++    /// Sets what the other side may send in channels opened from now on.
++    pub fn set_recv_limits(&mut self, window: usize, max_packet: usize) {
++        // Zero would never be adjusted, the protocol has 32 bits.
++        self.recv_window = window.clamp(1, u32::MAX as usize);
++        self.recv_max_packet = max_packet.clamp(1, u32::MAX as usize);
++    }
++
++    /// Widens the receive window of an open channel. A smaller one is ignored.
++    pub fn grow_recv_window(
++        &mut self,
++        num: ChanNum,
++        window: usize,
++        s: &mut TrafSend,
++    ) -> Result<()> {
++        let ch = self.get_mut(num)?;
++        let window = window.min(u32::MAX as usize);
++        if let Some(more) = window.checked_sub(ch.full_window) {
++            ch.full_window = window;
++            ch.pending_adjust = ch.pending_adjust.saturating_add(more);
++            // Sent later by progress() if there is no room now.
++            ch.adjust_now = more > 0;
++            ch.check_send_window_adjust(s);
++        }
++        Ok(())
+     }
+ 
+     pub fn open<'b>(
+@@ -40,7 +74,12 @@ impl Channels {
+     ) -> Result<(ChanNum, Packet<'b>)> {
+         let num = self.unused_chan()?;
+ 
+-        let chan = Channel::new(num, (&ty).into());
++        let chan = Channel::new(
++            num,
++            (&ty).into(),
++            self.recv_window,
++            self.recv_max_packet,
++        );
+         let p = packets::ChannelOpen {
+             sender_num: num.0,
+             initial_window: chan.recv.window as u32,
+@@ -154,7 +193,12 @@ impl Channels {
+     /// Creates a new channel in InOpen state.
+     fn reserve_chan(&mut self, co: &ChannelOpen) -> Result<&mut Channel> {
+         let num = self.unused_chan()?;
+-        let mut chan = Channel::new(num, (&co.ty).into());
++        let mut chan = Channel::new(
++            num,
++            (&co.ty).into(),
++            self.recv_window,
++            self.recv_max_packet,
++        );
+         chan.send = Some(ChanDir {
+             num: co.sender_num,
+             max_packet: co.max_packet as usize,
+@@ -807,8 +851,13 @@ pub(crate) struct Channel {
+     /// Accumulated bytes for the next window adjustment (inbound data direction)
+     pending_adjust: usize,
+ 
++    /// The receive window when nothing waits to be read.
+     full_window: usize,
+ 
++    /// `full_window` has grown, tell the other side without waiting for
++    /// half a window of data.
++    adjust_now: bool,
++
+     /// Set when Open Confirmation is received.
+     ///
+     /// A subsequent `progress()` will emit a `SessionOpened` event
+@@ -829,7 +878,7 @@ pub(crate) struct Channel {
+ }
+ 
+ impl Channel {
+-    fn new(num: ChanNum, ty: ChanType) -> Self {
++    fn new(num: ChanNum, ty: ChanType, window: usize, max_packet: usize) -> Self {
+         Channel {
+             ty,
+             state: ChanState::Opening,
+@@ -837,13 +886,13 @@ impl Channel {
+             sent_eof: false,
+             recv: ChanDir {
+                 num: num.0,
+-                // TODO these should depend on SSH rx buffer size minus overhead
+-                max_packet: config::DEFAULT_MAX_PACKET,
+-                window: config::DEFAULT_WINDOW,
++                max_packet,
++                window,
+             },
+             send: None,
+             pending_adjust: 0,
+-            full_window: config::DEFAULT_WINDOW,
++            full_window: window,
++            adjust_now: false,
+             open_confirmed: false,
+             app_done: false,
+             read_waker: None,
+@@ -1135,7 +1184,7 @@ impl Channel {
+ 
+     /// Send a window adjust packet if required.
+     fn check_send_window_adjust(&mut self, s: &mut TrafSend) {
+-        if self.pending_adjust > self.full_window / 2 {
++        if self.adjust_now || self.pending_adjust > self.full_window / 2 {
+             let adjust = self.pending_adjust.min(u32::MAX as usize) as u32;
+             let Some(sdir) = self.send.as_mut() else {
+                 return;
+@@ -1143,7 +1192,10 @@ impl Channel {
+             let num = sdir.num;
+             let p = packets::ChannelWindowAdjust { num, adjust };
+             match s.send(p) {
+-                Ok(()) => self.pending_adjust -= adjust as usize,
++                Ok(()) => {
++                    self.pending_adjust -= adjust as usize;
++                    self.adjust_now = false;
++                }
+                 Err(Error::BusySend { .. }) => {
+                     // Do nothing, the adjustment will be sent later.
+                 }
+@@ -1213,7 +1265,7 @@ impl ChanData {
+         }
+     }
+ 
+-    pub(crate) fn packet_offset(&self) -> usize {
++    pub(crate) const fn packet_offset(&self) -> usize {
+         match self {
+             ChanData::Normal => ChannelData::DATA_OFFSET,
+             ChanData::Stderr => ChannelDataExt::DATA_OFFSET,
+diff --git a/src/encrypt.rs b/src/encrypt.rs
+index a9433b7..b6c22ad 100644
+--- a/src/encrypt.rs
++++ b/src/encrypt.rs
+@@ -157,7 +157,10 @@ impl KeyState {
+         // NoRoom failure allows retries.
+         if !matches!(e, Err(Error::NoRoom { .. })) {
+             self.seq_encrypt += 1;
+-            self.rekey_blocks_out += buf.len().div_ceil(REKEY_BLOCK_SIZE) as u32;
++        }
++        // Only the packet, buf is all the room there is.
++        if let Ok(len) = e {
++            self.rekey_blocks_out += len.div_ceil(REKEY_BLOCK_SIZE) as u32;
+         }
+         e
+     }
+diff --git a/src/runner.rs b/src/runner.rs
+index ba077bd..aa608ed 100644
+--- a/src/runner.rs
++++ b/src/runner.rs
+@@ -309,6 +309,38 @@ impl<'a, CS: CliServ> Runner<'a, CS> {
+         }
+     }
+ 
++    /// Sets how much the other side may send in channels opened from now on.
++    ///
++    /// `window` is what may be on its way before the application has read it,
++    /// `max_packet` the largest data of a single packet. Both default to 1000
++    /// bytes, which costs a round trip of the network per kilobyte.
++    ///
++    /// `max_packet` is limited to what fits in the input buffer. The window can
++    /// be larger than that buffer: data then waits in the transport (TCP), and
++    /// with it all that comes after on this connection.
++    ///
++    /// Channels that are open already keep their limits, see
++    /// [`grow_channel_window()`](Self::grow_channel_window).
++    pub fn set_channel_limits(&mut self, window: usize, max_packet: usize) {
++        let max_packet = max_packet.min(self.traf_in.max_channel_data());
++        self.conn.channels.set_recv_limits(window, max_packet);
++    }
++
++    /// Lets the other side send more in an open channel, `window` bytes.
++    ///
++    /// Useful once it is known what a session is for: a file transfer wants more
++    /// than a terminal. A window can't be made smaller, such a call does nothing.
++    pub fn grow_channel_window(
++        &mut self,
++        chan: &ChanHandle,
++        window: usize,
++    ) -> Result<()> {
++        let mut s = self.traf_out.sender(&mut self.keys);
++        self.conn.channels.grow_recv_window(chan.0, window, &mut s)?;
++        self.wake();
++        Ok(())
++    }
++
+     /// Drives connection progress, handling received payload and queueing
+     /// packets to send as required.
+     pub fn progress(&mut self) -> Result<Event<'_, 'a>> {
+diff --git a/src/ssh_chapoly.rs b/src/ssh_chapoly.rs
+index 33b3e95..ae9de1a 100644
+--- a/src/ssh_chapoly.rs
++++ b/src/ssh_chapoly.rs
+@@ -6,12 +6,10 @@ use {
+     log::{debug, error, info, log, trace, warn},
+ };
+ 
+-use chacha20::ChaCha20;
+-use chacha20::cipher::{KeyIvInit, StreamCipher, StreamCipherSeek};
+ use digest::KeyInit;
+ use poly1305::Poly1305;
+ use subtle::ConstantTimeEq;
+-use zeroize::ZeroizeOnDrop;
++use zeroize::{Zeroize, ZeroizeOnDrop};
+ 
+ use crate::*;
+ use encrypt::SSH_LENGTH_SIZE;
+@@ -41,10 +39,21 @@ impl SSHChaPoly {
+         Ok(Self { k1, k2 })
+     }
+ 
+-    fn cha20(key: &[u8; 32], seq: u32) -> ChaCha20 {
++    /// Applies the key stream of packet `seq` from 64 byte block `block` on.
++    fn cha20(key: &[u8; 32], seq: u32, block: u32, data: &mut [u8]) {
+         let mut nonce = [0u8; 12];
+         nonce[8..].copy_from_slice(&seq.to_be_bytes());
+-        ChaCha20::new(key.into(), (&nonce).into())
++        sunset_chacha::apply(key, &nonce, block, data);
++    }
++
++    /// The MAC of an encrypted packet, with a key of its own from block 0.
++    fn tag(&self, seq: u32, msg: &[u8]) -> poly1305::Tag {
++        let mut poly_key = [0u8; 32];
++        Self::cha20(&self.k2, seq, 0, &mut poly_key);
++        let poly = Poly1305::new((&poly_key).into());
++        poly_key.zeroize();
++        // compute_unpadded() adds the necessary trailing 1 byte when padding output
++        poly.compute_unpadded(msg)
+     }
+ 
+     /// Decrypts the packet length.
+@@ -56,8 +65,7 @@ impl SSHChaPoly {
+         }
+         let mut b: [u8; SSH_LENGTH_SIZE] =
+             buf[..SSH_LENGTH_SIZE].try_into().unwrap();
+-        let mut c = Self::cha20(&self.k1, seq);
+-        c.apply_keystream(&mut b);
++        Self::cha20(&self.k1, seq, 0, &mut b);
+         trace!("packet_length {:02x?}", b);
+         Ok(u32::from_be_bytes(b))
+     }
+@@ -73,15 +81,9 @@ impl SSHChaPoly {
+             return Err(Error::BadDecrypt);
+         }
+ 
+-        let mut c = Self::cha20(&self.k2, seq);
+-        let mut poly_key = [0u8; 32];
+-        c.apply_keystream(&mut poly_key);
+-
+         // check tag
+         let msg_tag = poly1305::Tag::try_from(mac).map_err(|_| Error::BadDecrypt)?;
+-        let poly = Poly1305::new((&poly_key).into());
+-        // compute_unpadded() adds the necessary trailing 1 byte when padding output
+-        let tag = poly.compute_unpadded(msg);
++        let tag = self.tag(seq, msg);
+         let good: bool = tag.ct_eq(&msg_tag).into();
+         if !good {
+             return Err(Error::BadDecrypt);
+@@ -89,9 +91,7 @@ impl SSHChaPoly {
+ 
+         // decrypt payload
+         let (_, payload) = msg.split_at_mut(SSH_LENGTH_SIZE);
+-        // set block counter to 1
+-        c.seek(64u32);
+-        c.apply_keystream(payload);
++        Self::cha20(&self.k2, seq, 1, payload);
+         Ok(())
+     }
+ 
+@@ -108,24 +108,13 @@ impl SSHChaPoly {
+         let l = (msg.len() - SSH_LENGTH_SIZE) as u32;
+         let msg_len = &mut msg[..SSH_LENGTH_SIZE];
+         msg_len.copy_from_slice(&(l.to_be_bytes()));
+-        let mut c = Self::cha20(&self.k1, seq);
+-        c.apply_keystream(msg_len);
+-
+-        let mut c = Self::cha20(&self.k2, seq);
++        Self::cha20(&self.k1, seq, 0, msg_len);
+ 
+         // encrypt payload
+         let (_, payload) = msg.split_at_mut(SSH_LENGTH_SIZE);
+-        // set block counter to 1
+-        c.seek(64u32);
+-        c.apply_keystream(payload);
++        Self::cha20(&self.k2, seq, 1, payload);
+ 
+-        // compute tag
+-        let mut poly_key = [0u8; 32];
+-        // set block counter to 0
+-        c.seek(0u32);
+-        c.apply_keystream(&mut poly_key);
+-        let poly = Poly1305::new((&poly_key).into());
+-        let tag = poly.compute_unpadded(msg);
++        let tag = self.tag(seq, msg);
+         mac.copy_from_slice(tag.as_slice());
+ 
+         Ok(())
+diff --git a/src/traffic.rs b/src/traffic.rs
+index adad8cc..90a49a9 100644
+--- a/src/traffic.rs
++++ b/src/traffic.rs
+@@ -103,7 +103,7 @@ enum RxState {
+         dt: ChanData,
+         /// read index of channel data. should transition to Idle once `idx==len`
+         idx: usize,
+-        /// length of channel data
++        /// end index of channel data
+         len: usize,
+     },
+ }
+@@ -119,6 +119,14 @@ impl<'a> TrafIn<'a> {
+         Self { buf: SliceOrVec::Borrowed(buf), state: RxState::Idle }
+     }
+ 
++    /// The most channel data that surely fits in the buffer in a single packet.
++    pub fn max_channel_data(&self) -> usize {
++        // The longest header, the most padding, and the longest MAC.
++        const OVERHEAD: usize =
++            SSH_PAYLOAD_START + ChanData::Stderr.packet_offset() + 255 + 32;
++        self.buf.len().saturating_sub(OVERHEAD)
++    }
++
+     pub fn is_input_ready(&self) -> bool {
+         match self.state {
+             RxState::Idle | RxState::ReadInitial { .. } | RxState::Read { .. } => {
+@@ -272,6 +280,11 @@ impl<'a> TrafIn<'a> {
+         }
+     }
+ 
++    /// Where the data of a channel packet starts in the buffer.
++    fn channel_data_start(dt: ChanData) -> usize {
++        SSH_PAYLOAD_START + dt.packet_offset()
++    }
++
+     /// Set channel data ready to be read.
+     pub fn set_read_channel_data(
+         &mut self,
+@@ -279,7 +292,7 @@ impl<'a> TrafIn<'a> {
+     ) -> Result<(ChanNum, ChanData)> {
+         match self.state {
+             RxState::InPayload { .. } => {
+-                let idx = SSH_PAYLOAD_START + di.dt.packet_offset();
++                let idx = Self::channel_data_start(di.dt);
+                 self.state = RxState::InChannelData {
+                     chan: di.num,
+                     dt: di.dt,
+@@ -292,8 +305,8 @@ impl<'a> TrafIn<'a> {
+         }
+     }
+ 
+-    // Returns the length returned, and an Option<len> indicating whether the whole
+-    // data packet has been completed, or None if some is still pending.
++    // Returns the length returned, and an Option<len> with the length of data in
++    // the whole packet once it has been completed, or None if some is still pending.
+     pub fn read_channel(
+         &mut self,
+         chan: ChanNum,
+@@ -312,7 +325,7 @@ impl<'a> TrafIn<'a> {
+                 if *idx == len {
+                     // all done.
+                     self.state = RxState::Idle;
+-                    (wlen, Some(len))
++                    (wlen, Some(len - Self::channel_data_start(dt)))
+                 } else {
+                     (wlen, None)
+                 }
+@@ -340,7 +353,7 @@ impl<'a> TrafIn<'a> {
+                 if *idx == len {
+                     // all done.
+                     self.state = RxState::Idle;
+-                    (wlen, Some(len), dt)
++                    (wlen, Some(len - Self::channel_data_start(dt)), dt)
+                 } else {
+                     (wlen, None, dt)
+                 }
+@@ -352,9 +365,9 @@ impl<'a> TrafIn<'a> {
+     /// Returns the length of data discarded
+     pub fn discard_read_channel(&mut self, chan: ChanNum) -> usize {
+         match self.state {
+-            RxState::InChannelData { chan: c, len, .. } if c == chan => {
++            RxState::InChannelData { chan: c, dt, len, .. } if c == chan => {
+                 self.state = RxState::Idle;
+-                len
++                len - Self::channel_data_start(dt)
+             }
+             _ => 0,
+         }

@@ -14,6 +14,7 @@ mod control;
 mod files;
 mod keys;
 mod line;
+mod shares;
 mod store;
 mod terminal;
 mod view;
@@ -21,7 +22,8 @@ mod view;
 use alloc::{format, string::{String, ToString}, vec::Vec};
 use files::Files;
 use line::{Line, Wants};
-use luneo_beam_home::{Door, World};
+use luneo_beam_home::{Door, Known, World};
+use luneo_beam_record::{Answer, Ask};
 use luneo_beam_shell::{Key, Shell};
 use store::Store;
 use terminal::Decoder;
@@ -39,6 +41,8 @@ pub const PORT: u16 = 22;
 pub const LINES: usize = 4;
 /// So long to come in.
 const LATE_US: u64 = 30_000_000;
+/// Requests for files in a row from one connection: going from one file to another costs the card a few writes, and they are slow.
+const ROW: usize = 16;
 /// Least time between two pictures of the transcript.
 const PICTURE_US: u64 = 25_000;
 
@@ -85,6 +89,8 @@ pub struct Remote {
     control: Option<(usize, Control)>,
     /// The one that asks the world: the others wait for its answer.
     asks: usize,
+    /// How many answers in a row it got.
+    row: usize,
     /// Closed from here, and the network isn't done with it.
     closed: [bool; LINES],
     /// Somebody did something since the last `take_used`.
@@ -110,8 +116,8 @@ impl Remote {
     }
 
     /// Whether somebody works here who doesn't need the screen.
-    fn is_apart(&self) -> bool {
-        self.terminal.is_some() || self.command.is_some() || self.lines.iter().flatten().any(|l| l.who().is_some() && !matches!(l.wants, Wants::Nothing | Wants::Control))
+    pub fn is_apart(&self) -> bool {
+        self.terminal.is_some() || self.command.is_some() || self.lines.iter().flatten().any(|l| l.who().is_some() && !matches!(l.wants, Wants::Nothing | Wants::Control | Wants::Record))
     }
 
     /// Who sees the screen and has the keys from elsewhere.
@@ -209,26 +215,39 @@ impl Remote {
 
     /// The files of those who want them, once in every turn. `world` is one of its own again, and guards what nobody may change.
     pub fn files(&mut self, world: &mut dyn World) {
-        if !self.files[self.asks].as_ref().is_some_and(Files::is_asking) {
-            self.asks = (self.asks + 1) % LINES;
+        for ((line, files), leaving) in self.lines.iter().zip(&mut self.files).zip(self.leaving) {
+            if !line.as_ref().is_some_and(|l| l.wants == Wants::Files && !l.is_ending() && !leaving) {
+                *files = None;
+            } else {
+                files.get_or_insert_default();
+            }
+        }
+        // Not one that doesn't take its answers.
+        let may_stay = self.row < ROW && self.lines[self.asks].as_ref().is_some_and(|l| l.room() > 0);
+        if !self.files[self.asks].as_ref().is_some_and(|f| f.is_asking() || may_stay && f.is_ready()) {
+            self.row = 0;
+            // The next one that copies, not one in four turns for each of them.
+            let next = (1..=LINES).map(|n| (self.asks + n) % LINES).find(|i| self.files[*i].is_some());
+            let Some(next) = next else { return };
+            self.asks = next;
         }
         let i = self.asks;
-        let Some(line) = self.lines[i].as_mut().filter(|l| l.wants == Wants::Files && !l.is_ending() && !self.leaving[i]) else {
-            self.files[i] = None;
-            return;
-        };
+        let (Some(line), Some(files)) = (&mut self.lines[i], &mut self.files[i]) else { return };
         if line.who().is_none_or(|w| world.door().finds(&w.key).is_none()) {
+            self.row = ROW;
             return;
         }
-        let files = self.files[i].get_or_insert_default();
         if files.wants_more() {
-            files.feed(&core::mem::take(&mut line.input));
+            files.feed(core::mem::take(&mut line.input));
         }
         if line.room() == 0 {
             return;
         }
         match files.turn(world) {
-            Ok(Some(reply)) => line.say(&reply),
+            Ok(Some(reply)) => {
+                self.row += 1;
+                line.say(&reply);
+            }
             Ok(None) if line.heard_all && !files.is_asking() => line.end(0),
             Ok(None) => (),
             Err(()) => line.end(1),
@@ -273,6 +292,23 @@ impl Remote {
         }
         if line.heard_all && line.is_quiet() && control.is_idle() {
             line.end(0);
+        }
+    }
+
+    /// Those who want to record, once in every turn. `answer`: `None` if it has to be asked again.
+    pub fn record(&mut self, door: &Door, answer: &mut dyn FnMut(Ask, &Known) -> Option<Answer>) {
+        for (line, leaving) in self.lines.iter_mut().zip(self.leaving) {
+            let Some(line) = line.as_mut().filter(|l| l.wants == Wants::Record && !l.is_ending() && !leaving) else { continue };
+            let Some(who) = line.who().filter(|w| door.finds(&w.key).is_some()).cloned() else { continue };
+            let said = match line.input.first_chunk() {
+                Some(ask) => Ask::read(*ask).map_or_else(|why| Some(Answer::No(why.to_string())), |ask| answer(ask, &who)),
+                None if line.heard_all => return line.end(1),
+                None => None,
+            };
+            if let Some(said) = said {
+                line.say(&said.write());
+                line.end(0);
+            }
         }
     }
 

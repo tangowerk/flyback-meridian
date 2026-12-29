@@ -10,6 +10,8 @@ extern crate alloc;
 pub mod amiga;
 pub mod songs;
 
+mod cipher;
+
 use alloc::{boxed::Box, vec, vec::Vec};
 
 use badline_core::c64::sid::SidModel;
@@ -30,13 +32,14 @@ const JPEG: &[u8] = include_bytes!("../../pictures/tests/files/progressive.jpg")
 
 pub const EXPECTED: &str = include_str!("../expected.txt");
 type Scenario = (&'static str, fn() -> u64);
-pub const SCENARIOS: [Scenario; 6] = [
+pub const SCENARIOS: [Scenario; 7] = [
     ("heavy", heavy),
     ("ntsc", ntsc),
     ("sid-6581", || sid(SidModel::Mos6581)),
     ("sid-8580", || sid(SidModel::Mos8580)),
     ("program", program),
     ("disk", disk),
+    ("chacha", cipher::run),
 ];
 
 /// The hash in expected.txt.
@@ -95,7 +98,8 @@ let mut all: Vec<_> = [("probe.adf", Plain), ("heavy.adf", Heavy), ("writes.adf"
         },
         System::Pc => vec![("boot.img", pc_disk())],
         // Without a file.
-        System::Ringlet => vec![("", Vec::new())],
+        System::Ringlet | System::Weather => vec![("", Vec::new())],
+        System::Radio => vec![("", Vec::new()), ("one.m3u", b"http://radio.example/one.mp3\n".to_vec()), ("two.pls", b"[playlist]\nFile1=http://radio.example/one\nTitle1=One\nFile2=http://radio.example/two\n".to_vec())],
         System::Player => songs::all(),
         System::Viewer => vec![("screen.bmp", bitmap(320, 200)), ("small.jpg", JPEG.to_vec()), ("photo.bmp", bitmap(1500, 1000))],
         System::Probe => vec![("one.prb", b"PRB1\x40\x80\xc0\0".to_vec()), ("other.prb", b"PRB1\x20\x10\x80\0".to_vec())],

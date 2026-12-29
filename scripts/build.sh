@@ -19,6 +19,8 @@ objcopy=$(rustc --print sysroot)/lib/rustlib/$(rustc --print host-tuple)/bin/llv
 "$objcopy" -O binary target/$target/release/luneo-beam-kernel target/kernel8.img
 ls -l target/kernel8.img
 # Large statics must start as zeros, or the file grows and loading it over the UART takes a minute.
-[ "$(stat -c %s target/kernel8.img)" -lt $((4900000 + song_size)) ] || { echo "kernel8.img is too large" >&2; exit 1; }
+# What only tests have in it may come on top.
+case " $* " in *test-keys*) most=6500000 ;; *) most=6200000 ;; esac
+[ "$(stat -c %s target/kernel8.img)" -lt $((most + song_size)) ] || { echo "kernel8.img is too large" >&2; exit 1; }
 # The counter that all empty `Arc<[T]>` made by `Arc::default()` share: a guest that touches it crashes. `Arc::new([])` has its own.
 ! "${objcopy%objcopy}nm" target/$target/release/luneo-beam-kernel | grep -q STATIC_INNER_SLICE || { echo "Arc::default() of a slice or str in the kernel or a guest" >&2; exit 1; }

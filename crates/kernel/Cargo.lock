@@ -129,6 +129,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chacha20poly1305"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9b89e1c441e926b9c82a8d023f6e1b7ae0adcfaa7d621814e4d60789bac751cb"
+dependencies = [
+ "aead",
+ "chacha20",
+ "cipher",
+ "poly1305",
+]
+
+[[package]]
 name = "cipher"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -518,7 +530,9 @@ dependencies = [
  "luneo-beam-systems",
  "luneo-beam-term",
  "luneo-beam-tune",
+ "luneo-beam-web",
  "lz4_flex",
+ "nanomp3-core",
 ]
 
 [[package]]
@@ -557,6 +571,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-jit"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-kernel"
 version = "0.1.0"
 dependencies = [
@@ -573,9 +591,11 @@ dependencies = [
  "luneo-beam-menu",
  "luneo-beam-net",
  "luneo-beam-proto",
+ "luneo-beam-record",
  "luneo-beam-remote",
  "luneo-beam-saves",
  "luneo-beam-shell",
+ "luneo-beam-smb",
  "luneo-beam-storage",
  "luneo-beam-term",
  "luneo-beam-update",
@@ -617,6 +637,7 @@ name = "luneo-beam-pc486"
 version = "0.1.0"
 dependencies = [
  "libm",
+ "luneo-beam-jit",
 ]
 
 [[package]]
@@ -628,11 +649,19 @@ name = "luneo-beam-proto"
 version = "0.1.0"
 
 [[package]]
+name = "luneo-beam-record"
+version = "0.1.0"
+dependencies = [
+ "chacha20poly1305",
+]
+
+[[package]]
 name = "luneo-beam-remote"
 version = "0.1.0"
 dependencies = [
  "luneo-beam-control",
  "luneo-beam-home",
+ "luneo-beam-record",
  "luneo-beam-shell",
  "sha2",
  "sunset",
@@ -655,6 +684,19 @@ version = "0.1.0"
 dependencies = [
  "luneo-beam-home",
  "luneo-beam-tty",
+]
+
+[[package]]
+name = "luneo-beam-smb"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "ctr",
+ "getrandom",
+ "ghash",
+ "hmac",
+ "luneo-beam-home",
+ "sha2",
 ]
 
 [[package]]
@@ -695,6 +737,10 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-usb"
+version = "0.1.0"
+
+[[package]]
+name = "luneo-beam-web"
 version = "0.1.0"
 
 [[package]]
@@ -753,6 +799,12 @@ dependencies = [
  "num-traits",
  "zeroize",
 ]
+
+[[package]]
+name = "nanomp3-core"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63fa2238e662d3d3c1a71168b3278f23422cf9bf76f6943ee6b1c2581d74eb5c"
 
 [[package]]
 name = "num-traits"
@@ -1032,11 +1084,9 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 [[package]]
 name = "sunset"
 version = "0.6.0"
-source = "git+https://github.com/mkj/sunset?rev=bf8dd1f#bf8dd1f0691a7ad489532121f7dec6150a1313ef"
 dependencies = [
  "aes",
  "ascii",
- "chacha20",
  "cipher",
  "ctr",
  "digest",
@@ -1052,15 +1102,22 @@ dependencies = [
  "snafu",
  "ssh-key",
  "subtle",
+ "sunset-chacha",
  "sunset-sshwire-derive",
  "x25519-dalek",
  "zeroize",
 ]
 
 [[package]]
+name = "sunset-chacha"
+version = "0.1.0"
+dependencies = [
+ "zeroize",
+]
+
+[[package]]
 name = "sunset-sshwire-derive"
 version = "0.3.0"
-source = "git+https://github.com/mkj/sunset?rev=bf8dd1f#bf8dd1f0691a7ad489532121f7dec6150a1313ef"
 dependencies = [
  "virtue",
 ]

@@ -3,9 +3,10 @@
 //! Laid out in large pixels, about 320x240 to 426x288 on every screen, so that no line of a letter is a single line of an
 //! interlaced picture, which would flicker.
 
-use crate::Image;
+use crate::{Button, Image};
 use alloc::sync::Arc;
 use core::fmt;
+use core::ops::Range;
 use luneo_beam_gpu::Look;
 use luneo_beam_saves::{THUMB, Thumb};
 
@@ -18,6 +19,8 @@ pub const LIGHT: u32 = 0xFFC8_C3B9;
 pub const DIM: u32 = 0xFF8C_8273;
 pub const PANEL: u32 = 0xD60A_0E16;
 pub const MARKED: u32 = 0xF046_2D0A;
+/// A row that the pointer is on.
+pub const HOVER: u32 = 0xE628_1E12;
 pub const LINE: u32 = 0xFF6E_5028;
 
 /// Text of limited length: what doesn't fit is cut off.
@@ -67,7 +70,17 @@ struct Item {
     kind: Kind,
 }
 
-const ITEMS: usize = 96;
+const ITEMS: usize = 128;
+
+/// What a click does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Spot {
+    /// OK on this row; in a long list it counts from the first one that is there.
+    Row(usize),
+    /// Less or more of what this row has.
+    Side(usize, bool),
+    Key(Button),
+}
 
 pub struct View {
     size: (usize, usize),
@@ -81,12 +94,18 @@ pub struct View {
     items: [Item; ITEMS],
     count: usize,
     text: Text<1536>,
+    /// Names somebody, so it is for the TV set and not for a video: left, top, width and height in large pixels.
+    pub(crate) private: Option<[i32; 4]>,
+    /// Tip of the mouse pointer, in large pixels.
+    pub(crate) pointer: Option<(i32, i32)>,
+    /// Of what is under it the last one.
+    pub(crate) under: Option<Spot>,
 }
 
 impl View {
     pub fn new(size: (usize, usize)) -> Self {
         let nothing = Item { x: 0, y: 0, colour: 0, kind: Kind::Fill { width: 0, height: 0 } };
-        Self { size, scale: scale(size), image: None, look: None, picture: None, items: [nothing; ITEMS], count: 0, text: Text::new() }
+        Self { size, scale: scale(size), image: None, look: None, picture: None, private: None, pointer: None, under: None, items: [nothing; ITEMS], count: 0, text: Text::new() }
     }
 
     /// Whether it was made for a screen of this size.
@@ -101,6 +120,14 @@ impl View {
 
     pub fn is_empty(&self) -> bool {
         self.image.is_none() && self.look.is_none() && self.count == 0
+    }
+
+    /// What isn't for a video, as pixels and lines.
+    pub fn private(&self) -> Option<(Range<usize>, Range<usize>)> {
+        let [x, y, width, height] = self.private?;
+        let range = |from: i32, len: i32, by: usize, most: usize| [from, from + len].map(|n| (n.max(0) as usize * by).min(most));
+        let ([left, right], [top, bottom]) = (range(x, width, self.scale.0, self.size.0), range(y, height, self.scale.1, self.size.1));
+        Some((left..right, top..bottom))
     }
 
     fn push(&mut self, item: Item) {
@@ -123,12 +150,47 @@ impl View {
         x + len as i32 * LETTER
     }
 
-    /// Ends at `x`.
-    pub fn text_right(&mut self, x: i32, y: i32, colour: u32, text: fmt::Arguments) {
+    /// A place for the mouse. Returns whether the pointer is there.
+    pub(crate) fn spot(&mut self, x: i32, y: i32, width: i32, height: i32, spot: Spot) -> bool {
+        let is = self.pointer.is_some_and(|(px, py)| (x..x + width).contains(&px) && (y..y + height).contains(&py));
+        if is {
+            self.under = Some(spot);
+        }
+        is
+    }
+
+    /// The value of a row, up to `x`, that a click makes less or more. The arrows are there while the pointer is on the row.
+    pub(crate) fn choice(&mut self, (x, y): (i32, i32), row: usize, is_hot: bool, text: fmt::Arguments) {
+        let start = self.text_right(x, y, ACCENT, text);
+        if is_hot {
+            let (left, middle) = (start - LETTER - 4, (start + x) / 2);
+            let less = self.spot(left - 2, y - 3, middle - left + 2, 14, Spot::Side(row, false));
+            let more = self.spot(middle, y - 3, x + LETTER + 2 - middle, 14, Spot::Side(row, true));
+            self.text(left, y, if less { WHITE } else { DIM }, format_args!("<"));
+            self.text(x + 1, y, if more { WHITE } else { DIM }, format_args!(">"));
+        }
+    }
+
+    /// Above everything else.
+    pub(crate) fn draw_pointer(&mut self) {
+        let Some((x, y)) = self.pointer else { return };
+        const WIDTHS: [i32; 9] = [1, 2, 3, 4, 5, 6, 7, 4, 2];
+        self.fill(x - 1, y - 1, 2, 1, 0xFF00_0000);
+        for (i, width) in WIDTHS.into_iter().enumerate() {
+            self.fill(x - 1, y + i as i32, width + 2, 1, 0xFF00_0000);
+        }
+        for (i, width) in WIDTHS.into_iter().enumerate() {
+            self.fill(x, y + i as i32, width, 1, WHITE);
+        }
+    }
+
+    /// Ends at `x`. Returns where it begins.
+    pub fn text_right(&mut self, x: i32, y: i32, colour: u32, text: fmt::Arguments) -> i32 {
         let from = self.text(x, y, colour, text) - x;
         if let Some(item) = self.items[..self.count].last_mut() {
             item.x -= from;
         }
+        x - from
     }
 
     /// Draws line `y`. With a `look` the picture is already in `line`.

@@ -1,6 +1,6 @@
 //! What lies where on the screen, and how a line of it is drawn.
 
-use crate::{GROUND, cells::{self, Drawn}, font::Font, icons::Art};
+use crate::{GROUND, cells::{self, Drawn}, font::Font, pointer::Art};
 use alloc::{sync::Arc, vec::Vec};
 use luneo_beam_home::{Picture, Place};
 
@@ -94,6 +94,8 @@ pub struct Frame {
     pub elements: Vec<Element>,
     pub letters: Vec<u8>,
     pub cells: Vec<Drawn>,
+    /// The display is interlaced: a line of its own flickers.
+    pub soft: bool,
     /// Some of them blink.
     pub blinks: bool,
     /// With a number that no other content has.
@@ -102,6 +104,8 @@ pub struct Frame {
     /// Signs of work: they move.
     pub busy: Vec<(i32, i32)>,
     pub cursor: Option<(i32, i32, u8)>,
+    /// The line that is typed, with the letters of the prompt before it, and columns of a row.
+    pub line: Option<(Grid, usize, usize)>,
     /// The one in a text that is written.
     pub writing: Option<(i32, i32, u8)>,
 }
@@ -119,12 +123,19 @@ impl Frame {
         self.pictures.clear();
         self.spots.clear();
         self.busy.clear();
-        (self.cursor, self.writing) = (None, None);
+        (self.cursor, self.writing, self.line) = (None, None, None);
     }
 
     pub fn hit(&self, x: i32, y: i32) -> Option<Hit> {
         let inside = |s: &&Spot| (s.x..s.x + s.width).contains(&x) && (s.y..s.y + s.height).contains(&y);
         self.spots.iter().rev().find(inside).map(|s| Hit { place: s.place, value: s.bar.map(|b| b.value(x)), letter: s.grid.and_then(|g| g.at(x, y)) })
+    }
+
+    /// The letter of the line that is typed at this place; behind its end, too.
+    pub fn letter(&self, x: i32, y: i32) -> Option<usize> {
+        let (grid, before, columns) = self.line?;
+        let (row, column) = grid.at(x, y)?;
+        Some((row * columns + column.min(columns.saturating_sub(1))).saturating_sub(before))
     }
 
     /// The same for elements that look the same, wherever they are from top to bottom.
@@ -167,7 +178,7 @@ impl Frame {
             }
             Kind::Cells { start, len } => cells::draw(&self.cells[start..start + len], e.x, e.width as usize / len.max(1), e.height as usize, row, line),
             Kind::Picture(n) => match &self.pictures[n].0 {
-                Some(picture) => scale(picture, (e.width as usize, e.height as usize), row, e.x, line),
+                Some(picture) => scale(picture, (e.width as usize, e.height as usize), row, self.soft, e.x, line),
                 None => fill(line, e.x, e.width, e.colour),
             },
         }
@@ -195,34 +206,39 @@ pub fn is_whole(picture: &Picture) -> bool {
     picture.width > 0 && picture.height > 0 && picture.width.checked_mul(picture.height).is_some_and(|n| n <= picture.pixels.len())
 }
 
-/// Line `row` of a picture in another size. Every pixel is the mean of 2 to 4 samples in each direction: edges stay sharp, and
-/// nothing is left out.
-fn scale(picture: &Picture, (width, height): (usize, usize), row: usize, x: i32, line: &mut [u32]) {
-    let samples = |from: usize, to: usize| if from > 2 * to { 4 } else { 2 };
-    let (across, down) = (samples(picture.width, width), samples(picture.height, height));
-    let lines: [&[u32]; 4] = core::array::from_fn(|i| {
-        let y = ((row * down + i % down) * 2 + 1) * picture.height / (2 * down * height);
-        &picture.pixels[y.min(picture.height - 1) * picture.width..][..picture.width]
-    });
-    let lines = &lines[..down];
-    let step = ((picture.width as u64) << 32) / (width * across) as u64;
-    let shift = (across * down).trailing_zeros();
-    let round = (across * down / 2) as u32 * 0x01_0001;
+/// A pixel in parts, for where a line of the display begins within it.
+const PART: usize = 256;
+
+/// Line `row` of a picture in another size: every pixel is the mean of all that is below it, by how much of it is. Nothing is left out,
+/// and nothing counts more than its neighbours. `soft`: of two lines, half of each neighbour too, so that nothing is in one field only.
+fn scale(picture: &Picture, (width, height): (usize, usize), row: usize, soft: bool, x: i32, line: &mut [u32]) {
+    let edge = |at: usize, from: usize, to: usize| at * from * PART / to;
+    // The part of a pixel that is between two edges.
+    let share = |pixel: usize, from: usize, to: usize| (to.min((pixel + 1) * PART) - from.max(pixel * PART)) as u64;
+    let pixels = |from: usize, to: usize| from / PART..to.div_ceil(PART);
+    let half = |at: usize| (at * picture.height * PART / (2 * height)).min(picture.height * PART);
+    let (top, bottom) = if soft { (half((2 * row).saturating_sub(1)), half(2 * row + 3)) } else { (half(2 * row), half(2 * row + 2)) };
+    // Larger than it was by more than its parts.
+    let bottom = bottom.max(top + 1).min(picture.height * PART);
+    let top = top.min(bottom - 1);
     let first = x.min(0).unsigned_abs() as usize;
-    let mut at = step / 2 + step * (first * across) as u64;
     let Some(out) = line.get_mut(x.max(0) as usize..) else { return };
-    for p in out.iter_mut().take(width.saturating_sub(first)) {
-        let (mut red_blue, mut green) = (round, round);
-        for _ in 0..across {
-            let from = (at >> 32) as usize;
-            at += step;
-            for line in lines {
-                let p = line[from.min(line.len() - 1)];
-                red_blue += p & 0xFF_00FF;
-                green += p >> 8 & 0xFF;
+    for (n, p) in (first..width).zip(out) {
+        let right = edge(n + 1, picture.width, width).max(1);
+        let left = edge(n, picture.width, width).min(right - 1);
+        let (mut red, mut green, mut blue) = (0, 0, 0);
+        for y in pixels(top, bottom) {
+            let down = share(y, top, bottom);
+            for x in pixels(left, right) {
+                let (p, weight) = (picture.pixels[y * picture.width + x] as u64, down * share(x, left, right));
+                red += (p >> 16 & 0xFF) * weight;
+                green += (p >> 8 & 0xFF) * weight;
+                blue += (p & 0xFF) * weight;
             }
         }
-        *p = red_blue >> shift & 0xFF_00FF | (green >> shift & 0xFF) << 8;
+        let all = ((bottom - top) * (right - left)) as u64;
+        let mean = |sum: u64| ((sum + all / 2) / all) as u32;
+        *p = mean(red) << 16 | mean(green) << 8 | mean(blue);
     }
 }
 
@@ -235,15 +251,35 @@ mod tests {
     fn pictures_keep_their_colours() {
         let picture = Picture { width: 4, height: 2, pixels: vec![0xFF0000, 0x00FF00, 0x0000FF, 0xFFFFFF, 0, 0, 0, 0] };
         let mut line = [0; 10];
-        scale(&picture, (4, 2), 0, 1, &mut line);
+        scale(&picture, (4, 2), 0, false, 1, &mut line);
         assert_eq!(line[1..5], picture.pixels[..4]);
-        scale(&picture, (8, 4), 1, -2, &mut line);
+        scale(&picture, (8, 4), 1, false, -2, &mut line);
         assert_eq!(line[..6], [0x00FF00, 0x00FF00, 0x0000FF, 0x0000FF, 0xFFFFFF, 0xFFFFFF]);
         // One pixel of all: the mean.
-        scale(&picture, (1, 1), 0, 0, &mut line);
+        scale(&picture, (1, 1), 0, false, 0, &mut line);
         assert_eq!(line[0], 0x40_4040);
-        scale(&Picture { width: 1, height: 1, pixels: vec![0xFFFFFF] }, (3, 3), 2, 9, &mut line);
+        scale(&Picture { width: 1, height: 1, pixels: vec![0xFFFFFF] }, (3, 3), 2, false, 9, &mut line);
         assert_eq!(line[9], 0xFFFFFF);
+    }
+
+    #[test]
+    fn all_of_a_picture_counts_the_same() {
+        // One line in 7 is white: that much of every line is, wherever it begins; and all that was white is still there.
+        let (width, height) = (70, 272);
+        let picture = Picture { width, height, pixels: (0..width * height).map(|i| if i / width % 7 == 0 { 0xFFFFFF } else { 0 }).collect() };
+        for soft in [false, true] {
+            let lines: Vec<u32> = (0..157).map(|row| {
+                let mut line = [0; 40];
+                scale(&picture, (33, 157), row, soft, 0, &mut line);
+                assert!(line[..33].iter().all(|p| *p == line[0]) && line[33] == 0);
+                line[0] & 0xFF
+            }).collect();
+            let mean = lines.iter().sum::<u32>() as f32 / 157.0;
+            assert!((mean - 255.0 / 7.0).abs() < 1.5, "{mean}");
+            // No line is alone, or it is there every other time only.
+            let most = lines.windows(2).map(|w| w[0].abs_diff(w[1])).max().unwrap();
+            assert!(if soft { most < 100 } else { most > 128 }, "{most}");
+        }
     }
 
     #[test]

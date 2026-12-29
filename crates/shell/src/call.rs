@@ -13,7 +13,7 @@ use crate::{
 use alloc::{collections::VecDeque, format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use luneo_beam_home::{Ask, Cell, Cells, Ink, Letters, NO_ANSWER, News, REFUSED, Reply, SocketAddrV4, Stage, Way};
 use luneo_beam_tty::{
-    Held, Key, Kind, Terminal,
+    Held, Key, Kind, Mouse, MouseAct, Terminal,
     telnet::Telnet,
     transfer::{self, Call as Zmodem, Ear, PROGRAM, Protocol, SEQUENTIAL, Transfer, Why},
 };
@@ -35,10 +35,19 @@ const FILES: &[&str] = &["Receive", "Send", "Go on"];
 const YES: &[&str] = &["Yes", "No"];
 const HOWS: [(&str, Protocol); 4] = [("ZMODEM", Protocol::Zmodem), ("YMODEM", Protocol::Ymodem), ("XMODEM", Protocol::Xmodem1k), ("Punter", Protocol::Punter)];
 
-/// The keys of a terminal that is open.
+enum Did {
+    Key(Key, Held),
+    Mouse(Mouse),
+}
+
+/// The keys and the mouse of a terminal that is open.
 #[derive(Default)]
 pub struct Call {
-    keys: VecDeque<(Key, Held)>,
+    did: VecDeque<Did>,
+    /// The program there wants to know what the mouse does.
+    pub wants_mouse: bool,
+    /// The cell where the mouse was last.
+    at: (usize, usize),
     menu: bool,
     hangs_up: bool,
     /// Something was typed since the last Enter.
@@ -93,8 +102,30 @@ impl Call {
 
     fn push(&mut self, key: Key, held: Held) {
         self.within = key != Key::Enter;
-        if self.keys.len() < MOST_KEYS {
-            self.keys.push_back((key, held));
+        if self.did.len() < MOST_KEYS {
+            self.did.push_back(Did::Key(key, held));
+        }
+    }
+
+    /// `at`: the row and column; `None`: where it was.
+    pub fn mouse(&mut self, at: Option<(usize, usize)>, act: MouseAct, held: Held) {
+        let moved = at.is_some_and(|at| at != self.at);
+        self.at = at.unwrap_or(self.at);
+        // Without anybody who wants to know there is only the wheel.
+        let counts = match act {
+            MouseAct::Wheel { .. } => true,
+            MouseAct::Move(_) => self.wants_mouse && moved,
+            _ => self.wants_mouse,
+        };
+        if !counts {
+            return;
+        }
+        // Of a way only its end counts.
+        if let (MouseAct::Move(_), Some(Did::Mouse(Mouse { act: MouseAct::Move(_), .. }))) = (act, self.did.back()) {
+            self.did.pop_back();
+        }
+        if self.did.len() < MOST_KEYS {
+            self.did.push_back(Did::Mouse(Mouse { row: self.at.0, column: self.at.1, act, held }));
         }
     }
 }
@@ -518,7 +549,15 @@ impl Line {
     async fn talk(&mut self) -> Res<&'static str> {
         loop {
             self.fit().await;
-            while let Some((key, held)) = self.call(|c| c.keys.pop_front()).flatten() {
+            while let Some(did) = self.call(|c| c.did.pop_front()).flatten() {
+                let (key, held) = match did {
+                    Did::Key(key, held) => (key, held),
+                    Did::Mouse(mouse) => {
+                        let bytes = self.terminal.mouse(mouse);
+                        self.send(&bytes);
+                        continue;
+                    }
+                };
                 if !self.note.is_empty() {
                     (self.note, self.changed) = (String::new(), true);
                 }
@@ -548,6 +587,8 @@ impl Line {
             if over {
                 return Ok("The other side has hung up.");
             }
+            let wants = self.terminal.wants_mouse();
+            self.call(|c| c.wants_mouse = wants);
             self.draw_now_and_then();
         }
     }
@@ -622,7 +663,7 @@ impl Line {
         if let Some(t) = &mut self.telnet {
             t.binary();
         }
-        self.call(|c| c.keys.clear());
+        self.call(|c| c.did.clear());
         let mut files = Files { ctx: self.ctx.clone(), name, writer: None, waiting: Vec::new(), shown: String::new(), size: None, at: 0, done: Vec::new() };
         let mut left = transfer.feed(begun, self.now() / 1000);
         let mut rest = begun[left..].to_vec();
@@ -641,8 +682,8 @@ impl Line {
             }
             self.out_of(&mut transfer);
             let gives_up = |c: &mut Call| {
-                let stop = |k: &(Key, Held)| k.0 == Key::Escape || k.0 == Key::Char('c') && k.1.ctrl;
-                core::mem::take(&mut c.menu) || c.hangs_up || c.keys.drain(..).any(|k| stop(&k))
+                let stop = |did: &Did| matches!(did, Did::Key(Key::Escape, _) | Did::Key(Key::Char('c'), Held { ctrl: true, .. }));
+                core::mem::take(&mut c.menu) || c.hangs_up || c.did.drain(..).any(|k| stop(&k))
             };
             if self.call(gives_up) != Some(false) {
                 transfer.cancel();

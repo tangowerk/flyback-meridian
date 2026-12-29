@@ -35,20 +35,31 @@ impl Typed {
 
     /// Calls `change` for every key that went down (true) or up since the last time, in their order.
     pub fn take(&mut self, mut change: impl FnMut(u8, bool)) {
-        let Self { waiting, len, held, told } = self;
-        let mut tell = |told: &mut [u32; 8], usage, down| {
-            if is_set(told, usage) != down {
-                set(told, usage, down);
-                change(usage, down);
-            }
-        };
-        for &(usage, down) in &waiting[..core::mem::take(len)] {
-            tell(told, usage, down);
+        for i in 0..core::mem::take(&mut self.len) {
+            let (usage, down) = self.waiting[i];
+            self.tell(usage, down, &mut change);
         }
-        if held != told {
+        if self.held != self.told {
             for usage in 0..=255 {
-                tell(told, usage, is_set(held, usage));
+                self.tell(usage, self.is_held(usage), &mut change);
             }
+        }
+    }
+
+    /// Only the first of those that wait, for whoever has to know what a mouse did between them.
+    pub fn take_one(&mut self, mut change: impl FnMut(u8, bool)) {
+        if self.len > 0 {
+            let (usage, down) = self.waiting[0];
+            self.waiting.copy_within(1..self.len, 0);
+            self.len -= 1;
+            self.tell(usage, down, &mut change);
+        }
+    }
+
+    fn tell(&mut self, usage: u8, down: bool, change: &mut impl FnMut(u8, bool)) {
+        if is_set(&self.told, usage) != down {
+            set(&mut self.told, usage, down);
+            change(usage, down);
         }
     }
 
@@ -100,6 +111,22 @@ mod tests {
         assert!(t.is_held(4) && !t.is_held(0xE1));
         assert_eq!(take(&mut t), [(0xE1, true), (4, true), (4, false), (4, true), (0xE1, false)]);
         assert_eq!(take(&mut t), []);
+    }
+
+    #[test]
+    fn one_after_the_other() {
+        let mut t = Typed::NONE;
+        for (usage, down) in [(4, true), (4, false), (5, true)] {
+            t.push(usage, down);
+        }
+        let one = |t: &mut Typed| {
+            let mut all = Vec::new();
+            t.take_one(|usage, down| all.push((usage, down)));
+            all
+        };
+        assert_eq!((one(&mut t), one(&mut t)), (vec![(4, true)], vec![(4, false)]));
+        assert_eq!(take(&mut t), [(5, true)]);
+        assert_eq!(one(&mut t), []);
     }
 
     #[test]

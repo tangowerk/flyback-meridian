@@ -2,13 +2,13 @@
 //!
 //! No pairing yet: any host in the network can send a picture.
 
-use crate::{audio::Audio, card::{self, Shelf}, cores, date, front::Front, display::Display, eth::Ethernet, global::Global, led, load::Loader, osd::{self, Keys, Osd, Report}, ota::Ota, picture::Picture, post::Facts, println, restart::{self, Start}, status::{self, Status}, sticks::Sticks, time, uart, usb};
+use crate::{audio::Audio, card::{self, Shelf}, cores, date, front::Front, display::Display, eth::Ethernet, global::Global, led, load::Loader, osd::{self, Keys, Osd, Report}, ota::Ota, picture::Picture, post::Facts, println, record::Tape, restart::{self, Start}, status::{self, Status}, sticks::Sticks, time, uart, usb};
 use alloc::{boxed::Box, format, vec::Vec};
 use core::{fmt::Write, future::Future, pin::pin, task::{Context, Waker}};
 use luneo_beam_home::Link;
 use luneo_beam_menu::Settings;
 use luneo_beam_proto::{Error, MAX_PACKET, PORT, Packet, VERSION, VSYNC_LEN, Vsync, hello};
-use smoltcp::iface::{Config, Interface, PollIngressSingleResult, SocketSet};
+use smoltcp::iface::{Config, Interface, PollIngressSingleResult, PollResult, SocketSet};
 use smoltcp::socket::{dhcpv4, tcp, udp};
 use smoltcp::time::{Duration, Instant};
 use smoltcp::wire::{DhcpOption, EthernetAddress, IpAddress, IpCidr, Ipv4Address};
@@ -16,7 +16,8 @@ use smoltcp::wire::{DhcpOption, EthernetAddress, IpAddress, IpCidr, Ipv4Address}
 static TCP_RX: Global<[u8; 65535]> = Global::new([0; 65535]);
 static TCP_TX: Global<[u8; 4096]> = Global::new([0; 4096]);
 
-const HOST_NAME: DhcpOption = DhcpOption { kind: 12, data: status::NAME.as_bytes() };
+/// Option of DHCP for the name.
+const HOST_NAME: u8 = 12;
 const LINK_CHECK_US: u64 = 250_000;
 /// A sender that is silent for this long gets no more vsync reports.
 const SENDER_TIMEOUT_US: u64 = 1_000_000;
@@ -44,6 +45,7 @@ struct Second {
 pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: Start, settings: Settings) -> ! {
     // SAFETY: the caller calls once.
     let (mut picture, mut audio) = unsafe { (Picture::new(), Audio::new()) };
+    let mut tape = Tape::new(&mut audio);
     let now = || Instant::from_micros(time::micros() as i64);
 
     let mut config = Config::new(EthernetAddress(mac).into());
@@ -66,7 +68,9 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
     );
     date_socket.bind(date::PORT).expect("a valid port");
     let mut asking = date::Asking::default();
-    let options = [HOST_NAME];
+    let name = card::name(boot.origin == restart::Origin::Trial).unwrap_or_else(|| status::NAME.into());
+    println!("called {name}");
+    let options = [DhcpOption { kind: HOST_NAME, data: name.as_bytes() }];
     let mut dhcp = dhcpv4::Socket::new();
     dhcp.set_outgoing_options(&options);
     // A switch may drop the first request right after the link came up, and the default is to wait 10 s.
@@ -110,9 +114,13 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
     let mut usb = pin!(usb::run(&keys, sticks));
     let mut usb_longest = 0;
     let mut last_turn = time::micros();
+    // Servers for names.
+    let mut names = Vec::new();
     loop {
         let turn = time::micros();
         longest = longest.max(turn - last_turn);
+        #[cfg(feature = "test-keys")]
+        crate::world::PARTS[0].fetch_max(turn - last_turn, core::sync::atomic::Ordering::Relaxed);
         last_turn = turn;
         cores::check();
         // A bounded number of frames, so the rest gets its turn under full load.
@@ -176,7 +184,8 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         beam.lines.login = front.remote.login();
         beam.lines.poll(&mut interface, &mut sockets, &mut beam.door);
         audio.poll();
-        if let Some(vsync) = display.vsync() {
+        let vsync = display.vsync();
+        if let Some(vsync) = vsync {
             let page = picture.page(vsync.page);
             let ready = core::mem::replace(&mut shown_ready, page.ready_us) != page.ready_us && page.ready_us > 0;
             let ready_us = if ready { vsync.time_us.saturating_sub(page.ready_us) as u32 } else { 0 };
@@ -211,11 +220,15 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                 status.vsync(vsync.seq, &display, &mut audio);
             }
         }
+        tape.look(vsync, osd.private(), &mut display, &mut audio);
         status.poll(&mut display, &mut picture);
         if osd.wants_report() && turn >= next_report {
             next_report = turn + REPORT_US;
             let sending = sender.is_some().then(|| status.last_sender()).flatten();
             report = write_report(&display, &last, sending, interface.ipv4_addr(), eth.link().map(|l| l.mbit), &keys, &mut status);
+            if let Some(name) = tape.name() {
+                osd::line(&mut report, "Recorded", format_args!("by {name}"));
+            }
         }
         if turn >= next_words {
             next_words = turn + REPORT_US;
@@ -228,24 +241,42 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
             }
         }
         crate::date::set_zone(osd.zone());
+        let part = |_n: usize, _since: u64| {
+            #[cfg(feature = "test-keys")]
+            crate::world::PARTS[_n].fetch_max(time::micros() - _since, core::sync::atomic::Ordering::Relaxed);
+        };
+        part(1, turn);
+        let before = time::micros();
         osd.poll(&keys, &report, sender.is_some(), &mut display, &mut picture, &mut audio, &mut shelf);
+        part(2, before);
+        let before = time::micros();
         let facts = Facts { mbit: eth.link().map(|l| l.mbit), address: interface.ipv4_addr(), zone: osd.zone() };
         front.poll(facts, &keys, sender.is_some(), &mut osd, &mut status, &mut display, &mut picture, &mut audio, &mut shelf);
-        picture.menu_open = osd.is_open();
-        ota.poll(sockets.get_mut::<tcp::Socket>(tcp), PORT, &mut audio, || {
-            let done = osd.leave(&mut shelf);
+        picture.menu_open = osd.is_used();
+        part(3, before);
+        ota.poll(sockets.get_mut::<tcp::Socket>(tcp), PORT, &mut audio, |cut| {
+            let done = osd.leave(&mut shelf, cut);
             if done {
                 shelf.sync();
             }
             done
         });
         ssh.poll(&mut sockets, &mut front.remote, &osd.beam.door);
+        tape.poll(&mut sockets, &mut front.remote, &mut osd.beam.door, &mut audio);
+        if tape.take_restart() {
+            ota.restart();
+        }
         ota.trial(interface.ipv4_addr().is_some(), &mut audio);
         asking.poll(sockets.get_mut::<udp::Socket>(date_socket));
         let beam = &mut osd.beam;
         beam.lines.poll(&mut interface, &mut sockets, &mut beam.door);
+        shelf.nets.poll(&mut interface, &mut sockets, &names, &mut beam.door, shelf.careful, date::now());
         interface.poll_maintenance(now());
-        interface.poll_egress(now(), &mut eth, &mut sockets);
+        for _ in 0..tape.packets().max(ssh.packets(&sockets)).max(shelf.nets.packets(&sockets)) {
+            if interface.poll_egress(now(), &mut eth, &mut sockets) == PollResult::None {
+                break;
+            }
+        }
 
         match sockets.get_mut::<dhcpv4::Socket>(dhcp).poll() {
             None => {}
@@ -256,11 +287,12 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                     let _ = a.push(IpCidr::Ipv4(lease.address));
                 });
                 osd.beam.door.address = Some(format!("{}", lease.address.address()));
+                names = lease.dns_servers.to_vec();
                 osd.beam.lines.set_link(Some(Link {
                     address: lease.address.address(),
                     prefix: lease.address.prefix_len(),
                     router: lease.router,
-                    names: lease.dns_servers.to_vec(),
+                    names: names.clone(),
                     mac,
                 }));
                 asking.router(lease.router);

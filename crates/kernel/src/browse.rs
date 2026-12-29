@@ -1,6 +1,6 @@
 //! Folders of the card for the menu: files for an app, read a piece in every turn of the main loop.
 
-use crate::{card::{Shelf, User}, println, sticks, time};
+use crate::{card::{Shelf, User}, nas::{self, NET}, println, sticks, time};
 use alloc::{format, string::{String, ToString}, vec::Vec};
 use core::task::Poll;
 use luneo_beam_emu::System;
@@ -101,17 +101,24 @@ impl Browse {
             self.folder.fill(volumes(shelf), &self.marked);
             return true;
         }
-        let on_stick = sticks::split(&path).is_some();
+        let shares = |shelf: &Shelf| -> Vec<Item> { shelf.nets.names().map(|name| Item { name: name.to_string(), is_folder: true }).collect() };
+        if nas::split(&path).is_some_and(|(name, _)| name.is_empty()) {
+            self.folder.fill(shares(shelf), &self.marked);
+            return true;
+        }
+        let on_stick = nas::outside(&path).is_some();
         let new = match shelf.at(User::Menu, &path, |t, p| t.list(p)) {
             Poll::Pending => false,
             Poll::Ready(Ok(list)) => {
                 let ours = |name: &str| name.starts_with('.') || top && OURS.iter().any(|o| o.eq_ignore_ascii_case(name));
                 let items = list.into_iter().map(|f| Item { is_folder: f.entry.kind == Kind::Folder, name: f.entry.name });
                 let mut items: Vec<Item> = items.filter(|i| if i.is_folder { !ours(&i.name) } else { !i.name.starts_with('.') && system.can_load(&i.name) }).collect();
-                // What is on sticks, at the places where people look for it.
-                if top && !volumes(shelf).is_empty() {
-                    items.retain(|i| !i.name.eq_ignore_ascii_case(sticks::USB));
-                    items.insert(0, Item { name: sticks::USB.to_string(), is_folder: true });
+                // What is on sticks and in the network, at the places where people look for it.
+                if top {
+                    for (name, _) in [(NET, shares(shelf)), (sticks::USB, volumes(shelf))].iter().filter(|(_, all)| !all.is_empty()) {
+                        items.retain(|i| !i.name.eq_ignore_ascii_case(name));
+                        items.insert(0, Item { name: name.to_string(), is_folder: true });
+                    }
                 } else if path.trim_matches('/').eq_ignore_ascii_case(system.about().home) {
                     items.splice(0..0, shelf.homes(system.about().home).into_iter().map(|name| Item { name, is_folder: true }));
                 }

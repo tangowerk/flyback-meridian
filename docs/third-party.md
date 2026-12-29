@@ -9,9 +9,13 @@ luneo-beam itself is GPL-3.0-only, see `LICENSE`. In it, and in what is built fr
 | Letters of 8x8 pixels | `crates/intro/src/font8x8.bin`, part of `crates/term` and `crates/ringlet` | [font8x8](https://github.com/dhepper/font8x8), Daniel Hepper | public domain |
 | Sounds of a 1541 | `crates/emu/src/drives` | [VICE](https://vice-emu.sourceforge.io), Kajtar Zsolt | GPL-2.0-or-later |
 | Sounds of an Amiga's drive | `crates/emu/src/drives` | [WinUAE](https://www.winuae.net), James Bagg and Toni Wilen; also in [Amiberry](https://github.com/BlitterStudio/amiberry) under the GPL-3.0 | GPL, no version named |
+| MP3 decoder of the radio | the crate [nanomp3-core](https://github.com/robbie01/nanomp3), after [minimp3](https://github.com/lieff/minimp3) | Robert B. Langer; lieff | MIT OR Apache-2.0; CC0-1.0 |
 | Rust's own library | the kernel | The Rust Project Contributors | MIT OR Apache-2.0 |
 | Rust crates | the kernel | listed one by one in `licenses.txt` | MIT, BSD-3-Clause, 0BSD, Apache-2.0 |
 | Boot firmware | only the card image | Raspberry Pi Ltd, Broadcom | `LICENCE.broadcom`: only for use with a Raspberry Pi |
+
+The weather app shows data of [Open-Meteo.com](https://open-meteo.com/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), and names it on the screen. The radio finds
+stations with [radio-browser.info](https://www.radio-browser.info/), whose data is in the public domain. Nothing of either is in this project.
 
 `scripts/licenses.py` collects the whole texts from the crates that the kernel is built from. The result is `licenses.txt`, on the card and beside
 every release. A new part from elsewhere needs a line here; a crate whose license isn't known to the script, or that brings no text, stops the build

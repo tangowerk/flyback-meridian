@@ -120,6 +120,17 @@ class Rig:
     def pull(self, name):
         self.qmp("device_del", id=name)
 
+    def forget(self, node):
+        """Close an image. QEMU lets go of it a moment after the device has gone."""
+        end = time.monotonic() + 10
+        while True:
+            try:
+                return self.qmp("blockdev-del", **{"node-name": node})
+            except AssertionError as e:
+                if "is in use" not in str(e) or time.monotonic() > end:
+                    raise
+            time.sleep(0.1)
+
     def end(self):
         assert self.qemu.poll() is None, "it ended by itself:\n" + "\n".join(self.log[-40:])
         self.qemu.kill()
@@ -200,21 +211,70 @@ def hub(kernel, folder):
     return said
 
 
+def mouse(kernel, folder):
+    """A mouse alone, with its buttons and its wheel, beside a keyboard."""
+    rig = Rig(kernel, folder, "qemu-xhci,p2=4,p3=4", ["-device", "usb-kbd,port=1", "-device", "usb-mouse,port=2"])
+    rig.expect("has a mouse", 20)
+    time.sleep(0.5)
+    move = lambda axis, value: {"type": "rel", "data": {"axis": axis, "value": value}}
+    press = lambda button, down: {"type": "btn", "data": {"button": button, "down": down}}
+    before = len(rig.log)
+    rig.qmp("input-send-event", events=[move("x", 5), move("y", -3)])
+    rig.expect("mouse: 5 -3 0", 5, before)
+    for button, name in [("left", 0), ("right", 1), ("middle", 2)]:
+        for down in [True, False]:
+            before = len(rig.log)
+            rig.qmp("input-send-event", events=[press(button, down)])
+            rig.expect(rf"key: Button\({name}\) {str(down).lower()}", 5, before)
+    before = len(rig.log)
+    rig.qmp("input-send-event", events=[press("wheel-up", True)])
+    rig.qmp("input-send-event", events=[press("wheel-up", False)])
+    rig.expect("mouse: 0 0 1", 5, before)
+    assert not [line for line in rig.log if "unknown report" in line], rig.log
+    rig.end()
+
+
+def early(kernel, folder):
+    """A key that goes down before anybody listens to its keyboard counts, once, and never stays down."""
+    rig = Rig(kernel, folder, "qemu-xhci,p2=4,p3=4", ["-device", "usb-hub,port=1", "-device", "usb-mouse,port=1.1"])
+    rig.expect("has a mouse", 20)
+    held = lambda down: rig.qmp("input-send-event", events=[{"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": "a"}}}])
+    asked = 0
+    for n in range(8):
+        since = len(rig.log)
+        rig.qmp("device_add", driver="usb-kbd", id=f"k{n}", port="1.2")
+        # The reset of its port forgets what was held, so it is pressed again and again until the keyboard is there.
+        while not any("keyboard ready" in line for line in rig.log[since:]):
+            held(True)
+            time.sleep(0.001 * (n + 1))
+        time.sleep(0.3)
+        held(False)
+        time.sleep(0.2)
+        said = [line.split()[-1] for line in rig.log[since:] if "key: Keyboard(4)" in line]
+        assert said.count("true") == 1 and said[-1] == "false", rig.log[since:]
+        asked += any("was held already" in line for line in rig.log[since:])
+        rig.pull(f"k{n}")
+        rig.expect("usb: slot .* gone", since=since)
+        time.sleep(0.5)
+    rig.end()
+    return f"asked for in {asked} of 8"
+
+
 def several(kernel, folder):
-    """Four sticks at once, two with the same name, all busy, and one that isn't FAT."""
+    """Four sticks at once, two with the same name, all busy, and one with another file system."""
     rig = Rig(kernel, folder, "qemu-xhci,p2=8,p3=8", [])
     images = [stick(folder, n, label) for n, label in [("a", "ONE"), ("b", "TWO"), ("c", "ONE")]]
     other = f"{folder}/x.img"
     with open(other, "wb") as f:
         f.truncate(1 << 20)
         f.seek(3)
-        f.write(b"EXFAT   ")
+        f.write(b"NTFS    ")
     for i, image in enumerate([*images, other]):
         rig.plug(f"s{i}", image)
         rig.expect("notice: .*", since=rig.at)
     names = ["ONE", "TWO", "ONE 2"]
     infos = rig.ask("infos")[1].split(";")
-    assert [i.split("|")[0] for i in infos] == [*names, ""] and infos[3].endswith("exFAT: can't be read yet"), infos
+    assert [i.split("|")[0] for i in infos] == [*names, ""] and infos[3].endswith("NTFS: can't be read yet"), infos
     jobs = [rig.say("sum", n, "/old.bin") for n in names] + [rig.say("write", n, "/new.bin", 1_000_000 + i, i) for i, n in enumerate(names)]
     for i, job in enumerate(jobs):
         ok, said = job()
@@ -223,6 +283,106 @@ def several(kernel, folder):
         assert rig.ask("eject", n) == ("Ok", n)
         holds(image, "new.bin", content(i, 1_000_000 + i))
     rig.end()
+
+
+def exfat(kernel, folder):
+    """A stick with exFAT, written here and read by code that has nothing to do with USB; pulled out in the middle, too."""
+    subprocess.run(["cargo", "build", "--quiet", "--release", "--locked", "-p", "luneo-beam-files", "--example", "volume"], check=True, cwd=ROOT)
+    rig = Rig(kernel, folder, "qemu-xhci,p2=4,p3=4", [])
+    image = f"{folder}/a.img"
+    with open(image, "wb") as f:
+        f.truncate(300 << 20)
+    code, out = run("mkfs.exfat", "-L", "LARGE", image)
+    assert code == 0, out
+    for i in range(3):
+        node = rig.plug("a", image)
+        rig.expect("notice: /usb/LARGE is there", since=rig.at if i else 0)
+        sums = {}
+        for n, size in enumerate([30_000_001, 700, 1]):
+            ok, wrote = rig.ask("write", "LARGE", f"/{i} {n}.bin", size, n)
+            assert ok == "Ok", wrote
+            sums[f"/{i} {n}.bin"] = hashed(content(n, size))
+        ok, said = rig.ask("sum", "LARGE", f"/{i} 0.bin")
+        assert ok == "Ok" and said.startswith(sums[f"/{i} 0.bin"]), said
+        if i == 1:
+            job = rig.say("write", "LARGE", "/cut.bin", 90_000_000, 5)
+            time.sleep(0.2)
+            since = len(rig.log)
+            rig.pull("a")
+            assert job()[0] == "Err"
+            rig.expect("usb: slot .* gone", since=since)
+            time.sleep(1)
+        else:
+            assert rig.ask("eject", "LARGE") == ("Ok", "LARGE")
+            since = len(rig.log)
+            rig.pull("a")
+            rig.expect("usb: slot .* gone", since=since)
+            code, out = run("fsck.exfat", "-n", image)
+            assert code == 0 and b": clean." in out, out.decode()
+        code, out = run(ROOT / "target/release/examples/volume", image, "sums")
+        found = {line.rsplit(" ", 3)[0]: line.rsplit(" ", 1)[1] for line in out.decode().splitlines()}
+        assert code == 0 and all(found[name] == value for name, value in sums.items()), out.decode()
+        rig.forget(node)
+    rig.end()
+    return f"read {said.split(', ')[-1]}"
+
+
+def partition(image, out):
+    """The one partition of an image, as a file of its own with the same holes."""
+    with open(image, "rb") as f, open(out, "wb") as to:
+        first = f.read(512)
+        assert first[510:] == b"\x55\xaa" and first[462:510] == bytes(48), "no table with one partition"
+        start, size = (int.from_bytes(first[at:at + 4], "little") * 512 for at in (454, 458))
+        to.truncate(size)
+        at = start
+        while at < start + size:
+            try:
+                at = os.lseek(f.fileno(), at, os.SEEK_DATA)
+            except OSError:
+                break
+            end = min(os.lseek(f.fileno(), at, os.SEEK_HOLE), start + size)
+            f.seek(at)
+            to.seek(at - start)
+            while at < end:
+                piece = f.read(min(1 << 20, end - at))
+                to.write(piece)
+                at += len(piece)
+    return out
+
+
+def formatted(kernel, folder):
+    """Large and small ones are formatted, and used by others."""
+    rig = Rig(kernel, folder, "qemu-xhci,p2=4,p3=4", [])
+    said = []
+    for i, (kind, size) in enumerate([("fat32", 64 << 20), ("exfat", 64 << 20), ("fat32", 31 << 30), ("exfat", 2_000_398_934_016), ("fat32", 2_000_398_934_016), ("exfat", 4 << 40)]):
+        image = f"{folder}/f{i}.img"
+        with open(image, "wb") as f:
+            f.truncate(size)
+        since = len(rig.log)
+        node = rig.plug(f"f{i}", image)
+        rig.expect("notice: USB: no file system", since=since)
+        number = rig.ask("media")[1].split("|")[0]
+        ok, name = rig.say("format", number, kind, f"DISK{i}")(200)
+        assert ok == "Ok" and name.startswith(f"DISK{i},"), name
+        said.append(name.split(", ")[1])
+        ok, wrote = rig.ask("write", f"DISK{i}", "/a new file.bin", 3_000_000, i)
+        assert ok == "Ok", wrote
+        assert rig.ask("eject", f"DISK{i}")[0] == "Ok"
+        rig.pull(f"f{i}")
+        rig.expect("usb: slot .* gone", since=since)
+        code, table = run("sfdisk", "--dump", image)
+        assert code == 0 and b"label: dos" in table and f"type={'c' if kind == 'fat32' else '7'}".encode() in table, table.decode()
+        part = partition(image, f"{folder}/part")
+        if kind == "fat32":
+            holds(part, "a new file.bin", content(i, 3_000_000))
+        else:
+            code, out = run("fsck.exfat", "-n", part)
+            assert code == 0 and b": clean." in out and b"files 1" in out, out.decode()
+        os.remove(part)
+        rig.forget(node)
+        os.remove(image)
+    rig.end()
+    return ", ".join(said)
 
 
 def pulled(kernel, folder):
@@ -244,7 +404,7 @@ def pulled(kernel, folder):
         rig.expect("usb: slot .* gone", since=since)
         for _ in range(50):
             try:
-                rig.qmp("blockdev-del", **{"node-name": node})
+                rig.forget(node)
                 break
             except AssertionError:
                 time.sleep(0.1)
@@ -256,7 +416,7 @@ def pulled(kernel, folder):
     rig.end()
 
 
-TESTS = [superspeed, high, hub, several, pulled]
+TESTS = [superspeed, high, hub, mouse, early, several, exfat, formatted, pulled]
 
 
 def main():

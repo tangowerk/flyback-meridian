@@ -52,3 +52,18 @@ fn receives_only_if_asked() {
     let len = config::make(&long, 1, 9, None, &mut out).unwrap();
     assert!(config::receive(&out[..len]));
 }
+
+#[test]
+fn has_a_name_of_its_own() {
+    let name = |line: &str| config::name(format!("kernel=kernel8.img\n{line}\n").as_bytes()).map(String::from);
+    assert_eq!(name("# name beam-2"), Some("beam-2".into()));
+    let long = format!("# name {}", "x".repeat(33));
+    for bad in ["", "# name", "# name ", "# name two words", "# name -a", "# name a.b", "# name \u{e4}b", "# A line \"# name x1\" does it", &long] {
+        assert_eq!(name(bad), None, "{bad}");
+    }
+    // It outlives an update, also one that has to leave out comments.
+    let mut out = [0; luneo_beam_update::MAX_CONFIG];
+    let long = [b"kernel=kernel8.img\n# name beam-2\n#".as_slice(), &[b'x'; luneo_beam_update::MAX_CONFIG - 40]].concat();
+    let len = config::make(&long, 1, 9, None, &mut out).unwrap();
+    assert_eq!(config::name(&out[..len]), Some("beam-2"));
+}

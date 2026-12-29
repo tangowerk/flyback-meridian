@@ -2,8 +2,8 @@
 
 use core::task::Poll;
 
-use luneo_beam_emu::answer::{Answer, Bytes, Facts, MOST_ENTRIES, MOST_SOUND, MOST_TEXT, Report};
-use luneo_beam_emu::{Error, JOURNAL, MOST, OPTIONS, System, Video, Wish};
+use luneo_beam_emu::answer::{Answer, Bytes, Facts, MOST_ENTRIES, MOST_NAME, MOST_SOUND, MOST_TEXT, Report};
+use luneo_beam_emu::{Error, JOURNAL, MOST, OPTIONS, PIECE, System, Video, Wish};
 use luneo_beam_home::{Entry, Fault, Kind};
 
 fn put(value: &impl Answer) -> Vec<u8> {
@@ -25,7 +25,7 @@ fn there_and_back<T: Answer + PartialEq + core::fmt::Debug>(value: T) {
 type Asked<T> = Option<Poll<Result<T, Fault>>>;
 
 fn entry(name: &str, kind: Kind) -> Entry {
-    Entry { name: name.into(), kind, size: 1 << 33, time: 7, picture: None }
+    Entry { name: name.into(), kind, size: 1 << 33, time: 7 }
 }
 
 fn entries() -> Asked<Vec<Entry>> {
@@ -39,7 +39,11 @@ fn faults() -> Vec<Fault> {
 }
 
 fn wishes() -> Vec<Wish> {
-    vec![Wish::Names, Wish::Journal, Wish::Read { file: "a.adf".into(), from: 5, len: MOST }, Wish::Write { file: JOURNAL.into(), from: 512, data: vec![3; 512] }]
+    vec![
+        Wish::Names, Wish::Journal, Wish::Time, Wish::Notes, Wish::Note("Grüße".into()), Wish::Call { host: "a.example".into(), port: 8000 }, Wish::Say { call: 3, data: vec![1; 9] },
+        Wish::Take { call: 3, len: PIECE }, Wish::HangUp(u32::MAX),
+        Wish::Read { file: "a.adf".into(), from: 5, len: MOST }, Wish::Write { file: JOURNAL.into(), from: 512, data: vec![3; 512] },
+    ]
 }
 
 fn report(wish: Option<Wish>, done: Result<bool, Error>) -> Report {
@@ -103,6 +107,16 @@ fn too_much_is_left_out_or_refused() {
     usize::MAX.put(&mut lies);
     assert_eq!(Bytes::new(&lies).whole::<Vec<u8>>(), None);
     assert_eq!(Bytes::new(&lies).whole::<String>(), None);
+}
+
+#[test]
+fn names_of_files_are_short() {
+    let came = Bytes::new(&put(&entry(&"ü".repeat(200), Kind::File))).whole::<Entry>().unwrap();
+    assert_eq!(came.name, "ü".repeat(MOST_NAME / 2));
+    // As a guest may write it by itself.
+    let mut long = vec![1];
+    ("x".repeat(MOST_NAME + 1), (0u64, 0u64)).put(&mut long);
+    assert_eq!(Bytes::new(&long).whole::<Entry>(), None);
 }
 
 #[test]

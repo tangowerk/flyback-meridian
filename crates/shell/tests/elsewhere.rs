@@ -43,6 +43,37 @@ fn lines_give_text() {
     assert!(d.last().lines().count() < 300);
 }
 
+/// What isn't a text goes back as it is, and is one line on the screen.
+#[test]
+fn bytes_are_only_counted_on_the_screen() {
+    let mut d = Desk::new(Fake::new(), "/home", 40);
+    let photo: Vec<u8> = [0xFF, 0xD8, 0xFF, 0xE0, 0, 16].into_iter().chain((0..43_002u32).map(|i| (i * 7 + i / 251) as u8)).collect();
+    d.world.put("/home/photo.jpg", Kind::File, &photo);
+    let bytes = |d: &mut Desk, line: &str| {
+        assert!(d.shell.exec(line));
+        let mut out = Vec::new();
+        for _ in 0..200_000 {
+            d.turn();
+            let heard = d.shell.hear();
+            out.extend(heard.out);
+            if heard.done.is_some() {
+                return out;
+            }
+        }
+        panic!("{line} never ends");
+    };
+    assert_eq!(bytes(&mut d, "cat photo.jpg"), photo);
+    assert_eq!(d.last(), "42k, not text");
+    // The text in front of it is there.
+    let both = bytes(&mut d, "echo first; echo -n second; cat photo.jpg");
+    assert!(both.starts_with(b"first\nsecond\xFF\xD8") && both.ends_with(&photo));
+    assert_eq!(d.last(), "first\nsecond\n42k, not text");
+    // Letters of another time and colours are text.
+    d.world.put("/home/old.txt", Kind::File, b"Sch\xF6n\n\x1B[1mbold\x1B[m\n");
+    assert_eq!(bytes(&mut d, "cat old.txt").len(), 18);
+    assert!(d.last().starts_with("Schön"), "{}", d.last());
+}
+
 #[test]
 fn lines_can_be_given_up() {
     let mut d = Desk::new(Fake::new(), "/", 40);
@@ -108,6 +139,7 @@ fn letting_in() {
     (0..100).for_each(|_| d.turn());
     assert!(d.last().contains("me@pc wants to come in. Its key is SHA256:pc."), "{}", d.last());
     d.shell.button(Button::Ok, true);
+    d.shell.button(Button::Ok, false);
     (0..100).for_each(|_| d.turn());
     assert_eq!(d.world.door.answer, Some(true));
     d.world.door.known.push(who);

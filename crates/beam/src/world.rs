@@ -1,6 +1,6 @@
 //! Files, guests and settings, as the shell sees them.
 
-use crate::{Door, Net, Zone};
+use crate::{Door, Menus, Net, Wish, Zone};
 use alloc::format;
 use alloc::{string::String, sync::Arc, vec::Vec};
 use core::fmt;
@@ -33,7 +33,6 @@ pub struct Entry {
     pub size: u64,
     /// Seconds since 1970, 0: unknown.
     pub time: u64,
-    pub picture: Option<Arc<Picture>>,
 }
 
 /// What a folder lies on, in bytes.
@@ -179,6 +178,65 @@ pub struct Volume {
     pub why: String,
 }
 
+/// A disk or stick, whatever is on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Media {
+    /// The same as long as it is plugged in, and never again.
+    pub number: u32,
+    /// What the device calls itself.
+    pub name: String,
+    pub bytes: u64,
+    pub protected: bool,
+    pub volumes: Vec<Volume>,
+}
+
+/// Where Beam's games, states and the like are. The names are those of folders in `/usb`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Where {
+    Card,
+    /// It was chosen and may still come.
+    Looks(String),
+    /// It wasn't there when Beam started: this time it is the card. True: it is there now.
+    Missed(String, bool),
+    Disk(String),
+    /// It was pulled out: nothing can be saved.
+    Gone(String),
+}
+
+/// What a disk is to be made into.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Format {
+    /// Else FAT32.
+    pub exfat: bool,
+    pub label: String,
+}
+
+/// Storage of another computer in the network that is to have a folder in `/net`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Mount {
+    /// Its folder in `/net`.
+    pub name: String,
+    pub server: String,
+    /// `None`: where such servers usually listen.
+    pub port: Option<u16>,
+    pub share: String,
+    /// With the password. `None`: as a guest.
+    pub user: Option<(String, String)>,
+}
+
+/// One that has its folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mounted {
+    pub name: String,
+    /// `//server/share`
+    pub from: String,
+    pub user: Option<String>,
+    /// It comes back after the next start.
+    pub kept: bool,
+    /// How it stands, for a person: `SMB 3.1.1, signed`, or what is wrong.
+    pub state: String,
+}
+
 /// A device at a USB socket.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Device {
@@ -220,6 +278,53 @@ pub trait World {
     }
     /// Writes what is still to be written and ends the use of a volume and all others on the same device: their names.
     fn eject(&mut self, _name: &str) -> Answer<Vec<String>> {
+        Poll::Ready(Err(Fault::NotFound))
+    }
+    /// Everything that could be formatted: never the card that the system starts from.
+    fn media(&self) -> Vec<Media> {
+        Vec::new()
+    }
+    /// The name as the new volume would have it, or why this one can't be formatted.
+    fn may_format(&self, _number: u32, _how: &Format) -> Result<String, Fault> {
+        Err(Fault::NotFound)
+    }
+    /// ERASES all of it, without asking. The name of its folder in `/usb`.
+    fn format(&mut self, _number: u32, _how: &Format) -> Answer<String> {
+        Poll::Ready(Err(Fault::NotFound))
+    }
+    /// How far that is: done, and all.
+    fn formatted(&self) -> Option<(u64, u64)> {
+        None
+    }
+    /// Storage in the network.
+    fn mounts(&self) -> Vec<Mounted> {
+        Vec::new()
+    }
+    /// Ready when it can be used. It is given up if nobody asks any more before that.
+    fn mount(&mut self, _mount: &Mount) -> Answer<()> {
+        Poll::Ready(Err(Fault::Other("there is no network here".into())))
+    }
+    /// Has it come back after each start, or not any more. For that its password is on the card, in a form that opens this server.
+    fn keep_mount(&mut self, _name: &str, _keep: bool) -> Result<(), Fault> {
+        Err(Fault::NotFound)
+    }
+    /// Stores what was written there, and takes the folder away. It is gone also after a fault.
+    fn unmount(&mut self, _name: &str) -> Answer<()> {
+        Poll::Ready(Err(Fault::NotFound))
+    }
+    fn home(&self) -> Where {
+        Where::Card
+    }
+    /// Nothing may be started until it is switched off again. Ready as soon as what was saved before is there; an error if something is open.
+    fn hold(&mut self, _on: bool) -> Answer<()> {
+        Poll::Ready(Ok(()))
+    }
+    /// After `from` was copied to another disk: a line for `/saves/moved.txt` there, if it needs one to be known again.
+    fn copied(&mut self, _from: &str, _to: &str) -> Answer<Option<String>> {
+        Poll::Ready(Ok(None))
+    }
+    /// From the next start on the home is this volume in `/usb` as it is, or the card. The system restarts for that.
+    fn set_home(&mut self, _disk: Option<&str>) -> Answer<()> {
         Poll::Ready(Err(Fault::NotFound))
     }
     /// What `grow` would bring, or why there is nothing to be done.
@@ -265,6 +370,9 @@ pub trait World {
     fn opened(&self) -> Vec<Open>;
     /// To the front, where it goes on; the guest that is there stays open.
     fn bring(&mut self, id: u32) -> Answer<()>;
+    /// Keeps the state of one that is open in one of the places, 1 to 8, whatever was there. It stays where it is: in front or not, frozen or not. Ready
+    /// when it is on the card.
+    fn save(&mut self, id: u32, place: u8) -> Answer<()>;
     /// Ends one that is open; its state is kept for the next time.
     fn close(&mut self, id: u32) -> Result<(), Fault>;
     /// Ends the guest in the same way.
@@ -274,6 +382,12 @@ pub trait World {
 
     /// The start screen instead of the shell, until somebody presses a key.
     fn intro(&mut self);
+    /// For the menus of the bar.
+    fn menus(&self) -> Menus {
+        Menus::default()
+    }
+    /// Something that only a menu asks for; it is done in the next turn.
+    fn wish(&mut self, _wish: Wish) {}
     /// Whether a computer in the network may show its picture here. It fills the screen while it comes.
     fn receive(&mut self, on: bool);
     /// How it goes, for a person; `None`: off.

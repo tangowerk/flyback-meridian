@@ -11,7 +11,7 @@ impl Keys {
         println!("key: {key:?} {down}");
     }
 
-    pub fn move_mouse(&self, x: i8, y: i8, wheel: i8) {
+    pub fn move_mouse(&self, x: i16, y: i16, wheel: i16) {
         println!("mouse: {x} {y} {wheel}");
     }
 

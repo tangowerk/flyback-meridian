@@ -2,7 +2,7 @@
 //! was really looked at, most of it while the start screen was there: nobody waits longer for the shell because of it than the
 //! lines need to be read, and any key ends that, too.
 
-use crate::{card::{Shelf, User}, cores, date, display::Display, heap::PICTURES, mailbox, osd::Keys, println, status::Status};
+use crate::{card::{Shelf, User}, cores, date, display::Display, heap::PICTURES, mailbox, osd::Keys, println, record, status::Status};
 use alloc::{format, string::{String, ToString}};
 use core::ops::Range;
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -27,9 +27,11 @@ static SIZE: AtomicUsize = AtomicUsize::new(0);
 /// How far the test is, and how many words were wrong.
 static DONE: AtomicUsize = AtomicUsize::new(0);
 static WRONG: AtomicUsize = AtomicUsize::new(0);
+/// A recording has it.
+static SKIPPED: AtomicUsize = AtomicUsize::new(0);
 
 /// Bytes of RAM, as the board's number says.
-fn size() -> usize {
+pub fn size() -> usize {
     if SIZE.load(Relaxed) == 0 {
         let size = match mailbox::property(mailbox::BOARD_REVISION, [0]) {
             Ok([revision]) if revision >> 23 & 1 == 1 => (256 << 20) << (revision >> 20 & 7),
@@ -50,11 +52,21 @@ fn free_len() -> usize {
     free().iter().map(Range::len).sum()
 }
 
-/// Runs on core 1: every word holds its own address, then the opposite of it.
-fn test_piece() {
+/// Whether core 1 may be writing there right now.
+pub fn is_testing() -> bool {
+    cores::busy() && DONE.load(Relaxed) < free_len()
+}
+
+/// Where the next piece is.
+fn next_piece() -> usize {
     let [near, far] = free();
     let done = DONE.load(Relaxed);
-    let from = if done < near.len() { near.start + done } else { far.start + done - near.len() };
+    if done < near.len() { near.start + done } else { far.start + done - near.len() }
+}
+
+/// Runs on core 1: every word holds its own address, then the opposite of it.
+fn test_piece() {
+    let from = next_piece();
     let words = (from..from + PIECE).step_by(8);
     let mut wrong = 0;
     for turned in [0, !0] {
@@ -73,7 +85,14 @@ fn test_piece() {
 
 /// The next piece, if there is one and core 1 has nothing else to do.
 fn test_memory() {
-    if cores::works() && !cores::busy() && DONE.load(Relaxed) < free_len() {
+    if cores::works() && !cores::busy() && !cores::is_wanted() && DONE.load(Relaxed) < free_len() {
+        let from = next_piece();
+        if record::taken().is_some_and(|taken| from < taken.end && taken.start < from + PIECE) {
+            // It holds pictures.
+            SKIPPED.fetch_add(PIECE, Relaxed);
+            DONE.fetch_add(PIECE, Relaxed);
+            return;
+        }
         cores::run(test_piece);
     }
 }
@@ -160,7 +179,8 @@ fn line(n: usize, last: bool, facts: Facts, keys: &Keys, display: &Display, shel
                 test_memory();
                 return None;
             }
-            let (size, all, done) = (size() >> 20, all >> 20, done >> 20);
+            let skipped = SKIPPED.load(Relaxed);
+            let (size, all, done) = (size() >> 20, all >> 20, (done - skipped) >> 20);
             match wrong {
                 0 if done < all => ("Memory", format!("{size} MB, {done} of {all} MB free tested"), true),
                 0 => ("Memory", format!("{size} MB, {all} MB free, all of it tested"), true),
@@ -184,6 +204,8 @@ fn line(n: usize, last: bool, facts: Facts, keys: &Keys, display: &Display, shel
             (Some(_), name) => ("Keys", name, true),
             (None, _) => ("Keys", "no keyboard or remote".to_string(), false),
         },
+        // Not the address, where a video shows it to everybody.
+        6 if facts.address.is_some() && record::taken().is_some() => ("Network", format!("{} Mbit/s, DHCP", facts.mbit.unwrap_or(0)), true),
         6 => match (facts.mbit, facts.address) {
             (None | Some(_), None) if !last => return None,
             (None, _) => ("Network", "no cable".to_string(), false),

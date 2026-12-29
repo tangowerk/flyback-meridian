@@ -1,6 +1,6 @@
 //! USB storage as folders in /usb. What is on a stick is in crates/storage; here it gets the same `Tree` that the card has.
 //!
-//! The card stays the home of the system: settings, states and journals are never on a stick.
+//! States and journals are only on the one that is Beam's home, if there is one (card/home.rs). Settings of the device and keys never are.
 
 use crate::sd::{self, Card};
 use alloc::rc::Rc;
@@ -79,6 +79,13 @@ impl Device for Medium {
         either!(self, m => m.begin(block, at))
     }
 
+    fn is_free(&self) -> bool {
+        match self {
+            Medium::Card(m) => m.is_free(),
+            Medium::Stick(m) => m.is_free(),
+        }
+    }
+
     fn stored(&self) -> Result<bool, Trouble> {
         either!(self, m => m.stored())
     }
@@ -102,6 +109,13 @@ impl Device for Medium {
         match self {
             Medium::Card(m) => m.writes(),
             Medium::Stick(m) => m.writes(),
+        }
+    }
+
+    fn is_lazy(&self) -> bool {
+        match self {
+            Medium::Card(m) => m.is_lazy(),
+            Medium::Stick(m) => m.is_lazy(),
         }
     }
 

@@ -12,10 +12,11 @@ mod cells;
 pub mod font;
 mod frame;
 mod geometry;
-mod icons;
+mod pointer;
 mod layout;
 pub mod sample;
 mod screen;
+mod strip;
 
 pub use cells::Faces;
 /// The wide letters, for others that write over a picture.
@@ -23,11 +24,15 @@ pub use font::{DOTS, index as letter, wide as letters};
 pub use frame::Hit;
 pub use geometry::Geometry;
 pub use screen::Screen;
+pub use strip::Strip;
 
 use luneo_beam_home::Ink;
 
 /// Nearly black, as a tube that is switched on.
 pub const GROUND: u32 = 0x0A_0602;
+
+/// Below what the pointer is on, if a click does something with it: darker than `Ink::Shade`, which the focus has.
+pub const HOVER: u32 = 0x22_1505;
 
 pub const fn colour(ink: Ink) -> u32 {
     match ink {

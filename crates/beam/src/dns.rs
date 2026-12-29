@@ -1,6 +1,5 @@
-//! Questions for names, and what the answers say. Only the packets; `net.rs` sends them.
+//! Questions for names (DNS), and what the answers say. Only the packets: others send them.
 
-use crate::path;
 use alloc::{format, string::String, vec::Vec};
 use core::net::{Ipv4Addr, Ipv6Addr};
 
@@ -10,6 +9,10 @@ const KINDS: [(&str, u16); 12] =
     [("A", A), ("NS", 2), ("CNAME", 5), ("SOA", 6), ("PTR", PTR), ("MX", 15), ("TXT", 16), ("AAAA", 28), ("SRV", 33), ("DS", 43), ("CAA", 257), ("ANY", 255)];
 const FAULTS: [&str; 6] = ["NOERROR", "FORMERR", "SERVFAIL", "NXDOMAIN", "NOTIMP", "REFUSED"];
 const FLAGS: [(&str, u16); 6] = [("qr", 0x8000), ("aa", 0x0400), ("tc", 0x0200), ("rd", 0x0100), ("ra", 0x0080), ("ad", 0x0020)];
+
+fn same(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Record {
@@ -32,7 +35,7 @@ pub struct Message {
 }
 
 pub fn kind(name: &str) -> Option<u16> {
-    KINDS.iter().find(|k| path::same(k.0, name)).map(|k| k.1)
+    KINDS.iter().find(|k| same(k.0, name)).map(|k| k.1)
 }
 
 pub fn kind_name(kind: u16) -> String {
@@ -205,7 +208,7 @@ impl Message {
     /// Whether it belongs to this question.
     pub fn answers(&self, id: u16, name: &str, kind: u16) -> bool {
         let bare = |n: &str| String::from(n.strip_suffix('.').unwrap_or(n));
-        self.id == id && self.question.as_ref().is_none_or(|q| q.1 == kind && path::same(&bare(&q.0), &bare(name)))
+        self.id == id && self.question.as_ref().is_none_or(|q| q.1 == kind && same(&bare(&q.0), &bare(name)))
     }
 
     /// There was more than fits into a packet.

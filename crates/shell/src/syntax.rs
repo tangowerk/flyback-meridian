@@ -1,6 +1,6 @@
 //! Scripts as POSIX writes them, read into a tree. Beam's own on top: `fn name(a b) { }`, and numbers as the C64 has them (`$0400`).
 
-use alloc::{format, rc::Rc, string::String, vec, vec::Vec};
+use alloc::{boxed::Box, format, rc::Rc, string::String, vec, vec::Vec};
 
 pub type List = Vec<Chain>;
 
@@ -35,6 +35,19 @@ pub enum Command {
     Group(Rc<List>),
     Sub(Rc<List>),
     Function(String, Rc<Function>),
+    /// `(( ))`
+    Math(Word),
+    /// `[[ ]]`
+    Test(Test),
+}
+
+/// What stands in `[[ ]]`: words that are neither split nor patterns, but for the right side of `==`.
+#[derive(Debug)]
+pub enum Test {
+    Words(Vec<Word>),
+    Not(Box<Test>),
+    /// True: `&&`.
+    Both(bool, Box<Test>, Box<Test>),
 }
 
 #[derive(Debug)]
@@ -53,6 +66,12 @@ pub enum Redirect {
     Here(Word),
     Out(Word, bool),
     Error(Word, bool),
+    /// `&>`: words and errors.
+    Both(Word, bool),
+    /// `2>&-`
+    NoErrors,
+    /// `>&-`
+    NoOut,
     /// `2>&1`
     ErrorToOut,
     /// `>&2`
@@ -77,6 +96,12 @@ pub enum How {
     /// `-`, `=`, `?`, `+`; true: also if it is empty.
     Else(char, bool, Word),
     Cut { end: bool, longest: bool, pattern: Word },
+    /// As bash has them. `/`: the first place, all, only at the start (`#`) or the end (`%`).
+    Swap { place: char, pattern: Word, with: Word },
+    /// `:from:length`
+    Part { from: Word, len: Option<Word> },
+    /// `^` and `,`: large or small letters; true: all of them, not only the first.
+    Letters { large: bool, all: bool },
 }
 
 const DEEPEST: usize = 40;
@@ -139,6 +164,11 @@ pub fn sized(text: &str, typed: bool) -> Result<(List, usize), String> {
 /// Whether `text` is a name for a value.
 pub fn is_name(text: &str) -> bool {
     text.starts_with(|c: char| c.is_alphabetic() || c == '_') && text.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// Whether it belongs to the language.
+pub fn is_reserved(word: &str) -> bool {
+    RESERVED.contains(&word) || ["if", "while", "until", "for", "case", "in", "{", "!", "fn", "function", "[["].contains(&word)
 }
 
 /// The word if nothing in it is special.
@@ -333,6 +363,18 @@ impl Parser {
                 self.blanks();
                 self.function(true)?
             }
+            // As bash has it, for scripts from there.
+            "function" if self.ahead(8) == Some(' ') => {
+                self.at += 8;
+                self.function(false)?
+            }
+            "[[" => {
+                self.at += 2;
+                let test = self.either()?;
+                self.expect("]]", "[[")?;
+                Command::Test(test)
+            }
+            "" if self.peek() == Some('(') && self.ahead(1) == Some('(') && let Some(word) = self.math_alone() => Command::Math(word),
             "" if self.eat("(") => {
                 let list = self.body("(")?;
                 self.expect(")", "(")?;
@@ -347,6 +389,72 @@ impl Parser {
             match self.redirect()? {
                 Some(r) => redirects.push(r),
                 None => return Ok(Stage { command, redirects }),
+            }
+        }
+    }
+
+    /// `(( ))`; `((a); b)` is something else.
+    fn math_alone(&mut self) -> Option<Word> {
+        let (at, things) = (self.at, self.things);
+        self.at += 2;
+        let word = self.math().ok();
+        if word.is_none() {
+            (self.at, self.things) = (at, things);
+        }
+        word
+    }
+
+    fn either(&mut self) -> Result<Test, String> {
+        self.deeper()?;
+        let mut left = self.both()?;
+        while self.eat("||") {
+            left = Test::Both(false, Box::new(left), Box::new(self.both()?));
+            self.thing()?;
+        }
+        self.depth -= 1;
+        self.lines();
+        Ok(left)
+    }
+
+    fn both(&mut self) -> Result<Test, String> {
+        let mut left = self.test()?;
+        while self.eat("&&") {
+            left = Test::Both(true, Box::new(left), Box::new(self.test()?));
+            self.thing()?;
+        }
+        Ok(left)
+    }
+
+    fn test(&mut self) -> Result<Test, String> {
+        self.lines();
+        if self.word_is("!") {
+            self.deeper()?;
+            let test = self.test()?;
+            self.depth -= 1;
+            return Ok(Test::Not(Box::new(test)));
+        }
+        if self.eat("(") {
+            let test = self.either()?;
+            self.expect(")", "[[")?;
+            self.lines();
+            return Ok(test);
+        }
+        let mut words = Vec::new();
+        loop {
+            self.blanks();
+            let sign = self.peek().filter(|c| matches!(c, '<' | '>') && words.len() == 1);
+            words.push(match sign {
+                Some(c) => {
+                    self.at += 1;
+                    vec![Piece::Text { text: c.into(), quoted: true }]
+                }
+                // Behind =~ stands a pattern with ( and |.
+                None if words.len() == 2 && bare(&words[1]) == Some("=~") => self.until(char::is_whitespace)?,
+                None => self.argument()?,
+            });
+            self.lines();
+            if self.plain() == "]]" || words.len() == 3 || matches!(self.peek(), None | Some('&' | '|' | ')')) {
+                return Ok(Test::Words(words));
             }
         }
     }
@@ -451,13 +559,14 @@ impl Parser {
         let (at, things) = (self.at, self.things);
         let name = self.name("fn")?;
         self.blanks();
-        if !self.eat("(") {
+        let mut all = Vec::new();
+        let open = self.eat("(");
+        if !open && names {
             return Err(self.says(&format!("fn {name}: ( is missing")));
         }
-        let mut all = Vec::new();
         loop {
             self.lines();
-            if self.eat(")") {
+            if !open || self.eat(")") {
                 break;
             }
             let typed = self.plain();
@@ -480,12 +589,29 @@ impl Parser {
     }
 
     fn redirect(&mut self) -> Result<Option<Redirect>, String> {
-        let error = self.peek() == Some('2') && self.ahead(1) == Some('>');
-        let out = self.peek() == Some('1') && self.ahead(1) == Some('>');
-        self.at += (error || out) as usize;
+        let number = self.peek().filter(|c| c.is_ascii_digit() && matches!(self.ahead(1), Some('<' | '>')));
+        self.at += number.is_some() as usize;
+        let error = number == Some('2');
+        if self.eat("&>") {
+            let append = self.eat(">");
+            self.blanks();
+            return Ok(Some(Redirect::Both(self.file("&>")?, append)));
+        }
+        if number.is_some_and(|n| n != if self.peek() == Some('<') { '0' } else if error { '2' } else { '1' }) {
+            return Err(self.says("there are only <, > and 2>, no other numbers"));
+        }
         if self.eat("<") {
+            if self.eat("<<") {
+                self.blanks();
+                let mut word = self.file("<<<")?;
+                push(&mut word, '\n', true);
+                return Ok(Some(Redirect::Here(word)));
+            }
             if self.eat("<") {
                 return self.here().map(Some);
+            }
+            if self.peek() == Some('>') || self.peek() == Some('&') {
+                return Err(self.says("only < file is known"));
             }
             self.blanks();
             return Ok(Some(Redirect::In(self.file("<")?)));
@@ -494,13 +620,21 @@ impl Parser {
             return Ok(None);
         }
         if self.eat("&") {
-            return match (error, self.word_is("1"), self.word_is("2")) {
-                (true, true, _) => Ok(Some(Redirect::ErrorToOut)),
-                (false, _, true) => Ok(Some(Redirect::OutToError)),
+            let to = self.plain();
+            self.at += to.chars().count();
+            return match (error, to.as_str()) {
+                (true, "1") => Ok(Some(Redirect::ErrorToOut)),
+                (false, "2") => Ok(Some(Redirect::OutToError)),
+                (true, "-") => Ok(Some(Redirect::NoErrors)),
+                (false, "-") => Ok(Some(Redirect::NoOut)),
                 _ => Err(self.says("only 2>&1 and >&2 are known")),
             };
         }
+        // `>|`: nothing is protected from >, so it is the same.
         let append = self.eat(">");
+        if !append {
+            self.eat("|");
+        }
         self.blanks();
         let file = self.file(">")?;
         Ok(Some(if error { Redirect::Error(file, append) } else { Redirect::Out(file, append) }))
@@ -641,6 +775,26 @@ impl Parser {
                     self.at += 1;
                     self.quoted(&mut word)?;
                 }
+                '$' if self.ahead(1) == Some('\'') => {
+                    self.at += 2;
+                    let mut text = String::new();
+                    loop {
+                        let c = self.peek().ok_or_else(|| self.says("a ' isn't closed"))?;
+                        self.at += 1;
+                        match c {
+                            '\'' => break,
+                            '\\' => {
+                                let mut rest = self.chars[self.at..].iter().copied().peekable();
+                                let left = rest.len();
+                                crate::tools::escape(&mut rest, &mut text);
+                                self.at += left - rest.len();
+                            }
+                            c => text.push(c),
+                        }
+                    }
+                    word.push(Piece::Text { text, quoted: true });
+                    self.thing()?;
+                }
                 '$' => self.dollar(&mut word, false)?,
                 '`' => self.old_run(&mut word, false)?,
                 c => {
@@ -715,32 +869,7 @@ impl Parser {
         self.thing()?;
         self.at += 1;
         if self.eat("((") {
-            let from = self.at;
-            let mut open = 0;
-            loop {
-                match self.peek() {
-                    None => {
-                        self.at = from;
-                        return Err(self.says("$((: )) is missing"));
-                    }
-                    Some('(') => open += 1,
-                    Some(')') if open == 0 => break,
-                    Some(')') => open -= 1,
-                    _ => (),
-                }
-                self.at += 1;
-            }
-            let inner = self.chars[from..self.at].to_vec();
-            if !self.eat("))") {
-                return Err(self.says("$((: )) is missing"));
-            }
-            self.deeper()?;
-            let mut inner = Self { things: self.things, ..Parser::within(inner, self.depth, true) };
-            let mut math = Vec::new();
-            inner.quoted(&mut math)?;
-            self.things = inner.things;
-            self.depth -= 1;
-            word.push(Piece::Math { word: math, quoted });
+            word.push(Piece::Math { word: self.math()?, quoted });
             return Ok(());
         }
         if self.eat("(") {
@@ -777,6 +906,36 @@ impl Parser {
         Ok(())
     }
 
+    /// Behind `((`, up to `))`.
+    fn math(&mut self) -> Result<Word, String> {
+        let from = self.at;
+        let mut open = 0;
+        loop {
+            match self.peek() {
+                None => {
+                    self.at = from;
+                    return Err(self.says("$((: )) is missing"));
+                }
+                Some('(') => open += 1,
+                Some(')') if open == 0 => break,
+                Some(')') => open -= 1,
+                _ => (),
+            }
+            self.at += 1;
+        }
+        let inner = self.chars[from..self.at].to_vec();
+        if !self.eat("))") {
+            return Err(self.says("$((: )) is missing"));
+        }
+        self.deeper()?;
+        let mut inner = Self { things: self.things, ..Parser::within(inner, self.depth, true) };
+        let mut math = Vec::new();
+        inner.quoted(&mut math)?;
+        self.things = inner.things;
+        self.depth -= 1;
+        Ok(math)
+    }
+
     fn long_name(&mut self) -> String {
         let name: String = self.chars[self.at..].iter().take_while(|c| c.is_alphanumeric() || **c == '_').collect();
         self.at += name.chars().count();
@@ -805,13 +964,28 @@ impl Parser {
             let longest = !empty && matches!(sign, '%' | '#') && self.peek() == Some(sign);
             self.at += longest as usize;
             self.deeper()?;
-            let rest = self.until(|c| c == '}')?;
-            self.depth -= 1;
             how = match sign {
-                '-' | '=' | '?' | '+' => How::Else(sign, empty, rest),
-                '%' | '#' if !empty => How::Cut { end: sign == '%', longest, pattern: rest },
+                '-' | '=' | '?' | '+' => How::Else(sign, empty, self.until(|c| c == '}')?),
+                '%' | '#' if !empty => How::Cut { end: sign == '%', longest, pattern: self.until(|c| c == '}')? },
+                '/' if !empty => {
+                    let place = self.peek().filter(|c| "/#%".contains(*c)).unwrap_or(' ');
+                    self.at += (place != ' ') as usize;
+                    let pattern = self.until(|c| c == '/' || c == '}')?;
+                    let with = if self.eat("/") { self.until(|c| c == '}')? } else { Vec::new() };
+                    How::Swap { place, pattern, with }
+                }
+                '^' | ',' if !empty => {
+                    let all = self.eat(if sign == '^' { "^" } else { "," });
+                    How::Letters { large: sign == '^', all }
+                }
+                _ if empty => {
+                    self.at -= 1;
+                    let from = self.until(|c| c == ':' || c == '}')?;
+                    How::Part { from, len: if self.eat(":") { Some(self.until(|c| c == '}')?) } else { None } }
+                }
                 _ => return Err(self.says(&format!("${{{name}{sign}: isn't known"))),
             };
+            self.depth -= 1;
         }
         if !self.eat("}") {
             return Err(self.says("${: } is missing"));

@@ -1,9 +1,11 @@
 //! On images made by mkfs.fat: compared with a plain model, with mtools, and with the power going after every single block.
 
-use embedded_sdmmc::{Block, BlockCount, BlockDevice, BlockIdx};
-use luneo_beam_files::{Answer, Error, Files, Found};
+mod common;
+
+use common::*;
+use luneo_beam_files::{Files, Found};
 use luneo_beam_home::{Fault, Kind, Room, Zone};
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::os::unix::fs::FileExt;
@@ -11,100 +13,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 use std::task::Poll;
-
-const START: u32 = 2048;
-const TIME: u64 = 1_798_471_502;
-
-type Writes = Rc<RefCell<Vec<(u32, [u8; 512])>>>;
-
-/// A sparse file with the partition only, as fsck.fat wants it. Notes what is written, and lets only one block pass at a time.
-#[derive(Clone)]
-struct Card {
-    file: Rc<File>,
-    writes: Writes,
-    touched: Rc<RefCell<u32>>,
-    stores: Rc<std::cell::Cell<u32>>,
-    /// How often somebody asked for something before a block was stored.
-    hurried: Rc<std::cell::Cell<u32>>,
-    /// How many blocks it takes and gives at once.
-    most: Rc<Cell<usize>>,
-    /// Commands for reading and for writing.
-    commands: Rc<Cell<(u32, u32)>>,
-}
-
-impl Card {
-    fn new(file: Rc<File>, most: usize) -> Self {
-        Self { file, writes: Rc::default(), touched: Rc::default(), stores: Rc::default(), hurried: Rc::default(), most: Rc::new(Cell::new(most)), commands: Rc::default() }
-    }
-
-    fn hurry(&self) {
-        if self.stores.replace(0) > 0 {
-            self.hurried.set(self.hurried.get() + 1);
-        }
-    }
-}
-
-impl BlockDevice for Card {
-    type Error = std::io::Error;
-    fn read(&self, blocks: &mut [Block], start: BlockIdx) -> Result<(), std::io::Error> {
-        assert!((1..=self.most.get()).contains(&blocks.len()));
-        self.hurry();
-        *self.touched.borrow_mut() += blocks.len() as u32;
-        self.commands.update(|(r, w)| (r + 1, w));
-        let Some(at) = start.0.checked_sub(START) else {
-            assert_eq!(blocks.len(), 1);
-            blocks[0].contents = [0; 512];
-            blocks[0].contents[454..458].copy_from_slice(&START.to_le_bytes());
-            blocks[0].contents[458..462].copy_from_slice(&((self.file.metadata()?.len() / 512) as u32).to_le_bytes());
-            blocks[0].contents[510..].copy_from_slice(&[0x55, 0xAA]);
-            return Ok(());
-        };
-        blocks.iter_mut().zip(at..).try_for_each(|(b, at)| self.file.read_exact_at(&mut b.contents, at as u64 * 512))
-    }
-    fn write(&self, blocks: &[Block], start: BlockIdx) -> Result<(), std::io::Error> {
-        assert_eq!(blocks.len(), 1);
-        self.hurry();
-        assert!(start.0 > START);
-        *self.touched.borrow_mut() += 1;
-        self.commands.update(|(r, w)| (r, w + 1));
-        self.writes.borrow_mut().push((start.0, blocks[0].contents));
-        self.file.write_all_at(&blocks[0].contents, (start.0 - START) as u64 * 512)
-    }
-    fn num_blocks(&self) -> Result<BlockCount, std::io::Error> {
-        Ok(BlockCount(u32::MAX))
-    }
-}
-
-impl luneo_beam_files::Device for Card {
-    /// Takes its time to store a block.
-    fn begin(&self, block: &Block, at: BlockIdx) -> Result<(), std::io::Error> {
-        self.write(std::slice::from_ref(block), at)?;
-        self.stores.set(3);
-        Ok(())
-    }
-    fn begin_many(&self, data: &Rc<[u8]>, from: usize, count: usize, at: BlockIdx) -> Result<(), std::io::Error> {
-        assert!((2..=self.most.get()).contains(&count));
-        let (reads, writes) = self.commands.get();
-        for (data, at) in data[from..][..count * 512].chunks(512).zip(at.0..) {
-            let mut block = Block::new();
-            block.contents.copy_from_slice(data);
-            self.write(std::slice::from_ref(&block), BlockIdx(at))?;
-        }
-        self.commands.set((reads, writes + 1));
-        self.stores.set(3);
-        Ok(())
-    }
-    fn reads(&self) -> usize {
-        self.most.get()
-    }
-    fn writes(&self) -> usize {
-        self.most.get()
-    }
-    fn stored(&self) -> Result<bool, std::io::Error> {
-        self.stores.set(self.stores.get().saturating_sub(1));
-        Ok(self.stores.get() == 0)
-    }
-}
 
 #[derive(Clone, Copy, Debug)]
 struct Kinds {
@@ -137,11 +45,6 @@ impl Drop for Image {
             let _ = std::fs::remove_file(&self.path);
         }
     }
-}
-
-fn run(command: &mut Command) -> (bool, String) {
-    let out = command.env("LC_ALL", "C.UTF-8").env("MTOOLS_SKIP_CHECK", "1").output().unwrap_or_else(|e| panic!("{command:?}: {e}"));
-    (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr))
 }
 
 impl Image {
@@ -202,28 +105,8 @@ impl Image {
     }
 }
 
-type Outcome<T> = Result<T, Fault>;
-
-/// Asks until there is an answer, at most one block in each step.
-fn wait<T>(card: &Card, mut ask: impl FnMut() -> Answer<T, std::io::Error>) -> Outcome<T> {
-    loop {
-        *card.touched.borrow_mut() = 0;
-        let answer = ask();
-        assert!(*card.touched.borrow() <= card.most.get() as u32);
-        match answer {
-            Poll::Pending => {}
-            Poll::Ready(Ok(done)) => return Ok(done),
-            Poll::Ready(Err(Error::Fault(why))) => return Err(why),
-            Poll::Ready(Err(Error::Card(e))) => panic!("{e}"),
-        }
-    }
-}
-
 /// In the table: a cluster that must not be used.
 const BAD: u32 = 0x0FFF_FFF7;
-
-/// Contents by path; `None`: a folder.
-type Tree = BTreeMap<String, Option<Vec<u8>>>;
 
 /// Reads everything on a card without any of the code that is tested. Checks that chains are whole and nothing is used twice, but for
 /// two names of one file with the mark for that. Returns the clusters that nobody has, too.
@@ -333,62 +216,6 @@ fn look(card: &Card) -> Result<(Tree, usize), String> {
     Ok((tree, taken - used.len()))
 }
 
-#[derive(Clone, Debug)]
-enum Action {
-    Write(String, Vec<u8>),
-    /// At the end of the file.
-    More(String, Vec<u8>),
-    /// From somewhere in it, after which it ends.
-    Over(String, usize, Vec<u8>),
-    Folder(String),
-    Remove(String),
-    Rename(String, String),
-    /// To one that is there.
-    Replace(String, String),
-}
-
-fn act(card: &Card, files: &mut Files<Card>, tree: &Tree, action: &Action) -> Outcome<()> {
-    let len = |path: &str| tree.get(path).and_then(|c| c.as_ref()).map_or(0, |c| c.len()) as u64;
-    match action {
-        Action::Write(path, data) => wait(card, || files.write(path, 0, data)),
-        Action::More(path, data) => {
-            let from = len(path);
-            wait(card, || files.write(path, from, data))
-        }
-        Action::Over(path, from, data) => wait(card, || files.write(path, *from as u64, data)),
-        Action::Folder(path) => wait(card, || files.make_folder(path)),
-        Action::Remove(path) => wait(card, || files.remove(path)),
-        Action::Rename(from, to) => wait(card, || files.rename(from, to)),
-        Action::Replace(from, to) => wait(card, || files.replace(from, to)),
-    }
-}
-
-/// How the tree is to look afterwards.
-fn expect(tree: &Tree, action: &Action) -> Tree {
-    let mut tree = tree.clone();
-    match action {
-        Action::Write(path, data) => _ = tree.insert(path.clone(), Some(data.clone())),
-        Action::More(path, data) => tree.get_mut(path).unwrap().as_mut().unwrap().extend(data),
-        Action::Over(path, from, data) => {
-            let old = tree.get_mut(path).unwrap().as_mut().unwrap();
-            old.truncate(*from);
-            old.extend(data);
-        }
-        Action::Folder(path) => _ = tree.insert(path.clone(), None),
-        Action::Remove(path) => _ = tree.remove(path),
-        Action::Rename(from, to) => {
-            let moved: Vec<String> = tree.keys().filter(|k| *k == from || k.starts_with(&format!("{from}/"))).cloned().collect();
-            let moved: Vec<_> = moved.into_iter().map(|k| (format!("{to}{}", &k[from.len()..]), tree.remove(&k).unwrap())).collect();
-            tree.extend(moved);
-        }
-        Action::Replace(from, to) => {
-            let content = tree.remove(from).unwrap();
-            tree.insert(to.clone(), content);
-        }
-    }
-    tree
-}
-
 /// Does it on the card, and then block by block on `slow`, with a look at everything after each of them. `fsck`: that too.
 fn act_and_cut(image: &Image, slow: &Image, files: &mut Files<Card>, tree: &mut Tree, action: &Action, fsck: bool) {
     image.card.writes.take();
@@ -434,109 +261,6 @@ fn act_and_cut(image: &Image, slow: &Image, files: &mut Files<Card>, tree: &mut 
 
 fn listed(list: Vec<Found>) -> Vec<(String, Kind, u64)> {
     list.into_iter().map(|f| (f.entry.name, f.entry.kind, f.entry.size)).collect()
-}
-
-/// Reads the whole tree through what is tested.
-fn whole(card: &Card, files: &mut Files<Card>, path: &str, piece: usize) -> Tree {
-    let mut tree = Tree::new();
-    for found in wait(card, || files.list(if path.is_empty() { "/" } else { path })).unwrap() {
-        let path = format!("{path}/{}", found.entry.name);
-        if found.entry.kind == Kind::Folder {
-            tree.extend(whole(card, files, &path, piece));
-            tree.insert(path, None);
-            continue;
-        }
-        let (mut data, mut buffer) = (vec![], vec![0; piece]);
-        loop {
-            match wait(card, || files.read(&path, data.len() as u64, &mut buffer)).unwrap() {
-                0 => break,
-                n => data.extend(&buffer[..n]),
-            }
-        }
-        assert_eq!(data.len() as u64, found.entry.size);
-        tree.insert(path, Some(data));
-    }
-    tree
-}
-
-struct Random(u32);
-
-impl Random {
-    fn below(&mut self, n: usize) -> usize {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 17;
-        self.0 ^= self.0 << 5;
-        (self.0 >> 3) as usize % n
-    }
-
-    fn data(&mut self, len: usize) -> Vec<u8> {
-        (0..len).map(|_| self.below(256) as u8).collect()
-    }
-
-    fn name(&mut self) -> String {
-        let long = "Käsekuchen Überraschung für Jürgen und noch viel mehr Text, der in keinen einzelnen Block eines Ordners passt, weil er so lang ist, dass er zwanzig Teile braucht und damit einundzwanzig Einträge: ganz schön viel für eine Datei, oder etwa nicht";
-        let long: String = long.chars().filter(|c| *c != ':').collect();
-        let n = self.below(40);
-        match self.below(8) {
-            0 => format!("F{n}.TXT"),
-            1 => format!("f{n}.txt"),
-            2 | 3 => format!("Größe {n}.d64"),
-            4 => format!("A name of middle length, number {n}.prg"),
-            5 => format!("{n} {}", long.chars().take(60 + n * 4).collect::<String>().trim_end()),
-            6 => format!("日本 {n}"),
-            _ => format!("{n}.{n}.{n}"),
-        }
-    }
-}
-
-/// Something that is possible, or nothing.
-fn something(random: &mut Random, tree: &Tree, cluster: usize) -> Option<Action> {
-    let folders: Vec<&str> = [""].into_iter().chain(tree.iter().filter(|(_, c)| c.is_none()).map(|(p, _)| p.as_str())).collect();
-    let files: Vec<&String> = tree.iter().filter(|(_, c)| c.is_some()).map(|(p, _)| p).collect();
-    let all: Vec<&String> = tree.keys().collect();
-    let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
-    let new = |random: &mut Random| Some(format!("{}/{}", folders[random.below(folders.len())], random.name())).filter(|p| !tree.keys().any(|k| same(k, p)));
-    // Sizes around whole blocks and clusters.
-    let size = |random: &mut Random| match random.below(5) {
-        0 => 0,
-        1 => random.below(600),
-        2 => cluster * (1 + random.below(2)),
-        3 => cluster + random.below(1000),
-        _ => random.below(3000),
-    };
-    Some(match random.below(13) {
-        0..4 => {
-            let (path, size) = (new(random)?, size(random));
-            Action::Write(path, random.data(size))
-        }
-        4 => {
-            let size = size(random);
-            Action::Write(files.get(random.below(files.len().max(1)))?.to_string(), random.data(size))
-        }
-        5 | 6 => {
-            let path = files.get(random.below(files.len().max(1)))?.to_string();
-            let size = size(random).max(1);
-            (!tree[&path].as_ref()?.is_empty()).then(|| Action::More(path, random.data(size)))?
-        }
-        7 => {
-            let path = files.get(random.below(files.len().max(1)))?.to_string();
-            let (len, size) = (tree[&path].as_ref()?.len(), size(random));
-            (len > 0).then(|| Action::Over(path, 1 + random.below(len), random.data(size)))?
-        }
-        8 => Action::Folder(new(random)?),
-        9 => {
-            let path = all.get(random.below(all.len().max(1)))?.to_string();
-            (!tree.keys().any(|k| k.starts_with(&format!("{path}/")))).then_some(Action::Remove(path))?
-        }
-        10 => {
-            let (from, to) = (files.get(random.below(files.len().max(1)))?.to_string(), files[random.below(files.len())].to_string());
-            (from != to).then_some(Action::Replace(from, to))?
-        }
-        _ => {
-            let (from, to) = (all.get(random.below(all.len().max(1)))?.to_string(), new(random)?);
-            (!to.starts_with(&format!("{from}/"))).then_some(Action::Rename(from, to))?
-        }
-    })
 }
 
 /// Hundreds of things in a row, each cut after every block.
@@ -1022,6 +746,51 @@ fn a_large_file_is_read_everywhere() {
     }
 }
 
+/// Somebody else reads a file block by block and goes on from the last one: whatever happens elsewhere, that is still good, and as soon as it
+/// isn't, it is said.
+#[test]
+fn a_place_is_lost_in_time() {
+    use luneo_beam_files::LOST;
+    type End = fn(&mut Files<Card>) -> luneo_beam_files::Answer<(), std::io::Error>;
+    for kinds in [KINDS[0], KINDS[1], KINDS[4]] {
+        let image = Image::new("place", kinds);
+        let (card, f, place) = (&image.card, &mut image.files(), Rc::new(Cell::new(0)));
+        f.watch(place.clone());
+        let (data, len) = (Random(5).data(300_000), 300_000);
+        let ends: [End; 4] = [|f| f.remove("/big"), |f| f.write("/big", 0, b"new"), |f| f.write("/big", 5000, b"shorter"), |f| f.replace("/other", "/big")];
+        for (i, end) in ends.into_iter().enumerate() {
+            for path in ["/before", "/big", "/other", "/after"] {
+                wait(card, || f.write(path, 0, &data)).unwrap();
+            }
+            let blocks: Vec<u32> = wait(card, || f.reserve("/big", len)).unwrap().iter().flat_map(|r| r.0..r.0 + r.1).collect();
+            let block = blocks[400];
+            place.set(block);
+            // All that leaves it where it is.
+            wait(card, || f.remove("/before")).unwrap();
+            wait(card, || f.write("/after", 100, b"shorter")).unwrap();
+            wait(card, || f.write("/big", len, &data)).unwrap();
+            wait(card, || f.write("/big", 500 * 512, b"shorter behind it")).unwrap();
+            wait(card, || f.patch("/big", 0, b"x")).unwrap();
+            wait(card, || f.rename("/big", "/moved")).unwrap();
+            wait(card, || f.rename("/moved", "/big")).unwrap();
+            for n in 0..20 {
+                wait(card, || f.write(&format!("/small{n}"), 0, b"x")).unwrap();
+            }
+            assert_eq!(place.get(), block, "{kinds:?} {i}");
+            if i % 2 == 1 {
+                f.renew(card.clone());
+            }
+            // It is said before the block gets something else, and before the table on the card says so.
+            card.writes.take();
+            while end(f).is_pending() {
+                let changed = card.writes.borrow().iter().any(|(b, _)| *b == block);
+                assert!(!changed || place.get() == LOST, "{kinds:?} {i}");
+            }
+            assert_eq!(place.get(), LOST, "{kinds:?} {i}");
+        }
+    }
+}
+
 /// A file gets room without contents. Whenever the power goes, it is a whole file, others never change, and it can be asked for again.
 #[test]
 fn a_file_gets_room() {
@@ -1206,4 +975,80 @@ fn large_cards() {
         s.spawn(|| on_a_large_card("large-256", 256 << 21, 64));
         s.spawn(|| on_a_large_card("large-2000", u32::MAX - 100_000, 64));
     });
+}
+
+/// An update with the power cut after every block: the kernel that runs and its config never change, and a file with the name of a kernel is
+/// always a whole one. Whatever is left over, the next update gets on the card.
+#[test]
+fn a_kernel_is_exchanged() {
+    std::thread::scope(|s| {
+        for (i, kinds) in KINDS.into_iter().enumerate() {
+            s.spawn(move || exchanged(kinds, [1, 64][i % 2], 500 + i as u32));
+        }
+    });
+}
+
+fn exchanged(kinds: Kinds, most: usize, seed: u32) {
+    const ASIDE: &str = "/KERNEL.NEW";
+    // As the image of a release has it, and as older kernels wrote it.
+    const OTHER: [&str; 2] = ["/kernelb.img", "/KERNELB.IMG"];
+    let image = Image::new("exchange", kinds);
+    image.card.most.set(most);
+    let mut random = Random(seed);
+    let (old, new) = (random.data(150_000), random.data(200_001));
+    let mut before = Tree::new();
+    for (name, data) in [("/config.txt", b"kernel=kernel8.img\n".to_vec()), ("/kernel8.img", random.data(180_000)), (OTHER[seed as usize % 2], old), ("/game.d64", random.data(3000))] {
+        let from = image.path.with_extension("one");
+        std::fs::write(&from, &data).unwrap();
+        image.mtools("mcopy", &[from.to_str().unwrap(), &format!("::{name}")]);
+        std::fs::remove_file(&from).unwrap();
+        before.insert(name.into(), Some(data));
+    }
+    let slow = image.copy("slow");
+    image.card.writes.take();
+    let update = |image: &Image| luneo_beam_files::exchange(|| Ok(image.card.clone()), || (), (TIME, Zone::Utc), ASIDE, OTHER[1], &new);
+    let after: Tree = before.iter().filter(|(k, _)| !k.eq_ignore_ascii_case(OTHER[1])).map(|(k, v)| (k.clone(), v.clone())).chain([(OTHER[1].to_string(), Some(new.clone()))]).collect();
+
+    assert!(update(&image).unwrap());
+    let (now, lost) = look(&image.card).unwrap();
+    assert!(now == after && lost == 0, "{kinds:?}: {:?}, {lost} lost", now.keys());
+    assert_eq!(image.fsck(), Vec::<String>::new());
+    // As the firmware may look for it: without a long name.
+    assert!(image.mtools("mdir", &["-a", "::/"]).contains("KERNELB  IMG"));
+
+    let writes = image.card.writes.take();
+    for (i, (block, data)) in writes.iter().enumerate() {
+        slow.card.file.write_all_at(data, (block - START) as u64 * 512).unwrap();
+        let what = format!("{kinds:?}, {} of {} blocks", i + 1, writes.len());
+        let (mut now, _) = look(&slow.card).unwrap_or_else(|e| panic!("{what}: {e}"));
+        if i % 97 == 0 || i + 9 > writes.len() {
+            let next = slow.copy("next");
+            assert!(update(&next).unwrap(), "{what}");
+            assert!(look(&next.card).unwrap().0 == after, "{what}: the next one");
+        }
+        let aside = now.remove(ASIDE).flatten();
+        assert!(aside.is_none_or(|a| new.starts_with(&a)), "{what}");
+        let kernel = OTHER.iter().find_map(|n| now.remove(*n)).flatten();
+        assert!(kernel.is_none_or(|k| k == new || Some(&k) == before[OTHER[seed as usize % 2]].as_ref()), "{what}: half a kernel");
+        now.iter().for_each(|(name, data)| assert!(before[name] == *data, "{what}: {name}"));
+        assert_eq!(now.len(), before.len() - 1, "{what}");
+    }
+
+    // A card that has something else than was written: that file never gets the name of a kernel.
+    let mut times = 0;
+    let bad = luneo_beam_files::exchange(
+        || {
+            times += 1;
+            if times == 2 {
+                let (block, mut data) = *image.card.writes.borrow().iter().rev().find(|(_, d)| new.as_chunks().0.contains(d)).unwrap();
+                data[77] ^= 1;
+                image.card.file.write_all_at(&data, (block - START) as u64 * 512).unwrap();
+            }
+            Ok(image.card.clone())
+        },
+        || (), (TIME, Zone::Utc), ASIDE, OTHER[1], &new,
+    );
+    assert!(!bad.unwrap());
+    let (now, _) = look(&image.card).unwrap();
+    assert!(now.contains_key(ASIDE) && !now.contains_key(OTHER[1]) && now["/config.txt"] == before["/config.txt"], "{:?}", now.keys());
 }

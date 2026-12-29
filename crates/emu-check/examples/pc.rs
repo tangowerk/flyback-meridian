@@ -33,6 +33,7 @@ impl Player {
                 self.file(&file)[from as usize..][..data.len()].copy_from_slice(&data);
                 Told::Written
             }
+            other => panic!("a PC doesn't ask for {other:?}"),
         };
         self.e.told(&answer);
     }

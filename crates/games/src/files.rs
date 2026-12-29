@@ -197,9 +197,21 @@ impl<D: BlockDevice> Files<D> {
         self.manager.device(|guard| guard.fat32.get())
     }
 
-    /// The block of the card that was read last.
-    pub(crate) fn last_block(&self) -> u32 {
+    /// The block of the card that was read last. After a step of a `Load` it is one of the file.
+    pub fn last_block(&self) -> u32 {
         self.manager.device(|guard| guard.last.get())
+    }
+
+    /// Somebody has changed something else on the card. A file that loads goes on where it is, as its chain is still the same; a folder may not be.
+    pub fn others_wrote(&mut self) {
+        self.close(Slot::Folder);
+        // Asking for the device makes the library forget the block it has.
+        self.manager.device(|_| ());
+    }
+
+    /// The file that loads isn't where it was: whoever goes on with it looks for its place from the beginning.
+    pub fn lose_place(&mut self) {
+        self.close(Slot::File);
     }
 
     pub(crate) fn open_folder(&mut self, cluster: u32) -> Result<(), Error<D::Error>> {

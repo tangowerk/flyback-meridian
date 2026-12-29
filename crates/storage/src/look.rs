@@ -4,6 +4,7 @@ use crate::fat::{self, Fat, long};
 use crate::{Disk, Error, Part, pause};
 use alloc::{boxed::Box, format, rc::Rc, string::{String, ToString}, vec::Vec};
 use core::pin::Pin;
+use luneo_beam_files::exfat;
 use core::task::{Context, Poll, Waker};
 
 type Block = [u8; 512];
@@ -36,7 +37,7 @@ pub enum What {
 pub struct Volume {
     /// As it is on the medium; empty: it has none.
     pub label: String,
-    /// "FAT32"
+    /// "FAT32", "exFAT"
     pub kind: &'static str,
     pub serial: u32,
     pub blocks: u64,
@@ -157,7 +158,7 @@ async fn mbr(disk: &Disk, first: &Block) -> Result<Table, Error> {
 /// What it is if it isn't FAT. `Ok(None)`: nobody knows.
 async fn other(disk: &Disk, place: Place, first: &Block) -> Result<Option<&'static str>, Error> {
     let name = |at: usize, text: &[u8]| first[at..].starts_with(text);
-    let known = [(3, &b"EXFAT   "[..], "exFAT"), (3, b"NTFS    ", "NTFS"), (32, b"NXSB", "APFS"), (0, b"LUKS", "LUKS"), (3, b"-FVE-FS-", "BitLocker"), (0, b"XFSB", "XFS")];
+    let known = [(3, &b"NTFS    "[..], "NTFS"), (32, b"NXSB", "APFS"), (0, b"LUKS", "LUKS"), (3, b"-FVE-FS-", "BitLocker"), (0, b"XFSB", "XFS")];
     if let Some((.., kind)) = known.iter().find(|(at, text, _)| name(*at, text)) {
         return Ok(Some(kind));
     }
@@ -209,12 +210,56 @@ async fn name(disk: &Disk, place: Place, fat: &Fat, first: &Block) -> Result<Str
     Ok(label(&first[at..at + 11]))
 }
 
+/// exFAT has a sum over its first blocks and says itself whether somebody was in the middle of a change. What else is damaged shows when it is used.
+async fn ex_volume(disk: &Rc<Disk>, place: Place, about: exfat::About, mut locked: Option<&'static str>) -> Result<Volume, Error> {
+    let (mut sum, mut is_right) = (0, false);
+    for i in 0..12 {
+        let Some(b) = read(disk, place.from + i).await? else { break };
+        match i {
+            11 => is_right = b.as_chunks::<4>().0.iter().all(|s| u32::from_le_bytes(*s) == sum),
+            _ => sum = exfat::sum(sum, &b, i as usize),
+        }
+    }
+    if !is_right {
+        locked = locked.or(Some("its first blocks are damaged"));
+    }
+    if read(disk, place.from + about.blocks as u64 - 1).await?.is_none() {
+        locked = locked.or(Some("its end can't be read"));
+    }
+    if disk.about.protected {
+        locked = Some("write protected");
+    }
+    let mut label = String::new();
+    'blocks: for i in 0..about.per_cluster.min(NAMES) {
+        let Some(block) = read(disk, place.from + (about.root + i) as u64).await? else { break };
+        for e in block.as_chunks::<32>().0 {
+            match e[0] {
+                0 => break 'blocks,
+                0x83 => {
+                    let letters = e[2..24].as_chunks::<2>().0[..e[1].min(11) as usize].iter().map(|b| u16::from_le_bytes(*b));
+                    label = char::decode_utf16(letters).map(|c| c.unwrap_or('\u{FFFD}')).collect::<String>().trim().to_string();
+                    break 'blocks;
+                }
+                _ => {}
+            }
+        }
+    }
+    let part = Part::new(disk.clone(), place.from, about.blocks, locked.is_none());
+    Ok(Volume { label, kind: "exFAT", serial: about.serial, blocks: about.blocks as u64, what: What::Files(part), locked })
+}
+
 async fn volume(disk: &Rc<Disk>, place: Place, mut locked: Option<&'static str>) -> Result<Volume, Error> {
     let no = |kind, why: String| Volume { label: String::new(), kind, serial: 0, blocks: place.len, what: What::No(why), locked: None };
     if place.from.checked_add(place.len).is_none_or(|end| end > disk.about.blocks) || place.len == 0 {
         return Ok(no("", "a partition that is larger than the medium".into()));
     }
     let Some(first) = read(disk, place.from).await? else { return Ok(no("", "its first block can't be read".into())) };
+    if let Some(found) = exfat::read(&first, place.len) {
+        return match found {
+            Ok(about) => ex_volume(disk, place, about, locked).await,
+            Err(why) => Ok(no("exFAT", why)),
+        };
+    }
     let fat = match fat::read(&first, u32::try_from(place.len).unwrap_or(u32::MAX - 1)) {
         Some(Ok(fat)) => fat,
         Some(Err(why)) => return Ok(no("FAT", why)),
@@ -251,7 +296,7 @@ async fn volumes(disk: Rc<Disk>) -> Result<Vec<Volume>, Error> {
     };
     let is_table = first[510..] == [0x55, 0xAA] && (0..4).all(|i| matches!(first[446 + i * 16], 0 | 0x80)) && (0..4).any(|i| first[446 + i * 16 + 4] != 0);
     // Without partitions the first block is that of the file system. Its program may look like a table, so it is asked first.
-    let is_fat = matches!(fat::read(&first, u32::try_from(all.len).unwrap_or(u32::MAX - 1)), Some(Ok(_)));
+    let is_fat = matches!(fat::read(&first, u32::try_from(all.len).unwrap_or(u32::MAX - 1)), Some(Ok(_))) || matches!(exfat::read(&first, all.len), Some(Ok(_)));
     if is_fat || !is_table {
         return Ok(Vec::from([volume(&disk, all, None).await?]));
     }

@@ -7,7 +7,7 @@ use alloc::{sync::Arc, vec::Vec};
 use crate::{card::{Shelf, User}, println, roms::Finder};
 use core::task::Poll;
 use luneo_beam_games::System;
-use luneo_beam_home::{Letters, Part, Picture as Still, Place, Transcript};
+use luneo_beam_home::{BarSpot, Letters, Part, Picture as Still, Place, Transcript};
 use luneo_beam_proto::{Mode, dither};
 use luneo_beam_term::{Faces, Hit, Screen};
 
@@ -29,6 +29,8 @@ pub struct Home {
     seq: Option<u32>,
     /// Tip of the mouse pointer, in pixels.
     pub pointer: Option<(i32, i32)>,
+    /// What is under it, if a click does something with it.
+    pub hover: Option<Place>,
     /// Lines drawn since `take_lines`.
     lines: usize,
 }
@@ -39,7 +41,7 @@ impl Home {
     }
 
     fn with(mode: Mode, large: bool, faces: Arc<Faces>) -> Self {
-        Self { screen: Screen::new(mode, large, faces.clone()), faces, mode, large, keys: Default::default(), drawing: None, seq: None, pointer: None, lines: 0 }
+        Self { screen: Screen::new(mode, large, faces.clone()), faces, mode, large, keys: Default::default(), drawing: None, seq: None, pointer: None, hover: None, lines: 0 }
     }
 
     pub fn faces(&self) -> &Arc<Faces> {
@@ -53,12 +55,18 @@ impl Home {
 
     /// Letters in a line, for the shell. Changes with the mode.
     pub fn columns(&self) -> usize {
-        self.screen.geometry().columns
+        self.screen.bare().columns
     }
 
-    /// Lines of text between the margins.
-    pub fn rows(&self) -> usize {
-        self.screen.geometry().rows
+    /// Lines of text below the bar, and on the whole screen.
+    pub fn rows(&self) -> (usize, usize) {
+        let g = self.screen.bare();
+        (g.below_bar().rows, g.rows)
+    }
+
+    /// What of the bar is there.
+    pub fn bar(&self, x: i32, y: i32) -> Option<BarSpot> {
+        self.screen.bar(x, y)
     }
 
     /// In pixels.
@@ -73,6 +81,11 @@ impl Home {
 
     pub fn hit(&self, x: i32, y: i32) -> Option<Hit> {
         self.screen.hit(x, y)
+    }
+
+    /// See `Screen::letter`.
+    pub fn letter(&self, x: i32, y: i32) -> Option<usize> {
+        self.screen.letter(x, y)
     }
 
     pub fn slide(&self, place: Place, x: i32) -> Option<i32> {
@@ -90,7 +103,7 @@ impl Home {
     }
 
     fn start(&mut self, mode: Mode, large: bool) {
-        *self = Self { pointer: self.pointer, lines: self.lines, ..Self::with(mode, large, self.faces.clone()) };
+        *self = Self { pointer: self.pointer, hover: self.hover, lines: self.lines, ..Self::with(mode, large, self.faces.clone()) };
     }
 
     /// Drawn since the last call.
@@ -114,7 +127,7 @@ impl Home {
                 }
                 let Some(page) = display.free_page() else { return false };
                 self.seq = Some(display.count());
-                self.screen.pointer = self.pointer;
+                (self.screen.pointer, self.screen.hover) = (self.pointer, self.hover);
                 self.screen.show(t, live, now);
                 // Without a compositor (QEMU) the menu is drawn into the page: it needs new ones all the time.
                 if !display.has_hardware() && display.overlay().is_some() {
