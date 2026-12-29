@@ -66,6 +66,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("telnet", "telnet [-t ansi|petscii|amiga|xterm] [-c columns] [-e] name [port]", "call a BBS or another computer"),
     ("ssh", "ssh [-p port] user@name [command] | pair|on|off|forget n|hosts|key", "go to a computer, or let PCs in"),
     ("set", "set [name [value]]", "volume and the like"),
+    ("columns", "columns [40|80]", "large letters or small ones: so many in a line"),
     ("about", "about", "what this is, whose work is in it, and the licenses"),
     ("history", "history", "the lines from before"),
     ("date", "date [+%Y-%m-%d]", "what time it is"),
@@ -83,6 +84,7 @@ pub const GRAMMAR: &[(&str, &[&str])] = &[
     ("vi", &["i a o: write, Esc: commands again. h j k l w b e 0 $ gg G: go.", "d c y with a way (dw, c$, yy), x p J r ~ u . and Ctrl+R; v V: mark. 3 in front: three times.", "/word n N: find. :w :q :q! :x :w name :%s/old/new/g :12. Words as they are, no patterns."]),
     ("mkdisk", &["mkdisk save.adf Games: formatted, with that name. Without a name as out of the box: programs format it.", "mkdisk work.hdf 20M: a hard disk for the Amiga, 256k to 2000M. The Amiga formats it.", "On the hard disk, once: format drive dh0: name Work"]),
     ("dial", &["dial shows the list, OK calls. dial name calls at once, the beginning of a name is enough.", "dial add asks; or: dial add \"My BBS\" telnet -t petscii bbs.example 6400", "The list is the text /home/dial.txt, a line for each: My BBS: telnet bbs.example 6400"]),
+    ("columns", &["columns alone says how many there are now. columns 40 is letters 2, columns 80 is letters 1.", "80 need a picture that is about 500 dots wide or more. Those with 256 or 320 always have 40.", "Very narrow ones have fewer. A terminal that came in over SSH has its own size."]),
     ("grow", &["A card from the image has one small partition. grow makes one of the whole card behind it and copies all files there.", "They are compared before the new one counts: if the power goes, all files are still there.", "It asks first, and restarts for it. A fresh card does it by itself."]),
     ("telnet", &["telnet bbs.example 6400: a terminal for BBS systems, 80x25 with the letters of a PC; -t petscii: a C64 with 40 columns.", "F9, Back on a remote: files (ZMODEM, YMODEM, XMODEM, Punter) and hang up. Enter ~ . hangs up at once.", "A file that is sent with ZMODEM comes by itself, into the folder one was in."]),
     ("ssh", &["ssh user@name: a terminal there; with a command only what it says, also through pipes. F9 and Enter ~ . as in telnet.", "ssh key shows the key of this device, for authorized_keys there. ssh hosts [forget name]: computers that are known.", "ssh pair lets a PC in here, ssh forget 1 never again, ssh off nobody."]),
@@ -105,7 +107,7 @@ pub const GROUPS: &[(&str, &[&str])] = &[
     ("files", &["ls", "cd", "pwd", "cat", "edit", "vi", "cp", "mv", "rm", "mkdir", "mkdisk", "find", "du", "df", "usb", "eject", "grow"]),
     ("games", &["run", "freeze", "go", "stop", "open", "reset", "disk", "option", "apps"]),
     ("network", &["ssh", "telnet", "dial", "receive", "ping", "traceroute", "nslookup", "dig", "nc"]),
-    ("device", &["set", "date", "zone", "intro", "about", "history", "clear", "help"]),
+    ("device", &["set", "columns", "date", "zone", "intro", "about", "history", "clear", "help"]),
     ("texts", &["echo", "grep", "head", "tail", "from", "sort", "uniq", "cut", "tr", "wc", "tee", "hex", "printf", "seq", "basename", "dirname"]),
     ("scripts", &["script", "values", "if", "for", "while", "case", "fn"]),
 ];
@@ -131,6 +133,7 @@ const FOREIGN: &[(&str, &str)] = &[
     ("host", "nslookup"),
     ("netcat", "nc"),
     ("settings config", "set"),
+    ("mode stty width", "columns"),
     ("time", "date"),
     ("timezone", "zone"),
     ("cls", "clear"),
@@ -364,6 +367,11 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         "wc" => {
             let options = args.options("lwc")?;
             Ok(Fixed::row(streams::count(read_from(ctx, &args, input).await?, &options).await?))
+        }
+        "columns" => {
+            args.options("")?;
+            args.at_most(1)?;
+            columns(ctx, args).await
         }
         "echo" if args.words.first().is_some_and(|w| w.text == "-n" && !w.quoted) => Ok(tools::raw(args.texts()[1..].join(" "))),
         "echo" => {
@@ -1309,6 +1317,32 @@ async fn setting(ctx: &Ctx, name: &'static str, words: &[Word]) -> Res<Input> {
     })?;
     ctx.now(move |w| w.set(name, value)).await.map_err(|f| format!("{name}: {f}"))?;
     Ok(none())
+}
+
+/// The size of the letters by what comes of it. Whether 80 fit is up to the picture, so it tells how many there are.
+async fn columns(ctx: &Ctx, args: Args) -> Res<Input> {
+    const LETTERS: &str = "letters";
+    let now = ctx.now(|w| w.setting(LETTERS)).await.ok_or("columns: can't be set now")?;
+    let large = match args.words.first().map(|w| w.text.as_str()) {
+        None => now.value == 2,
+        Some(n @ ("40" | "80")) => {
+            let value = if n == "40" { 2 } else { 1 };
+            ctx.now(move |w| w.set(LETTERS, value)).await.map_err(|f| format!("columns: {f}"))?;
+            // The screen takes them in the next turn.
+            for _ in 0..3 {
+                pause().await;
+            }
+            value == 2
+        }
+        Some(_) => return Err(format!("columns: 40 or 80. {}", args.usage())),
+    };
+    let there = ctx.port.borrow().screen;
+    Ok(match (large, there) {
+        (false, ..80) => say(format!("{there}: this picture has no room for 80")),
+        (true, ..40) => say(format!("{there}: this picture has no room for 40")),
+        _ if args.words.is_empty() => say(format!("{there}")),
+        _ => none(),
+    })
 }
 
 async fn set(ctx: &Ctx, mut args: Args) -> Res<Input> {

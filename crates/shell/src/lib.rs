@@ -307,6 +307,11 @@ impl Shell {
         self.port.borrow_mut().terminal = size;
     }
 
+    /// Letters in a line of the device's own screen; the `columns` of `turn` are fewer if a terminal is smaller.
+    pub fn set_screen(&mut self, columns: usize) {
+        self.port.borrow_mut().screen = columns;
+    }
+
     /// Runs a line for somebody elsewhere, after those that wait. `hear` tells what it says; one at a time. False: not now.
     pub fn exec(&mut self, line: &str) -> bool {
         let elsewhere = |w: &Waiting| w.elsewhere;

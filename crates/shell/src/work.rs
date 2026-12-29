@@ -61,6 +61,8 @@ pub struct Port {
     pub asleep: bool,
     /// Letters in a line and lines of the terminal that shows the shell, too, if somebody has come in from elsewhere.
     pub terminal: Option<(usize, usize)>,
+    /// Letters in a line of the device's own screen.
+    pub screen: usize,
     /// The command that started one still comes to its end.
     pub leaving: bool,
     /// The last line goes on with the next words.
