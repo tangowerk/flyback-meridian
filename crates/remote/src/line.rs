@@ -18,6 +18,8 @@ pub enum Wants {
     Command(String),
     /// `sftp`, also `scp`.
     Files,
+    /// Screen and keys, for a program.
+    Control,
 }
 
 pub struct Line {
@@ -174,12 +176,12 @@ impl Line {
                     }
                 }
                 ServEvent::SessionSubsystem(r) => {
-                    if self.opened.is_some() && r.command()? == "sftp" {
-                        r.succeed()?;
-                        wants = Some(Wants::Files);
-                    } else {
-                        r.fail()?;
-                    }
+                    wants = match r.command()? {
+                        "sftp" => Some(Wants::Files),
+                        luneo_beam_control::NAME => Some(Wants::Control),
+                        _ => None,
+                    }.filter(|_| self.opened.is_some());
+                    if wants.is_some() { r.succeed()? } else { r.fail()? }
                 }
                 ServEvent::SessionEnv(r) => r.fail()?,
                 ServEvent::Disconnected(_) => (),

@@ -7,6 +7,7 @@
 extern crate alloc;
 
 mod caller;
+mod control;
 mod files;
 mod keys;
 mod line;
@@ -24,6 +25,8 @@ use terminal::Decoder;
 use view::View;
 
 pub use caller::{Caller, State};
+pub use control::{Control, Stage};
+pub use luneo_beam_control::{Hands, Scene, Step};
 pub use keys::print;
 pub use store::{FOLDER, SECRETS};
 
@@ -75,6 +78,8 @@ pub struct Remote {
     /// The connection that waits for a person's yes.
     asking: Option<usize>,
     files: [Option<Files>; LINES],
+    /// The connection that has screen and keys: one at a time.
+    control: Option<(usize, Control)>,
     /// The one that asks the world: the others wait for its answer.
     asks: usize,
     /// Closed from here, and the network isn't done with it.
@@ -98,7 +103,18 @@ impl Remote {
 
     /// Whether somebody works here right now.
     pub fn is_here(&self) -> bool {
-        self.terminal.is_some() || self.command.is_some() || self.lines.iter().flatten().any(|l| l.who().is_some() && !matches!(l.wants, Wants::Nothing))
+        self.control.is_some() || self.is_apart()
+    }
+
+    /// Whether somebody works here who doesn't need the screen.
+    fn is_apart(&self) -> bool {
+        self.terminal.is_some() || self.command.is_some() || self.lines.iter().flatten().any(|l| l.who().is_some() && !matches!(l.wants, Wants::Nothing | Wants::Control))
+    }
+
+    /// Who sees the screen and has the keys from elsewhere.
+    pub fn controls(&self) -> Option<&str> {
+        let (i, _) = self.control.as_ref()?;
+        self.lines[*i].as_ref()?.who().map(|w| &w.name[..])
     }
 
     /// Whether somebody did something since the last time.
@@ -184,7 +200,7 @@ impl Remote {
             });
             door.here = here;
         }
-        shell.set_apart(self.is_here());
+        shell.set_apart(self.is_apart());
     }
 
     /// The files of those who want them, once in every turn. `world` is one of its own again, and guards what nobody may change.
@@ -212,6 +228,45 @@ impl Remote {
             Ok(None) if line.heard_all && !files.is_asking() => line.end(0),
             Ok(None) => (),
             Err(()) => line.end(1),
+        }
+    }
+
+    /// Screen and keys for a program on a PC, once in every turn. `world` is one of its own again.
+    pub fn control(&mut self, world: &mut dyn World, stage: &mut dyn Stage, clock: &dyn Fn() -> u64) {
+        let may = |line: &Line, leaving: bool, door: &Door| line.wants == Wants::Control && !line.is_ending() && !leaving && line.who().is_some_and(|w| door.finds(&w.key).is_some());
+        let door = world.door();
+        if self.control.as_ref().is_some_and(|(i, _)| !self.lines[*i].as_ref().is_some_and(|l| may(l, self.leaving[*i], door))) {
+            self.log.push("control: over".to_string());
+            stage.release();
+            self.control = None;
+        }
+        for (i, line) in self.lines.iter_mut().enumerate() {
+            let Some(line) = line.as_mut().filter(|l| may(l, self.leaving[i], door)) else { continue };
+            let (has, _) = self.control.get_or_insert_with(|| {
+                self.log.push(format!("control: {} is here", line.who().map_or("", |w| &w.name)));
+                (i, Control::default())
+            });
+            if *has != i {
+                line.complain(b"Another program controls this device.\n");
+                line.end(1);
+            }
+        }
+        let Some((i, control)) = &mut self.control else { return };
+        let Some(line) = &mut self.lines[*i] else { return };
+        if control.wants_more() {
+            control.feed(&core::mem::take(&mut line.input));
+        }
+        if control.turn(world, stage, clock).is_err() {
+            line.complain(b"That makes no sense here: is beam-mcp as old as this device?\n");
+            line.end(1);
+            return;
+        }
+        self.used |= core::mem::take(&mut control.used);
+        if line.is_quiet() {
+            line.say(&control.say());
+        }
+        if line.heard_all && line.is_quiet() && control.is_idle() {
+            line.end(0);
         }
     }
 

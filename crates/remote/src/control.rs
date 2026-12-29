@@ -1,0 +1,311 @@
+//! Beam's side of the subsystem `control`: a program on a PC sees the screen, presses keys and moves the mouse, as a person here would. Whoever
+//! is at the TV set goes first. Every turn does a small piece: a picture is packed over many of them.
+
+use alloc::{string::{String, ToString}, sync::Arc, vec::Vec};
+use core::task::Poll;
+use luneo_beam_control::{Answer, Ask, Game, LONGEST, Look, MOST_MS, Packer, Scene, State, Step, Tiles, different, take};
+use luneo_beam_home::{Fault, Picture, World};
+
+/// Longest piece of work in one turn: the sound of a game waits for nobody.
+const TURN_US: u64 = 400;
+/// How often a picture is looked at for a change.
+const LOOK_US: u64 = 40_000;
+/// The start screen needs a moment to make room for the shell, which hears no keys before.
+const WAKE_US: u64 = 30_000;
+const WAKE_TURNS: u32 = 3;
+/// In one turn: the keys of more would not fit where they wait.
+const STEPS: usize = 8;
+/// Whoever is silent for so long holds nothing any more.
+const FORGOTTEN_US: u64 = 60_000_000;
+/// A page that is drawn all the time is taken as it is after so many tries.
+const TRIES: u32 = 4;
+/// Handed over to the connection at once.
+const PIECE: usize = 16 << 10;
+
+/// Screen and keys of this device.
+pub trait Stage {
+    fn scene(&self) -> Scene;
+    /// The menu is open.
+    fn menu(&self) -> bool;
+    /// The shell's keyboard is a US one.
+    fn us(&self) -> bool;
+    /// Of the page on the screen, in pixels.
+    fn size(&self) -> (usize, usize);
+    /// Its number: another one as soon as something else is shown.
+    fn page(&self) -> usize;
+    /// A line of it with all that is over it, 0xRRGGBB.
+    fn line(&mut self, y: usize, out: &mut [u32]);
+    /// Does it at once; `Rest` is nothing here.
+    fn act(&mut self, step: Step);
+    /// Whether something is held from afar.
+    fn holds(&self) -> bool;
+    fn release(&mut self);
+    /// So many microseconds the people here have the keys for themselves.
+    fn paused(&self) -> Option<u64>;
+}
+
+/// A picture that is being looked at.
+struct Shot {
+    /// The game's own; else the page of this number.
+    game: Option<Arc<Picture>>,
+    page: usize,
+    size: (usize, usize),
+    y: usize,
+    look: Look,
+    packer: Option<Packer>,
+    tries: u32,
+}
+
+impl Shot {
+    fn new(packs: bool, tries: u32, world: &dyn World, stage: &dyn Stage) -> Self {
+        let game = world.guest_picture().filter(|p| stage.scene() == Scene::Game && !stage.menu() && p.pixels.len() == p.width * p.height);
+        let size = game.as_ref().map_or(stage.size(), |p| (p.width, p.height));
+        Self { game, page: stage.page(), size, y: 0, look: Look::new(size), packer: packs.then(Packer::default), tries }
+    }
+
+    /// True: it is done.
+    fn turn(&mut self, world: &dyn World, stage: &mut dyn Stage, end: u64, clock: &dyn Fn() -> u64) -> bool {
+        let stale = self.game.is_none() && (stage.page() != self.page && self.tries < TRIES || stage.size() != self.size);
+        if stale {
+            *self = Self::new(self.packer.is_some(), self.tries + 1, world, stage);
+        }
+        let (width, height) = self.size;
+        let mut line = Vec::new();
+        while self.y < height {
+            let pixels = match &self.game {
+                Some(p) => &p.pixels[self.y * width..][..width],
+                None => {
+                    line.resize(width, 0);
+                    stage.line(self.y, &mut line);
+                    &line
+                }
+            };
+            match &mut self.packer {
+                Some(packer) => packer.line(pixels),
+                None => self.look.line(self.y, pixels),
+            }
+            self.y += 1;
+            if clock() >= end {
+                break;
+            }
+        }
+        self.y >= height
+    }
+}
+
+struct Watch {
+    still: Option<u64>,
+    end: u64,
+    spare: usize,
+    begun: u64,
+    /// What later ones are compared with, and since when it is there.
+    first: Option<(Tiles, u64)>,
+    /// The one that is being looked at, and when that began.
+    shot: Option<(Shot, u64)>,
+}
+
+enum Job {
+    Picture(Shot),
+    Act { steps: Vec<Step>, done: usize, due: u64, turns: u32 },
+    Wait(Watch),
+    Bring(u32),
+}
+
+#[derive(Default)]
+pub struct Control {
+    input: Vec<u8>,
+    job: Option<Job>,
+    out: Vec<u8>,
+    /// When it asked last.
+    heard: u64,
+    holds: bool,
+    /// What it held was let go, and it doesn't know.
+    lost: bool,
+    /// It wants to press something: the shell has to be there.
+    pub used: bool,
+}
+
+fn ms(us: u64) -> u32 {
+    us.div_ceil(1000) as u32
+}
+
+impl Control {
+    pub fn wants_more(&self) -> bool {
+        self.input.len() < LONGEST && self.job.is_none()
+    }
+
+    pub fn feed(&mut self, bytes: &[u8]) {
+        self.input.extend(bytes);
+    }
+
+    /// Nothing is on its way in either direction.
+    pub fn is_idle(&self) -> bool {
+        self.job.is_none() && self.out.is_empty()
+    }
+
+    /// The next piece of an answer.
+    pub fn say(&mut self) -> Vec<u8> {
+        let rest = self.out.split_off(self.out.len().min(PIECE));
+        core::mem::replace(&mut self.out, rest)
+    }
+
+    /// Goes on for a short time; `Err`: it said something that makes no sense.
+    pub fn turn(&mut self, world: &mut dyn World, stage: &mut dyn Stage, clock: &dyn Fn() -> u64) -> Result<(), ()> {
+        let now = clock();
+        if self.holds && !stage.holds() {
+            (self.holds, self.lost) = (false, true);
+        }
+        if self.job.is_none() && self.out.is_empty() {
+            match take(&mut self.input, LONGEST)? {
+                Some(message) => {
+                    self.heard = now;
+                    let ask = Ask::read(&message).ok_or(())?;
+                    if let Some(answer) = self.begin(ask, world, stage, now) {
+                        self.out = answer.write();
+                    }
+                }
+                None if self.holds && now > self.heard + FORGOTTEN_US => stage.release(),
+                None => {}
+            }
+        }
+        let Some(job) = &mut self.job else { return Ok(()) };
+        let answer = match job {
+            Job::Picture(shot) => shot.turn(world, stage, now + TURN_US, clock).then(|| {
+                let (width, height) = shot.size;
+                Answer::Picture(width as u16, height as u16, shot.packer.take().map_or(Vec::new(), Packer::done))
+            }),
+            Job::Act { steps, done, due, turns } => {
+                *turns += 1;
+                act(steps, done, due, *turns, world, stage, now)
+            }
+            Job::Wait(watch) => watch.turn(world, stage, now, clock),
+            Job::Bring(id) => match world.bring(*id) {
+                Poll::Pending => None,
+                Poll::Ready(result) => Some(done(result)),
+            },
+        };
+        if let Some(answer) = answer {
+            if let Job::Act { .. } = job {
+                self.holds = stage.holds();
+            }
+            self.heard = now;
+            (self.job, self.out) = (None, answer.write());
+        }
+        Ok(())
+    }
+
+    /// The answer, if there is one at once.
+    fn begin(&mut self, ask: Ask, world: &mut dyn World, stage: &mut dyn Stage, now: u64) -> Option<Answer> {
+        if matches!(ask, Ask::Act(_) | Ask::Bring(_) | Ask::Insert(_)) {
+            if let Some(answer) = refused(0, world, stage) {
+                self.lost = false;
+                return Some(answer);
+            }
+            if core::mem::take(&mut self.lost) {
+                return Some(Answer::Paused(0, 0));
+            }
+        }
+        self.job = Some(match ask {
+            Ask::State => return Some(Answer::State(state(world, stage))),
+            Ask::Picture => Job::Picture(Shot::new(true, 0, world, stage)),
+            Ask::Act(steps) => {
+                let rests: u32 = steps.iter().map(|s| if let Step::Rest(ms) = s { *ms as u32 } else { 0 }).sum();
+                if rests > MOST_MS {
+                    return Some(Answer::No("that takes longer than a minute".to_string()));
+                }
+                self.used = true;
+                Job::Act { steps, done: 0, due: now + WAKE_US, turns: 0 }
+            }
+            Ask::Wait { still, most, spare } => Job::Wait(Watch { still: still.map(|ms| ms as u64 * 1000), end: now + most.min(MOST_MS) as u64 * 1000, spare: spare.into(), begun: now, first: None, shot: None }),
+            Ask::Bring(0) => return Some(done(world.freeze())),
+            Ask::Bring(id) => Job::Bring(id),
+            Ask::Insert(disk) => return Some(done(world.insert_disk(disk.into()))),
+        });
+        None
+    }
+}
+
+fn done(result: Result<(), Fault>) -> Answer {
+    match result {
+        Ok(()) => Answer::Done,
+        Err(why) => Answer::No(why.to_string()),
+    }
+}
+
+/// Why nobody from afar may press anything now.
+fn refused(done: usize, world: &mut dyn World, stage: &mut dyn Stage) -> Option<Answer> {
+    if world.door().asks.is_some() {
+        stage.release();
+        return Some(Answer::No("the TV set asks whether another PC may come in: only a person there can answer".to_string()));
+    }
+    stage.paused().map(|us| Answer::Paused(ms(us), done as u16))
+}
+
+fn act(steps: &[Step], done: &mut usize, due: &mut u64, turns: u32, world: &mut dyn World, stage: &mut dyn Stage, now: u64) -> Option<Answer> {
+    if let Some(answer) = refused(*done, world, stage) {
+        return Some(answer);
+    }
+    if turns <= WAKE_TURNS {
+        return None;
+    }
+    for _ in 0..STEPS {
+        if now < *due {
+            return None;
+        }
+        let Some(step) = steps.get(*done) else { return Some(Answer::Done) };
+        match step {
+            // From now on, however late it is: a game has to see what comes between two of them.
+            Step::Rest(ms) => *due = now + *ms as u64 * 1000,
+            step => stage.act(*step),
+        }
+        *done += 1;
+    }
+    None
+}
+
+impl Watch {
+    fn turn(&mut self, world: &dyn World, stage: &mut dyn Stage, now: u64, clock: &dyn Fn() -> u64) -> Option<Answer> {
+        let next = self.shot.as_ref().map_or(0, |(_, begun)| begun + LOOK_US);
+        let over = |happened| Some(Answer::Waited(happened, ms(now - self.begun)));
+        // One that is done stays, for its time.
+        let is_done = self.shot.as_ref().is_none_or(|(shot, _)| shot.y >= shot.size.1);
+        if is_done {
+            if now >= self.end {
+                return over(false);
+            }
+            if now < next {
+                return None;
+            }
+            self.shot = Some((Shot::new(false, 0, world, stage), now));
+        }
+        let (shot, begun) = self.shot.as_mut()?;
+        if !shot.turn(world, stage, now + TURN_US, clock) {
+            return None;
+        }
+        let tiles = core::mem::replace(&mut shot.look, Look::new((0, 0))).done();
+        let Some((first, since)) = &mut self.first else {
+            self.first = Some((tiles, *begun));
+            return None;
+        };
+        let changed = different(first, &tiles) > self.spare;
+        match self.still {
+            None => changed.then(|| over(true))?,
+            Some(still) => {
+                if changed {
+                    (*first, *since) = (tiles, *begun);
+                }
+                (*begun >= *since + still).then(|| over(true))?
+            }
+        }
+    }
+}
+
+fn state(world: &mut dyn World, stage: &dyn Stage) -> State {
+    let small = |n: usize| n.min(255) as u8;
+    let guest = world.guest();
+    let games = world.opened().into_iter().map(|o| Game { id: o.id, title: o.title, folder: o.folder, front: o.front, whole: o.whole });
+    State {
+        scene: stage.scene(), menu: stage.menu(), us: stage.us(), paused: stage.paused().map_or(0, ms), frozen: guest.as_ref().is_some_and(|g| g.frozen),
+        disks: world.disks().map_or((0, 0), |(inside, count)| (small(inside), small(count))), games: games.collect(), system: guest.map_or(String::new(), |g| g.folder),
+    }
+}
