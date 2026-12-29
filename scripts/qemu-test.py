@@ -682,7 +682,10 @@ def games(big, qmp_path, wait, port):
             if title.endswith(want) and "Reading" not in foot[2]:
                 print("--- games\n" + "\n".join([title, *rows, *foot]))
                 return title, rows, foot
-            assert time.monotonic() < end, f"no {want}: {title!r} {rows} {foot}"
+            if time.monotonic() > end:
+                # Seen once, not understood: does the kernel have the right page, and only the screen an old one? Its points get into the log.
+                press("p", "@1")
+                raise AssertionError(f"no {want}: {title!r} {rows} {foot}")
             time.sleep(0.1)
 
     count = GAMES + 2
@@ -755,7 +758,7 @@ def play(qmp_path, wait, port):
 
     border = lambda size, data: data[(10 * 384 + 10) * 3:][:3] if size == b"384 272" else None
     press("m0")
-    assert wait("2 games and 3 ROMs read in"), "list not read"
+    assert wait("3 games and 4 ROMs read in"), "list not read"
     press("Po")
     assert wait("game in 384x272"), "no game"
     # The border is white, with the fire button black: right control on the keyboard.
@@ -770,7 +773,12 @@ def play(qmp_path, wait, port):
     assert wait("mode 480p60"), "the mode before isn't back"
     # A disk needs one more ROM.
     press("@0.5", "m0", "@0.2", "D", "o")
-    assert wait("missing: roms/c64/dos1541.rom"), "nothing said"
+    assert wait("missing: roms/c64/dos1541.rom (1541 DOS, 16384 bytes)"), "nothing said"
+    # The Amiga's is there, but another one.
+    press("@0.5", "m0", "@0.2", "Z", "o")
+    assert wait("wrong ROM: roms/amiga/old.rom is Kickstart 1.2, 33.180. Needed: Kickstart 1.3, 262144 bytes, for example as kick13.rom"), "not looked at"
+    time.sleep(1)
+    screenshot(qmp_path, "qemu-play")
 
 
 def test_play():
@@ -778,7 +786,8 @@ def test_play():
     ours = ROOT / "crates/emu-check/c64"
     with tempfile.TemporaryDirectory() as tmp:
         for name, data in {"games/c64/Probe.prg": (ours / "probe.prg").read_bytes(), "games/c64/Disk.d64": bytes(174848), "roms/c64/basic.rom": bytes(8192),
-                           "roms/c64/kernal.rom": (ours / "kernal.bin").read_bytes(), "roms/c64/chargen.rom": bytes(4096)}.items():
+                           "roms/c64/kernal.rom": (ours / "kernal.bin").read_bytes(), "roms/c64/chargen.rom": bytes(4096), "games/amiga/Zoo.adf": bytes(901120),
+                           "roms/amiga/old.rom": bytes.fromhex("11114ef900fc00d20000ffff002100b4") + bytes((256 << 10) - 16)}.items():
             path = pathlib.Path(tmp, name)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
@@ -1114,6 +1123,46 @@ def sshd(folder):
     finally:
         server.terminate()
         server.wait()
+
+
+# Root only in there: accounts of its own over those of this computer, and what else sshd wants to be root's.
+OWN_ACCOUNTS = """for n in passwd shadow group; do mount --bind "$0/$n" /etc/$n || exit; done
+for d in /usr/share/empty.sshd /run/sshd; do [ ! -d $d ] || mount -t tmpfs -o mode=755 none $d || exit; done
+mount -t devpts -o newinstance,ptmxmode=666 none /dev/pts && mount --bind /dev/pts/ptmx /dev/ptmx || exit
+exec "$@\""""
+
+
+@contextlib.contextmanager
+def password_sshd():
+    """Another one, that lets `guest` in with a password: its port and the password. None if a namespace of one's own isn't allowed here. Nothing on this computer changes."""
+    alone = ["unshare", "--user", "--map-root-user", "--map-auto", "--mount", "sh", "-c", OWN_ACCOUNTS]
+    program, password = shutil.which("sshd", path="/usr/sbin:/usr/bin"), random.SystemRandom().randbytes(6).hex()
+    with tempfile.TemporaryDirectory() as folder:
+        at = lambda name: pathlib.Path(folder, name)
+        at("passwd").write_text("root:x:0:0::/:/bin/sh\nsshd:x:22:22::/:/bin/false\nguest:x:0:0::/tmp:/bin/sh\n")
+        at("group").write_text("root:x:0:\nsshd:x:22:\ntty:x:5:\n")
+        at("shadow").write_text("")
+        if not program or not shutil.which("unshare") or subprocess.run([*alone, folder, "true"], stderr=subprocess.DEVNULL).returncode:
+            print("no sshd with accounts of its own here: passwords aren't tested")
+            yield None
+            return
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", at("host")], check=True)
+        secret = subprocess.run(["openssl", "passwd", "-6", "-stdin"], input=password, check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
+        at("shadow").write_text(f"guest:{secret}:20000::::::\n")
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        at("config").write_text(f"ListenAddress 127.0.0.1:{port}\nHostKey {folder}/host\nStrictModes no\nUsePAM no\nPidFile none\nPermitRootLogin yes\nPasswordAuthentication yes\nKbdInteractiveAuthentication no\n")
+        server = subprocess.Popen([*alone, folder, program, "-D", "-e", "-f", at("config")], stderr=open(at("log"), "w"))
+        try:
+            end = time.monotonic() + 5
+            while "listening" not in at("log").read_text():
+                assert time.monotonic() < end and server.poll() is None, at("log").read_text()
+                time.sleep(0.05)
+            yield port, password
+        finally:
+            server.terminate()
+            server.wait()
 
 
 def net_ssh(again, folder, server, qmp_path, wait, port):
@@ -1878,7 +1927,7 @@ CALL_CARD = ROOT / "target/test-call-card.img"
 CALL_FILE = bytes(random.Random(1).randbytes(60_000))
 
 
-def call(folder, server, qmp_path, wait, port):
+def call(folder, server, guest, qmp_path, wait, port):
     """`telnet` and `ssh` as somebody at the keyboard uses them; this computer is the other side."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     press = functools.partial(keys.press, "127.0.0.1", port=port)
@@ -1910,6 +1959,9 @@ def call(folder, server, qmp_path, wait, port):
         time.sleep(1)
         press(*typed("aB"), ENTER)
         assert heard(there, b"\r") == b"\x41\xc2\r"
+        # F1 is the BBS's, not the menu's; F10 means nothing to a C64, and doesn't let pictures in.
+        press("=3a", "=43", ENTER)
+        assert heard(there, b"\r") == b"\x85\r"
         assert wait("shell: the C64's own letters are here"), "not the letters of the card"
         time.sleep(0.5)
         screenshot(qmp_path, "qemu-call-petscii")
@@ -1924,6 +1976,15 @@ def call(folder, server, qmp_path, wait, port):
     press(*typed("clear"), ENTER, *typed("dial add 'Somebody else' ssh me@far.example; dial"), ENTER)
     time.sleep(1.5)
     screenshot(qmp_path, "qemu-call-dial")
+    # The last row of the menu shows the list, too: its first entry has the focus, and OK calls it.
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        s.settimeout(20)
+        press(*typed(f"dial remove the hub; dial remove somebody else; dial add Another telnet 10.0.2.2 {s.getsockname()[1]}; clear"), ENTER, "@2")
+        press("m", "@0.3", "u", "o", "@2")
+        screenshot(qmp_path, "qemu-call-menu")
+        press(ENTER)
+        s.accept()[0].close()
+        time.sleep(1.5)
     if shutil.which("lrzsz-sz") or shutil.which("lsz"):
         sz, rz = (shutil.which(f"lrzsz-{n}") or shutil.which(f"l{n}") for n in ("sz", "rz"))
         pathlib.Path(folder, "there.bin").write_bytes(CALL_FILE)
@@ -1970,6 +2031,17 @@ def call(folder, server, qmp_path, wait, port):
         while some := there.recv(4096):
             said += some
     assert said == b"".join(b"%d\n" % i for i in range(1, 5001)), (len(said), said[-40:])
+    if not guest:
+        return
+    # With a password, a wrong one first.
+    press(*typed(f"clear; ssh -p {guest[0]} guest@10.0.2.2"), ENTER, "@4", ENTER, "@3", *typed("wrong"), ENTER, "@4")
+    screenshot(qmp_path, "qemu-call-password")
+    press(*typed(guest[1]), ENTER, "@3", *typed(f"echo $USER > {folder}/guest; exit"), ENTER)
+    end = time.monotonic() + 10
+    while not (said := pathlib.Path(folder, "guest")).exists() or not said.read_text():
+        assert time.monotonic() < end, "not in with a password"
+        time.sleep(0.1)
+    assert said.read_text() == "guest\n", said.read_text()
 
 
 def log_of(folder, words, seconds=20):
@@ -1991,9 +2063,9 @@ def test_call():
         subprocess.run(["mmd", "-i", card, "::roms", "::roms/c64"], check=True)
         subprocess.run(["mcopy", "-i", card, f"{folder}/chargen.rom", "::roms/c64/"], check=True)
         there = sshd(folder) if shutil.which("sshd", path="/usr/sbin:/usr/bin") else contextlib.nullcontext()
-        with there as server:
-            log = run("call", "keys", "ready", functools.partial(call, folder, server), ("-drive", f"if=sd,format=raw,file={CALL_CARD}"))
-        assert "PANIC" not in log and "EXCEPTION" not in log
+        with there as server, password_sshd() as guest:
+            log = run("call", "keys", "ready", functools.partial(call, folder, server, guest), ("-drive", f"if=sd,format=raw,file={CALL_CARD}"))
+        assert "PANIC" not in log and "EXCEPTION" not in log and "receive:" not in log
         check_card(CALL_CARD)
 
 
@@ -2036,7 +2108,32 @@ def pairing(me, other, qmp_path, wait, port):
     assert other.run("ls").returncode == 255
 
 
-def elsewhere(me, other, qmp_path, wait, port):
+def onward(me, guest):
+    """From this computer to the device, and from its shell back to this computer."""
+    terminal = ssh_test.Terminal(me)
+    terminal.until(r"^/$")
+    terminal.type(f"ssh -p {guest[0]} guest@10.0.2.2\r")
+    terminal.until("isn't known yet", 20)
+    terminal.type("\r")
+    terminal.until("Password for guest@10.0.2.2", 20)
+    # The answer to a question, not the end of the connection.
+    terminal.type("\x04exit\r")
+    terminal.until("That wasn't right", 20)
+    terminal.type(guest[1] + "\r")
+    # The other shell's; the line with F9 is below what 24 rows can show.
+    terminal.until(r"[#$] ?$", 20)
+    terminal.type("echo $USER $((6 * 7))\r")
+    terminal.until("^guest 42")
+    terminal.type("exit\r")
+    # That was the other shell: this one goes on.
+    terminal.until(r"^/$")
+    terminal.type("clear; echo back\r")
+    terminal.until(r"^back\n/$")
+    terminal.type("exit\r")
+    assert terminal.ends() == 0
+
+
+def elsewhere(me, other, guest, qmp_path, wait, port):
     """After a restart the PC is still known. It works while a game goes on here, and nobody presses a key."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     for pc in (me, other):
@@ -2046,13 +2143,20 @@ def elsewhere(me, other, qmp_path, wait, port):
     assert other.run("ls").returncode == 255
     text = "".join(f"line {i}\n" for i in range(1, 2001))
     assert me.says("mkdir /home; for i in $(seq 2000); do echo line $i; done > /home/long.txt; cat /home/long.txt") == text
+    if guest:
+        onward(me, guest)
     with tempfile.TemporaryDirectory() as folder:
         ssh_test.copy(me, folder, "/home")
         small = f"{folder}/small"
         for path in ("/config.txt", "/new.txt", "/ssh/host", "/overlays/x"):
             assert me.copy(small, f"me:{path}").returncode != 0, path
         assert me.copy("me:/ssh/host", f"{folder}/key").returncode != 0, "the secret key is copied"
-    me.says("run probe")
+    # A ROM that has only just come is there, although the list of games is read again later.
+    me.says("mv /roms/c64/kernal.rom /home")
+    assert wait("ROMs read in", 2), "the list isn't read again"
+    r = me.run("run probe")
+    assert r.returncode != 0 and b"missing: roms/c64/kernal.rom (KERNAL, 8192 bytes)" in r.stdout + r.stderr, r
+    me.says("mv /home/kernal.rom /roms/c64; run probe")
     assert wait("game in 384x272"), "no game"
     terminal = ssh_test.Terminal(me)
     terminal.until(r"^/$")
@@ -2079,10 +2183,10 @@ def elsewhere(me, other, qmp_path, wait, port):
 def test_ssh():
     fill_states(SSH_CARD)
     extra = ("-drive", f"if=sd,format=raw,file={SSH_CARD}")
-    with tempfile.TemporaryDirectory() as folder:
+    with tempfile.TemporaryDirectory() as folder, password_sshd() as guest:
         me, other = ssh_test.Pc(folder, "me", 0), ssh_test.Pc(folder, "other", 0)
-        for name, does in (("ssh pair", pairing), ("ssh", elsewhere)):
-            log = run(name, "keys", "ready", functools.partial(does, me, other), extra)
+        for name, does in (("ssh pair", functools.partial(pairing, me, other)), ("ssh", functools.partial(elsewhere, me, other, guest))):
+            log = run(name, "keys", "ready", does, extra)
             assert "PANIC" not in log and "EXCEPTION" not in log, name
             check_card(SSH_CARD)
 

@@ -64,9 +64,10 @@ fn letters() -> Vec<u8> {
 /// Our free ROMs under the names of the real ones.
 pub fn roms() -> Roms {
     let mut roms = Roms::default();
-    for (name, data) in [("basic.rom", &[0; 0x2000][..]), ("kernal.rom", KERNAL), ("chargen.rom", &letters()), ("dos1541.rom", DOS), ("kick13.rom", &amiga::rom())] {
+    for (name, data) in [("basic.rom", &[0; 0x2000][..]), ("kernal.rom", KERNAL), ("chargen.rom", &letters()), ("dos1541.rom", DOS)] {
         assert!(roms.add(name, data), "{name}");
     }
+    roms.put(&System::Amiga.roms()[0], &amiga::rom());
     roms
 }
 

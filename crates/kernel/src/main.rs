@@ -33,6 +33,7 @@ mod play;
 mod post;
 mod restart;
 mod rng;
+mod roms;
 mod scart;
 mod sd;
 mod ssh;

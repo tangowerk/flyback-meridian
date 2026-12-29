@@ -29,6 +29,8 @@ struct Live {
     origin: Option<(u32, Place)>,
     /// The last part says how far the command is.
     status: bool,
+    /// Its command emptied the screen: without anything after that nothing stays of it.
+    cleared: bool,
 }
 
 const MOST_BLOCKS: usize = 100;
@@ -100,7 +102,7 @@ impl Answers {
     fn push(&mut self, block: Block, origin: Option<(u32, Place)>) -> u32 {
         self.next_id += 1;
         let means = vec![Means::Nothing; block.parts.len()];
-        self.live.push(Live { id: self.next_id, means, origin, status: false });
+        self.live.push(Live { id: self.next_id, means, origin, status: false, cleared: false });
         self.change().blocks.push(block);
         self.next_id
     }
@@ -197,7 +199,15 @@ impl Answers {
                     self.live[i].status = true;
                 }
             }
-            Out::Clear => self.clear(None),
+            Out::Clear => {
+                self.clear(Some(id));
+                if let Some(i) = self.index(id) {
+                    let live = &mut self.live[i];
+                    (live.status, live.cleared) = (false, true);
+                    live.means.clear();
+                    self.change().blocks[i].parts.clear();
+                }
+            }
             Out::Started { title, path, old } => {
                 self.still(old, STAYS);
                 let path = path.or_else(|| self.path_of(&title));
@@ -265,6 +275,11 @@ impl Answers {
         self.drop_status(i);
         self.drop_question();
         self.change().blocks[i].busy = false;
+        if self.live[i].cleared && self.transcript.blocks[i].parts.is_empty() {
+            self.live.remove(i);
+            self.change().blocks.remove(i);
+            return self.set_focus(None);
+        }
         let first = self.places().into_iter().find(|p| p.block == i);
         let slider = matches!(self.transcript.blocks[i].parts[..], [Part::Slider { .. }]);
         // Not if somebody went elsewhere in between.

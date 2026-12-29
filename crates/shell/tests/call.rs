@@ -3,7 +3,7 @@ mod common;
 
 use common::{Desk, Fake, flat};
 use luneo_beam_home::{Ask, Cells, Fault, Host, Ipv4Addr, Kind, Letters, LineId, Link, Net, News, Part, Reply, SocketAddrV4, Stage, Way};
-use luneo_beam_shell::Button;
+use luneo_beam_shell::{Button, Key};
 use luneo_beam_tty::transfer::{File, News as Told, Protocol, Transfer};
 use std::{cell::RefCell, collections::VecDeque, rc::Rc, sync::Arc};
 
@@ -467,6 +467,20 @@ fn a_list_to_dial() {
     }
     turns(&mut d, 100);
     assert_eq!((net.0.borrow().way.clone(), screen(&d).letters), (Some(Way::Tcp(SocketAddrV4::new(*TO.ip(), 6400))), Letters::Petscii), "{}", d.last());
+    d.shell.text("~.");
+    is_over(&mut d, &net);
+    // From the menu: ready for OK, unless a line is being typed, which stays. What has the keys keeps them.
+    for (typed, focus) in [("", Some("The Hub")), ("ec", None)] {
+        d.shell.text(typed);
+        assert!(d.shell.run("dial"));
+        d.settle();
+        assert_eq!((d.focus().as_deref(), d.shell.transcript().typing.as_str()), (focus, typed), "{}", d.last());
+        d.shell.press_key(Key::Escape, false, false, false);
+    }
+    d.shell.press_key(Key::Ctrl('c'), false, true, false);
+    d.shell.text("dial the p\n");
+    turns(&mut d, 100);
+    assert!(d.shell.is_calling() && !d.shell.run("dial"));
     d.shell.text("~.");
     is_over(&mut d, &net);
     // By the beginning of its name; what somebody wrote into the list is only run if it is a call.

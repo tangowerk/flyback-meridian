@@ -350,6 +350,13 @@ def terminal(me):
     b.until("50|100")
     b.type("\x03")
     b.until("stopped")
+    # What a command asks for isn't meant for the connection.
+    b.type("clear\r")
+    b.until(r"\A/\Z")
+    b.type("read x; echo got $x\r")
+    time.sleep(0.5)
+    b.type("\x04exit\r")
+    b.until(r"^got exit\n/$")
     b.type("exit\r")
     assert b.ends() == 0 and b.raw.count(b"\x1b[?1049l") == 1
     c = Terminal(me)

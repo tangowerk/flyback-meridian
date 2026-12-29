@@ -15,6 +15,10 @@ const IDLE_US: u64 = 60_000_000;
 const NOTE_US: u64 = 2_500_000;
 const STATUS_US: u64 = 5_000_000;
 const MESSAGE_US: u64 = 5_000_000;
+/// More for every letter that is one more than fits in a line of 40.
+const LETTER_US: u64 = 60_000;
+/// Letters: three files that are missing, each with its size.
+const MESSAGE: usize = 200;
 /// Held keys: the first repeat, then the others.
 const REPEAT_US: (u64, u64) = (400_000, 80_000);
 /// After the last change, so that not every step is written to the card.
@@ -56,6 +60,8 @@ pub enum Action {
     EndGame,
     /// Freezes the game.
     ToShell,
+    /// The shell shows the list of those one can call.
+    Dial,
     /// The first player's joystick into the other port.
     SwapPorts,
     /// This one of the game's disks into this drive, both from 0; `None`: none.
@@ -152,7 +158,8 @@ enum Note {
     /// Not further in this direction.
     Limit,
     Scene(u8),
-    Message(Text<44>),
+    /// What `message` says.
+    Message,
 }
 
 #[derive(Clone, Copy)]
@@ -167,10 +174,11 @@ enum Entry {
     Details,
     System,
     Effects,
+    Dial,
 }
 
-/// The digits are the places in the list, from 0.
-const MAIN: [(Entry, &str); 10] = [
+/// The digits are the places in the list, from 0; the last one has none, but is one step up from the first.
+const MAIN: [(Entry, &str); 11] = [
     (Entry::Games, "Games"),
     (Entry::Mode, "Mode"),
     (Entry::Position, "Geometry"),
@@ -181,6 +189,7 @@ const MAIN: [(Entry, &str); 10] = [
     (Entry::Details, "Diagnostics"),
     (Entry::System, "System"),
     (Entry::Effects, "Effects"),
+    (Entry::Dial, "Call a BBS"),
 ];
 /// The last two only if there is something to choose.
 const GAME: [&str; 11] = ["Continue", "Save state", "Load state", "Joystick", "Reset", "End game", "Other game", "Main menu", "To the shell", "Disk", "Settings"];
@@ -207,6 +216,7 @@ pub struct Menu {
     tone: Option<Tone>,
     note: Option<(Note, u64)>,
     pub sign: Option<Sign>,
+    message: Text<MESSAGE>,
     held: Option<(Button, u64)>,
     last_key: u64,
     /// When the settings changed, while they aren't saved.
@@ -256,7 +266,7 @@ fn modes(facts: &Facts) -> impl Iterator<Item = (&'static str, Mode)> + use<> {
 impl Menu {
     pub fn new(settings: Settings) -> Self {
         Self {
-            settings, muted: false, page: Page::Closed, row: 0, main_row: 0, games: List::default(), repeated: false, image: 0, tone: None, note: None, sign: None, held: None,
+            settings, muted: false, page: Page::Closed, row: 0, main_row: 0, games: List::default(), repeated: false, image: 0, tone: None, note: None, message: Text::new(), sign: None, held: None,
             last_key: 0, changed: None, lag: Lag::default(), told: None, shaped: 0, scene: (0, 0), told_sender: false,
         }
     }
@@ -327,12 +337,14 @@ impl Menu {
         self.note = Some((Note::Failed, now + NOTE_US));
     }
 
-    /// Says something for a moment, in up to 44 letters.
+    /// Says something for a moment, in as many lines as it takes.
     pub fn tell(&mut self, message: core::fmt::Arguments, now: u64) {
         let mut text = Text::new();
         // Never fails: what doesn't fit is cut off.
         let _ = core::fmt::write(&mut text, message);
-        self.note = Some((Note::Message(text), now + MESSAGE_US));
+        let long = text.bytes().len().saturating_sub(40) as u64;
+        self.message = text;
+        self.note = Some((Note::Message, now + MESSAGE_US + long * LETTER_US));
     }
 
     /// What was said is over.
@@ -812,6 +824,10 @@ impl Menu {
             Entry::Details => self.page = Page::Details,
             Entry::System => self.open(Page::System, 0),
             Entry::Effects => self.open(Page::Effects, 0),
+            Entry::Dial => {
+                self.page = Page::Closed;
+                return Some(Action::Dial);
+            }
         }
         None
     }
@@ -890,7 +906,7 @@ impl Menu {
     /// The main page counts from 0: the games came first, and every other page kept its digit.
     fn choose_main(&mut self, button: Button) -> Option<Pick> {
         if let Button::Digit(n) = button {
-            self.row = (n as usize).min(MAIN.len() - 1);
+            self.row = n as usize;
             return Some(Pick::Row(self.row));
         }
         self.choose(button, MAIN.len())
@@ -1232,7 +1248,7 @@ impl Menu {
                 "" => core::fmt::write(&mut text, format_args!("Scene {n} isn't set")),
                 name => core::fmt::write(&mut text, format_args!("{n} {name}")),
             },
-            Note::Message(message) => core::fmt::write(&mut text, format_args!("{}", core::str::from_utf8(message.bytes()).unwrap_or(""))),
+            Note::Message => return self.show_message(self.message.bytes().utf8_chunks().next().map_or("", |c| c.valid()), v),
             Note::Limit => core::fmt::write(&mut text, format_args!("No further")),
             Note::Failed => core::fmt::write(&mut text, format_args!("That didn't work")),
         };
@@ -1242,6 +1258,32 @@ impl Menu {
         v.fill((w - width) / 2, y, width, 16, if self.is_open() { PANEL | 0xFF00_0000 } else { PANEL });
         v.text((w - width) / 2 + 8, y + 4, WHITE, format_args!("{text}"));
     }
+
+    /// The last line is where a note always is.
+    fn show_message(&self, message: &str, v: &mut View) {
+        let (w, h) = v.size();
+        let most = ((w - 40) / LETTER) as usize;
+        let count = lines(message, most).count() as i32;
+        let width = lines(message, most).map(|l| l.chars().count()).max().unwrap_or(0) as i32 * LETTER + 16;
+        let (x, y) = ((w - width) / 2, h - h / 10 - 16 - (count - 1) * 10);
+        v.fill(x, y, width, 6 + count * 10, if self.is_open() { PANEL | 0xFF00_0000 } else { PANEL });
+        for (i, line) in lines(message, most).enumerate() {
+            v.text(x + 8, y + 4 + i as i32 * 10, WHITE, format_args!("{line}"));
+        }
+    }
+}
+
+/// Broken at spaces, or anywhere if a word is longer than `most` letters.
+fn lines(text: &str, most: usize) -> impl Iterator<Item = &str> {
+    let mut rest = text;
+    core::iter::from_fn(move || {
+        rest = rest.trim_start();
+        let end = rest.char_indices().nth(most).map_or(rest.len(), |(i, _)| i);
+        let end = if end == rest.len() || rest[end..].starts_with(' ') { end } else { rest[..end].rfind(' ').unwrap_or(end) };
+        let (line, after) = rest.split_at(end);
+        rest = after;
+        (!line.is_empty()).then_some(line)
+    })
 }
 
 enum Pick {
@@ -1312,6 +1354,8 @@ pub(crate) struct Panel<'a> {
     x: i32,
     y: i32,
     width: i32,
+    /// Height of a row.
+    row: i32,
 }
 
 impl<'a> Panel<'a> {
@@ -1319,20 +1363,22 @@ impl<'a> Panel<'a> {
         let (w, h) = v.size();
         let width = WIDTH.max(hint.len() as i32 * LETTER + 16);
         let (x, y) = ((w / 15).max(12).min(w - width), h / 12);
-        let bottom = 24 + rows as i32 * ROW;
+        // One row more than fits is one that nobody finds: closer together then.
+        let row = if rows > LONGEST { LONGEST as i32 * ROW / rows as i32 } else { ROW };
+        let bottom = 24 + rows as i32 * row;
         v.fill(x, y, width, bottom + 20, PANEL);
         v.text(x + 12, y + 7, ACCENT, format_args!("{title}"));
         v.fill(x + 12, y + 18, width - 24, 1, LINE);
         v.text(x + 8, y + bottom + 7, DIM, format_args!("{hint}"));
-        Self { v, x, y: y + 24, width }
+        Self { v, x, y: y + 24, width, row }
     }
 
     /// Returns the height of the row's text.
     pub fn row(&mut self, i: usize, marked: bool, name: &str) -> i32 {
-        let y = self.y + i as i32 * ROW;
+        let y = self.y + i as i32 * self.row;
         if marked {
-            self.v.fill(self.x + 6, y, self.width - 12, ROW - 2, MARKED);
-            self.v.fill(self.x + 6, y, 3, ROW - 2, ACCENT);
+            self.v.fill(self.x + 6, y, self.width - 12, self.row - 2, MARKED);
+            self.v.fill(self.x + 6, y, 3, self.row - 2, ACCENT);
         }
         self.v.text(self.x + 16, y + 3, if marked { WHITE } else { LIGHT }, format_args!("{name}"));
         y + 3
@@ -1524,6 +1570,31 @@ mod tests {
         assert_eq!(m.settings.start, Some("240p60-384"));
         press(&mut m, S, &f, &[Right]);
         assert_eq!(m.settings.start, Some("240p60"));
+    }
+
+    #[test]
+    fn messages_are_shown_whole() {
+        let all = |text, most| lines(text, most).collect::<Vec<_>>();
+        assert_eq!(all("missing: roms/c64/x (Ä, 5 bytes)", 12), ["missing:", "roms/c64/x", "(Ä, 5 bytes)"]);
+        assert_eq!((all("abcdefgh ij", 3), all("  ", 3), all("abc de", 3)), (vec!["abc", "def", "gh", "ij"], vec![], vec!["abc", "de"]));
+        // As much as there can be, in the smallest mode, fits.
+        let (mut m, mut f) = (menu(), facts("240p60-256"));
+        f.sender = false;
+        m.tell(format_args!("{}", "wrong ROM ".repeat(30)), S);
+        let v = m.view((f.mode.width(), f.mode.height()), S, 0, &f);
+        let lit = |y| {
+            let mut line = vec![0; f.mode.width()];
+            v.draw(y, &mut line);
+            line.iter().any(|&p| p != 0)
+        };
+        assert!(lit(f.mode.height() * 9 / 10 - 4) && !lit(f.mode.height() / 2));
+    }
+
+    #[test]
+    fn calls_are_one_step_up() {
+        let (mut m, f) = (menu(), facts("480i60"));
+        assert_eq!((press(&mut m, S, &f, &[Main, Up, Ok]), m.is_open()), (Some(Action::Dial), false));
+        assert_eq!((press(&mut m, S, &f, &[Main, Up, Down, Ok]), m.page), (None, Page::Games { alone: false }));
     }
 
     #[test]

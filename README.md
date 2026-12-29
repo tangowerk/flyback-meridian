@@ -105,7 +105,7 @@ files with ZMODEM, YMODEM, XMODEM or Punter, and hangs up; a file sent with ZMOD
 
 ### Games
 
-Copy them to the SD card in a PC, into `games/c64` (D64, PRG, CRT; folders in it are fine) or `games/amiga` (ADF). System ROMs belong into `roms/c64` and `roms/amiga` (Kickstart 1.3, for example as `kick13.rom`); none are included. *Games* in the
+Copy them to the SD card in a PC, into `games/c64` (D64, PRG, CRT; folders in it are fine) or `games/amiga` (ADF). System ROMs belong into `roms/c64` (`basic.rom`, `kernal.rom`, `chargen.rom`, and `dos1541.rom` for disks) and `roms/amiga` (Kickstart 1.3, for example as `kick13.rom`); none are included. They are known by their contents, so any name will do; changed ones for the C64 need these names. What is missing or wrong is said when a game starts. *Games* in the
 menu shows the list, `run name` in the shell starts one without it. It holds up to 32768 files in 1024 folders and says so if something was left out.
 While a game runs, the arrows with the right control key, the keypad, a remote's arrows with OK and a controller are the joystick, and a keyboard is the C64's
 (Escape: RUN/STOP, page up: RESTORE). F11 or Back on a remote freeze the game and go to the shell, F11 goes on. The menu key, F12 or Guide on a
@@ -156,7 +156,7 @@ a network with strangers.
 The menu key (F1 on a keyboard) opens it over the picture. *Games* is a list: up and down, left and right or page up and down for a whole page, a letter on a keyboard
 jumps to it, 0 reads the card again. A mode is on trial for 15 seconds: without OK the old one comes back. *Geometry* moves and
 stretches the picture, with an image that shows how many percent the TV set hides; *Shape* straightens its sides. Then there are test images, test
-tones, a lag test, diagnostics, the start mode and a restart. In lists the digits jump, on the first page from 0. Volume and mute work any time. With the menu closed the digits 1 to 9 call scenes:
+tones, a lag test, diagnostics, the start mode and a restart, and last the list of `dial`: whom to call. In lists the digits jump, on the first page from 0. Volume and mute work any time. With the menu closed the digits 1 to 9 call scenes:
 what they do is up to the sender. Settings are kept on the card.
 
 ## Build

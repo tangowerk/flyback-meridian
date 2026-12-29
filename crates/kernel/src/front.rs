@@ -75,6 +75,13 @@ impl Front {
             (self.started, self.used) = (true, now);
         }
         self.keys(keys, free, osd, now);
+        if osd.take_dial() {
+            self.post.skip(&mut self.shell);
+            (self.started, self.used) = (true, now);
+            if !self.shell.run("dial") {
+                osd.tell(format_args!("Close what is open in the shell first"));
+            }
+        }
         if self.shown {
             self.post.poll(self.hurry, now, facts, keys, display, status, shelf, &mut self.shell);
         } else {
@@ -151,7 +158,7 @@ impl Front {
     /// What was pressed since the last turn.
     fn keys(&mut self, keys: &Keys, free: bool, osd: &mut Osd, now: u64) {
         let mine = free && !osd.is_open();
-        keys.give_to_shell(mine);
+        keys.give_to_shell(mine, self.shell.is_calling());
         let (buttons, mouse) = (osd.take_buttons(), keys.mouse());
         if !mine || !self.keys {
             // What was typed before, or is held, isn't meant for it.
@@ -170,7 +177,8 @@ impl Front {
         let awake = self.awake;
         keys.typed(|usage, down| {
             used = true;
-            if awake {
+            // F11 and F12 are never the shell's, also when it gives the other F keys to somebody it called.
+            if awake && !(down && matches!(usage, 0x44 | 0x45)) {
                 self.hurry |= down;
                 self.shell.key(usage, down);
             }

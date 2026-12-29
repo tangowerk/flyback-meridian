@@ -272,6 +272,8 @@ pub type Tree = luneo_beam_files::Files<Card>;
 pub enum User {
     Shell,
     Play,
+    /// The C64's letters for the shell.
+    Letters,
     Tidy,
     /// The server for SSH.
     Remote,
