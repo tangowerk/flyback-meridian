@@ -528,7 +528,7 @@ fn drives_are_heard() {
             };
             let last = system.options()[option].values.len() - 1;
             let (mut off, mut soft, mut loud, mut again, mut alone) = (start(1), start(2), start(last), start(last), start(1));
-            let (mut unsaid, mut normal, mut same) = (start(0), start(3), [Vec::new(), Vec::new()]);
+            let (mut unsaid, mut standard, mut same) = (start(0), start(luneo_beam_emu::DRIVE_SOUND_STANDARD + 1), [Vec::new(), Vec::new()]);
             let mut sounds: [Vec<[i16; 2]>; 5] = Default::default();
             // From the start on, where disks are read.
             for i in 0..400 {
@@ -540,7 +540,7 @@ fn drives_are_heard() {
                 // The machine itself, without what is around it.
                 Machine::run_frame(&mut *alone, &held(i), e);
                 unsaid.run_frame(&held(i), &mut same[0]);
-                normal.run_frame(&held(i), &mut same[1]);
+                standard.run_frame(&held(i), &mut same[1]);
                 if i % 50 == 20 {
                     assert!(picture(&off) == picture(&loud), "{system:?} {name}: other pictures");
                     let ahead = loud.ahead(2, &held(i));
@@ -548,7 +548,7 @@ fn drives_are_heard() {
                 }
             }
             let [a, b, c, d, e] = &sounds;
-            assert!(same[0] == same[1] && same[0] != *a, "{system:?} {name}: as long as nothing is said they are normal");
+            assert!(same[0] == same[1] && same[0] != *a, "{system:?} {name}: as long as nothing is said they are as loud as the standard");
             assert!(a == e, "{system:?} {name}: off changes the sound");
             assert!(c == d, "{system:?} {name}: not the same each time");
             let state = off.save_state();
