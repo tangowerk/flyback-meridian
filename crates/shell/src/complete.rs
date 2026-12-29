@@ -27,8 +27,17 @@ pub struct Spot {
     text: String,
     /// Of its command; empty: it is the command itself.
     command: String,
+    /// The first word after the command, if this isn't it.
+    about: String,
     /// Words between them.
     before: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Names {
+    Options,
+    Values(String),
+    Dial,
 }
 
 /// `text`: the word without quotes. `open`: it goes on, a folder.
@@ -51,7 +60,8 @@ pub fn spot(before: &str) -> Option<Spot> {
         None if stage == 0 || earlier[stage - 1].mark == Mark::Pipe => String::new(),
         None => ">".into(),
     };
-    Some(Spot { start, text, command, before: earlier.len().saturating_sub(stage + 1) })
+    let about = earlier.get(stage + 1).map_or(String::new(), |t| t.text.to_lowercase());
+    Some(Spot { start, text, command, about, before: earlier.len().saturating_sub(stage + 1) })
 }
 
 impl Spot {
@@ -67,6 +77,17 @@ impl Spot {
     /// The name of something that is open.
     fn wants_open(&self) -> bool {
         matches!(self.command.as_str(), "go" | "stop") && !self.text.contains('/')
+    }
+
+    /// Names that are in no folder: settings of the guest and their values, and who is in the list of `dial`.
+    pub fn names(&self) -> Option<Names> {
+        match (self.command.as_str(), self.before) {
+            ("option", 0) => Some(Names::Options),
+            ("option", 1) => Some(Names::Values(self.about.clone())),
+            ("dial", 0) => Some(Names::Dial),
+            ("dial", 1) if self.about == "remove" => Some(Names::Dial),
+            _ => None,
+        }
     }
 
     /// The folder whose entries could be meant.
@@ -86,7 +107,12 @@ impl Spot {
         let mut all: Vec<Candidate> = Vec::new();
         if let Some((_, words)) = WORDS.iter().find(|w| w.0.split(' ').any(|c| c == self.command)) {
             let fitting = words.iter().filter(|w| self.before == 0 && path::behind(w, &self.text).is_some());
-            return fitting.map(|w| Candidate { text: (*w).into(), open: false }).collect();
+            all.extend(fitting.map(|w| Candidate { text: (*w).into(), open: false }));
+            if self.names().is_some() {
+                let names = entries.iter().filter(|e| path::behind(&e.name, &self.text).is_some());
+                all.extend(names.map(|e| Candidate { text: e.name.clone(), open: false }));
+            }
+            return all;
         }
         // They take a number.
         if settings.iter().any(|s| path::same(s, &self.command)) {

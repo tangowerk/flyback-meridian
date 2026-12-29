@@ -43,18 +43,25 @@ impl From<embedded_sdmmc::Error<sd::Error>> for Error {
     }
 }
 
-/// There is no clock.
-struct NoTime;
-impl TimeSource for NoTime {
+/// What the router said, UTC as everywhere on the card.
+struct Clock;
+impl TimeSource for Clock {
     fn get_timestamp(&self) -> Timestamp {
-        Timestamp { year_since_1970: 56, zero_indexed_month: 0, zero_indexed_day: 0, hours: 0, minutes: 0, seconds: 0 }
+        match date::now() {
+            // Entries of embedded-sdmmc can't be without a date.
+            0 => Timestamp { year_since_1970: 56, zero_indexed_month: 0, zero_indexed_day: 0, hours: 0, minutes: 0, seconds: 0 },
+            now => {
+                let [day, clock] = luneo_beam_files::dos_time(now);
+                Timestamp::from_fat(day, clock)
+            }
+        }
     }
 }
 
-type Directory<'a> = embedded_sdmmc::Directory<'a, Card, NoTime, 4, 4, 1>;
+type Directory<'a> = embedded_sdmmc::Directory<'a, Card, Clock, 4, 4, 1>;
 
 fn with_card<T>(f: impl FnOnce(&Directory) -> Result<T, Error>) -> Result<T, Error> {
-    let manager = VolumeManager::new(Card::new().map_err(Error::Card)?, NoTime);
+    let manager = VolumeManager::new(Card::new().map_err(Error::Card)?, Clock);
     let volume = manager.open_volume(VolumeIdx(0))?;
     let root = volume.open_root_dir()?;
     f(&root)
@@ -439,7 +446,8 @@ impl Shelf {
         println!("card: {}", if self.saves.is_empty() && !self.tree.as_ref().is_some_and(|t| t.is_changing() || t.is_untidy()) { "all written" } else { "not all written" });
     }
 
-    /// Finds or makes room for a file, which takes some 10 ms to some 100 ms.
+    /// Finds or makes room for a file, which takes some 10 ms to some 100 ms. Its date is that of its room:
+    /// what is written into it later doesn't touch the folder, which would be one more block each time. When a state was saved is in its head.
     pub fn room(&mut self, folder: &'static str, name: &str, blocks: usize) -> Result<&Room, Error> {
         let known = |rooms: &Vec<(String, u32, Room)>| rooms.iter().position(|(n, start, room)| n == name && *start == sd::starts() && room.blocks() >= blocks);
         if let Some(i) = known(&self.rooms) {
@@ -451,9 +459,9 @@ impl Shelf {
         }
         self.others = self.others.wrapping_add(1);
         let begin = time::micros();
-        let room = match Card::started().map_err(Error::Card).and_then(|c| Ok(reserve(c, NoTime, &["SAVES", folder], name, blocks)?)) {
+        let room = match Card::started().map_err(Error::Card).and_then(|c| Ok(reserve(c, Clock, &["SAVES", folder], name, blocks)?)) {
             // Another card, that nobody has started yet.
-            Err(Error::Files(embedded_sdmmc::Error::DeviceError(_)) | Error::Card(_)) => reserve(Card::new().map_err(Error::Card)?, NoTime, &["SAVES", folder], name, blocks)?,
+            Err(Error::Files(embedded_sdmmc::Error::DeviceError(_)) | Error::Card(_)) => reserve(Card::new().map_err(Error::Card)?, Clock, &["SAVES", folder], name, blocks)?,
             room => room?,
         };
         println!("room for {name}: {blocks} blocks in {} pieces, {} us", room.0.len(), time::micros() - begin);
@@ -518,7 +526,7 @@ impl Shelf {
     pub fn states(&mut self, folder: &str, names: &[String], whole: bool) -> Vec<Option<Vec<u8>>> {
         self.finish();
         let read = |card: Card| -> Result<Vec<Option<Vec<u8>>>, Error> {
-            let manager = VolumeManager::new(card, NoTime);
+            let manager = VolumeManager::new(card, Clock);
             let volume = manager.open_volume(VolumeIdx(0))?;
             let mut dir: Directory = volume.open_root_dir()?;
             for name in ["SAVES", folder] {

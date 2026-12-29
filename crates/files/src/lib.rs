@@ -15,6 +15,8 @@ mod folder;
 mod name;
 mod work;
 
+pub use folder::dos_time;
+
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 use card::Core;
 use core::pin::Pin;

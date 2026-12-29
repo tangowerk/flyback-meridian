@@ -42,7 +42,7 @@ use alloc::{
     vec::Vec,
 };
 use answers::{Answers, Card, Means};
-use complete::Spot;
+use complete::{Names, Spot};
 use core::{
     cell::RefCell,
     future::Future,
@@ -107,6 +107,8 @@ const PAGE: usize = 10;
 
 /// Start and folder of a listing for the line, and what it said.
 struct Listing {
+    /// Not of a folder but of these.
+    names: Option<Names>,
     folder: String,
     /// With what `run` finds from any folder.
     apps: bool,
@@ -1063,7 +1065,7 @@ impl Shell {
 
     fn entries(&self, spot: &Spot) -> Option<&[Entry]> {
         let folder = spot.folder(&self.folder);
-        self.listing.as_ref().filter(|l| l.folder == folder && l.apps == spot.wants_apps()).map(|l| &l.entries[..])
+        self.listing.as_ref().filter(|l| l.folder == folder && l.apps == spot.wants_apps() && l.names == spot.names()).map(|l| &l.entries[..])
     }
 
     fn complete(&mut self, back: bool) {
@@ -1119,15 +1121,19 @@ impl Shell {
         if self.entries(&spot).is_none() {
             let folder = spot.folder(&self.folder);
             let ctx = Ctx { port: self.port.clone(), ..Ctx::default() };
-            let apps = spot.wants_apps();
+            let (apps, names) = (spot.wants_apps(), spot.names());
             self.looking = Some(Box::pin(async move {
+                if let Some(names) = names {
+                    let entries = commands::named(&ctx, &names).await;
+                    return Listing { names: Some(names), folder, apps, entries };
+                }
                 let mut entries = ctx.list(&folder).await.unwrap_or_default();
                 for other in commands::OFFERED.iter().filter(|o| apps && !path::same(o, &folder)) {
                     let mut more = ctx.list(other).await.unwrap_or_default();
                     more.retain(|m| m.kind == Kind::Game && !entries.iter().any(|e| path::same(&e.name, &m.name)));
                     entries.append(&mut more);
                 }
-                Listing { folder, apps, entries }
+                Listing { names: None, folder, apps, entries }
             }));
         }
     }

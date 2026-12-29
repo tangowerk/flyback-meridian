@@ -784,6 +784,8 @@ impl Play {
             self.memory.new_disk = None;
         }
         self.anew = from.is_none() && !matches!(choice, Choice::Open(_));
+        // It may be another file by now.
+        self.beside = None;
         (self.wanted, self.from, self.result, self.quick, self.began) = (Some(choice), from, None, false, time::micros());
         self.wind_up();
         // One that is reset has nothing to stay open for, nor one that isn't whole yet.
@@ -1828,7 +1830,10 @@ impl Play {
                     disks.extend(files.filter_map(|f| Some((OneOf::new(system, &f.entry.name).filter(|o| o.is_with(&one))?.number, Stored::new(f.cluster, f.entry.size as u32)))));
                     disks.sort_by_key(|d| d.0);
                 }
-                Err(why) => return Poll::Ready(Err(fault(why))),
+                Err(why) => {
+                    self.beside = None;
+                    return Poll::Ready(Err(fault(why)));
+                }
             }
         }
         let Some((_, found)) = self.beside.take() else { return Poll::Pending };
