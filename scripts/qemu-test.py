@@ -1558,6 +1558,7 @@ def harddisk(folder, step, qmp_path, wait, port):
         end = time.monotonic() + 60
         while not (answered("entry|/new.adf", "Ok", timeout=1) and answered("room|/", "Ok", timeout=1) and answered("entry|/new.hdf", 'Ok("Entry { name: \\"new.hdf\\", kind: Game, size: 1048576', timeout=1)):
             assert time.monotonic() < end, "no empty disks"
+        quiet(answered)
 
 
 HARD_CARD = ROOT / "target/test-hard-card.img"
