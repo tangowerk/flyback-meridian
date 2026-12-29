@@ -365,12 +365,12 @@ CARD_FILES = f"{CARD}@@1048576"
 SD = ("-drive", f"if=sd,format=raw,file={CARD}")
 
 
-def make_card(card=CARD):
+def make_card(card=CARD, mb=64):
     card.unlink(missing_ok=True)
     with card.open("wb") as f:
-        f.truncate(64 << 20)
+        f.truncate(mb << 20)
     subprocess.run(["sfdisk", "--quiet", "--label", "dos", card], input=b"start=2048, type=c, bootable", check=True)
-    subprocess.run(["mkfs.fat", "-F", "32", "-s", "1", "--offset", "2048", card, str((131072 - 2048) // 2)], check=True,
+    subprocess.run(["mkfs.fat", "-F", "32", "-s", "1", "--offset", "2048", card, str((mb * 2048 - 2048) // 2)], check=True,
                    stdout=subprocess.DEVNULL)
     subprocess.run(["mcopy", "-i", f"{card}@@1048576", ROOT / "boot/config.txt", ROOT / "target/kernel8.img", "::"], check=True)
 
@@ -891,8 +891,8 @@ def disk_states(qmp_path, wait, port):
     assert wait("game in 384x272", 3, timeout=10), "no reset"
 
 
-def fill_states(card):
-    make_card(card)
+def fill_states(card, mb=64):
+    make_card(card, mb)
     ours = ROOT / "crates/emu-check/c64"
     image = card.with_suffix(".d64")
     subprocess.run([ROOT / "target/release/examples/image", image], check=True)
@@ -1028,7 +1028,7 @@ def world(again, qmp_path, wait, port):
     ask("start|/games/c64/Probe.prg", 'Ok("done")')
     ask("remove|/home/grüße.txt", 'Ok("done")')
     ask("remove|/home", 'Ok("done")')
-    ask("list|/", 'Ok("apps:Folder:0 | c64:Folder:0 | games:Folder:0 | open:Folder:0 | roms:Folder:0 | SAVES:Folder:0 | ')
+    ask("list|/", 'Ok("apps:Folder:0 | c64:Folder:0 | games:Folder:0 | open:Folder:0 | roms:Folder:0 | saves:Folder:0 | ')
     ask("room|/", 'Ok("(')
     # What follows from the changes, and the note which game was the last.
     quiet(answered)
@@ -1332,8 +1332,10 @@ def systems(again, qmp_path, wait, port):
     # The other system in its place, and back: everybody has folders and states of their own.
     ask("start|/games/c64/Probe.prg", 'Ok("done")')
     c64("the C64")
-    ask("list|/saves", 'Ok("C64:Folder:0 | PROBE:Folder:0 | last.txt:File:')
     ask("freeze|", 'Ok("done")')
+    # Its folder comes with its first state.
+    quiet(answered)
+    ask("list|/saves", 'Ok("C64:Folder:0 | PROBE:Folder:0 | last.txt:File:')
     # The one before stays open.
     ask("list|/probe", 'Ok("card:Folder:0 | states:Folder:0 | video:Folder:0 | memory:File:2048")')
     ask("list|/open", 'Ok("One:Folder:0:picture | Probe:Folder:0:picture")')
@@ -1570,6 +1572,7 @@ def harddisk(folder, step, qmp_path, wait, port):
         ask("start|/games/c64/Probe.prg", 'Ok("done")')
         assert wait("Probe goes on", timeout=20), "no other game"
         ask("replace|/games/amiga/soft/Work.hdf|/games/amiga/hard/Work.hdf", 'Ok("done")')
+        quiet(answered)
         ask("opened|", "Ok(")
         opened = re.findall(r'^WORLD opened\| = Ok\("(.*)"\)', wait.log().replace("\r", ""), re.M)[-1]
         ask(f"bring|{next(o.split()[0] for o in opened.split(' | ') if 'Work' in o)}", "Ok(")
@@ -1577,6 +1580,12 @@ def harddisk(folder, step, qmp_path, wait, port):
         assert wait("game in ", 4, timeout=20), "no new game"
         until(30)
         leave()
+        # The journal of the one that was there before has made room for the new one. That of the one that was moved stays, and what only has such a name.
+        gone = re.search(r"room for (\w+\.LOG)", wait.log())[1]
+        assert wait(f"{gone}: its hard disk is gone, removed"), "its journal is still there"
+        ask(f"entry|/saves/amiga/{gone}", "Err(NotFound)")
+        ask("entry|/saves/amiga/fake.log", "Ok(")
+        assert wait.log().count("its hard disk is gone") == 1
         # A disk as a drive hears it, larger than other files may be. The program on it writes to it.
         begun = wait.log().count("game in ")
         ask("start|/games/amiga/Heard.scp", 'Ok("done")')
@@ -1595,6 +1604,20 @@ def harddisk(folder, step, qmp_path, wait, port):
         end = time.monotonic() + 60
         while not (answered("entry|/new.adf", "Ok", timeout=1) and answered("room|/", "Ok", timeout=1) and answered("entry|/new.hdf", 'Ok("Entry { name: \\"new.hdf\\", kind: Game, size: 1048576', timeout=1)):
             assert time.monotonic() < end, "no empty disks"
+        quiet(answered)
+        # A disk is read while others write, which throws away what is known of its place: far into it all of the way is gone again.
+        begun = wait.log().count("game in ")
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.sendto(b"LB-ASK start|/games/amiga/Heard.scp", ("127.0.0.1", port))
+        time.sleep(0.05)
+        end, n = time.monotonic() + 60, 0
+        while not wait("game in ", begun + 1, timeout=0.01):
+            assert "can't be read" not in wait.log() and time.monotonic() < end, "a disk isn't loaded beside others"
+            ask(f"write|/small{n}.txt|0|x", 'Ok("done")')
+            n += 1
+        assert n > 1, "nobody has written"
+        leave()
+        quiet(answered)
     if step > 1:
         # Only step 1 ends with a power cut: here nothing may be lost.
         press("=4c+e0+e2")
@@ -1605,13 +1628,20 @@ HARD_CARD = ROOT / "target/test-hard-card.img"
 
 
 def test_harddisk():
-    fill_states(HARD_CARD)
+    fill_states(HARD_CARD, 128)
     subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "harddisk"], cwd=ROOT, check=True)
     with tempfile.TemporaryDirectory() as tmp:
         tmp = pathlib.Path(tmp)
         made = subprocess.run([ROOT / "target/release/examples/harddisk", tmp], check=True, stdout=subprocess.PIPE, text=True).stdout.split()
         folder = types.SimpleNamespace(sum=int(made[0], 16), rounds=int(made[1], 16))
         image = lambda *words: subprocess.run([words[0], "-i", f"{HARD_CARD}@@1048576", *words[1:]], check=True)
+        # As on a card that was used for long: clusters of one block, and what is free lies in pieces.
+        crowd = [tmp / f"{i:03}.tmp" for i in range(600)]
+        for file in crowd:
+            file.write_bytes(bytes(8192))
+        image("mmd", "::crowd")
+        image("mcopy", *crowd, "::crowd")
+        image("mdel", *(f"::crowd/{file.name}" for file in crowd[::2]))
         image("mmd", "::games/amiga", "::games/amiga/hard", "::games/amiga/soft", "::roms/amiga")
         image("mcopy", tmp / "free.rom", "::roms/amiga/")
         image("mcopy", tmp / "user.adf", "::games/amiga/hard/User.adf")
@@ -1619,12 +1649,21 @@ def test_harddisk():
         image("mcopy", tmp / "heard.scp", "::games/amiga/Heard.scp")
         image("mcopy", tmp / "user.adf", "::games/amiga/soft/User.adf")
         image("mcopy", tmp / "work.hdf", "::games/amiga/soft/Work.hdf")
+        (tmp / "fake.log").write_bytes(b"LBHDLOG2" + bytes(504))
+        image("mmd", "::SAVES", "::SAVES/AMIGA")
+        image("mcopy", tmp / "fake.log", "::SAVES/AMIGA/FAKE.LOG")
+        with HARD_CARD.open("r+b") as f:
+            # Where to look for free ones first: from the beginning.
+            f.seek((2048 + 1) * 512 + 492)
+            f.write((2).to_bytes(4, "little"))
         extra = ("-drive", f"if=sd,format=raw,file={HARD_CARD}")
         for step in range(4):
             log = run(f"harddisk {step}", "systems", "ready", functools.partial(harddisk, folder, step), extra)
             for bad in ("PANIC", "EXCEPTION", "crashed", "not written", "not loaded", "never came back", "took too long", "Failed", "can't be used", "as the game left it"):
                 assert bad not in log, bad
             check_card(HARD_CARD, cut=step == 1)
+            pieces = [int(n) for n in re.findall(r"room for \w+\.LOG: 16385 blocks in (\d+) pieces", log)]
+            assert step or pieces[0] > 100, f"the journal is in {pieces} pieces"
             if step == 2:
                 image("mcopy", "-n", "-o", "::games/amiga/hard/Work.hdf", tmp / "now.hdf")
                 assert (tmp / "now.hdf").read_bytes() == (tmp / "after.hdf").read_bytes(), "something else is on the hard disk"

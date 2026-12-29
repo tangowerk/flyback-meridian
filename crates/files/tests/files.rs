@@ -778,6 +778,45 @@ fn whoever_gives_up_or_ends_early() {
     assert_eq!((tree.len(), lost), (2, 0));
 }
 
+/// Ctrl+C: something else is wanted in the middle of a change, whatever that is and wherever it is. Nothing is lost by it.
+#[test]
+fn something_else_in_the_middle() {
+    let mut dropped = 0;
+    for kinds in [KINDS[0], KINDS[4]] {
+        let image = Image::new("middle", kinds);
+        let (card, f) = (&image.card, &mut image.files());
+        let (old, new) = (vec![1; 9_000], vec![2; 30_000]);
+        for what in 0..7 {
+            for steps in 0.. {
+                wait(card, || f.write("/old", 0, &old)).unwrap();
+                wait(card, || f.write("/long", 0, &new)).unwrap();
+                let ask = |f: &mut Files<Card>| match what {
+                    0 => f.write("/new", 0, &new),
+                    1 => f.write("/old", 0, &new),
+                    2 => f.write("/old", 9_000, &new),
+                    3 => f.replace("/long", "/old"),
+                    4 => f.remove("/long"),
+                    5 => f.make_folder("/new"),
+                    _ => f.reserve("/A/B.LOG", 40_000).map_ok(|_| ()),
+                };
+                let done = (0..steps).any(|_| ask(f).is_ready());
+                wait(card, || f.find("/old")).unwrap();
+                let (tree, lost) = look(card).unwrap();
+                assert_eq!(lost, 0, "{kinds:?} {what} {steps}");
+                assert!([&old, &new, &[&old[..], &new[..]].concat()].iter().any(|d| tree["/old"].as_ref() == Some(d)), "{what} {steps}");
+                dropped += !done as u32;
+                for path in ["/new", "/long", "/A/B.LOG", "/A"] {
+                    let _ = wait(card, || f.remove(path));
+                }
+                if done {
+                    break;
+                }
+            }
+        }
+    }
+    assert!(dropped > 500, "{dropped}");
+}
+
 #[test]
 fn a_card_started_again() {
     let image = Image::new("again", KINDS[1]);
@@ -874,5 +913,105 @@ fn a_damaged_card_is_no_reason_to_panic() {
                 let _ = wait(&card, || files.read(path, 0, &mut [0; 5000]));
             }
         }
+    }
+}
+
+/// A hard disk of 100 MB on clusters of a single block, whole and in pieces: wherever something is read, hardly more than that is read.
+#[test]
+fn a_large_file_is_read_everywhere() {
+    for (crowd, clusters) in [(None, 250_000), (Some(2), 500_000)] {
+        let image = Image::new(if crowd.is_some() { "large-in-pieces" } else { "large" }, Kinds { fat: 32, per_cluster: 1, clusters });
+        crowd.iter().for_each(|n| image.crowd(*n));
+        let source = image.path.with_extension("source");
+        let data: Vec<u8> = (0..100u32 << 18).flat_map(u32::to_le_bytes).collect();
+        std::fs::write(&source, &data).unwrap();
+        image.mtools("mcopy", &[source.to_str().unwrap(), "::/a.hdf"]);
+        std::fs::remove_file(source).unwrap();
+        let (card, f) = (&image.card, &mut image.files());
+        let mut random = Random(5);
+        let mut counts = Vec::new();
+        for i in 0..200 {
+            let from = if i == 0 { data.len() - 16_384 } else { random.below(data.len() / 512 - 32) * 512 };
+            let mut out = [0; 16_384];
+            let mut blocks = 0;
+            assert_eq!(wait(card, || { let done = f.read("/a.hdf", from as u64, &mut out); blocks += *card.touched.borrow(); done }), Ok(out.len()));
+            assert!(out[..] == data[from..][..out.len()]);
+            counts.push(blocks);
+        }
+        // 32 blocks of its own, and those of the table on the way there from the mark before.
+        assert!(*counts[1..].iter().max().unwrap() <= 32 + 9, "{crowd:?}: {counts:?}");
+        // Somebody else writes and reads in between, and a part of the file is written: nothing has to be looked for again.
+        let mut blocks = 0;
+        for i in 0..20 {
+            wait(card, || f.write("/other", i * 700, &[i as u8; 700])).unwrap();
+            wait(card, || f.read("/OTHER", 0, &mut [0; 100])).unwrap();
+            let from = random.below(data.len() / 512 - 8) * 512;
+            wait(card, || { let done = f.patch("/a.hdf", from as u64, &[i as u8; 4096]); blocks += *card.touched.borrow(); done }).unwrap();
+        }
+        assert!(blocks <= 20 * (8 + 6), "{crowd:?}: {blocks}");
+        println!("{crowd:?}: first {}, then {} on average, {} at most", counts[0], counts[1..].iter().sum::<u32>() / 199, counts[1..].iter().max().unwrap());
+    }
+}
+
+/// A file gets room without contents. Whenever the power goes, it is a whole file, others never change, and it can be asked for again.
+#[test]
+fn a_file_gets_room() {
+    for (name, kinds, crowd) in [("reserve", KINDS[0], None), ("reserve-in-pieces", KINDS[0], Some(3)), ("reserve", KINDS[1], None), ("reserve", KINDS[4], None)] {
+        let image = Image::new(name, kinds);
+        crowd.iter().for_each(|n| image.crowd(*n));
+        let slow = image.copy("slow");
+        let (card, f) = (&image.card, &mut image.files());
+        let other = vec![7; 3000];
+        for (i, len) in [100_000, 50_000, 3_000_000, 3_000_100, 3_500_000].into_iter().enumerate() {
+            card.writes.take();
+            // Somebody hasn't fetched an answer yet.
+            assert!(f.write("/other", 0, &other).is_pending());
+            f.finish();
+            let runs = wait(card, || f.reserve("/SAVES/AMIGA/1234ABCD.LOG", len)).unwrap();
+            let count = card.writes.borrow().len();
+            assert!(matches!(f.write("/other", 0, &other), Poll::Ready(Ok(()))));
+            assert_eq!(card.writes.borrow().len(), count);
+            assert_eq!(wait(card, || f.find("/SAVES/AMIGA/1234ABCD.LOG")).unwrap().entry.time, TIME);
+            let writes = card.writes.take();
+            for (block, data) in &writes {
+                slow.card.file.write_all_at(data, (block - START) as u64 * 512).unwrap();
+                let (tree, _) = look(&slow.card).unwrap();
+                assert!(tree.get("/other").is_none_or(|o| o.as_deref() == Some(&other)) && (i == 0 || tree.contains_key("/SAVES/AMIGA/1234ABCD.LOG")));
+            }
+            assert!(runs.iter().map(|r| r.1 as u64).sum::<u64>() >= len.div_ceil(512) && writes.iter().all(|(b, _)| !runs.iter().any(|r| (r.0..r.0 + r.1).contains(b))));
+            assert!(crowd.is_some() == (runs.len() > 10), "{}", runs.len());
+            // What is written there is in the file.
+            let data = Random(i as u32 + 1).data(len as usize);
+            for (block, data) in runs.iter().flat_map(|r| r.0..r.0 + r.1).zip(data.chunks(512)) {
+                card.file.write_all_at(data, (block - START) as u64 * 512).unwrap();
+                slow.card.file.write_all_at(data, (block - START) as u64 * 512).unwrap();
+            }
+            let (tree, lost) = look(card).unwrap();
+            let there = tree["/SAVES/AMIGA/1234ABCD.LOG"].as_ref().unwrap();
+            assert!(there.starts_with(&data) && lost == 0 && there.len() as u64 == [100_000, 100_000, 3_000_000, 3_000_100, 3_500_000][i]);
+            wait(card, || f.tidy()).unwrap();
+            // In the other case the number of free ones was wrong from the beginning.
+            assert!(crowd.is_some() || image.fsck().is_empty());
+            // From here on it goes on after the power has gone in the middle of it.
+            if i == 2 {
+                let half = image.copy("half");
+                let f = &mut half.files();
+                let mut turns = 0;
+                while turns < 40 && f.reserve("/SAVES/AMIGA/1234ABCD.LOG", 6_000_000).is_pending() {
+                    turns += 1;
+                }
+                let f = &mut half.files();
+                assert_eq!(wait(&half.card, || f.reserve("/SAVES/AMIGA/1234ABCD.LOG", 10)).unwrap().len(), 1);
+                let all = wait(&half.card, || f.reserve("/SAVES/AMIGA/1234ABCD.LOG", 6_000_000)).unwrap();
+                assert!(all.iter().map(|r| r.1).sum::<u32>() >= 6_000_000 / 512 && look(&half.card).unwrap().0["/SAVES/AMIGA/1234ABCD.LOG"].as_ref().unwrap().starts_with(&data));
+            }
+        }
+        // More than there is: all as before, and nothing is lost.
+        let before = look(card).unwrap();
+        for path in ["/SAVES/AMIGA/1234ABCD.LOG", "/new"] {
+            assert_eq!(wait(card, || f.reserve(path, 1 << 31)), Err(Fault::Full));
+            assert!(look(card).unwrap() == before, "{path}");
+        }
+        assert_eq!(wait(card, || f.reserve("/SAVES", 1)), Err(Fault::IsAFolder));
     }
 }

@@ -324,6 +324,7 @@ impl<D: Device> Core<D> {
         } else if need == count * PER_BLOCK {
             self.end_after(shape, walk).await?;
         }
+        self.halfway.set(true);
         for (block, part) in blocks.iter().zip(entries.chunks(PER_BLOCK)).rev() {
             let mut data = [0; BLOCK];
             data[..part.len() * ENTRY].copy_from_slice(part.as_flattened());
@@ -360,6 +361,7 @@ impl<D: Device> Core<D> {
     }
 
     pub async fn set_flags(&self, block: u32, index: usize, flags: u8) -> Result<(), D::Error> {
+        self.halfway.set(true);
         let mut data = self.read_block(block).await?;
         data[index * ENTRY + 12] = flags;
         self.write_block(block, &data).await

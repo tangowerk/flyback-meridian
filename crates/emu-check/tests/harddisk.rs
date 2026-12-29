@@ -53,7 +53,7 @@ impl Card {
         match self.wish.take().unwrap().1 {
             Wish::Names => Told::Names(vec![("other.hdf".into(), 5), (NAME.into(), self.image.len() as u64)]),
             Wish::Journal if self.journal.is_empty() => Told::Failed("no room".into()),
-            Wish::Journal => Told::Journal { size: self.journal.len() as u64, whose: 1, seed: self.turn as u64 },
+            Wish::Journal => Told::Journal { size: self.journal.len() as u64, whose: 1, seed: self.turn as u64, note: String::new() },
             Wish::Read { file, from, len } => {
                 assert!(len <= MOST);
                 let all = self.file(&file);

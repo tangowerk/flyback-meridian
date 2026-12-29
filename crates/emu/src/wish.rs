@@ -30,8 +30,8 @@ pub enum Told {
     Read(Vec<u8>),
     Written,
     /// Its size; which file the guest was started with: another number as soon as somebody else has written it; and a number that nobody has
-    /// been told before.
-    Journal { size: u64, whose: u64, seed: u64 },
+    /// been told before. The note stands in the journal's first block, for whoever finds it later and wants to know whether it is still of use.
+    Journal { size: u64, whose: u64, seed: u64, note: String },
     /// In words for a person.
     Failed(String),
 }

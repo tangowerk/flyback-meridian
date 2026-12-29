@@ -5,12 +5,12 @@
 use crate::{date, global::Global, println, restart, sd::{self, Card, Stream}, time};
 use alloc::{collections::VecDeque, string::String, vec, vec::Vec};
 use core::cell::Cell;
-use core::task::Poll;
+use core::task::{Poll, ready};
 use luneo_beam_games::{Files, Library, Load, State};
 use luneo_beam_home::{Answer, Fault};
 use luneo_beam_menu::{FILE_LEN, PART, Settings};
 use luneo_beam_proto as proto;
-use luneo_beam_saves::{BLOCK, HEAD, Room, head, reserve, unpack};
+use luneo_beam_saves::{BLOCK, HEAD, Room, Run, head, unpack};
 use embedded_sdmmc::{Block, BlockDevice, BlockIdx, Mode, TimeSource, Timestamp, VolumeIdx, VolumeManager};
 use luneo_beam_update::{MAX_CONFIG, Update, config};
 
@@ -35,6 +35,7 @@ pub enum Error {
     /// There is no other kernel.
     NoKernel,
     Restart(crate::mailbox::Error),
+    Fault(Fault),
 }
 
 impl From<embedded_sdmmc::Error<sd::Error>> for Error {
@@ -299,6 +300,15 @@ pub enum User {
 
 static LIBRARY: Global<Library> = Global::new(Library::new());
 
+/// The second folder in capitals: made with both, it gets a long name and another short one, and `states` only knows these.
+pub fn saves_folder(folder: &str) -> String {
+    alloc::format!("/saves/{}", folder.to_ascii_uppercase())
+}
+
+fn room_path(folder: &str, name: &str) -> String {
+    alloc::format!("{}/{name}", saves_folder(folder))
+}
+
 /// The games on the card, and the card for reading them, a piece in every turn of the main loop.
 pub struct Shelf {
     library: &'static mut Library,
@@ -314,10 +324,13 @@ pub struct Shelf {
     /// Where files are for which there is room, as of which start of the card.
     rooms: Vec<(String, u32, Room)>,
     tree: Option<Tree>,
-    /// The start of the card and the number of `others` that it knows of.
-    tree_of: (u32, u32),
-    /// Changes of the card's tables by others than `tree`.
-    others: u32,
+    /// The start of the card that it knows of.
+    tree_of: u32,
+    /// How long `tree` and those who read and write past it had the card in this turn, and the longest of all turns since `longest_turn`.
+    spent: u64,
+    most: u64,
+    /// A game with sound runs: nobody may have the card for longer than a piece in each turn.
+    pub careful: bool,
     user: (User, u64),
     faults: u32,
     /// When `tree` last changed something, until everything is done that follows from it.
@@ -326,6 +339,8 @@ pub struct Shelf {
     old: bool,
     /// Grows whenever there are other states than before.
     states: u32,
+    /// What `tree` is changing is the room for the first one of `saves`.
+    reserves: bool,
     /// The last one for a part of a file, and the last of them that failed.
     tickets: (u32, u32),
 }
@@ -344,13 +359,14 @@ struct Save {
     /// Number of the state if a person waits for it.
     asked: Option<u8>,
     part: Option<Part>,
+    /// Blocks its file is to have, so that a longer one finds its place, too.
+    room: usize,
 }
 
-/// Blocks in the middle of a file that has room for `blocks`, instead of a state.
+/// Blocks in the middle of a file, instead of a state.
 #[derive(Clone, Copy)]
 struct Part {
     first: usize,
-    blocks: usize,
     ticket: u32,
 }
 
@@ -362,7 +378,7 @@ impl Shelf {
             // SAFETY: the caller calls once.
             library: unsafe { LIBRARY.get() },
             files: None, wanted: Cell::new(false), began: 0, longest: 0, saves: VecDeque::new(), rooms: Vec::new(),
-            tree: None, tree_of: (0, 0), others: 0, user: (User::Shell, 0), faults: 0, changed: None, old: false, states: 0, tickets: (0, 0),
+            tree: None, tree_of: 0, spent: 0, most: 0, careful: false, user: (User::Shell, 0), faults: 0, changed: None, old: false, states: 0, reserves: false, tickets: (0, 0),
         }
     }
 
@@ -375,18 +391,19 @@ impl Shelf {
         self.wanted.set(true);
     }
 
-    /// Writes a state while everything goes on; `poll` tells when it is there.
-    pub fn save(&mut self, folder: &'static str, name: String, data: Vec<u8>, asked: Option<u8>) {
+    /// Writes a state while everything goes on; `poll` tells when it is there. Its file gets `room` blocks at least.
+    pub fn save(&mut self, folder: &'static str, name: String, data: Vec<u8>, room: usize, asked: Option<u8>) {
         // Only the newest counts, unless the older one has begun.
         self.saves.retain(|s| s.name != name || s.at > 0 || s.stream.is_some() || s.part.is_some());
-        self.saves.push_back(Save { folder, name, data, at: 0, stream: None, tries: 0, began: time::micros(), asked, part: None });
+        let room = room.max(data.len() / BLOCK);
+        self.saves.push_back(Save { folder, name, data, at: 0, stream: None, tries: 0, began: time::micros(), asked, part: None, room });
     }
 
     /// Writes whole blocks into a file beside the states, from block `first` on. What it returns is for `is_written`.
     pub fn write_part(&mut self, folder: &'static str, name: &str, blocks: usize, first: usize, data: Vec<u8>) -> u32 {
         self.tickets.0 = self.tickets.0.wrapping_add(1).max(1);
-        let part = Some(Part { first, blocks, ticket: self.tickets.0 });
-        self.saves.push_back(Save { folder, name: name.into(), data, at: 0, stream: None, tries: 0, began: time::micros(), asked: None, part });
+        let part = Some(Part { first, ticket: self.tickets.0 });
+        self.saves.push_back(Save { folder, name: name.into(), data, at: 0, stream: None, tries: 0, began: time::micros(), asked: None, part, room: blocks });
         self.tickets.0
     }
 
@@ -396,14 +413,20 @@ impl Shelf {
 
     /// Reads the same, for a piece of time: how many blocks there were for `data`.
     pub fn read_part(&mut self, folder: &'static str, name: &str, blocks: usize, first: usize, data: &mut [u8]) -> Answer<usize> {
-        if !self.saves.is_empty() || self.is_changing() {
+        let known = ready!(self.room(folder, name, blocks))?;
+        if known < first {
+            return Poll::Ready(Err(Fault::NoCard));
+        }
+        // What is being changed there has the card.
+        if !self.saves.is_empty() || self.tree.as_ref().is_some_and(|t| t.is_changing()) || self.is_spent() {
             return Poll::Pending;
         }
-        let end = time::micros() + PIECE_US;
+        let (start, end) = (time::micros(), time::micros() + self.budget());
+        let Some(room) = self.known(name, blocks) else { return Poll::Pending };
         let mut read = || -> Result<usize, Error> {
             let mut done = 0;
             for piece in data.chunks_exact_mut(BLOCK) {
-                let run = self.room(folder, name, blocks)?.at(first + done).ok_or(Error::Verify)?;
+                let run = room.at(first + done).ok_or(Error::Verify)?;
                 let mut block = [Block::new()];
                 Card::started().and_then(|c| c.read(&mut block, BlockIdx(run.start))).map_err(Error::Card)?;
                 piece.copy_from_slice(&block[0].contents);
@@ -414,10 +437,26 @@ impl Shelf {
             }
             Ok(done)
         };
-        Poll::Ready(read().map_err(|e| {
+        let done = read();
+        self.spent += time::micros() - start;
+        Poll::Ready(done.map_err(|e| {
             println!("{name}: {e:?}");
             Fault::NoCard
         }))
+    }
+
+    /// In this turn nobody may go on as if nothing was: whoever has had the card already waits.
+    fn is_spent(&self) -> bool {
+        self.careful && self.spent >= PIECE_US
+    }
+
+    fn budget(&self) -> u64 {
+        if self.careful { PIECE_US.saturating_sub(self.spent) } else { PIECE_US }
+    }
+
+    /// The longest time that the card took in one turn, since the last time somebody asked.
+    pub fn longest_turn(&mut self) -> u64 {
+        core::mem::take(&mut self.most)
     }
 
     /// Waits until all states are written, for a second at most: before a restart, or for reading them.
@@ -442,6 +481,8 @@ impl Shelf {
         }
         let end = time::micros() + 1_000_000;
         while self.tree.as_ref().is_some_and(|t| t.is_untidy()) && time::micros() < end {
+            // No turn of the main loop ends here.
+            self.spent = 0;
             if self.tree(User::Tidy, |t| t.tidy()).is_ready() {
                 break;
             }
@@ -449,43 +490,54 @@ impl Shelf {
         println!("card: {}", if self.saves.is_empty() && !self.tree.as_ref().is_some_and(|t| t.is_changing() || t.is_untidy()) { "all written" } else { "not all written" });
     }
 
-    /// Finds or makes room for a file, which takes some 10 ms to some 100 ms. Its date is that of its room:
-    /// what is written into it later doesn't touch the folder, which would be one more block each time. When a state was saved is in its head.
-    pub fn room(&mut self, folder: &'static str, name: &str, blocks: usize) -> Result<&Room, Error> {
-        let known = |rooms: &Vec<(String, u32, Room)>| rooms.iter().position(|(n, start, room)| n == name && *start == sd::starts() && room.blocks() >= blocks);
-        if let Some(i) = known(&self.rooms) {
-            return Ok(&self.rooms[i].2);
+    fn known(&self, name: &str, blocks: usize) -> Option<&Room> {
+        self.rooms.iter().find(|(n, start, room)| n == name && *start == sd::starts() && room.blocks() >= blocks).map(|(.., room)| room)
+    }
+
+    /// Finds or makes room for a file, a piece in every turn: how many blocks it has. The same has to be asked again until there is an answer.
+    pub fn room(&mut self, folder: &'static str, name: &str, blocks: usize) -> Answer<usize> {
+        if let Some(room) = self.known(name, blocks) {
+            return Poll::Ready(Ok(room.blocks()));
         }
-        // It remembers what is free.
-        if let Some(tree) = self.tree.as_mut().filter(|t| t.is_changing()) {
-            tree.finish();
-        }
-        self.others = self.others.wrapping_add(1);
-        let begin = time::micros();
-        let room = match Card::started().map_err(Error::Card).and_then(|c| Ok(reserve(c, Clock, &["SAVES", folder], name, blocks)?)) {
-            // Another card, that nobody has started yet.
-            Err(Error::Files(embedded_sdmmc::Error::DeviceError(_)) | Error::Card(_)) => reserve(Card::new().map_err(Error::Card)?, Clock, &["SAVES", folder], name, blocks)?,
-            room => room?,
-        };
-        println!("room for {name}: {blocks} blocks in {} pieces, {} us", room.0.len(), time::micros() - begin);
+        let runs = ready!(self.tree(User::Guest, |t| t.reserve(&room_path(folder, name), (blocks * BLOCK) as u64)))?;
+        Poll::Ready(Ok(self.remember(name, runs)))
+    }
+
+    fn remember(&mut self, name: &str, runs: Vec<luneo_beam_files::Run>) -> usize {
+        let room = Room(runs.into_iter().map(|(start, count)| Run { start, count }).collect());
+        let blocks = room.blocks();
+        println!("room for {name}: {blocks} blocks in {} pieces", room.0.len());
         self.rooms.retain(|(n, start, _)| n != name && *start == sd::starts());
         self.rooms.push((name.into(), sd::starts(), room));
-        Ok(&self.rooms.last().expect("just pushed").2)
+        // How much is free is to be noted, too.
+        self.changed.get_or_insert(time::micros());
+        blocks
     }
 
     /// The next piece of the first state. `Some`: it is there, or never will be.
     fn write(&mut self) -> Option<(Option<u8>, Result<(), Error>)> {
         // What is being deleted may be the file of this state.
-        if let Some(tree) = self.tree.as_mut().filter(|t| t.is_changing()) {
-            tree.finish();
-            return None;
+        let end = time::micros() + PIECE_US;
+        while let Some(tree) = self.tree.as_mut().filter(|t| t.is_changing() && !self.reserves) {
+            tree.go_on();
+            if time::micros() > end {
+                return None;
+            }
         }
         let mut save = self.saves.pop_front()?;
         let blocks = save.data.len() / BLOCK;
         let mut step = || {
             if save.stream.is_none() {
-                let (first, all) = save.part.map_or((0, blocks), |p| (p.first, p.blocks));
-                let run = self.room(save.folder, &save.name, all)?.at(first + save.at).ok_or(Error::Verify)?;
+                if self.known(&save.name, save.room).is_none() {
+                    // Nobody else has the card as long as there is something to be written.
+                    let done = self.ask_tree(PIECE_US, &mut |t| t.reserve(&room_path(save.folder, &save.name), (save.room * BLOCK) as u64));
+                    self.reserves = done.is_pending();
+                    let Poll::Ready(runs) = done else { return Ok(false) };
+                    self.remember(&save.name, runs.map_err(Error::Fault)?);
+                    return Ok(false);
+                }
+                let first = save.part.map_or(0, |p| p.first);
+                let run = self.known(&save.name, save.room).and_then(|room| room.at(first + save.at)).ok_or(Error::Verify)?;
                 let count = (run.count as usize).min(blocks - save.at).min(0xFFFF);
                 save.stream = Some((Stream::new(run.start, count as u32), count));
             }
@@ -572,9 +624,17 @@ impl Shelf {
 
     /// Call in every turn of the main loop. `Some`: a state that a person saved is written, or not.
     pub fn poll(&mut self) -> Option<(u8, Result<(), Error>)> {
+        // Before a game has sound turns may be longer.
+        let spent = core::mem::take(&mut self.spent);
+        if self.careful {
+            self.most = self.most.max(spent);
+        }
         // One at a time has the card.
         if !self.saves.is_empty() {
-            let (asked, result) = self.write()?;
+            let now = time::micros();
+            let written = self.write();
+            self.spent += time::micros() - now;
+            let (asked, result) = written?;
             return Some((asked?, result));
         }
         if self.wanted.take() {
@@ -613,31 +673,47 @@ impl Shelf {
             return Poll::Pending;
         }
         // Whoever has begun to change something is only late, if a turn took long. Half of it would be clusters that nobody has.
-        if others && self.tree_of == (sd::starts(), self.others) && let Some(tree) = self.tree.as_mut().filter(|t| t.is_changing()) {
-            while tree.is_changing() && time::micros() < now + PIECE_US {
+        let end = now + self.budget();
+        if others && self.tree_of == sd::starts() && let Some(tree) = self.tree.as_mut().filter(|t| t.is_changing()) {
+            loop {
                 tree.go_on();
+                if !tree.is_changing() {
+                    // The answer waits for as long again.
+                    self.user.1 = time::micros();
+                    break;
+                }
+                if time::micros() >= end {
+                    break;
+                }
             }
-            if !tree.is_changing() {
-                // The answer waits for as long again.
-                self.user.1 = time::micros();
-            }
+            self.spent += time::micros() - now;
+            return Poll::Pending;
+        }
+        // Somebody else at least begins, or never would beside one who always wants something.
+        if self.is_spent() && !others {
             return Poll::Pending;
         }
         self.user = (user, now);
+        let answer = self.ask_tree(self.budget(), &mut ask);
+        self.spent += time::micros() - now;
+        answer
+    }
+
+    fn ask_tree<T>(&mut self, budget: u64, ask: &mut dyn FnMut(&mut Tree) -> luneo_beam_files::Answer<T, sd::Error>) -> Answer<T> {
+        let now = time::micros();
         loop {
-            let of = (sd::starts(), self.others);
-            if self.tree.is_none() || self.tree_of != of {
+            if self.tree.is_none() || self.tree_of != sd::starts() {
                 let Ok(card) = Card::started() else { return Poll::Ready(Err(Fault::NoCard)) };
                 match &mut self.tree {
                     Some(tree) => tree.renew(card),
                     None => self.tree = Some(Tree::new(card)),
                 }
-                self.tree_of = (sd::starts(), self.others);
+                self.tree_of = sd::starts();
             }
             let Some(tree) = &mut self.tree else { return Poll::Pending };
             tree.set_time(date::now());
             let done = match ask(tree) {
-                Poll::Pending if time::micros() < now + PIECE_US => continue,
+                Poll::Pending if time::micros() < now + budget => continue,
                 Poll::Pending => return Poll::Pending,
                 Poll::Ready(Ok(done)) => Ok(done),
                 Poll::Ready(Err(luneo_beam_files::Error::Fault(why))) => Err(why),

@@ -625,7 +625,6 @@ version = "0.1.0"
 name = "luneo-beam-saves"
 version = "0.1.0"
 dependencies = [
- "embedded-sdmmc",
  "lz4_flex",
 ]
 

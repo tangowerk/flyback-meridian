@@ -65,7 +65,7 @@ fn answer(game: &Path, wish: &Wish) -> Told {
                 if journal.metadata()?.len() == 0 {
                     journal.set_len(8 << 20)?;
                 }
-                Told::Journal { size: journal.metadata()?.len(), whose: 1, seed: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |t| t.as_nanos() as u64) }
+                Told::Journal { size: journal.metadata()?.len(), whose: 1, seed: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |t| t.as_nanos() as u64), note: String::new() }
             }
             Wish::Read { file, from, len } => {
                 let mut data = Vec::new();
