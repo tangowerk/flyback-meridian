@@ -4,7 +4,7 @@
 //! before the vsync after it. The machine stays in its room, where core 0 never goes: it only gets copies of what comes out.
 
 use crate::v3d::{Gpu, Progress as Drawn};
-use crate::{audio::Audio, card::{Shelf, User}, cores, date, display::Display, heap::{self, Own}, osd::Keys, picture::Picture, println, roms, time};
+use crate::{audio::Audio, card::{Shelf, User}, cores, date, display::Display, heap::{self, Own}, mmu, osd::Keys, picture::Picture, println, roms, time};
 use alloc::{boxed::Box, format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::cell::{Cell, RefCell, UnsafeCell};
 use core::task::Poll;
@@ -25,6 +25,8 @@ const NEAR: u64 = 20;
 const FAST_US: u64 = 14_000;
 /// A game larger than this with all its disks isn't one.
 const LARGEST: usize = 12 << 20;
+/// What a machine may show, as `Machine::video` says.
+const LARGEST_PICTURE: (usize, usize) = (768, 576);
 /// Games that are remembered as open, also those whose machine had to make room.
 const MOST_OPEN: usize = 24;
 /// How much of a game a power cut may cost.
@@ -191,8 +193,11 @@ impl Bench {
             _ => {}
         }
         self.video = desk.video;
+        // Core 0 divides by these, and counts on so many pixels.
+        assert!(self.video.is_none_or(|v| (1..=LARGEST_PICTURE.0).contains(&v.width) && (1..=LARGEST_PICTURE.1).contains(&v.height) && v.clock > 0 && v.ticks > 0), "a picture that can't be");
         if matches!(self.order, Order::Keep(..) | Order::Picture) {
             let from = heap::check(&desk.picture);
+            assert!(from.len() == self.video.map_or(0, |v| v.width * v.height), "a picture that can't be");
             self.picture.resize(from.len(), 0);
             self.picture.copy_from_slice(from);
         }
@@ -215,7 +220,8 @@ impl Bench {
             Order::Load(_) => {}
         }
         let Now { starting, failed, drives, has_disk, screen, over } = &desk.now;
-        let drives = Drives { disks: self.now.drives.disks, ..*drives };
+        let drives = Drives { disks: self.now.drives.disks, count: drives.count.min(DRIVES), ..*drives };
+        assert!(screen.is_none_or(|s| mmu::is_constant(s.as_ptr() as usize, s.len())), "a mode that can't be");
         self.now = Now { starting: *starting, failed: failed.own(), drives, has_disk: *has_disk, screen: *screen, over: *over };
     }
 }

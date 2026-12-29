@@ -1651,6 +1651,16 @@ def crashes(qmp_path, wait, port):
     ask("guest|", 'Ok("None ')
 
 
+def leaves(_, wait, port):
+    """Another kernel comes while a game hangs on all cores, in the middle of its room: they have to find the way out of there."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    _, ask = asker(wait, port)
+    ask("start|/crash4.prb", 'Ok("done")')
+    keys.press("127.0.0.1", "=40", "@0.1", "=40", port=port)
+    assert update(port, "run", ROOT / "target/test.key", "systems").startswith("OK")
+    assert wait("address 10.0.2.15/24", 2, 20), "the next kernel doesn't start"
+
+
 def test_crashes():
     make_card(CRASH_CARD)
     with tempfile.TemporaryDirectory() as tmp:
@@ -1670,6 +1680,11 @@ def test_crashes():
     # From the second one on the good game is open besides them.
     kept = [int(k) for k in re.findall(r"wiped, (\d+) KB are the kernel's", log)][1:]
     assert kept[-1] - kept[0] < 100, f"the kernel's memory grows with every crash: {kept} KB"
+    check_card(CRASH_CARD)
+    log = run("leaves", "systems", "ready", leaves, ("-drive", f"if=sd,format=raw,file={CRASH_CARD}"))
+    # Only then it was still hanging.
+    assert "crash4 crashed" not in log and "PANIC" not in log and "EXCEPTION" not in log
+    assert log.count("cores 2 and 3 help") == 2 and log.count("guests are kept in their rooms") == 2, "the next kernel doesn't get all cores"
     check_card(CRASH_CARD)
 
 

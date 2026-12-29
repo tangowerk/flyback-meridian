@@ -40,6 +40,8 @@ const NEVER_EXECUTE: u64 = NOT_BY_KERNEL | NOT_BY_GUESTS;
 /// EL0, too. Otherwise only EL1.
 const FOR_ALL: u64 = 1 << 6;
 const READ_ONLY: u64 = 1 << 7;
+/// 16 pages in a row with the same rights: one entry of the TLB is enough for them.
+const TOGETHER: u64 = 1 << 52;
 
 #[repr(C, align(4096))]
 struct Tables {
@@ -114,6 +116,11 @@ pub fn name(address: usize) -> &'static str {
     }
 }
 
+/// Whether this is one of the program's own constants, which no guest can have made up or changed.
+pub fn is_constant(address: usize, len: usize) -> bool {
+    address >= addr_of!(__text_end) as usize && address.checked_add(len).is_some_and(|end| end <= addr_of!(__constants_end) as usize)
+}
+
 /// Makes the maps for guests, on core 0, with the MMU on and before any core uses one of them.
 pub fn make_rooms() {
     let (code, constants, start) = (addr_of!(__text_end) as usize, addr_of!(__constants_end) as usize, addr_of!(__image_start) as usize);
@@ -123,14 +130,15 @@ pub fn make_rooms() {
         unsafe { table.add(i).write_volatile(entry) };
     };
     let level3 = ROOMS.level3.get() as *mut u64;
+    let rights = |address: usize| match address {
+        a if (start..code).contains(&a) => FOR_ALL | READ_ONLY,
+        a if (code..constants).contains(&a) => FOR_ALL | READ_ONLY | NEVER_EXECUTE,
+        _ => NEVER_EXECUTE,
+    };
     for i in 0..FINE * 512 {
-        let address = i * PAGE;
-        let rights = match address {
-            a if (start..code).contains(&a) => FOR_ALL | READ_ONLY,
-            a if (code..constants).contains(&a) => FOR_ALL | READ_ONLY | NEVER_EXECUTE,
-            _ => NEVER_EXECUTE,
-        };
-        set(level3, i, page(address) | rights);
+        let (address, first) = (i * PAGE, i / 16 * 16 * PAGE);
+        let together = (0..16).all(|n| rights(first + n * PAGE) == rights(first));
+        set(level3, i, page(address) | rights(address) | if together { TOGETHER } else { 0 });
     }
     let kernel = TABLES.level2.get() as *mut u64;
     for room in 0..heap::GUESTS {
@@ -142,7 +150,7 @@ pub fn make_rooms() {
             // SAFETY: the kernel's own entry for it.
             let before = unsafe { kernel.add(i).read_volatile() };
             let entry = match address {
-                a if a < constants => level3 as u64 + (i * PAGE) as u64 | TABLE,
+                a if a < constants => (level3 as usize + i * PAGE) as u64 | TABLE,
                 // A guard.
                 _ if before & VALID == 0 => before,
                 a if own.contains(&a) || (1..4).any(|core| guest_stack(core).contains(&a)) => before | FOR_ALL | NEVER_EXECUTE,
