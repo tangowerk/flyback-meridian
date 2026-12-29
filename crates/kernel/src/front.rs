@@ -75,6 +75,13 @@ impl Front {
             (self.started, self.used) = (true, now);
         }
         self.keys(keys, free, osd, now);
+        if osd.take_dial() {
+            self.post.skip(&mut self.shell);
+            (self.started, self.used) = (true, now);
+            if !self.shell.run("dial") {
+                osd.tell(format_args!("Close what is open in the shell first"));
+            }
+        }
         if self.shown {
             self.post.poll(self.hurry, now, facts, keys, display, status, shelf, &mut self.shell);
         } else {

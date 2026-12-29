@@ -37,7 +37,7 @@ fn main() {
     });
     use Button::*;
     let pages: &[(&str, &[Button])] = &[
-        ("main", &[Main, Down, Down]), ("mode", &[Main, Digit(1)]), ("trial", &[Main, Digit(1), Digit(2)]), ("position", &[Main, Digit(2), Right, Right, Up]),
+        ("main", &[Main, Down, Down]), ("main-end", &[Main, Up]), ("mode", &[Main, Digit(1)]), ("trial", &[Main, Digit(1), Digit(2)]), ("position", &[Main, Digit(2), Right, Right, Up]),
         ("shape", &[Main, Digit(3), Right, Right, Right, Down, Down, Down, Down, Right, Right, Right, Right, Right, Right, Right, Right]), ("scene", &[Digit(1)]), ("card", &[Main, Digit(4)]), ("bars", &[Main, Digit(4), Ok]), ("grid", &[Main, Digit(4), Digit(3)]), ("greys", &[Main, Digit(4), Digit(4)]),
         ("lines", &[Main, Digit(4), Digit(5)]), ("motion", &[Main, Digit(4), Left, Left]), ("size", &[Main, Digit(2), Ok, Left, Down]), ("edges", &[Main, Digit(4), Left]), ("sound", &[Main, Digit(5), Digit(4)]), ("lag", &[Main, Digit(6), Ok]),
         ("details", &[Home]), ("effects", &[Main, Digit(9), Right, Down]), ("system", &[Main, Digit(8)]), ("sure", &[Main, Digit(8), Digit(3)]), ("volume", &[VolumeDown, VolumeDown]), ("status", &[Status]),

@@ -1733,6 +1733,15 @@ def call(folder, server, qmp_path, wait, port):
     press(*typed("clear"), ENTER, *typed("dial add 'Somebody else' ssh me@far.example; dial"), ENTER)
     time.sleep(1.5)
     screenshot(qmp_path, "qemu-call-dial")
+    # The last row of the menu shows the list, too: its first entry has the focus, and OK calls it.
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        s.settimeout(20)
+        press(*typed(f"dial remove the hub; dial remove somebody else; dial add Another telnet 10.0.2.2 {s.getsockname()[1]}; clear"), ENTER, "@2")
+        press("m", "@0.3", "u", "o", "@2")
+        screenshot(qmp_path, "qemu-call-menu")
+        press(ENTER)
+        s.accept()[0].close()
+        time.sleep(1.5)
     if shutil.which("lrzsz-sz") or shutil.which("lsz"):
         sz, rz = (shutil.which(f"lrzsz-{n}") or shutil.which(f"l{n}") for n in ("sz", "rz"))
         pathlib.Path(folder, "there.bin").write_bytes(CALL_FILE)

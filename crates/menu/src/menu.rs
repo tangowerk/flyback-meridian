@@ -55,6 +55,8 @@ pub enum Action {
     EndGame,
     /// Freezes the game.
     ToShell,
+    /// The shell shows the list of those one can call.
+    Dial,
     /// The first player's joystick into the other port.
     SwapPorts,
     /// This one of the game's disks into the drive, from 0.
@@ -152,10 +154,11 @@ enum Entry {
     Details,
     System,
     Effects,
+    Dial,
 }
 
-/// The digits are the places in the list, from 0.
-const MAIN: [(Entry, &str); 10] = [
+/// The digits are the places in the list, from 0; the last one has none, but is one step up from the first.
+const MAIN: [(Entry, &str); 11] = [
     (Entry::Games, "Games"),
     (Entry::Mode, "Mode"),
     (Entry::Position, "Geometry"),
@@ -166,6 +169,7 @@ const MAIN: [(Entry, &str); 10] = [
     (Entry::Details, "Diagnostics"),
     (Entry::System, "System"),
     (Entry::Effects, "Effects"),
+    (Entry::Dial, "Call a BBS"),
 ];
 /// The last one only if there are several.
 const GAME: [&str; 10] = ["Continue", "Save state", "Load state", "Joystick", "Reset", "End game", "Other game", "Main menu", "To the shell", "Disk"];
@@ -754,6 +758,10 @@ impl Menu {
             Entry::Details => self.page = Page::Details,
             Entry::System => self.open(Page::System, 0),
             Entry::Effects => self.open(Page::Effects, 0),
+            Entry::Dial => {
+                self.page = Page::Closed;
+                return Some(Action::Dial);
+            }
         }
         None
     }
@@ -832,7 +840,7 @@ impl Menu {
     /// The main page counts from 0: the games came first, and every other page kept its digit.
     fn choose_main(&mut self, button: Button) -> Option<Pick> {
         if let Button::Digit(n) = button {
-            self.row = (n as usize).min(MAIN.len() - 1);
+            self.row = n as usize;
             return Some(Pick::Row(self.row));
         }
         self.choose(button, MAIN.len())
@@ -1210,6 +1218,8 @@ pub(crate) struct Panel<'a> {
     x: i32,
     y: i32,
     width: i32,
+    /// Height of a row.
+    row: i32,
 }
 
 impl<'a> Panel<'a> {
@@ -1217,20 +1227,22 @@ impl<'a> Panel<'a> {
         let (w, h) = v.size();
         let width = WIDTH.max(hint.len() as i32 * LETTER + 16);
         let (x, y) = ((w / 15).max(12).min(w - width), h / 12);
-        let bottom = 24 + rows as i32 * ROW;
+        // One row more than fits is one that nobody finds: closer together then.
+        let row = if rows > LONGEST { LONGEST as i32 * ROW / rows as i32 } else { ROW };
+        let bottom = 24 + rows as i32 * row;
         v.fill(x, y, width, bottom + 20, PANEL);
         v.text(x + 12, y + 7, ACCENT, format_args!("{title}"));
         v.fill(x + 12, y + 18, width - 24, 1, LINE);
         v.text(x + 8, y + bottom + 7, DIM, format_args!("{hint}"));
-        Self { v, x, y: y + 24, width }
+        Self { v, x, y: y + 24, width, row }
     }
 
     /// Returns the height of the row's text.
     pub fn row(&mut self, i: usize, marked: bool, name: &str) -> i32 {
-        let y = self.y + i as i32 * ROW;
+        let y = self.y + i as i32 * self.row;
         if marked {
-            self.v.fill(self.x + 6, y, self.width - 12, ROW - 2, MARKED);
-            self.v.fill(self.x + 6, y, 3, ROW - 2, ACCENT);
+            self.v.fill(self.x + 6, y, self.width - 12, self.row - 2, MARKED);
+            self.v.fill(self.x + 6, y, 3, self.row - 2, ACCENT);
         }
         self.v.text(self.x + 16, y + 3, if marked { WHITE } else { LIGHT }, format_args!("{name}"));
         y + 3
@@ -1403,6 +1415,13 @@ mod tests {
         assert_eq!(m.settings.start, Some("240p60-384"));
         press(&mut m, S, &f, &[Right]);
         assert_eq!(m.settings.start, Some("240p60"));
+    }
+
+    #[test]
+    fn calls_are_one_step_up() {
+        let (mut m, f) = (menu(), facts("480i60"));
+        assert_eq!((press(&mut m, S, &f, &[Main, Up, Ok]), m.is_open()), (Some(Action::Dial), false));
+        assert_eq!((press(&mut m, S, &f, &[Main, Up, Down, Ok]), m.page), (None, Page::Games { alone: false }));
     }
 
     #[test]

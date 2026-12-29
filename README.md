@@ -148,7 +148,7 @@ a network with strangers.
 The menu key (F1 on a keyboard) opens it over the picture. *Games* is a list: up and down, left and right or page up and down for a whole page, a letter on a keyboard
 jumps to it, 0 reads the card again. A mode is on trial for 15 seconds: without OK the old one comes back. *Geometry* moves and
 stretches the picture, with an image that shows how many percent the TV set hides; *Shape* straightens its sides. Then there are test images, test
-tones, a lag test, diagnostics, the start mode and a restart. In lists the digits jump, on the first page from 0. Volume and mute work any time. With the menu closed the digits 1 to 9 call scenes:
+tones, a lag test, diagnostics, the start mode and a restart, and last the list of `dial`: whom to call. In lists the digits jump, on the first page from 0. Volume and mute work any time. With the menu closed the digits 1 to 9 call scenes:
 what they do is up to the sender. Settings are kept on the card.
 
 ## Build

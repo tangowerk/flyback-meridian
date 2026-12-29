@@ -238,6 +238,8 @@ pub struct Osd {
     later: Option<Action>,
     /// What a remote or a controller has for the shell.
     for_shell: Vec<(Button, bool)>,
+    /// The shell has to show whom one can call.
+    dial: bool,
     /// The pages were given up: a new mode, or the signal began anew.
     replaced: bool,
     pub beam: Beam,
@@ -251,7 +253,7 @@ impl Osd {
         display.set_places(settings);
         let tv = scart::present() || !display.has_hardware();
         Self {
-            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: None, later: None, for_shell: Vec::new(), replaced: false, beam: Beam::default(),
+            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: None, later: None, for_shell: Vec::new(), dial: false, replaced: false, beam: Beam::default(),
             #[cfg(feature = "test-keys")]
             test: Default::default(),
             #[cfg(feature = "test-keys")]
@@ -275,6 +277,15 @@ impl Osd {
 
     pub fn take_buttons(&mut self) -> Vec<(Button, bool)> {
         core::mem::take(&mut self.for_shell)
+    }
+
+    pub fn take_dial(&mut self) -> bool {
+        core::mem::take(&mut self.dial)
+    }
+
+    /// A line over the picture, for a moment.
+    pub fn tell(&mut self, message: core::fmt::Arguments) {
+        self.menu.tell(message, time::micros());
     }
 
     /// While the menu is open a mode chosen in it stays, whatever the sender asks for.
@@ -474,6 +485,11 @@ impl Osd {
             Action::LoadState(_) => self.later = Some(action),
             Action::EndGame => self.play.end(),
             Action::ToShell => self.play.freeze(),
+            Action::Dial => {
+                self.play.freeze();
+                self.beam.receive(false);
+                self.dial = true;
+            }
             Action::SwapPorts => self.play.swap_ports(),
             Action::InsertDisk(n) => _ = self.play.insert(n.into()),
             Action::PreviousKernel => match card::previous().and_then(|()| restart::request_trial().map_err(card::Error::Restart)) {

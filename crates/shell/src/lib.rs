@@ -324,6 +324,19 @@ impl Shell {
         }
     }
 
+    /// Runs a line that was chosen elsewhere at the device; what was being typed stays. False: something open has the keys.
+    pub fn run(&mut self, line: &str) -> bool {
+        if self.transcript().starting || self.is_writing() || self.port.borrow().reading || self.waiting.len() >= MOST_WAITING {
+            return false;
+        }
+        self.touched();
+        let typed = self.editor.text();
+        self.submit(line.into(), None, true);
+        self.editor.show(&typed);
+        self.sync();
+        true
+    }
+
     /// Chooses the thing and does what it is there for.
     pub fn click(&mut self, place: Place) {
         self.touched();
