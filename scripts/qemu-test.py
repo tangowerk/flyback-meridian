@@ -337,11 +337,15 @@ def updates(_, wait, port):
         try:
             with socket.create_connection(("127.0.0.1", port)) as s:
                 s.sendall(b"\xfe" * 5000)
-                assert b"too large" in s.recv(100)
+                answer = b"".join(iter(lambda: s.recv(100), b""))
+        except ConnectionError:
+            answer = b""
+        # Refused is also a connection that ends without a word: QEMU's network has taken it before the device was asked.
+        if answer:
             break
-        except ConnectionResetError:
-            assert left, "refuses every connection"
-            time.sleep(0.3)
+        assert left, "refuses every connection"
+        time.sleep(0.3)
+    assert b"too large" in answer, answer
     with socket.create_connection(("127.0.0.1", port)) as s:
         s.sendall(b"\x00\x10\x00\x00" + b"x" * 100)  # cut off
     time.sleep(0.2)
