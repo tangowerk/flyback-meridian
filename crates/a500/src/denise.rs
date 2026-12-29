@@ -251,7 +251,7 @@ impl Painter {
 
     fn colour(&mut self, i: usize, value: u16) {
         self.colours[i] = rgb(value);
-        self.colours[32 + i] = rgb(value >> 1 & 0x777);
+        self.colours[32 + i] = rgb(value) >> 1 & 0x7F_7F7F;
     }
 
     fn set_window(&mut self, reg: usize, value: u16) {

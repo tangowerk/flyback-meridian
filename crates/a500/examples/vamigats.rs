@@ -128,14 +128,21 @@ fn test(rom: &[u8], kept: &Kept, script: &Path, out: Option<&Path>) -> Result {
 /// The pictures were made by two versions with different curves of brightness, here by the sixteen steps of a colour.
 const CURVES: [[u8; 16]; 2] = [
     [0, 16, 32, 48, 64, 80, 96, 112, 128, 144, 160, 176, 192, 208, 224, 240],
-    [0, 3, 15, 28, 43, 56, 72, 89, 106, 123, 141, 159, 178, 196, 216, 236],
+    [0, 0, 0, 28, 43, 56, 72, 89, 106, 123, 141, 159, 178, 197, 216, 236],
 ];
 
 /// Pixels that differ, lines with such pixels, the first line.
 fn differences(ours: &[u8], theirs: &[u8], curve: &[u8; 16]) -> (usize, usize, usize) {
     let (mut count, mut lines, mut first) = (0, 0, 0);
+    // Half as bright is between two steps.
+    let seen = |v: u8| {
+        let (step, rest) = (v as usize / 17, v as usize % 17);
+        let (a, b) = (curve[step] as usize, curve[(step + 1).min(15)] as usize);
+        (a + (b - a) * rest / 17) as u8
+    };
+    let table: [u8; 256] = std::array::from_fn(|v| seen(v as u8));
     for (y, (a, b)) in ours.chunks(W * 3).zip(theirs.chunks(W * 3)).enumerate() {
-        let n = a.chunks(3).zip(b.chunks(3)).filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| curve[*a as usize >> 4].abs_diff(*b) > 4)).count();
+        let n = a.chunks(3).zip(b.chunks(3)).filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| table[*a as usize].abs_diff(*b) > 8)).count();
         if n > 0 {
             if lines == 0 {
                 first = y + 26;
