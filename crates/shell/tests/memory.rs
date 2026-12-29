@@ -32,7 +32,7 @@ fn each_below(most: isize, world: impl Fn() -> Fake, lines: &[&str], deaf: bool)
                         d.shell.hear();
                     }
                     if d.shell.transcript().focus.is_some() {
-                        // There is more, or it asks something: yes.
+                        // It asks something: yes.
                         d.shell.button(luneo_beam_shell::Button::Ok, true);
                         d.shell.button(luneo_beam_shell::Button::Ok, false);
                     }

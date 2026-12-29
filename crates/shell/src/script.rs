@@ -544,7 +544,7 @@ fn run(mut env: Env, list: Rc<List>) -> Going {
                     flow = pipeline(&looked_at(i + 1 == chain.rest.len()), next).await;
                 }
             }
-            if flow == Flow::Next && (env.port.borrow().enough || env.state.borrow().fatal) {
+            if flow == Flow::Next && env.state.borrow().fatal {
                 flow = Flow::Exit;
             }
             if flow != Flow::Next {
@@ -1341,7 +1341,7 @@ async fn each(env: &Env, words: &[parse::Word]) -> Res<Flow> {
             }
         };
         let code = env.state.borrow().status;
-        if code == 127 || flow == Flow::Exit || env.port.borrow().enough {
+        if code == 127 || flow == Flow::Exit {
             return Ok(if code == 127 { Flow::Next } else { flow });
         }
         if code != 0 {

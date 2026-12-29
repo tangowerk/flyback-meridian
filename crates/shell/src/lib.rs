@@ -769,8 +769,8 @@ impl Shell {
         port.out.clear();
         port.reads.clear();
         port.answer = None;
-        (port.code, port.line, port.shown) = (None, None, 0);
-        (port.enough, port.reading, port.leaving, port.open) = (false, false, false, false);
+        (port.code, port.line) = (None, None);
+        (port.reading, port.leaving, port.open) = (false, false, false);
         (port.page, port.call, port.secret) = (None, None, false);
         port.scripts.clear();
         port.farewell.clear();
