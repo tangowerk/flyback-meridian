@@ -9,6 +9,7 @@ mod calc;
 mod call;
 mod commands;
 mod complete;
+mod dial;
 mod dns;
 mod edit;
 mod expand;
@@ -946,7 +947,7 @@ impl Shell {
                 let fixed = [frozen.then(|| "go".into()), last, Some("ls".into()), Some("ls /".into()), home];
                 let recent = self.editor.history().take(5).map(String::from);
                 let settings = self.settings.iter().take(3).map(|s| String::from(*s));
-                for line in fixed.into_iter().flatten().chain(settings).chain(["receive".into(), "set".into(), "help".into()]).chain(recent) {
+                for line in fixed.into_iter().flatten().chain(settings).chain(["dial".into(), "receive".into(), "set".into(), "help".into()]).chain(recent) {
                     if !all.contains(&line) {
                         all.push(line);
                     }
