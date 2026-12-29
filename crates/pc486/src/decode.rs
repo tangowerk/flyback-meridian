@@ -53,7 +53,7 @@ impl Reader<'_> {
 
 /// The one behind the last instruction of a block without a jump.
 pub(crate) fn end<B: Bus>(next: u16) -> Op<B> {
-    Op { next, ..empty(end_run::<B>) }
+    Op { next, code: Cell::new(crate::translate::END), ..empty(end_run::<B>) }
 }
 
 fn end_run<B: Bus>(c: &mut crate::Cpu<B>, o: crate::blocks::Step<B>) -> crate::Done {
@@ -61,7 +61,7 @@ fn end_run<B: Bus>(c: &mut crate::Cpu<B>, o: crate::blocks::Step<B>) -> crate::D
 }
 
 fn empty<B: Bus>(run: Run<B>) -> Op<B> {
-    Op { run: Cell::new(run), disp: Cell::new(0), imm: Cell::new(0), next: 0, len: 0, base: 8, index: 8, scale: 0, short: 0, reg: 0, rm: 0, seg: DS as u8, x: 0, ends: false }
+    Op { run: Cell::new(run), disp: Cell::new(0), imm: Cell::new(0), next: 0, len: 0, base: 8, index: 8, scale: 0, short: 0, reg: 0, rm: 0, seg: DS as u8, x: 0, ends: false, code: Cell::new(0), loose: Cell::new(false) }
 }
 
 /// The function for these numbers, which are known only now: $f::<B, ..., S, M>.
@@ -423,6 +423,7 @@ fn instruction<B: Bus>(code: &mut Reader, big: bool) -> Option<(Op<B>, bool)> {
         };
     let bad = lock && !lockable || run as usize == undefined::<B> as Run<B> as usize;
     o.run = Cell::new(if bad { undefined::<B> } else { run });
+    o.code = Cell::new(if bad { 0 } else { crate::translate::code(b, two, z == 2, m) });
     Some((o, ends || bad))
 }
 

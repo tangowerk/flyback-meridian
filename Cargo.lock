@@ -565,6 +565,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-jit"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-mcp"
 version = "0.1.0"
 dependencies = [
@@ -610,6 +614,7 @@ name = "luneo-beam-pc486"
 version = "0.1.0"
 dependencies = [
  "libm",
+ "luneo-beam-jit",
  "miniz_oxide",
 ]
 

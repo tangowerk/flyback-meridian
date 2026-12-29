@@ -2,7 +2,7 @@
 resolver = "3"
 members = [
     "crates/a500", "crates/beam", "crates/control",
-    "crates/badline-core", "crates/emu", "crates/emu-check", "crates/files", "crates/games", "crates/gpu", "crates/grow", "crates/intro", "crates/mcp", "crates/menu", "crates/net", "crates/pc", "crates/pc486", "crates/pictures", "crates/proto", "crates/remote", "crates/ringlet",
+    "crates/badline-core", "crates/emu", "crates/emu-check", "crates/files", "crates/games", "crates/gpu", "crates/grow", "crates/intro", "crates/jit", "crates/mcp", "crates/menu", "crates/net", "crates/pc", "crates/pc486", "crates/pictures", "crates/proto", "crates/remote", "crates/ringlet",
     "crates/saves", "crates/shell", "crates/storage", "crates/systems", "crates/term", "crates/tty",
     "crates/tool", "crates/tune", "crates/update", "crates/usb",
 ]
@@ -27,6 +27,9 @@ opt-level = 2
 
 [profile.dev.package.luneo-beam-emu-check]
 opt-level = 2
+
+[profile.dev.package.luneo-beam-jit]
+opt-level = 3
 
 [profile.dev.package.luneo-beam-pc]
 opt-level = 3

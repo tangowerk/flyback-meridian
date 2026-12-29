@@ -21,9 +21,10 @@ const PLAIN: usize = 1024;
 /// And twice more: pages with code, where every write has to be looked at.
 pub(crate) const ENTRIES: usize = PLAIN + 512;
 pub(crate) const USER: usize = 512;
-const WRITE: usize = 256;
+pub(crate) const WRITE: usize = 256;
 
 #[derive(Clone, Copy)]
+#[repr(C, align(8))]
 pub(crate) struct Entry {
     /// The page's address, or 1, which none has.
     page: u32,

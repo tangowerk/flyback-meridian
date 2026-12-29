@@ -8,6 +8,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+luneo-beam-jit = { path = "../jit" }
 libm = "0.2"
 
 [dev-dependencies]

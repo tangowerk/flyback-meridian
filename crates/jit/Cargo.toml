@@ -1,0 +1,8 @@
+[package]
+name = "luneo-beam-jit"
+description = "Makes ARM code while a program runs: the part that all translators share"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false

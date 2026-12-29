@@ -1,0 +1,279 @@
+//! Runs what `translate.rs` made, and is the way back from there. All that is unsafe about it is here.
+//!
+//! Code takes the place of the function of a block's first instruction, so whoever runs a block needn't know of it. It is there after the
+//! block has run some times, and gone when its instructions change; the interpreter goes on with a block at any instruction.
+#![expect(unsafe_code, reason = "code that no compiler has seen")]
+
+use alloc::vec::Vec;
+use core::mem::transmute;
+
+use luneo_beam_jit::Zone;
+
+use crate::blocks::{Op, Run, Step};
+use crate::translate::{self, DONE, FAULT, FOLLOW, PLAIN, RUN, Translator};
+use crate::{Bus, Cpu, Done, ops};
+
+/// Words that a block may take at most.
+const LARGEST: usize = 16 << 10;
+/// And its data.
+const DATA: usize = 16;
+/// After so many times a block is translated, usually.
+const HOT: u16 = 24;
+
+/// Of a block's first instruction.
+pub(crate) struct Head<B: Bus> {
+    /// Its function, which `Op::run` isn't any more.
+    pub plain: Run<B>,
+    /// Where its code is for whoever has counted its instructions. 0: there is none.
+    entry: usize,
+    /// For other code, which looks it up here.
+    chained: usize,
+    /// Still to go before it is translated.
+    left: u16,
+}
+
+pub(crate) struct Native<B: Bus> {
+    zone: Zone,
+    /// Of the frame.
+    enter: usize,
+    out: usize,
+    gone: usize,
+    hot: u16,
+    /// One for each of `Blocks::blocks`.
+    pub heads: Vec<Head<B>>,
+    translator: Translator,
+}
+
+#[repr(C)]
+struct Back {
+    at: u64,
+    what: u64,
+}
+
+impl<B: Bus> Native<B> {
+    pub fn new(zone: Zone, blocks: usize) -> Self {
+        let mut new = Self { zone, enter: 0, out: 0, gone: 0, hot: HOT, heads: Vec::with_capacity(blocks), translator: Translator::default() };
+        new.empty();
+        new
+    }
+
+    /// No code but the frame.
+    fn empty(&mut self) {
+        self.zone.clear();
+        let places = translate::frame::<B>(self.translator.asm());
+        let at = self.zone.put(self.translator.asm()).expect("a zone is larger than this");
+        [self.enter, self.out, self.gone] = places.map(|p| at + 4 * p);
+    }
+
+    pub fn set_hot(&mut self, times: u16) {
+        self.hot = times;
+    }
+
+    pub fn clear(&mut self) {
+        // Code that still knows them has another stamp than the blocks from now on.
+        self.heads.clear();
+        self.empty();
+    }
+
+    /// A new block, whose first instruction this is.
+    pub fn add(&mut self, first: &Op<B>) {
+        self.heads.push(Head { plain: first.run.get(), entry: 0, chained: self.gone, left: self.hot });
+        first.run.set(warm::<B>);
+    }
+
+    /// Its instructions change. True: it had code, which is gone. Then it has to run longer than before to get some again.
+    pub fn give_up(&mut self, block: usize, first: &Op<B>, times: u16) -> bool {
+        let Some(head) = self.heads.get_mut(block) else { return false };
+        let had = head.entry != 0;
+        if had {
+            // Other code may still want to go on to it.
+            (head.entry, head.chained) = (0, self.gone);
+            first.run.set(warm::<B>);
+        }
+        head.left = head.left.max(self.hot.saturating_mul(times));
+        had
+    }
+
+    /// The function of its first instruction is another one now.
+    pub fn renew(&mut self, block: usize, first: &Op<B>) {
+        if let Some(head) = self.heads.get_mut(block) {
+            head.plain = first.run.get();
+            first.run.set(warm::<B>);
+        }
+    }
+}
+
+impl<B: Bus> Cpu<B> {
+    /// From now on blocks that run often are translated, into this memory. The results are the same.
+    pub fn translate_into(&mut self, zone: Zone) {
+        self.blocks.use_native(zone);
+    }
+
+    /// Only what has run so often. For measuring.
+    pub fn translate_after(&mut self, times: u16) {
+        self.blocks.set_hot(times);
+    }
+
+    /// Words of code that were made since all of it was given up last.
+    pub fn translated(&self) -> usize {
+        self.blocks.native().map_or(0, |n| n.zone.used())
+    }
+
+    fn translate_block(&mut self, block: u32) {
+        if self.blocks.with_native(block).1.is_some_and(|n| n.zone.next(LARGEST + DATA).is_none()) {
+            self.blocks.drop_code();
+        }
+        let (ops, Some(native)) = self.blocks.with_native(block) else { return };
+        let Some(at) = native.zone.next(LARGEST + DATA) else { return };
+        let Some(data) = native.zone.data(2 * translate::WAY) else { return };
+        let made = native.translator.block(ops, block, at, native.out, data);
+        if native.translator.asm().len() > LARGEST {
+            return;
+        }
+        let Some(at) = native.zone.put(native.translator.asm()) else { return };
+        let head = &mut native.heads[block as usize];
+        (head.entry, head.chained) = (at + 4 * made.entry, at + 4 * made.chained);
+        ops[0].run.set(translated::<B>);
+    }
+}
+
+/// The first instruction of a block that has no code yet.
+fn warm<B: Bus>(c: &mut Cpu<B>, o: Step<B>) -> Done {
+    let block = c.current_block();
+    let head = c.blocks.head(block)?;
+    if head.left > 1 {
+        head.left -= 1;
+        let plain = head.plain;
+        return plain(c, o);
+    }
+    // If it can't be translated, another try is far away.
+    head.left = u16::MAX;
+    let plain = head.plain;
+    c.translate_block(block);
+    if c.blocks.head(block).is_some_and(|h| h.entry != 0) { translated(c, o) } else { plain(c, o) }
+}
+
+/// The same with code: runs it, and all that it goes on to.
+fn translated<B: Bus>(c: &mut Cpu<B>, _o: Step<B>) -> Done {
+    let block = c.current_block();
+    let user = c.user;
+    let (enter, entry) = c.blocks.ways(block);
+    let (mem, pages) = (c.mem.as_mut_ptr(), (&raw const c.tlb[user]).cast::<u8>());
+    // SAFETY: code of this block that is still there (`ways`), made for this type of processor. It writes to the processor's fields as the
+    // functions in ops.rs do, to `mem` where the table of pages says so, whose entries are only of pages inside of it, and calls the functions below.
+    let back = unsafe {
+        let enter = transmute::<usize, unsafe extern "C" fn(*mut Cpu<B>, usize, *mut u8, *const u8) -> Back>(enter);
+        enter(c, entry, mem, pages)
+    };
+    let step = |at: u64| Step::at(at as usize as *const Op<B>);
+    match back.what {
+        RUN => step(back.at).go(c),
+        PLAIN => {
+            let o = step(back.at);
+            c.blocks.plain(&o)(c, o)
+        }
+        FOLLOW => {
+            let linear = c.linear();
+            match c.following() {
+                Some(next) => {
+                    let to = c.current_block();
+                    c.blocks.go_on(back.at as usize, linear, to);
+                    next.go(c)
+                }
+                None => Some(()),
+            }
+        }
+        FAULT => ops::stop(c, step(back.at)),
+        _ => {
+            debug_assert_eq!(back.what, DONE);
+            None
+        }
+    }
+}
+
+// What code calls.
+
+/// Bits 0 to 31: what is there. Bit 32: an exception.
+pub(crate) unsafe extern "C" fn load<B: Bus>(c: *mut Cpu<B>, offset: u32, how: u32) -> u64 {
+    // SAFETY: `translated` has lent it to the code, which does nothing else meanwhile.
+    let c = unsafe { &mut *c };
+    let seg = how as u8 & 7;
+    let v = match how >> 4 {
+        0 => c.load::<0>(seg, offset),
+        1 => c.load::<1>(seg, offset),
+        _ => c.load::<2>(seg, offset),
+    };
+    v.map_or(1 << 32, |v| v as u64)
+}
+
+/// 0: done. 1: an exception. 2: done, and instructions have changed, perhaps those that run.
+pub(crate) unsafe extern "C" fn store<B: Bus>(c: *mut Cpu<B>, offset: u32, how: u32, value: u32) -> u64 {
+    // SAFETY: as above.
+    let c = unsafe { &mut *c };
+    let (seg, lost) = (how as u8 & 7, c.blocks.lost);
+    let done = match how >> 4 {
+        0 => c.store::<0>(seg, offset, value),
+        1 => c.store::<1>(seg, offset, value),
+        _ => c.store::<2>(seg, offset, value),
+    };
+    match done {
+        None => 1,
+        Some(()) if c.blocks.lost != lost => 2,
+        Some(()) => 0,
+    }
+}
+
+/// One instruction by its function, not the last of its block. Bit 0: the block is over, as after its function has said so. Bit 1: as above.
+pub(crate) unsafe extern "C" fn whole<B: Bus>(c: *mut Cpu<B>, o: *const Op<B>) -> u64 {
+    fn enough<B: Bus>(_: &mut Cpu<B>, _: Step<B>) -> Done {
+        Some(())
+    }
+    // SAFETY: as above, and it is an instruction of the block that runs, which stays where it is.
+    let (c, o) = unsafe { (&mut *c, &*o) };
+    let lost = c.blocks.lost;
+    // Its function goes on to the next one: that is one that does nothing.
+    let two = [o.copy(c.blocks.plain(o)), o.copy(enough::<B>)];
+    let done = Step::at(&raw const two[0]).go(c);
+    match done {
+        None => 1,
+        Some(()) if c.blocks.lost != lost => 2,
+        Some(()) => 0,
+    }
+}
+
+impl<B: Bus> Native<B> {
+    /// Of a block with code: the function of its first instruction.
+    pub fn plain(&self, block: u32) -> Option<Run<B>> {
+        self.heads.get(block as usize).filter(|h| h.entry != 0).map(|h| h.plain)
+    }
+
+    pub fn ways(&self, block: u32) -> (usize, usize) {
+        (self.enter, self.heads[block as usize].entry)
+    }
+
+    /// Code that comes to its end at `data` goes on to this block next time, if it is the same address and nothing has changed.
+    pub fn go_on(&mut self, data: usize, linear: u32, stamp: u32, block: u32) {
+        if let Some(head) = self.heads.get(block as usize).filter(|h| h.entry != 0) {
+            self.zone.set(data + 8, (&raw const head.chained) as u64);
+            self.zone.set(data, linear as u64 | (stamp as u64) << 32);
+        }
+    }
+
+    /// The zone is full: all code goes, the blocks stay. Those that are used come back soon.
+    pub fn drop_code(&mut self, first: impl Fn(usize) -> Option<*const Op<B>>) {
+        for (i, head) in self.heads.iter_mut().enumerate() {
+            if core::mem::take(&mut head.entry) != 0
+                && let Some(op) = first(i)
+            {
+                head.left = self.hot;
+                // SAFETY: an instruction in the list, of a block that is still valid.
+                unsafe { (*op).run.set(warm::<B>) };
+            }
+        }
+        self.empty();
+        let gone = self.gone;
+        self.heads.iter_mut().for_each(|h| h.chained = gone);
+    }
+}
+
+const _: () = assert!(RUN == 0);

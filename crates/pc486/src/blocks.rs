@@ -7,7 +7,8 @@ use core::ops::Deref;
 
 use crate::decode::{self, Decoded};
 use crate::segments::CS;
-use crate::{Bus, Cpu, Done, Map, ops};
+use crate::native::{Head, Native};
+use crate::{Bus, Cpu, Done, Map, Zone, ops};
 
 pub(crate) type Run<B> = fn(&mut Cpu<B>, Step<B>) -> Done;
 
@@ -31,12 +32,21 @@ pub(crate) struct Op<B: Bus> {
     pub x: u8,
     /// The block ends with it.
     pub ends: bool,
+    /// Its numbers have changed before: whoever translates it must not take them for what they are now.
+    pub loose: Cell<bool>,
+    /// What it was decoded from, for `translate.rs`.
+    pub code: Cell<u16>,
 }
 
 /// The place of an instruction in the list of all.
 pub(crate) struct Step<B: Bus>(*const Op<B>);
 
 impl<B: Bus> Op<B> {
+    pub fn copy(&self, run: Run<B>) -> Self {
+        let cell = |c: &Cell<u32>| Cell::new(c.get());
+        Self { run: Cell::new(run), disp: cell(&self.disp), imm: cell(&self.imm), loose: Cell::new(false), code: Cell::new(0), ..*self }
+    }
+
     /// All but what may change in place.
     fn shape(&self) -> [u8; 11] {
         let [low, high] = self.next.to_le_bytes();
@@ -65,8 +75,13 @@ impl<B: Bus> Deref for Step<B> {
 }
 
 impl<B: Bus> Step<B> {
+    /// An instruction in the list, or one that lives as long as it runs.
+    pub fn at(op: *const Op<B>) -> Self {
+        Self(op)
+    }
+
     #[inline(always)]
-    fn go(self, cpu: &mut Cpu<B>) -> Done {
+    pub fn go(self, cpu: &mut Cpu<B>) -> Done {
         (self.run.get())(cpu, self)
     }
 
@@ -80,6 +95,8 @@ impl<B: Bus> Step<B> {
 const MOST: usize = 40;
 /// And no block goes on over such a border: long loops that are entered anywhere have the same blocks soon after.
 const BORDER: u32 = 128;
+/// So near the end of a segment instructions run one by one.
+pub(crate) const NEAR_END: u32 = BORDER + decode::LONGEST as u32;
 const OPS: usize = 1 << 16;
 const BLOCKS: usize = 1 << 14;
 const HASH: usize = 1 << 14;
@@ -109,6 +126,8 @@ pub(crate) struct Block {
     /// Where it went to the last times: linear address and block; and when that was so.
     links: [(u32, u32); 2],
     epoch: u32,
+    /// How often its instructions have changed, and code of it was lost.
+    changes: u16,
 }
 
 impl Block {
@@ -144,7 +163,12 @@ pub(crate) struct Blocks<B: Bus> {
     places: Vec<Place>,
     epoch: u32,
     /// The block that runs.
-    current: Cell<u32>,
+    pub current: Cell<u32>,
+    /// Another one whenever addresses mean something else, or all code is gone. Never 0.
+    pub stamp: u32,
+    /// Blocks that have lost their code so far.
+    pub lost: u32,
+    native: Option<Native<B>>,
 }
 
 /// Nothing decoded: that is done again when it is needed.
@@ -156,7 +180,7 @@ impl<B: Bus> Clone for Blocks<B> {
 
 impl<B: Bus> Blocks<B> {
     pub fn new(pages: usize) -> Self {
-        Self { ops: Vec::with_capacity(OPS), blocks: Vec::with_capacity(BLOCKS), hash: vec![NONE; HASH], parts: vec![NONE; pages * (0x1000 / BORDER as usize)], pages: vec![0; pages], code: vec![0; pages << 6], places: vec![Place { linear: 0, kind: NONE, epoch: 0, block: 0 }; PLACES], epoch: 0, current: Cell::new(NONE) }
+        Self { ops: Vec::with_capacity(OPS), blocks: Vec::with_capacity(BLOCKS), hash: vec![NONE; HASH], parts: vec![NONE; pages * (0x1000 / BORDER as usize)], pages: vec![0; pages], code: vec![0; pages << 6], places: vec![Place { linear: 0, kind: NONE, epoch: 0, block: 0 }; PLACES], epoch: 0, current: Cell::new(NONE), stamp: 1, lost: 0, native: None }
     }
 
     pub fn clear(&mut self) {
@@ -166,6 +190,9 @@ impl<B: Bus> Blocks<B> {
         self.parts.fill(NONE);
         self.pages.fill(0);
         self.code.fill(0);
+        if let Some(native) = &mut self.native {
+            native.clear();
+        }
         // The numbers of blocks are given again.
         self.unlink();
     }
@@ -177,6 +204,74 @@ impl<B: Bus> Blocks<B> {
     /// Addresses mean something else now.
     pub fn unlink(&mut self) {
         self.epoch = self.epoch.wrapping_add(1);
+        self.new_stamp();
+    }
+
+    fn new_stamp(&mut self) {
+        self.stamp = self.stamp.wrapping_add(1).max(1);
+    }
+
+    pub fn use_native(&mut self, zone: Zone) {
+        self.native = Some(Native::new(zone, BLOCKS));
+        self.clear();
+    }
+
+    pub fn set_hot(&mut self, times: u16) {
+        if let Some(native) = &mut self.native {
+            native.set_hot(times);
+        }
+    }
+
+    pub fn native(&self) -> Option<&Native<B>> {
+        self.native.as_ref()
+    }
+
+    pub fn head(&mut self, block: u32) -> Option<&mut Head<B>> {
+        self.native.as_mut()?.heads.get_mut(block as usize)
+    }
+
+    /// What the interpreter does for this instruction of the block that runs, also if there is code in its place.
+    pub fn plain(&self, op: &Op<B>) -> Run<B> {
+        let block = self.current.get();
+        let first = self.blocks.get(block as usize).and_then(|b| self.ops.get(b.first as usize));
+        let code = first.filter(|first| core::ptr::eq(*first, op)).and(self.native.as_ref()).and_then(|n| n.plain(block));
+        code.unwrap_or(op.run.get())
+    }
+
+    pub fn ways(&self, block: u32) -> (usize, usize) {
+        self.native.as_ref().expect("code runs").ways(block)
+    }
+
+    /// Its instructions, with the one behind the last.
+    pub fn with_native(&mut self, block: u32) -> (&[Op<B>], Option<&mut Native<B>>) {
+        let b = &self.blocks[block as usize];
+        (&self.ops[b.first as usize..][..b.ops as usize], self.native.as_mut())
+    }
+
+    pub fn go_on(&mut self, data: usize, linear: u32, block: u32) {
+        let stamp = self.stamp;
+        if let Some(native) = &mut self.native {
+            native.go_on(data, linear, stamp, block);
+        }
+    }
+
+    pub fn drop_code(&mut self) {
+        let (blocks, ops) = (&self.blocks, &self.ops);
+        if let Some(native) = &mut self.native {
+            native.drop_code(|i| blocks.get(i).filter(|b| b.key != DEAD).and_then(|b| ops.get(b.first as usize)).map(|op| op as *const _));
+        }
+        self.new_stamp();
+    }
+
+    /// Before the instructions of this block change.
+    fn give_up(&mut self, at: usize) {
+        let b = &mut self.blocks[at];
+        if let Some(native) = &mut self.native
+            && native.give_up(at, &self.ops[b.first as usize], 1 << b.changes.min(12))
+        {
+            b.changes += 1;
+            self.lost = self.lost.wrapping_add(1);
+        }
     }
 
     #[inline(always)]
@@ -263,9 +358,19 @@ impl<B: Bus> Blocks<B> {
                 _ => None,
             };
             if let Some(new) = new.as_ref().filter(|new| new.shape() == op.shape() && new.ends == op.ends) {
-                op.run.swap(&new.run);
+                let numbers = (new.disp.get(), new.imm.get()) != (op.disp.get(), op.imm.get());
+                let (same, known) = (op.code.get() == new.code.get(), op.loose.get());
                 op.disp.swap(&new.disp);
                 op.imm.swap(&new.imm);
+                if self.native.is_none() {
+                    op.run.swap(&new.run);
+                } else if !same || numbers && !known {
+                    op.loose.set(known || numbers);
+                    op.code.swap(&new.code);
+                    let run = new.run.get();
+                    self.give_up(at);
+                    self.set_run(at, first + i, run);
+                }
                 continue;
             }
             // Where the next one begins that is there already.
@@ -273,7 +378,12 @@ impl<B: Bus> Blocks<B> {
             let active = i < b.count as usize;
             match new {
                 // Nor may it have more bytes than are known to be code.
-                Some(new) if !(runs && active) && new.next <= b.len && (new.ends || next == Some(new.next)) => self.ops[first + i] = new,
+                Some(new) if !(runs && active) && new.next <= b.len && (new.ends || next == Some(new.next)) => {
+                    self.give_up(at);
+                    self.ops[first + i] = new;
+                    let run = self.ops[first + i].run.get();
+                    self.set_run(at, first + i, run);
+                }
                 _ if active => return false,
                 // What is behind the end was only kept for later.
                 _ => {
@@ -296,6 +406,17 @@ impl<B: Bus> Blocks<B> {
         }
         block.count = end.map_or(b.whole, |i| i as u16 + 1);
         true
+    }
+
+    /// The function of an instruction of this block.
+    fn set_run(&mut self, at: usize, op: usize, run: Run<B>) {
+        let first = self.blocks[at].first as usize;
+        self.ops[op].run.set(run);
+        if op == first
+            && let Some(native) = &mut self.native
+        {
+            native.renew(at, &self.ops[op]);
+        }
     }
 
     /// The parts where blocks may begin that have something of these bytes, all in one page: the last instruction may go over a border.
@@ -323,6 +444,7 @@ impl<B: Bus> Blocks<B> {
                     }
                     kept = entry;
                 } else if b.key != DEAD {
+                    self.give_up(at);
                     // If it is the one that runs, it ends after the instruction that wrote.
                     self.ops[b.first as usize..][..b.ops as usize].iter().for_each(|op| op.run.set(ops::stale));
                     self.mark(begin, end, false);
@@ -381,6 +503,9 @@ impl<B: Bus> Blocks<B> {
     /// The instructions are already at the end of `ops`.
     fn add(&mut self, block: Block) -> u32 {
         let at = self.blocks.len() as u32;
+        if let Some(native) = &mut self.native {
+            native.add(&self.ops[block.first as usize]);
+        }
         self.hash[Self::slot(block.key, block.single)] = at;
         self.blocks.push(block);
         for (which, place) in [block.key >> 1, block.second].into_iter().enumerate() {
@@ -501,33 +626,48 @@ impl<B: Bus> Cpu<B> {
                 self.forget_writes(place >> 12);
             }
         }
-        self.blocks.add(Block { key, single, first: first as u32, ops: ops as u16, count, whole: count, len: len as u16, second, neighbours: [NONE; 2], links: [(0, NONE); 2], epoch: self.blocks.epoch })
+        self.blocks.add(Block { key, single, first: first as u32, ops: ops as u16, count, whole: count, len: len as u16, second, neighbours: [NONE; 2], links: [(0, NONE); 2], epoch: self.blocks.epoch, changes: 0 })
     }
 
     /// So near the end of the code segment that a block might go over it: there instructions run one by one, and each is looked at.
     #[inline(always)]
     pub(crate) fn near_end(&self) -> bool {
-        self.eip.saturating_add(BORDER + decode::LONGEST as u32) > self.seg[CS].limit
+        self.eip.saturating_add(NEAR_END) > self.seg[CS].limit
     }
 
     /// Behind a block's last instruction: on to the block that came next the last times, if nobody has to look around before. Else its end.
     #[inline(always)]
     pub(crate) fn follow(&mut self) -> Done {
-        if !self.follows || self.count >= self.until || self.near_end() {
-            return Some(());
+        match self.following() {
+            Some(next) => next.go(self),
+            None => Some(()),
         }
-        let linear = self.seg[CS].base.wrapping_add(self.eip);
+    }
+
+    /// Its first instruction. The block counts as begun.
+    #[inline(always)]
+    pub(crate) fn following(&mut self) -> Option<Step<B>> {
+        if self.count >= self.chain || self.near_end() {
+            return None;
+        }
+        let linear = self.linear();
         let blocks = &self.blocks;
-        let Some(b) = blocks.blocks.get(blocks.current.get() as usize) else { return Some(()) };
-        let to = if b.links[0].0 == linear { b.links[0].1 } else if b.links[1].0 == linear { b.links[1].1 } else { return Some(()) };
-        let Some(next) = blocks.blocks.get(to as usize) else { return Some(()) };
-        let Some(first) = blocks.ops.get(next.first as usize) else { return Some(()) };
+        let b = blocks.blocks.get(blocks.current.get() as usize)?;
+        let to = if b.links[0].0 == linear { b.links[0].1 } else if b.links[1].0 == linear { b.links[1].1 } else { return None };
+        let next = blocks.blocks.get(to as usize)?;
+        let first = blocks.ops.get(next.first as usize)?;
         if b.epoch != blocks.epoch || next.key == DEAD {
-            return Some(());
+            return None;
         }
         blocks.current.set(to);
         self.count += next.count as u64;
-        Step(&raw const *first).go(self)
+        Some(Step(&raw const *first))
+    }
+
+    /// Where the program is.
+    #[inline(always)]
+    pub(crate) fn linear(&self) -> u32 {
+        self.seg[CS].base.wrapping_add(self.eip)
     }
 
     /// The last one that ran.

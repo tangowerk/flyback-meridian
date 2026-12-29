@@ -20,14 +20,18 @@ pub mod float;
 mod fpu;
 pub mod keep;
 mod memory;
+mod native;
 mod ops;
 mod segments;
 mod strings;
 mod system;
 mod tasks;
+mod translate;
 mod waiting;
 
 use alloc::{vec, vec::Vec};
+
+pub use luneo_beam_jit::Zone;
 
 pub use memory::Map;
 pub use segments::{CS, DS, ES, FS, GS, SS, Segment};
@@ -72,7 +76,6 @@ pub const ESP: usize = 4;
 #[derive(Clone)]
 #[repr(C)]
 pub struct Cpu<B: Bus> {
-    pub(crate) seg: [Segment; 8],
     /// The eight registers; number 8 is always 0, for addresses without a base or index.
     pub r: [u32; 16],
     /// Of the block that runs.
@@ -82,14 +85,15 @@ pub struct Cpu<B: Bus> {
     stack: u32,
     /// Where the entries of the current privilege begin.
     user: usize,
+    pub(crate) seg: [Segment; 8],
     cpl: u8,
     /// All memory that the [`Map`] of the bus points into: RAM, ROM, that of the graphics card.
     pub mem: Vec<u8>,
     /// Instructions so far. The only clock.
     pub count: u64,
     until: u64,
-    /// Blocks go on to the next one by themselves.
-    follows: bool,
+    /// Blocks go on to the next one by themselves while `count` is less than this: `until`, or 0.
+    chain: u64,
     /// The line of the interrupt controller.
     pub intr: bool,
     /// No interrupt before the next instruction is done: after STI and a load of SS.
@@ -153,7 +157,7 @@ impl<B: Bus> Cpu<B> {
             tlb: [Entry::NONE; memory::ENTRIES],
             count: 0,
             until: 0,
-            follows: false,
+            chain: 0,
             intr: false,
             shadow: false,
             halted: false,
@@ -274,7 +278,7 @@ impl<B: Bus> Cpu<B> {
     /// that is kept as well: so both do the same from now on.
     pub fn keep_state(&mut self, k: &mut Keeper) {
         let Self {
-            seg, r, eip, flags, stack, user, cpl, mem: _, count, until, follows: _, intr, shadow, halted, shut_down, away, fault, back, switched, quiet, cr0, cr2, cr3, dr, tr, gdt, idt, ldt, task,
+            seg, r, eip, flags, stack, user, cpl, mem: _, count, until, chain: _, intr, shadow, halted, shut_down, away, fault, back, switched, quiet, cr0, cr2, cr3, dr, tr, gdt, idt, ldt, task,
             task_is_wide, a20, fpu, fpu_error, blocks: _, tlb: _, watching: _, touched: _, patience: _, bus: _,
         } = self;
         k.refuse_if(fault.is_some());
@@ -299,7 +303,7 @@ impl<B: Bus> Cpu<B> {
         self.shadow = false;
         let trap = self.flags.trap();
         let Some(mut at) = self.find(single) else { return self.no_code() };
-        self.follows = !(ONE || single || self.intr);
+        self.chain = if ONE || single || self.intr { 0 } else { self.until };
         loop {
             if self.run_block(at).is_none() {
                 if self.fault.is_some() {
