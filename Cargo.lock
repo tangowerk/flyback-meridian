@@ -515,6 +515,10 @@ name = "luneo-beam-control"
 version = "0.1.0"
 
 [[package]]
+name = "luneo-beam-crew"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-emu"
 version = "0.1.0"
 dependencies = [

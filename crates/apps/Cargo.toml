@@ -11,6 +11,7 @@ publish = false
 [dependencies]
 linked_list_allocator = "0.10.6"
 luneo-beam-app = { path = "../app" }
+luneo-beam-crew = { path = "../crew" }
 luneo-beam-emu = { path = "../emu" }
 
 [features]

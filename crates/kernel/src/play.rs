@@ -442,7 +442,11 @@ impl Program {
             Program::New => {
                 *self = match ready!(shelf.tree(User::Play, |t| t.find(&path))) {
                     Ok(found) if found.entry.kind == Kind::Folder => Program::There(None),
-                    Ok(_) if heap::apps().is_empty() => return Poll::Ready(Err("this Pi has too little memory for apps from files: 2 GB are needed".to_string())),
+                    // As long as there is one built in, too.
+                    Ok(_) if heap::apps().is_empty() => {
+                        println!("{path}: this Pi has too little memory for apps from files, the one that is built in runs");
+                        Program::There(None)
+                    }
                     Ok(found) => {
                         let len = usize::try_from(found.entry.size).ok().filter(|n| *n <= app::MOST);
                         let Some(len) = len else { return Poll::Ready(Err(app::Error::TooLarge.to_string())) };

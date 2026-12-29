@@ -3,6 +3,9 @@
 //! The kernel jumps to `_start` for each question, on core 1, on a stack of its own, with the question's address and length in x0 and x1
 //! (`emu::ask`). The answer (`emu::answer`) goes back with `svc #0` in the same way, and `svc #1` with a text says why it gives up. Everything
 //! else is a fault that ends it. Memory stays as it is between two questions.
+//!
+//! With a picture come cores 2 and 3, as many as x2 says, in the same way but without a question: x0 is 0, and x1 their number. They help until
+//! the answer is there, and leave with `svc #0`, too.
 
 #![no_std]
 
@@ -16,7 +19,8 @@ use core::panic::PanicInfo;
 use linked_list_allocator::LockedHeap;
 use luneo_beam_app::{BASE, PICTURE, PICTURES};
 use luneo_beam_emu::desk::{Desk, Host};
-use luneo_beam_emu::{Alone, Crew};
+use luneo_beam_crew::Calls;
+use luneo_beam_emu::{Crew, Job};
 pub use luneo_beam_emu::{Core, Known, System};
 
 /// The program of a machine: `app!(System::Ringlet, Core::RINGLET);`
@@ -24,9 +28,9 @@ pub use luneo_beam_emu::{Core, Known, System};
 macro_rules! app {
     ($system:expr, $core:expr) => {
         #[unsafe(no_mangle)]
-        extern "C" fn answer(told: *const u8, len: usize) -> $crate::Answer {
+        extern "C" fn answer(told: *const u8, len: usize, hands: usize) -> $crate::Answer {
             // SAFETY: only `_start` calls this, with what the kernel says.
-            unsafe { $crate::answer(told, len, |system| (system == $system).then_some($core)) }
+            unsafe { $crate::answer(told, len, hands, |system| (system == $system).then_some($core)) }
         }
     };
 }
@@ -53,8 +57,13 @@ unsafe extern "C" {
 }
 
 /// # Safety
-/// Once for each question, which is at `told`.
-pub unsafe fn answer(told: *const u8, len: usize, known: Known) -> Answer {
+/// Once for each question, which is at `told`; and by each processor that helps with it, without one.
+pub unsafe fn answer(told: *const u8, len: usize, hands: usize, known: Known) -> Answer {
+    if told.is_null() {
+        CALLS.help(len);
+        return Answer { at: told, len: 0 };
+    }
+    CALLS.begin(hands);
     // SAFETY: see Mine.
     let mine = unsafe { &mut *MINE.0.get() };
     let (desk, out) = mine.get_or_insert_with(|| {
@@ -73,7 +82,25 @@ pub unsafe fn answer(told: *const u8, len: usize, known: Known) -> Answer {
     desk.answer(unsafe { core::slice::from_raw_parts(told, len) }, &Here, out);
     #[cfg(feature = "probe")]
     desk.spoil(out);
+    // The kernel waits until they have gone.
+    CALLS.end();
     Answer { at: out.as_ptr(), len: out.len() }
+}
+
+/// What this processor and those that help tell each other.
+static CALLS: Calls = Calls::new();
+
+struct Helpers;
+
+impl Crew for Helpers {
+    fn hands(&self) -> usize {
+        CALLS.hands()
+    }
+
+    fn work(&self, jobs: &mut [Job]) {
+        // SAFETY: only `Desk::answer` has it, on the processor that was asked. Jobs have no crew.
+        unsafe { CALLS.work(jobs) };
+    }
 }
 
 struct Here;
@@ -97,7 +124,7 @@ impl Host for Here {
     }
 
     fn crew(&self) -> &dyn Crew {
-        &Alone
+        &Helpers
     }
 }
 

@@ -19,8 +19,9 @@ use core::cell::UnsafeCell;
 use core::fmt::Write;
 use core::marker::PhantomData;
 use core::ptr::{addr_of, read_volatile, write_volatile};
-use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use luneo_beam_app::{App, BASE, ROOM};
+pub use luneo_beam_crew::Calls;
 use luneo_beam_emu::{Alone, Crew, Job, answer::{Answer, Bytes}};
 use luneo_beam_menu::Text;
 
@@ -68,7 +69,7 @@ static LAST_WORDS: [LastWords; CORES] = [const { LastWords(UnsafeCell::new(Text:
 unsafe extern "C" {
     static second_start: u8;
     fn second_again() -> !;
-    fn enter_guest(told: *const u8, len: usize, work: Guest, stack: usize, who: usize) -> Left;
+    fn enter_guest(told: *const u8, len: usize, hands: usize, work: Guest, stack: usize, who: usize) -> Left;
     static parking_start: u8;
     static parking_end: u8;
 }
@@ -384,9 +385,9 @@ pub trait Work {
 
 /// Core 1 becomes the guest in this room for a while. `tell` puts what the guest is told on the tray (`heap::tell`); `take` is the kernel again
 /// and makes values of the bytes that it has answered. `None`: they make no sense, and the guest is ended. `crew`: cores 2 and 3 go there, too,
-/// and wait for jobs. An app from a file does what its program does, all alone.
+/// and wait for jobs. An app from a file does what its program does.
 pub fn visit<W: Work, K>(room: usize, crew: bool, tell: impl FnOnce() -> &'static [u8], take: impl FnOnce(Bytes) -> Option<K>) -> K {
-    extern "C" fn guest<W: Work>(told: *const u8, len: usize) -> Left {
+    extern "C" fn guest<W: Work>(told: *const u8, len: usize, _: usize) -> Left {
         heap::sheet().map_or(NO_ANSWER, |sheet| {
             // SAFETY: `visit` has put it on the tray, where it stays until this returns.
             W::work(unsafe { core::slice::from_raw_parts(told, len) }, sheet);
@@ -399,24 +400,26 @@ pub fn visit<W: Work, K>(room: usize, crew: bool, tell: impl FnOnce() -> &'stati
     if VISITED.swap(room, Ordering::Relaxed) != room {
         clear_stacks();
     }
+    let helping = 2..2 + if crew { helpers() } else { 0 };
+    let hands = 1 + helping.len();
+    let asked = [told.as_ptr() as usize, told.len(), hands];
     let left = if heap::is_app(room) {
-        let entry = ENTRIES[room - heap::GUESTS].load(Ordering::Relaxed);
-        // SAFETY: a number for `enter`, which lets nobody but the guest go there: in the kernel's map there is nothing.
-        enter(room, unsafe { core::mem::transmute::<usize, Guest>(entry) }, told)
+        helping.clone().for_each(|core| give(core, help_app));
+        enter(room, way_in(room), asked)
     } else {
         let calls = &heap::Room::of(room).calls;
-        let helping = 2..2 + if crew { helpers() } else { 0 };
-        calls.begin(1 + helping.len());
+        calls.begin(hands);
         helping.clone().for_each(|core| give(core, help));
-        let left = enter(room, guest::<W>, told);
-        helping.clone().for_each(|core| calls.ring(core, OVER));
-        for core in helping {
-            while WORK[core].load(Ordering::Acquire) != IDLE {
-                core::hint::spin_loop();
-            }
-        }
+        let left = enter(room, guest::<W>, asked);
+        calls.end();
         left
     };
+    // An app lets them go by itself. If one never comes back core 0 stops all.
+    for core in helping {
+        while WORK[core].load(Ordering::Acquire) != IDLE {
+            core::hint::spin_loop();
+        }
+    }
     heap::empty_tray();
     if TURN.compare_exchange(GUESTS, FETCHES, Ordering::AcqRel, Ordering::Acquire) == Err(STOPS) {
         loop {
@@ -454,16 +457,30 @@ pub fn clear_stacks() {
 
 /// Cores 2 and 3 go to the guest that core 1 is with.
 fn help() {
-    extern "C" fn guest(_: *const u8, _: usize) -> Left {
+    extern "C" fn guest(_: *const u8, _: usize, _: usize) -> Left {
         if let Some(calls) = calls() {
-            calls.answer();
+            calls.help(current() - 1);
         }
         NO_ANSWER
     }
-    enter(VISITED.load(Ordering::Relaxed), guest, &[]);
+    enter(VISITED.load(Ordering::Relaxed), guest, [0; 3]);
 }
 
-type Guest = extern "C" fn(*const u8, usize) -> Left;
+/// The same for an app from a file, which has one way in for all: without a question, and with the number of the helper from 1.
+fn help_app() {
+    let room = VISITED.load(Ordering::Relaxed);
+    enter(room, way_in(room), [0, current() - 1, 0]);
+}
+
+/// Of an app from a file.
+fn way_in(room: usize) -> Guest {
+    let entry = ENTRIES[room - heap::GUESTS].load(Ordering::Relaxed);
+    // SAFETY: a number for `enter`, which lets nobody but the guest go there: in the kernel's map there is nothing.
+    unsafe { core::mem::transmute::<usize, Guest>(entry) }
+}
+
+/// What it is asked, where and how long; then how many processors are there for it.
+type Guest = extern "C" fn(*const u8, usize, usize) -> Left;
 
 /// Where a guest says that its answer is: x0 and x1.
 #[repr(C)]
@@ -478,13 +495,13 @@ const NO_ANSWER: Left = Left { at: 0, len: 0 };
 const GUARDED: bool = !cfg!(feature = "unguarded");
 
 /// Does `work` as the guest in this room.
-fn enter(room: usize, work: Guest, told: &[u8]) -> Left {
+fn enter(room: usize, work: Guest, [told, len, hands]: [usize; 3]) -> Left {
     let me = current();
     let who = heap::start(room) | VISITING | me;
     if GUARDED {
         mmu::enter(Some(room));
         // SAFETY: from here on `work` can't do anything to the kernel. It returns at most once, or this core is stopped and begins anew.
-        let left = unsafe { enter_guest(told.as_ptr(), told.len(), work, mmu::guest_stack(me).end, who) };
+        let left = unsafe { enter_guest(told as *const u8, len, hands, work, mmu::guest_stack(me).end, who) };
         mmu::enter(None);
         return left;
     }
@@ -493,7 +510,7 @@ fn enter(room: usize, work: Guest, told: &[u8]) -> Left {
         unsafe { asm!("msr tpidrro_el0, {}", in(reg) who, options(nostack, preserves_flags)) };
     };
     set(who);
-    let left = work(told.as_ptr(), told.len());
+    let left = work(told as *const u8, len, hands);
     set(me);
     left
 }
@@ -618,93 +635,20 @@ fn give(core: usize, work: fn()) {
 /// Cores 2 and 3, for a machine on core 1.
 pub struct Helpers;
 
-/// At the head of each room: what core 1 has for the others while all of them are with its guest. The kernel has no part in it.
-pub struct Calls {
-    /// The jobs of now: where they are, how many, and the next one that nobody has taken.
-    jobs: AtomicPtr<Job<'static>>,
-    count: AtomicUsize,
-    next: AtomicUsize,
-    /// How many cores are there.
-    hands: AtomicUsize,
-    /// What each core is to do. It answers with NOTHING.
-    call: [AtomicUsize; CORES],
-}
-const NOTHING: usize = 0;
-const JOBS: usize = 1;
-const OVER: usize = 2;
-
 fn calls() -> Option<&'static Calls> {
     room().map(|room| &heap::Room::at(room).calls)
 }
 
-impl Calls {
-    pub const fn new() -> Self {
-        let [count, next, hands] = [const { AtomicUsize::new(0) }; 3];
-        Self { jobs: AtomicPtr::new(core::ptr::null_mut()), count, next, hands, call: [const { AtomicUsize::new(NOTHING) }; CORES] }
-    }
-
-    fn begin(&self, hands: usize) {
-        self.hands.store(hands, Ordering::Relaxed);
-        self.call.iter().for_each(|call| call.store(NOTHING, Ordering::Relaxed));
-    }
-
-    fn ring(&self, core: usize, what: usize) {
-        self.call[core].store(what, Ordering::Release);
-        wake();
-    }
-
-    /// On a core that helps, until it is over.
-    fn answer(&self) {
-        let mine = &self.call[current()];
-        loop {
-            match mine.load(Ordering::Acquire) {
-                NOTHING => sleep(),
-                JOBS => {
-                    self.take_jobs();
-                    mine.store(NOTHING, Ordering::Release);
-                }
-                _ => return,
-            }
-        }
-    }
-
-    fn take_jobs(&self) {
-        loop {
-            let i = self.next.fetch_add(1, Ordering::Relaxed);
-            if i >= self.count.load(Ordering::Relaxed) {
-                return;
-            }
-            // SAFETY: `work` waits until all are done, and every number is given out once.
-            let job = unsafe { &mut *self.jobs.load(Ordering::Relaxed).add(i) };
-            job();
-        }
-    }
-}
-
 impl Crew for Helpers {
     fn hands(&self) -> usize {
-        calls().map_or(1, |calls| calls.hands.load(Ordering::Relaxed))
+        calls().map_or(1, Calls::hands)
     }
 
     fn work(&self, jobs: &mut [Job]) {
-        let hands = self.hands();
-        let (Some(calls), Some(count @ 2..)) = (calls(), (hands > 1 && current() == 1).then_some(jobs.len())) else {
-            return jobs.iter_mut().for_each(|job| job());
-        };
-        // Nobody helps yet: the ones before have all gone to sleep. The first one is for this core.
-        calls.jobs.store(jobs.as_mut_ptr().cast(), Ordering::Relaxed);
-        calls.count.store(count, Ordering::Relaxed);
-        calls.next.store(1, Ordering::Relaxed);
-        let helping = 2..2 + (hands - 1).min(count - 1);
-        helping.clone().for_each(|core| calls.ring(core, JOBS));
-        // SAFETY: as in `take_jobs`; nobody else gets number 0.
-        unsafe { (*jobs.as_mut_ptr())() };
-        calls.take_jobs();
-        for core in helping {
-            // If one never comes back core 0 stops all.
-            while calls.call[core].load(Ordering::Acquire) != NOTHING {
-                core::hint::spin_loop();
-            }
+        match calls().filter(|_| current() == 1) {
+            // SAFETY: core 1 is the one that asks, and is with a guest: between `begin` and `end` of `visit`. Jobs have no crew.
+            Some(calls) => unsafe { calls.work(jobs) },
+            None => jobs.iter_mut().for_each(|job| job()),
         }
     }
 }

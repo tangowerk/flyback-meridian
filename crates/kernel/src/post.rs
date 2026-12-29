@@ -42,6 +42,12 @@ pub fn size() -> usize {
     SIZE.load(Relaxed)
 }
 
+/// For tests: as if the board had only 1 GB.
+#[cfg(feature = "test-keys")]
+pub fn shrink() {
+    SIZE.store(1 << 30, Relaxed);
+}
+
 /// The free RAM that this board has.
 fn free() -> [Range<usize>; 2] {
     let size = size();

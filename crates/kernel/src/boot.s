@@ -109,7 +109,7 @@ second_again:
     mov     sp, x0
     bl      second_main
 
-// cores.rs `enter`: goes to EL0, to x2 with x0 and x1, on the stack x3; x4: who it is then (TPIDRRO_EL0). Returns the guest's x0 and x1 when it
+// cores.rs `enter`: goes to EL0, to x3 with x0, x1 and x2, on the stack x4; x5: who it is then (TPIDRRO_EL0). Returns the guest's x0 and x1 when it
 // says that it is done, with `svc #0`; one that is built in just returns. A guest finds nothing of the kernel's in the registers.
 .global enter_guest
 enter_guest:
@@ -125,10 +125,10 @@ enter_guest:
     stp     d14, d15, [sp, #144]
     mrs     x9, fpcr
     str     x9, [sp, #160]
-    msr     sp_el0, x3
-    msr     tpidrro_el0, x4
+    msr     sp_el0, x4
+    msr     tpidrro_el0, x5
     msr     tpidr_el0, xzr
-    msr     elr_el1, x2
+    msr     elr_el1, x3
     mov     x9, #0x340                  // EL0, only core 0's interrupt is open
     msr     spsr_el1, x9
     msr     fpcr, xzr
@@ -137,7 +137,7 @@ enter_guest:
     movi    v\n\().2d, #0
     .endr
     adr     x30, at_el0                 // which an app from a file can't even read
-    .irp n, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29
+    .irp n, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29
     mov     x\n, xzr
     .endr
     eret

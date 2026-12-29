@@ -338,6 +338,8 @@ pub struct Chips {
     pads: [u16; 2],
     key: u8,
     small: bool,
+    /// Processors that worked at the last picture.
+    hands: u8,
     /// In its drives, from 1; 0: none.
     disks: [u8; 2],
     /// Of the folder on the card: how many there are, and the size of the last one as it was read.
@@ -458,6 +460,7 @@ impl Machine for Probe {
         let mut parts: Vec<_> = self.memory[MEMORY / 2..].chunks_mut(MEMORY / 8).zip(self.chips.frames..).map(|(part, seed)| move || stir(part, seed)).collect();
         crew.work(&mut parts.iter_mut().map(|p| p as Job).collect::<Vec<_>>());
         drop(parts);
+        self.chips.hands = crew.hands() as u8;
         let c = &mut self.chips;
         let [first, second] = input.pads;
         let step = |now: u16, less, more| now.saturating_add(2 * first.has(more) as u16).saturating_sub(2 * first.has(less) as u16);
@@ -640,6 +643,7 @@ impl Values for Probe {
     ), (
         "video",
         &[
+            Value::fixed("hands", |c| c.hands.into()),
             Value::fixed("lines", |c| if c.small { 224 } else { 240 }),
             Value::fixed("mouse", |c| c.mouse.into()),
             Value::new("red", 255, |c| c.colour[0].into(), |c, v| c.colour[0] = v as u8),

@@ -48,8 +48,13 @@ version = "0.1.0"
 dependencies = [
  "linked_list_allocator",
  "luneo-beam-app",
+ "luneo-beam-crew",
  "luneo-beam-emu",
 ]
+
+[[package]]
+name = "luneo-beam-crew"
+version = "0.1.0"
 
 [[package]]
 name = "luneo-beam-emu"
