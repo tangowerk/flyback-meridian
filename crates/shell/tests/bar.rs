@@ -464,3 +464,32 @@ fn what_a_click_does() {
     right(&mut d, "volume");
     assert_eq!(d.menu(), FOLDER);
 }
+
+/// What is pressed between the choice of a page and its opening is meant for the page, not for the line.
+#[test]
+fn keys_wait_for_a_page() {
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    // All in one turn: the menu isn't even made.
+    d.shell.menu_key();
+    d.shell.text("822");
+    d.shell.button(Button::Ok, true);
+    d.shell.button(Button::Ok, false);
+    d.shell.turn(&mut d.world, 80);
+    assert_eq!(d.world.wishes, [Wish::Show(Sheet::System)]);
+    assert_eq!((d.shell.take_page_keys(), typing(&d)), (Some(vec![Key::Char('2'), Key::Char('2'), Key::Enter]), ""));
+    // The menu is there, the rest comes with the choice. A terminal goes on with the line.
+    d.shell.menu_key();
+    d.settle();
+    d.shell.text("8");
+    assert!(d.shell.waits_for_page() && !d.shell.is_bar_open());
+    d.shell.text("2");
+    d.shell.button(Button::Down, true);
+    d.shell.press_key(Key::Char('x'), false, false, false);
+    d.shell.turn(&mut d.world, 80);
+    assert_eq!((d.shell.take_page_keys(), typing(&d)), (Some(vec![Key::Char('2'), Key::Down { shift: false }]), "x"));
+    // Nothing is kept once it was told.
+    d.shell.button(Button::Down, false);
+    d.shell.text("y");
+    d.shell.turn(&mut d.world, 80);
+    assert_eq!((d.shell.take_page_keys(), typing(&d)), (None, "xy"));
+}

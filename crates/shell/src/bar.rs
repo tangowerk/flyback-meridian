@@ -84,6 +84,10 @@ pub(crate) struct State {
     clock: Option<(u64, Zone)>,
     guest: Option<(u32, String)>,
     wishes: Vec<Wish>,
+    /// A page of the device was chosen at the device: what is pressed from then on is meant for it.
+    page: Option<Vec<Key>>,
+    /// The same, once the wish is told.
+    for_page: Option<Vec<Key>>,
     /// A line was chosen, or something of the shell's.
     ran: bool,
     /// The picture in front can be pulled down.
@@ -195,6 +199,28 @@ impl Shell {
     /// Something of the shell's was chosen over something else: it wants the screen.
     pub fn take_ran(&mut self) -> bool {
         core::mem::take(&mut self.bar.ran)
+    }
+
+    /// A page was chosen, and the keys go on to it.
+    pub fn waits_for_page(&self) -> bool {
+        self.bar.page.is_some()
+    }
+
+    /// After a turn. Some: a page was asked for in it, and this was pressed since.
+    pub fn take_page_keys(&mut self) -> Option<Vec<Key>> {
+        self.bar.for_page.take()
+    }
+
+    /// Whether the key was kept for the page.
+    pub(crate) fn keep_for_page(&mut self, key: Key) -> bool {
+        self.bar.page.as_mut().map(|keys| keys.push(key)).is_some()
+    }
+
+    /// Somebody at a terminal goes on with the line meanwhile.
+    pub(crate) fn beside_page(&mut self, act: impl FnOnce(&mut Self)) {
+        let page = self.bar.page.take();
+        act(self);
+        self.bar.page = self.bar.page.take().or(page);
     }
 
     /// The key for the menu: it opens and closes.
@@ -424,6 +450,7 @@ impl Shell {
                 _ => (Menu::Beam, 3),
             };
             self.bar.last = Some(at);
+            self.bar.page = Some(Vec::new());
             self.bar.wishes.push(Wish::Show(sheet));
         }
     }
@@ -433,7 +460,7 @@ impl Shell {
         if does == Does::Nothing {
             return;
         }
-        let (over, of) = (self.is_over(), self.bar.of);
+        let (over, of, far) = (self.is_over(), self.bar.of, self.bar.far);
         self.bar.last = Some((which, i));
         if does == Does::Wish(Wish::SwapPorts) {
             // Nothing is over by that: one wants to see where it is now.
@@ -464,7 +491,12 @@ impl Shell {
             }
             Does::Insert(name) => self.insert_name(&name),
             Does::Key(key) => self.press(key),
-            Does::Wish(wish) => self.bar.wishes.push(wish),
+            Does::Wish(wish) => {
+                if matches!(wish, Wish::Show(_)) && !far {
+                    self.bar.page = Some(Vec::new());
+                }
+                self.bar.wishes.push(wish);
+            }
             Does::Leave => self.leave_writing(),
         }
         self.sync();
@@ -516,11 +548,12 @@ impl Shell {
             (self.bar.does, self.bar.busy) = (list.does, list.busy);
             self.answers.change().bar.open = Some(Hanging { title, entries: list.entries, mark });
             for key in core::mem::take(&mut self.bar.keys) {
-                // Any of them may close it, or open the next one.
-                if self.is_bar_open() { self.bar_key(key) } else { self.press(key) }
+                // Any of them may close it, open the next one, or a page that has the others.
+                self.press(key);
             }
         }
         core::mem::take(&mut self.bar.wishes).into_iter().for_each(|w| world.wish(w));
+        self.bar.for_page = self.bar.page.take();
     }
 
     /// No line can be run now.

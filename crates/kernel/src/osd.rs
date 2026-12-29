@@ -298,6 +298,8 @@ pub struct Osd {
     notches: (i32, u64),
     /// What a remote or a controller has for the shell.
     for_shell: Events<Did>,
+    /// Pressed after a page was chosen, before it was open.
+    first: Vec<Button>,
     /// The bar has the keys: in the shell, or over something else.
     bar: bool,
     pub over: Over,
@@ -322,7 +324,7 @@ impl Osd {
         display.set_places(settings);
         let tv = scart::present() || !display.has_hardware();
         Self {
-            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: false, leaving: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, bar: false, over: Over::new(display.mode()), used: false, pull: false, type_in: None, eject: None, replaced: false, beam: Beam::default(),
+            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: false, leaving: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, first: Vec::new(), bar: false, over: Over::new(display.mode()), used: false, pull: false, type_in: None, eject: None, replaced: false, beam: Beam::default(),
             #[cfg(feature = "test-keys")]
             test: Default::default(),
             #[cfg(feature = "test-keys")]
@@ -363,6 +365,11 @@ impl Osd {
 
     pub fn take_events(&mut self) -> (Vec<(Way, Did)>, Way) {
         self.for_shell.take()
+    }
+
+    /// The page that was just asked for gets these as soon as it is open.
+    pub fn press_first(&mut self, buttons: impl Iterator<Item = Button>) {
+        self.first.extend(buttons);
     }
 
     pub fn take_intro(&mut self) -> bool {
@@ -541,6 +548,15 @@ impl Osd {
             facts.mode = display.mode();
         }
         let was_open = self.menu.is_open();
+        for button in core::mem::take(&mut self.first) {
+            // Any of them may have closed it.
+            if self.menu.is_open() {
+                let action = self.menu.key(button, true, now, &facts);
+                self.menu.key(button, false, now, &facts);
+                self.act(action, display, picture, audio, shelf);
+                facts.mode = display.mode();
+            }
+        }
         let (events, rest) = keys.take();
         for (way, did) in events.into_iter().map(|(way, did)| (way, Some(did))).chain([(rest, None)]) {
             let action = self.mouse(way, now, &facts);

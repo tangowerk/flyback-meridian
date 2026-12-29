@@ -7,7 +7,7 @@ use luneo_beam_home::{BarSpot, World};
 use luneo_beam_menu::{Button, Pace, Push};
 use luneo_beam_remote::{Remote, Scene, Stage};
 use luneo_beam_usb::{Key, Way};
-use luneo_beam_shell::{Button as shell, Layout, MouseAct, MouseButton, NOTCH, Shell};
+use luneo_beam_shell::{Button as shell, Key as Typed, Layout, MouseAct, MouseButton, NOTCH, Shell};
 
 /// So long without a key, and the start screen comes back.
 const IDLE_US: u64 = 600_000_000;
@@ -147,6 +147,11 @@ impl Front {
         let shown = self.awake && free && !(status.waits(now, self.used));
         // A copy, which takes a millisecond: only for whoever shows it.
         let live = if shown { world.guest().zip(world.guest_picture()).map(|(guest, still)| (still, guest.frame)) } else { None };
+        if let Some(rest) = self.shell.take_page_keys() {
+            // It opens in the next turn: until then its keys are nobody else's.
+            osd.press_first(rest.into_iter().filter_map(for_page));
+            self.hand_over(false, keys);
+        }
         if shown != self.shown || osd.take_replaced() {
             self.home.gone();
             if shown {
@@ -280,7 +285,7 @@ impl Front {
         let mut pressed = false;
         for (way, did) in events {
             // The key for the menu comes from everywhere, and the others are the bar's from then on.
-            let is_for_it = mine && had || self.shell.is_bar_here() || self.pull.is_there();
+            let is_for_it = mine && had || self.shell.is_bar_here() || self.shell.waits_for_page() || self.pull.is_there();
             self.go(way, (awake || self.over) && is_for_it, sender, osd, now);
             match did {
                 Did::Key => keys.typed_one(|usage, down| {
@@ -302,7 +307,7 @@ impl Front {
                 }
                 Did::Button(button, down) if is_for_it => {
                     pressed |= down;
-                    if awake || self.shell.is_bar_here() {
+                    if awake || self.shell.is_bar_here() || self.shell.waits_for_page() {
                         self.hurry |= down && free;
                         self.button(button, down, osd, now);
                     }
@@ -368,7 +373,7 @@ impl Front {
             return;
         }
         // F11 and F12 are never the shell's, also when it gives the other F keys to somebody it called.
-        if (self.awake || self.shell.is_bar_here()) && !(down && matches!(usage, 0x44 | 0x45)) {
+        if (self.awake || self.shell.is_bar_here() || self.shell.waits_for_page()) && !(down && matches!(usage, 0x44 | 0x45)) {
             self.hurry |= down && !self.over;
             self.shell.key(usage, down);
         }
@@ -480,7 +485,7 @@ impl Front {
         if self.grips(button, down, spot, tip, osd) {
             return;
         }
-        let was_open = self.shell.is_bar_here();
+        let was_open = self.shell.is_bar_here() || self.shell.waits_for_page();
         if (was_open || spot.flatten().is_some()) && self.bar(button, down, spot) {
             return;
         }
@@ -600,4 +605,22 @@ impl Front {
             self.shell.drag_text(place, row, column);
         }
     }
+}
+
+/// What was typed for a page of the menu before it was there.
+fn for_page(key: Typed) -> Option<Button> {
+    Some(match key {
+        Typed::Char(c @ '0'..='9') => Button::Digit(c as u8 - b'0'),
+        Typed::Char(c) if c.is_ascii_alphabetic() => Button::Letter(c.to_ascii_uppercase() as u8),
+        Typed::Enter => Button::Ok,
+        Typed::Escape | Typed::Backspace { .. } => Button::Back,
+        Typed::Up { .. } => Button::Up,
+        Typed::Down { .. } => Button::Down,
+        Typed::Left { .. } => Button::Left,
+        Typed::Right { .. } => Button::Right,
+        Typed::Home => Button::Home,
+        Typed::PageUp => Button::PageUp,
+        Typed::PageDown => Button::PageDown,
+        _ => return None,
+    })
 }
