@@ -230,8 +230,8 @@ const STOPS: usize = 2;
 
 /// Longer than anything a guest does in one go, also in QEMU on a slow computer.
 pub const PATIENCE_US: u64 = 5_000_000;
-/// For the answer to a question: somebody waits for it, or the next game does.
-pub const ANSWER_US: u64 = 1_500_000;
+/// For the answer to a question: somebody waits for it, or the next game does. QEMU has a computer of its own to wait for.
+pub const ANSWER_US: u64 = if cfg!(feature = "qemu-card") { 4_500_000 } else { 1_500_000 };
 
 /// All others stand still after this, wherever they were.
 fn stop_all() -> Result<(), &'static str> {

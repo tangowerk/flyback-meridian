@@ -297,7 +297,7 @@ impl Shell {
         }
         // Whatever else is pressed meanwhile, it was no long press.
         self.held = None;
-        if button == Button::Ok && !self.is_bar_open() && !self.transcript().starting && !self.is_writing() && self.transcript().focus.is_some_and(|p| !self.actions(p).is_empty()) {
+        if button == Button::Ok && !self.is_bar_open() && !self.waits_for_page() && !self.transcript().starting && !self.is_writing() && self.transcript().focus.is_some_and(|p| !self.actions(p).is_empty()) {
             self.held = Some(self.port.borrow().now);
             return;
         }
@@ -313,7 +313,7 @@ impl Shell {
         if key == Key::F(2) && !self.is_calling() && !self.is_bar_open() {
             self.toggle_bar(true);
         } else {
-            self.press(key);
+            self.beside_page(|shell| shell.press(key));
         }
         self.keyboard.put_back(held);
     }
@@ -953,6 +953,9 @@ impl Shell {
         if self.is_bar_open() {
             return self.bar_key(key);
         }
+        if self.keep_for_page(key) {
+            return;
+        }
         // Any key ends the report of the start; only letters are meant for the line.
         if self.transcript().starting && !matches!(key, Key::Char(c) if c != ' ') {
             return;
@@ -968,7 +971,9 @@ impl Shell {
         {
             return if c == 'c' { self.copy() } else { self.paste() };
         }
-        self.answers.mark(None);
+        if self.unmark() && key == Key::Escape {
+            return;
+        }
         if self.is_writing() {
             return self.write(key);
         }
@@ -1031,8 +1036,8 @@ impl Shell {
     }
 
     fn push(&mut self, button: Button) {
-        if self.is_bar_open() {
-            return self.bar_key(match button {
+        if self.is_bar_open() || self.waits_for_page() {
+            return self.press(match button {
                 Button::Up => Key::Up { shift: false },
                 Button::Down => Key::Down { shift: false },
                 Button::Left => Key::Left { word: false },
@@ -1050,7 +1055,9 @@ impl Shell {
             self.touched();
             return self.write_button(button);
         }
-        self.answers.mark(None);
+        if self.unmark() && button == Button::Back {
+            return;
+        }
         let offers = self.offers.take();
         let on_line = self.answers.transcript.focus.is_none();
         let empty = self.editor.is_empty() || offers.is_some();

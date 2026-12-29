@@ -87,6 +87,17 @@ fn arrange(bar: &Bar, columns: usize) -> Row {
     Row { skip, titles: place(skip, &long, 1).0, gap: 1, clock: false }
 }
 
+fn entry_height(kind: Is, dot: usize) -> usize {
+    if kind == Is::Rule { 5 * dot } else { 10 * dot }
+}
+
+/// Lines of the picture down to the end of the menu that hangs from the bar, if all of it is to be seen; without a menu those of the bar.
+pub fn depth(bar: &Bar, g: &Geometry) -> usize {
+    let menu = bar.open.as_ref().map_or(0, |o| o.entries.iter().map(|e| entry_height(e.kind, g.dot)).sum::<usize>() + g.rule());
+    // Lower down a tube may hide it.
+    (g.bar() + menu + g.top).min(g.height)
+}
+
 impl Strip {
     pub fn new(geometry: Geometry) -> Self {
         Self { font: Font::new(geometry.cell, geometry.dot), g: geometry, bar: None, frame: Frame::default(), keys: Vec::new(), spots: Vec::new(), first: 0 }
@@ -187,7 +198,7 @@ impl Strip {
         let whole = px(columns + 2) + 2 * side;
         // To the left as far as it has to, so that all of it is within the margins.
         let x = x.min((g.left + g.columns * g.cell) as i32 + px(1) - whole).max(g.left as i32 - px(1));
-        let high = |i: usize| if entries[i].kind == Is::Rule { 5 * dot } else { 10 * dot };
+        let high = |i: usize| entry_height(entries[i].kind, g.dot) as i32;
         let top = g.bar() as i32;
         let room = (g.height - g.top) as i32 - top - 2 * rule;
         // As many as fit from an entry on.

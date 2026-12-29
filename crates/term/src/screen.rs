@@ -5,7 +5,7 @@ use crate::frame::{Element, Frame, Hit, Kind, mix};
 use crate::layout::{Live, Pen};
 use crate::{Faces, GROUND, Geometry, Strip, colour, pointer};
 use alloc::{sync::Arc, vec, vec::Vec};
-use luneo_beam_home::{BarSpot, Ink, Part, Picture, Place, Touch, Transcript};
+use luneo_beam_home::{Bar, BarSpot, Ink, Part, Picture, Place, Touch, Transcript};
 use luneo_beam_proto::Mode;
 
 const BLINK_US: u64 = 500_000;
@@ -46,6 +46,10 @@ pub struct Screen {
     pub pointer: Option<(i32, i32)>,
     /// What is under it, if a click does something with it.
     pub hover: Option<Place>,
+    /// The bar is there above a text on the whole screen, too.
+    pub has_bar: bool,
+    /// It only stands behind something else: no menu is open.
+    pub is_still: bool,
 }
 
 impl Screen {
@@ -69,6 +73,8 @@ impl Screen {
             smooth: true,
             pointer: None,
             hover: None,
+            has_bar: false,
+            is_still: false,
             geometry,
             bare: geometry,
             strip: Strip::new(geometry),
@@ -91,7 +97,11 @@ impl Screen {
         let lit = (now_us / BLINK_US).is_multiple_of(2);
         let is_whole = t.is_whole();
         self.geometry = self.room(t);
-        self.strip.show(Some(&t.bar).filter(|b| !is_whole || b.called));
+        if self.is_still {
+            self.strip.show((!is_whole).then_some(&Bar { open: None, ..t.bar.clone() }));
+        } else {
+            self.strip.show(Some(&t.bar).filter(|b| !is_whole || b.called || self.has_bar));
+        }
         let new = Some((t.version, live.map(|l| l.1), lit));
         // Without anything that blinks the clock changes nothing.
         let same = |was: (u32, Option<u32>, bool)| Some((was.0, was.1, if self.frame.blinks { was.2 } else { lit })) == new;

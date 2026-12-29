@@ -102,6 +102,10 @@ impl Shell {
 
     /// The pointer is there with the button held, on this thing. `beyond`: above (-1) or below (1) what is in sight.
     pub fn pull(&mut self, touch: Option<Touch>, on: Option<Place>, beyond: i32) {
+        if self.bar_covers() {
+            // Somebody opened a menu with a key.
+            return;
+        }
         let now = self.port.borrow().now;
         let (Some(g), Some(touch)) = (&mut self.grab, touch) else { return };
         // The text may have moved on meanwhile.
@@ -150,11 +154,18 @@ impl Shell {
         }
         if g.drags || g.clicks > 1 {
             self.copy();
-        } else if let Some((id, place)) = g.thing
+        } else if let Some((id, place)) = g.thing.filter(|_| !self.bar_covers())
             && let Some(block) = self.answers.index(id)
         {
             self.click(Place { block, ..place });
         }
+    }
+
+    /// Whether there was a mark. Escape and Back only take that away.
+    pub(crate) fn unmark(&mut self) -> bool {
+        let was = self.transcript().marked.is_some();
+        self.answers.mark(None);
+        was
     }
 
     /// Something is marked that can be copied.

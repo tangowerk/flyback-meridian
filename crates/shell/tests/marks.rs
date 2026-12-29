@@ -215,6 +215,31 @@ fn too_long_for_the_line() {
     assert!(d.run("clip | tail -n 1").ends_with("5000"));
 }
 
+/// Escape closes the menu, then it takes the mark away, and only then it is the shell's.
+#[test]
+fn one_after_the_other() {
+    let mut d = desk();
+    let b = d.text();
+    d.shell.text("abc");
+    d.settle();
+    d.shell.grab(Some(at(b, 1, 0, 0)), None, None);
+    d.shell.pull(Some(at(b, 1, 0, 4)), None, 0);
+    // A menu that is opened by a key meanwhile: what is below the pointer then changes nothing.
+    d.shell.menu_key();
+    d.settle();
+    d.shell.pull(Some(at(b, 1, 2, 2)), None, 1);
+    d.shell.let_go();
+    d.settle();
+    assert_eq!((d.marked().0.is_empty(), d.shell.transcript().marked.is_some()), (false, true));
+    d.press(ESCAPE);
+    assert_eq!((d.marked().0.is_empty(), d.shell.transcript().marked.is_some(), d.typing()), (true, true, "abc"));
+    d.push(luneo_beam_shell::Button::Back);
+    assert_eq!((d.shell.transcript().marked, d.typing()), (None, "abc"));
+    d.press(ESCAPE);
+    assert_eq!(d.typing(), "");
+    assert_eq!(d.clip(), "echo");
+}
+
 /// Whoever is asked for one line gets one.
 #[test]
 fn into_a_question() {
