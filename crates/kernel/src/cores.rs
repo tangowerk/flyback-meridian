@@ -107,6 +107,9 @@ fn set_slot(core: usize, address: usize) {
     mmu::clean(slot(core), 8);
 }
 
+/// A core that works answers within microseconds. In QEMU on a busy computer it may have to wait for a processor first.
+const ANSWERS_US: u64 = 1_000_000;
+
 fn wait(us: u64, mut done: impl FnMut() -> bool) -> bool {
     let end = time::micros() + us;
     while !done() {
@@ -133,14 +136,14 @@ pub fn start() -> bool {
     let all = [1, 2, 3].map(|core| {
         set_slot(core, addr_of!(second_start) as usize);
         wake();
-        let on = wait(100_000, || STATE[core].load(Ordering::Acquire) == ON);
+        let on = wait(ANSWERS_US, || STATE[core].load(Ordering::Acquire) == ON);
         set_slot(core, 0);
         if !on {
             println!("core {core} doesn't start");
             return false;
         }
         give(core, || SEEN[current()].store(*alloc::boxed::Box::new(current()), Ordering::Relaxed));
-        let works = wait(100_000, || WORK[core].load(Ordering::Acquire) == IDLE) && SEEN[core].load(Ordering::Relaxed) == core;
+        let works = wait(ANSWERS_US, || WORK[core].load(Ordering::Acquire) == IDLE) && SEEN[core].load(Ordering::Relaxed) == core;
         println!("core {core} {} after {} us", if works { "works" } else { "computes nothing" }, time::micros() - begin);
         works
     });
@@ -148,14 +151,14 @@ pub fn start() -> bool {
     if all == [true; 3] {
         HELPERS.store(2, Ordering::Relaxed);
         run(try_helpers);
-        if !wait(100_000, || !busy()) || HELPED.load(Ordering::Relaxed) == 0 {
+        if !wait(ANSWERS_US, || !busy()) || HELPED.load(Ordering::Relaxed) == 0 {
             println!("cores 2 and 3 don't help");
             HELPERS.store(0, Ordering::Relaxed);
         } else {
             println!("cores 2 and 3 help: {} us instead of {}", HELPED.load(Ordering::Relaxed), ALONE.load(Ordering::Relaxed));
         }
     }
-    if all == [true; 3] {
+    if all == [true; 3] && !busy() {
         // Now, when nobody has lost anything by it.
         let begin = time::micros();
         CAN_STOP.store(true, Ordering::Relaxed);
@@ -197,7 +200,7 @@ fn stop_all() -> Result<(), &'static str> {
     }
     let still = |core: usize| matches!(STATE[core].load(Ordering::Acquire), CRASHED | STOPPED);
     (1..CORES).filter(|core| !still(*core)).for_each(gic::stop);
-    if wait(100_000, || (1..CORES).all(still)) { Ok(()) } else { Err("a core doesn't stop") }
+    if wait(ANSWERS_US, || (1..CORES).all(still)) { Ok(()) } else { Err("a core doesn't stop") }
 }
 
 /// After `stop_all`: they wait for work, with empty stacks.
@@ -210,7 +213,7 @@ fn begin_anew() -> Result<(), &'static str> {
     }
     wake();
     let on = |core: usize| STATE[core].load(Ordering::Acquire) == ON;
-    if wait(100_000, || (1..CORES).all(on)) { Ok(()) } else { Err("a core doesn't begin anew") }
+    if wait(ANSWERS_US, || (1..CORES).all(on)) { Ok(()) } else { Err("a core doesn't begin anew") }
 }
 
 /// Like `run`, for a guest: `take_failure` tells if it crashes or takes too long.
@@ -510,11 +513,11 @@ pub fn stop() {
             // SAFETY: as above.
             unsafe { read_volatile(parked(core) as *const u64) == HERE }
         };
-        let mut gone = wait(200_000, is_gone);
+        let mut gone = wait(ANSWERS_US, is_gone);
         if !gone {
             // It hangs in a game.
             gic::stop(core);
-            gone = wait(200_000, is_gone);
+            gone = wait(ANSWERS_US, is_gone);
         }
         assert!(gone, "core {core} doesn't stop");
     }

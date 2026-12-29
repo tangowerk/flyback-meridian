@@ -1026,6 +1026,52 @@ def test_world():
         check_card(WORLD_CARD)
 
 
+def net(qmp_path, wait, port):
+    """Lines of the shell to others: this computer is 10.0.2.2 in there."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    _, ask = asker(wait, port)
+    ask("link|", 'Ok("Some(Link { address: 10.0.2.15, prefix: 24, router: Some(10.0.2.2), names: [10.0.2.3]')
+    with socket.create_server(("127.0.0.1", 0)) as server, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as other:
+        server.settimeout(5)
+        ask(f"tcp|10.0.2.2:{server.getsockname()[1]}", 'Ok("1")')
+        there, _ = server.accept()
+        with there:
+            there.settimeout(5)
+            ask("stage|1", 'Ok("Open(Some(10.0.2.2:')
+            ask("say|1|hello", 'Ok("5")')
+            assert there.recv(100) == b"hello"
+            there.sendall(b"BBS")
+            ask("news|1", 'Ok("BBS")')
+            there.shutdown(socket.SHUT_WR)
+            time.sleep(0.5)
+            ask("stage|1", 'Ok("Ended(None)")')
+            ask("close|1", "Ok")
+            assert there.recv(100) == b"", "it isn't closed"
+        # Nobody listens at a port that was just free.
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            free = s.getsockname()[1]
+        ask(f"tcp|10.0.2.2:{free}", 'Ok("2")')
+        ask("stage|2", 'Ok("Failed(Other(')
+        other.bind(("127.0.0.1", 0))
+        other.settimeout(5)
+        ask("udp|", 'Ok("3")')
+        ask(f"say to|3|10.0.2.2:{other.getsockname()[1]}|who is it", 'Ok("done")')
+        data, back = other.recvfrom(100)
+        assert data == b"who is it", data
+        other.sendto(b"me", back)
+        ask("news|3", 'Ok("10.0.2.2:')
+        ask("icmp|", 'Ok("4")')
+        ask("ping|4|10.0.2.2", 'Ok("at ')
+        ask("news|4", 'Ok("Echo { from: 10.0.2.2, number: 7, bytes: 56, ttl: ')
+    ask("listen|22", 'Err(Other("the port is taken"))')
+
+
+def test_net():
+    log = run("net", "keys", "ready", net)
+    assert "PANIC" not in log and "EXCEPTION" not in log
+
+
 SYSTEMS_CARD = ROOT / "target/test-systems-card.img"
 
 
@@ -1095,11 +1141,11 @@ def systems(again, qmp_path, wait, port):
     ask("read|/probe/video/mouse", 'Ok("1 \\"0')
     ask("disks|", 'Ok("None")')
     ask("write|/probe/video/red|0|99", 'Ok("done")')
-    # Another size in the middle of the game: the last of 224 lines has to be at the bottom of the screen.
+    # Another size in the middle of the game: 224 whole lines in the middle of the screen.
     ask("write|/probe/video/small|0|1", 'Ok("done")')
     ask("read|/probe/video/lines", 'Ok("3 \\"224')
     ask("guest|", 'Ok("Some(Guest { title: \\"One\\"')
-    until("fewer lines", lambda width, height, pixel: (width, height) == (256, 240) and abs(pixel(128, 239)[2] - 0xC0) <= 0x10)
+    until("fewer lines", lambda width, height, pixel: (width, height) == (256, 240) and abs(pixel(128, 231)[2] - 0xC0) <= 0x10 and max(pixel(128, 233)) == 0)
     ask("write|/probe/video/small|0|0", 'Ok("done")')
 
     # The other system in its place, and back: everybody has folders and states of their own.
@@ -1163,6 +1209,59 @@ def test_systems():
         log = run("systems again" if again else "systems", "systems", "ready", functools.partial(systems, again), extra)
         assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log and "not noted" not in log
         check_card(SYSTEMS_CARD)
+
+
+MODES_CARD = ROOT / "target/test-modes-card.img"
+
+
+def game_modes(again, qmp_path, wait, port):
+    """The mode made for a system is in the list of modes and has a geometry of its own, which stays when the power goes."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    _, ask = asker(wait, port)
+
+    def until(what, good):
+        end = time.monotonic() + 20
+        while True:
+            screenshot(qmp_path, "qemu-game-modes")
+            _, size, _, data = (ROOT / "target/qemu-game-modes.ppm").read_bytes().split(b"\n", 3)
+            width, height = map(int, size.split())
+            if good(width, height, lambda x, y: tuple(b & 0xF0 for b in data[(y * width + x) * 3:][:3])):
+                return
+            assert time.monotonic() < end, f"{what}: {width}x{height}"
+            time.sleep(0.2)
+
+    # The sprite of the C64's game is black at 168, 145 of 384x272: in 320x288 32 pixels less at each side, 8 black lines more above.
+    def cut(width, height, pixel):
+        return (width, height) == (320, 288) and max(pixel(140, 157)) == 0 and max(pixel(5, 4)) == 0 and max(pixel(5, 10)) > 0 and max(pixel(5, 282)) == 0
+
+    if again:
+        assert wait("settings 1"), "the settings are gone"
+        ask("start|/games/c64/Probe.prg", 'Ok("done")')
+        assert wait("place C64 +2 +1"), "not where somebody has put it"
+        return
+    # Without a game, from the list: the one after the last preset.
+    press("m1", "@0.3", "9", "@0.3", "b", "@0.3", "d", "@0.2", "o")
+    until("on trial", lambda *a: a[:2] == (384, 272))
+    press("b", "@0.3", "m")
+    until("back", lambda *a: a[:2] == (720, 480))
+    # In the game: its picture moves, that of the others doesn't.
+    ask("start|/games/c64/Probe.prg", 'Ok("done")')
+    until("the game's own mode", lambda *a: a[:2] == (384, 272))
+    press("m8", "@0.3", "2", "@0.3", "rr", "d", "@0.3", "b", "m")
+    assert wait("settings 1 saved", timeout=20), "not saved while a game runs"
+    # Any other mode for a moment, with whole lines.
+    press("m8", "@0.3", "1", "@0.3", "8", "@0.5", "o", "@0.3", "m")
+    until("cut at the border", cut)
+
+
+def test_game_modes():
+    fill_states(MODES_CARD)
+    extra = ("-drive", f"if=sd,format=raw,file={MODES_CARD}")
+    for again in (False, True):
+        log = run("game modes again" if again else "game modes", "systems", "ready", functools.partial(game_modes, again), extra)
+        assert "PANIC" not in log and "EXCEPTION" not in log
+        check_card(MODES_CARD)
 
 
 CRASH_CARD = ROOT / "target/test-crash-card.img"
@@ -1303,6 +1402,13 @@ def shell(again, qmp_path, wait, port):
     look("leave")
     press(*typed("d"))
     time.sleep(0.5)
+    # The mouse, from the middle of the screen to the right with its button held; a letter takes the place of what is marked.
+    line("edit /home/maus.txt", 1)
+    press("~2,0", "~0,0,1", *["~8,0,1"] * 8, "~0,0", "~0,60", "=32", CTRL_S)
+    time.sleep(1.5)
+    look("marked")
+    press(ESCAPE)
+    time.sleep(0.5)
     line("volume 40")
     line("fn twice(n) { echo $((n * 2)); }")
     line("for n in 3 4; do twice $n; done > /home/zahlen.txt")
@@ -1338,6 +1444,11 @@ def shell(again, qmp_path, wait, port):
 
 def test_shell():
     fill_states(SHELL_CARD)
+    row = "abcdefghijklmnopqrstuvwxyz0123456789" * 2
+    with tempfile.TemporaryDirectory() as tmp:
+        (mouse := pathlib.Path(tmp, "maus.txt")).write_text(f"{row}\n" * 40)
+        subprocess.run(["mmd", "-i", f"{SHELL_CARD}@@1048576", "::home"], check=True)
+        subprocess.run(["mcopy", "-i", f"{SHELL_CARD}@@1048576", mouse, "::home/maus.txt"], check=True)
     extra = ("-drive", f"if=sd,format=raw,file={SHELL_CARD}")
     for name, again in (("shell", False), ("shell again", True)):
         log = run(name, "keys", "ready", functools.partial(shell, again), extra)
@@ -1345,6 +1456,11 @@ def test_shell():
         check_card(SHELL_CARD)
     text = subprocess.run(["mtype", "-i", f"{SHELL_CARD}@@1048576", "::home/gruss.txt"], check=True, stdout=subprocess.PIPE, text=True).stdout
     assert text.strip() == "Hallo Welt", text
+    text = subprocess.run(["mtype", "-i", f"{SHELL_CARD}@@1048576", "::home/maus.txt"], check=True, stdout=subprocess.PIPE, text=True).stdout
+    marked = [line.split("#") for line in text.split() if line != row]
+    assert len(text.split()) == 40 and len(marked) == 1 and len(marked[0]) == 2, marked
+    before, after = marked[0]
+    assert row.startswith(before) and row.endswith(after) and 3 <= len(row) - len(before + after) <= 10, marked
     text = subprocess.run(["mtype", "-i", f"{SHELL_CARD}@@1048576", "::home/neu.sh"], check=True, stdout=subprocess.PIPE, text=True).stdout
     assert text == "if test 1\n  echo Hallo\n  fi", text
     for name, said in (("zahlen.txt", "6\n8\n"), ("ende.txt", "3000 6 8\n"), ("danach.txt", "zurueck\n")):
@@ -1573,7 +1689,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_systems, test_crashes, test_shell, test_ssh, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_net, test_systems, test_game_modes, test_crashes, test_shell, test_ssh, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 # QEMU's timing suffers when more of them run than there are processors, so other checkouts wait for their turn.
 turn = open(pathlib.Path(tempfile.gettempdir()) / f"luneo-beam-qemu-{os.getuid()}.lock", "w")

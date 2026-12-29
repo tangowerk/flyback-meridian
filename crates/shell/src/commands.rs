@@ -1,9 +1,12 @@
 //! The commands.
 
 use crate::{
+    filters::{self, Cut, Find, Tee, Tr, Uniq, Wanted},
+    history,
     parse::{self, Word},
     script::QUICK,
     path,
+    safe::Writer,
     streams::{self, By, Files, Fixed, From, Grep, Head, Hex, Input, Sort, Tail},
     text, tools,
     work::{Ctx, Found, Out, Res, Target, Thing, pause, says},
@@ -13,23 +16,30 @@ use luneo_beam_home::{Fault, Ink, Kind, Line, Setting};
 
 /// Name, how it is typed, what it does (short: the list has to fit into 40 columns).
 pub const COMMANDS: &[(&str, &str, &str)] = &[
-    ("ls", "ls [-l] [folder ...]", "what is in a folder"),
+    ("ls", "ls [-l] [-a] [folder ...]", "what is in a folder"),
     ("cd", "cd [folder]", "go to a folder"),
     ("pwd", "pwd", "where you are"),
     ("cat", "cat file ...", "show a text"),
     ("edit", "edit file", "write a text"),
+    ("vi", "vi file", "the same with the keys of vi"),
     ("hex", "hex file", "show the bytes of a file"),
     ("head", "head [lines] [file]", "only the first lines"),
     ("tail", "tail [lines] [file]", "only the last lines"),
     ("from", "from line|$address [file]", "from a line or address on"),
     ("grep", "grep [-v] [-q] text [file ...]", "only lines with this text"),
     ("sort", "sort [-r] [-n] [name|size|time] [file]", "in order"),
+    ("uniq", "uniq [-c] [-d] [-u] [-i] [file]", "the same lines only once"),
+    ("cut", "cut -f 1,3-5 [-d :] | -c 1-9 [file ...]", "only parts of lines"),
+    ("tr", "tr [-c] [-d] [-s] letters [letters]", "other letters for these"),
+    ("tee", "tee [-a] file ...", "into files, and on through the pipe"),
     ("wc", "wc [-l] [-w] [-c] [file ...]", "count lines and words"),
     ("echo", "echo text", "say something"),
     ("cp", "cp from ... to", "copy files and folders"),
     ("mv", "mv from ... to", "move or rename"),
     ("rm", "rm [-r] [-f] name ...", "remove; folders with -r"),
     ("mkdir", "mkdir [-p] folder ...", "make a folder"),
+    ("find", "find [folder ...] [-name *.txt] [-type f|d] [-maxdepth n]", "look in all folders below"),
+    ("du", "du [-s] [-k] [folder ...]", "how much is in folders"),
     ("df", "df [folder]", "how much room is left"),
     ("run", "run game", "start a game or a state"),
     ("freeze", "freeze", "stop the running game for a while"),
@@ -39,6 +49,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("receive", "receive", "show the picture of a PC in the network"),
     ("ssh", "ssh [pair|on|off|forget number]", "let PCs in over the network"),
     ("set", "set [name [value]]", "volume and the like"),
+    ("history", "history", "the lines from before"),
     ("date", "date [+%Y-%m-%d]", "what time it is"),
     ("seq", "seq [first [step]] last", "numbers, one a line"),
     ("printf", "printf text ...", "text in columns: %s %5d %x"),
@@ -50,12 +61,14 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
 
 /// What isn't a command: names, and what `help` says about them.
 pub const GRAMMAR: &[(&str, &[&str])] = &[
+    ("vi", &["i a o: write, Esc: commands again. h j k l w b e 0 $ gg G: go.", "d c y with a way (dw, c$, yy), x p J r ~ u . and Ctrl+R; v V: mark. 3 in front: three times.", "/word n N: find. :w :q :q! :x :w name :%s/old/new/g :12. Words as they are, no patterns."]),
     ("script", &["A script is a text whose name ends in .sh, with commands as they are typed here.", "Its name starts it, here or from /programs. $1 $2 are the words behind it.", "help if, for, while, case, fn, values; also: test read sleep set local export"]),
     ("if then elif else fi", &["if [ -e notes.txt ]; then cat notes.txt; else echo none; fi", "a && b: b only if a went well; a || b: only if not"]),
     ("for do done in", &["for f in *.d64; do echo \"$f\"; done", "for n in $(seq 10); do echo $n; done"]),
     ("while until", &["while [ $n -lt 10 ]; do n=$((n + 1)); done", "ls | while read name; do echo \"$name\"; done"]),
     ("case esac", &["case $x in *.d64|*.crt) run \"$x\" ;; *) echo no ;; esac"]),
     ("fn", &["fn hello(name) { echo \"Hello $name\"; }", "hello you", "As in POSIX, too: hello() { echo \"Hello $1\"; }"]),
+    ("<<", &["cat <<END > notes.txt: the lines that follow, up to END. $x counts in them, not with <<'END'."]),
     ("values", &["x=5  $x  ${x:-3}  ${#x}  ${x%.d64}  ${x##*/}", "$((x * 2 + 1))  $(ls | wc -l)  $1 $# $@ $?", "\"$x\" stays one word"]),
 ];
 
@@ -106,7 +119,7 @@ fn usage(command: &str) -> String {
 }
 
 /// These work on what comes in if no file is named.
-pub const FILTERS: &[&str] = &["cat", "hex", "head", "tail", "from", "grep", "sort", "wc"];
+pub const FILTERS: &[&str] = &["cat", "hex", "head", "tail", "from", "grep", "sort", "uniq", "cut", "tr", "tee", "wc"];
 
 pub fn is_known(command: &str) -> bool {
     COMMANDS.iter().any(|c| path::same(c.0, command))
@@ -114,7 +127,7 @@ pub fn is_known(command: &str) -> bool {
 
 /// Whether the command fills in `*.d64` by itself.
 pub fn finds_files(command: &str) -> bool {
-    FILTERS.iter().chain(&["ls", "cp", "mv", "rm"]).any(|c| path::same(c, command))
+    FILTERS.iter().chain(&["ls", "cp", "mv", "rm", "find", "du"]).any(|c| path::same(c, command))
 }
 
 pub fn is_script(name: &str) -> bool {
@@ -161,11 +174,11 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             args.options("")?;
             read_from(ctx, &args, input).await
         }
-        "edit" => {
+        "edit" | "vi" => {
             args.options("")?;
             args.at_most(1)?;
-            let name = args.words.first().ok_or_else(|| format!("edit: which file? {}", args.usage()))?;
-            crate::page::edit(ctx, &name.text).await.map(|()| none())
+            let name = args.words.first().ok_or_else(|| format!("{command}: which file? {}", args.usage()))?;
+            crate::page::edit(ctx, &name.text, command == "vi").await.map(|()| none())
         }
         "hex" => {
             args.options("")?;
@@ -217,6 +230,38 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             }
             let by = if options.contains('n') { By::Number } else { by.unwrap_or(By::Name) };
             Ok(Sort::on(read_from(ctx, &args, input).await?, by, reverse))
+        }
+        "uniq" => {
+            let options = args.options("cdui")?;
+            Ok(Uniq::on(read_from(ctx, &args, input).await?, &options))
+        }
+        "cut" => {
+            let usage = args.usage();
+            let how = filters::cut_how(&mut args.words, &usage)?;
+            Ok(Cut::on(read_from(ctx, &args, input).await?, how))
+        }
+        "tr" => {
+            let options = args.options("cCds")?;
+            let input = input.ok_or_else(|| format!("tr: works on what comes through a pipe. {}", args.usage()))?;
+            Tr::on(input, &options, &args.texts(), &args.usage())
+        }
+        "tee" => {
+            let append = args.options("a")?.contains('a');
+            let input = input.ok_or_else(|| format!("tee: takes what comes through a pipe. {}", args.usage()))?;
+            Tee::on(ctx, input, append, &args.texts()).await
+        }
+        "find" => find(ctx, args).await,
+        "du" => {
+            let options = args.options("sk")?;
+            let starts = starts(ctx, &args.words).await?;
+            Ok(Fixed::of(filters::du(ctx, starts, !options.contains('s'), options.contains('k')).await?))
+        }
+        "history" => {
+            args.at_most(0)?;
+            Ok(match ctx.look(history::FILE).await? {
+                Some(f) => Files::of(ctx, vec![f])?,
+                None => none(),
+            })
         }
         "wc" => {
             let options = args.options("lwc")?;
@@ -347,7 +392,7 @@ async fn files(ctx: &Ctx, words: &[Word]) -> Res<Vec<Found>> {
             continue;
         }
         let before = all.len();
-        let fitting = ctx.list(folder).await?.into_iter().filter(|e| path::fits(pattern, &e.name));
+        let fitting = ctx.list(folder).await?.into_iter().filter(|e| path::fits(pattern, &e.name) && (pattern.starts_with('.') || !path::is_hidden(&e.name)));
         all.extend(fitting.map(|e| Found::new(path::join(folder, &e.name), e)));
         if all.len() == before {
             return Err(format!("{}: nothing fits", w.text));
@@ -386,7 +431,8 @@ async fn piped(command: &str, input: Option<Input>) -> Res<Vec<Found>> {
 }
 
 async fn ls(ctx: &Ctx, mut args: Args) -> Res<Input> {
-    let long = args.options("l1a")?.contains('l');
+    let options = args.options("l1a")?;
+    let (long, hidden) = (options.contains('l'), options.contains('a'));
     if args.words.is_empty() {
         args.words.push(Word { text: ".".into(), quoted: false });
     }
@@ -400,7 +446,9 @@ async fn ls(ctx: &Ctx, mut args: Args) -> Res<Input> {
                     if i % 256 == 255 {
                         pause().await;
                     }
-                    all.push(Found::new(path::join(&f.path, &e.name), e));
+                    if hidden || !path::is_hidden(&e.name) {
+                        all.push(Found::new(path::join(&f.path, &e.name), e));
+                    }
                 }
             } else {
                 all.push(f);
@@ -422,6 +470,47 @@ async fn ls(ctx: &Ctx, mut args: Args) -> Res<Input> {
         })));
     }
     Ok(Fixed::of(all.into_iter().map(Thing::Entry)))
+}
+
+/// Files and folders that `find` and `du` begin with, named as they were typed; nothing typed: the folder one is in.
+async fn starts(ctx: &Ctx, words: &[Word]) -> Res<Vec<Found>> {
+    let mut all = Vec::new();
+    for w in words {
+        let named = w.quoted || !path::is_pattern(path::name(&w.text));
+        for mut f in files(ctx, core::slice::from_ref(w)).await? {
+            let folder = w.text.rfind('/').map_or("", |i| &w.text[..=i]);
+            f.entry.name = if named { w.text.clone() } else { format!("{folder}{}", f.entry.name) };
+            all.push(f);
+        }
+    }
+    if words.is_empty() {
+        let mut here = ctx.find(&ctx.folder).await?;
+        here.entry.name = ".".into();
+        all.push(here);
+    }
+    Ok(all)
+}
+
+async fn find(ctx: &Ctx, mut args: Args) -> Res<Input> {
+    let mut wanted = Wanted::default();
+    let first = args.words.iter().position(|w| !w.quoted && w.text.len() > 1 && w.text.starts_with('-')).unwrap_or(args.words.len());
+    let mut rest = args.words.split_off(first).into_iter();
+    while let Some(option) = rest.next() {
+        let value = rest.next().map(|w| w.text).ok_or_else(|| format!("find: {} what? {}", option.text, args.usage()))?;
+        match (option.text.as_str(), value.as_str()) {
+            ("-name" | "-iname", _) => wanted.names.push(value),
+            ("-type", "f" | "d") => wanted.folder = Some(value == "d"),
+            ("-maxdepth", n) if n.parse::<usize>().is_ok() => wanted.deepest = n.parse().ok(),
+            ("-type" | "-maxdepth", _) => return Err(format!("find: {} {value} isn't known. {}", option.text, args.usage())),
+            _ => return Err(format!("find: there is no {}. {}", option.text, args.usage())),
+        }
+    }
+    let mut starts = starts(ctx, &args.words).await?;
+    if args.words.is_empty() {
+        // Its entries are named without it.
+        starts.iter_mut().for_each(|f| f.entry.name.clear());
+    }
+    Ok(Find::on(ctx, starts, wanted))
 }
 
 async fn cd(ctx: &Ctx, mut args: Args) -> Res<Input> {
@@ -479,7 +568,7 @@ async fn copy(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
     let mut done = Done { all: sure, ..Done::default() };
     let several = from.len() > 1;
     for f in from {
-        let mut to = folder.as_ref().map_or(whole.clone(), |t| path::join(t, &f.entry.name));
+        let mut to = folder.as_ref().map_or(whole.clone(), |t| path::join(t, path::name(&f.path)));
         let same = path::same(&f.path, &to);
         // Another way to write its own name.
         if moves && !several && path::same(&f.path, &whole) && f.path != whole {
@@ -537,6 +626,11 @@ async fn move_one(ctx: &Ctx, from: &Found, to: &str, same: bool, several: bool, 
         match may_replace(ctx, to, several, done).await? {
             May::Keep => return Ok(()),
             May::Make => (),
+            May::Replace(old) if !from.is_folder() && machine(ctx, to).await.is_none() => {
+                ctx.replace(&from.path, &old.path).await?;
+                done.files += 1;
+                return Ok(());
+            }
             May::Replace(old) => ctx.remove(&old.path).await?,
         }
     }
@@ -564,27 +658,39 @@ async fn copy_tree(ctx: &Ctx, from: &Found, to: &str, several: bool, done: &mut 
         match may_replace(ctx, &to, several, done).await? {
             May::Keep => kept += 1,
             May::Make => copy_file(ctx, &f.path, &to, false, done).await?,
-            May::Replace(old) => copy_file(ctx, &f.path, &to, old.entry.kind == Kind::Value, done).await?,
+            May::Replace(old) if old.entry.kind == Kind::Value => copy_value(ctx, &f.path, &old.path, done).await?,
+            May::Replace(old) => copy_file(ctx, &f.path, &old.path, true, done).await?,
         }
     }
     Ok(kept)
 }
 
-async fn copy_file(ctx: &Ctx, from: &str, to: &str, value: bool, done: &mut Done) -> Res<()> {
+async fn copy_value(ctx: &Ctx, from: &str, to: &str, done: &mut Done) -> Res<()> {
+    let data = ctx.read(from, 0, PIECE).await?;
+    ctx.write(to, 0, data).await?;
+    done.files += 1;
+    Ok(())
+}
+
+/// `over`: a file that is there makes way.
+async fn copy_file(ctx: &Ctx, from: &str, to: &str, over: bool, done: &mut Done) -> Res<()> {
+    let mut writer = Writer::on(ctx, to, over).await;
+    let result = copy_pieces(ctx, from, to, &mut writer, done).await;
+    if result.is_err() {
+        writer.give_up().await;
+    }
+    result
+}
+
+async fn copy_pieces(ctx: &Ctx, from: &str, to: &str, writer: &mut Writer, done: &mut Done) -> Res<()> {
     let mut at = 0;
     loop {
         let data = ctx.read(from, at, PIECE).await?;
         let len = data.len() as u64;
-        if len == 0 && at > 0 {
-            break;
-        }
-        if !value {
-            ctx.unfinished(Some(to));
-        }
-        ctx.write(to, at, data).await?;
         if len == 0 {
             break;
         }
+        writer.write(data).await.map_err(|f| says(to, &f))?;
         at += len;
         done.bytes += len;
         if done.bytes >= done.told + TELL {
@@ -592,7 +698,7 @@ async fn copy_file(ctx: &Ctx, from: &str, to: &str, value: bool, done: &mut Done
             ctx.status(format!("{}  {}", text::count(done.files, "file"), text::size(done.bytes)));
         }
     }
-    ctx.unfinished(None);
+    writer.finish().await.map_err(|f| says(to, &f))?;
     done.files += 1;
     Ok(())
 }
@@ -790,7 +896,7 @@ fn help(args: Args) -> Res<Input> {
     let more = [
         ("a | b", "b works on what a says"),
         ("a > file", "into a file, >> behind it"),
-        ("volume=40", "changes a setting; /c64/video/border = 2 a value"),
+        ("a = 40", "changes a setting; /c64/video/border = 2 a value"),
         ("x=5", "remembers it, $x is its value"),
         ("script", "help script: if, for, functions"),
         ("Tab", "finishes a word; on an empty line it goes up to the answers"),

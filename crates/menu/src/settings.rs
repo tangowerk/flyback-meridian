@@ -2,8 +2,9 @@
 
 use crate::view::Text;
 use core::fmt::Write;
+use luneo_beam_games::{Picture, System};
 use luneo_beam_gpu::{Effect, Look};
-use luneo_beam_proto::{Mode, Place, Shape};
+use luneo_beam_proto::{Mode, Place, Scart, Shape};
 
 /// Two halves with a sum each. Kernels from before the shapes read only the first.
 pub const FILE_LEN: usize = 2 * HALF;
@@ -12,6 +13,25 @@ const TITLE: &str = "luneo-beam settings 1";
 const SHAPES: &str = "luneo-beam shapes 1";
 const EFFECTS: usize = Effect::ALL.len();
 const PRESETS: usize = Mode::PRESETS.len();
+
+/// How many pictures the systems have together.
+const MADE: usize = {
+    let (mut i, mut n) = (0, 0);
+    while i < System::ALL.len() {
+        n += System::ALL[i].about().pictures.len();
+        i += 1;
+    }
+    n
+};
+
+fn pictures() -> impl Iterator<Item = &'static Picture> {
+    System::ALL.iter().flat_map(|s| s.about().pictures)
+}
+
+/// The mode over SCART that is made for a picture of this size that lasts so many ns.
+pub fn made_for(width: usize, height: usize, period: u64) -> Option<Mode> {
+    Scart::fitting(width as u16, height as u16, (1_000_000_000_000 / period) as u32).map(Mode::Scart)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
@@ -32,12 +52,20 @@ pub struct Settings {
     places: [Option<Place>; PRESETS],
     /// The used part of the picture and its bends, for each preset. Computed by the sender.
     shapes: [Option<Shape>; PRESETS],
+    /// The modes made for the systems' pictures, in the order of `pictures`, and their places. Computed once: it takes a moment.
+    made: [Option<Mode>; MADE],
+    made_places: [Option<Place>; MADE],
 }
 
 impl Default for Settings {
     fn default() -> Self {
         let looks = Effect::ALL.map(Effect::standard);
-        Self { number: 0, volume: 100, start: None, large: false, us: false, effect: Effect::Off, looks, places: [None; PRESETS], shapes: [None; PRESETS] }
+        let mut made = [None; MADE];
+        for (mode, p) in made.iter_mut().zip(pictures()) {
+            // Some are a preset, which is there already.
+            *mode = made_for(p.width.into(), p.height.into(), p.ticks as u64 * 1_000_000_000 / p.clock as u64).filter(|m| m.name().is_none());
+        }
+        Self { number: 0, volume: 100, start: None, large: false, us: false, effect: Effect::Off, looks, places: [None; PRESETS], shapes: [None; PRESETS], made, made_places: [None; MADE] }
     }
 }
 
@@ -74,18 +102,36 @@ impl Settings {
         self.looks[look.effect as usize] = look;
     }
 
-    /// Of the picture in this mode.
+    /// The modes made for the systems, by name.
+    pub fn made(&self) -> impl Iterator<Item = (&'static str, Mode)> + use<> {
+        pictures().map(|p| p.name).zip(self.made).filter_map(|(name, mode)| Some((name, mode?)))
+    }
+
+    /// Of a preset or a mode made for a system.
+    pub fn name(&self, mode: Mode) -> Option<&'static str> {
+        mode.name().or_else(|| self.made().find(|(_, m)| *m == mode).map(|(name, _)| name))
+    }
+
+    fn made_index(&self, mode: Mode) -> Option<usize> {
+        self.made.iter().position(|m| *m == Some(mode))
+    }
+
+    /// Of the picture in this mode. One made for a system begins where the general one of its kind is.
     pub fn place(&self, mode: Mode) -> Place {
+        if let Some(place) = self.made_index(mode).and_then(|i| self.made_places[i]) {
+            return place;
+        }
         let of = |i: Option<usize>| i.and_then(|i| self.places[i]);
         of(preset(mode)).or_else(|| mode.is_scart().then(|| of(general(mode))).flatten()).unwrap_or_default()
     }
 
     /// False if a TV set couldn't take the signal any more, or for a mode without a place to choose.
     pub fn set_place(&mut self, mode: Mode, place: Place) -> bool {
-        let (Mode::Scart(s), Some(i)) = (mode, preset(mode)) else { return false };
+        let made = self.made_index(mode).map(|i| &mut self.made_places[i]);
+        let (Mode::Scart(s), Some(at)) = (mode, made.or_else(|| preset(mode).map(|i| &mut self.places[i]))) else { return false };
         let ok = s.signal(place).is_some();
         if ok {
-            self.places[i] = Some(place);
+            *at = Some(place);
         }
         ok
     }
@@ -116,7 +162,8 @@ impl Settings {
             look.controls.iter().for_each(|c| _ = write!(t, " {c}"));
             let _ = writeln!(t);
         }
-        for ((name, _), place) in Mode::PRESETS.iter().zip(self.places) {
+        let presets = Mode::PRESETS.iter().map(|(name, _)| *name).zip(self.places);
+        for (name, place) in presets.chain(pictures().map(|p| p.name).zip(self.made_places)) {
             // Kernels before the stretching read only the first two numbers.
             if let Some(Place { x, y, wide, high }) = place {
                 let _ = writeln!(t, "shift {name} {x} {y} {wide} {high}");
@@ -187,7 +234,8 @@ impl Settings {
                 }
                 "shift" => {
                     let name = next();
-                    if let (Some(mode), Ok(x), Ok(y)) = (Mode::from_name(name), next().parse(), next().parse()) {
+                    let made = s.made().find(|(n, _)| *n == name).map(|(_, mode)| mode);
+                    if let (Some(mode), Ok(x), Ok(y)) = (made.or_else(|| Mode::from_name(name)), next().parse(), next().parse()) {
                         let (wide, high) = (next().parse().unwrap_or(0), next().parse().unwrap_or(0));
                         s.set_place(mode, Place { x, y, wide, high });
                     }
@@ -249,6 +297,9 @@ mod tests {
             let shape = Shape { left: 255, right: 100, top: 255, bottom: 255, pincushion: -80, trapezoid: -80, slant: -80, bow: -80 };
             assert_eq!(s.set_shape(m, shape), m.is_scart(), "{m}");
         }
+        for (_, m) in s.made() {
+            assert!(s.set_place(m, Place { x: -7, y: -1, wide: -10, high: -23 }));
+        }
         let file = s.write();
         assert!(file.chunks(HALF).all(|half| std::str::from_utf8(half).unwrap().contains("\nsum ")), "it all fits");
         // An older kernel reads the first half, a new one the file of an older kernel.
@@ -306,5 +357,20 @@ mod tests {
         assert_eq!((s.place(mode("240p60-256")), s.place(mode("240p60"))), (at(2, 0), at(5, 1)));
         assert!(!s.set_place(mode("240p60"), at(127, 0)));
         assert_eq!(s.place(mode("240p60")), at(5, 1));
+    }
+
+    #[test]
+    fn a_mode_made_for_a_system_has_a_place_of_its_own() {
+        let mut s = Settings::default();
+        let (name, c64) = s.made().next().unwrap();
+        assert_eq!((name, s.name(c64), c64.width(), c64.height()), ("C64", Some("C64"), 384, 272));
+        assert!(c64.period_ns().abs_diff(19_950_310) < 10_000, "{}", c64.period_ns());
+        // First that of the general one, then its own, and the other stays.
+        s.set_place(mode("288p50"), at(3, 1));
+        assert_eq!(s.place(c64), at(3, 1));
+        assert!(s.set_place(c64, at(-2, 4)));
+        assert_eq!((s.place(c64), s.place(mode("288p50")), s.place(mode("384x270@50"))), (at(-2, 4), at(3, 1), at(3, 1)));
+        assert_eq!(Settings::read(&s.write()), Some(s));
+        assert!(pictures().all(|p| p.name.len() <= 10 && !p.name.contains(' ') && Mode::from_name(p.name).is_none()));
     }
 }

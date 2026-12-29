@@ -18,6 +18,7 @@ luneo-beam-gpu = { path = "../gpu" }
 luneo-beam-home = { path = "../beam" }
 luneo-beam-intro = { path = "../intro" }
 luneo-beam-menu = { path = "../menu" }
+luneo-beam-net = { path = "../net" }
 luneo-beam-proto = { path = "../proto" }
 luneo-beam-saves = { path = "../saves" }
 luneo-beam-shell = { path = "../shell" }

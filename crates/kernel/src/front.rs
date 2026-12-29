@@ -34,6 +34,8 @@ pub struct Front {
     moved: u64,
     /// Whether the mouse holds a slider.
     drag: Option<luneo_beam_home::Place>,
+    /// The text that is being marked with the button held.
+    marks: Option<luneo_beam_home::Place>,
     pub remote: Remote,
     longest: u64,
     logged: u64,
@@ -44,7 +46,7 @@ impl Front {
         let mut shell = Shell::new(Layout::German, "/");
         shell.wait();
         Self {
-            shell, post: Post::default(), hurry: false, home: Home::new(display.mode(), false), awake: false, started: false, receiving: osd.beam.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None,
+            shell, post: Post::default(), hurry: false, home: Home::new(display.mode(), false), awake: false, started: false, receiving: osd.beam.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None, marks: None,
             remote: Remote::default(), longest: 0, logged: time::micros(),
         }
     }
@@ -144,7 +146,7 @@ impl Front {
             // What was typed before, or is held, isn't meant for it.
             if core::mem::replace(&mut self.keys, mine) != mine {
                 self.shell.release();
-                self.drag = None;
+                (self.drag, self.marks) = (None, None);
                 keys.forget_typed();
             }
             if osd.is_open() {
@@ -173,14 +175,17 @@ impl Front {
         for (button, down) in buttons {
             // A remote's OK is the button of its mouse, too.
             if let (Button::Ok, Some((x, y))) = (button, self.home.pointer) {
-                self.drag = None;
+                (self.drag, self.marks) = (None, None);
                 if let Some(hit) = self.home.hit(x, y).filter(|_| down) {
                     match (hit.value, hit.letter) {
                         (Some(value), _) => {
                             self.shell.drag(hit.place, value);
                             self.drag = Some(hit.place);
                         }
-                        (None, Some((row, column))) => self.shell.click_text(hit.place, row, column),
+                        (None, Some((row, column))) => {
+                            self.shell.click_text(hit.place, row, column);
+                            self.marks = Some(hit.place);
+                        }
                         (None, None) => self.shell.click(hit.place),
                     }
                 }
@@ -216,6 +221,12 @@ impl Front {
             && let Some(value) = self.home.slide(place, x)
         {
             self.shell.drag(place, value);
+        }
+        if let (Some(place), Some((x, y))) = (self.marks, self.home.pointer)
+            && let Some(hit) = self.home.hit(x, y).filter(|h| h.place == place)
+            && let Some((row, column)) = hit.letter
+        {
+            self.shell.drag_text(place, row, column);
         }
     }
 }

@@ -1,6 +1,6 @@
 //! Files, guests and settings, as the shell sees them.
 
-use crate::Door;
+use crate::{Door, Net};
 use alloc::{string::String, sync::Arc, vec::Vec};
 use core::fmt;
 use core::task::Poll;
@@ -139,6 +139,8 @@ pub trait World {
 
     /// Who may come in from the network.
     fn door(&mut self) -> &mut Door;
+    /// Lines to others.
+    fn net(&mut self) -> &mut dyn Net;
 
     /// `volume` and the like; `settings` names them all.
     fn setting(&self, name: &str) -> Option<Setting>;

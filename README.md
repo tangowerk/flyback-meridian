@@ -1,7 +1,7 @@
 # luneo-beam
 
-**A bare-metal operating system for a Raspberry Pi 4 and a CRT.**\
-No Linux. No scaler. No codec. Just phosphor.
+**A high-performance, CRT-native bare-metal OS with a progressive UX.**\
+One user, one app, every cycle.
 
 luneo-beam turns a Raspberry Pi 4 into a screen in the network for a CRT TV set: pictures arrive over gigabit ethernet and leave as
 15 kHz RGB over SCART, with exactly the pixels and the refresh rate of the machine they come from. It also drives HDMI displays.
@@ -92,6 +92,9 @@ While a game runs, the arrows with the right control key, the keypad, a remote's
 (Escape: RUN/STOP, page up: RESTORE). F11 or Back on a remote freeze the game and go to the shell, F11 goes on. The menu key, F12 or Guide on a
 controller stop it and open its page: save and load a state,
 joystick port, reset, end. For systems with a mouse any USB mouse will do, a remote's pointer, or a controller's right stick with the triggers as buttons (right trigger: left button).
+
+Every system has a signal of its own over SCART, with exactly its lines, pixels and pictures a second. It is chosen by itself and stands in the menu's list of
+modes under the system's name: *Geometry* moves and stretches it, in the game or without one, and leaves all other modes as they are.
 
 Disks whose names differ only in their number (`Name (Disk 1 of 2).d64`) are one game. When it asks for another one, choose it under *Disk* on the game's page, or
 type `disk 2` in the shell. What was written to each of them is kept.

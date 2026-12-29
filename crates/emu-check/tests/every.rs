@@ -79,6 +79,16 @@ fn pictures_fit_the_receiver() {
     }
 }
 
+/// The list of modes and the settings know them before a game was ever started.
+#[test]
+fn its_picture_is_in_the_list_of_systems() {
+    for (name, e) in running() {
+        let v = e.video();
+        let known = e.system().about().pictures.iter().any(|p| (p.width as usize, p.height as usize, p.clock, p.ticks) == (v.width, v.height, v.clock, v.ticks));
+        assert!(known, "{name}: {v:?}");
+    }
+}
+
 #[test]
 fn sound_has_the_length_of_the_pictures() {
     for (name, mut e) in running() {

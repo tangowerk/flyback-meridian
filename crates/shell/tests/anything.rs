@@ -41,6 +41,8 @@ fn anything(seed: u64) {
         "for f in *; do echo $f; done", "while true; do x=$((x + 1)); done", "for i in $(seq 300); do echo $i; done", "ls | while read a; do echo \"$a\"; done | grep s", "read x; echo $x", "sleep 1",
         "f() { local a=$1; echo $a; f $a; }; f 1", "run gal; echo back", "if [ -e ~/x ]; then rm ~/x; fi", "cd /games && ls || pwd", "{ ls; foo; } > ~/all 2>&1", "volume=$((volume + 1))",
         "edit ~/notes.txt", "edit ~/new.sh", "edit /games/list.txt", "edit /c64/disk/scores.seq", "edit /games", "edit ~/new.sh; echo left",
+        "vi ~/notes.txt", "vi ~/new.sh", "vi /games/list.txt", "vi ~/vi.txt; echo left", "dw", "3ddp", "ci(x", ":%s/a/b/g", ":w ~/copy", "/a", "vjd", "u.",
+        "cat <<E", "E", "cat <<E | tr a-z A-Z", "eval 'echo $x'", "( trap 'echo bye' EXIT; sleep 1 )", "find / | tee ~/all | head 3", "du /", "history", "find ~ -name '*.txt' | cut -c 1-3 | uniq",
     ];
     const BUTTONS: [Button; 8] = [Button::Up, Button::Down, Button::Left, Button::Right, Button::Ok, Button::Back, Button::PageUp, Button::PageDown];
     let mut random = seed;
@@ -69,6 +71,7 @@ fn anything(seed: u64) {
                 10 => {
                     let place = d.shell.transcript().focus.unwrap_or(Place { block: 0, part: 0, choice: 0 });
                     d.shell.click_text(place, dice(20), dice(90));
+                    d.shell.drag_text(place, dice(20), dice(90));
                 }
                 11 => d.shell.set_rows(dice(30)),
                 12 if d.world.guest.is_some() => d.world.freeze(),
@@ -93,17 +96,27 @@ fn anything(seed: u64) {
             if d.world.guest.is_some() {
                 d.world.freeze();
             }
-            for (held, usage) in [(0, 0x29), (0, 0x07), (0xE0, 0x06)] {
-                if usage == 0x07 && !is_open(d.shell.transcript()) {
-                    continue;
+            // The back button leaves a text, also in vi, and `d` discards it.
+            if is_open(d.shell.transcript()) {
+                [true, false].into_iter().for_each(|down| d.shell.button(Button::Back, down));
+                (0..40).for_each(|_| d.turn());
+                if is_open(d.shell.transcript()) {
+                    [true, false].into_iter().for_each(|down| d.shell.key(0x07, down));
+                    (0..40).for_each(|_| d.turn());
                 }
+                continue;
+            }
+            for (held, usage) in [(0, 0x29), (0xE0, 0x06)] {
                 [(held, true), (usage, true), (usage, false), (held, false)].into_iter().filter(|k| k.0 > 0).for_each(|(k, down)| d.shell.key(k, down));
                 (0..40).for_each(|_| d.turn());
             }
         }
         d.settle();
         d.shell.click_line(1000);
-        while !d.shell.transcript().typing.is_empty() {
+        for _ in 0..5000 {
+            if d.shell.transcript().typing.is_empty() {
+                break;
+            }
             d.press(0x2A);
         }
         assert_eq!(d.run("echo there"), "there", "{}", common::whole(d.shell.transcript(), 80));

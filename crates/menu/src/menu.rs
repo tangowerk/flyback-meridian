@@ -169,8 +169,8 @@ const MAIN: [(Entry, &str); 10] = [
 ];
 /// The last one only if there are several.
 const GAME: [&str; 10] = ["Continue", "Save state", "Load state", "Joystick", "Reset", "End game", "Other game", "Main menu", "To the shell", "Disk"];
-/// As many disks as fit on the screen; a longer list moves.
-const DISKS: usize = 10;
+/// As many rows as fit on the screen; a longer list moves.
+const LONGEST: usize = 10;
 const RESET: [&str; 3] = ["No", "Reset", "Reset, disk as new"];
 const SHAPES: [&str; 8] = ["Left", "Right", "Top", "Bottom", "Pincushion", "Trapezoid", "Slant", "Bow"];
 const TONES: [(Tone, &str); 4] =
@@ -372,8 +372,14 @@ impl Menu {
         matches!(facts.games.state(), State::New | State::Failed).then_some(Action::ReadGames)
     }
 
+    /// Also those that games use by themselves, each with a geometry of its own.
+    fn all_modes(&self, facts: &Facts) -> impl Iterator<Item = (&'static str, Mode)> + use<> {
+        let tv = facts.tv;
+        modes(facts).chain(self.settings.made().filter(move |_| tv))
+    }
+
     fn mode_page(&mut self, mode: Mode, facts: &Facts) {
-        self.open(Page::Mode, modes(facts).position(|(_, m)| m == mode).unwrap_or(0));
+        self.open(Page::Mode, self.all_modes(facts).position(|(_, m)| m == mode).unwrap_or(0));
     }
 
     fn leave_trial(&mut self, facts: &Facts) -> Option<Action> {
@@ -562,9 +568,9 @@ impl Menu {
                     None
                 }
             },
-            Page::Mode => match self.choose(button, modes(facts).count())? {
+            Page::Mode => match self.choose(button, self.all_modes(facts).count())? {
                 Pick::Row(row) => {
-                    let (_, mode) = modes(facts).nth(row).filter(|(_, m)| *m != facts.mode)?;
+                    let (_, mode) = self.all_modes(facts).nth(row).filter(|(_, m)| *m != facts.mode)?;
                     self.page = Page::Trial { mode, until: now + TRIAL_US };
                     Some(Action::Try(mode))
                 }
@@ -860,7 +866,7 @@ impl Menu {
                 for (i, (entry, name)) in MAIN.iter().enumerate() {
                     let y = p.row(i, i == self.row, name);
                     match entry {
-                        Entry::Mode => match facts.mode.name() {
+                        Entry::Mode => match self.settings.name(facts.mode) {
                             Some(name) => p.value(y, format_args!("{name}")),
                             None => p.value(y, format_args!("{}x{}", facts.mode.width(), facts.mode.height())),
                         },
@@ -898,9 +904,9 @@ impl Menu {
             }
             Page::Disks => {
                 let (inside, count) = facts.game.and_then(|g| g.disks).unwrap_or((0, 0));
-                let first = (self.row + 1).saturating_sub(DISKS);
-                let mut p = Panel::new(&mut v, "DISK", count.min(DISKS), "OK insert    Back");
-                for i in first..count.min(first + DISKS) {
+                let first = (self.row + 1).saturating_sub(LONGEST);
+                let mut p = Panel::new(&mut v, "DISK", count.min(LONGEST), "OK insert    Back");
+                for i in first..count.min(first + LONGEST) {
                     let mut name = Text::<8>::new();
                     let _ = core::fmt::write(&mut name, format_args!("Disk {}", i + 1));
                     let y = p.row(i - first, i == self.row, core::str::from_utf8(name.bytes()).unwrap_or(""));
@@ -922,9 +928,10 @@ impl Menu {
             }
             Page::Mode => {
                 let hint = if facts.sender { "Closing: PC's mode back" } else { "OK try    Back" };
-                let mut p = Panel::new(&mut v, "MODE", modes(facts).count(), hint);
-                for (i, (name, mode)) in modes(facts).enumerate() {
-                    let y = p.row(i, i == self.row, name);
+                let first = (self.row + 1).saturating_sub(LONGEST);
+                let mut p = Panel::new(&mut v, "MODE", self.all_modes(facts).count().min(LONGEST), hint);
+                for (i, (name, mode)) in self.all_modes(facts).enumerate().skip(first).take(LONGEST) {
+                    let y = p.row(i - first, i == self.row, name);
                     let mhz = 1_000_000_000_000 / mode.period_ns();
                     p.value(y, format_args!("{}.{:02} Hz", mhz / 1000, mhz % 1000 / 10));
                     if mode == facts.mode {
@@ -938,7 +945,7 @@ impl Menu {
                 let (w, h) = v.size();
                 let (x, y) = ((w - WIDTH) / 2, h / 2 - 28);
                 v.fill(x, y, WIDTH, 56, PANEL | 0xFF00_0000);
-                v.text(x + 12, y + 10, ACCENT, format_args!("{}", mode.name().unwrap_or("mode")));
+                v.text(x + 12, y + 10, ACCENT, format_args!("{}", self.settings.name(mode).unwrap_or("mode")));
                 v.text_right(x + WIDTH - 12, y + 10, WHITE, format_args!("{left}"));
                 v.text(x + 12, y + 24, WHITE, format_args!("Keep this mode?"));
                 v.text(x + 12, y + 38, DIM, format_args!("OK keep    Back"));
@@ -960,7 +967,7 @@ impl Menu {
                     line(&mut v, 66, DIM, "Back");
                 } else {
                     let at = self.settings.place(facts.mode);
-                    v.text_right(right, y + 8, LIGHT, format_args!("{}", facts.mode.name().unwrap_or("game")));
+                    v.text_right(right, y + 8, LIGHT, format_args!("{}", self.settings.name(facts.mode).unwrap_or("game")));
                     if size {
                         let percent = |by: i8| (if by < 0 { '-' } else { '+' }, by.unsigned_abs() / 10, by.unsigned_abs() % 10);
                         let (sign, whole, tenths) = percent(at.wide);
@@ -1048,7 +1055,7 @@ impl Menu {
         let (x, y) = ((w - WIDTH) / 2, (h - height) / 2);
         v.fill(x, y, WIDTH, height, PANEL);
         v.text(x + 8, y + 7, ACCENT, format_args!("SHAPE"));
-        v.text_right(x + WIDTH - 8, y + 7, LIGHT, format_args!("{}", facts.mode.name().unwrap_or("")));
+        v.text_right(x + WIDTH - 8, y + 7, LIGHT, format_args!("{}", self.settings.name(facts.mode).unwrap_or("")));
         if !self.settings.clone().set_shape(facts.mode, s) {
             let why = if facts.mode.is_scart() { "Not in this mode" } else { "Only over SCART" };
             v.text(x + 8, y + 24, WHITE, format_args!("{why}"));
@@ -1567,6 +1574,26 @@ mod tests {
         f.game = None;
         assert_eq!(press(&mut m, 9 * S, &f, &[Ok]), None);
         assert_eq!(m.page, Page::Main);
+    }
+
+    #[test]
+    fn modes_of_games_are_in_the_list_and_have_a_geometry() {
+        let (mut m, mut f) = (menu(), facts("288p50"));
+        let (name, made) = m.settings.made().next().unwrap();
+        let at_row = m.all_modes(&f).position(|(n, _)| n == name).unwrap();
+        // Without a game, from the list.
+        assert_eq!(press(&mut m, S, &f, &[Main, Digit(1), Digit(1), Back, Up]), None);
+        while m.row != at_row {
+            press(&mut m, S, &f, &[Up]);
+        }
+        assert_eq!(press(&mut m, S, &f, &[Ok]), Some(Action::Try(made)));
+        f.mode = made;
+        press(&mut m, S, &f, &[Ok, Back, Digit(2)]);
+        assert_eq!(press(&mut m, S, &f, &[Right]), Some(Action::Place));
+        assert_eq!((m.settings.place(made), m.settings.place(Mode::from_name("288p50").unwrap())), (at(1, 0), at(0, 0)));
+        // Not over HDMI.
+        f.tv = false;
+        assert!(m.all_modes(&f).all(|(_, mode)| !mode.is_scart()));
     }
 
     /// Any keys on any page in any mode: nothing panics, and all fits on the screen.

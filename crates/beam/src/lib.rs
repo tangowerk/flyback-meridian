@@ -5,9 +5,11 @@
 extern crate alloc;
 
 mod door;
+mod net;
 mod transcript;
 mod world;
 
 pub use door::*;
+pub use net::*;
 pub use transcript::*;
 pub use world::*;

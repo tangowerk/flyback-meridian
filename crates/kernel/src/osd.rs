@@ -392,14 +392,21 @@ impl Osd {
             picture.release(display, audio);
             facts.mode = display.mode();
         }
+        // The game still stands: once it goes on, writing takes longer than its sound can wait.
+        if was_open
+            && !self.menu.is_open()
+            && picture.playing
+            && !shelf.is_changing()
+            && let Some(settings) = self.menu.unsaved_now()
+        {
+            audio.silence();
+            save(&settings);
+        }
         if now > self.heard + QUIET_US
             && !shelf.is_changing()
             && let Some(settings) = self.menu.unsaved(now)
         {
-            match card::save(&settings) {
-                Ok(()) => println!("settings {} saved in {} us", settings.number, time::micros() - now),
-                Err(e) => println!("settings not saved: {e:?}"),
-            }
+            save(&settings);
         }
         self.draw(display, &facts);
         #[cfg(feature = "test-keys")]
@@ -652,4 +659,12 @@ pub fn test_key(keys: &Keys, data: &[u8]) -> bool {
     keys.press(button, true);
     keys.press(button, false);
     true
+}
+
+fn save(settings: &Settings) {
+    let begin = time::micros();
+    match card::save(settings) {
+        Ok(()) => println!("settings {} saved in {} us", settings.number, time::micros() - begin),
+        Err(e) => println!("settings not saved: {e:?}"),
+    }
 }

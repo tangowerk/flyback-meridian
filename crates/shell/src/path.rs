@@ -83,6 +83,11 @@ pub fn typed(folder: &str, path: &str) -> String {
     }
 }
 
+/// Listed only if somebody asks for it.
+pub fn is_hidden(name: &str) -> bool {
+    name.starts_with('.')
+}
+
 pub fn is_pattern(name: &str) -> bool {
     name.contains(['*', '?'])
 }

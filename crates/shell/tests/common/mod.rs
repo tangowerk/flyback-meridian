@@ -32,9 +32,14 @@ pub struct Fake {
     /// Every question waits so many times at most.
     pub slow: u64,
     waits: Option<(String, u64)>,
+    /// Nobody but the shell asks, and it has only one question at a time.
+    pub alone: bool,
+    /// How often somebody else asked while one was open.
+    others: u32,
     random: u64,
     pub receives: bool,
     pub door: Door,
+    pub net: NoNet,
     /// Of whatever game runs.
     pub disks: Option<(usize, usize)>,
     /// Path and end of the last writing.
@@ -68,8 +73,11 @@ impl Fake {
             asked: 0,
             slow: 3,
             waits: None,
+            alone: false,
+            others: 0,
             random: 7,
             receives: false,
+            net: NoNet,
             door: Door { ready: true, address: Some("192.0.2.17".into()), host: Some("SHA256:device".into()), ..Door::default() },
             disks: None,
             written: None,
@@ -116,15 +124,22 @@ impl Fake {
     fn wait(&mut self, question: String) -> bool {
         self.asked += 1;
         let left = match self.waits.take() {
-            Some((q, left)) => {
+            // As in the kernel: one at a time has the card, until it doesn't come back for its answer.
+            Some((q, left)) if q != question && !self.alone && self.others < 1000 => {
+                (self.waits, self.others) = (Some((q, left)), self.others + 1);
+                return true;
+            }
+            Some((q, left)) if q == question || self.alone => {
                 assert_eq!(q, question, "asked something else while a question was open");
                 left
             }
+            Some(_) => 0,
             None => {
                 self.random = self.random.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
                 (self.random >> 33) % (self.slow + 1)
             }
         };
+        self.others = 0;
         if left > 0 {
             self.waits = Some((question, left - 1));
         }
@@ -318,6 +333,10 @@ impl World for Fake {
         Ok(())
     }
 
+    fn net(&mut self) -> &mut dyn Net {
+        &mut self.net
+    }
+
     fn door(&mut self) -> &mut Door {
         &mut self.door
     }
@@ -378,6 +397,7 @@ pub struct Desk {
 
 impl Desk {
     pub fn new(world: Fake, folder: &str, columns: usize) -> Self {
+        let world = Fake { alone: true, ..world };
         let mut desk = Self { shell: Shell::new(Layout::German, folder), world, columns, now: 0 };
         desk.settle();
         desk

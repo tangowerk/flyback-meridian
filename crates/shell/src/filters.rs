@@ -1,0 +1,528 @@
+//! More of what stands in a pipe: `uniq`, `cut`, `tr`, `tee`; and `find` and `du`, which go through folders.
+
+use crate::{
+    path,
+    safe::Writer,
+    streams::{Batch, Input, Lines, Step, Stream},
+    text,
+    work::{Ctx, Found, Res, Thing, pause, says},
+};
+use alloc::{boxed::Box, collections::VecDeque, format, string::String, vec, vec::Vec};
+use luneo_beam_home::{Entry, Fault, Ink, Kind};
+
+/// The next lines or entries.
+async fn things(input: &mut Lines) -> Res<Option<Vec<Thing>>> {
+    Ok(match input.next().await? {
+        Some(Batch::Things(t)) => Some(t),
+        _ => None,
+    })
+}
+
+/// Lines that are the same and follow each other become one.
+pub struct Uniq {
+    input: Lines,
+    /// Says how many it were.
+    count: bool,
+    /// `Some(true)`: only those that came more than once; `Some(false)`: only the others.
+    only: Option<bool>,
+    fold: bool,
+    last: Option<(Thing, usize)>,
+}
+
+impl Uniq {
+    pub fn on(input: Input, options: &str) -> Input {
+        let only = if options.contains('d') { Some(true) } else { options.contains('u').then_some(false) };
+        Box::new(Self { input: Lines::on(input), count: options.contains('c'), only, fold: options.contains('i'), last: None })
+    }
+
+    fn done(&mut self) -> Option<Thing> {
+        let (thing, n) = self.last.take()?;
+        if self.only.is_some_and(|several| several != (n > 1)) {
+            return None;
+        }
+        Some(if self.count { Thing::Row(vec![text::span(Ink::Dim, format!("{n:4} ")), text::span(Ink::Normal, thing.text())], None) } else { thing })
+    }
+}
+
+impl Stream for Uniq {
+    fn next(&mut self) -> Step<'_> {
+        Box::pin(async {
+            while let Some(some) = things(&mut self.input).await? {
+                let mut out = Vec::new();
+                for thing in some {
+                    let same = self.last.as_ref().is_some_and(|(l, _)| if self.fold { path::same(&l.text(), &thing.text()) } else { l.text() == thing.text() });
+                    match &mut self.last {
+                        Some((_, n)) if same => *n += 1,
+                        _ => {
+                            out.extend(self.done());
+                            self.last = Some((thing, 1));
+                        }
+                    }
+                }
+                if !out.is_empty() {
+                    return Ok(Some(Batch::Things(out)));
+                }
+            }
+            Ok(self.done().map(|t| Batch::Things(vec![t])))
+        })
+    }
+}
+
+/// Which parts of a line, from 1 on.
+type Parts = Vec<(usize, usize)>;
+
+pub struct Cut {
+    input: Lines,
+    parts: Parts,
+    /// What stands between the fields; `None`: letters are counted.
+    by: Option<char>,
+    /// Lines without it are left out.
+    only: bool,
+}
+
+/// `1,3-5,7-`
+fn parts(typed: &str) -> Option<Parts> {
+    let number = |t: &str, or: usize| if t.is_empty() { Some(or) } else { t.parse::<usize>().ok().filter(|n| *n > 0) };
+    typed.split(',').map(|p| match p.split_once('-') {
+        Some(("", "")) => None,
+        Some((from, to)) => Some((number(from, 1)?, number(to, usize::MAX)?)).filter(|(a, b)| a <= b),
+        None => number(p, 0).filter(|n| *n > 0).map(|n| (n, n)),
+    }).collect()
+}
+
+/// What `cut` was told: where the names of files begin is left in `args`.
+pub struct CutHow {
+    parts: Parts,
+    by: Option<char>,
+    only: bool,
+}
+
+/// Takes the options out of the words.
+pub fn cut_how(args: &mut Vec<crate::parse::Word>, usage: &str) -> Res<CutHow> {
+    let (mut fields, mut letters, mut by, mut only) = (None, None, '\t', false);
+    let mut rest = Vec::new();
+    let mut words = core::mem::take(args).into_iter();
+    while let Some(w) = words.next() {
+        let mut option = w.text.strip_prefix('-').filter(|o| !o.is_empty()).unwrap_or_default().chars();
+        match option.next() {
+            None => rest.push(w),
+            Some('s') if option.as_str().is_empty() => only = true,
+            Some(c @ ('d' | 'f' | 'c')) => {
+                let value = match option.as_str() {
+                    "" => words.next().map(|w| w.text).ok_or_else(|| format!("cut: -{c} what? {usage}"))?,
+                    v => v.into(),
+                };
+                if c == 'd' {
+                    let mut all = value.chars();
+                    by = match (all.next(), all.next()) {
+                        (Some(d), None) => d,
+                        _ => return Err("cut: -d takes one letter".into()),
+                    };
+                    continue;
+                }
+                let all = parts(&value).ok_or_else(|| format!("cut: {value} isn't like 1,3-5"))?;
+                if c == 'f' { fields = Some(all) } else { letters = Some(all) }
+            }
+            Some(c) => return Err(format!("cut: there is no -{c}. {usage}")),
+        }
+    }
+    *args = rest;
+    match (fields, letters) {
+        (Some(parts), None) => Ok(CutHow { parts, by: Some(by), only }),
+        (None, Some(parts)) => Ok(CutHow { parts, by: None, only }),
+        _ => Err(format!("cut: which parts? {usage}")),
+    }
+}
+
+impl Cut {
+    pub fn on(input: Input, how: CutHow) -> Input {
+        Box::new(Self { input: Lines::on(input), parts: how.parts, by: how.by, only: how.only })
+    }
+
+    fn has(&self, i: usize) -> bool {
+        self.parts.iter().any(|(from, to)| (*from..=*to).contains(&(i + 1)))
+    }
+
+    fn cut(&self, line: &str) -> Option<String> {
+        let Some(by) = self.by else { return Some(line.chars().enumerate().filter(|(i, _)| self.has(*i)).map(|(_, c)| c).collect()) };
+        if !line.contains(by) {
+            return (!self.only).then(|| line.into());
+        }
+        let some: Vec<&str> = line.split(by).enumerate().filter(|(i, _)| self.has(*i)).map(|(_, f)| f).collect();
+        Some(some.join(by.encode_utf8(&mut [0; 4])))
+    }
+}
+
+impl Stream for Cut {
+    fn next(&mut self) -> Step<'_> {
+        Box::pin(async {
+            while let Some(some) = things(&mut self.input).await? {
+                let rows: Vec<Thing> = some.iter().filter_map(|t| self.cut(&t.text())).map(|l| Thing::Row(text::line(Ink::Normal, l), None)).collect();
+                if !rows.is_empty() {
+                    return Ok(Some(Batch::Things(rows)));
+                }
+            }
+            Ok(None)
+        })
+    }
+}
+
+/// Letters become others, or go away.
+pub struct Tr {
+    input: Input,
+    /// Bytes of a letter that isn't whole yet.
+    rest: Vec<u8>,
+    from: Vec<char>,
+    to: Vec<char>,
+    /// All letters but these.
+    others: bool,
+    delete: bool,
+    /// Several of the same become one.
+    squeeze: Option<Vec<char>>,
+    last: Option<char>,
+    open: bool,
+}
+
+/// `a-z`, `\n`, `[:upper:]`
+fn letters(typed: &str) -> Res<Vec<char>> {
+    const CLASSES: [(&str, &[&str]); 7] = [
+        ("[:upper:]", &["AZ", "ÄÄ", "ÖÖ", "ÜÜ"]), ("[:lower:]", &["az", "ää", "öö", "üü"]), ("[:digit:]", &["09"]), ("[:space:]", &["\t\r", "  "]), ("[:blank:]", &["\t\t", "  "]),
+        ("[:alpha:]", &["AZ", "az", "ÄÄ", "ÖÖ", "ÜÜ", "ää", "öö", "üü", "ßß"]), ("[:alnum:]", &["09", "AZ", "az", "ÄÄ", "ÖÖ", "ÜÜ", "ää", "öö", "üü", "ßß"]),
+    ];
+    let (mut all, mut rest) = (Vec::new(), typed);
+    let one = |rest: &mut &str| -> Option<char> {
+        let mut chars = rest.chars();
+        let c = match chars.next()? {
+            '\\' => match chars.next() {
+                Some('n') => '\n',
+                Some('t') => '\t',
+                Some('r') => '\r',
+                Some(c) => c,
+                None => '\\',
+            },
+            c => c,
+        };
+        *rest = chars.as_str();
+        Some(c)
+    };
+    while !rest.is_empty() {
+        if let Some((name, ranges)) = CLASSES.iter().find(|c| rest.starts_with(c.0)) {
+            rest = &rest[name.len()..];
+            for r in *ranges {
+                let mut ends = r.chars();
+                all.extend(ends.next().unwrap_or(' ')..=ends.next().unwrap_or(' '));
+            }
+            continue;
+        }
+        let Some(from) = one(&mut rest) else { break };
+        let to = match rest.strip_prefix('-').filter(|r| !r.is_empty()) {
+            Some(mut behind) => {
+                let to = one(&mut behind).unwrap_or(from);
+                rest = behind;
+                to
+            }
+            None => from,
+        };
+        if to < from || to as u32 - from as u32 > 1000 {
+            return Err(format!("tr: {from}-{to} isn't in order"));
+        }
+        all.extend(from..=to);
+    }
+    Ok(all)
+}
+
+impl Tr {
+    pub fn on(input: Input, options: &str, sets: &[&str], usage: &str) -> Res<Input> {
+        let has = |c| options.contains(c);
+        let (delete, squeeze) = (has('d'), has('s'));
+        let right = match sets.len() {
+            1 => delete != squeeze,
+            2 => !delete || squeeze,
+            _ => false,
+        };
+        if !right {
+            return Err(format!("tr: which letters? {usage}"));
+        }
+        let from = letters(sets[0])?;
+        let second = sets.get(1).map(|s| letters(s)).transpose()?;
+        let others = has('c') || has('C');
+        if second.as_ref().is_some_and(Vec::is_empty) {
+            return Err(format!("tr: into which letters? {usage}"));
+        }
+        // With one set the letters of that are meant, otherwise the new ones.
+        let squeeze = squeeze.then(|| second.clone().unwrap_or(from.clone()));
+        let to = if delete { None } else { second };
+        Ok(Box::new(Self { input, rest: Vec::new(), from, to: to.unwrap_or_default(), others, delete, squeeze, last: None, open: false }))
+    }
+
+    fn change(&mut self, text: &str, out: &mut String) {
+        for c in text.chars() {
+            let at = self.from.iter().position(|f| *f == c);
+            let meant = at.is_some() != self.others;
+            if meant && self.delete {
+                continue;
+            }
+            let new = match self.to.last() {
+                Some(last) if meant => at.and_then(|i| self.to.get(i)).copied().unwrap_or(*last),
+                _ => c,
+            };
+            if let Some(set) = &self.squeeze
+                && self.last == Some(new)
+                && set.contains(&new) != (self.others && self.to.is_empty() && !self.delete)
+            {
+                continue;
+            }
+            self.last = Some(new);
+            out.push(new);
+        }
+    }
+}
+
+impl Stream for Tr {
+    fn next(&mut self) -> Step<'_> {
+        Box::pin(async {
+            loop {
+                let (batch, end) = match self.input.next().await? {
+                    Some(b) => (b.bytes(), false),
+                    None => (Vec::new(), true),
+                };
+                self.rest.extend(batch);
+                // A letter can go on in the next piece.
+                let keep = if end { 0 } else { self.rest.utf8_chunks().last().map_or(0, |c| c.invalid().len()).min(3) };
+                let whole: Vec<u8> = self.rest.drain(..self.rest.len() - keep).collect();
+                let mut out = String::new();
+                self.change(&text::decode(&whole), &mut out);
+                if !out.is_empty() {
+                    self.open = !out.ends_with('\n');
+                    return Ok(Some(Batch::Bytes(out.into_bytes())));
+                }
+                if end {
+                    return Ok(None);
+                }
+                pause().await;
+            }
+        })
+    }
+
+    fn is_open(&self) -> bool {
+        self.open
+    }
+}
+
+/// Writes what goes through into files, too.
+pub struct Tee {
+    ctx: Ctx,
+    input: Input,
+    files: Vec<Target>,
+    ended: bool,
+}
+
+enum Target {
+    New(String, Writer),
+    /// Behind what is there, and how much that is.
+    Behind(String, u64),
+}
+
+impl Tee {
+    pub async fn on(ctx: &Ctx, input: Input, append: bool, names: &[&str]) -> Res<Input> {
+        let mut files: Vec<Target> = Vec::new();
+        for name in names {
+            let whole = ctx.whole(name);
+            let found = ctx.look(&whole).await?;
+            let path = found.as_ref().map_or(whole, |f| f.path.clone());
+            let twice = files.iter().any(|f| matches!(f, Target::New(p, _) | Target::Behind(p, _) if path::same(p, &path)));
+            let why = match &found {
+                Some(f) if f.is_folder() => Some(says(&path, &Fault::IsAFolder)),
+                _ if ctx.port.borrow().reads.iter().any(|r| path::same(r, &path)) => Some(format!("{}: is being read by the same line", path::shown(&path))),
+                _ if twice => Some(format!("{}: is named twice", path::shown(&path))),
+                _ => None,
+            };
+            if let Some(why) = why {
+                give_up(&mut files).await;
+                return Err(why);
+            }
+            files.push(match found {
+                Some(f) if append => Target::Behind(path, f.entry.size),
+                found => Target::New(path.clone(), Writer::on(ctx, &path, found.is_some()).await),
+            });
+        }
+        Ok(Box::new(Self { ctx: ctx.clone(), input, files, ended: false }))
+    }
+
+    async fn write(&mut self, data: &[u8]) -> Res<()> {
+        for f in &mut self.files {
+            match f {
+                Target::New(path, w) => w.write(data.into()).await.map_err(|why| says(path, &why))?,
+                Target::Behind(path, at) => {
+                    self.ctx.write(path, *at, data.into()).await?;
+                    *at += data.len() as u64;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn step(&mut self) -> Res<Option<Batch>> {
+        if self.ended {
+            return Ok(None);
+        }
+        let Some(batch) = self.input.next().await? else {
+            self.ended = true;
+            for f in &mut self.files {
+                if let Target::New(path, w) = f {
+                    w.finish().await.map_err(|why| says(path, &why))?;
+                }
+            }
+            return Ok(None);
+        };
+        // Entries stay entries on their way.
+        let data = match &batch {
+            Batch::Bytes(b) => b.clone(),
+            Batch::Things(t) => t.iter().flat_map(|t| (t.text() + "\n").into_bytes()).collect(),
+        };
+        if !data.is_empty() {
+            self.write(&data).await?;
+        }
+        Ok(Some(batch))
+    }
+}
+
+async fn give_up(files: &mut [Target]) {
+    for f in files {
+        if let Target::New(_, w) = f {
+            w.give_up().await;
+        }
+    }
+}
+
+impl Stream for Tee {
+    fn next(&mut self) -> Step<'_> {
+        Box::pin(async {
+            let result = self.step().await;
+            if result.is_err() {
+                self.ended = true;
+                give_up(&mut self.files).await;
+            }
+            result
+        })
+    }
+
+    fn is_open(&self) -> bool {
+        self.input.is_open()
+    }
+}
+
+/// What `find` looks for.
+#[derive(Default)]
+pub struct Wanted {
+    pub names: Vec<String>,
+    pub folder: Option<bool>,
+    pub deepest: Option<usize>,
+}
+
+impl Wanted {
+    fn fits(&self, f: &Found) -> bool {
+        self.folder.is_none_or(|folder| folder == f.is_folder()) && self.names.iter().all(|n| path::fits(n, path::name(&f.path)))
+    }
+}
+
+/// Goes through folders and all in them. Its entries are named by the way to them.
+pub struct Find {
+    ctx: Ctx,
+    wanted: Wanted,
+    /// The next one is the last.
+    open: Vec<(Found, usize)>,
+}
+
+impl Find {
+    pub fn on(ctx: &Ctx, starts: Vec<Found>, wanted: Wanted) -> Input {
+        Box::new(Self { ctx: ctx.clone(), wanted, open: starts.into_iter().rev().map(|f| (f, 0)).collect() })
+    }
+}
+
+/// `shown`: how the folder is named; empty: it was not named at all.
+fn below(folder: &str, shown: &str, e: Entry) -> Found {
+    let path = path::join(folder, &e.name);
+    let name = if shown.is_empty() { e.name } else { path::join(shown, &e.name) };
+    Found::new(path, Entry { name, ..e })
+}
+
+impl Stream for Find {
+    fn next(&mut self) -> Step<'_> {
+        Box::pin(async {
+            let mut out = Vec::new();
+            while let Some((f, depth)) = self.open.pop() {
+                let goes_on = f.is_folder() && self.wanted.deepest.is_none_or(|d| depth < d);
+                if goes_on {
+                    let all = self.ctx.list(&f.path).await?;
+                    self.open.extend(all.into_iter().rev().map(|e| (below(&f.path, &f.entry.name, e), depth + 1)));
+                }
+                if !f.entry.name.is_empty() && self.wanted.fits(&f) {
+                    out.push(Thing::Entry(f));
+                }
+                if goes_on && !out.is_empty() || out.len() >= 128 {
+                    break;
+                }
+            }
+            pause().await;
+            Ok((!out.is_empty()).then_some(Batch::Things(out)))
+        })
+    }
+}
+
+/// How much is in folders. `each`: also in those in them.
+pub async fn du(ctx: &Ctx, starts: Vec<Found>, each: bool, kilobytes: bool) -> Res<Vec<Thing>> {
+    struct Open {
+        name: String,
+        sum: u64,
+        folders: VecDeque<Found>,
+    }
+    let size = |n: u64| if kilobytes { format!("{}", n.div_ceil(1024)) } else { text::size(n) };
+    let row = |sum: u64, name: &str| Thing::Row(vec![text::span(Ink::Normal, format!("{:>6}  ", size(sum))), text::span(Ink::Normal, name)], None);
+    let mut rows = Vec::new();
+    for start in starts {
+        if !start.is_folder() {
+            rows.push(row(start.entry.size, &start.entry.name));
+            continue;
+        }
+        let mut open: Vec<Open> = Vec::new();
+        let mut next = Some(start);
+        loop {
+            if let Some(f) = next.take() {
+                let (mut sum, mut folders) = (0, VecDeque::new());
+                for e in ctx.list(&f.path).await? {
+                    if e.kind == Kind::Folder { folders.push_back(below(&f.path, &f.entry.name, e)) } else { sum += e.size }
+                }
+                open.push(Open { name: f.entry.name, sum, folders });
+            }
+            let Some(last) = open.last_mut() else { break };
+            next = last.folders.pop_front();
+            if next.is_none()
+                && let Some(done) = open.pop()
+            {
+                if each || open.is_empty() {
+                    rows.push(row(done.sum, &done.name));
+                }
+                if let Some(above) = open.last_mut() {
+                    above.sum += done.sum;
+                }
+            }
+        }
+    }
+    Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sets() {
+        let all = |t: &str| letters(t).unwrap().into_iter().collect::<String>();
+        assert_eq!((all("a-e"), all("a-"), all("\\n-"), all("x[:digit:]y")), ("abcde".into(), "a-".into(), "\n-".into(), "x0123456789y".into()));
+        assert_eq!(letters("[:upper:]").unwrap().len(), letters("[:lower:]").unwrap().len());
+        assert!(letters("z-a").is_err());
+        assert_eq!(parts("1,3-5,7-,-2"), Some(vec![(1, 1), (3, 5), (7, usize::MAX), (1, 2)]));
+        assert!(["", "0", "a", "3-1", "-", "1,,2"].iter().all(|p| parts(p).is_none()));
+    }
+}
