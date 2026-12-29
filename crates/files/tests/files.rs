@@ -971,6 +971,7 @@ fn a_file_gets_room() {
             let count = card.writes.borrow().len();
             assert!(matches!(f.write("/other", 0, &other), Poll::Ready(Ok(()))));
             assert_eq!(card.writes.borrow().len(), count);
+            assert_eq!(wait(card, || f.find("/SAVES/AMIGA/1234ABCD.LOG")).unwrap().entry.time, TIME);
             let writes = card.writes.take();
             for (block, data) in &writes {
                 slow.card.file.write_all_at(data, (block - START) as u64 * 512).unwrap();

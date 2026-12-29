@@ -4,7 +4,7 @@
 //! before the vsync after it. The machine travels between the cores in a box, so only one of them has it at a time.
 
 use crate::v3d::{Gpu, Progress as Drawn};
-use crate::{audio::Audio, card::{Shelf, User}, cores, date, display::Display, heap, osd::Keys, picture::Picture, println, roms, time};
+use crate::{audio::Audio, card::{self, Shelf, User}, cores, date, display::Display, heap, osd::Keys, picture::Picture, println, roms, time};
 use alloc::{boxed::Box, format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::cell::{Cell, RefCell, UnsafeCell};
 use core::task::{Poll, ready};
@@ -410,6 +410,14 @@ pub struct Last {
     pub game: u64,
 }
 
+/// Of the settings that are to be written.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NotesFolder {
+    Unknown,
+    Missing,
+    Made,
+}
+
 /// On the card: title, path, sum.
 const LAST: &str = "/saves/last.txt";
 
@@ -619,6 +627,7 @@ pub struct Play {
     asking: Option<Asking>,
     /// Settings of games on their way to the card: file and text.
     notes: Vec<(String, String)>,
+    notes_folder: NotesFolder,
     /// Why the last one crashed, for the shell.
     crash: Option<String>,
     /// How long it may still write.
@@ -647,6 +656,8 @@ struct Memory {
     /// Sum of the game's file.
     game: u64,
     own: Option<Own>,
+    /// Blocks for a state that it goes on from: the largest there are.
+    room: usize,
     folder: &'static str,
     disk: bool,
     states: States,
@@ -694,9 +705,9 @@ impl Memory {
 
     /// Reads what there is of the game with this sum. Returns the state to go on from.
     fn read(&mut self, system: System, game: u64, own: Option<Own>, shelf: &mut Shelf) -> Option<Vec<u8>> {
-        let (folder, room) = (system.name(), (system.about().state_kb << 10) / BLOCK);
+        let folder = system.name();
         let before = core::mem::take(self);
-        *self = Self { game, own, folder, options: before.options, ..Self::default() };
+        *self = Self { game, own, folder, room: (system.about().state_kb << 10) / BLOCK, options: before.options, ..Self::default() };
         if before.game == game {
             (self.undo, self.states[0]) = (before.undo, before.states[0].clone());
             // It hadn't even begun when somebody reset it.
@@ -723,12 +734,6 @@ impl Memory {
             Some(unpack(&file)?.1.into_owned())
         });
         println!("{} states of the game {game:016x} looked at in {} us", files.iter().flatten().count(), time::micros() - begin);
-        // Now, as it takes longer than the sound of a game can wait.
-        for n in 0..2 {
-            if let Err(e) = shelf.room(folder, &self.file_name(Slot::Auto(n)), room) {
-                println!("no room for states: {e:?}");
-            }
-        }
         state
     }
 
@@ -743,11 +748,11 @@ impl Memory {
         match keep {
             Keep::Auto => {
                 self.auto = 1 - self.auto;
-                shelf.save(self.folder, self.file_name(Slot::Auto(self.auto)), file, None);
+                shelf.save(self.folder, self.file_name(Slot::Auto(self.auto)), file, self.room, None);
             }
             Keep::Own(n) => {
                 self.states[n as usize] = Some(saved(&head, &file));
-                shelf.save(self.folder, self.file_name(Slot::Own(n)), file, Some(n));
+                shelf.save(self.folder, self.file_name(Slot::Own(n)), file, 0, Some(n));
             }
             Keep::Undo => {
                 self.states[0] = Some(saved(&head, &file));
@@ -766,7 +771,7 @@ impl Play {
         Self {
             stage: Stage::Idle, id: 0, ids: 0, parked: Vec::new(), parks: false, anew: false, quick: false, broken: None, room: 0, wanted: None, beside: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Vec::new(), size: (0, 0), fresh: false, drawing: Drawing::None,
             pace: Pace { machine: 1, display: 1, locked: false, behind: 0, due: false, vsyncs: 0 }, before: None, hands: Hands::default(), failed: false, began: 0, stats: Stats::default(), memory: Memory::default(),
-            mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), crash: None, ending: None,
+            mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), notes_folder: NotesFolder::Unknown, crash: None, ending: None,
         }
     }
 
@@ -1219,13 +1224,26 @@ impl Play {
     /// Writes settings of games to the card.
     fn write_notes(&mut self, shelf: &mut Shelf) {
         let Some((path, text)) = self.notes.first() else { return };
-        let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+        let (folder, name) = path.rsplit_once('/').unwrap_or_default();
+        if self.notes_folder == NotesFolder::Missing {
+            // Before the first state there is none. The file is made with it, empty.
+            let place = format!("{}/{name}", card::saves_folder(folder.rsplit('/').next().unwrap_or("")));
+            if shelf.tree(User::Notes, |t| t.reserve(&place, 0)).is_ready() {
+                self.notes_folder = NotesFolder::Made;
+                shelf.changed(folder);
+            }
+            return;
+        }
         match shelf.tree(User::Notes, |t| t.write(path, 0, text.as_bytes())) {
             Poll::Pending => return,
-            // It is there since the first state, unless somebody has removed it meanwhile.
+            Poll::Ready(Err(Fault::NotFound)) if self.notes_folder == NotesFolder::Unknown => {
+                self.notes_folder = NotesFolder::Missing;
+                return;
+            }
             Poll::Ready(Err(why)) => println!("settings of a game not written to {folder}: {why}"),
             Poll::Ready(Ok(())) => shelf.settle_later(),
         }
+        self.notes_folder = NotesFolder::Unknown;
         self.notes.remove(0);
     }
 
@@ -1415,6 +1433,7 @@ impl Play {
         if self.bench.is_none() {
             self.bench = take();
         }
+        shelf.careful = self.runs() && !self.frozen;
         self.change_disk();
         if let Some(bench) = &mut self.bench
             && bench.now.set != 0
@@ -1475,11 +1494,6 @@ impl Play {
                     let folder = system.name();
                     self.system = system;
                     let state = self.memory.read(system, sum, own, shelf);
-                    if let Some(own) = &self.memory.own
-                        && let Err(e) = shelf.room(folder, &own.journal, JOURNAL_BLOCKS)
-                    {
-                        println!("no room for the journal of the hard disk: {e:?}");
-                    }
                     let from = self.from.take().map(|slot| (self.memory.file_name(slot), self.memory.game));
                     let (state, changes) = match (from, self.memory.reset.take()) {
                         (Some((name, game)), _) => {
@@ -1954,7 +1968,7 @@ impl Play {
         bench.count = 0;
         if self.stats.pictures == 500 || self.stats.pictures == 3000 {
             let Stats { pictures, took, longest, late } = core::mem::take(&mut self.stats);
-            println!("game: {pictures} pictures, {} us each, longest {longest} us, {late} late, {} samples in reserve, {} gaps", took / pictures as u64, audio.reserve(), audio.gaps());
+            println!("game: {pictures} pictures, {} us each, longest {longest} us, {late} late, {} samples in reserve, {} gaps, card {} us at most in a turn", took / pictures as u64, audio.reserve(), audio.gaps(), shelf.longest_turn());
             // Now and then from here on.
             self.stats.pictures = if pictures == 500 { 0 } else { 501 };
         }
@@ -2126,13 +2140,15 @@ impl Asking {
         let failed = || Some(Poll::Ready(Told::Failed("the journal can't be used".to_string())));
         match &self.wish {
             Wish::Journal => {
-                if shelf.is_changing() {
-                    return Some(Poll::Pending);
-                }
+                // The first time it takes some hundred turns, in which the machine stands still.
+                let Poll::Ready(room) = shelf.room(folder, &own.journal, JOURNAL_BLOCKS) else { return Some(Poll::Pending) };
                 let seed = emu::sum(format!("{} {} {}", own.whose, date::now(), time::micros()).as_bytes());
-                Some(Poll::Ready(match shelf.room(folder, &own.journal, JOURNAL_BLOCKS) {
-                    Ok(room) => Told::Journal { size: (room.blocks().min(JOURNAL_BLOCKS) * BLOCK) as u64, whose: own.whose, seed },
-                    Err(e) => Told::Failed(format!("{e:?}")),
+                Some(Poll::Ready(match room {
+                    Ok(blocks) => Told::Journal { size: (blocks.min(JOURNAL_BLOCKS) * BLOCK) as u64, whose: own.whose, seed },
+                    Err(why) => {
+                        println!("no room for the journal of the hard disk: {why}");
+                        Told::Failed(why.to_string())
+                    }
                 }))
             }
             Wish::Read { file, from, len } if file == JOURNAL => {
