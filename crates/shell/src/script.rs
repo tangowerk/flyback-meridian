@@ -245,16 +245,28 @@ pub async fn elsewhere(ctx: Ctx, state: Rc<RefCell<State>>, line: String) -> Res
             ctx.out(Out::Lines(some));
         }
     };
+    // Bytes from the first on that weren't text: they go back as they are, the screen only tells how many.
+    let mut other = 0u64;
     while let Some(batch) = running.next().await? {
         let bytes = match batch {
-            Batch::Bytes(b) => b,
+            Batch::Bytes(b) => {
+                if other > 0 || streams::is_binary(&b) {
+                    other += b.len() as u64;
+                }
+                b
+            }
             Batch::Things(t) => t.iter().flat_map(|t| (t.text() + "\n").into_bytes()).collect(),
         };
-        show(&text::decode(&bytes), false);
+        if other == 0 {
+            show(&text::decode(&bytes), false);
+        }
         poll_fn(|_| if ctx.port.borrow().heard.out.len() < MOST_HEARD { Poll::Ready(()) } else { Poll::Pending }).await;
         ctx.port.borrow_mut().heard.out.extend(bytes);
     }
     show("", true);
+    if other > 0 {
+        ctx.out(Out::Lines(vec![text::line(Ink::Dim, format!("{}, not text", text::size(other)))]));
+    }
     ctx.code(state.borrow().status);
     Ok(())
 }

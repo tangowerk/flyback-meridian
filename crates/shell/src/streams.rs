@@ -202,7 +202,8 @@ impl Lines {
     }
 }
 
-fn is_binary(bytes: &[u8]) -> bool {
+/// Whether these are the first bytes of something that isn't a text.
+pub fn is_binary(bytes: &[u8]) -> bool {
     let start = &bytes[..bytes.len().min(512)];
     let odd = start.iter().filter(|b| **b < 32 && !matches!(b, b'\t' | b'\n' | b'\r' | 0x0C | 0x1B)).count();
     start.contains(&0) || odd * 8 > start.len()
