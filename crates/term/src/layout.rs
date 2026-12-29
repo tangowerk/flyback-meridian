@@ -6,10 +6,12 @@ use alloc::{string::String, sync::Arc, vec::Vec};
 use core::ops::Range;
 use luneo_beam_home::{ACTIONS, Actions, Block, Cells, Icon, Ink, Item, Letters, Line, Page, Part, Picture, Place, Transcript, grid_columns, item_width, tile_width};
 
+/// Lines of text that the picture of a guest in the shell is high.
+const GUEST: i32 = 4;
+
 /// The guest's picture and a number that changes with it.
 pub type Live<'a> = Option<(&'a Arc<Picture>, u32)>;
 
-const FROM_WIDE: usize = 60;
 /// Columns and rows of a screen that is drawn at all.
 const MOST_CELLS: usize = 500;
 
@@ -462,19 +464,15 @@ impl Pen<'_> {
 
     fn guest(&mut self, place: Place, title: &str, still: Option<&Arc<Picture>>, lines: &[Line], y: i32) -> i32 {
         let columns = self.g.columns;
-        let (wide, beside) = match (columns >= FROM_WIDE, still) {
-            // A third of the lines there are, frame included.
-            (true, None) => (24, true),
-            (true, Some(_)) => (16, true),
-            (false, still) if columns >= 30 => (columns * if still.is_some() { 3 } else { 4 } / 10, true),
-            _ => (columns, false),
-        };
-        // Lower than the screen, with a line above and below.
-        let (mut width, most) = (self.px(wide), self.g.view() as i32 - 4 * self.pitch());
-        let mut height = self.g.lines(width as usize) as i32;
+        // As high as four lines of text, what is beside it has no more. Without room for that: below it.
+        let beside = columns >= 30;
+        let most = if beside { GUEST * self.pitch() } else { self.g.view() as i32 - 4 * self.pitch() };
+        let (mut width, mut height) = (self.px(columns), self.g.lines(self.px(columns) as usize) as i32);
         if height > most {
             (width, height) = (width * most / height, most);
         }
+        // Columns of text that it takes.
+        let wide = (width as usize).div_ceil(self.px(1) as usize);
         let (side, edge) = (self.g.icon() as i32, self.dots(1));
         let (x, top) = (self.left(), y + self.dots(4));
         let (text_x, room) = if beside { (x + self.px(wide + 2), columns - wide - 2) } else { (x, columns) };

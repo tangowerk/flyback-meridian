@@ -32,7 +32,7 @@ pub fn transcript(name: &str) -> Transcript {
                 block("run lanterns.crt", vec![Part::Guest { title: "lanterns.crt".into(), still: Some(Arc::new(picture(1))), lines: vec![vec![span(Ink::Dim, "C64, frozen. Enter goes on.")]] }]),
                 block("run ball", vec![Part::Guest {
                     title: "ball".into(), still: None,
-                    lines: vec![line("runs in its line"), line("50 pictures/s"), line(""), vec![span(Ink::Dim, "Enter  fill the screen")], vec![span(Ink::Dim, "Back   to the shell")], vec![span(Ink::Dim, "Stop   freeze it")]],
+                    lines: vec![line("running"), line("50 pictures/s"), vec![span(Ink::Dim, "Enter  fill the screen")]],
                 }]),
                 block("ball.speed", vec![Part::Slider { name: "ball.speed".into(), value: 3, min: 0, max: 7 }]),
             ];
