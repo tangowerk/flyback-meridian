@@ -9,7 +9,7 @@ use core::{
     future::poll_fn,
     task::Poll::{self, Pending, Ready},
 };
-use luneo_beam_home::{Answer, Entry, Fault, Item, Kind, Line, Picture, World};
+use luneo_beam_home::{Answer, Cells, Entry, Fault, Item, Kind, Line, Picture, World};
 
 /// What is told to a person when something fails.
 pub type Res<T> = Result<T, String>;
@@ -37,6 +37,8 @@ pub enum Out {
     /// Instead of the last one.
     Status(String),
     Folder(String),
+    /// Another computer's screen, instead of its last one.
+    Cells(alloc::sync::Arc<Cells>),
     Clear,
     /// A game was started; the last picture of the one before.
     Started { title: String, path: String, old: Option<alloc::sync::Arc<Picture>> },
@@ -69,6 +71,8 @@ pub struct Port {
     pub enough: bool,
     /// `read` waits for a line from a person.
     pub reading: bool,
+    /// Nobody may see what is typed there.
+    pub secret: bool,
     pub line: Option<String>,
     ask: Option<Ask>,
     pub out: Vec<Out>,
@@ -93,6 +97,8 @@ pub struct Port {
     pub hung: crate::net::Hung,
     /// The text that `edit` has open.
     pub page: Option<crate::page::Page>,
+    /// The terminal of another computer that has the screen.
+    pub call: Option<crate::call::Call>,
 }
 
 impl Port {
@@ -261,6 +267,13 @@ impl Ctx {
         self.port.borrow_mut().reading = true;
         let line = poll_fn(|_| self.port.borrow_mut().line.take().map_or(Pending, Ready)).await;
         self.port.borrow_mut().reading = false;
+        line
+    }
+
+    pub async fn ask_secret(&self) -> String {
+        self.port.borrow_mut().secret = true;
+        let line = self.ask_line().await;
+        self.port.borrow_mut().secret = false;
         line
     }
 

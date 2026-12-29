@@ -33,6 +33,8 @@ pub struct Telnet {
     size: (u16, u16),
     /// The other side speaks it.
     speaks: bool,
+    /// A file comes from somebody who doesn't: nothing in it is telnet.
+    plain: bool,
     /// Options that are on, there and here.
     theirs: Vec<u8>,
     ours: Vec<u8>,
@@ -43,11 +45,14 @@ pub struct Telnet {
 
 impl Telnet {
     pub fn new(name: &str, size: (u16, u16)) -> Self {
-        Self { at: At::Text, name: name.into(), size, speaks: false, theirs: Vec::new(), ours: Vec::new(), after_return: false, back: Vec::new() }
+        Self { at: At::Text, name: name.into(), size, speaks: false, plain: false, theirs: Vec::new(), ours: Vec::new(), after_return: false, back: Vec::new() }
     }
 
     /// The text in what came.
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<u8> {
+        if self.plain {
+            return bytes.into();
+        }
         let mut text = Vec::with_capacity(bytes.len());
         for b in bytes.iter().copied() {
             match core::mem::take(&mut self.at) {
@@ -57,7 +62,12 @@ impl Telnet {
                     IAC => self.letter(IAC, &mut text),
                     SB => self.at = At::More(Vec::new(), false),
                     WILL..=DONT => self.at = At::Option(b),
-                    _ => (),
+                    SE.. => (),
+                    // It was only a letter, like the C64's pi.
+                    _ => {
+                        self.letter(IAC, &mut text);
+                        self.letter(b, &mut text);
+                    }
                 },
                 At::Option(verb) => self.option(verb, b),
                 At::More(more, true) if b == SE => self.told(&more),
@@ -138,8 +148,9 @@ impl Telnet {
         }
     }
 
-    /// For files: every byte is only itself. Who doesn't speak telnet isn't asked.
+    /// Before a file: every byte is only itself from now on. Who doesn't speak telnet isn't asked.
     pub fn binary(&mut self) {
+        self.plain = !self.speaks;
         if self.speaks && !self.ours.contains(&BINARY) {
             self.ours.push(BINARY);
             self.say(WILL, BINARY);
@@ -150,9 +161,19 @@ impl Telnet {
         }
     }
 
+    /// After the files.
+    pub fn text(&mut self) {
+        self.plain = false;
+    }
+
     /// What has to be sent to the other side, before anything else.
     pub fn answers(&mut self) -> Vec<u8> {
         core::mem::take(&mut self.back)
+    }
+
+    /// Somebody there knows the protocol.
+    pub fn speaks(&self) -> bool {
+        self.speaks
     }
 
     /// The other side shows itself what is typed.

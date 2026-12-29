@@ -175,8 +175,11 @@ fn telnet() {
 #[test]
 fn telnet_for_files() {
     let mut t = Telnet::new("ansi-bbs", (80, 25));
+    assert_eq!(t.feed(b"\xFFA\xFF\xFF"), b"\xFFA\xFF");
     t.binary();
     assert!(t.answers().is_empty(), "nobody has spoken telnet yet");
+    assert_eq!(t.feed(b"\xFF\xFB\xFF\xFF"), b"\xFF\xFB\xFF\xFF");
+    t.text();
     t.feed(b"\xFF\xFB\x01");
     t.answers();
     t.binary();

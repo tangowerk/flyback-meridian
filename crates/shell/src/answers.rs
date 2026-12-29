@@ -5,7 +5,7 @@ use crate::{
     work::{Out, Target},
 };
 use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
-use luneo_beam_home::{Block, Guest, Ink, Line, Page, Part, Picture, Place, Transcript, World, grid_columns};
+use luneo_beam_home::{Block, Cells, Guest, Ink, Line, Page, Part, Picture, Place, Transcript, World, grid_columns};
 
 #[derive(Clone, Debug)]
 pub enum Means {
@@ -210,6 +210,7 @@ impl Answers {
                 self.still(old, "Enter starts it again");
                 self.add(id, Part::Guest { title, still: None, lines: guest_lines(false) }, Means::Guest { path: Some(path), live: true });
             }
+            Out::Cells(cells) => self.cells(id, cells),
             // The shell's own.
             Out::Folder(_) => (),
         }
@@ -239,6 +240,30 @@ impl Answers {
             self.set_focus(open.then_some(Place { block, part, choice: 0 }));
             self.set_back(0);
         }
+    }
+
+    /// The screen of another computer, instead of what it showed before. While it is open what was asked and answered below goes away.
+    fn cells(&mut self, id: u32, cells: Arc<Cells>) {
+        let Some(block) = self.index(id) else { return };
+        self.drop_status(block);
+        let open = cells.open;
+        let part = match self.transcript.blocks[block].parts.iter().rposition(|p| matches!(p, Part::Cells(_))) {
+            Some(part) => part,
+            None => {
+                // Enter calls again.
+                let line = self.transcript.blocks[block].typed.clone().unwrap_or_default();
+                self.add(id, Part::Cells(cells.clone()), Means::Targets(vec![Target::Line(line)]));
+                self.transcript.blocks[block].parts.len() - 1
+            }
+        };
+        let parts = &mut self.change().blocks[block].parts;
+        parts[part] = Part::Cells(cells);
+        if open {
+            parts.truncate(part + 1);
+            self.live[block].means.truncate(part + 1);
+            self.set_back(0);
+        }
+        self.set_focus(open.then_some(Place { block, part, choice: 0 }));
     }
 
     /// The command of a block ended.

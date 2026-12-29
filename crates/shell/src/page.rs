@@ -35,8 +35,6 @@ const INSERT_KEYS: [(&str, &str); 1] = [("Esc", "commands")];
 const KEYS: [(&str, &str); 3] = [("Ctrl+S", "save"), ("Ctrl+F", "find"), ("Esc", "leave")];
 const FIND_KEYS: [(&str, &str); 3] = [("Enter", "next"), ("Up", "before"), ("Esc", "done")];
 const LEAVE: &[&str] = &["Save", "Discard", "Go on editing"];
-/// The last of them.
-pub const GO_ON: usize = 2;
 
 const REPLACE: &[&str] = &["Replace", "Another name", "Go on editing"];
 /// Two clicks, or three, so many microseconds one after the other at most.
@@ -210,7 +208,7 @@ impl Page {
             Key::Ctrl('s') => self.wish = Some(Wish::Save),
             Key::Ctrl('o') => self.naming = Some(path::shown(&self.path)),
             Key::Escape => self.wish = Some(Wish::Leave),
-            Key::Ctrl(_) => (),
+            Key::Ctrl(_) | Key::Insert | Key::F(_) | Key::Alt(_) => (),
         }
     }
 

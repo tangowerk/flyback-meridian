@@ -41,6 +41,11 @@ pub enum Key {
     End,
     PageUp,
     PageDown,
+    /// These three only while another computer has the keys.
+    Insert,
+    F(u8),
+    /// With the left Alt.
+    Alt(char),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,6 +65,8 @@ const RIGHT_ALT: u8 = 0x40;
 #[derive(Clone, Debug, Default)]
 pub struct Keyboard {
     pub layout: Layout,
+    /// Another computer has the keys: all of them mean something.
+    pub raw: bool,
     /// A bit for each of the usages from 0xE0 on.
     modifiers: u8,
     caps: bool,
@@ -107,6 +114,10 @@ impl Keyboard {
 
     pub fn is_ctrl(&self) -> bool {
         self.modifiers & CTRL != 0
+    }
+
+    pub fn is_alt(&self) -> bool {
+        self.modifiers & LEFT_ALT != 0
     }
 
     /// As if these were held, for a key from elsewhere; returns what really is.
@@ -158,10 +169,15 @@ impl Keyboard {
             0x50 => Key::Left { word },
             0x51 => Key::Down { shift },
             0x52 => Key::Up { shift },
+            0x49 if self.raw => Key::Insert,
+            0x3A..=0x45 if self.raw => Key::F(usage - 0x39),
             _ => {
                 let Some(c) = letter(self.layout, usage, shift, alt_gr) else { return vec![] };
                 if ctrl && !alt_gr {
                     return vec![Key::Ctrl(crate::path::low(c))];
+                }
+                if self.raw && self.is_alt() && !alt_gr {
+                    return vec![Key::Alt(c)];
                 }
                 let c = if self.caps && c.is_alphabetic() && c != 'ß' && !alt_gr { other_case(c) } else { c };
                 return self.compose(c, german && !alt_gr && matches!(usage, 0x2E | 0x35));
