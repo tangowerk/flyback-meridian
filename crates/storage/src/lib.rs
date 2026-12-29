@@ -14,6 +14,7 @@ extern crate alloc;
 mod disk;
 mod drive;
 mod fat;
+mod line;
 mod look;
 mod names;
 mod part;
@@ -23,6 +24,7 @@ pub mod sim;
 
 pub use disk::{About, Disk};
 pub use drive::{Drive, State};
+pub use line::{End, Line, Service, Transfer};
 pub use look::{Look, Volume, What};
 pub use names::{Identity, Names};
 pub use part::Part;

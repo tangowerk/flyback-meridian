@@ -169,7 +169,7 @@ fn nothing_is_written_because_it_was_plugged_in_or_read() {
 
 /// The disk below, by way of the drive.
 fn files_disk(rig: &mut Rig, _: &mut Files<luneo_beam_storage::Part>) -> std::rc::Rc<luneo_beam_storage::Disk> {
-    rig.drive.disks()[0].clone().unwrap()
+    rig.line.drive.disks()[0].clone().unwrap()
 }
 
 #[test]
@@ -276,7 +276,7 @@ fn pulled_out(name: &str, fat: u32, per_cluster: u32, no_sync: bool) {
                 if step(&mut rig, &mut files).is_err() {
                     break;
                 }
-                let Some(disk) = rig.drive.disks()[0].clone() else { break };
+                let Some(disk) = rig.line.drive.disks()[0].clone() else { break };
                 if rig.stored(&disk).is_err() {
                     break;
                 }
@@ -342,7 +342,7 @@ fn a_device_that_misbehaves_once_does_no_harm() {
                 for (_, step) in steps() {
                     step(&mut rig, &mut files)?;
                 }
-                let disk = rig.drive.disks()[0].clone().ok_or(Trouble::Card(Error::Gone))?;
+                let disk = rig.line.drive.disks()[0].clone().ok_or(Trouble::Card(Error::Gone))?;
                 rig.stored(&disk).map_err(Trouble::Card)
             })();
             all += 1;
@@ -405,8 +405,8 @@ fn card_readers() {
     let mut rig = Rig::new(Device::new(units));
     let first = rig.volumes().unwrap();
     assert_eq!(first[0].label, "AAA");
-    let disk = rig.drive.disks()[1].clone().unwrap();
-    assert_eq!(rig.until(|r| (!r.drive.states().contains(&State::Starting)).then(|| r.drive.states())).unwrap(), [State::Empty, State::Ready, State::Empty]);
+    let disk = rig.line.drive.disks()[1].clone().unwrap();
+    assert_eq!(rig.until(|r| (!r.line.drive.states().contains(&State::Starting)).then(|| r.line.drive.states())).unwrap(), [State::Empty, State::Ready, State::Empty]);
     // Another card in another slot, and then one in the place of the first.
     rig.device.units[2].change(Some(b.clone()));
     assert_eq!(rig.volumes().unwrap()[0].label, "BBB");
@@ -435,12 +435,12 @@ fn ejected() {
     rig.write(&mut files, "/a.txt", b"text", 512).unwrap();
     let disk = files_disk(&mut rig, &mut files);
     rig.stored(&disk).unwrap();
-    rig.drive.eject(&disk);
-    assert!(rig.until(|r| (r.drive.states()[0] == State::Ejected).then_some(())).is_some());
+    rig.line.drive.eject(&disk);
+    assert!(rig.until(|r| (r.line.drive.states()[0] == State::Ejected).then_some(())).is_some());
     let before = rig.device.seen.len();
     assert_eq!(rig.wait(|| files.write("/b.txt", 0, b"text")), Err(Trouble::Card(Error::Gone)));
     (0..200_000).for_each(|_| rig.turn());
-    assert!(rig.drive.take_found().is_none() && rig.device.seen[before..].iter().all(|c| !matches!(c.0, 0x28 | 0x2A)));
+    assert!(rig.line.drive.take_found().is_none() && rig.device.seen[before..].iter().all(|c| !matches!(c.0, 0x28 | 0x2A)));
     rig.device.units[0].cut(|_| false);
     assert_eq!(tree(&image)["/a.txt"].as_deref(), Some(&b"text"[..]));
 }
@@ -452,7 +452,7 @@ fn sizes_and_sectors_that_cant_be() {
         change(&mut unit);
         let mut rig = Rig::new(Device::new(vec![unit]));
         (0..100_000).for_each(|_| rig.turn());
-        (rig.drive.states(), rig.drive.take_found().is_some())
+        (rig.line.drive.states(), rig.line.drive.take_found().is_some())
     };
     let no = |why: &str| (vec![State::No(why.into())], false);
     assert_eq!(say(&|u| u.block = 4096), no("sectors of 4096 bytes can't be read, only of 512"));

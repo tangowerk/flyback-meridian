@@ -3,7 +3,8 @@
 
 use luneo_beam_files::{Answer as Ask, Error as Trouble, Files, Found};
 use luneo_beam_home::Kind;
-use luneo_beam_storage::{Answer, Disk, Drive, Error, Job, Look, Outcome, Part, Volume, What, sim::{Device, Medium, Unit}};
+use luneo_beam_storage::{Answer, Broken, Data, Disk, End, Error, Job, Line, Look, Outcome, Part, STATUS, Service, Stage, Transfer, Volume, Way, What, Why, sim::{Device, Medium, Unit}};
+use std::collections::VecDeque;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -79,7 +80,9 @@ pub fn fsck(name: &str, data: &[u8]) -> String {
 }
 
 pub struct Rig {
-    pub drive: Drive,
+    pub line: Line,
+    /// What the controller has.
+    queue: VecDeque<Transfer>,
     pub device: Device<Image>,
     pub now: u64,
     pub jobs: u32,
@@ -90,7 +93,7 @@ pub struct Rig {
 
 impl Rig {
     pub fn new(device: Device<Image>) -> Self {
-        Self { drive: Drive::new(), device, now: 0, jobs: 0, gone_at: None, log: Vec::new() }
+        Self { line: Line::default(), queue: VecDeque::new(), device, now: 0, jobs: 0, gone_at: None, log: Vec::new() }
     }
 
     pub fn of(image: &Image) -> Self {
@@ -104,29 +107,123 @@ impl Rig {
     pub fn turn(&mut self) {
         self.now += 100;
         if self.is_gone() {
-            self.drive.end();
+            self.line.drive.end();
         }
-        let job = self.drive.poll(self.now);
-        self.log.extend(self.drive.take_log());
-        let Some(job) = job else { return };
+        while let Some(transfer) = self.line.next(self.now) {
+            self.queue.push_back(transfer);
+        }
+        self.log.extend(self.line.drive.take_log());
         if self.is_gone() {
             return;
         }
+        if let Some(service) = self.line.service() {
+            self.serve(service);
+        } else if self.queue.front().is_some_and(|t| t.way == Way::Out && t.len == 31) {
+            self.exchange();
+        } else if self.queue.front().is_some_and(|t| t.way == Way::In && t.len == STATUS) {
+            if let Answer::Outcome(Outcome { status, .. }) = self.device.run(Job::Status { us: 0 }) {
+                self.status(status);
+            }
+        } else if !self.queue.is_empty() {
+            self.now += 200_000; // nothing comes before the time is over
+        }
+    }
+
+    fn back(&mut self, way: Way, end: End) {
+        let at = self.queue.iter().position(|t| t.way == way).unwrap();
+        let Transfer { way, data, len } = self.queue.remove(at).unwrap();
+        self.line.moved(way, data, len, end);
+    }
+
+    fn serve(&mut self, service: Service) {
+        let stop = |rig: &mut Self, way| {
+            while rig.queue.iter().any(|t| t.way == way) {
+                rig.back(way, End::Stopped);
+            }
+        };
+        let job = match service {
+            Service::Stop => {
+                stop(self, Way::Out);
+                stop(self, Way::In);
+                return self.line.served(true, None);
+            }
+            Service::Clear(way) => {
+                stop(self, way);
+                Job::Clear(way)
+            }
+            Service::Reset => {
+                stop(self, Way::Out);
+                stop(self, Way::In);
+                Job::Reset
+            }
+            Service::Units => Job::Units,
+            Service::Restart => {
+                // As the USB driver does it: a new line for the same device.
+                self.device.run(Job::Restart);
+                self.queue.clear();
+                self.line = Line::default();
+                return;
+            }
+        };
+        match self.device.run(job) {
+            Answer::Units(last) => self.line.served(last.is_some(), last),
+            Answer::Done(ok) => self.line.served(ok, None),
+            Answer::Outcome(_) => panic!(),
+        }
+    }
+
+    /// As the endpoints of a real device would do it with three transfers.
+    fn exchange(&mut self) {
         self.jobs += 1;
-        if matches!(job, Job::Restart) {
-            // As the USB driver does it: a new drive for the same device.
-            self.device.run(job);
-            self.drive = Drive::new();
+        let mut command = [0; 31];
+        command.copy_from_slice(&self.queue[0].data[0].0[..31]);
+        let len = u32::from_le_bytes(command[8..12].try_into().unwrap()) as usize;
+        let data = match (len, command[12]) {
+            (0, _) => Data::None,
+            (_, 0) => Data::Out(self.queue[1].data.clone(), len),
+            _ => Data::In(self.queue[1].data.clone(), len),
+        };
+        assert!(len == 0 || self.queue[1].len == len && self.queue[1].way == if command[12] == 0 { Way::Out } else { Way::In });
+        let Answer::Outcome(Outcome { data, got, status }) = self.device.run(Job::Exchange { command, data, us: 0 }) else { panic!() };
+        match status {
+            Err(Broken { stage: Stage::Command, why: Why::Stall }) => return self.back(Way::Out, End::Stall(0)),
+            // Nobody listens.
+            Err(Broken { stage: Stage::Command, .. }) => {
+                self.now += 30_000_000;
+                return;
+            }
+            _ => self.back(Way::Out, End::Moved(31)),
+        }
+        if matches!(status, Err(Broken { why: Why::Timeout, .. })) {
             return;
         }
-        let us = if let Job::Exchange { us, .. } | Job::Status { us } = &job { *us } else { 0 };
-        let answer = self.device.run(job);
-        if let Answer::Outcome(Outcome { status: Err(b), .. }) = &answer
-            && b.why == luneo_beam_storage::Why::Timeout
-        {
-            self.now += us;
+        if !data.is_empty() {
+            let way = if matches!(data, Data::In(..)) { Way::In } else { Way::Out };
+            self.queue[0].data = data.into_buffer();
+            let stalled = matches!(status, Err(Broken { stage: Stage::Data, .. }));
+            self.back(way, if stalled { End::Stall(got) } else { End::Moved(got) });
+            // A status that is asked for on the other endpoint comes there, on this one it waits for the end of the stall.
+            if stalled {
+                return;
+            }
         }
-        self.drive.answer(answer);
+        self.status(status);
+    }
+
+    fn status(&mut self, status: Result<([u8; STATUS], usize), Broken>) {
+        let end = match status {
+            Ok((bytes, n)) => {
+                self.queue[0].data[0].0[..STATUS].copy_from_slice(&bytes);
+                End::Moved(n)
+            }
+            Err(Broken { why: Why::Stall, .. }) => End::Stall(0),
+            // Nothing comes.
+            Err(_) => {
+                self.now += 30_000_000;
+                return;
+            }
+        };
+        self.back(Way::In, end);
     }
 
     pub fn until<T>(&mut self, mut f: impl FnMut(&mut Self) -> Option<T>) -> Option<T> {
@@ -140,7 +237,7 @@ impl Rig {
     }
 
     pub fn disk(&mut self) -> Option<Rc<Disk>> {
-        self.until(|r| r.drive.take_found().map(Some).or(r.is_gone().then_some(None))).flatten()
+        self.until(|r| r.line.drive.take_found().map(Some).or(r.is_gone().then_some(None))).flatten()
     }
 
     pub fn volumes(&mut self) -> Result<Vec<Volume>, Error> {
