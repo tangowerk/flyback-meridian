@@ -1149,6 +1149,10 @@ def sticks(all, big, qmp_path, wait, port):
         assert all.files[n].read_bytes() == before, f"stick {n} was changed"
     # Its games are in the list, with where they are.
     until("games|", 'Ok("Disk in  | Probe in  | Stick Disk in HOLIDAY/sub | Stick Game in HOLIDAY")')
+    # The first key only ends the start screen.
+    keys.press("127.0.0.1", "=2c", port=port)
+    assert wait("post: over"), "the start was never told to its end"
+    time.sleep(0.5)
     # From one stick to the other, and to the card.
     line("cp /usb/holiday/big.bin \"/usb/holiday 2\"")
     until("entry|/usb/HOLIDAY 2/big.bin", f'Ok("Entry {{ name: \\"big.bin\\", kind: File, size: {len(big)}')
@@ -1158,7 +1162,8 @@ def sticks(all, big, qmp_path, wait, port):
     ask("rename|/home.txt|/usb/holiday/small.txt", "Err(Other")
     ask("eject|holiday 2", 'Ok("HOLIDAY 2")')
     ask("list|/usb", 'Ok("HOLIDAY:Folder:0")')
-    ask("pull|1", 'Ok("0 blocks')
+    ask("pull|1", "Ok(")
+    assert 'pull|1 = Ok("0 blocks' in wait.log(), "something is still in its cache"
     all.fetch(qmp_path, 1)
     all.check(1)
     assert all.get(1, "big.bin") == big and all.get(1, "deep/games/c64/Stick Game.prg"), "the copy differs"
@@ -1197,9 +1202,13 @@ def sticks(all, big, qmp_path, wait, port):
     ask("end|", 'Ok("done")')
     quiet(answered)
     # Written, and at once a restart: it waits for the stick.
+    # QEMU stands still then: starting again it would load the images anew.
+    command(qmp_path, "set-action", reboot="shutdown", shutdown="pause")
     ask("write|/usb/HOLIDAY/late.txt|0|late|100000", 'Ok("done")')
     keys.press("127.0.0.1", "=4c+e0+e2", port=port)
     assert wait("usb: everything stored", timeout=20), "no restart, or not all stored"
+    assert wait("card: all written"), "no restart"
+    time.sleep(0.5)
     all.fetch(qmp_path, 0)
     all.check(0)
     assert all.get(0, "late.txt") == b"late" * 100000
@@ -1643,12 +1652,8 @@ def viewer(qmp_path, wait, port):
     quiet(answered)
 
 
-def harddisk(folder, step, qmp_path, wait, port):
-    """An Amiga with a free ROM, whose program writes and reads its hard disk all the time and adds up what it finds. `step`: 0, and after a restart 1 and 2."""
-    assert wait("address 10.0.2.15/24"), "no address from DHCP"
-    answered, ask = asker(wait, port)
-    press = functools.partial(keys.press, "127.0.0.1", port=port)
-
+def rounds(wait, port):
+    """Two functions for the Amiga that works with its hard disk: a register, and to wait until it has done so many rounds."""
     def value(name):
         line = f"read|/amiga/cpu/{name}"
         told = lambda: re.findall(rf"^WORLD {re.escape(line)} = (.*)$", wait.log().replace("\r", ""), re.M)
@@ -1672,6 +1677,17 @@ def harddisk(folder, step, qmp_path, wait, port):
             assert time.monotonic() < end, f"round {now}, not {round}"
             time.sleep(0.1)
         return now
+
+    return value, until
+
+
+def harddisk(folder, step, qmp_path, wait, port):
+    """An Amiga with a free ROM, whose program writes and reads its hard disk all the time and adds up what it finds. `step`: 0, and after a restart 1 and 2."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+
+    value, until = rounds(wait, port)
 
     def right_at_the_end():
         """The sum of all it has read is only right if it has met the disk of its time every time."""
@@ -1810,6 +1826,79 @@ def harddisk(folder, step, qmp_path, wait, port):
         # Only step 1 ends with a power cut: here nothing may be lost.
         press("=4c+e0+e2")
         assert wait("card: all written"), "not all written"
+
+
+def stick_disk(folder, all, qmp_path, wait, port):
+    """The same with a hard disk on a stick, which is pulled out while the program works with it."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
+    value, until = rounds(wait, port)
+    game = "start|/usb/WORK/games/amiga/hard/Work.hdf"
+
+    def plug(times):
+        ask(f"plug|0|{STICK_MB << 10}", 'Ok("done")')
+        assert wait("/usb/WORK: FAT32", times), "no /usb/WORK"
+
+    plug(1)
+    ask(game, 'Ok("done")')
+    assert wait("game in ", timeout=20), "no game"
+    until(20)
+    # Its state is on the card.
+    ask("freeze|", 'Ok("done")')
+    quiet(answered)
+    ask("go on|", 'Ok("done")')
+    until(35)
+    ask("pull|0", "Ok(")
+    end = time.monotonic() + 40
+    while value("d3") == 0:
+        assert time.monotonic() < end, "the program never hears that its disk is gone"
+    ask("end|", 'Ok("done")')
+    quiet(answered)
+    ask(game, "Err(")
+    # Another one with the same name isn't it: the first one has the name for itself.
+    ask(f"plug|1|{STICK_MB << 10}", 'Ok("done")')
+    assert wait("/usb/WORK 2: FAT32"), "no /usb/WORK 2"
+    plug(2)
+    begun = wait.log().count("game in ")
+    ask(game, 'Ok("done")')
+    assert wait("game in ", begun + 1, timeout=30), "no game"
+    ask("reset|", 'Ok("done")')
+    assert wait("game in ", begun + 2, timeout=30), "no reset"
+    until(10)
+    assert value("d3") == 0
+    ask("end|", 'Ok("done")')
+    quiet(answered)
+    for n, name in ((0, "WORK"), (1, "WORK 2")):
+        ask(f"eject|{name}", f'Ok("{name}")')
+        before = all.files[n].read_bytes()
+        all.fetch(qmp_path, n)
+        all.check(n)
+        assert (before == all.files[n].read_bytes()) == (n == 1), "the wrong stick was changed"
+
+
+STICK_DISK_CARD = ROOT / "target/test-stick-disk-card.img"
+
+
+def test_stick_disk():
+    fill_states(STICK_DISK_CARD, 128)
+    subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "harddisk"], cwd=ROOT, check=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = pathlib.Path(tmp)
+        made = subprocess.run([ROOT / "target/release/examples/harddisk", tmp], check=True, stdout=subprocess.PIPE, text=True).stdout.split()
+        folder = types.SimpleNamespace(sum=int(made[0], 16), rounds=int(made[1], 16))
+        image = lambda *words: subprocess.run([words[0], "-i", f"{STICK_DISK_CARD}@@1048576", *words[1:]], check=True)
+        image("mmd", "::roms/amiga")
+        image("mcopy", tmp / "free.rom", "::roms/amiga/")
+        (hard := tmp / "games/amiga/hard").mkdir(parents=True)
+        shutil.copy(tmp / "user.adf", hard / "User.adf")
+        shutil.copy(tmp / "work.hdf", hard / "Work.hdf")
+        all = Sticks(tmp)
+        for n in (0, 1):
+            all.make(n, "WORK")
+            all.put(n, tmp / "games")
+        log = run("stick disk", "sticks", "ready", functools.partial(stick_disk, folder, all), ("-drive", f"if=sd,format=raw,file={STICK_DISK_CARD}", *all.extra()))
+    assert "PANIC" not in log and "EXCEPTION" not in log and "crashed" not in log
+    check_card(STICK_DISK_CARD)
 
 
 HARD_CARD = ROOT / "target/test-hard-card.img"
@@ -3019,7 +3108,7 @@ NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "play", "states", 
 NEEDS |= {name: {"keys"} for name in ("games", "remote")}
 NEEDS |= {name: {"systems"} for name in ("harddisk", "open", "crashes", "systems", "viewer", "ringlet", "player", "apps", "mcp")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
-NEEDS |= {"sticks": {"sticks"}}
+NEEDS |= {name: {"sticks"} for name in ("sticks", "stick_disk")}
 wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]))
 for name, features in KERNELS.items():
     if name in wanted:
@@ -3081,7 +3170,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_sticks, test_net, test_call, test_systems, test_harddisk, test_viewer, test_ringlet, test_player, test_apps, test_game_modes, test_crashes, test_open, test_shell, test_ssh, test_mcp, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_sticks, test_net, test_call, test_systems, test_harddisk, test_stick_disk, test_viewer, test_ringlet, test_player, test_apps, test_game_modes, test_crashes, test_open, test_shell, test_ssh, test_mcp, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 # QEMU's timing suffers when more of them run than there are processors, so other checkouts wait for their turn.
 turn = open(pathlib.Path(tempfile.gettempdir()) / f"luneo-beam-qemu-{os.getuid()}.lock", "w")

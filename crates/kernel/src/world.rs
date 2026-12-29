@@ -583,12 +583,7 @@ impl World for Turn<'_> {
     }
 
     fn settle(&mut self, path: &str) -> Answer<()> {
-        let Some((name, _)) = sticks::split(path).filter(|(name, _)| !name.is_empty()) else { return Poll::Ready(Ok(())) };
-        match self.shelf.sticks.is_stored(name) {
-            Ok(true) => Poll::Ready(Ok(())),
-            Ok(false) => Poll::Pending,
-            Err(why) => Poll::Ready(Err(Fault::Other(format!("/{USB}/{name}: {why}")))),
-        }
+        self.shelf.settled(path)
     }
 
     fn volumes(&self) -> Vec<Volume> {

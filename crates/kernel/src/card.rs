@@ -843,6 +843,16 @@ impl Shelf {
         answer
     }
 
+    /// Whether everything that was written there is stored for good. On the card it is when it is written.
+    pub fn settled(&self, path: &str) -> Answer<()> {
+        let Some((name, _)) = sticks::split(path).filter(|(name, _)| !name.is_empty()) else { return Poll::Ready(Ok(())) };
+        match self.sticks.is_stored(name) {
+            Ok(true) => Poll::Ready(Ok(())),
+            Ok(false) => Poll::Pending,
+            Err(why) => Poll::Ready(Err(Fault::Other(alloc::format!("/{}/{name}: {why}", sticks::USB)))),
+        }
+    }
+
     /// Of a path: 0 for the card, else the number that its stick has as long as it is plugged in.
     pub fn volume(&self, path: &str) -> u32 {
         let find = |(name, _): (&str, &str)| self.sticks.find(name).map(|i| self.sticks.mounts.borrow()[i].mount);

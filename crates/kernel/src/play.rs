@@ -2270,6 +2270,13 @@ impl Asking {
             }
             Wish::Write { file, from, data } => {
                 let Some(path) = path(file) else { return bad() };
+                // The machine takes its word for it, and so does the journal, which is on the card.
+                if self.done > 0 && self.done == data.len() {
+                    return match core::task::ready!(shelf.settled(&path)) {
+                        Ok(()) => Poll::Ready(Told::Written),
+                        Err(why) => failed(why),
+                    };
+                }
                 let piece = &data[self.done..data.len().min(self.done + PIECE)];
                 if let Err(why) = core::task::ready!(shelf.at(User::Guest, &path, |t, p| t.patch(p, from + self.done as u64, piece))) {
                     return failed(why);
@@ -2277,7 +2284,7 @@ impl Asking {
                 self.done += piece.len();
                 // Others may write before the next piece.
                 self.same = false;
-                if self.done == data.len() { Poll::Ready(Told::Written) } else { Poll::Pending }
+                if data.is_empty() { Poll::Ready(Told::Written) } else { Poll::Pending }
             }
         }
     }

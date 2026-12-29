@@ -805,7 +805,7 @@ struct Done {
 
 const PIECE: usize = 16 * 1024;
 /// To a stick and from there: a device takes a long piece nearly as fast as a short one.
-const LARGE: usize = 256 * 1024;
+const LARGE: usize = 512 * 1024;
 
 fn piece(path: &str) -> usize {
     if path::inside(path, STICKS).is_some() { LARGE } else { PIECE }

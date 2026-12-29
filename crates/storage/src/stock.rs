@@ -1,6 +1,6 @@
 //! All volumes that are plugged in, with their names. The USB driver brings media here and takes them away, everybody else finds the files.
 
-use crate::{Disk, Drive, Error, Identity, Look, Names, Part, Volume, What};
+use crate::{Disk, Drive, Error, Identity, Look, Names, Part, Stats, Volume, What};
 use alloc::{format, rc::Rc, string::{String, ToString}, vec::Vec};
 use core::cell::{Cell, RefCell};
 use core::task::Poll;
@@ -10,6 +10,9 @@ use luneo_beam_files::{Device, Files};
 const VOLUMES: usize = 16;
 /// So long an eject waits for what is being written.
 const EJECT_US: u64 = 60_000_000;
+/// What is worth a line in the log, and how long nothing may happen before it is over.
+const MUCH: u64 = 2 << 20;
+const PAUSE_US: u64 = 200_000;
 /// So long after the last change of a volume it is noted there how much is free.
 const CALM_US: u64 = 3_000_000;
 /// All sockets of a Pi 4 together deliver so much.
@@ -33,6 +36,9 @@ pub struct Mount<D: Device> {
     leaves: bool,
     /// Since when nobody has written there.
     calm: Option<u64>,
+    /// While much is read or written: since when, when the last of it came, what had been read and written before, and then.
+    work: Option<(u64, u64, Stats)>,
+    seen: Stats,
 }
 
 /// A line for whoever wants to know what is plugged in.
@@ -154,6 +160,7 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
 
     /// In every turn, by whoever uses the files: looks at what is new, and forgets what is gone.
     pub fn poll(&self, now: u64) {
+        self.measure(now);
         for m in self.mounts.borrow_mut().iter_mut() {
             // How much is free is noted when nobody writes any more. Not in place of an answer that somebody still wants.
             if !m.files.is_untidy() || m.leaves {
@@ -182,6 +189,25 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
         self.sweep();
     }
 
+    /// For the log: how fast it was, whenever somebody has read or written a lot.
+    fn measure(&self, now: u64) {
+        let mut lines = Vec::new();
+        for m in self.mounts.borrow_mut().iter_mut() {
+            let stats = m.disk.stats();
+            let before = core::mem::replace(&mut m.seen, stats);
+            if stats != before {
+                m.work.get_or_insert((now, now, before)).1 = now;
+            } else if let Some((since, last, first)) = m.work.take_if(|(_, last, _)| now > *last + PAUSE_US) {
+                let (read, written, ms) = (stats.read - first.read, stats.written - first.written, ((last - since) / 1000).max(1));
+                if read + written >= MUCH {
+                    let (commands, syncs) = (stats.commands - first.commands, stats.syncs - first.syncs);
+                    lines.push(format!("/usb/{}: read {} KB and wrote {} KB in {ms} ms, {} KB/s, {commands} commands, stored {syncs} times", m.name, read >> 10, written >> 10, (read + written) * 1000 / 1024 / ms));
+                }
+            }
+        }
+        lines.into_iter().for_each(|line| self.say(line));
+    }
+
     fn mount(&self, disk: &Rc<Disk>, volumes: Vec<Volume>) {
         if volumes.is_empty() {
             let info = Info { name: String::new(), device: disk.about.name.clone(), kind: String::new(), bytes: disk.about.blocks * 512, why: "nothing on it that is known here".into() };
@@ -204,7 +230,7 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
                         None => format!("/usb/{name} is there"),
                     });
                     let mount = self.next_mount.replace(self.next_mount.get().wrapping_add(1).max(1));
-                    self.mounts.borrow_mut().push(Mount { name, number, identity: identity.hash(), mount, files: Files::new(D::from(part)), disk: disk.clone(), kind: v.kind, blocks: v.blocks, locked: v.locked, leaves: false, calm: None });
+                    self.mounts.borrow_mut().push(Mount { name, number, identity: identity.hash(), mount, files: Files::new(D::from(part)), disk: disk.clone(), kind: v.kind, blocks: v.blocks, locked: v.locked, leaves: false, calm: None, work: None, seen: Stats::default() });
                 }
                 Err(why) => {
                     self.say(format!("{}, {} MB: {why}", disk.about.name, info.bytes / 1_000_000));
