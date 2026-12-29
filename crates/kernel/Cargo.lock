@@ -501,6 +501,10 @@ name = "luneo-beam-a500"
 version = "0.1.0"
 
 [[package]]
+name = "luneo-beam-control"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-emu"
 version = "0.1.0"
 dependencies = [
@@ -593,6 +597,7 @@ version = "0.1.0"
 name = "luneo-beam-remote"
 version = "0.1.0"
 dependencies = [
+ "luneo-beam-control",
  "luneo-beam-home",
  "luneo-beam-shell",
  "sha2",

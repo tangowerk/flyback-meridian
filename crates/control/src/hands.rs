@@ -46,6 +46,8 @@ pub struct Hands {
 }
 
 impl Hands {
+    pub const NONE: Self = Self { far: Held { keys: [0; 8], buttons: 0, pads: [0; 2] }, until: 0, down: 0, pads: [false; 2], way: (0, 0) };
+
     /// Somebody at the TV set pressed something or let go.
     pub fn press(&mut self, down: bool, now: u64) {
         self.down = if down { self.down.saturating_add(1) } else { self.down.saturating_sub(1) };

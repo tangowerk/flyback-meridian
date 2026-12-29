@@ -11,6 +11,7 @@ mod cores;
 mod date;
 mod display;
 mod eth;
+mod far;
 mod fb;
 mod front;
 mod gic;

@@ -1,0 +1,160 @@
+//! Keys, mouse and pads from afar (the subsystem `control` of crates/remote) beside those of USB, and the screen for whoever has them. They go
+//! where USB's go; as soon as a person here does anything, all that is held from afar is let go before that counts.
+
+use crate::{display::Display, osd::{Keys, change}, time};
+use core::cell::Cell;
+use luneo_beam_menu::mix;
+use luneo_beam_remote::{Hands, Scene, Stage, Step};
+use luneo_beam_usb::{Buttons, Key, Look, Pad, PLAYERS};
+
+/// Buttons held on a pad from afar, and those pressed since the last look.
+type Far = Option<(u32, u32)>;
+
+pub struct Hand {
+    hands: Cell<Hands>,
+    /// What comes right now comes from afar.
+    busy: Cell<bool>,
+    /// Plugged in with their first button.
+    pads: Cell<[Far; PLAYERS]>,
+}
+
+impl Hand {
+    pub const NONE: Self = Self { hands: Cell::new(Hands::NONE), busy: Cell::new(false), pads: Cell::new([None; PLAYERS]) };
+
+    /// Together with the pad that is plugged in here.
+    pub fn pad(&self, player: usize, here: Option<Look>) -> Option<Look> {
+        let far = change(&self.pads, |pads| pads.get_mut(player)?.as_mut().map(|(held, pressed)| (Buttons(*held), Buttons(core::mem::take(pressed)))));
+        let Some((held, pressed)) = far else { return here };
+        let Look { pad, pressed: before } = here.unwrap_or_default();
+        Some(Look { pad: Pad { buttons: pad.buttons | held | pressed, ..pad }, pressed: before | pressed })
+    }
+}
+
+impl Keys {
+    /// Before anything that comes from USB is passed on.
+    fn touched(&self, tell: impl FnOnce(&mut Hands, u64)) {
+        if self.hand.busy.get() {
+            return;
+        }
+        let paused = change(&self.hand.hands, |h| {
+            let now = time::micros();
+            tell(h, now);
+            h.paused(now).is_some()
+        });
+        if paused {
+            self.let_go();
+        }
+    }
+
+    pub fn person_presses(&self, down: bool) {
+        self.touched(|h, now| h.press(down, now));
+    }
+
+    pub fn person_moves(&self, x: i8, y: i8, wheel: i8) {
+        let way = x.unsigned_abs() as u32 + y.unsigned_abs() as u32 + 9 * wheel.unsigned_abs() as u32;
+        self.touched(|h, now| h.mouse(way, now));
+    }
+
+    pub fn person_plays(&self, player: usize, pad: &Pad) {
+        // A stick that doesn't come back to its middle isn't a person.
+        let sticks = [pad.left, pad.right].iter().any(|s| s.directions(Buttons::NONE) != Buttons::NONE);
+        let held = pad.buttons != Buttons::NONE || sticks;
+        self.touched(|h, now| h.pad(player, held, now));
+    }
+
+    fn from_afar(&self, what: impl FnOnce()) {
+        self.hand.busy.set(true);
+        what();
+        self.hand.busy.set(false);
+    }
+
+    /// Whatever is held from afar.
+    fn let_go(&self) {
+        let far = change(&self.hand.hands, |h| core::mem::take(&mut h.far));
+        change(&self.hand.pads, |pads| pads.iter_mut().flatten().for_each(|p| *p = (0, 0)));
+        self.from_afar(|| {
+            far.usages().for_each(|u| self.push(Key::Keyboard(u), false));
+            (0..3).filter(|n| far.buttons >> n & 1 != 0).for_each(|n| self.push(Key::Button(n), false));
+        });
+    }
+
+    fn act(&self, step: Step) {
+        self.from_afar(|| match step {
+            Step::Key(usage, down) => {
+                change(&self.hand.hands, |h| h.far.key(usage, down));
+                self.push(Key::Keyboard(usage), down);
+            }
+            Step::Button(button, down) => {
+                change(&self.hand.hands, |h| h.far.button(button, down));
+                self.push(Key::Button(button), down);
+            }
+            Step::Mouse(x, y, wheel) => self.move_mouse(x, y, wheel),
+            Step::Pad(player, held) => {
+                let player = player as usize % PLAYERS;
+                change(&self.hand.hands, |h| h.far.pads[player] = held);
+                change(&self.hand.pads, |pads| {
+                    let (before, pressed) = pads[player].unwrap_or_default();
+                    pads[player] = Some((held, pressed | held & !before));
+                });
+            }
+            Step::Rest(_) => {}
+        });
+    }
+}
+
+/// Screen and keys, for one turn of the main loop.
+pub struct Eye<'a> {
+    pub display: &'a mut Display,
+    pub keys: &'a Keys,
+    pub scene: Scene,
+    pub menu: bool,
+    pub us: bool,
+}
+
+impl Stage for Eye<'_> {
+    fn scene(&self) -> Scene {
+        self.scene
+    }
+
+    fn menu(&self) -> bool {
+        self.menu
+    }
+
+    fn us(&self) -> bool {
+        self.us
+    }
+
+    fn size(&self) -> (usize, usize) {
+        (self.display.fb.width, self.display.fb.height)
+    }
+
+    fn page(&self) -> usize {
+        self.display.presented()
+    }
+
+    fn line(&mut self, y: usize, out: &mut [u32]) {
+        let page = self.display.presented();
+        out.copy_from_slice(self.display.fb.line(page, y));
+        // Not the sign that somebody controls. QEMU has the menu in the page already, and the sign, too.
+        if let Some(over) = self.display.overlay().filter(|_| self.menu && self.display.has_hardware()) {
+            out.iter_mut().zip(self.display.overlay_line(over, y)).for_each(|(p, o)| *p = mix(*o, *p));
+        }
+    }
+
+    fn act(&mut self, step: Step) {
+        self.keys.act(step);
+    }
+
+    fn holds(&self) -> bool {
+        self.keys.hand.hands.get().far != Default::default()
+    }
+
+    fn release(&mut self) {
+        self.keys.let_go();
+        self.keys.hand.pads.set([None; PLAYERS]);
+    }
+
+    fn paused(&self) -> Option<u64> {
+        self.keys.hand.hands.get().paused(time::micros())
+    }
+}
