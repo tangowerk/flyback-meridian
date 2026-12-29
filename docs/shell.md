@@ -36,6 +36,10 @@ Any USB mouse will do. What lights up under the pointer does something.
 
 `vi`, `ssh` and `telnet` have the whole screen. There the bar comes with the menu key (F12), or when the pointer is pushed on at the upper edge.
 
+**Pull it down.** The whole picture can be pulled down at its bar, as on an Amiga: hold the left button on the bar between the titles, or on the clock, and pull. Without a mouse: *Pull down* in the menu
+(*View*, over a game in its own), then up and down, OK leaves it there, Back takes it back. What is behind it comes out: behind a game the next open one or the shell, behind the shell the last game. What is in front goes on where it
+was let go, with all keys; what is behind stands still. A click on what is behind brings it to the front, and so does letting go right at the bottom. This is only for a TV set over SCART; over HDMI the bar stays where it is.
+
 Nothing is deleted or reset without a question. In a call (`ssh`, `telnet`) the mouse belongs to the program at the other end if that wants one. Behind the menus are pages: there a click chooses a
 row, the wheel or a click on `<` and `>` changes its value, and the right button goes back.
 

@@ -365,6 +365,40 @@ fn click_other(d: &mut Desk, menu: &str, name: &str) {
     act(d, name);
 }
 
+/// What is in front is pulled down only if there is something behind it: from the menu View, over a program from its own.
+#[test]
+fn pulls_down() {
+    let mut d = Desk::new(Fake::new(), "/games/c64", 80);
+    let is_dim = |d: &Desk| d.shell.transcript().bar.open.as_ref().unwrap().entries.iter().find(|e| e.name == "Pull down").map(|e| e.kind == luneo_beam_home::bar::Kind::Dim);
+    d.shell.bar_down(Some(title(&d, "View")));
+    d.settle();
+    assert_eq!(is_dim(&d), Some(true));
+    d.shell.close_bar();
+    d.shell.set_pull(true);
+    click(&mut d, "View", "Pull down");
+    assert_eq!(d.world.wishes, [Wish::Pull]);
+    // The pages that have a digit are still where Back leads to.
+    d.shell.menu_key();
+    d.settle();
+    d.shell.press_key(Key::Char('1'), false, false, false);
+    d.shell.reopen_bar();
+    d.settle();
+    assert_eq!((d.world.wishes.last(), d.marked()), (Some(&Wish::Show(Sheet::Mode)), ("View", "Mode...")));
+    d.shell.close_bar();
+
+    d.run("run galaga");
+    d.shell.set_over(true);
+    d.shell.menu_key();
+    d.settle();
+    let menu = d.menu();
+    assert_eq!((menu[menu.len() - 2..].to_vec(), is_dim(&d)), (vec!["Pull down", "To the shell"], Some(false)));
+    act(&mut d, "Pull down");
+    assert_eq!((d.world.wishes.last(), d.shell.is_bar_open(), d.world.on_screen), (Some(&Wish::Pull), false, true));
+    d.shell.bar_down(Some(title(&d, "View")));
+    d.settle();
+    assert_eq!(is_dim(&d), None);
+}
+
 /// Over SSH F2 opens it for that terminal, and at the device nobody is disturbed.
 #[test]
 fn from_afar() {

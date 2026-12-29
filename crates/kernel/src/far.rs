@@ -3,7 +3,6 @@
 
 use crate::{display::Display, osd::{Keys, change}, time};
 use core::cell::Cell;
-use luneo_beam_menu::mix;
 use luneo_beam_remote::{Hands, Scene, Stage, Step};
 use luneo_beam_usb::{Buttons, Key, Look, Pad, PLAYERS};
 
@@ -144,11 +143,12 @@ impl Stage for Eye<'_> {
 
     fn line(&mut self, y: usize, out: &mut [u32]) {
         let page = self.display.presented();
-        out.copy_from_slice(self.display.fb.line(page, y));
-        // Not the sign that somebody controls. QEMU has the menu in the page already, and the sign, too.
-        if let Some(over) = self.display.overlay().filter(|_| self.menu && self.display.has_hardware()) {
-            out.iter_mut().zip(self.display.overlay_line(over, y)).for_each(|(p, o)| *p = mix(*o, *p));
+        // QEMU has everything in the page already, the sign that somebody controls, too: here it isn't there.
+        if !self.display.has_hardware() {
+            return out.copy_from_slice(self.display.fb.line(page, y));
         }
+        let over = self.display.overlay().filter(|_| self.menu);
+        self.display.seen_line(y, page, over, None, self.display.pulled(), out);
     }
 
     fn act(&mut self, step: Step) {

@@ -37,7 +37,6 @@ mod pcie;
 mod picture;
 mod play;
 mod post;
-#[cfg(feature = "test-keys")]
 mod pull;
 mod record;
 mod restart;

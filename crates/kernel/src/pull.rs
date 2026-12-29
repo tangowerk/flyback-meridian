@@ -1,215 +1,242 @@
-//! A trial of pictures that are pulled down, for a kernel with test-keys: "LB-PULL " and `measure`, `demo` or a number of lines.
+//! The picture in front is pulled down, and what is behind it stands there as a still: whose it is, how it gets there, and when what is behind
+//! comes to the front. How far down is a matter of `luneo_beam_menu::Pull`; the planes are display.rs's.
 
-use crate::{display::Display, picture::Picture, println, restart, scart, time};
-use alloc::{boxed::Box, vec::Vec};
-use luneo_beam_home::Transcript;
+use crate::{display::{Display, Pulled}, play, println, time};
+use alloc::{boxed::Box, sync::Arc};
+use luneo_beam_home::Picture;
+use luneo_beam_menu::{Pull as Way, Room};
 use luneo_beam_proto::dither;
-use luneo_beam_term::Screen;
+use luneo_beam_term::{Geometry, Image, Screen, pointer};
 
-#[derive(Clone, Copy)]
-pub enum Asked {
-    Measure,
-    Demo,
-    Lines(usize),
+/// Drawn per turn of the main loop: about this long, asked for every few lines.
+const TURN_US: u64 = 400;
+const LINES: usize = 4;
+/// So long may it take until what was behind is in front.
+const LATE_US: u64 = 5_000_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Behind {
+    Shell,
+    Program(u32),
 }
 
-impl Asked {
-    pub fn from(what: &[u8]) -> Option<Self> {
-        match what {
-            b"measure" => Some(Self::Measure),
-            b"demo" => Some(Self::Demo),
-            n => core::str::from_utf8(n).ok()?.parse().ok().map(Self::Lines),
-        }
-    }
+/// Who has the screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Front {
+    /// The start screen or a sender: they can't be pulled.
+    #[default]
+    Other,
+    Shell,
+    Program(u32),
+    /// Nobody can tell just now.
+    Changes,
 }
 
-/// Where it goes, in 1/16 of the height, how long that takes, and how long it stays there, in ms.
-const WAY: [(usize, u64, u64); 6] = [(3, 500, 1500), (11, 900, 3000), (6, 600, 1500), (15, 700, 1500), (8, 500, 3000), (0, 800, 0)];
+/// What a still is drawn from.
+pub enum Source {
+    Shell(Box<Screen>),
+    Program(Arc<Picture>),
+}
 
-#[derive(Default)]
-pub struct Trial {
-    /// The still that is being drawn, and its next line.
-    still: Option<(Box<Screen>, usize)>,
-    then: Option<Asked>,
-    /// Since when, and in which leg.
-    going: Option<(u64, usize)>,
-    from: usize,
-    at: usize,
-    /// The vsync of the last step, steps, vsyncs without one, and the longest step.
-    seq: u32,
-    steps: u32,
-    late: u32,
+struct Still {
+    of: Behind,
+    /// The rest of it, from this line on.
+    draws: Option<(Source, usize)>,
+    begun: u64,
+}
+
+struct Leaving {
+    since: u64,
+    /// The last page of the one before, once somebody else is in front.
+    page: Option<usize>,
+    /// The still has all of the screen until then.
+    whole: bool,
+}
+
+pub struct Pull {
+    pub way: Way,
+    /// So many lines it is down on the screen.
+    at: i32,
+    /// So many of the lines it was pulled are taken back, as a menu needs the room.
+    lift: i32,
+    front: Front,
+    still: Option<Still>,
+    leaving: Option<Leaving>,
+    /// It can be done now.
+    can: bool,
+    /// What the rest was made for: start of the signal, and the size of the letters.
+    of: Option<(u32, bool)>,
+    room: Room,
+    image: Option<Image>,
+    /// Until the log says something about it.
     longest: u64,
 }
 
-impl Trial {
-    /// Call in every turn of the main loop. True: the pages were drawn on.
-    pub fn poll(&mut self, asked: Option<Asked>, screen: impl FnOnce() -> Screen, t: &Transcript, display: &mut Display, picture: &mut Picture) -> bool {
-        let now = time::micros();
-        match asked {
-            Some(Asked::Measure) => {
-                measure(display, picture);
-                return true;
+/// What the main loop knows.
+pub struct Now {
+    pub front: Front,
+    pub behind: Option<Behind>,
+    pub large: bool,
+    /// Lines that a menu at the bar needs.
+    pub menu: Option<usize>,
+    /// A page of the device's menu is open.
+    pub page: bool,
+    /// Tip of the pointer.
+    pub tip: Option<(i32, i32)>,
+}
+
+impl Pull {
+    pub fn new() -> Self {
+        Self { way: Way::default(), at: 0, lift: 0, front: Front::Other, still: None, leaving: None, can: false, of: None, room: Room { height: 0, bar: 0 }, image: None, longest: 0 }
+    }
+
+    pub fn at(&self) -> i32 {
+        self.at
+    }
+
+    pub fn room(&self) -> Room {
+        self.room
+    }
+
+    /// Whether there is something behind, and a way to show it.
+    pub fn can(&self) -> bool {
+        self.can && self.leaving.is_none()
+    }
+
+    /// The bar is there, the pointer is above everything, and what is in front goes on.
+    pub fn is_there(&self) -> bool {
+        self.way.is_there() || self.at > 0 || self.leaving.is_some()
+    }
+
+    /// What is behind it is on its way to the front: whose is that?
+    pub fn leave(&mut self) -> Option<Behind> {
+        let of = self.still.as_ref().filter(|_| self.leaving.is_none())?.of;
+        self.way = Way::default();
+        self.leaving = Some(Leaving { since: time::micros(), page: None, whole: true });
+        Some(of)
+    }
+
+    fn end(&mut self, display: &mut Display) {
+        (self.way, self.at, self.lift, self.still, self.leaving) = (Way::default(), 0, 0, None, None);
+        display.pull(Pulled::default());
+    }
+
+    /// Call in every turn of the main loop, after everybody else had a look at the keys. So many lines the pointer has to go up, as the picture does.
+    pub fn poll(&mut self, now: &Now, source: impl FnOnce(Behind) -> Option<Source>, display: &mut Display) -> i32 {
+        let start = time::micros();
+        let shift = self.turn(now, source, display, start);
+        self.longest = self.longest.max(time::micros() - start);
+        shift
+    }
+
+    fn turn(&mut self, now: &Now, source: impl FnOnce(Behind) -> Option<Source>, display: &mut Display, start: u64) -> i32 {
+        self.can = now.behind.is_some() && matches!(now.front, Front::Shell | Front::Program(_)) && display.can_pull();
+        let of = Some((display.signals(), now.large));
+        if self.of != of {
+            // All that was on the screen is gone, or everything has another size.
+            self.of = of;
+            let g = Geometry::new(display.mode(), now.large);
+            let before = core::mem::replace(&mut self.room, Room { height: g.height as i32, bar: (g.bar() + g.top) as i32 });
+            self.way.fit(before.height, self.room);
+            (self.still, self.at, self.image) = (None, display.pulled().lines as i32, None);
+            if self.leaving.is_some() {
+                self.end(display);
             }
-            Some(asked) => {
-                let mut screen = Box::new(screen());
-                screen.show(t, None, now);
-                (self.still, self.then, self.going) = (Some((screen, 0)), Some(asked), None);
-            }
-            None => (),
         }
-        let height = display.fb.height;
-        if let Some((screen, y)) = &mut self.still {
-            let interlaced = display.mode().timing().interlaced;
-            for y in *y..(*y + 4).min(height) {
-                let line = display.still_line(y);
-                screen.draw(y, line);
-                dither(line, y, interlaced);
-            }
-            *y += 4;
-            if *y < height {
-                return false;
-            }
-            display.show_still();
-            self.still = None;
-            match self.then.take() {
-                Some(Asked::Lines(lines)) => println!("pull: {:?} of {height} lines", display.pull(lines)),
-                _ => {
-                    (self.going, self.from, self.at) = (Some((now, 0)), 0, 0);
-                    (self.seq, self.steps, self.late, self.longest) = (display.count(), 0, 0, 0);
-                }
-            }
+        if !self.is_there() {
+            self.front = now.front;
+            return 0;
         }
-        let Some((since, leg)) = self.going else { return false };
-        let passed = display.count().wrapping_sub(self.seq);
-        if passed == 0 {
-            return false;
+        if now.front != self.front && now.front != Front::Changes {
+            let leaving = self.leaving.get_or_insert(Leaving { since: start, page: None, whole: false });
+            leaving.page.get_or_insert(display.presented());
         }
-        self.seq = display.count();
-        let Some(&(to, takes, stays)) = WAY.get(leg) else {
-            println!("pull: demo over, {} steps, {} vsyncs without one, longest step {} us", self.steps, self.late, self.longest);
-            self.going = None;
-            return false;
+        if let Some(leaving) = &mut self.leaving {
+            if now.front == Front::Changes {
+                leaving.since = start;
+            }
+            // The first picture of the one that comes takes all of the screen.
+            if leaving.page.is_some_and(|p| p != display.presented()) || start > leaving.since + LATE_US {
+                self.end(display);
+                self.front = now.front;
+            } else if leaving.whole {
+                self.at = self.room.height;
+                display.pull(Pulled { lines: self.at as usize, pointer: None });
+            }
+            return 0;
+        }
+        let Some(behind) = now.behind.filter(|_| display.can_pull()) else {
+            // It was ended from elsewhere.
+            if now.front != Front::Changes {
+                self.end(display);
+            }
+            return 0;
         };
-        let (to, ms) = (height * to / 16, (now - since) / 1000);
-        // Slowly at both ends.
-        let part = (ms.min(takes) * 1024 / takes) as i64;
-        let part = part * part * (3 * 1024 - 2 * part) / (1024 * 1024);
-        let lines = (self.from as i64 + (to as i64 - self.from as i64) * part / 1024) as usize;
-        if lines != self.at {
-            let start = time::micros();
-            self.at = lines;
-            display.pull(lines);
-            self.longest = self.longest.max(time::micros() - start);
-            (self.steps, self.late) = (self.steps + 1, self.late + passed - 1);
+        if self.still.as_ref().is_none_or(|s| s.of != behind) {
+            let Some(source) = source(behind) else {
+                self.end(display);
+                return 0;
+            };
+            display.begin_still();
+            self.still = Some(Still { of: behind, draws: Some((source, 0)), begun: start });
         }
-        if ms >= takes + stays {
-            (self.going, self.from) = (Some((now, leg + 1)), to);
+        let is_ready = self.still.as_mut().is_some_and(|s| s.draw(display));
+        self.way.turn(start, self.room);
+        let mut shift = 0;
+        if is_ready {
+            let (lines, most) = (self.way.lines(), self.room.height - now.menu.unwrap_or(0) as i32);
+            let lift = if now.page { lines } else { (lines - most.max(0)).max(0) };
+            shift = core::mem::replace(&mut self.lift, lift) - lift;
+            self.at = lines - lift;
         }
-        false
+        if display.has_hardware() && display.pulled().lines as i32 == self.at && now.tip.is_none() && display.pulled().pointer.is_none() {
+            return -shift;
+        }
+        let image = match &mut self.image {
+            Some(image) => image,
+            none => {
+                let image = pointer(&Geometry::new(display.mode(), now.large));
+                display.set_pointer(image.width, &image.pixels);
+                none.insert(image)
+            }
+        };
+        let pointer = now.tip.filter(|_| !now.page).map(|(x, y)| (x - image.tip.0, y + shift - image.tip.1));
+        if !self.way.is_there() && self.at == 0 {
+            self.end(display);
+        } else {
+            display.pull(Pulled { lines: self.at as usize, pointer });
+        }
+        -shift
+    }
+
+    /// For the log: the longest turn since the last call.
+    pub fn take_longest(&mut self) -> u64 {
+        core::mem::take(&mut self.longest)
     }
 }
 
-/// Behind it all is red, the picture is black: how much red there is at the pins tells where each picture began. Takes some seconds, in which
-/// nothing else happens.
-fn measure(display: &mut Display, picture: &mut Picture) {
-    let height = display.fb.height;
-    for y in 0..height {
-        display.still_line(y).fill(0xFC_0000);
-    }
-    display.show_still();
-    let mut pages = [0; 2];
-    for p in &mut pages {
-        let end = time::micros() + 200_000;
-        while display.vsync().is_none() && time::micros() < end {}
-        let Some(page) = display.free_page() else { return println!("pull: no free page") };
-        picture.forget(page);
-        for y in 0..height {
-            display.fb.line(page, y).fill(0);
-        }
-        display.fb.show_lines(page, 0, height);
-        display.present(page);
-        *p = page;
-    }
-    // One field after the other: where it was put after the vsync, and how much red came until the next one.
-    let run = |display: &mut Display, fields: usize, flips: bool, place: &mut dyn FnMut(usize) -> usize| -> (Vec<(usize, u32)>, u64) {
-        let (mut all, mut longest) = (Vec::with_capacity(fields), 0);
-        while display.vsync().is_none() {}
-        for i in 0..fields {
-            let start = time::micros();
-            let at = display.pull(place(i)).unwrap_or(0);
-            if flips {
-                display.present(pages[i % 2]);
-            }
-            longest = longest.max(time::micros() - start);
-            let (mut n, mut on) = (0u32, 0u32);
-            while display.vsync().is_none() {
-                for _ in 0..8 {
-                    n += 1;
-                    on += scart::is_red() as u32;
+impl Still {
+    /// Some lines of it. True: all are there.
+    fn draw(&mut self, display: &mut Display) -> bool {
+        let Some((source, next)) = &mut self.draws else { return true };
+        let (start, mode, size) = (time::micros(), display.mode(), (display.fb.width, display.fb.height));
+        while *next < size.1 && time::micros() - start < TURN_US {
+            for y in *next..(*next + LINES).min(size.1) {
+                let line = display.still_line(y);
+                match source {
+                    Source::Shell(screen) => screen.draw(y, line),
+                    Source::Program(p) => play::fit(&p.pixels, (p.width, p.height), size, y, line),
                 }
+                dither(line, y, mode.timing().interlaced);
             }
-            all.push((at, on * 10_000 / n.max(1)));
+            *next += LINES;
         }
-        restart::watchdog();
-        (all, longest)
-    };
-    let mean = |all: &[(usize, u32)]| all.iter().skip(4).map(|a| a.1).sum::<u32>() / (all.len() as u32 - 4);
-    let half = height / 2 & !1;
-    let none = mean(&run(display, 40, false, &mut |_| 0).0);
-    let full = mean(&run(display, 40, false, &mut |_| half).0);
-    println!("pull: {} lines of {height}: red {full} of 10000, without {none}", half);
-    let mut random = 1u32;
-    let mut roll = move |_: usize| {
-        random = random.wrapping_mul(1_103_515_245).wrapping_add(12345);
-        (random >> 16) as usize % (half + 1)
-    };
-    let mut slow = |i: usize| if i < 200 { i * half / 200 } else { (400 - i) * half / 200 };
-    let mut check = |name: &str, flips: bool, place: &mut dyn FnMut(usize) -> usize| {
-        let (all, longest) = run(display, 400, flips, place);
-        let want = |at: usize| none as i64 + (full as i64 - none as i64) * at as i64 / half as i64;
-        // Whether it counts for the field that begins or for the next one.
-        for lag in 0..2 {
-            let off = |i: &usize| (all[*i].1 as i64 - want(all[*i - lag].0)).unsigned_abs();
-            let worst = (4..all.len()).max_by_key(off).unwrap_or(4);
-            let bad = (4..all.len()).filter(|i| off(i) > 100).count();
-            println!("pull: {name}, {lag} later: {bad} of {} fields wrong, at most {} of 10000 at {} lines; longest call {longest} us", all.len() - 4, off(&worst), all[worst - lag].0);
+        let done = *next >= size.1;
+        if done {
+            display.show_still();
+            println!("pull: {:?} is behind, after {} us", self.of, time::micros() - self.begun);
+            self.draws = None;
         }
-    };
-    check("slowly", false, &mut slow);
-    check("anywhere", false, &mut roll);
-    check("anywhere, with new pages", true, &mut roll);
-    // Every other line of the picture is red: interlaced only the fields that have those lines may have red, wherever the picture is.
-    for y in 0..height {
-        display.still_line(y).fill(0);
-        for page in pages {
-            display.fb.line(page, y).fill(if y % 2 == 0 { 0xFC_0000 } else { 0 });
-        }
+        done
     }
-    display.show_still();
-    pages.iter().for_each(|p| display.fb.show_lines(*p, 0, height));
-    for at in [0, 2, 4, 6, 100, 102] {
-        let mut red = [0u32; 2];
-        for i in 0..24 {
-            let vsync = loop {
-                if let Some(v) = display.vsync() {
-                    break v;
-                }
-            };
-            display.pull(at);
-            let (mut n, mut on) = (0u32, 0u32);
-            // Not up to the vsync, which would take it from the loop above.
-            let end = time::micros() + display.period_ns() * 9 / 10_000;
-            while time::micros() < end {
-                n += 1;
-                on += scart::is_red() as u32;
-            }
-            if i >= 4 {
-                red[vsync.lower_field as usize] += on * 10_000 / n.max(1) / 10;
-            }
-        }
-        println!("pull: even lines red, {at} down: {red:?} of 10000 in the upper and lower fields");
-    }
-    restart::watchdog();
-    display.pull(0);
 }

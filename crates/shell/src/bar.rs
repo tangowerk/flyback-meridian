@@ -86,6 +86,8 @@ pub(crate) struct State {
     wishes: Vec<Wish>,
     /// A line was chosen, or something of the shell's.
     ran: bool,
+    /// The picture in front can be pulled down.
+    pulls_down: bool,
 }
 
 struct List {
@@ -143,6 +145,13 @@ impl List {
         self.wish(name, Wish::Show(sheet))
     }
 
+    /// Dim if nothing is behind.
+    #[inline(never)]
+    fn pull(&mut self, can: bool) {
+        let does = if can && !self.far { Does::Wish(Wish::Pull) } else { Does::Nothing };
+        self.push("Pull down".into(), "", does);
+    }
+
     #[inline(never)]
     fn key(&mut self, name: &str, note: &str, key: Key) {
         self.push(name.into(), note, Does::Key(key));
@@ -176,6 +185,11 @@ impl Shell {
         if core::mem::replace(&mut self.bar.over, over) != over {
             self.close_bar();
         }
+    }
+
+    /// Whether the picture in front can be pulled down, as there is something behind it.
+    pub fn set_pull(&mut self, can: bool) {
+        self.bar.pulls_down = can;
     }
 
     /// Something of the shell's was chosen over something else: it wants the screen.
@@ -269,7 +283,7 @@ impl Shell {
     }
 
     /// A menu is open: nothing below it can be chosen.
-    pub(crate) fn bar_covers(&self) -> bool {
+    pub fn bar_covers(&self) -> bool {
         self.bar.which.is_some()
     }
 
@@ -406,7 +420,7 @@ impl Shell {
             let sheet = DIGITS[n];
             let at = match sheet {
                 Sheet::Games => (Menu::Apps, 0),
-                Sheet::Mode | Sheet::Position | Sheet::Shape | Sheet::Images | Sheet::Effects => (Menu::View, 3),
+                Sheet::Mode | Sheet::Position | Sheet::Shape | Sheet::Images | Sheet::Effects => (Menu::View, if self.is_over() { 3 } else { 5 }),
                 _ => (Menu::Beam, 3),
             };
             self.bar.last = Some(at);
@@ -537,6 +551,10 @@ impl Shell {
                     l.line(name, line.into()).is_on = is_on;
                 }
                 l.rule();
+                if !self.is_over() {
+                    l.pull(self.bar.pulls_down);
+                    l.rule();
+                }
                 for (name, sheet) in [("Mode...", Sheet::Mode), ("Geometry...", Sheet::Position), ("Shape...", Sheet::Shape), ("Effects...", Sheet::Effects), ("Test images...", Sheet::Images)] {
                     l.sheet(name, sheet);
                 }
@@ -613,6 +631,7 @@ impl Shell {
         }
         if over {
             l.rule();
+            l.pull(self.bar.pulls_down);
             l.wish("To the shell", Wish::ToShell).note = "F11".into();
         }
     }
