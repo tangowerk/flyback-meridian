@@ -740,7 +740,7 @@ impl Shell {
             && let (columns, rows) = theirs.filter(|_| page.is_whole()).unwrap_or((self.columns, if page.is_whole() { self.rows.1 } else { self.rows.0 }))
             && let Some(sight) = page.look(columns, rows)
         {
-            self.answers.page(id, sight, &page.path, page.is_vi());
+            self.answers.page(id, sight);
         }
     }
 
@@ -769,8 +769,8 @@ impl Shell {
         port.out.clear();
         port.reads.clear();
         port.answer = None;
-        (port.code, port.line, port.shown) = (None, None, 0);
-        (port.enough, port.reading, port.leaving, port.open) = (false, false, false, false);
+        (port.code, port.line) = (None, None);
+        (port.reading, port.leaving, port.open) = (false, false, false);
         (port.page, port.call, port.secret) = (None, None, false);
         port.scripts.clear();
         port.farewell.clear();
@@ -1172,7 +1172,6 @@ impl Shell {
                 self.wants.push(Want::Go);
                 return;
             }
-            Some(Means::Page(path, vi)) => Some(Target::Line(format!("{} {}", if *vi { "vi" } else { "edit" }, parse::quote(&path::typed(&self.folder, path), false)))),
             Some(Means::Guest(Card { open: Some(name), .. })) => Some(Target::Line(format!("go {}", parse::quote(name, false)))),
             Some(Means::Guest(Card { path: Some(path), .. })) => Some(Target::Path(path.clone(), Kind::Game)),
             _ => None,

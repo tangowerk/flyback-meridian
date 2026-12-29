@@ -683,21 +683,8 @@ pub async fn count(mut input: Input, only: &str) -> Res<Line> {
     Ok(text::line(Ink::Normal, format!("{}  {}  {}", text::count(lines, "line"), text::count(words, "word"), text::count(bytes, "byte"))))
 }
 
-/// Lines on the screen before it asks whether to go on.
-const PAGE: usize = 500;
+/// Names in one list.
 const MOST_ITEMS: usize = 2000;
-
-/// How many lines may still come before somebody has to say so; 0: none any more.
-async fn room(ctx: &Ctx) -> usize {
-    if ctx.port.borrow().shown >= PAGE {
-        ctx.port.borrow_mut().shown = 0;
-        if ctx.ask("There is more.".into(), &["More", "Enough"]).await == 1 {
-            ctx.port.borrow_mut().enough = true;
-            return 0;
-        }
-    }
-    PAGE - ctx.port.borrow().shown
-}
 
 /// The end of a pipe that is the screen.
 pub async fn show(ctx: &Ctx, input: Input, nothing: &str) -> Res<()> {
@@ -728,14 +715,8 @@ pub async fn show(ctx: &Ctx, input: Input, nothing: &str) -> Res<()> {
                 Thing::Row(line, _) => rows.push(text::clean(line)),
             }
         }
-        while !rows.is_empty() {
-            let room = room(ctx).await;
-            if room == 0 {
-                return Ok(());
-            }
-            let some: Vec<Line> = rows.drain(..rows.len().min(room)).collect();
-            ctx.port.borrow_mut().shown += some.len();
-            ctx.out(Out::Lines(some));
+        if !rows.is_empty() {
+            ctx.out(Out::Lines(rows));
         }
         if input.half {
             ctx.port.borrow_mut().open = true;
@@ -748,10 +729,6 @@ pub async fn show(ctx: &Ctx, input: Input, nothing: &str) -> Res<()> {
         ctx.out(Out::Lines(vec![text::line(Ink::Dim, nothing)]));
     }
     if !entries.is_empty() {
-        if room(ctx).await == 0 {
-            return Ok(());
-        }
-        ctx.port.borrow_mut().shown += 10;
         let (items, targets) = entries.into_iter().map(item).unzip();
         ctx.out(Out::Items { items, targets });
     }

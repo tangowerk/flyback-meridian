@@ -429,16 +429,11 @@ impl Pen<'_> {
             return height + self.dots(5);
         }
         if let Some(spot) = self.frame.spots.last_mut() {
-            spot.grid = page.open.then_some(Grid { x: text_x, y: text_y, cell: self.g.cell as i32, pitch: self.g.pitch as i32, first: 0, rows: page.rows.len() });
-        }
-        if focused && !page.open {
-            self.fill(x, top, width, height, colour(Ink::Shade));
+            spot.grid = Some(Grid { x: text_x, y: text_y, cell: self.g.cell as i32, pitch: self.g.pitch as i32, first: 0, rows: page.rows.len() });
         }
         let above = (self.pitch() - self.dots(font::DOTS)) / 2;
-        if page.open {
-            self.fill(x, status_y - self.dots(2), width, bottom - status_y + self.dots(2), colour(Ink::Shade));
-        }
-        self.border(x, top, width, height, colour(if page.open || focused { Ink::Normal } else { Ink::Dim }));
+        self.fill(x, status_y - self.dots(2), width, bottom - status_y + self.dots(2), colour(Ink::Shade));
+        self.border(x, top, width, height, colour(Ink::Normal));
         let room = Page::width(self.g.columns, numbers, false);
         for i in 0..page.rows.len() {
             let y = text_y + i as i32 * self.pitch();
@@ -455,7 +450,7 @@ impl Pen<'_> {
     /// A row of a text: `room` letters of it from `shift` on, with its number before it.
     fn page_row(&mut self, page: &Page, i: usize, (x, y): (i32, i32), (shift, room): (usize, usize), focused: bool) {
         let (row, above) = (&page.rows[i], (self.pitch() - self.dots(font::DOTS)) / 2);
-        let all = row.line.iter().flat_map(|span| letters(&span.text, if page.open { span.ink } else { Ink::Dim }));
+        let all = row.line.iter().flat_map(|span| letters(&span.text, span.ink));
         let mut text: Vec<Letter> = all.skip(shift).take(room + 1).collect();
         let more = text.len() > room;
         text.truncate(room);
@@ -607,7 +602,7 @@ impl Pen<'_> {
 
     fn writing(&mut self, page: &Page, x: i32, y: i32, text: &[Letter], (shift, room): (usize, usize)) {
         let column = page.cursor.map_or(0, |c| c.1.saturating_sub(shift)).min(room.saturating_sub(1));
-        if page.open && y >= self.sight.start && y + self.dots(font::DOTS) <= self.sight.end {
+        if y >= self.sight.start && y + self.dots(font::DOTS) <= self.sight.end {
             self.frame.writing = Some((x + self.px(column), y, text.get(column).map_or(font::SPACE, |l| l.0)));
         }
     }

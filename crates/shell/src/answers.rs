@@ -17,8 +17,6 @@ pub enum Means {
     Setting(String),
     /// Buttons that a command waits for.
     Answer,
-    /// A text that was edited: its path, and whether with the keys of vi.
-    Page(String, bool),
     Guest(Card),
 }
 
@@ -284,25 +282,27 @@ impl Answers {
                 self.add(id, Part::Guest { title, still: None, lines: vec![] }, Means::Guest(Card { id: guest, path, live: true, open: None }));
             }
             Out::Cells(cells) => self.cells(id, cells),
+            Out::Left => {
+                if let Some(i) = self.index(id) {
+                    self.drop_page(i);
+                }
+            }
             // The shell's own.
             Out::Folder(_) => (),
         }
     }
 
     /// What is in sight of the text that the command of a block has open. It takes the place of a question that was answered.
-    pub fn page(&mut self, id: u32, page: Page, path: &str, vi: bool) {
+    pub fn page(&mut self, id: u32, page: Page) {
         let Some(block) = self.index(id) else { return };
-        let is_open = |p: &Part| matches!(p, Part::Page(Page { open: true, .. }));
-        let part = match self.transcript.blocks[block].parts.iter().rposition(is_open) {
+        let part = match self.page_of(block) {
             Some(part) => part,
             None => {
-                self.add(id, Part::Page(Page::default()), Means::Page(path.into(), vi));
+                self.add(id, Part::Page(Page::default()), Means::Nothing);
                 self.transcript.blocks[block].parts.len() - 1
             }
         };
-        let (open, asked) = (page.open, self.is_question());
-        // It may have another name by now.
-        self.live[block].means[part] = Means::Page(path.into(), vi);
+        let asked = self.is_question();
         let b = &mut self.change().blocks[block];
         // The page says itself how it goes on.
         b.busy = false;
@@ -310,8 +310,21 @@ impl Answers {
         if !asked {
             b.parts.truncate(part + 1);
             self.live[block].means.truncate(part + 1);
-            self.set_focus(open.then_some(Place { block, part, choice: 0 }));
+            self.set_focus(Some(Place { block, part, choice: 0 }));
             self.set_back(0);
+        }
+    }
+
+    fn page_of(&self, block: usize) -> Option<usize> {
+        self.transcript.blocks[block].parts.iter().rposition(|p| matches!(p, Part::Page(_)))
+    }
+
+    /// Nothing stays of a text that was open, nor of what was asked about it.
+    fn drop_page(&mut self, block: usize) {
+        if let Some(part) = self.page_of(block) {
+            self.live[block].means.truncate(part);
+            self.change().blocks[block].parts.truncate(part);
+            self.set_focus(None);
         }
     }
 
@@ -344,6 +357,7 @@ impl Answers {
         let Some(i) = self.index(id) else { return };
         self.drop_status(i);
         self.drop_question();
+        self.drop_page(i);
         self.change().blocks[i].busy = false;
         if self.live[i].cleared && self.transcript.blocks[i].parts.is_empty() {
             self.live.remove(i);

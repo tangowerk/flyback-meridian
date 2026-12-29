@@ -40,6 +40,8 @@ pub enum Out {
     /// Another computer's screen, instead of its last one.
     Cells(alloc::sync::Arc<Cells>),
     Clear,
+    /// The text that was open is left.
+    Left,
     /// A game was started; the last picture of the one before.
     Started { id: Option<u32>, title: String, path: Option<String>, old: Option<alloc::sync::Arc<Picture>> },
 }
@@ -71,10 +73,6 @@ pub struct Port {
     pub code: Option<i32>,
     /// How a command ends that fails now, if that isn't 1.
     pub failure: Option<i32>,
-    /// Lines on the screen since somebody was asked whether to go on.
-    pub shown: usize,
-    /// Somebody has seen enough: everything ends.
-    pub enough: bool,
     /// `read` waits for a line from a person.
     pub reading: bool,
     /// Nobody may see what is typed there.

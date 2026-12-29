@@ -48,7 +48,6 @@ pub fn of(means: &Means, choice: usize, guest: Option<&Guest>, folder: &str) -> 
         Means::Guest(Card { open: Some(name), .. }) => open(name),
         Means::Guest(Card { path: Some(path), .. }) => vec![("Start", Act::Choose), ("Its folder", line("ls", path::parent(path))), take],
         Means::Guest(_) => vec![],
-        Means::Page(..) => vec![("Edit", Act::Choose), take],
         Means::Targets(all) => match all.get(choice) {
             None => vec![],
             Some(Target::Line(_)) => vec![("Run", Act::Choose), ("Into the line", Act::Take)],
@@ -82,7 +81,7 @@ pub fn name(means: &Means, choice: usize, title: Option<&str>, folder: &str) -> 
         Means::Setting(name) => Some(name.clone()),
         // `go` and `stop` want this one.
         Means::Guest(Card { open: Some(name), .. }) => Some(quote(name, false)),
-        Means::Guest(Card { path: Some(path), .. }) | Means::Page(path, _) => Some(typed(path)),
+        Means::Guest(Card { path: Some(path), .. }) => Some(typed(path)),
         Means::Guest(_) => title.map(|t| quote(t, false)),
         Means::Targets(all) => match all.get(choice)? {
             Target::Path(path, _) => Some(typed(path)),

@@ -78,6 +78,9 @@ fn bytes() {
     d.run("clear");
     assert_eq!(d.run("hex /c64/memory | from $0400 | head 2"), "0400 13 03 0f 12 05 20 34 32 SCORE 42\n0408 00 00 00 00 00 00 00 00 ........");
     d.columns = 80;
+    // When a state was saved.
+    let states = d.run("ls -l /c64/states");
+    assert!(states.starts_with("1  5  2026-") && states.contains(':'), "{states}");
     assert_eq!(d.run("hex ~/notes.txt | head 1"), "0000  6f 6e 65 0a 74 77 6f 20  77 6f 72 64 73 0a 74 68  one.two words.th");
     assert_eq!(d.run("echo AB | hex"), format!("0000  41 42 0a {}AB.", " ".repeat(5 * 3 + 1 + 8 * 3 + 1)));
     // It went straight to the address.
@@ -89,7 +92,8 @@ fn bytes() {
     d.shell.button(Button::Ok, true);
     d.shell.button(Button::Ok, false);
     d.settle();
-    assert!(d.last().starts_with("0000  00 00"));
+    // Its last 2000 lines.
+    assert!(d.last().starts_with("8300  00 00") && d.last().lines().last().is_some_and(|l| l.starts_with("fff0")));
 }
 
 #[test]
@@ -723,12 +727,9 @@ fn long_answers() {
     let mut d = Desk::new(Fake::new(), "/home", 80);
     d.world.slow = 0;
     d.world.put("/home/long", Kind::File, (1..=5000).map(|i| format!("{i}\n")).collect::<String>().as_bytes());
-    assert!(d.run("cat long").ends_with("\n500\nThere is more.\n<More> <Enough>"));
-    d.press(0x28);
-    assert!(d.last().ends_with("\n1000\nThere is more.\n<More> <Enough>"));
-    d.shell.text("e");
-    d.settle();
-    assert!(!d.shell.is_busy());
+    // It goes through without a question, and the last ones stay.
+    let said = d.run("cat long");
+    assert!(!d.shell.is_busy() && said.starts_with("3001\n") && said.ends_with("\n5000"));
     assert_eq!(d.run("cat long | sort | head 3"), "1\n10\n100");
     assert_eq!(d.run("tail 1 long"), "5000");
     d.world.put("/home/longer", Kind::File, &b"a\n".repeat(20_000));
