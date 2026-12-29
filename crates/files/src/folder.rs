@@ -58,6 +58,17 @@ pub(crate) struct Place {
     before: [u32; 2],
 }
 
+impl Place {
+    /// Of contents that are known without their entry: no block that an entry could be in, but one for each.
+    pub fn nowhere(cluster: u32) -> Self {
+        Self { block: 0, index: cluster as usize, parts: 0, before: [0; 2] }
+    }
+
+    pub fn is_nowhere(&self) -> bool {
+        self.block == 0
+    }
+}
+
 impl Item {
     pub fn is_folder(&self) -> bool {
         self.kind & FOLDER != 0
@@ -312,13 +323,9 @@ impl<D: Device> Core<D> {
             }
             let taken = self.take(shape, clusters as usize).await?;
             for cluster in &taken {
-                for block in (0..shape.per_cluster).map(|i| shape.block(*cluster) + i) {
-                    if blocks.len() < count {
-                        blocks.push(block);
-                    } else {
-                        self.write_block(block, &[0; BLOCK]).await?;
-                    }
-                }
+                let own = ((count - blocks.len()) as u32).min(shape.per_cluster);
+                blocks.extend((0..own).map(|i| shape.block(*cluster) + i));
+                self.clear_blocks(shape.block(*cluster) + own, shape.per_cluster - own).await?;
             }
             link = Some((walk.cluster, taken[0]));
         } else if need == count * PER_BLOCK {

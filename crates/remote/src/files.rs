@@ -47,6 +47,8 @@ enum What {
     Remove { path: String, folder: bool, seen: bool },
     MakeFolder(String),
     Rename { from: String, to: String, over: bool, clash: bool },
+    /// The PC may believe that this is stored.
+    Close(String),
 }
 
 /// One connection's.
@@ -235,6 +237,7 @@ impl Files {
             4 => {
                 let i = f.handle()?;
                 match self.handles.get_mut(i).and_then(Option::take) {
+                    Some(Handle::File { path, writes: true, .. }) => Ok(What::Close(path)),
                     Some(_) => Err(status(id, OK, "done")),
                     None => gone(),
                 }
@@ -388,6 +391,7 @@ impl Files {
                 }
                 ready(answer(id, done))
             }
+            What::Close(path) => ready(answer(id, ask!(world.settle(path)))),
             What::Remove { path, folder, seen } => {
                 if !*seen {
                     match ask!(world.entry(path)) {

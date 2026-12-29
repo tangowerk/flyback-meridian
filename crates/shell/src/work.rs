@@ -236,6 +236,11 @@ impl Ctx {
         self.with(path, |w, p| w.make_folder(p)).await
     }
 
+    /// Waits until everything at this path is stored for good.
+    pub async fn settle(&self, path: &str) -> Res<()> {
+        self.with(path, |w, p| w.settle(p)).await.map_err(|f| says(path, &f))
+    }
+
     pub async fn remove(&self, path: &str) -> Res<()> {
         self.with(path, |w, p| w.remove(p)).await.map_err(|f| says(path, &f))
     }

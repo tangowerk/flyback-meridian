@@ -1,7 +1,7 @@
 //! Blocks and tables of the card.
 
 use crate::{Device, Error, Result, work::Open};
-use alloc::{boxed::Box, collections::BTreeMap, string::ToString, vec::Vec};
+use alloc::{boxed::Box, collections::BTreeMap, rc::Rc, string::ToString, vec, vec::Vec};
 use core::cell::{Cell, RefCell};
 use core::task::Poll;
 use embedded_sdmmc::{Block, BlockIdx};
@@ -57,6 +57,17 @@ pub(crate) struct Shape {
 impl Shape {
     pub fn per_table(&self) -> u32 {
         if self.fat32 { 128 } else { 256 }
+    }
+
+    /// As much of it as there are clusters.
+    pub fn blocks_of_table(&self) -> u32 {
+        (self.clusters + 2).div_ceil(self.per_table())
+    }
+
+    /// By the block of the table that has this cluster.
+    fn is_free(&self, data: &Data, cluster: u32) -> bool {
+        let at = (cluster % self.per_table()) as usize;
+        if self.fat32 { long(data, at * 4) & END == 0 } else { short(data, at * 2) == 0 }
     }
 
     pub fn cluster_size(&self) -> usize {
@@ -120,8 +131,11 @@ pub(crate) struct Core<D> {
     tables: RefCell<BTreeMap<u32, Table>>,
     /// Where to look for free clusters.
     next: Cell<u32>,
-    /// Free clusters, once they were counted; and as they are noted on the card.
-    counted: Cell<Option<u32>>,
+    /// So many blocks of the table are counted, and how many clusters are free there.
+    counted: Cell<(u32, u32)>,
+    /// How many more are free there since the operation that is running has begun.
+    counted_now: Cell<i64>,
+    /// Free clusters as they are noted on the card.
     noted: Cell<Option<u32>>,
     /// How many more are free than noted. The second one is that of the operation that is running.
     more: Cell<i64>,
@@ -146,14 +160,16 @@ pub(crate) async fn pause() {
 impl<D: Device> Core<D> {
     pub fn new(device: D) -> Self {
         Self {
-            device, shape: Cell::new(None), tables: RefCell::default(), next: Cell::new(2), counted: Cell::new(None), noted: Cell::new(None), more: Cell::new(0), more_now: Cell::new(0),
+            device, shape: Cell::new(None), tables: RefCell::default(), next: Cell::new(2), counted: Cell::new((0, 0)), counted_now: Cell::new(0), noted: Cell::new(None), more: Cell::new(0), more_now: Cell::new(0),
             open: RefCell::default(), time: Cell::new(0), zone: Cell::default(), committed: Cell::new(false), halfway: Cell::new(false),
         }
     }
 
     async fn read_any(&self, block: u32) -> Result<Data, D::Error> {
         let mut data = [Block::new()];
-        self.device.read(&mut data, BlockIdx(block)).map_err(Error::Card)?;
+        while !self.device.fetch(&mut data, BlockIdx(block)).map_err(Error::Card)? {
+            pause().await;
+        }
         pause().await;
         let [data] = data;
         Ok(data.contents)
@@ -162,6 +178,27 @@ impl<D: Device> Core<D> {
     pub async fn read_block(&self, block: u32) -> Result<Data, D::Error> {
         self.check(block)?;
         self.read_any(block).await
+    }
+
+    /// Blocks that follow each other: `count` of them, or as many as the card gives at once.
+    pub async fn read_blocks(&self, block: u32, count: usize) -> Result<Vec<Block>, D::Error> {
+        let count = count.clamp(1, self.most_read());
+        self.check_all(block, count)?;
+        let mut data = vec![Block::new(); count];
+        while !self.device.fetch(&mut data, BlockIdx(block)).map_err(Error::Card)? {
+            pause().await;
+        }
+        pause().await;
+        Ok(data)
+    }
+
+    pub fn most_read(&self) -> usize {
+        self.device.reads().max(1)
+    }
+
+    fn check_all(&self, block: u32, count: usize) -> Result<(), D::Error> {
+        self.check(block)?;
+        self.check(u32::try_from(count - 1).ok().and_then(|n| block.checked_add(n)).ok_or_else(damaged)?)
     }
 
     fn check(&self, block: u32) -> Result<(), D::Error> {
@@ -174,7 +211,13 @@ impl<D: Device> Core<D> {
         self.check(block)?;
         let mut out = Block::new();
         out.contents = *data;
+        if counts {
+            self.device.barrier();
+        }
         self.device.begin(&out, BlockIdx(block)).map_err(Error::Card)?;
+        if counts {
+            self.device.barrier();
+        }
         self.committed.set(self.committed.get() || counts);
         self.halfway.set(self.halfway.get() || counts);
         loop {
@@ -194,6 +237,38 @@ impl<D: Device> Core<D> {
         self.put(block, data, false).await
     }
 
+    /// Writes blocks that follow each other: `len` bytes of `data` from byte `from` on, the last block filled up with zeros.
+    pub async fn write_blocks(&self, block: u32, data: &Rc<[u8]>, from: usize, len: usize) -> Result<(), D::Error> {
+        let most = self.device.writes().max(1);
+        let mut done = 0;
+        while done < len {
+            let (at, from, left) = (block + (done / BLOCK) as u32, from + done, len - done);
+            let count = (left / BLOCK).min(most);
+            if count < 2 {
+                let n = left.min(BLOCK);
+                let mut one = [0; BLOCK];
+                one[..n].copy_from_slice(&data[from..][..n]);
+                self.write_block(at, &one).await?;
+                done += n;
+                continue;
+            }
+            self.check_all(at, count)?;
+            self.device.begin_many(data, from, count, BlockIdx(at)).map_err(Error::Card)?;
+            pause().await;
+            while !self.device.stored().map_err(Error::Card)? {
+                pause().await;
+            }
+            done += count * BLOCK;
+        }
+        Ok(())
+    }
+
+    /// Zeros, for no more than one cluster.
+    pub async fn clear_blocks(&self, block: u32, count: u32) -> Result<(), D::Error> {
+        let len = count as usize * BLOCK;
+        self.write_blocks(block, &vec![0; len].into(), 0, len).await
+    }
+
     /// Writes the block after which the operation counts.
     pub async fn commit(&self, block: u32, data: &Data) -> Result<(), D::Error> {
         self.put(block, data, true).await
@@ -203,6 +278,7 @@ impl<D: Device> Core<D> {
     pub fn forget(&self) {
         self.tables.borrow_mut().retain(|_, t| !t.changed);
         self.more_now.set(0);
+        self.counted_now.set(0);
     }
 
     /// The operation is complete.
@@ -210,7 +286,8 @@ impl<D: Device> Core<D> {
         self.halfway.set(false);
         let more = self.more_now.take();
         self.more.set(self.more.get() + more);
-        self.counted.set(self.counted.get().map(|n| (n as i64 + more) as u32));
+        let (blocks, free) = self.counted.get();
+        self.counted.set((blocks, (free as i64 + self.counted_now.take()) as u32));
     }
 
     pub async fn shape(&self) -> Result<Shape, D::Error> {
@@ -240,13 +317,29 @@ impl<D: Device> Core<D> {
         if self.tables.borrow().contains_key(&index) {
             return Ok(());
         }
-        let data = Box::new(self.read_block(shape.tables + shape.first_copy * shape.table_len + index).await?);
+        let data = self.read_block(shape.tables + shape.first_copy * shape.table_len + index).await?;
+        self.keep(index, &data);
+        Ok(())
+    }
+
+    fn keep(&self, index: u32, data: &Data) {
         let mut tables = self.tables.borrow_mut();
         if tables.len() >= TABLES {
             tables.retain(|_, t| t.changed);
         }
-        tables.insert(index, Table { data, changed: false });
-        Ok(())
+        tables.entry(index).or_insert_with(|| Table { data: Box::new(*data), changed: false });
+    }
+
+    /// Blocks of the table from `index` on, only for looking at them: at least one, at most `count`.
+    async fn peek(&self, shape: &Shape, index: u32, count: usize) -> Result<Vec<Data>, D::Error> {
+        // What is remembered may be newer than the card.
+        let known = |index| self.tables.borrow().get(&index).map(|t| *t.data);
+        if let Some(first) = known(index) {
+            return Ok(vec![first]);
+        }
+        let count = count.min((shape.blocks_of_table() - index) as usize);
+        let blocks = self.read_blocks(shape.tables + shape.first_copy * shape.table_len + index, count).await?;
+        Ok(blocks.iter().zip(index..).map(|(block, index)| known(index).unwrap_or(block.contents)).collect())
     }
 
     async fn value(&self, shape: &Shape, cluster: u32) -> Result<u32, D::Error> {
@@ -270,6 +363,10 @@ impl<D: Device> Core<D> {
         self.table(shape, index).await?;
         if let Some(t) = self.tables.borrow_mut().get_mut(&index) {
             t.changed = true;
+            // Those that aren't counted yet will be.
+            if index < self.counted.get().0 {
+                self.counted_now.set(self.counted_now.get() + (value == 0) as i64 - shape.is_free(&t.data, cluster) as i64);
+            }
             if shape.fat32 {
                 // The upper four bits aren't ours.
                 let value = long(&t.data[..], at * 4) & !END | value & END;
@@ -281,44 +378,65 @@ impl<D: Device> Core<D> {
         Ok(())
     }
 
-    /// Writes the changed blocks of the table, each once per copy.
+    /// Writes the changed blocks of the table, each once per copy. They are on the card before whatever is written next.
     pub async fn flush(&self, shape: &Shape) -> Result<(), D::Error> {
         let changed: Vec<u32> = self.tables.borrow().iter().filter(|(_, t)| t.changed).map(|(i, _)| *i).collect();
         self.halfway.set(self.halfway.get() || !changed.is_empty());
-        for index in changed {
-            let Some(data) = self.tables.borrow().get(&index).map(|t| t.data.clone()) else { continue };
+        let any = !changed.is_empty();
+        // Those that follow each other at once.
+        for run in changed.chunk_by(|a, b| a + 1 == *b) {
+            let data: Vec<u8> = {
+                let tables = self.tables.borrow();
+                run.iter().filter_map(|i| tables.get(i)).flat_map(|t| *t.data).collect()
+            };
+            let data: Rc<[u8]> = data.into();
             for copy in 0..shape.copies {
                 // First the one that counts.
                 let copy = (shape.first_copy + copy) % shape.copies;
-                self.write_block(shape.tables + copy * shape.table_len + index, &data).await?;
+                self.write_blocks(shape.tables + copy * shape.table_len + run[0], &data, 0, data.len()).await?;
             }
-            if let Some(t) = self.tables.borrow_mut().get_mut(&index) {
-                t.changed = false;
+            let mut tables = self.tables.borrow_mut();
+            for index in run {
+                if let Some(t) = tables.get_mut(index) {
+                    t.changed = false;
+                }
             }
+        }
+        if any {
+            self.device.barrier();
         }
         Ok(())
     }
 
     /// Free clusters, made into a chain in memory.
     pub async fn take(&self, shape: &Shape, count: usize) -> Result<Vec<u32>, D::Error> {
+        // Then nobody has to look through the whole table.
+        if self.free_counted(shape).is_some_and(|free| (free as usize) < count) {
+            return Err(Fault::Full.into());
+        }
         let mut found = Vec::new();
-        let (first, per) = (self.next.get(), shape.per_table());
-        let mut at = first;
+        let per = shape.per_table();
+        let mut at = self.next.get();
         let mut left = shape.clusters;
+        // Usually the first block has them.
+        let mut most = 1;
         while found.len() < count && left > 0 {
-            self.table(shape, at / per).await?;
-            let tables = self.tables.borrow();
-            let Some(t) = tables.get(&(at / per)) else { break };
-            // To the end of this block of the table.
-            let end = ((at / per + 1) * per).min(shape.clusters + 2).min(at + left);
-            left -= end - at;
-            for cluster in at..end {
-                let i = (cluster % per) as usize;
-                if found.len() < count && if shape.fat32 { long(&t.data[..], i * 4) & END == 0 } else { short(&t.data[..], i * 2) == 0 } {
-                    found.push(cluster);
+            let first = at / per;
+            for (data, index) in self.peek(shape, first, most).await?.iter().zip(first..) {
+                // To the end of this block of the table.
+                let end = ((index + 1) * per).min(shape.clusters + 2).min(at + left);
+                left -= end - at;
+                let before = found.len();
+                found.extend((at..end).filter(|c| shape.is_free(data, *c)).take(count - before));
+                if found.len() > before {
+                    self.keep(index, data);
+                }
+                at = if end >= shape.clusters + 2 { 2 } else { end };
+                if found.len() == count || left == 0 || at == 2 {
+                    break;
                 }
             }
-            at = if end >= shape.clusters + 2 { 2 } else { end };
+            most = usize::MAX;
         }
         if found.len() < count {
             return Err(Fault::Full.into());
@@ -356,24 +474,36 @@ impl<D: Device> Core<D> {
         self.flush(shape).await
     }
 
+    /// Free clusters. After somebody gave up in the middle it goes on there.
     pub async fn count(&self, shape: &Shape) -> Result<u32, D::Error> {
-        if let Some(free) = self.counted.get() {
-            return Ok(free);
-        }
-        let (mut free, per) = (0, shape.per_table());
-        for index in 0..(shape.clusters + 2).div_ceil(per) {
-            self.table(shape, index).await?;
-            let last = (shape.clusters + 2 - index * per).min(per) as usize;
-            if let Some(t) = self.tables.borrow().get(&index) {
-                free += if shape.fat32 {
-                    t.data.as_chunks::<4>().0[..last].iter().filter(|v| u32::from_le_bytes(**v) & END == 0).count()
+        loop {
+            if let Some(free) = self.free_counted(shape) {
+                return Ok(free);
+            }
+            let (index, free) = self.counted.get();
+            let (blocks, per) = (self.peek(shape, index, usize::MAX).await?, shape.per_table());
+            let mut more = 0;
+            for (data, index) in blocks.iter().zip(index..) {
+                let last = (shape.clusters + 2 - index * per).min(per) as usize;
+                more += if shape.fat32 {
+                    data.as_chunks::<4>().0[..last].iter().filter(|v| u32::from_le_bytes(**v) & END == 0).count()
                 } else {
-                    t.data.as_chunks::<2>().0[..last].iter().filter(|v| **v == [0; 2]).count()
+                    data.as_chunks::<2>().0[..last].iter().filter(|v| **v == [0; 2]).count()
                 };
             }
+            self.counted.set((index + blocks.len() as u32, free + more as u32));
         }
-        self.counted.set(Some(free as u32));
-        Ok(free as u32)
+    }
+
+    /// `None`: not all of the table is counted.
+    fn free_counted(&self, shape: &Shape) -> Option<u32> {
+        let (blocks, free) = self.counted.get();
+        (blocks == shape.blocks_of_table()).then_some(free)
+    }
+
+    /// Free clusters without counting, and whether that is only what is noted.
+    pub fn free_now(&self, shape: &Shape) -> Option<(u32, bool)> {
+        self.free_counted(shape).map(|free| (free, false)).or_else(|| Some((self.free()?.min(shape.clusters), true)))
     }
 
     pub fn is_untidy(&self) -> bool {
@@ -382,7 +512,7 @@ impl<D: Device> Core<D> {
 
     /// Free clusters, as far as anybody knows.
     fn free(&self) -> Option<u32> {
-        self.counted.get().or_else(|| u32::try_from(self.noted.get()? as i64 + self.more.get()).ok())
+        self.free_counted(&self.shape.get()?).or_else(|| u32::try_from(self.noted.get()? as i64 + self.more.get()).ok())
     }
 
     pub async fn tidy(&self, shape: &Shape) -> Result<(), D::Error> {

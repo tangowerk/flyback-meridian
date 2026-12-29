@@ -18,13 +18,19 @@ const FEW_BLOCKS: u32 = 8;
 /// Where the contents of a file are. Known without its name, so that thousands fit in little memory.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stored {
-    pub(crate) cluster: u32,
+    pub cluster: u32,
     pub size: u32,
+    /// 0: on the card. Else a number that a stick has as long as it is plugged in, and nobody after it.
+    pub volume: u32,
 }
 
 impl Stored {
     pub const fn new(cluster: u32, size: u32) -> Self {
-        Self { cluster, size }
+        Self { cluster, size, volume: 0 }
+    }
+
+    pub const fn on(self, volume: u32) -> Self {
+        Self { volume, ..self }
     }
 }
 
@@ -197,7 +203,7 @@ impl<D: BlockDevice> Files<D> {
     }
 
     pub(crate) fn open_folder(&mut self, cluster: u32) -> Result<(), Error<D::Error>> {
-        self.open(Slot::Folder, Stored { cluster, size: FOLDER_SIZE })
+        self.open(Slot::Folder, Stored::new(cluster, FOLDER_SIZE))
     }
 
     fn open(&mut self, slot: Slot, stored: Stored) -> Result<(), Error<D::Error>> {
@@ -263,6 +269,21 @@ impl Load {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    pub fn stored(&self) -> Stored {
+        self.stored
+    }
+
+    /// For whoever reads by other means: the part of the buffer that is still to be filled. `None`: the buffer is too small.
+    pub fn rest<'b>(&self, buffer: &'b mut [u8]) -> Option<&'b mut [u8]> {
+        buffer.get_mut(self.got..self.len())
+    }
+
+    /// So much of `rest` is there now. True: the file is complete.
+    pub fn add(&mut self, bytes: usize) -> bool {
+        self.got = (self.got + bytes).min(self.len());
+        self.got == self.len()
     }
 
     /// Bytes that are there.

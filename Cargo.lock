@@ -561,6 +561,10 @@ name = "luneo-beam-gpu"
 version = "0.1.0"
 
 [[package]]
+name = "luneo-beam-grow"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-home"
 version = "0.1.0"
 
@@ -654,6 +658,15 @@ version = "0.1.0"
 dependencies = [
  "luneo-beam-home",
  "luneo-beam-tty",
+]
+
+[[package]]
+name = "luneo-beam-storage"
+version = "0.1.0"
+dependencies = [
+ "embedded-sdmmc",
+ "luneo-beam-files",
+ "luneo-beam-home",
 ]
 
 [[package]]

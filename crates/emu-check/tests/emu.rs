@@ -7,8 +7,11 @@ use luneo_beam_emu_check::{DOS, KERNAL, PROBE, image, roms};
 
 const RATE: u32 = 48_000;
 
+/// Without the noise of its drive, which no state knows.
 fn load(name: &str, data: &[u8]) -> Emulator {
-    Emulator::load(System::C64, name, data, &roms(), RATE, None).unwrap()
+    let mut e = Emulator::load(System::C64, name, data, &roms(), RATE, None).unwrap();
+    e.set_drive_sound(0);
+    e
 }
 
 /// Until the game runs, or has failed.

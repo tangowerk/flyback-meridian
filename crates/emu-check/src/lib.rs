@@ -193,6 +193,8 @@ fn sid(model: SidModel) -> u64 {
 /// Pictures, sound, state and copy as the kernel gets them from crates/emu.
 fn emulator(name: &str, data: &[u8], frames: u32, write: bool) -> u64 {
     let mut e = Emulator::load(System::C64, name, data, &roms(), 48_000, None).expect(name);
+    // Not the C64's, and the original has none.
+    e.set_drive_sound(0);
     let mut hash = Hash::default();
     let mut sound = Vec::new();
     let mut line = [0; 384];

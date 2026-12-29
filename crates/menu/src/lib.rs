@@ -13,7 +13,7 @@ mod menu;
 mod settings;
 mod states;
 mod tone;
-mod view;
+pub mod view;
 
 pub use button::Button;
 pub use files::{Folder, Item};

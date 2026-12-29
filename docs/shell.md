@@ -17,7 +17,7 @@ run gal             # start the only game whose name begins like that
 - **Up** brings back lines from before. **Tab on an empty line**, or Shift+Up, goes up into the answers; Escape comes back.
 - **Ctrl+C** stops whatever takes too long.
 - Large and small letters are the same to it. A name with spaces needs quotes: `run "Giana Sisters"`. Tab puts them there.
-- `letters 2` makes the letters large enough for the sofa, `keyboard 2` is for a US keyboard. `volume` alone shows a slider. `set` lists all settings.
+- `letters 2` makes the letters large enough for the sofa, `keyboard 2` is for a US keyboard. `volume` alone shows a slider. `set` lists all settings. `set drive-sound off`, `soft`, `normal` or `loud`: how loud disk drives are in all games.
 - `zone cet` or `zone uk` sets the clock to where you live, summer time included.
 
 ## Files
@@ -33,6 +33,8 @@ run gal             # start the only game whose name begins like that
 | `mkdir texts`, `rm b.txt` | a new folder, and away with a file. `rm -r` for folders. It asks before, and nothing comes back |
 | `find / -name "*.sid"` | looks everywhere |
 | `df`, `du /saves` | how much room is left, and what takes it |
+| `usb`, `eject HOLIDAY` | what is plugged in; store everything on a stick, so that it can be pulled out |
+| `grow` | gives the files the whole card; it says what it does and asks first |
 
 `|` gives what one command says to the next one, `>` writes it into a file, `>>` adds it at the end:
 
@@ -53,7 +55,7 @@ What the device starts from can't be changed or removed here.
 | Alt+Tab | the next game or app that is open; the shell is one of them |
 | `open`, `go gal`, `stop gal` | what is open, on with one of them, end one. It goes on there next time |
 | `disk 2` | the second disk, when a game asks for it |
-| `option`, `option floppy fast` | what can be set for this game alone, from the next `reset` on |
+| `option`, `option floppy fast` | what can be set for this game alone, from the next `reset` on (`drive-sound` at once; `as set`: as `set drive-sound` says for all games) |
 | `reset` | from the beginning |
 
 An open game is a folder, too: `ls /c64` shows its memory, disks, picture and states, and `/c64/video/border = 2` changes a colour. Eight can be open at once. States

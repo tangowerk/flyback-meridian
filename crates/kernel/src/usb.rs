@@ -1,14 +1,18 @@
-//! Remotes, keyboards and game controllers at the Pi's USB sockets.
+//! Remotes, keyboards, game controllers and storage at the Pi's USB sockets.
 //!
 //! All four sockets hang on a hub inside the USB controller; others may follow. Everything here runs in small steps from the
 //! main loop, so plugging something in doesn't disturb picture and sound, nor who is playing: whatever is waited for, the
 //! reports of the others are taken meanwhile (see `Listener`).
+//!
+//! A device of USB 3 in a blue socket has a port of the controller for itself. One of USB 2 comes through the hub there, and so does everything
+//! behind a hub of USB 3: that has one of USB 2 in it, too, and only that one is used.
 
-use crate::xhci::{BUFFER, Endpoint, Error, FULL, HIGH, Listener, PIPES, Place, SLOTS, Slot, Xhci};
-use crate::{osd::Keys, pcie, println, time};
+use crate::xhci::{BUFFER, Endpoint, Error, FULL, HIGH, Listener, PIPES, Place, ROOTS, SLOTS, SUPER, Slot, Transfer, Xhci};
+use crate::{osd::Keys, pcie, println, sticks::Sticks, time};
 use alloc::string::String;
 use core::fmt;
-use luneo_beam_usb::{Decoder, Interface, Kind, Message, Path, Protocol, Reader, has_interface, interfaces, is_boot_keyboard};
+use luneo_beam_storage::{Buffer, End, Line, Plugged, Service, Way};
+use luneo_beam_usb::{Decoder, Interface, Kind, Message, Path, Protocol, Reader, STORAGE, bulk, has_interface, interfaces, is_boot_keyboard, milliamperes};
 
 const DEVICE: u8 = 1;
 const CONFIGURATION: u8 = 2;
@@ -19,6 +23,7 @@ const HUB_CLASS: u8 = 9;
 const HUB_DESCRIPTOR: u8 = 0x29;
 
 const GET_DESCRIPTOR: [u8; 2] = [0x80, 6];
+const GET_STATUS: [u8; 2] = [0x80, 0];
 const SET_CONFIGURATION: [u8; 2] = [0, 9];
 const SET_INTERFACE: [u8; 2] = [1, 11];
 const HID_GET_DESCRIPTOR: [u8; 2] = [0x81, 6];
@@ -26,6 +31,10 @@ const HID_GET_DESCRIPTOR: [u8; 2] = [0x81, 6];
 const HID_SET_PROTOCOL: [u8; 2] = [0x21, 11];
 /// Some copies of the Xbox 360's controller only start after this question (Linux, xpad.c).
 const XBOX_360_ASK: [u8; 2] = [0xC1, 1];
+const CLEAR_ENDPOINT: [u8; 2] = [2, 1];
+/// Of the storage class: everything anew, and the number of the last unit.
+const STORAGE_RESET: [u8; 2] = [0x21, 0xFF];
+const STORAGE_UNITS: [u8; 2] = [0xA1, 0xFE];
 const HUB_GET_DESCRIPTOR: [u8; 2] = [0xA0, 6];
 const PORT_GET_STATUS: [u8; 2] = [0xA3, 0];
 const PORT_SET: [u8; 2] = [0x23, 3];
@@ -70,6 +79,22 @@ struct Controller {
     logged: u8,
 }
 
+/// Storage: a stick, a disk, a card reader.
+struct Stick {
+    slot: Slot,
+    interface: u8,
+    /// Of the endpoints in and out, as the controller numbers them.
+    input: usize,
+    output: usize,
+    line: Line,
+}
+
+impl Stick {
+    fn index(&self, way: Way) -> usize {
+        if way == Way::In { self.input } else { self.output }
+    }
+}
+
 struct Device {
     slot: u8,
     /// Vendor and product
@@ -79,6 +104,7 @@ struct Device {
     /// The key sources by the endpoint they send from.
     keys: [Option<(usize, Protocol, Decoder)>; INTERFACES],
     controllers: [Option<Controller>; 2],
+    stick: Option<Stick>,
     /// Reports without a key: mostly the mouse moving.
     others: u32,
     /// Reports that weren't understood.
@@ -90,6 +116,7 @@ struct Device {
 /// The devices in use, and where their reports go.
 struct Devices<'k> {
     keys: &'k Keys,
+    sticks: &'k Sticks,
     list: [Option<Device>; SLOTS],
 }
 
@@ -112,7 +139,12 @@ impl Devices<'_> {
 
     /// Lets go of all that a device held, if it was in use.
     fn remove(&mut self, slot: u8) {
-        let Some(device) = self.list.iter_mut().find_map(|d| d.take_if(|d| d.slot == slot)) else { return };
+        let Some(mut device) = self.list.iter_mut().find_map(|d| d.take_if(|d| d.slot == slot)) else { return };
+        if let Some(stick) = &mut device.stick {
+            // Whoever uses its volumes hears of it at once.
+            stick.line.drive.end();
+            self.sticks.attend(&mut stick.line.drive, slot);
+        }
         for (_, _, mut decoder) in device.keys.into_iter().flatten() {
             decoder.release(|key, down| self.keys.push(key, down));
         }
@@ -180,6 +212,25 @@ impl Listener for Devices<'_> {
     fn message(&mut self, slot: u8) -> Option<Message> {
         self.get(slot)?.controllers.iter_mut().flatten().find_map(|c| c.reader.message(c.player))
     }
+
+    fn transfer(&mut self) -> Option<Transfer> {
+        self.list.iter_mut().flatten().filter(|d| !d.stopped).find_map(|d| {
+            let stick = d.stick.as_mut()?;
+            let next = stick.line.next(time::micros());
+            self.sticks.attend(&mut stick.line.drive, d.slot);
+            next.map(|t| Transfer { slot: d.slot, index: stick.index(t.way), data: t.data, len: t.len })
+        })
+    }
+
+    fn moved(&mut self, slot: u8, index: usize, data: Buffer, len: usize, end: End) {
+        if let Some(stick) = self.get(slot).and_then(|d| d.stick.as_mut()) {
+            stick.line.moved(if index == stick.input { Way::In } else { Way::Out }, data, len, end);
+        }
+    }
+
+    fn is_waiting(&self) -> bool {
+        self.list.iter().flatten().any(|d| d.stick.as_ref().is_some_and(|s| s.line.is_waiting()))
+    }
 }
 
 /// What is plugged into a port.
@@ -215,6 +266,8 @@ impl Port {
 
 struct Hub {
     slot: Slot,
+    /// The port of the controller that it is behind.
+    root: u8,
     path: Path,
     ports: usize,
     state: [Port; PORTS],
@@ -224,21 +277,30 @@ struct Hub {
 
 struct Tree<'k> {
     usb: Xhci<Devices<'k>>,
-    /// The controller's port that everything hangs on.
-    root: u8,
+    /// The ports of the controller itself.
+    roots: [Root; ROOTS],
     /// The first is the Pi's own.
     hubs: [Option<Hub>; HUBS],
+    /// The hub before the device that is being opened has a supply of its own, so the Pi has nothing to give.
+    supplied: bool,
     /// Memory for each device, and the slot that uses it.
     places: [(Place, Option<u8>); SLOTS],
 }
 
+#[derive(Clone, Copy, Default)]
+struct Root {
+    port: Port,
+    /// Somebody is to try it with USB 2.
+    disabled: bool,
+}
+
 /// Never ends.
-pub async fn run(keys: &Keys) {
+pub async fn run(keys: &Keys, sticks: &Sticks) {
     let mut attempt = 0u32;
     loop {
         attempt += 1;
         let since = time::micros();
-        let Err(e) = serve(keys, attempt < TRIES as u32).await;
+        let Err(e) = serve(keys, sticks, attempt < TRIES as u32).await;
         println!("usb: attempt {attempt}: {e:?}");
         pcie::stop();
         if time::micros() - since > STEADY_US {
@@ -250,31 +312,48 @@ pub async fn run(keys: &Keys) {
 }
 
 /// `anew`: whether silence of all devices is a reason to end, for another start of the controller.
-async fn serve(keys: &Keys, anew: bool) -> Result<core::convert::Infallible, Error> {
+async fn serve(keys: &Keys, sticks: &Sticks, anew: bool) -> Result<core::convert::Infallible, Error> {
     let base = pcie::start().await.map_err(Error::Bridge)?;
-    let mut usb = Xhci::start(base, Devices { keys, list: [const { None }; SLOTS] }).await?;
-    let root = time::until(2_000_000, || usb.connected()).await.ok_or(Error::Timeout("hub"))?;
-    let speed = usb.reset_port(root).await?;
+    let mut usb = Xhci::start(base, Devices { keys, sticks, list: [const { None }; SLOTS] }).await?;
+    if pcie::HAS_HUB {
+        time::until(2_000_000, || usb.connected()).await.ok_or(Error::Timeout("hub"))?;
+    }
     let places = core::array::from_fn(|_| (usb.place(), None));
-    let mut tree = Tree { usb, root, hubs: [const { None }; HUBS], places };
-    let result = tree.watch(speed, anew).await;
+    let mut tree = Tree { usb, roots: [Root::default(); ROOTS], hubs: [const { None }; HUBS], supplied: false, places };
+    let result = tree.watch(anew).await;
+    // Before anything is given back that the controller may write to.
+    pcie::stop();
     // Whatever was held is let go; the next start finds the devices anew.
     for slot in 1..=SLOTS as u8 {
         tree.usb.listener.remove(slot);
+        sticks.unplug(slot);
     }
     result
 }
 
 impl Tree<'_> {
-    async fn watch(&mut self, speed: u32, anew: bool) -> Result<core::convert::Infallible, Error> {
-        if !matches!(self.attach(Path::ROOT, speed).await?, Child::Hub(0)) || speed != HIGH {
-            return Err(Error::Unsupported("speed of the first hub", speed));
+    async fn watch(&mut self, anew: bool) -> Result<core::convert::Infallible, Error> {
+        if pcie::HAS_HUB {
+            let root = self.usb.connected().ok_or(Error::Timeout("hub"))?;
+            self.look_root(root).await?;
+            if !self.hubs[0].as_ref().is_some_and(|hub| hub.slot.speed == HIGH) {
+                return Err(Error::Unsupported("the first hub", root as u32));
+            }
         }
+        let mut next_look = 0;
         loop {
-            self.usb.pause(LOOK_US).await;
+            self.usb.rest(LOOK_US).await;
+            self.serve_sticks().await?;
+            if time::micros() < next_look {
+                continue;
+            }
+            next_look = time::micros() + LOOK_US;
             self.usb.check()?;
             if anew && self.all_silent() {
                 return Err(Error::Timeout("any device"));
+            }
+            for root in self.usb.ports() {
+                self.look_root(root).await?;
             }
             for h in 0..HUBS {
                 for number in 1..=PORTS {
@@ -284,7 +363,7 @@ impl Tree<'_> {
                     }
                     match self.look(h, number).await {
                         // Pulled out itself; its own port will say so.
-                        Err(e @ (Error::Transfer(_) | Error::Timeout("device"))) if h > 0 => {
+                        Err(e @ (Error::Transfer(_) | Error::Timeout("device"))) if h > 0 || !pcie::HAS_HUB => {
                             println!("usb: hub {h} stopped: {e:?}");
                             if let Some(hub) = &mut self.hubs[h] {
                                 hub.stopped = true;
@@ -295,6 +374,48 @@ impl Tree<'_> {
                 }
             }
         }
+    }
+
+    /// What storage needs besides moving data.
+    async fn serve_sticks(&mut self) -> Result<(), Error> {
+        for i in 0..SLOTS {
+            let Some(stick) = self.usb.listener.list[i].as_mut().and_then(|d| d.stick.as_mut()) else { continue };
+            let Some(service) = stick.line.service() else { continue };
+            let (mut slot, interface, ends) = (stick.slot, stick.interface as u16, [stick.output, stick.input]);
+            let (mut ok, mut last) = (true, None);
+            let usb = &mut self.usb;
+            match service {
+                Service::Units => {
+                    let mut answer = [0];
+                    if usb.try_control(&mut slot, setup(STORAGE_UNITS, 0, interface, 1), &mut answer).await? {
+                        last = Some(answer[0]);
+                    }
+                }
+                Service::Restart => println!("usb: slot {}: storage doesn't answer any more", slot.id),
+                Service::Stop | Service::Clear(_) | Service::Reset => {
+                    println!("usb: slot {}: storage: {service:?}", slot.id);
+                    // First nothing moves any more, then the device is told.
+                    let ends = ends.into_iter().filter(|e| !matches!(service, Service::Clear(way) if (way == Way::In) != (e % 2 == 1)));
+                    for index in ends.clone() {
+                        usb.renew(&slot, index).await?;
+                    }
+                    if service == Service::Reset {
+                        ok = usb.try_control(&mut slot, setup(STORAGE_RESET, 0, interface, 0), &mut []).await?;
+                    }
+                    for index in ends {
+                        let address = (index / 2) as u16 | ((index % 2) as u16) << 7;
+                        ok = ok && usb.try_control(&mut slot, setup(CLEAR_ENDPOINT, 0, address, 0), &mut []).await?;
+                    }
+                }
+            }
+            let Some(device) = &mut self.usb.listener.list[i] else { continue };
+            let Some(stick) = &mut device.stick else { continue };
+            stick.slot = slot;
+            stick.line.served(ok, last);
+            // Begins again from the reset of its port.
+            device.stopped |= service == Service::Restart;
+        }
+        Ok(())
     }
 
     /// Devices are there, but none of them answers: it is rather the hub or the controller.
@@ -320,14 +441,43 @@ impl Tree<'_> {
         Ok(())
     }
 
-    /// Follows what is plugged into one port of a hub. An error is one of the hub or the controller, not of a device.
-    async fn look(&mut self, h: usize, number: usize) -> Result<(), Error> {
-        let status = self.port_status(h, number).await?;
-        for feature in CHANGES.filter(|change| status >> change & 1 != 0) {
-            self.port(h, PORT_CLEAR, feature, number).await?;
+    /// Follows what is plugged into one port of the controller itself.
+    async fn look_root(&mut self, root: u8) -> Result<(), Error> {
+        let (connected, changed) = self.usb.look(root);
+        let Root { mut port, disabled } = self.roots[root as usize - 1];
+        let gone = !connected || changed && port.child.is_some();
+        if !self.prepare(&mut port, gone, |tree, port| tree.roots[root as usize - 1].port = port).await? || !connected || disabled || port.rests() {
+            return Ok(());
         }
-        let gone = status & CONNECTED == 0 || status >> CHANGES.start & 1 != 0;
-        let Some(mut port) = self.hubs[h].as_ref().map(|hub| hub.state[number - 1]) else { return Ok(()) };
+        self.usb.pause(100_000).await; // the plug may still be moving
+        let speed = self.usb.reset_port(root).await?;
+        let result = match speed {
+            None => Err(Error::Unsupported("no device after the reset, port", root as u32)),
+            Some(speed) => self.attach(root, Path::ROOT, speed).await,
+        };
+        match result {
+            Ok(child) => (port.child, port.since) = (Some(child), time::micros()),
+            Err(e @ Error::Timeout("command")) => return Err(e),
+            Err(e) => {
+                let silent = !matches!(e, Error::Unsupported(..)) || speed.is_none();
+                port.fail(silent);
+                println!("usb: port {root} of the controller: {e:?}, {} times", port.failed);
+                let superspeed = speed.is_none_or(|s| s >= SUPER);
+                if superspeed && silent && port.failed >= TRIES {
+                    println!("usb: port {root} of the controller: now with USB 2");
+                    self.usb.disable_port(root, true);
+                    (self.roots[root as usize - 1].disabled, port.failed) = (true, 0);
+                } else if !superspeed {
+                    self.usb.disable_port(root, false);
+                }
+            }
+        }
+        self.roots[root as usize - 1].port = port;
+        Ok(())
+    }
+
+    /// Ends what was at a port if it is gone or needs a new start. True: the port is free.
+    async fn prepare(&mut self, port: &mut Port, gone: bool, keep: impl Fn(&mut Self, Port)) -> Result<bool, Error> {
         // A device that is still there but stopped sending starts again from its reset.
         let stopped = match port.child {
             Some(Child::Device(slot)) => self.usb.listener.get(slot).is_none_or(|d| d.stopped),
@@ -343,14 +493,40 @@ impl Tree<'_> {
         if gone {
             port.failed = 0;
         }
-        if let Some(child) = port.child.take_if(|_| gone || stopped) {
-            self.keep(h, number, port);
+        let child = port.child.take_if(|_| gone || stopped);
+        // As it is from now on, whatever happens.
+        keep(self, *port);
+        if let Some(child) = child {
             self.remove(child).await?;
-            if !gone {
+        }
+        Ok(port.child.is_none())
+    }
+
+    /// Something was pulled out: ports for USB 3 that were given up may get another device now.
+    fn enable_roots(&mut self) {
+        for (root, number) in self.roots.iter_mut().zip(1..).filter(|(r, _)| r.disabled) {
+            self.usb.enable_port(number);
+            *root = Root::default();
+        }
+    }
+
+    /// Follows what is plugged into one port of a hub. An error is one of the hub or the controller, not of a device.
+    async fn look(&mut self, h: usize, number: usize) -> Result<(), Error> {
+        let status = self.port_status(h, number).await?;
+        for feature in CHANGES.filter(|change| status >> change & 1 != 0) {
+            self.port(h, PORT_CLEAR, feature, number).await?;
+        }
+        let gone = status & CONNECTED == 0 || status >> CHANGES.start & 1 != 0;
+        let Some(mut port) = self.hubs[h].as_ref().map(|hub| hub.state[number - 1]) else { return Ok(()) };
+        let had = port.child.is_some();
+        let is_free = self.prepare(&mut port, gone, |tree, port| tree.keep(h, number, port)).await?;
+        if had && is_free {
+            if gone {
+                self.enable_roots();
+            } else {
                 self.port(h, PORT_CLEAR, ENABLE, number).await?;
             }
         }
-        self.keep(h, number, port);
         if status & CONNECTED == 0 || port.child.is_some() || port.rests() {
             return Ok(());
         }
@@ -371,12 +547,15 @@ impl Tree<'_> {
             HIGH_SPEED => HIGH,
             _ => FULL,
         };
+        let root = self.hubs[h].as_ref().map_or(1, |hub| hub.root);
         let path = self.hubs[h].as_ref().and_then(|hub| hub.path.behind(hub.slot.id, number as u8, (hub.slot.speed == HIGH, speed == HIGH)));
+        self.supplied = self.has_supply(h).await?;
         let result = match path {
             _ if status & ENABLED == 0 => Err(Error::Unsupported("no device after the reset, status", status)),
             None => Err(Error::Unsupported("too many hubs in a row", h as u32)),
-            Some(path) => self.attach(path, speed).await,
+            Some(path) => self.attach(root, path, speed).await,
         };
+        self.supplied = false;
         match result {
             Ok(child) => (port.child, port.since) = (Some(child), time::micros()),
             Err(e @ Error::Timeout("command")) => return Err(e), // the controller itself
@@ -395,6 +574,18 @@ impl Tree<'_> {
         }
         self.keep(h, number, port);
         Ok(())
+    }
+
+    /// Whether a hub has a supply of its own right now. The one in the Pi has only the Pi's.
+    async fn has_supply(&mut self, h: usize) -> Result<bool, Error> {
+        const OWN: u8 = 1;
+        let Some(mut slot) = self.hubs[h].as_ref().filter(|hub| hub.path != Path::ROOT || !pcie::HAS_HUB).map(|hub| hub.slot) else { return Ok(false) };
+        let mut status = [0; 2];
+        let known = self.usb.try_control(&mut slot, setup(GET_STATUS, 0, 0, 2), &mut status).await?;
+        if let Some(hub) = &mut self.hubs[h] {
+            hub.slot = slot;
+        }
+        Ok(known && status[0] & OWN != 0)
     }
 
     fn keep(&mut self, h: usize, number: usize, port: Port) {
@@ -418,14 +609,14 @@ impl Tree<'_> {
     }
 
     /// Takes a freshly reset device into use, whatever it is.
-    async fn attach(&mut self, path: Path, speed: u32) -> Result<Child, Error> {
+    async fn attach(&mut self, root: u8, path: Path, speed: u32) -> Result<Child, Error> {
         let Some(at) = self.places.iter().position(|p| p.1.is_none()) else {
             return Err(Error::Unsupported("devices at once, more than", SLOTS as u32));
         };
         let place = self.places[at].0;
-        let mut slot = self.usb.attach(&place, self.root, &path, speed).await?;
+        let mut slot = self.usb.attach(&place, root, &path, speed).await?;
         self.places[at].1 = Some(slot.id);
-        let result = self.open(&mut slot, &place, path).await;
+        let result = self.open(&mut slot, &place, root, path).await;
         if result.is_err() {
             self.release(slot.id).await?;
         }
@@ -460,6 +651,7 @@ impl Tree<'_> {
 
     async fn release(&mut self, slot: u8) -> Result<(), Error> {
         self.usb.listener.remove(slot);
+        self.usb.listener.sticks.unplug(slot);
         self.usb.detach(slot).await?;
         for place in &mut self.places {
             place.1.take_if(|s| *s == slot);
@@ -468,7 +660,7 @@ impl Tree<'_> {
     }
 
     /// Finds out what a new device is and starts to use it.
-    async fn open(&mut self, slot: &mut Slot, place: &Place, path: Path) -> Result<Child, Error> {
+    async fn open(&mut self, slot: &mut Slot, place: &Place, root: u8, path: Path) -> Result<Child, Error> {
         let usb = &mut self.usb;
         let start: [u8; 8] = descriptor(usb, slot, DEVICE).await?;
         if slot.speed < HIGH && start[7] != 8 {
@@ -479,9 +671,13 @@ impl Tree<'_> {
         let id = (word(8), word(10));
         let start: [u8; 9] = descriptor(usb, slot, CONFIGURATION).await?;
         println!("usb: slot {}: {} version {:x}, class {}, speed {}, route {:#x}", slot.id, Id(id), word(12), about[4], slot.speed, path.route);
+        if about[4] == HUB_CLASS && slot.speed >= SUPER {
+            // As long as nobody uses it, its sockets offer only USB 2, and the hub of USB 2 in the same case does the work.
+            return Err(Error::Unsupported("hubs of USB 3 as such, speed", slot.speed));
+        }
         if about[4] == HUB_CLASS {
             usb.control(slot, setup(SET_CONFIGURATION, start[5] as u16, 0, 0), &mut []).await?;
-            return self.open_hub(slot, path).await;
+            return self.open_hub(slot, root, path).await;
         }
 
         let len = (u16::from_le_bytes([start[2], start[3]]) as usize).min(BUFFER);
@@ -489,7 +685,7 @@ impl Tree<'_> {
         let all = &mut buffer[..len];
         usb.control(slot, setup(GET_DESCRIPTOR, (CONFIGURATION as u16) << 8, 0, len as u16), all).await?;
         let mut found = [None; INTERFACES];
-        let mut endpoints = [Endpoint { index: 0, max_packet: 0, interval: 0 }; PIPES];
+        let mut endpoints = [Endpoint { index: 0, max_packet: 0, interval: 0, bulk: None }; PIPES];
         let mut count = 0;
         for (this, out) in interfaces(all).zip(&mut found) {
             // Only controllers get messages.
@@ -498,20 +694,32 @@ impl Tree<'_> {
                 if count == PIPES || endpoints[..count].iter().any(|e| e.index == index) {
                     return Err(Error::Unsupported("endpoints, too many or one twice", index as u32));
                 }
-                endpoints[count] = Endpoint { index, max_packet: e.max_packet, interval: e.interval_exponent(slot.speed == HIGH) };
+                endpoints[count] = Endpoint { index, max_packet: e.max_packet, interval: e.interval_exponent(slot.speed >= HIGH), bulk: None };
                 count += 1;
             }
             *out = Some(this);
         }
+        let storage = bulk(all, |kind| kind == STORAGE);
+        let power = if self.supplied { 0 } else { milliamperes(all, slot.speed >= SUPER) };
+        if let Some(storage) = storage {
+            // The VL805 has trouble with bursts to a device.
+            for (index, line, burst) in [(storage.output.number as usize * 2, storage.output, 0), (storage.input.number as usize * 2 + 1, storage.input, storage.input.burst)] {
+                if count == PIPES || endpoints[..count].iter().any(|e| e.index == index) {
+                    return Err(Error::Unsupported("endpoints, too many or one twice", index as u32));
+                }
+                endpoints[count] = Endpoint { index, max_packet: line.max_packet, interval: 0, bulk: Some(burst) };
+                count += 1;
+            }
+        }
         if count == 0 {
             println!("usb: slot {}: nothing of use in {}", slot.id, Hex(all));
-            return Err(Error::Unsupported("device without keys, class", about[4] as u32));
+            return Err(Error::Unsupported("device of no use here, class", about[4] as u32));
         }
         let sound = has_interface(all, 1);
         usb.open(slot, place, &endpoints[..count]).await?;
         usb.control(slot, setup(SET_CONFIGURATION, start[5] as u16, 0, 0), &mut []).await?;
 
-        let mut device = Device { slot: slot.id, id, name: String::new(), keys: [None; INTERFACES], controllers: [const { None }; 2], others: 0, unknown: 0, stopped: false };
+        let mut device = Device { slot: slot.id, id, name: String::new(), keys: [None; INTERFACES], controllers: [const { None }; 2], stick: None, others: 0, unknown: 0, stopped: false };
         let mut asked = [(0, 0); INTERFACES];
         for (i, this) in found.into_iter().flatten().enumerate() {
             let Interface { number, kind, input, output } = this;
@@ -542,6 +750,19 @@ impl Tree<'_> {
             device.name = self.name(slot, about[14], about[15]).await?;
             println!("usb: slot {}: calls itself {:?}", slot.id, device.name);
         }
+        let speed = match slot.speed {
+            FULL => "12 Mbit/s",
+            HIGH => "480 Mbit/s",
+            SUPER.. => "5 Gbit/s",
+            _ => "1.5 Mbit/s",
+        };
+        if let Some(storage) = storage {
+            device.name = self.name(slot, about[14], about[15]).await?;
+            println!("usb: slot {}: storage {:?} at {speed}, up to {power} mA, serial number {}", slot.id, device.name, if about[16] > 0 { "yes" } else { "no" });
+            let (input, output) = (storage.input.number as usize * 2 + 1, storage.output.number as usize * 2);
+            device.stick = Some(Stick { slot: *slot, interface: storage.number, input, output, line: Line::default() });
+        }
+        self.usb.listener.sticks.plug(Plugged { slot: slot.id, name: device.name.clone(), storage: storage.is_some(), speed, milliamperes: power });
         // First known, then heard. From now on it also gets its messages.
         self.usb.listener.add(device);
         for (index, len) in asked.into_iter().filter(|a| a.1 > 0) {
@@ -591,7 +812,7 @@ impl Tree<'_> {
     }
 
     /// Turns on the ports of a hub that has its configuration.
-    async fn open_hub(&mut self, slot: &mut Slot, path: Path) -> Result<Child, Error> {
+    async fn open_hub(&mut self, slot: &mut Slot, root: u8, path: Path) -> Result<Child, Error> {
         let Some(h) = self.hubs.iter().position(Option::is_none) else {
             return Err(Error::Unsupported("hubs at once, more than", HUBS as u32));
         };
@@ -606,7 +827,7 @@ impl Tree<'_> {
         }
         usb.pause(about[5] as u64 * 2000 + 100_000).await;
         println!("usb: slot {}: hub {h} with {} ports", slot.id, about[2]);
-        self.hubs[h] = Some(Hub { slot: *slot, path, ports, state: [Port::default(); PORTS], stopped: false });
+        self.hubs[h] = Some(Hub { slot: *slot, root, path, ports, state: [Port::default(); PORTS], stopped: false });
         Ok(Child::Hub(h))
     }
 }

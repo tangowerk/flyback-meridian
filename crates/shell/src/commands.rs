@@ -44,6 +44,9 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("find", "find [folder ...] [-name *.txt] [-type f|d] [-maxdepth n]", "look in all folders below"),
     ("du", "du [-s] [-k] [folder ...]", "how much is in folders"),
     ("df", "df [folder]", "how much room is left"),
+    ("usb", "usb", "what is plugged in"),
+    ("eject", "eject [name]", "store everything on a USB stick, so that it can be pulled out"),
+    ("grow", "grow", "give the files the whole card"),
     ("run", "run name", "start a game, an app, a song, a picture or a state"),
     ("freeze", "freeze", "stop the running game or app for a while"),
     ("disk", "disk [number|none [drive]]", "change the disk of a game that has several"),
@@ -63,6 +66,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("telnet", "telnet [-t ansi|petscii|amiga|xterm] [-c columns] [-e] name [port]", "call a BBS or another computer"),
     ("ssh", "ssh [-p port] user@name [command] | pair|on|off|forget n|hosts|key", "go to a computer, or let PCs in"),
     ("set", "set [name [value]]", "volume and the like"),
+    ("about", "about", "what this is, whose work is in it, and the licenses"),
     ("history", "history", "the lines from before"),
     ("date", "date [+%Y-%m-%d]", "what time it is"),
     ("zone", "zone [cet|uk|utc|+5:30]", "the time zone of the clock; cet and uk have summer time"),
@@ -79,6 +83,7 @@ pub const GRAMMAR: &[(&str, &[&str])] = &[
     ("vi", &["i a o: write, Esc: commands again. h j k l w b e 0 $ gg G: go.", "d c y with a way (dw, c$, yy), x p J r ~ u . and Ctrl+R; v V: mark. 3 in front: three times.", "/word n N: find. :w :q :q! :x :w name :%s/old/new/g :12. Words as they are, no patterns."]),
     ("mkdisk", &["mkdisk save.adf Games: formatted, with that name. Without a name as out of the box: programs format it.", "mkdisk work.hdf 20M: a hard disk for the Amiga, 256k to 2000M. The Amiga formats it.", "On the hard disk, once: format drive dh0: name Work"]),
     ("dial", &["dial shows the list, OK calls. dial name calls at once, the beginning of a name is enough.", "dial add asks; or: dial add \"My BBS\" telnet -t petscii bbs.example 6400", "The list is the text /home/dial.txt, a line for each: My BBS: telnet bbs.example 6400"]),
+    ("grow", &["A card from the image has one small partition. grow makes one of the whole card behind it and copies all files there.", "They are compared before the new one counts: if the power goes, all files are still there.", "It asks first, and restarts for it. A fresh card does it by itself."]),
     ("telnet", &["telnet bbs.example 6400: a terminal for BBS systems, 80x25 with the letters of a PC; -t petscii: a C64 with 40 columns.", "F9, Back on a remote: files (ZMODEM, YMODEM, XMODEM, Punter) and hang up. Enter ~ . hangs up at once.", "A file that is sent with ZMODEM comes by itself, into the folder one was in."]),
     ("ssh", &["ssh user@name: a terminal there; with a command only what it says, also through pipes. F9 and Enter ~ . as in telnet.", "ssh key shows the key of this device, for authorized_keys there. ssh hosts [forget name]: computers that are known.", "ssh pair lets a PC in here, ssh forget 1 never again, ssh off nobody."]),
     ("script", &["A script is a text whose name ends in .sh, with commands as they are typed here.", "Its name starts it, here or from /programs. $1 $2 are the words behind it.", "help if, for, while, case, fn, values; also: test read sleep set local export"]),
@@ -92,12 +97,15 @@ pub const GRAMMAR: &[(&str, &[&str])] = &[
     ("values", &["x=5  $x  ${x:-3}  ${#x}  ${x%.d64}  ${x##*/}", "$((x * 2 + 1))  $(ls | wc -l)  $1 $# $@ $?", "\"$x\" stays one word"]),
 ];
 
+/// What the GPL wants a program with a prompt to say (section 5d), and where the names of all are.
+const ABOUT: &str = "Beam, the system of luneo-beam.\nCopyright (C) 2026 tangowerk\n\nFree software: you may use it, pass it on and change it under the GNU General Public License, version 3. There is no warranty, as far as the law allows.\n\nSource: github.com/tangowerk/luneo-beam\n\nIt has work of others in it, among them badline, font8x8 by Daniel Hepper, the drive sounds of VICE (Kajtar Zsolt) and WinUAE (James Bagg, Toni Wilen), smoltcp, sunset and many more crates of Rust. All of them with their licenses are in /licenses.txt, the GPL is in /gpl-3.0.txt. A card without these files: they are beside every release there.";
+
 /// The commands by what they are for, and what `help` explains besides.
 pub const GROUPS: &[(&str, &[&str])] = &[
-    ("files", &["ls", "cd", "pwd", "cat", "edit", "vi", "cp", "mv", "rm", "mkdir", "mkdisk", "find", "du", "df"]),
+    ("files", &["ls", "cd", "pwd", "cat", "edit", "vi", "cp", "mv", "rm", "mkdir", "mkdisk", "find", "du", "df", "usb", "eject", "grow"]),
     ("games", &["run", "freeze", "go", "stop", "open", "reset", "disk", "option", "apps"]),
     ("network", &["ssh", "telnet", "dial", "receive", "ping", "traceroute", "nslookup", "dig", "nc"]),
-    ("device", &["set", "date", "zone", "intro", "history", "clear", "help"]),
+    ("device", &["set", "date", "zone", "intro", "about", "history", "clear", "help"]),
     ("texts", &["echo", "grep", "head", "tail", "from", "sort", "uniq", "cut", "tr", "wc", "tee", "hex", "printf", "seq", "basename", "dirname"]),
     ("scripts", &["script", "values", "if", "for", "while", "case", "fn"]),
 ];
@@ -110,6 +118,8 @@ const FOREIGN: &[(&str, &str)] = &[
     ("move ren rename", "mv"),
     ("del erase delete", "rm"),
     ("md", "mkdir"),
+    ("umount unmount sync", "eject"),
+    ("lsusb lsblk mount", "usb"),
     ("nano emacs pico touch", "edit"),
     ("vim", "vi"),
     ("play load start launch", "run"),
@@ -141,6 +151,7 @@ const GAMES: [&str; 3] = ["/games", "/music", "/pictures"];
 const APPS: &str = "/apps";
 /// Their entries are offered for `run`, too.
 pub const OFFERED: [&str; 3] = [APPS, GAMES[1], GAMES[2]];
+const GROW: &[&str] = &["Not now", "Restart and do it"];
 const ERASE: &[&str] = &["Remove", "Keep"];
 
 struct Args {
@@ -386,10 +397,29 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             // It is always like that.
             args.options("h")?;
             args.at_most(1)?;
-            let path = ctx.whole(args.words.first().map_or("", |w| &w.text));
-            let p = path.clone();
-            let (free, all) = ctx.world(move |w| w.room(&p)).await.map_err(|f| says(&path, &f))?;
-            Ok(say(format!("{} free of {}", text::size(free), text::size(all))))
+            let sticks = if args.words.is_empty() { sticks(ctx).await } else { Vec::new() };
+            if sticks.is_empty() {
+                return Ok(say(room(ctx, ctx.whole(args.words.first().map_or("", |w| &w.text))).await?));
+            }
+            let mut all = vec![format!("{}  /", room(ctx, "/".into()).await?)];
+            for name in sticks {
+                let path = path::join(STICKS, &name);
+                // One that doesn't answer says nothing about the others.
+                all.push(match room(ctx, path.clone()).await {
+                    Ok(room) => format!("{room}  {}", path::shown(&path)),
+                    Err(why) => why,
+                });
+            }
+            Ok(say_all(all))
+        }
+        "usb" => {
+            args.at_most(0)?;
+            usb(ctx).await
+        }
+        "eject" => eject(ctx, args.name()).await,
+        "grow" => {
+            args.at_most(0)?;
+            grow(ctx).await
         }
         "run" => start(ctx, args, input).await,
         "freeze" => {
@@ -417,7 +447,6 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             Ok(say(format!("Disk {wanted} of {count} is in {}", name(drive))))
         }
         "option" => {
-            args.at_most(2)?;
             let guest = ctx.now(|w| w.guest()).await.ok_or("option: nothing is running")?;
             let options = ctx.now(|w| w.options()).await;
             if options.is_empty() {
@@ -425,15 +454,20 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             }
             let line = |o: &Choice| {
                 let others: Vec<_> = o.values.iter().enumerate().filter(|(i, _)| *i != o.now).map(|(_, v)| *v).collect();
-                format!("{} {} ({})", o.name, o.values[o.now], others.join(", "))
+                format!("{} {} ({})", o.name, o.said(o.now), others.join(", "))
             };
             let Some(name) = args.words.first().map(|w| w.text.clone()) else { return Ok(say_all(options.iter().map(line))) };
             let option = options.iter().find(|o| o.name.eq_ignore_ascii_case(&name)).ok_or_else(|| format!("option: there is no {name}"))?;
-            let Some(value) = args.words.get(1).map(|w| w.text.clone()) else { return Ok(say(line(option))) };
+            // One of them has two words.
+            let value = args.words[1..].iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
+            if value.is_empty() {
+                return Ok(say(line(option)));
+            }
             let at = option.values.iter().position(|v| v.eq_ignore_ascii_case(&value)).ok_or_else(|| format!("option: {} is {}", option.name, option.values.join(" or ")))?;
             let name = option.name;
+            let when = if option.at_once { "from now on" } else { "from the next reset on" };
             ctx.now(move |w| w.set_option(name, at)).await.map_err(|f| format!("option: {f}"))?;
-            Ok(say(format!("{name} {} from the next reset on", option.values[at])))
+            Ok(say(format!("{name} {} {when}", option.said(at))))
         }
         "reset" => {
             args.at_most(0)?;
@@ -477,6 +511,10 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             Ok(say(format!("{title} ended. Its state is kept.")))
         }
         "set" => set(ctx, args).await,
+        "about" => {
+            args.at_most(0)?;
+            Ok(say_all(ABOUT.lines().map(String::from)))
+        }
         "intro" => {
             args.at_most(0)?;
             if let Some(guest) = ctx.now(|w| w.guest()).await.filter(|g| !g.frozen) {
@@ -706,7 +744,67 @@ async fn cd(ctx: &Ctx, mut args: Args) -> Res<Input> {
     Ok(none())
 }
 
-/// The machine whose storage a path belongs to, if any: nothing can be renamed from there to the card.
+/// The folder with the sticks.
+const STICKS: &str = "/usb";
+
+/// The names of volumes on sticks.
+async fn sticks(ctx: &Ctx) -> Vec<String> {
+    ctx.now(|w| w.volumes()).await.into_iter().map(|v| v.name).filter(|n| !n.is_empty()).collect()
+}
+
+async fn room(ctx: &Ctx, path: String) -> Res<String> {
+    let p = path.clone();
+    let room = ctx.world(move |w| w.room(&p)).await.map_err(|f| says(&path, &f))?;
+    Ok(format!("{}{} free of {}", if room.about { "about " } else { "" }, text::size(room.free), text::size(room.all)))
+}
+
+async fn usb(ctx: &Ctx) -> Res<Input> {
+    let ((devices, most), volumes) = ctx.now(|w| (w.devices(), w.volumes())).await;
+    if devices.is_empty() && volumes.is_empty() {
+        return Ok(say("Nothing is plugged in."));
+    }
+    let sum: u32 = devices.iter().map(|d| d.milliamperes).sum();
+    let mut lines: Vec<String> = devices.into_iter().map(|d| {
+        let takes = if d.milliamperes > 0 { format!(", up to {} mA", d.milliamperes) } else { String::new() };
+        format!("{}: {}{takes}", if d.name.is_empty() { "(without a name)" } else { &d.name }, d.speed)
+    }).collect();
+    if sum > most {
+        lines.push(format!("Together they may take {sum} mA, the sockets deliver {most} mA: use a hub with a power supply."));
+    }
+    lines.extend(volumes.into_iter().map(|v| {
+        let place = if v.name.is_empty() { v.device } else { path::shown(&path::join(STICKS, &v.name)) };
+        let why = if v.why.is_empty() { v.why } else { format!(": {}", v.why) };
+        format!("{place}  {} {}{why}", text::size(v.bytes), v.kind)
+    }));
+    Ok(say_all(lines))
+}
+
+async fn eject(ctx: &Ctx, name: Option<String>) -> Res<Input> {
+    let name = match name {
+        // As it is, or as a path.
+        Some(name) => path::name(name.trim_end_matches('/')).into(),
+        None => match &sticks(ctx).await[..] {
+            [] => return Err("eject: no stick is plugged in".into()),
+            [one] => one.clone(),
+            several => return Err(format!("eject: which one? {}", several.join(", "))),
+        },
+    };
+    let n = name.clone();
+    let names = ctx.world(move |w| w.eject(&n)).await.map_err(|f| format!("{name}: {f}"))?;
+    if names.iter().any(|n| path::inside(&ctx.folder, &path::join(STICKS, n)).is_some()) {
+        *ctx.moved.borrow_mut() = Some("/".into());
+    }
+    Ok(say(format!("{} can be pulled out", names.join(" and "))))
+}
+
+/// The stick or machine that a path belongs to, `None`: the card. Nothing can be renamed from one to the other.
+async fn place(ctx: &Ctx, path: &str) -> Option<String> {
+    if let Some(rest) = path::inside(path, STICKS) {
+        return Some(path::join(STICKS, rest.split('/').next().unwrap_or("")).to_lowercase());
+    }
+    machine(ctx, path).await
+}
+
 async fn machine(ctx: &Ctx, path: &str) -> Option<String> {
     let folder = ctx.now(|w| w.guest()).await?.folder;
     path::inside(path, &folder).is_some().then_some(folder)
@@ -720,9 +818,17 @@ struct Done {
     told: u64,
     /// Replaces whatever is there.
     all: bool,
+    /// Reads what was written before the original goes.
+    check: bool,
 }
 
 const PIECE: usize = 16 * 1024;
+/// To a stick and from there: a device takes a long piece nearly as fast as a short one.
+const LARGE: usize = 512 * 1024;
+
+fn piece(path: &str) -> usize {
+    if path::inside(path, STICKS).is_some() { LARGE } else { PIECE }
+}
 /// So many bytes until it tells how far it is.
 const TELL: u64 = 256 * 1024;
 
@@ -743,6 +849,7 @@ async fn copy(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
     }
     let mut done = Done { all: sure, ..Done::default() };
     let several = from.len() > 1;
+    let place_of_it = folder.clone().unwrap_or(whole.clone());
     for f in from {
         let mut to = folder.as_ref().map_or(whole.clone(), |t| path::join(t, path::name(&f.path)));
         let same = path::same(&f.path, &to);
@@ -762,6 +869,8 @@ async fn copy(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
             return Err(why);
         }
     }
+    // Whoever reads that it is done may pull the stick out.
+    ctx.settle(&place_of_it).await?;
     Ok(if moves || ctx.sure { none() } else { say(text::count(done.files, "file")) })
 }
 
@@ -790,10 +899,13 @@ async fn may_replace(ctx: &Ctx, to: &str, several: bool, done: &mut Done) -> Res
 }
 
 async fn move_one(ctx: &Ctx, from: &Found, to: &str, same: bool, several: bool, done: &mut Done) -> Res<()> {
-    if machine(ctx, &from.path).await != machine(ctx, to).await {
+    if place(ctx, &from.path).await != place(ctx, to).await {
+        // What a machine makes of a file may be something else.
+        done.check = machine(ctx, &from.path).await.is_none() && machine(ctx, to).await.is_none();
         let kept = copy_tree(ctx, from, to, several, done).await?;
-        // Nothing goes away that wasn't copied.
+        // Nothing goes away that wasn't copied, and is there to stay.
         if kept == 0 {
+            ctx.settle(to).await?;
             remove_tree(ctx, from).await?;
         }
         return Ok(());
@@ -870,9 +982,9 @@ async fn copy_file(ctx: &Ctx, from: &str, to: &str, over: bool, done: &mut Done)
 }
 
 async fn copy_pieces(ctx: &Ctx, from: &str, to: &str, writer: &mut Writer, done: &mut Done) -> Res<()> {
-    let mut at = 0;
+    let (mut at, most) = (0, piece(from).max(piece(to)));
     loop {
-        let data = ctx.read(from, at, PIECE).await?;
+        let data = ctx.read(from, at, most).await?;
         let len = data.len() as u64;
         if len == 0 {
             break;
@@ -885,9 +997,30 @@ async fn copy_pieces(ctx: &Ctx, from: &str, to: &str, writer: &mut Writer, done:
             ctx.status(format!("{}  {}", text::count(done.files, "file"), text::size(done.bytes)));
         }
     }
+    if done.check && at > 0 {
+        check(ctx, from, writer.path(), to).await?;
+    }
     writer.finish().await.map_err(|f| says(to, &f))?;
     done.files += 1;
     Ok(())
+}
+
+/// Whether both are the same. `to`: what it will be called.
+async fn check(ctx: &Ctx, from: &str, copy: &str, to: &str) -> Res<()> {
+    // Else it may come from memory.
+    ctx.settle(copy).await?;
+    let (mut at, len) = (0, piece(from).max(piece(copy)));
+    loop {
+        let (a, b) = (ctx.read(from, at, len).await?, ctx.read(copy, at, len).await?);
+        if a != b {
+            return Err(format!("{}: the copy isn't the same, nothing was moved", path::shown(to)));
+        }
+        if a.is_empty() {
+            return Ok(());
+        }
+        at += a.len() as u64;
+        ctx.status(format!("checked  {}", text::size(at)));
+    }
 }
 
 /// Of the image of a hard disk: what an old file system needs, and what can be counted with 32 bits.
@@ -924,7 +1057,7 @@ async fn make_disk(ctx: &Ctx, mut args: Args) -> Res<Input> {
         May::Replace(old) => (old.path, true),
     };
     let p = to.clone();
-    let (free, _) = ctx.world(move |w| w.room(path::parent(&p))).await.map_err(|f| says(&to, &f))?;
+    let free = ctx.world(move |w| w.room(path::parent(&p))).await.map_err(|f| says(&to, &f))?.free;
     if free < size {
         return Err(format!("{}: needs {}, there is room for {}", path::shown(&to), text::size(size), text::size(free)));
     }
@@ -1058,13 +1191,17 @@ async fn start(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
                 // The folder of a machine may have the name of its app.
                 Some(f) if is_game(f.entry.kind) || name.contains('/') => f,
                 other => {
-                    // The start of a name is enough if only one has it: here, or else an app or anywhere below the games, songs and pictures.
+                    // The start of a name is enough if only one has it: here, or else an app or anywhere below the games, songs and pictures, on the card before the sticks.
                     let start = path::name(&whole);
                     let mut games = beginning(ctx, vec![path::parent(&whole).into()], start, false).await?;
                     if games.is_empty() && !name.contains('/') {
                         games = beginning(ctx, vec![APPS.into()], start, false).await.unwrap_or_default();
                         if !games.iter().any(|g| path::same(&g.entry.name, start)) {
                             games.extend(beginning(ctx, GAMES.map(String::from).into(), start, true).await?);
+                            if games.is_empty() {
+                                let on = |stick: &String| GAMES.map(|folder| path::join(STICKS, &format!("{stick}{folder}")));
+                                games = beginning(ctx, sticks(ctx).await.iter().flat_map(on).collect(), start, true).await?;
+                            }
                         } else {
                             games.retain(|g| path::same(&g.entry.name, start));
                         }
@@ -1137,6 +1274,13 @@ async fn go(ctx: &Ctx, name: Option<String>) -> Res<Input> {
     gone.map(|()| none())
 }
 
+/// A setting as it is: with a slider, or its word and the others.
+fn shown(name: &str, now: Setting) -> Thing {
+    let Some(word) = now.words.get((now.value - now.min) as usize) else { return Thing::Setting(name.into(), now.value) };
+    let others: Vec<_> = now.words.iter().filter(|w| *w != word).copied().collect();
+    Thing::Row(text::line(Ink::Normal, format!("{name} {word} ({})", others.join(", "))), None)
+}
+
 fn setting_name(all: &'static [&'static str], typed: &str) -> Option<&'static str> {
     all.iter().copied().find(|s| path::same(s, typed))
 }
@@ -1145,11 +1289,13 @@ async fn setting(ctx: &Ctx, name: &'static str, words: &[Word]) -> Res<Input> {
     let now: Setting = ctx.now(move |w| w.setting(name)).await.ok_or_else(|| format!("{name}: can't be set now"))?;
     let words: Vec<&str> = words.iter().map(|w| w.text.as_str()).skip_while(|w| *w == "=").collect();
     let value = match words[..] {
-        [] => return Ok(Fixed::of([Thing::Setting(name.into(), now.value)])),
+        [] => return Ok(Fixed::of([shown(name, now)])),
         [one] => one,
         _ => return Err(format!("{name}: one value is enough")),
     };
+    let word = now.words.iter().position(|w| w.eq_ignore_ascii_case(value)).map(|i| now.min + i as i32);
     let value = match value {
+        _ if !now.words.is_empty() => word,
         "on" if (now.min, now.max) == (0, 1) => Some(1),
         "off" if (now.min, now.max) == (0, 1) => Some(0),
         v => match v.strip_prefix('-') {
@@ -1157,14 +1303,17 @@ async fn setting(ctx: &Ctx, name: &'static str, words: &[Word]) -> Res<Input> {
             None => text::number(v).and_then(|n| i32::try_from(n).ok()),
         },
     };
-    let value = value.filter(|v| (now.min..=now.max).contains(v)).ok_or_else(|| format!("{name}: goes from {} to {}", now.min, now.max))?;
+    let value = value.filter(|v| (now.min..=now.max).contains(v)).ok_or_else(|| match now.words {
+        [] => format!("{name}: goes from {} to {}", now.min, now.max),
+        words => format!("{name} is {}", words.join(" or ")),
+    })?;
     ctx.now(move |w| w.set(name, value)).await.map_err(|f| format!("{name}: {f}"))?;
     Ok(none())
 }
 
 async fn set(ctx: &Ctx, mut args: Args) -> Res<Input> {
     if args.words.is_empty() {
-        let all = ctx.now(|w| w.settings().iter().filter_map(|s| w.setting(s).map(|v| Thing::Setting((*s).into(), v.value))).collect::<Vec<_>>()).await;
+        let all = ctx.now(|w| w.settings().iter().filter_map(|s| w.setting(s).map(|v| shown(s, v))).collect::<Vec<_>>()).await;
         return Ok(Fixed::of(all));
     }
     let first = args.words.remove(0).text;
@@ -1215,7 +1364,10 @@ async fn help(ctx: &Ctx, name: Option<&str>) -> Res<Input> {
     }
     let typed = String::from(name);
     let setting = ctx.now(move |w| setting_name(w.settings(), &typed).and_then(|n| Some((n, w.setting(n)?)))).await;
-    let Some((name, Setting { min, max, .. })) = setting else { return Err(unknown(name)) };
+    let Some((name, Setting { min, max, words, .. })) = setting else { return Err(unknown(name)) };
+    if let [first, ..] = words {
+        return Ok(say_all([format!("{name} [{}]", words.join(", ")), format!("a setting. {name} alone says what it is; {name} {first} and {name} = {first} are the same")]));
+    }
     Ok(say_all([format!("{name} [{min} to {max}]"), format!("a setting. {name} alone shows a slider; {name} {max} and {name} = {max} are the same")]))
 }
 
@@ -1276,8 +1428,33 @@ pub async fn named(ctx: &Ctx, names: &Names) -> Vec<Entry> {
             let options = ctx.now(|w| w.options()).await;
             options.iter().find(|o| o.name.eq_ignore_ascii_case(of)).map_or(Vec::new(), |o| o.values.iter().map(|v| (*v).into()).collect())
         }
+        Names::Words(of) => {
+            let of = of.clone();
+            ctx.now(move |w| setting_name(w.settings(), &of).and_then(|n| w.setting(n))).await.map_or(Vec::new(), |s| s.words.iter().map(|w| (*w).into()).collect())
+        }
     };
     all.into_iter().map(|name| Entry { name, kind: Kind::Value, size: 0, time: 0, picture: None }).collect()
+}
+
+/// The card's own speed is 12 MB/s.
+const BYTES_A_SECOND: u64 = 8_000_000;
+
+async fn grow(ctx: &Ctx) -> Res<Input> {
+    let plan = ctx.world(|w| w.growth()).await.map_err(|f| format!("grow: {f}"))?;
+    let room = ctx.world(|w| w.room("/")).await.map_err(|f| format!("grow: {f}"))?;
+    // Read, written, and both read again to compare them.
+    let seconds = 20 + (4 * room.all.saturating_sub(room.free) + plan.fixed) / BYTES_A_SECOND;
+    let time = if seconds < 100 { format!("{} seconds", seconds.next_multiple_of(10)) } else { format!("{} minutes", seconds.div_ceil(60)) };
+    let before = plan.last.map_or(String::new(), |why| format!("Last time it came to nothing: {why}. "));
+    let question = format!(
+        "{before}The files have {} now, and would have {}. They are copied to a new partition and compared, about {time}. The device restarts for it, and once more. Nothing is lost if the power goes, but a copy of what matters to you, on a PC, is wise.",
+        text::size(plan.now), text::size(plan.then),
+    );
+    if ctx.ask(question, GROW).await != 1 {
+        return Ok(none());
+    }
+    ctx.world(|w| w.grow()).await.map_err(|f| format!("grow: {f}"))?;
+    Ok(say("It restarts"))
 }
 
 #[cfg(test)]

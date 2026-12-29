@@ -24,6 +24,7 @@ use luneo_beam_a500::denise::{HEIGHT, PARTS, WIDTH};
 use luneo_beam_a500::{Amiga as Core, Config, Disk as Medium, state::NOW};
 
 use crate::input::Keys;
+use crate::drives::{Doings, kinds};
 use crate::state::{self, Reader};
 use crate::{Alone, Crew, Error, Game, Input, Inside, Job, Machine, Pad, Progress, Roms, System, Told, Video, Wish, has_ending, sum};
 
@@ -479,6 +480,14 @@ impl Machine for Amiga {
         self.take_out(drive);
         self.slots[drive] = Slot { disk, empty: if disk.is_some() { EMPTY } else { 0 } };
         true
+    }
+
+    fn drives_did(&mut self, doings: &mut Doings) {
+        let begin = self.core.board.now.saturating_sub(self.video().ticks as u64);
+        for (i, drive) in self.core.board.drives.iter_mut().enumerate().filter(|(_, d)| d.connected) {
+            let doing = doings.drive(i, &kinds::AMIGA, drive.motor, drive.track() as u16 / 2);
+            take(&mut drive.moved).into_iter().for_each(|at| doing.step(at.saturating_sub(begin) as u32));
+        }
     }
 
     fn wants(&mut self) -> Option<Wish> {

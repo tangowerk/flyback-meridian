@@ -19,6 +19,7 @@ and emulators, and nothing underneath. It is made for one person, one screen and
   menu shows them with a demo picture. The shaders are compiled on a PC (`tools/shaders`), the chip needs no driver but ours.
 - **Games on the SD card** in a list on the TV set, disks of one game together. A C64 (the core of [badline](https://github.com/tangowerk/badline)) and an Amiga 500 play them on the Pi
   itself, on a CRT at their own 50.12 and 49.92 Hz. No sound over HDMI yet.
+- **USB sticks**, several at once: each volume is a folder in `/usb`, for the shell, the games, the apps and `sftp`.
 - **Apps of its own**: a music player (XM, MOD, SID), a picture viewer that chooses the mode of the TV set for each picture, and Ringlet, a game made for the tube. Bare
   metal, too.
 - **A game that crashes takes only itself along.** Every game and app runs in a room of its own, guarded by the processor: it can't touch the system, a device or another game.
@@ -75,7 +76,7 @@ that starts a game goes on when the game is frozen or ends. Not there: `&`. `hel
 - Several games can be open: starting another one freezes the one before. Alt+Tab (on a pad select with the right shoulder button) goes to the next one at once, round and round,
   and the shell is one of them. `open` shows them all, `go gal` and `stop gal` mean one of them, and each has its folder: `/open/Galaga`. Eight stay in memory;
   then the one that wasn't used for longest makes room, and is loaded from its state by `go`. After switching on nothing is open.
-- `volume`, `letters` (2: large ones, for the sofa), `keyboard` (1 German, 2 US) and `effect` are settings: alone a slider, with a number a new value.
+- `volume`, `letters` (2: large ones, for the sofa), `keyboard` (1 German, 2 US) and `effect` are settings: alone a slider, with a number a new value. `drive-sound` is one with words: `set drive-sound off`.
 - `zone cet` sets the clock to Central Europe, `zone uk` to the United Kingdom, both with summer time, `zone +5:30` to any other zone. Until then all times are UTC. The files on the card get this local time, too, as PCs expect it.
 
 Pictures from the network are off until somebody wants them: F10 switches them on and off from anywhere (it freezes a game), and the program `receive` shows them until
@@ -132,6 +133,10 @@ type `disk 2` in the shell. What was written to each of them is kept.
 Some systems can be set for each game alone: *Settings* on the game's page, or `option` in the shell (`option floppy fast`, `option chips ecs`). It holds from the next `reset` on
 and is kept beside the game's states. For the music player and the pictures it is one setting for all files, and what is changed within them is kept as well. An Amiga with `option drives 2` has two drives: `disk 2 2` puts the second disk into the second one, `disk none 2` takes it out.
 
+The disk drives of the C64 and the Amiga can be heard: motor, steps of the head, the rattle at the first track. `set drive-sound off`, `soft`, `normal` or `loud` (as long as nothing is said) is for all
+games, as is *Disk drives* on the menu's page *Sound*. A game may differ: `option drive-sound loud`, and `option drive-sound as set` to follow the others again. Both hold at once, without a reset.
+The sounds are recordings of real drives, that of the Amiga the one that WinUAE has. What is loaded faster than it was, as a C64's first program is, stays silent.
+
 A hard disk for the Amiga is an image of a single partition (HDF). `mkdisk work.hdf 20M` makes an empty one; put it into a folder with the disks (ADF) to start from: the first of them is in the drive as
 long as nothing is on the hard disk, up to eight can be changed with `disk`. Under Workbench 1.3 `format drive dh0: name Work` in the CLI makes it ready. Unlike a disk the image itself is written. A state brings back the hard
 disk of its time, too, as long as less than about 4 MB were written since then; an older one can't be loaded any more, and what was written after a state is gone when you go back to it.
@@ -145,11 +150,32 @@ If an emulator crashes or hangs (it has five seconds to answer), Beam ends it an
 
 What isn't in the font is written in plain letters: "Müde" becomes "Muede". `Name (Disk 1 of 2).d64` and `Name (Disk 2 of 2).d64` are one entry.
 
-The image is only 64 MB, whatever the card has, so there is room for about 300 disks. For more, use the whole card: format it with **one FAT32 partition** and an MBR
-partition table (not exFAT, which cards over 32 GB come with, and not GPT), and copy all files of the image onto it. The Raspberry Pi needs nothing else to start from it.
+The image is only 64 MB, but a fresh card takes all the room it has by itself: with its first start a page tells how far it is, after some seconds the device restarts once, and then
+the games have the whole card. It does so only if nothing else is on the card. A card in use stays as it is until you type `grow` in the shell: it says how much room there is to gain and how long
+it takes, and asks before it begins. That is also the way for a card that was written with the image again, on which the device finds something from before. All files are copied behind the old
+partition and compared, and only then the new one counts, so nothing is lost if the power goes; a copy of what matters to you is wise all the same. If the card turns out to be smaller than it says,
+everything stays as it was. `df` tells how much is free.
+
+You can also format a card yourself: **one FAT32 partition** and an MBR
+partition table (not exFAT, which cards over 32 GB come with, and not GPT), and all files of the image on it. The Raspberry Pi needs nothing else to start from it. Up to 2 TB of a card are used.
 
 If `receive` says that the PC or this device needs an update, luneo and luneo-beam speak different versions of the
 [protocol](docs/protocol.md): bring the one it names up to date.
+
+### USB sticks
+
+Whatever has a FAT16 or FAT32 file system can be plugged in: sticks, card readers, disks with a power supply of their own; without a partition table, with an MBR
+or a GPT one, up to eight volumes at once. Each is a folder with its name in `/usb`, as `/usb/HOLIDAY`; a second one of that name becomes `HOLIDAY 2`. `usb` lists what is
+plugged in, `df` how much room is left. Files are copied to it and from it like anywhere else. `mv` reads the copy again before it removes the original.
+
+**Before pulling one out: `eject`** (or `eject HOLIDAY`, if there are several). It says when everything is stored. Whoever pulls it out too early loses at most what was
+written last: the files that were there before stay whole.
+
+- Games in `games/c64` and `games/amiga` on a stick are in the list, with its name below them; the apps show its folders `music` and `pictures`. A game whose stick is pulled out goes on as far as it
+  can. States, settings and keys are always on the SD card, never on a stick.
+- Not possible yet: exFAT, NTFS, ext4 and other file systems (they are named, and never touched), devices with blocks of 4096 bytes. Beam never formats anything.
+- A volume whose file system has errors, or that is write protected, can only be read.
+- All USB sockets of a Pi 4 together deliver 1.2 A. `usb` and the log tell when the devices may need more: then take a hub with a power supply.
 
 ### Apps
 
@@ -217,6 +243,8 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/systems` | the one list of systems: names, folders, files, ROMs |
 | `crates/games` | the list of games, folders and files on the SD card |
 | `crates/files` | all files and folders on the card with long names, for reading and changing |
+| `crates/storage` | USB sticks: SCSI, partitions, what is still to be written, and a made-up device to test all of it |
+| `crates/grow` | gives the files the whole card, with the first start or when somebody wants it |
 | `crates/shell`, `crates/remote` | the shell, and the same one over SSH with `sftp` |
 | `crates/net` | connections of the shell to others: TCP, UDP, echoes, SSH |
 | `crates/usb`, `crates/update` | key reports, signed updates |
@@ -231,4 +259,4 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 
 ## License
 
-GPL-3.0-only; `crates/badline-core` and `crates/emu-check/c64/heavy.*` are from badline, MIT OR Apache-2.0. The card image also has the Raspberry Pi's boot firmware in it, under its own license (`LICENCE.broadcom` on the card): only for use with a Raspberry Pi.
+GPL-3.0-only. What is from others, and under which license, is in [docs/third-party.md](docs/third-party.md); all texts are in `licenses.txt` on the card and beside every release, and `about` in the shell says where. The Raspberry Pi's boot firmware on the card has its own license (`LICENCE.broadcom`): only for use with a Raspberry Pi.

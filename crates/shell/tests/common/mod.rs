@@ -32,6 +32,10 @@ pub struct Fake {
     pub last: Option<(String, String)>,
     /// Bytes that still fit.
     pub room: usize,
+    pub room_is_noted: bool,
+    pub growth: Option<Growth>,
+    /// Somebody has asked for it.
+    pub grows: bool,
     /// Reading this fails.
     pub broken: Option<String>,
     pub asked: u64,
@@ -54,12 +58,21 @@ pub struct Fake {
     /// Of the pictures of a guest.
     pub size: (usize, usize),
     pub zone: Zone,
+    /// Names of sticks: `/usb/NAME`. What was written there and isn't stored yet.
+    pub sticks: Vec<String>,
+    pub unstored: Vec<String>,
+    /// Writes something else than it was told.
+    pub garbles: bool,
     /// Path and end of the last writing.
     written: Option<(String, u64)>,
 }
 
 fn key(path: &str) -> String {
     path.to_lowercase()
+}
+
+fn stick(path: &str) -> Option<String> {
+    Some(key(path).strip_prefix("/usb/")?.split('/').next().unwrap().into())
 }
 
 fn parent(path: &str) -> &str {
@@ -93,9 +106,12 @@ impl Fake {
             most: 0,
             crash: None,
             on_screen: false,
-            values: values.map(|(n, min, max, value)| (n, Setting { value, min, max })).into(),
+            values: values.map(|(n, min, max, value)| (n, Setting { value, min, max, words: &[] })).into(),
             last: None,
             room: 1 << 30,
+            room_is_noted: false,
+            growth: None,
+            grows: false,
             broken: None,
             asked: 0,
             slow: 3,
@@ -113,6 +129,9 @@ impl Fake {
             resets: 0,
             size: (1, 1),
             zone: Zone::Utc,
+            sticks: Vec::new(),
+            unstored: Vec::new(),
+            garbles: false,
             written: None,
         }
     }
@@ -134,6 +153,12 @@ impl Fake {
     pub fn put(&mut self, path: &str, kind: Kind, data: &[u8]) {
         let name = path.rsplit('/').next().unwrap().into();
         self.nodes.insert(key(path), Node { name, kind, data: data.into(), time: NOW - 7200 });
+    }
+
+    pub fn plug(&mut self, name: &str) {
+        self.put("/usb", Kind::Folder, b"");
+        self.put(&format!("/usb/{name}"), Kind::Folder, b"");
+        self.sticks.push(name.into());
     }
 
     pub fn data(&self, path: &str) -> String {
@@ -253,6 +278,11 @@ impl World for Fake {
         let node = self.nodes.get_mut(&key(path)).unwrap();
         assert_eq!(from, node.data.len() as u64, "a hole in {path}");
         node.data.extend(data);
+        if self.garbles && let Some(last) = node.data.last_mut() {
+            *last ^= 1;
+        }
+        // What is on the card is.
+        self.unstored.extend(stick(path).map(|_| path.into()));
         self.written = Some((path.into(), from + data.len() as u64));
         Poll::Ready(Ok(()))
     }
@@ -269,6 +299,7 @@ impl World for Fake {
 
     fn remove(&mut self, path: &str) -> Answer<()> {
         slowly!(self, "remove {path}");
+        assert!(self.sticks.is_empty() || self.unstored.iter().all(|p| p == path), "{path} goes before {:?} is stored", self.unstored);
         self.node(path)?;
         if !self.inside(path).is_empty() {
             return Poll::Ready(Err(Fault::NotEmpty));
@@ -282,6 +313,7 @@ impl World for Fake {
         self.node(from)?;
         self.folder(parent(to))?;
         assert_eq!(from.starts_with("/c64"), to.starts_with("/c64"), "not on the same card");
+        assert_eq!(stick(from), stick(to), "not on the same stick");
         if self.has(to) && key(from) != key(to) {
             return Poll::Ready(Err(Fault::Exists));
         }
@@ -312,9 +344,46 @@ impl World for Fake {
         Poll::Ready(Ok(()))
     }
 
-    fn room(&mut self, path: &str) -> Answer<(u64, u64)> {
+    fn settle(&mut self, path: &str) -> Answer<()> {
+        slowly!(self, "settle {path}");
+        self.unstored.clear();
+        Poll::Ready(Ok(()))
+    }
+
+    fn volumes(&self) -> Vec<Volume> {
+        let good = self.sticks.iter().map(|n| Volume { name: n.clone(), device: "Maker Stick".into(), kind: "FAT32".into(), bytes: 32 << 30, why: String::new() });
+        let other = Volume { name: String::new(), device: "Maker Disk".into(), kind: "exFAT".into(), bytes: 64 << 30, why: "can't be read yet".into() };
+        good.chain((!self.sticks.is_empty()).then_some(other)).collect()
+    }
+
+    fn devices(&self) -> (Vec<Device>, u32) {
+        (self.sticks.iter().map(|_| Device { name: "Maker Stick".into(), speed: "USB 3", milliamperes: 800 }).collect(), 1200)
+    }
+
+    fn eject(&mut self, name: &str) -> Answer<Vec<String>> {
+        slowly!(self, "eject {name}");
+        let Some(i) = self.sticks.iter().position(|n| n.eq_ignore_ascii_case(name)) else { return Poll::Ready(Err(Fault::Other("there is no such volume".into()))) };
+        let name = self.sticks.remove(i);
+        let start = key(&format!("/usb/{name}"));
+        self.nodes.retain(|p, _| *p != start && !p.starts_with(&format!("{start}/")));
+        self.unstored.clear();
+        Poll::Ready(Ok(vec![name]))
+    }
+
+    fn room(&mut self, path: &str) -> Answer<Room> {
         slowly!(self, "room {path}");
-        Poll::Ready(self.folder(path).map(|()| (self.room as u64, 30 << 30)))
+        Poll::Ready(self.folder(path).map(|()| Room { free: self.room as u64, all: 30 << 30, about: self.room_is_noted }))
+    }
+
+    fn growth(&mut self) -> Answer<Growth> {
+        slowly!(self, "growth");
+        Poll::Ready(self.growth.clone().ok_or(Fault::Other("the partition has the whole card already".into())))
+    }
+
+    fn grow(&mut self) -> Answer<()> {
+        slowly!(self, "grow");
+        self.grows = true;
+        Poll::Ready(Ok(()))
     }
 
     fn blank_disk(&self, path: &str, name: Option<&str>) -> Option<Vec<u8>> {
@@ -470,7 +539,7 @@ impl World for Fake {
     }
 
     fn settings(&self) -> &'static [&'static str] {
-        &["volume", "brightness", "scanlines"]
+        &["volume", "brightness", "scanlines", "drive-sound"]
     }
 
     fn now(&self) -> u64 {

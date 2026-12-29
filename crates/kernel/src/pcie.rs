@@ -68,6 +68,9 @@ pub enum Error {
     NoUsb(#[allow(dead_code)] u32),
 }
 
+/// The four sockets hang on a hub that is always there.
+pub const HAS_HUB: bool = true;
+
 static ON: AtomicBool = AtomicBool::new(false);
 
 fn read(register: usize) -> u32 {

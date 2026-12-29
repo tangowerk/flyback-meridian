@@ -1,0 +1,376 @@
+//! One device at a socket, with one medium or several: a card reader has a unit for each kind of card.
+
+use crate::disk::{About, Disk, Order};
+use crate::port::{Answer, BLOCK, Data, Job, Port};
+use crate::scsi::{Capacity, Fault, Inquiry, Scsi, Sense};
+use crate::{Error, pause, words};
+use alloc::{boxed::Box, format, rc::Rc, string::String, vec::Vec};
+use core::cell::{Cell, RefCell};
+use core::pin::Pin;
+use core::task::{Context, Waker};
+
+/// Units of one device that are looked at.
+const UNITS: u8 = 8;
+/// How often a unit is asked for its medium when it has nothing else to do.
+const LOOK_US: u64 = 1_500_000;
+/// So long a disk may take to start.
+const START_US: u64 = 20_000_000;
+/// More aren't believed: 2^48 blocks.
+const LARGEST: u64 = 1 << 48;
+
+/// For a person who wonders about a unit without a medium that can be used.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum State {
+    Starting,
+    Empty,
+    Ready,
+    Ejected,
+    /// Why it can't be used.
+    No(String),
+}
+
+#[derive(Default)]
+struct Shared {
+    /// Media that nobody has fetched yet.
+    found: RefCell<Vec<Rc<Disk>>>,
+    units: RefCell<Vec<State>>,
+    name: RefCell<String>,
+    over: Cell<bool>,
+    log: RefCell<Vec<String>>,
+}
+
+/// Poll it all the time: a turn does very little.
+pub struct Drive {
+    port: Rc<Port>,
+    shared: Rc<Shared>,
+    disks: Rc<RefCell<Vec<Option<Rc<Disk>>>>>,
+    eject: Rc<RefCell<Vec<usize>>>,
+    flow: Pin<Box<dyn Future<Output = ()>>>,
+}
+
+struct Unit {
+    lun: u8,
+    inquiry: Inquiry,
+    next_look: u64,
+    /// Since when it isn't ready.
+    since: Option<u64>,
+}
+
+struct Flow {
+    scsi: Scsi,
+    port: Rc<Port>,
+    shared: Rc<Shared>,
+    disks: Rc<RefCell<Vec<Option<Rc<Disk>>>>>,
+    eject: Rc<RefCell<Vec<usize>>>,
+}
+
+impl Default for Drive {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drive {
+    pub fn new() -> Self {
+        let (port, shared, disks, eject) = (Rc::new(Port::default()), Rc::new(Shared::default()), Rc::default(), Rc::default());
+        let flow = Flow { scsi: Scsi::new(port.clone()), port: port.clone(), shared: shared.clone(), disks: Rc::clone(&disks), eject: Rc::clone(&eject) };
+        let over = shared.clone();
+        let flow = async move {
+            let _ = flow.run().await;
+            over.over.set(true);
+        };
+        Self { port, shared, disks, eject, flow: Box::pin(flow) }
+    }
+
+    /// Goes on, and says what is to be done now. After a job comes its answer, before the next one.
+    pub fn poll(&mut self, now: u64) -> Option<Job> {
+        self.port.now.set(now);
+        if !self.shared.over.get() {
+            let _ = self.flow.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+            if self.shared.over.get() {
+                self.end();
+                return Some(Job::Restart);
+            }
+        }
+        self.port.job.borrow_mut().take()
+    }
+
+    pub fn answer(&mut self, answer: Answer) {
+        *self.port.answer.borrow_mut() = Some(answer);
+    }
+
+    /// A new medium, once for each.
+    pub fn take_found(&mut self) -> Option<Rc<Disk>> {
+        self.shared.found.borrow_mut().pop()
+    }
+
+    pub fn take_log(&mut self) -> Vec<String> {
+        core::mem::take(&mut *self.shared.log.borrow_mut())
+    }
+
+    /// The media in it, by their unit.
+    pub fn disks(&self) -> Vec<Option<Rc<Disk>>> {
+        self.disks.borrow().clone()
+    }
+
+    pub fn states(&self) -> Vec<State> {
+        self.shared.units.borrow().clone()
+    }
+
+    pub fn name(&self) -> String {
+        self.shared.name.borrow().clone()
+    }
+
+    /// Nothing more goes to this medium. What was to be written should be: see `Disk::is_stored`.
+    pub fn eject(&mut self, disk: &Rc<Disk>) {
+        if let Some(i) = self.disks.borrow().iter().position(|d| d.as_ref().is_some_and(|d| Rc::ptr_eq(d, disk))) {
+            self.eject.borrow_mut().push(i);
+        }
+    }
+
+    /// The device is gone.
+    pub fn end(&mut self) {
+        self.shared.over.set(true);
+        self.disks.borrow_mut().iter_mut().filter_map(Option::take).for_each(|d| d.die(Error::Gone));
+    }
+}
+
+impl Drop for Drive {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+/// The device has to begin anew.
+struct Over;
+
+fn survives<T>(result: Result<T, Fault>) -> Result<Result<T, Fault>, Over> {
+    if matches!(result, Err(Fault::Dead)) { Err(Over) } else { Ok(result) }
+}
+
+impl Flow {
+    fn say(&self, text: String) {
+        let log = &mut *self.shared.log.borrow_mut();
+        // A device that always has something new to say must not fill the memory.
+        if log.len() < 32 {
+            log.push(text);
+        }
+    }
+
+    fn state(&self, unit: usize, state: State) {
+        if let Some(s) = self.shared.units.borrow_mut().get_mut(unit)
+            && *s != state
+        {
+            self.log_state(unit, &state);
+            *s = state;
+        }
+    }
+
+    fn log_state(&self, unit: usize, state: &State) {
+        match state {
+            State::No(why) => self.say(format!("unit {unit}: {why}")),
+            state => self.say(format!("unit {unit}: {state:?}")),
+        }
+    }
+
+    fn state_of(&self, unit: usize) -> Option<State> {
+        self.shared.units.borrow().get(unit).cloned()
+    }
+
+    fn disk(&self, unit: usize) -> Option<Rc<Disk>> {
+        self.disks.borrow().get(unit).cloned().flatten()
+    }
+
+    fn lose(&self, unit: usize, why: Error, state: State) {
+        if let Some(disk) = self.disks.borrow_mut().get_mut(unit).and_then(Option::take) {
+            disk.die(why);
+        }
+        self.state(unit, state);
+    }
+
+    async fn run(mut self) -> Result<(), Over> {
+        let last = match self.port.ask(Job::Units).await {
+            Answer::Units(last) => last.unwrap_or(0).min(UNITS - 1),
+            _ => return Err(Over),
+        };
+        let mut units = Vec::new();
+        for lun in 0..=last {
+            let mut inquiry = None;
+            for _ in 0..5 {
+                match survives(self.scsi.inquiry(lun).await)? {
+                    Ok(found) => {
+                        inquiry = found;
+                        break;
+                    }
+                    Err(Fault::Refused(_)) => {}
+                    Err(_) => self.port.wait(100_000).await,
+                }
+            }
+            let Some(inquiry) = inquiry else {
+                self.say(format!("unit {lun} doesn't say what it is"));
+                continue;
+            };
+            let name = words(&inquiry.name);
+            if self.shared.name.borrow().is_empty() {
+                *self.shared.name.borrow_mut() = name.clone();
+            }
+            self.say(format!("unit {lun}: {name:?}, kind {:#x}{}", inquiry.kind, if inquiry.removable { ", removable" } else { "" }));
+            // Disks, and disks with fewer commands.
+            let usable = matches!(inquiry.kind, 0 | 0x0E);
+            self.shared.units.borrow_mut().push(if usable { State::Starting } else { State::No("not a disk".into()) });
+            self.disks.borrow_mut().push(None);
+            units.push(Unit { lun, inquiry, next_look: if usable { 0 } else { u64::MAX }, since: None });
+        }
+        let mut turn = 0;
+        loop {
+            for i in 0..units.len() {
+                // In turns, so that no unit waits for another one that always has something to do.
+                let unit = (turn + i) % units.len();
+                self.work(&mut units[unit], unit).await?;
+            }
+            turn = turn.wrapping_add(1);
+            pause().await;
+        }
+    }
+
+    async fn work(&mut self, unit: &mut Unit, i: usize) -> Result<(), Over> {
+        let now = self.port.now.get();
+        let eject = self.eject.borrow_mut().extract_if(.., |e| *e == i).count() > 0;
+        if eject && self.disk(i).is_some() {
+            let _ = survives(self.scsi.sync(unit.lun).await)?;
+            let _ = survives(self.scsi.stop(unit.lun).await)?;
+            self.lose(i, Error::Gone, State::Ejected);
+            unit.next_look = now + LOOK_US;
+            return Ok(());
+        }
+        let Some(disk) = self.disk(i) else {
+            if now >= unit.next_look {
+                unit.next_look = now + LOOK_US;
+                self.look(unit, i).await?;
+            }
+            return Ok(());
+        };
+        if let Some(order) = disk.next(now) {
+            unit.next_look = now + LOOK_US;
+            return self.order(unit, i, &disk, order).await;
+        }
+        if disk.why_dead().is_some() {
+            self.lose(i, Error::Gone, State::No("it doesn't store anything any more".into()));
+        } else if unit.inquiry.removable && now >= unit.next_look && disk.is_idle() {
+            unit.next_look = now + LOOK_US;
+            match survives(self.scsi.is_ready(unit.lun).await)? {
+                Ok(()) => {}
+                Err(Fault::Refused(sense)) => _ = self.look_out(i, sense),
+                Err(_) => self.doubt(),
+            }
+        }
+        Ok(())
+    }
+
+    /// Every unit has gone through the same reset.
+    fn doubt(&self) {
+        self.disks.borrow().iter().flatten().for_each(|d| d.doubt());
+    }
+
+    /// Whether what the device says means that the medium isn't the same any more.
+    fn look_out(&self, i: usize, sense: Sense) -> bool {
+        let gone = sense.is_empty() || sense.is_changed();
+        if gone {
+            self.lose(i, Error::Gone, State::Empty);
+        }
+        gone
+    }
+
+    async fn order(&mut self, unit: &Unit, i: usize, disk: &Disk, order: Order) -> Result<(), Over> {
+        let lun = unit.lun;
+        let (what, done) = match order {
+            Order::Read { at, count, data } => {
+                let (data, done) = self.scsi.blocks(lun, at, Data::In(data, count as usize * BLOCK)).await;
+                disk.has_read(at, count, data.into_buffer(), done.is_ok());
+                (format!("reading {count} blocks at {at}"), done)
+            }
+            Order::Write { at, count, data } => {
+                let (data, done) = self.scsi.blocks(lun, at, Data::Out(data, count as usize * BLOCK)).await;
+                disk.has_written(data.into_buffer(), done.is_ok());
+                (format!("writing {count} blocks at {at}"), done)
+            }
+            Order::Sync => {
+                let done = match self.scsi.sync(lun).await {
+                    // Many don't know it, as they have no cache.
+                    Err(Fault::Refused(Sense { key: Sense::ILLEGAL | 0, .. })) => Ok(()),
+                    done => done,
+                };
+                disk.has_stored(done.is_ok());
+                (String::from("storing"), done)
+            }
+        };
+        let Err(fault) = survives(done)? else { return Ok(()) };
+        self.doubt();
+        self.say(format!("unit {i}: {what}: {fault:x?}"));
+        if let Fault::Refused(sense) = fault {
+            if self.look_out(i, sense) {
+                return Ok(());
+            }
+            if sense.key == Sense::PROTECTED {
+                disk.die(Error::Protected);
+            }
+            if sense.is_passing() {
+                self.port.wait(100_000).await;
+            }
+        }
+        Ok(())
+    }
+
+    /// Looks for a medium in a unit that has none.
+    async fn look(&mut self, unit: &mut Unit, i: usize) -> Result<(), Over> {
+        let ejected = self.state_of(i) == Some(State::Ejected);
+        let now = self.port.now.get();
+        match survives(self.scsi.is_ready(unit.lun).await)? {
+            Err(Fault::Refused(sense)) if sense.is_empty() => {
+                self.state(i, State::Empty);
+                unit.since = None;
+                return Ok(());
+            }
+            // Whoever wants it again pulls it out first.
+            _ if ejected => return Ok(()),
+            Ok(()) => unit.since = None,
+            Err(_) => {
+                self.doubt();
+                // Others go on meanwhile.
+                if now < *unit.since.get_or_insert(now) + START_US {
+                    unit.next_look = now + 100_000;
+                } else {
+                    self.state(i, State::No("it doesn't get ready".into()));
+                }
+                return Ok(());
+            }
+        }
+        let capacity = match survives(self.scsi.capacity(unit.lun).await)? {
+            Ok(Some(c)) => c,
+            _ => {
+                self.state(i, State::No("it doesn't say how large it is".into()));
+                return Ok(());
+            }
+        };
+        let blocks = match capacity {
+            Capacity { block: 512, blocks: blocks @ 1..LARGEST } => blocks,
+            Capacity { block: 512, blocks } => {
+                self.state(i, State::No(format!("a size that can't be: {blocks} blocks")));
+                return Ok(());
+            }
+            Capacity { block, .. } => {
+                self.state(i, State::No(format!("sectors of {block} bytes can't be read, only of 512")));
+                return Ok(());
+            }
+        };
+        let Ok(protected) = survives(self.scsi.is_protected(unit.lun).await)? else { return Ok(()) };
+        let disk = Rc::new(Disk::new(About { name: words(&unit.inquiry.name), blocks, protected }));
+        self.say(format!("unit {i}: {} MB{}", blocks * BLOCK as u64 / 1_000_000, if protected { ", write protected" } else { "" }));
+        self.state(i, State::Ready);
+        if let Some(place) = self.disks.borrow_mut().get_mut(i) {
+            *place = Some(disk.clone());
+        }
+        self.shared.found.borrow_mut().push(disk);
+        Ok(())
+    }
+}

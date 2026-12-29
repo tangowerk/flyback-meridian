@@ -1,8 +1,8 @@
 #!/bin/sh
-# Builds target/luneo-beam.img, an SD card image: firmware, config.txt, the kernel and folders for games, music and pictures on one FAT32 partition.
+# Builds target/luneo-beam.img, an SD card image: firmware, config.txt, the kernel and the licenses and folders for games, music and pictures on one FAT32 partition.
 # HDMI=1 uses the HDMI port away from USB-C (default 0, next to it). START=576i50 or another mode: what the receiver
 # shows after power on (default 480p60 over HDMI; SCART from 240p60, 288p50, 480i60, 576i50).
-# Needs curl, mtools, dosfstools and sfdisk; no root.
+# Needs curl, python, mtools, dosfstools and sfdisk; no root.
 set -eu
 cd "$(dirname "$0")/.."
 version=1.20260915 # tag of github.com/raspberrypi/firmware, files checked against boot/firmware.sha256
@@ -32,8 +32,13 @@ done < boot/firmware.sha256
 rm -f "$image"
 truncate -s $((sectors * 512)) "$image"
 echo "start=$start, type=c, bootable" | sfdisk --quiet --label dos "$image"
+# The first start may give the files the whole card (crates/grow). Whoever writes this image to a card has nothing else on it.
+printf 'luneo-beam: fresh card, may grow' | dd of="$image" bs=1 seek=256 conv=notrunc status=none
 mkfs.fat -F 32 -s 1 -n LUNEO-BEAM --offset $start "$image" $(((sectors - start) / 2)) > /dev/null
 mcopy -i "$image@@$((start * 512))" "$firmware"/* $config "${LUNEO_BEAM_UPDATE_PUB:-boot/update.pub}" target/kernel8.img ::
 mcopy -s -i "$image@@$((start * 512))" boot/card/* ::
+scripts/licenses.py target/licenses.txt
+mcopy -i "$image@@$((start * 512))" LICENSE ::/gpl-3.0.txt
+mcopy -i "$image@@$((start * 512))" target/licenses.txt ::
 mdir -/ -b -i "$image@@$((start * 512))" ::
 ls -l "$image"

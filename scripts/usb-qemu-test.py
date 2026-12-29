@@ -1,0 +1,288 @@
+#!/usr/bin/env python3
+"""The kernel's USB driver (crates/kernel/src/xhci.rs, usb.rs) with everything above it up to the files, against the USB controller and the
+sticks, hubs and keyboards that QEMU has. QEMU's Raspberry Pi has no USB, so this is a small kernel of its own (crates/usb-check).
+
+Arguments: names of single tests, -v shows everything that is said. QEMU shows nothing of caches, cables and real speeds.
+"""
+import concurrent.futures
+import json
+import os
+import pathlib
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+TARGET = "aarch64-unknown-none"
+VERBOSE = "-v" in sys.argv
+
+
+def build():
+    flags = f"-C target-cpu=cortex-a72 --remap-path-prefix={pathlib.Path.home()}=/home/user"
+    subprocess.run(["cargo", "build", "--quiet", "--release", "--locked", "--manifest-path", ROOT / "crates/usb-check/Cargo.toml",
+                    "--target-dir", ROOT / "target", "--target", TARGET], check=True,
+                   env=os.environ | {"CARGO_TARGET_AARCH64_UNKNOWN_NONE_RUSTFLAGS": flags})
+    return ROOT / f"target/{TARGET}/release/luneo-beam-usb-check"
+
+
+def run(*command):
+    done = subprocess.run([str(c) for c in command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=os.environ | {"MTOOLS_SKIP_CHECK": "1"})
+    return done.returncode, done.stdout
+
+
+def content(seed, size):
+    """The same as `byte` in crates/usb-check."""
+    return bytes(((i * 167 + seed * 31) ^ (i >> 9)) & 0xFF for i in range(size))
+
+
+def hashed(data):
+    value = 0xCBF29CE484222325
+    for b in data:
+        value = (value ^ b) * 0x100000001B3 & (1 << 64) - 1
+    return f"{value:016x}"
+
+
+OLD = content(1, 3_000_001)
+OLD_SUM = hashed(OLD)
+
+
+class Rig:
+    all = []
+
+    def __init__(self, kernel, folder, controller, devices):
+        self.folder, self.log, self.new = folder, [], threading.Condition()
+        path = f"{folder}/qmp"
+        Rig.all.append(self)
+        self.qemu = subprocess.Popen(
+            ["qemu-system-aarch64", "-M", "virt,highmem=off", "-cpu", "cortex-a72", "-m", "512", "-display", "none", "-monitor", "none", "-serial", "stdio",
+             "-nic", "none", "-kernel", kernel, "-device", controller, "-qmp", f"unix:{path},server=on,wait=off", *devices, *os.environ.get("QEMU_MORE", "").split()],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        threading.Thread(target=self.read, daemon=True).start()
+        self.monitor = socket.socket(socket.AF_UNIX)
+        for _ in range(100):
+            try:
+                self.monitor.connect(path)
+                break
+            except OSError:
+                time.sleep(0.05)
+        self.answers = self.monitor.makefile()
+        self.answers.readline()
+        self.qmp("qmp_capabilities")
+        self.expect("ready")
+
+    def read(self):
+        for line in self.qemu.stdout:
+            line = line.decode(errors="replace").rstrip()
+            if VERBOSE:
+                print("   ", line)
+            with self.new:
+                self.log.append(line)
+                self.new.notify()
+
+    def qmp(self, command, **arguments):
+        self.monitor.sendall(json.dumps({"execute": command, "arguments": arguments}).encode() + b"\n")
+        while "return" not in (answer := json.loads(self.answers.readline())):
+            assert "error" not in answer, answer
+        return answer["return"]
+
+    def expect(self, pattern, seconds=30, since=0):
+        end = time.monotonic() + seconds
+        with self.new:
+            while True:
+                for i, line in enumerate(self.log[since:]):
+                    if found := re.search(pattern, line):
+                        self.at = since + i + 1
+                        return found
+                left = end - time.monotonic()
+                if left <= 0 or not self.new.wait(left) and time.monotonic() >= end:
+                    raise AssertionError(f"no {pattern!r} in\n" + "\n".join(self.log[-60:]))
+
+    def say(self, *words):
+        since = len(self.log)
+        self.qemu.stdin.write(("|".join(map(str, words)) + "\n").encode())
+        self.qemu.stdin.flush()
+        return lambda seconds=60: self.expect(re.escape("= " + "|".join(map(str, words))) + r" -> (Ok|Err)\(\"(.*)\"\)", seconds, since).groups()
+
+    def ask(self, *words):
+        return self.say(*words)()
+
+    def plug(self, name, image, port=None, kind="usb-storage", **more):
+        # A drive once added stays when its device goes.
+        node = f"{name}-{len(self.log)}"
+        self.qmp("blockdev-add", driver="raw", **{"node-name": node}, file={"driver": "file", "filename": str(image)})
+        self.qmp("device_add", driver=kind, id=name, drive=node, **({"port": port} if port else {}), **more)
+        return node
+
+    def pull(self, name):
+        self.qmp("device_del", id=name)
+
+    def end(self):
+        assert self.qemu.poll() is None, "it ended by itself:\n" + "\n".join(self.log[-40:])
+        self.qemu.kill()
+        self.qemu.wait()
+        bad = [line for line in self.log if "panicked" in line or "attempt" in line]
+        assert not bad, bad
+
+
+def stick(folder, name, label, fat=32, megabytes=64):
+    path = f"{folder}/{name}.img"
+    with open(path, "wb") as f:
+        f.truncate(megabytes << 20)
+    code, out = run("mkfs.fat", "-F", fat, "-s", 1 if fat == 32 else 4, "-n", label, path)
+    assert code == 0, out
+    with open(f"{folder}/old", "wb") as f:
+        f.write(OLD)
+    code, out = run("mcopy", "-i", path, f"{folder}/old", "::/old.bin")
+    assert code == 0, out
+    return path
+
+
+def holds(image, name, data):
+    code, out = run("mtype", "-i", image, f"::/{name}")
+    assert code == 0 and out == data, f"{name}: {code}, {len(out)} bytes"
+    code, out = run("fsck.fat", "-n", image)
+    assert code == 0, out.decode()
+
+
+def everything(rig, image, name, speed):
+    """Reads, writes, ejects, and looks at the image from outside."""
+    assert speed in rig.ask("plugged")[1]
+    assert rig.ask("ls", name, "/")[1] == "old.bin"
+    ok, said = rig.ask("sum", name, "/old.bin")
+    assert ok == "Ok" and said.startswith(OLD_SUM), said
+    ok, wrote = rig.ask("write", name, "/new file.bin", 2_000_003, 7)
+    assert ok == "Ok", wrote
+    assert rig.ask("eject", name) == ("Ok", name)
+    holds(image, "new file.bin", content(7, 2_000_003))
+    return f"read {said.split(', ')[-1]}, wrote {wrote.split(', ')[-1]}"
+
+
+def superspeed(kernel, folder):
+    rig = Rig(kernel, folder, "qemu-xhci,p2=4,p3=4", [])
+    image = stick(folder, "a", "BLUE")
+    rig.plug("a", image)
+    rig.expect("notice: /usb/BLUE is there")
+    said = everything(rig, image, "BLUE", "5 Gbit/s")
+    rig.end()
+    return said
+
+
+def high(kernel, folder):
+    rig = Rig(kernel, folder, "qemu-xhci,p2=8,p3=1", [])
+    image = stick(folder, "a", "BLACK")
+    rig.plug("a", image, port="4")
+    rig.expect("notice: /usb/BLACK is there")
+    said = everything(rig, image, "BLACK", "480 Mbit/s")
+    rig.end()
+    return said
+
+
+def hub(kernel, folder):
+    """A slow stick and a keyboard behind a hub: the keyboard is heard while the stick is busy."""
+    rig = Rig(kernel, folder, "qemu-xhci,p2=4,p3=4", ["-device", "usb-hub,port=1", "-device", "usb-kbd,port=1.1"])
+    rig.expect("keys from: Some", 20)
+    image = stick(folder, "a", "SLOW", 16, 32)
+    rig.plug("a", image, port="1.2")
+    rig.expect("notice: /usb/SLOW is there")
+    read = rig.say("sum", "SLOW", "/old.bin")
+    before = len(rig.log)
+    for key in "abc":
+        rig.qmp("send-key", keys=[{"type": "qcode", "data": key}])
+        rig.expect(rf"key: .*{key.upper()}|key: Char\('{key}'\) true|key: .* true", 5, before)
+        before = rig.at
+    assert read()[1].startswith(OLD_SUM)
+    said = everything(rig, image, "SLOW", "12 Mbit/s")
+    rig.end()
+    return said
+
+
+def several(kernel, folder):
+    """Four sticks at once, two with the same name, all busy, and one that isn't FAT."""
+    rig = Rig(kernel, folder, "qemu-xhci,p2=8,p3=8", [])
+    images = [stick(folder, n, label) for n, label in [("a", "ONE"), ("b", "TWO"), ("c", "ONE")]]
+    other = f"{folder}/x.img"
+    with open(other, "wb") as f:
+        f.truncate(1 << 20)
+        f.seek(3)
+        f.write(b"EXFAT   ")
+    for i, image in enumerate([*images, other]):
+        rig.plug(f"s{i}", image)
+        rig.expect("notice: .*", since=rig.at)
+    names = ["ONE", "TWO", "ONE 2"]
+    infos = rig.ask("infos")[1].split(";")
+    assert [i.split("|")[0] for i in infos] == [*names, ""] and infos[3].endswith("exFAT: can't be read yet"), infos
+    jobs = [rig.say("sum", n, "/old.bin") for n in names] + [rig.say("write", n, "/new.bin", 1_000_000 + i, i) for i, n in enumerate(names)]
+    for i, job in enumerate(jobs):
+        ok, said = job()
+        assert ok == "Ok" and (i > 2 or said.startswith(OLD_SUM)), said
+    for i, (n, image) in enumerate(zip(names, images)):
+        assert rig.ask("eject", n) == ("Ok", n)
+        holds(image, "new.bin", content(i, 1_000_000 + i))
+    rig.end()
+
+
+def pulled(kernel, folder):
+    """Pulled out while it is read and written, again and again. The other one doesn't notice, and nothing goes to the wrong one."""
+    rig = Rig(kernel, folder, "qemu-xhci,p2=8,p3=8", [])
+    a, b = stick(folder, "a", "GONE"), stick(folder, "b", "STAYS")
+    rig.plug("b", b)
+    rig.expect("notice: /usb/STAYS is there")
+    for i in range(6):
+        node = rig.plug("a", a)
+        rig.expect("notice: /usb/GONE is there", since=rig.at)
+        jobs = [rig.say("write", "GONE", f"/{i}.bin", 40_000_000, i), rig.say("sum", "STAYS", "/old.bin")]
+        time.sleep(0.05 * i)
+        since = len(rig.log)
+        rig.pull("a")
+        ok, said = jobs[0]()
+        assert ok == "Err" and ("Gone" in said or "no such volume" in said), said
+        assert jobs[1]()[1].startswith(OLD_SUM)
+        rig.expect("usb: slot .* gone", since=since)
+        for _ in range(50):
+            try:
+                rig.qmp("blockdev-del", **{"node-name": node})
+                break
+            except AssertionError:
+                time.sleep(0.1)
+    # Whatever was lost, the rest is whole.
+    code, out = run("mtype", "-i", a, "::/old.bin")
+    assert out == OLD
+    code, out = run("fsck.fat", "-n", b)
+    assert code == 0, out.decode()
+    rig.end()
+
+
+TESTS = [superspeed, high, hub, several, pulled]
+
+
+def main():
+    names = [a for a in sys.argv[1:] if a != "-v"]
+    wanted = [t for t in TESTS if not names or t.__name__ in names]
+    kernel = build()
+
+    def one(test):
+        with tempfile.TemporaryDirectory(prefix="usb-", dir=os.environ.get("TMPDIR")) as folder:
+            start = time.monotonic()
+            try:
+                said = test(kernel, folder)
+                print(f"ok     {test.__name__} ({time.monotonic() - start:.0f} s){', ' + said if said else ''}", flush=True)
+                return True
+            except Exception as e:  # noqa: BLE001
+                print(f"FAILED {test.__name__}: {type(e).__name__} {e}", flush=True)
+                return False
+            finally:
+                for rig in Rig.all:
+                    if rig.folder == folder:
+                        rig.qemu.kill()
+
+    with concurrent.futures.ThreadPoolExecutor(1 if VERBOSE else 3) as pool:
+        results = list(pool.map(one, wanted))
+    sys.exit(0 if all(results) else 1)
+
+
+if __name__ == "__main__":
+    main()

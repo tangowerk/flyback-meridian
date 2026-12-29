@@ -25,7 +25,7 @@ At the end it says how many pictures were dropped, whether the sound had gaps, a
 What is dropped if the network or the PC is too slow are pictures, never sound.
 
 While somebody records, `ssh` in the shell and the status page of the menu say who, and the log tells what it costs. The picture itself has no sign, since it would be in the video. The sign for control from afar is left out
-of the video, too (not in QEMU).
+of the video, too (not in QEMU), and so is the device's address in its self test: both would tell everybody names from your network.
 
 ## Scripts
 

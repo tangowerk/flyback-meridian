@@ -2,7 +2,7 @@
 
 use embedded_sdmmc::{Block, BlockCount, BlockDevice, BlockIdx};
 use luneo_beam_files::{Answer, Error, Files, Found};
-use luneo_beam_home::{Fault, Kind, Zone};
+use luneo_beam_home::{Fault, Kind, Room, Zone};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -26,9 +26,17 @@ struct Card {
     stores: Rc<std::cell::Cell<u32>>,
     /// How often somebody asked for something before a block was stored.
     hurried: Rc<std::cell::Cell<u32>>,
+    /// How many blocks it takes and gives at once.
+    most: Rc<Cell<usize>>,
+    /// Commands for reading and for writing.
+    commands: Rc<Cell<(u32, u32)>>,
 }
 
 impl Card {
+    fn new(file: Rc<File>, most: usize) -> Self {
+        Self { file, writes: Rc::default(), touched: Rc::default(), stores: Rc::default(), hurried: Rc::default(), most: Rc::new(Cell::new(most)), commands: Rc::default() }
+    }
+
     fn hurry(&self) {
         if self.stores.replace(0) > 0 {
             self.hurried.set(self.hurried.get() + 1);
@@ -39,23 +47,26 @@ impl Card {
 impl BlockDevice for Card {
     type Error = std::io::Error;
     fn read(&self, blocks: &mut [Block], start: BlockIdx) -> Result<(), std::io::Error> {
-        assert_eq!(blocks.len(), 1);
+        assert!((1..=self.most.get()).contains(&blocks.len()));
         self.hurry();
-        *self.touched.borrow_mut() += 1;
+        *self.touched.borrow_mut() += blocks.len() as u32;
+        self.commands.update(|(r, w)| (r + 1, w));
         let Some(at) = start.0.checked_sub(START) else {
+            assert_eq!(blocks.len(), 1);
             blocks[0].contents = [0; 512];
             blocks[0].contents[454..458].copy_from_slice(&START.to_le_bytes());
             blocks[0].contents[458..462].copy_from_slice(&((self.file.metadata()?.len() / 512) as u32).to_le_bytes());
             blocks[0].contents[510..].copy_from_slice(&[0x55, 0xAA]);
             return Ok(());
         };
-        self.file.read_exact_at(&mut blocks[0].contents, at as u64 * 512)
+        blocks.iter_mut().zip(at..).try_for_each(|(b, at)| self.file.read_exact_at(&mut b.contents, at as u64 * 512))
     }
     fn write(&self, blocks: &[Block], start: BlockIdx) -> Result<(), std::io::Error> {
         assert_eq!(blocks.len(), 1);
         self.hurry();
         assert!(start.0 > START);
         *self.touched.borrow_mut() += 1;
+        self.commands.update(|(r, w)| (r, w + 1));
         self.writes.borrow_mut().push((start.0, blocks[0].contents));
         self.file.write_all_at(&blocks[0].contents, (start.0 - START) as u64 * 512)
     }
@@ -70,6 +81,24 @@ impl luneo_beam_files::Device for Card {
         self.write(std::slice::from_ref(block), at)?;
         self.stores.set(3);
         Ok(())
+    }
+    fn begin_many(&self, data: &Rc<[u8]>, from: usize, count: usize, at: BlockIdx) -> Result<(), std::io::Error> {
+        assert!((2..=self.most.get()).contains(&count));
+        let (reads, writes) = self.commands.get();
+        for (data, at) in data[from..][..count * 512].chunks(512).zip(at.0..) {
+            let mut block = Block::new();
+            block.contents.copy_from_slice(data);
+            self.write(std::slice::from_ref(&block), BlockIdx(at))?;
+        }
+        self.commands.set((reads, writes + 1));
+        self.stores.set(3);
+        Ok(())
+    }
+    fn reads(&self) -> usize {
+        self.most.get()
+    }
+    fn writes(&self) -> usize {
+        self.most.get()
     }
     fn stored(&self) -> Result<bool, std::io::Error> {
         self.stores.set(self.stores.get().saturating_sub(1));
@@ -124,7 +153,7 @@ impl Image {
         file.set_len(blocks as u64 * 512).unwrap();
         let (ok, text) = run(Command::new("mkfs.fat").args(["-F", &kinds.fat.to_string(), "-s", &kinds.per_cluster.to_string(), "-n", "LABEL"]).arg(&path));
         assert!(ok, "{text}");
-        Self { path, card: Card { file: Rc::new(file), writes: Rc::default(), touched: Rc::default(), stores: Rc::default(), hurried: Rc::default() }, kinds, crowded: Cell::new(false) }
+        Self { path, card: Card::new(Rc::new(file), 1), kinds, crowded: Cell::new(false) }
     }
 
     /// Another one with the same contents.
@@ -133,7 +162,7 @@ impl Image {
         let (ok, text) = run(Command::new("cp").args(["--sparse=always", "--reflink=auto"]).args([&self.path, &path]));
         assert!(ok, "{text}");
         let file = File::options().read(true).write(true).open(&path).unwrap();
-        Self { path, card: Card { file: Rc::new(file), writes: Rc::default(), touched: Rc::default(), stores: Rc::default(), hurried: Rc::default() }, kinds: self.kinds, crowded: self.crowded.clone() }
+        Self { path, card: Card::new(Rc::new(file), self.card.most.get()), kinds: self.kinds, crowded: self.crowded.clone() }
     }
 
     /// Leaves only one of so many clusters, here and there.
@@ -180,7 +209,7 @@ fn wait<T>(card: &Card, mut ask: impl FnMut() -> Answer<T, std::io::Error>) -> O
     loop {
         *card.touched.borrow_mut() = 0;
         let answer = ask();
-        assert!(*card.touched.borrow() <= 1);
+        assert!(*card.touched.borrow() <= card.most.get() as u32);
         match answer {
             Poll::Pending => {}
             Poll::Ready(Ok(done)) => return Ok(done),
@@ -511,8 +540,9 @@ fn something(random: &mut Random, tree: &Tree, cluster: usize) -> Option<Action>
 }
 
 /// Hundreds of things in a row, each cut after every block.
-fn many(name: &str, kinds: Kinds, seed: u32, count: usize, fsck: bool, crowd: Option<u32>) {
-    let image = Image::new(name, kinds);
+fn many(name: &str, kinds: Kinds, most: usize, seed: u32, count: usize, fsck: bool, crowd: Option<u32>) {
+    let image = Image::new(&format!("{name}-{most}"), kinds);
+    image.card.most.set(most);
     if let Some(one_of) = crowd {
         image.crowd(one_of);
     }
@@ -556,7 +586,8 @@ fn many(name: &str, kinds: Kinds, seed: u32, count: usize, fsck: bool, crowd: Op
 fn the_power_may_go_after_every_block() {
     std::thread::scope(|s| {
         for (i, kinds) in KINDS.into_iter().enumerate() {
-            s.spawn(move || many("many", kinds, 1000 + i as u32, 150, false, None));
+            s.spawn(move || many("many", kinds, 1, 1000 + i as u32, 150, false, None));
+            s.spawn(move || many("many", kinds, 16, 2000 + i as u32, 150, false, None));
         }
     });
 }
@@ -565,7 +596,7 @@ fn the_power_may_go_after_every_block() {
 fn fsck_finds_nothing_but_lost_clusters() {
     std::thread::scope(|s| {
         for (i, kinds) in KINDS.into_iter().enumerate() {
-            s.spawn(move || many("fsck", kinds, 77 + i as u32, 25, true, None));
+            s.spawn(move || many("fsck", kinds, 1 + i % 2 * 7, 77 + i as u32, 25, true, None));
         }
     });
 }
@@ -574,7 +605,7 @@ fn fsck_finds_nothing_but_lost_clusters() {
 fn on_a_card_that_is_nearly_full_and_in_pieces() {
     std::thread::scope(|s| {
         for (i, (kinds, one_of)) in KINDS.into_iter().zip([1000, 1500, 2500, 60, 100, 200]).enumerate() {
-            s.spawn(move || many("crowded", kinds, 5 + i as u32, 150, false, Some(one_of)));
+            s.spawn(move || many("crowded", kinds, 1 + (i + 1) % 2 * 7, 5 + i as u32, 150, false, Some(one_of)));
         }
     });
 }
@@ -738,11 +769,12 @@ fn the_free_room_is_what_fsck_counts() {
         let image = Image::new("room", kinds);
         let mut files = image.files();
         let size = kinds.per_cluster as u64 * 512;
-        let (before, all) = wait(&image.card, || files.room()).unwrap();
+        let Room { free: before, all, about } = wait(&image.card, || files.room()).unwrap();
+        assert!(!about);
         assert!(all - before <= size && all / size >= kinds.clusters as u64 * 99 / 100);
         wait(&image.card, || files.write("/x", 0, &vec![1; 100_000])).unwrap();
         let used = 100_000u64.div_ceil(size) * size;
-        assert_eq!(wait(&image.card, || files.room()), Ok((before - used, all)));
+        assert_eq!(wait(&image.card, || files.room()), Ok(Room { free: before - used, all, about }));
         assert_eq!(files.is_untidy(), kinds.fat == 32);
         wait(&image.card, || files.tidy()).unwrap();
         assert!(!files.is_untidy());
@@ -752,8 +784,26 @@ fn the_free_room_is_what_fsck_counts() {
         wait(&image.card, || files.remove("/x")).unwrap();
         wait(&image.card, || files.tidy()).unwrap();
         assert_eq!(image.fsck(), Vec::<String>::new());
-        assert_eq!(wait(&image.card, || files.room()), Ok((before, all)));
+        assert_eq!(wait(&image.card, || files.room()), Ok(Room { free: before, all, about }));
     }
+}
+
+/// A state is written while the note is on its way: what it says is old then, and nobody would write another one.
+#[test]
+fn a_reservation_makes_the_note_old() {
+    let image = Image::new("note", *KINDS.iter().find(|k| k.fat == 32).unwrap());
+    let (card, mut files) = (&image.card, image.files());
+    wait(card, || files.room()).unwrap();
+    wait(card, || files.write("/x", 0, &[1; 100_000])).unwrap();
+    assert!(files.tidy().is_pending());
+    while files.is_changing() {
+        files.go_on();
+    }
+    wait(card, || files.reserve("/y", 100_000)).unwrap();
+    assert!(files.is_untidy());
+    wait(card, || files.tidy()).unwrap();
+    assert!(!files.is_untidy());
+    assert_eq!(image.fsck(), Vec::<String>::new());
 }
 
 #[test]
@@ -919,7 +969,7 @@ fn a_damaged_card_is_no_reason_to_panic() {
                 before.entry(at).or_insert(old[0]);
                 image.card.file.write_all_at(&[random.below(256) as u8], at).unwrap();
             }
-            let card = Card { file: image.card.file.clone(), writes: Rc::default(), touched: Rc::default(), stores: Rc::default(), hurried: Rc::default() };
+            let card = Card::new(image.card.file.clone(), 1 + round % 2 * 7);
             let mut files = Files::new(card.clone());
             let _ = wait(&card, || files.room());
             for _ in 0..6 {
@@ -1033,4 +1083,127 @@ fn a_file_gets_room() {
         }
         assert_eq!(wait(card, || f.reserve("/SAVES", 1)), Err(Fault::IsAFolder));
     }
+}
+
+/// Formatted without writing all of its table, as mkfs.fat would.
+fn large(name: &str, blocks: u32, per_cluster: u32) -> Image {
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{per_cluster}.img"));
+    let _ = std::fs::remove_file(&path);
+    let file = File::options().read(true).write(true).create_new(true).open(&path).unwrap();
+    file.set_len(blocks as u64 * 512).unwrap();
+    let table_len = ((blocks - 32 + 2 * per_cluster) as u64).div_ceil(128 * per_cluster as u64 + 2) as u32;
+    let clusters = (blocks - 32 - 2 * table_len) / per_cluster;
+    let mut first = [0; 512];
+    first[..13].copy_from_slice(b"\xEB\x58\x90mkfs.fat\x00\x02");
+    (first[13], first[14], first[16], first[21], first[44], first[48], first[50], first[66]) = (per_cluster as u8, 32, 2, 0xF8, 2, 1, 6, 0x29);
+    first[32..36].copy_from_slice(&blocks.to_le_bytes());
+    first[36..40].copy_from_slice(&table_len.to_le_bytes());
+    first[71..90].copy_from_slice(b"NO NAME    FAT32   ");
+    first[510..].copy_from_slice(&[0x55, 0xAA]);
+    let mut info = [0; 512];
+    info[..4].copy_from_slice(b"RRaA");
+    info[484..488].copy_from_slice(b"rrAa");
+    info[488..492].copy_from_slice(&(clusters - 1).to_le_bytes());
+    info[492..496].copy_from_slice(&3u32.to_le_bytes());
+    info[510..].copy_from_slice(&[0x55, 0xAA]);
+    for (at, data) in [(0, first), (1, info), (6, first), (7, info)] {
+        file.write_all_at(&data, at * 512).unwrap();
+    }
+    for table in [32, 32 + table_len] {
+        file.write_all_at(&[0xF8, 0xFF, 0xFF, 0x0F, 0xFF, 0xFF, 0xFF, 0x0F, 0xFF, 0xFF, 0xFF, 0x0F], table as u64 * 512).unwrap();
+    }
+    Image { path, card: Card::new(Rc::new(file), 16), kinds: Kinds { fat: 32, per_cluster, clusters }, crowded: Cell::new(false) }
+}
+
+/// A piece of what a file has at this place: every block another one.
+fn pattern(from: u64, len: usize) -> Vec<u8> {
+    assert!(from.is_multiple_of(4) && len.is_multiple_of(4));
+    (from / 4..).take(len / 4).flat_map(|i| (i as u32).to_le_bytes()).collect()
+}
+
+/// 32 GB to nearly 2 TB. Nothing that a person or a game waits for looks at the whole table.
+fn on_a_large_card(name: &str, blocks: u32, per_cluster: u32) {
+    let image = large(name, blocks, per_cluster);
+    let (card, f, each) = (&image.card, &mut image.files(), per_cluster as u64 * 512);
+    let commands = |card: &Card| { let (r, w) = card.commands.take(); r + w };
+    let all = image.kinds.clusters as u64 * each;
+    assert_eq!(wait(card, || f.room_noted()), Ok(Room { free: all - each, all, about: true }));
+    assert!(commands(card) < 5);
+    // Files at the very end of the card, where the numbers of the blocks are largest: whoever counts them wrong writes somewhere else.
+    let last = image.kinds.clusters + 1;
+    card.file.write_all_at(&(last - (5 << 20) / each as u32 - 740).to_le_bytes(), 512 + 492).unwrap();
+    *f = image.files();
+    let data = pattern(0, 5 << 20);
+    wait(card, || f.write("/large.bin", 0, &data)).unwrap();
+    assert!(card.writes.borrow().iter().any(|(b, _)| *b > START + blocks - 3000 * per_cluster));
+    let count = commands(card);
+    assert!(count < 5 * 128 + 60, "{count} commands for 5 MB");
+    // Over the end, and on from the beginning of the card.
+    let runs = wait(card, || f.reserve("/room.bin", 100 << 20)).unwrap();
+    assert!(runs.iter().any(|r| r.0 > START + blocks - 3000 * per_cluster) && runs.iter().any(|r| r.0 < START + blocks / 2), "{runs:?}");
+    assert!(runs.len() <= 3 && commands(card) < 700);
+    let mut got = vec![0; 1 << 20];
+    assert_eq!(wait(card, || f.read("/large.bin", 3 << 20, &mut got)), Ok(got.len()));
+    assert!(got == data[3 << 20..][..1 << 20]);
+    let count = commands(card);
+    assert!(count <= 128 + 20, "{count} commands for reading 1 MB");
+    // One cluster more would be a whole file, too, but fsck.fat counts its bytes with 32 bits.
+    let most = (1 << 32) - each - 2;
+    if all > 5 << 30 {
+        let runs = wait(card, || f.reserve("/huge.bin", most)).unwrap();
+        assert!(runs.iter().map(|r| r.1 as u64 * 512).sum::<u64>() >= most && runs.len() <= 3);
+        for from in [0, 1 << 31, (1 << 32) - (1 << 18)] {
+            wait(card, || f.patch("/huge.bin", from, &pattern(from, 65_536))).unwrap();
+            let mut got = vec![0; 65_536];
+            assert_eq!(wait(card, || f.read("/huge.bin", from, &mut got)), Ok(got.len()));
+            assert!(got == pattern(from, 65_536));
+        }
+        let mut end = [0; 100];
+        assert_eq!(wait(card, || f.read("/huge.bin", most - 10, &mut end)), Ok(10));
+        }
+    wait(card, || f.make_folder("/New folder")).unwrap();
+    // Counting goes on where it was, whatever comes in between, and knows what has changed since.
+    let mut steps = 0;
+    while f.room().is_pending() {
+        steps += 1;
+        if steps % 100 == 0 && steps < 1000 {
+            let (path, data) = (format!("/{steps}.txt"), vec![1; steps]);
+            wait(card, || f.write(&path, 0, &data)).unwrap();
+        } else if steps == 1050 {
+            wait(card, || f.remove("/300.txt")).unwrap();
+        }
+    }
+    let table = image.kinds.clusters as usize / 128;
+    assert!(steps < table / 16 + 100, "{steps} steps for {table} blocks");
+    wait(card, || f.tidy()).unwrap();
+    let mut files = image.files();
+    let counted = wait(card, || files.room()).unwrap();
+    assert_eq!(wait(card, || f.room()).unwrap(), counted);
+    wait(card, || f.remove("/room.bin")).unwrap();
+    // fsck.fat needs a moment for the largest ones, too.
+    wait(card, || f.tidy()).unwrap();
+    assert_eq!(image.fsck(), Vec::<String>::new());
+    assert!(image.mtools("mdir", &["-b", "::"]).contains("large.bin"));
+    // There is no room for this, and nobody looks for it in the whole table.
+    commands(card);
+    if all < 100 << 30 {
+        assert_eq!(wait(card, || f.write("/none", 0, &[])), Ok(()));
+        let mut n = 0;
+        while wait(card, || f.reserve(&format!("/full{n}"), most)).is_ok() {
+            n += 1;
+        }
+        assert!(n + 2 >= all >> 32);
+        wait(card, || f.remove("/none")).unwrap();
+    }
+}
+
+#[test]
+fn large_cards() {
+    std::thread::scope(|s| {
+        s.spawn(|| on_a_large_card("large-4", 4 << 21, 8));
+        s.spawn(|| on_a_large_card("large-32", 32 << 21, 64));
+        s.spawn(|| on_a_large_card("large-64", 64 << 21, 64));
+        s.spawn(|| on_a_large_card("large-256", 256 << 21, 64));
+        s.spawn(|| on_a_large_card("large-2000", u32::MAX - 100_000, 64));
+    });
 }

@@ -56,11 +56,15 @@ impl Sweep {
             println!("{name}: its hard disk is gone, {}", done.map_or_else(|why| why.to_string(), |_| "removed".to_string()));
         } else if let Some((number, note)) = &self.image {
             let Some((stored, image)) = read(note) else { return self.next() };
+            // One on a stick may only not be plugged in.
+            if crate::sticks::split(image).is_some() {
+                return self.next();
+            }
             let (folder, name) = image.rsplit_once('/').unwrap_or_default();
             let Ok(list) = ready!(shelf.tree(User::Guest, |t| t.list(if folder.is_empty() { "/" } else { folder }))) else { return self.next() };
             let library = shelf.library();
             let listed = library.state() != State::Ready || (0..library.len()).filter_map(|i| library.get(i)).any(|g| library.disks(g.id).any(|d| d.stored == stored));
-            if !listed && !list.iter().any(|f| f.entry.name.eq_ignore_ascii_case(name) && whose(f) == *number) {
+            if !listed && !list.iter().any(|f| f.entry.name.eq_ignore_ascii_case(name) && whose(f, 0) == *number) {
                 self.gone = true;
                 return Poll::Pending;
             }

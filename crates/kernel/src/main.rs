@@ -17,6 +17,7 @@ mod fb;
 mod front;
 mod gic;
 mod global;
+mod grow;
 mod heap;
 mod home;
 mod led;
@@ -40,10 +41,13 @@ mod scart;
 mod sd;
 mod ssh;
 mod status;
+mod sticks;
 mod sweep;
 mod time;
 mod uart;
 mod usb;
+#[cfg(feature = "usb-sim")]
+mod usb_sim;
 mod v3d;
 mod world;
 mod xhci;
@@ -76,6 +80,7 @@ extern "C" fn main(tree: usize) -> ! {
     println!("started from {:?}, bootloader {}", start.origin, start.bootloader.unwrap_or(0));
     // From here on every way to hang or crash ends with a restart, on trial with the old kernel.
     restart::watchdog();
+    restart::forget_partition();
     board();
     full_speed();
     heap::init(memory());
@@ -109,6 +114,7 @@ extern "C" fn main(tree: usize) -> ! {
         // Better the wrong output than none.
         Err(e) => println!("no start mode from the card: {e:?}"),
     }
+    grow::start(&mut display, &start);
     println!("all set up {} ms after the reset", time::since_reset() / 1000);
     println!("ready");
 

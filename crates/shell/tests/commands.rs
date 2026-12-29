@@ -2,7 +2,7 @@
 mod common;
 
 use common::{Desk, Fake, flat};
-use luneo_beam_home::{Choice, Disks, Kind, Part, World};
+use luneo_beam_home::{Choice, Disks, Growth, Kind, Part, Setting, World};
 use luneo_beam_shell::Button;
 
 fn desk() -> Desk {
@@ -43,6 +43,8 @@ fn folders() {
     assert_eq!(d.run("mkdir c64"), "/games/c64: exists already");
     d.world.room = 1 << 30;
     assert_eq!(d.run("df"), "1.0G free of 30G");
+    (d.world.room, d.world.room_is_noted) = (1 << 30, true);
+    assert_eq!(d.run("df"), "about 1.0G free of 30G");
 }
 
 #[test]
@@ -239,6 +241,26 @@ fn moves() {
     d.world.freeze();
     d.run("mv /c64/disk/scores.seq .");
     assert!(d.world.has("/home/scores.seq") && !d.world.has("/c64/disk/scores.seq"));
+}
+
+#[test]
+fn grows() {
+    let mut d = desk();
+    assert_eq!(d.run("grow"), "grow: the partition has the whole card already");
+    d.world.growth = Some(Growth { now: 63 << 20, then: 59 << 30, fixed: 32 << 20, last: None });
+    d.world.room = (30 << 30) - 6_000_000;
+    let question = d.run("grow");
+    assert!(question.starts_with("The files have 63M now, and would have 59G. They are copied") && question.contains("about 30 seconds.") && question.ends_with("\n<Not now> <Restart and do it>"), "{question}");
+    // Whoever only presses OK hasn't read it.
+    d.push(Button::Ok);
+    assert!(!d.world.grows);
+    d.world.growth.as_mut().unwrap().last = Some("the card gives back something else than was written".into());
+    d.world.room = 0;
+    let question = d.run("grow");
+    assert!(question.starts_with("Last time it came to nothing: the card gives back something else than was written. The files") && question.contains(" minutes."), "{question}");
+    d.push(Button::Right);
+    d.push(Button::Ok);
+    assert!(d.world.grows && d.last().ends_with("It restarts"), "{}", d.last());
 }
 
 #[test]
@@ -603,6 +625,14 @@ fn a_stranger_is_helped() {
     assert!(d.world.guest.is_some());
 }
 
+#[test]
+fn whose_work_it_is() {
+    let said = desk().run("about");
+    for words in ["General Public License, version 3", "no warranty", "github.com/tangowerk/luneo-beam", "/licenses.txt"] {
+        assert!(said.replace('\n', " ").contains(words), "{words}: {said}");
+    }
+}
+
 /// Not while a game has the screen.
 #[test]
 fn start_screen() {
@@ -746,11 +776,76 @@ fn a_game_has_settings_of_its_own() {
     assert!(d.run("option").contains("nothing is running") && d.run("reset").contains("nothing is running"));
     let mut d = guest();
     assert!(d.run("option").contains("nothing to set"));
-    d.world.options = vec![Choice { name: "chips", values: &["ocs", "ecs"], now: 0 }, Choice { name: "memory", values: &["512k", "1m", "2m"], now: 1 }];
+    d.world.options = vec![Choice { name: "chips", values: &["ocs", "ecs"], now: 0, at_once: false, means: None }, Choice { name: "memory", values: &["512k", "1m", "2m"], now: 1, at_once: true, means: None }];
     assert_eq!(d.run("option"), "chips ocs (ecs)\nmemory 1m (512k, 2m)");
     assert_eq!(d.run("option CHIPS ecs"), "chips ecs from the next reset on");
     assert_eq!(d.run("option chips"), "chips ecs (ocs)");
+    assert_eq!(d.run("option memory 2m"), "memory 2m from now on");
     assert!(d.run("option chips aga").contains("ocs or ecs") && d.run("option speed").contains("there is no speed"));
+    // One that may follow what is set for all games.
+    d.world.options = vec![Choice { name: "drive-sound", values: &["as set", "off", "loud"], now: 0, at_once: true, means: Some("off") }];
+    assert_eq!(d.run("option"), "drive-sound as set (off) (off, loud)");
+    assert_eq!(d.run("option drive-sound loud"), "drive-sound loud from now on");
+    assert_eq!(d.run("option drive-sound as set"), "drive-sound as set (off) from now on");
+    assert_eq!(d.run("option drive-sound \"as set\""), "drive-sound as set (off) from now on");
     d.run("reset");
     assert_eq!(d.world.resets, 1);
+}
+
+#[test]
+fn a_setting_may_have_words() {
+    let mut d = desk();
+    d.world.values.insert("drive-sound", Setting { value: 2, min: 0, max: 3, words: &["off", "soft", "normal", "loud"] });
+    assert_eq!(d.run("set drive-sound"), "drive-sound normal (off, soft, loud)");
+    for (line, value) in [("set drive-sound off", 0), ("drive-sound LOUD", 3), ("set drive-sound = soft", 1)] {
+        assert_eq!((d.run(line).as_str(), d.world.values["drive-sound"].value), ("", value), "{line}");
+    }
+    assert_eq!(d.run("set drive-sound 2"), "drive-sound is off or soft or normal or loud");
+    assert_eq!(d.run("help drive-sound"), "drive-sound [off, soft, normal, loud]\na setting. drive-sound alone says what it is; drive-sound off and drive-sound = off are the same");
+}
+
+#[test]
+fn sticks() {
+    let mut d = desk();
+    assert_eq!((d.run("usb"), d.run("eject")), ("Nothing is plugged in.".into(), "eject: no stick is plugged in".into()));
+    let card = d.run("df");
+    d.world.plug("HOLIDAY");
+    assert_eq!(d.run("eject x"), "x: there is no such volume");
+    assert_eq!(d.run("usb"), "Maker Stick: USB 3, up to 800 mA\n/usb/HOLIDAY  32G FAT32\nMaker Disk  64G exFAT: can't be read yet");
+    assert_eq!(d.run("df"), format!("{card}  /\n{card}  /usb/HOLIDAY"));
+    assert_eq!(d.run("df /usb/holiday"), card);
+    // Copies, and moves with a look at the copy.
+    let long: Vec<u8> = (0..700_000u32).map(|i| (i * 7 / 5) as u8).collect();
+    d.world.put("/games/long.bin", Kind::File, &long);
+    let list = d.world.data("/games/list.txt");
+    assert_eq!(d.run("cp /games/list.txt /usb/holiday"), "1 file");
+    assert!(d.world.unstored.is_empty() && d.world.data("/usb/HOLIDAY/list.txt") == list);
+    assert_eq!(d.run("mv /games/long.bin /usb/holiday/there.bin"), "");
+    assert!(!d.world.has("/games/long.bin") && d.world.data("/usb/HOLIDAY/there.bin").into_bytes() == String::from_utf8_lossy(&long).into_owned().into_bytes());
+    d.world.plug("OTHER");
+    assert_eq!(d.run("mv -f /usb/holiday/list.txt /games/list.txt"), "");
+    assert_eq!((d.world.data("/games/list.txt"), d.world.has("/usb/holiday/list.txt")), (list.clone(), false));
+    // Within one it only gets another name.
+    assert_eq!(d.run("mv /usb/holiday/there.bin /usb/HOLIDAY/here.bin"), "");
+    d.world.garbles = true;
+    assert_eq!(d.run("mv /games/list.txt /usb/other"), "/usb/OTHER/list.txt: the copy isn't the same, nothing was moved");
+    d.world.garbles = false;
+    assert_eq!((d.world.data("/games/list.txt"), d.world.has("/usb/other/list.txt")), (list, false));
+    assert_eq!(d.run("mv /usb/holiday/here.bin /usb/other"), "");
+    assert!(d.world.has("/usb/other/here.bin") && !d.world.has("/usb/holiday/here.bin"));
+    // What is on none but a stick is found there.
+    for folder in ["games", "games/c64"] {
+        d.world.put(&format!("/usb/OTHER/{folder}"), Kind::Folder, b"");
+    }
+    d.world.put("/usb/OTHER/games/c64/Quite alone.d64", Kind::Game, b"");
+    d.run("run quite");
+    assert_eq!(d.world.guest().unwrap().title, "Quite alone");
+    d.world.freeze();
+    d.settle();
+    // The names of sticks for Tab, and nothing is left where one was.
+    assert_eq!(d.run("eject"), "eject: which one? HOLIDAY, OTHER");
+    d.run("cd /usb/other");
+    assert_eq!(d.run("eject /usb/other/"), "OTHER can be pulled out");
+    assert_eq!(d.shell.folder(), "/");
+    assert_eq!(d.run("eject"), "HOLIDAY can be pulled out");
 }

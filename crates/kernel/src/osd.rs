@@ -8,6 +8,7 @@ use crate::{audio::Audio, card::{self, Shelf}, date, display::Display, picture::
 use crate::v3d::{Gpu, Progress};
 use alloc::{format, string::{String, ToString}, vec::Vec};
 use core::cell::{Cell, RefCell};
+use core::ops::Range;
 use core::fmt::Write;
 use luneo_beam_gpu::{demo, plain};
 use luneo_beam_games::Name;
@@ -18,6 +19,8 @@ use luneo_beam_usb::{Key, Look, Pad, Players, Typed};
 
 /// How long a restart by the keyboard waits for the game.
 const RESET_US: u64 = 1_500_000;
+/// Longest wait for a stick that is still storing.
+const STICKS_US: u64 = 5_000_000;
 /// The same with a hard disk that has still to be written.
 const HARD_US: u64 = 10_000_000;
 /// Drawn per turn of the main loop, as in status.rs.
@@ -215,6 +218,9 @@ enum Below {
     Plain,
 }
 
+/// Pixels and lines, see `View::private`.
+pub type Private = Option<(Range<usize>, Range<usize>)>;
+
 struct Drawing {
     page: usize,
     /// The next one.
@@ -234,6 +240,8 @@ pub struct Osd {
     refresh: u64,
     /// There is nothing but this sign of somebody's control: it needs no new page.
     signed: Option<Sign>,
+    /// Of each page over the picture: where it names somebody.
+    private: [Private; 2],
     /// The mode before the one on trial.
     before: Option<Mode>,
     /// When somebody last sent sound.
@@ -271,7 +279,7 @@ impl Osd {
         display.set_places(settings);
         let tv = scart::present() || !display.has_hardware();
         Self {
-            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: false, leaving: None, later: None, browse: Browse::default(), wish: None, for_shell: Vec::new(), dial: false, replaced: false, beam: Beam::default(),
+            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: false, leaving: None, later: None, browse: Browse::default(), wish: None, for_shell: Vec::new(), dial: false, replaced: false, beam: Beam::default(),
             #[cfg(feature = "test-keys")]
             test: Default::default(),
             #[cfg(feature = "test-keys")]
@@ -301,9 +309,9 @@ impl Osd {
         }
     }
 
-    /// Whether nothing but that is over the picture.
-    pub fn has_only_sign(&self) -> bool {
-        self.signed.is_some()
+    /// What isn't for a video: whether nothing else is over the picture, and where it is on each page.
+    pub fn private(&self) -> (bool, &[Private; 2]) {
+        (self.signed.is_some(), &self.private)
     }
 
     pub fn take_replaced(&mut self) -> bool {
@@ -372,6 +380,7 @@ impl Osd {
             println!("restart by Ctrl+Alt+Del");
             self.reset = true;
         }
+        self.reset |= core::mem::take(&mut self.beam.restart);
         if self.reset && self.leave(shelf) {
             if let Some(settings) = self.menu.unsaved_now() {
                 let _ = card::save(&settings);
@@ -583,8 +592,10 @@ impl Osd {
             self.play.end();
             now + wait
         });
-        let done = self.play.is_over() || now > end;
+        // Sticks get a little longer: one that stores 120 KB at a time may be slow.
+        let done = self.play.is_over() && shelf.sticks.is_quiet() || now > end + if shelf.sticks.is_quiet() { 0 } else { STICKS_US };
         if done {
+            println!("usb: {}", if shelf.sticks.is_quiet() { "everything stored" } else { "NOT everything stored" });
             self.leaving = None;
         }
         done
@@ -616,6 +627,7 @@ impl Osd {
     fn play(&mut self, keys: &Keys, sender: bool, display: &mut Display, picture: &mut Picture, audio: &mut Audio, shelf: &mut Shelf) {
         let (paused, look) = (self.menu.is_open(), self.menu.settings.look());
         let mode = display.mode();
+        self.play.drive_sound = self.menu.settings.drive_sound;
         let event = self.play.poll(paused, self.tv, look, keys, &mut self.gpu, shelf, display, picture, audio);
         if display.mode() != mode {
             self.gone();
@@ -690,6 +702,7 @@ impl Osd {
                 Some(look) if display.has_hardware() && self.gpu.start(look, (demo::WIDTH, demo::HEIGHT), size, display.overlay_page(page), demo::line) => Below::Waiting,
                 Some(_) => Below::Plain,
             };
+            self.private[page] = view.private();
             self.drawing = Some(Drawing { page, line: 0, view, below });
             if below == Below::Waiting {
                 return;

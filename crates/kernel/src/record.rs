@@ -4,7 +4,7 @@
 //! What waits for the network lies in a large piece of RAM of its own, so that a recording can begin with the first picture, long before there
 //! is a network: the kernel before leaves a note for that.
 
-use crate::{audio::Audio, display::{self, Display}, mmu, post, println, rng, time};
+use crate::{audio::Audio, display::{self, Display}, mmu, post, osd::Private, println, rng, time};
 use alloc::{string::{String, ToString}, vec, vec::Vec};
 use core::ops::Range;
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -92,6 +92,8 @@ struct Tv<'a> {
     shape: Shape,
     /// What lies over the picture is only the sign that somebody controls this device: that isn't for the video.
     only_sign: bool,
+    /// Where it is on each page, if there is more.
+    private: &'a [Private; 2],
     pages: &'a mut (usize, Option<usize>, u32),
 }
 
@@ -119,7 +121,11 @@ impl Screen for Tv<'_> {
         let (page, over, _) = *self.pages;
         out.copy_from_slice(self.display.fb.line(page, y));
         if let Some(over) = over {
-            out.iter_mut().zip(self.display.overlay_line(over, y)).for_each(|(p, o)| *p = mix(*o, *p));
+            let hidden = self.private[over].as_ref().filter(|(_, lines)| lines.contains(&y)).map_or(0..0, |(across, _)| across.clone());
+            let line = self.display.overlay_line(over, y);
+            for part in [0..hidden.start, hidden.end..line.len()] {
+                out[part.clone()].iter_mut().zip(&line[part]).for_each(|(p, o)| *p = mix(*o, *p));
+            }
         }
     }
 }
@@ -302,7 +308,7 @@ impl Tape {
     }
 
     /// Call in every turn, right after `Display::vsync` and before anybody draws.
-    pub fn look(&mut self, vsync: Option<display::Vsync>, only_sign: bool, display: &mut Display, audio: &mut Audio) {
+    pub fn look(&mut self, vsync: Option<display::Vsync>, (only_sign, private): (bool, &[Private; 2]), display: &mut Display, audio: &mut Audio) {
         let Some(running) = self.running.as_mut().filter(|r| !r.ends) else { return };
         audio.tapped(false, |at, samples| running.recorder.sound(at, samples));
         let Some((changes, signals)) = display.changes() else { return };
@@ -310,7 +316,7 @@ impl Tape {
             (self.signals, self.shape) = (signals, shape(display.mode(), display.period_ns()));
         }
         let is_simulated = !display.has_hardware();
-        let mut tv = Tv { display, shape: self.shape, only_sign, pages: &mut self.pages };
+        let mut tv = Tv { display, shape: self.shape, only_sign, private, pages: &mut self.pages };
         if let Some(v) = vsync {
             // QEMU has no fields: there they take turns.
             let lower = if is_simulated { v.seq & 1 == 1 } else { v.lower_field };

@@ -19,7 +19,7 @@ const LINE_US: u64 = 130_000;
 const PATIENCE_US: u64 = 1_500_000;
 
 /// RAM that nothing else uses: behind the pages of the menu, the tray and the pictures of guests (heap.rs), and all behind the first GiB up to the peripherals.
-const FREE: [Range<usize>; 2] = [PICTURES.end..0x2000_0000, 0x4000_0000..0xFC00_0000];
+const FREE: [Range<usize>; 2] = [PICTURES.end..0x2000_0000, if cfg!(feature = "usb-sim") { 0x6000_0000 } else { 0x4000_0000 }..0xFC00_0000];
 /// In one go of core 1, a few milliseconds: a game that wants the core waits for it.
 const PIECE: usize = 4 << 20;
 /// The whole RAM, once `size` was asked.
@@ -193,10 +193,10 @@ fn line(n: usize, last: bool, facts: Facts, keys: &Keys, display: &Display, shel
             let port = if mode.is_scart() { "SCART" } else { "HDMI" };
             ("Picture", format!("{}, {port}, {}x{}{lines}, {}.{:02} Hz", standard(mode, mhz), mode.width(), mode.height(), mhz / 1000, mhz % 1000 / 10), true)
         }
-        4 => match shelf.tree(User::Shell, |t| t.room()) {
+        4 => match shelf.free(User::Shell) {
             Poll::Pending if !last => return None,
             Poll::Pending => ("Storage", "SD card, still being read".to_string(), true),
-            Poll::Ready(Ok((free, all))) => ("Storage", format!("SD card, {}, {} free", bytes(all), bytes(free)), true),
+            Poll::Ready(Ok(room)) => ("Storage", format!("SD card, {}, {} free", bytes(room.all), bytes(room.free)), true),
             Poll::Ready(Err(why)) => ("Storage", format!("SD card: {why}"), false),
         },
         5 => match (keys.device(), keys.device_name()) {
@@ -204,6 +204,8 @@ fn line(n: usize, last: bool, facts: Facts, keys: &Keys, display: &Display, shel
             (Some(_), name) => ("Keys", name, true),
             (None, _) => ("Keys", "no keyboard or remote".to_string(), false),
         },
+        // Not the address, where a video shows it to everybody.
+        6 if facts.address.is_some() && record::taken().is_some() => ("Network", format!("{} Mbit/s, DHCP", facts.mbit.unwrap_or(0)), true),
         6 => match (facts.mbit, facts.address) {
             (None | Some(_), None) if !last => return None,
             (None, _) => ("Network", "no cable".to_string(), false),
