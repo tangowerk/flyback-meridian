@@ -2,7 +2,7 @@
 mod common;
 
 use common::{Desk, Fake};
-use luneo_beam_home::Known;
+use luneo_beam_home::{Kind, Known};
 use luneo_beam_shell::{Button, Heard, Key};
 
 fn exec(desk: &mut Desk, line: &str) -> (String, String, i32) {
@@ -58,6 +58,24 @@ fn lines_can_be_given_up() {
     // Not while a text is open.
     d.run("edit /home/notes.txt");
     assert!(!d.shell.exec("ls"));
+}
+
+#[test]
+fn nobody_there_can_write_in_the_editor() {
+    let lines = ["edit notes.txt", "edit notes.txt 2>/dev/null", "vi notes.txt 2>&1", "edit notes.txt 2>why.txt", ". ./e.sh 2>&1", "./e.sh 2>/dev/null", "f() { edit notes.txt; }; f 2>&1", "echo $(edit notes.txt 2>/dev/null)"];
+    for line in lines {
+        let mut d = Desk::new(Fake::new(), "/home", 80);
+        d.world.put("/home/e.sh", Kind::File, b"edit notes.txt\n");
+        let (out, errors, _) = exec(&mut d, line);
+        let why = "only somebody in the shell can write there";
+        let told = match line {
+            _ if line.contains("why.txt") => exec(&mut d, "cat why.txt").0,
+            _ if line.contains("/dev/null") => why.into(),
+            _ => out + &errors,
+        };
+        assert!(told.contains(why), "{line}: {told}");
+        assert!(!d.shell.is_busy() && exec(&mut d, "echo on").0 == "on\n", "{line}");
+    }
 }
 
 #[test]

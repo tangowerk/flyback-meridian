@@ -44,6 +44,11 @@ async fn load(ctx: &Ctx) -> Res<String> {
     Ok(text::decode(&data))
 }
 
+/// Who is in the list.
+pub async fn names(ctx: &Ctx) -> Vec<String> {
+    load(ctx).await.unwrap_or_default().lines().filter_map(entry).map(|e| e.name).collect()
+}
+
 async fn save(ctx: &Ctx, all: String) -> Res<()> {
     // A new card has no home yet. If none can be made the writing tells.
     let _ = ctx.make_folder(path::HOME).await;

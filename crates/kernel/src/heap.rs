@@ -25,10 +25,10 @@ pub const GUEST: Range<usize> = 0x2800_0000..0x3800_0000;
 pub const GUESTS: usize = 8;
 pub const SIZE: usize = (GUEST.end - GUEST.start) / GUESTS;
 /// What the guest is told for one piece of work. post.rs tests the RAM behind it.
-pub const TRAY: Range<usize> = 0x1400_0000..0x1600_0000;
+pub const TRAY: Range<usize> = 0x1400_0000..0x1800_0000;
 /// Two pictures for each guest, beside its room and as open to it: it draws one while the kernel shows the other. Whole blocks of the memory
 /// map, which never changes for them.
-pub const PICTURES: Range<usize> = 0x1600_0000..0x1800_0000;
+pub const PICTURES: Range<usize> = 0x1800_0000..0x1A00_0000;
 const PICTURE: usize = 2 << 20;
 /// Pixels of the largest one: as `Machine::video` says.
 pub const LARGEST_PICTURE: (usize, usize) = (768, 576);
@@ -190,6 +190,11 @@ pub fn is_broken() -> bool {
 pub fn guest_used(guest: usize) -> usize {
     // SAFETY: a number in RAM. Whoever runs there may change it meanwhile: nothing depends on it.
     unsafe { (*Room::of(guest).part.heap.get()).used() }.min(SIZE)
+}
+
+/// Bytes that the kernel may still take.
+pub fn kernel_free() -> usize {
+    KERNEL.len() - kernel_used()
 }
 
 /// Bytes that the kernel has.

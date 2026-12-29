@@ -2,8 +2,8 @@
 mod common;
 
 use common::{Desk, Fake};
-use luneo_beam_home::{Kind, Part, Place, World};
-use luneo_beam_shell::{Button, Layout, Shell};
+use luneo_beam_home::{Choice, Kind, Part, Place, World};
+use luneo_beam_shell::{Button, Key, Layout, Shell};
 
 const ENTER: u8 = 0x28;
 const ESCAPE: u8 = 0x29;
@@ -444,4 +444,34 @@ fn a_guest_that_crashes() {
     // The shell is as it was.
     d.run("echo still here");
     assert!(d.last().contains("still here"), "{}", d.last());
+}
+
+/// What is in no folder: settings of the guest and who is in the list of `dial`.
+#[test]
+fn tab_knows_names() {
+    let mut d = Desk::new(Fake::new(), "/", 80);
+    d.world.put("/home/dial.txt", Kind::File, b"# mine\nThe Hub: telnet 198.51.100.7\nThe Pit: ssh me@198.51.100.7\nAda: telnet 198.51.100.8\n");
+    let tab = |d: &mut Desk, line: &str| {
+        d.shell.text(line);
+        d.settle();
+        d.press(TAB);
+        d.settle();
+        let typed = d.shell.transcript().typing.clone();
+        d.shell.press_key(Key::Ctrl('c'), false, true, false);
+        d.settle();
+        typed
+    };
+    assert_eq!(tab(&mut d, "option ch"), "option ch");
+    d.run("run galaga");
+    d.world.freeze();
+    d.settle();
+    d.world.options = vec![Choice { name: "chips", values: &["ocs", "ecs"], now: 0 }, Choice { name: "memory", values: &["512k", "1m", "2m"], now: 1 }];
+    for (line, whole) in [
+        ("option ch", "option chips "), ("option ", "option chips "), ("option chips e", "option chips ecs "), ("option CHIPS ", "option CHIPS ocs "), ("option memory 1", "option memory 1m "),
+        ("option speed ", "option speed "), ("option chips ecs ", "option chips ecs "),
+        ("dial ad", "dial add "), ("dial ada", "dial Ada "), ("dial the h", "dial the h"), ("dial \"the h", "dial \"The Hub\" "), ("dial the", "dial \"The "), ("dial re", "dial remove "),
+        ("dial remove a", "dial remove Ada "), ("dial remove \"the p", "dial remove \"The Pit\" "), ("dial add a", "dial add a"),
+    ] {
+        assert_eq!(tab(&mut d, line), whole, "{line}");
+    }
 }

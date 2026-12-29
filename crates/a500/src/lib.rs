@@ -16,12 +16,14 @@ pub mod denise;
 pub mod floppy;
 pub mod harddisk;
 mod keyboard;
+pub mod medium;
 pub mod paula;
 mod planes;
-mod state;
+pub mod state;
 
 pub use board::{Board, Config};
 pub use floppy::DISK_SIZE;
+pub use medium::Disk;
 
 #[derive(Clone)]
 pub struct Amiga {

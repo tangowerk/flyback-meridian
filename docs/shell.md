@@ -1,0 +1,124 @@
+# The shell
+
+What the device shows after the start is a line to type into, as on a home computer of old. This page is for whoever sees it for the first time.
+On the device `help` has all commands on one page, `help files` a line for each command of a group, `help cp` how one is used.
+
+Nobody has to type: with a remote or a controller the menu key leads to *Games* and *Apps*, and what the shell answers can be walked through with the arrows and OK.
+
+## First steps
+
+```sh
+ls                  # what is here: OK or a click on a name opens it
+cd /games/c64       # go there; cd .. up again, cd alone to /home, where your own texts are
+run gal             # start the only game whose name begins like that
+```
+
+- **Tab** finishes a word: names of files, commands, settings, values. Several fit? Tab again goes through them. The grey rest behind the cursor is a guess, the right arrow takes it.
+- **Up** brings back lines from before. **Tab on an empty line**, or Shift+Up, goes up into the answers; Escape comes back.
+- **Ctrl+C** stops whatever takes too long.
+- Large and small letters are the same to it. A name with spaces needs quotes: `run "Giana Sisters"`. Tab puts them there.
+- `letters 2` makes the letters large enough for the sofa, `keyboard 2` is for a US keyboard. `volume` alone shows a slider. `set` lists all settings.
+- `zone cet` or `zone uk` sets the clock to where you live, summer time included.
+
+## Files
+
+`/games`, `/music`, `/pictures`, `/roms` and `/saves` are folders on the SD card, `/home` is yours.
+
+| | |
+|---|---|
+| `ls -l` | with size and date |
+| `cat notes.txt` | shows a text |
+| `edit notes.txt` | writes one. Ctrl+S saves, Escape leaves. `vi` is there, too |
+| `cp a.txt b.txt`, `mv a.txt texts` | copy, move or rename. Folders go along as a whole |
+| `mkdir texts`, `rm b.txt` | a new folder, and away with a file. `rm -r` for folders. It asks before, and nothing comes back |
+| `find / -name "*.sid"` | looks everywhere |
+| `df`, `du /saves` | how much room is left, and what takes it |
+
+`|` gives what one command says to the next one, `>` writes it into a file, `>>` adds it at the end:
+
+```sh
+ls /games/c64 | grep giana     # still a game: OK starts it
+find / -name "*.d64" | wc -l   # how many disks there are
+date >> diary.txt
+```
+
+What the device starts from can't be changed or removed here.
+
+## Games and apps
+
+| | |
+|---|---|
+| `run name` | a game, a song, a picture or an app (`ls /apps`) |
+| F11, or Back on a remote | from the game to the shell and back. The game stands still meanwhile |
+| Alt+Tab | the next game or app that is open; the shell is one of them |
+| `open`, `go gal`, `stop gal` | what is open, on with one of them, end one. It goes on there next time |
+| `disk 2` | the second disk, when a game asks for it |
+| `option`, `option floppy fast` | what can be set for this game alone, from the next `reset` on |
+| `reset` | from the beginning |
+
+An open game is a folder, too: `ls /c64` shows its memory, disks, picture and states, and `/c64/video/border = 2` changes a colour. Eight can be open at once. States
+of your own are made in the menu, and `run` starts one from `/c64/states`.
+
+## Network
+
+- **From a PC to here**: type `ssh pair`, then `ssh ADDRESS` on the PC, and say yes on the device. After that the same shell is on the PC, and `scp` and `sftp` bring files.
+- **From here to a computer**: `ssh user@name`. `ssh key` shows the key that has to be let in there.
+- **BBS systems**: `telnet name port`, with `-t petscii` as a C64 and `-t amiga` as an Amiga. F9 sends and gets files. `dial add` keeps an address, `dial` shows the list,
+  `dial name` calls.
+- **Is it there?** `ping name`, `nslookup name`, `traceroute name`.
+- `receive` shows the picture of a PC that sends one.
+
+## Scripts
+
+A text whose name ends in `.sh` holds lines as you would type them, and its name starts it, without the `.sh`. In `/programs` it is found from every folder:
+
+```sh
+mkdir /programs
+edit /programs/evening.sh
+```
+
+It is the language of every Unix shell, so what you find in books mostly works. `x=5` keeps a value and `$x` is it, `$1` is the first word behind the script's name. `help script` has
+the rest on a few lines.
+
+**Not so loud, large letters, and a game.** `evening` starts Galaga, `evening krakout` another one:
+
+```sh
+# evening.sh
+volume=15
+letters=2
+run "${1:-galaga}"
+```
+
+**All states into a folder with today's date**, once a day:
+
+```sh
+# backup.sh
+to="/home/backup/$(date +%Y-%m-%d)"
+if [ -e "$to" ]; then
+  echo "There is one of today already"
+  exit 1
+fi
+mkdir -p "$to"
+cp -r /saves "$to" && echo "$(find "$to" -type f | wc -l) files are in $to"
+```
+
+**Any disk will do.** `any` chooses a C64 game by chance, `any amiga` one for the Amiga:
+
+```sh
+# any.sh
+cd "/games/${1:-c64}" || exit 1
+set -- *.d64 *.adf
+while [ $# -gt 0 ] && [ ! -e "$1" ]; do shift; done
+[ $# -gt 0 ] || { echo "No disks here"; exit 1; }
+shift $((RANDOM % $#))
+echo "Today it is ${1%.*}"
+run "$1"
+```
+
+A script that starts a game goes on when the game is frozen or ends. Ctrl+C stops a script.
+
+## When something is odd
+
+- A command isn't known: `help all` shows them all. Many names from elsewhere (`dir`, `copy`, `less`) are answered with the one that is used here.
+- A game crashed: the shell says why, everything else goes on, and Enter starts it again from its last state.
+- Ctrl+Alt+Del restarts the device. A game keeps its state, a text that isn't saved is lost.

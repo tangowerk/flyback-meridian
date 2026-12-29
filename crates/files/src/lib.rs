@@ -15,6 +15,8 @@ mod folder;
 mod name;
 mod work;
 
+pub use folder::dos_time;
+
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 use card::Core;
 use core::pin::Pin;
@@ -193,9 +195,19 @@ impl<D: Device + 'static> Files<D> {
         matches!(self.job, Some((_, Job::Working(_))))
     }
 
+    /// Like `is_busy`, or the answer waits to be fetched.
+    pub fn is_in_use(&self) -> bool {
+        self.job.is_some()
+    }
+
     /// Like `is_busy`, and it changes the card.
     pub fn is_changing(&self) -> bool {
         self.is_busy() && self.job.as_ref().is_some_and(|(r, _)| !matches!(r, Request::List(_) | Request::Find(_) | Request::Read(..) | Request::Room))
+    }
+
+    /// Goes on a step with what is begun, whoever has asked for it. The answer waits.
+    pub fn go_on(&mut self) {
+        self.step();
     }
 
     /// Goes on with what is begun until there is an answer, which waits for whoever asks for it.

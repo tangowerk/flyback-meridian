@@ -136,6 +136,8 @@ pub struct Env {
     sink: Option<Pipe>,
     input: Option<Source>,
     errors: Errors,
+    /// The line came from there, wherever its errors go.
+    elsewhere: bool,
     /// Its folder isn't the one of the prompt.
     apart: bool,
     /// Tells also when there is nothing to tell.
@@ -164,7 +166,7 @@ pub async fn line(ctx: Ctx, state: Rc<RefCell<State>>, line: String) -> Res<()> 
         s.seed ^= ctx.port.borrow().now as u32;
         s.locals.clear();
     }
-    let env = Env { port: ctx.port, columns: ctx.columns, state, sink: None, input: None, errors: Errors::Screen, apart: false, talks, asked: false, depth: 0 };
+    let env = Env { port: ctx.port, columns: ctx.columns, state, sink: None, input: None, errors: Errors::Screen, elsewhere: false, apart: false, talks, asked: false, depth: 0 };
     run(env, Rc::new(list)).await;
     Ok(())
 }
@@ -181,7 +183,7 @@ pub async fn elsewhere(ctx: Ctx, state: Rc<RefCell<State>>, line: String) -> Res
         let s = state.borrow();
         Rc::new(RefCell::new(State { folder: ctx.folder.clone(), sure: true, fatal: false, steps: 0, status: 0, locals: Vec::new(), ..s.clone() }))
     };
-    let env = Env { port: ctx.port.clone(), columns: ctx.columns, state: state.clone(), sink: None, input: None, errors: Errors::Elsewhere, apart: true, talks: false, asked: false, depth: 0 };
+    let env = Env { port: ctx.port.clone(), columns: ctx.columns, state: state.clone(), sink: None, input: None, errors: Errors::Elsewhere, elsewhere: true, apart: true, talks: false, asked: false, depth: 0 };
     let mut running = Running::new(env, |env| run(env, list));
     // Bytes may end within a line.
     let (mut begun, mut shown) = (String::new(), 0);
@@ -218,7 +220,7 @@ pub async fn elsewhere(ctx: Ctx, state: Rc<RefCell<State>>, line: String) -> Res
 impl Env {
     pub fn ctx(&self) -> Ctx {
         let s = self.state.borrow();
-        Ctx { port: self.port.clone(), folder: s.folder.clone(), columns: self.columns, screen: false, elsewhere: matches!(self.errors, Errors::Elsewhere), sure: s.sure, moved: Rc::default() }
+        Ctx { port: self.port.clone(), folder: s.folder.clone(), columns: self.columns, screen: false, elsewhere: self.elsewhere, sure: s.sure, moved: Rc::default() }
     }
 
     /// Changes in there stay in there.

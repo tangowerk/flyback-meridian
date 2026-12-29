@@ -56,7 +56,7 @@ retro games. The emulators on the Pi itself are a C64 and an Amiga 500; more are
 
 ### The shell
 
-Ten seconds after power on, or at the first key, the device tells what it found in itself, and then there is a shell; any key gets there at once. `help` shows what it can do on one page, `help ls` tells more about `ls`, `help all` has a line for each command. What it answers stays alive: go up with Tab or the arrows of a remote
+Ten seconds after power on, or at the first key, the device tells what it found in itself, and then there is a shell; any key gets there at once. `help` shows what it can do on one page, `help ls` tells more about `ls`, `help all` has a line for each command. [docs/shell.md](docs/shell.md) is a page for the first evening with it, with scripts to copy. What it answers stays alive: go up with Tab or the arrows of a remote
 or a controller, open a folder, start a game, move a slider. Things go through pipes as things: `ls /games/c64 | grep gal` still shows a game that can be started.
 
 Ctrl+Alt+Del restarts the device from anywhere, as on an old PC: a game keeps its state, a text that isn't saved is lost.
@@ -110,7 +110,7 @@ files with ZMODEM, YMODEM, XMODEM or Punter, and hangs up; a file sent with ZMOD
 
 ### Games
 
-Copy them to the SD card in a PC, into `games/c64` (D64, PRG, CRT; folders in it are fine) or `games/amiga` (ADF, HDF). System ROMs belong into `roms/c64` (`basic.rom`, `kernal.rom`, `chargen.rom`, and `dos1541.rom` for disks) and `roms/amiga` (Kickstart 1.3, for example as `kick13.rom`); none are included. They are known by their contents, so any name will do; changed ones for the C64 need these names. What is missing or wrong is said when a game starts. *Games* in the
+Copy them to the SD card in a PC, into `games/c64` (D64, PRG, CRT; folders in it are fine) or `games/amiga` (ADF, also extended ones, SCP, HDF). System ROMs belong into `roms/c64` (`basic.rom`, `kernal.rom`, `chargen.rom`, and `dos1541.rom` for disks) and `roms/amiga` (Kickstart 1.3, for example as `kick13.rom`); none are included. They are known by their contents, so any name will do; changed ones for the C64 need these names. What is missing or wrong is said when a game starts. *Games* in the
 menu shows the list, `run name` in the shell starts one without it. It holds up to 32768 files in 1024 folders and says so if something was left out.
 While a game runs, the arrows with the right control key, the keypad, a remote's arrows with OK and a controller are the joystick, and a keyboard is the C64's
 (Escape: RUN/STOP, page up: RESTORE). F11 or Back on a remote freeze the game and go to the shell, F11 goes on. The menu key, F12 or Guide on a

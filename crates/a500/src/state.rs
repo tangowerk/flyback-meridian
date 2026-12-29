@@ -16,8 +16,8 @@ pub(crate) struct Keeper<'a> {
     way: Way<'a>,
     /// There was too little, or something that can't be.
     bad: bool,
-    /// From before a disk could be fast.
-    pub(crate) old: bool,
+    /// Which kind of state it is: 0 before a disk could be fast, 1 before tracks had a length, 2 now.
+    pub(crate) version: u8,
 }
 
 impl Keeper<'_> {
@@ -169,10 +169,17 @@ impl Keep for Board {
     }
 }
 
+/// The version that [`Amiga::save`] writes.
+pub const NOW: u8 = 2;
+
 impl Amiga {
     /// All but the ROM and the disks.
     pub fn save(&self) -> Vec<u8> {
-        let mut k = Keeper { way: Way::Out(Vec::with_capacity(self.board.memory_size() + (64 << 10))), bad: false, old: false };
+        self.save_as(NOW)
+    }
+
+    fn save_as(&self, version: u8) -> Vec<u8> {
+        let mut k = Keeper { way: Way::Out(Vec::with_capacity(self.board.memory_size() + (64 << 10))), bad: false, version };
         // It is read only here, but both ways are one.
         let mut copy = self.clone();
         copy.cpu.keep(&mut k);
@@ -182,9 +189,9 @@ impl Amiga {
     }
 
     /// The same machine as it was then, with the ROM and the disks that are in this one. `None`: it isn't one, or of a machine with
-    /// another memory. `old`: the first ones there were, before a disk could be fast.
-    pub fn restored(&self, state: &[u8], old: bool) -> Option<Amiga> {
-        let mut k = Keeper { way: Way::In(state), bad: false, old };
+    /// another memory. `version`: up to [`NOW`].
+    pub fn restored(&self, state: &[u8], version: u8) -> Option<Amiga> {
+        let mut k = Keeper { way: Way::In(state), bad: false, version };
         let mut new = self.clone();
         new.cpu.keep(&mut k);
         new.board.keep(&mut k);
@@ -194,3 +201,25 @@ impl Amiga {
 }
 
 const _: fn(&mut Cpu, &mut Keeper) = Cpu::keep;
+
+#[cfg(test)]
+mod tests {
+    use alloc::vec;
+
+    use super::NOW;
+    use crate::{Amiga, Config};
+
+    /// When all tracks were of one length it wasn't said, and the place of the head was one in bytes.
+    #[test]
+    fn older_states_are_read() {
+        let mut amiga = Amiga::new(Config::default(), &[0; 0x40000]);
+        amiga.board.drives[0].insert(Some(vec![7; crate::DISK_SIZE].into()));
+        [0x7F, 0x77].into_iter().for_each(|lines| amiga.board.drives_hear(lines));
+        (0..3).for_each(|_| amiga.run_picture());
+        let (old, new) = (amiga.save_as(1), amiga.save());
+        // Two drives.
+        assert_eq!(old.len() + 1 + 2 * 8, new.len());
+        assert!(amiga.restored(&old, 1).unwrap().save() == new && amiga.restored(&new, NOW).unwrap().save() == new);
+        assert!(amiga.restored(&old, NOW).is_none() && amiga.restored(&new, 1).is_none());
+    }
+}

@@ -525,6 +525,7 @@ dependencies = [
  "luneo-beam-proto",
  "luneo-beam-systems",
  "luneo-beam-tune",
+ "lz4_flex 0.14.2",
 ]
 
 [[package]]
