@@ -207,8 +207,9 @@ struct Starting {
     asked: u64,
 }
 
-/// So long nobody has to ask for it until it is given up: longer than any turn.
-const LEFT_US: u64 = 1_000_000;
+/// So long nobody has to ask for it until it is given up. Far longer than a turn, also one that waits for a slow card: whoever still
+/// waits would begin the same start again. Nobody else is kept waiting by it once there is a result.
+const LEFT_US: u64 = 10_000_000;
 
 impl Turn<'_> {
     /// What became of the start this user has begun with `what`. While somebody else's isn't over nobody gets another one.
