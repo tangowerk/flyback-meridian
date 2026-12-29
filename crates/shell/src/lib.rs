@@ -255,8 +255,8 @@ impl Shell {
     }
 
     /// A key of a terminal, with what is held besides it.
-    pub fn press_key(&mut self, key: Key, shift: bool, ctrl: bool) {
-        let held = self.keyboard.pretend(shift, ctrl);
+    pub fn press_key(&mut self, key: Key, shift: bool, ctrl: bool, alt: bool) {
+        let held = self.keyboard.pretend(shift, ctrl, alt);
         self.press(key);
         self.keyboard.put_back(held);
     }
@@ -699,7 +699,7 @@ impl Shell {
     }
 
     /// The same for the terminal of another computer. It wants a line now and then, too: then the line has them.
-    fn is_calling(&self) -> bool {
+    pub fn is_calling(&self) -> bool {
         let port = self.port.borrow();
         port.call.is_some() && !port.reading
     }

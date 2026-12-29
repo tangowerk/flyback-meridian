@@ -9,6 +9,7 @@ pub struct Press {
     pub key: Key,
     pub shift: bool,
     pub ctrl: bool,
+    pub alt: bool,
 }
 
 /// Escape alone, if nothing follows so soon.
@@ -19,6 +20,8 @@ const LONGEST: usize = 24;
 /// Bytes come in pieces of any size.
 #[derive(Default)]
 pub struct Decoder {
+    /// Another computer has the keys: every one of them means something, also those the shell doesn't know.
+    pub raw: bool,
     /// What isn't complete.
     begun: Vec<u8>,
     since: u64,
@@ -27,7 +30,7 @@ pub struct Decoder {
 }
 
 fn plain(key: Key) -> Press {
-    Press { key, shift: false, ctrl: false }
+    Press { key, shift: false, ctrl: false, alt: false }
 }
 
 impl Decoder {
@@ -63,17 +66,20 @@ impl Decoder {
             b'\n' => Key::Enter,
             b'\t' => Key::Tab { back: false },
             0x7F => Key::Backspace { word: false },
-            0x08 => Key::Backspace { word: true },
+            0x08 if !self.raw => Key::Backspace { word: true },
             0x1B => return self.sequence(),
-            1..=26 => return Some((1, Some(Press { key: Key::Ctrl((b'a' + first - 1) as char), shift: false, ctrl: true }))),
+            1..=26 => return Some((1, Some(Press { ctrl: true, ..plain(Key::Ctrl((b'a' + first - 1) as char)) }))),
+            // Ctrl+Space, and Ctrl with \ ] ^ _
+            0 if self.raw => return Some((1, Some(Press { ctrl: true, ..plain(Key::Ctrl(' ')) }))),
+            0x1C..=0x1F if self.raw => return Some((1, Some(Press { ctrl: true, ..plain(Key::Ctrl((first + 0x40) as char)) }))),
             0..0x20 => return Some((1, None)),
-            _ => return self.letter(),
+            _ => return Self::letter(&self.begun),
         };
         Some((1, Some(plain(key))))
     }
 
-    fn letter(&self) -> Option<(usize, Option<Press>)> {
-        match core::str::from_utf8(&self.begun) {
+    fn letter(bytes: &[u8]) -> Option<(usize, Option<Press>)> {
+        match core::str::from_utf8(bytes) {
             Ok(text) => text.chars().next().map(|c| (c.len_utf8(), (!c.is_control()).then_some(plain(Key::Char(c))))),
             Err(e) => e.error_len().map(|n| (n, None)),
         }
@@ -83,6 +89,11 @@ impl Decoder {
         let all = &self.begun;
         match *all.get(1)? {
             b'[' | b'O' => (),
+            b' '..=0x7E | 0x80.. if self.raw => {
+                let (used, press) = Self::letter(&all[1..])?;
+                let alt = |p: Press| if let Key::Char(c) = p.key { Press { key: Key::Alt(c), alt: true, ..p } } else { p };
+                return Some((used + 1, press.map(alt)));
+            }
             // Alt and a letter.
             b'b' => return Some((2, Some(plain(Key::Left { word: true })))),
             b'f' => return Some((2, Some(plain(Key::Right { word: true })))),
@@ -105,7 +116,7 @@ impl Decoder {
             }
         }
         let held = numbers.get(1).map_or(0, |n| n.saturating_sub(1));
-        let (shift, ctrl) = (held & 1 != 0, held & 4 != 0);
+        let (shift, alt, ctrl) = (held & 1 != 0, held & 2 != 0, held & 4 != 0);
         let word = held & 6 != 0;
         let key = match (all[end], numbers[0]) {
             (b'A', _) => Key::Up { shift },
@@ -119,9 +130,13 @@ impl Decoder {
             (b'~', 3) => Key::Delete { word },
             (b'~', 5) => Key::PageUp,
             (b'~', 6) => Key::PageDown,
+            (b'~', 2) if self.raw => Key::Insert,
+            (c @ b'P'..=b'S', _) if self.raw => Key::F(c - b'O'),
+            // There are gaps in it.
+            (b'~', n @ (11..=15 | 17..=21 | 23..=24)) if self.raw => Key::F((n - 10 - u32::from(n > 16) - u32::from(n > 22)) as u8),
             _ => return Some((end + 1, None)),
         };
-        Some((end + 1, Some(Press { key, shift, ctrl })))
+        Some((end + 1, Some(Press { key, shift, ctrl, alt })))
     }
 }
 
@@ -149,7 +164,20 @@ mod tests {
         // Unknown ones, damaged letters and answers of the terminal say nothing.
         assert_eq!(keys(b"\x1b[24~\x1b[?1;2c\xffx\xc3(y\x00"), [Key::Char('x'), Key::Char('('), Key::Char('y')]);
         assert_eq!(keys(&[b"\x1b[".as_slice(), &[b'1'; 100], b"xz"].concat()).last(), Some(&Key::Char('z')));
-        assert_eq!(Decoder::default().feed(b"\x1b[1;2A", 0), [Press { key: Key::Up { shift: true }, shift: true, ctrl: false }]);
+        assert_eq!(Decoder::default().feed(b"\x1b[1;2A", 0), [Press { key: Key::Up { shift: true }, shift: true, ctrl: false, alt: false }]);
+    }
+
+    #[test]
+    fn all_keys_for_another_computer() {
+        let raw = |bytes: &[u8]| {
+            let mut d = Decoder { raw: true, ..Decoder::default() };
+            bytes.iter().flat_map(|b| d.feed(&[*b], 0)).collect::<Vec<_>>()
+        };
+        let all = |bytes| raw(bytes).into_iter().map(|p| p.key).collect::<Vec<_>>();
+        assert_eq!(all(b"\x1bOP\x1bOS\x1b[15~\x1b[17~\x1b[20~\x1b[21~\x1b[23~\x1b[24~"), [1, 4, 5, 6, 9, 10, 11, 12].map(Key::F));
+        assert_eq!(all(b"\x1b[2~\x08\x1c\x1d\x1e\x1f\0"), [Key::Insert, Key::Ctrl('h'), Key::Ctrl('\\'), Key::Ctrl(']'), Key::Ctrl('^'), Key::Ctrl('_'), Key::Ctrl(' ')]);
+        assert_eq!(all("\x1bb\x1bü\x1b\x1b[A\r".as_bytes()), [Key::Alt('b'), Key::Alt('ü'), Key::Escape, Key::Up { shift: false }, Key::Enter]);
+        assert_eq!(raw(b"\x1b[1;6P\x1b[1;3C"), [Press { shift: true, ctrl: true, ..plain(Key::F(1)) }, Press { alt: true, ..plain(Key::Right { word: true }) }]);
     }
 
     #[test]

@@ -53,7 +53,7 @@ fn lines_can_be_given_up() {
     assert!(!d.shell.is_busy());
     assert!(d.shell.exec("while true; do true; done"));
     (0..100).for_each(|_| d.turn());
-    d.shell.press_key(Key::Ctrl('c'), false, true);
+    d.shell.press_key(Key::Ctrl('c'), false, true, false);
     assert_eq!(d.shell.hear().done, Some(130));
     // Not while a text is open.
     d.run("edit /home/notes.txt");
@@ -106,7 +106,7 @@ fn letting_in() {
     d.shell.text("ssh pair\n");
     (0..100).for_each(|_| d.turn());
     assert!(d.world.door.pairing);
-    d.shell.press_key(Key::Ctrl('c'), false, true);
+    d.shell.press_key(Key::Ctrl('c'), false, true, false);
     d.settle();
     assert!(!d.world.door.pairing);
     // Nobody comes.

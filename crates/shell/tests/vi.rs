@@ -29,7 +29,7 @@ fn keys(d: &mut Desk, keys: &str) {
             '␒' => (Key::Ctrl('r'), true),
             c => (Key::Char(c), false),
         };
-        d.shell.press_key(key, false, ctrl);
+        d.shell.press_key(key, false, ctrl, false);
     }
     (0..3).for_each(|_| d.turn());
 }
