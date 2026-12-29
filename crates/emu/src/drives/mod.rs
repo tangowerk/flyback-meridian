@@ -13,11 +13,11 @@ use crate::{DRIVES, Machine};
 use kinds::{Kind, Ring};
 
 /// Of each value of the option `drive-sound`, in 256ths.
-const GAINS: [i32; 4] = [0, 100, 256, 640];
+const GAINS: [i32; 4] = [0, 420, 900, 2000];
 /// No drive tells more of one picture.
 const MOST: usize = 64;
 /// All drives together stay below this at each of them. Up to half of it nothing is bent.
-const LOUDEST: [i32; 4] = [0, 6000, 10_000, 14_000];
+const LOUDEST: [i32; 4] = [0, 12_000, 17_000, 23_000];
 /// States of the filters have so many bits below the point.
 const FINE: u32 = 10;
 /// The motor's speed and turns are looked at once in so many samples.

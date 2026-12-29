@@ -1,5 +1,5 @@
 //! The kinds of drives, as numbers. Made up by ear and by what is known of the mechanics, not measured from a recording. Levels are parts of
-//! 32768 at `normal`.
+//! 9300 at `normal`. A TV set's speaker gives hardly anything below 200 Hz: what is to be heard there needs a part above.
 
 /// Something that rings when it is hit: so high, for so long until a third is left, so loud.
 pub struct Ring {
@@ -42,8 +42,8 @@ pub static AMIGA: Kind = Kind {
     turns: 300,
     up: 400,
     down: 300,
-    hum: [(150, 180), (450, 80)],
-    rush: ring(900, 45, 800),
+    hum: [(150, 300), (450, 260)],
+    rush: ring(900, 45, 1800),
     sway: 90,
     step: 3000,
     least: 1500,
@@ -58,12 +58,12 @@ pub static C1541: Kind = Kind {
     turns: 300,
     up: 500,
     down: 700,
-    hum: [(100, 280), (300, 80)],
-    rush: ring(520, 60, 700),
+    hum: [(100, 450), (300, 320)],
+    rush: ring(520, 60, 1600),
     sway: 150,
     step: 15_000,
     least: 1500,
-    click: [ring(95, 1500, 1700), ring(330, 700, 1200), ring(1250, 200, 700)],
+    click: [ring(95, 1500, 1700), ring(330, 700, 1600), ring(1250, 200, 1200)],
     scratch: 300,
     bump: [ring(75, 2200, 3600), ring(410, 1100, 2800), ring(1700, 300, 2000)],
     clunk: [ring(90, 2000, 2400), ring(370, 900, 2000), ring(1100, 300, 1200)],
