@@ -21,7 +21,8 @@ pub async fn load(ctx: Ctx) -> Option<Vec<String>> {
         Err(_) => return None,
     };
     let mut data = Vec::new();
-    while size(&ctx, FILE).await.ok().flatten().is_some_and(|s| s > from + data.len() as u64) {
+    // Not after one that somebody makes longer all the time.
+    while (data.len() as u64) < 3 * LARGE && size(&ctx, FILE).await.ok().flatten().is_some_and(|s| s > from + data.len() as u64) {
         let piece = ctx.read(FILE, from + data.len() as u64, PIECE).await.ok()?;
         if piece.is_empty() {
             break;

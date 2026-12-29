@@ -1,84 +1,51 @@
 //! Nothing a person or a script can type takes memory without an end: a failed allocation outside a game stops the whole device.
 
 mod common;
+#[path = "common/counting.rs"]
+mod counting;
 
 use common::*;
+use counting::peak;
 use luneo_beam_home::Kind;
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
-
-/// Counts what each thread has.
-struct Counting;
-
-thread_local! {
-    static NOW: Cell<isize> = const { Cell::new(0) };
-    static PEAK: Cell<isize> = const { Cell::new(0) };
-}
-
-fn count(n: isize) {
-    let now = NOW.get() + n;
-    NOW.set(now);
-    PEAK.set(PEAK.get().max(now));
-}
-
-// SAFETY: the system's own does the work.
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        count(layout.size() as isize);
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, at: *mut u8, layout: Layout) {
-        count(-(layout.size() as isize));
-        unsafe { System.dealloc(at, layout) }
-    }
-
-    unsafe fn realloc(&self, at: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-        // Both are there while it is copied.
-        count(size as isize);
-        count(-(layout.size() as isize));
-        unsafe { System.realloc(at, layout, size) }
-    }
-}
-
-#[global_allocator]
-static COUNTING: Counting = Counting;
-
-/// The most that was there at once, beyond what was there before.
-fn peak(work: impl FnOnce()) -> isize {
-    let before = NOW.get();
-    PEAK.set(before);
-    work();
-    PEAK.get() - before
-}
 
 const MOST: isize = 8 << 20;
 
 /// Every line on a new shell; those that take too much are all told. Without optimizing each step needs far more of the stack.
 fn all_below(most: isize, world: impl Fn() -> Fake + Send + 'static, lines: &'static [&str]) {
-    std::thread::Builder::new().stack_size(64 << 20).spawn(move || each_below(most, world, lines)).unwrap().join().unwrap()
+    std::thread::Builder::new().stack_size(64 << 20).spawn(move || each_below(most, world, lines, false)).unwrap().join().unwrap()
 }
 
-fn each_below(most: isize, world: impl Fn() -> Fake, lines: &[&str]) {
+/// `deaf`: whoever sent the line doesn't take what it says.
+fn each_below(most: isize, world: impl Fn() -> Fake, lines: &[&str], deaf: bool) {
     let mut bad = Vec::new();
     for line in lines {
-        let mut d = Desk::new(world(), "/", 80);
-        d.settle();
-        let start = std::time::Instant::now();
-        let mut said = String::new();
-        let n = peak(|| {
-            d.shell.exec(line);
-            for _ in 0..200_000 {
-                d.turn();
-                if !d.shell.is_busy() || start.elapsed().as_secs() >= 3 {
-                    break;
+        for typed in [false, true] {
+            let mut d = Desk::new(world(), "/", 80);
+            d.settle();
+            let start = std::time::Instant::now();
+            let mut said = String::new();
+            let n = peak(|| {
+                if typed { d.shell.run(line) } else { d.shell.exec(line) };
+                for _ in 0..200_000 {
+                    d.turn();
+                    if !deaf {
+                        d.shell.hear();
+                    }
+                    if d.shell.transcript().focus.is_some() {
+                        // There is more, or it asks something: yes.
+                        d.shell.button(luneo_beam_shell::Button::Ok, true);
+                        d.shell.button(luneo_beam_shell::Button::Ok, false);
+                    }
+                    if !d.shell.is_busy() || start.elapsed().as_secs() >= 1 {
+                        break;
+                    }
                 }
+            });
+            said.push_str(&d.last().chars().rev().take(150).collect::<Vec<_>>().into_iter().rev().collect::<String>());
+            println!("{:9} KB {:6} ms  {}\n      {}", n >> 10, start.elapsed().as_millis(), line.chars().take(150).collect::<String>(), said.replace('\n', " / "));
+            if n > most {
+                bad.push(*line);
             }
-        });
-        said.push_str(&d.last().chars().rev().take(150).collect::<Vec<_>>().into_iter().rev().collect::<String>());
-        println!("{:9} KB {:6} ms  {}\n      {}", n >> 10, start.elapsed().as_millis(), line.chars().take(150).collect::<String>(), said.replace('\n', " / "));
-        if n > most {
-            bad.push(*line);
         }
     }
     assert!(bad.is_empty(), "more than {most} bytes: {bad:#?}");
@@ -178,8 +145,31 @@ fn names() {
         d.press(0x2b);
         d.press(0x2b);
     });
-    println!("{} KB", n >> 10);
     assert!(n < 2 * MOST && d.shell.transcript().typing.contains("a file with a name"), "{n} {}", d.shell.transcript().typing);
+}
+
+#[test]
+fn nobody_listens() {
+    let lines = ["while true; do nosuch; done", "while true; do echo abc; done", "while true; do echo abc >&2; done", "cat /numbers", "while true; do ls /; done", "while true; do volume; done", "while true; do printf x; done"];
+    each_below(MOST / 4, files, &lines, true);
+}
+
+/// The last picture of every game stays on the screen.
+#[test]
+fn stills() {
+    let mut w = Fake::new();
+    w.size = (768, 576);
+    let mut d = Desk::new(w, "/games/c64", 80);
+    let n = peak(|| {
+        for _ in 0..40 {
+            d.run("run galaga");
+            d.world.freeze();
+            d.settle();
+            d.run("stop");
+        }
+    });
+    let stills = d.shell.transcript().blocks.iter().flat_map(|b| &b.parts).filter(|p| matches!(p, luneo_beam_home::Part::Guest { still: Some(_), .. })).count();
+    assert!(stills > 20 && n < MOST + (2 << 20), "{stills} {n}");
 }
 
 #[test]

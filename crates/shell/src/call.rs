@@ -23,6 +23,8 @@ const FRAME: u64 = SECOND / 60;
 const MOST_KEYS: usize = 1000;
 /// A file is written in such pieces.
 const BLOCK: usize = 32 << 10;
+/// Bytes that wait for the other side. Whoever asks and never listens gets no more answers.
+const MOST_OUT: usize = 64 << 10;
 /// How long somebody may take to pick up.
 const RING: u64 = 30 * SECOND;
 /// Between two calls of somebody who is busy.
@@ -436,7 +438,10 @@ impl Line {
     /// Sends what is to be sent; what has come, without what belongs to telnet, and whether it is over.
     async fn turn(&mut self) -> Res<(Vec<u8>, bool)> {
         if let Some(t) = &mut self.telnet {
-            self.out.extend(t.answers());
+            let answers = t.answers();
+            if self.out.len() < MOST_OUT {
+                self.out.extend(answers);
+            }
         }
         let some = self.out.iter().take(PIECE).copied().collect();
         let (sent, news, stage) = self.wire.turn(some).await;
@@ -466,7 +471,9 @@ impl Line {
             self.terminal.feed(mine);
             self.changed = true;
             let answers = self.terminal.answers();
-            self.send(&answers);
+            if self.out.len() < MOST_OUT {
+                self.send(&answers);
+            }
             rest = more;
             if let Some((_, zmodem)) = heard {
                 let left = match zmodem {

@@ -7,7 +7,7 @@ use crate::{
     work::{Out, Target},
 };
 use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
-use luneo_beam_home::{Block, Cells, Guest, Ink, Line, Open, Page, Part, Picture, Place, Transcript, World, grid_columns};
+use luneo_beam_home::{Block, Cells, Guest, Ink, Item, Line, Open, Page, Part, Picture, Place, Transcript, World, grid_columns};
 
 #[derive(Clone, Debug)]
 pub enum Means {
@@ -45,8 +45,26 @@ struct Live {
     status: bool,
     /// Its command emptied the screen: without anything after that nothing stays of it.
     cleared: bool,
-    /// Of its text.
+    /// That all of it needs, by and large.
     bytes: usize,
+}
+
+/// Every so many pixels one of them.
+fn smaller(p: &Picture) -> Picture {
+    let by = p.width.div_ceil(SMALL).max(1);
+    let (width, height) = (p.width / by, p.height / by);
+    let pixels = (0..width * height).filter_map(|i| p.pixels.get((i / width * p.width + i % width) * by).copied()).collect();
+    Picture { width, height, pixels }
+}
+
+/// Bytes that a part needs, by and large.
+fn weight(part: &Part) -> usize {
+    100 + match part {
+        Part::Text(lines) => lines.iter().map(text::bytes).sum(),
+        // What each stands for has its path.
+        Part::Items { items, .. } => items.iter().map(|i| 2 * i.name.len() + i.note.len() + size_of::<Item>() + size_of::<Target>() + i.picture.as_ref().map_or(0, |p| p.pixels.len() * 4)).sum(),
+        _ => 0,
+    }
 }
 
 const MOST_BLOCKS: usize = 100;
@@ -56,9 +74,14 @@ const MOST: usize = 6000;
 const PICTURE: usize = 200;
 /// Lines of one text.
 const MOST_LINES: usize = 2000;
-/// Bytes of the text of one block, and of all.
-const MOST_TEXT: usize = 1 << 20;
-const MOST_BYTES: usize = 2 << 20;
+/// Bytes of one block, and of all.
+const MOST_TEXT: usize = 512 << 10;
+const MOST_BYTES: usize = 4 << 20;
+/// Bytes of the last pictures of games: the ones before are kept as small ones.
+const MOST_STILLS: usize = 6 << 20;
+const SMALL: usize = 96;
+/// Parts of one block.
+const MOST_PARTS: usize = 200;
 
 #[derive(Default)]
 pub struct Answers {
@@ -161,6 +184,7 @@ impl Answers {
         let Some(i) = self.index(id) else { return };
         self.drop_status(i);
         self.live[i].means.push(means);
+        self.live[i].bytes += weight(&part);
         self.change().blocks[i].parts.push(part);
     }
 
@@ -631,11 +655,43 @@ impl Answers {
         Some(p)
     }
 
+    fn drop_first(&mut self, block: usize) {
+        let id = self.live[block].id;
+        let part = self.change().blocks[block].parts.remove(0);
+        self.live[block].means.remove(0);
+        self.live[block].bytes = self.live[block].bytes.saturating_sub(weight(&part));
+        let moved = |p: Place| Some(Place { part: p.part.checked_sub(1)?, ..p });
+        for l in &mut self.live {
+            l.origin = l.origin.and_then(|(of, p)| if of == id { Some((of, moved(p)?)) } else { Some((of, p)) });
+        }
+        if let Some(f) = self.transcript.focus.filter(|f| f.block == block) {
+            self.set_focus(moved(f));
+        }
+    }
+
     /// Old blocks go away, but never the one that is at work.
     pub fn bound(&mut self, busy: Option<u32>) {
         self.gone.pop();
         if self.bounded == self.transcript.version {
             return;
+        }
+        // One that goes on and on loses its beginning.
+        for i in 0..self.live.len() {
+            while self.live[i].bytes > MOST_TEXT && self.live[i].means.len() > 4 || self.live[i].means.len() > MOST_PARTS {
+                self.drop_first(i);
+            }
+        }
+        let mut stills = 0;
+        for part in self.transcript.blocks.iter_mut().rev().flat_map(|b| b.parts.iter_mut().rev()) {
+            // Whoever else has it needs it anyway: it is open, or in sight.
+            if let Part::Guest { still: Some(still), .. } = part
+                && Arc::strong_count(still) == 1
+            {
+                stills += still.pixels.len() * 4;
+                if stills > MOST_STILLS && still.width > SMALL {
+                    *still = Arc::new(smaller(still));
+                }
+            }
         }
         let cost = |b: &Block| -> usize {
             let part = |p: &Part| match p {

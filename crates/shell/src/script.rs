@@ -313,6 +313,7 @@ impl Env {
             }
             (Errors::Out, Some(pipe)) => pump(pipe, Fixed::row(line)).await.unwrap_or(()),
             (Errors::Elsewhere, _) => {
+                poll_fn(|_| if self.port.borrow().heard.errors.len() < MOST_HEARD { Poll::Ready(()) } else { Poll::Pending }).await;
                 self.port.borrow_mut().heard.errors.extend((text::flat(&line) + "\n").bytes());
                 ctx.out(Out::Lines(vec![line]));
             }
