@@ -46,6 +46,8 @@ pub struct Keys {
     game: Cell<bool>,
     /// The keys belong to the shell, but for a few.
     shell: Cell<bool>,
+    /// And the shell gives them to a computer it called.
+    called: Cell<bool>,
     mouse: Cell<Mouse>,
     /// Its buttons as bits: held now, and pressed since the last look.
     clicks: Cell<(u8, u8)>,
@@ -60,7 +62,7 @@ pub struct Keys {
 impl Keys {
     pub const fn new() -> Self {
         Self {
-            waiting: Cell::new([None; WAITING]), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None), name: RefCell::new(String::new()), game: Cell::new(false), shell: Cell::new(false), mouse: Cell::new(Mouse { x: 0, y: 0, wheel: 0 }), clicks: Cell::new((0, 0)), reset: Cell::new(false),
+            waiting: Cell::new([None; WAITING]), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None), name: RefCell::new(String::new()), game: Cell::new(false), shell: Cell::new(false), called: Cell::new(false), mouse: Cell::new(Mouse { x: 0, y: 0, wheel: 0 }), clicks: Cell::new((0, 0)), reset: Cell::new(false),
             #[cfg(feature = "test-keys")]
             points: Cell::new(false),
             #[cfg(feature = "test-keys")]
@@ -92,7 +94,7 @@ impl Keys {
         // What the menu has seen going down it must see going up.
         let game = self.game.get() && down;
         let shell = self.shell.get() && down;
-        let Some(button) = (if game { Button::in_game(key) } else if shell { Button::in_shell(key) } else { Button::from_key(key) }) else {
+        let Some(button) = (if game { Button::in_game(key) } else if shell { Button::in_shell(key, self.called.get()) } else { Button::from_key(key) }) else {
             if down && !game && !matches!(key, Key::Keyboard(_)) {
                 println!("no use for the key {key}");
             }
@@ -122,8 +124,9 @@ impl Keys {
         change(&self.clicks, |(held, clicked)| (*held, core::mem::take(clicked)))
     }
 
-    pub fn give_to_shell(&self, shell: bool) {
+    pub fn give_to_shell(&self, shell: bool, called: bool) {
         self.shell.set(shell);
+        self.called.set(called);
     }
 
     fn take(&self) -> [Option<(Button, bool)>; WAITING] {

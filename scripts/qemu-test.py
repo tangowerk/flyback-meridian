@@ -1716,6 +1716,9 @@ def call(folder, server, qmp_path, wait, port):
         time.sleep(1)
         press(*typed("aB"), ENTER)
         assert heard(there, b"\r") == b"\x41\xc2\r"
+        # F1 is the BBS's, not the menu's; F10 means nothing to a C64, and doesn't let pictures in.
+        press("=3a", "=43", ENTER)
+        assert heard(there, b"\r") == b"\x85\r"
         assert wait("shell: the C64's own letters are here"), "not the letters of the card"
         time.sleep(0.5)
         screenshot(qmp_path, "qemu-call-petscii")
@@ -1799,7 +1802,7 @@ def test_call():
         there = sshd(folder) if shutil.which("sshd", path="/usr/sbin:/usr/bin") else contextlib.nullcontext()
         with there as server:
             log = run("call", "keys", "ready", functools.partial(call, folder, server), ("-drive", f"if=sd,format=raw,file={CALL_CARD}"))
-        assert "PANIC" not in log and "EXCEPTION" not in log
+        assert "PANIC" not in log and "EXCEPTION" not in log and "receive:" not in log
         check_card(CALL_CARD)
 
 
