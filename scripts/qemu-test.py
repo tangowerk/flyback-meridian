@@ -4,9 +4,11 @@
 Arguments: names of single tests, e.g. pictures modes. The picture is kept in target/qemu.ppm. QEMU has no HDMI or DPI timing: this proves nothing about the signal.
 """
 import collections
+import contextlib
 import concurrent.futures
 import fcntl
 import functools
+import getpass
 import json
 import os
 import pathlib
@@ -73,6 +75,7 @@ def run(name, kernel, until, after=None, extra=(), network=True):
                     time.sleep(0.02)
                 return log.count(text.encode()) >= count
 
+            wait.log = lambda: log.decode(errors="replace")
             if wait(until) and after:
                 after(qmp_path, wait, port)
         finally:
@@ -1067,9 +1070,87 @@ def net(qmp_path, wait, port):
     ask("listen|22", 'Err(Other("the port is taken"))')
 
 
+NET_CARD = ROOT / "target/test-net-card.img"
+
+
+@contextlib.contextmanager
+def sshd(folder):
+    """The real one, for whoever runs this test and a key in `folder`/known; its port."""
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", f"{folder}/host"], check=True)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    pathlib.Path(folder, "config").write_text(f"ListenAddress 127.0.0.1:{port}\nHostKey {folder}/host\nAuthorizedKeysFile {folder}/known\nStrictModes no\nUsePAM no\nPidFile none\n")
+    server = subprocess.Popen([shutil.which("sshd", path="/usr/sbin:/usr/bin"), "-D", "-e", "-f", f"{folder}/config"], stderr=open(f"{folder}/log", "w"))
+    try:
+        end = time.monotonic() + 5
+        while "listening" not in pathlib.Path(folder, "log").read_text():
+            assert time.monotonic() < end and server.poll() is None, pathlib.Path(folder, "log").read_text()
+            time.sleep(0.05)
+        yield port
+    finally:
+        server.terminate()
+        server.wait()
+
+
+def net_ssh(again, folder, server, qmp_path, wait, port):
+    """From the device to this computer. `again`: after a restart it knows the host and has its key."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
+    call = f"ssh|10.0.2.2:{server}|{getpass.getuser()}|"
+    if again:
+        ask("login|", 'Ok("ssh-ed25519 ')
+        ask(call + "echo again", 'Ok("1")')
+        ask("stage|1", 'Ok("Open(')
+        ask("news|1", 'Ok("again')
+        return
+    ask(call + "echo no", 'Ok("1")')
+    print_of = subprocess.run(["ssh-keygen", "-l", "-f", f"{folder}/host.pub"], check=True, stdout=subprocess.PIPE, text=True).stdout.split()[1]
+    ask("stage|1", f'Ok("Asks(Host {{ fingerprint: \\"{print_of}\\", changed: false }})")')
+    ask("answer|1|no", "Ok")
+    ask("stage|1", 'Ok("Failed(Other(')
+    ask("login|", 'Ok("ssh-ed25519 ')
+    pathlib.Path(folder, "known").write_text(wait.log().split('WORLD login| = Ok("')[1].split('"')[0] + "\n")
+    ask(call + "tr a-z A-Z; echo oh >&2; exit 5", 'Ok("2")')
+    ask("stage|2", 'Ok("Asks(Host')
+    ask("answer|2|yes", "Ok")
+    ask("stage|2", 'Ok("Open(Some(10.0.2.2:')
+    ask("say|2|hello", 'Ok("5")')
+    ask("finish|2", "Ok")
+    ask("news|2", 'Ok("HELLO")')
+    ask("news|2", 'Ok("oh')
+    ask("stage|2", 'Ok("Ended(Some(5))")')
+    # A shell in a terminal, and a lot of text.
+    ask(call, 'Ok("3")')
+    ask("stage|3", 'Ok("Open(')
+    ask("say|3|exec sh -c 'stty size; sleep 0.5; seq 1 20000; echo EN''D'\r", "Ok")
+    end = time.monotonic() + 20
+    while "END" not in wait.log():
+        assert time.monotonic() < end, "the text doesn't end"
+        answered("news|3", "Ok", 1)
+    assert "25 80" in wait.log(), "another size"
+    assert wait("ssh: who others are is on the card"), "not kept"
+    ask("read|/ssh/login|0", 'Err(Other("nobody gets to read this key"))')
+    ask("read|/ssh/known_hosts|0", 'Ok("')
+    time.sleep(1)
+
+
 def test_net():
     log = run("net", "keys", "ready", net)
     assert "PANIC" not in log and "EXCEPTION" not in log
+    if not shutil.which("sshd", path="/usr/sbin:/usr/bin"):
+        return print("no sshd here: SSH to others isn't tested")
+    make_card(NET_CARD)
+    with tempfile.TemporaryDirectory() as folder, sshd(folder) as server:
+        # Without PAM it refuses accounts that have no password, like some on CI.
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", f"{folder}/mine"], check=True)
+        shutil.copy(f"{folder}/mine.pub", f"{folder}/known")
+        own = ["ssh", "-F", "none", "-i", f"{folder}/mine", "-p", str(server), "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "127.0.0.1", "true"]
+        if subprocess.run(own, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20).returncode:
+            return print("sshd here lets nobody in: SSH to others isn't tested")
+        for again in (False, True):
+            log = run("net ssh again" if again else "net ssh", "keys", "ready", functools.partial(net_ssh, again, folder, server), ("-drive", f"if=sd,format=raw,file={NET_CARD}"))
+            assert "PANIC" not in log and "EXCEPTION" not in log
 
 
 SYSTEMS_CARD = ROOT / "target/test-systems-card.img"

@@ -168,7 +168,9 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                 }
             }
         }
-        osd.beam.lines.poll(&mut interface, &mut sockets);
+        let beam = &mut osd.beam;
+        beam.lines.login = front.remote.login();
+        beam.lines.poll(&mut interface, &mut sockets, &mut beam.door);
         audio.poll();
         if let Some(vsync) = display.vsync() {
             let page = picture.page(vsync.page);
@@ -229,7 +231,8 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         ssh.poll(&mut sockets, &mut front.remote, &osd.beam.door);
         ota.trial(interface.ipv4_addr().is_some(), &mut audio);
         asking.poll(sockets.get_mut::<udp::Socket>(date_socket));
-        osd.beam.lines.poll(&mut interface, &mut sockets);
+        let beam = &mut osd.beam;
+        beam.lines.poll(&mut interface, &mut sockets, &mut beam.door);
         interface.poll_maintenance(now());
         interface.poll_egress(now(), &mut eth, &mut sockets);
 

@@ -3,26 +3,32 @@
 use crate::keys;
 use alloc::{collections::VecDeque, format, string::String, vec, vec::Vec};
 use core::task::Poll;
-use luneo_beam_home::{Fault, World};
+use luneo_beam_home::{Door, Fault, World};
 use sunset::{KeyType, SignKey, ed25519_dalek::SigningKey};
 
 pub const FOLDER: &str = "/ssh";
 /// The secret half: nobody gets to read it, see the kernel's `World`.
-pub const HOST: &str = "/ssh/host";
-pub const KNOWN: &str = "/ssh/authorized_keys";
-const NEW: &str = "/ssh/authorized_keys.new";
+const HOST: &str = "/ssh/host";
+/// The same of the key this device shows others.
+const LOGIN: &str = "/ssh/login";
+pub const SECRETS: [&str; 2] = [HOST, LOGIN];
+const KNOWN: &str = "/ssh/authorized_keys";
+const HOSTS: &str = "/ssh/known_hosts";
 /// More would be another file.
 const LARGEST: usize = 64 << 10;
 /// Without a card it is tried again after this long.
 const AGAIN_US: u64 = 5_000_000;
 
 enum Ask {
-    Host,
-    Known(Vec<u8>),
+    /// One of `SECRETS`.
+    Secret(&'static str),
+    /// `KNOWN` or `HOSTS`, and what was read of it so far.
+    List(&'static str, Vec<u8>),
     Folder,
-    WriteHost([u8; 32]),
-    WriteKnown(String),
-    Replace,
+    WriteSecret(&'static str, [u8; 32]),
+    /// First beside the old one.
+    WriteList(&'static str, String),
+    Replace(&'static str),
 }
 
 #[derive(Default)]
@@ -31,6 +37,7 @@ pub struct Store {
     /// When it was begun.
     from: Option<u64>,
     pub host: Option<SignKey>,
+    pub login: Option<[u8; 32]>,
     pub log: Vec<String>,
 }
 
@@ -38,62 +45,76 @@ fn key(seed: &[u8; 32]) -> SignKey {
     SignKey::Ed25519(SigningKey::from_bytes(seed))
 }
 
-fn show(seed: &[u8; 32]) -> String {
-    keys::print(&SigningKey::from_bytes(seed).verifying_key().to_bytes())
+fn public(seed: &[u8; 32]) -> [u8; 32] {
+    SigningKey::from_bytes(seed).verifying_key().to_bytes()
+}
+
+fn new(path: &str) -> String {
+    format!("{path}.new")
 }
 
 impl Store {
     pub fn poll(&mut self, world: &mut dyn World, now: u64) {
         if self.from.is_none_or(|at| now >= at + AGAIN_US && !world.door().ready && self.asks.is_empty()) {
             self.from = Some(now);
-            self.asks = [Ask::Host, Ask::Known(Vec::new())].into();
+            // The one that makes the door ready is the last.
+            self.asks = [Ask::Secret(HOST), Ask::Secret(LOGIN), Ask::List(HOSTS, Vec::new()), Ask::List(KNOWN, Vec::new())].into();
         }
         let door = world.door();
         if door.ready && self.asks.is_empty() {
             if core::mem::take(&mut door.changed) {
-                self.asks = [Ask::Folder, Ask::WriteKnown(keys::write(&door.known, door.off)), Ask::Replace].into();
+                self.asks = [Ask::Folder, Ask::WriteList(KNOWN, keys::write(&door.known, door.off)), Ask::Replace(KNOWN)].into();
+            } else if core::mem::take(&mut door.hosts_changed) {
+                self.asks = [Ask::Folder, Ask::WriteList(HOSTS, keys::write_hosts(&door.hosts)), Ask::Replace(HOSTS)].into();
             } else if door.pairing && self.host.is_none() {
-                match &SignKey::generate(KeyType::Ed25519, None) {
-                    Ok(SignKey::Ed25519(k)) => self.asks = [Ask::Folder, Ask::WriteHost(k.to_bytes())].into(),
-                    _ => {
+                match generate() {
+                    Some(seed) => self.asks = [Ask::Folder, Ask::WriteSecret(HOST, seed)].into(),
+                    None => {
                         self.log.push("ssh: no random numbers, so no key".into());
                         door.shut();
                     }
                 }
+            } else if core::mem::take(&mut door.wants_login)
+                && self.login.is_none()
+                && let Some(seed) = generate()
+            {
+                self.asks = [Ask::Folder, Ask::WriteSecret(LOGIN, seed)].into();
             }
         }
         let Some(ask) = self.asks.front_mut() else { return };
         let done = match ask {
-            Ask::Host => {
+            Ask::Secret(path) => {
                 let mut data = [0; 80];
-                match world.read(HOST, 0, &mut data) {
+                match world.read(path, 0, &mut data) {
                     Poll::Pending => return,
                     Poll::Ready(Ok(n)) => {
                         match core::str::from_utf8(&data[..n]).ok().and_then(|t| from_hex(t.trim())) {
-                            Some(seed) => {
-                                world.door().host = Some(show(&seed));
-                                self.host = Some(key(&seed));
-                            }
-                            None => self.log.push(format!("{HOST} is damaged")),
+                            Some(seed) => take(path, &seed, &mut self.host, &mut self.login, world.door()),
+                            None => self.log.push(format!("{path} is damaged")),
                         }
                         Ok(())
                     }
                     Poll::Ready(Err(why)) => none_is_fine(why),
                 }
             }
-            Ask::Known(text) => {
+            Ask::List(path, text) => {
                 let mut data = vec![0; 4096];
-                match world.read(KNOWN, text.len() as u64, &mut data) {
+                match world.read(path, text.len() as u64, &mut data) {
                     Poll::Pending => return,
                     Poll::Ready(Ok(n)) if n > 0 && text.len() < LARGEST => {
                         text.extend(&data[..n]);
                         return;
                     }
                     Poll::Ready(result) => {
-                        let (known, off) = keys::read(&String::from_utf8_lossy(text));
+                        let text = String::from_utf8_lossy(text);
                         result.map(|_| ()).or_else(none_is_fine).map(|()| {
                             let door = world.door();
-                            (door.known, door.off, door.ready) = (known, off, true);
+                            if *path == HOSTS {
+                                door.hosts = keys::read_hosts(&text);
+                            } else {
+                                (door.known, door.off) = keys::read(&text);
+                                door.ready = true;
+                            }
                         })
                     }
                 }
@@ -103,23 +124,20 @@ impl Store {
                 Poll::Ready(Err(Fault::Exists)) => Ok(()),
                 Poll::Ready(done) => done,
             },
-            Ask::WriteHost(seed) => {
+            Ask::WriteSecret(path, seed) => {
                 let text = seed.iter().map(|b| format!("{b:02x}")).collect::<String>() + "\n";
-                match world.write(HOST, 0, text.as_bytes()) {
+                match world.write(path, 0, text.as_bytes()) {
                     Poll::Pending => return,
-                    Poll::Ready(done) => done.map(|()| {
-                        world.door().host = Some(show(seed));
-                        self.host = Some(key(seed));
-                    }),
+                    Poll::Ready(done) => done.map(|()| take(path, seed, &mut self.host, &mut self.login, world.door())),
                 }
             }
-            Ask::WriteKnown(text) => match world.write(NEW, 0, text.as_bytes()) {
+            Ask::WriteList(path, text) => match world.write(&new(path), 0, text.as_bytes()) {
                 Poll::Pending => return,
                 Poll::Ready(done) => done,
             },
-            Ask::Replace => match world.replace(NEW, KNOWN) {
+            Ask::Replace(path) => match world.replace(&new(path), path) {
                 Poll::Pending => return,
-                Poll::Ready(done) => done.map(|()| self.log.push("ssh: who may come in is on the card".into())),
+                Poll::Ready(done) => done.map(|()| self.log.push(format!("ssh: who {} is on the card", if *path == KNOWN { "may come in" } else { "others are" }))),
             },
         };
         self.asks.pop_front();
@@ -131,6 +149,24 @@ impl Store {
                 world.door().shut();
             }
         }
+    }
+}
+
+fn generate() -> Option<[u8; 32]> {
+    match SignKey::generate(KeyType::Ed25519, None) {
+        Ok(SignKey::Ed25519(ref k)) => Some(k.to_bytes()),
+        _ => None,
+    }
+}
+
+/// A secret is there: from now on it is used, and the door shows its other half.
+fn take(path: &str, seed: &[u8; 32], host: &mut Option<SignKey>, login: &mut Option<[u8; 32]>, door: &mut Door) {
+    if path == HOST {
+        door.host = Some(keys::print(&public(seed)));
+        *host = Some(key(seed));
+    } else {
+        door.login = Some(keys::line(&public(seed), "beam@luneo-beam"));
+        *login = Some(*seed);
     }
 }
 

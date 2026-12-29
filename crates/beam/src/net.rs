@@ -104,7 +104,8 @@ pub trait Net {
     fn finish(&mut self, line: LineId);
     fn answer(&mut self, line: LineId, reply: Reply);
     fn resize(&mut self, line: LineId, size: (u16, u16));
-    /// Forgets the line. After `finish`, or if the other side has ended, what was sent still gets there; else it breaks off at once.
+    /// Forgets the line. After `finish`, or if the other side has ended, what was sent still gets there; else, and always with SSH, it
+    /// breaks off at once.
     fn close(&mut self, line: LineId);
 }
 

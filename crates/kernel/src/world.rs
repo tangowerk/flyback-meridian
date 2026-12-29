@@ -10,7 +10,7 @@ use luneo_beam_gpu::Effect;
 use luneo_beam_home::{Answer, Door, Entry, Fault, Guest, Kind, Net, Picture, Setting, World};
 use luneo_beam_menu::{Age, Menu};
 use luneo_beam_net::Lines;
-use luneo_beam_remote::{FOLDER, HOST};
+use luneo_beam_remote::{FOLDER, SECRETS};
 use luneo_beam_saves::{BLOCK, HEAD, Head, Slot, THUMB, head, thumb};
 
 /// Reading in the machine: more takes too long for one turn.
@@ -84,7 +84,8 @@ fn is_keys(path: &str) -> bool {
 }
 
 fn is_secret(path: &str) -> bool {
-    is_keys(path) && path.trim_end_matches(['/', '.', ' ']).to_ascii_lowercase().ends_with(HOST.rsplit('/').next().unwrap_or(HOST))
+    let name = |path: &str| path.trim_end_matches(['/', '.', ' ']).rsplit('/').next().map(str::to_ascii_lowercase);
+    is_keys(path) && SECRETS.iter().any(|s| name(s) == name(path))
 }
 
 enum Place<'a> {
@@ -556,6 +557,10 @@ impl Test {
             "last" => w.last_game().map_or(Poll::Pending, |l| Poll::Ready(Ok(format!("{l:?}")))),
             "set" => Poll::Ready(small(w.set(path, from as i32))),
             "setting" => Poll::Ready(Ok(format!("{:?} of {:?}", w.setting(path), w.settings()))),
+            "login" => {
+                w.door().wants_login = true;
+                w.door().login.clone().map_or(Poll::Pending, |l| Poll::Ready(Ok(l)))
+            }
             _ => net(w.net(), verb, path, a, b),
         };
         (self.longest, self.turns) = (self.longest.max(time::micros() - begin), self.turns + 1);
@@ -569,7 +574,7 @@ impl Test {
 /// `tcp|ADDRESS:PORT`, `listen|PORT`, `udp|`, `icmp|` give the number of a line, the others want it first.
 #[cfg(feature = "test-keys")]
 fn net(net: &mut dyn Net, verb: &str, first: &str, a: &str, b: &str) -> Answer<String> {
-    use luneo_beam_home::{LineId, News, Stage, Way};
+    use luneo_beam_home::{LineId, News, Reply, Stage, Way};
     let line = LineId(first.parse().unwrap_or(0));
     let open = |net: &mut dyn Net, way| Poll::Ready(net.open(way).map(|l| l.0.to_string()));
     let bad = Poll::Ready(Err(Fault::BadName));
@@ -578,6 +583,23 @@ fn net(net: &mut dyn Net, verb: &str, first: &str, a: &str, b: &str) -> Answer<S
         "tcp" => first.parse().map_or(bad, |to| open(net, Way::Tcp(to))),
         "listen" => first.parse().map_or(bad, |port| open(net, Way::Listen(port))),
         "udp" => open(net, Way::Udp(None)),
+        // `ssh|ADDRESS:PORT|USER|COMMAND`
+        "ssh" => first.parse().map_or(bad, |to| {
+            let command = Some(b.to_string()).filter(|b| !b.is_empty());
+            open(net, Way::Ssh { to, host: "pc".into(), user: a.into(), command, term: "xterm-256color".into(), size: (80, 25) })
+        }),
+        "answer" => {
+            net.answer(line, match a {
+                "yes" => Reply::Yes,
+                "no" => Reply::No,
+                word => Reply::Word(word.into()),
+            });
+            Poll::Ready(Ok("done".into()))
+        }
+        "finish" => {
+            net.finish(line);
+            Poll::Ready(Ok("done".into()))
+        }
         "icmp" => open(net, Way::Echo),
         // Once it is decided.
         "stage" => match net.stage(line) {
@@ -589,7 +611,8 @@ fn net(net: &mut dyn Net, verb: &str, first: &str, a: &str, b: &str) -> Answer<S
         "ping" => a.parse().map_or(bad, |to| net.echo(line, to, 7, 56, None).map_or(Poll::Pending, |at| Poll::Ready(Ok(format!("at {at}"))))),
         "news" => match net.news(line) {
             None => Poll::Pending,
-            Some(News::Bytes(b, _)) => Poll::Ready(Ok(String::from_utf8_lossy(&b).into_owned())),
+            // The end of it: the log is slow.
+            Some(News::Bytes(b, _)) => Poll::Ready(Ok(String::from_utf8_lossy(&b[b.len().saturating_sub(300)..]).into_owned())),
             Some(News::Packet { from, data, .. }) => Poll::Ready(Ok(format!("{from}: {}", String::from_utf8_lossy(&data)))),
             Some(other) => Poll::Ready(Ok(format!("{other:?}"))),
         },
