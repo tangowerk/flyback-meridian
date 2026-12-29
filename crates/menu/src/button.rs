@@ -42,8 +42,8 @@ impl Button {
             Key::Keyboard(0x28 | 0x58) | Key::Consumer(0x41) | Key::Button(0) => Self::Ok,
             // Escape, backspace
             Key::Keyboard(0x29 | 0x2A) | Key::Consumer(0x224) => Self::Back,
-            // Also F1, as not every keyboard has a menu key
-            Key::Keyboard(0x65 | 0x3A) | Key::Consumer(0x40) => Self::Main,
+            // Also F1, as not every keyboard has a menu key, and F12, which opens it in a game
+            Key::Keyboard(0x65 | 0x3A | 0x45) | Key::Consumer(0x40) => Self::Main,
             // F11
             Key::Keyboard(0x44) => Self::Shell,
             // F10
@@ -114,6 +114,7 @@ mod tests {
         let wanted = [Button::Up, Button::Down, Button::Left, Button::Right, Button::Ok, Button::Back, Button::Main];
         assert_eq!(keys.map(|key| Button::from_key(Key::Pad(key))), wanted.map(Some));
         assert_eq!(keys.map(|key| Button::in_game(Key::Pad(key))), [None, None, None, None, None, None, Some(Button::Main)]);
+        assert_eq!([0x3A, 0x45, 0x65].map(|usage| Button::from_key(Key::Keyboard(usage))), [Some(Button::Main); 3]);
         assert_eq!([0x3A, 0x29, 0x45, 0x44].map(|usage| Button::in_game(Key::Keyboard(usage))), [None, None, Some(Button::Main), Some(Button::Shell)]);
         assert_eq!([0x3A, 0x29, 0x44, 0x28].map(|usage| Button::in_shell(Key::Keyboard(usage), false)), [Some(Button::Main), None, Some(Button::Shell), None]);
         assert_eq!([0x3A, 0x43, 0x44, 0x45, 0x65].map(|usage| Button::in_shell(Key::Keyboard(usage), true)), [None, None, Some(Button::Shell), Some(Button::Main), Some(Button::Main)]);

@@ -1517,6 +1517,9 @@ def player(again, qmp_path, wait, port):
         ask("start|/player/states/last", 'Ok("done")')
         until_said("read|/player/song/title", 'Ok("12 \\"Three Voices')
         until_said("read|/player/song/tune", 'Ok("1 \\"3')
+        # Not in the middle of what it writes.
+        ask("end|", 'Ok("done")')
+        time.sleep(3)
         return
     ask("start|/games/player/probe.xm", 'Ok("done")')
     until_said("read|/player/song/songs", 'Ok("1 \\"3')
