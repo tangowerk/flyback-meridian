@@ -20,6 +20,7 @@ and emulators, and nothing underneath. It is made for one person, one screen and
 - **Games on the SD card** in a list on the TV set, disks of one game together. A C64 (the core of [badline](https://github.com/tangowerk/badline)) and an Amiga 500 play them on the Pi
   itself, on a CRT at their own 50.12 and 49.92 Hz. No sound over HDMI yet.
 - **USB sticks**, several at once: each volume is a folder in `/usb`, for the shell, the games, the apps and `sftp`.
+- **Storage in the network**: a share of a NAS, of Samba or of Windows is a folder in `/net`, for reading and writing.
 - **Apps of its own**: a music player (XM, MOD, SID), a picture viewer that chooses the mode of the TV set for each picture, and Ringlet, a game made for the tube. Bare
   metal, too.
 - **A game that crashes takes only itself along.** Every game and app runs in a room of its own, guarded by the processor: it can't touch the system, a device or another game.
@@ -187,10 +188,32 @@ maker, the size and what is on it, and asks twice: the second time the name of t
 has a game or an app open is refused. There is one partition afterwards, on whole 4 MB, behind an **MBR**: PCs, TV sets, cameras and the Raspberry Pi's firmware all read that, while many TV sets can't read a GPT. An
 MBR reaches 2 TB; the rest of a larger disk stays unused. **FAT32** (what it takes if nothing is said) is read by everything but has no files over 4 GB, **exFAT** has them.
 
+### Storage in the network
+
+`mount //nas/music` makes the share `music` of the computer `nas` the folder `/net/music`: NAS, Samba and Windows, with SMB 2.1 to 3.1.1. The first version of SMB isn't safe and isn't
+spoken. The server is a name or an address, `//nas:4450/music` has another port.
+
+- `mount //nas/music -u kim` asks for the password of `kim`; without `-u` it goes there as a guest. `mount //nas/music songs` calls the folder `/net/songs`.
+- `mount` alone lists what is there and how it stands, `umount music` stores what was written and ends it.
+- `ls`, `cp`, `mv`, `rm`, `find`, `df`, `run` and `sftp` work there as on a USB stick, and games in `games/c64` and `games/amiga` of a share are in the list, too.
+- A file that is copied there is called `NAME.new~` until all of it has arrived. If the connection is lost in the middle, the command says so, and nothing half done has the real name. The
+  next one who wants something there makes a new connection by itself.
+- `mount -k music` has it come back after each start, until `umount music`. The start doesn't wait for it.
+
+**How safe that is.** With a password everything is signed: nobody on the way can change it, and a server that doesn't know the password is refused. It is encrypted only if the server
+demands it (Samba: `server smb encrypt = required`); else whoever listens in the network can read the files, and try passwords against what they heard of the login: a long one is what helps. As a guest there are neither signatures nor
+encryption. With `mount -k` what opens the server lies in `/ssh/mounts` on the SD card: not the password itself, but a hash that does the same there. No command, app, `sftp` or `beam-mcp` gets to
+read it, but it isn't encrypted: **whoever takes the card out has it.** So give Beam a user of its own that may do nothing else on the server.
+
+Not there: Kerberos and Windows domains, AES-256, links between servers (DFS). States and settings of games are always on the SD card.
+
 ### Apps
 
 *Apps* in the menu starts them with a remote or a controller: for music and pictures it goes through the folders of the card, `music` and `pictures` first. In the shell `run`
 finds what is in these two and in `apps` from any folder, and Tab finishes the name.
+
+An app that wants to use the network asks once at the TV set, and the answer is kept; *Network for apps* at the end of the list or `allow` in the shell changes it.
+The app never gets a connection of its own: Beam makes it, only to addresses outside of the home network, and only while the app is the one that is on.
 
 They are open like games: Alt+Tab goes through all of them, and one that is left goes on where it was. There is one music player and one picture viewer: another song
 or picture takes the place of the one before, and begins at its beginning. The one that is on already just goes on.
@@ -203,6 +226,13 @@ or picture takes the place of the one before, and begins at its beginning. The o
   as they were set, for all songs.
 - **Pictures**: `run photo.jpg` (JPEG, PNG, GIF, BMP and the Amiga's IFF); the arrows go through the folder. Enter starts a slide show, up goes nearer, F changes how it fits, I tells the
   name and size. Each picture gets the mode that suits it: 240p for pixel art, all the lines there are for a photo.
+- **Clock and weather**: `run weather`. It asks for a place first; nobody in the network hears of you before. Left and right go through three pages: the clock with the weather now and the next
+  hours, the days to come, and the clock alone in large. OK opens the settings: place, Celsius or Fahrenheit, 24 or 12 hours. Without a network the last forecast stays and says from when it is.
+  Weather data by [Open-Meteo.com](https://open-meteo.com/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), drawn anew and rounded here; it gets the place, rounded to
+  about a kilometre, and your address in the internet, at most every 15 minutes, by plain HTTP.
+- **Web radio**: `run radio`. Stations that send MP3 by plain HTTP: search by name and country ([radio-browser.info](https://www.radio-browser.info/), which gets the words you look for and your
+  address), write an address by hand, or `run list.m3u` (or `.pls`) from the card. *Keep this station* puts the one that plays into the list, which is `/saves/RADIO/RADIO.TXT`, an M3U.
+  OK switches a station on and off, left and right change the volume. The bar shows the seconds that wait against a line that stalls; if that isn't enough it says how many gaps there were.
 - **Ringlet**: `run ringlet`. Draw rings of light around the motes and darts, stay away from the thorns, never ring the violet squares. Eight directions and one button to dash; a remote's
   arrows and OK will do. Much in one ring is worth far more than one by one.
 
@@ -238,6 +268,7 @@ or later and dtc.
 cargo test                  # on the host
 scripts/build.sh            # target/kernel8.img
 scripts/qemu-test.py        # boots it in QEMU: network, pictures, modes, menu, updates (no video signal there)
+scripts/smb_test.py         # storage in the network, with a Samba of its own that only this computer can reach
 scripts/emu-qemu-test.py    # the emulators on the Pi's processor in QEMU: the same picture, sound and memory as the originals
 scripts/sdcard.sh           # target/luneo-beam.img; START=576i50 for SCART
 scripts/ota.sh run ADDRESS  # starts a new kernel on a running receiver until the next restart; install: for good
@@ -257,6 +288,7 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/grow` | gives the files the whole card, with the first start or when somebody wants it |
 | `crates/shell`, `crates/remote` | the shell, and the same one over SSH with `sftp` |
 | `crates/net` | connections of the shell to others: TCP, UDP, echoes, SSH |
+| `crates/smb` | storage in the network: a client for SMB, and a made-up server that does everything wrong |
 | `crates/usb`, `crates/update` | key reports, signed updates |
 | `crates/tool` | `beam-update` |
 | `crates/emu` | the emulators behind one interface; how to add one is in its `lib.rs` |

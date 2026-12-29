@@ -515,6 +515,19 @@ fn a_command_there() {
 }
 
 #[test]
+fn apps_get_the_network_by_a_word() {
+    let mut d = Desk::new(Fake::new(), "/", 60);
+    assert_eq!(d.run("allow"), "No app wants to use the network.");
+    d.world.door.apps = vec!["weather".into(), "radio".into()];
+    assert_eq!(d.run("allow"), "weather   it asks the first time\nradio     it asks the first time");
+    assert_eq!(d.run("allow Weather yes"), "weather   yes\nradio     it asks the first time");
+    assert!(d.world.door.passes_changed && d.world.door.may_call("weather") == Some(true));
+    assert_eq!(d.run("allow radio no"), "weather   yes\nradio     no");
+    assert_eq!(d.run("allow weather ask"), "weather   it asks the first time\nradio     no");
+    assert!(d.run("allow gal yes").contains("there is no app gal") && d.run("allow radio perhaps").contains("allow [app yes|no|ask]"));
+}
+
+#[test]
 fn hosts_and_the_own_key() {
     let (mut d, _) = desk();
     assert_eq!(d.run("ssh hosts"), "No other computer is known yet.");

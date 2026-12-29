@@ -24,12 +24,13 @@ luneo-beam-proto = { path = "../proto" }
 luneo-beam-record = { path = "../record" }
 luneo-beam-saves = { path = "../saves" }
 luneo-beam-shell = { path = "../shell" }
+luneo-beam-smb = { path = "../smb" }
 luneo-beam-storage = { path = "../storage" }
 luneo-beam-term = { path = "../term" }
 luneo-beam-update = { path = "../update" }
 luneo-beam-usb = { path = "../usb" }
 smoltcp = { version = "0.14", default-features = false, features = [
-    "medium-ethernet", "proto-ipv4", "proto-dhcpv4", "socket-udp", "socket-tcp", "socket-dhcpv4", "auto-icmp-echo-reply",
+    "medium-ethernet", "proto-ipv4", "proto-dhcpv4", "socket-udp", "socket-tcp", "socket-dhcpv4", "socket-dns", "auto-icmp-echo-reply",
 ] }
 getrandom = "0.4"
 luneo-beam-remote = { path = "../remote" }
@@ -159,5 +160,21 @@ opt-level = "s"
 [profile.release.package.luneo-beam-systems]
 opt-level = "s"
 
+[profile.release.package.luneo-beam-web]
+opt-level = "s"
+
 [profile.release.package.luneo-beam-storage]
+opt-level = "s"
+
+# Seldom runs: what is in the transcript (not how it is drawn), tables of states, updates.
+[profile.release.package.luneo-beam-home]
+opt-level = "s"
+
+[profile.release.package.luneo-beam-saves]
+opt-level = "s"
+
+[profile.release.package.luneo-beam-update]
+opt-level = "s"
+
+[profile.release.package.luneo-beam-smb]
 opt-level = "s"

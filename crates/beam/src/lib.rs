@@ -5,6 +5,7 @@
 extern crate alloc;
 
 mod cells;
+pub mod dns;
 mod door;
 mod net;
 mod transcript;

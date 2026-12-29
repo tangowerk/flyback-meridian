@@ -341,7 +341,7 @@ fn only_what_is_in_sight() {
     // Longer than the screen is wide.
     d.press(END);
     let row = &d.page().rows[19];
-    assert_eq!((row.cut, d.page().cursor.unwrap().1 < Page::width(80, 3)), ((true, false), true));
+    assert_eq!((row.cut, d.page().cursor.unwrap().1 < Page::width(80, 3, false)), ((true, false), true));
     d.press(HOME);
     assert_eq!(d.page().rows[19].cut, (false, true));
     // The wheel leaves the cursor where it is, a click takes it along, and a key goes back to it.

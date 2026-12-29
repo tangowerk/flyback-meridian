@@ -85,6 +85,7 @@ fn answer(game: &Path, wish: &Wish) -> Told {
                 file.write_all(data)?;
                 Told::Written
             }
+            _ => Told::Failed("only files".to_string()),
         })
     };
     done().unwrap_or_else(|e| Told::Failed(e.to_string()))

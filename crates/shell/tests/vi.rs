@@ -136,3 +136,34 @@ fn what_is_typed_is_shown() {
     keys(&mut d, "⎋:nonsense⏎");
     assert!(shown(&d).concat().contains("isn't known"), "{:?}", shown(&d));
 }
+
+/// While it is open the screen is its own, or the whole terminal of somebody who works in one. Afterwards one line is left of it.
+#[test]
+fn the_whole_screen() {
+    let mut d = open("one\ntwo\n");
+    let size = |d: &Desk| (page(d).rows.len(), page(d).status.len(), page(d).whole);
+    assert_eq!(size(&d), (39, 1, true));
+    assert_eq!(flat(&page(&d).rows[20].line), "~");
+    d.shell.click_text(d.shell.transcript().focus.unwrap(), 1, 2);
+    d.settle();
+    assert_eq!(page(&d).cursor, Some((1, 2)));
+    d.shell.set_terminal(Some((132, 60)));
+    d.settle();
+    assert_eq!(size(&d), (59, 1, true));
+    d.shell.set_terminal(None);
+    d.columns = 40;
+    d.shell.set_rows(19);
+    d.settle();
+    assert_eq!(size(&d), (17, 2, true));
+    // A question is asked among the answers, and then it has the screen again.
+    keys(&mut d, "x");
+    d.push(Button::Back);
+    assert!(d.shell.transcript().whole_page().is_none() && d.last().contains("<Save> <Discard> <Go on editing>"));
+    keys(&mut d, "g");
+    d.settle();
+    assert!(d.shell.transcript().whole_page().is_some());
+    keys(&mut d, ":wq⏎");
+    d.settle();
+    assert!(!page(&d).open && size(&d) == (0, 1, false), "{}", d.last());
+    assert!(d.last().starts_with("=x  2 lines"), "{}", d.last());
+}

@@ -24,7 +24,10 @@ mod led;
 mod load;
 mod log;
 mod mailbox;
+#[cfg(feature = "test-keys")]
+mod measure;
 mod mmu;
+mod nas;
 mod net;
 mod osd;
 mod ota;

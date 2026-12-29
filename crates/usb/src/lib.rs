@@ -6,6 +6,7 @@ extern crate alloc;
 
 mod bulk;
 mod described;
+mod events;
 mod name;
 mod hid;
 mod keys;
@@ -18,6 +19,7 @@ mod xbox;
 pub use bulk::{Bulk, STORAGE, bulk, milliamperes};
 pub use described::{BOOT_MOUSE, Moved, is_mouse};
 pub use name::{full_name, text};
+pub use events::{Clicks, Events, Way};
 pub use hid::is_boot_keyboard;
 pub use keys::{Decoder, Key, PadKey};
 pub use pad::{Buttons, Look, PLAYERS, Pad, Players, Stick};

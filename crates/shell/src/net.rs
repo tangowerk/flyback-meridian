@@ -2,14 +2,13 @@
 
 use crate::{
     commands::usage,
-    dns::{self, Message},
     streams::{Batch, Input, Step, Stream},
     text,
     work::{Ctx, Res, Thing, pause},
 };
 use alloc::{boxed::Box, collections::{BTreeMap, VecDeque}, format, rc::Rc, string::{String, ToString}, vec, vec::Vec};
 use core::{cell::RefCell, future::{Future, poll_fn}, pin::Pin, task::Poll::{self, Pending, Ready}};
-use luneo_beam_home::{Ink, Ipv4Addr, LineId, Link, News, PACKET, Reply, SocketAddrV4, Stage, Way, Why};
+use luneo_beam_home::{Ink, Ipv4Addr, dns::{self, Message}, LineId, Link, News, PACKET, Reply, SocketAddrV4, Stage, Way, Why};
 
 pub const COMMANDS: &[&str] = &["ping", "traceroute", "nslookup", "dig", "nc"];
 pub const SECOND: u64 = 1_000_000;

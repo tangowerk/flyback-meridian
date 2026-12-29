@@ -19,6 +19,8 @@ const SMALL: u32 = (PAGE / BLOCK) as u32;
 const SAFE: u32 = 128;
 /// After a fault of a large command they are small, until so many went well. After every other one it takes four times as many.
 const PROBATION: u32 = 32;
+/// So many large pieces are read before somebody wants them.
+const AHEAD: usize = 2;
 /// Bytes of blocks that were read. The oldest make room.
 const KEPT: usize = 4 << 20;
 /// Whoever writes more than this waits until some is written.
@@ -46,6 +48,8 @@ struct Run {
     count: u32,
     data: Buffer,
     used: u64,
+    /// Nobody has wanted any of it yet.
+    fresh: bool,
 }
 
 impl Run {
@@ -230,13 +234,25 @@ impl Disk {
             s.waits = true;
             return Ok(false);
         };
-        run.used = clock;
-        // Whoever has read a small piece to its end goes on, and from then on in large ones: one of them is always on its way.
-        if run.count > SMALL || at + 1 == run.end() {
-            let (end, count) = (run.end(), (run.count * 4).clamp(SMALL, self.large));
-            let is_known = s.reading.is_some_and(|(from, _)| from == end) || s.runs.iter().any(|r| r.get(end).is_some());
-            if !is_known && end < self.about.blocks && s.bad.is_none() {
-                s.ahead = Some((end, count));
+        (run.used, run.fresh) = (clock, false);
+        // Whoever has read a small piece to its end goes on, and from then on in large ones: one of them is always on its way, and one more is
+        // there already, so that the device needn't wait while somebody copies what came.
+        let is_large = run.count > SMALL;
+        if is_large && (at - run.at).is_multiple_of(64) || at + 1 == run.end() {
+            let (mut end, count) = (run.end(), (run.count * 4).clamp(SMALL, self.large));
+            for _ in 0..if is_large { AHEAD } else { 1 } {
+                if s.reading.is_some_and(|(from, _)| from == end) {
+                    break;
+                }
+                let Some(next) = s.runs.iter_mut().find(|r| r.get(end).is_some()) else {
+                    if end < self.about.blocks && s.bad.is_none() {
+                        s.ahead = Some((end, count));
+                    }
+                    break;
+                };
+                // It is needed soon.
+                next.used = clock;
+                end = next.end();
             }
         }
         Ok(true)
@@ -398,7 +414,11 @@ impl Disk {
                 i += 1;
             }
         }
-        s.runs.push(Run { at, count, data, used });
+        s.runs.push(Run { at, count, data, used, fresh: true });
+        // The device goes on at once while somebody reads: see `is_there`.
+        if count > SMALL && s.ahead.is_none() && end < self.about.blocks && s.runs.iter().filter(|r| r.fresh).count() < AHEAD && !s.runs.iter().any(|r| r.get(end).is_some()) {
+            s.ahead = Some((end, (count * 4).min(self.large)));
+        }
         while s.runs.iter().map(|r| r.data.len() * PAGE).sum::<usize>() > KEPT {
             let Some(oldest) = (0..s.runs.len()).min_by_key(|i| s.runs[*i].used) else { break };
             let old = s.runs.swap_remove(oldest);

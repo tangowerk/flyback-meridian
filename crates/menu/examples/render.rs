@@ -1,7 +1,7 @@
 //! Writes the pages of the menu as pictures: render DIR [MODE]
 
 use luneo_beam_gpu::{demo, plain};
-use luneo_beam_menu::{Button, Facts, Folder, Item, Menu, Running, Saved, Settings, States, Usb};
+use luneo_beam_menu::{Button, Facts, Folder, Item, Menu, Passes, Running, Saved, Settings, States, Usb};
 use luneo_beam_proto::{Mode, SceneNames};
 use luneo_beam_games::{Drives, Library, System};
 use std::{io::Write, sync::Mutex};
@@ -32,7 +32,9 @@ fn main() {
     empty.read(System::Viewer, "/".into());
     empty.fill(Vec::new(), "");
     let usb = [Usb { number: 1, name: "HOLIDAY".into(), about: "32G FAT32".into(), ejects: true }, Usb { number: 2, name: "Maker Portable SSD".into(), about: "2.0T exFAT".into(), ejects: true }, Usb { number: 3, name: "Maker Disk".into(), about: "500G".into(), ejects: false }];
-    let facts = Facts { games: &games, files: &files, usb: &usb, mode, tv: true, sender: true, status: "576i50 50.00 Hz, 50/s, 0 lost", details, scenes: SceneNames::new(["Games", "", "", "", "", "", "", "", ""]), locked: false, game: None };
+    let passes = Passes { apps: vec!["viewer".into(), "player".into()], given: vec![luneo_beam_home::Pass { app: "player".into(), may: true }], asks: None };
+    let asks = Passes { asks: Some("player".into()), ..passes.clone() };
+    let facts = Facts { passes: &passes, games: &games, files: &files, usb: &usb, mode, tv: true, sender: true, status: "576i50 50.00 Hz, 50/s, 0 lost", details, scenes: SceneNames::new(["Games", "", "", "", "", "", "", "", ""]), locked: false, game: None };
     // Pictures of nothing, and times.
     let now = 1_798_471_502;
     let states: States = std::array::from_fn(|i| {
@@ -49,7 +51,7 @@ fn main() {
         ("shape", &[Main, Digit(3), Right, Right, Right, Down, Down, Down, Down, Right, Right, Right, Right, Right, Right, Right, Right]), ("scene", &[Digit(1)]), ("card", &[Main, Digit(4)]), ("bars", &[Main, Digit(4), Ok]), ("grid", &[Main, Digit(4), Digit(3)]), ("greys", &[Main, Digit(4), Digit(4)]),
         ("lines", &[Main, Digit(4), Digit(5)]), ("motion", &[Main, Digit(4), Left, Left]), ("size", &[Main, Digit(2), Ok, Left, Down]), ("edges", &[Main, Digit(4), Left]), ("sound", &[Main, Digit(5), Digit(4)]), ("lag", &[Main, Digit(6), Ok]),
         ("details", &[Home]), ("effects", &[Main, Digit(9), Right, Down]), ("system", &[Main, Digit(8)]), ("sure", &[Main, Digit(8), Digit(3)]), ("mouse", &[Main, Digit(5)]), ("volume", &[VolumeDown, VolumeDown]), ("status", &[Status]),
-        ("games", &[Ok, Down, Down]), ("games-long", &[Ok, Letter(b'T')]), ("games-end", &[Ok, Up]), ("games-play", &[Ok, Letter(b'M'), Ok]), ("apps", &[Main, Up, Up, Ok, Down]), ("files", &[Main, Up, Up, Ok, Digit(2), Down, Down]), ("files-none", &[Main, Up, Up, Ok, Digit(3)]), ("usb", &[Main, Up, Up, Up, Ok, Down]), ("usb-one", &[Main, Up, Up, Up, Ok, Down, Ok, Down]), ("game", &[Main, Down]), ("game-app", &[Main, Down]), ("game-save", &[Main, Digit(2)]), ("game-load", &[Main, Digit(3)]), ("game-settings", &[Main, Up, Ok]), ("game-disk", &[Main, Up]), ("game-disks", &[Main, Up, Ok]), ("game-reset", &[Main, Digit(5), Down]), ("games-none", &[Ok]), ("games-new", &[Ok]), ("games-failed", &[Ok]),
+        ("games", &[Ok, Down, Down]), ("games-long", &[Ok, Letter(b'T')]), ("games-end", &[Ok, Up]), ("games-play", &[Ok, Letter(b'M'), Ok]), ("apps", &[Main, Up, Up, Ok, Down]), ("network", &[Main, Up, Up, Ok, Up, Ok]), ("game-may", &[]), ("files", &[Main, Up, Up, Ok, Digit(2), Down, Down]), ("files-none", &[Main, Up, Up, Ok, Digit(3)]), ("usb", &[Main, Up, Up, Up, Ok, Down]), ("usb-one", &[Main, Up, Up, Up, Ok, Down, Ok, Down]), ("game", &[Main, Down]), ("game-app", &[Main, Down]), ("game-save", &[Main, Digit(2)]), ("game-load", &[Main, Digit(3)]), ("game-settings", &[Main, Up, Ok]), ("game-disk", &[Main, Up]), ("game-disks", &[Main, Up, Ok]), ("game-reset", &[Main, Digit(5), Down]), ("games-none", &[Ok]), ("games-new", &[Ok]), ("games-failed", &[Ok]),
     ];
     let floppy = &System::Amiga.options()[0];
     let set = [(floppy, floppy.standard), (&luneo_beam_games::DRIVE_SOUND, 0)];
@@ -63,8 +65,9 @@ fn main() {
         }
         let games: &Library = if matches!(*name, "games-none" | "games-new" | "games-failed") { &other } else { &games };
         let files = if *name == "files-none" { &empty } else { &files };
-        let facts = Facts { games, files, game: (name.starts_with("game") && !name.starts_with("games")).then_some(Running { title: "Lighthouse Keeper", system: if *name == "game-app" { System::Player } else { System::C64 }, swapped: false, disk: true, drives: name.contains("disk").then_some(Drives { disks: 3, count: 1, inside: [Some(0), None, None, None] }), options: if *name == "game-settings" { &set } else { &[] }, states: &states, now }), ..facts };
+        let facts = Facts { passes: if *name == "game-may" { &asks } else { &passes }, games, files, game: (name.starts_with("game") && !name.starts_with("games")).then_some(Running { title: "Lighthouse Keeper", system: if *name == "game-app" { System::Player } else { System::C64 }, swapped: false, disk: true, drives: name.contains("disk").then_some(Drives { disks: 3, count: 1, inside: [Some(0), None, None, None] }), options: if *name == "game-settings" { &set } else { &[] }, states: &states, now }), ..facts };
         let mut menu = Menu::new(Settings::default());
+        menu.tick(1_000_000, &facts);
         for &b in *buttons {
             menu.key(b, true, 1_000_000, &facts);
             menu.key(b, false, 1_000_000, &facts);

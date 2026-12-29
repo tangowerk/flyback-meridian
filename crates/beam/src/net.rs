@@ -90,6 +90,19 @@ pub enum Why {
     Other(u8, u8),
 }
 
+/// How a call stands that an app has made: apps don't have `Net` itself, see `Calls` in crates/net.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Calling {
+    /// A person is asked whether this app may.
+    Asks,
+    Opening,
+    Open,
+    /// The other side sends no more; there may be more to take.
+    Ended,
+    /// In words for a person.
+    Failed(String),
+}
+
 /// Nothing here waits: whoever wants to know more asks again in the next turn. A line that doesn't exist (any more) has `Failed`.
 pub trait Net {
     /// `None` without a cable or an address.

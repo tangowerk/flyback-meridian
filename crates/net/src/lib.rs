@@ -9,6 +9,10 @@
 #![no_std]
 extern crate alloc;
 
+mod calls;
+
+pub use calls::*;
+
 use alloc::{boxed::Box, collections::VecDeque, format, string::{String, ToString}, vec, vec::Vec};
 use core::mem;
 use luneo_beam_home::{Ask, Door, Fault, Host, Ipv4Addr, LineId, Link, MOST_LINES, NO_ANSWER, Net, News, PACKET, REFUSED, Reply, SocketAddrV4, Stage, Way, Why};

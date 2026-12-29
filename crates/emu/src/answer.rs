@@ -6,7 +6,7 @@ use core::task::Poll;
 use luneo_beam_home::{Entry, Fault, Kind};
 use luneo_beam_proto::{Mode, Sample};
 
-use crate::{DRIVES, Error, MOST, OPTIONS, Rom, System, Video, Wish};
+use crate::{DRIVES, Error, MOST, OPTIONS, PIECE, Rom, System, Video, Wish};
 
 /// Bytes of a name, a path or a reason.
 pub const MOST_TEXT: usize = 4 << 10;
@@ -324,6 +324,31 @@ impl Answer for Wish {
                 data.put(out);
             }
             Wish::Journal => out.push(3),
+            Wish::Time => out.push(4),
+            Wish::Notes => out.push(5),
+            Wish::Note(text) => {
+                out.push(6);
+                put_slice(&text.as_bytes()[..text.floor_char_boundary(PIECE)], out);
+            }
+            Wish::Call { host, port } => {
+                out.push(7);
+                put_slice(&host.as_bytes()[..host.floor_char_boundary(MOST_NAME)], out);
+                (*port as u32).put(out);
+            }
+            Wish::Say { call, data } => {
+                out.push(8);
+                call.put(out);
+                put_slice(&data[..data.len().min(PIECE)], out);
+            }
+            Wish::Take { call, len } => {
+                out.push(9);
+                call.put(out);
+                (*len).min(PIECE).put(out);
+            }
+            Wish::HangUp(call) => {
+                out.push(10);
+                call.put(out);
+            }
         }
     }
 
@@ -334,6 +359,13 @@ impl Answer for Wish {
             1 => Wish::Read { file: String::get(from)?, from: place(from)?, len: from.len(MOST)? },
             2 => Wish::Write { file: String::get(from)?, from: place(from)?, data: from.slice(MOST)?.to_vec() },
             3 => Wish::Journal,
+            4 => Wish::Time,
+            5 => Wish::Notes,
+            6 => Wish::Note(String::from_utf8_lossy(from.slice(PIECE)?).into_owned()),
+            7 => Wish::Call { host: String::from_utf8_lossy(from.slice(MOST_NAME)?).into_owned(), port: u32::get(from)?.try_into().ok()? },
+            8 => Wish::Say { call: u32::get(from)?, data: from.slice(PIECE)?.to_vec() },
+            9 => Wish::Take { call: u32::get(from)?, len: from.len(PIECE)? },
+            10 => Wish::HangUp(u32::get(from)?),
             _ => return None,
         })
     }

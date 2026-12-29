@@ -13,11 +13,12 @@ use luneo_beam_emu::answer::{Answer as Answered, Bytes, Facts, MOST_STATE, Repor
 use luneo_beam_emu::{self as emu, DRIVES, Drives, Emulator, Input, Inside, JOURNAL, Progress, Roms, System, Told, Video, Wish};
 use luneo_beam_games::{GameId, Load, OneOf, Slow, State, Stored};
 use luneo_beam_gpu::{Look, plain};
-use luneo_beam_home::{Answer, Fault};
+use luneo_beam_home::{Answer, Door, Fault, Net};
 use luneo_beam_menu::{Saved, States, made_for};
+use luneo_beam_net::Calls;
 use luneo_beam_proto::{Mode, SAMPLE_RATE, Sample, dither};
 use luneo_beam_saves::{BLOCK, Head, OWN, Slot, head, pack, thumb, unpack};
-use luneo_beam_usb::Buttons;
+use luneo_beam_usb::{Buttons, Clicks};
 
 /// Drawn per turn of the main loop: with the graphics chip's help or not, sound and network never wait for a whole picture.
 const LINES: usize = 32;
@@ -862,6 +863,8 @@ pub struct Play {
     crash: Option<String>,
     /// How long it may still write.
     ending: Option<u64>,
+    /// Those of the app in front.
+    pub calls: Calls,
 }
 
 /// A wish on its way through the card.
@@ -1004,7 +1007,7 @@ impl Play {
             stage: Stage::Idle, id: 0, ids: 0, parked: Vec::new(), parks: false, anew: false, quick: false, room: 0, wanted: None, beside: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Shot::None, size: (0, 0), fresh: false, drawing: Drawing::None,
             pace: Pace { machine: 1, display: 1, locked: false, behind: 0, due: false, vsyncs: 0 }, before: None, hands: Hands::default(), failed: false, began: 0, loads: false, stats: Stats::default(), memory: Memory::default(),
             mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), notes_folder: NotesFolder::Unknown, noted: 0, crash: None, ending: None,
-            granted: false, questions: Vec::new(), spent: 0, paused: false, given: 0, silent: false, left: None, slow: Slow::default(), on_display: false, told: None, screens: 0, from_file: None, back: None, reading: None,
+            granted: false, questions: Vec::new(), spent: 0, paused: false, given: 0, silent: false, left: None, slow: Slow::default(), on_display: false, told: None, screens: 0, from_file: None, back: None, reading: None, calls: Calls::default(),
         }
     }
 
@@ -1680,20 +1683,73 @@ impl Play {
         Some(all)
     }
 
+    /// The network for the app in front, with an answer at once. Call in every turn.
+    pub fn network(&mut self, net: &mut dyn Net, door: &mut Door) {
+        let now = time::micros();
+        if !self.runs() || self.frozen {
+            return self.calls.end(net, door);
+        }
+        self.calls.poll(net, door, self.system.folder(), now);
+        let Some(bench) = self.bench.as_mut().filter(|b| b.told.is_none()) else { return };
+        let Some(wish) = bench.wish.take_if(|w| w.is_call()) else { return };
+        let calls = &mut self.calls;
+        bench.told = Some(match wish {
+            _ if !self.system.may_call() => Told::Failed("it has no use for the network".to_string()),
+            Wish::Call { host, port } => calls.call(&host, port, now).map_or_else(Told::Failed, Told::Call),
+            Wish::Say { call, data } => Told::Said(calls.send(net, call, &data, now)),
+            Wish::Take { call, len } => {
+                let (data, state) = calls.take(net, call, len, now);
+                Told::Taken(data, state)
+            }
+            Wish::HangUp(call) => {
+                calls.hang_up(net, call);
+                Told::HungUp
+            }
+            _ => return,
+        });
+    }
+
+    /// What an app has noted.
+    fn own_notes(&self, shelf: &mut Shelf) -> Poll<Told> {
+        let path = notes_file(self.system);
+        // The last ones may still be on their way.
+        if let Some((_, text)) = self.notes.iter().find(|(p, _)| *p == path) {
+            return Poll::Ready(Told::Notes(text.clone()));
+        }
+        let mut data = vec![0; emu::PIECE];
+        Poll::Ready(match ready!(shelf.tree(User::Guest, |t| t.read(&path, 0, &mut data))) {
+            Ok(n) => Told::Notes(String::from_utf8_lossy(&data[..n]).into_owned()),
+            Err(Fault::NotFound) => Told::Notes(String::new()),
+            Err(why) => Told::Failed(why.to_string()),
+        })
+    }
+
     /// The card for the game itself, a piece in every turn.
     fn serve(&mut self, shelf: &mut Shelf) {
         // The card is asked while core 1 computes, and the answer goes in between two pictures.
         if let Some(bench) = &mut self.bench
             && self.asking.is_none()
             && bench.told.is_none()
-            && let Some(wish) = bench.wish.take()
+            && let Some(wish) = bench.wish.take_if(|w| !w.is_call())
         {
             let sweep = (wish == Wish::Journal).then(|| (Sweep::default(), self.parked.iter().filter_map(|p| Some(p.memory.own.as_ref()?.journal.clone())).collect()));
             self.asking = Some(Asking { wish, data: Vec::new(), done: 0, answer: None, same: false, sweep, ticket: None });
         }
+        let of_app = match self.asking.as_mut().filter(|a| a.answer.is_none()).map(|a| &mut a.wish) {
+            Some(Wish::Time) => Some(Poll::Ready(Told::Time { now: date::now(), zone: date::zone().offset(date::now()) as i32 })),
+            Some(Wish::Notes) => Some(self.own_notes(shelf)),
+            Some(Wish::Note(text)) => {
+                let (path, text) = (notes_file(self.system), core::mem::take(text));
+                self.notes.retain(|(p, _)| *p != path);
+                self.notes.push((path, text));
+                Some(Poll::Ready(Told::Written))
+            }
+            _ => None,
+        };
         let Some(asking) = &mut self.asking else { return };
         let answer = match &self.game {
             _ if asking.answer.is_some() => Poll::Pending,
+            _ if let Some(answer) = of_app => answer,
             Some(Choice::File(path)) => asking.poll(path.rsplit_once('/').map_or("", |(folder, _)| folder), self.system, &self.memory, shelf),
             // Its place on the card is being looked for.
             Some(Choice::Listed(_)) if self.last.finder.is_some() => return,
@@ -2237,6 +2293,8 @@ impl Play {
             }
             None => m.restore.take().map_or(Order::Picture, |(n, state)| {
                 m.loading = Some(n);
+                // Whoever goes on from there knows nothing of them.
+                self.calls.let_go();
                 Order::Restore(state)
             }),
         };
@@ -2630,6 +2688,11 @@ fn options_file(system: System, game: u64) -> String {
     format!("/saves/{}/{:08X}.CFG", system.name(), game as u32 ^ (game >> 32) as u32)
 }
 
+/// What an app notes for itself: a text that people may look at.
+fn notes_file(system: System) -> String {
+    format!("/saves/{0}/{0}.TXT", system.name())
+}
+
 impl Own {
     fn name(&self) -> u64 {
         emu::sum(self.path.rsplit('/').next().unwrap_or_default().to_lowercase().as_bytes())
@@ -2640,7 +2703,7 @@ impl Asking {
     fn poll(&mut self, folder: &str, system: System, memory: &Memory, shelf: &mut Shelf) -> Poll<Told> {
         if let Some(own) = &memory.own {
             if shelf.volume(&own.path) != own.volume {
-                return Poll::Ready(Told::Failed("the stick with its hard disk was pulled out".to_string()));
+                return Poll::Ready(Told::Failed("the storage with its hard disk isn't there any more".to_string()));
             }
             if let Some(told) = self.journal(memory.folder, own, shelf) {
                 return told;
@@ -2661,6 +2724,7 @@ impl Asking {
         let bad = || Poll::Ready(Told::Failed("no such file".to_string()));
         let failed = |why: Fault| Poll::Ready(Told::Failed(why.to_string()));
         match &self.wish {
+            Wish::Time | Wish::Notes | Wish::Note(_) | Wish::Call { .. } | Wish::Say { .. } | Wish::Take { .. } | Wish::HangUp(_) => bad(),
             Wish::Journal => Poll::Ready(Told::Failed("no journal".to_string())),
             Wish::Names => match core::task::ready!(shelf.at(User::Guest, if folder.is_empty() { "/" } else { folder }, |t, p| t.list(p))) {
                 Ok(list) => {
@@ -2878,10 +2942,9 @@ struct Hands {
     tapped: emu::Keys,
     pads: [emu::Pad; 2],
     sticks: [Buttons; 2],
-    /// Since the last picture, in 1/256 of a step, and its buttons as bits: those held, and those that went down.
+    /// Since the last picture, in 1/256 of a step, and what is still to come.
     mouse: (i32, i32),
-    held: u8,
-    clicked: u8,
+    clicks: Clicks,
     /// The right sticks, tilted now, and the triggers under them: 1 left, 2 right.
     tilt: [luneo_beam_usb::Stick; 2],
     pulled: u8,
@@ -2917,9 +2980,9 @@ impl Hands {
             // What is held for the menu isn't meant for the game.
             keys.forget_typed();
             (self.keys, self.tapped, self.pads) = Default::default();
-            (self.mouse, self.held, self.clicked, self.tilt, self.pulled) = Default::default();
+            (self.mouse, self.clicks, self.tilt, self.pulled) = Default::default();
             (0..2).for_each(|i| _ = keys.pad(i));
-            (_, _) = (keys.mouse(), keys.clicks());
+            keys.clicks();
             return;
         }
         keys.typed(|usage, down| {
@@ -2928,11 +2991,8 @@ impl Hands {
                 self.tapped.set(usage, true);
             }
         });
-        let (moved, (held, clicked)) = (keys.mouse(), keys.clicks());
-        self.mouse = (self.mouse.0.saturating_add(moved.x << 8), self.mouse.1.saturating_add(moved.y << 8));
-        // One that was pressed in the menu doesn't count until it is let go.
-        self.held = (self.held | clicked) & held;
-        self.clicked |= clicked;
+        // A button that was pressed in the menu doesn't count until it is let go.
+        self.clicks.push(keys.clicks());
         self.pulled = 0;
         for i in 0..2 {
             let Some(look) = keys.pad(i) else {
@@ -2952,9 +3012,11 @@ impl Hands {
     /// For the next picture.
     fn input(&mut self) -> Input {
         // Slow near the middle, to hit something, and fast at the end.
+        let (way, clicked) = self.clicks.picture();
+        self.mouse = (self.mouse.0.saturating_add(way.x.saturating_mul(256)), self.mouse.1.saturating_add(way.y.saturating_mul(256)));
         let speed = |v: i16| (v as i64 * v.unsigned_abs() as i64 * STICK >> 30) as i32;
         for stick in self.tilt {
-            self.mouse = (self.mouse.0 + speed(stick.x), self.mouse.1 + speed(stick.y));
+            self.mouse = (self.mouse.0.saturating_add(speed(stick.x)), self.mouse.1.saturating_add(speed(stick.y)));
         }
         // What isn't a whole step yet stays for the next picture.
         let whole = |v: &mut i32| {
@@ -2962,7 +3024,7 @@ impl Hands {
             *v -= steps * 256;
             steps as i16
         };
-        let buttons = self.held | core::mem::take(&mut self.clicked) | self.pulled;
+        let buttons = clicked | self.pulled;
         let mouse = emu::Mouse { x: whole(&mut self.mouse.0), y: whole(&mut self.mouse.1), left: buttons & 1 != 0, right: buttons & 2 != 0, middle: buttons & 4 != 0 };
         let mut input = Input { pads: core::mem::take(&mut self.pads), keys: self.keys, mouse };
         (0..=u8::MAX).filter(|&u| self.tapped.has(u)).for_each(|u| input.keys.set(u, true));

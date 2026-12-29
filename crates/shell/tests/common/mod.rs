@@ -62,6 +62,9 @@ pub struct Fake {
     pub sticks: Vec<String>,
     pub unstored: Vec<String>,
     pub erased: Vec<(u32, Format)>,
+    /// Storage in the network, and what it was told to be opened with.
+    pub mounts: Vec<Mounted>,
+    pub opened: Vec<Mount>,
     /// Writes something else than it was told.
     pub garbles: bool,
     /// Path and end of the last writing.
@@ -73,7 +76,9 @@ fn key(path: &str) -> String {
 }
 
 fn stick(path: &str) -> Option<String> {
-    Some(key(path).strip_prefix("/usb/")?.split('/').next().unwrap().into())
+    let key = key(path);
+    let (all, rest) = ["/usb/", "/net/"].iter().find_map(|all| Some((all, key.strip_prefix(all)?)))?;
+    Some(format!("{all}{}", rest.split('/').next().unwrap()))
 }
 
 fn parent(path: &str) -> &str {
@@ -133,6 +138,8 @@ impl Fake {
             sticks: Vec::new(),
             unstored: Vec::new(),
             erased: Vec::new(),
+            mounts: Vec::new(),
+            opened: Vec::new(),
             garbles: false,
             written: None,
         }
@@ -264,7 +271,8 @@ impl World for Fake {
     }
 
     fn write(&mut self, path: &str, from: u64, data: &[u8]) -> Answer<()> {
-        slowly!(self, "write {path} {from} {data:?}");
+        let sum = data.iter().fold(7u64, |s, b| s.wrapping_mul(31).wrapping_add(*b as u64));
+        slowly!(self, "write {path} {from} {} {sum}", data.len());
         self.folder(parent(path))?;
         if data.len() > self.room {
             return Poll::Ready(Err(Fault::Full));
@@ -390,6 +398,36 @@ impl World for Fake {
         self.nodes.retain(|p, _| *p != start && !p.starts_with(&format!("{start}/")));
         self.unstored.clear();
         Poll::Ready(Ok(vec![name]))
+    }
+
+    fn mounts(&self) -> Vec<Mounted> {
+        self.mounts.clone()
+    }
+
+    fn mount(&mut self, mount: &Mount) -> Answer<()> {
+        slowly!(self, "mount {}", mount.name);
+        self.opened.push(mount.clone());
+        if mount.user.as_ref().is_some_and(|u| u.1 != "right") {
+            return Poll::Ready(Err(Fault::Other("wrong user or password".into())));
+        }
+        self.put("/net", Kind::Folder, b"");
+        self.put(&format!("/net/{}", mount.name), Kind::Folder, b"");
+        let user = mount.user.as_ref().map(|u| u.0.clone());
+        self.mounts.push(Mounted { name: mount.name.clone(), from: format!("//{}/{}", mount.server, mount.share), user, kept: false, state: "SMB 3.1.1, signed".into() });
+        Poll::Ready(Ok(()))
+    }
+
+    fn keep_mount(&mut self, name: &str, keep: bool) -> Result<(), Fault> {
+        self.mounts.iter_mut().find(|m| m.name.eq_ignore_ascii_case(name)).ok_or(Fault::NotFound).map(|m| m.kept = keep)
+    }
+
+    fn unmount(&mut self, name: &str) -> Answer<()> {
+        slowly!(self, "unmount {name}");
+        self.mounts.retain(|m| m.name != name);
+        let start = key(&format!("/net/{name}"));
+        self.nodes.retain(|p, _| *p != start && !p.starts_with(&format!("{start}/")));
+        self.unstored.clear();
+        Poll::Ready(Ok(()))
     }
 
     fn room(&mut self, path: &str) -> Answer<Room> {

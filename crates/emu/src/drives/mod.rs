@@ -96,9 +96,9 @@ fn part(a: i32, b: i32) -> i32 {
 }
 
 /// From the rate of the recordings to any higher one: for each of 128 places between two samples what the 16 around it count.
-static BETWEEN: [[i16; TAPS]; 1 << PLACE_BITS] = between();
-const TAPS: usize = 16;
-const PLACE_BITS: u32 = 7;
+pub(crate) static BETWEEN: [[i16; TAPS]; 1 << PLACE_BITS] = between();
+pub(crate) const TAPS: usize = 16;
+pub(crate) const PLACE_BITS: u32 = 7;
 
 const fn cos(x: f64) -> f64 {
     // -pi to pi is all that is asked for.

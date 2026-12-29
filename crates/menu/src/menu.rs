@@ -4,9 +4,10 @@ use crate::files::{Folder, ItemId};
 use crate::games::List;
 use crate::view::{ACCENT, DIM, HOVER, LETTER, LIGHT, LINE, MARKED, PANEL, Spot, Text, View, WHITE, scale};
 use crate::{Button, Image, Pace, Settings, States, Tone, states};
-use alloc::string::String;
+use alloc::{string::String, vec::Vec};
 use luneo_beam_games::{Choice, DRIVE_SOUND, DRIVE_SOUNDS, Drives, GameId, Library, State, System};
 use luneo_beam_gpu::{Control, Effect};
+use luneo_beam_home::Pass;
 use luneo_beam_proto::{Mode, Place, Remote, SceneNames, Shape};
 
 /// A mode or size on trial goes back after this long without OK: nobody may see it.
@@ -56,6 +57,10 @@ pub enum Action {
     ReadGames,
     /// An app without a file.
     OpenApp(System),
+    /// What a person says to the app that asks (`Passes::asks`); `None`: neither yes nor no.
+    Answer(Option<bool>),
+    /// The same for one of `Passes::apps`; `None`: it asks again.
+    Pass { app: usize, may: Option<bool> },
     /// `Facts::files` for this app, in the folder where it was last.
     Files(System),
     /// Into the folder that is this item, or with the file to its app.
@@ -118,6 +123,28 @@ pub struct Usb {
     pub ejects: bool,
 }
 
+/// Which apps may use the network.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Passes {
+    /// Those that want to, by their folders.
+    pub apps: Vec<String>,
+    /// What was said about them.
+    pub given: Vec<Pass>,
+    /// This one waits for an answer.
+    pub asks: Option<String>,
+}
+
+impl Passes {
+    fn of(&self, app: usize) -> Option<bool> {
+        self.given.iter().find(|p| Some(&p.app) == self.apps.get(app)).map(|p| p.may)
+    }
+}
+
+/// The app of this folder, as people know it.
+fn title(folder: &str) -> &str {
+    apps().find(|a| a.folder() == folder).map_or(folder, |a| a.about().title)
+}
+
 /// What the kernel knows.
 pub struct Facts<'a> {
     pub mode: Mode,
@@ -131,6 +158,7 @@ pub struct Facts<'a> {
     /// What the digits do at the sender, by name; nothing while it is locked.
     pub scenes: SceneNames<'a>,
     pub locked: bool,
+    pub passes: &'a Passes,
     pub games: &'a Library,
     /// What `Action::Files` asked for.
     pub files: &'a Folder,
@@ -153,6 +181,10 @@ enum Page {
     /// Opened over the picture, without the main page before it.
     Games { alone: bool },
     Apps,
+    /// Whether they may use the network.
+    Network,
+    /// The one in front asks for it.
+    May,
     /// Files for one of them.
     Files(System),
     /// Of the running game.
@@ -245,6 +277,8 @@ const OPTIONS: usize = 10;
 /// As many rows as fit on the screen; a longer list moves.
 const LONGEST: usize = 10;
 const STICK: [&str; 2] = ["Eject", "Format: erase all"];
+/// What one can say to an app that asks for the network. The first one is the one that OK alone says.
+const MAY: [(&str, Option<bool>); 3] = [("Not now", None), ("Yes, always", Some(true)), ("No, never", Some(false))];
 const RESET: [&str; 3] = ["No", "Reset", "Reset, disk as new"];
 const SHAPES: [&str; 8] = ["Left", "Right", "Top", "Bottom", "Pincushion", "Trapezoid", "Slant", "Bow"];
 const TONES: [(Tone, &str); 4] =
@@ -287,6 +321,8 @@ pub struct Menu {
     pace: Pace,
     /// The wheel: a list has two ends.
     ends: bool,
+    /// The question of an app has its answer, and the kernel hasn't seen it yet.
+    answered: bool,
 }
 
 /// Taps against a mark that arrives every `BEAT_US`.
@@ -352,7 +388,7 @@ impl Menu {
     pub fn new(settings: Settings) -> Self {
         Self {
             settings, muted: false, page: Page::Closed, row: 0, main_row: 0, games: List::default(), files: List::default(), repeated: false, image: 0, tone: None, note: None, message: Text::new(), sign: None, held: None,
-            last_key: 0, changed: None, lag: Lag::default(), told: None, shaped: 0, scene: (0, 0), told_sender: false, pointer: None, pace: Pace::default(), ends: false,
+            last_key: 0, changed: None, lag: Lag::default(), told: None, shaped: 0, scene: (0, 0), told_sender: false, pointer: None, pace: Pace::default(), ends: false, answered: false,
         }
     }
 
@@ -452,7 +488,7 @@ impl Menu {
         let (width, height) = (size.0 as i32, size.1 as i32);
         let y = self.pace.down(y, size);
         let (px, py) = self.pointer.map_or((width / 2, height / 2), |p| p.0);
-        self.pointer = Some((((px + x).clamp(0, width - 1), (py + y).clamp(0, height - 1)), now));
+        self.pointer = Some(((px.saturating_add(x).clamp(0, width - 1), py.saturating_add(y).clamp(0, height - 1)), now));
         self.last_key = now;
     }
 
@@ -530,7 +566,22 @@ impl Menu {
             self.repeated = false;
             return action;
         }
+        self.answered &= facts.passes.asks.is_some();
         match self.page {
+            // The question comes over whatever the app shows, and goes if nobody waits for the answer any more.
+            Page::Closed if facts.passes.asks.is_some() && !self.answered => {
+                self.last_key = now;
+                self.open(Page::May, 0);
+                None
+            }
+            Page::May if facts.passes.asks.is_none() => {
+                self.page = Page::Closed;
+                None
+            }
+            Page::May if now >= self.last_key + IDLE_US => {
+                (self.page, self.answered) = (Page::Closed, true);
+                Some(Action::Answer(None))
+            }
             Page::Trial { until, .. } if now >= until => self.leave_trial(facts),
             Page::Position { trial: Some(Trial { until, .. }), .. } if now >= until => self.leave_size(now),
             // It ended or makes way for another one, and not by this menu: somebody at a PC did it.
@@ -538,7 +589,7 @@ impl Menu {
                 self.page = Page::Closed;
                 None
             }
-            Page::Main | Page::Games { .. } | Page::Apps | Page::Files(_) | Page::Game | Page::States { .. } | Page::Reset | Page::Disks { .. } | Page::Options | Page::Mode | Page::System | Page::Sure { .. } | Page::Usb | Page::Stick { .. } if now >= self.last_key + IDLE_US => {
+            Page::Main | Page::Games { .. } | Page::Apps | Page::Network | Page::Files(_) | Page::Game | Page::States { .. } | Page::Reset | Page::Disks { .. } | Page::Options | Page::Mode | Page::System | Page::Sure { .. } | Page::Usb | Page::Stick { .. } if now >= self.last_key + IDLE_US => {
                 self.page = Page::Closed;
                 None
             }
@@ -620,6 +671,7 @@ impl Menu {
         let button = match button {
             Button::Context => Button::Back,
             Button::Click => Button::Ok,
+            Button::Main | Button::Home if self.page == Page::May => Button::Back,
             button => button,
         };
         match button {
@@ -701,9 +753,31 @@ impl Menu {
                     None
                 }
             },
-            Page::Apps => match self.choose(button, apps().count())? {
+            Page::May => {
+                let may = match self.choose(button, MAY.len())? {
+                    Pick::Row(row) => MAY[row].1,
+                    Pick::Back => None,
+                    Pick::Side(_) => return None,
+                };
+                (self.page, self.answered) = (Page::Closed, true);
+                Some(Action::Answer(may))
+            }
+            Page::Network => match self.choose(button, facts.passes.apps.len().max(1))? {
+                Pick::Back => {
+                    self.open(Page::Apps, apps().count());
+                    None
+                }
+                _ if facts.passes.apps.is_empty() => None,
+                // Asks, yes, no.
+                Pick::Side(false) => Some(Action::Pass { app: self.row, may: match facts.passes.of(self.row) { None => Some(false), Some(false) => Some(true), Some(true) => None } }),
+                _ => Some(Action::Pass { app: self.row, may: match facts.passes.of(self.row) { None => Some(true), Some(true) => Some(false), Some(false) => None } }),
+            },
+            Page::Apps => match self.choose(button, apps().count() + 1)? {
                 Pick::Row(row) => {
-                    let app = apps().nth(row)?;
+                    let Some(app) = apps().nth(row) else {
+                        self.open(Page::Network, 0);
+                        return None;
+                    };
                     if app.is_for_files() {
                         return self.files_page(app);
                     }
@@ -1229,13 +1303,35 @@ impl Menu {
             }
             Page::Games { .. } => self.games.view(&mut v, facts.games),
             Page::Apps => {
-                let mut p = Panel::new(&mut v, "APPS", apps().count(), "OK open      Back");
+                let mut p = Panel::new(&mut v, "APPS", apps().count() + 1, "OK open      Back");
                 for (i, app) in apps().enumerate() {
                     let y = p.row(i, i == self.row, app.about().title);
                     if app.is_for_files() {
                         // Its files come first.
                         p.faint(y, format_args!("..."));
                     }
+                }
+                let i = apps().count();
+                p.row(i, i == self.row, "Network for apps");
+            }
+            Page::Network => {
+                let mut p = Panel::new(&mut v, "NETWORK FOR APPS", facts.passes.apps.len().max(1), "OK change    Back");
+                for (i, app) in facts.passes.apps.iter().enumerate() {
+                    let y = p.row(i, i == self.row, title(app));
+                    p.choice(i, y, format_args!("{}", match facts.passes.of(i) { None => "asks", Some(true) => "yes", Some(false) => "no" }));
+                }
+                if facts.passes.apps.is_empty() {
+                    p.row(0, false, "No app wants it");
+                }
+            }
+            Page::May => {
+                let app = title(facts.passes.asks.as_deref().unwrap_or(""));
+                let mut p = Panel::new(&mut v, "USE THE NETWORK?", 2 + MAY.len(), "OK select  Back not now");
+                p.words(0, app);
+                p.words(1, "wants to go online.");
+                p.y += 2 * p.row;
+                for (i, (name, _)) in MAY.iter().enumerate() {
+                    p.row(i, i == self.row, name);
                 }
             }
             Page::Files(_) => self.files.view(&mut v, facts.files),
@@ -1724,6 +1820,11 @@ impl<'a> Panel<'a> {
         y + 3
     }
 
+    /// Words in the place of a row.
+    fn words(&mut self, i: usize, words: &str) {
+        self.v.text(self.x + 16, self.y + i as i32 * self.row + 3, WHITE, format_args!("{words}"));
+    }
+
     pub fn value(&mut self, y: i32, value: core::fmt::Arguments) {
         self.v.text_right(self.x + self.width - 12, y, ACCENT, value);
     }
@@ -1767,7 +1868,8 @@ mod tests {
             library(names.iter().map(String::as_str).chain(["Boxes (Disk 1 of 2).d64", "Boxes (Disk 2 of 2).d64"]))
         });
         static FILES: Folder = Folder::new();
-        Facts { games: *GAMES, files: &FILES, usb: &[], mode: Mode::from_name(mode).unwrap(), tv: true, sender: false, status: "480i60", details: "Mode\t480i60\nUp\t1 s", scenes: SceneNames::new(["", "", "Games", "", "", "", "", "", ""]), locked: false, game: None }
+        static PASSES: Passes = Passes { apps: Vec::new(), given: Vec::new(), asks: None };
+        Facts { passes: &PASSES, games: *GAMES, files: &FILES, usb: &[], mode: Mode::from_name(mode).unwrap(), tv: true, sender: false, status: "480i60", details: "Mode\t480i60\nUp\t1 s", scenes: SceneNames::new(["", "", "Games", "", "", "", "", "", ""]), locked: false, game: None }
     }
 
     #[test]
@@ -2101,6 +2203,39 @@ mod tests {
         assert_eq!((press(&mut m, S, &f, &[Back]), m.page, m.row), (None, Page::Apps, 1));
         press(&mut m, S, &f, &[Back]);
         assert_eq!(MAIN[m.row].1, "Apps");
+    }
+
+    #[test]
+    fn an_app_asks_for_the_network() {
+        let (mut m, mut f) = (menu(), facts("240p60"));
+        let asks = Passes { apps: vec!["viewer".into(), "player".into()], given: vec![Pass { app: "player".into(), may: true }], asks: Some("viewer".into()) };
+        for (keys, answer) in [(&[Ok][..], None), (&[Down, Ok], Some(true)), (&[Digit(3)], Some(false)), (&[Back], None), (&[Main], None), (&[Home], None)] {
+            f.passes = &asks;
+            assert_eq!((m.tick(S, &f), m.page), (None, Page::May));
+            assert_eq!(press(&mut m, S, &f, keys), Some(Action::Answer(answer)));
+            // Not once more, until the kernel has heard the answer.
+            assert_eq!((m.tick(S, &f), m.page), (None, Page::Closed));
+            f.passes = facts("240p60").passes;
+            m.tick(S, &f);
+        }
+        f.passes = &asks;
+        m.tick(S, &f);
+        assert_eq!((m.tick(S + IDLE_US, &f), m.page), (Some(Action::Answer(None)), Page::Closed));
+        // The app has gone in the meantime.
+        f.passes = facts("240p60").passes;
+        m.tick(S, &f);
+        f.passes = &asks;
+        m.tick(S, &f);
+        f.passes = facts("240p60").passes;
+        assert_eq!((m.tick(S, &f), m.page), (None, Page::Closed));
+
+        let told = Passes { asks: None, ..asks.clone() };
+        f.passes = &told;
+        assert_eq!((press(&mut m, S, &f, &[Main, Up, Up, Ok, Up, Ok]), m.page), (None, Page::Network));
+        assert_eq!(press(&mut m, S, &f, &[Ok]), Some(Action::Pass { app: 0, may: Some(true) }));
+        assert_eq!(press(&mut m, S, &f, &[Down, Ok]), Some(Action::Pass { app: 1, may: Some(false) }));
+        assert_eq!(press(&mut m, S, &f, &[Right]), Some(Action::Pass { app: 1, may: Some(false) }));
+        assert_eq!((press(&mut m, S, &f, &[Back]), m.page, m.row), (None, Page::Apps, apps().count()));
     }
 
     #[test]

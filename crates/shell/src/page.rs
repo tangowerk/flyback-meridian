@@ -21,6 +21,8 @@ use luneo_beam_home::{Entry, Fault, Ink, Kind, Line, Page as Sight, Row, Span};
 const PIECE: usize = 16 * 1024;
 /// From so many columns on there are numbers and longer lines below.
 const FROM_WIDE: usize = 60;
+/// Columns and rows of the largest screen.
+const LARGEST_SCREEN: (usize, usize) = (300, 200);
 /// Rows of a short text, and of one that is closed.
 const FEW: usize = 6;
 const CLOSED: usize = 8;
@@ -151,6 +153,11 @@ impl Page {
     /// Whether Escape is no way out of it.
     pub fn is_vi(&self) -> bool {
         self.vi.is_some()
+    }
+
+    /// vi has the whole screen, as everywhere.
+    pub fn is_whole(&self) -> bool {
+        self.is_vi() && !self.closed
     }
 
     fn type_key(&mut self, key: Key, shift: bool, ctrl: bool, clipboard: &mut String) {
@@ -348,6 +355,7 @@ impl Page {
 
     /// What is in sight, if that isn't what was asked for the last time.
     pub fn look(&mut self, columns: usize, rows: usize) -> Option<Sight> {
+        let (columns, rows) = (columns.min(LARGEST_SCREEN.0), rows.min(LARGEST_SCREEN.1));
         if !core::mem::take(&mut self.changed) && self.size == (columns, rows) {
             return None;
         }
@@ -357,10 +365,12 @@ impl Page {
         let lines = sheet::lines(text) + 1;
         let is_wide = columns >= FROM_WIDE;
         let numbers = if is_wide { (lines.ilog10() as usize + 1).max(3) } else { 0 };
-        let width = Sight::width(columns, numbers);
+        let whole = self.is_whole();
+        let width = Sight::width(columns, numbers, whole);
         // What was typed, the frame and the line that follows are to be seen, too.
-        let most = rows.saturating_sub(if is_wide { 5 } else { 6 }).max(1);
-        self.height = (lines + 1).max(self.height).max(FEW).min(most);
+        let below = if whole { 1 } else { 5 } + !is_wide as usize;
+        let most = rows.saturating_sub(below).max(1);
+        self.height = if whole { most } else { (lines + 1).max(self.height).max(FEW).min(most) };
         let (line, column) = (sheet::lines(&text[..cursor]), s.column_of(cursor));
         if self.away {
             self.top = self.top.min(lines.saturating_sub(self.height));
@@ -372,12 +382,13 @@ impl Page {
                 self.left = if column < self.left { column.saturating_sub(width / 4) } else { column + 1 + width / 4 - width };
             }
         }
-        let shown = if self.closed { self.height.min(lines - self.top).min(CLOSED) } else { self.height };
+        // The screen was only lent to vi: one line stays, to open it again.
+        let shown = if self.closed && self.is_vi() { 0 } else if self.closed { self.height.min(lines - self.top).min(CLOSED) } else { self.height };
         let mut all = Vec::with_capacity(shown);
         let mut start = s.line(self.top);
         for n in self.top..self.top + shown {
             if n >= lines {
-                all.push(Row::default());
+                all.push(Row { line: if whole { text::line(Ink::Dim, "~") } else { Line::new() }, ..Row::default() });
                 continue;
             }
             let end = s.end_of(start);
@@ -385,9 +396,9 @@ impl Page {
             start = end + 1;
         }
         let place = (line.checked_sub(self.top).filter(|r| *r < shown)).zip(column.checked_sub(self.left).filter(|c| *c < width));
-        let (status, field) = self.status(Sight::width(columns, 0), is_wide, (line + 1, column + 1), lines);
+        let (status, field) = self.status(Sight::width(columns, 0, whole), is_wide, (line + 1, column + 1), lines);
         let cursor = if self.closed { None } else { field.map(|column| (shown, column)).or(place) };
-        Some(Sight { rows: all, numbers, status, cursor, open: !self.closed })
+        Some(Sight { rows: all, numbers, status, cursor, open: !self.closed, whole })
     }
 
     fn row(&self, number: usize, line: Range<usize>, width: usize) -> Row {

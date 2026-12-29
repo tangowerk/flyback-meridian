@@ -14,4 +14,4 @@ smoltcp = { version = "0.14", default-features = false, features = ["alloc", "me
 
 [dev-dependencies]
 smoltcp = { version = "0.14", default-features = false, features = ["auto-icmp-echo-reply"] }
-sunset = { git = "https://github.com/mkj/sunset", rev = "bf8dd1f", features = ["std"] }
+sunset = { path = "../../vendor/sunset", features = ["std"] }
