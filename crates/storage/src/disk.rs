@@ -92,6 +92,8 @@ pub(crate) enum Order {
     Read { at: u64, count: u32, data: Buffer },
     Write { at: u64, count: u32, data: Buffer },
     Sync,
+    /// To park: see `Disk::park`.
+    Stop,
 }
 
 #[derive(Default)]
@@ -118,6 +120,9 @@ struct State {
     hurry: bool,
     /// Blocks of the last command for writing.
     writing: u32,
+    /// It is to park when it has nothing else to do, and it has.
+    park: bool,
+    parked: bool,
     dead: Option<Error>,
     /// Somebody was told to wait.
     waits: bool,
@@ -328,6 +333,16 @@ impl Disk {
         Ok(!s.hurry)
     }
 
+    /// Before the power may go: stores everything and tells the device to stop, true when it has. There are some that say at once that they
+    /// have stored their cache, and lose it when the power goes right after; stopping is what they take seriously. Whoever writes afterwards
+    /// has to ask again.
+    pub fn park(&self) -> bool {
+        let s = &mut *self.state.borrow_mut();
+        s.park = true;
+        s.hurry = s.waiting + s.cached > 0;
+        s.dead.is_some() || s.parked && !s.hurry
+    }
+
     pub fn why_dead(&self) -> Option<Error> {
         self.state.borrow().dead
     }
@@ -349,7 +364,7 @@ impl Disk {
             s.stats.us[what] += now - since;
             s.stats.each[what] += 1;
         }
-        s.busy = order.as_ref().map(|o| (match o { Order::Read { .. } => 0, Order::Write { .. } => 1, Order::Sync => 2 }, now));
+        s.busy = order.as_ref().map(|o| (match o { Order::Read { .. } => 0, Order::Write { .. } => 1, Order::Sync | Order::Stop => 2 }, now));
         order
     }
 
@@ -368,6 +383,8 @@ impl Disk {
             }
         } else if let Some(order) = s.write(now) {
             return Some(order);
+        } else if s.park && !s.parked && s.waiting + s.cached == 0 {
+            return Some(Order::Stop);
         }
         let (at, count) = s.ahead.take()?;
         let count = (count as u64).min(self.about.blocks - at).min(s.most as u64) as u32;
@@ -441,6 +458,10 @@ impl Disk {
         }
     }
 
+    pub(crate) fn has_stopped(&self) {
+        self.state.borrow_mut().parked = true;
+    }
+
     /// The device was reset, or may have been: what of this round was in its cache may be lost.
     pub(crate) fn doubt(&self) {
         self.state.borrow_mut().doubt();
@@ -501,6 +522,7 @@ impl State {
                 self.waiting -= count as usize;
                 self.cached += count as usize;
                 self.writing = count;
+                self.parked = false;
                 return Some(Order::Write { at, count, data });
             }
             if !round.cached.is_empty() {

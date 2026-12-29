@@ -486,6 +486,35 @@ fn ejected() {
     assert_eq!(tree(&image)["/a.txt"].as_deref(), Some(&b"text"[..]));
 }
 
+/// As a real one does: it says at once that its cache is stored, and has lost it when the power goes right after.
+#[test]
+fn parked_before_the_power_goes() {
+    for parks in [false, true] {
+        let image = prepared(&format!("park-{parks}"), 16, 4);
+        let mut rig = Rig::of(&image);
+        rig.device.units[0].lies = true;
+        let mut files = Files::new(rig.part().unwrap());
+        rig.write(&mut files, "/a.txt", b"text", 512).unwrap();
+        let disk = files_disk(&mut rig, &mut files);
+        rig.stored(&disk).unwrap();
+        if parks {
+            assert!(rig.until(|_| disk.park().then_some(())).is_some() && rig.device.units[0].stopped);
+            // Whoever writes afterwards has to ask again.
+            rig.device.units[0].stopped = false;
+            rig.write(&mut files, "/b.txt", b"more", 512).unwrap();
+            assert!(!disk.park());
+            assert!(rig.until(|_| disk.park().then_some(())).is_some() && rig.device.units[0].stopped);
+        }
+        rig.device.units[0].cut(|_| false);
+        let now = tree(&image);
+        assert_eq!((now.get("/a.txt").cloned().flatten().as_deref(), now.contains_key("/b.txt")), (parks.then_some(&b"text"[..]), parks));
+        // Its power stayed on: it still stands, and is told to start.
+        let mut rig = Rig::of(&image);
+        rig.device.units[0].stopped = true;
+        assert!(rig.part().is_ok() && !rig.device.units[0].stopped);
+    }
+}
+
 #[test]
 fn sizes_and_sectors_that_cant_be() {
     let say = |change: &dyn Fn(&mut Unit<Image>)| {

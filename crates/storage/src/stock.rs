@@ -507,6 +507,14 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
         self.mounts.borrow().iter().all(|m| !m.files.is_changing() && !m.files.is_behind() && m.disk.is_stored().unwrap_or(true))
     }
 
+    /// Before the power may go: true when every medium has stored everything and has stopped.
+    pub fn park(&self) -> bool {
+        let mounts = self.mounts.borrow();
+        let others = self.others.borrow();
+        // All of them at once, not one after the other.
+        mounts.iter().map(|m| &m.disk).chain(others.iter().map(|o| &o.0)).fold(true, |all, disk| disk.park() && all)
+    }
+
     /// Ends the use of a volume and of all others on the same medium: ask again until there is an answer, the names of all that can be
     /// pulled out now.
     pub fn eject(&self, name: &str, now: u64) -> Poll<Result<Vec<String>, String>> {
