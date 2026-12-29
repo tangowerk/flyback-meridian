@@ -201,6 +201,7 @@ impl Remote {
             door.here = here;
         }
         shell.set_apart(self.is_apart());
+        shell.set_terminal(self.size());
     }
 
     /// The files of those who want them, once in every turn. `world` is one of its own again, and guards what nobody may change.

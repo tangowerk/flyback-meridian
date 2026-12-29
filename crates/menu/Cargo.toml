@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 luneo-beam-games = { path = "../games" }
 luneo-beam-gpu = { path = "../gpu" }
+luneo-beam-home = { path = "../beam" }
 luneo-beam-proto = { path = "../proto" }
 luneo-beam-saves = { path = "../saves" }
 luneo-beam-usb = { path = "../usb" }

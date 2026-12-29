@@ -7,9 +7,9 @@ use crate::v3d::{Gpu, Progress as Drawn};
 use crate::{audio::Audio, card::{Shelf, User}, cores, date, display::Display, heap, osd::Keys, picture::Picture, println, roms, time};
 use alloc::{boxed::Box, format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::cell::{Cell, RefCell, UnsafeCell};
-use core::task::Poll;
+use core::task::{Poll, ready};
 use luneo_beam_emu::{self as emu, DRIVES, Drives, Emulator, Input, Inside, JOURNAL, Progress, Roms, System, Told, Video, Wish};
-use luneo_beam_games::{GameId, Load, State, Stored};
+use luneo_beam_games::{GameId, Load, OneOf, State, Stored};
 use luneo_beam_gpu::{Look, plain};
 use luneo_beam_home::{Answer, Fault};
 use luneo_beam_menu::{Saved, States, made_for};
@@ -476,6 +476,17 @@ struct Lasts {
     no_folder: bool,
 }
 
+/// A file that can be started.
+struct Chosen {
+    title: String,
+    system: System,
+    /// With the right ending.
+    name: String,
+    stored: Stored,
+    /// All disks of its game in their order, or nothing if it is the only one.
+    disks: Vec<Stored>,
+}
+
 /// What there is of the game that is wanted.
 enum Found {
     /// It isn't known yet, or its files are being read.
@@ -559,6 +570,8 @@ pub struct Play {
     room: usize,
     /// To be started next.
     wanted: Option<Choice>,
+    /// The file that is wanted, while the others of its game are looked for.
+    beside: Option<(String, luneo_beam_files::Found)>,
     /// The state for it, if not that where it stopped.
     from: Option<Slot>,
     game: Option<Choice>,
@@ -748,7 +761,7 @@ fn saved(head: &Head, file: &[u8]) -> Saved {
 impl Play {
     pub fn new() -> Self {
         Self {
-            stage: Stage::Idle, id: 0, ids: 0, parked: Vec::new(), parks: false, anew: false, quick: false, broken: None, room: 0, wanted: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Vec::new(), size: (0, 0), fresh: false, drawing: Drawing::None,
+            stage: Stage::Idle, id: 0, ids: 0, parked: Vec::new(), parks: false, anew: false, quick: false, broken: None, room: 0, wanted: None, beside: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Vec::new(), size: (0, 0), fresh: false, drawing: Drawing::None,
             pace: Pace { machine: 1, display: 1, locked: false, behind: 0, due: false, vsyncs: 0 }, before: None, hands: Hands::default(), failed: false, began: 0, stats: Stats::default(), memory: Memory::default(),
             mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), crash: None, ending: None,
         }
@@ -1744,23 +1757,23 @@ impl Play {
             }
             self.wanted = self.parked[at].choice.clone();
         }
-        let Some(wanted) = &self.wanted else { return Found::Nothing };
+        let Some(wanted) = &self.wanted.clone() else { return Found::Nothing };
         let found = match wanted {
             Choice::Open(_) => return Found::Nothing,
             Choice::Listed(id) => self.listed(*id, shelf),
             // A place that no file has: the number of the system.
-            Choice::App(system) => Ok((system.about().title.to_string(), *system, String::new(), Stored::new(u32::MAX - *system as u32, 0))),
-            Choice::File(path) => match shelf.tree(User::Play, |t| t.find(path)) {
+            Choice::App(system) => Ok(Chosen { title: system.about().title.to_string(), system: *system, name: String::new(), stored: Stored::new(u32::MAX - *system as u32, 0), disks: Vec::new() }),
+            Choice::File(path) => match self.stored_file(path, shelf) {
                 Poll::Pending => return Found::Nothing,
-                Poll::Ready(found) => found.map_err(|why| format!("{path}: {why}")).and_then(|found| self.stored_file(path, found, shelf)),
+                Poll::Ready(found) => found,
             },
         };
-        let app = found.as_ref().ok().map(|f| f.1).filter(|s| s.is_for_files() && self.anew);
+        let app = found.as_ref().ok().map(|f| f.system).filter(|s| s.is_for_files() && self.anew);
         // The same file again: that one is open. After a reset it isn't, it was in front. An app may have gone on to another file.
         let is_it = |p: &Parked| match (app, wanted, &p.choice) {
             (Some(app), Choice::File(path), Some(Choice::File(first))) => p.system == app && path.eq_ignore_ascii_case(&at_file(first, p.bench.as_ref().and_then(|b| b.now.file.as_deref()))),
             (Some(_), ..) => false,
-            _ => found.as_ref().is_ok_and(|(.., stored)| p.stored == *stored),
+            _ => found.as_ref().is_ok_and(|f| p.stored == f.stored),
         };
         if let Some(at) = self.parked.iter().position(is_it) {
             if self.parked[at].bench.is_some() {
@@ -1774,9 +1787,9 @@ impl Play {
             self.id = self.ids;
         }
         self.game = self.wanted.take();
-        match found.and_then(|(title, system, name, stored)| {
-            self.title = title;
-            self.open(system, name, stored, shelf)
+        match found.and_then(|f| {
+            self.title.clone_from(&f.title);
+            self.open(f)
         }) {
             Ok(files) => {
                 (self.stored, self.stage, self.began) = (files.stored, Stage::Files(files), time::micros());
@@ -1786,27 +1799,56 @@ impl Play {
         }
     }
 
-    /// Title, system, a name with the right ending, and the file.
-    fn listed(&self, id: GameId, shelf: &Shelf) -> Result<(String, System, String, Stored), String> {
+    fn listed(&self, id: GameId, shelf: &Shelf) -> Result<Chosen, String> {
         let library = shelf.library();
         let game = library.game(id).ok_or("the list of games is a new one")?;
-        let stored = library.disks(id).next().ok_or("no file")?.stored;
-        println!("play {:?} ({}, {} files, {} bytes)", game.title, game.system.name(), game.disks, library.disks(id).map(|d| d.stored.size).sum::<u32>());
-        Ok((game.title.to_string(), game.system, format!("game.{}", game.kind.name()), stored))
+        let disks: Vec<Stored> = library.disks(id).map(|d| d.stored).collect();
+        let stored = *disks.first().ok_or("no file")?;
+        println!("play {:?} ({}, {} files, {} bytes)", game.title, game.system.name(), game.disks, disks.iter().map(|d| d.size).sum::<u32>());
+        Ok(Chosen { title: game.title.to_string(), system: game.system, name: format!("game.{}", game.kind.name()), stored, disks })
     }
 
-    fn stored_file(&self, path: &str, found: luneo_beam_files::Found, shelf: &Shelf) -> Result<(String, System, String, Stored), String> {
+    fn stored_file(&mut self, path: &str, shelf: &mut Shelf) -> Poll<Result<Chosen, String>> {
+        let fault = |why: Fault| format!("{path}: {why}");
+        if self.beside.as_ref().is_none_or(|b| b.0 != path) {
+            match ready!(shelf.tree(User::Play, |t| t.find(path))) {
+                Ok(found) => self.beside = Some((path.to_string(), found)),
+                Err(why) => return Poll::Ready(Err(fault(why))),
+            }
+        }
+        let name = self.beside.as_ref().map_or("", |b| &b.1.entry.name);
+        let one = System::of_path(path).and_then(|s| Some((s, OneOf::new(s, name)?)));
+        // The list of games may not have the others yet: they may have come just now.
+        let mut disks = Vec::new();
+        if let Some((system, one)) = one {
+            let folder = path.rsplit_once('/').map_or("/", |(folder, _)| if folder.is_empty() { "/" } else { folder });
+            match ready!(shelf.tree(User::Play, |t| t.list(folder))) {
+                Ok(all) => {
+                    let files = all.iter().filter(|f| f.entry.size > 0);
+                    disks.extend(files.filter_map(|f| Some((OneOf::new(system, &f.entry.name).filter(|o| o.is_with(&one))?.number, Stored::new(f.cluster, f.entry.size as u32)))));
+                    disks.sort_by_key(|d| d.0);
+                }
+                Err(why) => return Poll::Ready(Err(fault(why))),
+            }
+        }
+        let Some((_, found)) = self.beside.take() else { return Poll::Pending };
+        let title = one.as_ref().map(|o| o.1.title()).filter(|t| !t.is_empty());
+        Poll::Ready(Self::file(path, found, title, disks.into_iter().map(|d| d.1).collect(), shelf))
+    }
+
+    /// `title`: if its name says more than that.
+    fn file(path: &str, found: luneo_beam_files::Found, title: Option<&str>, disks: Vec<Stored>, shelf: &Shelf) -> Result<Chosen, String> {
         let library = shelf.library();
         let (stored, name) = (Stored::new(found.cluster, found.entry.size as u32), found.entry.name);
         let listed = (0..library.len()).filter_map(|i| library.get(i)).find(|g| library.disks(g.id).any(|d| d.stored == stored));
-        let stem = name.rsplit_once('.').map_or(name.as_str(), |(stem, _)| stem);
+        let stem = title.unwrap_or_else(|| name.rsplit_once('.').map_or(name.as_str(), |(stem, _)| stem));
         println!("play {path}, {} bytes", stored.size);
         let system = listed.map(|g| g.system).or_else(|| System::of_path(path)).ok_or("no emulator for it")?;
-        Ok((listed.map_or(stem, |g| g.title).to_string(), system, name, stored))
+        Ok(Chosen { title: listed.map_or(stem, |g| g.title).to_string(), system, name, stored, disks })
     }
 
-    fn open(&mut self, system: System, name: String, stored: Stored, shelf: &Shelf) -> Result<Box<Files>, String> {
-        let library = shelf.library();
+    fn open(&self, chosen: Chosen) -> Result<Box<Files>, String> {
+        let Chosen { system, name, stored, disks: mut set, .. } = chosen;
         if !cores::works() {
             return Err("the second core doesn't work".to_string());
         }
@@ -1821,9 +1863,9 @@ impl Play {
             };
             return Ok(Box::new(Files { system, name, stored, finder, hard: Some(hard), ..Files::nothing() }));
         }
-        // The others of its game, if it is in the list.
-        let set = (0..library.len()).filter_map(|i| library.get(i)).map(|g| library.disks(g.id).map(|d| d.stored).collect::<Vec<_>>()).find(|d| d.contains(&stored));
-        let set = set.unwrap_or_else(|| vec![stored]);
+        if !set.contains(&stored) {
+            set = vec![stored];
+        }
         let first = set.iter().position(|d| *d == stored).unwrap_or(0);
         let loads = set.iter().rev().map(|d| Load::new(*d)).collect();
         if set.iter().map(|d| d.size as usize).sum::<usize>() > LARGEST {

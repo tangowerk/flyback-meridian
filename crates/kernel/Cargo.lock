@@ -582,6 +582,7 @@ version = "0.1.0"
 dependencies = [
  "luneo-beam-games",
  "luneo-beam-gpu",
+ "luneo-beam-home",
  "luneo-beam-proto",
  "luneo-beam-saves",
  "luneo-beam-usb",

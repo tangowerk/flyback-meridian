@@ -285,6 +285,42 @@ fn typed() {
 }
 
 #[test]
+fn words_without_a_line_end() {
+    let (mut d, net) = desk();
+    let say = |d: &mut Desk, words: &str| {
+        net.0.borrow_mut().open.values_mut().for_each(|c| c.news.push_back(News::Bytes(words.into(), false)));
+        (0..300).for_each(|_| d.turn());
+    };
+    d.shell.text("nc far.example 23\n");
+    (0..300).for_each(|_| d.turn());
+    say(&mut d, "login: ");
+    assert!(d.last().ends_with("hello\nlogin:"), "{}", d.last());
+    d.shell.text("me\n");
+    say(&mut d, "good day\r\nmore");
+    assert!(d.last().ends_with("hello\nlogin: me\ngood day\nmore"), "{}", d.last());
+    say(&mut d, " and more\n");
+    say(&mut d, "end\n");
+    assert!(d.last().ends_with("\nmore and more\nend"), "{}", d.last());
+}
+
+#[test]
+fn a_ping_that_is_stopped_says_how_it_went() {
+    let (mut d, _) = desk();
+    for (line, said) in [("ping -c 0 far.example", true), ("ping -c 0 far.example | grep ttl", false)] {
+        d.shell.text(&format!("{line}\n"));
+        (0..3000).for_each(|_| d.turn());
+        d.shell.key(0xE0, true);
+        d.press(6);
+        d.shell.key(0xE0, false);
+        let all = d.last();
+        let end: Vec<_> = all.lines().rev().take(3).collect();
+        assert_eq!(end[0], "stopped");
+        assert_eq!(end[1].starts_with("shortest 12.3 ms, average 12.3 ms") && end[2].ends_with("came back, 0 % lost"), said, "{all}");
+    }
+    assert!(!d.run("echo a").contains("lost"));
+}
+
+#[test]
 fn without_a_network() {
     let mut d = Desk::new(Fake::new(), "/home", 80);
     assert!(d.run("ping far.example").contains("ping: no network yet"));

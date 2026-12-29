@@ -1375,6 +1375,12 @@ def systems(again, qmp_path, wait, port):
     # A file outside the folders of games is known by its ending.
     ask("start|/Loose.prb", 'Ok("done")')
     ask("read|/probe/video/red", 'Ok("2 \\"32')
+    # Two disks that have just been copied: the list of games doesn't have them yet.
+    ask("write|/games/probe/New (Disk 2 of 2).prb|0|PRB1PPPP", 'Ok("done")')
+    ask("write|/games/probe/New (Disk 1 of 2).prb|0|PRB1@@@@", 'Ok("done")')
+    ask("start|/games/probe/New (Disk 2 of 2).prb", 'Ok("done")')
+    ask("disks|", 'Ok("Some(Disks { count: 2, drives: [Some(1), None] })")')
+    ask("read|/probe/video/red", 'Ok("2 \\"80')
     ask("start|/games/probe/One.prb", 'Ok("done")')
     ask("freeze|", 'Ok("done")')
     time.sleep(3)
@@ -2203,11 +2209,13 @@ def shell(again, qmp_path, wait, port):
     if again:
         # Nothing is open after a start, and the game goes on where it was once somebody starts it.
         line("open")
+        line("zone > /home/zone.txt", 1)
         line("run probe")
         assert wait("goes on"), "the last game didn't go on"
         until("goes on", lambda at: at == (168, 145))
         return
     line("ls")
+    line("zone cet")
     # Nobody asked for a picture: whoever sends gets no answer.
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         for _ in range(24):
@@ -2302,9 +2310,10 @@ def test_shell():
     assert row.startswith(before) and row.endswith(after) and 3 <= len(row) - len(before + after) <= 10, marked
     text = subprocess.run(["mtype", "-i", f"{SHELL_CARD}@@1048576", "::home/neu.sh"], check=True, stdout=subprocess.PIPE, text=True).stdout
     assert text == "if test 1\n  echo Hallo\n  fi", text
-    for name, said in (("zahlen.txt", "6\n8\n"), ("ende.txt", "3000 6 8\n"), ("danach.txt", "zurueck\n")):
+    for name, said in (("zahlen.txt", "6\n8\n"), ("ende.txt", "3000 6 8\n"), ("danach.txt", "zurueck\n"), ("zone.txt", "Central Europe")):
         text = subprocess.run(["mtype", "-i", f"{SHELL_CARD}@@1048576", f"::home/{name}"], check=True, stdout=subprocess.PIPE, text=True).stdout
-        assert text == said, (name, text)
+        # The time stands behind the zone, if the network tells it.
+        assert text == said or name == "zone.txt" and text.startswith(said), (name, text)
     names = subprocess.run(["mdir", "-b", "-i", f"{SHELL_CARD}@@1048576", "::home"], check=True, stdout=subprocess.PIPE, text=True).stdout
     assert ".new" not in names, names
 

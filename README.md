@@ -56,7 +56,7 @@ retro games. The emulators on the Pi itself are a C64 and an Amiga 500; more are
 
 ### The shell
 
-Ten seconds after power on, or at the first key, the device tells what it found in itself, and then there is a shell; any key gets there at once. `help` lists what it can do. What it answers stays alive: go up with Tab or the arrows of a remote
+Ten seconds after power on, or at the first key, the device tells what it found in itself, and then there is a shell; any key gets there at once. `help` shows what it can do on one page, `help ls` tells more about `ls`, `help all` has a line for each command. What it answers stays alive: go up with Tab or the arrows of a remote
 or a controller, open a folder, start a game, move a slider. Things go through pipes as things: `ls /games/c64 | grep gal` still shows a game that can be started.
 
 Ctrl+Alt+Del restarts the device from anywhere, as on an old PC: a game keeps its state, a text that isn't saved is lost.
@@ -75,6 +75,7 @@ that starts a game goes on when the game is frozen or ends. Not there: `&`. `hel
   and the shell is one of them. `open` shows them all, `go gal` and `stop gal` mean one of them, and each has its folder: `/open/Galaga`. Eight stay in memory;
   then the one that wasn't used for longest makes room, and is loaded from its state by `go`. After switching on nothing is open.
 - `volume`, `letters` (2: large ones, for the sofa), `keyboard` (1 German, 2 US) and `effect` are settings: alone a slider, with a number a new value.
+- `zone cet` sets the clock to Central Europe, `zone uk` to the United Kingdom, both with summer time, `zone +5:30` to any other zone. Until then all times are UTC.
 
 Pictures from the network are off until somebody wants them: F10 switches them on and off from anywhere (it freezes a game), and the program `receive` shows them until
 Escape. F11 or Back goes from such a picture to the shell. A picture has the screen as long as it is sent, but never takes it from a game. After ten minutes without a key the start screen comes back.

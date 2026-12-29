@@ -11,7 +11,7 @@ use crate::{
     work::{Ctx, Out, Res, pause},
 };
 use alloc::{collections::VecDeque, format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
-use luneo_beam_home::{Ask, Cell, Cells, Ink, Letters, News, Reply, SocketAddrV4, Stage, Way};
+use luneo_beam_home::{Ask, Cell, Cells, Ink, Letters, NO_ANSWER, News, REFUSED, Reply, SocketAddrV4, Stage, Way};
 use luneo_beam_tty::{
     Held, Key, Kind, Terminal,
     telnet::Telnet,
@@ -103,8 +103,20 @@ struct Target {
     port: u16,
     kind: Kind,
     size: (u16, u16),
+    /// Somebody wants exactly so many columns.
+    exact: bool,
     /// What is typed is shown here, not by the other side.
     echo: bool,
+}
+
+impl Target {
+    /// The size of the screen. A program of a Unix fits itself into any: then all of it is seen in a PC's terminal, too, with the line
+    /// that has the keys below it. What others send is made for 25 lines.
+    fn fitting(&self, ctx: &Ctx) -> (u16, u16) {
+        let Some((columns, rows)) = ctx.port.borrow().terminal.filter(|_| self.kind == Kind::Xterm) else { return self.size };
+        let least = |n: usize, most: u16, least: u16| most.min(u16::try_from(n).unwrap_or(most).max(least));
+        (if self.exact { self.size.0 } else { least(columns, self.size.0, 20) }, least(rows.saturating_sub(1), self.size.1, 5))
+    }
 }
 
 /// Takes the options that both have out of the words, up to the name.
@@ -152,7 +164,7 @@ impl Words {
         }
         let kind = self.kind.unwrap_or(kind);
         let columns = self.columns.unwrap_or(if kind == Kind::Petscii { 40 } else { 80 });
-        Ok(Target { name, port: self.port.unwrap_or(port), kind, size: (columns, 25), echo: self.echo })
+        Ok(Target { name, port: self.port.unwrap_or(port), kind, size: (columns, 25), exact: self.columns.is_some(), echo: self.echo })
     }
 }
 
@@ -172,8 +184,8 @@ pub fn check(command: &str, words: Vec<String>) -> Res<()> {
 }
 
 /// Only somebody at the screen can use a terminal.
-fn needs_person(ctx: &Ctx, command: &str, last: bool) -> Res<()> {
-    if ctx.sure || !last || ctx.port.borrow().call.is_some() { Err(format!("{command}: a terminal needs the screen and somebody in front of it")) } else { Ok(()) }
+fn needs_person(ctx: &Ctx, command: &str) -> Res<()> {
+    if !ctx.screen || ctx.port.borrow().call.is_some() { Err(format!("{command}: a terminal needs the screen and somebody in front of it")) } else { Ok(()) }
 }
 
 fn say(ctx: &Ctx, words: impl Into<String>) {
@@ -183,11 +195,27 @@ fn say(ctx: &Ctx, words: impl Into<String>) {
 async fn ring(ctx: &Ctx, to: SocketAddrV4) -> Res<Wire> {
     let wire = Wire::open(ctx, Way::Tcp(to)).await?;
     let until = ctx.port.borrow().now + RING;
-    if wire.is_open(until).await? { Ok(wire) } else { Err("no answer".into()) }
+    if wire.is_open(until).await? { Ok(wire) } else { Err(NO_ANSWER.into()) }
+}
+
+fn rings(ctx: &Ctx, to: SocketAddrV4, calls: usize) {
+    ctx.status(if calls == 1 { format!("Calling {to}. Ctrl+C ends it.") } else { format!("Calling {to}, {calls} times now. Ctrl+C ends it.") });
+}
+
+/// After a call that nobody took: asks once whether to go on until somebody does, and waits for the next one.
+async fn again(ctx: &Ctx, calls: usize, why: String) -> Res<()> {
+    if ctx.sure || calls == 1 && ctx.ask(format!("{why}. Call again until somebody picks up?"), AGAIN).await != 0 {
+        return Err(why);
+    }
+    let next = ctx.port.borrow().now + BETWEEN;
+    while ctx.port.borrow().now < next {
+        pause().await;
+    }
+    Ok(())
 }
 
 /// `dialled`: from the list. Whoever is busy then may be called again until somebody picks up.
-pub async fn telnet(ctx: &Ctx, words: Vec<String>, last: bool, dialled: bool) -> Res<()> {
+pub async fn telnet(ctx: &Ctx, words: Vec<String>, dialled: bool) -> Res<()> {
     let mut words = Words::of("telnet", words)?;
     let mut target = words.target(23, Kind::Ansi)?;
     if let Some(port) = words.words.pop_front() {
@@ -196,31 +224,28 @@ pub async fn telnet(ctx: &Ctx, words: Vec<String>, last: bool, dialled: bool) ->
     if !words.words.is_empty() {
         return Err(format!("telnet: too many words. {}", usage("telnet")));
     }
-    needs_person(ctx, "telnet", last)?;
+    needs_person(ctx, "telnet")?;
     let fault = |why: String| if why.starts_with(&target.name) { format!("telnet: {why}") } else { format!("telnet: {}: {why}", target.name) };
     let to = SocketAddrV4::new(net::find(ctx, &target.name).await.map_err(fault)?, target.port);
     let mut calls = 0;
     let wire = loop {
         calls += 1;
-        ctx.status(if calls == 1 { format!("Calling {to}. Ctrl+C ends it.") } else { format!("Calling {to}, {calls} times now. Ctrl+C ends it.") });
+        rings(ctx, to, calls);
         let why = match ring(ctx, to).await {
             Ok(wire) => break wire,
             Err(why) => fault(why),
         };
-        if !dialled || ctx.sure || calls == 1 && ctx.ask(format!("{why}. Call again until somebody picks up?"), AGAIN).await != 0 {
+        if !dialled {
             return Err(why);
         }
-        let next = ctx.port.borrow().now + BETWEEN;
-        while ctx.port.borrow().now < next {
-            pause().await;
-        }
+        again(ctx, calls, why).await?;
     };
-    let telnet = Telnet::new(Terminal::new(target.kind, 1, 1).name(), target.size);
+    let telnet = Telnet::new(Terminal::new(target.kind, 1, 1).name(), target.fitting(ctx));
     Line::new(ctx, wire, target, Some(telnet)).run().await
 }
 
-/// `None`: the words are those of the old command, for whoever comes in.
-pub async fn ssh(ctx: &Ctx, words: Vec<String>, input: Option<Input>, last: bool) -> Res<Option<Input>> {
+/// `None`: the words are those of the old command, for whoever comes in. `dialled` as with `telnet`.
+pub async fn ssh(ctx: &Ctx, words: Vec<String>, input: Option<Input>, last: bool, dialled: bool) -> Res<Option<Input>> {
     let mut words = Words::of("ssh", words)?;
     if matches!(words.words.front().map(String::as_str), None | Some("pair" | "on" | "off" | "forget" | "hosts" | "key")) && words.words.len() < 4 {
         return Ok(None);
@@ -231,7 +256,10 @@ pub async fn ssh(ctx: &Ctx, words: Vec<String>, input: Option<Input>, last: bool
     }
     let command = (!words.words.is_empty()).then(|| Vec::from(words.words).join(" "));
     if command.is_none() {
-        needs_person(ctx, "ssh", last && input.is_none())?;
+        if input.is_some() {
+            return Err("ssh: what comes through a pipe needs a command there: ssh user@name command".into());
+        }
+        needs_person(ctx, "ssh")?;
     }
     let user = match words.user.filter(|u| !u.is_empty()) {
         Some(user) => user,
@@ -243,11 +271,24 @@ pub async fn ssh(ctx: &Ctx, words: Vec<String>, input: Option<Input>, last: bool
     };
     let fault = |why: String| if why.starts_with(&target.name) { format!("ssh: {why}") } else { format!("ssh: {}: {why}", target.name) };
     let to = SocketAddrV4::new(net::find(ctx, &target.name).await.map_err(fault)?, target.port);
-    ctx.status(format!("Calling {to}. Ctrl+C ends it."));
     let term = Terminal::new(target.kind, 1, 1).name().into();
-    let way = Way::Ssh { to, host: target.name.clone(), user: user.clone(), command: command.clone(), term, size: target.size };
-    let wire = Wire::open(ctx, way).await.map_err(fault)?;
-    let early = meet(ctx, &wire, &format!("{user}@{}", target.name)).await.map_err(fault)?;
+    let way = Way::Ssh { to, host: target.name.clone(), user: user.clone(), command: command.clone(), term, size: target.fitting(ctx) };
+    let who = format!("{user}@{}", target.name);
+    let mut calls = 0;
+    let (wire, early) = loop {
+        calls += 1;
+        rings(ctx, to, calls);
+        let wire = Wire::open(ctx, way.clone()).await.map_err(fault)?;
+        match meet(ctx, &wire, &who).await {
+            Ok(early) => break (wire, early),
+            // Whoever was there and didn't let us in won't do it the next time.
+            Err(why) if dialled && [NO_ANSWER, REFUSED].contains(&&*why) => {
+                drop(wire);
+                again(ctx, calls, fault(why)).await?;
+            }
+            Err(why) => return Err(fault(why)),
+        }
+    };
     if command.is_none() {
         let mut line = Line::new(ctx, wire, target, None);
         line.came(&early).await?;
@@ -342,7 +383,8 @@ struct Line {
 
 impl Line {
     fn new(ctx: &Ctx, wire: Wire, target: Target, telnet: Option<Telnet>) -> Self {
-        let terminal = Terminal::new(target.kind, target.size.0.into(), target.size.1.into());
+        let size = target.fitting(ctx);
+        let terminal = Terminal::new(target.kind, size.0.into(), size.1.into());
         Self { ctx: ctx.clone(), wire, target, terminal, telnet, ear: Ear::default(), out: VecDeque::new(), changed: true, drawn: 0, note: String::new() }
     }
 
@@ -451,8 +493,24 @@ impl Line {
         done.map(|words| say(&self.ctx, words))
     }
 
+    /// Somebody may have come in with a smaller terminal, or made theirs larger.
+    async fn fit(&mut self) {
+        let size = self.target.fitting(&self.ctx);
+        let s = self.terminal.screen();
+        if (s.columns(), s.rows()) == (size.0.into(), size.1.into()) {
+            return;
+        }
+        self.terminal.resize(size.0.into(), size.1.into());
+        self.changed = true;
+        match &mut self.telnet {
+            Some(t) => t.resize(size),
+            None => self.wire.resize(size).await,
+        }
+    }
+
     async fn talk(&mut self) -> Res<&'static str> {
         loop {
+            self.fit().await;
             while let Some((key, held)) = self.call(|c| c.keys.pop_front()).flatten() {
                 if !self.note.is_empty() {
                     (self.note, self.changed) = (String::new(), true);

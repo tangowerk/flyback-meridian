@@ -172,6 +172,15 @@ impl Answers {
         self.add_lines(id, vec![line]);
     }
 
+    /// `behind`: on the last line, if there is one.
+    pub fn add_words(&mut self, id: u32, mut line: Line, behind: bool) {
+        let last = self.index(id).filter(|_| behind).and_then(|i| self.change().blocks[i].parts.last_mut());
+        match last.and_then(|p| if let Part::Text(lines) = p { lines.last_mut() } else { None }) {
+            Some(last) => last.append(&mut line),
+            None => self.add_line(id, line),
+        }
+    }
+
     fn add_lines(&mut self, id: u32, new: Vec<Line>) {
         let Some(i) = self.index(id) else { return };
         self.drop_status(i);
@@ -186,13 +195,7 @@ impl Answers {
     pub fn publish(&mut self, id: u32, out: Out, world: &mut dyn World) {
         match out {
             Out::Lines(lines) => self.add_lines(id, lines),
-            Out::More(mut line) => {
-                let last = self.index(id).and_then(|i| self.change().blocks[i].parts.last_mut());
-                match last {
-                    Some(Part::Text(lines)) if !lines.is_empty() => lines.last_mut().unwrap_or(&mut Vec::new()).append(&mut line),
-                    _ => self.add_lines(id, vec![line]),
-                }
-            }
+            Out::More(line) => self.add_words(id, line, true),
             Out::Items { items, large, targets } => self.add(id, Part::Items { items, large }, Means::Targets(targets)),
             Out::Slider(name) => {
                 if let Some(s) = world.setting(&name) {

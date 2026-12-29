@@ -9,9 +9,11 @@ mod door;
 mod net;
 mod transcript;
 mod world;
+mod zone;
 
 pub use cells::*;
 pub use door::*;
 pub use net::*;
 pub use transcript::*;
 pub use world::*;
+pub use zone::*;

@@ -59,6 +59,8 @@ pub struct Port {
     pub now: u64,
     /// A game is in front.
     pub asleep: bool,
+    /// Letters in a line and lines of the terminal that shows the shell, too, if somebody has come in from elsewhere.
+    pub terminal: Option<(usize, usize)>,
     /// The command that started one still comes to its end.
     pub leaving: bool,
     /// The last line goes on with the next words.
@@ -93,6 +95,8 @@ pub struct Port {
     pub complaints: usize,
     /// Scripts that run, the innermost last: they may want something to be done when they are stopped.
     pub scripts: Vec<crate::script::Env>,
+    /// What a command still has to say if it is stopped now.
+    pub farewell: Vec<String>,
     /// Lines into the network that are to be closed.
     pub hung: crate::net::Hung,
     /// The text that `edit` has open.
@@ -116,6 +120,10 @@ pub struct Ctx {
     pub port: Rc<RefCell<Port>>,
     pub folder: String,
     pub columns: usize,
+    /// What the command says goes to the screen, and there is somebody in front of it: not into a file, a pipe or a variable.
+    pub screen: bool,
+    /// The line came over SSH, by itself: who sent it sees only its words.
+    pub elsewhere: bool,
     /// Nobody is asked before something is replaced or removed.
     pub sure: bool,
     /// The folder it went to.

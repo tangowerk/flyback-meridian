@@ -7,7 +7,7 @@ use alloc::{format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::task::{Poll, ready};
 use luneo_beam_emu::{Inside, System};
 use luneo_beam_gpu::Effect;
-use luneo_beam_home::{Answer, Choice, Disks, Door, Entry, Fault, Guest, Kind, Net, Open, Picture, Setting, World};
+use luneo_beam_home::{Answer, Choice, Disks, Door, Entry, Fault, Guest, Kind, Net, Open, Picture, Setting, World, Zone};
 use luneo_beam_menu::{Age, Menu};
 use luneo_beam_net::Lines;
 use luneo_beam_remote::{FOLDER, SECRETS};
@@ -181,8 +181,8 @@ impl States {
         self.found.iter().filter(|s| matches!(s.slot, Slot::Auto(_))).map(|s| s.head.number).max().unwrap_or(0)
     }
 
-    fn entry(&self, state: &State) -> Entry {
-        let age = Age { now: date::now(), then: state.head.time };
+    fn entry(&self, state: &State, zone: Zone) -> Entry {
+        let age = Age { now: date::now(), then: state.head.time, zone };
         let name = format!("{}, {age}", state.key(self.newest()));
         Entry { name, kind: Kind::State, size: (state.head.blocks() * BLOCK) as u64, time: state.head.time, picture: state.picture.clone() }
     }
@@ -389,8 +389,8 @@ impl World for Turn<'_> {
             }
             Place::Guest(whose, path) => ready!(self.inside(whose, |i| i.list(path))),
             Place::States(whose) => ready!(self.states(whose)).map(|()| {
-                let states = &self.beam.states;
-                states.found.iter().map(|s| states.entry(s)).collect()
+                let (states, zone) = (&self.beam.states, self.zone());
+                states.found.iter().map(|s| states.entry(s, zone)).collect()
             }),
             Place::State(whose, name) => ready!(self.state(whose, name)).and(Err(Fault::NotAFolder)),
         })
@@ -410,7 +410,7 @@ impl World for Turn<'_> {
             }
             Place::Guest(whose, path) => ready!(self.inside(whose, |i| i.entry(path))),
             Place::States(_) => Ok(folder("states")),
-            Place::State(whose, name) => ready!(self.state(whose, name)).map(|s| self.beam.states.entry(&s)),
+            Place::State(whose, name) => ready!(self.state(whose, name)).map(|s| self.beam.states.entry(&s, self.zone())),
         })
     }
 
@@ -685,6 +685,14 @@ impl World for Turn<'_> {
 
     fn now(&self) -> u64 {
         date::now()
+    }
+
+    fn zone(&self) -> Zone {
+        self.menu.settings.zone
+    }
+
+    fn set_zone(&mut self, zone: Zone) {
+        self.menu.change(time::micros(), |s| s.zone = zone);
     }
 }
 
