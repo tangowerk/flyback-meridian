@@ -480,7 +480,7 @@ pub fn set_timing(mode: Mode) -> bool {
         (1_000_000_000 / mode.period_ns()) as u32,
         sync | WIDE | LIMITED_RANGE,
     ];
-    // The firmware does it but never says so: only the pixel valve tells.
+    // The firmware answers when it is done, after more than a second, but not whether it did it: only the pixel valve tells.
     let _ = mailbox::property(mailbox::SET_TIMING, request);
     let deadline = time::micros() + SWITCH_US;
     while !done() {
