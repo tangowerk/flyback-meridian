@@ -5,8 +5,13 @@
 //! and 224 lines, as the machines after the C64 can do while a game runs. Another disk in the first of its two drives brings another colour, an
 //! empty one is black. Writing the value `card/files` makes it read the last file of its folder, `video/wide` asks for another mode. A part of its memory is
 //! computed by all processors there are.
+//!
+//! From kind 31 on it doesn't crash but behaves as badly as it may.
 
-use alloc::{boxed::Box, vec, vec::Vec};
+use alloc::{boxed::Box, format, vec, vec::Vec};
+use core::task::Poll;
+
+use luneo_beam_home::{Answer, Entry, Fault, Kind};
 
 use crate::drives::{Doings, kinds};
 use crate::inside::{Value, Values};
@@ -35,6 +40,7 @@ pub struct Probe {
     /// For `spoil`: it has begun, and any number.
     spoils: bool,
     noise: u32,
+    hostile: Hostile,
 }
 
 /// Ways to crash, for the test that nothing else goes down with a machine.
@@ -67,7 +73,112 @@ mod trouble {
     /// a wrong byte somewhere in each of them, and nothing but any bytes.
     pub const BYTE: u8 = 29;
     pub const NOISE: u8 = 30;
+    /// From here on nothing crashes, but hurts whoever isn't careful, from when F7 was held on (see `Probe::hurts`). Every answer takes a second,
+    pub const SLOW: u8 = 31;
+    /// all cores fight for the memory and the cache that they share: by writing, reading, zeroing, with locks, with barriers,
+    pub const WRITES: u8 = 32;
+    pub const BARRIERS: u8 = 36;
+    /// the largest answers there may be, with every picture,
+    pub const LARGE: u8 = 37;
+    /// wishes for the names of all files, and for as much of one as there may be, with every picture,
+    pub const NAMES: u8 = 38;
+    pub const READS: u8 = 39;
+    /// pictures that take 50 ms, and nearly as long as they may,
+    pub const LATE: u8 = 40;
+    pub const LATER: u8 = 41;
+    /// another mode with every picture, and another size,
+    pub const MODES: u8 = 42;
+    pub const SIZES: u8 = 43;
+    /// takes all of its room and gives it back,
+    pub const ROOM: u8 = 44;
+    /// never comes back from saving its state, or when somebody looks into it,
+    pub const HANG_SAVE: u8 = 45;
+    pub const HANG_LOOK: u8 = 46;
+    /// the longest folder with the longest names,
+    pub const ENTRIES: u8 = 47;
+    /// an option that changes with every picture.
+    pub const OPTIONS: u8 = 48;
     pub const KEY: u8 = 0x40;
+
+    #[cfg(target_os = "none")]
+    #[allow(unsafe_code)]
+    fn micros() -> u64 {
+        let (count, frequency): (u64, u64);
+        // SAFETY: only reads the counter, which guests may.
+        unsafe { core::arch::asm!("isb", "mrs {}, cntpct_el0", "mrs {}, cntfrq_el0", out(reg) count, out(reg) frequency, options(nostack)) };
+        (count as u128 * 1_000_000 / frequency as u128) as u64
+    }
+
+    /// On the PC nobody waits.
+    #[cfg(not(target_os = "none"))]
+    fn micros() -> u64 {
+        u64::MAX / 2
+    }
+
+    pub fn wait(us: u64) {
+        let end = micros() + if cfg!(target_os = "none") { us } else { 0 };
+        while micros() < end {
+            core::hint::spin_loop();
+        }
+    }
+
+    /// Most of a picture on every core.
+    pub fn hammer(kind: u8, crew: &dyn crate::Crew) {
+        // Together far more than the cache of 1 MB that all cores share.
+        const LINES: usize = (2 << 20) / 64;
+        let lock = core::sync::atomic::AtomicU32::new(0);
+        let mut all = alloc::vec![[0u64; 8]; 3 * LINES];
+        let end = micros() + if cfg!(target_os = "none") { 14_000 } else { 0 };
+        let mut parts: alloc::vec::Vec<_> = all.chunks_mut(LINES).map(|part| {
+            let lock = &lock;
+            move || {
+                while micros() < end {
+                    blow(kind, part, lock);
+                }
+            }
+        }).collect();
+        crew.work(&mut parts.iter_mut().map(|p| p as crate::Job).collect::<alloc::vec::Vec<_>>());
+    }
+
+    #[allow(unsafe_code)]
+    fn blow(kind: u8, part: &mut [[u64; 8]], lock: &core::sync::atomic::AtomicU32) {
+        use core::hint::black_box;
+        match kind - WRITES {
+            0 => part.iter_mut().for_each(|line| line[0] = black_box(line.as_ptr() as u64)),
+            1 => _ = black_box(part.iter().fold(0, |sum, line| sum ^ black_box(line[0]))),
+            2 => {
+                #[cfg(target_os = "none")]
+                for line in part.iter_mut() {
+                    // SAFETY: 64 bytes at once, and all of `part` are zeros already.
+                    unsafe { core::arch::asm!("dc zva, {}", in(reg) line.as_mut_ptr(), options(nostack)) };
+                }
+                #[cfg(not(target_os = "none"))]
+                part.fill([0; 8]);
+            }
+            3 => (0..1000).for_each(|_| _ = lock.fetch_add(1, core::sync::atomic::Ordering::SeqCst)),
+            _ => {
+                for line in part.iter_mut().take(1000) {
+                    line[0] = 1;
+                    #[cfg(target_os = "none")]
+                    // SAFETY: only waits for the memory.
+                    unsafe {
+                        core::arch::asm!("dsb sy", options(nostack))
+                    };
+                }
+            }
+        }
+    }
+
+    /// All that there is, and back again.
+    pub fn whole_room() {
+        let mut all = alloc::vec::Vec::new();
+        for _ in 0..24 {
+            all.push(core::hint::black_box(alloc::vec![1u8; 1 << 20]));
+        }
+        drop(all);
+        let small: alloc::vec::Vec<_> = (0..20_000).map(|n| core::hint::black_box(alloc::boxed::Box::new([n; 4]))).collect();
+        drop(small);
+    }
 
     /// Where the kernel for the Pi has things (its heap.rs, mmu.rs).
     #[cfg(target_os = "none")]
@@ -153,6 +264,60 @@ mod trouble {
     }
 }
 
+/// What somebody sees who looks into one that hurts.
+#[derive(Clone, Default)]
+struct Hostile {
+    kind: u8,
+}
+
+impl Hostile {
+    fn answer(&self) {
+        match self.kind {
+            trouble::HANG_LOOK => trouble::hang(),
+            trouble::SLOW => trouble::wait(1_000_000),
+            _ => {}
+        }
+    }
+}
+
+impl Inside for Hostile {
+    fn list(&mut self, _: &str) -> Answer<Vec<Entry>> {
+        self.answer();
+        let (count, len) = if self.kind == trouble::ENTRIES { (4096, 4000) } else { (3, 8) };
+        let entry = |n| Entry { name: format!("{n:0len$}"), kind: Kind::File, size: 1, time: 0, picture: None };
+        Poll::Ready(Ok((0..count).map(|n| if n % 4 == 0 { entry(n) } else { Entry { name: format!("{n:0200}"), ..entry(0) } }).collect()))
+    }
+
+    fn entry(&mut self, _: &str) -> Answer<Entry> {
+        self.answer();
+        Poll::Ready(Ok(Entry { name: "slow".into(), kind: Kind::Folder, size: 0, time: 0, picture: None }))
+    }
+
+    fn read(&mut self, _: &str, _: u64, buffer: &mut [u8]) -> Answer<usize> {
+        self.answer();
+        buffer.fill(b'x');
+        Poll::Ready(Ok(buffer.len()))
+    }
+
+    fn write(&mut self, _: &str, _: u64, _: &[u8]) -> Answer<()> {
+        self.answer();
+        Poll::Ready(Err(Fault::ReadOnly))
+    }
+
+    fn remove(&mut self, _: &str) -> Answer<()> {
+        Poll::Ready(Err(Fault::ReadOnly))
+    }
+
+    fn rename(&mut self, _: &str, _: &str) -> Answer<()> {
+        Poll::Ready(Err(Fault::ReadOnly))
+    }
+
+    fn room(&mut self, _: &str) -> Answer<(u64, u64)> {
+        self.answer();
+        Poll::Ready(Ok((0, 1)))
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct Chips {
     colour: [u8; 3],
@@ -189,7 +354,34 @@ impl Probe {
         assert!(trouble != trouble::LOAD, "made to");
         let disks = disks.into_iter().map(|(colour, _)| colour).collect();
         let chips = Chips { colour, disks: [game.first as u8 + 1, 0], x: 120, y: 100, ..Chips::default() };
-        Ok(Self { id: sum(game.data()), disks, chips, memory: vec![0; MEMORY], rate: 0, trouble, high: game.option(crate::System::Probe, 0) == 1, wish: None, spoils: false, noise: 0 })
+        Ok(Self { id: sum(game.data()), disks, chips, memory: vec![0; MEMORY], rate: 0, trouble, high: game.option(crate::System::Probe, 0) == 1, wish: None, spoils: false, noise: 0, hostile: Hostile::default() })
+    }
+
+    /// The kind of its trouble if that began and is one that hurts.
+    fn hurts(&self) -> u8 {
+        if self.spoils && self.trouble >= trouble::SLOW { self.trouble } else { 0 }
+    }
+
+    /// Before each picture.
+    fn hurt(&mut self, sound: &mut Vec<[i16; 2]>, crew: &dyn Crew) {
+        let kind = self.hurts();
+        self.hostile.kind = kind;
+        match kind {
+            trouble::WRITES..=trouble::BARRIERS => trouble::hammer(kind, crew),
+            trouble::LARGE => {
+                sound.resize(crate::answer::MOST_SOUND, [0; 2]);
+                self.wish = Some(Wish::Write { file: "x".repeat(crate::answer::MOST_TEXT), from: 0, data: vec![1; crate::MOST] });
+            }
+            trouble::NAMES => self.wish = Some(Wish::Names),
+            // Of the last file there, whatever that is: it is in the folder with this one.
+            trouble::READS => self.wish = Some(Wish::Read { file: "large.prb".into(), from: 0, len: crate::MOST }),
+            trouble::LATE => trouble::wait(50_000),
+            trouble::LATER => trouble::wait(4_600_000),
+            trouble::MODES => self.chips.wide ^= true,
+            trouble::SIZES => self.chips.small ^= true,
+            trouble::ROOM => trouble::whole_room(),
+            _ => {}
+        }
     }
 
     fn height(&self) -> usize {
@@ -210,6 +402,13 @@ fn stir(part: &mut [u8], seed: u32) {
 
 impl Machine for Probe {
     fn video(&self) -> Video {
+        if self.hurts() == trouble::SLOW {
+            trouble::wait(1_000_000);
+        }
+        if self.hurts() == trouble::LARGE {
+            let (width, height) = crate::answer::LARGEST_PICTURE;
+            return Video { width, height, clock: CLOCK, ticks: TICKS };
+        }
         Video { width: WIDTH, height: self.height(), clock: CLOCK, ticks: TICKS }
     }
 
@@ -243,6 +442,7 @@ impl Machine for Probe {
             *sound = vec![[0; 2]; 2_000_000];
         }
         self.spoils |= trouble != 0;
+        self.hurt(sound, crew);
         // The upper half; the lower one can be written by hand.
         let mut parts: Vec<_> = self.memory[MEMORY / 2..].chunks_mut(MEMORY / 8).zip(self.chips.frames..).map(|(part, seed)| move || stir(part, seed)).collect();
         crew.work(&mut parts.iter_mut().map(|p| p as Job).collect::<Vec<_>>());
@@ -287,7 +487,7 @@ impl Machine for Probe {
             out[c.x as usize..][..SPRITE as usize].fill(0xFF_FFFF ^ ((c.pads[0] as u32 >> 4) * 0x01_0305) ^ (c.mouse as u32 * 0x10_0000));
         }
         if y >= self.height() - 8 {
-            out.iter_mut().enumerate().filter(|(x, _)| c.pads[1] >> (x / 16) & 1 != 0).for_each(|(_, p)| *p = 0xFF_FFFF);
+            out.iter_mut().enumerate().filter(|(x, _)| c.pads[1] >> (x / 16 % 16) & 1 != 0).for_each(|(_, p)| *p = 0xFF_FFFF);
         }
     }
 
@@ -353,10 +553,20 @@ impl Machine for Probe {
     }
 
     fn wants(&mut self) -> Option<Wish> {
+        if self.hurts() == trouble::SLOW {
+            trouble::wait(1_000_000);
+        }
         self.wish.take()
     }
 
+    fn option(&self, i: usize) -> Option<usize> {
+        (i == 0 && self.hurts() == trouble::OPTIONS).then_some(self.chips.frames as usize % 2)
+    }
+
     fn told(&mut self, answer: &Told) {
+        if self.hurts() != 0 {
+            return;
+        }
         match answer {
             Told::Names(names) => {
                 (self.chips.files, self.chips.bytes) = (names.len() as u16, 0);
@@ -368,6 +578,11 @@ impl Machine for Probe {
     }
 
     fn save_state(&mut self) -> Vec<u8> {
+        match self.hurts() {
+            trouble::SLOW => trouble::wait(1_000_000),
+            trouble::HANG_SAVE => trouble::hang(),
+            _ => {}
+        }
         let c = &self.chips;
         let mut out = state::begin(STATE, self.id);
         out.extend(c.colour);
@@ -395,6 +610,9 @@ impl Machine for Probe {
     }
 
     fn inside(&mut self) -> &mut dyn Inside {
+        if matches!(self.hurts(), trouble::SLOW | trouble::HANG_LOOK | trouble::ENTRIES) {
+            return &mut self.hostile;
+        }
         self
     }
 
