@@ -45,12 +45,21 @@ impl Radio {
             Screen::Results => self.results(p),
             Screen::Entry => {
                 let label = match self.desk.field {
-                    Field::Name => "The name of the station, or a part of it",
-                    Field::Country => "The country: Germany, or DE",
+                    Field::Words => "What are you looking for?",
+                    Field::Country => "Only this country: Germany, or DE",
                     Field::Address => "The address of a station",
                 };
                 self.desk.entry.paint(p, 20, &cut(label, 39));
-                p.text(LEFT, 201, SMALL, AMBER, &cut(&self.desk.trouble, 39));
+                let (text, colour) = match self.desk.field {
+                    _ if !self.desk.trouble.is_empty() => (&self.desk.trouble[..], AMBER),
+                    // Before anything goes there.
+                    Field::Words => ("Names, genres, places: jazz berlin, 80s. radio-browser.info gets it, and your address", GREY),
+                    Field::Country => ("Nothing here: all countries", GREY),
+                    Field::Address => ("", GREY),
+                };
+                for (i, line) in (0..).zip(wrap(text, 39)).take(3) {
+                    p.text(LEFT, 201 + i * 11, SMALL, colour, &line);
+                }
             }
         }
     }
@@ -110,7 +119,7 @@ impl Radio {
     fn form(&mut self, p: &mut Paint) {
         p.text(LEFT, 26, HUGE, AMBER, "Search");
         let any = |t: &str| if t.is_empty() { "any".into() } else { cut(t, 15) };
-        let rows = [("Name", any(&self.desk.name)), ("Country", any(&self.desk.country)), ("Search", Default::default())];
+        let rows = [("Look for", any(&self.desk.words)), ("Country", any(&self.desk.country)), ("Search", Default::default())];
         for (i, (name, value)) in (0..).zip(rows) {
             let y = 66 + i * 32;
             let on = self.desk.row as i32 == i;
@@ -121,10 +130,12 @@ impl Radio {
         let (text, colour) = match self.caller.at(super::QUESTION).map(|g| &g.state) {
             Some(State::Asks) => ("Waiting for your answer", AMBER),
             Some(_) => ("Looking for stations", WHITE),
+            // So many questions were asked that the next has to wait.
+            None if self.search.is_some() => ("One moment", WHITE),
             None => (&self.desk.trouble[..], AMBER),
         };
-        for (i, line) in (0..).zip(wrap(text, 26)).take(2) {
-            p.text(LEFT, 174 + i * 20, LARGE, colour, &line);
+        for (i, line) in (0..).zip(wrap(text, 39)).take(3) {
+            p.text(LEFT, 170 + i * 18, TALL, colour, &line);
         }
         p.text(LEFT, 230, SMALL, GREY, "By radio-browser.info, which gets what");
         p.text(LEFT, 243, SMALL, GREY, "you look for and your address.");
@@ -134,6 +145,26 @@ impl Radio {
         p.text(LEFT, 20, LARGE, AMBER, "Stations");
         p.right(RIGHT, 24, SMALL, GREY, &alloc::format!("{} of {}", (self.desk.row as usize + 1).min(self.desk.found.len()), self.desk.found.len()));
         let found = &self.desk.found;
-        self.list(p, 50, 9, 24, found.len(), |i| ((&found[i].station.name).into(), found[i].info.clone(), false));
+        // Of a file nothing else is known.
+        if found.iter().all(|f| f.info.is_empty() && f.genre.is_empty()) {
+            return self.list(p, 50, 9, 24, found.len(), |i| ((&found[i].station.name).into(), Default::default(), false));
+        }
+        const SEEN: usize = 7;
+        let row = (self.desk.row as usize).min(found.len().saturating_sub(1));
+        let first = row.saturating_sub(SEEN / 2).min(found.len().saturating_sub(SEEN));
+        for (place, (i, f)) in (0..).zip(found.iter().enumerate().skip(first).take(SEEN)) {
+            let (y, on) = (48 + place * 30, i == row);
+            p.glass(LEFT - 12, y, RIGHT - LEFT + 24, 28, if on { AMBER } else { DARK }, if on { 256 } else { 130 });
+            p.short(LEFT, y + 2, TALL, if on { DARK } else { WHITE }, &f.station.name, 39);
+            let small = if on { DARK } else { GREY };
+            p.short(LEFT, y + 19, SMALL, small, &f.genre, 38 - f.info.chars().count().min(30));
+            p.right(RIGHT, y + 19, SMALL, small, &f.info);
+        }
+        if first > 0 {
+            p.right(RIGHT, 38, SMALL, GREY, "↑");
+        }
+        if first + SEEN < found.len() {
+            p.right(RIGHT, 259, SMALL, GREY, "↓");
+        }
     }
 }

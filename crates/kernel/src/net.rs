@@ -269,7 +269,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         beam.lines.poll(&mut interface, &mut sockets, &mut beam.door);
         shelf.nets.poll(&mut interface, &mut sockets, &names, &mut beam.door, shelf.careful, date::now());
         interface.poll_maintenance(now());
-        for _ in 0..tape.packets().max(ssh.packets(&sockets)) {
+        for _ in 0..tape.packets().max(ssh.packets(&sockets)).max(shelf.nets.packets(&sockets)) {
             if interface.poll_egress(now(), &mut eth, &mut sockets) == PollResult::None {
                 break;
             }

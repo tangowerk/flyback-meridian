@@ -75,8 +75,8 @@ pub enum Action {
     LoadState(u8),
     /// Everything is written to this disk, see `Usb::number`, and it can be pulled out.
     Eject(u32),
-    /// The shell asks, twice, and erases it.
-    Format(u32),
+    /// The shell asks, twice, and erases it. It gets exFAT then, or FAT32.
+    Format { number: u32, exfat: bool },
     /// This one of the game's disks into this drive, both from 0; `None`: none.
     InsertDisk { drive: u8, disk: Option<u8> },
     /// One of the settings of the running game, for its next start.
@@ -222,7 +222,7 @@ enum Note {
 
 /// As many rows as fit on the screen; a longer list moves.
 const LONGEST: usize = 10;
-const STICK: [&str; 2] = ["Eject", "Format: erase all"];
+const STICK: [&str; 3] = ["Eject", "Erase: new FAT32", "Erase: new exFAT"];
 /// What one can say to an app that asks for the network. The first one is the one that OK alone says.
 const MAY: [(&str, Option<bool>); 3] = [("Not now", None), ("Yes, always", Some(true)), ("No, never", Some(false))];
 const RESET: [&str; 3] = ["No", "Reset", "Reset, disk as new"];
@@ -959,7 +959,7 @@ impl Menu {
                     }
                     Pick::Row(row) => {
                         self.page = Page::Closed;
-                        Some(if row == 0 { Action::Eject(number) } else { Action::Format(number) })
+                        Some(if row == 0 { Action::Eject(number) } else { Action::Format { number, exfat: row == 2 } })
                     }
                     Pick::Back => {
                         self.open(Page::Usb, at);
@@ -1678,7 +1678,8 @@ mod tests {
         let f = Facts { usb: &both, ..facts("576i50") };
         assert_eq!(press(&mut m, S, &f, &[Ok, Ok]), Some(Action::Eject(4)));
         assert!(!m.is_open());
-        assert_eq!(open(&mut m, S, &f, Sheet::Usb, &[Down, Ok, Down, Ok]), Some(Action::Format(9)));
+        assert_eq!(open(&mut m, S, &f, Sheet::Usb, &[Down, Ok, Down, Ok]), Some(Action::Format { number: 9, exfat: false }));
+        assert_eq!(open(&mut m, S, &f, Sheet::Usb, &[Down, Ok, Down, Down, Ok]), Some(Action::Format { number: 9, exfat: true }));
         // One without files is in nobody's way.
         assert_eq!((open(&mut m, S, &f, Sheet::Usb, &[Down, Ok, Ok]), m.is_open()), (None, true));
         // It is pulled out meanwhile, and another one is there: nothing happens to that.

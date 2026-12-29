@@ -13,7 +13,36 @@ pub enum Json {
     Map(Vec<(String, Json)>),
 }
 
+/// What [`Json::item`] finds.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Item {
+    One(Json),
+    /// That was the whole list.
+    End,
+    /// Damaged, or no list.
+    Bad,
+}
+
 impl Json {
+    /// The next value of a list, for whoever can't read a long one at once. `at`: 0 at first, then as it was left.
+    pub fn item(bytes: &[u8], at: &mut usize) -> Item {
+        let mut r = Reader { all: bytes, at: *at };
+        let first = *at == 0;
+        if first && !r.is(b'[') {
+            return Item::Bad;
+        }
+        if r.is(b']') {
+            r.space();
+            return if r.at == bytes.len() { Item::End } else { Item::Bad };
+        }
+        if !first && !r.is(b',') {
+            return Item::Bad;
+        }
+        let Some(value) = r.value(1) else { return Item::Bad };
+        *at = r.at;
+        Item::One(value)
+    }
+
     /// `None`: damaged. It takes some times the memory of the text.
     pub fn parse(bytes: &[u8]) -> Option<Self> {
         let mut r = Reader { all: bytes, at: 0 };
@@ -192,6 +221,22 @@ mod tests {
         assert_eq!(j.get("a").unwrap().list(), [Json::Number(1.0), Json::Number(-25.0), Json::Bool(true), Json::Null, Json::Map(vec![])]);
         assert_eq!(j.get("üü😀\n\"").and_then(Json::text), Some("x/y"));
         assert_eq!((j.get("b").unwrap().get("c").unwrap().list().len(), j.get("d"), j.list().len()), (0, None, 0));
+    }
+
+    #[test]
+    fn one_by_one() {
+        let read = |text: &str| {
+            let (mut at, mut all) = (0, vec![]);
+            loop {
+                match Json::item(text.as_bytes(), &mut at) {
+                    Item::One(value) => all.push(value),
+                    end => return (all.len(), end == Item::End),
+                }
+            }
+        };
+        for (text, is) in [("[]", (0, true)), (" [ ] ", (0, true)), ("[1, [2, 3] ,{}]", (3, true)), ("[1,]", (1, false)), ("[1 2]", (1, false)), ("[1", (1, false)), ("[1] x", (1, false)), ("{}", (0, false)), ("", (0, false)), ("[", (0, false)), ("[,1]", (0, false))] {
+            assert_eq!(read(text), is, "{text}");
+        }
     }
 
     #[test]

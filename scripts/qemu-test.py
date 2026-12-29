@@ -1321,6 +1321,19 @@ class Sticks:
         subprocess.run(["mkfs.fat", "-F", str(fat), "-s", "1" if fat == 32 else "4", "-n", label, *(["--offset", "2048"] if table else []), file, str((STICK_MB << 10) - (self.at[n] >> 10))],
                        check=True, stdout=subprocess.DEVNULL)
 
+    def make_exfat(self, n, label):
+        file = self.files[n] = self.folder / f"stick{n}.img"
+        self.at[n] = 1 << 20
+        part = self.folder / "part.img"
+        for f, size in ((file, STICK_MB << 20), (part, (STICK_MB - 1) << 20)):
+            with f.open("wb") as f:
+                f.truncate(size)
+        subprocess.run(["sfdisk", "--quiet", "--label", "dos", file], input=b"start=2048, type=7", check=True)
+        subprocess.run(["mkfs.exfat", "-L", label, part], check=True, stdout=subprocess.DEVNULL)
+        with file.open("r+b") as f:
+            f.seek(1 << 20)
+            f.write(part.read_bytes())
+
     def put(self, n, *files, to="::"):
         subprocess.run(["mcopy", "-s", "-i", f"{self.files[n]}@@{self.at[n]}", *files, to], check=True)
 
@@ -1335,14 +1348,14 @@ class Sticks:
         file = self.files[n]
         command(qmp_path, "pmemsave", val=0x4000_0000 + n * 0x0800_0000, size=STICK_MB << 20, filename=str(file))
 
-    def check_exfat(self, n):
+    def check_exfat(self, n, files=None):
         part = self.folder / "check.img"
         with self.files[n].open("rb") as f:
             start, size = (int.from_bytes(f.read(512)[at:at + 4], "little") * 512 for at in (454, 458) if not f.seek(0))
             f.seek(start)
             part.write_bytes(f.read(size))
         out = subprocess.run(["fsck.exfat", "-n", part], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        assert out.returncode == 0 and ": clean." in out.stdout and "files 1" in out.stdout, out.stdout
+        assert out.returncode == 0 and ": clean." in out.stdout and (files is None or f"files {files}" in out.stdout), out.stdout
 
     def check(self, n, cut=False):
         whole = self.folder / "check.img"
@@ -1406,7 +1419,7 @@ def sticks(all, big, qmp_path, wait, port):
     until("list|/usb", 'Ok("HOLIDAY:Folder:0 | HOLIDAY 2:Folder:0")')
     until("pull|2", 'Ok("0 blocks in its cache")')
     all.fetch(qmp_path, 2)
-    all.check_exfat(2)
+    all.check_exfat(2, 1)
     # From one stick to the other, and to the card.
     line("cp /usb/holiday/big.bin \"/usb/holiday 2\"")
     until("entry|/usb/HOLIDAY 2/big.bin", f'Ok("Entry {{ name: \\"big.bin\\", kind: File, size: {len(big)}')
@@ -1498,13 +1511,13 @@ def sayer(port):
     """A function that types a line, and gives what it says."""
     press = functools.partial(keys.press, "127.0.0.1", port=port)
 
-    def says(line):
+    def says(line, patience=20):
         with socket.create_server(("127.0.0.1", 0)) as server:
-            server.settimeout(20)
+            server.settimeout(patience)
             press(*typed(f"{line} | nc 10.0.2.2 {server.getsockname()[1]}"), ENTER)
             there, _ = server.accept()
             with there:
-                there.settimeout(20)
+                there.settimeout(patience)
                 said = b""
                 while some := there.recv(4096):
                     said += some
@@ -1700,7 +1713,7 @@ def nas(again, server, big, qmp_path, wait, port):
     if again:
         # Nobody has pressed a key.
         assert wait("/net/Work: SMB 3.1.1, signed", 1, 40), "it doesn't come back"
-        ask("read|/net/work/small.txt|0", 'Ok("small')
+        ask("read|/net/work/small.txt|0", 'Ok("5 \\"small\\""')
         assert wait("/net/Work: 1 files of games found", 1, 40), "its games aren't in the list"
     press("=2c")
     assert wait("post: over"), "the start was never told to its end"
@@ -1734,14 +1747,17 @@ def nas(again, server, big, qmp_path, wait, port):
     ask("room|/net/work", 'Ok("Room { free: ')
     said = says("df")
     assert "  /net/Public" in said and "  /net/Work" in said, said
-    # To the card, within the network, and back; also into folders.
-    assert says("cp /net/work/big.bin /big.bin") == "1 file\n"
-    assert says("cp /big.bin /net/public/back.bin") == "1 file\n"
+    # To the card, within the network, and back; also into folders. QEMU's card takes 0.2 to 0.5 MB in a second.
+    assert says("cp /net/work/big.bin /big.bin", 90) == "1 file\n"
+    assert says("cp /big.bin /net/public/back.bin", 90) == "1 file\n"
+    assert (server.folder / "open/back.bin").read_bytes() == big
+    # Within the network it takes longest until all of it is stored, and its folder is looked through meanwhile.
+    assert says("cp /net/work/big.bin /net/public/back.bin -f", 90) == "1 file\n"
     assert (server.folder / "open/back.bin").read_bytes() == big
     assert says("mkdir -p /net/public/a/b; cp -r /net/work/games /net/public/a/b; find /net/public/a -type f").endswith("Net Game.prg\n")
     assert says("mv /net/public/back.bin /net/public/a/other.bin; ls /net/public/a") != ""
     assert not (server.folder / "open/back.bin").exists() and (server.folder / "open/a/other.bin").read_bytes() == big
-    says("echo hello > /net/work/new.txt; echo you >> /net/work/new.txt; rm -r /net/public/a")
+    says("echo hello > /net/work/new.txt; echo you >> /net/work/new.txt; rm -rf /net/public/a")
     assert (there / "new.txt").read_text() == "hello\nyou\n" and list((server.folder / "open").iterdir()) == []
     # Games: from its path, and from the list.
     assert wait("/net/Work: 1 files of games found", 1, 40), "its games aren't in the list"
@@ -1761,7 +1777,7 @@ def nas(again, server, big, qmp_path, wait, port):
     assert wait("/net/Work: the connection is gone"), "nobody noticed"
     server.start()
     time.sleep(4)
-    until("read|/net/work/small.txt|0", 'Ok("small')
+    until("read|/net/work/small.txt|0", 'Ok("5 \\"small\\""')
     assert says("umount public") == "Public is gone\n"
     quiet(answered)
 
@@ -1774,7 +1790,13 @@ def test_nas():
     with tempfile.TemporaryDirectory(dir=ROOT / "target") as folder, smb_test.Samba(folder, password="geheim7") as server:
         there = server.folder / "files"
         (there / "games/c64").mkdir(parents=True)
-        shutil.copy(ROOT / "crates/emu-check/c64/probe.prg", there / "games/c64/Net Game.prg")
+        ours = ROOT / "crates/emu-check/c64"
+        shutil.copy(ours / "probe.prg", there / "games/c64/Net Game.prg")
+        roms = pathlib.Path(folder) / "roms/c64"
+        roms.mkdir(parents=True)
+        for name, data in {"basic.rom": bytes(8192), "kernal.rom": (ours / "kernal.bin").read_bytes(), "chargen.rom": bytes(4096)}.items():
+            (roms / name).write_bytes(data)
+        subprocess.run(["mcopy", "-s", "-i", f"{NAS_CARD}@@1048576", roms.parent, "::"], check=True)
         (there / "big.bin").write_bytes(big)
         (there / "small.txt").write_text("small")
         for again in (False, True):
@@ -2275,6 +2297,163 @@ def test_stick_disk():
     check_card(STICK_DISK_CARD)
 
 
+def housed(folder, all, step, qmp_path, wait, port):
+    """Beam's home on a USB disk: copied, broken off and copied again; then it is there, pulled out and back; then it isn't there at the start."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
+    value, until = rounds(wait, port)
+    game = "start|/games/amiga/hard/Work.hdf"
+
+    def by(line, want, seconds=60):
+        end = time.monotonic() + seconds
+        while not answered(line, want, timeout=1):
+            assert time.monotonic() < end, f"{line}: never {want}"
+            time.sleep(0.1)
+
+    def line(text):
+        time.sleep(0.5)
+        keys.press("127.0.0.1", *typed(text), "=28", port=port)
+
+    def yes():
+        time.sleep(3)
+        keys.press("127.0.0.1", "=4f", "@0.2", "=28", port=port)
+
+    def leave():
+        begun = wait.log().count("mode 480p60 after")
+        ask("end|", 'Ok("done")')
+        assert wait("mode 480p60 after", begun + 1, timeout=30), "it doesn't end"
+        quiet(answered)
+
+    def restarts():
+        assert wait("usb: everything stored", timeout=60) and wait("card: all written"), "no restart"
+        # QEMU stops there, and the sticks are as they were left.
+        time.sleep(1)
+        all.fetch(qmp_path, 0)
+
+    plug = f"plug|0|{STICK_MB << 10}"
+    if step == 0:
+        by("home|", 'Ok("Card")')
+        ask(plug, 'Ok("done")')
+        by("list|/usb", 'Ok("T7:Folder:0")')
+        ask(game, 'Ok("done")')
+        assert wait("game in ", timeout=20), "no game"
+        until(20)
+        leave()
+        # Pulled out while it copies: the card stays the home, and the next time it goes on.
+        line("home T7")
+        yes()
+        by("entry|/usb/T7/games/c64", "Ok(")
+        ask("pull|0", "Ok(")
+        time.sleep(2)
+        by("home|", 'Ok("Card")')
+        ask(plug, 'Ok("done")')
+        by("list|/usb", 'Ok("T7:Folder:0")')
+        line("home T7")
+        yes()
+        assert wait("home: /usb/T7, with the next start", timeout=90), "not copied"
+        restarts()
+    elif step == 1:
+        # One with another number isn't it.
+        ask(f"plug|1|{STICK_MB << 10}", 'Ok("done")')
+        assert answered("list|/games", "Ok", timeout=2) is False, "it doesn't wait for its home"
+        ask(plug, 'Ok("done")')
+        assert wait("Beam's home is /usb/T7"), "no home"
+        ask("home|", 'Ok("Disk(\\"T7\\")")')
+        by("list|/", 'Ok("amiga:Folder:0 | apps:Folder:0 | card:Folder:0 | games:Folder:0 | home:Folder:0 | roms:Folder:0 | saves:Folder:0 | usb:Folder:0 | ')
+        by("list|/card", 'Ok("games:Folder:0 | home:Folder:0 | roms:Folder:0 | saves:Folder:0")')
+        by("games|", 'Ok("Disk in  | Probe in  | User in hard | Work in hard")')
+        # The state and the journal of the original are those of the copy.
+        ask(game, 'Ok("done")')
+        assert wait(", goes on", timeout=30), "its state isn't there"
+        assert value("d5") >= 20
+        until(35)
+        leave()
+        assert wait("at home"), "its state isn't written there"
+        ask("write|/home/note.txt|0|text", 'Ok("done")')
+        ask("eject|T7x", "Err(")
+        begun = wait.log().count("game in ")
+        ask(game, 'Ok("done")')
+        assert wait("game in ", begun + 1, timeout=30)
+        now = until(45)
+        ask("eject|T7", 'Err(Other("Beam\'s home is there')
+        # Out in the middle of it.
+        ask("pull|0", "Ok(")
+        assert wait("Beam's home T7 is gone"), "nobody says so"
+        ask("home|", 'Ok("Gone')
+        ask("write|/saves/x.txt|0|text", 'Err(Other("Beam\'s home, the disk T7')
+        ask("list|/card/saves", 'Ok("AMIGA')
+        ask("end|", 'Ok("done")')
+        time.sleep(3)
+        ask(plug, 'Ok("done")')
+        assert wait("Beam's home is /usb/T7", 2), "it isn't the home again"
+        by("read|/home/note.txt|0", 'Ok("4 ')
+        begun = wait.log().count("game in ")
+        ask(game, 'Ok("done")')
+        assert wait("game in ", begun + 1, timeout=30), "no game after that"
+        assert value("d5") >= 35 and value("d3") == 0
+        until(value("d5") + 5)
+        assert value("d3") == 0
+        leave()
+        ask("eject|T7", 'Ok("T7")')
+        all.fetch(qmp_path, 0)
+    else:
+        assert wait("isn't there. This time it is the card", timeout=60), "nobody says that it is the card"
+        ask("home|", 'Ok("Missed(\\"T7\\", false)')
+        by("games|", 'Ok("Disk in  | Probe in  | ')
+        ask(game, 'Ok("done")')
+        assert wait(", goes on", timeout=30), "the card's own state isn't there"
+        assert 20 <= value("d5") < 35, "that is the state of the disk"
+        until(40)
+        leave()
+        assert "at home" not in wait.log()
+        ask(plug, 'Ok("done")')
+        assert wait("It counts from the next start on"), "nobody says that it came late"
+        ask("home|", 'Ok("Missed(\\"T7\\", true)')
+        ask("may format|1", 'Err(Other("it is Beam\'s home')
+        line("home card")
+        yes()
+        assert wait("home: the card, with the next start"), "it doesn't go back"
+        restarts()
+
+
+def test_housed():
+    subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "harddisk"], cwd=ROOT, check=True)
+    for kind in ("exfat", "fat"):
+        card = ROOT / f"target/test-housed-{kind}.img"
+        fill_states(card, 128)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            made = subprocess.run([ROOT / "target/release/examples/harddisk", tmp], check=True, stdout=subprocess.PIPE, text=True).stdout.split()
+            folder = types.SimpleNamespace(sum=int(made[0], 16), rounds=int(made[1], 16))
+            image = lambda *words, **more: subprocess.run([words[0], "-i", f"{card}@@1048576", *words[1:]], check=True, **more)
+            image("mmd", "::roms/amiga", "::games/amiga", "::games/amiga/hard")
+            image("mcopy", tmp / "free.rom", "::roms/amiga/")
+            image("mcopy", tmp / "user.adf", "::games/amiga/hard/User.adf")
+            image("mcopy", tmp / "work.hdf", "::games/amiga/hard/Work.hdf")
+            all = Sticks(tmp)
+            all.make_exfat(0, "T7") if kind == "exfat" else all.make(0, "T7")
+            all.make(1, "OTHER")
+            (tmp / "beam-home.txt").write_text(f"id: {7:032x}\ndisk: T7\n")
+            all.put(1, tmp / "beam-home.txt")
+
+            def tree(name):
+                shutil.rmtree(tmp / name, ignore_errors=True)
+                (tmp / name).mkdir()
+                image("mcopy", "-s", "-n", "-Q", "::SAVES", "::games", tmp / name)
+                return {str(f.relative_to(tmp / name)): f.read_bytes() for f in (tmp / name).rglob("*") if f.is_file()}
+
+            for step in range(3):
+                extra = ("-drive", f"if=sd,format=raw,file={card}", "-action", "reboot=shutdown,shutdown=pause", *all.extra())
+                before = tree("before") if step == 1 else None
+                log = run(f"housed {kind} {step}", "sticks", "ready", functools.partial(housed, folder, all, step), extra)
+                for bad in ("PANIC", "EXCEPTION", "crashed", "NOT everything", "not all written"):
+                    assert bad not in log, bad
+                check_card(card)
+                all.check_exfat(0) if kind == "exfat" else all.check(0, cut=True)
+                assert before is None or before == tree("after"), "the card was changed although the home is the disk"
+            assert subprocess.run(["mtype", "-i", f"{card}@@1048576", "::beam-home.txt"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode, "the card still knows the disk"
+
+
 HARD_CARD = ROOT / "target/test-hard-card.img"
 
 
@@ -2477,6 +2656,19 @@ def radio(server, qmp_path, wait, port):
         time.sleep(0.2)
     ask("write|/radio/radio/on|0|1", 'Ok("done")')
     until_said("read|/radio/radio/says", 'Ok("18 \\"Playing, 64 kbit/s')
+    # Two words, a genre and a place: one station has both. It is in no name, and the best one that stalls isn't from there.
+    press(*"=51 @0.3 =28 @0.3 =28 @0.3 =0d @0.1 =04 @0.1 =1c @0.1 =1c @0.1 =2c @0.1 =05 @0.1 =08 @0.1 =15 @0.1 =0f @0.1 =0c @0.1 =11 @0.2 =28".split())
+    end = time.monotonic() + 30
+    while len(asked := [path.split("?")[1].split("&codec")[0] for host, path in web.asked if host == "all.api.radio-browser.info"]) < 5:
+        assert time.monotonic() < end, asked
+        time.sleep(0.2)
+    assert asked == ["name=jazz%20berlin", "tagList=berlin,jazz", "name=berlin", "tag=berlin", "state=berlin"], asked
+    time.sleep(3)
+    screenshot(qmp_path, "qemu-radio-found")
+    press("=28")
+    until_said("read|/radio/radio/says", 'Ok("18 \\"Playing, 64 kbit/s')
+    ask("read|/radio/radio/station", 'Ok("9 \\"Test good')
+    assert ("radio.example", "/good") in web.asked, web.asked
     press("=29")
     until_said("guest|", 'Ok("None')
     end = time.monotonic() + 20
@@ -3856,11 +4048,12 @@ test_key("test")
 os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
 KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe", "sticks": "test-keys,qemu-card,probe,usb-sim"}
 # What single tests need, if it isn't all: building takes longer than most of them.
-NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "menu", "broken_card", "modes")}
+NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "menu", "broken_card", "modes", "nas", "net")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote")}
 NEEDS |= {name: {"systems"} for name in ("harddisk", "open", "crashes", "hostile", "systems", "viewer", "ringlet", "player", "apps", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
-NEEDS |= {name: {"sticks"} for name in ("sticks", "stick_disk")}
+NEEDS |= {"installs": {"card", "short-trial"}}
+NEEDS |= {name: {"sticks"} for name in ("sticks", "stick_disk", "housed")}
 wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]))
 for name, features in KERNELS.items():
     if name in wanted:
@@ -3922,7 +4115,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_faults, test_sticks, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_viewer, test_ringlet, test_weather, test_radio, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_faults, test_sticks, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_ringlet, test_weather, test_radio, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):

@@ -35,6 +35,22 @@ def forecast(now=None, heat=-3.4):
     }
 
 
+# Name, genres, state, country and clicks; the name is also the path.
+STATIONS = [("good", "jazz,smooth jazz", "Berlin", "DE", 50), ("old", "1980s,rock", "Hamburg", "DE", 90), ("stall", "jazz", "Bayern", "DE", 70), ("cut", "rock", "Berlin", "DE", 60), ("rubbish", "noise", "", "US", 5), ("aac", "jazz", "", "FR", 4),
+            ("none", "", "", "DE", 3)]
+COUNTRIES = {"DE": "Germany", "US": "The United States Of America", "FR": "France"}
+
+
+def stations(query):
+    """As radio-browser.info does it: all that is asked has to fit, genres and countries by their exact letters."""
+    def fits(s):
+        name, tags, state, code, _ = s
+        return (query.get("name", "").lower() in f"test {name}" and query.get("tag", "") in tags and all(t in tags for t in query.get("tagList", "").split(","))
+                and query.get("state", "").lower() in state.lower() and query.get("countrycode", code).upper() == code and query.get("country", "") in COUNTRIES[code])
+    return [{"name": f"Test {n}", "url": "", "url_resolved": f"http://radio.example/{n}", "codec": "MP3", "bitrate": TONE_KBITS, "tags": tags, "state": state, "countrycode": code, "country": COUNTRIES[code], "clickcount": clicks, "hls": 0}
+            for n, tags, state, code, clicks in sorted(filter(fits, STATIONS), key=lambda s: -s[4])][:int(query.get("limit", 1000))]
+
+
 PLACES = [("Berlin", "Berlin", "Germany", 52.52, 13.41), ("Berlin", "New Hampshire", "United States", 44.47, -71.19), ("Berlin", "Wisconsin", "United States", 43.97, -88.94), ("Berlín", "", "El Salvador", 13.5, -88.53)]
 
 
@@ -97,7 +113,7 @@ class Web(http.server.BaseHTTPRequestHandler):
             found = [p for p in PLACES if p[0].lower().startswith(query["name"].lower())]
             self.say({"results": [dict(zip(("name", "admin1", "country", "latitude", "longitude"), p)) for p in found]} if found else {})
         elif url.path == "/json/stations/search":
-            self.say([{"name": f"Test {n}", "url": "", "url_resolved": f"http://radio.example/{n}", "codec": "MP3", "bitrate": TONE_KBITS, "countrycode": "DE", "hls": 0} for n in ("good", "old", "stall", "cut", "rubbish", "aac", "none")])
+            self.say(stations(query))
         elif url.path in ("/list.m3u", "/list.pls"):
             text = "#EXTM3U\n#EXTINF:-1,Good\nhttp://radio.example/good\n" if url.path.endswith("m3u") else "[playlist]\nFile1=http://radio.example/good\n"
             self.send_response(200)

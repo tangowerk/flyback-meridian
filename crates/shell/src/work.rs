@@ -93,6 +93,8 @@ pub struct Port {
     pub receiver: bool,
     /// `ssh pair` is at work: with it ends that anybody may ask.
     pub pairing: bool,
+    /// `home` copies: with it ends that no game may start.
+    pub holding: bool,
     /// What the line from elsewhere said, until it is fetched.
     pub heard: Heard,
     /// Errors of it that the screen has.

@@ -193,8 +193,25 @@ pub fn idle(core: &Core) -> Option<Rc<Open>> {
     Some(opens.swap_remove(i))
 }
 
+/// A file that is being put away, which takes as long as the server needs to store it: for others it still has the file.
+struct Closing<'a>(&'a Core, Rc<Open>);
+
+impl<'a> Closing<'a> {
+    fn new(core: &'a Core, open: &Rc<Open>) -> Self {
+        core.closing.borrow_mut().push(open.clone());
+        Self(core, open.clone())
+    }
+}
+
+impl Drop for Closing<'_> {
+    fn drop(&mut self) {
+        self.0.closing.borrow_mut().retain(|o| !Rc::ptr_eq(o, &self.1));
+    }
+}
+
 /// Closes a file that nobody asks about any more. What goes wrong with it is told to the next one who wants to be sure of it.
 pub async fn retire(core: &Core, open: Rc<Open>) {
+    let _closing = Closing::new(core, &open);
     if let Err(Trouble::Fault(why)) = core.put_away(&open).await {
         core.breaks(&open.path, why.to_string());
     }
@@ -274,10 +291,24 @@ impl Core {
         read.map_or_else(|| self.nonsense(), Ok)
     }
 
+    async fn wait(&self, us: u64) {
+        let end = self.now.get() + us;
+        poll_fn(|_| if self.now.get() > end { Poll::Ready(()) } else { Poll::Pending }).await;
+    }
+
     /// Several requests about a thing that is opened for them and closed again. The answers without those of opening and closing.
+    /// Whoever else has it open may be done with it in a moment.
     async fn with(&self, open: Ask, asks: Vec<Ask>, fine: &[u32]) -> Res<Vec<Answer>> {
         let all: Vec<Ask> = core::iter::once(open).chain(asks).chain([msg::close(&SAME)]).collect();
-        let mut answers = self.all(all, fine).await?;
+        let begin = self.now.get();
+        let mut answers = loop {
+            let answers = self.call(all.clone()).answers().await?;
+            if answers.first().is_none_or(|a| a.status != SHARING) || self.now.get() >= begin + BUSY_US {
+                break answers;
+            }
+            self.wait(BUSY_US / 10).await;
+        };
+        answers.iter().try_for_each(|a| self.check(a, fine))?;
         answers.pop();
         answers.remove(0);
         Ok(answers)
@@ -293,8 +324,7 @@ impl Core {
                 Some(_) if self.now.get() < begin + BUSY_US => {}
                 _ => return Err(status(SHARING).into()),
             }
-            let again = self.now.get() + BUSY_US / 10;
-            poll_fn(|_| if self.now.get() > again { Poll::Ready(()) } else { Poll::Pending }).await;
+            self.wait(BUSY_US / 10).await;
         }
     }
 
@@ -319,13 +349,16 @@ impl Core {
         answers.iter().try_for_each(|a| self.check(a, &[]))
     }
 
-    /// Closes all files that `which` finds.
+    /// Closes all files that `which` finds, and waits for those that somebody else is closing.
     async fn quiet(&self, which: impl Fn(&Open) -> bool) -> Res<()> {
         loop {
             let i = self.opens.borrow().iter().position(|o| which(o));
-            let Some(open) = i.map(|i| self.opens.borrow_mut().swap_remove(i)) else { return Ok(()) };
+            let Some(open) = i.map(|i| self.opens.borrow_mut().swap_remove(i)) else { break };
+            let _closing = Closing::new(self, &open);
             self.put_away(&open).await?;
         }
+        poll_fn(|_| if self.closing.borrow().iter().any(|o| which(o)) { Poll::Pending } else { Poll::Ready(()) }).await;
+        Ok(())
     }
 
     async fn keep(&self, user: u32, path: &str, made: msg::Opened, writes: bool, time: Option<u64>) -> Res<Rc<Open>> {
@@ -337,6 +370,7 @@ impl Core {
                 i.map(|i| opens.swap_remove(i))
             };
             let Some(oldest) = oldest else { break };
+            let _closing = Closing::new(self, &oldest);
             self.put_away(&oldest).await?;
         }
         let open = Rc::new(Open {
@@ -351,6 +385,15 @@ impl Core {
         let open = self.opens.borrow().iter().find(|o| o.user == user && o.writes == writes && o.path == key).cloned()?;
         open.used.set(self.now.get());
         Some(open)
+    }
+
+    /// How long a file is that is being written here. Some servers only know once it is closed, and that would take as long as storing it.
+    fn written(&self, folder: &str, name: &str) -> Option<u64> {
+        let (opens, closing) = (self.opens.borrow(), self.closing.borrow());
+        let mut all = opens.iter().chain(closing.iter()).filter(|o| o.writes).peekable();
+        all.peek()?;
+        let key = key(&format!("{folder}/{name}"));
+        all.find(|o| o.path == key).map(|o| o.size.get())
     }
 
     fn forget(&self, open: &Rc<Open>) {
@@ -510,11 +553,15 @@ impl Core {
 
     async fn list(&self, path: &str, pattern: &str) -> Res<Vec<Found>> {
         let folder = key(path);
-        // Some servers only know how long a file is once it is closed.
-        self.quiet(|o| o.writes && o.path.rsplit_once('/').map_or("", |p| p.0) == folder && (pattern == "*" || o.path.ends_with(&pattern.to_lowercase()))).await?;
+        // Whoever asks for one file wants to know its last change, too: that is certain once it is closed.
+        if pattern != "*" {
+            let file = key(&format!("{folder}/{pattern}"));
+            self.quiet(|o| o.writes && o.path == file).await?;
+        }
         let to_found = |n: Named| {
             let place = place(&folder, &n.name);
-            Found { entry: Entry { kind: if n.folder { Kind::Folder } else { Kind::File }, name: n.name, size: n.size, time: msg::seconds(n.written) }, place, stamp: n.written }
+            let size = self.written(&folder, &n.name).unwrap_or(n.size);
+            Found { entry: Entry { kind: if n.folder { Kind::Folder } else { Kind::File }, name: n.name, size, time: msg::seconds(n.written) }, place, stamp: n.written }
         };
         let open = msg::create(&known(path)?, msg::READS, msg::SHARE_ALL, msg::OPEN, msg::FOLDER);
         if pattern != "*" {

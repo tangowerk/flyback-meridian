@@ -14,6 +14,7 @@ mod commands;
 mod complete;
 mod dial;
 mod disks;
+mod home;
 mod edit;
 mod expand;
 mod filters;
@@ -100,6 +101,8 @@ enum Want {
     Deaf,
     /// Nobody may ask to be let in any more.
     Shut,
+    /// Games may start again.
+    LetGo,
     Go,
     Set(String, i32),
 }
@@ -573,6 +576,10 @@ impl Shell {
                     world.door().shut();
                     None
                 }
+                Want::LetGo => {
+                    let _ = world.hold(false);
+                    None
+                }
                 Want::Go => world.go_on().err().map(|f| format!("{f}")),
                 Want::Set(name, value) => world.set(name, *value).err().map(|f| format!("{name}: {f}")),
             };
@@ -769,6 +776,9 @@ impl Shell {
         port.farewell.clear();
         if core::mem::take(&mut port.pairing) {
             self.wants.push(Want::Shut);
+        }
+        if core::mem::take(&mut port.holding) {
+            self.wants.push(Want::LetGo);
         }
         if core::mem::take(&mut port.receiver) {
             port.receiving = None;

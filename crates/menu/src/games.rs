@@ -226,7 +226,7 @@ impl Rows for Library {
                 y += TEXT;
             }
         };
-        match self.state() {
+        match self.shown() {
             State::New | State::Reading => write(&["Reading the card..."]),
             State::Failed => write(&["The SD card can't be", "read. It needs a FAT", "file system in its", "first partition."]),
             State::Ready => {
@@ -245,7 +245,7 @@ impl Rows for Library {
     }
 
     fn hint(&self) -> (u32, &'static str) {
-        match (self.state(), self.damaged()) {
+        match (self.shown(), self.damaged()) {
             _ if self.is_empty() => (DIM, "0 read again  Back"),
             (State::Reading, _) => (ACCENT, "Reading the card..."),
             (_, 1..) => (ACCENT, "Card damaged, some missing"),

@@ -188,6 +188,8 @@ pub struct Library {
     /// Files, folders and text of the card: behind them is what is on sticks.
     card: Option<(usize, usize, usize)>,
     full: bool,
+    /// More is on its way from a stick.
+    pub more: bool,
     damaged: u16,
     /// The folder that is being read, whether it is open, and the long name on its way.
     at: usize,
@@ -247,6 +249,7 @@ impl Library {
             readings: 0,
             card: None,
             full: false,
+            more: false,
             damaged: 0,
             at: 0,
             open: false,
@@ -345,9 +348,20 @@ impl Library {
         self.state = State::Reading;
     }
 
+    /// Forgets everything too, but there is nothing on the card that counts: all games come from sticks.
+    pub fn read_elsewhere(&mut self) {
+        self.empty();
+        (self.state, self.more) = (State::Ready, true);
+    }
+
+    /// The state for a person: `Reading` as long as games may be missing.
+    pub fn shown(&self) -> State {
+        if self.more && self.state == State::Ready { State::Reading } else { self.state }
+    }
+
     fn empty(&mut self) {
         (self.file_count, self.game_count, self.text_len, self.folder_count, self.rom_count) = (0, 0, 0, 0, 0);
-        (self.full, self.damaged, self.at, self.open) = (false, 0, 0, false);
+        (self.full, self.more, self.damaged, self.at, self.open) = (false, false, 0, 0, false);
         self.readings = self.readings.wrapping_add(1);
         (self.reading, self.card) = (self.readings, None);
     }
