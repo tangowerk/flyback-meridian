@@ -5,7 +5,7 @@ use crate::frame::{Element, Frame, Hit, Kind, mix};
 use crate::layout::{Live, Pen};
 use crate::{Faces, GROUND, Geometry, Strip, colour, pointer};
 use alloc::{sync::Arc, vec, vec::Vec};
-use luneo_beam_home::{BarSpot, Ink, Part, Picture, Place, Transcript};
+use luneo_beam_home::{BarSpot, Ink, Part, Picture, Place, Touch, Transcript};
 use luneo_beam_proto::Mode;
 
 const BLINK_US: u64 = 500_000;
@@ -111,7 +111,7 @@ impl Screen {
     /// Lines `back` can go at most: more shows nothing new. Measures everything.
     pub fn most_back(&mut self, t: &Transcript) -> usize {
         let (mut frame, geometry) = (Frame::default(), self.room(t));
-        let mut pen = Pen { g: &geometry, frame: &mut frame, known: &mut self.known, numbers: &mut self.numbers, live: None, faces: &self.faces, lit: true, sight: i32::MAX..i32::MAX, focus: None, hover: None, asks: false, found: None };
+        let mut pen = Pen { g: &geometry, frame: &mut frame, known: &mut self.known, numbers: &mut self.numbers, live: None, faces: &self.faces, lit: true, sight: i32::MAX..i32::MAX, focus: None, marked: None, hover: None, asks: false, found: None };
         let all = t.blocks.iter().enumerate().fold(pen.typing(t, 0), |sum, (n, block)| sum.saturating_add(pen.block(n, block, 0)));
         (all as usize).saturating_sub(geometry.view()).div_ceil(geometry.pitch)
     }
@@ -120,7 +120,7 @@ impl Screen {
         let g = self.geometry;
         let (height, view, margin) = (g.height as i32, g.view() as i32, g.top as i32);
         self.frame.clear();
-        let mut pen = Pen { g: &g, frame: &mut self.frame, known: &mut self.known, numbers: &mut self.numbers, live, faces: &self.faces, lit, sight: i32::MAX..i32::MAX, focus: t.focus, hover: self.hover, asks: false, found: None };
+        let mut pen = Pen { g: &g, frame: &mut self.frame, known: &mut self.known, numbers: &mut self.numbers, live, faces: &self.faces, lit, sight: i32::MAX..i32::MAX, focus: t.focus, marked: t.marked, hover: self.hover, asks: false, found: None };
 
         // Another computer's screen, while the keys go there.
         let open = t.focus.and_then(|f| t.blocks.get(f.block)?.parts.get(f.part).map(|p| (f, p)));
@@ -296,6 +296,17 @@ impl Screen {
     /// In front of which letter of the typed line this pixel is.
     pub fn letter(&self, x: i32, y: i32) -> Option<usize> {
         self.frame.letter(x, y)
+    }
+
+    /// The place in the text that is nearest to this pixel, for marking.
+    pub fn touch(&self, x: i32, y: i32) -> Option<Touch> {
+        self.frame.touch(x, y)
+    }
+
+    /// Whether this is above (-1) or below (1) the text: whoever marks there wants more of it.
+    pub fn beyond(&self, y: i32) -> i32 {
+        let g = &self.geometry;
+        (y >= (g.height - g.top) as i32) as i32 - (y < g.first as i32) as i32
     }
 
     /// The value of a slider that is held while the pointer is at `x`, wherever it is from top to bottom.

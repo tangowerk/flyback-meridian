@@ -3,7 +3,7 @@
 use alloc::{format, string::String, vec, vec::Vec};
 use core::fmt::Write;
 use core::ops::Range;
-use luneo_beam_home::{Bar, Block, Cells, Ink, Letters, Line, Page, Part, Place, Transcript, bar::Kind, grid_columns, item_width};
+use luneo_beam_home::{Bar, Block, Cells, Ink, Letters, Line, Page, Part, Place, Transcript, bar::Kind, grid_columns, item_width, typed_place, typed_rows};
 
 /// Colours of its own: letter, ground; underlined, blinking.
 type Own = (u32, u32, bool, bool);
@@ -168,7 +168,11 @@ impl Laid {
 fn block(b: &Block, focus: Option<(usize, usize)>, columns: usize, height: usize, grid: usize) -> Laid {
     let mut l = Laid { rows: Vec::new(), focus: None, cursor: None };
     if let Some(typed) = &b.typed {
-        wrap(cells(&b.folder, DIM).chain(cells(" ", DIM)).chain(cells(typed, BRIGHT)).collect(), columns, &mut l.rows);
+        // Each line of what was pasted has its own.
+        let mut before: Row = cells(&b.folder, DIM).chain(cells(" ", DIM)).collect();
+        for line in typed.split('\n') {
+            wrap(before.drain(..).chain(cells(line, BRIGHT)).collect(), columns, &mut l.rows);
+        }
     }
     for (i, part) in b.parts.iter().enumerate() {
         let chosen = focus.filter(|f| f.0 == i).map(|f| f.1);
@@ -212,9 +216,10 @@ fn typing(t: &Transcript, columns: usize) -> Laid {
     let mut row: Row = cells(&t.folder, DIM).chain(cells(" ", DIM)).collect();
     let cursor = row.len() + t.cursor;
     row.extend(cells(&t.typing, BRIGHT).chain(cells(&t.hint, DIM)));
-    let mut rows: Vec<Row> = row.chunks(columns).map(Row::from).collect();
-    rows.resize((cursor / columns + 1).max(rows.len()), Row::new());
-    Laid { rows, focus: None, cursor: Some((cursor / columns, cursor % columns)) }
+    let letters = t.folder.chars().chain([' ']).chain(t.typing.chars()).chain(t.hint.chars());
+    let places = typed_rows(letters, columns, cursor);
+    let rows = places.iter().map(|r| row[r.clone()].into()).collect();
+    Laid { rows, focus: None, cursor: Some(typed_place(&places, columns, cursor)) }
 }
 
 /// What is in sight.
@@ -401,6 +406,17 @@ mod tests {
             Block { folder: "/".into(), typed: Some("cat a".into()), parts: vec![Part::Text((0..30).map(|i| line(&format!("line {i}"))).collect())], busy: true },
         ];
         Transcript { blocks, folder: "/".into(), typing: "echo".into(), cursor: 4, ..Transcript::default() }
+    }
+
+    #[test]
+    fn several_lines_in_the_prompt() {
+        let mut t = sample();
+        (t.typing, t.cursor) = ("for i in 1 2\ndo\ndone".into(), 15);
+        assert_eq!(text(&t, (10, 5)), ["...", "/ for i in", " 1 2", "do", "done"]);
+        assert_eq!(lay_out(&t, 10, 5, 10).1, Some((3, 2)));
+        t.blocks.push(Block { folder: "/".into(), typed: Some(t.typing.clone()), ..Block::default() });
+        t.typing.clear();
+        assert_eq!(text(&t, (20, 4)), ["/ for i in 1 2", "do", "done", "/"]);
     }
 
     #[test]
