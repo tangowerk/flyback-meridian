@@ -1311,7 +1311,7 @@ def sticks(all, big, qmp_path, wait, port):
     plug(0, "HOLIDAY")
     plug(1, "HOLIDAY 2")
     ask(f"plug|2|{kb}", 'Ok("done")')
-    assert wait("exFAT: can't be read yet") or wait("exFAT"), "the third isn't named"
+    assert wait("NTFS: can't be read yet"), "the third isn't named"
     ask("list|/usb", 'Ok("HOLIDAY:Folder:0 | HOLIDAY 2:Folder:0")')
     ask("list|/", 'Ok("apps:Folder:0 | games:Folder:0 | roms:Folder:0 | usb:Folder:0 | ')
     ask("list|/usb/holiday", 'Ok("games:Folder:0 | ')
@@ -1410,7 +1410,7 @@ def test_sticks():
         all.make(1, "HOLIDAY", fat=16, table=False)
         all.make(2, "NONE", table=False)
         with all.files[2].open("r+b") as f:
-            f.write(b"\xeb\x76\x90EXFAT   " + bytes(53))
+            f.write(b"\xeb\x52\x90NTFS    " + bytes(53))
         log = run("sticks", "sticks", "ready", functools.partial(sticks, all, big), ("-drive", f"if=sd,format=raw,file={STICKS_CARD}", *all.extra()))
     assert "PANIC" not in log and "EXCEPTION" not in log and "NOT everything" not in log
     check_card(STICKS_CARD)

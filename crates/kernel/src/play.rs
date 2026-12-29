@@ -630,7 +630,7 @@ impl Finder {
                 if self.folders.len() < 1000 && path.len() < 500 {
                     self.folders.push(path);
                 }
-            } else if Stored::new(found.cluster, found.entry.size as u32).on(self.stored.volume) == self.stored {
+            } else if Stored::new(found.cluster, found.size()).on(self.stored.volume) == self.stored {
                 return Poll::Ready(Some(path));
             }
         }
@@ -658,7 +658,7 @@ impl Hard {
         // Others are damaged, or something else: they aren't in the way of the hard disk.
         let usual = emu::blank_disk(system, None).map(|d| d.len() as u64);
         let is_disk = |name: &str| system.endings().iter().any(|e| e.disk && emu::has_ending(name, e.name));
-        let disks = list.iter().filter(|f| Some(f.entry.size) == usual && is_disk(&f.entry.name)).take(BESIDE).map(|f| Stored::new(f.cluster, f.entry.size as u32).on(volume));
+        let disks = list.iter().filter(|f| Some(f.entry.size) == usual && is_disk(&f.entry.name)).take(BESIDE).map(|f| Stored::new(f.cluster, f.size()).on(volume));
         let Some(found) = list.iter().find(|f| f.entry.name.eq_ignore_ascii_case(name)) else { return Poll::Ready(Err("it isn't on the card any more".to_string())) };
         let whose = whose(found, shelf.identity(&self.path));
         // Beside its states, which go by the same number.
@@ -2414,7 +2414,7 @@ impl Play {
             match ready!(shelf.at(User::Play, folder, |t, p| t.list(p))) {
                 Ok(all) => {
                     let files = all.iter().filter(|f| f.entry.size > 0);
-                    disks.extend(files.filter_map(|f| Some((OneOf::new(system, &f.entry.name).filter(|o| o.is_with(&one))?.number, Stored::new(f.cluster, f.entry.size as u32).on(volume)))));
+                    disks.extend(files.filter_map(|f| Some((OneOf::new(system, &f.entry.name).filter(|o| o.is_with(&one))?.number, Stored::new(f.cluster, f.size()).on(volume)))));
                     disks.sort_by_key(|d| d.0);
                 }
                 Err(why) => {
@@ -2431,7 +2431,7 @@ impl Play {
     /// `title`: if its name says more than that.
     fn file(path: &str, found: luneo_beam_files::Found, title: Option<&str>, disks: Vec<Stored>, shelf: &Shelf) -> Result<Chosen, String> {
         let library = shelf.library();
-        let (stored, name) = (Stored::new(found.cluster, found.entry.size as u32).on(shelf.volume(path)), found.entry.name);
+        let (stored, name) = (Stored::new(found.cluster, found.size()).on(shelf.volume(path)), found.entry.name);
         let listed = (0..library.len()).filter_map(|i| library.get(i)).find(|g| library.disks(g.id).any(|d| d.stored == stored));
         let stem = title.unwrap_or_else(|| name.rsplit_once('.').map_or(name.as_str(), |(stem, _)| stem));
         println!("play {path}, {} bytes", stored.size);

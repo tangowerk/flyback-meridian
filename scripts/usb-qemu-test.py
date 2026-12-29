@@ -250,20 +250,20 @@ def early(kernel, folder):
 
 
 def several(kernel, folder):
-    """Four sticks at once, two with the same name, all busy, and one that isn't FAT."""
+    """Four sticks at once, two with the same name, all busy, and one with another file system."""
     rig = Rig(kernel, folder, "qemu-xhci,p2=8,p3=8", [])
     images = [stick(folder, n, label) for n, label in [("a", "ONE"), ("b", "TWO"), ("c", "ONE")]]
     other = f"{folder}/x.img"
     with open(other, "wb") as f:
         f.truncate(1 << 20)
         f.seek(3)
-        f.write(b"EXFAT   ")
+        f.write(b"NTFS    ")
     for i, image in enumerate([*images, other]):
         rig.plug(f"s{i}", image)
         rig.expect("notice: .*", since=rig.at)
     names = ["ONE", "TWO", "ONE 2"]
     infos = rig.ask("infos")[1].split(";")
-    assert [i.split("|")[0] for i in infos] == [*names, ""] and infos[3].endswith("exFAT: can't be read yet"), infos
+    assert [i.split("|")[0] for i in infos] == [*names, ""] and infos[3].endswith("NTFS: can't be read yet"), infos
     jobs = [rig.say("sum", n, "/old.bin") for n in names] + [rig.say("write", n, "/new.bin", 1_000_000 + i, i) for i, n in enumerate(names)]
     for i, job in enumerate(jobs):
         ok, said = job()
@@ -272,6 +272,48 @@ def several(kernel, folder):
         assert rig.ask("eject", n) == ("Ok", n)
         holds(image, "new.bin", content(i, 1_000_000 + i))
     rig.end()
+
+
+def exfat(kernel, folder):
+    """A stick with exFAT, written here and read by code that has nothing to do with USB; pulled out in the middle, too."""
+    subprocess.run(["cargo", "build", "--quiet", "--release", "--locked", "-p", "luneo-beam-files", "--example", "image"], check=True, cwd=ROOT)
+    rig = Rig(kernel, folder, "qemu-xhci,p2=4,p3=4", [])
+    image = f"{folder}/a.img"
+    with open(image, "wb") as f:
+        f.truncate(300 << 20)
+    code, out = run("mkfs.exfat", "-L", "LARGE", image)
+    assert code == 0, out
+    for i in range(3):
+        node = rig.plug("a", image)
+        rig.expect("notice: /usb/LARGE is there", since=rig.at if i else 0)
+        sums = {}
+        for n, size in enumerate([30_000_001, 700, 1]):
+            ok, wrote = rig.ask("write", "LARGE", f"/{i} {n}.bin", size, n)
+            assert ok == "Ok", wrote
+            sums[f"/{i} {n}.bin"] = hashed(content(n, size))
+        ok, said = rig.ask("sum", "LARGE", f"/{i} 0.bin")
+        assert ok == "Ok" and said.startswith(sums[f"/{i} 0.bin"]), said
+        if i == 1:
+            job = rig.say("write", "LARGE", "/cut.bin", 90_000_000, 5)
+            time.sleep(0.2)
+            since = len(rig.log)
+            rig.pull("a")
+            assert job()[0] == "Err"
+            rig.expect("usb: slot .* gone", since=since)
+            time.sleep(1)
+        else:
+            assert rig.ask("eject", "LARGE") == ("Ok", "LARGE")
+            since = len(rig.log)
+            rig.pull("a")
+            rig.expect("usb: slot .* gone", since=since)
+            code, out = run("fsck.exfat", "-n", image)
+            assert code == 0 and b": clean." in out, out.decode()
+        code, out = run(ROOT / "target/release/examples/image", image, "sums")
+        found = {line.rsplit(" ", 3)[0]: line.rsplit(" ", 1)[1] for line in out.decode().splitlines()}
+        assert code == 0 and all(found[name] == value for name, value in sums.items()), out.decode()
+        rig.qmp("blockdev-del", **{"node-name": node})
+    rig.end()
+    return f"read {said.split(', ')[-1]}"
 
 
 def pulled(kernel, folder):
@@ -305,7 +347,7 @@ def pulled(kernel, folder):
     rig.end()
 
 
-TESTS = [superspeed, high, hub, mouse, early, several, pulled]
+TESTS = [superspeed, high, hub, mouse, early, several, exfat, pulled]
 
 
 def main():

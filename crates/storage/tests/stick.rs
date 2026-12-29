@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Image, Random, Rig, fsck, mkfs};
+use common::{EXFAT, Image, Random, Rig, fsck, mkfs};
 use luneo_beam_files::{Error as Trouble, Files};
 use luneo_beam_storage::{Error, State, What, sim::{Device, Trick, Unit}};
 use std::collections::BTreeMap;
@@ -115,7 +115,7 @@ fn others_are_named_and_never_touched() {
         data[at..at + text.len()].copy_from_slice(text);
         data
     };
-    for (data, kind) in [(of(3, b"EXFAT   "), "exFAT"), (of(3, b"NTFS    "), "NTFS"), (of(1080, &[0x53, 0xEF]), "ext4"), (of(1024, b"H+"), "HFS+"), (of(65536 + 64, b"_BHRfS_M"), "Btrfs")] {
+    for (data, kind) in [(of(3, b"NTFS    "), "NTFS"), (of(1080, &[0x53, 0xEF]), "ext4"), (of(1024, b"H+"), "HFS+"), (of(65536 + 64, b"_BHRfS_M"), "Btrfs")] {
         let want = [is("", kind, &format!("{kind}: can't be read yet"))];
         assert_eq!((seen(data.clone()), seen(with_mbr(&[(7, &data)]))), (want.to_vec(), want.to_vec()));
     }
@@ -127,6 +127,20 @@ fn others_are_named_and_never_touched() {
     let mut damaged = a.clone();
     damaged[4 * 512] ^= 1;
     assert_eq!(seen(damaged), [is("CUT", "FAT16", "the beginning of its tables is damaged")]);
+    // The same for exFAT, which has a sum over its first blocks.
+    let a = mkfs("ex-cut", EXFAT, 8, 1000, "Größe", "1234");
+    let want = |why: &str| [is("Größe", "exFAT", why)];
+    assert_eq!((seen(a.clone()), seen(with_mbr(&[(7, &a)])), seen(with_gpt(&[&a]))), (want("").to_vec(), want("").to_vec(), want("").to_vec()));
+    assert_eq!(seen(a[..a.len() / 2].to_vec())[0].2, "exFAT that says it is larger than its partition");
+    for at in [100, 5 * 512 + 9, 11 * 512 + 77] {
+        let mut damaged = a.clone();
+        damaged[at] ^= 1;
+        assert_eq!(seen(damaged), want("its first blocks are damaged"));
+    }
+    let mut four = a.clone();
+    four[108] = 12;
+    assert_eq!(seen(four)[0].2, "exFAT with sectors that aren't 512 bytes long: can't be read");
+    let a = mkfs("cut", 16, 4, 5000, "CUT", "1");
     let mut twice = with_mbr(&[(6, &a), (6, &a)]);
     long(&mut twice, 446 + 16 + 8, START as u32 + 8);
     assert_eq!(seen(twice)[0].2, "its partitions overlap");
@@ -198,7 +212,7 @@ fn large_files_take_few_commands() {
     let found = rig.wait(|| files.find("/a.bin")).unwrap();
     for from in [0, 5, 1 << 20, (19 << 20) + 511, data.len() as u64 - 3] {
         let mut buffer = vec![0; 70_000];
-        let n = rig.wait(|| files.contents(found.cluster, data.len() as u32, from, &mut buffer)).unwrap();
+        let n = rig.wait(|| files.contents(found.cluster, data.len() as u64, from, &mut buffer)).unwrap();
         assert!(buffer[..n] == data[from as usize..data.len().min(from as usize + 70_000)]);
     }
 }
@@ -323,6 +337,16 @@ fn pulled_out_at_every_command_fat16() {
 #[test]
 fn pulled_out_at_every_command_fat32() {
     pulled_out("cuts32", 32, 1, false);
+}
+
+#[test]
+fn pulled_out_at_every_command_exfat() {
+    pulled_out("cuts-ex", EXFAT, 1, false);
+}
+
+#[test]
+fn pulled_out_at_every_command_exfat_large() {
+    pulled_out("cuts-ex-large", EXFAT, 64, false);
 }
 
 #[test]
@@ -489,8 +513,10 @@ fn prepared_to_do_harm(seed: u32, fat: u32) {
     let start = START as usize * 512;
     let mut random = Random(seed);
     // Where it is worth it: the first block, the tables, the folders.
-    let table = 32 * 512;
-    let places = [(0, 512), (0, 90), (446, 66), (table, 1024), (len.min(1 << 20) / 2, 1 << 19)];
+    let table = if fat == EXFAT { 24 * 512 } else { 32 * 512 };
+    // Where mkfs.exfat has the bitmap and the folders.
+    let folders = if fat == EXFAT { (24 << 10, 64 << 10) } else { (len.min(1 << 20) / 2, 1 << 19) };
+    let places = [(0, 512), (0, 90), (446, 66), (table, 1024), folders];
     for round in 0..150 {
         let image = Image::new(disk.clone());
         for _ in 0..1 + random.below(12) {
@@ -515,7 +541,7 @@ fn prepared_to_do_harm(seed: u32, fat: u32) {
                     let path = format!("{}/{}", folder.trim_end_matches('/'), f.entry.name);
                     let mut buffer = vec![0; 4096];
                     let _ = rig.wait(|| files.read(&path, 0, &mut buffer));
-                    let _ = rig.wait(|| files.contents(f.cluster, f.entry.size as u32, f.entry.size / 2, &mut buffer));
+                    let _ = rig.wait(|| files.contents(f.cluster, f.entry.size, f.entry.size / 2, &mut buffer));
                     folders.push(path);
                 }
             }
@@ -538,6 +564,12 @@ fn harmful_fat16() {
 #[test]
 fn harmful_fat16_again() {
     prepared_to_do_harm(2, 16);
+}
+
+#[test]
+fn harmful_exfat() {
+    prepared_to_do_harm(4, EXFAT);
+    prepared_to_do_harm(5, EXFAT);
 }
 
 #[test]
@@ -598,7 +630,16 @@ fn a_device_that_talks_nonsense() {
 /// A file that grows takes clusters that only the memory knows of: they are nobody else's, they count, and when there are no more nothing is lost.
 #[test]
 fn a_file_grows_until_the_stick_is_full() {
-    let image = Image::new(mkfs("full", 16, 2, 5000, "FULL", "1"));
+    grows_until_full("full", 16);
+}
+
+#[test]
+fn a_file_grows_until_an_exfat_is_full() {
+    grows_until_full("full-ex", EXFAT);
+}
+
+fn grows_until_full(name: &str, fat: u32) {
+    let image = Image::new(mkfs(name, fat, 2, 5000, "FULL", "1"));
     let mut rig = Rig::of(&image);
     let mut files = Files::new(rig.part().unwrap());
     let free = rig.wait(|| files.room()).unwrap().free;
@@ -626,7 +667,7 @@ fn a_file_grows_until_the_stick_is_full() {
     let mut files = Files::new(rig.part().unwrap());
     assert!(rig.read(&mut files, "/a.bin", 30_000).unwrap() == data[..at]);
     assert_eq!(rig.wait(|| files.room()).unwrap().free, left);
-    assert_eq!(fsck("full-fsck", &image.0.borrow()), "");
+    assert_eq!(fsck(&format!("{name}-fsck"), &image.0.borrow()), "");
 }
 
 /// One that takes no long commands gets short ones, and long ones again only after many that went well.

@@ -160,14 +160,14 @@ partition and compared, and only then the new one counts, so nothing is lost if 
 everything stays as it was. `df` tells how much is free.
 
 You can also format a card yourself: **one FAT32 partition** and an MBR
-partition table (not exFAT, which cards over 32 GB come with, and not GPT), and all files of the image on it. The Raspberry Pi needs nothing else to start from it. Up to 2 TB of a card are used.
+partition table (not exFAT, which cards over 32 GB come with and the Raspberry Pi doesn't start from, and not GPT), and all files of the image on it. The Raspberry Pi needs nothing else to start from it. Up to 2 TB of a card are used.
 
 If `receive` says that the PC or this device needs an update, luneo and luneo-beam speak different versions of the
 [protocol](docs/protocol.md): bring the one it names up to date.
 
 ### USB sticks
 
-Whatever has a FAT16 or FAT32 file system can be plugged in: sticks, card readers, disks with a power supply of their own; without a partition table, with an MBR
+Whatever has a FAT16, FAT32 or exFAT file system can be plugged in: sticks, card readers, disks with a power supply of their own; without a partition table, with an MBR
 or a GPT one, up to eight volumes at once. Each is a folder with its name in `/usb`, as `/usb/HOLIDAY`; a second one of that name becomes `HOLIDAY 2`. `usb` lists what is
 plugged in, `df` how much room is left. Files are copied to it and from it like anywhere else. `mv` reads the copy again before it removes the original.
 
@@ -176,7 +176,9 @@ written last: the files that were there before stay whole.
 
 - Games in `games/c64` and `games/amiga` on a stick are in the list, with its name below them; the apps show its folders `music` and `pictures`. A game whose stick is pulled out goes on as far as it
   can. States, settings and keys are always on the SD card, never on a stick.
-- Not possible yet: exFAT, NTFS, ext4 and other file systems (they are named, and never touched), devices with blocks of 4096 bytes. Beam never formats anything.
+- On exFAT files may be larger than 4 GB. If an exFAT disk was pulled out of something in the middle of a change, Beam looks through all of it before it writes there for the first time, which takes a while on a
+  full one; if two files share the same place, it is only read, and wants to be checked on a PC.
+- Not possible yet: NTFS, ext4 and other file systems (they are named, and never touched), devices with blocks of 4096 bytes. Beam never formats anything.
 - A volume whose file system has errors, or that is write protected, can only be read.
 - All USB sockets of a Pi 4 together deliver 1.2 A. `usb` and the log tell when the devices may need more: then take a hub with a power supply.
 

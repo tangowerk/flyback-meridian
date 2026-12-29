@@ -40,7 +40,7 @@ pub struct Mount<D: Device> {
     /// Since when nobody has written there.
     calm: Option<u64>,
     /// A file has more than its folder knows: since when, when it has grown last, and how long it was then.
-    behind: Option<(u64, u64, u32)>,
+    behind: Option<(u64, u64, u64)>,
     /// While much is read or written: since when, when the last of it came, what had been read and written before, and then.
     work: Option<(u64, u64, Stats)>,
     seen: Stats,

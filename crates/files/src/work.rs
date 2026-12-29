@@ -71,6 +71,16 @@ impl Folder {
 
 impl<D: Device> Core<D> {
     pub async fn run(&self, request: Request) -> Result<Done, D::Error> {
+        if self.is_ex.get().is_none() {
+            let (first, from, len) = self.first().await?;
+            self.is_ex.set(Some(crate::exfat::is_it(&first)));
+            if self.is_ex.get() == Some(false) {
+                self.shape_of(&first, from, len).await?;
+            }
+        }
+        if self.is_ex.get() == Some(true) {
+            return self.run_ex(request).await;
+        }
         let shape = &self.shape().await?;
         // Whose contents they are isn't known: they may be others now.
         if !request.only_reads() {
@@ -89,10 +99,10 @@ impl<D: Device> Core<D> {
             Request::Read(path, from, len) => Done::Data(self.read(shape, &path, from, len).await?),
             Request::Contents(cluster, size, from, len) => {
                 let place = Place::nowhere(cluster);
-                let mut open = match self.known(place).filter(|o| o.item.size == size) {
+                let mut open = match self.known(place).filter(|o| o.item.size as u64 == size) {
                     Some(open) => open,
                     // No path is like this.
-                    None => Open::new("?", Item { name: String::new(), short: [0; 11], kind: FILE, flags: 0, cluster, size, time: 0, place }),
+                    None => Open::new("?", Item { name: String::new(), short: [0; 11], kind: FILE, flags: 0, cluster, size: self.fits(size)?, time: 0, place }),
                 };
                 Done::Data(self.read_open(shape, &mut open, from, len).await.inspect(|_| self.remember(open))?)
             }

@@ -993,7 +993,7 @@ impl Shelf {
                 }
             } else if let Some((_, folder)) = games {
                 scan.games += 1;
-                self.library.add_stick_file(*folder, name, Stored::new(found.cluster, found.entry.size as u32).on(scan.mount));
+                self.library.add_stick_file(*folder, name, Stored::new(found.cluster, found.size()).on(scan.mount));
             }
             return Poll::Ready(false);
         }
@@ -1117,7 +1117,7 @@ impl Shelf {
         let n = rest.len().min(LARGE);
         let there = self.sticks.mounts.borrow().iter().position(|m| m.mount == stored.volume);
         let i = there.ok_or(GamesError::Card(Trouble::Stick(luneo_beam_storage::Error::Gone)))?;
-        match self.stick(User::Play, i, &mut |t| t.contents(stored.cluster, stored.size, got, &mut rest[..n])) {
+        match self.stick(User::Play, i, &mut |t| t.contents(stored.cluster, stored.size.into(), got, &mut rest[..n])) {
             Poll::Pending => Ok(false),
             Poll::Ready(Ok(0)) => Err(GamesError::Damaged),
             Poll::Ready(Ok(n)) => Ok(load.add(n)),

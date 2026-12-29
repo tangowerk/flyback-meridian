@@ -452,7 +452,7 @@ pub fn dos_time(seconds: u64) -> [u16; 2] {
     [((year - 1980) << 9 | month << 5 | (doy - (153 * mp + 2) / 5 + 1)) as u16, ((s / 3600) << 11 | (s / 60 % 60) << 5 | (s % 60 / 2)) as u16]
 }
 
-fn seconds(date: u16, clock: u16) -> u64 {
+pub(crate) fn seconds(date: u16, clock: u16) -> u64 {
     let (date, clock) = (date as u64, clock as u64);
     let (year, month, day) = (1980 + (date >> 9), date >> 5 & 15, date & 31);
     if !(1..=12).contains(&month) || day == 0 {
