@@ -554,6 +554,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-pictures"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-proto"
 version = "0.1.0"
 dependencies = [

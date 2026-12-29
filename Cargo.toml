@@ -2,7 +2,7 @@
 resolver = "3"
 members = [
     "crates/a500", "crates/beam",
-    "crates/badline-core", "crates/emu", "crates/emu-check", "crates/files", "crates/games", "crates/gpu", "crates/intro", "crates/menu", "crates/net", "crates/proto", "crates/remote",
+    "crates/badline-core", "crates/emu", "crates/emu-check", "crates/files", "crates/games", "crates/gpu", "crates/intro", "crates/menu", "crates/net", "crates/pictures", "crates/proto", "crates/remote",
     "crates/saves", "crates/shell", "crates/systems", "crates/term", "crates/tty",
     "crates/tool", "crates/update", "crates/usb",
 ]
@@ -20,6 +20,9 @@ repository = "https://github.com/tangowerk/luneo-beam"
 opt-level = 3
 
 [profile.dev.package.luneo-beam-a500]
+opt-level = 3
+
+[profile.dev.package.luneo-beam-pictures]
 opt-level = 3
 
 # Signatures are very slow without.
