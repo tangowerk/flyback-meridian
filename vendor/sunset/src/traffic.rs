@@ -103,7 +103,7 @@ enum RxState {
         dt: ChanData,
         /// read index of channel data. should transition to Idle once `idx==len`
         idx: usize,
-        /// length of channel data
+        /// end index of channel data
         len: usize,
     },
 }
@@ -117,6 +117,14 @@ impl core::fmt::Debug for TrafIn<'_> {
 impl<'a> TrafIn<'a> {
     pub fn new(buf: &'a mut [u8]) -> Self {
         Self { buf: SliceOrVec::Borrowed(buf), state: RxState::Idle }
+    }
+
+    /// The most channel data that surely fits in the buffer in a single packet.
+    pub fn max_channel_data(&self) -> usize {
+        // The longest header, the most padding, and the longest MAC.
+        const OVERHEAD: usize =
+            SSH_PAYLOAD_START + ChanData::Stderr.packet_offset() + 255 + 32;
+        self.buf.len().saturating_sub(OVERHEAD)
     }
 
     pub fn is_input_ready(&self) -> bool {
@@ -272,6 +280,11 @@ impl<'a> TrafIn<'a> {
         }
     }
 
+    /// Where the data of a channel packet starts in the buffer.
+    fn channel_data_start(dt: ChanData) -> usize {
+        SSH_PAYLOAD_START + dt.packet_offset()
+    }
+
     /// Set channel data ready to be read.
     pub fn set_read_channel_data(
         &mut self,
@@ -279,7 +292,7 @@ impl<'a> TrafIn<'a> {
     ) -> Result<(ChanNum, ChanData)> {
         match self.state {
             RxState::InPayload { .. } => {
-                let idx = SSH_PAYLOAD_START + di.dt.packet_offset();
+                let idx = Self::channel_data_start(di.dt);
                 self.state = RxState::InChannelData {
                     chan: di.num,
                     dt: di.dt,
@@ -292,8 +305,8 @@ impl<'a> TrafIn<'a> {
         }
     }
 
-    // Returns the length returned, and an Option<len> indicating whether the whole
-    // data packet has been completed, or None if some is still pending.
+    // Returns the length returned, and an Option<len> with the length of data in
+    // the whole packet once it has been completed, or None if some is still pending.
     pub fn read_channel(
         &mut self,
         chan: ChanNum,
@@ -312,7 +325,7 @@ impl<'a> TrafIn<'a> {
                 if *idx == len {
                     // all done.
                     self.state = RxState::Idle;
-                    (wlen, Some(len))
+                    (wlen, Some(len - Self::channel_data_start(dt)))
                 } else {
                     (wlen, None)
                 }
@@ -340,7 +353,7 @@ impl<'a> TrafIn<'a> {
                 if *idx == len {
                     // all done.
                     self.state = RxState::Idle;
-                    (wlen, Some(len), dt)
+                    (wlen, Some(len - Self::channel_data_start(dt)), dt)
                 } else {
                     (wlen, None, dt)
                 }
@@ -352,9 +365,9 @@ impl<'a> TrafIn<'a> {
     /// Returns the length of data discarded
     pub fn discard_read_channel(&mut self, chan: ChanNum) -> usize {
         match self.state {
-            RxState::InChannelData { chan: c, len, .. } if c == chan => {
+            RxState::InChannelData { chan: c, dt, len, .. } if c == chan => {
                 self.state = RxState::Idle;
-                len
+                len - Self::channel_data_start(dt)
             }
             _ => 0,
         }

@@ -157,7 +157,10 @@ impl KeyState {
         // NoRoom failure allows retries.
         if !matches!(e, Err(Error::NoRoom { .. })) {
             self.seq_encrypt += 1;
-            self.rekey_blocks_out += buf.len().div_ceil(REKEY_BLOCK_SIZE) as u32;
+        }
+        // Only the packet, buf is all the room there is.
+        if let Ok(len) = e {
+            self.rekey_blocks_out += len.div_ceil(REKEY_BLOCK_SIZE) as u32;
         }
         e
     }

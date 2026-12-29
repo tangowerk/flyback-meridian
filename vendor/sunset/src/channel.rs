@@ -27,11 +27,45 @@ use traffic::TrafSend;
 pub(crate) struct Channels {
     ch: [Option<Channel>; config::MAX_CHANNELS],
     is_client: bool,
+    /// Receive window and maximum packet of channels that will be opened.
+    recv_window: usize,
+    recv_max_packet: usize,
 }
 
 impl Channels {
     pub fn new(is_client: bool) -> Self {
-        Channels { ch: Default::default(), is_client }
+        Channels {
+            ch: Default::default(),
+            is_client,
+            recv_window: config::DEFAULT_WINDOW,
+            recv_max_packet: config::DEFAULT_MAX_PACKET,
+        }
+    }
+
+    /// Sets what the other side may send in channels opened from now on.
+    pub fn set_recv_limits(&mut self, window: usize, max_packet: usize) {
+        // Zero would never be adjusted, the protocol has 32 bits.
+        self.recv_window = window.clamp(1, u32::MAX as usize);
+        self.recv_max_packet = max_packet.clamp(1, u32::MAX as usize);
+    }
+
+    /// Widens the receive window of an open channel. A smaller one is ignored.
+    pub fn grow_recv_window(
+        &mut self,
+        num: ChanNum,
+        window: usize,
+        s: &mut TrafSend,
+    ) -> Result<()> {
+        let ch = self.get_mut(num)?;
+        let window = window.min(u32::MAX as usize);
+        if let Some(more) = window.checked_sub(ch.full_window) {
+            ch.full_window = window;
+            ch.pending_adjust = ch.pending_adjust.saturating_add(more);
+            // Sent later by progress() if there is no room now.
+            ch.adjust_now = more > 0;
+            ch.check_send_window_adjust(s);
+        }
+        Ok(())
     }
 
     pub fn open<'b>(
@@ -40,7 +74,12 @@ impl Channels {
     ) -> Result<(ChanNum, Packet<'b>)> {
         let num = self.unused_chan()?;
 
-        let chan = Channel::new(num, (&ty).into());
+        let chan = Channel::new(
+            num,
+            (&ty).into(),
+            self.recv_window,
+            self.recv_max_packet,
+        );
         let p = packets::ChannelOpen {
             sender_num: num.0,
             initial_window: chan.recv.window as u32,
@@ -154,7 +193,12 @@ impl Channels {
     /// Creates a new channel in InOpen state.
     fn reserve_chan(&mut self, co: &ChannelOpen) -> Result<&mut Channel> {
         let num = self.unused_chan()?;
-        let mut chan = Channel::new(num, (&co.ty).into());
+        let mut chan = Channel::new(
+            num,
+            (&co.ty).into(),
+            self.recv_window,
+            self.recv_max_packet,
+        );
         chan.send = Some(ChanDir {
             num: co.sender_num,
             max_packet: co.max_packet as usize,
@@ -807,7 +851,12 @@ pub(crate) struct Channel {
     /// Accumulated bytes for the next window adjustment (inbound data direction)
     pending_adjust: usize,
 
+    /// The receive window when nothing waits to be read.
     full_window: usize,
+
+    /// `full_window` has grown, tell the other side without waiting for
+    /// half a window of data.
+    adjust_now: bool,
 
     /// Set when Open Confirmation is received.
     ///
@@ -829,7 +878,7 @@ pub(crate) struct Channel {
 }
 
 impl Channel {
-    fn new(num: ChanNum, ty: ChanType) -> Self {
+    fn new(num: ChanNum, ty: ChanType, window: usize, max_packet: usize) -> Self {
         Channel {
             ty,
             state: ChanState::Opening,
@@ -837,13 +886,13 @@ impl Channel {
             sent_eof: false,
             recv: ChanDir {
                 num: num.0,
-                // TODO these should depend on SSH rx buffer size minus overhead
-                max_packet: config::DEFAULT_MAX_PACKET,
-                window: config::DEFAULT_WINDOW,
+                max_packet,
+                window,
             },
             send: None,
             pending_adjust: 0,
-            full_window: config::DEFAULT_WINDOW,
+            full_window: window,
+            adjust_now: false,
             open_confirmed: false,
             app_done: false,
             read_waker: None,
@@ -1135,7 +1184,7 @@ impl Channel {
 
     /// Send a window adjust packet if required.
     fn check_send_window_adjust(&mut self, s: &mut TrafSend) {
-        if self.pending_adjust > self.full_window / 2 {
+        if self.adjust_now || self.pending_adjust > self.full_window / 2 {
             let adjust = self.pending_adjust.min(u32::MAX as usize) as u32;
             let Some(sdir) = self.send.as_mut() else {
                 return;
@@ -1143,7 +1192,10 @@ impl Channel {
             let num = sdir.num;
             let p = packets::ChannelWindowAdjust { num, adjust };
             match s.send(p) {
-                Ok(()) => self.pending_adjust -= adjust as usize,
+                Ok(()) => {
+                    self.pending_adjust -= adjust as usize;
+                    self.adjust_now = false;
+                }
                 Err(Error::BusySend { .. }) => {
                     // Do nothing, the adjustment will be sent later.
                 }
@@ -1213,7 +1265,7 @@ impl ChanData {
         }
     }
 
-    pub(crate) fn packet_offset(&self) -> usize {
+    pub(crate) const fn packet_offset(&self) -> usize {
         match self {
             ChanData::Normal => ChannelData::DATA_OFFSET,
             ChanData::Stderr => ChannelDataExt::DATA_OFFSET,

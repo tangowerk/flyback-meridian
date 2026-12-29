@@ -309,6 +309,38 @@ impl<'a, CS: CliServ> Runner<'a, CS> {
         }
     }
 
+    /// Sets how much the other side may send in channels opened from now on.
+    ///
+    /// `window` is what may be on its way before the application has read it,
+    /// `max_packet` the largest data of a single packet. Both default to 1000
+    /// bytes, which costs a round trip of the network per kilobyte.
+    ///
+    /// `max_packet` is limited to what fits in the input buffer. The window can
+    /// be larger than that buffer: data then waits in the transport (TCP), and
+    /// with it all that comes after on this connection.
+    ///
+    /// Channels that are open already keep their limits, see
+    /// [`grow_channel_window()`](Self::grow_channel_window).
+    pub fn set_channel_limits(&mut self, window: usize, max_packet: usize) {
+        let max_packet = max_packet.min(self.traf_in.max_channel_data());
+        self.conn.channels.set_recv_limits(window, max_packet);
+    }
+
+    /// Lets the other side send more in an open channel, `window` bytes.
+    ///
+    /// Useful once it is known what a session is for: a file transfer wants more
+    /// than a terminal. A window can't be made smaller, such a call does nothing.
+    pub fn grow_channel_window(
+        &mut self,
+        chan: &ChanHandle,
+        window: usize,
+    ) -> Result<()> {
+        let mut s = self.traf_out.sender(&mut self.keys);
+        self.conn.channels.grow_recv_window(chan.0, window, &mut s)?;
+        self.wake();
+        Ok(())
+    }
+
     /// Drives connection progress, handling received payload and queueing
     /// packets to send as required.
     pub fn progress(&mut self) -> Result<Event<'_, 'a>> {
