@@ -4,12 +4,11 @@
 //! What waits for the network lies in a large piece of RAM of its own, so that a recording can begin with the first picture, long before there
 //! is a network: the kernel before leaves a note for that.
 
-use crate::{audio::Audio, display::{self, Display}, mmu, post, osd::Private, println, rng, time};
+use crate::{audio::Audio, display::{self, Display, Pulled}, mmu, post, osd::Private, println, rng, time};
 use alloc::{string::{String, ToString}, vec, vec::Vec};
 use core::ops::Range;
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use luneo_beam_home::Door;
-use luneo_beam_menu::mix;
 use luneo_beam_proto::Mode;
 use luneo_beam_record::{Answer, Ask, CHALLENGE, HELLO, MOST_PIXELS, Note, PIECE, PORT, Recorder, SECRET, Screen, Sealer, Shape, Vsync, is_hello};
 use luneo_beam_remote::Remote;
@@ -81,8 +80,7 @@ pub struct Tape {
     shape: Shape,
     /// Of the signal the shape is for.
     signals: u32,
-    /// The pages that are being packed, and their signal.
-    pages: (usize, Option<usize>, u32),
+    pages: Pages,
     restart: bool,
 }
 
@@ -94,7 +92,17 @@ struct Tv<'a> {
     only_sign: bool,
     /// Where it is on each page, if there is more.
     private: &'a [Private; 2],
-    pages: &'a mut (usize, Option<usize>, u32),
+    pages: &'a mut Pages,
+}
+
+/// What is being packed: a page and the one over it, how far they were pulled down, before which still, and of which signal all of that is.
+#[derive(Default)]
+struct Pages {
+    page: usize,
+    over: Option<usize>,
+    pulled: Pulled,
+    still: u32,
+    signals: u32,
 }
 
 fn signals(display: &Display) -> u32 {
@@ -109,24 +117,21 @@ impl Screen for Tv<'_> {
     fn take(&mut self) {
         // QEMU has what is over it in the page already.
         let over = self.display.overlay().filter(|_| self.display.has_hardware() && !self.only_sign);
-        *self.pages = (self.display.shown(), over, signals(self.display));
+        let (pulled, still) = self.display.shown_pulled();
+        *self.pages = Pages { page: self.display.shown(), over, pulled, still, signals: signals(self.display) };
     }
 
     fn stands(&self) -> bool {
-        let (page, over, of) = *self.pages;
-        of == signals(self.display) && self.display.stands(page, over)
+        let p = &self.pages;
+        p.signals == signals(self.display) && self.display.stands(p.page, p.over) && (p.pulled.lines == 0 || p.still == self.display.shown_pulled().1)
     }
 
     fn line(&mut self, y: usize, out: &mut [u32]) {
-        let (page, over, _) = *self.pages;
-        out.copy_from_slice(self.display.fb.line(page, y));
-        if let Some(over) = over {
-            let hidden = self.private[over].as_ref().filter(|(_, lines)| lines.contains(&y)).map_or(0..0, |(across, _)| across.clone());
-            let line = self.display.overlay_line(over, y);
-            for part in [0..hidden.start, hidden.end..line.len()] {
-                out[part.clone()].iter_mut().zip(&line[part]).for_each(|(p, o)| *p = mix(*o, *p));
-            }
+        let Pages { page, over, pulled, .. } = *self.pages;
+        if !self.display.has_hardware() {
+            return out.copy_from_slice(self.display.fb.line(page, y));
         }
+        self.display.seen_line(y, page, over, over.and_then(|over| self.private[over].as_ref()), pulled, out);
     }
 }
 
@@ -284,7 +289,7 @@ impl Running {
 impl Tape {
     /// Before the first picture.
     pub fn new(audio: &mut Audio) -> Self {
-        let mut tape = Self { running: None, socket: None, shape: Shape::default(), signals: 0, pages: (0, None, 0), restart: false };
+        let mut tape = Self { running: None, socket: None, shape: Shape::default(), signals: 0, pages: Pages::default(), restart: false };
         if let Some(note) = take_note() {
             tape.begin(note.secret, note.who, "the PC that asked before the start".to_string(), audio);
         }

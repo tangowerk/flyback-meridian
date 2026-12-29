@@ -40,6 +40,8 @@ pub enum Wish {
     GoOn,
     /// Whatever has the screen gives it to the shell, and a program is frozen.
     ToShell,
+    /// The picture in front is pulled down with the arrows.
+    Pull,
     /// The program in front ends.
     End,
     /// This path is started, without the shell between.

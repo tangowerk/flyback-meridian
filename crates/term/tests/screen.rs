@@ -1,6 +1,6 @@
 //! What a page needs: everything can be hit, and drawing only the lines that changed gives the same as drawing all.
 
-use luneo_beam_home::{Bar, BarSpot, Block, Cell, Cells, Ink, Item, Letters, Page, Part, Picture, Place, Row, Span, Transcript, bar::{Entry, Hanging, Kind}, grid_columns};
+use luneo_beam_home::{Bar, BarSpot, Block, Cell, Cells, Ink, Item, Letters, Page, Part, Picture, Place, Point, Row, Span, Transcript, bar::{Entry, Hanging, Kind}, grid_columns};
 use luneo_beam_proto::Mode;
 use luneo_beam_term::{Faces, GROUND, Screen, Strip, sample};
 use std::{collections::HashSet, sync::{Arc, LazyLock}};
@@ -17,7 +17,7 @@ impl Dice {
     }
 
     fn text(&mut self, most: usize) -> String {
-        let letters: Vec<char> = "abc defg hij Äß€ é~|m".chars().collect();
+        let letters: Vec<char> = "abc defg hij Äß€ é~|m\n".chars().collect();
         (0..self.roll(most + 1)).map(|_| letters[self.roll(letters.len())]).collect()
     }
 
@@ -59,6 +59,10 @@ impl Dice {
             6 => Part::Cells(Arc::new(self.cells())),
             _ => Part::Guest { title: self.text(20), still: self.picture(), lines: self.lines() },
         }
+    }
+
+    fn point(&mut self) -> Point {
+        Point { block: if self.roll(4) == 0 { Point::TYPING } else { self.roll(7) }, part: self.roll(4), line: self.roll(5), at: self.roll(60) }
     }
 
     fn bar(&mut self) -> Bar {
@@ -105,7 +109,7 @@ fn changed_lines_are_enough() {
         let mut t = sample::transcript("guest");
         let mut now = 0;
         for i in 0..150 {
-            match dice.roll(12) {
+            match dice.roll(13) {
                 0 | 1 => t.blocks.push(dice.block()),
                 2 => t.typing = dice.text(100),
                 3 => t.cursor = dice.roll(100),
@@ -116,6 +120,10 @@ fn changed_lines_are_enough() {
                 }
                 7 => t.back = dice.roll(60),
                 11 => t.bar = dice.bar(),
+                12 => {
+                    let (a, b) = (dice.point(), dice.point());
+                    t.marked = (dice.roll(4) > 0).then_some((a.min(b), a.max(b)));
+                }
                 8 => screen.pointer = (dice.roll(4) > 0).then(|| (dice.roll(w + 20) as i32 - 10, dice.roll(h + 20) as i32 - 10)),
                 9 => live = Arc::new(sample::picture(dice.roll(4))),
                 10 if t.blocks.len() > 6 => (t.focus, _) = (None, t.blocks.truncate(dice.roll(7))),
@@ -200,6 +208,61 @@ fn every_choice_can_be_hit() {
             }
         }
     }
+}
+
+/// Whatever is marked from one place on the screen to another is what lies between them, and looks like it.
+#[test]
+fn text_can_be_marked() {
+    for name in MODES {
+        let mode = Mode::from_name(name).unwrap();
+        let (w, h) = (mode.width() as i32, mode.height() as i32);
+        for large in [false, true] {
+            let mut t = sample::transcript("marked");
+            t.marked = None;
+            let mut screen = Screen::new(mode, large, faces());
+            screen.show(&t, None, 0);
+            let plain: Vec<_> = (0..h as usize).map(|y| draw(&screen, w as usize, y)).collect();
+            let mut last = screen.touch(0, 0).expect("some text").edge;
+            let mut lines = HashSet::new();
+            for y in 0..h {
+                let (from, to) = (screen.touch(0, y).unwrap().edge, screen.touch(w - 1, y).unwrap().edge);
+                assert!(last.start() <= from.start() && from <= to, "{name} {large}: {last:?} {from:?} {to:?}");
+                let long = t.line_at(to).unwrap().chars().count();
+                assert!(to.at <= long && screen.touch(w - 1, y).unwrap().letter <= to.at, "{to:?} of {long}");
+                lines.insert(to.start());
+                last = from;
+            }
+            assert!(lines.len() > 6, "{lines:?}");
+            // From the first letter in sight to the last one: every row of text looks different then.
+            let (from, to) = (screen.touch(0, 0).unwrap().edge, screen.touch(w - 1, h - 1).unwrap().edge);
+            assert_eq!(to.block, Point::TYPING);
+            assert_eq!(screen.beyond(h - 1), 1);
+            assert_eq!(screen.beyond(h / 2), 0);
+            t.marked = Some((from, to));
+            t.version += 1;
+            screen.show(&t, None, 0);
+            let changed = (0..h as usize).filter(|y| draw(&screen, w as usize, *y) != plain[*y]).count();
+            assert!(changed > h as usize / 3, "{name} {large}: {changed}");
+            assert!(t.marked_text(screen.bare().columns, 1 << 20).0.ends_with("\n  echo $i\ndone"));
+        }
+    }
+}
+
+/// In a line with breaks a click finds the letter below it, and the cursor is where it says.
+#[test]
+fn a_line_with_breaks() {
+    let mode = Mode::from_name("576i50").unwrap();
+    let mut t = Transcript { folder: "~".into(), typing: "ab\ncde\n\nf".into(), ..Transcript::default() };
+    let mut found = HashSet::new();
+    let mut screen = Screen::new(mode, false, faces());
+    for cursor in 0..=t.typing.len() {
+        t.cursor = cursor;
+        t.version += 1;
+        screen.show(&t, None, 0);
+        let all = (0..576).step_by(4).flat_map(|y| (0..720).step_by(4).map(move |x| (x, y)));
+        found.extend(all.filter_map(|(x, y)| screen.letter(x, y)));
+    }
+    assert_eq!(found, (0..=t.typing.len()).collect());
 }
 
 /// A text made for a larger terminal: the part with the cursor is in sight, and a click finds its letters.

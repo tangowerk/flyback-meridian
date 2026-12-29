@@ -1,10 +1,10 @@
 //! Made-up transcripts, for looking at the screen without a shell: examples/render.rs and the kernel's feature `home-test`.
 
 use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
-use luneo_beam_home::{Bar, Block, Cell, Cells, Ink, Item, Letters, Line, Page, Part, Picture, Place, Row, Span, Transcript};
+use luneo_beam_home::{Bar, Block, Cell, Cells, Ink, Item, Letters, Line, Page, Part, Picture, Place, Point, Row, Span, Transcript};
 use luneo_beam_home::bar::{Entry, Hanging, Kind};
 
-pub const NAMES: [&str; 14] = ["files", "guest", "menu", "program", "view", "called", "states", "fresh", "machine", "editor", "vi", "long", "pc", "c64"];
+pub const NAMES: [&str; 15] = ["files", "guest", "menu", "program", "view", "called", "states", "fresh", "machine", "editor", "vi", "long", "pc", "c64", "marked"];
 
 pub fn transcript(name: &str) -> Transcript {
     let program = matches!(name, "guest" | "program" | "machine").then_some("lanterns.crt");
@@ -22,6 +22,13 @@ pub fn transcript(name: &str) -> Transcript {
                 block("rm maze.crt", vec![Part::Text(vec![vec![span(Ink::Bright, "Really delete?")]]), Part::Buttons(vec!["Yes".into(), "No".into()])]),
             ];
             t.focus = Some(Place { block: 0, part: 0, choice: 4 });
+        }
+        "marked" => {
+            t = transcript("files");
+            t.focus = None;
+            t.typing = "for i in 1 2 3; do\n  echo $i\ndone".into();
+            t.cursor = t.typing.chars().count();
+            t.marked = Some((Point { block: 0, part: 1, line: 3, at: 3 }, Point { block: 1, part: 1, line: 2, at: 8 }));
         }
         "menu" => {
             t = transcript("files");

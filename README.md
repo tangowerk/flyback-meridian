@@ -64,7 +64,8 @@ Ten seconds after power on, or at the first key, the device tells what it found 
 or a controller, open a folder, start a game, move a slider. Things go through pipes as things: `ls /games/c64 | grep -i gal` still shows a game that can be started.
 
 At the top is a menu bar: click on it, or press F2. The same menus come over a game when they are called. Any USB mouse works: left does what Enter does, right (without a mouse OK held for half a second) opens the menu for the game, folder or file
-under it, and middle puts its name into the line.
+under it, and middle puts its name into the line. With the left button held text is marked and copied; the middle button, or Ctrl+Shift+V, pastes it.
+A game or the shell can be pulled down at the bar with the mouse, as on an Amiga, to see what is open behind it (over SCART).
 In the picture viewer the wheel goes to the next picture, in the music player through the list.
 
 Ctrl+Alt+Del restarts the device from anywhere, as on an old PC: a game keeps its state, a text that isn't saved is lost.

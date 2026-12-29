@@ -365,6 +365,40 @@ fn click_other(d: &mut Desk, menu: &str, name: &str) {
     act(d, name);
 }
 
+/// What is in front is pulled down only if there is something behind it: from the menu View, over a program from its own.
+#[test]
+fn pulls_down() {
+    let mut d = Desk::new(Fake::new(), "/games/c64", 80);
+    let is_dim = |d: &Desk| d.shell.transcript().bar.open.as_ref().unwrap().entries.iter().find(|e| e.name == "Pull down").map(|e| e.kind == luneo_beam_home::bar::Kind::Dim);
+    d.shell.bar_down(Some(title(&d, "View")));
+    d.settle();
+    assert_eq!(is_dim(&d), Some(true));
+    d.shell.close_bar();
+    d.shell.set_pull(true);
+    click(&mut d, "View", "Pull down");
+    assert_eq!(d.world.wishes, [Wish::Pull]);
+    // The pages that have a digit are still where Back leads to.
+    d.shell.menu_key();
+    d.settle();
+    d.shell.press_key(Key::Char('1'), false, false, false);
+    d.shell.reopen_bar();
+    d.settle();
+    assert_eq!((d.world.wishes.last(), d.marked()), (Some(&Wish::Show(Sheet::Mode)), ("View", "Mode...")));
+    d.shell.close_bar();
+
+    d.run("run galaga");
+    d.shell.set_over(true);
+    d.shell.menu_key();
+    d.settle();
+    let menu = d.menu();
+    assert_eq!((menu[menu.len() - 2..].to_vec(), is_dim(&d)), (vec!["Pull down", "To the shell"], Some(false)));
+    act(&mut d, "Pull down");
+    assert_eq!((d.world.wishes.last(), d.shell.is_bar_open(), d.world.on_screen), (Some(&Wish::Pull), false, true));
+    d.shell.bar_down(Some(title(&d, "View")));
+    d.settle();
+    assert_eq!(is_dim(&d), None);
+}
+
 /// Over SSH F2 opens it for that terminal, and at the device nobody is disturbed.
 #[test]
 fn from_afar() {
@@ -429,4 +463,33 @@ fn what_a_click_does() {
     assert!(d.shell.does(volume) && !d.shell.does(Place { block: 0, part: 0, choice: 0 }) && !d.shell.does(Place { block: 77, ..volume }));
     right(&mut d, "volume");
     assert_eq!(d.menu(), FOLDER);
+}
+
+/// What is pressed between the choice of a page and its opening is meant for the page, not for the line.
+#[test]
+fn keys_wait_for_a_page() {
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    // All in one turn: the menu isn't even made.
+    d.shell.menu_key();
+    d.shell.text("822");
+    d.shell.button(Button::Ok, true);
+    d.shell.button(Button::Ok, false);
+    d.shell.turn(&mut d.world, 80);
+    assert_eq!(d.world.wishes, [Wish::Show(Sheet::System)]);
+    assert_eq!((d.shell.take_page_keys(), typing(&d)), (Some(vec![Key::Char('2'), Key::Char('2'), Key::Enter]), ""));
+    // The menu is there, the rest comes with the choice. A terminal goes on with the line.
+    d.shell.menu_key();
+    d.settle();
+    d.shell.text("8");
+    assert!(d.shell.waits_for_page() && !d.shell.is_bar_open());
+    d.shell.text("2");
+    d.shell.button(Button::Down, true);
+    d.shell.press_key(Key::Char('x'), false, false, false);
+    d.shell.turn(&mut d.world, 80);
+    assert_eq!((d.shell.take_page_keys(), typing(&d)), (Some(vec![Key::Char('2'), Key::Down { shift: false }]), "x"));
+    // Nothing is kept once it was told.
+    d.shell.button(Button::Down, false);
+    d.shell.text("y");
+    d.shell.turn(&mut d.world, 80);
+    assert_eq!((d.shell.take_page_keys(), typing(&d)), (None, "xy"));
 }

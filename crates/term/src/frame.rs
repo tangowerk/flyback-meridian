@@ -2,7 +2,8 @@
 
 use crate::{GROUND, cells::{self, Drawn}, font::Font, pointer::Art};
 use alloc::{sync::Arc, vec::Vec};
-use luneo_beam_home::{Picture, Place};
+use core::ops::Range;
+use luneo_beam_home::{Picture, Place, Point, Touch};
 
 #[derive(Clone, Copy)]
 pub enum Kind {
@@ -69,6 +70,27 @@ impl Grid {
     }
 }
 
+/// Letters beside each other that can be marked.
+pub struct Run {
+    pub x: i32,
+    pub y: i32,
+    pub height: i32,
+    pub cell: i32,
+    pub len: usize,
+    /// Which one the first is.
+    pub from: Point,
+}
+
+/// The line that is typed.
+pub struct Typed {
+    pub grid: Grid,
+    /// Letters of the prompt.
+    pub before: usize,
+    pub columns: usize,
+    /// Which letters are in which row.
+    pub rows: Vec<Range<usize>>,
+}
+
 pub struct Spot {
     pub x: i32,
     pub y: i32,
@@ -104,8 +126,8 @@ pub struct Frame {
     /// Signs of work: they move.
     pub busy: Vec<(i32, i32)>,
     pub cursor: Option<(i32, i32, u8)>,
-    /// The line that is typed, with the letters of the prompt before it, and columns of a row.
-    pub line: Option<(Grid, usize, usize)>,
+    pub line: Option<Typed>,
+    pub runs: Vec<Run>,
     /// The one in a text that is written.
     pub writing: Option<(i32, i32, u8)>,
 }
@@ -123,6 +145,7 @@ impl Frame {
         self.pictures.clear();
         self.spots.clear();
         self.busy.clear();
+        self.runs.clear();
         (self.cursor, self.writing, self.line) = (None, None, None);
     }
 
@@ -133,9 +156,20 @@ impl Frame {
 
     /// The letter of the line that is typed at this place; behind its end, too.
     pub fn letter(&self, x: i32, y: i32) -> Option<usize> {
-        let (grid, before, columns) = self.line?;
-        let (row, column) = grid.at(x, y)?;
-        Some((row * columns + column.min(columns.saturating_sub(1))).saturating_sub(before))
+        let line = self.line.as_ref()?;
+        let (row, column) = line.grid.at(x, y)?;
+        let row = line.rows.get(row)?;
+        Some((row.start + column.min(row.len()).min(line.columns.saturating_sub(1))).saturating_sub(line.before))
+    }
+
+    /// The text that is nearest to this place, first from top to bottom.
+    pub fn touch(&self, x: i32, y: i32) -> Option<Touch> {
+        let away = |at: i32, from: i32, long: i32| (from - at).max(at - (from + long - 1)).max(0);
+        let run = self.runs.iter().min_by_key(|r| ((2 * y + 1 - 2 * r.y - r.height).abs(), r.y, away(x, r.x, r.cell * r.len as i32)))?;
+        let (along, cell) = ((x - run.x).max(0), run.cell.max(1));
+        let edge = (((along + cell / 2) / cell) as usize).min(run.len);
+        let letter = ((along / cell) as usize).min(run.len.saturating_sub(1));
+        Some(Touch { edge: Point { at: run.from.at + edge, ..run.from }, letter: run.from.at + letter })
     }
 
     /// The same for elements that look the same, wherever they are from top to bottom.

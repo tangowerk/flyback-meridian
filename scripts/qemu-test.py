@@ -580,8 +580,8 @@ def menu(qmp_path, wait, port):
     press("m")
     assert wait("mode 480p60 after", 3), "the sender's mode doesn't come back"
     assert sender.wait() == 0
-    # Where the sender's picture ends just now, the page takes a moment: digits before that are the shell's.
-    press("m8", "@0.7", "2", "@0.3", "2")
+    # Where the sender's picture ends just now, the page takes a moment: the digits wait for it.
+    press("m8", "2", "2")
     assert wait("luneo-beam 0", 2, timeout=20), "no restart"
 
 
@@ -2680,6 +2680,203 @@ def test_ringlet():
         check_card(RINGLET_CARD)
 
 
+PULL_CARD = ROOT / "target/test-pull-card.img"
+
+
+def pull(qmp_path, wait, port):
+    """Pictures are pulled down at the bar: the game with the mouse, then the shell, then with keys. What is behind them comes by letting go at the
+    bottom, and by a click on it."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    answered, ask = asker(wait, port)
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
+    # Over HDMI nothing is pulled.
+    press("m1", "3o", "bb")
+    assert wait("mode 480i60 after")
+    amber = lambda p: p[0] > 0xF8 and 0xA0 < p[1] < 0xB0 and 0x18 < p[2] < 0x28
+
+    def rules():
+        """Lines of the screen that are as amber as the last ones of a bar from one side to the other, the first of each; and the height."""
+        screenshot(qmp_path, "qemu-pull")
+        _, size, _, data = (ROOT / "target/qemu-pull.ppm").read_bytes().split(b"\n", 3)
+        width, height = map(int, size.split())
+        full = [all(amber(data[(y * width + x) * 3:][:3]) for x in range(1, width, width // 9)) for y in range(height)]
+        return [y for y in range(height) if full[y] and not (y and full[y - 1])], height
+
+    def seen(is_right, what):
+        end = time.monotonic() + 15
+        while not is_right(*(now := rules())):
+            assert time.monotonic() < end, f"{what}: {now}"
+            time.sleep(0.2)
+        return now[0]
+
+    frames = lambda: int(re.findall(r"WORLD guest\| = Ok\(\"Some\(Guest .*?frame: (\d+)", wait.log())[-1])
+    # Far beyond the edge: in a mode of 720x288 a step is only half a line, and over a game the bar wants to be called.
+    corner = lambda: press("~" + ";".join(["120,-120"] * 16), "@0.3")
+
+    def move(down, buttons):
+        """So many lines in steps of a mouse."""
+        steps = [min(100, down - i) if down > 0 else max(-100, down + i) for i in range(0, abs(down), 100)]
+        press("~" + ";".join(f"0,{step},{buttons}" for step in steps), "@0.3")
+
+    def grip():
+        press("~0,6", "@0.1", "~0,0,1", "@0.1")
+
+    # Behind the shell is nothing.
+    seen(lambda at, _: len(at) == 1, "no bar in the shell")
+    corner()
+    grip()
+    move(200, 1)
+    press("~0,0")
+    seen(lambda at, _: len(at) == 1 and at[0] < 60, "the shell was pulled")
+    ask("start|/apps/ringlet", 'Ok("done")')
+    assert wait("game in ")
+    time.sleep(1)
+    seen(lambda at, _: not at, "a bar over the game")
+    corner()
+    grip()
+    move(100, 1)
+    bar, pulled = seen(lambda at, _: len(at) == 2, "nothing was pulled")
+    assert 90 <= pulled - bar <= 100, (bar, pulled)
+    press("~0,0", "@0.5")
+    shutil.copy(ROOT / "target/qemu-pull.ppm", ROOT / "target/qemu-pull-game.ppm")
+    # Let go it stays there, and the game goes on: it gets the keys.
+    ask("guest|", 'Ok("Some')
+    before = frames()
+    press("=28")
+    end = time.monotonic() + 20
+    while not answered("read|/ringlet/game/level", 'Ok("1 \\"1', timeout=1):
+        assert time.monotonic() < end, "the game has no keys"
+    ask("guest|", 'Ok("Some')
+    assert frames() > before and "frozen: false" in wait.log().rsplit("WORLD guest|", 1)[1], "the game stands still"
+    assert seen(lambda at, _: len(at) == 2, "it doesn't stay") == [bar, pulled]
+    # A menu is there for a while. Into the game that stands still meanwhile QEMU mixes nothing.
+    press("m", "@0.5", "m", "@0.5")
+    seen(lambda at, _: at == [bar, pulled], "the picture doesn't come back")
+    # Right to the bottom: the shell is there.
+    corner()
+    move(100, 0)
+    grip()
+    move(300, 1)
+    press("~0,0", "@0.3")
+    assert wait("mode 480i60 after", 2), "the shell doesn't come"
+    ask("guest|", 'Ok("Some')
+    assert "frozen: true" in wait.log().rsplit("WORLD guest|", 1)[1], "the game wasn't frozen"
+    at = seen(lambda at, _: len(at) == 1 and at[0] < 60, "no shell")
+    # A drag that begins in the text marks, also where it comes over the bar; one that begins at the bar pulls.
+    press(*typed("mkdir /home; clear"), ENTER, "@1", *typed("echo eins zwei"), ENTER, "@1")
+
+    def to(x, y, *then):
+        press("~" + ";".join(["-120,-120"] * 16))
+        ask("guest|", 'Ok("Some')
+        press("~" + ";".join([f"{min(100, max(0, x - i))},{min(100, max(0, y - i))}" for i in range(0, max(x, y), 100)] + list(then)), "@0.3")
+
+    to(81, 80, "0,0,1")
+    press("~0,-74,1", "@0.3")
+    seen(lambda now, _: now == at, "the shell was pulled by its text")
+    press("~40,74,1", "~0,0", "@0.3", *typed("clip > /home/oben.txt"), ENTER, "@1")
+    # Behind the shell is the game, and a click on it brings it back.
+    corner()
+    grip()
+    move(300, 1)
+    press("~0,0", "@0.3")
+    seen(lambda now, _: len(now) == 1 and 290 <= now[0] - at[0] <= 300, "the shell isn't pulled")
+    shutil.copy(ROOT / "target/qemu-pull.ppm", ROOT / "target/qemu-pull-shell.ppm")
+    # A menu at the bar gets the room that it needs, and then the picture is where it was. What is being marked in it meanwhile stays marked.
+    to(41, 80 + 295, "0,0,1", "32,0,1")
+    press("m")
+    seen(lambda now, _: now and now[0] - at[0] < 285, "no room for the menu")
+    shutil.copy(ROOT / "target/qemu-pull.ppm", ROOT / "target/qemu-pull-menu.ppm")
+    press("m")
+    seen(lambda now, _: len(now) == 1 and 290 <= now[0] - at[0] <= 300, "the picture doesn't come back")
+    shutil.copy(ROOT / "target/qemu-pull.ppm", ROOT / "target/qemu-pull-marked.ppm")
+    press("~0,0", "@0.3", *typed("clip > /home/unten.txt"), ENTER, "@1")
+    corner()
+    move(200, 0)
+    press("~0,0,1", "~0,0", "@0.5")
+    seen(lambda at, _: not at, "the game doesn't come")
+    ask("guest|", 'Ok("Some')
+    assert "frozen: false" in wait.log().rsplit("WORLD guest|", 1)[1], "the game is frozen"
+    # With keys: the last entry but one of the game's menu, some steps down, and one up. Less than half of the bar would be the top again.
+    press("m", "@0.3", "u", "u", "o", "@0.5", "d" * 7, "u", "@0.2", "o", "@0.3")
+    steps = seen(lambda at, _: len(at) == 2, "no arrow pulls")
+    assert 25 <= steps[1] - steps[0] <= 60, steps
+    # Back leaves it where it was, and the shell comes by its key whatever is pulled.
+    press("m", "@0.3", "u", "u", "o", "@0.5", "d", "d", "b", "@0.3")
+    assert seen(lambda at, _: len(at) == 2, "it is gone") == steps
+    press("=44")
+    assert wait("mode 480i60 after", 3), "the shell's key does nothing"
+    seen(lambda now, _: now == at, "the shell is pulled")
+    # The mode changes while the shell is pulled half down: it stays there, with a new still behind it, also in the middle of another change.
+    corner()
+    grip()
+    move(240, 1)
+    press("~0,0", "@0.3")
+    seen(lambda now, _: len(now) == 1 and now[0] > 200, "the shell isn't pulled")
+    stills = lambda: wait.log().count("pull: Program(1) is behind")
+
+    def change(*names):
+        ends, before = wait.log().count(f"\nmode {names[-1]} after"), stills()
+        for name in names:
+            ask(f"mode|{name}", 'Ok("asked")')
+        assert wait(f"\nmode {names[-1]} after", ends + 1), f"no {names[-1]}"
+        return before
+
+    for names in (("288p50",), ("576i50",), ("240p60",), ("576i50", "288p50", "240p60", "576i50", "480i60")):
+        before = change(*names)
+        # By the height of each: half of it, as before.
+        seen(lambda now, height: len(now) == 1 and 0.4 < now[0] / height < 0.7, f"{names}: it isn't where it was")
+        assert stills() > before, f"{names}: the old still"
+    # While it is dragged: the mouse lets go of it.
+    corner()
+    move(240, 0)
+    change("576i50", "480i60")
+    press("~0,-40,1", "~0,0", "@0.3")
+    seen(lambda now, height: len(now) == 1 and now[0] / height > 0.3, "it is gone")
+    # Over HDMI there is nothing to be pulled, and nothing of it is left afterwards.
+    change("480p60")
+    seen(lambda now, height: len(now) == 1 and now[0] < 60 and height == 480, "pulled over HDMI")
+    change("480i60")
+    seen(lambda now, _: now == at, "the shell isn't at the top")
+    # From one to the other while it is pulled.
+    corner()
+    grip()
+    move(240, 1)
+    press("~0,0", "@0.3", *["=2b+e2"] * 5, "@1")
+    ask("guest|", 'Ok("Some')
+    press("=44")
+    seen(lambda now, _: now == at, "the shell doesn't come back")
+    # Two programs: behind the second one is the first, and behind that then the shell, as the second one was pulled away.
+    ask("start|/apps/weather", 'Ok("done")')
+    assert wait("game in ", 2)
+    time.sleep(1)
+    drawn = lambda who: wait.log().count(f"pull: {who} is behind")
+    first, shell = drawn("Program(1)"), drawn("Shell")
+    for title in ("Ringlet", None):
+        corner()
+        grip()
+        move(700, 1)
+        press("~0,0", "@1.5")
+        if title:
+            ask("guest|", f'Ok("Some(Guest {{ title: \\"{title}')
+            assert (drawn("Program(1)"), drawn("Shell")) == (first + 1, shell), "the wrong one is behind"
+            assert "frozen: false" in wait.log().rsplit("WORLD guest|", 1)[1], "it doesn't go on"
+    assert drawn("Shell") == shell + 1, "the shell isn't behind"
+    seen(lambda now, _: now == at, "the shell doesn't come")
+    quiet(answered)
+
+
+def test_pull():
+    fill_states(PULL_CARD)
+    log = run("pull", "systems", "ready", pull, ("-drive", f"if=sd,format=raw,file={PULL_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log
+    check_card(PULL_CARD)
+    for name, said in (("oben.txt", "zwei"), ("unten.txt", "eins")):
+        text = subprocess.run(["mtype", "-i", f"{PULL_CARD}@@1048576", f"::home/{name}"], check=True, stdout=subprocess.PIPE, text=True).stdout
+        assert text.strip() == said, f"{name}: {text}"
+
+
 WEATHER_CARD = ROOT / "target/test-weather-card.img"
 
 
@@ -3895,17 +4092,28 @@ def clicker(wait, port):
     turn of its own: the ways of one turn are added up, and a sum knows nothing of the edges."""
     press, (_, ask) = functools.partial(keys.press, "127.0.0.1", port=port), asker(wait, port)
 
-    def click(x, y, button=1):
+    def click(x, y, button=1, does=None):
         press("~" + ";".join(["-120,-120"] * 7))
         ask("guest|", "Ok(")
         way = [f"{min(100, max(0, x - i))},{min(100, max(0, y - i))}" for i in range(0, max(x, y), 100)]
-        press("~" + ";".join(way + [f"0,0,{button}", "0,0", "90,70"]), "@0.5")
+        press("~" + ";".join(way + (does or [f"0,0,{button}", "0,0", "90,70"])), "@0.5")
 
     return click
 
 
 def with_the_mouse(press, click, look, frozen, plays):
-    """A frozen game goes on by a click on its name, and by the menu that the right button opens; a click puts the cursor into the line. In the end the game runs."""
+    """Copies and pastes what the shell has said. A frozen game goes on by a click on its name, and by the menu that the right button opens; a click
+    puts the cursor into the line. In the end the game runs."""
+    press(*typed("clear"), ENTER, "@0.5", *typed("echo eins zwei; echo drei vier"), ENTER, "@1")
+    # Down before "zwei", and with the button held behind "drei" in the line below.
+    click(81, 80, does=["0,0,1", "-8,18,1"])
+    look("copied")
+    press("~0,0;90,70", "@0.2", *typed("echo '"), "~0,0,4;0,0", "@0.2")
+    look("pasted")
+    press(*typed("' > /home/kopie.txt"), ENTER, "@1.5", *typed("echo "))
+    # Twice on "vier".
+    click(90, 98, does=["0,0,1", "0,0", "0,0,1", "0,0", "90,70"])
+    press("=19+e0+e1", *typed(" >> /home/kopie.txt"), ENTER, "@1.5")
     press(*typed("clear"), ENTER, "@0.5", *typed("open"), ENTER, "@1.5", *typed("echo 13 > /home/klick.txt"))
     # On the 3.
     click(106, 101)
@@ -4097,7 +4305,7 @@ def test_shell():
     assert row.startswith(before) and row.endswith(after) and 3 <= len(row) - len(before + after) <= 10, marked
     text = subprocess.run(["mtype", "-i", f"{SHELL_CARD}@@1048576", "::home/neu.sh"], check=True, stdout=subprocess.PIPE, text=True).stdout
     assert text == "if test 1\n  echo Hallo\n  fi", text
-    for name, said in (("vi.txt", "hallo one\ntwo\n"), ("zahlen.txt", "6\n8\n"), ("ende.txt", "3000 6 8\n"), ("danach.txt", "zurueck\n"), ("klick.txt", "123\n"), ("zone.txt", "Central Europe")):
+    for name, said in (("vi.txt", "hallo one\ntwo\n"), ("zahlen.txt", "6\n8\n"), ("ende.txt", "3000 6 8\n"), ("danach.txt", "zurueck\n"), ("klick.txt", "123\n"), ("kopie.txt", "zwei\ndrei\nvier\n"), ("zone.txt", "Central Europe")):
         text = subprocess.run(["mtype", "-i", f"{SHELL_CARD}@@1048576", f"::home/{name}"], check=True, stdout=subprocess.PIPE, text=True).stdout
         # The time stands behind the zone, if the network tells it.
         assert text == said or name == "zone.txt" and text.startswith(said), (name, text)
@@ -4464,7 +4672,7 @@ KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,s
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "menu", "broken_card", "modes", "nas", "net")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote")}
-NEEDS |= {name: {"systems"} for name in ("harddisk", "open", "crashes", "hostile", "switching", "systems", "viewer", "ringlet", "player", "apps", "mcp", "record")}
+NEEDS |= {name: {"systems"} for name in ("harddisk", "open", "crashes", "hostile", "switching", "systems", "pull", "viewer", "ringlet", "player", "apps", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 NEEDS |= {"installs": {"card", "short-trial"}}
 NEEDS |= {name: {"sticks"} for name in ("sticks", "stick_disk", "housed")}
@@ -4529,7 +4737,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_faults, test_sticks, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_ringlet, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_faults, test_sticks, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_ringlet, test_pull, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):

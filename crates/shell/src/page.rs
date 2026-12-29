@@ -212,6 +212,26 @@ impl Page {
         }
     }
 
+    /// Of the clipboard, in place of what is marked. vi takes it only where letters are typed.
+    pub fn paste(&mut self, text: &str) {
+        self.touched();
+        if self.naming.is_some() || self.find.is_some() {
+            text.lines().next().unwrap_or("").chars().for_each(|c| self.type_key(Key::Char(c), false, false, &mut String::new()));
+        } else if self.vi.as_ref().is_some_and(|vi| !vi.types()) {
+            self.note = "i first, then paste".into();
+        } else {
+            self.put(text);
+        }
+    }
+
+    pub fn is_marked(&self) -> bool {
+        !self.marks().is_empty()
+    }
+
+    pub fn marked(&self) -> &str {
+        &self.sheet.text()[self.marks()]
+    }
+
     fn put(&mut self, new: &str) {
         if !self.sheet.replace(self.sheet.marked(), new, self.ends) {
             self.note = format!("a text ends at {}", text::size(MOST as u64));

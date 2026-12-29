@@ -37,6 +37,7 @@ mod pcie;
 mod picture;
 mod play;
 mod post;
+mod pull;
 mod record;
 mod restart;
 mod rng;
