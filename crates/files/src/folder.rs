@@ -427,7 +427,7 @@ fn entries(new: &New, taken: impl Fn(&Short) -> bool, mut item: [u8; ENTRY]) -> 
 }
 
 /// Date and time of day as entries have them. Zeros: unknown.
-fn dos_time(seconds: u64) -> [u16; 2] {
+pub fn dos_time(seconds: u64) -> [u16; 2] {
     let (days, s) = (seconds / 86400, seconds % 86400);
     // Howard Hinnant's civil_from_days.
     let z = days + 719_468;

@@ -217,3 +217,30 @@ fn names() {
     assert_eq!(Slot::Auto(1).file_name(0x0000_0001_0000_00F0), "000000F1.A1");
     assert_eq!(Slot::Own(8).file_name(0x12), "00000012.S8");
 }
+
+/// The date costs nothing: a file gets it with its entry, and the entry is only written when the file is made or gets larger.
+#[test]
+fn a_file_has_the_date_of_its_room() {
+    struct At(u8);
+    impl TimeSource for At {
+        fn get_timestamp(&self) -> Timestamp {
+            Timestamp::from_calendar(2026, 12, self.0, 10, 20, 30).unwrap()
+        }
+    }
+    let date = |card: &Card, name: &str| {
+        let manager = VolumeManager::new(card.clone(), NoTime);
+        let volume = manager.open_volume(VolumeIdx(0)).unwrap();
+        let mut dir = volume.open_root_dir().unwrap();
+        FOLDERS.iter().for_each(|f| dir.change_dir(*f).unwrap());
+        dir.find_directory_entry(name).unwrap().mtime.to_string()
+    };
+    let (dated, plain) = (card(), card());
+    let name = Slot::Auto(0).file_name(5);
+    for (day, blocks, shown) in [(28, 30, 28), (29, 30, 28), (29, 20, 28), (30, 90, 30)] {
+        dated.1.take();
+        plain.1.take();
+        let rooms = (reserve(dated.clone(), At(day), &FOLDERS, &name, blocks).unwrap(), reserve(plain.clone(), NoTime, &FOLDERS, &name, blocks).unwrap());
+        assert_eq!((rooms.0, dated.1.take()), (rooms.1, plain.1.take()));
+        assert_eq!(date(&dated, &name), format!("2026-12-{shown} 10:20:30"));
+    }
+}
