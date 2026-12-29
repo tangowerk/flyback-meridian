@@ -3,7 +3,6 @@
 
 Arguments: names of single tests, e.g. pictures modes. The picture is kept in target/qemu.ppm. QEMU has no HDMI or DPI timing: this proves nothing about the signal.
 """
-import collections
 import contextlib
 import concurrent.futures
 import fcntl
@@ -1091,15 +1090,13 @@ WORLD_CARD = ROOT / "target/test-world-card.img"
 
 def asker(wait, port):
     """Two functions that ask the kernel's world something: whether the answer begins like this, and that it does."""
-    asked = collections.Counter()
-
     def answered(line, want, timeout=20):
-        """Whether the answer begins like this."""
+        """Whether the answer begins like this. Those to the same question from before don't count, whatever was wanted of them."""
+        answer = f"WORLD {line} = {want}"
+        before = wait.log().count(answer)
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.sendto(b"LB-ASK " + line.encode(), ("127.0.0.1", port))
-        done = wait(f"WORLD {line} = {want}", asked[line, want] + 1, timeout)
-        asked[line, want] += done
-        return done
+        return wait(answer, before + 1, timeout)
 
     def ask(line, want):
         # On a busy computer the card alone may take ten times as long as usual.
