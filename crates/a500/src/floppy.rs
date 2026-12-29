@@ -627,7 +627,7 @@ const RINGS: u8 = 2;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::medium::{self, Medium, Ring, TRACK_DATA};
+    use crate::medium::{Medium, Ring, TRACK_DATA};
 
     #[test]
     fn a_written_track_is_kept_whole() {
