@@ -580,8 +580,8 @@ def menu(qmp_path, wait, port):
     press("m")
     assert wait("mode 480p60 after", 3), "the sender's mode doesn't come back"
     assert sender.wait() == 0
-    # Where the sender's picture ends just now, the page takes a moment: digits before that are the shell's.
-    press("m8", "@0.7", "2", "@0.3", "2")
+    # Where the sender's picture ends just now, the page takes a moment: the digits wait for it.
+    press("m8", "2", "2")
     assert wait("luneo-beam 0", 2, timeout=20), "no restart"
 
 
@@ -2680,6 +2680,145 @@ def test_ringlet():
         check_card(RINGLET_CARD)
 
 
+PULL_CARD = ROOT / "target/test-pull-card.img"
+
+
+def pull(qmp_path, wait, port):
+    """Pictures are pulled down at the bar: the game with the mouse, then the shell, then with keys. What is behind them comes by letting go at the
+    bottom, and by a click on it."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    answered, ask = asker(wait, port)
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
+    # Over HDMI nothing is pulled.
+    press("m1", "3o", "bb")
+    assert wait("mode 480i60 after")
+    amber = lambda p: p[0] > 0xF8 and 0xA0 < p[1] < 0xB0 and 0x18 < p[2] < 0x28
+
+    def rules():
+        """Lines of the screen that are as amber as the last ones of a bar from one side to the other, the first of each; and the height."""
+        screenshot(qmp_path, "qemu-pull")
+        _, size, _, data = (ROOT / "target/qemu-pull.ppm").read_bytes().split(b"\n", 3)
+        width, height = map(int, size.split())
+        full = [all(amber(data[(y * width + x) * 3:][:3]) for x in range(1, width, width // 9)) for y in range(height)]
+        return [y for y in range(height) if full[y] and not (y and full[y - 1])], height
+
+    def seen(is_right, what):
+        end = time.monotonic() + 15
+        while not is_right(*(now := rules())):
+            assert time.monotonic() < end, f"{what}: {now}"
+            time.sleep(0.2)
+        return now[0]
+
+    frames = lambda: int(re.findall(r"WORLD guest\| = Ok\(\"Some\(Guest .*?frame: (\d+)", wait.log())[-1])
+    # Far beyond the edge: in a mode of 720x288 a step is only half a line, and over a game the bar wants to be called.
+    corner = lambda: press("~" + ";".join(["120,-120"] * 16), "@0.3")
+
+    def move(down, buttons):
+        """So many lines in steps of a mouse."""
+        steps = [min(100, down - i) if down > 0 else max(-100, down + i) for i in range(0, abs(down), 100)]
+        press("~" + ";".join(f"0,{step},{buttons}" for step in steps), "@0.3")
+
+    def grip():
+        press("~0,6", "@0.1", "~0,0,1", "@0.1")
+
+    # Behind the shell is nothing.
+    seen(lambda at, _: len(at) == 1, "no bar in the shell")
+    corner()
+    grip()
+    move(200, 1)
+    press("~0,0")
+    seen(lambda at, _: len(at) == 1 and at[0] < 60, "the shell was pulled")
+    ask("start|/apps/ringlet", 'Ok("done")')
+    assert wait("game in ")
+    time.sleep(1)
+    seen(lambda at, _: not at, "a bar over the game")
+    corner()
+    grip()
+    move(100, 1)
+    bar, pulled = seen(lambda at, _: len(at) == 2, "nothing was pulled")
+    assert 90 <= pulled - bar <= 100, (bar, pulled)
+    press("~0,0", "@0.5")
+    shutil.copy(ROOT / "target/qemu-pull.ppm", ROOT / "target/qemu-pull-game.ppm")
+    # Let go it stays there, and the game goes on: it gets the keys.
+    ask("guest|", 'Ok("Some')
+    before = frames()
+    press("=28")
+    end = time.monotonic() + 20
+    while not answered("read|/ringlet/game/level", 'Ok("1 \\"1', timeout=1):
+        assert time.monotonic() < end, "the game has no keys"
+    ask("guest|", 'Ok("Some')
+    assert frames() > before and "frozen: false" in wait.log().rsplit("WORLD guest|", 1)[1], "the game stands still"
+    assert seen(lambda at, _: len(at) == 2, "it doesn't stay") == [bar, pulled]
+    # A menu is there for a while. Into the game that stands still meanwhile QEMU mixes nothing.
+    press("m", "@0.5", "m", "@0.5")
+    seen(lambda at, _: at == [bar, pulled], "the picture doesn't come back")
+    # Right to the bottom: the shell is there.
+    corner()
+    move(100, 0)
+    grip()
+    move(300, 1)
+    press("~0,0", "@0.3")
+    assert wait("mode 480i60 after", 2), "the shell doesn't come"
+    ask("guest|", 'Ok("Some')
+    assert "frozen: true" in wait.log().rsplit("WORLD guest|", 1)[1], "the game wasn't frozen"
+    at = seen(lambda at, _: len(at) == 1 and at[0] < 60, "no shell")
+    # Behind the shell is the game, and a click on it brings it back.
+    corner()
+    grip()
+    move(300, 1)
+    press("~0,0", "@0.3")
+    seen(lambda now, _: len(now) == 1 and 290 <= now[0] - at[0] <= 300, "the shell isn't pulled")
+    shutil.copy(ROOT / "target/qemu-pull.ppm", ROOT / "target/qemu-pull-shell.ppm")
+    # A menu at the bar gets the room that it needs, and then the picture is where it was.
+    press("m")
+    seen(lambda now, _: now and now[0] - at[0] < 285, "no room for the menu")
+    shutil.copy(ROOT / "target/qemu-pull.ppm", ROOT / "target/qemu-pull-menu.ppm")
+    press("m")
+    seen(lambda now, _: len(now) == 1 and 290 <= now[0] - at[0] <= 300, "the picture doesn't come back")
+    move(-100, 0)
+    press("~0,0,1", "~0,0", "@0.5")
+    seen(lambda at, _: not at, "the game doesn't come")
+    ask("guest|", 'Ok("Some')
+    assert "frozen: false" in wait.log().rsplit("WORLD guest|", 1)[1], "the game is frozen"
+    # With keys: the last entry but one of the game's menu, some steps down, and one up. Less than half of the bar would be the top again.
+    press("m", "@0.3", "u", "u", "o", "@0.5", "d" * 7, "u", "@0.2", "o", "@0.3")
+    steps = seen(lambda at, _: len(at) == 2, "no arrow pulls")
+    assert 25 <= steps[1] - steps[0] <= 60, steps
+    # Back leaves it where it was, and the shell comes by its key whatever is pulled.
+    press("m", "@0.3", "u", "u", "o", "@0.5", "d", "d", "b", "@0.3")
+    assert seen(lambda at, _: len(at) == 2, "it is gone") == steps
+    press("=44")
+    assert wait("mode 480i60 after", 3), "the shell's key does nothing"
+    seen(lambda now, _: now == at, "the shell is pulled")
+    # Two programs: behind the second one is the first, and behind that then the shell, as the second one was pulled away.
+    ask("start|/apps/weather", 'Ok("done")')
+    assert wait("game in ", 2)
+    time.sleep(1)
+    drawn = lambda who: wait.log().count(f"pull: {who} is behind")
+    first, shell = drawn("Program(1)"), drawn("Shell")
+    for title in ("Ringlet", None):
+        corner()
+        grip()
+        move(700, 1)
+        press("~0,0", "@1.5")
+        if title:
+            ask("guest|", f'Ok("Some(Guest {{ title: \\"{title}')
+            assert (drawn("Program(1)"), drawn("Shell")) == (first + 1, shell), "the wrong one is behind"
+            assert "frozen: false" in wait.log().rsplit("WORLD guest|", 1)[1], "it doesn't go on"
+    assert drawn("Shell") == shell + 1, "the shell isn't behind"
+    seen(lambda now, _: now == at, "the shell doesn't come")
+    quiet(answered)
+
+
+def test_pull():
+    fill_states(PULL_CARD)
+    log = run("pull", "systems", "ready", pull, ("-drive", f"if=sd,format=raw,file={PULL_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log
+    check_card(PULL_CARD)
+
+
 WEATHER_CARD = ROOT / "target/test-weather-card.img"
 
 
@@ -4469,7 +4608,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_faults, test_sticks, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_ringlet, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_faults, test_sticks, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_ringlet, test_pull, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):

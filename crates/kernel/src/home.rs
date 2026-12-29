@@ -7,9 +7,9 @@ use alloc::{sync::Arc, vec::Vec};
 use crate::{card::{Shelf, User}, println, roms::Finder};
 use core::task::Poll;
 use luneo_beam_games::System;
-use luneo_beam_home::{BarSpot, Letters, Part, Picture as Still, Place, Transcript};
+use luneo_beam_home::{Bar, BarSpot, Letters, Part, Picture as Still, Place, Transcript};
 use luneo_beam_proto::{Mode, dither};
-use luneo_beam_term::{Faces, Hit, Screen};
+use luneo_beam_term::{Faces, Hit, Screen, depth};
 
 /// Drawn per turn of the main loop: about this long, asked for every few lines.
 const TURN_US: u64 = 600;
@@ -31,6 +31,8 @@ pub struct Home {
     pub pointer: Option<(i32, i32)>,
     /// What is under it, if a click does something with it.
     pub hover: Option<Place>,
+    /// The picture is pulled down: the bar stays, and the pointer isn't in the page.
+    pub pulled: bool,
     /// Lines drawn since `take_lines`.
     lines: usize,
 }
@@ -41,7 +43,15 @@ impl Home {
     }
 
     fn with(mode: Mode, large: bool, faces: Arc<Faces>) -> Self {
-        Self { screen: Screen::new(mode, large, faces.clone()), faces, mode, large, keys: Default::default(), drawing: None, seq: None, pointer: None, hover: None, lines: 0 }
+        Self { screen: Screen::new(mode, large, faces.clone()), faces, mode, large, keys: Default::default(), drawing: None, seq: None, pointer: None, hover: None, pulled: false, lines: 0 }
+    }
+
+    /// How it looks behind something else in this mode.
+    pub fn still(&self, mode: Mode, t: &Transcript, now: u64) -> Screen {
+        let mut screen = Screen::new(mode, self.large, self.faces.clone());
+        screen.is_still = true;
+        screen.show(t, None, now);
+        screen
     }
 
     pub fn faces(&self) -> &Arc<Faces> {
@@ -62,6 +72,11 @@ impl Home {
     pub fn rows(&self) -> (usize, usize) {
         let g = self.screen.bare();
         (g.below_bar().rows, g.rows)
+    }
+
+    /// Lines that the bar needs with the menu that hangs from it.
+    pub fn depth(&self, bar: &Bar) -> usize {
+        depth(bar, self.screen.bare())
     }
 
     /// What of the bar is there.
@@ -103,7 +118,7 @@ impl Home {
     }
 
     fn start(&mut self, mode: Mode, large: bool) {
-        *self = Self { pointer: self.pointer, hover: self.hover, lines: self.lines, ..Self::with(mode, large, self.faces.clone()) };
+        *self = Self { pointer: self.pointer, hover: self.hover, pulled: self.pulled, lines: self.lines, ..Self::with(mode, large, self.faces.clone()) };
     }
 
     /// Drawn since the last call.
@@ -127,10 +142,10 @@ impl Home {
                 }
                 let Some(page) = display.free_page() else { return false };
                 self.seq = Some(display.count());
-                (self.screen.pointer, self.screen.hover) = (self.pointer, self.hover);
+                (self.screen.pointer, self.screen.hover, self.screen.has_bar) = (self.pointer.filter(|_| !self.pulled), self.hover, self.pulled);
                 self.screen.show(t, live, now);
                 // Without a compositor (QEMU) the menu is drawn into the page: it needs new ones all the time.
-                if !display.has_hardware() && display.overlay().is_some() {
+                if !display.has_hardware() && (display.overlay().is_some() || self.pulled) {
                     self.keys = Default::default();
                 }
                 self.keys[page].resize(height, 0);
