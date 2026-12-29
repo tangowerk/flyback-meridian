@@ -121,8 +121,9 @@ pub(crate) struct Block {
     len: u16,
     /// If its only instruction goes on in the next page: where that is.
     second: u32,
-    /// The next ones in the lists of its parts.
+    /// The next ones in the lists of its parts, and in that of its slot.
     neighbours: [u32; 2],
+    same: u32,
     /// Where it went to the last times: linear address and block; and when that was so.
     links: [(u32, u32); 2],
     epoch: u32,
@@ -462,6 +463,7 @@ impl<B: Bus> Blocks<B> {
                         self.mark_again(begin, end);
                         self.pages[(begin >> 12) as usize] -= 1;
                     }
+                    self.forget(at);
                     self.blocks[at].key = DEAD;
                 }
                 entry = b.neighbours[which];
@@ -492,14 +494,32 @@ impl<B: Bus> Blocks<B> {
     }
 
     fn known(&self, key: u32, single: bool) -> Option<u32> {
-        let slot = Self::slot(key, single);
-        let at = self.hash[slot];
-        let fits = |b: &Block| b.key == key && b.single == single;
-        if self.blocks.get(at as usize).is_some_and(fits) {
-            return Some(at);
+        let mut at = self.hash[Self::slot(key, single)];
+        while let Some(b) = self.blocks.get(at as usize) {
+            if b.key == key && b.single == single {
+                return Some(at);
+            }
+            at = b.same;
         }
-        // Another one has its place: decoded again it is the same.
         None
+    }
+
+    /// Nobody finds this block any more.
+    fn forget(&mut self, at: usize) {
+        let Block { key, single, same, .. } = self.blocks[at];
+        let slot = &mut self.hash[Self::slot(key, single)];
+        if *slot == at as u32 {
+            *slot = same;
+            return;
+        }
+        let mut before = *slot;
+        while let Some(b) = self.blocks.get_mut(before as usize) {
+            if b.same == at as u32 {
+                b.same = same;
+                return;
+            }
+            before = b.same;
+        }
     }
 
     fn slot(key: u32, single: bool) -> usize {
@@ -512,8 +532,8 @@ impl<B: Bus> Blocks<B> {
         if let Some(native) = &mut self.native {
             native.add(&self.ops[block.first as usize]);
         }
-        self.hash[Self::slot(block.key, block.single)] = at;
-        self.blocks.push(block);
+        let first = core::mem::replace(&mut self.hash[Self::slot(block.key, block.single)], at);
+        self.blocks.push(Block { same: first, ..block });
         for (which, place) in [block.key >> 1, block.second].into_iter().enumerate() {
             if place != NONE {
                 let (from, to) = block.bytes(which);
@@ -632,7 +652,7 @@ impl<B: Bus> Cpu<B> {
                 self.forget_writes(place >> 12);
             }
         }
-        self.blocks.add(Block { key, single, first: first as u32, ops: ops as u16, count, whole: count, len: len as u16, second, neighbours: [NONE; 2], links: [(0, NONE); 2], epoch: self.blocks.epoch, changes: 0 })
+        self.blocks.add(Block { key, single, first: first as u32, ops: ops as u16, count, whole: count, len: len as u16, second, neighbours: [NONE; 2], same: NONE, links: [(0, NONE); 2], epoch: self.blocks.epoch, changes: 0 })
     }
 
     /// So near the end of the code segment that a block might go over it: there instructions run one by one, and each is looked at.
