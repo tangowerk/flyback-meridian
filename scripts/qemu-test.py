@@ -1122,6 +1122,46 @@ def sshd(folder):
         server.wait()
 
 
+# Root only in there: accounts of its own over those of this computer, and what else sshd wants to be root's.
+OWN_ACCOUNTS = """for n in passwd shadow group; do mount --bind "$0/$n" /etc/$n || exit; done
+for d in /usr/share/empty.sshd /run/sshd; do [ ! -d $d ] || mount -t tmpfs -o mode=755 none $d || exit; done
+mount -t devpts -o newinstance,ptmxmode=666 none /dev/pts && mount --bind /dev/pts/ptmx /dev/ptmx || exit
+exec "$@\""""
+
+
+@contextlib.contextmanager
+def password_sshd():
+    """Another one, that lets `guest` in with a password: its port and the password. None if a namespace of one's own isn't allowed here. Nothing on this computer changes."""
+    alone = ["unshare", "--user", "--map-root-user", "--map-auto", "--mount", "sh", "-c", OWN_ACCOUNTS]
+    program, password = shutil.which("sshd", path="/usr/sbin:/usr/bin"), random.SystemRandom().randbytes(6).hex()
+    with tempfile.TemporaryDirectory() as folder:
+        at = lambda name: pathlib.Path(folder, name)
+        at("passwd").write_text("root:x:0:0::/:/bin/sh\nsshd:x:22:22::/:/bin/false\nguest:x:0:0::/tmp:/bin/sh\n")
+        at("group").write_text("root:x:0:\nsshd:x:22:\ntty:x:5:\n")
+        at("shadow").write_text("")
+        if not program or not shutil.which("unshare") or subprocess.run([*alone, folder, "true"], stderr=subprocess.DEVNULL).returncode:
+            print("no sshd with accounts of its own here: passwords aren't tested")
+            yield None
+            return
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", at("host")], check=True)
+        secret = subprocess.run(["openssl", "passwd", "-6", "-stdin"], input=password, check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
+        at("shadow").write_text(f"guest:{secret}:20000::::::\n")
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        at("config").write_text(f"ListenAddress 127.0.0.1:{port}\nHostKey {folder}/host\nStrictModes no\nUsePAM no\nPidFile none\nPermitRootLogin yes\nPasswordAuthentication yes\nKbdInteractiveAuthentication no\n")
+        server = subprocess.Popen([*alone, folder, program, "-D", "-e", "-f", at("config")], stderr=open(at("log"), "w"))
+        try:
+            end = time.monotonic() + 5
+            while "listening" not in at("log").read_text():
+                assert time.monotonic() < end and server.poll() is None, at("log").read_text()
+                time.sleep(0.05)
+            yield port, password
+        finally:
+            server.terminate()
+            server.wait()
+
+
 def net_ssh(again, folder, server, qmp_path, wait, port):
     """From the device to this computer. `again`: after a restart it knows the host and has its key."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
@@ -1690,7 +1730,7 @@ CALL_CARD = ROOT / "target/test-call-card.img"
 CALL_FILE = bytes(random.Random(1).randbytes(60_000))
 
 
-def call(folder, server, qmp_path, wait, port):
+def call(folder, server, guest, qmp_path, wait, port):
     """`telnet` and `ssh` as somebody at the keyboard uses them; this computer is the other side."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     press = functools.partial(keys.press, "127.0.0.1", port=port)
@@ -1794,6 +1834,17 @@ def call(folder, server, qmp_path, wait, port):
         while some := there.recv(4096):
             said += some
     assert said == b"".join(b"%d\n" % i for i in range(1, 5001)), (len(said), said[-40:])
+    if not guest:
+        return
+    # With a password, a wrong one first.
+    press(*typed(f"clear; ssh -p {guest[0]} guest@10.0.2.2"), ENTER, "@4", ENTER, "@3", *typed("wrong"), ENTER, "@4")
+    screenshot(qmp_path, "qemu-call-password")
+    press(*typed(guest[1]), ENTER, "@3", *typed(f"echo $USER > {folder}/guest; exit"), ENTER)
+    end = time.monotonic() + 10
+    while not (said := pathlib.Path(folder, "guest")).exists() or not said.read_text():
+        assert time.monotonic() < end, "not in with a password"
+        time.sleep(0.1)
+    assert said.read_text() == "guest\n", said.read_text()
 
 
 def log_of(folder, words, seconds=20):
@@ -1815,8 +1866,8 @@ def test_call():
         subprocess.run(["mmd", "-i", card, "::roms", "::roms/c64"], check=True)
         subprocess.run(["mcopy", "-i", card, f"{folder}/chargen.rom", "::roms/c64/"], check=True)
         there = sshd(folder) if shutil.which("sshd", path="/usr/sbin:/usr/bin") else contextlib.nullcontext()
-        with there as server:
-            log = run("call", "keys", "ready", functools.partial(call, folder, server), ("-drive", f"if=sd,format=raw,file={CALL_CARD}"))
+        with there as server, password_sshd() as guest:
+            log = run("call", "keys", "ready", functools.partial(call, folder, server, guest), ("-drive", f"if=sd,format=raw,file={CALL_CARD}"))
         assert "PANIC" not in log and "EXCEPTION" not in log and "receive:" not in log
         check_card(CALL_CARD)
 
@@ -1860,7 +1911,32 @@ def pairing(me, other, qmp_path, wait, port):
     assert other.run("ls").returncode == 255
 
 
-def elsewhere(me, other, qmp_path, wait, port):
+def onward(me, guest):
+    """From this computer to the device, and from its shell back to this computer."""
+    terminal = ssh_test.Terminal(me)
+    terminal.until(r"^/$")
+    terminal.type(f"ssh -p {guest[0]} guest@10.0.2.2\r")
+    terminal.until("isn't known yet", 20)
+    terminal.type("\r")
+    terminal.until("Password for guest@10.0.2.2", 20)
+    # The answer to a question, not the end of the connection.
+    terminal.type("\x04exit\r")
+    terminal.until("That wasn't right", 20)
+    terminal.type(guest[1] + "\r")
+    # The other shell's; the line with F9 is below what 24 rows can show.
+    terminal.until(r"[#$] ?$", 20)
+    terminal.type("echo $USER $((6 * 7))\r")
+    terminal.until("^guest 42")
+    terminal.type("exit\r")
+    # That was the other shell: this one goes on.
+    terminal.until(r"^/$")
+    terminal.type("clear; echo back\r")
+    terminal.until(r"^back\n/$")
+    terminal.type("exit\r")
+    assert terminal.ends() == 0
+
+
+def elsewhere(me, other, guest, qmp_path, wait, port):
     """After a restart the PC is still known. It works while a game goes on here, and nobody presses a key."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     for pc in (me, other):
@@ -1870,6 +1946,8 @@ def elsewhere(me, other, qmp_path, wait, port):
     assert other.run("ls").returncode == 255
     text = "".join(f"line {i}\n" for i in range(1, 2001))
     assert me.says("mkdir /home; for i in $(seq 2000); do echo line $i; done > /home/long.txt; cat /home/long.txt") == text
+    if guest:
+        onward(me, guest)
     with tempfile.TemporaryDirectory() as folder:
         ssh_test.copy(me, folder, "/home")
         small = f"{folder}/small"
@@ -1908,10 +1986,10 @@ def elsewhere(me, other, qmp_path, wait, port):
 def test_ssh():
     fill_states(SSH_CARD)
     extra = ("-drive", f"if=sd,format=raw,file={SSH_CARD}")
-    with tempfile.TemporaryDirectory() as folder:
+    with tempfile.TemporaryDirectory() as folder, password_sshd() as guest:
         me, other = ssh_test.Pc(folder, "me", 0), ssh_test.Pc(folder, "other", 0)
-        for name, does in (("ssh pair", pairing), ("ssh", elsewhere)):
-            log = run(name, "keys", "ready", functools.partial(does, me, other), extra)
+        for name, does in (("ssh pair", functools.partial(pairing, me, other)), ("ssh", functools.partial(elsewhere, me, other, guest))):
+            log = run(name, "keys", "ready", does, extra)
             assert "PANIC" not in log and "EXCEPTION" not in log, name
             check_card(SSH_CARD)
 
