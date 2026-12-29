@@ -10,10 +10,13 @@ mod commands;
 mod complete;
 mod edit;
 mod expand;
+mod filters;
+mod history;
 mod keys;
 mod page;
 mod parse;
 mod path;
+mod safe;
 mod script;
 mod sheet;
 mod ssh;
@@ -21,6 +24,7 @@ mod streams;
 mod syntax;
 mod text;
 mod tools;
+mod vi;
 mod work;
 
 use alloc::{
@@ -80,6 +84,17 @@ enum Want {
     Set(String, i32),
 }
 
+/// The lines from before on the card.
+enum Past {
+    Unread,
+    Reading(Flow<Option<Vec<String>>>),
+    /// Known, and new ones are written.
+    Known,
+    Writing(Flow<Res<()>>),
+    /// It didn't work: nobody tries again.
+    Lost,
+}
+
 const MOST_WAITING: usize = 8;
 /// How a line went that somebody ended, as elsewhere with Ctrl+C.
 const STOPPED: i32 = 130;
@@ -108,6 +123,9 @@ pub struct Shell {
     job: Option<Job>,
     /// Takes away what a stopped command left.
     tidy: Option<Flow<()>>,
+    past: Past,
+    /// Lines that the card doesn't have yet.
+    unwritten: String,
     waiting: VecDeque<Waiting>,
     wants: Vec<Want>,
     listing: Option<Listing>,
@@ -149,6 +167,8 @@ impl Shell {
             state: Rc::default(),
             job: None,
             tidy: None,
+            past: Past::Unread,
+            unwritten: String::new(),
             waiting: VecDeque::new(),
             wants: Vec::new(),
             listing: None,
@@ -319,8 +339,19 @@ impl Shell {
             return self.click(place);
         }
         self.touched();
+        let now = self.port.borrow().now;
         if let Some(page) = &mut self.port.borrow_mut().page {
-            page.click(row, column);
+            page.click(row, column, self.keyboard.is_shift(), now);
+        }
+    }
+
+    /// The mouse moved there with its button still held, after a click into the text.
+    pub fn drag_text(&mut self, place: Place, row: usize, column: usize) {
+        if !self.is_writing() || self.answers.is_question() || self.answers.transcript.focus != Some(place) {
+            return;
+        }
+        if let Some(page) = &mut self.port.borrow_mut().page {
+            page.drag(row, column);
         }
     }
 
@@ -419,9 +450,36 @@ impl Shell {
         if self.job.is_none() && self.tidy.is_none() && let Some(next) = self.waiting.pop_front() {
             self.start(next);
         }
+        self.keep(context);
         self.look(context);
         self.answers.refresh(world);
         self.answers.bound(self.job.as_ref().map(|j| j.id));
+    }
+
+    /// Fetches the lines from before, and writes new ones when nothing else is to be done.
+    fn keep(&mut self, context: &mut Context) {
+        let ctx = || Ctx { port: self.port.clone(), ..Ctx::default() };
+        match &mut self.past {
+            Past::Unread => self.past = Past::Reading(Box::pin(history::load(ctx()))),
+            Past::Reading(flow) => {
+                let Poll::Ready(lines) = flow.as_mut().poll(context) else { return };
+                self.past = if lines.is_some() { Past::Known } else { Past::Lost };
+                self.editor.recall(lines.unwrap_or_default());
+                self.sync();
+            }
+            Past::Known if !self.unwritten.is_empty() && self.job.is_none() && self.tidy.is_none() && self.waiting.is_empty() => {
+                let mut all: Vec<&str> = self.editor.history().collect();
+                all.reverse();
+                let (new, all) = (core::mem::take(&mut self.unwritten), all.join("\n") + "\n");
+                self.past = Past::Writing(Box::pin(history::add(ctx(), new, all)));
+            }
+            Past::Writing(flow) => {
+                let Poll::Ready(done) = flow.as_mut().poll(context) else { return };
+                self.past = if done.is_ok() { Past::Known } else { Past::Lost };
+            }
+            Past::Known => (),
+            Past::Lost => self.unwritten.clear(),
+        }
     }
 
     fn greet(&mut self, world: &mut dyn World) {
@@ -501,7 +559,7 @@ impl Shell {
         if let Some(page) = &mut self.port.borrow_mut().page
             && let Some(sight) = page.look(self.columns, self.rows)
         {
-            self.answers.page(id, sight, &page.path);
+            self.answers.page(id, sight, &page.path, page.is_vi());
         }
     }
 
@@ -532,6 +590,7 @@ impl Shell {
         (port.code, port.line, port.shown) = (None, None, 0);
         (port.enough, port.reading, port.leaving, port.open) = (false, false, false, false);
         port.page = None;
+        port.scripts.clear();
         if core::mem::take(&mut port.pairing) {
             self.wants.push(Want::Shut);
         }
@@ -539,11 +598,14 @@ impl Shell {
             port.receiving = None;
             self.wants.push(Want::Deaf);
         }
-        if let Some(path) = port.unfinished.take() {
+        let unfinished = core::mem::take(&mut port.unfinished);
+        if !unfinished.is_empty() {
             let ctx = Ctx { port: self.port.clone(), ..Ctx::default() };
             self.tidy = Some(Box::pin(async move {
                 // Nobody is there any more to hear that it failed.
-                let _ = ctx.remove(&path).await;
+                for path in unfinished {
+                    let _ = ctx.remove(&path).await;
+                }
             }));
         }
     }
@@ -559,9 +621,14 @@ impl Shell {
         self.waiting.clear();
         if let Some(job) = self.job.take() {
             self.answers.add_line(job.id, text::line(Ink::Dim, "stopped"));
-            self.answers.finish(job.id, false, false);
-            self.answers.set_focus(None);
+            let last = script::stopped(&self.port);
             self.clean_up();
+            match last {
+                // Stopped once more, that ends, too.
+                Some(flow) => self.job = Some(Job { id: job.id, flow, lead: false, elsewhere: false }),
+                None => self.answers.finish(job.id, false, false),
+            }
+            self.answers.set_focus(None);
             self.listing = None;
         }
     }
@@ -573,6 +640,9 @@ impl Shell {
         let line = String::from(line.trim());
         if line.is_empty() || self.waiting.len() >= MOST_WAITING {
             return;
+        }
+        if self.editor.history().next() != Some(&*line) {
+            self.unwritten += &format!("{line}\n");
         }
         self.editor.remember(&line);
         self.editor.show("");
@@ -772,6 +842,13 @@ impl Shell {
             Button::Right => Key::Right { word: false },
             Button::PageUp => Key::PageUp,
             Button::PageDown => Key::PageDown,
+            Button::Back if !self.answers.is_question() && self.port.borrow().page.as_ref().is_some_and(page::Page::is_vi) => {
+                // Escape is no way out there.
+                if let Some(page) = &mut self.port.borrow_mut().page {
+                    page.leave();
+                }
+                return;
+            }
             Button::Back => Key::Escape,
             Button::Ok if self.answers.is_question() => Key::Enter,
             // No new line by a remote.
@@ -863,7 +940,7 @@ impl Shell {
                 self.wants.push(Want::Go);
                 return;
             }
-            Some(Means::Page(path)) => Some(Target::Line(format!("edit {}", parse::quote(&path::typed(&self.folder, path), false)))),
+            Some(Means::Page(path, vi)) => Some(Target::Line(format!("{} {}", if *vi { "vi" } else { "edit" }, parse::quote(&path::typed(&self.folder, path), false)))),
             Some(Means::Guest { path: Some(path), .. }) => Some(Target::Path(path.clone(), Kind::Game)),
             _ => None,
         };

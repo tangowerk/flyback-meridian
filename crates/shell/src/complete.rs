@@ -78,7 +78,7 @@ impl Spot {
             "run" => matches!(e.kind, Kind::Folder | Kind::Game | Kind::State) || is_script(&e.name),
             _ => true,
         };
-        let fitting = entries.iter().filter(fits).filter(|e| path::behind(&e.name, start).is_some());
+        let fitting = entries.iter().filter(fits).filter(|e| path::behind(&e.name, start).is_some() && (start.starts_with('.') || !path::is_hidden(&e.name)));
         all.extend(fitting.map(|e| {
             let open = e.kind == Kind::Folder;
             Candidate { text: format!("{dir}{}{}", e.name, if open { "/" } else { "" }), open }
@@ -154,7 +154,7 @@ mod tests {
         assert_eq!(all("for f in *; do pw"), ["for f in *; do pwd "]);
         assert_eq!(all("x=$(pw"), ["x=$(pwd "]);
         assert_eq!(all("mirr"), ["mirror.txt "]);
-        assert_eq!(all("h"), ["he", "hex ", "head ", "help "]);
+        assert_eq!(all("he"), ["hex ", "head ", "help "]);
     }
 
     #[test]

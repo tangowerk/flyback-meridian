@@ -37,10 +37,11 @@ fn folders() {
     assert_eq!(d.run("ls *.x"), "*.x: nothing fits");
     assert_eq!(d.run("ls list.txt"), "list.txt (27)");
     assert!(d.run("ls -l").contains("list.txt  27  2026-12-27 22:00"));
-    assert_eq!(d.run("ls -x"), "ls: there is no -x. Use: ls [-l] [folder ...]");
+    assert_eq!(d.run("ls -x"), "ls: there is no -x. Use: ls [-l] [-a] [folder ...]");
     assert_eq!(d.run("mkdir \"Neue Töne\""), "");
     assert!(d.world.has("/games/Neue Töne"));
     assert_eq!(d.run("mkdir c64"), "/games/c64: exists already");
+    d.world.room = 1 << 30;
     assert_eq!(d.run("df"), "1.0G free of 30G");
 }
 
@@ -154,6 +155,64 @@ fn faults_of_the_card() {
     d.world.broken = Some("/home/big".into());
     d.run("mv big /c64/disk");
     assert!(d.world.has("/home/big"));
+}
+
+/// Whenever the power goes, the old file or the new one is there as a whole.
+#[test]
+fn never_half_a_file() {
+    let (old, new) = ("old\n".repeat(20_000), "new!\n".repeat(20_000));
+    for line in ["cp -f new file", "cat new > file", "cat new | head 99999 > FILE", "mv -f new file", "{ cat new; } > file"] {
+        let mut d = Desk::new(Fake::new(), "/home", 80);
+        d.world.put("/home/file", Kind::File, old.as_bytes());
+        d.world.put("/home/new", Kind::File, new.as_bytes());
+        // Left from the last time the power went.
+        d.world.put("/home/file.new~", Kind::File, b"half");
+        let wanted = d.world.data("/home/new");
+        d.shell.text(line);
+        d.shell.text("\n");
+        d.turn();
+        while d.shell.is_busy() {
+            d.turn();
+            let now = d.world.data("/home/file");
+            assert!(now == old || now == wanted, "{line}: {} bytes", now.len());
+        }
+        assert!(d.world.data("/home/file") == wanted, "{line}: {}", d.last());
+        assert!(line.starts_with("mv") || !d.world.has("/home/file.new~"), "{line}");
+    }
+}
+
+#[test]
+fn many_last_lines() {
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    assert_eq!(d.run("seq 5000 | tail 1000 | wc -l"), "1000");
+    assert_eq!(d.run("seq 5000 | tail 1000 | tail 1"), "5000");
+}
+
+#[test]
+fn a_fault_keeps_the_old_one() {
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    let old = d.world.data("/home/notes.txt");
+    d.world.put("/home/big", Kind::File, &[b'x'; 100_000]);
+    d.world.room = 50_000;
+    assert_eq!(d.run("cp -f big notes.txt"), "~/notes.txt: the card is full");
+    d.world.room = 50_000;
+    assert_eq!(d.run("cat big > notes.txt"), "~/notes.txt: the card is full");
+    d.world.room = 1 << 30;
+    d.run("cat big nothing > notes.txt");
+    d.shell.text("cat big big big > notes.txt\n");
+    (0..30).for_each(|_| d.turn());
+    d.shell.key(0xE0, true);
+    d.shell.key(6, true);
+    d.shell.key(6, false);
+    d.shell.key(0xE0, false);
+    d.settle();
+    assert_eq!(d.world.data("/home/notes.txt"), old);
+    assert!(!d.world.has("/home/notes.txt.new~"));
+    // A file inside a file, both in the same line; a fault in there leaves the outer one alone.
+    d.run("{ cat big; echo in > notes.txt; cat nothing; echo out; } > notes.txt 2>&1");
+    let now = d.world.data("/home/notes.txt");
+    assert!(now.len() > 100_000 && now.ends_with("~/nothing: not found\nout\n"), "{}", &now[now.len() - 60..]);
+    assert!(!d.world.nodes.keys().any(|p| p.ends_with('~')));
 }
 
 #[test]
@@ -290,10 +349,134 @@ fn entries_stay_entries() {
 }
 
 #[test]
+fn through_all_folders() {
+    let mut d = Desk::new(Fake::new(), "/games", 80);
+    assert_eq!(d.run("find -name *.txt"), "list.txt (27)");
+    assert_eq!(d.run("find ~ -type d"), "~, ~/saves");
+    assert_eq!(d.run("find . -maxdepth 1 -type f"), "./list.txt (27)");
+    assert_eq!(d.run("echo $(find /games/c64 -name 'g*')"), "/games/c64/Galaga.d64 /games/c64/Giana Sisters.d64");
+    assert_eq!(d.run("find / -name '*.crt' | wc -l"), "1");
+    // They are still the files themselves, wherever they are.
+    d.run("find / -name \"*.d64\" | grep Gal | cp ~");
+    assert!(d.world.has("/home/galaga.d64"));
+    d.run("find -name hess* | run");
+    assert_eq!(d.world.guest.as_ref().unwrap().title, "Hessian");
+    d.world.freeze();
+    d.settle();
+    assert_eq!(d.run("find none"), "/games/none: not found");
+    assert!(d.run("find -size 3").starts_with("find: there is no -size. Use: find"));
+    assert!(d.run("find -name").starts_with("find: -name what?"));
+
+    let mut d = Desk::new(Fake::new(), "/games", 80);
+    d.world.put("/games/c64/deep", Kind::Folder, b"");
+    d.world.put("/games/c64/deep/x", Kind::File, &[0; 5000]);
+    assert_eq!(d.run("du"), "  4.8k  ./c64/deep\n   14k  ./c64\n     0  ./My Songs\n   14k  .");
+    assert_eq!(d.run("du -sk c64 list.txt | sort -n"), "     1  list.txt\n    15  c64");
+}
+
+#[test]
+fn parts_of_lines() {
+    for (line, said) in [
+        ("printf 'a:b:c\\nd\\n1:2\\n' | cut -d: -f2-", "b:c\nd\n2"),
+        ("printf 'a:b:c\\nd\\n1:2\\n' | cut -d : -f 1,3 -s", "a:c\n1"),
+        ("echo Grüße | cut -c 3-4,1", "Güß"),
+        ("cut -c1-3 notes.txt | head 2", "one\ntwo"),
+        ("echo a | cut", "cut: which parts? Use: cut -f 1,3-5 [-d :] | -c 1-9 [file ...]"),
+        ("echo a | cut -c 0", "cut: 0 isn't like 1,3-5"),
+        ("printf 'a\\na\\nb\\na\\n' | uniq", "a\nb\na"),
+        ("printf 'a\\na\\nb\\nA\\n' | sort | uniq -ci", "   3 a\n   1 b"),
+        ("printf 'a\\na\\nb\\n' | uniq -d; printf 'a\\na\\nb\\n' | uniq -u", "a\nb"),
+        ("echo Grüße aus Köln | tr a-zäöü A-ZÄÖÜ", "GRÜßE AUS KÖLN"),
+        ("echo Über | tr [:upper:] [:lower:]", "über"),
+        ("cat notes.txt | tr '\\n' ' '", "one two words three four fünf"),
+        ("echo a1b22 | tr -cd 0-9", "122"),
+        ("echo aabbcc | tr -s ab; echo 'a   b' | tr -s ' '; echo hello | tr -s a-y b-z", "abcc\na b\nifmp"),
+        ("echo a-b | tr - _", "a_b"),
+        ("echo a | tr", "tr: which letters? Use: tr [-c] [-d] [-s] letters [letters]"),
+        ("cat notes.txt | { read a; tr a-z A-Z; } | head 1", "TWO WORDS"),
+    ] {
+        assert_eq!(desk_at_home().run(line), said, "{line}");
+    }
+}
+
+fn desk_at_home() -> Desk {
+    Desk::new(Fake::new(), "/home", 80)
+}
+
+#[test]
+fn into_files_on_the_way() {
+    let mut d = desk_at_home();
+    let old = d.world.data("/home/notes.txt");
+    assert_eq!(d.run("ls /games/c64 | grep gal | tee a notes.txt"), "[Galaga.d64 (1.9k)]");
+    assert_eq!((d.world.data("/home/a"), d.world.data("/home/notes.txt")), ("Galaga.d64\n".into(), "Galaga.d64\n".into()));
+    assert_eq!(d.run("printf x | tee -a a | wc -c; cat a"), "1\nGalaga.d64\nx");
+    d.world.put("/home/notes.txt", Kind::File, old.as_bytes());
+    assert_eq!(d.run("cat notes.txt | tee new notes.txt"), "~/notes.txt: is being read by the same line");
+    assert_eq!(d.run("echo a | tee new NEW"), "~/NEW: is named twice");
+    assert!(!d.world.has("/home/new"));
+    d.world.broken = Some("/home/a".into());
+    assert_eq!(d.run("cat a | tee notes.txt"), "~/a: the card can't be read");
+    assert_eq!(d.run("echo a | tee"), "a");
+    assert_eq!(d.world.data("/home/notes.txt"), old);
+    assert!(!d.world.nodes.keys().any(|p| p.ends_with('~')));
+}
+
+#[test]
+fn hidden_files() {
+    let mut d = desk_at_home();
+    d.run("echo x > .hidden");
+    assert!(!d.run("ls").contains("hidden") && !d.run("ls *").contains("hidden") && !d.run("echo *").contains("hidden"));
+    assert!(d.run("ls -a").contains(".hidden") && d.run("ls .h*").contains(".hidden"));
+    assert_eq!(d.run("cat .hidden"), "x");
+}
+
+#[test]
+fn lines_from_before() {
+    let mut w = Fake::new();
+    let mut d = Desk::new(w, "/home", 80);
+    d.run("echo one");
+    d.run("echo two");
+    d.run("echo two");
+    assert_eq!(d.world.data("/home/.history"), "echo one\necho two\n");
+    assert_eq!(d.run("history"), "echo one\necho two");
+    // Switched on again, and quicker than the card.
+    w = d.world;
+    w.slow = 40;
+    let mut d = Desk { shell: luneo_beam_shell::Shell::new(luneo_beam_shell::Layout::German, "/home"), world: w, columns: 80, now: 0 };
+    d.shell.text("echo three\n");
+    d.settle();
+    for line in ["echo three", "history", "echo two", "echo one", "echo one"] {
+        d.press(0x52);
+        assert_eq!(d.shell.transcript().typing, line);
+    }
+    assert_eq!(d.world.data("/home/.history"), "echo one\necho two\nhistory\necho three\n");
+    // Large ones become small again; long ones are read from their end.
+    let large: String = (0..20_000).map(|i| format!("echo {i}\n")).collect();
+    d.world.put("/home/.history", Kind::File, large.as_bytes());
+    d.world.slow = 3;
+    let mut d = Desk::new(d.world, "/home", 80);
+    d.run("pwd");
+    let now = d.world.data("/home/.history");
+    assert!(now.len() < 5000 && now.ends_with("echo 19999\npwd\n"), "{} {now}", now.len());
+    // Without a card, and without a home.
+    let mut w = Fake::empty();
+    let mut d = Desk::new(w, "/", 80);
+    d.run("pwd");
+    assert_eq!(d.world.data("/home/.history"), "pwd\n");
+    w = Fake::new();
+    w.room = 0;
+    let mut d = Desk::new(w, "/", 80);
+    for _ in 0..3 {
+        assert_eq!(d.run("pwd"), "/");
+    }
+    assert!(!d.shell.is_busy());
+}
+
+#[test]
 fn the_rest() {
     let mut d = desk();
     assert_eq!(d.run("date"), "2026-12-28 00:00 UTC");
-    for command in ["ls", "cd", "pwd", "cat", "hex", "head", "tail", "from", "grep", "sort", "wc", "echo", "cp", "mv", "rm", "mkdir", "df", "run", "go", "stop", "set", "date", "clear", "help"] {
+    for command in ["ls", "cd", "pwd", "cat", "hex", "head", "tail", "from", "grep", "sort", "wc", "echo", "cp", "mv", "rm", "mkdir", "df", "run", "go", "stop", "set", "date", "clear", "help", "find", "du", "uniq", "cut", "tr", "tee", "history"] {
         assert!(d.run("help").contains(&format!("\n{command} ")) || command == "ls", "{command}");
         assert!(d.run(&format!("help {command}")).starts_with(command));
     }

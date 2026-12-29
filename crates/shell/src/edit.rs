@@ -98,6 +98,14 @@ impl Editor {
         self.older = None;
     }
 
+    /// Lines from an earlier time, oldest first.
+    pub fn recall(&mut self, lines: Vec<String>) {
+        let newer = core::mem::take(&mut self.history);
+        for line in lines.into_iter().chain(newer) {
+            self.remember(&line);
+        }
+    }
+
     /// Newest first.
     pub fn history(&self) -> impl Iterator<Item = &str> {
         self.history.iter().rev().map(String::as_str)

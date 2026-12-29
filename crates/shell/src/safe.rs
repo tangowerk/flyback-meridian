@@ -1,0 +1,78 @@
+//! Writes files so that an old one stays until the new one is whole: whenever the power goes or somebody stops it, one of them is there.
+
+use crate::{path, work::Ctx};
+use alloc::{format, string::String, vec::Vec};
+use luneo_beam_home::Fault;
+
+pub struct Writer {
+    ctx: Ctx,
+    /// Where it is to be in the end.
+    to: String,
+    /// Where it is written: beside an old one, or there at once.
+    path: String,
+    at: u64,
+    begun: bool,
+}
+
+impl Writer {
+    /// `over`: there is a file already, and it makes way.
+    pub async fn on(ctx: &Ctx, to: &str, over: bool) -> Self {
+        let p = String::from(to);
+        // A guest's disk takes a file in one piece, or leaves it as it was.
+        let guests = ctx.now(move |w| w.guest().is_some_and(|g| path::inside(&p, &g.folder).is_some())).await;
+        let path = if over && !guests { beside(ctx, to) } else { to.into() };
+        if !(over && guests) {
+            ctx.port.borrow_mut().unfinished.push(path.clone());
+        }
+        Self { ctx: ctx.clone(), to: to.into(), path, at: 0, begun: false }
+    }
+
+    pub async fn write(&mut self, data: Vec<u8>) -> Result<(), Fault> {
+        let (p, at, len) = (self.path.clone(), self.at, data.len() as u64);
+        self.begun = true;
+        self.ctx.world(move |w| w.write(&p, at, &data)).await?;
+        self.at += len;
+        Ok(())
+    }
+
+    /// All of it is written.
+    pub async fn finish(&mut self) -> Result<(), Fault> {
+        if !self.begun {
+            self.write(Vec::new()).await?;
+        }
+        if self.path != self.to {
+            let (from, to) = (self.path.clone(), self.to.clone());
+            self.ctx.world(move |w| w.replace(&from, &to)).await?;
+        }
+        self.forget();
+        Ok(())
+    }
+
+    /// Takes away what there is of it.
+    pub async fn give_up(&mut self) {
+        if self.forget() && self.begun {
+            let _ = self.ctx.remove(&self.path).await;
+        }
+    }
+
+    fn forget(&self) -> bool {
+        let all = &mut self.ctx.port.borrow_mut().unfinished;
+        let n = all.len();
+        all.retain(|p| *p != self.path);
+        all.len() < n
+    }
+}
+
+/// The name for the new one. Nobody else gives such names: what has it was left when the power went, and is written over.
+fn beside(ctx: &Ctx, to: &str) -> String {
+    let stem: String = path::name(to).chars().take(100).collect();
+    let mut new = path::join(path::parent(to), &format!("{stem}.new~"));
+    // The same line may write the same file twice.
+    let all = &ctx.port.borrow().unfinished;
+    let mut n = 1;
+    while all.contains(&new) {
+        n += 1;
+        new = path::join(path::parent(to), &format!("{stem}.new{n}~"));
+    }
+    new
+}
