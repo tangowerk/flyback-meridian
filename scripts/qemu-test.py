@@ -1745,7 +1745,8 @@ def systems(again, qmp_path, wait, port):
     assert wait("S1: ", 2), "not saved"
     ask("freeze|", 'Ok("done")')
     ask("insert|0", 'Ok("done")')
-    ask("read|/probe/video/red", 'Ok("2 \\"16')
+    # As soon as core 1 has nothing else to do: a state may just be made there.
+    until_said("read|/probe/video/red", 'Ok("2 \\"16')
     ask("insert|2", "Err(NotFound)")
     # The other drive, and none in the first one.
     ask("insert|1|1", 'Ok("done")')
