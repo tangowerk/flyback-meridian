@@ -48,6 +48,8 @@ struct Run {
     count: u32,
     data: Buffer,
     used: u64,
+    /// Nobody has wanted any of it yet.
+    fresh: bool,
 }
 
 impl Run {
@@ -232,7 +234,7 @@ impl Disk {
             s.waits = true;
             return Ok(false);
         };
-        run.used = clock;
+        (run.used, run.fresh) = (clock, false);
         // Whoever has read a small piece to its end goes on, and from then on in large ones: one of them is always on its way, and one more is
         // there already, so that the device needn't wait while somebody copies what came.
         let is_large = run.count > SMALL;
@@ -412,7 +414,11 @@ impl Disk {
                 i += 1;
             }
         }
-        s.runs.push(Run { at, count, data, used });
+        s.runs.push(Run { at, count, data, used, fresh: true });
+        // The device goes on at once while somebody reads: see `is_there`.
+        if count > SMALL && s.ahead.is_none() && end < self.about.blocks && s.runs.iter().filter(|r| r.fresh).count() < AHEAD && !s.runs.iter().any(|r| r.get(end).is_some()) {
+            s.ahead = Some((end, (count * 4).min(self.large)));
+        }
         while s.runs.iter().map(|r| r.data.len() * PAGE).sum::<usize>() > KEPT {
             let Some(oldest) = (0..s.runs.len()).min_by_key(|i| s.runs[*i].used) else { break };
             let old = s.runs.swap_remove(oldest);
