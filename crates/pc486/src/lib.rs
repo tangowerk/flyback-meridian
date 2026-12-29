@@ -88,6 +88,8 @@ pub struct Cpu<B: Bus> {
     /// Instructions so far. The only clock.
     pub count: u64,
     until: u64,
+    /// Blocks go on to the next one by themselves.
+    follows: bool,
     /// The line of the interrupt controller.
     pub intr: bool,
     /// No interrupt before the next instruction is done: after STI and a load of SS.
@@ -151,6 +153,7 @@ impl<B: Bus> Cpu<B> {
             tlb: [Entry::NONE; memory::ENTRIES],
             count: 0,
             until: 0,
+            follows: false,
             intr: false,
             shadow: false,
             halted: false,
@@ -271,7 +274,7 @@ impl<B: Bus> Cpu<B> {
     /// that is kept as well: so both do the same from now on.
     pub fn keep_state(&mut self, k: &mut Keeper) {
         let Self {
-            seg, r, eip, flags, stack, user, cpl, mem: _, count, until, intr, shadow, halted, shut_down, away, fault, back, switched, quiet, cr0, cr2, cr3, dr, tr, gdt, idt, ldt, task,
+            seg, r, eip, flags, stack, user, cpl, mem: _, count, until, follows: _, intr, shadow, halted, shut_down, away, fault, back, switched, quiet, cr0, cr2, cr3, dr, tr, gdt, idt, ldt, task,
             task_is_wide, a20, fpu, fpu_error, blocks: _, tlb: _, watching: _, touched: _, patience: _, bus: _,
         } = self;
         k.refuse_if(fault.is_some());
@@ -292,10 +295,11 @@ impl<B: Bus> Cpu<B> {
 
     /// From block to block, until something has to be looked at.
     fn go<const ONE: bool>(&mut self) {
-        let single = self.shadow || self.flags.trap();
+        let single = self.shadow || self.flags.trap() || self.near_end();
         self.shadow = false;
         let trap = self.flags.trap();
-        let Some(mut at) = self.find(single) else { return self.trouble() };
+        let Some(mut at) = self.find(single) else { return self.no_code() };
+        self.follows = !(ONE || single || self.intr);
         loop {
             if self.run_block(at).is_none() {
                 if self.fault.is_some() {
@@ -313,9 +317,10 @@ impl<B: Bus> Cpu<B> {
                 }
                 return;
             }
-            if ONE || self.count >= self.until || self.intr {
+            if ONE || self.count >= self.until || self.intr || self.near_end() {
                 return;
             }
+            at = self.current_block();
             let linear = self.seg[CS].base.wrapping_add(self.eip);
             at = match self.blocks.linked(at, linear) {
                 Some(next) => next,
@@ -324,7 +329,7 @@ impl<B: Bus> Cpu<B> {
                         self.blocks.link(at, linear, next);
                         next
                     }
-                    None => return self.trouble(),
+                    None => return self.no_code(),
                 },
             };
         }
@@ -344,6 +349,13 @@ impl<B: Bus> Cpu<B> {
         if let Some(fault) = self.fault.take() {
             self.raise(fault);
         }
+    }
+
+    /// There is no instruction to run. That takes time as well: else a handler without code would hold the clock forever.
+    #[cold]
+    fn no_code(&mut self) {
+        self.count += 1;
+        self.trouble();
     }
 
     fn raise(&mut self, fault: Fault) {

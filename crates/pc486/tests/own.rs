@@ -11,7 +11,7 @@ struct Board {
 
 impl Bus for Board {
     fn map(&self, page: u32) -> Map {
-        if page < 0x100 { Map::Ram(page << 12) } else { Map::Bus }
+        if page < 0x20 { Map::Ram(page << 12) } else { Map::Bus }
     }
     fn read(&mut self, _: &mut [u8], _: u32, _: u8, _: &mut u64) -> u32 {
         !0
@@ -32,7 +32,7 @@ impl Bus for Board {
 
 /// In real mode at 0:1000, the stack below it. Interrupt n goes to 0:2000 + 16 n.
 fn machine(code: &[u8]) -> Cpu<Board> {
-    let mut cpu = Cpu::new(Board::default(), luneo_beam_pc486::memory(1 << 20));
+    let mut cpu = Cpu::new(Board::default(), luneo_beam_pc486::memory(0x20 << 12));
     for n in 0..64 {
         cpu.mem[4 * n..][..2].copy_from_slice(&(0x2000 + 16 * n as u16).to_le_bytes());
     }
@@ -163,17 +163,24 @@ impl Random {
 }
 
 /// Programs that write into their own loops, copy, wait and are interrupted: the same whether the processor remembers everything or nothing.
+/// `ROUNDS=20000` for a long run.
 #[test]
 fn what_is_remembered_changes_nothing() {
+    let rounds = std::env::var("ROUNDS").map_or(600, |r| r.parse().unwrap());
+    let looked: usize = std::thread::scope(|s| (0..4).map(|n| s.spawn(move || compare((n..rounds).step_by(4)))).collect::<Vec<_>>().into_iter().map(|t| t.join().unwrap()).sum());
+    assert!(looked > rounds as usize * 20, "{looked}");
+}
+
+fn compare(rounds: impl Iterator<Item = u64>) -> usize {
     let mut looked = 0;
-    for round in 0..400 {
+    for round in rounds {
         let mut r = Random(round);
         // A loop out of these; what they write to is in the loop itself, mostly numbers or the beginning of an instruction.
         let mut code = vec![0xFC, 0xB9, 0x40, 0x00];
         for _ in 0..12 + r.below(20) {
             let place = 0x1004 + r.below(120) as u16;
             let [low, high] = place.to_le_bytes();
-            let value = [0x90, 0xC3, 0x40, 0x8A, 0xB8, 0x05, 0xEB, 0x00, 0x43][r.below(9)];
+            let value = [0x90, 0xC3, 0x40, 0x8A, 0xB8, 0x05, 0xEB, 0x00, 0x43, 0xE9, 0xE8][r.below(11)];
             code.extend(match r.below(12) {
                 // MOV [place],value; the same with AL; ADD AX,n; MOV BX,n; INC BYTE [place + 2].
                 0 | 1 => vec![0xC6, 0x06, low, high, value],
@@ -215,7 +222,7 @@ fn what_is_remembered_changes_nothing() {
             looked += 1;
         }
     }
-    assert!(looked > 10_000, "{looked}");
+    looked
 }
 
 /// Waiting takes the time it takes, and ends when something has changed.
@@ -226,9 +233,20 @@ fn waiting_is_only_counted() {
     let mut cpu = machine(&code);
     cpu.run(1_000_000_000_000);
     // Six instructions a round.
-    assert!(!cpu.halted && cpu.count >= 1_000_000_000_000 && cpu.count < 1_000_000_000_006 && cpu.count % 6 == 0, "{}", cpu.count);
+    assert!(!cpu.halted && cpu.count >= 1_000_000_000_000 && cpu.count < 1_000_000_000_006 && cpu.count.is_multiple_of(6), "{}", cpu.count);
     cpu.mem[0x6000] = 1;
     cpu.changed(0x6000, 1);
     cpu.run(cpu.count + 100);
     assert!(cpu.halted);
+}
+
+/// An exception whose handler has no code either: time goes on all the same.
+#[test]
+fn exceptions_without_end_take_time() {
+    // JMP FFFFh, where an instruction of two bytes goes over the segment's end; the handler of that exception is there again.
+    let mut cpu = machine(&[0xE9, 0xFC, 0xEF]);
+    cpu.mem[0xFFFF] = 0;
+    cpu.mem[13 * 4..][..4].copy_from_slice(&[0xFF, 0xFF, 0, 0]);
+    cpu.run(5000);
+    assert!(cpu.count >= 5000 && cpu.count < 5100, "{}", cpu.count);
 }

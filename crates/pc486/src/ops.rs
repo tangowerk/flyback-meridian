@@ -183,9 +183,23 @@ macro_rules! quick {
         }
     )*};
     (@goes_on $c:ident, $o:ident) => { $o.next($c) };
-    (@ends $c:ident, $o:ident) => { Some(()) };
+    (@ends $c:ident, $o:ident) => { $c.follow() };
 }
 
+/// The same, and mostly it is known what follows.
+macro_rules! follows {
+    ($($(#[$a:meta])* fn $name:ident[$($g:ident: $t:ty),*]($c:ident, $o:ident) $body:block)*) => {$(
+        $(#[$a])*
+        pub(crate) fn $name<B: Bus, $(const $g: $t),*>(c: &mut Cpu<B>, o: Step<B>) -> Done {
+            #[inline(always)]
+            fn body<B: Bus, $(const $g: $t),*>($c: &mut Cpu<B>, $o: Step<B>) -> Done $body
+            if body::<B, $($g),*>(c, o).is_none() {
+                return $crate::ops::stop(c, o);
+            }
+            c.follow()
+        }
+    )*};
+}
 /// Instructions that are the last of their block: they set EIP.
 macro_rules! jumps {
     ($($(#[$a:meta])* fn $name:ident[$($g:ident: $t:ty),*]($c:ident, $o:ident) $body:block)*) => {$(
@@ -619,7 +633,7 @@ impl<B: Bus> Cpu<B> {
     }
 }
 
-jumps! {
+follows! {
     /// The block ends, but there is no jump.
     fn end[](c, o) { c.eip = c.after(o); Some(()) }
     fn jump_if[C: u8, S: u8](c, o) {
@@ -636,6 +650,9 @@ jumps! {
         if O != 3 { c.r[1] = c.r[1] & !mask | n; }
         Some(())
     }
+}
+
+jumps! {
     fn undefined[](c, _o) { c.undefined() }
     fn halt[](c, o) {
         if c.cpl != 0 { return c.gp(0); }
