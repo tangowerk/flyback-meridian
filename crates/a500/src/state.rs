@@ -16,6 +16,8 @@ pub(crate) struct Keeper<'a> {
     way: Way<'a>,
     /// There was too little, or something that can't be.
     bad: bool,
+    /// From before a disk could be fast.
+    pub(crate) old: bool,
 }
 
 impl Keeper<'_> {
@@ -170,7 +172,7 @@ impl Keep for Board {
 impl Amiga {
     /// All but the ROM and the disks.
     pub fn save(&self) -> Vec<u8> {
-        let mut k = Keeper { way: Way::Out(Vec::with_capacity(self.board.memory_size() + (64 << 10))), bad: false };
+        let mut k = Keeper { way: Way::Out(Vec::with_capacity(self.board.memory_size() + (64 << 10))), bad: false, old: false };
         // It is read only here, but both ways are one.
         let mut copy = self.clone();
         copy.cpu.keep(&mut k);
@@ -180,9 +182,9 @@ impl Amiga {
     }
 
     /// The same machine as it was then, with the ROM and the disks that are in this one. `None`: it isn't one, or of a machine with
-    /// another memory.
-    pub fn restored(&self, state: &[u8]) -> Option<Amiga> {
-        let mut k = Keeper { way: Way::In(state), bad: false };
+    /// another memory. `old`: the first ones there were, before a disk could be fast.
+    pub fn restored(&self, state: &[u8], old: bool) -> Option<Amiga> {
+        let mut k = Keeper { way: Way::In(state), bad: false, old };
         let mut new = self.clone();
         new.cpu.keep(&mut k);
         new.board.keep(&mut k);
