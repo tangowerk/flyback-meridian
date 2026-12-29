@@ -44,11 +44,11 @@ impl From<embedded_sdmmc::Error<sd::Error>> for Error {
     }
 }
 
-/// What the router said, UTC as everywhere on the card.
+/// What the router said, as a clock on the wall shows it: so other systems have it on their cards.
 struct Clock;
 impl TimeSource for Clock {
     fn get_timestamp(&self) -> Timestamp {
-        match date::now() {
+        match date::zone().local(date::now()) {
             // Entries of embedded-sdmmc can't be without a date.
             0 => Timestamp { year_since_1970: 56, zero_indexed_month: 0, zero_indexed_day: 0, hours: 0, minutes: 0, seconds: 0 },
             now => {
@@ -711,7 +711,7 @@ impl Shelf {
                 self.tree_of = sd::starts();
             }
             let Some(tree) = &mut self.tree else { return Poll::Pending };
-            tree.set_time(date::now());
+            tree.set_time(date::now(), date::zone());
             let done = match ask(tree) {
                 Poll::Pending if time::micros() < now + budget => continue,
                 Poll::Pending => return Poll::Pending,

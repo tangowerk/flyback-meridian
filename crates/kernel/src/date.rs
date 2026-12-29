@@ -2,7 +2,8 @@
 //! outside has to be asked. Without an answer states of games have no date, and nothing else is missing.
 
 use crate::{println, time};
-use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use core::sync::atomic::{AtomicI32, AtomicU64, Ordering::Relaxed};
+use luneo_beam_home::Zone;
 use smoltcp::socket::udp;
 use smoltcp::wire::{IpAddress, Ipv4Address};
 
@@ -25,6 +26,31 @@ pub fn now() -> u64 {
     match START.load(Relaxed) {
         0 => 0,
         start => start + time::micros() / 1_000_000,
+    }
+}
+
+/// Minutes, or one of those with summer time.
+static ZONE: AtomicI32 = AtomicI32::new(0);
+const CENTRAL: i32 = 10_000;
+const UK: i32 = 10_001;
+
+/// As in the settings.
+pub fn set_zone(zone: Zone) {
+    let code = match zone {
+        Zone::Utc => 0,
+        Zone::Central => CENTRAL,
+        Zone::Uk => UK,
+        Zone::Fixed(minutes) => minutes.into(),
+    };
+    ZONE.store(code, Relaxed);
+}
+
+pub fn zone() -> Zone {
+    match ZONE.load(Relaxed) {
+        0 => Zone::Utc,
+        CENTRAL => Zone::Central,
+        UK => Zone::Uk,
+        minutes => Zone::Fixed(minutes as i16),
     }
 }
 

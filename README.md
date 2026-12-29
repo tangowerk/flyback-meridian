@@ -76,7 +76,7 @@ that starts a game goes on when the game is frozen or ends. Not there: `&`. `hel
   and the shell is one of them. `open` shows them all, `go gal` and `stop gal` mean one of them, and each has its folder: `/open/Galaga`. Eight stay in memory;
   then the one that wasn't used for longest makes room, and is loaded from its state by `go`. After switching on nothing is open.
 - `volume`, `letters` (2: large ones, for the sofa), `keyboard` (1 German, 2 US) and `effect` are settings: alone a slider, with a number a new value.
-- `zone cet` sets the clock to Central Europe, `zone uk` to the United Kingdom, both with summer time, `zone +5:30` to any other zone. Until then all times are UTC.
+- `zone cet` sets the clock to Central Europe, `zone uk` to the United Kingdom, both with summer time, `zone +5:30` to any other zone. Until then all times are UTC. The files on the card get this local time, too, as PCs expect it.
 
 Pictures from the network are off until somebody wants them: F10 switches them on and off from anywhere (it freezes a game), and the program `receive` shows them until
 Escape. F11 or Back goes from such a picture to the shell. A picture has the screen as long as it is sent, but never takes it from a game. After ten minutes without a key the start screen comes back.

@@ -572,9 +572,9 @@ impl Finder {
     }
 }
 
-/// The number of the image of a hard disk. Our own writing changes nothing of it.
+/// The number of the image of a hard disk. Our own writing changes nothing of it, nor does another time zone.
 pub fn whose(found: &luneo_beam_files::Found) -> u64 {
-    emu::sum(format!("{} {} {} {}", found.entry.name.to_lowercase(), found.cluster, found.entry.time, found.entry.size).as_bytes())
+    emu::sum(format!("{} {} {} {}", found.entry.name.to_lowercase(), found.cluster, found.stamp, found.entry.size).as_bytes())
 }
 
 impl Hard {

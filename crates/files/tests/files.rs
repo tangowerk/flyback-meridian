@@ -2,7 +2,7 @@
 
 use embedded_sdmmc::{Block, BlockCount, BlockDevice, BlockIdx};
 use luneo_beam_files::{Answer, Error, Files, Found};
-use luneo_beam_home::{Fault, Kind};
+use luneo_beam_home::{Fault, Kind, Zone};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -156,7 +156,7 @@ impl Image {
 
     fn files(&self) -> Files<Card> {
         let files = Files::new(self.card.clone());
-        files.set_time(TIME);
+        files.set_time(TIME, Zone::Utc);
         files
     }
 
@@ -616,6 +616,25 @@ fn what_others_wrote() {
         }
         assert!(wait(&image.card, || files.find("/games/number~1")).is_ok());
     }
+}
+
+/// Other systems see what the clock on the wall showed. We count in UTC, and what stands on the card stays the same in every zone.
+#[test]
+fn local_time() {
+    let image = Image::new("local", KINDS[1]);
+    let (card, mut files) = (&image.card, image.files());
+    let f = &mut files;
+    f.set_time(TIME, Zone::Central);
+    wait(card, || f.write("/a.txt", 0, b"12345")).unwrap();
+    assert!(image.mtools("mdir", &["::a.txt"]).contains("2026-12-28  16:25"), "{}", image.mtools("mdir", &["::a.txt"]));
+    let found = wait(card, || f.find("/a.txt")).unwrap();
+    assert_eq!((found.entry.time, found.stamp), (TIME, TIME + 3600));
+    // Read elsewhere, and another name: its time stays.
+    f.set_time(TIME + 5000, Zone::Fixed(-90));
+    wait(card, || f.rename("/a.txt", "/b.txt")).unwrap();
+    let found = wait(card, || f.find("/b.txt")).unwrap();
+    assert_eq!((found.entry.time, found.stamp), (TIME + 3600 + 5400, TIME + 3600));
+    assert!(image.mtools("mdir", &["::b.txt"]).contains("2026-12-28  16:25"));
 }
 
 #[test]

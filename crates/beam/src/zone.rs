@@ -69,6 +69,12 @@ impl Zone {
     pub fn local(self, time: u64) -> u64 {
         if time == 0 { 0 } else { time.saturating_add_signed(self.offset(time)) }
     }
+
+    /// The way back. An hour that comes twice in autumn counts as the second one.
+    pub fn utc(self, local: u64) -> u64 {
+        let near = local.saturating_add_signed(-self.offset(local));
+        if local == 0 { 0 } else { local.saturating_add_signed(-self.offset(near)) }
+    }
 }
 
 /// As `parse` takes it.
@@ -110,6 +116,7 @@ fn is_summer(time: u64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec::Vec;
 
     #[test]
     fn summer_begins_and_ends() {
@@ -127,6 +134,18 @@ mod tests {
             }
         }
         assert_eq!(turns, 60);
+    }
+
+    #[test]
+    fn there_and_back() {
+        // Two years by quarters of an hour: only the hour before the clocks go back is taken for the one after it.
+        for zone in [Zone::Utc, Zone::Central, Zone::Uk, Zone::Fixed(330), Zone::Fixed(-570)] {
+            let quarters = (1_767_225_600..1_767_225_600 + 730 * DAY).step_by(900);
+            let other: Vec<_> = quarters.filter(|t| zone.utc(zone.local(*t)) != *t).collect();
+            assert_eq!(other.len(), if matches!(zone, Zone::Central | Zone::Uk) { 8 } else { 0 }, "{zone}");
+            assert!(other.iter().all(|t| is_summer(*t) && !is_summer(t + 3600) && zone.local(zone.utc(zone.local(*t))) == zone.local(*t)));
+        }
+        assert_eq!(Zone::Central.utc(0), 0);
     }
 
     #[test]

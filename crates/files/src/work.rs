@@ -5,7 +5,7 @@ use crate::folder::{ENTRY, FILE, FOLDER, Folder, Item, LOCKED, Survey, TWIN, ent
 use crate::name::{self, New};
 use crate::{Device, Done, Error, Found, Request, Result, Run};
 use alloc::{collections::BTreeMap, string::{String, ToString}, vec::Vec};
-use luneo_beam_home::{Entry, Fault, Kind};
+use luneo_beam_home::{Entry, Fault, Kind, Zone};
 
 /// Files that are remembered: a guest's, and those of others beside it.
 const OPEN: usize = 4;
@@ -30,10 +30,10 @@ impl Open {
     }
 }
 
-fn found(item: Item) -> Found {
+fn found(item: Item, zone: Zone) -> Found {
     let folder = item.is_folder();
-    let entry = Entry { name: item.name, kind: if folder { Kind::Folder } else { Kind::File }, size: if folder { 0 } else { item.size as u64 }, time: item.time, picture: None };
-    Found { entry, cluster: item.cluster }
+    let entry = Entry { name: item.name, kind: if folder { Kind::Folder } else { Kind::File }, size: if folder { 0 } else { item.size as u64 }, time: zone.utc(item.time), picture: None };
+    Found { entry, cluster: item.cluster, stamp: item.time }
 }
 
 impl Folder {
@@ -53,8 +53,8 @@ impl<D: Device> Core<D> {
         let done = match request {
             Request::List(path) => Done::List(self.list(shape, &path).await?),
             Request::Find(path) => match name::split(&path) {
-                None => Done::Found(Found { entry: Entry { name: "/".to_string(), kind: Kind::Folder, size: 0, time: 0, picture: None }, cluster: 0 }),
-                Some(_) => Done::Found(found(self.item(shape, &path).await?.1)),
+                None => Done::Found(Found { entry: Entry { name: "/".to_string(), kind: Kind::Folder, size: 0, time: 0, picture: None }, cluster: 0, stamp: 0 }),
+                Some(_) => Done::Found(found(self.item(shape, &path).await?.1, self.zone.get())),
             },
             Request::Read(path, from, len) => Done::Data(self.read(shape, &path, from, len).await?),
             Request::Write(path, from, data) => {
@@ -112,7 +112,7 @@ impl<D: Device> Core<D> {
         let mut list = BTreeMap::new();
         self.look(shape, folder, |_, _, items| {
             for item in items.into_iter().filter(|i| !i.is_hidden()) {
-                list.insert((!item.is_folder(), item.name.to_lowercase(), item.short), found(item));
+                list.insert((!item.is_folder(), item.name.to_lowercase(), item.short), found(item, self.zone.get()));
             }
             true
         }).await?;

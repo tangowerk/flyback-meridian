@@ -128,7 +128,9 @@ pub(crate) struct Core<D> {
     more_now: Cell<i64>,
     /// The files used last, the last one at the end.
     pub open: RefCell<Vec<Open>>,
+    /// As on the card: local.
     pub time: Cell<u64>,
+    pub zone: Cell<luneo_beam_home::Zone>,
     /// The block that counts is written.
     pub committed: Cell<bool>,
     /// Something of the tables or a folder is written, and not yet all that belongs to it.
@@ -145,7 +147,7 @@ impl<D: Device> Core<D> {
     pub fn new(device: D) -> Self {
         Self {
             device, shape: Cell::new(None), tables: RefCell::default(), next: Cell::new(2), counted: Cell::new(None), noted: Cell::new(None), more: Cell::new(0), more_now: Cell::new(0),
-            open: RefCell::default(), time: Cell::new(0), committed: Cell::new(false), halfway: Cell::new(false),
+            open: RefCell::default(), time: Cell::new(0), zone: Cell::default(), committed: Cell::new(false), halfway: Cell::new(false),
         }
     }
 

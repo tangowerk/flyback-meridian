@@ -22,7 +22,7 @@ use card::Core;
 use core::pin::Pin;
 use core::task::{Context, Poll, Waker};
 use embedded_sdmmc::{Block, BlockDevice, BlockIdx};
-use luneo_beam_home::{Entry, Fault};
+use luneo_beam_home::{Entry, Fault, Zone};
 
 /// A card that needn't be waited for while it stores a block, which takes some of them 20 ms now and then.
 pub trait Device: BlockDevice {
@@ -58,6 +58,8 @@ pub struct Found {
     pub entry: Entry,
     /// Where the contents begin.
     pub cluster: u32,
+    /// The time as it stands on the card, whatever zone is set: it stays the same as long as nobody writes to the file.
+    pub stamp: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -117,6 +119,7 @@ impl<D: Device + 'static> Files<D> {
         let committed = self.is_committed();
         let core = Core::new(device);
         core.time.set(self.core.time.get());
+        core.zone.set(self.core.zone.get());
         self.core = Rc::new(core);
         self.job = self.job.take().and_then(|(request, job)| match job {
             // This one has more to say than that it is done, and can be asked for twice.
@@ -126,9 +129,11 @@ impl<D: Device + 'static> Files<D> {
         });
     }
 
-    /// Seconds since 1970 for whatever is written from now on, 0: unknown.
-    pub fn set_time(&self, seconds: u64) {
-        self.core.time.set(seconds);
+    /// Seconds since 1970 for whatever is written from now on, 0: unknown. On the card is what a clock in this zone shows, as other systems
+    /// have it, and what is read is taken for that.
+    pub fn set_time(&self, seconds: u64, zone: Zone) {
+        self.core.time.set(zone.local(seconds));
+        self.core.zone.set(zone);
     }
 
     /// In the order they are to be shown in: folders first, then by name.
