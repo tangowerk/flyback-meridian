@@ -69,7 +69,7 @@ impl<B: Bus> Deref for Step<B> {
     #[expect(unsafe_code, reason = "the only way through the list without looking up each one")]
     fn deref(&self) -> &Op<B> {
         // SAFETY: made from a block's first instruction, and `next` is only called by instructions that aren't the last of their block. Of the
-        // block that runs only what is in a `Cell` is ever changed (`patch`). The list never moves (its room is taken at the start and never exceeded), and `find`, which alone empties it, isn't called while a block runs.
+        // block that runs only what is in a `Cell` is ever changed (`patch`). The list never moves (its room is taken at the start and never exceeded), and `find`, which alone empties it and puts others in the place of dead ones, isn't called while a block runs.
         unsafe { &*self.0 }
     }
 }
@@ -154,6 +154,9 @@ pub(crate) struct Blocks<B: Bus> {
     ops: Vec<Op<B>>,
     blocks: Vec<Block>,
     hash: Vec<u32>,
+    /// For each slot the last block that was killed, and its key: when there is one at that place again, it takes the same room. Programs that
+    /// change themselves all the time would fill the list.
+    killed: Vec<(u32, u32)>,
     /// For each part of memory between two borders the first block that begins in it, twice, and one more if it is where that one goes on in
     /// its second page.
     parts: Vec<u32>,
@@ -181,13 +184,14 @@ impl<B: Bus> Clone for Blocks<B> {
 
 impl<B: Bus> Blocks<B> {
     pub fn new(pages: usize) -> Self {
-        Self { ops: Vec::with_capacity(OPS), blocks: Vec::with_capacity(BLOCKS), hash: vec![NONE; HASH], parts: vec![NONE; pages * (0x1000 / BORDER as usize)], pages: vec![0; pages], code: vec![0; pages << 6], places: vec![Place { linear: 0, kind: NONE, epoch: 0, block: 0 }; PLACES], epoch: 0, current: Cell::new(NONE), stamp: 1, lost: 0, native: None }
+        Self { ops: Vec::with_capacity(OPS), blocks: Vec::with_capacity(BLOCKS), hash: vec![NONE; HASH], killed: vec![(DEAD, NONE); HASH], parts: vec![NONE; pages * (0x1000 / BORDER as usize)], pages: vec![0; pages], code: vec![0; pages << 6], places: vec![Place { linear: 0, kind: NONE, epoch: 0, block: 0 }; PLACES], epoch: 0, current: Cell::new(NONE), stamp: 1, lost: 0, native: None }
     }
 
     pub fn clear(&mut self) {
         self.ops.clear();
         self.blocks.clear();
         self.hash.fill(NONE);
+        self.killed.fill((DEAD, NONE));
         self.parts.fill(NONE);
         self.pages.fill(0);
         self.code.fill(0);
@@ -472,6 +476,9 @@ impl<B: Bus> Blocks<B> {
                         self.pages[(begin >> 12) as usize] -= 1;
                     }
                     self.forget(at);
+                    if b.second == NONE {
+                        self.killed[Self::slot(b.key, b.single)] = (b.key, at as u32);
+                    }
                     self.blocks[at].key = DEAD;
                 }
                 entry = b.neighbours[which];
@@ -534,14 +541,40 @@ impl<B: Bus> Blocks<B> {
         ((key ^ key >> 13) as usize ^ single as usize) & (HASH - 1)
     }
 
+    /// Puts a new block where the one before it at the same place was. Nobody runs that one now, and whoever still goes on to it means this place.
+    fn again(&mut self, block: &Block, slot: usize) -> Option<u32> {
+        let (key, at) = self.killed[slot];
+        let old = *self.blocks.get(at as usize)?;
+        if key != block.key || old.key != DEAD || old.single != block.single || old.ops < block.ops || block.second != NONE {
+            return None;
+        }
+        (0..block.ops as usize).for_each(|i| self.ops.swap(old.first as usize + i, block.first as usize + i));
+        self.ops.truncate(block.first as usize);
+        self.blocks[at as usize] = Block { first: old.first, changes: old.changes, ..*block };
+        if let Some(native) = &mut self.native {
+            native.renew(at as usize, &self.ops[old.first as usize]);
+        }
+        Some(at)
+    }
+
     /// The instructions are already at the end of `ops`.
     fn add(&mut self, block: Block) -> u32 {
-        let at = self.blocks.len() as u32;
-        if let Some(native) = &mut self.native {
-            native.add(&self.ops[block.first as usize]);
-        }
-        let first = core::mem::replace(&mut self.hash[Self::slot(block.key, block.single)], at);
-        self.blocks.push(Block { same: first, ..block });
+        let slot = Self::slot(block.key, block.single);
+        let same = self.hash[slot];
+        let at = match self.again(&block, slot) {
+            Some(at) => {
+                self.blocks[at as usize].same = same;
+                at
+            }
+            None => {
+                if let Some(native) = &mut self.native {
+                    native.add(&self.ops[block.first as usize]);
+                }
+                self.blocks.push(Block { same, ..block });
+                self.blocks.len() as u32 - 1
+            }
+        };
+        self.hash[slot] = at;
         for (which, place) in [block.key >> 1, block.second].into_iter().enumerate() {
             if place != NONE {
                 let (from, to) = block.bytes(which);
