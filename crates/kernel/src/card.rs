@@ -8,7 +8,7 @@ use core::cell::Cell;
 use core::task::Poll;
 use luneo_beam_games::{Files, Library, Load, State};
 use luneo_beam_home::{Answer, Fault};
-use luneo_beam_menu::{FILE_LEN, Settings};
+use luneo_beam_menu::{FILE_LEN, PART, Settings};
 use luneo_beam_proto as proto;
 use luneo_beam_saves::{BLOCK, HEAD, Room, head, reserve, unpack};
 use embedded_sdmmc::{Mode, TimeSource, Timestamp, VolumeIdx, VolumeManager};
@@ -189,15 +189,19 @@ pub fn save(settings: &Settings) -> Result<(), Error> {
 }
 
 fn read_settings(root: &Directory) -> Option<Settings> {
-    let read = |name| {
+    let read = |name, most: usize| {
         let file = root.open_file_in_dir(name, Mode::ReadOnly).ok()?;
         let mut data = [0; FILE_LEN];
-        (file.read(&mut data).ok()? == FILE_LEN).then(|| Settings::read(&data))?
+        // Those of older kernels are shorter.
+        let n = file.read(&mut data[..most]).ok()?;
+        Settings::read(&data[..n])
     };
-    match SETTINGS.map(read) {
+    let newer = |most| match SETTINGS.map(|name| read(name, most)) {
         [Some(a), Some(b)] => Some(if a.number.wrapping_sub(b.number) as i32 > 0 { a } else { b }),
         [a, b] => a.or(b),
-    }
+    };
+    // An older kernel writes only the first two parts, and the third one doesn't fit to them any more.
+    newer(FILE_LEN).or_else(|| newer(2 * PART))
 }
 
 fn write_settings(root: &Directory, settings: &Settings) -> Result<(), Error> {

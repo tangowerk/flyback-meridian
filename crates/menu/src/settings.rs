@@ -6,11 +6,13 @@ use luneo_beam_games::{Picture, System};
 use luneo_beam_gpu::{Effect, Look};
 use luneo_beam_proto::{Mode, Place, Scart, Shape};
 
-/// Two halves with a sum each. Kernels from before the shapes read only the first.
-pub const FILE_LEN: usize = 2 * HALF;
-pub const HALF: usize = 512;
+/// Parts with a sum each. Kernels from before the shapes read only the first, those from before the third system the first two.
+pub const FILE_LEN: usize = 3 * PART;
+pub const PART: usize = 512;
 const TITLE: &str = "luneo-beam settings 1";
 const SHAPES: &str = "luneo-beam shapes 1";
+/// Places of the pictures that are made for a system.
+const PICTURES: &str = "luneo-beam pictures 1";
 const EFFECTS: usize = Effect::ALL.len();
 const PRESETS: usize = Mode::PRESETS.len();
 
@@ -148,7 +150,7 @@ impl Settings {
     }
 
     pub fn write(&self) -> [u8; FILE_LEN] {
-        let mut t = Text::<HALF>::new();
+        let mut t = Text::<PART>::new();
         // Never fails: what doesn't fit is cut off, and all together does fit.
         let _ = writeln!(t, "{TITLE}\nnumber {}\nvolume {}", self.number, self.volume);
         if let Some(name) = self.start {
@@ -162,16 +164,10 @@ impl Settings {
             look.controls.iter().for_each(|c| _ = write!(t, " {c}"));
             let _ = writeln!(t);
         }
-        let presets = Mode::PRESETS.iter().map(|(name, _)| *name).zip(self.places);
-        for (name, place) in presets.chain(pictures().map(|p| p.name).zip(self.made_places)) {
-            // Kernels before the stretching read only the first two numbers.
-            if let Some(Place { x, y, wide, high }) = place {
-                let _ = writeln!(t, "shift {name} {x} {y} {wide} {high}");
-            }
-        }
+        Mode::PRESETS.iter().zip(self.places).for_each(|((name, _), place)| write_place(&mut t, name, place));
         let mut out = [b'\n'; FILE_LEN];
-        close(t, &mut out[..HALF]);
-        let mut t = Text::<HALF>::new();
+        close(t, &mut out[..PART]);
+        let mut t = Text::<PART>::new();
         let _ = writeln!(t, "{SHAPES}\nnumber {}", self.number);
         if self.large {
             let _ = writeln!(t, "letters large");
@@ -184,27 +180,46 @@ impl Settings {
                 let _ = writeln!(t, "shape {name} {left} {right} {top} {bottom} {pincushion} {trapezoid} {slant} {bow}");
             }
         }
-        close(t, &mut out[HALF..]);
+        close(t, &mut out[PART..2 * PART]);
+        let mut t = Text::<PART>::new();
+        let _ = writeln!(t, "{PICTURES}\nnumber {}", self.number);
+        pictures().zip(self.made_places).for_each(|(p, place)| write_place(&mut t, p.name, place));
+        close(t, &mut out[2 * PART..]);
         out
     }
 
     /// `None` if the file was cut off or isn't one of ours. Lines that a later version added are left out.
     pub fn read(data: &[u8]) -> Option<Self> {
-        let (first, second) = data.split_at_checked(HALF).unwrap_or((data, &[]));
-        let mut s = Self::read_first(first)?;
-        // Without a second half it is from before the shapes; with a wrong one, the power went between the two.
-        if !second.is_empty() {
-            let mut lines = checked(second, SHAPES)?;
-            if lines.next()?.strip_prefix("number ")?.parse() != Ok(s.number) {
-                return None;
-            }
-            lines.for_each(|line| match line {
+        let mut parts = data.chunks(PART);
+        let mut s = Self::read_first(parts.next()?)?;
+        let number = s.number;
+        // Without the others it is of an older kernel; with a wrong one, the power went between them.
+        let further = |part, title| {
+            let mut lines = checked(part, title)?;
+            (lines.next()?.strip_prefix("number ")?.parse() == Ok(number)).then_some(lines)
+        };
+        if let Some(part) = parts.next() {
+            further(part, SHAPES)?.for_each(|line| match line {
                 "letters large" => s.large = true,
                 "keyboard us" => s.us = true,
                 _ => _ = s.read_shape(line),
             });
         }
+        if let Some(part) = parts.next() {
+            further(part, PICTURES)?.for_each(|line| _ = s.read_place(line));
+        }
         Some(s)
+    }
+
+    /// Of a preset, or of a system's own picture.
+    fn read_place(&mut self, line: &str) -> Option<()> {
+        let mut words = line.strip_prefix("shift ")?.split(' ');
+        let name = words.next()?;
+        let made = self.made().find(|(n, _)| *n == name).map(|(_, mode)| mode);
+        let mut next = || words.next().and_then(|w| w.parse().ok());
+        let (x, y) = (next()?, next()?);
+        self.set_place(made.or_else(|| Mode::from_name(name))?, Place { x, y, wide: next().unwrap_or(0), high: next().unwrap_or(0) });
+        Some(())
     }
 
     fn read_shape(&mut self, line: &str) -> Option<()> {
@@ -232,14 +247,8 @@ impl Settings {
                     let name = next();
                     s.start = Mode::PRESETS.iter().map(|(n, _)| *n).find(|n| *n == name);
                 }
-                "shift" => {
-                    let name = next();
-                    let made = s.made().find(|(n, _)| *n == name).map(|(_, mode)| mode);
-                    if let (Some(mode), Ok(x), Ok(y)) = (made.or_else(|| Mode::from_name(name)), next().parse(), next().parse()) {
-                        let (wide, high) = (next().parse().unwrap_or(0), next().parse().unwrap_or(0));
-                        s.set_place(mode, Place { x, y, wide, high });
-                    }
-                }
+                // Before the third part those of the systems were here, too.
+                "shift" => _ = s.read_place(line),
                 // An effect and its controls; or something of a later version.
                 word => {
                     if let Some(effect) = Effect::from_name(word) {
@@ -253,14 +262,21 @@ impl Settings {
     }
 }
 
-/// Adds the sum to a half.
-fn close(mut t: Text<HALF>, out: &mut [u8]) {
+fn write_place(t: &mut Text<PART>, name: &str, place: Option<Place>) {
+    // Kernels before the stretching read only the first two numbers.
+    if let Some(Place { x, y, wide, high }) = place {
+        let _ = writeln!(t, "shift {name} {x} {y} {wide} {high}");
+    }
+}
+
+/// Adds the sum to a part.
+fn close(mut t: Text<PART>, out: &mut [u8]) {
     let sum = sum(t.bytes());
     let _ = writeln!(t, "sum {sum:08x}");
     out[..t.bytes().len()].copy_from_slice(t.bytes());
 }
 
-/// The lines of a half between its title and its sum.
+/// The lines of a part between its title and its sum.
 fn checked<'a>(data: &'a [u8], title: &str) -> Option<core::str::Lines<'a>> {
     let text = core::str::from_utf8(data).ok()?;
     let end = text.rfind("sum ")?;
@@ -301,11 +317,19 @@ mod tests {
             assert!(s.set_place(m, Place { x: -7, y: -1, wide: -10, high: -23 }));
         }
         let file = s.write();
-        assert!(file.chunks(HALF).all(|half| std::str::from_utf8(half).unwrap().contains("\nsum ")), "it all fits");
+        assert!(file.chunks(PART).all(|part| std::str::from_utf8(part).unwrap().contains("\nsum ")), "it all fits");
         // An older kernel reads the first half, a new one the file of an older kernel.
-        assert_eq!(Settings::read(&file[..HALF]).map(|r| (r.number, r.volume, r.shape(mode("480i60")))), Some((s.number, 35, None)));
+        assert_eq!(Settings::read(&file[..PART]).map(|r| (r.number, r.volume, r.shape(mode("480i60")))), Some((s.number, 35, None)));
         assert_eq!(Settings::read(&file), Some(s));
         assert_eq!(Settings::read(&Settings::default().write()), Some(Settings::default()));
+        // As written before the third part: the place of a system's picture is in the first one.
+        let part = |text: String| format!("{text}sum {:08x}\n", sum(text.as_bytes())) + &"\n".repeat(PART - text.len() - 13);
+        let two = part(format!("{TITLE}\nnumber 13\nvolume 80\nshift C64 27 -5 -10 10\n")) + &part(format!("{SHAPES}\nnumber 13\nletters large\n"));
+        assert_eq!(two.len(), 2 * PART);
+        let read = Settings::read(two.as_bytes()).unwrap();
+        let c64 = read.made().find(|(name, _)| *name == "C64").unwrap().1;
+        assert_eq!((read.place(c64), read.large), (Place { x: 27, y: -5, wide: -10, high: 10 }, true));
+        assert_eq!(Settings::read(&read.write()), Some(read));
         // As written before there was a size.
         let text = format!("{TITLE}\nnumber 3\nvolume 80\nshift 480i60 2 1\n");
         let old = format!("{text}sum {:08x}\n", sum(text.as_bytes()));
@@ -320,7 +344,7 @@ mod tests {
         let file = s.write();
         // The power went after the first half.
         let mut newer = Settings { number: 2, ..s }.write();
-        newer[HALF..].copy_from_slice(&file[HALF..]);
+        newer[PART..].copy_from_slice(&file[PART..]);
         assert_eq!(Settings::read(&newer), None);
         for len in [0, 10, 40, 60] {
             assert_eq!(Settings::read(&file[..len]), None);
