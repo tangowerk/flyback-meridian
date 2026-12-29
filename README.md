@@ -113,6 +113,9 @@ modes under the system's name: *Geometry* moves and stretches it, in the game or
 Disks whose names differ only in their number (`Name (Disk 1 of 2).d64`) are one game. When it asks for another one, choose it under *Disk* on the game's page, or
 type `disk 2` in the shell. What was written to each of them is kept.
 
+Some systems can be set for each game alone: *Settings* on the game's page, or `option` in the shell (`option floppy fast`, `option chips ecs`). It holds from the next `reset` on
+and is kept beside the game's states. An Amiga with `option drives 2` has two drives: `disk 2 2` puts the second disk into the second one, `disk none 2` takes it out.
+
 A game goes on where you stopped, also after a power cut: its state is saved every minute, when the menu opens and when the game ends. *Reset* starts it from the
 beginning. There are eight more places for states of your own, and *Undo* in *Load state* takes back the last loading or reset. What a game writes to its disk
 (high scores, for example) is part of the state; the disk image itself is never changed. All of it is in `SAVES` on the card: whoever wants to keep it copies that folder.
