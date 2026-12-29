@@ -50,13 +50,17 @@ pub struct Decoder {
     media: u32,
     system: u8,
     buttons: u8,
+    /// Keys that were held before the first report, which have been told already.
+    early: [u8; 6],
+    /// There was a report.
+    heard: bool,
 }
 
 impl Decoder {
     /// `descriptor`: that of the interface's reports, empty if it doesn't give one. Of a keyboard only the simple reports are understood.
     pub fn new(protocol: Protocol, descriptor: &[u8]) -> Self {
         let reports = (protocol != Protocol::Keyboard).then(|| Box::new(Reports::new(descriptor)));
-        Self { reports, keyboard: [0; 8], listed: [0; LISTED], media: 0, system: 0, buttons: 0 }
+        Self { reports, keyboard: [0; 8], listed: [0; LISTED], media: 0, system: 0, buttons: 0, early: [0; 6], heard: false }
     }
 
     pub fn is_mouse(&self) -> bool {
@@ -101,10 +105,29 @@ impl Decoder {
         Some(said.moved.unwrap_or_default())
     }
 
+    /// What a keyboard answers when it is asked for its state, for keys that went down before anybody listened. They are pressed and let go at
+    /// once: not every keyboard says later that they went up. After a report of its own this is old news.
+    pub fn held(&mut self, data: &[u8], mut change: impl FnMut(Key, bool)) {
+        let &[modifiers, _, a, b, c, d, e, f, ..] = data else { return };
+        let keys = [a, b, c, d, e, f];
+        // Up to 3 these aren't keys, and from 0xE0 on they are modifiers, which have their bits.
+        if self.heard || self.reports.is_some() || keys.iter().any(|k| matches!(k, 1..=3 | FIRST_MODIFIER..)) {
+            return;
+        }
+        self.early = keys;
+        bits(0, modifiers, |bit, _| [true, false].into_iter().for_each(|down| change(Key::Keyboard(FIRST_MODIFIER + bit), down)));
+        for (i, &key) in keys.iter().enumerate().filter(|(_, k)| **k != 0) {
+            if !keys[..i].contains(&key) {
+                [true, false].into_iter().for_each(|down| change(Key::Keyboard(key), down));
+            }
+        }
+    }
+
     fn typed(&mut self, data: &[u8], mut change: impl FnMut(Key, bool)) -> bool {
         let &[modifiers, _, a, b, c, d, e, f, ..] = data else { return false };
         let mut new = [modifiers, 0, a, b, c, d, e, f];
         let old = self.keyboard;
+        self.heard = true;
         if new[2..].contains(&ROLL_OVER) {
             return true;
         }
@@ -119,7 +142,9 @@ impl Decoder {
         for &key in old[2..].iter().filter(|&&k| k > ROLL_OVER && !new[2..].contains(&k)) {
             change(Key::Keyboard(key), false);
         }
-        for &key in new[2..].iter().filter(|&&k| k > ROLL_OVER && !old[2..].contains(&k)) {
+        // Told already, and still the same press.
+        let early = core::mem::take(&mut self.early);
+        for &key in new[2..].iter().filter(|&&k| k > ROLL_OVER && !old[2..].contains(&k) && !early.contains(&k)) {
             change(Key::Keyboard(key), true);
         }
         true
@@ -227,6 +252,33 @@ mod tests {
         d.report(&[0x02, 0, 5, 0, 0, 0, 0, 0], |key, down| keys.push((key, down)));
         assert_eq!(keys.len(), 7 + 4);
         assert!(keys.iter().all(|k| !k.1));
+    }
+
+    #[test]
+    fn a_key_held_from_the_start_counts_once() {
+        let ask = |d: &mut Decoder, data: &[u8]| {
+            let mut out = Vec::new();
+            d.held(data, |key, down| out.push((key.to_string(), down)));
+            out
+        };
+        // Never stuck, whatever comes later.
+        let mut d = keyboard();
+        assert_eq!(ask(&mut d, &[2, 0, 0x28, 0x28, 0, 0, 0, 0]), list(&[("keyboard 0xe1", true), ("keyboard 0xe1", false), ("enter", true), ("enter", false)]));
+        // It says so itself, too: no second press.
+        assert_eq!(feed(&mut d, &[0, 0, 0x28, 0x52, 0, 0, 0, 0]), list(&[("up", true)]));
+        assert_eq!(feed(&mut d, &[0; 8]), list(&[("enter", false), ("up", false)]));
+        assert_eq!(feed(&mut d, &[0, 0, 0x28, 0, 0, 0, 0, 0]), list(&[("enter", true)]));
+        // The answer was late.
+        assert_eq!(ask(&mut d, &[0, 0, 0x52, 0, 0, 0, 0, 0]), []);
+        // Let go, and pressed again.
+        let mut d = keyboard();
+        ask(&mut d, &[0, 0, 0x28, 0, 0, 0, 0, 0]);
+        assert_eq!(feed(&mut d, &[0; 8]), []);
+        assert_eq!(feed(&mut d, &[0, 0, 0x28, 0, 0, 0, 0, 0]), list(&[("enter", true)]));
+        // Nothing, nonsense, and too little.
+        for data in [&[0; 8][..], &[0, 0, 1, 1, 1, 1, 1, 1], &[0xFF; 8], &[0, 0, 4], &[]] {
+            assert_eq!(ask(&mut keyboard(), data), [], "{data:?}");
+        }
     }
 
     #[test]

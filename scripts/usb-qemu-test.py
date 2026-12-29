@@ -223,6 +223,32 @@ def mouse(kernel, folder):
     rig.end()
 
 
+def early(kernel, folder):
+    """A key that goes down before anybody listens to its keyboard counts, once, and never stays down."""
+    rig = Rig(kernel, folder, "qemu-xhci,p2=4,p3=4", ["-device", "usb-hub,port=1", "-device", "usb-mouse,port=1.1"])
+    rig.expect("has a mouse", 20)
+    held = lambda down: rig.qmp("input-send-event", events=[{"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": "a"}}}])
+    asked = 0
+    for n in range(8):
+        since = len(rig.log)
+        rig.qmp("device_add", driver="usb-kbd", id=f"k{n}", port="1.2")
+        # The reset of its port forgets what was held, so it is pressed again and again until the keyboard is there.
+        while not any("keyboard ready" in line for line in rig.log[since:]):
+            held(True)
+            time.sleep(0.001 * (n + 1))
+        time.sleep(0.3)
+        held(False)
+        time.sleep(0.2)
+        said = [line.split()[-1] for line in rig.log[since:] if "key: Keyboard(4)" in line]
+        assert said.count("true") == 1 and said[-1] == "false", rig.log[since:]
+        asked += any("was held already" in line for line in rig.log[since:])
+        rig.pull(f"k{n}")
+        rig.expect("usb: slot .* gone", since=since)
+        time.sleep(0.5)
+    rig.end()
+    return f"asked for in {asked} of 8"
+
+
 def several(kernel, folder):
     """Four sticks at once, two with the same name, all busy, and one that isn't FAT."""
     rig = Rig(kernel, folder, "qemu-xhci,p2=8,p3=8", [])
@@ -279,7 +305,7 @@ def pulled(kernel, folder):
     rig.end()
 
 
-TESTS = [superspeed, high, hub, mouse, several, pulled]
+TESTS = [superspeed, high, hub, mouse, early, several, pulled]
 
 
 def main():
