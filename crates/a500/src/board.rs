@@ -1094,4 +1094,30 @@ mod tests {
             assert!((90..110).contains(&more), "{more}");
         }
     }
+
+    /// DSKLEN still has its highest bit from the transfer before: the first write starts one, the second one starts it anew, and nothing is
+    /// ready in between.
+    #[test]
+    fn a_transfer_at_once_is_done_once() {
+        let mut amiga = Amiga::new(Config::default(), &[0; 0x40000]);
+        let board = &mut amiga.board;
+        board.drives[0].insert(Some(std::vec![1; crate::DISK_SIZE].into()));
+        board.disk.fast = true;
+        for (reg, value) in [(3, 0xFF), (1, 0x7F), (1, 0x77)] {
+            board.write_cia(1, reg, value);
+        }
+        for (reg, value) in [(0x096, 0x8210), (0x07E, 0x4489), (0x09E, 0x8400), (0x024, 0x8000)] {
+            board.set(reg, value);
+        }
+        for _ in 0..300 {
+            for (reg, value) in [(0x020, 0), (0x022, 0x1000), (0x024, 0x821E)] {
+                board.set(reg, value);
+            }
+            (0..6).for_each(|_| board.tick());
+            board.set(0x024, 0x821E);
+            (0..2000).for_each(|_| board.tick());
+            assert_eq!((board.disk.pt, board.disk.length & 0x3FFF), (0x1000 + 2 * 0x21E, 0));
+            board.tick();
+        }
+    }
 }
