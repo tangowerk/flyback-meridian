@@ -225,3 +225,12 @@ fn all_pieces_are_there() {
     // What comes in goes out as loud.
     assert!(BETWEEN.iter().all(|taps| (taps.iter().map(|t| *t as i32).sum::<i32>() - 32768).abs() < 8));
 }
+
+/// A guest that makes far too much sound has no memory left for the same again.
+#[test]
+fn far_too_much_sound_is_left_alone() {
+    let (mut n, mut doings, mut sound) = (noise(3), Doings::default(), vec![[0; 2]; RATE as usize + 1]);
+    doings.drive(0, &AMIGA, true, 0);
+    n.mix(&mut doings, |_| Some(0), TICKS, &mut sound);
+    assert!(loudest(&sound) == 0 && n.voices.iter().all(Option::is_none));
+}

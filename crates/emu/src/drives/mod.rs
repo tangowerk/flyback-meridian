@@ -527,6 +527,10 @@ impl Mixer {
 
     /// The same with what somebody else knows of the drives, and of the disk in each.
     pub fn mix(&mut self, doings: &mut Doings, disk: impl Fn(usize) -> Option<usize>, ticks: u32, sound: &mut [[i16; 2]]) {
+        // More than a second is no picture: a machine in trouble, and what it left of its memory isn't enough for as much again.
+        if sound.len() > self.rate as usize {
+            return self.forget();
+        }
         let several = doings.0.iter().flatten().count() > 1;
         let (gain, half) = (GAINS[self.level], LOUDEST[self.level] / 2);
         let (mut all, mut one) = (Vec::new(), Vec::new());
