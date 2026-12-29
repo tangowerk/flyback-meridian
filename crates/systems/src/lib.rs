@@ -9,6 +9,8 @@
 pub struct About {
     /// For people, and of the folder with the states: letters and digits, 8 at most. Never changed: the states would be lost.
     pub name: &'static str,
+    /// For people, where there is room.
+    pub title: &'static str,
     /// Of its games, ROMs and of the running machine: the same, small.
     pub folder: &'static str,
     /// An app of Beam's own and no imitated machine: not in the list of games.
@@ -26,6 +28,19 @@ pub struct About {
     pub pictures: &'static [Picture],
     /// What can be set for each game. In force from the next start or reset of the game on.
     pub options: &'static [Choice],
+}
+
+/// Most drives of a system.
+pub const DRIVES: usize = 4;
+
+/// The drives of a running game, and what is in them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Drives {
+    /// How many disks the game has, and how many drives there are for them.
+    pub disks: usize,
+    pub count: usize,
+    /// The disk in each, from 0.
+    pub inside: [Option<usize>; DRIVES],
 }
 
 /// Something that can be set for a game, one of a few words. Kept by these words: they are never changed, others may be added.
@@ -109,6 +124,7 @@ macro_rules! systems {
 systems! {
     C64: About {
         name: "C64",
+        title: "Commodore 64",
         folder: "c64",
         app: false,
         alone: false,
@@ -136,6 +152,7 @@ systems! {
     };
     Amiga: About {
         name: "Amiga",
+        title: "Amiga 500",
         folder: "amiga",
         app: false,
         alone: false,
@@ -168,7 +185,7 @@ systems! {
         pictures: &[Picture { name: "AMIGA", width: 720, height: 285, clock: 3_546_895, ticks: 227 * 313 }],
     };
     #[cfg(feature = "probe")]
-    Probe: About { name: "PROBE", folder: "probe", app: false, alone: false, options: &[
+    Probe: About { name: "PROBE", title: "Probe", folder: "probe", app: false, alone: false, options: &[
             Choice { name: "tone", values: &["low", "high"], standard: 0 },
         ], endings: &[Ending { name: "PRB", disk: true }], roms: &[], state_kb: 16,
         pictures: &[Picture { name: "PROBE", width: 256, height: 240, clock: 1_789_773, ticks: 29_781 }] };
@@ -216,10 +233,19 @@ impl System {
 
     /// The system for the file at this path of the card: that of its folder below `/games`, if it can load it.
     pub fn of_path(path: &str) -> Option<System> {
+        if let Some(name) = app_of(path) {
+            return System::alone(name);
+        }
         let mut parts = path.trim_start_matches('/').split('/');
         let folder = parts.next().filter(|p| p.eq_ignore_ascii_case("games")).and(parts.next());
         System::ALL.iter().copied().find(|s| s.can_load(path) && folder.is_some_and(|f| f.eq_ignore_ascii_case(s.folder()))).or_else(|| System::of_file(path))
     }
+}
+
+/// The name in `/apps/NAME`, where the apps are that start without a file.
+pub fn app_of(path: &str) -> Option<&str> {
+    let (first, name) = path.trim_start_matches('/').split_once('/')?;
+    first.eq_ignore_ascii_case("apps").then_some(name)
 }
 
 /// Whether `name` ends in ".`ending`", in letters of any size.

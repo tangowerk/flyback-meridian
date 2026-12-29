@@ -51,6 +51,8 @@ use core::ops::{Deref, DerefMut};
 
 use luneo_beam_systems::has_ending;
 
+pub use luneo_beam_systems::{DRIVES, Drives, app_of};
+
 pub use crew::{Alone, Crew, Job};
 pub use input::{Input, Keys, Mouse, Pad};
 pub use inside::Inside;
@@ -74,7 +76,7 @@ pub enum Progress {
     Running,
     /// The game could not be started, in the words of the system; it runs on without it.
     Failed(String),
-    /// Somebody ended it from within: an app whose user has left.
+    /// Somebody ended it from within: an app whose user has left. Its state is kept once more; whoever goes on from that isn't over.
     Over,
 }
 
