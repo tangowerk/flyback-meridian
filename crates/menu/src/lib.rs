@@ -23,5 +23,5 @@ pub use menu::{Action, Facts, Menu, Passes, Running, Sign, Usb};
 pub use settings::{FILE_LEN, PART, Settings, made_for};
 pub use states::{Age, Saved, States};
 pub use tone::{Player, Tone};
-pub use pace::Pace;
+pub use pace::{Pace, Push};
 pub use view::{Text, View, mix};

@@ -30,6 +30,7 @@ mod mmu;
 mod nas;
 mod net;
 mod osd;
+mod over;
 mod ota;
 mod pattern;
 mod pcie;

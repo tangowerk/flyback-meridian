@@ -1,4 +1,4 @@
-//! The menu itself: what each key does on each page, and what that looks like.
+//! The pages of the menu: what each key does on them, and what that looks like. What leads to them is the bar of the shell (crates/beam/src/bar.rs).
 
 use crate::files::{Folder, ItemId};
 use crate::games::List;
@@ -7,7 +7,7 @@ use crate::{Button, Image, Pace, Settings, States, Tone, states};
 use alloc::{string::String, vec::Vec};
 use luneo_beam_games::{Choice, DRIVE_SOUND, DRIVE_SOUNDS, Drives, GameId, Library, State, System};
 use luneo_beam_gpu::{Control, Effect};
-use luneo_beam_home::Pass;
+use luneo_beam_home::{Pass, Sheet};
 use luneo_beam_proto::{Mode, Place, Remote, SceneNames, Shape};
 
 /// A mode or size on trial goes back after this long without OK: nobody may see it.
@@ -55,8 +55,6 @@ pub enum Action {
     Play(GameId),
     /// Read the list of games from the card, from the beginning.
     ReadGames,
-    /// An app without a file.
-    OpenApp(System),
     /// What a person says to the app that asks (`Passes::asks`); `None`: neither yes nor no.
     Answer(Option<bool>),
     /// The same for one of `Passes::apps`; `None`: it asks again.
@@ -75,30 +73,22 @@ pub enum Action {
     SaveState(u8),
     /// 0: where one was before the last loading or reset, then as above.
     LoadState(u8),
-    EndGame,
-    /// Freezes the game.
-    ToShell,
-    /// The shell shows the list of those one can call.
-    Dial,
     /// Everything is written to this disk, see `Usb::number`, and it can be pulled out.
     Eject(u32),
     /// The shell asks, twice, and erases it.
     Format(u32),
-    /// The first player's joystick into the other port.
-    SwapPorts,
     /// This one of the game's disks into this drive, both from 0; `None`: none.
     InsertDisk { drive: u8, disk: Option<u8> },
     /// One of the settings of the running game, for its next start.
     SetOption { option: u8, value: u8 },
 }
 
-/// A game that runs, or stands still while the menu is open.
+/// The game in front, that stands still while the menu is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Running<'a> {
-    pub title: &'a str,
     pub system: System,
-    /// The first player has control port 1; most games want 2.
-    pub swapped: bool,
+    /// Something else has the screen: the shell, or a sender.
+    pub frozen: bool,
     /// It has a disk that it can write to.
     pub disk: bool,
     /// If there is something to change.
@@ -177,19 +167,14 @@ pub struct Sign {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Page {
     Closed,
-    Main,
-    /// Opened over the picture, without the main page before it.
-    Games { alone: bool },
-    Apps,
+    Games,
     /// Whether they may use the network.
     Network,
     /// The one in front asks for it.
     May,
     /// Files for one of them.
     Files(System),
-    /// Of the running game.
-    Game,
-    /// Its saved states.
+    /// Saved states of the game in front.
     States { save: bool },
     Reset,
     Disks { drive: usize },
@@ -207,7 +192,8 @@ enum Page {
     Details,
     Effects,
     System,
-    Sure { restart: bool },
+    /// `alone`: not from the page of the system.
+    Sure { restart: bool, alone: bool },
     /// What is plugged in, and one of them.
     Usb,
     Stick { number: u32 },
@@ -234,46 +220,6 @@ enum Note {
     Message,
 }
 
-#[derive(Clone, Copy)]
-enum Entry {
-    Games,
-    Mode,
-    Position,
-    Shape,
-    Images,
-    Sound,
-    Lag,
-    Details,
-    System,
-    Effects,
-    Apps,
-    Dial,
-    Usb,
-}
-
-/// The digits are the places in the list, from 0; the last ones have none, but are a step or two up from the first.
-const MAIN: [(Entry, &str); 13] = [
-    (Entry::Games, "Games"),
-    (Entry::Mode, "Mode"),
-    (Entry::Position, "Geometry"),
-    (Entry::Shape, "Shape"),
-    (Entry::Images, "Test images"),
-    (Entry::Sound, "Sound"),
-    (Entry::Lag, "Lag test"),
-    (Entry::Details, "Diagnostics"),
-    (Entry::System, "System"),
-    (Entry::Effects, "Effects"),
-    (Entry::Usb, "USB disks"),
-    (Entry::Apps, "Apps"),
-    (Entry::Dial, "Call a BBS"),
-];
-/// The last two only if there is something to choose.
-const GAME: [&str; 11] = ["Continue", "Save state", "Load state", "Joystick", "Reset", "End game", "Other game", "Main menu", "To the shell", "Disk", "Settings"];
-const JOYSTICK: usize = 3;
-const RESETS: usize = 4;
-const OTHER: usize = 6;
-const DISK: usize = 9;
-const OPTIONS: usize = 10;
 /// As many rows as fit on the screen; a longer list moves.
 const LONGEST: usize = 10;
 const STICK: [&str; 2] = ["Eject", "Format: erase all"];
@@ -291,9 +237,11 @@ pub struct Menu {
     pub settings: Settings,
     pub muted: bool,
     page: Page,
-    /// The marked row, and that of the main page.
+    /// The marked row.
     row: usize,
-    main_row: usize,
+    /// The page was chosen in the bar, and its end leads back there.
+    from_bar: bool,
+    returns: bool,
     games: List<GameId>,
     files: List<ItemId>,
     /// The key that is being handled repeats.
@@ -350,30 +298,6 @@ fn reset_rows(facts: &Facts) -> usize {
     RESET.len() - (app(facts).is_some() || !facts.game.is_some_and(|g| g.disk)) as usize
 }
 
-/// Which of `GAME` are there.
-fn game_rows(facts: &Facts) -> impl Iterator<Item = usize> + use<> {
-    let (disk, options) = (facts.game.is_some_and(|g| g.drives.is_some()), facts.game.is_some_and(|g| !g.options.is_empty()));
-    let app = app(facts);
-    // Nobody goes back in a song or a picture by its state: it is chosen again.
-    let plain = app.is_some_and(System::is_for_files);
-    (0..GAME.len()).filter(move |i| match *i {
-        1 | 2 | RESETS => !plain,
-        JOYSTICK => app.is_none(),
-        DISK => disk,
-        OPTIONS => options,
-        _ => true,
-    })
-}
-
-fn game_name(row: usize, facts: &Facts) -> &'static str {
-    match (row, app(facts)) {
-        (5, Some(_)) => "End app",
-        (OTHER, Some(app)) if app.is_for_files() => "Other file",
-        (OTHER, Some(_)) => "Other app",
-        _ => GAME[row],
-    }
-}
-
 /// All disks, and of more than one drive one may be empty.
 fn disk_rows(drives: &Drives) -> usize {
     drives.disks + (drives.count > 1) as usize
@@ -387,7 +311,7 @@ fn modes(facts: &Facts) -> impl Iterator<Item = (&'static str, Mode)> + use<> {
 impl Menu {
     pub fn new(settings: Settings) -> Self {
         Self {
-            settings, muted: false, page: Page::Closed, row: 0, main_row: 0, games: List::default(), files: List::default(), repeated: false, image: 0, tone: None, note: None, message: Text::new(), sign: None, held: None,
+            settings, muted: false, page: Page::Closed, row: 0, from_bar: false, returns: false, games: List::default(), files: List::default(), repeated: false, image: 0, tone: None, note: None, message: Text::new(), sign: None, held: None,
             last_key: 0, changed: None, lag: Lag::default(), told: None, shaped: 0, scene: (0, 0), told_sender: false, pointer: None, pace: Pace::default(), ends: false, answered: false,
         }
     }
@@ -539,7 +463,7 @@ impl Menu {
 
     fn mark(&mut self, row: usize, size: (usize, usize), facts: &Facts) -> Option<()> {
         match self.page {
-            Page::Games { .. } => self.games.choose(row, size, facts.games).map(|_| ()),
+            Page::Games => self.games.choose(row, size, facts.games).map(|_| ()),
             Page::Files(_) => self.files.choose(row, size, facts.files).map(|_| ()),
             _ => {
                 self.row = row;
@@ -551,9 +475,9 @@ impl Menu {
     /// Call often: what time alone brings.
     pub fn tick(&mut self, now: u64, facts: &Facts) -> Option<Action> {
         self.note.take_if(|(_, until)| now >= *until);
-        let sender = facts.game.is_some() && facts.sender;
+        let sender = facts.game.is_some_and(|g| !g.frozen) && facts.sender;
         if sender && !self.told_sender {
-            self.tell(format_args!("The PC sends: {} shows it", game_name(5, facts)), now);
+            self.tell(format_args!("The PC sends: End {} shows it", if app(facts).is_some() { "app" } else { "game" }), now);
         }
         self.told_sender = sender;
         if let Page::Position { size: true, .. } = self.page {
@@ -571,6 +495,7 @@ impl Menu {
             // The question comes over whatever the app shows, and goes if nobody waits for the answer any more.
             Page::Closed if facts.passes.asks.is_some() && !self.answered => {
                 self.last_key = now;
+                self.from_bar = false;
                 self.open(Page::May, 0);
                 None
             }
@@ -585,11 +510,11 @@ impl Menu {
             Page::Trial { until, .. } if now >= until => self.leave_trial(facts),
             Page::Position { trial: Some(Trial { until, .. }), .. } if now >= until => self.leave_size(now),
             // It ended or makes way for another one, and not by this menu: somebody at a PC did it.
-            Page::Game | Page::States { .. } | Page::Reset | Page::Options | Page::Disks { .. } if facts.game.is_none() => {
+            Page::States { .. } | Page::Reset | Page::Options | Page::Disks { .. } if facts.game.is_none() => {
                 self.page = Page::Closed;
                 None
             }
-            Page::Main | Page::Games { .. } | Page::Apps | Page::Network | Page::Files(_) | Page::Game | Page::States { .. } | Page::Reset | Page::Disks { .. } | Page::Options | Page::Mode | Page::System | Page::Sure { .. } | Page::Usb | Page::Stick { .. } if now >= self.last_key + IDLE_US => {
+            Page::Games | Page::Network | Page::Files(_) | Page::States { .. } | Page::Reset | Page::Disks { .. } | Page::Options | Page::Mode | Page::System | Page::Sure { .. } | Page::Usb | Page::Stick { .. } if now >= self.last_key + IDLE_US => {
                 self.page = Page::Closed;
                 None
             }
@@ -605,28 +530,31 @@ impl Menu {
         (self.page, self.row) = (page, row);
     }
 
-    fn main(&mut self) {
-        self.open(Page::Main, self.main_row);
+    /// Out of a page, to where one came from.
+    fn back(&mut self) {
+        self.page = Page::Closed;
+        self.returns = core::mem::take(&mut self.from_bar);
+    }
+
+    /// The bar is about to come back.
+    pub fn is_returning(&self) -> bool {
+        self.returns
+    }
+
+    /// Once: a page has ended, and the bar comes back.
+    pub fn take_return(&mut self) -> bool {
+        core::mem::take(&mut self.returns)
     }
 
     /// The list is read the first time somebody wants to see it, and again after an error.
-    fn games_page(&mut self, alone: bool, facts: &Facts) -> Option<Action> {
-        self.page = Page::Games { alone };
+    fn games_page(&mut self, facts: &Facts) -> Option<Action> {
+        self.page = Page::Games;
         matches!(facts.games.state(), State::New | State::Failed).then_some(Action::ReadGames)
-    }
-
-    fn apps_page(&mut self, facts: &Facts) {
-        self.open(Page::Apps, apps().position(|a| app(facts) == Some(a)).unwrap_or(0));
     }
 
     fn files_page(&mut self, app: System) -> Option<Action> {
         self.page = Page::Files(app);
         Some(Action::Files(app))
-    }
-
-    /// Back on the page of the game, where this row is.
-    fn game_page(&mut self, row: usize, facts: &Facts) {
-        self.open(Page::Game, game_rows(facts).position(|r| r == row).unwrap_or(0));
     }
 
     /// Also those that games use by themselves, each with a geometry of its own.
@@ -691,28 +619,25 @@ impl Menu {
             }
             Button::Main => {
                 let action = self.stop(now);
-                if self.is_open() {
-                    self.page = Page::Closed;
-                } else if facts.game.is_some() {
-                    self.open(Page::Game, 0);
-                } else {
-                    self.main_row = 0;
-                    self.main();
-                }
+                self.page = Page::Closed;
                 return action;
             }
             Button::Home => {
                 let action = self.stop(now);
+                self.from_bar = false;
                 self.open(Page::Details, 0);
                 return action;
             }
-            Button::Letter(_) if !matches!(self.page, Page::Games { .. } | Page::Files(_)) => return None,
+            Button::Letter(_) if !matches!(self.page, Page::Games | Page::Files(_)) => return None,
             _ => {}
         }
         match self.page {
             // The keys are the game's.
-            Page::Closed if facts.game.is_some() => None,
-            Page::Closed if button == Button::Ok => self.games_page(true, facts),
+            Page::Closed if facts.game.is_some_and(|g| !g.frozen) => None,
+            Page::Closed if button == Button::Ok => {
+                self.from_bar = false;
+                self.games_page(facts)
+            }
             Page::Closed => {
                 if let Button::Digit(n @ 1..) = button {
                     self.note = Some((Note::Scene(n), now + NOTE_US));
@@ -722,30 +647,15 @@ impl Menu {
                 }
                 None
             }
-            Page::Main => match self.choose_main(button)? {
-                Pick::Row(row) => {
-                    self.main_row = row;
-                    self.enter(MAIN[row].0, now, facts)
-                }
-                Pick::Back => {
-                    self.page = Page::Closed;
-                    None
-                }
-                Pick::Side(_) => None,
-            },
-            Page::Games { alone } => match button {
+            Page::Games => match button {
                 Button::Ok => {
                     let game = facts.games.get(self.games.marked(facts.games)?)?;
                     self.page = Page::Closed;
                     Some(Action::Play(game.id))
                 }
                 Button::Digit(0) => Some(Action::ReadGames),
-                Button::Back if alone => {
-                    self.page = Page::Closed;
-                    None
-                }
                 Button::Back => {
-                    self.main();
+                    self.back();
                     None
                 }
                 _ => {
@@ -764,7 +674,7 @@ impl Menu {
             }
             Page::Network => match self.choose(button, facts.passes.apps.len().max(1))? {
                 Pick::Back => {
-                    self.open(Page::Apps, apps().count());
+                    self.back();
                     None
                 }
                 _ if facts.passes.apps.is_empty() => None,
@@ -772,25 +682,7 @@ impl Menu {
                 Pick::Side(false) => Some(Action::Pass { app: self.row, may: match facts.passes.of(self.row) { None => Some(false), Some(false) => Some(true), Some(true) => None } }),
                 _ => Some(Action::Pass { app: self.row, may: match facts.passes.of(self.row) { None => Some(true), Some(true) => Some(false), Some(false) => None } }),
             },
-            Page::Apps => match self.choose(button, apps().count() + 1)? {
-                Pick::Row(row) => {
-                    let Some(app) = apps().nth(row) else {
-                        self.open(Page::Network, 0);
-                        return None;
-                    };
-                    if app.is_for_files() {
-                        return self.files_page(app);
-                    }
-                    self.page = Page::Closed;
-                    Some(Action::OpenApp(app))
-                }
-                Pick::Back => {
-                    self.main();
-                    None
-                }
-                Pick::Side(_) => None,
-            },
-            Page::Files(app) => {
+            Page::Files(_) => {
                 let size = (facts.mode.width(), facts.mode.height());
                 let i = match button {
                     Button::Ok => self.files.marked(facts.files)?,
@@ -798,7 +690,7 @@ impl Menu {
                     Button::Digit(n) => self.files.choose(n as usize - 1, size, facts.files)?,
                     Button::Back if !facts.files.is_top() => return Some(Action::FolderUp),
                     Button::Back => {
-                        self.open(Page::Apps, apps().position(|a| a == app).unwrap_or(0));
+                        self.back();
                         return None;
                     }
                     _ => {
@@ -811,66 +703,17 @@ impl Menu {
                 }
                 Some(Action::OpenItem(i))
             }
-            Page::Game | Page::States { .. } | Page::Reset | Page::Options if facts.game.is_none() => {
-                self.main();
+            Page::States { .. } | Page::Reset | Page::Options if facts.game.is_none() => {
+                self.back();
                 None
             }
             Page::Disks { .. } if facts.game.is_none_or(|g| g.drives.is_none()) => {
-                self.main();
+                self.back();
                 None
             }
-            Page::Game => match self.choose(button, game_rows(facts).count()).map(|pick| match pick {
-                Pick::Row(row) => Pick::Row(game_rows(facts).nth(row).unwrap_or(0)),
-                // Only this one has two sides.
-                Pick::Side(_) if game_rows(facts).nth(self.row) == Some(JOYSTICK) => Pick::Row(JOYSTICK),
-                other => other,
-            })? {
-                Pick::Row(row @ (1 | 2)) => {
-                    let save = row == 1;
-                    self.open(Page::States { save }, facts.game.map_or(0, |g| states::first_row(g.states, save)));
-                    None
-                }
-                Pick::Row(JOYSTICK) => Some(Action::SwapPorts),
-                Pick::Row(RESETS) => {
-                    self.open(Page::Reset, 0);
-                    None
-                }
-                Pick::Row(DISK) => {
-                    // Mostly it is the next one that a game asks for.
-                    let next = facts.game.and_then(|g| g.drives).map_or(0, |d| d.inside[0].map_or(0, |inside| (inside + 1) % d.disks.max(1)));
-                    self.open(Page::Disks { drive: 0 }, next);
-                    None
-                }
-                Pick::Row(OPTIONS) => {
-                    self.open(Page::Options, 0);
-                    None
-                }
-                Pick::Row(OTHER) => match app(facts) {
-                    None => self.games_page(true, facts),
-                    Some(app) if app.is_for_files() => self.files_page(app),
-                    Some(_) => {
-                        self.apps_page(facts);
-                        None
-                    }
-                },
-                Pick::Row(7) => {
-                    self.main_row = 0;
-                    self.main();
-                    None
-                }
-                Pick::Side(_) => None,
-                pick => {
-                    self.page = Page::Closed;
-                    match pick {
-                        Pick::Row(5) => Some(Action::EndGame),
-                        Pick::Row(8) => Some(Action::ToShell),
-                        _ => None,
-                    }
-                }
-            },
             Page::States { save } => match self.choose(button, states::rows(save))? {
                 Pick::Back => {
-                    self.game_page(if save { 1 } else { 2 }, facts);
+                    self.back();
                     None
                 }
                 Pick::Side(_) => None,
@@ -891,7 +734,7 @@ impl Menu {
                 }
                 Pick::Side(_) => None,
                 _ => {
-                    self.game_page(RESETS, facts);
+                    self.back();
                     None
                 }
             },
@@ -907,7 +750,7 @@ impl Menu {
                         None
                     }
                     Pick::Back => {
-                        self.game_page(DISK, facts);
+                        self.back();
                         None
                     }
                 }
@@ -926,7 +769,7 @@ impl Menu {
                         Some(Action::SetOption { option: self.row as u8, value: ((now + step) % choice.values.len()) as u8 })
                     }
                     Pick::Back => {
-                        self.game_page(OPTIONS, facts);
+                        self.back();
                         None
                     }
                     _ => None,
@@ -939,7 +782,7 @@ impl Menu {
                     Some(Action::Try(mode))
                 }
                 Pick::Back => {
-                    self.main();
+                    self.back();
                     None
                 }
                 Pick::Side(_) => None,
@@ -954,7 +797,7 @@ impl Menu {
             },
             Page::Position { edges, size, trial } => {
                 let Mode::Scart(signal) = facts.mode else {
-                    self.main();
+                    self.back();
                     return None;
                 };
                 let at = self.settings.place(facts.mode);
@@ -979,7 +822,7 @@ impl Menu {
                     (Button::Back, _) => {
                         let action = self.leave_size(now);
                         if action.is_none() {
-                            self.main();
+                            self.back();
                         }
                         return action;
                     }
@@ -1006,7 +849,7 @@ impl Menu {
                     Button::Digit(0) => self.shape(0, now, facts),
                     Button::Digit(_) => {}
                     _ => match self.choose(button, SHAPES.len())? {
-                        Pick::Back => self.main(),
+                        Pick::Back => self.back(),
                         Pick::Side(more) => self.shape(if more { 1 } else { -1 }, now, facts),
                         Pick::Row(_) => {}
                     },
@@ -1020,7 +863,7 @@ impl Menu {
                     Button::Left | Button::Up | Button::PageUp => self.image = (self.image + count - 1) % count,
                     Button::Digit(n) => self.image = (n as usize + 9) % 10,
                     _ => {
-                        self.main();
+                        self.back();
                         return None;
                     }
                 }
@@ -1031,7 +874,7 @@ impl Menu {
                 let pick = self.choose(button, 2 + TONES.len())?;
                 match (pick, self.row) {
                     (Pick::Back, _) => {
-                        self.main();
+                        self.back();
                         self.stop(now)
                     }
                     (Pick::Side(up), 0) => self.volume(up, now),
@@ -1053,14 +896,14 @@ impl Menu {
                 match button {
                     Button::Ok => self.lag.tap(now),
                     Button::Digit(0) => self.lag = Lag { start: self.lag.start, beats: self.lag.beats, ..Lag::default() },
-                    Button::Back => self.main(),
+                    Button::Back => self.back(),
                     _ => {}
                 }
                 None
             }
             Page::Details => {
                 if matches!(button, Button::Back | Button::Ok) {
-                    self.main();
+                    self.back();
                 }
                 None
             }
@@ -1073,7 +916,7 @@ impl Menu {
                     Button::Digit(0) => self.effect(None, now, facts),
                     Button::Digit(_) => {}
                     _ => match self.choose(button, rows)? {
-                        Pick::Back => self.main(),
+                        Pick::Back => self.back(),
                         Pick::Side(up) => self.effect(Some(up), now, facts),
                         Pick::Row(0) => self.effect(Some(true), now, facts),
                         Pick::Row(_) => {}
@@ -1084,10 +927,10 @@ impl Menu {
             Page::System => {
                 let pick = self.choose(button, 3)?;
                 match (pick, self.row) {
-                    (Pick::Back, _) => self.main(),
+                    (Pick::Back, _) => self.back(),
                     (Pick::Side(up), 0) => self.next_start(up, now, facts),
                     (Pick::Row(0), _) => self.next_start(true, now, facts),
-                    (Pick::Row(row), _) => self.open(Page::Sure { restart: row == 1 }, 0),
+                    (Pick::Row(row), _) => self.open(Page::Sure { restart: row == 1, alone: false }, 0),
                     _ => {}
                 }
                 None
@@ -1098,7 +941,7 @@ impl Menu {
                         let number = facts.usb.get(row)?.number;
                         self.open(Page::Stick { number }, 0);
                     }
-                    Pick::Back => self.main(),
+                    Pick::Back => self.back(),
                     Pick::Side(_) => {}
                 }
                 None
@@ -1125,12 +968,16 @@ impl Menu {
                     Pick::Side(_) => None,
                 }
             }
-            Page::Sure { restart } => match self.choose(button, 2)? {
+            Page::Sure { restart, alone } => match self.choose(button, 2)? {
                 Pick::Row(1) => {
                     self.page = Page::Closed;
                     Some(if restart { Action::Restart } else { Action::PreviousKernel })
                 }
                 Pick::Side(_) => None,
+                _ if alone => {
+                    self.back();
+                    None
+                }
                 _ => {
                     self.open(Page::System, if restart { 1 } else { 2 });
                     None
@@ -1139,32 +986,48 @@ impl Menu {
         }
     }
 
-    fn enter(&mut self, entry: Entry, now: u64, facts: &Facts) -> Option<Action> {
-        match entry {
-            Entry::Games => return self.games_page(false, facts),
-            Entry::Mode => self.mode_page(facts.mode, facts),
-            Entry::Position => self.open(Page::Position { edges: true, size: false, trial: None }, 0),
-            Entry::Shape => self.open(Page::Shape { image: true }, 0),
-            Entry::Images => {
+    /// The page that somebody chose in the bar.
+    pub fn open_sheet(&mut self, sheet: Sheet, now: u64, facts: &Facts) -> Option<Action> {
+        let action = self.stop(now);
+        (self.last_key, self.from_bar, self.returns) = (now, true, false);
+        match sheet {
+            Sheet::Games => return self.games_page(facts),
+            Sheet::Files(folder) => {
+                if let Some(app) = apps().find(|a| a.folder() == folder) {
+                    return self.files_page(app);
+                }
+            }
+            Sheet::Network => self.open(Page::Network, 0),
+            Sheet::Mode => self.mode_page(facts.mode, facts),
+            Sheet::Position => self.open(Page::Position { edges: true, size: false, trial: None }, 0),
+            Sheet::Shape => self.open(Page::Shape { image: true }, 0),
+            Sheet::Images => {
                 self.page = Page::Images;
                 self.note = Some((Note::Image, now + NOTE_US));
             }
-            Entry::Sound => self.open(Page::Sound, 0),
-            Entry::Lag => {
+            Sheet::Effects => self.open(Page::Effects, 0),
+            Sheet::Sound => self.open(Page::Sound, 0),
+            Sheet::Usb => self.open(Page::Usb, 0),
+            Sheet::System => self.open(Page::System, 0),
+            Sheet::Details => self.page = Page::Details,
+            Sheet::Lag => {
                 self.lag = Lag { start: now, ..Lag::default() };
                 self.page = Page::Lag;
             }
-            Entry::Details => self.page = Page::Details,
-            Entry::System => self.open(Page::System, 0),
-            Entry::Effects => self.open(Page::Effects, 0),
-            Entry::Apps => self.apps_page(facts),
-            Entry::Usb => self.open(Page::Usb, 0),
-            Entry::Dial => {
-                self.page = Page::Closed;
-                return Some(Action::Dial);
+            Sheet::Restart => self.open(Page::Sure { restart: true, alone: true }, 0),
+            Sheet::SaveState | Sheet::LoadState => {
+                let save = sheet == Sheet::SaveState;
+                self.open(Page::States { save }, facts.game.map_or(0, |g| states::first_row(g.states, save)));
             }
+            Sheet::Disks => {
+                // Mostly it is the next one that a game asks for.
+                let next = facts.game.and_then(|g| g.drives).map_or(0, |d| d.inside[0].map_or(0, |inside| (inside + 1) % d.disks.max(1)));
+                self.open(Page::Disks { drive: 0 }, next);
+            }
+            Sheet::Options => self.open(Page::Options, 0),
+            Sheet::Reset => self.open(Page::Reset, 0),
         }
-        None
+        action
     }
 
     /// Changes the marked value; `by` 0: back to nothing.
@@ -1238,15 +1101,6 @@ impl Menu {
         self.changed = Some(now);
     }
 
-    /// The main page counts from 0: the games came first, and every other page kept its digit.
-    fn choose_main(&mut self, button: Button) -> Option<Pick> {
-        if let Button::Digit(n) = button {
-            self.row = n as usize;
-            return Some(Pick::Row(self.row));
-        }
-        self.choose(button, MAIN.len())
-    }
-
     /// Moves the mark of a list of `count` rows.
     fn choose(&mut self, button: Button, count: usize) -> Option<Pick> {
         match button {
@@ -1281,39 +1135,7 @@ impl Menu {
         }
         match self.page {
             Page::Closed => {}
-            Page::Main => {
-                let mut p = Panel::new(&mut v, "LUNEO BEAM", MAIN.len(), "OK select  Back close");
-                for (i, (entry, name)) in MAIN.iter().enumerate() {
-                    let y = p.row(i, i == self.row, name);
-                    match entry {
-                        Entry::Mode => match self.settings.name(facts.mode) {
-                            Some(name) => p.value(y, format_args!("{name}")),
-                            None => p.value(y, format_args!("{}x{}", facts.mode.width(), facts.mode.height())),
-                        },
-                        Entry::Position if facts.mode.is_scart() => {
-                            let at = self.settings.place(facts.mode);
-                            p.value(y, format_args!("{:+} / {:+}", at.x, at.y));
-                        }
-                        Entry::Effects if !facts.mode.is_scart() => p.value(y, format_args!("{}", self.settings.effect.name())),
-                        Entry::Sound if self.muted => p.value(y, format_args!("muted")),
-                        Entry::Sound => p.value(y, format_args!("{} %", self.settings.volume)),
-                        _ => {}
-                    }
-                }
-            }
-            Page::Games { .. } => self.games.view(&mut v, facts.games),
-            Page::Apps => {
-                let mut p = Panel::new(&mut v, "APPS", apps().count() + 1, "OK open      Back");
-                for (i, app) in apps().enumerate() {
-                    let y = p.row(i, i == self.row, app.about().title);
-                    if app.is_for_files() {
-                        // Its files come first.
-                        p.faint(y, format_args!("..."));
-                    }
-                }
-                let i = apps().count();
-                p.row(i, i == self.row, "Network for apps");
-            }
+            Page::Games => self.games.view(&mut v, facts.games),
             Page::Network => {
                 let mut p = Panel::new(&mut v, "NETWORK FOR APPS", facts.passes.apps.len().max(1), "OK change    Back");
                 for (i, app) in facts.passes.apps.iter().enumerate() {
@@ -1335,31 +1157,6 @@ impl Menu {
                 }
             }
             Page::Files(_) => self.files.view(&mut v, facts.files),
-            Page::Game => {
-                let title = facts.game.map_or("", |g| g.title);
-                let mut short = Text::<21>::new();
-                let _ = core::fmt::write(&mut short, format_args!("{title}"));
-                let short = short.bytes().utf8_chunks().next().map_or("", |c| c.valid());
-                let first = (self.row + 1).saturating_sub(LONGEST);
-                let mut p = Panel::new(&mut v, short, game_rows(facts).count().min(LONGEST), if app(facts).is_some() { "OK select  Back app" } else { "OK select  Back game" });
-                p.first = first;
-                for (i, which) in game_rows(facts).enumerate().skip(first).take(LONGEST) {
-                    let y = p.row(i - first, i == self.row, game_name(which, facts));
-                    match which {
-                        JOYSTICK => p.choice(i, y, format_args!("Port {}", if facts.game.is_some_and(|g| g.swapped) { 1 } else { 2 })),
-                        5 if facts.sender => p.value(y, format_args!("to the PC")),
-                        DISK => {
-                            if let Some(d) = facts.game.and_then(|g| g.drives) {
-                                match d.inside[0] {
-                                    Some(inside) => p.value(y, format_args!("{} of {}", inside + 1, d.disks)),
-                                    None => p.value(y, format_args!("empty")),
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
             Page::Options => {
                 let options = facts.game.map_or(&[][..], |g| g.options);
                 // Room for `as set (normal)`.
@@ -1539,7 +1336,7 @@ impl Menu {
                     p.row(i, i == self.row, name);
                 }
             }
-            Page::Sure { restart } => {
+            Page::Sure { restart, .. } => {
                 let title = if restart { "RESTART?" } else { "PREVIOUS KERNEL?" };
                 let mut p = Panel::new(&mut v, title, 2, "OK select    Back");
                 p.row(0, self.row == 0, "No");
@@ -1753,12 +1550,12 @@ impl Lag {
 }
 
 impl Sign {
-    /// Small, in the upper right corner, where a tube still shows it.
+    /// Small, on the right, below the bar.
     fn view(&self, v: &mut View) {
         const MOST: usize = 24;
         let (w, h) = v.size();
         let len = self.name.chars().take(MOST).count() as i32;
-        let (width, y) = (len * LETTER + 20, h / 16);
+        let (width, y) = (len * LETTER + 20, h / 9);
         let x = w - w / 16 - width;
         v.fill(x, y, width, 12, PANEL);
         v.private = Some([x, y, width, 12]);
@@ -1876,14 +1673,14 @@ mod tests {
     fn disks() {
         let usb = |number: u32, ejects| super::Usb { number, name: format!("DISK {number} with a long name"), about: "32G FAT32".into(), ejects };
         let (mut m, none) = (menu(), facts("576i50"));
-        assert_eq!(press(&mut m, S, &none, &[Main, Up, Up, Up, Ok, Ok, Down, Ok]), None);
+        assert_eq!(open(&mut m, S, &none, Sheet::Usb, &[Ok, Down, Ok]), None);
         let both = [usb(4, true), usb(9, false)];
         let f = Facts { usb: &both, ..facts("576i50") };
         assert_eq!(press(&mut m, S, &f, &[Ok, Ok]), Some(Action::Eject(4)));
         assert!(!m.is_open());
-        assert_eq!(press(&mut m, S, &f, &[Main, Up, Up, Up, Ok, Down, Ok, Down, Ok]), Some(Action::Format(9)));
+        assert_eq!(open(&mut m, S, &f, Sheet::Usb, &[Down, Ok, Down, Ok]), Some(Action::Format(9)));
         // One without files is in nobody's way.
-        assert_eq!((press(&mut m, S, &f, &[Main, Up, Up, Up, Ok, Down, Ok, Ok]), m.is_open()), (None, true));
+        assert_eq!((open(&mut m, S, &f, Sheet::Usb, &[Down, Ok, Ok]), m.is_open()), (None, true));
         // It is pulled out meanwhile, and another one is there: nothing happens to that.
         assert_eq!(press(&mut m, S, &Facts { usb: &both[..1], ..facts("576i50") }, &[Down, Ok]), None);
         assert_eq!(m.page, Page::Usb);
@@ -1909,7 +1706,7 @@ mod tests {
                 v.draw(y, &mut line);
                 assert!(line.iter().enumerate().all(|(x, p)| (*p != 0) == (across.contains(&x) && down.contains(&y))), "{mode} {y}");
             }
-            press(&mut m, S, &f, &[Main]);
+            open(&mut m, S, &f, Sheet::System, &[]);
             assert!(m.only_sign().is_none() && lit(&m) >= 36, "{mode}");
             m.sign = Some(Sign { name: String::new(), waits: true });
             assert_eq!(lit(&m), 0);
@@ -1945,10 +1742,9 @@ mod tests {
             let (mut m, f) = (menu(), facts(mode));
             let size = (f.mode.width(), f.mode.height());
             // Without a pointer in sight it is OK.
-            press(&mut m, S, &f, &[Main]);
-            m.main_row = 0;
+            open(&mut m, S, &f, Sheet::Mode, &[]);
             assert_eq!(m.click(size, S, &f), None);
-            assert_eq!(m.page, Page::Games { alone: false });
+            open(&mut m, S, &f, Sheet::Games, &[]);
             // A game, and the wheel stops at the ends.
             m.wheel(3, size, S, &f);
             assert_eq!(m.games.marked(f.games), Some(0));
@@ -1956,18 +1752,17 @@ mod tests {
             assert_eq!(m.games.marked(f.games), Some(2));
             find(&mut m, Spot::Row(4), &f);
             assert_eq!(m.click(size, S, &f), Some(Action::Play(f.games.get(4).unwrap().id)));
-            // Every row of the main page leads where its digit does.
-            for row in 0..MAIN.len() {
+            // Every row of a page leads where its digit does.
+            for row in 0..3 {
                 let (mut a, mut b) = (menu(), menu());
-                press(&mut a, S, &f, &[Main]);
+                open(&mut a, S, &f, Sheet::System, &[]);
                 find(&mut a, Spot::Row(row), &f);
-                press(&mut b, S, &f, &[Main]);
-                b.row = row;
-                assert_eq!((a.click(size, S, &f), a.page), (b.press(Ok, S, &f), b.page), "{mode} {row}");
+                let clicked = a.click(size, S, &f);
+                assert_eq!((clicked, a.page), (open(&mut b, S, &f, Sheet::System, &[Digit(row as u8 + 1)]), b.page), "{mode} {row}");
                 assert_eq!(press(&mut a, S, &f, &[Context]), None);
             }
             // The volume: at its sides, and with the wheel.
-            press(&mut m, S, &f, &[Main, Digit(5)]);
+            open(&mut m, S, &f, Sheet::Sound, &[]);
             m.settings.volume = 50;
             let volume = m.settings.volume;
             find(&mut m, Spot::Side(0, true), &f);
@@ -1978,16 +1773,19 @@ mod tests {
             assert_eq!((m.click(size, S, &f), m.settings.volume), (Some(Action::Volume), volume - 10));
             find(&mut m, Spot::Row(1), &f);
             assert_eq!(m.click(size, S, &f), Some(Action::Sound(Some(Tone::Left))));
-            assert_eq!((press(&mut m, S, &f, &[Context]), m.page), (Some(Action::Sound(None)), Page::Main));
+            assert_eq!((press(&mut m, S, &f, &[Context]), m.page), (Some(Action::Sound(None)), Page::Closed));
+            assert!(m.take_return() && !m.take_return());
             // The picture goes to where the click is.
-            press(&mut m, S, &f, &[Digit(2)]);
+            open(&mut m, S, &f, Sheet::Position, &[]);
             find(&mut m, Spot::Key(Left), &f);
             assert_eq!((m.click(size, S, &f), m.settings.place(f.mode)), (Some(Action::Place), at(-1, 0)));
-            press(&mut m, S, &f, &[Context, Digit(4)]);
+            press(&mut m, S, &f, &[Context]);
+            open(&mut m, S, &f, Sheet::Images, &[]);
             m.click(size, S, &f);
             assert_eq!((m.page, m.image), (Page::Images, 1));
             // Where nothing is nothing happens, also not after the pointer has gone.
-            press(&mut m, S, &f, &[Context, Digit(8)]);
+            press(&mut m, S, &f, &[Context]);
+            open(&mut m, S, &f, Sheet::System, &[]);
             point(&mut m, (0, 0), &f);
             assert_eq!((m.click(size, S, &f), m.page, m.view(size, S, 0, &f).under), (None, Page::System, None));
             assert!(m.view(size, S + POINTER_US, 0, &f).pointer.is_none());
@@ -2007,6 +1805,12 @@ mod tests {
         last
     }
 
+    /// The page that was chosen in the bar, and then these keys.
+    fn open(m: &mut Menu, now: u64, f: &Facts, sheet: Sheet, buttons: &[Button]) -> Option<Action> {
+        let first = m.open_sheet(sheet, now, f);
+        if buttons.is_empty() { first } else { press(m, now, f, buttons) }
+    }
+
     use Button::*;
 
     fn at(x: i8, y: i8) -> Place {
@@ -2016,7 +1820,7 @@ mod tests {
     #[test]
     fn a_size_on_trial_goes_back_by_itself() {
         let (mut m, f) = (menu(), facts("480i60"));
-        press(&mut m, S, &f, &[Main, Digit(2), Right, Ok]);
+        open(&mut m, S, &f, Sheet::Position, &[Right, Ok]);
         let old = m.settings.place(f.mode);
         assert_eq!(press(&mut m, S, &f, &[Left]), Some(Action::Place));
         assert_eq!(press(&mut m, 5 * S, &f, &[Down]), Some(Action::Place));
@@ -2028,7 +1832,7 @@ mod tests {
         // Every way out does the same, but for OK, which stays on the page.
         for (button, stays) in [(Back, false), (Main, false), (Home, false), (Ok, true)] {
             let mut m = menu();
-            press(&mut m, S, &f, &[Main, Digit(2), Right, Ok, Left, Down]);
+            open(&mut m, S, &f, Sheet::Position, &[Right, Ok, Left, Down]);
             assert_eq!(press(&mut m, 2 * S, &f, &[button]), (!stays).then_some(Action::Place), "{button:?}");
             assert_eq!(m.settings.place(f.mode), if stays { small } else { old }, "{button:?}");
             assert_eq!(m.tick(40 * S, &f), None);
@@ -2047,7 +1851,7 @@ mod tests {
     fn a_mode_on_trial_goes_back_by_itself() {
         let (mut m, f) = (menu(), facts("480i60"));
         let mode = Mode::from_name("240p60").unwrap();
-        assert_eq!(press(&mut m, S, &f, &[Main, Digit(1), Digit(1)]), Some(Action::Try(mode)));
+        assert_eq!(open(&mut m, S, &f, Sheet::Mode, &[Digit(1)]), Some(Action::Try(mode)));
         let f = facts("240p60");
         assert_eq!(m.tick(15 * S, &f), None);
         assert_eq!(m.tick(16 * S, &f), Some(Action::Revert));
@@ -2056,18 +1860,18 @@ mod tests {
         // Every other way out goes back too, but for OK.
         for (button, action) in [(Back, Some(Action::Revert)), (Main, Some(Action::Revert)), (Home, Some(Action::Revert)), (Ok, None)] {
             let mut m = menu();
-            press(&mut m, S, &facts("480i60"), &[Main, Digit(1), Digit(1)]);
+            open(&mut m, S, &facts("480i60"), Sheet::Mode, &[Digit(1)]);
             assert_eq!(press(&mut m, 2 * S, &f, &[button]), action, "{button:?}");
             assert_eq!(m.tick(40 * S, &f), None);
         }
         // The one that is on already needs no trial.
-        assert_eq!(press(&mut menu(), S, &f, &[Main, Digit(1), Ok]), None);
+        assert_eq!(open(&mut menu(), S, &f, Sheet::Mode, &[Ok]), None);
     }
 
     #[test]
     fn position_moves_repeats_and_is_saved_after_leaving() {
         let (mut m, f) = (menu(), facts("480i60"));
-        press(&mut m, S, &f, &[Main, Digit(2)]);
+        open(&mut m, S, &f, Sheet::Position, &[]);
         assert_eq!(m.key(Right, true, S, &f), Some(Action::Place));
         assert_eq!(m.tick(S + 300_000, &f), None);
         assert_eq!(m.tick(S + 400_000, &f), Some(Action::Place));
@@ -2082,7 +1886,7 @@ mod tests {
         assert_eq!((saved.number, saved.place(f.mode)), (1, at(3, 0)));
         assert_eq!(m.unsaved(30 * S), None);
         // As far as the signal allows, not further.
-        press(&mut m, 30 * S, &f, &[Digit(2)]);
+        open(&mut m, 30 * S, &f, Sheet::Position, &[]);
         for _ in 0..200 {
             press(&mut m, 30 * S, &f, &[Left]);
         }
@@ -2094,7 +1898,7 @@ mod tests {
     #[test]
     fn disk_drives_are_set_beside_the_volume() {
         let (mut m, f) = (Menu::new(Settings::default()), facts("480i60"));
-        press(&mut m, S, &f, &[Main, Digit(5), Up]);
+        open(&mut m, S, &f, Sheet::Sound, &[Up]);
         assert_eq!(m.settings.drive_sound, 3);
         press(&mut m, S, &f, &[Right]);
         assert_eq!(m.settings.drive_sound, 0);
@@ -2122,20 +1926,20 @@ mod tests {
     #[test]
     fn tones_end_with_their_page() {
         let (mut m, f) = (menu(), facts("480i60"));
-        assert_eq!(press(&mut m, S, &f, &[Main, Digit(5), Digit(3)]), Some(Action::Sound(Some(Tone::Right))));
+        assert_eq!(open(&mut m, S, &f, Sheet::Sound, &[Digit(3)]), Some(Action::Sound(Some(Tone::Right))));
         assert_eq!(press(&mut m, S, &f, &[Ok]), Some(Action::Sound(None)));
         assert_eq!(press(&mut m, S, &f, &[Ok]), Some(Action::Sound(Some(Tone::Right))));
         assert_eq!(press(&mut m, S, &f, &[Main]), Some(Action::Sound(None)));
-        assert_eq!(press(&mut m, S, &f, &[Main, Digit(5), Down, Ok, Back]), Some(Action::Sound(None)));
+        assert_eq!(open(&mut m, S, &f, Sheet::Sound, &[Down, Ok, Back]), Some(Action::Sound(None)));
     }
 
     #[test]
     fn restarts_ask_first() {
         let (mut m, f) = (menu(), facts("480i60"));
-        assert_eq!(press(&mut m, S, &f, &[Main, Digit(8), Digit(2), Ok]), None);
+        assert_eq!(open(&mut m, S, &f, Sheet::System, &[Digit(2), Ok]), None);
         assert_eq!(press(&mut m, S, &f, &[Ok, Down, Ok]), Some(Action::Restart));
-        assert_eq!(press(&mut m, S, &f, &[Main, Digit(8), Digit(3), Down, Ok]), Some(Action::PreviousKernel));
-        press(&mut m, S, &f, &[Main, Digit(8), Left]);
+        assert_eq!(open(&mut m, S, &f, Sheet::System, &[Digit(3), Down, Ok]), Some(Action::PreviousKernel));
+        open(&mut m, S, &f, Sheet::System, &[Left]);
         assert_eq!(m.settings.start, Some("240p60-384"));
         press(&mut m, S, &f, &[Right]);
         assert_eq!(m.settings.start, Some("240p60"));
@@ -2160,10 +1964,27 @@ mod tests {
     }
 
     #[test]
-    fn calls_are_one_step_up() {
-        let (mut m, f) = (menu(), facts("480i60"));
-        assert_eq!((press(&mut m, S, &f, &[Main, Up, Ok]), m.is_open()), (Some(Action::Dial), false));
-        assert_eq!((press(&mut m, S, &f, &[Main, Up, Down, Ok]), m.page), (None, Page::Games { alone: false }));
+    fn back_leads_to_where_one_came_from() {
+        let f = facts("480i60");
+        for sheet in [Sheet::Games, Sheet::Files("player"), Sheet::Network, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Usb, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart] {
+            for (button, returns) in [(Back, true), (Main, false)] {
+                let mut m = menu();
+                open(&mut m, S, &f, sheet, &[]);
+                assert!(m.is_open() && !m.take_return());
+                press(&mut m, S, &f, &[button]);
+                assert_eq!((m.is_open(), m.take_return(), m.take_return()), (false, returns, false), "{sheet:?}");
+            }
+        }
+        // Nor after a while, nor from what has a key of its own.
+        let mut m = menu();
+        open(&mut m, S, &f, Sheet::System, &[Digit(2), Back]);
+        assert_eq!((m.page, m.row), (Page::System, 1));
+        m.tick(100 * S, &f);
+        assert!(!m.is_open() && !m.take_return());
+        press(&mut m, S, &f, &[Home, Back]);
+        assert!(!m.is_open() && !m.take_return());
+        open(&mut m, S, &f, Sheet::System, &[Home, Back]);
+        assert!(!m.is_open() && !m.take_return());
     }
 
     fn folder(path: &str, names: &[&str], marked: &str) -> Folder {
@@ -2176,9 +1997,7 @@ mod tests {
     #[test]
     fn apps_and_their_files_need_only_arrows() {
         let (mut m, mut f) = (menu(), facts("480i60"));
-        assert_eq!((press(&mut m, S, &f, &[Main, Up, Up, Ok]), m.page), (None, Page::Apps));
-        assert_eq!((press(&mut m, S, &f, &[Ok]), m.is_open()), (Some(Action::OpenApp(System::Ringlet)), false));
-        assert_eq!((press(&mut m, S, &f, &[Main, Up, Up, Ok, Down, Ok]), m.is_open()), (Some(Action::Files(System::Player)), true));
+        assert_eq!((open(&mut m, S, &f, Sheet::Files("player"), &[]), m.is_open()), (Some(Action::Files(System::Player)), true));
         // Nothing there yet.
         assert_eq!((press(&mut m, S, &f, &[Ok, Down, Digit(2)]), m.is_open()), (None, true));
         let names: Vec<String> = (0..40).map(|i| format!("Lied {i:02}.xm")).collect();
@@ -2190,19 +2009,17 @@ mod tests {
         assert_eq!((press(&mut m, S, &f, &[Digit(0)]), press(&mut m, S, &f, &[Digit(1)])), (Some(Action::ReadFolder), Some(Action::OpenItem(0))));
         // A letter goes on from the mark, and an umlaut is one of the plain letters.
         assert_eq!((press(&mut m, S, &f, &[Letter(b'A'), Ok]), m.is_open()), (Some(Action::OpenItem(2)), false));
-        press(&mut m, S, &f, &[Main, Up, Up, Ok, Digit(2)]);
+        open(&mut m, S, &f, Sheet::Files("player"), &[]);
         assert_eq!(press(&mut m, S, &f, &[Letter(b'l'), PageDown, PageDown, PageDown, PageDown, Ok]), Some(Action::OpenItem(42)));
         // The digit is the row on the screen, wherever the list is.
-        press(&mut m, S, &f, &[Main, Up, Up, Ok, Digit(2)]);
+        open(&mut m, S, &f, Sheet::Files("player"), &[]);
         assert!(matches!(press(&mut m, S, &f, &[Digit(1)]), Some(Action::OpenItem(20..40))));
         // Another folder begins where it says, and the first one is under the apps.
         let top = folder("/", &["games/", "music/"], "music");
         f.files = &top;
-        press(&mut m, S, &f, &[Main, Up, Up, Ok, Digit(2)]);
+        open(&mut m, S, &f, Sheet::Files("player"), &[]);
         assert_eq!(press(&mut m, S, &f, &[Ok]), Some(Action::OpenItem(1)));
-        assert_eq!((press(&mut m, S, &f, &[Back]), m.page, m.row), (None, Page::Apps, 1));
-        press(&mut m, S, &f, &[Back]);
-        assert_eq!(MAIN[m.row].1, "Apps");
+        assert_eq!((press(&mut m, S, &f, &[Back]), m.page, m.take_return()), (None, Page::Closed, true));
     }
 
     #[test]
@@ -2231,43 +2048,31 @@ mod tests {
 
         let told = Passes { asks: None, ..asks.clone() };
         f.passes = &told;
-        assert_eq!((press(&mut m, S, &f, &[Main, Up, Up, Ok, Up, Ok]), m.page), (None, Page::Network));
+        assert_eq!((open(&mut m, S, &f, Sheet::Network, &[]), m.page), (None, Page::Network));
         assert_eq!(press(&mut m, S, &f, &[Ok]), Some(Action::Pass { app: 0, may: Some(true) }));
         assert_eq!(press(&mut m, S, &f, &[Down, Ok]), Some(Action::Pass { app: 1, may: Some(false) }));
         assert_eq!(press(&mut m, S, &f, &[Right]), Some(Action::Pass { app: 1, may: Some(false) }));
-        assert_eq!((press(&mut m, S, &f, &[Back]), m.page, m.row), (None, Page::Apps, apps().count()));
+        assert_eq!((press(&mut m, S, &f, &[Back]), m.take_return()), (None, true));
     }
 
     #[test]
-    fn the_page_of_an_app_has_only_what_it_needs() {
+    fn what_an_app_has() {
         let (states, mut f) = (States::default(), facts("480i60"));
-        let names = |f: &Facts| game_rows(f).map(|r| game_name(r, f)).collect::<Vec<_>>();
-        let run = |system| Some(Running { title: "It", system, swapped: false, disk: true, drives: None, options: &[], states: &states, now: 0 });
-        f.game = run(System::Player);
-        assert_eq!(names(&f), ["Continue", "End app", "Other file", "Main menu", "To the shell"]);
-        for (keys, action) in [(&[Main, Digit(2)][..], Some(Action::EndGame)), (&[Main, Digit(3)], Some(Action::Files(System::Player))), (&[Main, Down, Down, Down, Right], None), (&[Main, Digit(5)], Some(Action::ToShell))] {
-            assert_eq!(press(&mut menu(), S, &f, keys), action, "{keys:?}");
-        }
-        f.game = run(System::Ringlet);
-        assert_eq!(names(&f), ["Continue", "Save state", "Load state", "Reset", "End app", "Other app", "Main menu", "To the shell"]);
-        let mut m = menu();
-        assert_eq!((press(&mut m, S, &f, &[Main, Digit(4), Back]), m.page, m.row), (None, Page::Game, 3));
+        f.game = Some(Running { system: System::Ringlet, frozen: false, disk: true, drives: None, options: &[], states: &states, now: 0 });
         // Its table of the best isn't a disk that somebody puts in.
-        assert_eq!((press(&mut m, S, &f, &[Ok, Digit(3)]), press(&mut m, S, &f, &[Digit(2)])), (None, Some(Action::ResetGame { new_disk: false })));
-        assert_eq!((press(&mut m, S, &f, &[Main, Digit(6)]), m.page, m.row), (None, Page::Apps, 0));
-        press(&mut m, S, &f, &[Back, Back, Main]);
-        assert_eq!((m.tick(S, &f), m.page), (None, Page::Game));
+        let mut m = menu();
+        assert_eq!((open(&mut m, S, &f, Sheet::Reset, &[Digit(3)]), press(&mut m, S, &f, &[Digit(2)])), (None, Some(Action::ResetGame { new_disk: false })));
+        open(&mut m, S, &f, Sheet::Reset, &[]);
+        assert_eq!((m.tick(S, &f), m.page), (None, Page::Reset));
         // Ended from a PC.
         f.game = None;
         assert_eq!((m.tick(S, &f), m.page), (None, Page::Closed));
-        f.game = run(System::C64);
-        assert_eq!(names(&f)[3..7], ["Joystick", "Reset", "End game", "Other game"]);
     }
 
     #[test]
     fn lag_counts_to_the_nearest_beat() {
         let (mut m, f) = (menu(), facts("480i60"));
-        press(&mut m, S, &f, &[Main, Digit(6)]);
+        open(&mut m, S, &f, Sheet::Lag, &[]);
         assert_eq!(m.tick(S + BEAT_US, &f), Some(Action::Sound(Some(Tone::Beep))));
         assert_eq!(m.tick(S + BEAT_US + 1000, &f), None);
         press(&mut m, S + BEAT_US + 30_000, &f, &[Ok]);
@@ -2277,11 +2082,11 @@ mod tests {
 
     #[test]
     fn lists_close_by_themselves_and_pages_to_look_at_stay() {
-        for (n, open) in [(0, false), (1, false), (3, true), (4, true), (7, true), (8, false), (9, true)] {
+        for (sheet, stays) in [(Sheet::Games, false), (Sheet::Mode, false), (Sheet::Shape, true), (Sheet::Images, true), (Sheet::Details, true), (Sheet::System, false), (Sheet::Effects, true)] {
             let (mut m, f) = (menu(), facts("480i60"));
-            press(&mut m, S, &f, &[Main, Digit(n)]);
+            open(&mut m, S, &f, sheet, &[]);
             m.tick(100 * S, &f);
-            assert_eq!(m.is_open(), open, "{n}");
+            assert_eq!(m.is_open(), stays, "{sheet:?}");
         }
     }
 
@@ -2303,7 +2108,7 @@ mod tests {
         // A held key is one call, and in the menu it is none.
         m.key(Digit(3), true, 2 * S, &f);
         m.tick(4 * S, &f);
-        press(&mut m, 5 * S, &f, &[Main, Digit(3), Digit(3)]);
+        open(&mut m, 5 * S, &f, Sheet::Shape, &[Digit(3)]);
         assert_eq!(m.remote(5 * S, f.mode).calls, 2);
     }
 
@@ -2315,7 +2120,7 @@ mod tests {
         m.adopt(f.mode, Shape { left: 9, ..Shape::default() }, S);
         let shape = |m: &mut Menu, now| m.remote(now, f.mode).shape.unwrap();
         assert_eq!(shape(&mut m, S).left, 58);
-        press(&mut m, S, &f, &[Main, Digit(3), Right, Right]);
+        open(&mut m, S, &f, Sheet::Shape, &[Right, Right]);
         assert_eq!((shape(&mut m, 9 * S).left, m.settings.shape(f.mode).unwrap().left), (58, 60));
         // Over the picture: the bends at once, the sides when they rest.
         press(&mut m, 9 * S, &f, &[Digit(5)]);
@@ -2334,7 +2139,7 @@ mod tests {
     #[test]
     fn effects_are_chosen_over_hdmi_and_saved_after_leaving() {
         let (mut m, f) = (menu(), facts("720p50"));
-        press(&mut m, S, &f, &[Main, Digit(9), Right, Down, Left]);
+        open(&mut m, S, &f, Sheet::Effects, &[Right, Down, Left]);
         let tube = m.settings.look();
         assert_eq!((tube.effect, tube.controls[0]), (Effect::Tube, Effect::Tube.standard().controls[0] - CONTROL_STEP));
         assert_eq!(m.view((1280, 720), S, 0, &f).look, Some(tube));
@@ -2358,12 +2163,12 @@ mod tests {
     fn games_are_chosen_from_the_main_page_and_without_it() {
         let (mut m, mut f) = (menu(), facts("480i60"));
         let play = |place: usize| Some(Action::Play(f.games.get(place).unwrap().id));
-        assert_eq!(press(&mut m, S, &f, &[Main, Digit(0), Ok]), play(0));
+        assert_eq!(open(&mut m, S, &f, Sheet::Games, &[Ok]), play(0));
         assert_eq!((f.games.get(0).unwrap().title, f.games.get(0).unwrap().disks), ("Boxes", 2));
         assert!(!m.is_open());
         assert_eq!(press(&mut m, S, &f, &[Ok, Down, Letter(b'G'), Ok]), play(2));
-        // Back on the main page, where the mark is still on the games; the list remembers its own.
-        assert_eq!(press(&mut m, S, &f, &[Main, Digit(0), Back, Ok, Ok]), play(2));
+        // The list remembers where one was.
+        assert_eq!(open(&mut m, S, &f, Sheet::Games, &[Ok]), play(2));
         assert_eq!(press(&mut m, S, &f, &[Ok, Up, Ok]), play(1));
         press(&mut m, S, &f, &[Ok, Back]);
         assert!(!m.is_open());
@@ -2375,9 +2180,9 @@ mod tests {
         // The first time nothing is there yet.
         static NEW: Library = Library::new();
         f.games = &NEW;
-        for keys in [&[Ok][..], &[Main, Ok], &[Main, Digit(0)]] {
+        for direct in [true, false] {
             let mut m = menu();
-            assert_eq!(press(&mut m, S, &f, keys), Some(Action::ReadGames));
+            assert_eq!(if direct { press(&mut m, S, &f, &[Ok]) } else { open(&mut m, S, &f, Sheet::Games, &[]) }, Some(Action::ReadGames));
             assert_eq!(press(&mut m, S, &f, &[Ok, Down, Left, Letter(b'A'), Ok]), None);
         }
     }
@@ -2392,76 +2197,65 @@ mod tests {
 
     #[test]
     fn drives_and_settings_of_a_game() {
-        let (mut m, mut f) = (menu(), facts("480i60"));
+        let mut f = facts("480i60");
         let states = States::default();
         let drives = Drives { disks: 3, count: 2, inside: [Some(0), Some(1), None, None] };
-        f.game = Some(Running { title: "Boxes", system: System::C64, swapped: false, disk: true, drives: Some(drives), options: &SET, states: &states, now: 0 });
+        f.game = Some(Running { system: System::C64, frozen: false, disk: true, drives: Some(drives), options: &SET, states: &states, now: 0 });
         let put = |drive, disk| Some(Action::InsertDisk { drive, disk });
         let set = |option, value| Some(Action::SetOption { option, value });
-        for (keys, action, open) in [
-            (&[Main, Up, Up, Ok, Ok][..], put(0, Some(1)), false), (&[Main, Up, Up, Ok, Right, Digit(1)], put(1, Some(0)), false), (&[Main, Up, Up, Ok, Right, Digit(4)], put(1, None), false),
-            (&[Main, Up, Up, Ok, Left, Left, Digit(4)], put(0, None), false), (&[Main, Up, Ok, Ok], set(0, 1), true), (&[Main, Up, Ok, Down, Right], set(1, 2), true), (&[Main, Up, Ok, Down, Left], set(1, 0), true),
-            (&[Main, Up, Ok, Up, Ok, Digit(2)], Some(Action::ResetGame { new_disk: false }), false), (&[Main, Up, Ok, Back, Up, Ok, Ok], put(0, Some(1)), false),
+        for (sheet, keys, action, open_still) in [
+            (Sheet::Disks, &[Ok][..], put(0, Some(1)), false), (Sheet::Disks, &[Right, Digit(1)], put(1, Some(0)), false), (Sheet::Disks, &[Right, Digit(4)], put(1, None), false),
+            (Sheet::Disks, &[Left, Left, Digit(4)], put(0, None), false), (Sheet::Options, &[Ok], set(0, 1), true), (Sheet::Options, &[Down, Right], set(1, 2), true), (Sheet::Options, &[Down, Left], set(1, 0), true),
+            (Sheet::Options, &[Up, Ok, Digit(2)], Some(Action::ResetGame { new_disk: false }), false),
         ] {
             let mut m = menu();
-            assert_eq!((press(&mut m, S, &f, keys), m.is_open()), (action, open), "{keys:?}");
+            assert_eq!((open(&mut m, S, &f, sheet, keys), m.is_open()), (action, open_still), "{sheet:?} {keys:?}");
         }
-        // Without disks the settings are where those were.
+        // Several disks in one drive: mostly it is the next one.
+        for (inside, keys, disk) in [(0, &[Ok][..], 1), (11, &[Ok], 0), (2, &[Digit(1)], 0), (3, &[Up, Up, Ok], 2)] {
+            f.game = f.game.map(|g| Running { drives: Some(one_drive(inside, 12)), ..g });
+            assert_eq!(open(&mut menu(), S, &f, Sheet::Disks, keys), put(0, Some(disk)), "{keys:?}");
+        }
+        // They are gone while the page is open.
+        let mut m = menu();
+        open(&mut m, S, &f, Sheet::Disks, &[]);
         f.game = f.game.map(|g| Running { drives: None, ..g });
-        assert_eq!(press(&mut m, S, &f, &[Main, Up, Ok, Ok]), set(0, 1));
+        assert_eq!((press(&mut m, S, &f, &[Ok]), m.page), (None, Page::Closed));
     }
 
     #[test]
-    fn a_running_game_has_a_page_of_its_own() {
+    fn states_of_a_game() {
         let (mut m, mut f) = (menu(), facts("480i60"));
         let mut states = States::default();
         states[2] = Some(crate::Saved { number: 3, time: 5, picture: None });
-        f.game = Some(Running { title: "Bärenmühle and a very long name", system: System::C64, swapped: false, disk: true, drives: None, options: &[], states: &states, now: 0 });
-        // The keys belong to the game, but for the menu's.
+        f.game = Some(Running { system: System::C64, frozen: false, disk: true, drives: None, options: &[], states: &states, now: 0 });
+        // The keys belong to the game.
         assert_eq!(press(&mut m, S, &f, &[Ok, Down, Digit(3), Back]), None);
         assert!(!m.is_open());
-        for (keys, action, open) in [
-            (&[Main, Ok][..], None, false), (&[Main, Back], None, false), (&[Main, Digit(4), Right], Some(Action::SwapPorts), true), (&[Main, Digit(4)], Some(Action::SwapPorts), true),
-            (&[Main, Digit(5), Ok], None, true), (&[Main, Digit(5), Digit(2)], Some(Action::ResetGame { new_disk: false }), false), (&[Main, Digit(5), Digit(3)], Some(Action::ResetGame { new_disk: true }), false),
-            (&[Main, Digit(6)], Some(Action::EndGame), false), (&[Main, Digit(9)], Some(Action::ToShell), false), (&[Main, Digit(7), Down], None, true), (&[Main, Digit(8), Digit(8)], None, true),
+        for (sheet, keys, action, open_still) in [
+            (Sheet::Reset, &[Ok][..], None, false), (Sheet::Reset, &[Digit(2)], Some(Action::ResetGame { new_disk: false }), false), (Sheet::Reset, &[Digit(3)], Some(Action::ResetGame { new_disk: true }), false),
             // Saving begins at the first empty place, loading at the newest state.
-            (&[Main, Digit(2), Ok], Some(Action::SaveState(1)), false), (&[Main, Digit(2), Digit(2)], Some(Action::SaveState(2)), false), (&[Main, Digit(2), Back, Ok, Up, Ok], Some(Action::SaveState(8)), false),
-            (&[Main, Digit(3), Ok], Some(Action::LoadState(2)), false), (&[Main, Digit(3), Digit(2)], Some(Action::LoadState(2)), false), (&[Main, Digit(3), Digit(9)], None, true), (&[Main, Digit(3), Back, Back], None, false),
+            (Sheet::SaveState, &[Ok], Some(Action::SaveState(1)), false), (Sheet::SaveState, &[Digit(2)], Some(Action::SaveState(2)), false), (Sheet::SaveState, &[Up, Ok], Some(Action::SaveState(8)), false),
+            (Sheet::LoadState, &[Ok], Some(Action::LoadState(2)), false), (Sheet::LoadState, &[Digit(2)], Some(Action::LoadState(2)), false), (Sheet::LoadState, &[Digit(9)], None, true), (Sheet::LoadState, &[Back], None, false),
         ] {
             let mut m = menu();
-            assert_eq!((press(&mut m, S, &f, keys), m.is_open()), (action, open), "{keys:?}");
+            assert_eq!((open(&mut m, S, &f, sheet, keys), m.is_open()), (action, open_still), "{sheet:?} {keys:?}");
         }
-        assert!(!m.view((384, 272), S, 0, &f).is_empty() || !m.is_open());
-        // A sender is mentioned once.
+        // A sender is mentioned once, but not if the game isn't seen.
         assert!(m.note.is_none());
         f.sender = true;
+        f.game = f.game.map(|g| Running { frozen: true, ..g });
+        m.tick(S, &f);
+        assert!(m.note.is_none());
+        f.game = f.game.map(|g| Running { frozen: false, ..g });
         m.tick(S, &f);
         assert!(m.note.is_some());
         m.tick(9 * S, &f);
         assert!(m.note.is_none());
-        // Several disks are one more row, and a list of them.
-        for (inside, keys, action, open) in [
-            (0, &[Main, Up, Ok, Ok][..], Some(Action::InsertDisk { drive: 0, disk: Some(1) }), false), (11, &[Main, Up, Ok, Ok], Some(Action::InsertDisk { drive: 0, disk: Some(0) }), false), (2, &[Main, Up, Ok, Digit(1)], Some(Action::InsertDisk { drive: 0, disk: Some(0) }), false),
-            (10, &[Main, Up, Ok, Back], None, true), (3, &[Main, Up, Ok, Up, Up, Ok], Some(Action::InsertDisk { drive: 0, disk: Some(2) }), false),
-        ] {
-            let mut m = menu();
-            f.game = f.game.map(|g| Running { drives: Some(one_drive(inside, 12)), ..g });
-            assert_eq!((press(&mut m, S, &f, keys), m.is_open()), (action, open), "{keys:?}");
-        }
-        f.game = f.game.map(|g| Running { drives: Some(one_drive(0, 2)), ..g });
-        let mut m = menu();
-        press(&mut m, S, &f, &[Main, Up, Ok]);
-        assert_eq!(m.page, Page::Disks { drive: 0 });
-        f.game = f.game.map(|g| Running { drives: None, ..g });
-        assert_eq!((press(&mut m, S, &f, &[Ok]), m.page), (None, Page::Main));
-        let mut m = menu();
-        f.sender = true;
-        m.tick(9 * S, &f);
         // Ended while its page is open.
-        press(&mut m, 9 * S, &f, &[Main]);
+        open(&mut m, 9 * S, &f, Sheet::SaveState, &[]);
         f.game = None;
-        assert_eq!(press(&mut m, 9 * S, &f, &[Ok]), None);
-        assert_eq!(m.page, Page::Main);
+        assert_eq!((press(&mut m, 9 * S, &f, &[Ok]), m.is_open()), (None, false));
     }
 
     #[test]
@@ -2470,13 +2264,14 @@ mod tests {
         let (name, made) = m.settings.made().next().unwrap();
         let at_row = m.all_modes(&f).position(|(n, _)| n == name).unwrap();
         // Without a game, from the list.
-        assert_eq!(press(&mut m, S, &f, &[Main, Digit(1), Digit(1), Back, Up]), None);
+        assert_eq!(open(&mut m, S, &f, Sheet::Mode, &[Digit(1), Back, Up]), None);
         while m.row != at_row {
             press(&mut m, S, &f, &[Up]);
         }
         assert_eq!(press(&mut m, S, &f, &[Ok]), Some(Action::Try(made)));
         f.mode = made;
-        press(&mut m, S, &f, &[Ok, Back, Digit(2)]);
+        press(&mut m, S, &f, &[Ok, Back]);
+        open(&mut m, S, &f, Sheet::Position, &[]);
         assert_eq!(press(&mut m, S, &f, &[Right]), Some(Action::Place));
         assert_eq!((m.settings.place(made), m.settings.place(Mode::from_name("288p50").unwrap())), (at(1, 0), at(0, 0)));
         // Not over HDMI.
@@ -2488,6 +2283,10 @@ mod tests {
     #[test]
     fn random_keys() {
         let all = [Up, Down, Left, Right, Ok, Back, Main, Home, Status, PageUp, PageDown, Letter(b'B'), Digit(0), Digit(3), Digit(9), VolumeUp, VolumeDown, Mute];
+        let sheets = [
+            Sheet::Games, Sheet::Files("player"), Sheet::Files("nobody"), Sheet::Network, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Usb, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart,
+            Sheet::SaveState, Sheet::LoadState, Sheet::Disks, Sheet::Options, Sheet::Reset,
+        ];
         let (mut m, mut seed, mut now) = (menu(), 1u32, S);
         let states: States = core::array::from_fn(|i| {
             (i % 3 != 1).then(|| crate::Saved { number: i as u32, time: i as u64 * 9_000_000, picture: (i % 2 == 0).then(|| alloc::sync::Arc::new([0xABCDEF; _])) })
@@ -2500,8 +2299,11 @@ mod tests {
             let mut f = facts(Mode::PRESETS[r % 13].0);
             f.tv = !r.is_multiple_of(7);
             f.files = &files[r % 2];
-            f.game = (i / 100 % 2 == 1).then_some(Running { title: "Größenwahn, Größenwahn!", system: System::ALL[i as usize / 200 % System::ALL.len()], swapped: i % 200 > 150, disk: i % 3 == 0, drives: (i % 5 == 0).then(|| Drives { count: 1 + i as usize % 3, ..one_drive(i as usize % 14, 14) }), options: if i % 4 == 0 { &SET } else { &[] }, states: &states, now: now / S });
+            f.game = (i / 100 % 2 == 1).then_some(Running { system: System::ALL[i as usize / 200 % System::ALL.len()], frozen: i % 200 > 150, disk: i % 3 == 0, drives: (i % 5 == 0).then(|| Drives { count: 1 + i as usize % 3, ..one_drive(i as usize % 14, 14) }), options: if i % 4 == 0 { &SET } else { &[] }, states: &states, now: now / S });
             now += (r % 3_000_000) as u64;
+            if r.is_multiple_of(11) {
+                m.open_sheet(sheets[r / 11 % sheets.len()], now, &f);
+            }
             m.key(all[r / 13 % all.len()], !r.is_multiple_of(5), now, &f);
             m.tick(now, &f);
             m.unsaved(now);

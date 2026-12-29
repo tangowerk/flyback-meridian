@@ -16,6 +16,7 @@ mod pointer;
 mod layout;
 pub mod sample;
 mod screen;
+mod strip;
 
 pub use cells::Faces;
 /// The wide letters, for others that write over a picture.
@@ -23,6 +24,7 @@ pub use font::{DOTS, index as letter, wide as letters};
 pub use frame::Hit;
 pub use geometry::Geometry;
 pub use screen::Screen;
+pub use strip::Strip;
 
 use luneo_beam_home::Ink;
 

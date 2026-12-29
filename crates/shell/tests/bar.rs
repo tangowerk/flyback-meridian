@@ -1,0 +1,417 @@
+//! The bar and its menus: what is in them, by mouse, keys and pads, and the mouse on the things of the transcript.
+mod common;
+
+use common::{Desk, Fake};
+use luneo_beam_home::{BarSpot, Kind, Part, Place, Sheet, Wish, World};
+use luneo_beam_shell::{Button, Key};
+
+const ENTER: u8 = 0x28;
+const ESCAPE: u8 = 0x29;
+const F2: u8 = 0x3B;
+const RIGHT: u8 = 0x4F;
+const LEFT: u8 = 0x50;
+const END: u8 = 0x4D;
+const DOWN: u8 = 0x51;
+const UP: u8 = 0x52;
+
+fn typing(d: &Desk) -> &str {
+    &d.shell.transcript().typing
+}
+
+fn typed(d: &Desk) -> &str {
+    d.shell.transcript().blocks.last().unwrap().typed.as_deref().unwrap_or("")
+}
+
+/// The last thing of this name.
+fn find(d: &Desk, name: &str) -> Place {
+    let blocks = d.shell.transcript().blocks.iter().enumerate().rev();
+    let mut all = blocks.flat_map(|(block, b)| b.parts.iter().enumerate().map(move |(part, p)| (block, part, p)));
+    all.find_map(|(block, part, p)| {
+        let choice = match p {
+            Part::Items(items) => items.iter().position(|i| i.name == name)?,
+            Part::Guest { title, .. } => (title == name).then_some(0)?,
+            Part::Buttons(names) => names.iter().position(|n| n == name)?,
+            Part::Slider { name: n, .. } => (n == name).then_some(0)?,
+            _ => return None,
+        };
+        Some(Place { block, part, choice })
+    }).unwrap_or_else(|| panic!("no {name}"))
+}
+
+fn right(d: &mut Desk, name: &str) {
+    let place = find(d, name);
+    d.shell.context(Some(place));
+    d.settle();
+}
+
+fn title(d: &Desk, name: &str) -> BarSpot {
+    BarSpot::Title(d.shell.transcript().bar.titles.iter().position(|t| t == name).unwrap_or_else(|| panic!("no {name}")))
+}
+
+fn entry(d: &Desk, name: &str) -> BarSpot {
+    let entries = &d.shell.transcript().bar.open.as_ref().expect("a menu").entries;
+    BarSpot::Entry(entries.iter().position(|e| e.name == name).unwrap_or_else(|| panic!("no {name}: {entries:?}")))
+}
+
+/// Clicks it in the menu that is open.
+fn act(d: &mut Desk, name: &str) {
+    let spot = Some(entry(d, name));
+    assert!(d.shell.bar_down(spot) && d.shell.bar_up(spot));
+    d.settle();
+}
+
+fn click(d: &mut Desk, menu: &str, name: &str) {
+    let spot = Some(title(d, menu));
+    assert!(d.shell.bar_down(spot));
+    d.settle();
+    d.shell.bar_up(spot);
+    assert_eq!(d.marked(), (menu, ""));
+    act(d, name);
+}
+
+const FOLDER: [&str; 3] = ["List folder", "Up one folder", "Home folder"];
+
+#[test]
+fn files() {
+    let mut w = Fake::new();
+    w.put("/home/go.sh", Kind::File, b"echo went");
+    w.put("/home/raw.bin", Kind::File, b"x");
+    let mut d = Desk::new(w, "/home", 80);
+    d.run("ls");
+    d.shell.text("echo ");
+    for (name, wanted) in [
+        ("saves", &["Open", "Go there", "Take name"][..]), ("notes.txt", &["Open", "Edit", "Take name", "Delete"]), ("go.sh", &["Run", "Edit", "Take name", "Delete"]), ("raw.bin", &["Open", "Take name", "Delete"]),
+    ] {
+        right(&mut d, name);
+        assert_eq!((d.menu(), d.marked(), d.focus().as_deref()), ([wanted, &FOLDER].concat(), ("File", ""), Some(name)));
+        assert_eq!(d.shell.transcript().bar.open.as_ref().unwrap().entries[0].name, name);
+        // Once more: away with it.
+        right(&mut d, name);
+        assert!(d.menu().is_empty());
+    }
+    d.shell.context(None);
+    d.settle();
+    assert_eq!(d.menu().len(), 6, "for what has the focus");
+    // A click beside it only closes it.
+    assert!(d.shell.bar_down(None) && !d.shell.bar_down(None));
+
+    right(&mut d, "Ein Brief.txt");
+    act(&mut d, "Take name");
+    assert_eq!((typing(&d), d.focus()), ("echo \"Ein Brief.txt\"", None));
+    // A space only where there is none, and what is on the line stays.
+    let place = find(&d, "saves");
+    d.shell.take_name(place);
+    assert_eq!(typing(&d), "echo \"Ein Brief.txt\" saves");
+    right(&mut d, "notes.txt");
+    act(&mut d, "Delete");
+    assert_eq!((typed(&d), typing(&d)), ("rm notes.txt", "echo \"Ein Brief.txt\" saves"));
+    assert!(d.world.has("/home/notes.txt") && d.shell.is_busy(), "it asks first");
+    // Its buttons can be clicked, but not while a menu is over them.
+    let yes = Place { choice: 0, ..d.shell.transcript().focus.unwrap() };
+    right(&mut d, "saves");
+    assert_eq!((d.menu(), d.shell.does(yes)), (FOLDER.to_vec(), false));
+    d.press(ESCAPE);
+    assert!(d.shell.does(yes) && d.shell.is_busy());
+    d.shell.click(yes);
+    d.settle();
+    assert!(!d.world.has("/home/notes.txt"));
+    right(&mut d, "saves");
+    act(&mut d, "Go there");
+    assert_eq!((typed(&d), d.shell.folder()), ("cd saves", "/home/saves"));
+    click(&mut d, "File", "Up one folder");
+    assert_eq!((typed(&d), d.shell.folder()), ("cd ..", "/home"));
+}
+
+#[test]
+fn games() {
+    let mut d = Desk::new(Fake::new(), "/games/c64", 80);
+    assert_eq!(d.shell.transcript().bar.titles, ["Beam", "File", "Edit", "View", "Apps"]);
+    d.run("run galaga");
+    d.world.freeze();
+    d.settle();
+    // The picture of the one in front stands for it.
+    right(&mut d, "Galaga");
+    assert_eq!((d.marked().0, d.menu()), ("Galaga", vec!["Go on", "Save state...", "Load state...", "Joystick in port 2", "Reset...", "End game", "List states"]));
+    act(&mut d, "Reset...");
+    assert_eq!((d.world.wishes.as_slice(), d.menu().len()), (&[Wish::Show(Sheet::Reset)][..], 0));
+    // Back from there one is where one was, and the joystick keeps it open.
+    d.shell.reopen_bar();
+    d.settle();
+    assert_eq!(d.marked(), ("Galaga", "Reset..."));
+    d.press(UP);
+    d.press(ENTER);
+    assert_eq!((d.world.wishes.last(), d.marked()), (Some(&Wish::SwapPorts), ("Galaga", "Joystick in port 2")));
+    act(&mut d, "List states");
+    assert_eq!(typed(&d), "ls /c64/states");
+    click(&mut d, "Galaga", "Go on");
+    assert!(!d.world.guest.as_ref().unwrap().frozen);
+
+    // Another one: this one is still open, behind it.
+    d.world.freeze();
+    d.settle();
+    d.run("run krakout");
+    d.world.freeze();
+    d.settle();
+    right(&mut d, "Galaga");
+    assert_eq!((d.marked().0, &d.menu()[..3]), ("File", &["Go there", "States", "End"][..]));
+    act(&mut d, "End");
+    assert_eq!((typed(&d), d.world.opened().len()), ("stop Galaga", 1));
+    right(&mut d, "Galaga");
+    assert_eq!(d.menu()[..3], ["Start", "Its folder", "Take name"]);
+    act(&mut d, "Take name");
+    assert_eq!(typing(&d), "Galaga.d64");
+    // It ends while its menu is there.
+    right(&mut d, "Krakout");
+    assert_eq!(d.marked().0, "Krakout");
+    d.world.guest = None;
+    d.settle();
+    assert!(d.menu().is_empty() && d.shell.transcript().bar.titles.len() == 5);
+}
+
+/// Over a game: a line of the shell brings the shell, everything else leaves the game where it is.
+#[test]
+fn over_a_game() {
+    let mut d = Desk::new(Fake::new(), "/games/c64", 80);
+    d.run("run krakout");
+    d.world.freeze();
+    d.settle();
+    d.run("run galaga");
+    d.shell.set_over(true);
+    d.shell.call_bar();
+    d.settle();
+    assert!(d.shell.is_bar_here() && d.menu().is_empty());
+    d.shell.leave_bar();
+    assert!(!d.shell.is_bar_open());
+    d.shell.menu_key();
+    // Keys that come before the menu is made aren't lost.
+    d.shell.button(Button::Down, true);
+    d.shell.button(Button::Down, false);
+    d.settle();
+    assert_eq!((d.marked(), d.menu().len()), (("Galaga", "Save state..."), 8));
+    d.press(UP);
+    d.press(ENTER);
+    assert!(!d.shell.is_bar_open() && d.world.wishes == [Wish::GoOn] && d.world.on_screen);
+    for (digit, wish) in [('4', Wish::SwapPorts), ('2', Wish::Show(Sheet::SaveState)), ('6', Wish::End)] {
+        d.shell.close_bar();
+        d.shell.menu_key();
+        d.shell.press_key(Key::Char(digit), false, false, false);
+        d.settle();
+        assert_eq!(d.world.wishes.last(), Some(&wish));
+    }
+    d.run("run galaga");
+    d.world.wishes.clear();
+    d.shell.menu_key();
+    d.press(RIGHT);
+    d.shell.text("h");
+    d.press(ENTER);
+    assert_eq!((d.world.wishes.as_slice(), typed(&d), d.world.on_screen), (&[Wish::ToShell][..], "help", false));
+    assert!(d.shell.take_ran() && !d.shell.take_ran());
+    // An app starts without the shell between.
+    d.shell.menu_key();
+    d.press(LEFT);
+    d.shell.text("r");
+    assert_eq!(d.marked(), ("Apps", "Ringlet"));
+    d.press(ENTER);
+    assert_eq!(d.world.wishes.last(), Some(&Wish::Start("/apps/ringlet".into())));
+    d.shell.menu_key();
+    d.press(LEFT);
+    act(&mut d, "Krakout");
+    assert_eq!(typed(&d), "go Krakout");
+    // What is over the shell is closed when that has the screen again.
+    d.shell.menu_key();
+    d.shell.set_over(false);
+    d.settle();
+    assert!(!d.shell.is_bar_open());
+}
+
+#[test]
+fn without_a_mouse() {
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    // Nothing has the focus.
+    d.press(F2);
+    assert_eq!((d.focus(), d.marked()), (None, ("Beam", "About Beam")));
+    d.press(F2);
+    assert!(d.menu().is_empty());
+    d.press(F2);
+    for (key, marked) in [(DOWN, ("Beam", "Help")), (UP, ("Beam", "About Beam")), (UP, ("Beam", "Restart...")), (DOWN, ("Beam", "About Beam")), (LEFT, ("Apps", "Games...")), (RIGHT, ("Beam", "About Beam")), (RIGHT, ("File", "List folder")), (END, ("File", "Home folder"))] {
+        d.press(key);
+        assert_eq!(d.marked(), marked);
+    }
+    for (letter, marked) in [("h", "Home folder"), ("L", "List folder"), ("l", "List folder"), ("x", "List folder")] {
+        d.shell.text(letter);
+        assert_eq!(d.marked().1, marked);
+    }
+    d.press(ENTER);
+    assert_eq!((typed(&d), typing(&d)), ("ls", ""));
+    assert_eq!(d.focus().as_deref(), Some("saves"));
+    d.press(F2);
+    assert_eq!((d.marked(), d.menu().len()), (("File", "Open"), 6));
+    d.press(ESCAPE);
+    assert_eq!((d.focus().as_deref(), d.menu().len()), (Some("saves"), 0));
+    // Letters go to the line, as ever.
+    d.shell.text("x");
+    assert_eq!((typing(&d), d.focus()), ("x", None));
+    d.press(0x2A);
+
+    // A pad: OK for long.
+    d.push(Button::Up);
+    assert_eq!(d.focus().as_deref(), Some("saves"));
+    d.shell.button(Button::Ok, true);
+    (0..400).for_each(|_| d.turn());
+    assert!(d.menu().is_empty() && !d.shell.is_busy());
+    (0..200).for_each(|_| d.turn());
+    d.shell.button(Button::Ok, false);
+    d.settle();
+    assert_eq!(d.marked(), ("File", "Open"), "letting go chooses nothing");
+    d.push(Button::Back);
+    assert_eq!((d.menu().len(), d.focus().as_deref()), (0, Some("saves")));
+    d.press(F2);
+    d.push(Button::Down);
+    d.push(Button::Ok);
+    assert_eq!(d.shell.folder(), "/home/saves");
+    // Nobody is there any more.
+    d.press(F2);
+    d.now += 61_000_000;
+    d.settle();
+    assert!(!d.shell.is_bar_open());
+}
+
+#[test]
+fn the_mouse_in_the_bar() {
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    assert!(!d.shell.bar_move(Some(BarSpot::Title(0))) && !d.shell.bar_up(None));
+    // Held down: along the titles, and let go on something.
+    d.shell.bar_down(Some(title(&d, "Beam")));
+    d.settle();
+    d.shell.bar_move(Some(title(&d, "Edit")));
+    d.settle();
+    assert_eq!(d.menu(), ["Clear line", "Clear screen"]);
+    d.shell.bar_move(Some(title(&d, "Beam")));
+    d.settle();
+    let help = Some(entry(&d, "Help"));
+    d.shell.bar_move(help);
+    assert_eq!(d.marked(), ("Beam", "Help"));
+    d.shell.bar_move(Some(BarSpot::Ground));
+    assert_eq!(d.marked(), ("Beam", ""));
+    d.shell.bar_up(help);
+    d.settle();
+    assert_eq!(typed(&d), "help");
+    // Let go beside it: nothing. The same title twice: it closes.
+    d.shell.bar_down(Some(title(&d, "Beam")));
+    d.settle();
+    d.shell.bar_up(None);
+    assert!(!d.shell.is_bar_open());
+    for open in [true, false] {
+        let spot = Some(title(&d, "View"));
+        d.shell.bar_down(spot);
+        d.settle();
+        d.shell.bar_up(spot);
+        assert_eq!(d.shell.is_bar_open(), open);
+    }
+    click(&mut d, "View", "40 columns");
+    assert_eq!(typed(&d), "columns 40");
+    click(&mut d, "View", "Mode...");
+    assert_eq!(d.world.wishes, [Wish::Show(Sheet::Mode)]);
+    // What can't be done can't be chosen, and the menu stays.
+    d.run("run galaga");
+    d.world.freeze();
+    d.settle();
+    click(&mut d, "Edit", "Clear screen");
+    assert!(d.shell.transcript().blocks.is_empty());
+}
+
+#[test]
+fn while_a_text_is_open() {
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    d.run("edit notes.txt");
+    d.shell.text("ab");
+    click(&mut d, "Edit", "Undo");
+    click(&mut d, "Edit", "Select all");
+    click(&mut d, "Edit", "Cut");
+    click(&mut d, "Edit", "Paste");
+    click(&mut d, "Edit", "Paste");
+    click(&mut d, "File", "Save");
+    let twice = d.world.data("/home/notes.txt");
+    assert_eq!(twice[..twice.len() / 2], twice[twice.len() / 2..]);
+    // No line can be run now: it is dim.
+    let spot = Some(title(&d, "Beam"));
+    d.shell.bar_down(spot);
+    d.settle();
+    assert!(!d.menu().contains(&"Help") && d.menu().contains(&"System..."));
+    act_dim(&mut d, "Help");
+    assert!(d.shell.is_bar_open() && d.shell.is_writing());
+    click_other(&mut d, "File", "Close");
+    assert!(!d.shell.is_writing());
+    d.run("vi notes.txt");
+    assert!(d.shell.transcript().is_whole());
+    d.press(F2);
+    d.press(RIGHT);
+    assert_eq!(d.menu(), ["Close"]);
+    d.press(ENTER);
+    assert!(!d.shell.is_writing());
+}
+
+fn act_dim(d: &mut Desk, name: &str) {
+    let spot = Some(entry(d, name));
+    d.shell.bar_down(spot);
+    d.shell.bar_up(spot);
+    d.settle();
+}
+
+fn click_other(d: &mut Desk, menu: &str, name: &str) {
+    let spot = Some(title(d, menu));
+    d.shell.bar_move(spot);
+    d.settle();
+    act(d, name);
+}
+
+/// Over SSH F2 opens it for that terminal, and at the device nobody is disturbed.
+#[test]
+fn from_afar() {
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    d.run("run /games/c64/Galaga.d64");
+    d.shell.set_over(true);
+    d.shell.press_key(Key::F(2), false, false, false);
+    d.settle();
+    assert!(d.shell.is_bar_open() && !d.shell.is_bar_here());
+    assert_eq!(d.marked().0, "Beam");
+    assert!(!d.menu().contains(&"System..."), "pages are for whoever sees the picture");
+    d.shell.press_key(Key::Down { shift: false }, false, false, false);
+    assert_eq!(d.marked().1, "Help");
+}
+
+#[test]
+fn the_clock() {
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    let was = d.shell.transcript().bar.clock.clone();
+    assert_eq!(was, "00:00");
+    d.world.zone = luneo_beam_home::Zone::parse("+5:30").unwrap();
+    d.settle();
+    assert_eq!(d.shell.transcript().bar.clock, "05:30");
+}
+
+#[test]
+fn clicks_into_the_line() {
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    d.run("ls");
+    d.shell.text("abc");
+    d.press(UP);
+    d.shell.click_line(1);
+    assert_eq!((d.focus(), d.shell.transcript().cursor), (None, 1));
+    d.shell.click_line(99);
+    d.shell.text("d");
+    assert_eq!(typing(&d), "abcd");
+    d.press(ENTER);
+}
+
+#[test]
+fn what_a_click_does() {
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    d.run("volume");
+    let volume = find(&d, "volume");
+    d.shell.take_name(volume);
+    assert_eq!(typing(&d), "volume");
+    assert!(d.shell.does(volume) && !d.shell.does(Place { block: 0, part: 0, choice: 0 }) && !d.shell.does(Place { block: 77, ..volume }));
+    right(&mut d, "volume");
+    assert_eq!(d.menu(), FOLDER);
+}

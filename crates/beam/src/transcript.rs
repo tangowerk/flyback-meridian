@@ -1,6 +1,6 @@
 //! What was typed and answered. Answers stay alive: whoever goes back to one can still use it.
 
-use crate::{Cells, Picture};
+use crate::{Bar, Cells, Picture};
 use alloc::{string::String, sync::Arc, vec::Vec};
 use core::ops::Range;
 
@@ -116,16 +116,6 @@ pub struct Place {
     pub choice: usize,
 }
 
-/// `Place::part` of the buttons in `Transcript::actions`; they are in the block of their thing.
-pub const ACTIONS: usize = usize::MAX;
-
-/// What can be done with a thing: a row of buttons below it. The focus is always on one of them.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Actions {
-    pub of: Place,
-    pub names: Vec<String>,
-}
-
 /// Everything there is to draw. The newest block is the last one, and below it the line that is being typed.
 #[derive(Clone, Debug, Default)]
 pub struct Transcript {
@@ -138,7 +128,7 @@ pub struct Transcript {
     pub hint: String,
     /// `None`: the keys go to the line. The screen keeps what has the focus in sight.
     pub focus: Option<Place>,
-    pub actions: Option<Actions>,
+    pub bar: Bar,
     /// Lines the screen was moved back, 0: the end is in sight.
     pub back: usize,
     /// The system still tells how its start went: no line to type in yet.
@@ -148,6 +138,12 @@ pub struct Transcript {
 }
 
 impl Transcript {
+    /// A text or another computer has the whole screen: the bar isn't there, unless it is called.
+    pub fn is_whole(&self) -> bool {
+        let part = self.focus.and_then(|f| self.blocks.get(f.block)?.parts.get(f.part));
+        matches!(part, Some(Part::Cells(c)) if c.open) || self.whole_page().is_some()
+    }
+
     /// The text that has the whole screen just now.
     pub fn whole_page(&self) -> Option<(Place, &Page)> {
         let place = self.focus?;

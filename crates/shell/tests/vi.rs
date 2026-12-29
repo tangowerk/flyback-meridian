@@ -15,7 +15,7 @@ fn open(text: &str) -> Desk {
     w.slow = 0;
     w.put("/home/x", Kind::File, text.as_bytes());
     let mut d = Desk::new(w, "/home", 80);
-    d.shell.set_rows(40);
+    d.shell.set_rows(40, 40);
     d.run("vi x");
     d
 }
@@ -152,7 +152,7 @@ fn the_whole_screen() {
     assert_eq!(size(&d), (59, 1, true));
     d.shell.set_terminal(None);
     d.columns = 40;
-    d.shell.set_rows(19);
+    d.shell.set_rows(19, 19);
     d.settle();
     assert_eq!(size(&d), (17, 2, true));
     // A question is asked among the answers, and then it has the screen again.

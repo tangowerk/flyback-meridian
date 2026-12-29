@@ -1,6 +1,6 @@
 //! Files, guests and settings, as the shell sees them.
 
-use crate::{Door, Net, Zone};
+use crate::{Door, Menus, Net, Wish, Zone};
 use alloc::format;
 use alloc::{string::String, sync::Arc, vec::Vec};
 use core::fmt;
@@ -351,6 +351,12 @@ pub trait World {
 
     /// The start screen instead of the shell, until somebody presses a key.
     fn intro(&mut self);
+    /// For the menus of the bar.
+    fn menus(&self) -> Menus {
+        Menus::default()
+    }
+    /// Something that only a menu asks for; it is done in the next turn.
+    fn wish(&mut self, _wish: Wish) {}
     /// Whether a computer in the network may show its picture here. It fills the screen while it comes.
     fn receive(&mut self, on: bool);
     /// How it goes, for a person; `None`: off.

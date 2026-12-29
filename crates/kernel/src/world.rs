@@ -7,7 +7,7 @@ use alloc::{format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::task::{Poll, ready};
 use luneo_beam_emu::{answer::Answer as Answered, Inside, System};
 use luneo_beam_gpu::Effect;
-use luneo_beam_home::{Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Growth, Guest, Kind, Media, Mount, Mounted, Net, Open, Picture, Room, Setting, Volume, World, Zone};
+use luneo_beam_home::{Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Growth, Guest, Kind, Media, Menus, Mount, Mounted, Net, Open, Picture, Room, Setting, Volume, Wish, World, Zone, bar::App};
 use luneo_beam_menu::{Age, Menu};
 use luneo_beam_net::Lines;
 use luneo_beam_remote::{FOLDER, SECRETS};
@@ -31,6 +31,8 @@ pub struct Beam {
     pub reception: String,
     /// The game or state that is being started.
     starting: Option<Starting>,
+    /// What was chosen in the bar and is no line, for the next turn.
+    pub wishes: Vec<Wish>,
     /// The system has to restart.
     pub restart: bool,
     pub door: Door,
@@ -41,7 +43,7 @@ pub struct Beam {
 impl Default for Beam {
     fn default() -> Self {
         let taken = &[luneo_beam_proto::PORT, luneo_beam_remote::PORT, date::PORT];
-        Self { states: States::default(), receiving: false, intro: false, reception: String::new(), starting: None, restart: false, door: Door { apps: System::ALL.iter().filter(|s| s.may_call()).map(|s| s.folder().to_string()).collect(), ..Door::default() }, lines: Lines::new(time::micros, taken) }
+        Self { states: States::default(), receiving: false, intro: false, reception: String::new(), starting: None, wishes: Vec::new(), restart: false, door: Door { apps: System::ALL.iter().filter(|s| s.may_call()).map(|s| s.folder().to_string()).collect(), ..Door::default() }, lines: Lines::new(time::micros, taken) }
     }
 }
 
@@ -828,6 +830,28 @@ impl World for Turn<'_> {
 
     fn intro(&mut self) {
         self.beam.intro = true;
+    }
+
+    fn menus(&self) -> Menus {
+        let app = |s: &System| App { folder: s.folder(), title: s.about().title, for_files: s.is_for_files() };
+        let mut menus = Menus { apps: System::ALL.iter().filter(|s| s.about().app).map(app).collect(), ..Menus::default() };
+        if let Some(system) = self.play.system() {
+            let is_app = system.about().app;
+            menus.app = is_app.then(|| app(&system));
+            // Nobody goes back in a song or a picture by its state: it is chosen again.
+            menus.states = !system.is_for_files();
+            menus.port = (!is_app).then(|| 2 - self.play.swapped() as u8);
+            (menus.disks, menus.options) = (self.play.drives().is_some(), self.play.options().next().is_some());
+        }
+        menus
+    }
+
+    fn wish(&mut self, wish: Wish) {
+        match wish {
+            // The menu that is still open shows it at once.
+            Wish::SwapPorts => self.play.swap_ports(),
+            _ => self.beam.wishes.push(wish),
+        }
     }
 
     fn receive(&mut self, on: bool) {

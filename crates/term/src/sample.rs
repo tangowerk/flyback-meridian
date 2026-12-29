@@ -1,12 +1,14 @@
 //! Made-up transcripts, for looking at the screen without a shell: examples/render.rs and the kernel's feature `home-test`.
 
 use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
-use luneo_beam_home::{ACTIONS, Actions, Block, Cell, Cells, Ink, Item, Letters, Line, Page, Part, Picture, Place, Row, Span, Transcript};
+use luneo_beam_home::{Bar, Block, Cell, Cells, Ink, Item, Letters, Line, Page, Part, Picture, Place, Row, Span, Transcript};
+use luneo_beam_home::bar::{Entry, Hanging, Kind};
 
-pub const NAMES: [&str; 11] = ["files", "guest", "actions", "states", "fresh", "machine", "editor", "vi", "long", "pc", "c64"];
+pub const NAMES: [&str; 14] = ["files", "guest", "menu", "program", "view", "called", "states", "fresh", "machine", "editor", "vi", "long", "pc", "c64"];
 
 pub fn transcript(name: &str) -> Transcript {
-    let mut t = Transcript { folder: "~".into(), version: 1, ..Transcript::default() };
+    let program = matches!(name, "guest" | "program" | "machine").then_some("lanterns.crt");
+    let mut t = Transcript { folder: "~".into(), version: 1, bar: bar(program), ..Transcript::default() };
     match name {
         "files" => {
             t.blocks = vec![
@@ -21,11 +23,26 @@ pub fn transcript(name: &str) -> Transcript {
             ];
             t.focus = Some(Place { block: 0, part: 0, choice: 4 });
         }
-        "actions" => {
-            t = Transcript { blocks: [transcript("guest").blocks, transcript("files").blocks].concat(), ..t };
-            let names = ["Go on", "States", "Reset", "End"].map(String::from).into();
-            t.actions = Some(Actions { of: Place { block: 1, part: 0, choice: 0 }, names });
-            t.focus = Some(Place { block: 1, part: ACTIONS, choice: 1 });
+        "menu" => {
+            t = transcript("files");
+            t.bar.open = Some(hanging(1, 2, &[
+                ("-my-ship", ""), ("Open", "Enter"), ("Go there", ""), ("Take name", ""), ("", ""), ("List folder", ""), ("Up one folder", ""), ("Home folder", ""),
+            ]));
+        }
+        "program" => {
+            t = transcript("guest");
+            t.bar.open = Some(hanging(5, 0, &[
+                ("Go on", "Enter"), ("Save state...", ""), ("Load state...", ""), ("Joystick in port 2", ""), ("Reset...", ""), ("End game", ""), ("", ""), ("Disks...", ""), ("Settings...", ""), ("List states", ""),
+            ]));
+        }
+        "view" => {
+            t = transcript("states");
+            t.bar.open = Some(hanging(3, 4, &[("40 columns", ""), ("+80 columns", ""), ("", ""), ("Mode...", ""), ("Geometry...", ""), ("Shape...", ""), ("Effects...", ""), ("Test images...", "")]));
+        }
+        "called" => {
+            t = transcript("vi");
+            t.bar.called = true;
+            t.bar.open = Some(hanging(2, 9, &[("-vi has keys of its own", "")]));
         }
         "guest" => {
             t.blocks = vec![
@@ -162,6 +179,20 @@ fn c64() -> Cells {
         c.cells[row * 40 + column] = Cell { letter: char::from_u32(n as u32).unwrap_or(' '), ink: if n < 256 { 14 } else { 7 }, ..c.cells[0] };
     }
     c
+}
+
+pub fn bar(program: Option<&str>) -> Bar {
+    let titles = ["Beam", "File", "Edit", "View", "Apps"].into_iter().chain(program).map(String::from).collect();
+    Bar { titles, program: program.is_some(), clock: "18:52".into(), ..Bar::default() }
+}
+
+/// `-`: dim, `+`: this one holds, nothing: a line.
+fn hanging(title: usize, mark: usize, all: &[(&str, &str)]) -> Hanging {
+    let entry = |(name, note): &(&str, &str)| {
+        let kind = if name.is_empty() { Kind::Rule } else if name.starts_with('-') { Kind::Dim } else { Kind::Choice };
+        Entry { name: name.trim_start_matches(['-', '+']).into(), note: String::from(*note), kind, is_on: name.starts_with('+') }
+    };
+    Hanging { title, entries: all.iter().map(entry).collect(), mark: Some(mark) }
 }
 
 fn block(typed: &str, parts: Vec<Part>) -> Block {
