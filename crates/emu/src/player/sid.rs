@@ -19,7 +19,7 @@ use luneo_beam_tune::{Player as Tune, Song, Waves};
 const PAL: (u64, u32, u32) = (985_249, 63, 312);
 const NTSC: (u64, u32, u32) = (1_022_727, 65, 263);
 /// Seconds that it gets softer at its end, and of silence that end it: after the music, and before there was any.
-const FADE: u64 = 3;
+pub const FADE: u64 = 3;
 const SILENCE: (u64, u64) = (3, 8);
 /// Softer than this is silence.
 const QUIET: f32 = 0.002;
@@ -559,5 +559,71 @@ mod tests {
             let _ = read(&file(&[0x60], 0, 0)[..len.min(0x7D)]);
         }
         assert!(read(&file(&[0x60], 0, 1)).is_err());
+    }
+
+    /// The tunes of crates/emu-check, called in one of four ways.
+    fn tunes(init: u16, play: u16, song: u16) -> SidTune {
+        let mut file = file(include_bytes!("../../../emu-check/c64/tunes.bin"), play, 0b10_01_00);
+        file[10..12].copy_from_slice(&init.to_be_bytes());
+        file[14..16].copy_from_slice(&3u16.to_be_bytes());
+        file[16..18].copy_from_slice(&song.to_be_bytes());
+        // The third one goes by the timer.
+        file[0x15] = 0b100;
+        SidTune::parse(&file).unwrap()
+    }
+
+    /// What a chip is told in five seconds: when, which register, what.
+    fn told(mut next: impl FnMut() -> [u8; 25]) -> Vec<(i64, usize, u8)> {
+        let (mut all, mut old) = (Vec::new(), [0; 25]);
+        for at in 0..5 * PAL.0 as i64 {
+            let new = next();
+            if new != old {
+                all.extend((0..25).filter(|i| new[*i] != old[*i]).map(|i| (at, i, new[i])));
+                old = new;
+            }
+        }
+        all
+    }
+
+    /// The same as in badline's whole C64, which starts a tune in a way of its own.
+    #[test]
+    fn chips_are_told_the_same_as_in_a_whole_c64() {
+        use badline_core::c64::{C64, Roms};
+        let mut kernal = vec![0x60; 0x2000];
+        KERNAL.iter().for_each(|(at, code)| kernal[*at as usize - 0xE000..][..code.len()].copy_from_slice(code));
+        for (init, play, song) in [(0x1000, 0x1003, 1), (0x1000, 0x1003, 2), (0x1000, 0x1003, 3), (0x1006, 0, 1), (0x1009, 0, 1)] {
+            let tune = tunes(init, play, song);
+            let mut whole = C64::new(Roms::new(&[0; 0x2000], &kernal, &[0; 0x1000]).unwrap());
+            whole.bus.write(0xD011, 0x1B);
+            [(0xDC04, 0x25), (0xDC05, 0x40), (0xDC0D, 0x81), (0xDC0E, 0x11)].into_iter().for_each(|(at, value)| whole.bus.write(at, value));
+            if play == 0 {
+                // Its own routine before the tune takes 19 cycles.
+                whole.run_cycles(312 * 63 - 19);
+            }
+            whole.start_sid_tune(&tune, song).unwrap();
+            let theirs = told(|| {
+                whole.tick();
+                whole.bus.sid.regs()
+            });
+            let mut sid = Sid::new(Arc::new(tune), 48_000);
+            let ours = told(|| {
+                sid.cycle();
+                sid.board.chips[0].sid.regs()
+            });
+            // The volume and the samples share the last one, the samples without a filter: which is first may differ.
+            for (register, samples) in (0..25).map(|r| (r, false)).chain([(24, true)]) {
+                let of = |all: &[(i64, usize, u8)]| {
+                    let mut all: Vec<_> = all.iter().filter(|w| w.1 == register && (register < 24 || (w.2 < 16) == samples)).map(|w| (w.0, w.2)).collect();
+                    all.dedup_by_key(|w| w.1);
+                    all
+                };
+                // Only the player's chip is told a volume before the tune begins.
+                let (ours, theirs) = (of(&ours[ours.iter().take_while(|w| w.0 == 0).count()..]), of(&theirs));
+                assert!(ours.iter().map(|w| w.1).eq(theirs.iter().map(|w| w.1)), "{init:04x} {song}: register {register}, {} and {} times", ours.len(), theirs.len());
+                // Theirs has that much to do before; a line in which the picture chip takes the bus may lie between, and a sample.
+                let late = ours.iter().zip(&theirs).map(|(a, b)| b.0 - a.0);
+                assert!(late.clone().all(|l| (-200..200).contains(&l)), "{init:04x} {song}: register {register}, {:?} to {:?} cycles later", late.clone().min(), late.max());
+            }
+        }
     }
 }

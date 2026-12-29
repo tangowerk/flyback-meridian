@@ -9,6 +9,7 @@ import concurrent.futures
 import fcntl
 import functools
 import getpass
+import hashlib
 import json
 import os
 import pathlib
@@ -1648,6 +1649,14 @@ def player(again, qmp_path, wait, port):
         ask("start|/player/states/last", 'Ok("done")')
         until_said("read|/player/song/title", 'Ok("12 \\"Three Voices')
         until_said("read|/player/song/tune", 'Ok("1 \\"3')
+        # What was set within it holds for the next file, too, also what is set only now.
+        until_said("read|/player/video/view", 'Ok("1 \\"1')
+        ask("write|/player/sound/volume|0|40", 'Ok("done")')
+        time.sleep(0.5)
+        ask("start|/games/player/itself.sid", 'Ok("done")')
+        until_said("read|/player/song/title", 'Ok("9 \\"By Itself')
+        for path, value in (("video/view", "1"), ("sound/chip", "1"), ("sound/volume", "40")):
+            ask(f"read|/player/{path}", f'Ok("{len(value)} \\"{value}')
         # Not in the middle of what it writes.
         ask("end|", 'Ok("done")')
         time.sleep(3)
@@ -1662,8 +1671,12 @@ def player(again, qmp_path, wait, port):
     until_said("read|/player/song/tune", 'Ok("1 \\"2')
     ask("write|/player/song/tune|0|3", 'Ok("done")')
     until_said("read|/player/song/tune", 'Ok("1 \\"3')
+    # And three seconds in which it gets softer.
+    until_said("read|/player/song/seconds-all", 'Ok("2 \\"33')
     press("=06")
     until_said("read|/player/sound/chip", 'Ok("1 \\"1')
+    press("=2b")
+    until_said("read|/player/video/view", 'Ok("1 \\"1')
     time.sleep(1)
     screenshot(qmp_path, "qemu-player")
     press("=29")
@@ -1680,12 +1693,19 @@ def test_player():
         subprocess.run([ROOT / "target/release/examples/player", "make", made], check=True)
         for name in ("itself.sid", "probe.sid", "probe.xm"):
             shutil.copy(made / name, songs)
-        subprocess.run(["mcopy", "-s", "-i", f"{PLAYER_CARD}@@1048576", songs.parent, "::"], check=True)
+        # As long as the real list, and the file in its middle.
+        (music := pathlib.Path(tmp, "music")).mkdir()
+        others = b"; /MUSICIANS/A/Abc.sid\r\n0123456789abcdef0123456789abcdef=1:02 0:03.456\r\n" * 33000
+        ours = hashlib.md5((songs / "probe.sid").read_bytes()).hexdigest().encode() + b"=0:50 0:40 0:30\r\n"
+        (music / "Songlengths.md5").write_bytes(others + ours + others)
+        subprocess.run(["mcopy", "-s", "-i", f"{PLAYER_CARD}@@1048576", songs.parent, music, "::"], check=True)
     extra = ("-drive", f"if=sd,format=raw,file={PLAYER_CARD}")
     for again in (False, True):
         log = run("player again" if again else "player", "systems", "ready", functools.partial(player, again), extra)
         assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log
         check_card(PLAYER_CARD)
+    text = subprocess.run(["mtype", "-i", f"{PLAYER_CARD}@@1048576", "::saves/PLAYER/PLAYER.CFG"], check=True, stdout=subprocess.PIPE, text=True).stdout
+    assert text == "sid-chip 6581\nsid-minutes 3\nview notes\nvolume 40\nagain off\n", text
 
 
 APPS_CARD = ROOT / "target/test-apps-card.img"
@@ -1761,8 +1781,13 @@ def apps(qmp_path, wait, port):
     assert wait("folder /pictures: 2 for "), "the pictures aren't read"
     press("@0.3", "d", "o")
     comes("sea")
-    ask("opened|", 'Ok("4 /open/sea front picture | 2 /open/Amber picture | 3 /open/Ringlet picture")')
+    # Its first picture comes a moment later.
+    end = time.monotonic() + 20
+    while not answered("opened|", 'Ok("4 /open/sea front picture | 2 /open/Amber picture | 3 /open/Ringlet picture")', 1):
+        assert time.monotonic() < end, "not all three are open"
     ask("end|", 'Ok("done")')
+    # Not in the middle of what it writes.
+    time.sleep(3)
 
 
 def test_apps():

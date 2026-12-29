@@ -41,7 +41,7 @@ impl Table {
                 return;
             }
             let told = match wish {
-                Wish::Names => Told::Names(self.files.iter().map(|(n, d)| (n.clone(), d.len() as u64)).collect()),
+                Wish::Names => Told::Names(self.files.iter().filter(|(n, _)| !n.starts_with('/')).map(|(n, d)| (n.clone(), d.len() as u64)).collect()),
                 Wish::Read { file, from, len } => {
                     assert!(len <= MOST);
                     match self.files.iter().find(|(n, _)| *n == file) {
@@ -220,11 +220,11 @@ fn escape_ends_it_but_not_its_state() {
 
 /// The same tune in the whole C64 of badline, which has its own way to start a SID file: mono, 48 kHz.
 fn in_a_c64(file: &[u8], song: u16, seconds: usize) -> Vec<f32> {
-    // What the interrupts of such music need of the KERNAL.
+    // What the interrupts of such music need of the KERNAL, as long as there: where a sample gets between two writes of a voice depends on it.
     let mut kernal = vec![0x60; 0x2000];
     for (at, code) in [
-        (0xFF48, &[0x48, 0x8A, 0x48, 0x98, 0x48, 0x6C, 0x14, 0x03][..]),
-        (0xFE43, &[0x6C, 0x18, 0x03]),
+        (0xFF48, &[0x48, 0x8A, 0x48, 0x98, 0x48, 0xBA, 0xBD, 0x04, 0x01, 0x29, 0x10, 0xF0, 0x03, 0x6C, 0x16, 0x03, 0x6C, 0x14, 0x03][..]),
+        (0xFE43, &[0x78, 0x6C, 0x18, 0x03]),
         (0xEA81, &[0x68, 0xA8, 0x68, 0xAA, 0x68, 0x40]),
         (0xFFFA, &[0x43, 0xFE, 0, 0, 0x48, 0xFF]),
     ] {
@@ -236,6 +236,11 @@ fn in_a_c64(file: &[u8], song: u16, seconds: usize) -> Vec<f32> {
     m.set_audio_rate(48_000);
     // As after the start, with the picture on.
     m.bus.write(0xD011, 0x1B);
+    if tune.rsid {
+        // One that has its own interrupts begins with a picture, as in the player: badline's routine before it takes 19 cycles.
+        m.run_cycles(312 * 63 - 19);
+        m.take_audio_stereo();
+    }
     m.bus.write(0xD418, 15);
     // The first timer as the KERNAL leaves it.
     for (at, value) in [(0xDC04, 0x25), (0xDC05, 0x40), (0xDC0D, 0x81), (0xDC0E, 0x11)] {
@@ -263,8 +268,9 @@ fn likeness(one: &[f32], other: &[f32], late: usize) -> (f64, isize) {
 #[test]
 fn a_sid_file_sounds_as_in_a_whole_c64() {
     let new = songs::Head { flags: 0b10_01_00, ..songs::PSID };
-    // The tune, and for how many seconds it can be compared: noise and samples begin elsewhere, and are soon at another place.
-    for (head, song, seconds) in [(songs::PSID, 1, 6), (songs::PSID, 2, 3), (songs::PSID, 3, 6), (new, 1, 6), (songs::RSID, 1, 6), (songs::SAMPLES, 1, 1), (songs::TWO, 1, 6)] {
+    // The tune, and for how many seconds it can be compared: that all writes are the same is tested beside the player (sid.rs), but a few cycles
+    // more or less in front of one are another phase of a voice, and after a while another sound.
+    for (head, song, seconds) in [(songs::PSID, 1, 6), (songs::PSID, 2, 3), (songs::PSID, 3, 3), (new, 1, 6), (songs::RSID, 1, 6), (songs::SAMPLES, 1, 5), (songs::TWO, 1, 6), (songs::THREE, 1, 6)] {
         let file = songs::sid(head);
         let mut t = Table::new(vec![("a.sid", file.clone())], 0);
         t.write("song/tune", &song.to_string());
@@ -460,4 +466,48 @@ fn files_change_meanwhile() {
     t.pictures(20);
     [RIGHT, LEFT, DOWN, DOWN, ENTER].into_iter().for_each(|k| t.press(k));
     assert_eq!((t.name().as_str(), t.number("song/songs")), ("eight.mod", 0));
+}
+
+#[test]
+fn what_is_set_within_is_told() {
+    let mut t = Table::new(folder(), 0);
+    let all = |t: &Table| (0..5).map(|i| t.e.option(i).unwrap()).collect::<Vec<_>>();
+    assert_eq!(all(&t), System::Player.standard().collect::<Vec<_>>());
+    // Tab, and R.
+    t.press(0x2B);
+    t.press(0x15);
+    t.write("sound/volume", "68");
+    t.write("song/length", "0");
+    assert_eq!(all(&t), [0, 5, 1, 7, 1]);
+    t.write("song/length", "280");
+    assert_eq!(all(&t)[1], 3);
+    // It stays as exact as it was said.
+    assert_eq!(t.number("sound/volume"), 68);
+}
+
+/// Of the collection's list, somewhere on the card: 5 MB, a piece at a time.
+#[test]
+fn lengths_from_the_list() {
+    // The sum of the first file.
+    let ours = "10166bc1f896cbb4c2c9b8d86f6d6a05=0:04 0:07.5 1:00\r\n";
+    let other = "; /MUSICIANS/A/Abc.sid\r\n0123456789abcdef0123456789abcdef=1:02 0:03.456\r\n";
+    let list = [&other.repeat(40_000)[..], ours, &other.repeat(20_000)].concat().into_bytes();
+    let files = vec![("a.sid", songs::sid(songs::PSID)), ("b.sid", songs::sid(songs::TWO)), ("/music/DOCUMENTS/Songlengths.md5", list)];
+    let mut t = Table::new(files, 0);
+    assert_eq!(t.number("song/seconds-all"), 180);
+    t.pictures(100);
+    // Three more, in which it gets softer.
+    assert_eq!((t.number("song/seconds-all"), t.number("song/tune")), (7, 1));
+    t.pictures(260);
+    assert_eq!((t.number("song/seconds-all"), t.number("song/tune")), (11, 2));
+    // Endless stays endless, and a file that isn't in it is as long as people say.
+    t.write("song/length", "0");
+    assert_eq!(t.number("song/seconds-all"), 0);
+    t.write("song/length", "120");
+    t.write("song/number", "2");
+    t.pictures(200);
+    assert_eq!((t.name(), t.number("song/seconds-all")), ("b.sid".into(), 120));
+    t.write("song/number", "1");
+    t.pictures(200);
+    assert_eq!(t.number("song/seconds-all"), 7);
 }
