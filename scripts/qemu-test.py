@@ -1026,6 +1026,52 @@ def test_world():
         check_card(WORLD_CARD)
 
 
+def net(qmp_path, wait, port):
+    """Lines of the shell to others: this computer is 10.0.2.2 in there."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    _, ask = asker(wait, port)
+    ask("link|", 'Ok("Some(Link { address: 10.0.2.15, prefix: 24, router: Some(10.0.2.2), names: [10.0.2.3]')
+    with socket.create_server(("127.0.0.1", 0)) as server, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as other:
+        server.settimeout(5)
+        ask(f"tcp|10.0.2.2:{server.getsockname()[1]}", 'Ok("1")')
+        there, _ = server.accept()
+        with there:
+            there.settimeout(5)
+            ask("stage|1", 'Ok("Open(Some(10.0.2.2:')
+            ask("say|1|hello", 'Ok("5")')
+            assert there.recv(100) == b"hello"
+            there.sendall(b"BBS")
+            ask("news|1", 'Ok("BBS")')
+            there.shutdown(socket.SHUT_WR)
+            time.sleep(0.5)
+            ask("stage|1", 'Ok("Ended(None)")')
+            ask("close|1", "Ok")
+            assert there.recv(100) == b"", "it isn't closed"
+        # Nobody listens at a port that was just free.
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            free = s.getsockname()[1]
+        ask(f"tcp|10.0.2.2:{free}", 'Ok("2")')
+        ask("stage|2", 'Ok("Failed(Other(')
+        other.bind(("127.0.0.1", 0))
+        other.settimeout(5)
+        ask("udp|", 'Ok("3")')
+        ask(f"say to|3|10.0.2.2:{other.getsockname()[1]}|who is it", 'Ok("done")')
+        data, back = other.recvfrom(100)
+        assert data == b"who is it", data
+        other.sendto(b"me", back)
+        ask("news|3", 'Ok("10.0.2.2:')
+        ask("icmp|", 'Ok("4")')
+        ask("ping|4|10.0.2.2", 'Ok("at ')
+        ask("news|4", 'Ok("Echo { from: 10.0.2.2, number: 7, bytes: 56, ttl: ')
+    ask("listen|22", 'Err(Other("the port is taken"))')
+
+
+def test_net():
+    log = run("net", "keys", "ready", net)
+    assert "PANIC" not in log and "EXCEPTION" not in log
+
+
 SYSTEMS_CARD = ROOT / "target/test-systems-card.img"
 
 
@@ -1643,7 +1689,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_systems, test_game_modes, test_crashes, test_shell, test_ssh, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_net, test_systems, test_game_modes, test_crashes, test_shell, test_ssh, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 # QEMU's timing suffers when more of them run than there are processors, so other checkouts wait for their turn.
 turn = open(pathlib.Path(tempfile.gettempdir()) / f"luneo-beam-qemu-{os.getuid()}.lock", "w")

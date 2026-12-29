@@ -7,8 +7,9 @@ use alloc::{format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::task::{Poll, ready};
 use luneo_beam_emu::{Inside, System};
 use luneo_beam_gpu::Effect;
-use luneo_beam_home::{Answer, Door, Entry, Fault, Guest, Kind, Picture, Setting, World};
+use luneo_beam_home::{Answer, Door, Entry, Fault, Guest, Kind, Net, Picture, Setting, World};
 use luneo_beam_menu::{Age, Menu};
+use luneo_beam_net::Lines;
 use luneo_beam_remote::{FOLDER, HOST};
 use luneo_beam_saves::{BLOCK, HEAD, Head, Slot, THUMB, head, thumb};
 
@@ -20,7 +21,6 @@ const PIECE_US: u64 = 1000;
 const SETTINGS: [&str; 4] = ["volume", "letters", "keyboard", "effect"];
 
 /// What stays from one turn to the next.
-#[derive(Default)]
 pub struct Beam {
     states: States,
     pub receiving: bool,
@@ -29,6 +29,15 @@ pub struct Beam {
     /// The game or state that is being started.
     starting: Option<String>,
     pub door: Door,
+    /// Connections of the shell to others.
+    pub lines: Lines,
+}
+
+impl Default for Beam {
+    fn default() -> Self {
+        let taken = &[luneo_beam_proto::PORT, luneo_beam_remote::PORT, date::PORT];
+        Self { states: States::default(), receiving: false, reception: String::new(), starting: None, door: Door::default(), lines: Lines::new(time::micros, taken) }
+    }
 }
 
 impl Beam {
@@ -435,6 +444,10 @@ impl World for Turn<'_> {
         &mut self.beam.door
     }
 
+    fn net(&mut self) -> &mut dyn Net {
+        &mut self.beam.lines
+    }
+
     fn receive(&mut self, on: bool) {
         self.beam.receive(on);
     }
@@ -543,12 +556,47 @@ impl Test {
             "last" => w.last_game().map_or(Poll::Pending, |l| Poll::Ready(Ok(format!("{l:?}")))),
             "set" => Poll::Ready(small(w.set(path, from as i32))),
             "setting" => Poll::Ready(Ok(format!("{:?} of {:?}", w.setting(path), w.settings()))),
-            _ => Poll::Ready(Err(Fault::BadName)),
+            _ => net(w.net(), verb, path, a, b),
         };
         (self.longest, self.turns) = (self.longest.max(time::micros() - begin), self.turns + 1);
         if let Poll::Ready(answer) = answer {
             println!("WORLD {line} = {answer:?}, {} turns, longest {} us", self.turns, self.longest);
             self.line = None;
         }
+    }
+}
+
+/// `tcp|ADDRESS:PORT`, `listen|PORT`, `udp|`, `icmp|` give the number of a line, the others want it first.
+#[cfg(feature = "test-keys")]
+fn net(net: &mut dyn Net, verb: &str, first: &str, a: &str, b: &str) -> Answer<String> {
+    use luneo_beam_home::{LineId, News, Stage, Way};
+    let line = LineId(first.parse().unwrap_or(0));
+    let open = |net: &mut dyn Net, way| Poll::Ready(net.open(way).map(|l| l.0.to_string()));
+    let bad = Poll::Ready(Err(Fault::BadName));
+    match verb {
+        "link" => Poll::Ready(Ok(format!("{:?}", net.link()))),
+        "tcp" => first.parse().map_or(bad, |to| open(net, Way::Tcp(to))),
+        "listen" => first.parse().map_or(bad, |port| open(net, Way::Listen(port))),
+        "udp" => open(net, Way::Udp(None)),
+        "icmp" => open(net, Way::Echo),
+        // Once it is decided.
+        "stage" => match net.stage(line) {
+            Stage::Opening => Poll::Pending,
+            stage => Poll::Ready(Ok(format!("{stage:?}"))),
+        },
+        "say" => Poll::Ready(Ok(net.send(line, a.as_bytes()).to_string())),
+        "say to" => a.parse().map_or(bad, |to| net.send_to(line, to, b.as_bytes(), None).map_or(Poll::Pending, |_| Poll::Ready(Ok("done".into())))),
+        "ping" => a.parse().map_or(bad, |to| net.echo(line, to, 7, 56, None).map_or(Poll::Pending, |at| Poll::Ready(Ok(format!("at {at}"))))),
+        "news" => match net.news(line) {
+            None => Poll::Pending,
+            Some(News::Bytes(b, _)) => Poll::Ready(Ok(String::from_utf8_lossy(&b).into_owned())),
+            Some(News::Packet { from, data, .. }) => Poll::Ready(Ok(format!("{from}: {}", String::from_utf8_lossy(&data)))),
+            Some(other) => Poll::Ready(Ok(format!("{other:?}"))),
+        },
+        "close" => {
+            net.close(line);
+            Poll::Ready(Ok("done".into()))
+        }
+        _ => bad,
     }
 }
