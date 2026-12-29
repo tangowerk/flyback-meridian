@@ -44,6 +44,8 @@ mod roms;
 mod scart;
 #[cfg(feature = "test-keys")]
 mod scene;
+#[cfg(feature = "test-keys")]
+mod film;
 mod sd;
 mod ssh;
 mod status;

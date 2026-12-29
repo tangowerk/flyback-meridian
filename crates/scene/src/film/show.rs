@@ -175,7 +175,7 @@ impl Film {
         let mut w = Writer { memory: rest.get_mut(at..at + PICTURE)?, base: self.room + from as u32, at: 0, full: false };
         let lists = self.room + self.plan.lists as u32;
         let stage = Stage {
-            code: &self.code, defaults: self.defaults, textures: &self.textures, surfaces: self.surfaces, still: self.still, lists,
+            code: &self.code, defaults: self.defaults, textures: &self.textures, surfaces: self.surfaces, still: self.still, lists, room: [TILES, LISTS],
             still_view: Shade { middle: V3::ZERO, wide: 1000.0, before: 2000.0, behind: 2000.0 },
         };
         let shot = Shot {

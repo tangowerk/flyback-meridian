@@ -251,6 +251,8 @@ pub struct Osd {
     menu: Menu,
     play: Play,
     gpu: Gpu,
+    #[cfg(feature = "test-keys")]
+    film: crate::film::Show,
     /// The page being drawn.
     drawing: Option<Drawing>,
     /// The page on the screen, if any.
@@ -306,7 +308,7 @@ impl Osd {
         display.set_places(settings);
         let tv = scart::present() || !display.has_hardware();
         Self {
-            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: false, leaving: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, bar: false, over: Over::new(display.mode()), used: false, type_in: None, eject: None, replaced: false, beam: Beam::default(),
+            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), #[cfg(feature = "test-keys")] film: crate::film::Show::default(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: false, leaving: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, bar: false, over: Over::new(display.mode()), used: false, type_in: None, eject: None, replaced: false, beam: Beam::default(),
             #[cfg(feature = "test-keys")]
             test: Default::default(),
             #[cfg(feature = "test-keys")]
@@ -593,6 +595,8 @@ impl Osd {
             let mut test = core::mem::take(&mut self.test);
             let asked = keys.asked.take();
             let drawn = asked.as_deref().is_some_and(|line| crate::scene::ask(line, &mut self.gpu, display));
+            let drawn = drawn || asked.as_deref().is_some_and(|line| self.film.ask(line));
+            self.film.poll(self.play.has_any(), shelf, &mut self.gpu);
             test.poll(asked.filter(|_| !drawn), &mut self.world(crate::card::User::Test, shelf, audio));
             self.test = test;
         }

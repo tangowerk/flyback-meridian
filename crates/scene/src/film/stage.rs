@@ -122,8 +122,9 @@ pub struct Stage<'a> {
     /// The map of all that stands still, drawn once, and what of the world it shows.
     pub still: Surface,
     pub still_view: Shade,
-    /// For the lists of the tiles.
+    /// For the lists of the tiles, and how many bytes there are for the tiles' states and for the lists at the start.
     pub lists: u32,
+    pub room: [usize; 2],
 }
 
 /// Looks along the light: middle, half of its width, and how deep it goes.
@@ -230,7 +231,10 @@ impl Writing<'_, '_> {
 
     fn pass<'i>(&mut self, target: Surface, deep: bool, smooth: bool, mirrored: bool, items: impl Iterator<Item = &'i Item>) -> Commands {
         let drawings: Vec<Drawing> = items.map(|i| self.drawing(&target, i, mirrored)).collect();
-        Pass { target, deep, smooth, drawings: &drawings }.write(self.w, self.stage.lists)
+        let pass = Pass { target, deep, smooth, drawings: &drawings };
+        // Too many tiles for the memory: then there is no picture, instead of one that writes over something else.
+        self.w.full |= pass.needs().iter().zip(self.stage.room).any(|(needs, has)| *needs > has);
+        pass.write(self.w, self.stage.lists)
     }
 
     /// One triangle over all of the target.
@@ -316,7 +320,8 @@ impl Stage<'_> {
         (!k.w.full).then_some(out)
     }
 
-    /// The map of all that stands still: only again when the sun has moved.
+    /// The map of all that stands still: only again when the sun has moved. For the city, which comes with the new land.
+    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn write_still(&self, w: &mut Writer, to_sun: V3, things: &[Item]) -> Option<Commands> {
         let mut k = Writing { stage: self, w, drawn: Vec::new(), numbers: Numbers(Vec::new()) };
         k.numbers.set("onto", &self.still_view.matrix(to_sun, false));
@@ -413,7 +418,7 @@ mod tests {
         let still = Surface::new(0x2900_0000, 1024, 1024, Format::Depth16).unwrap();
         let code: Vec<[u32; 3]> = Name::ALL.iter().map(|_| [0x2A00_0000; 3]).collect();
         let stage = Stage {
-            code: &code, defaults: 0x2A00_0000, textures: &[0x2B00_0000; Texture::ALL.len()], surfaces, still, lists: 0x2C00_0000,
+            code: &code, defaults: 0x2A00_0000, textures: &[0x2B00_0000; Texture::ALL.len()], surfaces, still, lists: 0x2C00_0000, room: [1 << 20; 2],
             still_view: Shade { middle: V3::ZERO, wide: 2000.0, before: 2000.0, behind: 2000.0 },
         };
         let indexed = Count::Indexed { indices: 0x2D00_0000, corners: 6144, base: 0, instances: 1 };

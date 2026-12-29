@@ -118,7 +118,7 @@ impl Program {
     /// Which textures it reads, once for each time, and the sampler states for that.
     pub fn reads(&self) -> impl Iterator<Item = (Texture, &'static [u8])> + use<> {
         let at = self.reads_at();
-        self.data[at..at + self.length(5) * READ].chunks_exact(READ).filter_map(|r| Some((*Texture::ALL.get(r[0] as usize)?, &r[4..])))
+        self.data[at..at + self.length(5) * READ].as_chunks::<READ>().0.iter().filter_map(|r| Some((*Texture::ALL.get(r[0] as usize)?, &r[4..])))
     }
 
     fn patches_at(&self) -> usize {
@@ -186,7 +186,7 @@ mod tests {
             assert_eq!(p.names().map(|(_, n)| n).sum::<usize>(), p.numbers(), "{name:?}");
             assert_eq!(p.reads().count(), p.length(5), "{name:?}");
             assert!((0..3).all(|s| p.code(s).len() % 8 == 0 && p.code(s).len() >= 48), "{name:?}");
-            for a in p.record()[RECORD..].chunks_exact(ATTRIBUTE) {
+            for a in p.record()[RECORD..].as_chunks::<ATTRIBUTE>().0 {
                 assert!(a[3] >> 4 <= 2 && u32::from_le_bytes([a[0], a[1], a[2], a[3] & 15]) < 24, "{name:?}: {a:x?}");
             }
         }

@@ -8,8 +8,8 @@ use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use luneo_beam_scene::{Frame, Screen, chip::{Chip, Job, Target}, trial::{Kind, Trial}};
 
 /// The last picture that wasn't for the screen: address and bytes. Never given back.
-static PICTURE: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
-const LARGEST: usize = 720 * 576 * 4;
+pub static PICTURE: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
+pub const LARGEST: usize = 720 * 576 * 4;
 /// The firmware measures it.
 const MEASURED_RATE: u32 = 0x0003_0047;
 const V3D_CLOCK: u32 = 5;
@@ -26,12 +26,12 @@ pub fn part(data: &[u8]) -> Option<&'static [u8]> {
 
 /// Shortest, sum, longest.
 #[derive(Clone, Copy)]
-struct Spread(u64, u64, u64);
+pub struct Spread(pub u64, pub u64, pub u64);
 
 impl Spread {
-    const NONE: Self = Self(u64::MAX, 0, 0);
+    pub const NONE: Self = Self(u64::MAX, 0, 0);
 
-    fn add(&mut self, us: u64) {
+    pub fn add(&mut self, us: u64) {
         *self = Self(self.0.min(us), self.1 + us, self.2.max(us));
     }
 }
@@ -150,7 +150,7 @@ fn hang(gpu: &mut Gpu) -> Option<&'static str> {
 }
 
 /// Waits for the picture.
-fn finish(gpu: &mut Gpu) -> bool {
+pub fn finish(gpu: &mut Gpu) -> bool {
     loop {
         match gpu.poll() {
             Progress::Busy => {}

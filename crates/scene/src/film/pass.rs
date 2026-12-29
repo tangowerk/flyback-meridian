@@ -326,7 +326,7 @@ pub(super) fn state(w: &mut Writer, program: Program, target: &Surface, from: &S
             _ => word,
         });
     }
-    for record in attributes.chunks_exact(ATTRIBUTE) {
+    for record in attributes.as_chunks::<ATTRIBUTE>().0 {
         for (i, word) in words(record).enumerate() {
             w.word(match (i, word >> 28) {
                 (0, 0) => from.corners + word,

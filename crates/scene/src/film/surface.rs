@@ -139,7 +139,7 @@ impl Surface {
         let mut put = |start: usize, value: u64| {
             words[start / 64] |= value << (start % 64);
             // Some lie over the border between two words.
-            if start % 64 != 0 && start / 64 < 2 {
+            if !start.is_multiple_of(64) && start / 64 < 2 {
                 words[start / 64 + 1] |= value >> (64 - start % 64);
             }
         };
