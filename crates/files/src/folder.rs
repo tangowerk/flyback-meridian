@@ -58,6 +58,17 @@ pub(crate) struct Place {
     before: [u32; 2],
 }
 
+impl Place {
+    /// Of contents that are known without their entry: no block that an entry could be in, but one for each.
+    pub fn nowhere(cluster: u32) -> Self {
+        Self { block: 0, index: cluster as usize, parts: 0, before: [0; 2] }
+    }
+
+    pub fn is_nowhere(&self) -> bool {
+        self.block == 0
+    }
+}
+
 impl Item {
     pub fn is_folder(&self) -> bool {
         self.kind & FOLDER != 0

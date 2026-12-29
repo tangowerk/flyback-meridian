@@ -1,7 +1,7 @@
 //! The operations.
 
 use crate::card::{BLOCK, Core, Next, Shape, damaged, pause};
-use crate::folder::{ENTRY, FILE, FOLDER, Folder, Item, LOCKED, Survey, TWIN, entry};
+use crate::folder::{ENTRY, FILE, FOLDER, Folder, Item, LOCKED, Place, Survey, TWIN, entry};
 use crate::name::{self, New};
 use crate::{Device, Done, Error, Found, Request, Result, Run};
 use alloc::{collections::BTreeMap, string::{String, ToString}, vec::Vec};
@@ -50,6 +50,10 @@ impl Folder {
 impl<D: Device> Core<D> {
     pub async fn run(&self, request: Request) -> Result<Done, D::Error> {
         let shape = &self.shape().await?;
+        // Whose contents they are isn't known: they may be others now.
+        if !request.only_reads() {
+            self.open.borrow_mut().retain(|o| !o.item.place.is_nowhere());
+        }
         let done = match request {
             Request::List(path) => Done::List(self.list(shape, &path).await?),
             Request::Find(path) => match name::split(&path) {
@@ -57,6 +61,15 @@ impl<D: Device> Core<D> {
                 Some(_) => Done::Found(found(self.item(shape, &path).await?.1, self.zone.get())),
             },
             Request::Read(path, from, len) => Done::Data(self.read(shape, &path, from, len).await?),
+            Request::Contents(cluster, size, from, len) => {
+                let place = Place::nowhere(cluster);
+                let mut open = match self.known(place).filter(|o| o.item.size == size) {
+                    Some(open) => open,
+                    // No path is like this.
+                    None => Open::new("?", Item { name: String::new(), short: [0; 11], kind: FILE, flags: 0, cluster, size, time: 0, place }),
+                };
+                Done::Data(self.read_open(shape, &mut open, from, len).await.inspect(|_| self.remember(open))?)
+            }
             Request::Write(path, from, data) => {
                 match from {
                     0 => self.write_new(shape, &path, &data).await?,
@@ -129,6 +142,10 @@ impl<D: Device> Core<D> {
         if item.is_folder() { Err(Fault::IsAFolder.into()) } else { Ok(Open::new(path, item)) }
     }
 
+    fn known(&self, place: Place) -> Option<Open> {
+        self.open.borrow_mut().extract_if(.., |o| o.item.place == place).next()
+    }
+
     fn remember(&self, open: Open) {
         let all = &mut self.open.borrow_mut();
         // The same file may have been asked for with another spelling.
@@ -163,16 +180,21 @@ impl<D: Device> Core<D> {
 
     async fn read(&self, shape: &Shape, path: &str, from: u64, len: usize) -> Result<Vec<u8>, D::Error> {
         let mut open = self.open(shape, path).await?;
+        let out = self.read_open(shape, &mut open, from, len).await?;
+        self.remember(open);
+        Ok(out)
+    }
+
+    async fn read_open(&self, shape: &Shape, open: &mut Open, from: u64, len: usize) -> Result<Vec<u8>, D::Error> {
         let len = (open.item.size as u64).saturating_sub(from).min(len as u64) as usize;
         let mut out = Vec::with_capacity(len);
         while out.len() < len {
             let at = from as usize + out.len();
-            let cluster = self.seek(shape, &mut open, (at / shape.cluster_size()) as u32).await?;
+            let cluster = self.seek(shape, open, (at / shape.cluster_size()) as u32).await?;
             let data = self.read_block(shape.block(cluster) + (at % shape.cluster_size() / BLOCK) as u32).await?;
             let piece = &data[at % BLOCK..];
             out.extend_from_slice(&piece[..piece.len().min(len - out.len())]);
         }
-        self.remember(open);
         Ok(out)
     }
 

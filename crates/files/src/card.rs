@@ -152,6 +152,9 @@ impl<D: Device> Core<D> {
     }
 
     async fn read_any(&self, block: u32) -> Result<Data, D::Error> {
+        while !self.device.ready(BlockIdx(block)).map_err(Error::Card)? {
+            pause().await;
+        }
         let mut data = [Block::new()];
         self.device.read(&mut data, BlockIdx(block)).map_err(Error::Card)?;
         pause().await;
@@ -174,7 +177,13 @@ impl<D: Device> Core<D> {
         self.check(block)?;
         let mut out = Block::new();
         out.contents = *data;
+        if counts {
+            self.device.barrier();
+        }
         self.device.begin(&out, BlockIdx(block)).map_err(Error::Card)?;
+        if counts {
+            self.device.barrier();
+        }
         self.committed.set(self.committed.get() || counts);
         self.halfway.set(self.halfway.get() || counts);
         loop {
@@ -281,10 +290,11 @@ impl<D: Device> Core<D> {
         Ok(())
     }
 
-    /// Writes the changed blocks of the table, each once per copy.
+    /// Writes the changed blocks of the table, each once per copy. They are on the card before whatever is written next.
     pub async fn flush(&self, shape: &Shape) -> Result<(), D::Error> {
         let changed: Vec<u32> = self.tables.borrow().iter().filter(|(_, t)| t.changed).map(|(i, _)| *i).collect();
         self.halfway.set(self.halfway.get() || !changed.is_empty());
+        let any = !changed.is_empty();
         for index in changed {
             let Some(data) = self.tables.borrow().get(&index).map(|t| t.data.clone()) else { continue };
             for copy in 0..shape.copies {
@@ -295,6 +305,9 @@ impl<D: Device> Core<D> {
             if let Some(t) = self.tables.borrow_mut().get_mut(&index) {
                 t.changed = false;
             }
+        }
+        if any {
+            self.device.barrier();
         }
         Ok(())
     }

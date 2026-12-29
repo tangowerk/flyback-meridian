@@ -34,6 +34,15 @@ pub trait Device: BlockDevice {
     fn stored(&self) -> core::result::Result<bool, Self::Error> {
         Ok(true)
     }
+
+    /// Whether `read` of this block has an answer at once. A device that needs a while gets the block meanwhile.
+    fn ready(&self, _at: BlockIdx) -> core::result::Result<bool, Self::Error> {
+        Ok(true)
+    }
+
+    /// Whatever was handed over before must be on the medium for good before anything that is handed over later. For devices that have a cache
+    /// or put blocks together; doesn't wait.
+    fn barrier(&self) {}
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,6 +76,8 @@ pub(crate) enum Request {
     List(String),
     Find(String),
     Read(String, u64, usize),
+    /// Where the contents begin and their size; from where, and how much.
+    Contents(u32, u32, u64, usize),
     Write(String, u64, Rc<[u8]>),
     Patch(String, u64, Rc<[u8]>),
     /// A path and bytes.
@@ -77,6 +88,12 @@ pub(crate) enum Request {
     Replace(String, String),
     Room,
     Tidy,
+}
+
+impl Request {
+    pub fn only_reads(&self) -> bool {
+        matches!(self, Request::List(_) | Request::Find(_) | Request::Read(..) | Request::Contents(..) | Request::Room)
+    }
 }
 
 pub(crate) enum Done {
@@ -159,6 +176,17 @@ impl<D: Device + 'static> Files<D> {
         })
     }
 
+    /// Like `read`, for contents whose place is known: `Found::cluster` and the size.
+    pub fn contents(&mut self, cluster: u32, size: u32, from: u64, buffer: &mut [u8]) -> Answer<usize, D::Error> {
+        let len = buffer.len();
+        let same = Request::Contents(cluster, size, from, len);
+        self.ask(|r| *r == same, || same.clone()).map_ok(|done| {
+            let Done::Data(data) = done else { return 0 };
+            buffer[..data.len()].copy_from_slice(&data);
+            data.len()
+        })
+    }
+
     /// Makes the file if there is none. `from` is 0 (a new file, whatever was there), or where the last writing ended. The file ends
     /// behind `data`.
     pub fn write(&mut self, path: &str, from: u64, data: &[u8]) -> Answer<(), D::Error> {
@@ -231,7 +259,7 @@ impl<D: Device + 'static> Files<D> {
 
     /// Like `is_busy`, and it changes the card.
     pub fn is_changing(&self) -> bool {
-        self.is_busy() && self.job.as_ref().is_some_and(|(r, _)| !matches!(r, Request::List(_) | Request::Find(_) | Request::Read(..) | Request::Room))
+        self.is_busy() && self.job.as_ref().is_some_and(|(r, _)| !r.only_reads())
     }
 
     /// Goes on a step with what is begun, whoever has asked for it. The answer waits.
