@@ -120,6 +120,8 @@ pub struct Ctx {
     pub port: Rc<RefCell<Port>>,
     pub folder: String,
     pub columns: usize,
+    /// What the command says goes to the screen, and there is somebody in front of it: not into a file, a pipe or a variable.
+    pub screen: bool,
     /// Nobody is asked before something is replaced or removed.
     pub sure: bool,
     /// The folder it went to.

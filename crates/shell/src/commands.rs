@@ -376,7 +376,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             Ok(none())
         }
         "dial" => crate::dial::dial(ctx, args.words.into_iter().map(|w| w.text).collect(), last).await,
-        "telnet" => crate::call::telnet(ctx, args.words.into_iter().map(|w| w.text).collect(), last, false).await.map(|()| none()),
+        "telnet" => crate::call::telnet(ctx, args.words.into_iter().map(|w| w.text).collect(), false).await.map(|()| none()),
         "ssh" => match crate::call::ssh(ctx, args.words.iter().map(|w| w.text.clone()).collect(), input, last, false).await? {
             Some(input) => Ok(input),
             None => crate::ssh::ssh(ctx, &args.texts()).await,
@@ -455,7 +455,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
                 (now, zone) => Ok(say(tools::date(pattern.as_deref().unwrap_or("%F %H:%M %Z"), now, zone)?)),
             }
         }
-        "zone" => zone(ctx, &args, last).await,
+        "zone" => zone(ctx, &args).await,
         "clear" => {
             ctx.out(Out::Clear);
             Ok(none())
@@ -465,7 +465,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
 }
 
 /// Shows the zone, or sets it.
-async fn zone(ctx: &Ctx, args: &Args, last: bool) -> Res<Input> {
+async fn zone(ctx: &Ctx, args: &Args) -> Res<Input> {
     args.at_most(1)?;
     if let Some(w) = args.words.first() {
         let zone = Zone::parse(&w.text).ok_or_else(|| format!("zone: {} isn't known. {}", w.text, args.usage()))?;
@@ -475,7 +475,7 @@ async fn zone(ctx: &Ctx, args: &Args, last: bool) -> Res<Input> {
     let title = Zone::NAMED.iter().find(|n| n.1 == zone).map_or_else(|| format!("UTC{zone}"), |n| n.2.into());
     let time = if now == 0 { String::new() } else { format!(". It is {}", tools::date("%H:%M %Z", now, zone)?) };
     let words = format!("{title}{time}");
-    if !args.words.is_empty() || !last || ctx.sure {
+    if !args.words.is_empty() || !ctx.screen {
         return Ok(say(words));
     }
     ctx.out(Out::Lines(vec![text::line(Ink::Normal, words), text::line(Ink::Dim, "Another one: zone +5:30")]));

@@ -229,7 +229,7 @@ pub fn start(ctx: &Ctx, command: &'static str, args: Vec<String>, input: Option<
     let to = told.clone();
     let work = async move {
         let good = match command {
-            "ping" => ping(&ctx, &to, args, last).await,
+            "ping" => ping(&ctx, &to, args).await,
             "traceroute" => traceroute(&ctx, &to, args).await,
             "nslookup" => nslookup(&ctx, &to, args).await,
             "dig" => dig(&ctx, &to, args).await,
@@ -349,8 +349,7 @@ fn summary(sent: usize, back: u64, times: (u64, u64, u64)) -> Vec<String> {
     all
 }
 
-/// `last`: nothing comes behind it in the pipe.
-async fn ping(ctx: &Ctx, told: &Told, args: Vec<String>, last: bool) -> Res<bool> {
+async fn ping(ctx: &Ctx, told: &Told, args: Vec<String>) -> Res<bool> {
     let mut flags = Flags::of("ping", args, "c:i:s:t:W:")?;
     let count = flags.number('c', 4, 0..=1_000_000)?;
     let every = flags.seconds('i')?.unwrap_or(SECOND).max(SECOND / 10);
@@ -392,7 +391,7 @@ async fn ping(ctx: &Ctx, told: &Told, args: Vec<String>, last: bool) -> Res<bool
                 waits
             });
             // The one that is on its way isn't lost.
-            if last && sent > open.len() {
+            if ctx.screen && sent > open.len() {
                 ctx.port.borrow_mut().farewell = summary(sent - open.len(), back, times);
             }
         }

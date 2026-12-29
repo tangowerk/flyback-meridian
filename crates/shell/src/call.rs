@@ -184,8 +184,8 @@ pub fn check(command: &str, words: Vec<String>) -> Res<()> {
 }
 
 /// Only somebody at the screen can use a terminal.
-fn needs_person(ctx: &Ctx, command: &str, last: bool) -> Res<()> {
-    if ctx.sure || !last || ctx.port.borrow().call.is_some() { Err(format!("{command}: a terminal needs the screen and somebody in front of it")) } else { Ok(()) }
+fn needs_person(ctx: &Ctx, command: &str) -> Res<()> {
+    if !ctx.screen || ctx.port.borrow().call.is_some() { Err(format!("{command}: a terminal needs the screen and somebody in front of it")) } else { Ok(()) }
 }
 
 fn say(ctx: &Ctx, words: impl Into<String>) {
@@ -215,7 +215,7 @@ async fn again(ctx: &Ctx, calls: usize, why: String) -> Res<()> {
 }
 
 /// `dialled`: from the list. Whoever is busy then may be called again until somebody picks up.
-pub async fn telnet(ctx: &Ctx, words: Vec<String>, last: bool, dialled: bool) -> Res<()> {
+pub async fn telnet(ctx: &Ctx, words: Vec<String>, dialled: bool) -> Res<()> {
     let mut words = Words::of("telnet", words)?;
     let mut target = words.target(23, Kind::Ansi)?;
     if let Some(port) = words.words.pop_front() {
@@ -224,7 +224,7 @@ pub async fn telnet(ctx: &Ctx, words: Vec<String>, last: bool, dialled: bool) ->
     if !words.words.is_empty() {
         return Err(format!("telnet: too many words. {}", usage("telnet")));
     }
-    needs_person(ctx, "telnet", last)?;
+    needs_person(ctx, "telnet")?;
     let fault = |why: String| if why.starts_with(&target.name) { format!("telnet: {why}") } else { format!("telnet: {}: {why}", target.name) };
     let to = SocketAddrV4::new(net::find(ctx, &target.name).await.map_err(fault)?, target.port);
     let mut calls = 0;
@@ -256,7 +256,10 @@ pub async fn ssh(ctx: &Ctx, words: Vec<String>, input: Option<Input>, last: bool
     }
     let command = (!words.words.is_empty()).then(|| Vec::from(words.words).join(" "));
     if command.is_none() {
-        needs_person(ctx, "ssh", last && input.is_none())?;
+        if input.is_some() {
+            return Err("ssh: what comes through a pipe needs a command there: ssh user@name command".into());
+        }
+        needs_person(ctx, "ssh")?;
     }
     let user = match words.user.filter(|u| !u.is_empty()) {
         Some(user) => user,

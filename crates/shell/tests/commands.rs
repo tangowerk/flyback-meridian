@@ -584,6 +584,7 @@ fn zones() {
     assert_eq!(d.run("zone -3:30; date"), "UTC-3:30. It is 20:30 UTC-3:30\n2026-12-27 20:30 UTC-3:30");
     // In a pipe only the words, with a person a choice.
     assert_eq!(d.run("zone | wc -l"), "1");
+    assert_eq!(d.run("zone > z; cat z; echo $(zone)"), "UTC-3:30. It is 20:30 UTC-3:30\nUTC-3:30. It is 20:30 UTC-3:30");
     assert!(d.run("zone").contains("Central Europe"));
     assert_eq!(d.run("zone mars"), "zone: mars isn't known. Use: zone [cet|uk|utc|+5:30]");
     assert_eq!(d.run("zone UTC"), "UTC. It is 00:00 UTC");
