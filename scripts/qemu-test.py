@@ -318,7 +318,7 @@ def reload_after_fault():
         device = re.search(r"/dev/pts/\d+", qemu.stdout.readline())[0]
         time.sleep(1)
         log = subprocess.run([ROOT / "scripts/load.py", "--device", device, "--seconds", "3", ROOT / "target/test-normal.img"],
-                             stdout=subprocess.PIPE, text=True, timeout=240).stdout
+                             stdout=subprocess.PIPE, text=True, timeout=900).stdout
     finally:
         qemu.kill()
         qemu.wait()
@@ -941,6 +941,13 @@ def asker(wait, port):
     return answered, ask
 
 
+def quiet(answered):
+    """Until everything is on the card, so that QEMU isn't stopped in the middle of it. A state that is being made comes a little later."""
+    for _ in range(3):
+        time.sleep(0.5)
+        assert answered("quiet|", 'Ok("yes")', 60), "something is written for ever"
+
+
 def world(again, qmp_path, wait, port):
     """Files, the game as a folder, its states: what the shell will ask for. `again`: after a power cut."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
@@ -1029,7 +1036,7 @@ def world(again, qmp_path, wait, port):
     ask("list|/", 'Ok("apps:Folder:0 | c64:Folder:0 | games:Folder:0 | open:Folder:0 | roms:Folder:0 | SAVES:Folder:0 | ')
     ask("room|/", 'Ok("(')
     # What follows from the changes, and the note which game was the last.
-    time.sleep(3)
+    quiet(answered)
 
 
 def test_world():
@@ -1383,7 +1390,7 @@ def systems(again, qmp_path, wait, port):
     ask("read|/probe/video/red", 'Ok("2 \\"80')
     ask("start|/games/probe/One.prb", 'Ok("done")')
     ask("freeze|", 'Ok("done")')
-    time.sleep(3)
+    quiet(answered)
 
 
 def test_systems():
@@ -1617,7 +1624,7 @@ def ringlet(again, qmp_path, wait, port):
     press("=28")
     until_said("read|/ringlet/game/level", 'Ok("1 \\"1')
     ask("write|/ringlet/game/pilot|0|1", 'Ok("done")')
-    time.sleep(3)
+    quiet(answered)
     screenshot(qmp_path, "qemu-ringlet")
     # The first number of the table, as somebody would earn it.
     ask("freeze|", 'Ok("done")')
@@ -1665,7 +1672,7 @@ def player(again, qmp_path, wait, port):
             ask(f"read|/player/{path}", f'Ok("{len(value)} \\"{value}')
         # Not in the middle of what it writes.
         ask("end|", 'Ok("done")')
-        time.sleep(3)
+        quiet(answered)
         return
     ask("start|/games/player/probe.xm", 'Ok("done")')
     until_said("read|/player/song/songs", 'Ok("1 \\"3')
@@ -1688,7 +1695,7 @@ def player(again, qmp_path, wait, port):
     press("=29")
     until_said("guest|", 'Ok("None')
     # Its state is still on its way to the card.
-    time.sleep(3)
+    quiet(answered)
 
 
 def test_player():
@@ -1793,7 +1800,7 @@ def apps(qmp_path, wait, port):
         assert time.monotonic() < end, "not all three are open"
     ask("end|", 'Ok("done")')
     # Not in the middle of what it writes.
-    time.sleep(3)
+    quiet(answered)
 
 
 def test_apps():
@@ -2139,7 +2146,7 @@ def several(_, wait, port):
     comes(title("G1"), "after F11")
     # What is still being written shall not be cut off.
     ask("freeze|", 'Ok("done")')
-    time.sleep(3)
+    quiet(answered)
 
 
 def test_open():

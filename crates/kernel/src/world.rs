@@ -27,7 +27,7 @@ pub struct Beam {
     /// How that goes, or would go.
     pub reception: String,
     /// The game or state that is being started.
-    starting: Option<(User, String)>,
+    starting: Option<Starting>,
     pub door: Door,
     /// Connections of the shell to others.
     pub lines: Lines,
@@ -193,13 +193,30 @@ impl States {
     }
 }
 
+/// A start that somebody waits for: asked for in every turn.
+struct Starting {
+    user: User,
+    /// The path, or which open game.
+    what: String,
+    asked: u64,
+}
+
+/// So long nobody has to ask for it until it is given up: longer than any turn.
+const LEFT_US: u64 = 1_000_000;
+
 impl Turn<'_> {
     /// What became of the start this user has begun with `what`. While somebody else's isn't over nobody gets another one.
     fn started(&mut self, what: &str) -> Option<Answer<()>> {
-        let (user, begun) = self.beam.starting.as_ref()?;
-        let mine = *user == self.user;
-        if mine && begun != what {
+        let now = time::micros();
+        // Nobody waits for it any more.
+        self.beam.starting.take_if(|s| now > s.asked + LEFT_US);
+        let starting = self.beam.starting.as_mut()?;
+        let mine = starting.user == self.user;
+        if mine && starting.what != what {
             return None;
+        }
+        if mine {
+            starting.asked = now;
         }
         let Some(result) = self.play.result() else {
             return Some(if mine { Poll::Pending } else { Poll::Ready(Err(Fault::Other("something else is just being started".to_string()))) });
@@ -212,10 +229,6 @@ impl Turn<'_> {
     }
 
     fn place<'p>(&mut self, path: &'p str) -> Place<'p> {
-        // Whoever asks for something else doesn't wait for the start any more.
-        if self.user == User::Shell {
-            self.beam.starting.take_if(|s| s.0 == User::Shell);
-        }
         let path = path.trim_matches('/');
         let (first, rest) = path.split_once('/').unwrap_or((path, ""));
         if first.eq_ignore_ascii_case(APPS) && apps().next().is_some() {
@@ -543,7 +556,7 @@ impl World for Turn<'_> {
             }
             _ => return Poll::Ready(Err(Fault::NoGuest)),
         }
-        self.beam.starting = Some((self.user, path.to_string()));
+        self.beam.starting = Some(Starting { user: self.user, what: path.to_string(), asked: time::micros() });
         Poll::Pending
     }
 
@@ -569,7 +582,7 @@ impl World for Turn<'_> {
         if !self.play.bring(id, None) {
             return Poll::Ready(Err(Fault::NoGuest));
         }
-        self.beam.starting = Some((self.user, key));
+        self.beam.starting = Some(Starting { user: self.user, what: key, asked: time::micros() });
         Poll::Pending
     }
 
@@ -755,6 +768,7 @@ impl Test {
                 w.door().login.clone().map_or(Poll::Pending, |l| Poll::Ready(Ok(l)))
             }
             "opened" => Poll::Ready(Ok(w.opened().iter().map(|o| format!("{} {}{}{}{}", o.id, o.folder, if o.front { " front" } else { "" }, if o.whole { "" } else { " away" }, if o.picture.is_some() { " picture" } else { "" })).collect::<Vec<_>>().join(" | "))),
+            "quiet" => if w.shelf.is_quiet() { Poll::Ready(Ok("yes".to_string())) } else { Poll::Pending },
             "bring" => w.bring(path.parse().unwrap_or(0)).map(small),
             "shut" => Poll::Ready(small(w.close(path.parse().unwrap_or(0)))),
             "unhost" => {
