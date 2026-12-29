@@ -73,7 +73,9 @@ impl Board {
     }
 
     pub(crate) fn copper_jump(&mut self, list: usize) {
-        self.copper_next(State::Jump1(list as u8), 2);
+        // Its own jump takes two slots more than one by the processor.
+        let own = self.taken == Taken::Copper;
+        self.copper_next(if own { State::Jump1(list as u8) } else { State::Jump2(list as u8) }, 2);
     }
 
     pub(crate) fn copper_after_blit(&mut self) {

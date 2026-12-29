@@ -852,7 +852,8 @@ impl Board {
                 self.wait_for_the_bus();
                 self.read_register(at as u16 & 0x1FE)
             }
-            0xF8..=0xFF if !self.rom.is_empty() => self.rom[(at >> 1) as usize % self.rom.len()],
+            // The ROM is there twice.
+            0xE0..=0xE7 | 0xF8..=0xFF if !self.rom.is_empty() => self.rom[(at >> 1) as usize % self.rom.len()],
             // No card in any slot.
             0xE8..=0xEF => 0xFFFF,
             _ => self.floating,
