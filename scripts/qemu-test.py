@@ -1689,13 +1689,14 @@ def systems(again, qmp_path, wait, port):
     until_said("read|/probe/video/red", 'Ok("2 \\"64')
     # How loud its drives are: as for all games, at once, until it has a word of its own, which stays when that for all changes.
     ask("options|", 'Ok("tone high | drive-sound as set (loud)")')
-    assert wait("drives: normal"), "not as loud as usual"
+    assert wait("drives: loud"), "not as loud as usual"
     ask("setting|drive-sound", 'Ok("Some(Setting { value: 3, min: 0, max: 3')
     ask("set|drive-sound|0", 'Ok("done")')
     assert wait("drives: off"), "still heard"
     ask("options|", 'Ok("tone high | drive-sound as set (off)")')
+    loud = wait.log().count("drives: loud")
     ask("option|drive-sound|4", 'Ok("done")')
-    assert wait("drives: loud"), "its own word isn't heard"
+    assert wait("drives: loud", loud + 1), "its own word isn't heard"
     ask("set|drive-sound|1", 'Ok("done")')
     ask("set|drive-sound|4", "Err(Other")
     ask("options|", 'Ok("tone high | drive-sound loud")')
