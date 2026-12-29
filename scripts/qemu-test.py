@@ -1373,6 +1373,12 @@ def systems(again, qmp_path, wait, port):
     # A file outside the folders of games is known by its ending.
     ask("start|/Loose.prb", 'Ok("done")')
     ask("read|/probe/video/red", 'Ok("2 \\"32')
+    # Two disks that have just been copied: the list of games doesn't have them yet.
+    ask("write|/games/probe/New (Disk 2 of 2).prb|0|PRB1PPPP", 'Ok("done")')
+    ask("write|/games/probe/New (Disk 1 of 2).prb|0|PRB1@@@@", 'Ok("done")')
+    ask("start|/games/probe/New (Disk 2 of 2).prb", 'Ok("done")')
+    ask("disks|", 'Ok("Some(Disks { count: 2, drives: [Some(1), None] })")')
+    ask("read|/probe/video/red", 'Ok("2 \\"80')
     ask("start|/games/probe/One.prb", 'Ok("done")')
     ask("freeze|", 'Ok("done")')
     time.sleep(3)

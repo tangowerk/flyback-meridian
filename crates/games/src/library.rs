@@ -45,6 +45,36 @@ impl Kind {
     }
 }
 
+/// One of several disks of a game, by its name alone: for files that aren't in the list yet.
+#[derive(Clone, Copy)]
+pub struct OneOf {
+    title: Name,
+    kind: Kind,
+    /// Their order.
+    pub number: u16,
+}
+
+impl OneOf {
+    /// `None`: it is the only one.
+    pub fn new(system: System, file: &str) -> Option<Self> {
+        let name = Name::new(file);
+        let (stem, extension) = name.split();
+        let kind = Kind::new(system, extension).filter(|k| k.is_disk())?;
+        let (title, number) = title(stem, true);
+        (number > 0).then_some(Self { title, kind, number })
+    }
+
+    /// Empty: the game is called like its folder.
+    pub fn title(&self) -> &str {
+        self.title.as_str()
+    }
+
+    /// In the same folder.
+    pub fn is_with(&self, other: &Self) -> bool {
+        self.kind == other.kind && self.title().eq_ignore_ascii_case(other.title())
+    }
+}
+
 /// Names a game until the card is read again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GameId {
@@ -535,6 +565,16 @@ mod tests {
 
     fn list(l: &Library) -> Vec<(String, usize)> {
         (0..l.len()).map(|i| l.get(i).unwrap()).map(|g| (g.title.to_string(), g.disks)).collect()
+    }
+
+    #[test]
+    fn disks_by_their_names_alone() {
+        let c64 = System::ALL.iter().copied().find(|s| s.folder() == "c64").unwrap();
+        let of = |name| OneOf::new(c64, name);
+        let two = of("Blue Rock (Disk 2 of 3).d64").unwrap();
+        let with: Vec<_> = ["blue rock (Disk 3 of 3).D64", "Blue_Rock_s1.d64", "Blue Rock.d64", "Red Rock (Disk 1).d64", "Blue Rock (Disk 1).txt"].map(|n| of(n).is_some_and(|o| o.is_with(&two))).into();
+        assert_eq!((two.title(), with), ("Blue Rock", vec![true, true, false, false, false]));
+        assert!(of("blue rock (Disk 3 of 3).D64").unwrap().number > two.number && of("Disk 1.d64").unwrap().title().is_empty());
     }
 
     #[test]
