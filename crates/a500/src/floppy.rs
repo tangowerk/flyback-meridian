@@ -25,6 +25,8 @@ const SOON: u64 = 4 * 227;
 /// still has its highest bit from the transfer before: a disk has no word ready in between, and there would be two transfers.
 const SLOTS: u8 = 5;
 const TRIED: u8 = 1;
+/// Bytes of a sector and what is before it.
+const SECTOR: usize = 1088;
 /// Bits: some 20 lines, more than an interrupt takes that is still busy with the index before.
 const BEFORE_INDEX: usize = 640;
 
@@ -63,11 +65,13 @@ pub struct Controller {
     pub fast: bool,
     /// How far that is for this transfer: [`TRIED`], in vain perhaps, or the slots until then and one more. 0 in states of old: now.
     wait: u8,
+    /// The last one of a whole track that was done at once: where to, how much, which track.
+    last: (u32, u16, usize),
 }
 
 impl Default for Controller {
     fn default() -> Self {
-        Self { at: NEVER, pt: 0, sync: 0, length: 0, state: State::Off, shift: 0, bits: 0, fifo: [0; 6], held: 0, byte: 0, frame: 0, synced: 0, lines: 0xFF, used: false, fast: false, wait: 0 }
+        Self { at: NEVER, pt: 0, sync: 0, length: 0, state: State::Off, shift: 0, bits: 0, fifo: [0; 6], held: 0, byte: 0, frame: 0, synced: 0, lines: 0xFF, used: false, fast: false, wait: 0, last: (0, 0, 0) }
     }
 }
 
@@ -545,7 +549,16 @@ impl Board {
         // Two turns to find the word, then all there is.
         self.drives[n].follow();
         let loose = self.drives[n].is_loose();
-        let mut left = 2 * self.drives[n].length.div_ceil(8) + 2 * (self.disk.length & 0x3FFF) as usize;
+        // Whoever wants the same track again at the same place didn't believe that it was there so soon: some loaders count the time. Now it takes as
+        // long as it does.
+        if 32 * (self.disk.length & 0x3FFF) as usize >= self.drives[n].length {
+            let this = (self.disk.pt, self.disk.length, 2 * self.drives[n].cylinder + self.drives[n].side);
+            if core::mem::replace(&mut self.disk.last, this) == this {
+                return;
+            }
+        }
+        let most = 2 * self.drives[n].length.div_ceil(8) + 2 * (self.disk.length & 0x3FFF) as usize;
+        let mut left = most;
         // Whoever hears the index may end the transfer there, and see by its length how long the track is: from shortly before it on, all goes as
         // fast as the disk turns.
         let until = if self.cias[1].hears_flag() { self.drives[n].length.saturating_sub(BEFORE_INDEX) } else { usize::MAX };
@@ -573,6 +586,9 @@ impl Board {
         if over {
             self.irq_at[1] = self.now + SOON;
             self.soon(self.irq_at[1]);
+            // The disk is ahead of its time and waits there: whoever reads sector by sector finds the next one, as if all had taken as long as it
+            // does. Otherwise it would always be the one after that, and some never.
+            self.disk.at = self.now + (most - left).min(SECTOR) as u64 * BYTE;
         }
     }
 
@@ -606,13 +622,15 @@ impl Board {
 kept_kinds!(State { Off Waits Reads Writes });
 impl Keep for Controller {
     fn keep(&mut self, k: &mut Keeper) {
-        let Self { at, pt, sync, length, state, shift, bits, fifo, held, byte, synced, lines, used, fast, wait, frame } = self;
+        let Self { at, pt, sync, length, state, shift, bits, fifo, held, byte, synced, lines, used, fast, wait, last, frame } = self;
         at.keep(k); pt.keep(k); sync.keep(k); length.keep(k); state.keep(k); shift.keep(k); bits.keep(k); fifo.keep(k); held.keep(k); byte.keep(k); synced.keep(k); lines.keep(k);
         if k.version == 0 {
             (*used, *fast, *wait) = (true, false, 0);
         } else {
             used.keep(k); fast.keep(k); wait.keep(k);
         }
+        // Not worth a new kind of state: at worst a track is read once more.
+        *last = (0, 0, 0);
         if k.version >= RINGS {
             frame.keep(k);
         } else {

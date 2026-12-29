@@ -1095,10 +1095,7 @@ mod tests {
         }
     }
 
-    /// DSKLEN still has its highest bit from the transfer before: the first write starts one, the second one starts it anew, and nothing is
-    /// ready in between.
-    #[test]
-    fn a_transfer_at_once_is_done_once() {
+    fn with_a_fast_disk() -> Amiga {
         let mut amiga = Amiga::new(Config::default(), &[0; 0x40000]);
         let board = &mut amiga.board;
         board.drives[0].insert(Some(std::vec![1; crate::DISK_SIZE].into()));
@@ -1109,6 +1106,15 @@ mod tests {
         for (reg, value) in [(0x096, 0x8210), (0x07E, 0x4489), (0x09E, 0x8400), (0x024, 0x8000)] {
             board.set(reg, value);
         }
+        amiga
+    }
+
+    /// DSKLEN still has its highest bit from the transfer before: the first write starts one, the second one starts it anew, and nothing is
+    /// ready in between.
+    #[test]
+    fn a_transfer_at_once_is_done_once() {
+        let mut amiga = with_a_fast_disk();
+        let board = &mut amiga.board;
         for _ in 0..300 {
             for (reg, value) in [(0x020, 0), (0x022, 0x1000), (0x024, 0x821E)] {
                 board.set(reg, value);
@@ -1119,5 +1125,46 @@ mod tests {
             assert_eq!((board.disk.pt, board.disk.length & 0x3FFF), (0x1000 + 2 * 0x21E, 0));
             board.tick();
         }
+    }
+
+    /// A loader that reads one sector after the other and works on each for a while.
+    #[test]
+    fn no_sector_is_missed_after_a_transfer_at_once() {
+        for work in [1500, 5000, 20_000, 50_000] {
+            let mut amiga = with_a_fast_disk();
+            let board = &mut amiga.board;
+            let sectors: std::vec::Vec<u32> = (0..23).map(|_| {
+                for (reg, value) in [(0x020, 0), (0x022, 0x1000), (0x024, 0x821E), (0x024, 0x821E)] {
+                    board.set(reg, value);
+                }
+                (0..work).for_each(|_| board.tick());
+                // Behind the second mark, or behind the first one.
+                let at = 0x1000 / 2 + (board.memory[0x1000 / 2] == 0x4489) as usize;
+                let odd = (board.memory[at] as u32) << 16 | board.memory[at + 1] as u32;
+                let even = (board.memory[at + 2] as u32) << 16 | board.memory[at + 3] as u32;
+                ((odd & 0x5555_5555) << 1 | even & 0x5555_5555) >> 8 & 0xFF
+            }).collect();
+            assert!(sectors.windows(2).all(|w| w[1] == (w[0] + 1) % 11), "{work}: {sectors:?}");
+        }
+    }
+
+    /// Some loaders count how long a track takes, and read it again if it was there too soon.
+    #[test]
+    fn a_track_read_again_takes_its_time() {
+        let mut amiga = with_a_fast_disk();
+        let board = &mut amiga.board;
+        let mut left = |pt| {
+            for (reg, value) in [(0x020, 0), (0x022, pt), (0x024, 0x99CE), (0x024, 0x99CE)] {
+                board.set(reg, value);
+            }
+            (0..100_000).for_each(|_| board.tick());
+            let left = board.disk.length & 0x3FFF;
+            (0..800_000).for_each(|_| board.tick());
+            assert_eq!(board.disk.length & 0x3FFF, 0);
+            left
+        };
+        assert_eq!(left(0x1000), 0);
+        assert!(left(0x1000) > 0x1500 && left(0x1000) > 0x1500);
+        assert_eq!(left(0x5000), 0);
     }
 }
