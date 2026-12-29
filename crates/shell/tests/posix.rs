@@ -200,6 +200,9 @@ fn some_of_bash() {
         "set -o pipefail; false | true; echo $?; true | true; echo $?; (exit 3) | cat; echo $?",
         "echo -e 'a\\tb\\0101'; echo -n x; echo -en 'y\\n'; echo -E 'a\\b'",
         "source ./nosuch 2>/dev/null; echo 'echo $1' > s.sh; . ./s.sh; source ./s.sh",
+        "function f { echo f $1; }; f a; function g() { echo g; }; g; x=3; (( x > 2 )) && echo more; ((x++)); echo $x; (( x == 0 )) || echo no; echo $((2 ** 10)) $((2 ** 3 ** 2)) $((-2 ** 2)); ((echo a); echo b) | cat; if ((x)); then echo yes; fi",
+        "a='x y'; [[ $a == x* ]] && echo 1; [[ $a == 'x*' ]] || echo 2; [[ -n $a && ! -z $a ]] && echo 3; [[ $a != *z* ]] && echo 4; [[ a < b ]] && echo 5; [[ b > a ]] && echo 6; [[ 3 -gt 2 && ( 1 -eq 2 || 2 -eq 2 ) ]] && echo 7; [[ $a =~ ^x.(y|z)$ ]] && echo 8; [[ $none ]] || echo 9; [[ $a ]] && echo 10; [[ -f fruit.txt && -d sub ]] && echo 11",
+        "[[ -e nosuch ]]; echo $?; [[ a == b || c == c ]]; echo $?; x='[ab]*'; [[ bcd == $x ]] && echo 1; [[ bcd == \"$x\" ]] || echo 2; [[ ! ( a == a ) ]] || echo 3; [[ abc =~ [0-9] ]] || echo 4; [[ a1 =~ [0-9] ]] && echo 5; [[ a == a ]] && [ b = b ] && echo 6; while [[ ${#a} -lt 3 ]]; do a+=x 2>/dev/null || a=${a}x; done; echo $a; [[ '' == '' &&\n x == x ]] && echo 7",
     ];
     for script in scripts {
         let theirs = there("bash", &[], script);
@@ -265,6 +268,10 @@ fn small_tools() {
         "cp -p fruit.txt a; cp -a sub s2; cp -R sub s3; cat s2/inner.txt s3/inner.txt a; mkdir -m 755 m; mkdir -pm 700 m/n; ls m; rm -Rf m s2; ls -d s*; grep --color=auto red fruit.txt; ls --color=never sub",
         "mkdir -p d/e .g; touch d/a.c d/b.h d/e/c.c d/e/x .g/y; find d ! -name '*.c' | sort; find d -name '*.c' -o -name '*.h' | sort; find d -type f ! \\( -name '*.c' -o -name x \\); find d -name e -prune -o -type f -print | sort; find d -mindepth 1 -maxdepth 1 | sort; find d -not -type d -a -name '*c' | sort",
         "mkdir -p d/e; touch d/a d/b d/e/c; find d -name a -o -name b -print; find d -name a -o -name b -exec echo {} \\;; find d \\( -name a -o -name b \\) -exec echo {} + | tr ' ' '\\n' | sort; find d -name a -o -name b -delete; cat d/b; ls d/b 2>/dev/null || echo gone; find d ! -name 'c*' ! -type d; find d -name '* *' -print0 | xargs -0 echo; find d -type f -print0 | xargs -0 echo | tr ' ' '\\n' | sort; echo a > l; cat l$(echo x >> l) 2>/dev/null | cat; echo $(echo y >> l) | cat; cat l",
+        "printf 'echo $# $1 ${0##*/}; exit 3\\n' > s; sh s 'a b' c; echo $?; sh -c 'echo $0 $1; x=5' n m; echo \"[$x]\"; sh -c 'exit 4'; echo $?; echo 'echo from $((1+1))' | sh; seq 2 | sed 's/^/echo n/' | sh | cat; y=1; export y; sh -c 'echo $y'; echo in | sh -c 'read a; echo $a'; echo a.txt | xargs -I {} sh -c 'echo \"<$1>\"' x {}",
+        "mkdir -p r/s; rmdir r 2>/dev/null; echo $(($? > 0)); rmdir r/s; rmdir r; ls -d r 2>/dev/null; echo $(($? > 0)); f=$(mktemp); [ -f \"$f\" ] && [ ! -s \"$f\" ] && echo new; rm -f \"$f\"; d=$(mktemp -d); [ -d \"$d\" ] && echo folder; rmdir \"$d\"; t=$(mktemp ./x.XXXXXX); [ ${#t} -ge 8 ] && [ -e \"$t\" ] && echo here; [ \"$(mktemp -d ./y.XXXX)\" != \"$(mktemp -d ./y.XXXX)\" ] && echo two",
+        "chmod +x fruit.txt; echo $?; umask 022; echo $?; egrep '(red|brown)$' fruit.txt; fgrep 'o.b' mixed.txt; egrep -c 'a|b' fruit.txt",
+        "alias ll='echo long'\nll a b\nalias hi='echo hi' ho='echo ho'\nhi 1; ho 2\nunalias hi\nhi 2>/dev/null || echo gone",
         "basename /a/b.txt .txt; dirname /a/b.txt; seq 3; seq 2 2 6; echo b a | tr ' ' '\\n' | sort; uniq -d numbers.txt; printf 'a\\na\\nb\\n' | uniq -u; tee x < sub/inner.txt | cat; cat x",
     ]);
 }

@@ -173,12 +173,9 @@ const FOREIGN: &[(&str, &str)] = &[
 /// Why there is no such command, and what may have been meant.
 fn unknown(name: &str) -> String {
     let missing = match name {
-        "[[" | "((" => "only [ ] and $(( )), as POSIX has them",
-        "alias" => "a function does the same: ll() { ls -l \"$@\"; }",
         "chmod" | "chown" | "chgrp" | "umask" | "su" | "sudo" | "whoami" | "id" => "there is only one user here, who may do everything",
         "bg" | "wait" | "nohup" | "nice" | "disown" => "one thing at a time, nothing goes on in the background",
         "ln" | "readlink" | "mkfifo" | "mknod" => "the card has only files and folders",
-        "sh" | "bash" | "dash" => "the name of a script starts it; . name runs it as if it were typed here",
         _ => "",
     };
     if !missing.is_empty() {

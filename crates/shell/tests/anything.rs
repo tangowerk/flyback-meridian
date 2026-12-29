@@ -45,6 +45,8 @@ fn anything(seed: u64) {
         "cat <<E", "E", "cat <<E | tr a-z A-Z", "eval 'echo $x'", "( trap 'echo bye' EXIT; sleep 1 )", "find / | tee ~/all | head 3", "du /", "history", "ping 192.0.2.1", "nc -l 80", "dig a.example mx", "echo a | nc -u 192.0.2.1 7", "find ~ -name '*.txt' | cut -c 1-3 | uniq",
         "grep -rn a ~", "ls -l | sed 's/a/b/g;$d'", "cat ~/notes.txt | awk '{ n[$1]++ } END { for (k in n) print k, n[k] }'", "awk 'BEGIN { while (1) x++ }'", "find ~ -type f | xargs wc -l", "find ~ -name 'x*' -exec cat {} +",
         "diff ~/notes.txt ~/x", "sort -u -k 2 ~/notes.txt | paste - ~/notes.txt | tac | rev | nl | fold -w 20", "columns 40", "columns",
+        "[[ $x == a* && ! -e ~/x ]] && echo a", "[[ a", "((x++))", "(( 1 / 0 ))", "sh ~/x", "echo 'sh ~/r; echo $x' > ~/r; sh ~/r", "ls | sh", "sh", "alias ll='ls -l'; ll", "alias ls='ls -a'", "unalias ls", "mktemp",
+        "find ~ ! \\( -name 'n*' -o -type d \\) -print0 | xargs -0 cat", "head -n -2 ~/notes.txt | sort -c", "sort -o ~/x ~/notes.txt",
     ];
     const BUTTONS: [Button; 8] = [Button::Up, Button::Down, Button::Left, Button::Right, Button::Ok, Button::Back, Button::PageUp, Button::PageDown];
     let mut random = seed;

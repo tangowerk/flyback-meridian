@@ -4,6 +4,7 @@ use crate::{
     commands::{self, FILTERS},
     expand::{self, assign, letters, matches, one, words},
     parse, path,
+    regex::{Desk, Regex},
     purse::{Args, EACH, Held, Kept, MOST_TEXT, Purse},
     streams::{self, Batch, Files, Fixed, Input, Lines, Step, Stream},
     syntax::{self, Command, Function, LARGEST, List, Pipeline, Redirect, Stage, bare},
@@ -856,6 +857,17 @@ async fn inside(env: &Env, command: &Command) -> Res<Flow> {
                 }
             }
         }
+        Command::Math(word) => {
+            let text = one(env, word).await?;
+            env.status((expand::math(env, &text).await? == 0) as i32);
+        }
+        Command::Test(test) => {
+            // Something that is wrong is neither yes nor no.
+            env.port.borrow_mut().failure = Some(2);
+            let yes = fits(env, test).await?;
+            env.port.borrow_mut().failure = None;
+            env.status(!yes as i32);
+        }
         Command::Function(name, function) => {
             let mut s = env.state.borrow_mut();
             let held = s.purse.keep(function.size + name.len() + EACH)?;
@@ -865,6 +877,32 @@ async fn inside(env: &Env, command: &Command) -> Res<Flow> {
         }
     }
     Ok(Flow::Next)
+}
+
+/// `[[ ]]`
+fn fits<'a>(env: &'a Env, test: &'a syntax::Test) -> Pin<Box<dyn Future<Output = Res<bool>> + 'a>> {
+    Box::pin(async move {
+        let all = match test {
+            syntax::Test::Not(test) => return Ok(!fits(env, test).await?),
+            syntax::Test::Both(both, a, b) => return Ok(if fits(env, a).await? == *both { fits(env, b).await? } else { !both }),
+            syntax::Test::Words(all) => all,
+        };
+        if let [text, sign, pattern] = &all[..]
+            && let Some(sign @ ("=" | "==" | "!=" | "=~")) = bare(sign)
+        {
+            let text: Vec<char> = one(env, text).await?.chars().collect();
+            if sign == "=~" {
+                let pattern = Regex::new(&one(env, pattern).await?, true, false)?;
+                return Ok(pattern.find(&text, 0, &mut Desk::default()).await.is_some());
+            }
+            return Ok(matches(&letters(env, pattern).await?, &text, false) == (sign != "!="));
+        }
+        let mut words = Vec::new();
+        for w in all {
+            words.push(one(env, w).await?);
+        }
+        tools::test(&env.ctx(), &words.iter().map(String::as_str).collect::<Vec<_>>()).await
+    })
 }
 
 /// `name = value`: Beam's way to change a setting or a value of a guest.
@@ -969,6 +1007,11 @@ async fn command(env: &Env, first: &str, mut words: Vec<parse::Word>, input: Opt
             break;
         }
     }
+    if let Some(option) = [("egrep", "-E"), ("fgrep", "-F")].iter().find(|o| o.0 == first && function.is_none()) {
+        words[0].text = "grep".into();
+        words.insert(1, parse::Word { text: option.1.into(), quoted: false });
+        first = "grep";
+    }
     let flow = Box::pin(known_command(env, first, function.take(), words, input, out)).await?;
     Ok(if ends && flow == Flow::Next { Flow::Exit } else { flow })
 }
@@ -981,9 +1024,53 @@ async fn known_command(env: &Env, first: &str, function: Option<Rc<Kept<Rc<Funct
         let going = |env: Env| call(env, f, args);
         return through(env.with_input(input), out, going).await;
     }
-    if matches!(first, "eval" | "." | "source") {
-        let list = if first == "eval" {
-            let (list, size) = syntax::sized(&args(&words).join(" "), true)?;
+    if matches!(first, "sh" | "bash" | "dash") {
+        // Any text is a script then, whatever its name is.
+        let read = |text: &str| syntax::sized(text, false).and_then(|(list, size)| Ok(Kept::new(Rc::new(list), purse.take(size)?)));
+        words.remove(0);
+        let (name, body) = match words.first().map(|w| w.text.as_str()) {
+            Some("-c") => {
+                words.remove(0);
+                let text = words.first().ok_or("sh: -c what?")?.text.clone();
+                if words.len() > 1 {
+                    words.remove(0);
+                }
+                (if words[0].text == text { first.into() } else { words[0].text.clone() }, Some(read(&text)?))
+            }
+            Some(option) if option.starts_with('-') => return Err(format!("sh: there is no {option}, only -c. set {option} in the script does it")),
+            Some(name) => (env.ctx().find(&env.ctx().whole(name)).await?.path, None),
+            None => {
+                let mut input = input.or_else(|| env.input.clone().map(|s| Box::new(Shared(s)) as Input)).ok_or("sh: which script? Use: sh file [word ...], or sh -c text")?;
+                let mut text = Vec::new();
+                while let Some(batch) = input.next().await? {
+                    text.extend(batch.bytes());
+                    if text.len() > LARGEST {
+                        return Err("sh: too large for a script".into());
+                    }
+                }
+                let args = Args::new(&purse, Vec::new())?;
+                let body = Some(read(&text::decode(&text))?);
+                return through(env.clone(), out, |env| script(env, first.into(), body, args)).await;
+            }
+        };
+        let args = Args::new(&purse, args(&words))?;
+        return through(env.with_input(input), out, |env| script(env, name, body, args)).await;
+    }
+    if matches!(first, "eval" | "." | "source" | "alias") {
+        let list = if matches!(first, "eval" | "alias") {
+            let mut text = args(&words);
+            if first == "alias" {
+                if text.is_empty() {
+                    return Err("alias: which one? Use: alias ll='ls -l'".into());
+                }
+                for a in &mut text {
+                    let (name, what) = a.split_once('=').filter(|(n, _)| syntax::is_name(n)).ok_or_else(|| format!("alias: {a} isn't like ll='ls -l'"))?;
+                    // `alias ls='ls -a'` means the command, not itself.
+                    let own = if what.split(' ').next() == Some(name) { "command " } else { "" };
+                    *a = format!("{name}() {{ {own}{what} \"$@\"; }};");
+                }
+            }
+            let (list, size) = syntax::sized(&text.join(" "), true)?;
             Kept::new(Rc::new(list), purse.take(size)?)
         } else {
             let name = &words.get(1).ok_or(". which file?")?.text;
@@ -993,7 +1080,7 @@ async fn known_command(env: &Env, first: &str, function: Option<Rc<Kept<Rc<Funct
         if list.it.is_empty() {
             env.status(0);
         }
-        let ends = first != "eval";
+        let ends = !matches!(first, "eval" | "alias");
         let going = |env| -> Going {
             Box::pin(async move {
                 let flow = run(env, list.it.clone()).await;
@@ -1047,7 +1134,7 @@ async fn known_command(env: &Env, first: &str, function: Option<Rc<Kept<Rc<Funct
         && let Some(file) = script_file(env, first).await?
     {
         let args = Args::new(&purse, args(&words))?;
-        let going = |env: Env| script(env, file, args);
+        let going = |env: Env| script(env, file, None, args);
         return through(env.with_input(input), out, going).await;
     }
     if path::same(first, "run")
@@ -1055,7 +1142,7 @@ async fn known_command(env: &Env, first: &str, function: Option<Rc<Kept<Rc<Funct
         && let Some(file) = script_file(env, &name.text).await?
     {
         let args = Args::new(&purse, args(&words[1..]))?;
-        return through(env.with_input(input), out, |env| script(env, file, args)).await;
+        return through(env.with_input(input), out, |env| script(env, file, None, args)).await;
     }
     let nothing = match first {
         w if path::same(w, "grep") => "nothing found",
@@ -1210,9 +1297,14 @@ pub fn stopped(port: &Rc<RefCell<Port>>) -> Option<Pin<Box<dyn Future<Output = R
 }
 
 /// Runs a file. It has values of its own, and only gets those that are exported.
-fn script(env: Env, path: String, args: Args) -> Going {
+/// `body`: it is known already, and `path` only its name.
+fn script(env: Env, path: String, body: Option<Program>, args: Args) -> Going {
     Box::pin(async move {
-        let list = match load(&env, &path).await {
+        let body = match body {
+            Some(body) => Ok(body),
+            None => load(&env, &path).await,
+        };
+        let list = match body {
             Ok(list) => list,
             Err(why) => {
                 env.report(why).await;
@@ -1398,6 +1490,8 @@ async fn tells(env: &Env, first: &str, words: &[parse::Word]) -> Res<Option<(Vec
     let (short, names) = match (first, &args[..]) {
         ("export", [] | ["-p"]) => return Ok(Some((list("export", &env.state.borrow().exported), 0))),
         ("readonly", [] | ["-p"]) => return Ok(Some((list("readonly", &env.state.borrow().readonly), 0))),
+        ("mktemp", args) => return Ok(Some((vec![temporary(env, args).await?], 0))),
+        ("realpath", names) | ("readlink", ["-f", names @ ..]) => return Ok(Some((names.iter().map(|n| env.ctx().whole(n)).collect(), 0))),
         ("command", ["-v", names @ ..]) => (true, names),
         ("which", names) => (true, names),
         ("command", ["-V", names @ ..]) => (false, names),
@@ -1420,6 +1514,37 @@ async fn tells(env: &Env, first: &str, words: &[parse::Word]) -> Res<Option<(Vec
         }
     }
     Ok(Some((said, status)))
+}
+
+/// `mktemp`: a new file, or a folder with `-d`.
+async fn temporary(env: &Env, args: &[&str]) -> Res<String> {
+    let ctx = env.ctx();
+    let (folder, args) = if args.first() == Some(&"-d") { (true, &args[1..]) } else { (false, args) };
+    let place = env.state.borrow().vars.get("TMPDIR").map_or("/tmp".into(), |v| v.it.clone());
+    let pattern = match args {
+        [] => path::join(&ctx.whole(&place), "tmp.XXXXXX"),
+        [pattern] if pattern.ends_with("XXX") => ctx.whole(pattern),
+        _ => return Err("mktemp: Use: mktemp [-d] [name.XXXXXX]".into()),
+    };
+    if args.is_empty() && ctx.look(path::parent(&pattern)).await?.is_none() {
+        ctx.make_folder(path::parent(&pattern)).await.map_err(|f| says(path::parent(&pattern), &f))?;
+    }
+    let start = pattern.trim_end_matches('X');
+    // With three X there are 32768 names: nobody has all of them.
+    for _ in 0..100 {
+        env.step().await;
+        let mut name = String::from(start);
+        for _ in start.len()..pattern.len() {
+            let n = env.state.borrow_mut().random();
+            // All small: the card doesn't know the difference.
+            name.push(char::from_digit(n >> 4 & 31, 32).unwrap_or('x'));
+        }
+        if ctx.look(&name).await?.is_none() {
+            if folder { ctx.make_folder(&name).await.map_err(|f| says(&name, &f))? } else { ctx.write(&name, 0, Vec::new()).await? }
+            return Ok(name);
+        }
+    }
+    Err(format!("mktemp: {} is taken, whatever stands for the X", path::shown(&pattern)))
 }
 
 /// One option of `$@`, or of the words behind the name. False: there are no more.
@@ -1549,9 +1674,25 @@ async fn quick(env: &Env, first: &str, words: &[parse::Word]) -> Res<Option<Flow
                 }
             }
         }
-        "unset" => {
+        // Scripts from elsewhere say it, and there is nothing to do. Who types it is told why.
+        "chmod" | "chown" | "chgrp" | "umask" | "sync" if env.state.borrow().sure => (),
+        "rmdir" => {
+            let ctx = env.ctx();
+            for a in &args {
+                let f = ctx.find(&ctx.whole(a)).await?;
+                if !f.is_folder() {
+                    return Err(says(&f.path, &Fault::NotAFolder));
+                }
+                if !ctx.list(&f.path).await?.is_empty() {
+                    return Err(format!("{}: isn't empty. rm -r removes it and all in it", path::shown(&f.path)));
+                }
+                ctx.remove(&f.path).await?;
+            }
+        }
+        "unset" | "unalias" => {
             let mut s = env.state.borrow_mut();
             let (only, args) = match &args[..] {
+                all if first == "unalias" => ("-f", all),
                 [only @ ("-f" | "-v"), rest @ ..] => (*only, rest),
                 all => ("", all),
             };
@@ -1681,6 +1822,10 @@ pub const QUICK: &[(&str, &str, &str)] = &[
     ("xargs", "xargs [-n 1] [-I {}] command", "a command for all names that come through the pipe"),
     ("getopts", "while getopts ab:c x; do", "options of a script, one after the other: $x, $OPTARG, $OPTIND"),
     ("readonly", "readonly name[=value]", "a value that stays as it is"),
+    ("sh", "sh file [word ...] | -c text", "runs a script, whatever its name is"),
+    ("alias", "alias ll='ls -l'", "a short name; unalias forgets it"),
+    ("mktemp", "mktemp [-d]", "makes a new file or folder in /tmp and tells its name"),
+    ("rmdir", "rmdir folder ...", "away with an empty folder"),
     ("eval", "eval text", "runs a text as a line"),
     ("trap", "trap 'commands' EXIT INT", "at the end of a script, or when it is stopped"),
     ("local", "local name[=value]", "a value only of this function"),
