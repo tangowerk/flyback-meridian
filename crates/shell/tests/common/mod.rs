@@ -457,6 +457,7 @@ impl Desk {
             Part::Slider { name, value, .. } => format!("{name} {value}"),
             Part::Guest { title, .. } => title.clone(),
             Part::Page(_) => "the text".into(),
+            Part::Cells(_) => "the screen".into(),
             Part::Text(_) => panic!("text has the focus"),
         })
     }
@@ -480,6 +481,7 @@ pub fn parts(parts: &[Part], columns: usize) -> String {
                 }
             }
             Part::Slider { name, value, min, max } => all.push(format!("{name} {min}--{value}--{max}")),
+            Part::Cells(cells) => all.extend((0..cells.rows).map(|r| cells.text(r))),
             Part::Page(page) => {
                 all.extend(page.rows.iter().map(|r| format!("|{}", flat(&r.line))));
                 all.extend(page.status.iter().map(|l| format!("={}", flat(l))));

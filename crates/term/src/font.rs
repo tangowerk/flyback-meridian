@@ -15,7 +15,7 @@ pub const SPACE: u8 = 0;
 const UNKNOWN: char = '\u{FFFD}';
 /// What comes behind the 95 letters of ASCII.
 const MORE: [char; 18] = [UNKNOWN, 'Ä', 'Ö', 'Ü', 'ä', 'ö', 'ü', 'ß', '€', '°', '§', '·', '…', '–', '→', '←', '↑', '↓'];
-const COUNT: usize = 95 + MORE.len();
+pub const COUNT: usize = 95 + MORE.len();
 pub const DOTS: usize = 8;
 
 /// Place of a letter in the fonts.
@@ -26,6 +26,16 @@ pub fn index(c: char) -> u8 {
         '\t' | '\n' | '\r' | '\u{A0}' => SPACE,
         _ => 95 + MORE.iter().position(|&m| m == c).unwrap_or(0) as u8,
     }
+}
+
+/// The wide ones.
+pub fn wide() -> [[u8; DOTS]; COUNT] {
+    let mut letters = [[0u8; DOTS]; COUNT];
+    for (to, from) in letters.iter_mut().zip(PLAIN.as_chunks::<DOTS>().0) {
+        *to = *from;
+    }
+    read(WIDE, &mut letters);
+    letters
 }
 
 /// The letters in the size of a screen.
@@ -39,15 +49,13 @@ impl Font {
     /// For cells of `width` pixels (at most 32) and dots of `dot` lines.
     pub fn new(width: usize, dot: usize) -> Self {
         let narrow = width < DOTS;
-        let mut letters = [[0u8; DOTS]; COUNT];
-        if narrow {
+        let letters = if narrow {
+            let mut letters = [[0u8; DOTS]; COUNT];
             read(NARROW, &mut letters);
+            letters
         } else {
-            for (to, from) in letters.iter_mut().zip(PLAIN.as_chunks::<DOTS>().0) {
-                *to = *from;
-            }
-            read(WIDE, &mut letters);
-        }
+            wide()
+        };
         // The narrow one isn't stretched. Two dots side by side are always equally wide: 2 and 1 pixels in cells of 12.
         let column = |x: usize| if narrow { x } else { x * DOTS / width };
         let height = DOTS * dot;
@@ -69,6 +77,11 @@ impl Font {
 
 /// Groups of a line with the letters, then their dots side by side.
 fn read(text: &str, letters: &mut [[u8; DOTS]; COUNT]) {
+    each(text, |name, y, bits| letters[index(name) as usize][y] = bits);
+}
+
+/// Letter, line and its dots, the left one in the lowest bit.
+pub fn each(text: &str, mut found: impl FnMut(char, usize, u8)) {
     let mut names = "";
     for (n, line) in text.lines().enumerate() {
         let Some(y) = (n % (DOTS + 1)).checked_sub(1) else {
@@ -76,7 +89,7 @@ fn read(text: &str, letters: &mut [[u8; DOTS]; COUNT]) {
             continue;
         };
         for (name, dots) in names.chars().zip(line.split(' ')) {
-            letters[index(name) as usize][y] = dots.bytes().take(DOTS).enumerate().fold(0, |bits, (x, dot)| bits | ((dot == b'#') as u8) << x);
+            found(name, y, dots.bytes().take(DOTS).enumerate().fold(0, |bits, (x, dot)| bits | ((dot == b'#') as u8) << x));
         }
     }
 }

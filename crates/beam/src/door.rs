@@ -1,4 +1,4 @@
-//! Who may come in from the network. The shell shows and changes it, the server (`crates/remote`) opens and closes by it and keeps it on
+//! Who may come in from the network, and what this device needs to go to others. The shell shows and changes it, the server (`crates/remote`) opens and closes by it and keeps it on
 //! the card.
 
 use alloc::{string::String, vec::Vec};
@@ -11,6 +11,16 @@ pub struct Known {
     /// For people, as OpenSSH shows it: `SHA256:...`.
     pub print: String,
     pub name: String,
+}
+
+/// Another computer where somebody went from here, and said that it is the right one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Host {
+    /// As it was called, with its port if that isn't the usual one: `name`, `[name]:2222`.
+    pub name: String,
+    /// ed25519
+    pub key: [u8; 32],
+    pub print: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -34,6 +44,12 @@ pub struct Door {
     pub answer: Option<bool>,
     /// Who works in the shell from elsewhere.
     pub here: Option<String>,
+    pub hosts: Vec<Host>,
+    /// `hosts` are to be written to the card.
+    pub hosts_changed: bool,
+    /// The public half of the key this device shows others, as a line for their `authorized_keys`. Set `wants_login` to have one made.
+    pub login: Option<String>,
+    pub wants_login: bool,
 }
 
 impl Door {

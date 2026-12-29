@@ -6,7 +6,7 @@ use luneo_beam_term::{Screen, sample};
 use std::{io::Write, path::Path, sync::Arc};
 
 fn page(name: &str, mode: Mode, large: bool, pointer: Option<(i32, i32)>) -> Vec<u32> {
-    let mut screen = Screen::new(mode, large);
+    let mut screen = Screen::new(mode, large, Arc::default());
     let live = Arc::new(sample::picture(0));
     screen.pointer = pointer;
     screen.show(&sample::transcript(name), Some((&live, 1)), 0);

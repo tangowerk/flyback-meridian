@@ -162,6 +162,7 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/games` | the list of games, folders and files on the SD card |
 | `crates/files` | all files and folders on the card with long names, for reading and changing |
 | `crates/shell`, `crates/remote` | the shell, and the same one over SSH with `sftp` |
+| `crates/net` | connections of the shell to others: TCP, UDP, echoes, SSH |
 | `crates/usb`, `crates/update` | key reports, signed updates |
 | `crates/tool` | `beam-update` |
 | `crates/emu` | the emulators behind one interface; how to add one is in its `lib.rs` |

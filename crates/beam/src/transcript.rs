@@ -1,6 +1,6 @@
 //! What was typed and answered. Answers stay alive: whoever goes back to one can still use it.
 
-use crate::Picture;
+use crate::{Cells, Picture};
 use alloc::{string::String, sync::Arc, vec::Vec};
 use core::ops::Range;
 
@@ -90,6 +90,8 @@ pub enum Part {
     /// The guest in its line; its picture comes from the `World` when it is drawn. Once another one was started this is a still.
     Guest { title: String, still: Option<Arc<Picture>>, lines: Vec<Line> },
     Page(Page),
+    /// Shared, as it is large.
+    Cells(Arc<Cells>),
 }
 
 impl Part {
@@ -99,7 +101,7 @@ impl Part {
             Part::Text(_) => 0,
             Part::Items { items, .. } => items.len(),
             Part::Buttons(names) => names.len(),
-            Part::Slider { .. } | Part::Guest { .. } | Part::Page(_) => 1,
+            Part::Slider { .. } | Part::Guest { .. } | Part::Page(_) | Part::Cells(_) => 1,
         }
     }
 }

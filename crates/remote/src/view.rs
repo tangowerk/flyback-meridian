@@ -3,18 +3,22 @@
 use alloc::{format, string::String, vec, vec::Vec};
 use core::fmt::Write;
 use core::ops::Range;
-use luneo_beam_home::{Block, Ink, Line, Page, Part, Place, Transcript, grid_columns, item_width};
+use luneo_beam_home::{Block, Cells, Ink, Letters, Line, Page, Part, Place, Transcript, grid_columns, item_width};
 
+/// Colours of its own: letter, ground; underlined, blinking.
+type Own = (u32, u32, bool, bool);
 /// Ink, and whether ground and letter are exchanged.
-type Look = (Ink, bool);
+type Look = (Ink, bool, Option<Own>);
 type Cell = (char, Look);
 type Row = Vec<Cell>;
 
-const PLAIN: Look = (Ink::Normal, false);
-const DIM: Look = (Ink::Dim, false);
-const BRIGHT: Look = (Ink::Bright, false);
+const PLAIN: Look = (Ink::Normal, false, None);
+const DIM: Look = (Ink::Dim, false, None);
+const BRIGHT: Look = (Ink::Bright, false, None);
 /// Letters of a slider.
 const BAR: usize = 20;
+/// Rows of a screen of cells.
+const MOST_CELLS: usize = 500;
 
 const ENTER: &str = "\x1b[?1049h\x1b[0m\x1b[2J";
 /// Gives the terminal back as it was.
@@ -29,12 +33,20 @@ fn clean(c: char) -> char {
     }
 }
 
+/// More of them in the screens of other computers: one wide in every terminal, too.
+fn clean_cell(c: char) -> char {
+    match c {
+        '\u{2300}'..='\u{2319}' | '\u{2320}' | '\u{2321}' | '\u{2639}'..='\u{2647}' | '\u{2654}'..='\u{266F}' | '\u{2713}' | '\u{2717}' | '\u{2800}'..='\u{28FF}' => c,
+        _ => clean(c),
+    }
+}
+
 fn cells(text: &str, look: Look) -> impl Iterator<Item = Cell> + '_ {
     text.chars().map(move |c| (clean(c), look))
 }
 
 fn letters(line: &Line) -> Row {
-    line.iter().flat_map(|s| cells(&s.text, (s.ink, false))).collect()
+    line.iter().flat_map(|s| cells(&s.text, (s.ink, false, None))).collect()
 }
 
 /// Into rows, at spaces if there are some.
@@ -84,6 +96,32 @@ impl Laid {
             row.extend(thing);
         }
         self.rows.push(row);
+    }
+
+    fn screen(&mut self, cells: &Cells, columns: usize, chosen: bool) {
+        let top = self.rows.len();
+        for row in 0..cells.rows.min(MOST_CELLS) {
+            let letters = (0..cells.columns.min(columns)).map(|column| {
+                let cell = cells.cell(row, column);
+                let (letter, reversed) = cells.letters.unicode(cell.letter);
+                let (ink, paper) = (cells.colour(cell.ink), cells.colour(cell.paper));
+                // The Amiga's letters above ASCII are Latin-1, and so is Unicode.
+                let letter = if cells.letters == Letters::Petscii { letter } else { clean_cell(letter) };
+                (letter, (Ink::Normal, reversed, Some((ink, paper, cell.underline, cell.blink))))
+            });
+            self.rows.push(letters.collect());
+        }
+        if cells.open {
+            for line in &cells.status {
+                let mut row = letters(line);
+                row.truncate(columns);
+                self.rows.push(row);
+            }
+        }
+        if chosen {
+            self.focus = Some(top..self.rows.len());
+            self.cursor = cells.cursor.filter(|c| cells.open && c.0 < cells.rows).map(|(row, column)| (top + row, column.min(columns - 1)));
+        }
     }
 
     fn page(&mut self, page: &Page, columns: usize) {
@@ -159,6 +197,7 @@ fn block(b: &Block, focus: Option<(usize, usize)>, columns: usize, grid: usize) 
                 lines.iter().for_each(|line| wrap(letters(line), columns, &mut l.rows));
             }
             Part::Page(page) => l.page(page, columns),
+            Part::Cells(cells) => l.screen(cells, columns, chosen.is_some()),
         }
     }
     if b.busy {
@@ -263,6 +302,11 @@ impl View {
                         Ink::Normal => "\x1b[0m",
                         Ink::Bright => "\x1b[0;1m",
                     };
+                    if let Some((ink, paper, underline, blink)) = look.2 {
+                        let [r, g, b] = [16, 8, 0].map(|s| ink >> s & 0xFF);
+                        let [pr, pg, pb] = [16, 8, 0].map(|s| paper >> s & 0xFF);
+                        let _ = write!(out, "\x1b[38;2;{r};{g};{b};48;2;{pr};{pg};{pb}{}{}m", if underline { ";4" } else { "" }, if blink { ";5" } else { "" });
+                    }
                     if look.1 {
                         out += "\x1b[7m";
                     }
@@ -318,7 +362,7 @@ mod tests {
         // Whatever has the focus is in sight.
         (t.back, t.focus) = (0, Some(Place { block: 0, part: 0, choice: 2 }));
         let rows = lay_out(&t, 20, 4, 20).0;
-        assert!(rows.iter().any(|r| r.first().is_some_and(|c| *c == ('c', (Ink::Normal, true)))));
+        assert!(rows.iter().any(|r| r.first().is_some_and(|c| *c == ('c', (Ink::Normal, true, None)))));
         for width in 1..90 {
             for height in 1..12 {
                 text(&t, (width, height));
@@ -343,5 +387,21 @@ mod tests {
         let out = v.show(&t, (40, 10), 40).unwrap();
         assert!(out.contains("echox") && !out.contains("line") && out.len() < 100, "{out:?}");
         assert!(v.show(&t, (41, 10), 40).unwrap().contains("line 29"));
+    }
+
+    #[test]
+    fn screens_of_others_keep_their_colours() {
+        use luneo_beam_home::Cell;
+        let cell = |letter| Cell { letter, ink: 1, paper: 0, underline: false, blink: false };
+        let mut cells = Cells { columns: 4, rows: 2, cells: vec![cell('♥'), cell('\u{1b}'), cell('═'), cell('漢')], colours: vec![0x000080, 0xFFFF00], cursor: Some((1, 2)), status: vec![line("keys")], open: true, ..Cells::default() };
+        let mut t = Transcript { blocks: vec![Block { parts: vec![Part::Cells(cells.clone().into())], ..Block::default() }], focus: Some(Place { block: 0, part: 0, choice: 0 }), ..Transcript::default() };
+        let all = text(&t, (20, 6));
+        assert_eq!(all[..3], ["♥?═?", "", "keys"]);
+        let out = View::default().show(&t, (20, 6), 20).unwrap();
+        assert!(out.contains("\x1b[0m\x1b[38;2;255;255;0;48;2;0;0;128m♥?═?\x1b[0m") && out.ends_with("\x1b[2;3H\x1b[?25h"), "{out:?}");
+        (cells.letters, cells.open) = (Letters::Petscii, false);
+        cells.cells = vec![cell('\u{1}'), cell('\u{81}')];
+        t.blocks[0].parts = vec![Part::Cells(cells.into())];
+        assert_eq!(text(&t, (3, 6))[..2], ["AA", ""]);
     }
 }

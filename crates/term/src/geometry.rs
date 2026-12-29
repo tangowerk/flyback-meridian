@@ -20,6 +20,8 @@ pub struct Geometry {
     /// Where the text begins; the margin on the other side is as large. A tube hides something at the edges.
     pub left: usize,
     pub top: usize,
+    /// Pixels of a line that can be seen on every tube.
+    pub seen: usize,
     /// Lines per pixel of width for a 4:3 picture, as a fraction.
     shape: (u64, u64),
 }
@@ -53,7 +55,7 @@ impl Geometry {
             // 16:9, whatever the pixels are.
             (height as u64 * 4, width as u64 * 3)
         };
-        Self { width, height, columns, rows: view / pitch, cell, dot, pitch, left: (width - columns * cell) / 2, top: margin, shape }
+        Self { width, height, columns, rows: view / pitch, cell, dot, pitch, left: (width - columns * cell) / 2, top: margin, seen, shape }
     }
 
     /// Lines of a 4:3 picture so many pixels wide: pixels are hardly ever square.

@@ -1,7 +1,7 @@
 //! Keys as text, the way OpenSSH writes them.
 
 use alloc::{format, string::{String, ToString}, vec::Vec};
-use luneo_beam_home::Known;
+use luneo_beam_home::{Host, Known};
 use sha2::{Digest, Sha256};
 
 const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -42,6 +42,15 @@ fn blob(key: &[u8; 32]) -> Vec<u8> {
     [&(KIND.len() as u32).to_be_bytes(), KIND.as_bytes(), &32u32.to_be_bytes(), key].concat()
 }
 
+fn unblob(text: &str) -> Option<[u8; 32]> {
+    decode(text)?.strip_prefix(&blob(&[0; 32])[..19])?.try_into().ok()
+}
+
+/// A line for somebody's `authorized_keys`.
+pub fn line(key: &[u8; 32], name: &str) -> String {
+    format!("{KIND} {} {name}", encode(&blob(key), true))
+}
+
 /// What people compare: `SHA256:...`.
 pub fn print(key: &[u8; 32]) -> String {
     format!("SHA256:{}", encode(&Sha256::digest(blob(key)), false))
@@ -60,8 +69,7 @@ pub fn read(text: &str) -> (Vec<Known>, bool) {
         if words.next() != Some(KIND) {
             continue;
         }
-        let Some(bytes) = words.next().and_then(decode) else { continue };
-        let Some(key) = bytes.strip_prefix(&blob(&[0; 32])[..19]).and_then(|k| <[u8; 32]>::try_from(k).ok()) else { continue };
+        let Some(key) = words.next().and_then(unblob) else { continue };
         if known.iter().all(|k| k.key != key) {
             let name = name(words.next().unwrap_or("somebody"));
             known.push(Known { key, print: print(&key), name });
@@ -77,9 +85,27 @@ pub fn write(known: &[Known], off: bool) -> String {
         out += "\n";
     }
     for k in known {
-        out += &format!("{KIND} {} {}\n", encode(&blob(&k.key), true), k.name);
+        out += &line(&k.key, &k.name);
+        out += "\n";
     }
     out
+}
+
+/// The file `known_hosts`.
+pub fn read_hosts(text: &str) -> Vec<Host> {
+    let mut hosts: Vec<Host> = Vec::new();
+    for line in text.lines() {
+        let mut words = line.split_ascii_whitespace();
+        let (Some(name), Some(KIND), Some(key)) = (words.next(), words.next(), words.next().and_then(unblob)) else { continue };
+        if hosts.iter().all(|h| h.name != name) {
+            hosts.push(Host { name: name.to_string(), key, print: print(&key) });
+        }
+    }
+    hosts
+}
+
+pub fn write_hosts(hosts: &[Host]) -> String {
+    hosts.iter().map(|h| format!("{} {KIND} {}\n", h.name, encode(&blob(&h.key), true))).collect()
 }
 
 #[cfg(test)]
@@ -94,10 +120,13 @@ mod tests {
         assert_eq!((known.len(), off, known[0].key), (1, false, core::array::from_fn(|i| i as u8)));
         assert_eq!(known[0].print, "SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA");
         let text = write(&known, true);
-        assert!(text.contains(line) && read(&text) == (known, true));
+        assert!(text.contains(line) && read(&text) == (known.clone(), true));
         for broken in ["", "ssh-ed25519", "ssh-ed25519 AAAA x", "ssh-ed25519 ???? x", "ssh-rsa AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f a", "ssh-ed25519 A"] {
             assert_eq!(read(broken).0, [], "{broken}");
         }
+        let hosts = read_hosts("# a\nold ssh-rsa AAAA\n[pc]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f x\n");
+        assert_eq!((hosts.len(), &hosts[0].name[..], hosts[0].key), (1, "[pc]:2222", known[0].key));
+        assert_eq!(read_hosts(&write_hosts(&hosts)), hosts);
         for n in 0..9 {
             let bytes: Vec<u8> = (0..n).map(|i: u8| i.wrapping_mul(37).wrapping_add(200)).collect();
             assert_eq!(decode(&encode(&bytes, true)).unwrap(), bytes);
