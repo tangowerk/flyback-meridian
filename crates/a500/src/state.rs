@@ -41,7 +41,8 @@ pub(crate) trait Keep {
 macro_rules! numbers {
     ($($t:ty)*) => {$(
         impl Keep for $t {
-            #[inline]
+            // Small rather than quick: hundreds of fields.
+            #[inline(never)]
             fn keep(&mut self, k: &mut Keeper) {
                 let mut bytes = self.to_le_bytes();
                 k.bytes(&mut bytes);

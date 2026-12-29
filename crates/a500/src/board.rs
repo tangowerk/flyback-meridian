@@ -915,7 +915,8 @@ pub(crate) fn set(old: u16, value: u16) -> u16 {
 
 /// The processor's four clocks: the address, the word in the second colour clock at the earliest, and the end.
 impl Bus for Board {
-    #[inline(always)]
+    // Not inlined: hundreds of kinds of instructions use them, and the Pi has 48 KB for code that runs often.
+    #[inline(never)]
     fn read(&mut self, at: u32) -> u16 {
         self.tick();
         let value = if self.overlay && at < 0x08_0000 {
@@ -931,7 +932,7 @@ impl Bus for Board {
         value
     }
 
-    #[inline(always)]
+    #[inline(never)]
     fn write(&mut self, at: u32, value: u16, lanes: u16) {
         self.tick();
         if let Some(i) = self.memory_at(at) {
@@ -944,7 +945,7 @@ impl Bus for Board {
         self.tick();
     }
 
-    #[inline(always)]
+    #[inline(never)]
     fn idle(&mut self, clocks: u32) {
         (0..clocks / 2).for_each(|_| self.tick());
     }

@@ -73,7 +73,7 @@ fn main() {
             for y in 0..height {
                 e.line(y, &mut line);
                 let to = (n / ACROSS * height + y) * width * ACROSS + n % ACROSS * width;
-                line.chunks_exact(SMALL).zip(&mut sheet[to..to + width]).for_each(|(p, out)| *out = (p[0] >> 1 & 0x7F_7F7F) + (p[1] >> 1 & 0x7F_7F7F));
+                line.as_chunks::<SMALL>().0.iter().zip(&mut sheet[to..to + width]).for_each(|(p, out)| *out = (p[0] >> 1 & 0x7F_7F7F) + (p[1] >> 1 & 0x7F_7F7F));
             }
         }
     }
