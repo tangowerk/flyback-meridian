@@ -559,6 +559,13 @@ name = "luneo-beam-grow"
 version = "0.1.0"
 
 [[package]]
+name = "luneo-beam-heap"
+version = "0.1.0"
+dependencies = [
+ "linked_list_allocator",
+]
+
+[[package]]
 name = "luneo-beam-home"
 version = "0.1.0"
 
@@ -581,6 +588,7 @@ dependencies = [
  "luneo-beam-games",
  "luneo-beam-gpu",
  "luneo-beam-grow",
+ "luneo-beam-heap",
  "luneo-beam-home",
  "luneo-beam-intro",
  "luneo-beam-menu",

@@ -29,22 +29,22 @@ pub const PICTURES: Range<usize> = 0x1800_0000..0x1A00_0000;
 const PICTURE: usize = 2 << 20;
 const _: () = assert!(PICTURES.end - PICTURES.start == GUESTS * 2 * PICTURE && LARGEST_PICTURE.0 * LARGEST_PICTURE.1 * 4 <= PICTURE);
 
-struct Part {
+struct Part<H = Heap> {
     /// The core that is at it, or FREE.
     owner: AtomicUsize,
-    heap: UnsafeCell<Heap>,
+    heap: UnsafeCell<H>,
 }
 // SAFETY: `with` lets one core at a time at the heap.
-unsafe impl Sync for Part {}
+unsafe impl<H> Sync for Part<H> {}
 const FREE: usize = usize::MAX;
 
-impl Part {
-    const fn new() -> Self {
-        Self { owner: AtomicUsize::new(FREE), heap: UnsafeCell::new(Heap::empty()) }
+impl<H> Part<H> {
+    const fn new(heap: H) -> Self {
+        Self { owner: AtomicUsize::new(FREE), heap: UnsafeCell::new(heap) }
     }
 
     /// `None`: another core has crashed in here. Only core 0 is told, the others wait until it stops them.
-    fn with<T>(&self, work: impl FnOnce(&mut Heap) -> T) -> Option<T> {
+    fn with<T>(&self, work: impl FnOnce(&mut H) -> T) -> Option<T> {
         let me = cores::current();
         loop {
             // Whoever is stopped with the lock would leave the heap halfway changed; whoever waits for it can be stopped. A guest can't
@@ -116,10 +116,11 @@ pub fn drawn(guest: usize, side: usize, pixels: usize) -> &'static [u32] {
     unsafe { core::slice::from_raw_parts((pictures(guest).start + (side & 1) * PICTURE) as *const u32, pixels) }
 }
 
-struct Kernel(Part);
+/// Its shell takes and gives back tens of thousands of small blocks, beside a game whose sound can't wait.
+struct Kernel(Part<luneo_beam_heap::Heap>);
 
 #[global_allocator]
-static KERNELS: Kernel = Kernel(Part::new());
+static KERNELS: Kernel = Kernel(Part::new(luneo_beam_heap::Heap::empty()));
 /// Rooms that are whole: the firmware may leave less.
 static THERE: AtomicUsize = AtomicUsize::new(0);
 /// Core 1 puts something on the tray, and how much there is.
@@ -129,12 +130,12 @@ static FILLED: AtomicUsize = AtomicUsize::new(0);
 // SAFETY: heaps that don't overlap; the address tells which one a block is of.
 unsafe impl GlobalAlloc for Kernel {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let part = match cores::room() {
-            Some(room) => &Room::at(room).part,
+        let block = match cores::room() {
+            Some(room) => Room::at(room).part.with(|heap| heap.allocate_first_fit(layout).ok()),
             None if FILLING.load(Relaxed) && cores::current() == 1 => return on_tray(layout),
-            None => &self.0,
+            None => self.0.with(|heap| heap.allocate(layout)),
         };
-        match part.with(|heap| heap.allocate_first_fit(layout)) {
+        match block {
             Some(block) => block.map_or(null_mut(), |block| block.as_ptr()),
             None => broken(),
         }
@@ -142,15 +143,18 @@ unsafe impl GlobalAlloc for Kernel {
 
     unsafe fn dealloc(&self, block: *mut u8, layout: Layout) {
         let address = block as usize;
-        let part = match cores::room() {
-            Some(room) if (room..room + SIZE).contains(&address) => &Room::at(room).part,
+        // SAFETY: no block is at 0.
+        let block = unsafe { NonNull::new_unchecked(block) };
+        let done = match cores::room() {
+            // SAFETY: the caller's word that it is one of ours.
+            Some(room) if (room..room + SIZE).contains(&address) => Room::at(room).part.with(|heap| unsafe { heap.deallocate(block, layout) }),
             Some(_) => panic!("gives back {address:#x}, which isn't its own"),
             // The tray is emptied in one go, and so is a room. The kernel stays away from a list that a guest can write.
             None if TRAY.contains(&address) || GUEST.contains(&address) => return,
-            None => &self.0,
+            // SAFETY: the caller's word that it is one of ours.
+            None => self.0.with(|heap| unsafe { heap.deallocate(block, layout) }),
         };
-        // SAFETY: the caller's word that it is one of ours.
-        if part.with(|heap| unsafe { heap.deallocate(NonNull::new_unchecked(block), layout) }).is_none() {
+        if done.is_none() {
             broken();
         }
     }
@@ -188,9 +192,9 @@ pub fn guest_used(guest: usize) -> usize {
     unsafe { (*Room::of(guest).part.heap.get()).used() }.min(SIZE)
 }
 
-/// Bytes that the kernel may still take.
+/// Bytes that the kernel may still take, for whatever it is.
 pub fn kernel_free() -> usize {
-    KERNEL.len() - kernel_used()
+    KERNELS.0.with(|heap| heap.free()).unwrap_or(0)
 }
 
 /// Bytes that the kernel has.
@@ -204,7 +208,7 @@ pub fn kernel_used() -> usize {
 /// No core may be at work for this guest.
 pub unsafe fn wipe(guest: usize) {
     let at = start(guest);
-    let (part, calls, root) = (Part::new(), cores::Calls::new(), AtomicPtr::new(null_mut()));
+    let (part, calls, root) = (Part::new(Heap::empty()), cores::Calls::new(), AtomicPtr::new(null_mut()));
     // SAFETY: nobody is there, see above.
     unsafe {
         (at as *mut Room).write(Room { part, calls, root, sheet: UnsafeCell::new(Vec::new()), answer: [const { AtomicUsize::new(0) }; 2] });
