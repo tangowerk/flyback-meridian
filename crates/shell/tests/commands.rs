@@ -484,6 +484,12 @@ fn the_rest() {
     assert_eq!(d.run("ls }; fi"), "fi without if");
     d.run("clear");
     assert!(d.shell.transcript().blocks.is_empty());
+    // What the same line says after it is seen, also a question.
+    assert_eq!((d.run("echo a; clear; echo b; clear; echo c"), d.shell.transcript().blocks.len()), ("c".into(), 1));
+    d.run("clear; read x; clear; echo $x");
+    d.shell.text("yes\n");
+    d.settle();
+    assert_eq!(d.last(), "yes");
 }
 
 #[test]
