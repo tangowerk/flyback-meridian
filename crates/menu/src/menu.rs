@@ -434,6 +434,11 @@ impl Menu {
         match self.page {
             Page::Trial { until, .. } if now >= until => self.leave_trial(facts),
             Page::Position { trial: Some(Trial { until, .. }), .. } if now >= until => self.leave_size(now),
+            // It ended or makes way for another one, and not by this menu: somebody at a PC did it.
+            Page::Game | Page::States { .. } | Page::Reset | Page::Options | Page::Disks { .. } if facts.game.is_none() => {
+                self.page = Page::Closed;
+                None
+            }
             Page::Main | Page::Games { .. } | Page::Apps | Page::Files(_) | Page::Game | Page::States { .. } | Page::Reset | Page::Disks { .. } | Page::Options | Page::Mode | Page::System | Page::Sure { .. } if now >= self.last_key + IDLE_US => {
                 self.page = Page::Closed;
                 None
@@ -1777,6 +1782,11 @@ mod tests {
         // Its table of the best isn't a disk that somebody puts in.
         assert_eq!((press(&mut m, S, &f, &[Ok, Digit(3)]), press(&mut m, S, &f, &[Digit(2)])), (None, Some(Action::ResetGame { new_disk: false })));
         assert_eq!((press(&mut m, S, &f, &[Main, Digit(6)]), m.page, m.row), (None, Page::Apps, 0));
+        press(&mut m, S, &f, &[Back, Back, Main]);
+        assert_eq!((m.tick(S, &f), m.page), (None, Page::Game));
+        // Ended from a PC.
+        f.game = None;
+        assert_eq!((m.tick(S, &f), m.page), (None, Page::Closed));
         f.game = run(System::C64);
         assert_eq!(names(&f)[3..7], ["Joystick", "Reset", "End game", "Other game"]);
     }
