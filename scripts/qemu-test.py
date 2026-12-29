@@ -76,10 +76,13 @@ def run(name, kernel, until, after=None, extra=(), network=True):
             if wait(until) and after:
                 after(qmp_path, wait, port)
         finally:
+            crashed = (qemu.poll() or 0) < 0
             qemu.kill()
             qemu.wait()
             reader.join()
             text = log.decode(errors="replace").replace("\r", "")
+            if crashed:
+                text += f"\nQEMU itself has crashed: signal {-qemu.returncode}"
             print(f"--- {name}\n{text.strip()}")
     if until not in text:
         raise AssertionError(f"FAILED {name}: no {until!r} within {TIMEOUT} s")
@@ -1322,8 +1325,8 @@ def sticks(all, big, qmp_path, wait, port):
     ask("rename|/home.txt|/usb/holiday/small.txt", "Err(Other")
     ask("eject|holiday 2", 'Ok("HOLIDAY 2")')
     ask("list|/usb", 'Ok("HOLIDAY:Folder:0")')
-    ask("pull|1", "Ok(")
-    assert 'pull|1 = Ok("0 blocks' in wait.log(), "something is still in its cache"
+    # Everything it was told to keep, it has: nothing is left in its cache.
+    ask("pull|1", 'Ok("0 blocks in its cache")')
     all.fetch(qmp_path, 1)
     all.check(1)
     assert all.get(1, "big.bin") == big and all.get(1, "deep/games/c64/Stick Game.prg"), "the copy differs"
