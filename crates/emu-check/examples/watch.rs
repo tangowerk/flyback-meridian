@@ -36,7 +36,7 @@ fn main() {
     }
     let data: Vec<Vec<u8>> = names.iter().map(|n| fs::read(n).unwrap()).collect();
     let data: Vec<&[u8]> = data.iter().map(|d| &d[..]).collect();
-    let start = |changes: Option<&[u8]>| Emulator::load_game(system, &Game { name: names[0], disks: &data, first: 0 }, &roms, 48_000, changes).unwrap();
+    let start = |changes: Option<&[u8]>| Emulator::load_game(system, &Game { name: names[0], disks: &data, first: 0, options: &[] }, &roms, 48_000, changes).unwrap();
     let mut e = start(None);
     let plan: Vec<(u32, u32, String)> = match plan.first() {
         Some(plan) => plan.split(',').map(|step| {
@@ -57,7 +57,7 @@ fn main() {
         let mut input = Input::default();
         for (from, to, what) in &plan {
             match what.strip_prefix("disk") {
-                Some(n) if i == *from => assert!(e.insert(n.parse::<usize>().unwrap() - 1), "no disk {n}"),
+                Some(n) if i == *from => assert!(e.insert(0, Some(n.parse::<usize>().unwrap() - 1)), "no disk {n}"),
                 None if what == "restart" => {
                     if i == *from {
                         let changes = e.save_changes();

@@ -1,4 +1,4 @@
-//! The emulators behind one interface: load a game, run it picture by picture, keep and take back its state. Plain
+//! All guests behind one interface, the emulators and Beam's own apps: load a game, run it picture by picture, keep and take back its state. Plain
 //! computation: no clock, no files, the same input always gives the same picture and sound, on the PC and on the Pi.
 //!
 //! ```
@@ -24,6 +24,9 @@
 //! 4. A game for it in `samples` of `crates/emu-check`, a free one. `cargo test -p luneo-beam-emu-check --test every` then looks at
 //!    all that is promised here, and says how long a picture takes.
 //!
+//! An app of Beam's own is a system like the others, with `app` in its entry: it is stopped, kept, taken back and ended in the same way. What
+//! an emulator doesn't need is at the end of [`Machine`]: files of its folder ([`Machine::wants`]) and a mode of its choice ([`Machine::screen`]).
+//!
 //! Then run it: `cargo test`, and a game on the card (`scripts/qemu-test.py systems` is the example). `probe.rs` is the smallest
 //! system there is, a place to begin.
 #![no_std]
@@ -40,6 +43,7 @@ mod inside;
 mod probe;
 mod rom;
 mod state;
+mod wish;
 
 use alloc::{boxed::Box, string::String, vec::Vec};
 use core::fmt;
@@ -50,8 +54,9 @@ use luneo_beam_systems::has_ending;
 pub use crew::{Alone, Crew, Job};
 pub use input::{Input, Keys, Mouse, Pad};
 pub use inside::Inside;
-pub use luneo_beam_systems::{Rom, System};
+pub use luneo_beam_systems::{Choice, Rom, System};
 pub use rom::Roms;
+pub use wish::{MOST, Told, Wish};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Video {
@@ -69,6 +74,8 @@ pub enum Progress {
     Running,
     /// The game could not be started, in the words of the system; it runs on without it.
     Failed(String),
+    /// Somebody ended it from within: an app whose user has left.
+    Over,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -138,15 +145,21 @@ pub trait Machine: Send {
         false
     }
 
-    /// Which of the game's disks is in the drive, from 0. `None`: the system has none.
-    fn disk(&self) -> Option<usize> {
+    /// How many drives there are to put the game's disks in. 0: the system has none, or this game no disk.
+    fn drives(&self) -> usize {
+        0
+    }
+
+    /// Which of the game's disks is in this drive, from 0. `None`: it is empty.
+    fn disk(&self, drive: usize) -> Option<usize> {
+        let _ = drive;
         None
     }
 
-    /// Takes the disk out and puts this one in, as a person would: the system may take a while to see it. What was written to the other
-    /// one stays. Between two pictures, and quick. False: there is no such disk.
-    fn insert(&mut self, disk: usize) -> bool {
-        let _ = disk;
+    /// Takes the disk out and puts this one in, or none, as a person would: the system may take a while to see it. What was written to the
+    /// other one stays. A disk that is in another drive is taken out there. Between two pictures, and quick. False: there is no such disk or drive.
+    fn insert(&mut self, drive: usize, disk: Option<usize>) -> bool {
+        let _ = (drive, disk);
         false
     }
 
@@ -159,6 +172,23 @@ pub trait Machine: Send {
     /// The machine as a folder.
     fn inside(&mut self) -> &mut dyn Inside;
 
+    /// The mode it wants on a CRT, by its name in the list of modes: people have set those to their TV set. It may be another one after any
+    /// picture; then the TV set is black for a moment. `None`: the one made for its pictures.
+    fn screen(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// Something of the card it needs, asked for after every picture. One at a time: the next one only when it was told about this one. A
+    /// state is made and loaded without it: whoever goes on from one asks again.
+    fn wants(&mut self) -> Option<Wish> {
+        None
+    }
+
+    /// What became of the wish, before some later picture.
+    fn told(&mut self, answer: &Told) {
+        let _ = answer;
+    }
+
     /// Another one that is the same and goes its own way.
     fn copy(&self) -> Box<dyn Machine>;
 }
@@ -166,15 +196,23 @@ pub trait Machine: Send {
 /// What a game consists of.
 #[derive(Clone, Copy, Debug)]
 pub struct Game<'a> {
-    /// Of the file it starts with. Only the ending says something.
+    /// Of the file it starts with. An emulator looks only at the ending. Empty: an app without a file.
     pub name: &'a str,
     /// Its disks in their order, or its only file.
     pub disks: &'a [&'a [u8]],
     /// The one it starts with, and whose sum its states go by.
     pub first: usize,
+    /// Which value holds of each of [`System::options`]; what is missing is as usual.
+    pub options: &'a [usize],
 }
 
 impl<'a> Game<'a> {
+    /// The value of this option, by its place in the list.
+    pub fn option(&self, system: System, i: usize) -> usize {
+        let option = &system.options()[i];
+        self.options.get(i).copied().filter(|v| *v < option.values.len()).unwrap_or(option.standard)
+    }
+
     /// The file it starts with.
     pub fn data(&self) -> &'a [u8] {
         self.disks.get(self.first).copied().unwrap_or_default()
@@ -215,13 +253,13 @@ impl Emulator {
     /// Switches the system on with a game in it, which starts by itself ([`Machine::progress`]).
     /// `changes`: from [`Machine::save_changes`]; without them the disk is as in its image.
     pub fn load(system: System, name: &str, data: &[u8], roms: &Roms, sound_rate: u32, changes: Option<&[u8]>) -> Result<Emulator, Error> {
-        Self::load_game(system, &Game { name, disks: &[data], first: 0 }, roms, sound_rate, changes)
+        Self::load_game(system, &Game { name, disks: &[data], first: 0, options: &[] }, roms, sound_rate, changes)
     }
 
     /// The same for a game with several disks.
     pub fn load_game(system: System, game: &Game, roms: &Roms, sound_rate: u32, changes: Option<&[u8]>) -> Result<Emulator, Error> {
         let name = game.name;
-        if !system.can_load(name) {
+        if !(system.can_load(name) || name.is_empty() && system.about().alone) {
             return Err(Error::Ending);
         }
         let missing = roms.missing(system, name);

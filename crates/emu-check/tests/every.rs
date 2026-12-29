@@ -342,28 +342,35 @@ fn disks_can_be_changed() {
             let n = last.len();
             last[n - 1] ^= 1;
             let disks = [&all[0].1[..], &last];
-            let start = |disks: &[&[u8]], first, changes| Emulator::load_game(system, &Game { name: &name, disks, first }, &roms(), RATE, changes).unwrap();
+            let start = |disks: &[&[u8]], first, changes| Emulator::load_game(system, &Game { name: &name, disks, first, options: &[] }, &roms(), RATE, changes).unwrap();
             let mut e = start(&disks, 0, None);
-            assert_eq!(e.disk(), Some(0), "{name}");
+            assert_eq!(e.disk(0), Some(0), "{name}");
             e.run_frame(&held(1), &mut Vec::new());
-            assert!(e.insert(1) && e.disk() == Some(1), "{name}");
-            assert!(!e.insert(2) && e.disk() == Some(1), "{name}: there is no third one");
+            assert!(e.insert(0, Some(1)) && e.disk(0) == Some(1), "{name}");
+            assert!(!e.insert(0, Some(2)) && e.disk(0) == Some(1), "{name}: there is no third one");
             (0..30).for_each(|i| e.run_frame(&held(i), &mut Vec::new()));
+            // Of more than one drive each has its own, and no disk is in two of them.
+            for drive in 1..e.drives() {
+                assert!(e.insert(drive, Some(0)) && (e.disk(0), e.disk(drive)) == (Some(1), Some(0)), "{name}");
+                assert!(e.insert(drive, None) && e.disk(drive).is_none(), "{name}");
+            }
+            let none = e.drives();
+            assert!(!e.insert(none, Some(0)), "{name}: no such drive");
             // A state knows which one is in the drive, and goes on the same way.
             let state = e.save_state();
             let mut other = start(&disks, 0, None);
             other.load_state(&state).unwrap();
-            assert_eq!(other.disk(), Some(1), "{name}");
+            assert_eq!(other.disk(0), Some(1), "{name}");
             assert_eq!(play(&mut other, 30..60), play(&mut e, 30..60), "{name}");
             // What is on them outlives the state, and it begins with the first one.
             if e.has_disk() {
-                assert_eq!(start(&disks, 0, Emulator::changes_in(system, &state)).disk(), Some(0), "{name}");
+                assert_eq!(start(&disks, 0, Emulator::changes_in(system, &state)).disk(0), Some(0), "{name}");
             }
             // A state from before the second disk was there.
             let alone = start(&disks[..1], 0, None).save_state();
             other.load_state(&alone).unwrap();
-            assert_eq!(other.disk(), Some(0), "{name}: a state of the first disk alone");
-            assert!(start(&disks, 1, None).disk() == Some(1), "{name}");
+            assert_eq!(other.disk(0), Some(0), "{name}: a state of the first disk alone");
+            assert!(start(&disks, 1, None).disk(0) == Some(1), "{name}");
             tried += 1;
         }
     }

@@ -254,14 +254,16 @@ impl Machine for Amiga {
         (take(&mut self.altered) || wrote).then(|| self.changes())
     }
 
-    fn disk(&self) -> Option<usize> {
-        Some(self.inside)
+    fn drives(&self) -> usize {
+        1
     }
 
-    fn insert(&mut self, disk: usize) -> bool {
-        if disk >= self.disks.len() {
-            return false;
-        }
+    fn disk(&self, drive: usize) -> Option<usize> {
+        (drive == 0).then_some(self.inside)
+    }
+
+    fn insert(&mut self, drive: usize, disk: Option<usize>) -> bool {
+        let Some(disk) = disk.filter(|d| drive == 0 && *d < self.disks.len()) else { return false };
         let drive = &mut self.core.board.drives[0];
         if self.empty == 0 {
             self.away[self.inside] = drive.written().clone();

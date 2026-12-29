@@ -354,13 +354,18 @@ impl Machine for C64 {
         matches!(self.game, Game::Disks(_))
     }
 
-    fn disk(&self) -> Option<usize> {
-        if let Game::Disks(disks) = &self.game { Some(disks.inside) } else { None }
+    fn drives(&self) -> usize {
+        matches!(self.game, Game::Disks(_)) as usize
     }
 
-    fn insert(&mut self, disk: usize) -> bool {
+    fn disk(&self, drive: usize) -> Option<usize> {
+        if let Game::Disks(disks) = &self.game { Some(disks.inside).filter(|_| drive == 0) } else { None }
+    }
+
+    fn insert(&mut self, drive: usize, disk: Option<usize>) -> bool {
         let Game::Disks(disks) = &mut self.game else { return false };
-        let Some(before) = self.core.disk_mut(8).filter(|_| disk < disks.images.len()) else { return false };
+        let Some(disk) = disk.filter(|d| drive == 0 && *d < disks.images.len()) else { return false };
+        let Some(before) = self.core.disk_mut(8) else { return false };
         // The next look only sees what is written to the new one.
         self.loaded |= before.dirty;
         disks.away[disks.inside] = Some(before.clone());

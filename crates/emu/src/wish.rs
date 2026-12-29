@@ -1,0 +1,28 @@
+//! What a guest wants of the card: a hard disk, or the next picture of a folder. It never waits for it.
+
+use alloc::{string::String, vec::Vec};
+
+/// Most bytes of one wish. The card gives about 20 MB a second, and more than one turn of the main loop is never spent on it.
+pub const MOST: usize = 256 << 10;
+
+/// Files are those in the folder of the file the guest was started with, by their names there. An app without a file has none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Wish {
+    /// The files that this guest can load.
+    Names,
+    /// At most [`MOST`] bytes.
+    Read { file: String, from: u64, len: usize },
+    /// Into a file that is there, and not beyond its end.
+    Write { file: String, from: u64, data: Vec<u8> },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Told {
+    /// With their sizes, by name.
+    Names(Vec<(String, u64)>),
+    /// Less than was asked for: the file ends there.
+    Read(Vec<u8>),
+    Written,
+    /// In words for a person.
+    Failed(String),
+}

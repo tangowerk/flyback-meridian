@@ -1,5 +1,5 @@
-//! The one list of systems. Whoever deals with games asks it, and nobody else knows a system by its name: the list of games
-//! (`crates/games`), the menu, the kernel. The machines themselves are in `crates/emu`.
+//! The one list of guests: the systems whose machines are imitated, and Beam's own apps. Whoever deals with games asks it, and nobody
+//! else knows one by its name: the list of games (`crates/games`), the menu, the kernel. The machines themselves are in `crates/emu`.
 //!
 //! On the card a system has `games/FOLDER`, `roms/FOLDER` and `saves/NAME`, and while its game runs it is the folder `/FOLDER`.
 #![no_std]
@@ -11,6 +11,10 @@ pub struct About {
     pub name: &'static str,
     /// Of its games, ROMs and of the running machine: the same, small.
     pub folder: &'static str,
+    /// An app of Beam's own and no imitated machine: not in the list of games.
+    pub app: bool,
+    /// It also starts without a file, by its name: `/apps/FOLDER`.
+    pub alone: bool,
     /// The files it can load. Never put in another order.
     pub endings: &'static [Ending],
     pub roms: &'static [Rom],
@@ -20,6 +24,18 @@ pub struct About {
     /// Every picture its machine can start with, the usual one first. Each gets a signal of its own over SCART, which is in the list of
     /// modes and has a place of its own on the TV set.
     pub pictures: &'static [Picture],
+    /// What can be set for each game. In force from the next start or reset of the game on.
+    pub options: &'static [Choice],
+}
+
+/// Something that can be set for a game, one of a few words. Kept by these words: they are never changed, others may be added.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Choice {
+    /// Small letters, digits and `-`.
+    pub name: &'static str,
+    pub values: &'static [&'static str],
+    /// Which of `values` holds if nobody has said anything.
+    pub standard: usize,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -94,6 +110,9 @@ systems! {
     C64: About {
         name: "C64",
         folder: "c64",
+        app: false,
+        alone: false,
+        options: &[],
         endings: &[Ending { name: "D64", disk: true }, Ending { name: "PRG", disk: false }, Ending { name: "CRT", disk: false }],
         // Usual names first (as the archives and VICE have them), then short ones that a card without long names can hold.
         roms: &[
@@ -118,6 +137,9 @@ systems! {
     Amiga: About {
         name: "Amiga",
         folder: "amiga",
+        app: false,
+        alone: false,
+        options: &[],
         endings: &[Ending { name: "ADF", disk: true }],
         roms: &[Rom {
             name: "Kickstart 1.3",
@@ -138,7 +160,9 @@ systems! {
         pictures: &[Picture { name: "AMIGA", width: 720, height: 285, clock: 3_546_895, ticks: 227 * 313 }],
     };
     #[cfg(feature = "probe")]
-    Probe: About { name: "PROBE", folder: "probe", endings: &[Ending { name: "PRB", disk: true }], roms: &[], state_kb: 16,
+    Probe: About { name: "PROBE", folder: "probe", app: false, alone: false, options: &[
+            Choice { name: "tone", values: &["low", "high"], standard: 0 },
+        ], endings: &[Ending { name: "PRB", disk: true }], roms: &[], state_kb: 16,
         pictures: &[Picture { name: "PROBE", width: 256, height: 240, clock: 1_789_773, ticks: 29_781 }] };
 }
 
@@ -153,6 +177,20 @@ impl System {
 
     pub const fn endings(self) -> &'static [Ending] {
         self.about().endings
+    }
+
+    pub const fn options(self) -> &'static [Choice] {
+        self.about().options
+    }
+
+    /// What holds as long as nobody has said anything.
+    pub fn standard(self) -> impl Iterator<Item = usize> {
+        self.options().iter().map(|o| o.standard)
+    }
+
+    /// The app of this name that starts without a file.
+    pub fn alone(folder: &str) -> Option<System> {
+        System::ALL.iter().copied().find(|s| s.about().alone && s.folder().eq_ignore_ascii_case(folder))
     }
 
     pub const fn roms(self) -> &'static [Rom] {
@@ -192,9 +230,15 @@ mod tests {
             assert!((1..=8).contains(&s.name().len()) && s.name().bytes().all(|b| b.is_ascii_alphanumeric()));
             assert!(s.folder().bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) && s.folder().eq_ignore_ascii_case(s.name()));
             // What the shell has in its root.
-            assert!(!["games", "roms", "saves", "programs", "home"].contains(&s.folder()));
+            assert!(!["apps", "games", "music", "open", "pictures", "roms", "saves", "programs", "home"].contains(&s.folder()));
             assert!(System::ALL[..i].iter().all(|o| o.folder() != s.folder()));
-            assert!(!s.endings().is_empty() && s.endings().iter().all(|e| e.name.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())));
+            assert!((s.about().alone || !s.endings().is_empty()) && s.endings().iter().all(|e| e.name.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())));
+            assert!(!s.about().alone || s.about().app);
+            for o in s.options() {
+                assert!(o.values.len() > 1 && o.standard < o.values.len(), "{}", o.name);
+                let words = o.values.iter().chain([&o.name]);
+                assert!(words.clone().all(|w| !w.is_empty() && w.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')), "{}", o.name);
+            }
             for rom in s.roms() {
                 assert!(rom.size > 0 && !rom.files.is_empty() && rom.files.iter().all(|f| *f == f.to_ascii_lowercase()), "{}", rom.name);
                 assert!(rom.only.iter().all(|e| s.can_load(&std::format!("a.{e}"))), "{}", rom.name);

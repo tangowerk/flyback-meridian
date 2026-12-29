@@ -29,6 +29,8 @@ const LARGEST: usize = 12 << 20;
 const MOST_OPEN: usize = 24;
 /// How much of a game a power cut may cost.
 const KEEP_US: u64 = 60_000_000;
+/// More than any system has.
+const DRIVES: usize = 4;
 
 /// The machine and all that core 1 needs for its work.
 struct Bench {
@@ -57,6 +59,9 @@ struct Bench {
     resumed: bool,
     /// Whether its disk isn't as in the image.
     changed: bool,
+    /// What the machine asked the card for, and what became of it.
+    wish: Option<Wish>,
+    told: Option<Told>,
 }
 
 #[derive(Default)]
@@ -64,8 +69,14 @@ struct Now {
     starting: bool,
     /// It says that it can't go on.
     failed: Option<String>,
-    disk: Option<usize>,
+    /// In each drive.
+    drives: [Option<usize>; DRIVES],
+    drives_there: usize,
     has_disk: bool,
+    /// The mode it wants.
+    screen: Option<&'static str>,
+    /// It has ended itself.
+    over: bool,
 }
 
 enum Order {
@@ -82,6 +93,7 @@ struct Start {
     /// In their order, and which one it starts with.
     disks: Vec<Vec<u8>>,
     first: usize,
+    options: Vec<usize>,
     roms: Roms,
     /// A state to go on from.
     state: Option<Vec<u8>>,
@@ -92,7 +104,7 @@ struct Start {
 impl Start {
     fn work(&self) -> Result<(Emulator, bool), emu::Error> {
         let disks: Vec<&[u8]> = self.disks.iter().map(|d| &d[..]).collect();
-        let game = emu::Game { name: &self.name, disks: &disks, first: self.first };
+        let game = emu::Game { name: &self.name, disks: &disks, first: self.first, options: &self.options };
         let load = |changes| Emulator::load_game(self.system, &game, &self.roms, 0, changes);
         if let Some(state) = &self.state {
             let mut machine = load(None)?;
@@ -122,8 +134,11 @@ enum Keep {
 impl Bench {
     /// Of a crashed one: nothing that was its machine's is given back.
     fn forget(self: Box<Self>, lent: bool) {
-        let Bench { order, machine, error, sound, picture, kept, now, .. } = *self;
+        let Bench { order, machine, error, sound, picture, kept, now, wish, told, .. } = *self;
         core::mem::forget((machine, error, sound, kept, now));
+        // The kernel's own.
+        drop(told);
+        if lent { core::mem::forget(wish) } else { drop(wish) }
         // It only changes its place and size in `for_kernel`.
         if lent { core::mem::forget(picture) } else { drop(picture) }
         drop(order);
@@ -160,6 +175,9 @@ impl Bench {
             Order::Picture => {}
         }
         let Some(machine) = &mut self.machine else { return };
+        if let Some(told) = &self.told {
+            machine.told(told);
+        }
         loop {
             let fast = *machine.progress() == Progress::Starting;
             machine.set_sound_rate(if fast { 0 } else { self.rate });
@@ -170,6 +188,7 @@ impl Bench {
             }
         }
         self.video = Some(draw(machine, &mut self.picture));
+        self.wish = machine.wants().map(|wish| heap::for_kernel(|| wish.clone()));
         self.look();
         self.took = time::micros() - start;
     }
@@ -182,7 +201,9 @@ impl Bench {
             Progress::Failed(why) => Some(heap::for_kernel(|| why.clone())),
             _ => None,
         };
-        (self.now.disk, self.now.has_disk) = (machine.disk(), machine.has_disk());
+        self.now.drives = core::array::from_fn(|i| machine.disk(i));
+        (self.now.drives_there, self.now.has_disk) = (machine.drives().min(DRIVES), machine.has_disk());
+        (self.now.screen, self.now.over) = (machine.screen(), *progress == Progress::Over);
     }
 }
 

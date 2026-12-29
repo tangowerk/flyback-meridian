@@ -276,7 +276,7 @@ fn writes_stay_apart_from_the_image() {
 fn every_disk_keeps_what_was_written_to_it() {
     let images = [luneo_beam_emu_check::image(3000), luneo_beam_emu_check::image(5000)];
     let disks = images.each_ref().map(|d| &d[..]);
-    let load = |changes: Option<&[u8]>| Emulator::load_game(System::C64, &Game { name: "a.d64", disks: &disks, first: 0 }, &roms(), RATE, changes).unwrap();
+    let load = |changes: Option<&[u8]>| Emulator::load_game(System::C64, &Game { name: "a.d64", disks: &disks, first: 0, options: &[] }, &roms(), RATE, changes).unwrap();
     let size = |e: &mut Emulator| loop {
         if let std::task::Poll::Ready(list) = e.inside().list("disk") {
             break list.unwrap()[0].size;
@@ -288,7 +288,7 @@ fn every_disk_keeps_what_was_written_to_it() {
     e.save_changes();
     assert_eq!(size(&mut e), 3000);
     run(&mut e, 200, &write);
-    assert!(e.insert(1));
+    assert!(e.insert(0, Some(1)));
     assert_eq!(size(&mut e), 5000);
     let first = e.save_changes().expect("the disk that is out has something new");
     assert!(first.len() > 1000);
@@ -306,14 +306,14 @@ fn every_disk_keeps_what_was_written_to_it() {
     let mut other = load(None);
     other.load_state(&state).unwrap();
     assert!(other.save_changes().unwrap() == both && size(&mut other) == 5000);
-    assert!(other.insert(0) && size(&mut other) == 3000);
+    assert!(other.insert(0, Some(0)) && size(&mut other) == 3000);
     let mut again = load(Some(&both));
     assert_eq!(size(&mut again), 3000);
-    assert!(again.insert(1) && again.save_state().len() > both.len());
+    assert!(again.insert(0, Some(1)) && again.save_state().len() > both.len());
     assert!(again.save_changes().unwrap() == both);
 
     for bad in [&both[..both.len() - 1], &both[..10], &both[..20], b"LBDS"] {
-        let game = Game { name: "a.d64", disks: &disks, first: 0 };
+        let game = Game { name: "a.d64", disks: &disks, first: 0, options: &[] };
         assert_eq!(Emulator::load_game(System::C64, &game, &roms(), RATE, Some(bad)).err(), Some(Error::Changes));
     }
 }
