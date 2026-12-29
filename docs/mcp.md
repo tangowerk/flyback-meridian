@@ -37,6 +37,9 @@ and keeps no secrets: if a question has to be answered, `ssh ADDRESS` in a termi
 | `insert_disk` | another disk of a game, also into a second drive |
 | `put_file`, `get_file` | a file to the card and from it |
 
+Beam's own menu bar is always at the top of the shell; over a game `F12` calls it, and the game stands still as long. Arrows, `enter`, `escape` and first letters are enough for all of it, the mouse works, too, and
+`screenshot` shows it. `status` says so if it is there.
+
 Those that press or change something can return the next picture at once (`look`).
 
 **The mouse has no positions.** A real Amiga only learns how many steps its mouse went, and its system makes pixels of them, one, two or half a one for each step, and more when it goes fast. So the AI
