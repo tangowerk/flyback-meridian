@@ -4,7 +4,7 @@
 //! knows (13h, "chain 4") a program sees it as one row of 64 KB. That row has a place of its own, so that the processor can write to it as to
 //! any memory; it is brought back to the planes when the mode ends.
 
-use luneo_beam_pc486::kept;
+use luneo_beam_pc486::{Planes, kept};
 
 use crate::draw::{HEIGHT, Picture, WIDTH};
 
@@ -192,6 +192,14 @@ impl Vga {
         let planes = PLANES[mask as usize];
         let old = u32::from_le_bytes([cell[0], cell[1], cell[2], cell[3]]);
         cell.copy_from_slice(&(old & !planes | value & planes).to_le_bytes());
+    }
+
+    /// If a byte simply goes to some of the planes, as games write their pictures.
+    pub fn as_planes(&self) -> Option<Planes> {
+        let simple = !self.chained && !self.changed && !self.odd_even() && self.gfx[5] & 3 == 0 && self.gfx[3] & 0x1F == 0 && self.gfx[1] & 15 == 0 && self.gfx[8] == 0xFF;
+        // Where the window is no larger than the planes.
+        let window = matches!(self.gfx[6] >> 2 & 3, 0 | 1);
+        (simple && window).then(|| Planes { first: 0xA_0000, len: PLANE as u32, to: self.planes as u32, mask: PLANES[(self.seq[2] & 15) as usize], wait: self.waits[0] as u32 })
     }
 
     pub fn read(&mut self, mem: &[u8], at: u32, size: u8, now: &mut u64) -> u32 {

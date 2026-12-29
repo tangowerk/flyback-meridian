@@ -13,7 +13,7 @@ use crate::flags::{DF, Flags, IF};
 use crate::memory::{self, Entry, WRITE};
 use crate::segments::{CS, ES, SS, Segment};
 use crate::strings::{LODS, MOVS, ONCE, STOS};
-use crate::{Bus, Cpu, native};
+use crate::{Bus, Cpu, Planes, native};
 
 /// How code comes back; see `native.rs`.
 pub(crate) const RUN: u64 = 0;
@@ -136,6 +136,9 @@ enum What {
     Call,
     CallRm,
     Ret,
+    /// To another segment: a call or a jump, its operand in memory or not.
+    Far { call: bool },
+    RetFar,
     /// LOOP; JCXZ.
     Loop(bool),
     Cli,
@@ -231,6 +234,9 @@ fn look<B: Bus>(o: &Op<B>) -> Insn {
         0xC4 | 0xC5 => of(LoadPointer, z, true),
         0xC8 if !o.loose.get() && o.imm.get() >> 16 & 31 == 0 => of(Enter, z, false),
         0xC9 => of(Leave, z, false),
+        0x9A if z == 1 => of(Far { call: true }, z, false),
+        0xEA if z == 1 => of(Far { call: false }, z, false),
+        0xCA | 0xCB => of(RetFar, z, false),
         0xD7 => of(Xlat, 0, true),
         0xE2 | 0xE3 => of(Loop(b == 0xE3), z, false),
         0xF8 | 0xF9 => of(Flag(b & 1), z, false),
@@ -254,6 +260,7 @@ fn look<B: Bus>(o: &Op<B>) -> Insn {
             1 => of(Dec, s, m),
             2 if b == 0xFF => of(CallRm, z, m),
             4 if b == 0xFF => of(JumpRm, z, m),
+            3 | 5 if b == 0xFF && z == 1 && m => of(Far { call: o.reg == 3 }, z, true),
             6 if b == 0xFF && m => of(PushMem, z, true),
             _ => of(Other, s, m),
         },
@@ -264,7 +271,7 @@ fn look<B: Bus>(o: &Op<B>) -> Insn {
 impl Insn {
     /// Somebody else than the code may see the flags as they are before it, or it needs them.
     fn needs_flags(&self) -> bool {
-        self.memory && self.what != Lea || matches!(self.what, AluRmReg(2 | 3) | AluRegRm(2 | 3) | AluRmImm(2 | 3) | Inc | Dec | Push | PushImm | Pop | SetIf(_) | JumpIf(_) | Jump | JumpRm | Call | CallRm | Ret | End | Other
+        self.memory && self.what != Lea || matches!(self.what, AluRmReg(2 | 3) | AluRegRm(2 | 3) | AluRmImm(2 | 3) | Inc | Dec | Push | PushImm | Pop | SetIf(_) | JumpIf(_) | Jump | JumpRm | Call | CallRm | Ret | Far { .. } | RetFar | End | Other
             | ShiftBy(_) | Turn(_) | PushSeg | PopSeg | MovRmSeg | MovSegRm | Enter | Leave | Flag(_) | Loop(_) | Cli | Once(_))
     }
 
@@ -274,7 +281,7 @@ impl Insn {
     }
 
     fn ends(&self) -> bool {
-        matches!(self.what, JumpIf(_) | Jump | JumpRm | Call | CallRm | Ret | End | Loop(_) | Cli | Once(_))
+        matches!(self.what, JumpIf(_) | Jump | JumpRm | Call | CallRm | Ret | Far { .. } | RetFar | End | Loop(_) | Cli | Once(_))
     }
 }
 
@@ -326,6 +333,7 @@ pub(crate) struct Places {
     pub out: usize,
     pub gone: usize,
     pub beside: usize,
+    pub planes: usize,
     /// A [`WAY`] for each number of [`JUMPS`]: for jumps that don't always go to the same place.
     pub jumps: usize,
     /// Only for this block: a [`WAY`] for each of two ways out.
@@ -359,8 +367,8 @@ const CARRY: usize = offset_of!(Flags, carry);
 const OVERFLOW: usize = offset_of!(Flags, overflow);
 const ADJUST: usize = offset_of!(Flags, adjust);
 
-/// Everything that code of all blocks has in common, as places in it: the first four of [`Places`]. `code`: the bits of `Blocks::code`.
-pub(crate) fn frame<B: Bus>(a: &mut Asm, code: usize) -> [usize; 4] {
+/// Everything that code of all blocks has in common, as places in it: the first five of [`Places`]. `code`: the bits of `Blocks::code`.
+pub(crate) fn frame<B: Bus>(a: &mut Asm, code: usize) -> [usize; 5] {
     a.clear();
     a.sub_num(X, ZR, ZR, FRAME);
     let saved = |i: u8| (Reg(19 + 2 * i), Reg(20 + 2 * i), 16 * i as isize);
@@ -385,7 +393,58 @@ pub(crate) fn frame<B: Bus>(a: &mut Asm, code: usize) -> [usize; 4] {
     a.ret();
     let beside = a.len();
     beside_code::<B>(a, code);
-    [0, out, gone, beside]
+    let planes = a.len();
+    planes_code::<B>(a);
+    [0, out, gone, beside, planes]
+}
+
+/// As [`beside_code`], but writes VALUE itself, to where `Cpu::planes` is. Changes 1 to 5, 9, 11, 16 and 17.
+fn planes_code<B: Bus>(a: &mut Asm) {
+    let (x, p) = (|n| Reg(n), field!(planes));
+    let no = a.label();
+    a.ldr(2, x(2), x(12), offset_of!(Segment, writable));
+    a.ldr(2, x(3), x(12), offset_of!(Segment, base));
+    a.cmp(W, AT, x(2));
+    a.b_if(Cond::Hs, no);
+    a.add(W, x(1), AT, x(3));
+    a.ldr(2, x(2), CPU, p + offset_of!(Planes, first));
+    a.ldr(2, x(3), CPU, p + offset_of!(Planes, len));
+    a.sub(W, x(2), x(1), x(2));
+    a.add(X, x(4), x(2), x(11));
+    a.cmp(X, x(4), x(3));
+    a.b_if(Cond::Hi, no);
+    a.ldr(2, x(5), CPU, p + offset_of!(Planes, wait));
+    a.lsr_num(W, x(4), x(11), 2);
+    a.lsl(X, x(5), x(5), x(4));
+    a.ldr(3, x(4), CPU, field!(count));
+    a.add(X, x(4), x(4), x(5));
+    a.str(3, x(4), CPU, field!(count));
+    a.mov_num(W, x(4), 1);
+    a.str(0, x(4), CPU, field!(touched));
+    a.ldr(2, x(5), CPU, p + offset_of!(Planes, to));
+    a.ldr(2, x(16), CPU, p + offset_of!(Planes, mask));
+    a.add_by(X, x(5), x(5), x(2), Shift::Lsl(2));
+    a.add(X, x(5), x(5), MEM);
+    a.mov(W, x(4), VALUE);
+    a.mov_num(W, x(17), 0x0101_0101);
+    let each = a.label();
+    a.place(each);
+    a.ubfx(W, x(3), x(4), 0, 8);
+    a.mul(W, x(3), x(3), x(17));
+    a.ldr(2, x(2), x(5), 0);
+    a.eor(W, x(3), x(3), x(2));
+    a.and(W, x(3), x(3), x(16));
+    a.eor(W, x(2), x(2), x(3));
+    a.str(2, x(2), x(5), 0);
+    a.add_num(X, x(5), x(5), 4);
+    a.lsr_num(W, x(4), x(4), 8);
+    a.sub_num(W, x(11), x(11), 1);
+    a.cbnz(W, x(11), each);
+    a.mov_num(X, x(9), 0);
+    a.ret();
+    a.place(no);
+    a.mov_num(W, x(9), 1);
+    a.ret();
 }
 
 /// Register 12: a segment; AT: an offset in it; 11: how many bytes, 17: the same as bits. Register 9 is 0 afterwards if they can simply be
@@ -1620,6 +1679,72 @@ impl Translator {
                 self.leave::<B>(true);
                 return false;
             }
+            Far { call } => {
+                self.settle::<B>();
+                let (cold, _) = self.cold(k, size, Job::Fail);
+                self.is_real::<B>(CS, cold);
+                // Where to: FA in the segment FB, which nothing needs now.
+                if i.memory {
+                    let at = self.address(o);
+                    self.load_or::<B>(o.seg, at, 1, cold);
+                    self.a.mov(W, FA, VALUE);
+                    self.a.add_num(W, AT, AT, 2);
+                    if o.short != 0 {
+                        self.a.and_ones(AT, AT, 0, 16);
+                    }
+                    self.load_or::<B>(o.seg, AT, 1, cold);
+                    self.a.mov(W, FB, VALUE);
+                } else {
+                    for (disp, to) in [(false, FA), (true, FB)] {
+                        let v = self.number(o, disp, to);
+                        let v = self.in_reg(v, to);
+                        if v != to {
+                            self.a.mov(W, to, v);
+                        }
+                    }
+                }
+                self.a.ldr(2, Reg(1), CPU, Self::segment::<B>(CS, offset_of!(Segment, limit)));
+                self.a.cmp(W, FA, Reg(1));
+                self.a.b_if(Cond::Hi, cold);
+                if call {
+                    // Both at once.
+                    self.eip::<B>(o, V::Num(0));
+                    self.a.mov(W, VALUE, AT);
+                    self.a.ldr(1, Reg(1), CPU, Self::segment::<B>(CS, offset_of!(Segment, selector)));
+                    self.a.bfi(W, VALUE, Reg(1), 16, 16);
+                    self.top::<B>(4);
+                    self.find::<B>(SS as u8, AT, 2, true, cold);
+                    self.a.str_at(2, VALUE, MEM, Reg(1));
+                    self.set_sp::<B>(AT);
+                }
+                self.set_segment::<B>(CS, FB);
+                self.a.mov(W, AT, FA);
+                self.leave::<B>(i.memory);
+                return false;
+            }
+            RetFar => {
+                self.settle::<B>();
+                let (cold, _) = self.cold(k, size, Job::Fail);
+                self.is_real::<B>(CS, cold);
+                self.top::<B>(0);
+                self.load_or::<B>(SS as u8, AT, size, cold);
+                self.a.mov(W, FA, VALUE);
+                self.a.ldr(2, Reg(1), CPU, Self::segment::<B>(CS, offset_of!(Segment, limit)));
+                self.a.cmp(W, FA, Reg(1));
+                self.a.b_if(Cond::Hi, cold);
+                self.top::<B>(0u32.wrapping_sub(1 << size));
+                self.load_or::<B>(SS as u8, AT, size, cold);
+                self.a.and_ones(VALUE, VALUE, 0, 16);
+                self.set_segment::<B>(CS, VALUE);
+                let more = self.number(o, false, Reg(7));
+                let more = self.in_reg(more, Reg(7));
+                self.a.add(W, Reg(9), guest(4), more);
+                self.a.add_num(W, Reg(9), Reg(9), 2 << size);
+                self.set_sp::<B>(Reg(9));
+                self.a.mov(W, AT, FA);
+                self.leave::<B>(true);
+                return false;
+            }
             Other => {
                 self.settle::<B>();
                 if o.ends {
@@ -1898,6 +2023,13 @@ impl Translator {
                     finish(self, DONE, None);
                 }
                 Job::Load(seg) | Job::Store { seg, .. } => {
+                    if matches!(c.job, Job::Store { .. }) {
+                        self.a.mov_num(X, x(12), Self::segment::<B>(seg as usize, 0) as u64);
+                        self.a.add(X, x(12), x(12), CPU);
+                        self.a.mov_num(W, x(11), 1 << c.size);
+                        self.call(self.at.planes);
+                        self.a.cbz(X, x(9), c.back);
+                    }
                     self.work_out::<B>(c.state);
                     self.a.stp(W, FA, FB, ZR, KEPT);
                     self.a.stp(W, FR, AT, ZR, KEPT + 8);

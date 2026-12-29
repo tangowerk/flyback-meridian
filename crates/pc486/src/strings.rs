@@ -99,6 +99,7 @@ impl<B: Bus> Cpu<B> {
                 let v = self.load::<S>(o.seg, si)?;
                 self.touched = true;
                 self.away |= self.bus.output(&mut self.mem, self.r[2] as u16, S, v, &mut self.count);
+                self.see_planes();
             }
         }
         if matches!(O, MOVS | CMPS | LODS | OUTS) {

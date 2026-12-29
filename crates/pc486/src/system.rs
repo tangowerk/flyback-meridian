@@ -244,6 +244,7 @@ jumps! {
         let v = c.reg::<S>(0);
         c.touched = true;
         c.away |= c.bus.output(&mut c.mem, port, S, v, &mut c.count);
+        c.see_planes();
         c.leave(o)
     }
     fn lmsw[M: u8](c, o) {

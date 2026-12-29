@@ -258,7 +258,8 @@ fn asking_a_port_is_only_counted() {
     for n in 1..400u64 {
         // Sometimes the time is over in the middle of it.
         let until = n * 1237 + n % 7;
-        (one.run(until), other.run(until));
+        one.run(until);
+        other.run(until);
         assert_eq!((one.count, one.eip, one.r, one.eflags()), (other.count, other.eip, other.r, other.eflags()), "{n}");
     }
     assert!(one.r[3] > 20 && one.bus.reads * 5 < other.bus.reads, "{} {} {}", one.r[3], one.bus.reads, other.bus.reads);

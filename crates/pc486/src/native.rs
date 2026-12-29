@@ -67,9 +67,9 @@ impl<B: Bus> Native<B> {
         self.pairs.clear();
         let places = translate::frame::<B>(self.translator.asm(), self.code);
         let at = self.zone.put(self.translator.asm()).expect("a zone is larger than this");
-        let [enter, out, gone, beside] = places.map(|p| at + 4 * p);
+        let [enter, out, gone, beside, planes] = places.map(|p| at + 4 * p);
         let jumps = self.zone.data(JUMPS * WAY).expect("and than this");
-        self.at = Places { enter, out, gone, beside, jumps, exits: 0 };
+        self.at = Places { enter, out, gone, beside, planes, jumps, exits: 0 };
     }
 
     pub fn set_hot(&mut self, times: u16) {

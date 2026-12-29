@@ -40,6 +40,19 @@ use blocks::Blocks;
 use keep::{KeepAll, Keeper};
 use memory::Entry;
 
+/// Memory of a graphics card where a byte goes to the same place in several planes: at physical address `first` + n, for n below `len`, it is
+/// put into those of the four bytes at `to` + 4 n of [`Cpu::mem`] that `mask` says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
+pub struct Planes {
+    pub first: u32,
+    pub len: u32,
+    pub to: u32,
+    pub mask: u32,
+    /// What 1 or 2 bytes cost; 4 are twice as much.
+    pub wait: u32,
+}
+
 /// What is around the processor.
 pub trait Bus: Sized {
     /// What is at this page (4 KB) of the physical addresses. After a change: [`Cpu::remap`].
@@ -56,6 +69,10 @@ pub trait Bus: Sized {
     /// For so long after `now` reading a byte from this port again gives the same, and does nothing else. 0: who knows.
     fn steady_for(&self, _port: u16, _now: u64) -> u64 {
         0
+    }
+    /// How writes to the memory of a graphics card can be done without asking for each one. Asked again after every output.
+    fn planes(&self) -> Option<Planes> {
+        None
     }
     /// True: the processor comes back from [`Cpu::run`], as somebody has to look at the devices now. `mem` is there for a graphics card that draws.
     fn output(&mut self, mem: &mut [u8], port: u16, size: u8, value: u32, now: &mut u64) -> bool;
@@ -98,6 +115,9 @@ pub struct Cpu<B: Bus> {
     until: u64,
     /// Blocks go on to the next one by themselves while `count` is less than this: `until`, or 0.
     chain: u64,
+    planes: Planes,
+    /// Something else than memory was asked or changed.
+    touched: bool,
     /// The line of the interrupt controller.
     pub intr: bool,
     /// No interrupt before the next instruction is done: after STI and a load of SS.
@@ -131,9 +151,8 @@ pub struct Cpu<B: Bus> {
     pub fpu_error: bool,
     pub(crate) blocks: Blocks<B>,
     tlb: [Entry; memory::ENTRIES],
-    /// Every write is noted, to find out whether a program only waits. Something else than memory was asked or changed.
+    /// Every write is noted, to find out whether a program only waits.
     watching: bool,
-    touched: bool,
     patience: waiting::Patience,
     pub bus: B,
 }
@@ -162,6 +181,7 @@ impl<B: Bus> Cpu<B> {
             count: 0,
             until: 0,
             chain: 0,
+            planes: Planes::default(),
             intr: false,
             shadow: false,
             halted: false,
@@ -220,6 +240,13 @@ impl<B: Bus> Cpu<B> {
     pub fn remap(&mut self) {
         self.tlb = [Entry::NONE; memory::ENTRIES];
         self.blocks.unlink();
+        self.see_planes();
+    }
+
+    /// Only where addresses are what they are on the bus.
+    fn see_planes(&mut self) {
+        let fits = |p: &Planes| p.to as usize + 4 * p.len as usize <= self.mem.len();
+        self.planes = if self.cr0 & PG == 0 { self.bus.planes().filter(fits).unwrap_or_default() } else { Planes::default() };
     }
 
     pub fn set_a20(&mut self, on: bool) {
@@ -250,6 +277,7 @@ impl<B: Bus> Cpu<B> {
     /// Runs until `count` is at least `until`, or a port that was written to says so. Interrupts are looked for before every block.
     pub fn run(&mut self, until: u64) {
         (self.until, self.away) = (until, false);
+        self.see_planes();
         self.wait();
         while self.turn::<false>() {}
     }
@@ -282,7 +310,7 @@ impl<B: Bus> Cpu<B> {
     /// that is kept as well: so both do the same from now on.
     pub fn keep_state(&mut self, k: &mut Keeper) {
         let Self {
-            seg, r, eip, flags, stack, user, cpl, mem: _, count, until, chain: _, intr, shadow, halted, shut_down, away, fault, back, switched, quiet, cr0, cr2, cr3, dr, tr, gdt, idt, ldt, task,
+            seg, r, eip, flags, stack, user, cpl, mem: _, count, until, chain: _, planes: _, intr, shadow, halted, shut_down, away, fault, back, switched, quiet, cr0, cr2, cr3, dr, tr, gdt, idt, ldt, task,
             task_is_wide, a20, fpu, fpu_error, blocks: _, tlb: _, watching: _, touched: _, patience: _, bus: _,
         } = self;
         k.refuse_if(fault.is_some());

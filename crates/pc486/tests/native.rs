@@ -3,7 +3,7 @@
 #![cfg(all(target_arch = "aarch64", target_os = "linux"))]
 
 use luneo_beam_pc486::keep::Keeper;
-use luneo_beam_pc486::{Bus, Cpu, Map, Zone};
+use luneo_beam_pc486::{Bus, Cpu, Map, Planes, Zone};
 
 const PAGES: u32 = 0x20;
 
@@ -12,7 +12,11 @@ const PAGES: u32 = 0x20;
 struct Board {
     last: u32,
     asked: u32,
+    /// Changes the planes.
+    way: u32,
 }
+
+const PLANES: [u32; 4] = [0, 0xFF, 0xFF00_00FF, !0];
 
 impl Bus for Board {
     fn map(&self, page: u32) -> Map {
@@ -28,13 +32,27 @@ impl Bus for Board {
         self.asked += 1;
         self.last ^ at
     }
-    fn write(&mut self, _: &mut [u8], at: u32, size: u8, value: u32, _: &mut u64) {
+    fn write(&mut self, mem: &mut [u8], at: u32, size: u8, value: u32, now: &mut u64) {
+        *now += [2, 2, 4][size as usize];
+        if let Some(p) = self.planes().filter(|p| at.wrapping_sub(p.first).saturating_add(1 << size) <= p.len) {
+            for (i, v) in value.to_le_bytes().into_iter().enumerate().take(1 << size) {
+                let n = (at - 0x20000) as usize + i;
+                let place = &mut mem[p.to as usize + 4 * n..][..4];
+                (0..4).filter(|b| p.mask >> (8 * b) & 1 != 0).for_each(|b| place[b] = v);
+            }
+            return;
+        }
         self.last = value ^ at.rotate_left(size as u32);
     }
     fn input(&mut self, _: u16, _: u8, _: &mut u64) -> u32 {
         self.asked
     }
+    fn planes(&self) -> Option<Planes> {
+        let mask = PLANES[(self.way & 3) as usize];
+        (mask != 0).then_some(Planes { first: 0x20000, len: 0x1000, to: 0x1A000, mask, wait: 2 })
+    }
     fn output(&mut self, _: &mut [u8], _: u16, _: u8, value: u32, _: &mut u64) -> bool {
+        self.way = value;
         self.last = value;
         true
     }
@@ -115,7 +133,7 @@ fn instruction(r: &mut Random, big: bool) -> Vec<u8> {
         o.extend(&n[..if size == 0 { 1 } else if long { 4 } else { 2 }]);
     };
     let reg = r.below(8);
-    match r.below(48) {
+    match r.below(50) {
         0..4 => {
             o.push((r.below(8) << 3 | r.below(2) << 1 | wide) as u8);
             operand(r, reg, big, &mut o);
@@ -307,7 +325,18 @@ fn instruction(r: &mut Random, big: bool) -> Vec<u8> {
             }
             o.push([0xA4, 0xAA, 0xAC, 0xA6, 0xAE][r.below(5) as usize] | wide as u8);
         }
-        46 => o.push([0xFC, 0xFD, 0xFA, 0xD7, 0xEC][r.below(5) as usize]),
+        46 => o.push([0xFC, 0xFD, 0xFA, 0xD7, 0xEC, 0xEE, 0xEE][r.below(7) as usize]),
+        // A far call to a far return behind it, which nobody jumps over: CALL FAR 0:x, or 8:x; JMP; RETF.
+        47 if !big => {
+            o.clear();
+            o.extend([0x0E, 0xE8, 2, 0, 0xEB, 1, 0xCB]);
+        }
+        // Writes that go to the device most of the time.
+        48 | 49 if big => {
+            o.push(0x88 | wide as u8);
+            o.push((reg << 3 | 5) as u8);
+            o.extend((0x20000 + r.below(0x1004)).to_le_bytes());
+        }
         // Keeps the registers for addresses small: AND EBX,3Fh or AND ESI,3Fh.
         _ => {
             o.clear();

@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use luneo_beam_pc486::{Bus, Map, kept};
+use luneo_beam_pc486::{Bus, Map, Planes, kept};
 
 use crate::clock::{self, Clock};
 use crate::disk::Disk;
@@ -253,6 +253,10 @@ impl Bus for Board {
 
     fn steady_for(&self, port: u16, now: u64) -> u64 {
         if matches!(port, 0x3BA | 0x3DA) { self.vga.steady_for(port, now) } else { 0 }
+    }
+
+    fn planes(&self) -> Option<Planes> {
+        self.vga.as_planes()
     }
 
     fn output(&mut self, mem: &mut [u8], port: u16, size: u8, value: u32, now: &mut u64) -> bool {
