@@ -65,7 +65,7 @@ impl Tv {
                             None => Told::Failed("it is gone".to_string()),
                         }
                     }
-                    Wish::Write { .. } | Wish::Journal => panic!("it only looks"),
+                    _ => panic!("it only looks"),
                 });
                 self.asked.push(wish);
             }

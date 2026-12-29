@@ -523,6 +523,7 @@ dependencies = [
  "luneo-beam-systems",
  "luneo-beam-term",
  "luneo-beam-tune",
+ "luneo-beam-web",
  "lz4_flex 0.14.2",
 ]
 
@@ -719,6 +720,10 @@ dependencies = [
  "luneo-beam-term",
  "serde_json",
 ]
+
+[[package]]
+name = "luneo-beam-web"
+version = "0.1.0"
 
 [[package]]
 name = "lz4_flex"

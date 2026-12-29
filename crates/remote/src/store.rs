@@ -3,7 +3,7 @@
 use crate::keys;
 use alloc::{collections::VecDeque, format, string::String, vec, vec::Vec};
 use core::task::Poll;
-use luneo_beam_home::{Door, Fault, World};
+use luneo_beam_home::{Door, Fault, Pass, World};
 use sunset::{KeyType, SignKey, ed25519_dalek::SigningKey};
 
 pub const FOLDER: &str = "/ssh";
@@ -14,6 +14,8 @@ const LOGIN: &str = "/ssh/login";
 pub const SECRETS: [&str; 2] = [HOST, LOGIN];
 const KNOWN: &str = "/ssh/authorized_keys";
 const HOSTS: &str = "/ssh/known_hosts";
+/// Which apps may use the network: `weather yes`.
+const APPS: &str = "/ssh/apps";
 /// More would be another file.
 const LARGEST: usize = 64 << 10;
 /// Without a card it is tried again after this long.
@@ -22,7 +24,7 @@ const AGAIN_US: u64 = 5_000_000;
 enum Ask {
     /// One of `SECRETS`.
     Secret(&'static str),
-    /// `KNOWN` or `HOSTS`, and what was read of it so far.
+    /// `KNOWN`, `HOSTS` or `APPS`, and what was read of it so far.
     List(&'static str, Vec<u8>),
     Folder,
     WriteSecret(&'static str, [u8; 32]),
@@ -58,7 +60,7 @@ impl Store {
         if self.from.is_none_or(|at| now >= at + AGAIN_US && !world.door().ready && self.asks.is_empty()) {
             self.from = Some(now);
             // The one that makes the door ready is the last.
-            self.asks = [Ask::Secret(HOST), Ask::Secret(LOGIN), Ask::List(HOSTS, Vec::new()), Ask::List(KNOWN, Vec::new())].into();
+            self.asks = [Ask::Secret(HOST), Ask::Secret(LOGIN), Ask::List(HOSTS, Vec::new()), Ask::List(APPS, Vec::new()), Ask::List(KNOWN, Vec::new())].into();
         }
         let door = world.door();
         door.looking = !door.ready && !self.asks.is_empty();
@@ -67,6 +69,8 @@ impl Store {
                 self.asks = [Ask::Folder, Ask::WriteList(KNOWN, keys::write(&door.known, door.off)), Ask::Replace(KNOWN)].into();
             } else if core::mem::take(&mut door.hosts_changed) {
                 self.asks = [Ask::Folder, Ask::WriteList(HOSTS, keys::write_hosts(&door.hosts)), Ask::Replace(HOSTS)].into();
+            } else if core::mem::take(&mut door.passes_changed) {
+                self.asks = [Ask::Folder, Ask::WriteList(APPS, write_passes(&door.passes)), Ask::Replace(APPS)].into();
             } else if door.pairing && self.host.is_none() {
                 match generate() {
                     Some(seed) => self.asks = [Ask::Folder, Ask::WriteSecret(HOST, seed)].into(),
@@ -112,6 +116,8 @@ impl Store {
                             let door = world.door();
                             if *path == HOSTS {
                                 door.hosts = keys::read_hosts(&text);
+                            } else if *path == APPS {
+                                door.passes = read_passes(&text);
                             } else {
                                 (door.known, door.off) = keys::read(&text);
                                 door.ready = true;
@@ -138,7 +144,7 @@ impl Store {
             },
             Ask::Replace(path) => match world.replace(&new(path), path) {
                 Poll::Pending => return,
-                Poll::Ready(done) => done.map(|()| self.log.push(format!("ssh: who {} is on the card", if *path == KNOWN { "may come in" } else { "others are" }))),
+                Poll::Ready(done) => done.map(|()| self.log.push(format!("ssh: {} is on the card", if *path == KNOWN { "who may come in" } else if *path == HOSTS { "who others are" } else { "which app may use the network" }))),
             },
         };
         self.asks.pop_front();
@@ -151,6 +157,25 @@ impl Store {
             }
         }
     }
+}
+
+fn read_passes(text: &str) -> Vec<Pass> {
+    let mut passes: Vec<Pass> = Vec::new();
+    for (app, may) in text.lines().filter_map(|l| l.trim().split_once(' ')) {
+        let may = match may.trim() {
+            "yes" => true,
+            "no" => false,
+            _ => continue,
+        };
+        if passes.iter().all(|p| p.app != app) {
+            passes.push(Pass { app: app.into(), may });
+        }
+    }
+    passes
+}
+
+fn write_passes(passes: &[Pass]) -> String {
+    passes.iter().map(|p| format!("{} {}\n", p.app, if p.may { "yes" } else { "no" })).collect()
 }
 
 fn generate() -> Option<[u8; 32]> {
@@ -185,4 +210,16 @@ fn from_hex(text: &str) -> Option<[u8; 32]> {
         *o = (char::from(two[0]).to_digit(16)? * 16 + char::from(two[1]).to_digit(16)?) as u8;
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn passes_come_back() {
+        let passes = read_passes("weather yes\nradio no\nradio yes\nnonsense\nother maybe\n\n");
+        assert_eq!(passes, [Pass { app: "weather".into(), may: true }, Pass { app: "radio".into(), may: false }]);
+        assert_eq!(read_passes(&write_passes(&passes)), passes);
+    }
 }

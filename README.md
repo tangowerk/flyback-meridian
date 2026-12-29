@@ -185,6 +185,9 @@ written last: the files that were there before stay whole.
 *Apps* in the menu starts them with a remote or a controller: for music and pictures it goes through the folders of the card, `music` and `pictures` first. In the shell `run`
 finds what is in these two and in `apps` from any folder, and Tab finishes the name.
 
+An app that wants to use the network asks once at the TV set, and the answer is kept; *Network for apps* at the end of the list or `allow` in the shell changes it.
+The app never gets a connection of its own: Beam makes it, only to addresses outside of the home network, and only while the app is the one that is on.
+
 They are open like games: Alt+Tab goes through all of them, and one that is left goes on where it was. There is one music player and one picture viewer: another song
 or picture takes the place of the one before, and begins at its beginning. The one that is on already just goes on.
 

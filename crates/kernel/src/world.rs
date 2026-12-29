@@ -40,7 +40,7 @@ pub struct Beam {
 impl Default for Beam {
     fn default() -> Self {
         let taken = &[luneo_beam_proto::PORT, luneo_beam_remote::PORT, date::PORT];
-        Self { states: States::default(), receiving: false, intro: false, reception: String::new(), starting: None, restart: false, door: Door::default(), lines: Lines::new(time::micros, taken) }
+        Self { states: States::default(), receiving: false, intro: false, reception: String::new(), starting: None, restart: false, door: Door { apps: System::ALL.iter().filter(|s| s.may_call()).map(|s| s.folder().to_string()).collect(), ..Door::default() }, lines: Lines::new(time::micros, taken) }
     }
 }
 
@@ -911,6 +911,12 @@ impl Test {
                 w.door().wants_login = true;
                 w.door().login.clone().map_or(Poll::Pending, |l| Poll::Ready(Ok(l)))
             }
+            // All calls of apps go there, or where they should: `detour|10.0.2.2:80`.
+            "detour" => {
+                w.play.calls.detour = path.parse().ok();
+                Poll::Ready(Ok(format!("{:?}", w.play.calls.detour)))
+            }
+            "passes" => Poll::Ready(Ok({ let door = w.door(); format!("{:?} {:?}", door.passes, door.app_asks) })),
             "opened" => Poll::Ready(Ok(w.opened().iter().map(|o| format!("{} {}{}{}{}", o.id, o.folder, if o.front { " front" } else { "" }, if o.whole { "" } else { " away" }, if o.picture.is_some() { " picture" } else { "" })).collect::<Vec<_>>().join(" | "))),
             "quiet" => if w.shelf.is_quiet() { Poll::Ready(Ok("yes".to_string())) } else { Poll::Pending },
             "bring" => w.bring(path.parse().unwrap_or(0)).map(small),

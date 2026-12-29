@@ -529,6 +529,7 @@ dependencies = [
  "luneo-beam-systems",
  "luneo-beam-term",
  "luneo-beam-tune",
+ "luneo-beam-web",
  "lz4_flex",
 ]
 
@@ -701,6 +702,10 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-usb"
+version = "0.1.0"
+
+[[package]]
+name = "luneo-beam-web"
 version = "0.1.0"
 
 [[package]]

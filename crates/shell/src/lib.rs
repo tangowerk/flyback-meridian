@@ -11,7 +11,6 @@ mod call;
 mod commands;
 mod complete;
 mod dial;
-mod dns;
 mod edit;
 mod expand;
 mod filters;

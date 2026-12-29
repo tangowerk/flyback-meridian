@@ -333,6 +333,15 @@ impl System {
         self.about().app && !self.about().alone
     }
 
+    /// An app that wants to call into the network. Whether it may is what a person says.
+    pub fn may_call(self) -> bool {
+        #[cfg(feature = "probe")]
+        if self == System::Probe {
+            return true;
+        }
+        false
+    }
+
     /// The app of this name that starts without a file.
     pub fn alone(folder: &str) -> Option<System> {
         System::ALL.iter().copied().find(|s| s.about().alone && s.folder().eq_ignore_ascii_case(folder))

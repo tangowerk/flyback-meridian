@@ -19,7 +19,7 @@ pub mod view;
 pub use button::Button;
 pub use files::{Folder, Item};
 pub use image::Image;
-pub use menu::{Action, Facts, Menu, Running, Sign};
+pub use menu::{Action, Facts, Menu, Passes, Running, Sign};
 pub use settings::{FILE_LEN, PART, Settings, made_for};
 pub use states::{Age, Saved, States};
 pub use tone::{Player, Tone};

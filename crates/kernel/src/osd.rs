@@ -13,7 +13,7 @@ use core::fmt::Write;
 use luneo_beam_gpu::{demo, plain};
 use luneo_beam_games::Name;
 use luneo_beam_home::Zone;
-use luneo_beam_menu::{Action, Button, Facts, Menu, Running, Settings, Sign, Text, View};
+use luneo_beam_menu::{Action, Button, Facts, Menu, Passes, Running, Settings, Sign, Text, View};
 use luneo_beam_proto::{Desk, KeptNames, Mode, Remote, dither};
 use luneo_beam_usb::{Key, Look, Pad, Players, Typed};
 
@@ -405,6 +405,8 @@ impl Osd {
         let mouse = if self.menu.is_open() { keys.mouse() } else { Mouse::default() };
         self.wheel(keys, now);
         self.play(keys, sender, display, picture, audio, shelf);
+        self.play.network(&mut self.beam.lines, &mut self.beam.door);
+        let passes = Passes { apps: self.beam.door.apps.clone(), given: self.beam.door.passes.clone(), asks: self.beam.door.app_asks.clone() };
         let (title, swapped) = (Name::new(self.play.title().unwrap_or("")), self.play.swapped());
         // A copy, as a key may change them; the pictures in it are shared.
         let (states, disk) = self.play.states();
@@ -428,6 +430,7 @@ impl Osd {
             details: text(report.details.bytes()),
             scenes: scenes.names(),
             locked: self.locked,
+            passes: &passes,
             games: shelf.library(),
             files: browse.folder(),
             game,
@@ -563,6 +566,12 @@ impl Osd {
                 self.play.start(game);
             }
             Action::OpenApp(app) => self.open_file(&format!("/apps/{}", app.folder())),
+            Action::Answer(may) => self.beam.door.app_told = Some(may),
+            Action::Pass { app, may } => {
+                if let Some(app) = self.beam.door.apps.get(app).cloned() {
+                    self.beam.door.set_pass(&app, may);
+                }
+            }
             Action::Files(app) => self.wish = Some(Wish::Files(app)),
             Action::OpenItem(i) => self.wish = Some(Wish::Into(i)),
             Action::FolderUp => self.wish = Some(Wish::Up),

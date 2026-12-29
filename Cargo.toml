@@ -4,7 +4,7 @@ members = [
     "crates/a500", "crates/beam", "crates/control",
     "crates/badline-core", "crates/emu", "crates/emu-check", "crates/files", "crates/games", "crates/gpu", "crates/grow", "crates/intro", "crates/mcp", "crates/menu", "crates/net", "crates/pictures", "crates/proto", "crates/record", "crates/video", "crates/remote", "crates/ringlet",
     "crates/saves", "crates/shell", "crates/storage", "crates/systems", "crates/term", "crates/tty",
-    "crates/tool", "crates/tune", "crates/update", "crates/usb",
+    "crates/tool", "crates/tune", "crates/update", "crates/usb", "crates/web",
 ]
 # Only builds for aarch64-unknown-none, with a profile of its own (scripts/build.sh).
 exclude = ["crates/kernel"]
