@@ -44,6 +44,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("find", "find [folder ...] [-name *.txt] [-type f|d] [-maxdepth n]", "look in all folders below"),
     ("du", "du [-s] [-k] [folder ...]", "how much is in folders"),
     ("df", "df [folder]", "how much room is left"),
+    ("grow", "grow", "give the files the whole card"),
     ("run", "run name", "start a game, an app, a song, a picture or a state"),
     ("freeze", "freeze", "stop the running game or app for a while"),
     ("disk", "disk [number|none [drive]]", "change the disk of a game that has several"),
@@ -79,6 +80,7 @@ pub const GRAMMAR: &[(&str, &[&str])] = &[
     ("vi", &["i a o: write, Esc: commands again. h j k l w b e 0 $ gg G: go.", "d c y with a way (dw, c$, yy), x p J r ~ u . and Ctrl+R; v V: mark. 3 in front: three times.", "/word n N: find. :w :q :q! :x :w name :%s/old/new/g :12. Words as they are, no patterns."]),
     ("mkdisk", &["mkdisk save.adf Games: formatted, with that name. Without a name as out of the box: programs format it.", "mkdisk work.hdf 20M: a hard disk for the Amiga, 256k to 2000M. The Amiga formats it.", "On the hard disk, once: format drive dh0: name Work"]),
     ("dial", &["dial shows the list, OK calls. dial name calls at once, the beginning of a name is enough.", "dial add asks; or: dial add \"My BBS\" telnet -t petscii bbs.example 6400", "The list is the text /home/dial.txt, a line for each: My BBS: telnet bbs.example 6400"]),
+    ("grow", &["A card from the image has one small partition. grow makes one of the whole card behind it and copies all files there.", "They are compared before the new one counts: if the power goes, all files are still there.", "It asks first, and restarts for it. A fresh card does it by itself."]),
     ("telnet", &["telnet bbs.example 6400: a terminal for BBS systems, 80x25 with the letters of a PC; -t petscii: a C64 with 40 columns.", "F9, Back on a remote: files (ZMODEM, YMODEM, XMODEM, Punter) and hang up. Enter ~ . hangs up at once.", "A file that is sent with ZMODEM comes by itself, into the folder one was in."]),
     ("ssh", &["ssh user@name: a terminal there; with a command only what it says, also through pipes. F9 and Enter ~ . as in telnet.", "ssh key shows the key of this device, for authorized_keys there. ssh hosts [forget name]: computers that are known.", "ssh pair lets a PC in here, ssh forget 1 never again, ssh off nobody."]),
     ("script", &["A script is a text whose name ends in .sh, with commands as they are typed here.", "Its name starts it, here or from /programs. $1 $2 are the words behind it.", "help if, for, while, case, fn, values; also: test read sleep set local export"]),
@@ -94,7 +96,7 @@ pub const GRAMMAR: &[(&str, &[&str])] = &[
 
 /// The commands by what they are for, and what `help` explains besides.
 pub const GROUPS: &[(&str, &[&str])] = &[
-    ("files", &["ls", "cd", "pwd", "cat", "edit", "vi", "cp", "mv", "rm", "mkdir", "mkdisk", "find", "du", "df"]),
+    ("files", &["ls", "cd", "pwd", "cat", "edit", "vi", "cp", "mv", "rm", "mkdir", "mkdisk", "find", "du", "df", "grow"]),
     ("games", &["run", "freeze", "go", "stop", "open", "reset", "disk", "option", "apps"]),
     ("network", &["ssh", "telnet", "dial", "receive", "ping", "traceroute", "nslookup", "dig", "nc"]),
     ("device", &["set", "date", "zone", "intro", "history", "clear", "help"]),
@@ -141,6 +143,7 @@ const GAMES: [&str; 3] = ["/games", "/music", "/pictures"];
 const APPS: &str = "/apps";
 /// Their entries are offered for `run`, too.
 pub const OFFERED: [&str; 3] = [APPS, GAMES[1], GAMES[2]];
+const GROW: &[&str] = &["Not now", "Restart and do it"];
 const ERASE: &[&str] = &["Remove", "Keep"];
 
 struct Args {
@@ -388,8 +391,12 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             args.at_most(1)?;
             let path = ctx.whole(args.words.first().map_or("", |w| &w.text));
             let p = path.clone();
-            let (free, all) = ctx.world(move |w| w.room(&p)).await.map_err(|f| says(&path, &f))?;
-            Ok(say(format!("{} free of {}", text::size(free), text::size(all))))
+            let room = ctx.world(move |w| w.room(&p)).await.map_err(|f| says(&path, &f))?;
+            Ok(say(format!("{}{} free of {}", if room.about { "about " } else { "" }, text::size(room.free), text::size(room.all))))
+        }
+        "grow" => {
+            args.at_most(0)?;
+            grow(ctx).await
         }
         "run" => start(ctx, args, input).await,
         "freeze" => {
@@ -925,7 +932,7 @@ async fn make_disk(ctx: &Ctx, mut args: Args) -> Res<Input> {
         May::Replace(old) => (old.path, true),
     };
     let p = to.clone();
-    let (free, _) = ctx.world(move |w| w.room(path::parent(&p))).await.map_err(|f| says(&to, &f))?;
+    let free = ctx.world(move |w| w.room(path::parent(&p))).await.map_err(|f| says(&to, &f))?.free;
     if free < size {
         return Err(format!("{}: needs {}, there is room for {}", path::shown(&to), text::size(size), text::size(free)));
     }
@@ -1279,6 +1286,27 @@ pub async fn named(ctx: &Ctx, names: &Names) -> Vec<Entry> {
         }
     };
     all.into_iter().map(|name| Entry { name, kind: Kind::Value, size: 0, time: 0, picture: None }).collect()
+}
+
+/// The card's own speed is 12 MB/s.
+const BYTES_A_SECOND: u64 = 8_000_000;
+
+async fn grow(ctx: &Ctx) -> Res<Input> {
+    let plan = ctx.world(|w| w.growth()).await.map_err(|f| format!("grow: {f}"))?;
+    let room = ctx.world(|w| w.room("/")).await.map_err(|f| format!("grow: {f}"))?;
+    // Read, written, and both read again to compare them.
+    let seconds = 20 + (4 * room.all.saturating_sub(room.free) + plan.fixed) / BYTES_A_SECOND;
+    let time = if seconds < 100 { format!("{} seconds", seconds.next_multiple_of(10)) } else { format!("{} minutes", seconds.div_ceil(60)) };
+    let before = plan.last.map_or(String::new(), |why| format!("Last time it came to nothing: {why}. "));
+    let question = format!(
+        "{before}The files have {} now, and would have {}. They are copied to a new partition and compared, about {time}. The device restarts for it, and once more. Nothing is lost if the power goes, but a copy of what matters to you, on a PC, is wise.",
+        text::size(plan.now), text::size(plan.then),
+    );
+    if ctx.ask(question, GROW).await != 1 {
+        return Ok(none());
+    }
+    ctx.world(|w| w.grow()).await.map_err(|f| format!("grow: {f}"))?;
+    Ok(say("It restarts"))
 }
 
 #[cfg(test)]

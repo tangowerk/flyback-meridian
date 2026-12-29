@@ -2,7 +2,7 @@
 mod common;
 
 use common::{Desk, Fake, flat};
-use luneo_beam_home::{Choice, Disks, Kind, Part, World};
+use luneo_beam_home::{Choice, Disks, Growth, Kind, Part, World};
 use luneo_beam_shell::Button;
 
 fn desk() -> Desk {
@@ -43,6 +43,8 @@ fn folders() {
     assert_eq!(d.run("mkdir c64"), "/games/c64: exists already");
     d.world.room = 1 << 30;
     assert_eq!(d.run("df"), "1.0G free of 30G");
+    (d.world.room, d.world.room_is_noted) = (1 << 30, true);
+    assert_eq!(d.run("df"), "about 1.0G free of 30G");
 }
 
 #[test]
@@ -239,6 +241,26 @@ fn moves() {
     d.world.freeze();
     d.run("mv /c64/disk/scores.seq .");
     assert!(d.world.has("/home/scores.seq") && !d.world.has("/c64/disk/scores.seq"));
+}
+
+#[test]
+fn grows() {
+    let mut d = desk();
+    assert_eq!(d.run("grow"), "grow: the partition has the whole card already");
+    d.world.growth = Some(Growth { now: 63 << 20, then: 59 << 30, fixed: 32 << 20, last: None });
+    d.world.room = (30 << 30) - 6_000_000;
+    let question = d.run("grow");
+    assert!(question.starts_with("The files have 63M now, and would have 59G. They are copied") && question.contains("about 30 seconds.") && question.ends_with("\n<Not now> <Restart and do it>"), "{question}");
+    // Whoever only presses OK hasn't read it.
+    d.push(Button::Ok);
+    assert!(!d.world.grows);
+    d.world.growth.as_mut().unwrap().last = Some("the card gives back something else than was written".into());
+    d.world.room = 0;
+    let question = d.run("grow");
+    assert!(question.starts_with("Last time it came to nothing: the card gives back something else than was written. The files") && question.contains(" minutes."), "{question}");
+    d.push(Button::Right);
+    d.push(Button::Ok);
+    assert!(d.world.grows && d.last().ends_with("It restarts"), "{}", d.last());
 }
 
 #[test]

@@ -26,6 +26,14 @@ pub struct Event {
     pub value: u16,
 }
 
+impl Event {
+    /// Its cycle in the row.
+    #[inline(always)]
+    fn clock(&self) -> usize {
+        if self.h as usize >= FIRST_CLOCK { self.h as usize - FIRST_CLOCK } else { self.h as usize + CLOCKS - FIRST_CLOCK }
+    }
+}
+
 /// The registers of Denise as they are now.
 #[derive(Clone, Debug)]
 pub struct Look {
@@ -64,6 +72,16 @@ impl Look {
     #[inline(always)]
     pub(crate) fn get(&self, reg: usize) -> u16 {
         self.regs[reg >> 1]
+    }
+
+    /// The places where the window opens and closes.
+    fn window(&self) -> (usize, usize) {
+        let (start, stop) = (self.get(0x08E) as usize & 0xFF, self.get(0x090) as usize & 0xFF);
+        let high = self.get(0x1E4) as usize;
+        (
+            window_place(start | if self.high[0] { (high >> 5 & 1) << 8 } else { 0 }),
+            window_place(stop | if self.high[1] { (high >> 13 & 1) << 8 } else { 0x100 }),
+        )
     }
 }
 
@@ -125,11 +143,44 @@ impl Log {
         if v > self.lines { &[] } else { &self.events[self.starts[v] as usize..end] }
     }
 
+    /// Whether the window is open sideways where a line begins, which has these registers then. A picture begins with an open one, and only
+    /// the places in DIWSTRT and DIWSTOP change that: if the beam never gets there, it stays as it is, from line to line.
+    fn window_before(&self, v: usize, look: &Look) -> bool {
+        let in_window = |e: &&Event| matches!(e.reg as u16 * 2, 0x08E | 0x090 | 0x1E4);
+        let after = |look: &Look, from: usize, to: usize, open: bool| {
+            let (start, stop) = look.window();
+            let at = |x: usize| (from..to).contains(&x).then_some(x);
+            match (at(start), at(stop)) {
+                (None, None) => open,
+                (start, stop) => start > stop,
+            }
+        };
+        // Nearly always the line before tells it.
+        if v > 0 && !self.row(v - 1).iter().any(|e| in_window(&e)) {
+            let open = after(look, 0, ROW, true);
+            if open == after(look, 0, ROW, false) {
+                return open;
+            }
+        }
+        let (mut look, mut open) = (self.first.clone(), true);
+        for v in 0..v {
+            let mut from = 0;
+            for e in self.row(v).iter().filter(in_window) {
+                let to = 4 * e.clock();
+                open = after(&look, from, to, open);
+                look.set(e.reg as u16 * 2, e.value);
+                from = to;
+            }
+            open = after(&look, from, ROW, open);
+        }
+        open
+    }
+
     /// The lines of one part, 0x00RRGGBB.
     pub fn draw(&self, part: usize, out: &mut [u32]) {
-        let mut painter = Painter::new(&self.before[part], self.ecs);
-        painter.sharp = self.sharp;
         let first = TOP + part * PART;
+        let mut painter = Painter::new(&self.before[part], self.ecs, self.window_before(first - 1, &self.before[part]));
+        painter.sharp = self.sharp;
         painter.line(self.row(first - 1), None, None);
         for (y, out) in out.as_chunks_mut::<WIDTH>().0.iter_mut().enumerate().take(PART) {
             painter.line(self.row(first + y), Some(out), None);
@@ -241,7 +292,7 @@ fn window_place(x: usize) -> usize {
 }
 
 impl Painter {
-    fn new(look: &Look, ecs: bool) -> Self {
+    fn new(look: &Look, ecs: bool, window: bool) -> Self {
         let mut p = Self {
             look: look.clone(),
             con0: look.get(0x100),
@@ -249,7 +300,7 @@ impl Painter {
             con3: look.get(0x106),
             ecs,
             sharp: 0,
-            window: false,
+            window,
             start: 0,
             stop: 0,
             colours: [0; 128],
@@ -279,10 +330,7 @@ impl Painter {
     }
 
     fn place_window(&mut self) {
-        let (start, stop) = (self.look.get(0x08E) as usize & 0xFF, self.look.get(0x090) as usize & 0xFF);
-        let (high, counts) = (self.look.get(0x1E4) as usize, self.look.high);
-        self.start = window_place(start | if counts[0] { (high >> 5 & 1) << 8 } else { 0 });
-        self.stop = window_place(stop | if counts[1] { (high >> 13 & 1) << 8 } else { 0x100 });
+        (self.start, self.stop) = self.look.window();
     }
 
     /// What the bits of the planes mean.
@@ -410,7 +458,7 @@ impl Painter {
         let mut since = [0i32; 8];
         let mut drawn = false;
         for e in events {
-            let clock = if e.h as usize >= FIRST_CLOCK { e.h as usize - FIRST_CLOCK } else { e.h as usize + CLOCKS - FIRST_CLOCK };
+            let clock = e.clock();
             let (reg, x) = (e.reg as u16 * 2, 4 * clock as i16);
             match reg {
                 0x110..=0x11E => {
@@ -710,7 +758,7 @@ impl Collisions {
     }
 
     fn run(&mut self, log: &Log, to: usize) {
-        let painter = self.painter.get_or_insert_with(|| Box::new(Painter::new(&log.first, log.ecs)));
+        let painter = self.painter.get_or_insert_with(|| Box::new(Painter::new(&log.first, log.ecs, true)));
         for v in self.line..to {
             let mut found = 0;
             painter.line(log.row(v), None, Some(&mut found));
@@ -744,3 +792,50 @@ kept!(Look { regs armed high });
 kept!(Log { events starts lines first before ecs long laced; sharp });
 // The painter only lives within a picture.
 kept!(Collisions { line data wanted; painter });
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A picture with one word of colour 1 in each line, and what is written into the places of the window: line, cycle, both registers.
+    /// Gives whether the word is there at lines 0, 100 and 200 of what is shown: one in each part.
+    fn shown(first: [u16; 2], later: &[(usize, u8, [u16; 2])]) -> [bool; 3] {
+        let mut look = Look::default();
+        for (reg, value) in [(0x100, 0x1200), (0x182, 0xF00), (0x08E, first[0]), (0x090, first[1])] {
+            look.set(reg, value);
+        }
+        let mut log = Log::new();
+        log.begin(&look, false, true);
+        for v in 0..LINES {
+            log.line(v, &look);
+            let mut add = |h, reg: u16, value| {
+                log.events.push(Event { h, reg: (reg / 2) as u8, value });
+                look.set(reg, value);
+            };
+            add(0x60, 0x110, 0xFFFF);
+            for &(_, h, places) in later.iter().filter(|l| l.0 == v) {
+                add(h, 0x08E, places[0]);
+                add(h + 2, 0x090, places[1]);
+            }
+        }
+        [0, 100, 200].map(|y| {
+            let mut out = alloc::vec![0; WIDTH * PART];
+            log.draw(y / PART, &mut out);
+            out[y % PART * WIDTH..][..WIDTH].contains(&0xFF_0000)
+        })
+    }
+
+    #[test]
+    fn a_window_whose_places_never_come_stays_as_it_is() {
+        const USUAL: [u16; 2] = [0x2C81, 0x2CC1];
+        const NEVER: [u16; 2] = [0x2C01, 0x00FF];
+        assert_eq!(shown(USUAL, &[]), [true; 3]);
+        // A picture begins with an open one.
+        assert_eq!(shown(NEVER, &[]), [true; 3]);
+        assert_eq!(shown(USUAL, &[(0, 0x18, NEVER)]), [true; 3]);
+        // At the left of a later line it is closed, in the middle open.
+        assert_eq!(shown(USUAL, &[(1, 0x18, NEVER)]), [false; 3]);
+        assert_eq!(shown(USUAL, &[(1, 0x80, NEVER)]), [true; 3]);
+        assert_eq!(shown(NEVER, &[(60, 0x18, USUAL), (62, 0x18, NEVER)]), [true, false, false]);
+    }
+}

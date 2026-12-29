@@ -1,0 +1,9 @@
+[package]
+name = "luneo-beam-grow"
+description = "Gives the luneo-beam receiver the whole SD card: a new partition behind the old one, copied, compared and tried before it counts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]

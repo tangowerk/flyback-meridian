@@ -35,6 +35,26 @@ pub struct Entry {
     pub picture: Option<Arc<Picture>>,
 }
 
+/// What a folder lies on, in bytes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Room {
+    pub free: u64,
+    pub all: u64,
+    /// Not counted, only noted by whoever used the card last: a little more or less is free if the power went then.
+    pub about: bool,
+}
+
+/// What a new partition for the whole card would bring, in bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Growth {
+    pub now: u64,
+    pub then: u64,
+    /// Has to go to the card and back, whatever is on it.
+    pub fixed: u64,
+    /// Why nothing came of it the last time.
+    pub last: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fault {
     NotFound,
@@ -147,8 +167,16 @@ pub trait World {
     fn rename(&mut self, from: &str, to: &str) -> Answer<()>;
     /// Like `rename`, but a file that is at `to` makes way. Whenever the power goes, all of the old one or all of the new one is there.
     fn replace(&mut self, from: &str, to: &str) -> Answer<()>;
-    /// Free and all bytes of what `path` lies on.
-    fn room(&mut self, path: &str) -> Answer<(u64, u64)>;
+    /// Of what `path` lies on. On a large card it takes a while until that is counted; nobody waits for it.
+    fn room(&mut self, path: &str) -> Answer<Room>;
+    /// What `grow` would bring, or why there is nothing to be done.
+    fn growth(&mut self) -> Answer<Growth> {
+        Poll::Ready(Err(Fault::Other("there is no card that could grow".into())))
+    }
+    /// Gives the files a partition of the whole card. For that the system restarts, as soon as everything is written.
+    fn grow(&mut self) -> Answer<()> {
+        self.growth().map_ok(|_| ())
+    }
     /// What an empty disk of the kind that the name's ending says has in it: formatted with a name, or as it comes out of the box. `None`: there is
     /// no such kind.
     fn blank_disk(&self, _path: &str, _name: Option<&str>) -> Option<Vec<u8>> {

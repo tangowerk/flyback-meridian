@@ -67,8 +67,13 @@ struct Bad {
     code: bool,
 }
 
-/// The instruction ends here with an exception for an address error; `bad` says why.
-struct Fault;
+/// The instruction ends here with an exception.
+enum Fault {
+    /// For an address error; `bad` says why.
+    Address,
+    /// The instruction was refused, its exception has begun.
+    Refused,
+}
 type Done<T = ()> = Result<T, Fault>;
 
 /// Sizes as powers of two.
@@ -194,14 +199,16 @@ impl Cpu {
         }
     }
 
-    /// The next instruction alone, without looking for interrupts or tracing. False: it ended with an address error.
+    /// The next instruction alone, without looking for interrupts or tracing. False: it wasn't executed (address error, illegal, privileged),
+    /// so that it isn't traced either.
     #[inline(always)]
     pub fn instruction(&mut self, bus: &mut impl Bus) -> bool {
-        let done = self.execute(bus, self.ird);
-        if done.is_err() {
-            self.address_error(bus);
+        match self.execute(bus, self.ird) {
+            Ok(()) => return true,
+            Err(Fault::Address) => self.address_error(bus),
+            Err(Fault::Refused) => {}
         }
-        done.is_ok()
+        false
     }
 
     /// Whether there is an instruction to be done now.
@@ -294,7 +301,7 @@ impl Cpu {
     fn even(&mut self, at: u32, write: bool, code: bool) -> Done {
         if at & 1 != 0 {
             self.bad = Bad { at, write, code };
-            return Err(Fault);
+            return Err(Fault::Address);
         }
         Ok(())
     }
@@ -601,7 +608,8 @@ impl Cpu {
     #[inline(never)]
     fn refuse(&mut self, bus: &mut impl Bus, number: u32) -> Done {
         let pc = self.pc.wrapping_sub(4);
-        self.exception(bus, number, pc, 4)
+        self.exception(bus, number, pc, 4)?;
+        Err(Fault::Refused)
     }
 
     #[inline(always)]

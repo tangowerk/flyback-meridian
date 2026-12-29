@@ -1,9 +1,11 @@
-//! The SD card at EMMC2 (an SDHCI controller): single blocks, or many while something else goes on, copied by the CPU, 25 MHz.
+//! The SD card at EMMC2 (an SDHCI controller): single blocks, or many while something else goes on, copied by the CPU, 25 MHz. Block numbers have
+//! 32 bits, as in the card's commands: 2 TB.
 //! Whoever reads one block after the other gets the next ones from memory (`Ahead`).
 
 use crate::{PERIPHERALS, global::Global, mailbox, time};
+use alloc::rc::Rc;
 use core::ptr::{read_volatile, write_volatile};
-use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed};
 use embedded_sdmmc::{Block, BlockCount, BlockDevice, BlockIdx};
 use luneo_beam_files::Device;
 
@@ -93,6 +95,18 @@ const NOT: u8 = 0;
 const BYTES: u8 = 1;
 const BLOCKS: u8 = 2;
 
+/// What the card says of itself: its address in the high half, and how many blocks it has.
+static ADDRESS: AtomicU32 = AtomicU32::new(0);
+static SIZE: AtomicU64 = AtomicU64::new(0);
+
+/// Commands for reading, the blocks they read, commands for writing, and those blocks: for tests.
+pub static COUNTS: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+
+fn count(at: usize, blocks: u32) {
+    COUNTS[at].fetch_add(1, Relaxed);
+    COUNTS[at + 1].fetch_add(blocks, Relaxed);
+}
+
 /// Grows whenever the card is started: it may be another one since.
 static STARTS: AtomicU32 = AtomicU32::new(0);
 /// A `Stream` has begun and not ended.
@@ -104,6 +118,24 @@ static LOST: AtomicBool = AtomicBool::new(false);
 /// When it began: the lower half of the timer.
 static SINCE: AtomicU32 = AtomicU32::new(0);
 const STORE_US: u32 = 1_000_000;
+
+/// Blocks of `Device::begin_many`: whoever wants the card first waits for them, a few ms.
+const MANY: usize = 32;
+
+/// Those that are on their way to the card. Only core 0 uses the card.
+struct Many {
+    data: Rc<[u8]>,
+    /// Its first byte.
+    from: usize,
+    feed: Feed,
+}
+
+static ON_THE_WAY: Global<Option<Many>> = Global::new(None);
+
+fn on_the_way() -> &'static mut Option<Many> {
+    // SAFETY: only core 0 uses the card, and nobody keeps the reference while calling something that asks for it again.
+    unsafe { ON_THE_WAY.get() }
+}
 
 /// Blocks that are read at once: more would take too long for one turn of the main loop.
 const RUN: usize = 8;
@@ -163,6 +195,9 @@ impl Card {
         if STORING.swap(false, Relaxed) {
             let _ = event(24, TRANSFER_DONE, STORE_US as u64);
         }
+        if on_the_way().is_some() && !finish_many() {
+            STREAMING.store(true, Relaxed);
+        }
         if STREAMING.swap(false, Relaxed) {
             // It is in the middle of writing, and gets the time to store what it has.
             let _ = command(12, ABORT, 0);
@@ -198,6 +233,9 @@ impl Card {
         };
         command(2, R2, 0)?;
         let address = command(3, R1, 0)? & 0xFFFF_0000;
+        ADDRESS.store(address, Relaxed);
+        // One that doesn't say it can be used all the same.
+        SIZE.store(command(9, R2, address).map_or(0, |_| size(core::array::from_fn(|i| read(RESPONSE + 4 * i)))), Relaxed);
         command(7, R1_BUSY, address)?;
         command(16, R1, 512)?;
         command(55, R1, address)?;
@@ -209,8 +247,59 @@ impl Card {
         Ok(Self { blocks })
     }
 
+    /// How many blocks the card says it has; 0: it says something that nobody understands.
+    pub fn size() -> u64 {
+        SIZE.load(Relaxed)
+    }
+
+    /// Waits until the card has stored all that it was given, and has nothing to complain about.
+    pub fn settle(&self) -> Result<(), Error> {
+        const READY: u32 = 1 << 8;
+        const TRANSFER: u32 = 4;
+        // All that tells of something that went wrong.
+        const WRONG: u32 = 0xFDF9_8008;
+        if !finish_many() {
+            return Err(Error::Interrupted);
+        }
+        let end = time::micros() + 2_000_000;
+        loop {
+            let status = command(13, R1, ADDRESS.load(Relaxed))?;
+            if status & WRONG != 0 || time::micros() > end {
+                return Err(Error::Command(13, status));
+            }
+            if status & READY != 0 && status >> 9 & 15 == TRANSFER {
+                return Ok(());
+            }
+            time::sleep(100);
+        }
+    }
+
+    /// Up to 256 blocks at once, whole ones. For the time before the main loop runs.
+    pub fn read_all(&self, at: u32, data: &mut [u8]) -> Result<(), Error> {
+        self.read_into(at, data.len() / 512, data.as_chunks_mut().0.iter_mut())
+    }
+
+    /// The same for writing.
+    pub fn write_all(&self, at: u32, data: &[u8]) -> Result<(), Error> {
+        let mut feed = Feed::begin(self, at, (data.len() / 512) as u32)?;
+        while !feed.step(data)? {}
+        Ok(())
+    }
+
     fn address(&self, block: u32) -> u32 {
         if self.blocks { block } else { block * 512 }
+    }
+}
+
+/// Blocks, by the card's CSD, whose last 8 bits the controller leaves out.
+fn size(csd: [u32; 4]) -> u64 {
+    let csd = csd.iter().rev().fold(0u128, |all, part| all << 32 | *part as u128);
+    let bits = |from: u32, count: u32| (csd >> (from - 8)) as u64 & ((1 << count) - 1);
+    match bits(126, 2) {
+        0 => (bits(62, 12) + 1) << (bits(47, 3) + 2 + bits(80, 4)) >> 9,
+        1 => (bits(48, 22) + 1) << 10,
+        2 => (bits(48, 28) + 1) << 10,
+        _ => 0,
     }
 }
 
@@ -251,7 +340,28 @@ fn event(index: u32, bits: u32, us: u64) -> Result<(), Error> {
     Ok(())
 }
 
+/// Waits until the card has all that `begin_many` gave it. False: it hasn't.
+fn finish_many() -> bool {
+    loop {
+        let Some(many) = on_the_way() else { return true };
+        match many.feed.step(&many.data[many.from..]) {
+            Ok(false) => (),
+            done => {
+                *on_the_way() = None;
+                if done.is_err() {
+                    write(INTERRUPT, !0);
+                    let _ = reset_lines();
+                    // Whoever has begun it doesn't know yet.
+                    LOST.store(true, Relaxed);
+                }
+                return done.is_ok();
+            }
+        }
+    }
+}
+
 fn command(index: u32, kind: u32, argument: u32) -> Result<u32, Error> {
+    finish_many();
     if STORING.swap(false, Relaxed) && event(24, TRANSFER_DONE, STORE_US as u64).is_err() {
         // Somebody else wants the card first.
         LOST.store(true, Relaxed);
@@ -307,9 +417,35 @@ impl Device for Card {
         Ok(())
     }
 
+    fn begin_many(&self, data: &Rc<[u8]>, from: usize, count: usize, at: BlockIdx) -> Result<(), Error> {
+        LOST.store(false, Relaxed);
+        let feed = Feed::begin(self, at.0, count as u32)?;
+        *on_the_way() = Some(Many { data: data.clone(), from, feed });
+        Ok(())
+    }
+
+    fn reads(&self) -> usize {
+        RUN
+    }
+
+    fn writes(&self) -> usize {
+        MANY
+    }
+
     fn stored(&self) -> Result<bool, Error> {
         if LOST.swap(false, Relaxed) {
             return Err(Error::Interrupted);
+        }
+        if let Some(many) = on_the_way() {
+            let done = many.feed.step(&many.data[many.from..]);
+            if !matches!(done, Ok(false)) {
+                *on_the_way() = None;
+            }
+            if done.is_err() {
+                write(INTERRUPT, !0);
+                let _ = reset_lines();
+            }
+            return done;
         }
         if !STORING.load(Relaxed) {
             return Ok(true);
@@ -332,6 +468,8 @@ impl Device for Card {
 
 impl Card {
     fn hand_over(&self, block: &Block, at: u32) -> Result<(), Error> {
+        finish_many();
+        count(2, 1);
         write(BLOCK_SIZE_COUNT, 1 << 16 | 512);
         command(24, WRITE, self.address(at))?;
         event(24, CAN_WRITE, 500_000)?;
@@ -342,6 +480,13 @@ impl Card {
     }
 
     fn read_blocks(&self, blocks: &mut [Block], start: BlockIdx) -> Result<(), Error> {
+        let known = ahead();
+        if blocks.len() > 1 && !known.single && !known.runs.iter().any(|r| r.has(start.0)) {
+            if self.read_into(start.0, blocks.len(), blocks.iter_mut().map(|b| &mut b.contents)).is_ok() {
+                return Ok(());
+            }
+            self.refused();
+        }
         for (block, index) in blocks.iter_mut().zip(start.0..) {
             let ahead = ahead();
             let at = match ahead.runs.iter().position(|r| r.has(index)) {
@@ -366,13 +511,10 @@ impl Card {
             ahead.next = (at + 1) % RUNS;
         }
         ahead.runs[at].count = 0;
-        match self.read_into(start, &mut ahead.runs[at].data[..count]) {
+        match self.read_into(start, count, ahead.runs[at].data[..count].iter_mut()) {
             Err(_) if count > 1 => {
-                // There may be no more blocks, or the card can't do it.
-                let _ = command(12, ABORT, 0);
-                let _ = reset_lines();
-                ahead.single = true;
-                self.read_into(start, &mut ahead.runs[at].data[..1])?;
+                self.refused();
+                self.read_into(start, 1, ahead.runs[at].data[..1].iter_mut())?;
                 (ahead.runs[at].start, ahead.runs[at].count) = (start, 1);
             }
             done => {
@@ -383,9 +525,18 @@ impl Card {
         Ok(at)
     }
 
-    fn read_into(&self, start: u32, data: &mut [[u8; 512]]) -> Result<(), Error> {
-        let (index, kind) = if data.len() > 1 { (18, READ_MANY) } else { (17, READ) };
-        write(BLOCK_SIZE_COUNT, (data.len() as u32) << 16 | 512);
+    /// After reading many at once went wrong: there may be no more blocks, or the card can't do it.
+    fn refused(&self) {
+        let _ = command(12, ABORT, 0);
+        let _ = reset_lines();
+        ahead().single = true;
+    }
+
+    fn read_into<'a>(&self, start: u32, count: usize, data: impl Iterator<Item = &'a mut [u8; 512]>) -> Result<(), Error> {
+        let (index, kind) = if count > 1 { (18, READ_MANY) } else { (17, READ) };
+        finish_many();
+        self::count(0, count as u32);
+        write(BLOCK_SIZE_COUNT, (count as u32) << 16 | 512);
         command(index, kind, self.address(start))?;
         for block in data {
             event(index, CAN_READ, 500_000)?;
@@ -397,50 +548,25 @@ impl Card {
     }
 }
 
-/// Writes blocks that follow each other, without waiting for the card: 100 times as fast as one by one. Nobody else may use
-/// the card meanwhile, except for starting it anew.
-pub struct Stream {
-    start: u32,
+/// Blocks that follow each other, handed over to the card as fast as it takes them.
+struct Feed {
     count: u32,
     done: u32,
-    begun: bool,
-    /// Of the card's starts.
-    number: u32,
     /// When the last step was done.
     since: u64,
 }
 
-impl Stream {
-    /// Up to 65535 blocks.
-    pub fn new(start: u32, count: u32) -> Self {
-        Self { start, count, done: 0, begun: false, number: starts(), since: time::micros() }
+impl Feed {
+    fn begin(card: &Card, start: u32, count: u32) -> Result<Self, Error> {
+        finish_many();
+        self::count(2, count);
+        write(BLOCK_SIZE_COUNT, count << 16 | 512);
+        command(25, WRITE_MANY, card.address(start))?;
+        Ok(Self { count, done: 0, since: time::micros() })
     }
 
-    /// Hands the card what it takes now of `data`, which is as long as all blocks. True: everything is stored.
-    pub fn poll(&mut self, data: &[u8]) -> Result<bool, Error> {
-        if self.number != starts() {
-            return Err(Error::Interrupted);
-        }
-        let result = self.step(data);
-        if result.is_err() {
-            write(INTERRUPT, !0);
-            let _ = reset_lines();
-            STREAMING.store(false, Relaxed);
-            STARTED.store(NOT, Relaxed);
-        }
-        result
-    }
-
+    /// Hands the card what it takes now of `data`, which has all blocks. True: everything is stored.
     fn step(&mut self, data: &[u8]) -> Result<bool, Error> {
-        if !self.begun {
-            let card = Card::started()?;
-            // It may have to be started for this.
-            self.number = starts();
-            write(BLOCK_SIZE_COUNT, self.count << 16 | 512);
-            STREAMING.store(true, Relaxed);
-            command(25, WRITE_MANY, card.address(self.start))?;
-            (self.begun, self.since) = (true, time::micros());
-        }
         // A few at once, for a fast card.
         for _ in 0..4 {
             let status = read(INTERRUPT);
@@ -452,7 +578,6 @@ impl Stream {
                     return Ok(false);
                 }
                 write(INTERRUPT, TRANSFER_DONE);
-                STREAMING.store(false, Relaxed);
                 return Ok(true);
             }
             if status & CAN_WRITE == 0 {
@@ -466,5 +591,54 @@ impl Stream {
             self.since = time::micros();
         }
         Ok(false)
+    }
+}
+
+/// Writes blocks that follow each other, without waiting for the card: 100 times as fast as one by one. Nobody else may use
+/// the card meanwhile, except for starting it anew.
+pub struct Stream {
+    start: u32,
+    count: u32,
+    feed: Option<Feed>,
+    /// Of the card's starts.
+    number: u32,
+}
+
+impl Stream {
+    /// Up to 65535 blocks.
+    pub fn new(start: u32, count: u32) -> Self {
+        Self { start, count, feed: None, number: starts() }
+    }
+
+    /// Hands the card what it takes now of `data`, which is as long as all blocks. True: everything is stored.
+    pub fn poll(&mut self, data: &[u8]) -> Result<bool, Error> {
+        if self.number != starts() {
+            return Err(Error::Interrupted);
+        }
+        let result = self.step(data);
+        if !matches!(result, Ok(false)) {
+            STREAMING.store(false, Relaxed);
+        }
+        if result.is_err() {
+            write(INTERRUPT, !0);
+            let _ = reset_lines();
+            STARTED.store(NOT, Relaxed);
+        }
+        result
+    }
+
+    fn step(&mut self, data: &[u8]) -> Result<bool, Error> {
+        let feed = match &mut self.feed {
+            Some(feed) => feed,
+            None => {
+                let card = Card::started()?;
+                // It may have to be started for this.
+                self.number = starts();
+                let feed = Feed::begin(&card, self.start, self.count);
+                STREAMING.store(true, Relaxed);
+                self.feed.insert(feed?)
+            }
+        };
+        feed.step(data)
     }
 }
