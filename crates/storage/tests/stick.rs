@@ -168,7 +168,9 @@ fn nothing_is_written_because_it_was_plugged_in_or_read() {
 }
 
 /// The disk below, by way of the drive.
-fn files_disk(rig: &mut Rig, _: &mut Files<luneo_beam_storage::Part>) -> std::rc::Rc<luneo_beam_storage::Disk> {
+/// Of the files, whose folders know everything then.
+fn files_disk(rig: &mut Rig, files: &mut Files<luneo_beam_storage::Part>) -> std::rc::Rc<luneo_beam_storage::Disk> {
+    rig.wait(|| files.settle()).unwrap();
     rig.line.drive.disks()[0].clone().unwrap()
 }
 
@@ -184,8 +186,8 @@ fn large_files_take_few_commands() {
     rig.stored(&disk).unwrap();
     let wrote = rig.device.seen.split_off(before);
     let (writes, syncs) = (wrote.iter().filter(|c| c.0 == 0x2A).count(), wrote.iter().filter(|c| c.0 == 0x35).count());
-    // 80 pieces: three commands for the contents of each, and the tables and the folder.
-    assert!(writes < 80 * 9 && syncs <= 80 * 4 + 4, "{writes} writes, {syncs} syncs");
+    // The contents in commands of 64 KB, and every 8 MB the tables and the folder.
+    assert!(writes < 20 * 16 + 40 && syncs <= 16, "{writes} writes, {syncs} syncs");
     let mut rig = Rig::of(&image);
     let mut files = Files::new(rig.part().unwrap());
     let before = rig.device.seen.len();
@@ -217,6 +219,18 @@ fn steps() -> Vec<(&'static str, Step)> {
         ("replace", Box::new(|r, f| r.wait(|| f.replace("/moved.bin", "/keep/first file.bin")))),
         ("folder", Box::new(|r, f| r.wait(|| f.make_folder("/a new folder with a long name")))),
         ("on", Box::new({ let a = a.clone(); move |r, f| r.wait(|| f.write("/keep/first file.bin", 3000, &a)) })),
+        // It grows piece by piece, and the folder hears of it at the end.
+        ("grow", Box::new({ let c = c.clone(); move |r, f| [0..700, 700..5000, 5000..5120, 5120..20_000].into_iter().try_for_each(|p| r.wait(|| f.write("/keep/first file.bin", 12_000 + p.start as u64, &c[p.clone()]))) })),
+        // Others are read meanwhile, and whoever changes something has the rest told first.
+        ("grow and read", Box::new({ let c = c.clone(); move |r, f| {
+            let mut some = [0; 700];
+            r.wait(|| f.read("/keep/old.bin", 0, &mut some))?;
+            for (i, p) in c.chunks(1500).enumerate() {
+                r.wait(|| f.write("/keep/first file.bin", 32_000 + i as u64 * 1500, p))?;
+                r.wait(|| f.read("/keep/old.bin", 1000, &mut some))?;
+            }
+            Ok(())
+        } })),
         ("remove", Box::new(|r, f| r.wait(|| f.remove("/keep/first file.bin")))),
         ("folder away", Box::new(|r, f| r.wait(|| f.remove("/a new folder with a long name")))),
     ]
@@ -274,6 +288,9 @@ fn pulled_out(name: &str, fat: u32, per_cluster: u32, no_sync: bool) {
             let mut done = 0;
             for (_, step) in &steps {
                 if step(&mut rig, &mut files).is_err() {
+                    break;
+                }
+                if rig.wait(|| files.settle()).is_err() {
                     break;
                 }
                 let Some(disk) = rig.line.drive.disks()[0].clone() else { break };
@@ -576,4 +593,63 @@ fn a_device_that_talks_nonsense() {
             });
         }
     }
+}
+
+/// A file that grows takes clusters that only the memory knows of: they are nobody else's, they count, and when there are no more nothing is lost.
+#[test]
+fn a_file_grows_until_the_stick_is_full() {
+    let image = Image::new(mkfs("full", 16, 2, 5000, "FULL", "1"));
+    let mut rig = Rig::of(&image);
+    let mut files = Files::new(rig.part().unwrap());
+    let free = rig.wait(|| files.room()).unwrap().free;
+    let data = Random(11).bytes(free as usize + 100_000);
+    rig.write(&mut files, "/other.bin", &data[..3000], 1000).unwrap();
+    let mut at = 0;
+    let why = loop {
+        let piece = &data[at..at + 7000];
+        match rig.wait(|| files.write("/a.bin", at as u64, piece)) {
+            Ok(()) => at += piece.len(),
+            Err(why) => break why,
+        }
+        // In between somebody else is asked for, and changes something.
+        if at % 70_000 == 0 {
+            let (n, piece) = ((at / 70_000) as u64, &data[..100]);
+            rig.wait(|| files.write("/other.bin", 2900 + n * 100, piece)).unwrap();
+        }
+    };
+    assert!(matches!(why, Trouble::Fault(_)) && format!("{why:?}").contains("Full"), "{why:?}");
+    let left = rig.wait(|| files.room()).unwrap().free;
+    assert!(left < 7000 && at as u64 + left + 3 * 1024 + (at as u64 / 700) + 2048 >= free, "{left} of {free} are free, {at} written");
+    let disk = files_disk(&mut rig, &mut files);
+    rig.stored(&disk).unwrap();
+    let mut rig = Rig::of(&image);
+    let mut files = Files::new(rig.part().unwrap());
+    assert!(rig.read(&mut files, "/a.bin", 30_000).unwrap() == data[..at]);
+    assert_eq!(rig.wait(|| files.room()).unwrap().free, left);
+    assert_eq!(fsck("full-fsck", &image.0.borrow()), "");
+}
+
+/// One that takes no long commands gets short ones, and long ones again only after many that went well.
+#[test]
+fn one_long_command_that_goes_wrong() {
+    let image = Image::new(mkfs("long", 32, 8, 70_000, "LONG", "1"));
+    let mut rig = Rig::of(&image);
+    rig.line.drive.set_most(512 << 10);
+    let mut files = Files::new(rig.part().unwrap());
+    let data = Random(12).bytes(20 << 20);
+    rig.device.most = 65536;
+    rig.write(&mut files, "/a.bin", &data[..10 << 20], 512 << 10).unwrap();
+    let disk = files_disk(&mut rig, &mut files);
+    rig.stored(&disk).unwrap();
+    let refused = rig.device.seen.iter().filter(|c| c.1 > 65536).count();
+    assert!((1..=4).contains(&refused), "{refused} commands were too large");
+    rig.device.most = usize::MAX;
+    rig.device.seen.clear();
+    (0..3).for_each(|_| rig.write(&mut files, "/b.bin", &data, 512 << 10).unwrap());
+    let disk = files_disk(&mut rig, &mut files);
+    rig.stored(&disk).unwrap();
+    assert!(rig.device.seen.iter().any(|c| c.1 == 512 << 10));
+    let mut rig = Rig::of(&image);
+    let mut files = Files::new(rig.part().unwrap());
+    assert!(rig.read(&mut files, "/a.bin", 512 << 10).unwrap() == data[..10 << 20] && rig.read(&mut files, "/b.bin", 512 << 10).unwrap() == data);
 }

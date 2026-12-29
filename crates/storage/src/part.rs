@@ -87,8 +87,22 @@ impl Device for Part {
         MANY
     }
 
+    /// Nobody copies them.
     fn writes(&self) -> usize {
-        MANY
+        MANY * 16
+    }
+
+    fn begin_many(&self, data: &Rc<[u8]>, from: usize, count: usize, at: BlockIdx) -> Result<(), Error> {
+        let last = at.0.checked_add(count as u32).and_then(|end| self.place(BlockIdx(end.checked_sub(1)?)));
+        match (self.place(at).filter(|_| self.writable), last) {
+            (Some(place), Some(_)) => self.disk.write_many(place, count as u32, data, from),
+            _ if !self.writable => Err(Error::Protected),
+            _ => Err(Error::Write),
+        }
+    }
+
+    fn is_lazy(&self) -> bool {
+        true
     }
 
     fn barrier(&self) {

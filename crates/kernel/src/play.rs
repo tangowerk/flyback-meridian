@@ -2291,7 +2291,7 @@ impl Asking {
                 let Some(path) = path(file) else { return bad() };
                 // The machine takes its word for it, and so does the journal, which is on the card.
                 if self.done > 0 && self.done == data.len() {
-                    return match core::task::ready!(shelf.settled(&path)) {
+                    return match core::task::ready!(shelf.settled(User::Guest, &path)) {
                         Ok(()) => Poll::Ready(Told::Written),
                         Err(why) => failed(why),
                     };

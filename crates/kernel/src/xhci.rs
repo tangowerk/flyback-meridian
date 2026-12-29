@@ -495,8 +495,8 @@ impl<L: Listener> Xhci<L> {
         let Some(bulk) = self.bulks.iter_mut().find(|b| (b.slot, b.index) == (slot, index)) else {
             return self.listener.moved(slot, index, data, len, End::Failed);
         };
-        // A quarter of the ring is far more than anybody has under way.
-        if len > data.len() * PAGE || bulk.moving.iter().map(|m| m.entries.len()).sum::<usize>() > RING_LEN / 4 {
+        // Half of the ring is far more than anybody has under way.
+        if len > data.len() * PAGE || bulk.moving.iter().map(|m| m.entries.len()).sum::<usize>() > RING_LEN / 2 {
             return self.listener.moved(slot, index, data, len, End::Failed);
         }
         let address = data.as_ptr() as usize;

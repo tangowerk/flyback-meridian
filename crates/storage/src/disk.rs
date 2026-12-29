@@ -1,27 +1,34 @@
 //! What is remembered of a medium: blocks that were read, more of them than somebody asked for, and blocks that are still to be written.
 //!
-//! Writing goes in rounds: `barrier` ends one. The blocks of a round go to the device in any order and put together, then the device is told to
-//! empty its cache, and only then the next round begins. So the medium never has something of a round without all of those before it, whatever the
-//! device does with its cache, and nobody has to wait for that.
+//! Writing goes in rounds: `barrier` ends one. The blocks of a round go to the device in any order and put together, as soon as there are enough
+//! for a long command. When the round is ended and all of it is gone, the device is told to empty its cache, and only then the next round
+//! begins. So the medium never has something of a round without all of those before it, whatever the device does with its cache, and nobody has
+//! to wait for that.
 
-use crate::port::{BLOCK, Buffer, MOST, PAGE, pages};
+use crate::port::{BLOCK, Buffer, PAGE, pages};
 use crate::Error;
-use alloc::{boxed::Box, collections::{BTreeMap, VecDeque}, string::String, vec::Vec};
+use crate::extents::Extents;
+use alloc::{collections::VecDeque, rc::Rc, string::String, vec::Vec};
 use core::cell::RefCell;
 
 type Block = [u8; BLOCK];
 
-/// Blocks of the largest and the smallest command for reading.
-const LARGE: u32 = (MOST / BLOCK) as u32;
+/// Blocks of the smallest command for reading.
 const SMALL: u32 = (PAGE / BLOCK) as u32;
 /// What every device can do.
 const SAFE: u32 = 128;
+/// After a fault of a large command they are small, until so many went well. After every other one it takes four times as many.
+const PROBATION: u32 = 32;
 /// Bytes of blocks that were read. The oldest make room.
-const KEPT: usize = 1 << 20;
+const KEPT: usize = 4 << 20;
 /// Whoever writes more than this waits until some is written.
-const WAITING: usize = 2048;
-/// A round that nobody ended goes when nothing was added for so long.
-const PATIENCE_US: u64 = 3000;
+const WAITING: usize = 4096;
+/// So many blocks may be in the cache of the device: they are kept here until it has stored them, as it may lose them.
+const CACHED: usize = 16 << 10;
+/// What belongs to a round that nobody has ended goes when nothing was added for so long, and is stored after another while. Whoever wants to
+/// know whether it is stored hasn't to wait for that.
+const PATIENCE_US: u64 = 10_000;
+const STORE_US: u64 = 200_000;
 /// How often a round is written anew after the connection was lost.
 const TRIES: u8 = 4;
 
@@ -52,23 +59,27 @@ impl Run {
     }
 }
 
-fn block_of(data: &mut Buffer, i: usize) -> Option<&mut Block> {
-    data.get_mut(i / (PAGE / BLOCK))?.0.as_chunks_mut().0.get_mut(i % (PAGE / BLOCK))
+/// Copies whole blocks into a buffer, from its block `i` on.
+fn fill(to: &mut Buffer, i: usize, bytes: &[u8]) {
+    let (mut page, mut at, mut bytes) = (i / (PAGE / BLOCK), i % (PAGE / BLOCK) * BLOCK, bytes);
+    while let Some(to) = to.get_mut(page).filter(|_| !bytes.is_empty()) {
+        let n = bytes.len().min(PAGE - at);
+        to.0[at..at + n].copy_from_slice(&bytes[..n]);
+        (page, at, bytes) = (page + 1, 0, &bytes[n..]);
+    }
 }
 
 #[derive(Default)]
 struct Round {
-    blocks: BTreeMap<u64, Box<Block>>,
+    /// Still to go to the device.
+    blocks: Extents,
+    /// The device has them, or is just getting them, but may not have stored them yet.
+    cached: Extents,
     ended: bool,
     /// When the last block came.
     since: u64,
-}
-
-/// The round that is being written.
-struct Flying {
-    round: Round,
-    /// Block from which on the rest is still to go; `None`: all are gone, the cache is next.
-    next: Option<u64>,
+    /// Where the next command goes on.
+    next: u64,
     tries: u8,
 }
 
@@ -89,16 +100,26 @@ struct State {
     /// So many blocks at most in one command, for now and at all.
     most: u32,
     limit: u32,
+    /// How many have to go well until the limit is raised, and how many it takes the next time.
+    probation: (u32, u32),
     /// A block that can't be read, until somebody has heard of it.
     bad: Option<u64>,
     reading: Option<(u64, u32)>,
+    /// The first one is being written.
     rounds: VecDeque<Round>,
-    flying: Option<Flying>,
+    /// Blocks in all rounds that are still to go to the device, and those that it has in its cache.
     waiting: usize,
+    cached: usize,
+    /// Somebody waits until everything is stored.
+    hurry: bool,
+    /// Blocks of the last command for writing.
+    writing: u32,
     dead: Option<Error>,
     /// Somebody was told to wait.
     waits: bool,
     now: u64,
+    /// What the device was told to do last (see `Stats::us`), and when.
+    busy: Option<(usize, u64)>,
     /// Buffers to be used again.
     spare: Vec<Buffer>,
     stats: Stats,
@@ -113,11 +134,17 @@ pub struct Stats {
     pub syncs: u32,
     /// Blocks that were lost, as the medium went away before they were stored.
     pub lost: u32,
+    /// How long the device was busy with reading, with writing and with emptying its cache.
+    pub us: [u64; 3],
+    /// How many commands that were.
+    pub each: [u32; 3],
 }
 
 /// One medium. Shared by the drive it is in and by whoever uses its volumes.
 pub struct Disk {
     pub about: About,
+    /// Blocks of the largest command.
+    large: u32,
     state: RefCell<State>,
 }
 
@@ -128,10 +155,7 @@ impl State {
 
     /// The newest of what is still to be written.
     fn unwritten(&self, at: u64) -> Option<&Block> {
-        if self.waiting == 0 {
-            return None;
-        }
-        self.rounds.iter().rev().chain(self.flying.as_ref().map(|f| &f.round)).find_map(|r| r.blocks.get(&at)).map(|b| &**b)
+        self.rounds.iter().rev().find_map(|r| r.blocks.get(at).or_else(|| r.cached.get(at)))
     }
 
     fn buffer(&mut self, bytes: usize) -> Buffer {
@@ -148,10 +172,29 @@ impl State {
         }
     }
 
+    /// A command for so many blocks went wrong.
+    fn shrink(&mut self, count: u32) {
+        if count > SAFE {
+            self.limit = SAFE;
+            let (_, needs) = self.probation;
+            self.probation = (needs, needs.saturating_mul(4));
+        }
+    }
+
+    /// One went well.
+    fn grow(&mut self, large: u32) {
+        if self.limit < large {
+            self.probation.0 = self.probation.0.saturating_sub(1);
+            if self.probation.0 == 0 {
+                self.limit = large;
+            }
+        }
+    }
+
     fn die(&mut self, why: Error) {
         self.dead.get_or_insert(why);
-        self.stats.lost += self.waiting as u32;
-        (self.waiting, self.flying, self.wanted, self.ahead) = (0, None, None, None);
+        self.stats.lost += (self.waiting + self.cached) as u32;
+        (self.waiting, self.cached, self.wanted, self.ahead) = (0, 0, None, None);
         self.rounds.clear();
         self.runs.clear();
         self.spare.clear();
@@ -159,8 +202,9 @@ impl State {
 }
 
 impl Disk {
-    pub fn new(about: About) -> Self {
-        Self { about, state: RefCell::new(State { most: LARGE, limit: LARGE, ..State::default() }) }
+    pub fn new(about: About, most: usize) -> Self {
+        let large = (most / BLOCK) as u32;
+        Self { about, large, state: RefCell::new(State { most: large, limit: large, probation: (0, PROBATION), ..State::default() }) }
     }
 
     /// Whether this block can be read at once. If not it will be, some time after.
@@ -189,7 +233,7 @@ impl Disk {
         run.used = clock;
         // Whoever has read a small piece to its end goes on, and from then on in large ones: one of them is always on its way.
         if run.count > SMALL || at + 1 == run.end() {
-            let (end, count) = (run.end(), (run.count * 4).clamp(SMALL, LARGE));
+            let (end, count) = (run.end(), (run.count * 4).clamp(SMALL, self.large));
             let is_known = s.reading.is_some_and(|(from, _)| from == end) || s.runs.iter().any(|r| r.get(end).is_some());
             if !is_known && end < self.about.blocks && s.bad.is_none() {
                 s.ahead = Some((end, count));
@@ -214,12 +258,17 @@ impl Disk {
 
     /// Takes a block that is to be written.
     pub fn write(&self, at: u64, block: &Block) -> Result<(), Error> {
+        self.write_many(at, 1, &Rc::from(&block[..]), 0)
+    }
+
+    /// Takes blocks that follow each other: `count` of them, from byte `from` of `data` on.
+    pub fn write_many(&self, at: u64, count: u32, data: &Rc<[u8]>, from: usize) -> Result<(), Error> {
         let s = &mut *self.state.borrow_mut();
         s.alive()?;
         if self.about.protected {
             return Err(Error::Protected);
         }
-        if at >= self.about.blocks {
+        if at.checked_add(count as u64).is_none_or(|end| end > self.about.blocks) || data.len() < from + count as usize * BLOCK {
             return Err(Error::Write);
         }
         if s.rounds.back().is_none_or(|r| r.ended) {
@@ -228,9 +277,9 @@ impl Disk {
         let now = s.now;
         if let Some(round) = s.rounds.back_mut() {
             round.since = now;
-            if round.blocks.insert(at, Box::new(*block)).is_none() {
-                s.waiting += 1;
-            }
+            let before = round.blocks.len();
+            round.blocks.put(at, count, data.clone(), from);
+            s.waiting += round.blocks.len() - before;
         }
         Ok(())
     }
@@ -257,8 +306,10 @@ impl Disk {
 
     /// Whether everything is on the medium that was written.
     pub fn is_stored(&self) -> Result<bool, Error> {
-        let s = self.state.borrow();
-        s.alive().map(|()| s.rounds.is_empty() && s.flying.is_none())
+        let s = &mut *self.state.borrow_mut();
+        s.alive()?;
+        s.hurry = s.waiting + s.cached > 0;
+        Ok(!s.hurry)
     }
 
     pub fn why_dead(&self) -> Option<Error> {
@@ -276,6 +327,17 @@ impl Disk {
 
     /// What to do next. After it comes `has_read`, `has_written` or `has_stored`, before anything else is asked for.
     pub(crate) fn next(&self, now: u64) -> Option<Order> {
+        let order = self.choose(now);
+        let s = &mut *self.state.borrow_mut();
+        if let Some((what, since)) = s.busy.take() {
+            s.stats.us[what] += now - since;
+            s.stats.each[what] += 1;
+        }
+        s.busy = order.as_ref().map(|o| (match o { Order::Read { .. } => 0, Order::Write { .. } => 1, Order::Sync => 2 }, now));
+        order
+    }
+
+    fn choose(&self, now: u64) -> Option<Order> {
         let s = &mut *self.state.borrow_mut();
         s.now = now;
         if s.dead.is_some() {
@@ -299,7 +361,7 @@ impl Disk {
     /// Whether nothing is to be done, not even soon.
     pub(crate) fn is_idle(&self) -> bool {
         let s = self.state.borrow();
-        s.wanted.is_none() && s.ahead.is_none() && s.rounds.is_empty() && s.flying.is_none()
+        s.wanted.is_none() && s.ahead.is_none() && s.waiting + s.cached == 0
     }
 
     pub(crate) fn has_read(&self, at: u64, count: u32, data: Buffer, ok: bool) {
@@ -311,9 +373,7 @@ impl Disk {
         s.stats.commands += 1;
         if !ok {
             s.give_back(data);
-            if count > SAFE {
-                s.limit = SAFE;
-            }
+            s.shrink(count);
             if count > 1 {
                 // Whoever wants one of them asks for it again, and then for that one alone.
                 s.most = (count / 8).max(1);
@@ -323,6 +383,7 @@ impl Disk {
             return;
         }
         s.stats.read += count as u64 * BLOCK as u64;
+        s.grow(self.large);
         // Smaller ones for a while after a fault, then larger again.
         s.most = (s.most * 2).min(s.limit);
         s.clock += 1;
@@ -353,15 +414,16 @@ impl Disk {
         s.give_back(data);
         s.stats.commands += 1;
         if !ok {
+            s.shrink(s.writing);
             s.again();
+        } else {
+            s.grow(self.large);
         }
     }
 
     /// The device was reset, or may have been: what of this round was in its cache may be lost.
     pub(crate) fn doubt(&self) {
-        if let Some(flying) = &mut self.state.borrow_mut().flying {
-            flying.next = flying.round.blocks.keys().next().copied();
-        }
+        self.state.borrow_mut().doubt();
     }
 
     pub(crate) fn has_stored(&self, ok: bool) {
@@ -373,14 +435,15 @@ impl Disk {
             return s.again();
         }
         s.stats.syncs += 1;
-        let Some(Flying { round, .. }) = s.flying.take() else { return };
-        s.waiting -= round.blocks.len();
-        s.stats.written += (round.blocks.len() * BLOCK) as u64;
-        for (at, block) in &round.blocks {
-            if let Some(run) = s.runs.iter_mut().find(|r| r.get(*at).is_some())
-                && let Some(old) = block_of(&mut run.data, (*at - run.at) as usize)
-            {
-                *old = **block;
+        let Some(round) = s.rounds.front_mut() else { return };
+        round.tries = 0;
+        let stored = core::mem::take(&mut round.cached);
+        s.cached -= stored.len();
+        s.stats.written += (stored.len() * BLOCK) as u64;
+        for run in &mut s.runs {
+            let (at, end) = (run.at, run.end());
+            for (first, bytes) in stored.between(at, end) {
+                fill(&mut run.data, (first - at) as usize, bytes);
             }
         }
     }
@@ -394,43 +457,62 @@ impl State {
     }
 
     fn write(&mut self, now: u64) -> Option<Order> {
-        if self.flying.is_none() {
-            let first = self.rounds.front()?;
-            // Alone and not ended: more of it may still come.
-            if !first.ended && self.rounds.len() == 1 && first.blocks.len() < WAITING / 2 && now < first.since + PATIENCE_US {
-                return None;
+        let limit = self.limit;
+        loop {
+            let round = self.rounds.front_mut()?;
+            // What isn't ended may still get more.
+            let over = round.ended || self.hurry;
+            let quiet = over || now >= round.since + PATIENCE_US;
+            if let Some((at, count)) = round.blocks.run(round.next, limit) {
+                if count < limit && !quiet && round.blocks.len() < WAITING / 2 {
+                    return None;
+                }
+                let taken = round.blocks.take(at, count);
+                round.next = at + count as u64;
+                let n = (count as usize * BLOCK).div_ceil(PAGE);
+                let mut data = match self.spare.iter().position(|b| b.len() == n) {
+                    Some(i) => self.spare.swap_remove(i),
+                    None => pages(count as usize * BLOCK),
+                };
+                for (first, bytes) in taken.between(at, at + count as u64) {
+                    fill(&mut data, (first - at) as usize, bytes);
+                }
+                round.cached.cover(taken);
+                self.waiting -= count as usize;
+                self.cached += count as usize;
+                self.writing = count;
+                return Some(Order::Write { at, count, data });
             }
-            let round = self.rounds.pop_front()?;
-            let next = round.blocks.keys().next().copied();
-            self.flying = Some(Flying { round, next, tries: 0 });
-        }
-        let flying = self.flying.as_mut()?;
-        let Some(at) = flying.next else { return Some(Order::Sync) };
-        let most = self.limit as usize;
-        let run = || flying.round.blocks.range(at..).zip(at..).take_while(|((a, _), b)| *a == b).take(most).map(|((_, block), _)| block);
-        let count = run().count();
-        let n = (count * BLOCK).div_ceil(PAGE);
-        let mut data = match self.spare.iter().position(|b| b.len() == n) {
-            Some(i) => self.spare.swap_remove(i),
-            None => pages(count * BLOCK),
-        };
-        for (i, block) in run().enumerate() {
-            if let Some(to) = block_of(&mut data, i) {
-                *to = **block;
+            if !round.cached.is_empty() {
+                // A round may take several of these, but the next one begins only after its last.
+                return (over || now >= round.since + STORE_US || round.cached.len() >= CACHED).then_some(Order::Sync);
             }
+            // Nothing is left of it. If it isn't ended, whoever writes next begins a new one.
+            self.rounds.pop_front();
+            self.hurry &= !self.rounds.is_empty();
         }
-        flying.next = flying.round.blocks.range(at + count as u64..).next().map(|(at, _)| *at);
-        Some(Order::Write { at, count: count as u32, data })
     }
 
-    /// What the device had of this round may be lost: all of it again.
+    /// What the device had in its cache may be lost: all of it again.
     fn again(&mut self) {
-        let Some(flying) = &mut self.flying else { return };
-        flying.tries += 1;
-        self.limit = SAFE;
-        flying.next = flying.round.blocks.keys().next().copied();
-        if flying.tries >= TRIES {
+        let Some(round) = self.rounds.front_mut() else { return };
+        round.tries += 1;
+        let tries = round.tries;
+        self.doubt();
+        if tries >= TRIES {
             self.die(Error::Write);
         }
+    }
+
+    fn doubt(&mut self) {
+        let Some(round) = self.rounds.front_mut() else { return };
+        let before = round.blocks.len();
+        // Some may have been written anew meanwhile.
+        let mut all = core::mem::take(&mut round.cached);
+        all.cover(core::mem::take(&mut round.blocks));
+        round.blocks = all;
+        round.next = 0;
+        self.waiting += round.blocks.len() - before;
+        self.cached = 0;
     }
 }

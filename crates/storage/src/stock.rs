@@ -15,6 +15,9 @@ const MUCH: u64 = 2 << 20;
 const PAUSE_US: u64 = 200_000;
 /// So long after the last change of a volume it is noted there how much is free.
 const CALM_US: u64 = 3_000_000;
+/// So long after its last piece the folder is told of a file that has grown, and so often while it grows.
+const REST_US: u64 = 300_000;
+const BEHIND_US: u64 = 1_000_000;
 /// All sockets of a Pi 4 together deliver so much.
 pub const MILLIAMPERES: u32 = 1200;
 
@@ -36,6 +39,8 @@ pub struct Mount<D: Device> {
     leaves: bool,
     /// Since when nobody has written there.
     calm: Option<u64>,
+    /// A file has more than its folder knows: since when, when it has grown last, and how long it was then.
+    behind: Option<(u64, u64, u32)>,
     /// While much is read or written: since when, when the last of it came, what had been read and written before, and then.
     work: Option<(u64, u64, Stats)>,
     seen: Stats,
@@ -162,6 +167,24 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
     pub fn poll(&self, now: u64) {
         self.measure(now);
         for m in self.mounts.borrow_mut().iter_mut() {
+            if m.leaves || !(m.files.is_behind() || m.files.is_settling()) {
+                m.behind = None;
+            } else {
+                let size = m.files.behind().unwrap_or(0);
+                let (since, grew, was) = m.behind.get_or_insert((now, now, size));
+                if *was != size || m.files.is_busy() {
+                    // Shorter than before: the folder knew all of it in between.
+                    *since = if size < *was { now } else { *since };
+                    (*grew, *was) = (now, size);
+                }
+                // An answer that nobody fetches for so long isn't waited for: whoever comes back for it asks again.
+                if m.files.is_settling() || now > *grew + if m.files.is_in_use() { CALM_US } else { REST_US } {
+                    let _ = m.files.settle();
+                } else if now > *since + BEHIND_US {
+                    *since = now;
+                    m.files.hurry();
+                }
+            }
             // How much is free is noted when nobody writes any more. Not in place of an answer that somebody still wants.
             if !m.files.is_untidy() || m.leaves {
                 m.calm = None;
@@ -200,8 +223,10 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
             } else if let Some((since, last, first)) = m.work.take_if(|(_, last, _)| now > *last + PAUSE_US) {
                 let (read, written, ms) = (stats.read - first.read, stats.written - first.written, ((last - since) / 1000).max(1));
                 if read + written >= MUCH {
+                    let each = [0, 1].map(|i| stats.each[i] - first.each[i]);
+                    let took = [0, 1, 2].map(|i| (stats.us[i] - first.us[i]) / 1000);
                     let (commands, syncs) = (stats.commands - first.commands, stats.syncs - first.syncs);
-                    lines.push(format!("/usb/{}: read {} KB and wrote {} KB in {ms} ms, {} KB/s, {commands} commands, stored {syncs} times", m.name, read >> 10, written >> 10, (read + written) * 1000 / 1024 / ms));
+                    lines.push(format!("/usb/{}: read {} KB and wrote {} KB in {ms} ms, {} KB/s, {commands} commands, stored {syncs} times; {} ms for {} reads, {} for {} writes, {} storing", m.name, read >> 10, written >> 10, (read + written) * 1000 / 1024 / ms, took[0], each[0], took[1], each[1], took[2]));
                 }
             }
         }
@@ -230,7 +255,7 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
                         None => format!("/usb/{name} is there"),
                     });
                     let mount = self.next_mount.replace(self.next_mount.get().wrapping_add(1).max(1));
-                    self.mounts.borrow_mut().push(Mount { name, number, identity: identity.hash(), mount, files: Files::new(D::from(part)), disk: disk.clone(), kind: v.kind, blocks: v.blocks, locked: v.locked, leaves: false, calm: None, work: None, seen: Stats::default() });
+                    self.mounts.borrow_mut().push(Mount { name, number, identity: identity.hash(), mount, files: Files::new(D::from(part)), disk: disk.clone(), kind: v.kind, blocks: v.blocks, locked: v.locked, leaves: false, calm: None, behind: None, work: None, seen: Stats::default() });
                 }
                 Err(why) => {
                     self.say(format!("{}, {} MB: {why}", disk.about.name, info.bytes / 1_000_000));
@@ -254,16 +279,16 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
         self.mounts.borrow_mut().retain_mut(|m| {
             let is_gone = m.disk.why_dead();
             if let Some(why) = is_gone {
-                gone.push((m.name.clone(), m.number, m.leaves, why, m.disk.clone()));
+                gone.push((m.name.clone(), m.number, m.leaves, why, m.disk.clone(), m.files.is_behind()));
             }
             is_gone.is_none()
         });
-        for (name, number, leaves, why, disk) in gone {
+        for (name, number, leaves, why, disk, behind) in gone {
             self.names.borrow_mut().take_back(number);
             let s = disk.stats();
             self.say(format!("/usb/{name} is gone: {why}; read {} KB, written {} KB, {} commands, stored {} times", s.read >> 10, s.written >> 10, s.commands, s.syncs));
-            if s.lost > 0 {
-                self.say(format!("{} KB were not stored yet", s.lost.div_ceil(2)));
+            if s.lost > 0 || behind {
+                self.say(format!("{} KB were not stored yet{}", s.lost.div_ceil(2), if behind { ", and a file had more than its folder knew" } else { "" }));
                 self.notice(format!("/usb/{name}: pulled out too early, the last changes are lost. Next time: eject {name}"));
             } else if !leaves {
                 self.notice(match why {
@@ -300,7 +325,7 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
 
     /// Whether nothing is being written anywhere: a restart should wait for that.
     pub fn is_quiet(&self) -> bool {
-        self.mounts.borrow().iter().all(|m| !m.files.is_changing() && m.disk.is_stored().unwrap_or(true))
+        self.mounts.borrow().iter().all(|m| !m.files.is_changing() && !m.files.is_behind() && m.disk.is_stored().unwrap_or(true))
     }
 
     /// Ends the use of a volume and of all others on the same medium: ask again until there is an answer, the names of all that can be

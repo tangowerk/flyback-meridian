@@ -105,6 +105,13 @@ impl Device for Medium {
         }
     }
 
+    fn is_lazy(&self) -> bool {
+        match self {
+            Medium::Card(m) => m.is_lazy(),
+            Medium::Stick(m) => m.is_lazy(),
+        }
+    }
+
     fn barrier(&self) {
         match self {
             Medium::Card(m) => m.barrier(),

@@ -13,6 +13,7 @@ extern crate alloc;
 
 mod disk;
 mod drive;
+mod extents;
 mod fat;
 mod line;
 mod look;
@@ -30,7 +31,7 @@ pub use look::{Look, Volume, What};
 pub use names::{Identity, Names};
 pub use part::Part;
 pub use stock::{Info, MILLIAMPERES, Mount, Plugged, Stock};
-pub use port::{Answer, BLOCK, Broken, Buffer, Data, Job, MOST, Outcome, PAGE, Page, STATUS, Stage, Why, Way, pages};
+pub use port::{Answer, BLOCK, Broken, Buffer, Data, Job, MOST, MOST_FAST, Outcome, PAGE, Page, STATUS, Stage, Why, Way, pages};
 
 use alloc::string::String;
 use core::fmt;

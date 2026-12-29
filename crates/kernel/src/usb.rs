@@ -11,7 +11,7 @@ use crate::xhci::{BUFFER, Endpoint, Error, FULL, HIGH, Listener, PIPES, Place, R
 use crate::{osd::Keys, pcie, println, sticks::Sticks, time};
 use alloc::string::String;
 use core::fmt;
-use luneo_beam_storage::{Buffer, End, Line, Plugged, Service, Way};
+use luneo_beam_storage::{Buffer, End, Line, MOST_FAST, Plugged, Service, Way};
 use luneo_beam_usb::{Decoder, Interface, Kind, Message, Path, Protocol, Reader, STORAGE, bulk, has_interface, interfaces, is_boot_keyboard, milliamperes};
 
 const DEVICE: u8 = 1;
@@ -760,7 +760,11 @@ impl Tree<'_> {
             device.name = self.name(slot, about[14], about[15]).await?;
             println!("usb: slot {}: storage {:?} at {speed}, up to {power} mA, serial number {}", slot.id, device.name, if about[16] > 0 { "yes" } else { "no" });
             let (input, output) = (storage.input.number as usize * 2 + 1, storage.output.number as usize * 2);
-            device.stick = Some(Stick { slot: *slot, interface: storage.number, input, output, line: Line::default() });
+            let line = Line::default();
+            if slot.speed >= SUPER {
+                line.drive.set_most(MOST_FAST);
+            }
+            device.stick = Some(Stick { slot: *slot, interface: storage.number, input, output, line });
         }
         self.usb.listener.sticks.plug(Plugged { slot: slot.id, name: device.name.clone(), storage: storage.is_some(), speed, milliamperes: power });
         // First known, then heard. From now on it also gets its messages.

@@ -68,6 +68,8 @@ pub struct Scsi {
     tag: u32,
     /// Resets in a row that didn't help.
     resets: u32,
+    /// What was wrong with the last command that was lost: where it broke, or its status.
+    pub lost: Option<core::result::Result<([u8; STATUS], usize), Broken>>,
 }
 
 /// The device's status byte, or that everything had to be reset.
@@ -90,7 +92,7 @@ fn block(lun: u8, tag: u32, command: &[u8], data: &Data) -> [u8; 31] {
 
 impl Scsi {
     pub fn new(port: Rc<Port>) -> Self {
-        Self { port, tag: 0, resets: 0 }
+        Self { port, tag: 0, resets: 0, lost: None }
     }
 
     async fn reset(&mut self) -> Fault {
@@ -137,6 +139,7 @@ impl Scsi {
             let got = if matches!(command[0], 0x28 | 0x2A | 0x88 | 0x8A) { got.min(done) } else { got };
             return Ok(Ended { data, got, good: b[12] == 0 });
         }
+        self.lost = Some(status);
         // Whatever it is, both sides no longer agree where they are.
         Err((self.reset().await, data))
     }

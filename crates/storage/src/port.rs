@@ -10,6 +10,8 @@ pub const PAGE: usize = 4096;
 pub const STATUS: usize = 13;
 /// Bytes in one command: what Linux asks of devices with USB 2, too. Some can't do more.
 pub const MOST: usize = 240 * BLOCK;
+/// The same at 5 Gbit/s, where Linux asks for twice as much.
+pub const MOST_FAST: usize = 1024 * BLOCK;
 
 /// The controller writes here past the caches, so whole lines of them must belong to it.
 #[derive(Clone)]

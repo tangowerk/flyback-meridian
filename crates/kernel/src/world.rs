@@ -595,7 +595,7 @@ impl World for Turn<'_> {
     }
 
     fn settle(&mut self, path: &str) -> Answer<()> {
-        self.shelf.settled(path)
+        self.shelf.settled(self.user, path)
     }
 
     fn volumes(&self) -> Vec<Volume> {

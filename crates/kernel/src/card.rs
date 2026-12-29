@@ -849,8 +849,10 @@ impl Shelf {
     }
 
     /// Whether everything that was written there is stored for good. On the card it is when it is written.
-    pub fn settled(&self, path: &str) -> Answer<()> {
+    pub fn settled(&mut self, user: User, path: &str) -> Answer<()> {
         let Some((name, _)) = sticks::split(path).filter(|(name, _)| !name.is_empty()) else { return Poll::Ready(Ok(())) };
+        // The folder knows of all of it.
+        ready!(self.at(user, path, |t, _| t.settle()))?;
         match self.sticks.is_stored(name) {
             Ok(true) => Poll::Ready(Ok(())),
             Ok(false) => Poll::Pending,
