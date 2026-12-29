@@ -80,7 +80,7 @@ fn pictures_fit_the_receiver() {
     }
 }
 
-/// The list of modes and the settings know them before a game was ever started.
+/// The list of modes and the settings know them before a game was ever started. An app may take one of the modes that are there anyway.
 #[test]
 fn its_picture_is_in_the_list_of_systems() {
     for (name, e) in running() {

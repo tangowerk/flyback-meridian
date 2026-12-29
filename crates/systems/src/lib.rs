@@ -211,6 +211,19 @@ systems! {
         state_kb: 24,
         pictures: &[],
     };
+    Player: About {
+        name: "PLAYER",
+        title: "Music player",
+        folder: "player",
+        app: true,
+        alone: false,
+        options: &[],
+        endings: &[Ending { name: "XM", disk: false }, Ending { name: "MOD", disk: false }],
+        roms: &[],
+        state_kb: 32,
+        // It has one of the modes that are in the list anyway.
+        pictures: &[],
+    };
     #[cfg(feature = "probe")]
     Probe: About { name: "PROBE", title: "Probe", folder: "probe", app: false, alone: false, options: &[
             Choice { name: "tone", values: &["low", "high"], standard: 0 },

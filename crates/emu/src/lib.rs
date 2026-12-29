@@ -39,6 +39,7 @@ mod c64;
 mod crew;
 mod input;
 mod inside;
+mod player;
 #[cfg(feature = "probe")]
 mod probe;
 mod ringlet;
@@ -238,6 +239,7 @@ fn core(system: System) -> Core {
         System::C64 => Core { load: |game, roms, changes| Ok(Box::new(c64::C64::load(game, roms, changes)?)), changes_in: c64::changes_in, blank: c64::blank_disk },
         System::Amiga => Core { load: |game, roms, changes| Ok(Box::new(amiga::Amiga::load(game, roms, changes)?)), changes_in: amiga::changes_in, blank: |name| Some(luneo_beam_a500::blank_disk(name)) },
         System::Ringlet => Core { load: |_, _, changes| Ok(Box::new(ringlet::Ringlet::load(changes)?)), changes_in: ringlet::changes_in, blank: |_| None },
+        System::Player => Core { load: |game, _, _| Ok(Box::new(player::Player::load(game)?)), changes_in: |_| None, blank: |_| None },
         #[cfg(feature = "probe")]
         System::Probe => Core { load: |game, _, _| Ok(Box::new(probe::Probe::load(game)?)), changes_in: |_| None, blank: |_| None },
     }

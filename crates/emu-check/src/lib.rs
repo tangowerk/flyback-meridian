@@ -8,6 +8,7 @@
 extern crate alloc;
 
 pub mod amiga;
+pub mod songs;
 
 use alloc::{boxed::Box, vec, vec::Vec};
 
@@ -89,6 +90,7 @@ pub fn samples(system: System) -> Vec<(&'static str, Vec<u8>)> {
         },
         // Without a file.
         System::Ringlet => vec![("", Vec::new())],
+        System::Player => songs::all(),
         System::Probe => vec![("one.prb", b"PRB1\x40\x80\xc0\0".to_vec()), ("other.prb", b"PRB1\x20\x10\x80\0".to_vec())],
     }
 }

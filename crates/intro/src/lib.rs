@@ -3,14 +3,15 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
+extern crate alloc;
+
 mod module;
 mod scene;
-mod spectrum;
 mod tune;
 
+pub use luneo_beam_tune::{BARS, Bar, Spectrum};
 pub use module::Module;
 pub use scene::{Scene, Sound};
-pub use spectrum::{BARS, Bar, Spectrum};
 pub use tune::{Tune, VOICES};
 
 /// Every major version has a name, all of them from the Hitchhiker's Guide to the Galaxy.
@@ -34,7 +35,7 @@ mod song {
 
     static SONG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/song.xm"));
 
-    pub struct Music(Module<{ SONG.len() }>);
+    pub struct Music(Module);
 
     impl Music {
         #[allow(clippy::new_without_default)]
@@ -57,23 +58,7 @@ mod song {
     }
 }
 
-/// 127 * sine, 256 steps per turn (Bhaskara's approximation).
-const fn sine_table() -> [i8; 256] {
-    let mut table = [0; 256];
-    let mut i = 0;
-    while i < 128 {
-        let p = i * (128 - i);
-        let value = (127 * 16 * p / (5 * 128 * 128 - 4 * p)) as i8;
-        table[i as usize] = value;
-        table[i as usize + 128] = -value;
-        i += 1;
-    }
-    table
-}
-
-static SINE: [i8; 256] = sine_table();
-
 /// `amplitude` * sine of `angle`/256 turns.
 fn sine(angle: u32, amplitude: i32) -> i32 {
-    SINE[(angle & 255) as usize] as i32 * amplitude / 127
+    luneo_beam_tune::SINE[(angle & 255) as usize] as i32 * amplitude / 127
 }

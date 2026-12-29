@@ -507,6 +507,8 @@ dependencies = [
  "luneo-beam-home",
  "luneo-beam-ringlet",
  "luneo-beam-systems",
+ "luneo-beam-term",
+ "luneo-beam-tune",
  "lz4_flex 0.14.2",
 ]
 
@@ -520,6 +522,7 @@ dependencies = [
  "luneo-beam-home",
  "luneo-beam-proto",
  "luneo-beam-systems",
+ "luneo-beam-tune",
 ]
 
 [[package]]
@@ -549,6 +552,9 @@ version = "0.1.0"
 [[package]]
 name = "luneo-beam-intro"
 version = "0.1.0"
+dependencies = [
+ "luneo-beam-tune",
+]
 
 [[package]]
 name = "luneo-beam-mcp"
@@ -643,6 +649,10 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-tty"
+version = "0.1.0"
+
+[[package]]
+name = "luneo-beam-tune"
 version = "0.1.0"
 
 [[package]]
