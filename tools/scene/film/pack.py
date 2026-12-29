@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Puts the textures of the film into one file, as they have to lie in the Pi's memory: tools/scene/film/pack.py OUT NAME=FILE...
+
+NAME as in textures.h, or `heights` (land.raw) or `ship` (corners, indices, corners * 24 bytes, indices * 4). Mesa lays them out, for the chip that tools/shaders/shim.c pretends to be. The file, little endian: "LBFILM01", count, 0; for each texture 48 bytes: its number in
+textures.h (heights 100, ship 101), where its bytes begin in the file (a multiple of 4096), how many, how far into them its largest level is, the state for the chip (24 bytes) without its address,
+8 of nothing; then the bytes. Heights: i16, 1/8 m. The ship: a count of parts, for each part corners and indices, then for each its corners and its 16 bit indices, both
+filled up to a multiple of 64. crates/scene/src/film/data.rs reads it and believes none of it.
+"""
+import array
+import os
+import pathlib
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+import make as old  # noqa: E402
+
+PAGE = 4096
+NAMES = re.findall(r'\{"(\w+)"', (HERE / "textures.h").read_text())
+
+
+def pack(tmp, name, file):
+    with tempfile.TemporaryDirectory(dir=tmp) as out:
+        env = os.environ | {"RECORD": out, "FRESH": "1", "LD_PRELOAD": str(tmp / "shim.so"), "MESA_LOADER_DRIVER_OVERRIDE": "v3d", "MESA_SHADER_CACHE_DISABLE": "true"}
+        run = subprocess.run([tmp / "pack", name, file], env=env, capture_output=True, text=True)
+        if run.returncode:
+            sys.exit(f"{name}: {run.stderr}")
+        jobs = [p.read_bytes() for p in sorted(pathlib.Path(out).iterdir())]
+    width, height = map(int, run.stdout.split())
+    # Smaller levels that Mesa draws are jobs of their own, which nobody has run here.
+    if len(jobs) != 1:
+        sys.exit(f"{name}: {len(jobs)} jobs: give it all levels")
+    data, buffers = jobs[0], {}
+    count, at = struct.unpack_from("<I", data, 40)[0], 44
+    for _ in range(count):
+        address, size, used = struct.unpack_from("<3I", data, at)
+        buffers[address] = (data[at + 12:at + 12 + used], size)
+        at += 12 + used
+    found = set()
+    # The state is where a uniform points to: it has the texture's size, and the address of a buffer.
+    for content, _ in buffers.values():
+        for i in range(0, len(content) - 3, 4):
+            where = struct.unpack_from("<I", content, i)[0] & ~15
+            start = max((a for a in buffers if a <= where), default=None)
+            if start is None or where + 24 > start + len(buffers[start][0]):
+                continue
+            state = buffers[start][0][where - start:where - start + 24]
+            bits = int.from_bytes(state, "little")
+            base = bits & 0xFFFFFFC0
+            inside = max((a for a in buffers if a <= base), default=None)
+            if (bits >> 58 & 0x3FFF, bits >> 72 & 0x3FFF) == (width, height) and inside is not None and base < inside + buffers[inside][1]:
+                found.add((state, inside, base))
+    assert len(found) == 1, f"{name}: {len(found)} states"
+    state, start, base = found.pop()
+    content, size = buffers[start]
+    state = (int.from_bytes(state, "little") & ~0xFFFFFFC0).to_bytes(24, "little")
+    return state, base - start, content + bytes(size - len(content))
+
+
+def heights(file):
+    values = array.array("f", pathlib.Path(file).read_bytes())
+    assert len(values) == 2048 * 2048
+    return array.array("h", (max(-32768, min(32767, round(v * 8))) for v in values)).tobytes()
+
+
+def ship(file):
+    """In parts of at most 65,535 corners, because indices of 16 bits are what the chip reads fastest."""
+    data = pathlib.Path(file).read_bytes()
+    corners, count = struct.unpack_from("<2I", data)
+    indices = struct.unpack_from(f"<{count}I", data, 8 + corners * 24)
+    parts, known, own, used = [], {}, [], []
+    for i in range(0, count, 3):
+        three = indices[i:i + 3]
+        if len(known) + 3 > 65535:
+            parts.append((own, used))
+            known, own, used = {}, [], []
+        for c in three:
+            if c not in known:
+                known[c] = len(own)
+                own.append(c)
+            used.append(known[c])
+    parts.append((own, used))
+    fill = lambda b: b + bytes(-len(b) % 64)
+    out = fill(struct.pack("<I", len(parts)) + b"".join(struct.pack("<2I", len(o), len(u)) for o, u in parts))
+    for own, used in parts:
+        out += fill(b"".join(data[8 + c * 24:32 + c * 24] for c in own)) + fill(struct.pack(f"<{len(used)}H", *used))
+    return out
+
+
+OTHERS = {"heights": (100, heights), "ship": (101, ship)}
+
+
+def main():
+    out, *pairs = sys.argv[1:]
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = pathlib.Path(tmp)
+        flags = subprocess.run(["pkg-config", "--cflags", "--libs", "libdrm", "gbm", "egl", "glesv2"], check=True, capture_output=True, text=True).stdout.split()
+        subprocess.run(["cc", "-O1", "-w", "-shared", "-fPIC", HERE.parents[1] / "shaders/shim.c", "-o", tmp / "shim.so", *flags, "-ldl"], check=True)
+        subprocess.run(["cc", "-O1", HERE / "pack.c", "-o", tmp / "pack", *flags], check=True)
+        heads, body = b"", b""
+        first = (16 + 48 * len(pairs) + PAGE - 1) // PAGE * PAGE
+        for pair in pairs:
+            name, file = pair.split("=", 1)
+            if name in OTHERS:
+                number, make = OTHERS[name]
+                state, level, content = bytes(24), 0, make(file)
+            else:
+                number = NAMES.index(name)
+                state, level, content = pack(tmp, name, file)
+            heads += struct.pack("<4I", number, first + len(body), len(content), level) + state + bytes(8)
+            body += content + bytes(-len(content) % PAGE)
+            print(f"{name}: {len(content) >> 10} KB", flush=True)
+    head = b"LBFILM01" + struct.pack("<2I", len(pairs), 0) + heads
+    pathlib.Path(out).write_bytes(head + bytes(first - len(head)) + body)
+    print(f"{out}: {(first + len(body)) / 1e6:.1f} MB")
+
+
+if __name__ == "__main__":
+    main()
