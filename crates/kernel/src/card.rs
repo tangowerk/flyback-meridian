@@ -286,6 +286,11 @@ pub fn receive(trial: bool) -> bool {
     with_card(|root| Ok(config::receive(Config::read(root, if trial { TRIAL } else { CONFIG })?.text()))).unwrap_or(false)
 }
 
+/// The name in the network that config.txt gives, if it does.
+pub fn name(trial: bool) -> Option<String> {
+    with_card(|root| Ok(config::name(Config::read(root, if trial { TRIAL } else { CONFIG })?.text()).map(String::from))).ok().flatten()
+}
+
 /// The build that always starts.
 pub fn build() -> Result<u64, Error> {
     with_card(|root| Ok(config::build(Config::read(root, CONFIG)?.text())))
@@ -370,6 +375,8 @@ pub struct Shelf {
     longest: u64,
     /// States on their way to the card, the first one first.
     saves: VecDeque<Save>,
+    /// The last state that couldn't be written, and why.
+    lost: Option<(String, Fault)>,
     /// Where files are for which there is room, as of which start of the card.
     rooms: Vec<(String, u32, Room)>,
     tree: Option<Tree>,
@@ -398,6 +405,8 @@ pub struct Shelf {
     tickets: (u32, u32),
     /// Where games, states and the like are.
     home: Home,
+    /// Of this kernel: one that came over the network has a clock that runs since the one before.
+    start: u64,
     /// Numbers of hard disks that were copied there.
     moved: Moved,
     /// Mounts whose mark was read, and what is read of the next one.
@@ -577,9 +586,9 @@ impl Shelf {
             sticks, nets: Nets::default(), stick_users: Vec::new(), lists: Lists::default(),
             // SAFETY: the caller calls once.
             library: unsafe { LIBRARY.get() },
-            files: None, wanted: Cell::new(false), began: 0, longest: 0, saves: VecDeque::new(), rooms: Vec::new(),
+            files: None, wanted: Cell::new(false), began: 0, longest: 0, saves: VecDeque::new(), lost: None, rooms: Vec::new(),
             tree: None, place: Default::default(), tree_of: 0, spent: 0, most: 0, careful: false, user: (User::Shell, 0), faults: 0, changed: None, old: false, states: 0, reserves: false, counts: false, tickets: (0, 0),
-            home: Home::Unknown, moved: Moved::default(), looked: Vec::new(), look: None, long: Vec::new(), making: None, folders: 0,
+            home: Home::Unknown, start: time::micros(), moved: Moved::default(), looked: Vec::new(), look: None, long: Vec::new(), making: None, folders: 0,
         }
     }
 
@@ -596,8 +605,17 @@ impl Shelf {
     pub fn save(&mut self, folder: &'static str, name: String, data: Arc<Vec<u8>>, room: usize, asked: Option<u8>) {
         // Only the newest counts, unless the older one has begun.
         self.saves.retain(|s| s.name != name || s.at > 0 || s.stream.is_some() || s.part.is_some());
+        self.lost.take_if(|l| l.0 == name);
         let room = room.max(data.len() / BLOCK);
         self.saves.push_back(Save { folder, name, data, at: 0, stream: None, tries: 0, began: time::micros(), asked, part: None, room, step: Step::Write });
+    }
+
+    /// What became of the last state with this name.
+    pub fn is_saved(&self, name: &str) -> Answer<()> {
+        if self.saves.iter().any(|s| s.name == name) {
+            return Poll::Pending;
+        }
+        Poll::Ready(self.lost.as_ref().filter(|l| l.0 == name).map_or(Ok(()), |l| Err(l.1.clone())))
     }
 
     /// Writes whole blocks into a file beside the states, from block `first` on. What it returns is for `is_written`.
@@ -794,8 +812,10 @@ impl Shelf {
             }
             Err(e) => {
                 println!("{} not written: {e:?}", save.name);
-                if let Some(part) = save.part {
-                    self.tickets.1 = part.ticket;
+                match (&e, save.part) {
+                    (_, Some(part)) => self.tickets.1 = part.ticket,
+                    (Error::Fault(why), None) => self.lost = Some((save.name.clone(), why.clone())),
+                    (_, None) => self.lost = Some((save.name.clone(), Fault::Other("the card can't be written".into()))),
                 }
                 Err(e)
             }

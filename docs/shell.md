@@ -3,7 +3,7 @@
 What the device shows after the start is a line to type into, as on a home computer of old. This page is for whoever sees it for the first time.
 On the device `help` has all commands on one page, `help files` a line for each command of a group, `help cp` how one is used.
 
-Nobody has to type: with a remote or a controller the menu key leads to *Games* and *Apps*, and what the shell answers can be walked through with the arrows and OK.
+Nobody has to type: the menu bar at the top has *Games* and *Apps*, also for a remote or a controller (menu key, arrows, OK), and what the shell answers can be walked through with the arrows and OK.
 
 ## First steps
 
@@ -16,7 +16,8 @@ run gal             # start the only game whose name begins like that
 - **Tab** finishes a word: names of files, commands, settings, values. Several fit? Tab again goes through them. The grey rest behind the cursor is a guess, the right arrow takes it.
 - **Up** brings back lines from before. **Tab on an empty line**, or Shift+Up, goes up into the answers; Escape comes back.
 - **Ctrl+C** stops whatever takes too long.
-- Large and small letters are the same to it. A name with spaces needs quotes: `run "Giana Sisters"`. Tab puts them there.
+- **Long output** runs through without a question. Page up or the mouse's wheel goes back in it: the last 2000 lines of a command are kept, and 6000 of all together. `| head`, `| tail` and `| grep` pick from more.
+- Large and small letters are the same to it in names of files and commands. A name with spaces needs quotes: `run "Giana Sisters"`. Tab puts them there.
 - `columns 40` makes the letters large enough for the sofa, `columns 80` small again, `columns` says how many there are (the same as the setting `letters`, 2 and 1). Pictures that are only 256 or 320 wide always have 40.
 - `keyboard 2` is for a US keyboard. `volume` alone shows a slider. `set` lists all settings. `set drive-sound off`, `soft`, `normal` or `loud`: how loud disk drives are in all games.
 - `zone cet` or `zone uk` sets the clock to where you live, summer time included.
@@ -28,11 +29,14 @@ Any USB mouse will do. What lights up under the pointer does something.
 | mouse | without one | |
 |---|---|---|
 | left button | Enter, OK | on with a game, open a folder or a text, press a button; in the line it puts the cursor there |
-| right button | F2, or OK held for half a second | what else can be done with this thing, as a row below it: for a game *States*, *Reset*, *End*; for a file *Run* or *Open*, *Take name*, *Delete*. Again, or Escape: away with the row |
+| right button | OK held for half a second, or F2 | opens the menu bar with what can be done with this thing: for a game *States*, *Reset*, *End*; for a file *Run* or *Open*, *Take name*, *Delete*. Again, or Escape: it closes |
+| left button on the bar | F2 or the menu key, then the arrows | the menus: a second click chooses, or hold the button and let go on what you want |
 | middle button | F2, *Take name* | puts the name into the line, with quotes if it needs them |
 | wheel | Page up and down | back through the answers |
 
-Nothing is deleted or reset without a question. In a call (`ssh`, `telnet`) the mouse belongs to the program at the other end if that wants one. In the menu a click chooses a
+`vi`, `ssh` and `telnet` have the whole screen. There the bar comes with the menu key (F12), or when the pointer is pushed on at the upper edge.
+
+Nothing is deleted or reset without a question. In a call (`ssh`, `telnet`) the mouse belongs to the program at the other end if that wants one. Behind the menus are pages: there a click chooses a
 row, the wheel or a click on `<` and `>` changes its value, and the right button goes back.
 
 ## Files
@@ -41,7 +45,7 @@ row, the wheel or a click on `<` and `>` changes its value, and the right button
 
 | | |
 |---|---|
-| `ls -l` | with size and date |
+| `ls -l` | with size, date and time, saved states of games, too (`ls -l /c64/states`) |
 | `cat notes.txt` | shows a text |
 | `edit notes.txt` | writes one. Ctrl+S saves, Escape leaves. `vi` is there, too, on the whole screen; `:q` gives it back |
 | `cp a.txt b.txt`, `mv a.txt texts` | copy, move or rename. Folders go along as a whole |
@@ -57,7 +61,7 @@ row, the wheel or a click on `<` and `>` changes its value, and the right button
 `|` gives what one command says to the next one, `>` writes it into a file, `>>` adds it at the end:
 
 ```sh
-ls /games/c64 | grep giana     # still a game: OK starts it
+ls /games/c64 | grep -i giana  # still a game: OK starts it; -i: large and small letters are the same
 find / -name "*.d64" | wc -l   # how many disks there are
 date >> diary.txt
 sed -i 's/colour/color/g' notes.txt                      # change a word everywhere in a text
@@ -73,19 +77,24 @@ What the device starts from can't be changed or removed here.
 | | |
 |---|---|
 | `run name` | a game, a song, a picture or an app (`ls /apps`) |
+| `cp /usb/T7/ringlet.app /apps` | a newer version of an app, instead of the one that is built in; `rm /apps/ringlet.app` goes back |
 | F11, or Back on a remote | from the game to the shell and back. The game stands still meanwhile |
 | Alt+Tab | the next game or app that is open; the shell is one of them |
+| `save 1`, `load 1` | keeps the state of the game in one of eight places, goes back to it |
 | `open`, `go gal`, `stop gal` | what is open, on with one of them, end one. It goes on there next time |
 | `disk 2` | the second disk, when a game asks for it |
 | `option`, `option floppy fast` | what can be set for this game alone, from the next `reset` on (`drive-sound` at once; `as set`: as `set drive-sound` says for all games) |
 | `reset` | from the beginning |
 
-An open game is a folder, too: `ls /c64` shows its memory, disks, picture and states, and `/c64/video/border = 2` changes a colour. Eight can be open at once. States
-of your own are made in the menu, and `run` starts one from `/c64/states`.
+`save 1` keeps the game that was used last in place 1 of the menu, `load 1` goes back to it; `load last` and `load before` are the two states that Beam keeps by itself. `save 1 gal` means
+another open one, and `save` or `load` alone shows what there is. *Undo* in the menu under *Load state* takes back a `load`, too.
+
+An open game is a folder, too: `ls /c64` shows its memory, disks, picture and states, and `/c64/video/border = 2` changes a colour. Eight can be open at once. Its
+states are in `/c64/states`, and `run` starts one from there.
 
 ## Network
 
-- **From a PC to here**: type `ssh pair`, then `ssh ADDRESS` on the PC, and say yes on the device. After that the same shell is on the PC, and `scp` and `sftp` bring files.
+- **From a PC to here**: type `ssh pair`, then `ssh ADDRESS` on the PC, and say yes on the device. After that the same shell is on the PC, and `scp` and `sftp` bring files. A device without a screen: put the public key of the PC into the file `ssh/authorized_keys` on the card.
 - **From here to a computer**: `ssh user@name`. `ssh key` shows the key that has to be let in there.
 - **BBS systems**: `telnet name port`, with `-t petscii` as a C64 and `-t amiga` as an Amiga. F9 sends and gets files. `dial add` keeps an address, `dial` shows the list,
   `dial name` calls.
@@ -105,6 +114,7 @@ edit /programs/evening.sh
 
 It is the language of every Unix shell, so what you find in books mostly works. `x=5` keeps a value and `$x` is it, `$1` is the first word behind the script's name. `help script` has
 the rest on a few lines.
+`sh file` runs a script whose name doesn't end in `.sh`, too.
 What is there and what isn't, compared with other systems: [posix.md](posix.md).
 
 **Not so loud, large letters, and a game.** `evening` starts Galaga, `evening krakout` another one:

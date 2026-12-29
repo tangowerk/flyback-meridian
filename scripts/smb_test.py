@@ -218,7 +218,9 @@ def refusals(nas, tmp):
     c.says("get", "/x", tmp / "b")
     assert (tmp / "b").read_text() == "text"
     for line in [("put", tmp / "empty", "/y"), ("rm", "/x"), ("mv", "/x", "/y"), ("mkdir", "/z")]:
-        assert "allow" in (said := c.fails(*line)) or "read" in said, said
+        # Which of them depends on the server and on who runs it.
+        said = c.fails(*line)
+        assert any(why in said for why in ("allow", "read", "can't be changed")), said
     c.close()
 
 

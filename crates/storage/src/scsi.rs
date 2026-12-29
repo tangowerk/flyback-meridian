@@ -29,6 +29,11 @@ impl Sense {
         self.code == 0x3A
     }
 
+    /// It waits to be told to start.
+    pub fn is_stopped(&self) -> bool {
+        self.key == Self::NOT_READY && self.code == 4 && self.more == 2
+    }
+
     /// Another medium may be in there.
     pub fn is_changed(&self) -> bool {
         self.key == Self::ATTENTION && self.code == 0x28
@@ -234,8 +239,13 @@ impl Scsi {
         self.run(lun, &[0x35, 0, 0, 0, 0, 0, 0, 0, 0, 0], Data::None, WRITE_US).await.1.map(|_| ())
     }
 
-    /// A disk parks its heads.
+    /// The opposite of `stop`.
+    pub async fn start(&mut self, lun: u8) -> Result<()> {
+        self.run(lun, &[0x1B, 0, 0, 0, 1, 0], Data::None, WRITE_US).await.1.map(|_| ())
+    }
+
+    /// A disk stores its cache and parks its heads.
     pub async fn stop(&mut self, lun: u8) -> Result<()> {
-        self.run(lun, &[0x1B, 0, 0, 0, 0, 0], Data::None, ASK_US).await.1.map(|_| ())
+        self.run(lun, &[0x1B, 0, 0, 0, 0, 0], Data::None, WRITE_US).await.1.map(|_| ())
     }
 }

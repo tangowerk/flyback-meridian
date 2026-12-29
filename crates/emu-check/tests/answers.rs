@@ -25,7 +25,7 @@ fn there_and_back<T: Answer + PartialEq + core::fmt::Debug>(value: T) {
 type Asked<T> = Option<Poll<Result<T, Fault>>>;
 
 fn entry(name: &str, kind: Kind) -> Entry {
-    Entry { name: name.into(), kind, size: 1 << 33, time: 7, picture: None }
+    Entry { name: name.into(), kind, size: 1 << 33, time: 7 }
 }
 
 fn entries() -> Asked<Vec<Entry>> {
@@ -50,7 +50,7 @@ fn report(wish: Option<Wish>, done: Result<bool, Error>) -> Report {
     let mut options = [None; OPTIONS];
     options[1] = Some(3);
     let facts = Facts { starting: true, failed: Some("no".into()), drives: 2, inside: Default::default(), has_disk: true, screen: Some("288p50"), over: false, file: Some("b".into()), options };
-    Report { done, video: Some(Video { width: 768, height: 576, clock: 50, ticks: 1 }), count: 1, sound: (0..960).map(|n| [n, -n]).collect(), wish, content: true, facts }
+    Report { done, video: Some(Video { width: 768, height: 576, clock: 50, ticks: 1 }), count: 1, sound: (0..960).map(|n| [n, -n]).collect(), wish, content: true, facts, used: 9 }
 }
 
 #[test]

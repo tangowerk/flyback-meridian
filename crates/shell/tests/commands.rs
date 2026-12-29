@@ -2,7 +2,7 @@
 mod common;
 
 use common::{Desk, Fake, flat};
-use luneo_beam_home::{Format, Choice, Disks, Growth, Kind, Part, Setting, World};
+use luneo_beam_home::{Format, Choice, Disks, Growth, Kind, Part, Setting, Where, World};
 use luneo_beam_shell::Button;
 
 fn desk() -> Desk {
@@ -33,7 +33,7 @@ fn folders() {
     assert_eq!(d.shell.folder(), "/games");
     assert_eq!(d.run("cd list.txt"), "/games/list.txt: not a folder");
     assert_eq!(d.run("cd nowhere"), "/games/nowhere: not found");
-    assert_eq!(d.run("ls c64/*.crt"), "[Hessian.crt (1.9k)]");
+    assert_eq!(d.run("ls c64/*.crt"), "Hessian.crt (1.9k)");
     assert_eq!(d.run("ls *.x"), "*.x: nothing fits");
     assert_eq!(d.run("ls list.txt"), "list.txt (27)");
     assert!(d.run("ls -l").contains("list.txt  27  2026-12-27 22:00"));
@@ -57,7 +57,8 @@ fn texts() {
     assert_eq!(d.run("tail -2 notes.txt"), "four\nfünf");
     assert_eq!(d.run("from 4 notes.txt"), "four\nfünf");
     assert_eq!(d.run("cat notes.txt | from 2 | head 1"), "two words");
-    assert_eq!(d.run("grep T notes.txt"), "two words\nthree");
+    assert_eq!(d.run("grep t notes.txt"), "two words\nthree");
+    assert_eq!((d.run("grep T notes.txt"), d.run("grep -i T notes.txt"), d.run("grep -iF TW notes.txt")), ("nothing found".into(), "two words\nthree".into(), "two words".into()));
     assert_eq!(d.run("grep -v t notes.txt"), "one\nfour\nfünf");
     assert_eq!(d.run("grep xyz notes.txt"), "nothing found");
     assert_eq!(d.run("sort notes.txt"), "four\nfünf\none\nthree\ntwo words");
@@ -77,6 +78,9 @@ fn bytes() {
     d.run("clear");
     assert_eq!(d.run("hex /c64/memory | from $0400 | head 2"), "0400 13 03 0f 12 05 20 34 32 SCORE 42\n0408 00 00 00 00 00 00 00 00 ........");
     d.columns = 80;
+    // When a state was saved.
+    let states = d.run("ls -l /c64/states");
+    assert!(states.starts_with("1  5  2026-") && states.contains(':'), "{states}");
     assert_eq!(d.run("hex ~/notes.txt | head 1"), "0000  6f 6e 65 0a 74 77 6f 20  77 6f 72 64 73 0a 74 68  one.two words.th");
     assert_eq!(d.run("echo AB | hex"), format!("0000  41 42 0a {}AB.", " ".repeat(5 * 3 + 1 + 8 * 3 + 1)));
     // It went straight to the address.
@@ -88,7 +92,8 @@ fn bytes() {
     d.shell.button(Button::Ok, true);
     d.shell.button(Button::Ok, false);
     d.settle();
-    assert!(d.last().starts_with("0000  00 00"));
+    // Its last 2000 lines.
+    assert!(d.last().starts_with("8300  00 00") && d.last().lines().last().is_some_and(|l| l.starts_with("fff0")));
 }
 
 #[test]
@@ -111,7 +116,7 @@ fn into_files() {
     assert_eq!(d.run("echo a > saves"), "~/saves: is a folder");
     assert_eq!(d.run("echo a > x/y"), "~/x/y: not found");
     d.world.put("/home/long", Kind::File, "0123456789abcde\n".repeat(5000).as_bytes());
-    d.run("cat long | grep A > long2");
+    d.run("cat long | grep a > long2");
     assert_eq!(d.world.data("/home/long2"), d.world.data("/home/long"));
 }
 
@@ -132,7 +137,7 @@ fn copies() {
     assert_eq!(d.run("cp notes.txt new/"), "~/new: not found");
     assert_eq!(d.run("cp *.txt nowhere"), "~/nowhere: not found");
     assert_eq!(d.run("cp notes.txt"), "cp: where to? Use: cp from ... to");
-    assert_eq!(d.run("ls /games/c64 | grep g | cp saves"), "2 files");
+    assert_eq!(d.run("ls /games/c64 | grep -i g | cp saves"), "2 files");
     assert!(d.world.has("/home/saves/galaga.d64"));
     d.world.put("/home/empty", Kind::File, b"");
     assert_eq!(d.run("cp empty empty2"), "1 file");
@@ -294,14 +299,14 @@ fn games_are_found_from_anywhere() {
     let mut d = Desk::new(Fake::new(), "/", 80);
     assert_eq!(d.run("run nothing"), "run: no game, app, song or picture begins with nothing");
     assert_eq!(d.run("run g"), "g: 2 names start like this");
-    assert_eq!(d.run("run galaga"), "(Galaga: running)");
+    assert_eq!(d.run("run galaga"), "(Galaga)");
     // An app without a file, also if there is a folder of its name.
     let mut d = desk();
     d.world.put("/apps", Kind::Folder, b"");
     d.world.put("/apps/ringlet", Kind::Game, b"");
     d.world.put("/ringlet", Kind::Folder, b"");
     assert_eq!(d.run("run home"), "~: isn't a game, a song, a picture or a state");
-    assert_eq!(d.run("run ringlet"), "(ringlet: running)");
+    assert_eq!(d.run("run ringlet"), "(ringlet)");
 }
 
 /// Title, whether there is a picture, and what is said below it.
@@ -319,17 +324,16 @@ fn cards_of_games_that_somebody_else_starts() {
     for (game, before) in [("Krakout", "Galaga"), ("Hessian", "Krakout")] {
         d.world.loading = true;
         d.settle();
-        assert!(!cards(&d).iter().any(|c| c.2.starts_with("ended")), "{:?}", cards(&d));
         let file = if game == "Hessian" { "Hessian.crt" } else { "Krakout.d64" };
         while d.world.start(&format!("/games/c64/{file}")).is_pending() {}
         d.world.loading = false;
         d.settle();
-        assert!(cards(&d).contains(&card(before, true, "is open. Enter goes there")) || before == "Krakout", "{:?}", cards(&d));
+        assert!(cards(&d).contains(&card(before, true, "")) || before == "Krakout", "{:?}", cards(&d));
     }
     d.world.freeze();
     d.settle();
-    assert_eq!(cards(&d)[0], card("Galaga", true, "is open. Enter goes there"));
-    assert_eq!(cards(&d).last(), Some(&card("Hessian", false, "frozen / Enter goes on")));
+    assert_eq!(cards(&d)[0], card("Galaga", true, ""));
+    assert_eq!(cards(&d).last(), Some(&card("Hessian", false, "")));
     // There, and not from the beginning.
     let id = d.world.opened().iter().find(|o| o.title == "Galaga").unwrap().id;
     d.press(0x52);
@@ -347,7 +351,7 @@ fn cards_of_games_that_somebody_else_starts() {
     d.world.close(id).unwrap();
     d.world.freeze();
     d.settle();
-    assert_eq!(cards(&d)[0], card("Galaga", true, "ended. Enter starts it again"));
+    assert_eq!(cards(&d)[0], card("Galaga", true, ""));
     d.run("stop");
     assert!(cards(&d).iter().all(|c| c.1), "{:?}", cards(&d));
 }
@@ -366,13 +370,13 @@ fn songs_and_pictures_are_found_from_anywhere() {
         d.press(0x29);
         d.settle();
     }
-    assert_eq!(d.run("run lake"), "(lake: running)");
+    assert_eq!(d.run("run lake"), "(lake)");
     d.world.freeze();
     // Deeper ones, too, and a whole name counts more than the start of others.
-    assert_eq!(d.run("run bells"), "(bells: running)");
+    assert_eq!(d.run("run bells"), "(bells)");
     d.world.freeze();
     d.world.put("/music/Galaga theme.xm", Kind::Game, b"");
-    assert_eq!(d.run("run galaga"), "(Galaga: running)");
+    assert_eq!(d.run("run galaga"), "(Galaga)");
     d.world.freeze();
     assert!(d.run("open").contains("Galaga (C64, in front)"), "{}", d.last());
     assert!(d.run("help apps").contains("/music"));
@@ -385,11 +389,11 @@ fn games() {
     assert_eq!(d.run("stop"), "stop: nothing is running");
     assert_eq!(d.run("run g"), "g: 2 names start like this");
     assert_eq!(d.run("run ../list.txt"), "/games/list.txt: isn't a game, a song, a picture or a state");
-    assert_eq!(d.run("run gia"), "(Giana Sisters: running)");
+    assert_eq!(d.run("run gia"), "(Giana Sisters)");
     assert!(d.world.on_screen);
     d.world.freeze();
     d.settle();
-    assert_eq!(d.last(), "(Giana Sisters: frozen / Enter goes on)");
+    assert_eq!(d.last(), "(Giana Sisters)");
     assert_eq!(d.focus().as_deref(), Some("Giana Sisters"));
     d.press(0x28);
     assert!(d.world.on_screen);
@@ -402,8 +406,8 @@ fn games() {
     // It came down to the end, and what was above is a picture now.
     let guests: Vec<bool> = d.shell.transcript().blocks.iter().flat_map(|b| &b.parts).filter_map(|p| if let Part::Guest { still, .. } = p { Some(still.is_some()) } else { None }).collect();
     assert_eq!(guests, [true, false]);
-    d.run("ls | grep kra | run");
-    assert_eq!(d.last(), "(Krakout: running)");
+    d.run("ls | grep -i kra | run");
+    assert_eq!(d.last(), "(Krakout)");
     d.world.freeze();
     d.settle();
     assert_eq!(d.run("stop"), "Krakout ended. Its state is kept.");
@@ -443,10 +447,10 @@ fn values() {
 #[test]
 fn entries_stay_entries() {
     let mut d = Desk::new(Fake::new(), "/games", 80);
-    assert_eq!(d.run("ls c64 | grep gal"), "[Galaga.d64 (1.9k)]");
-    assert_eq!(d.run("ls c64 | sort -r | head 2"), "[Überfall.d64 (1.9k), Krakout.d64 (1.9k)]");
-    assert_eq!(d.run("ls c64 | sort size | tail 1"), "[Giana Sisters.d64 (1.9k)]");
-    assert_eq!(d.run("ls c64 | from 5"), "[Überfall.d64 (1.9k)]");
+    assert_eq!(d.run("ls c64 | grep -i gal"), "Galaga.d64 (1.9k)");
+    assert_eq!(d.run("ls c64 | sort -r | head 2"), "Überfall.d64 (1.9k), Krakout.d64 (1.9k)");
+    assert_eq!(d.run("ls c64 | sort size | tail 1"), "Giana Sisters.d64 (1.9k)");
+    assert_eq!(d.run("ls c64 | from 5"), "Überfall.d64 (1.9k)");
     assert_eq!(d.run("ls c64 | wc"), "5 entries  9.8k");
     assert_eq!(d.run("ls | rm"), "/games/c64: is a folder. rm -r removes it and all in it");
     assert_eq!(d.run("echo a | rm"), "rm: takes files out of a pipe, not text");
@@ -488,7 +492,7 @@ fn parts_of_lines() {
         ("echo a | cut", "cut: which parts? Use: cut -f 1,3-5 [-d :] | -c 1-9 [file ...]"),
         ("echo a | cut -c 0", "cut: 0 isn't like 1,3-5"),
         ("printf 'a\\na\\nb\\na\\n' | uniq", "a\nb\na"),
-        ("printf 'a\\na\\nb\\nA\\n' | sort | uniq -ci", "   3 a\n   1 b"),
+        ("printf 'a\\na\\nb\\nA\\n' | sort | uniq -ci", "   3 A\n   1 b"),
         ("printf 'a\\na\\nb\\n' | uniq -d; printf 'a\\na\\nb\\n' | uniq -u", "a\nb"),
         ("echo Grüße aus Köln | tr a-zäöü A-ZÄÖÜ", "GRÜßE AUS KÖLN"),
         ("echo Über | tr [:upper:] [:lower:]", "über"),
@@ -511,7 +515,7 @@ fn desk_at_home() -> Desk {
 fn into_files_on_the_way() {
     let mut d = desk_at_home();
     let old = d.world.data("/home/notes.txt");
-    assert_eq!(d.run("ls /games/c64 | grep gal | tee a notes.txt"), "[Galaga.d64 (1.9k)]");
+    assert_eq!(d.run("ls /games/c64 | grep -i gal | tee a notes.txt"), "Galaga.d64 (1.9k)");
     assert_eq!((d.world.data("/home/a"), d.world.data("/home/notes.txt")), ("Galaga.d64\n".into(), "Galaga.d64\n".into()));
     assert_eq!(d.run("printf x | tee -a a | wc -c; cat a"), "1\nGalaga.d64\nx");
     d.world.put("/home/notes.txt", Kind::File, old.as_bytes());
@@ -723,12 +727,9 @@ fn long_answers() {
     let mut d = Desk::new(Fake::new(), "/home", 80);
     d.world.slow = 0;
     d.world.put("/home/long", Kind::File, (1..=5000).map(|i| format!("{i}\n")).collect::<String>().as_bytes());
-    assert!(d.run("cat long").ends_with("\n500\nThere is more.\n<More> <Enough>"));
-    d.press(0x28);
-    assert!(d.last().ends_with("\n1000\nThere is more.\n<More> <Enough>"));
-    d.shell.text("e");
-    d.settle();
-    assert!(!d.shell.is_busy());
+    // It goes through without a question, and the last ones stay.
+    let said = d.run("cat long");
+    assert!(!d.shell.is_busy() && said.starts_with("3001\n") && said.ends_with("\n5000"));
     assert_eq!(d.run("cat long | sort | head 3"), "1\n10\n100");
     assert_eq!(d.run("tail 1 long"), "5000");
     d.world.put("/home/longer", Kind::File, &b"a\n".repeat(20_000));
@@ -890,7 +891,10 @@ fn moves_home() {
     let said = yes(&mut d);
     assert!(said.contains("is another one") && d.world.data("/usb/T7/games/list.txt") == same && d.world.homes.is_empty(), "{said}");
     d.world.nodes.remove("/usb/t7/games/list.txt");
-    // What was copied before stays, the rest is added.
+    // What was copied before stays, the rest is added; only the typed lines are always newer than their copy.
+    assert!(d.world.has("/home/.history"));
+    d.world.put("/usb/T7/home", Kind::Folder, b"");
+    d.world.put("/usb/T7/home/.history", Kind::File, b"pwd\n");
     d.run("home T7");
     let said = yes(&mut d);
     assert!(said.contains("and the same.") && said.ends_with("Beam restarts, and its home is /usb/T7."), "{said}");
@@ -1027,4 +1031,48 @@ fn storage_in_the_network() {
     assert_eq!(d.run("umount /net/MUSIC/"), "music is gone");
     assert_eq!(d.shell.folder(), "/");
     assert_eq!(d.run("umount"), "pub is gone");
+}
+
+/// `save` and `load`: the places of an open game.
+#[test]
+fn places_for_states() {
+    let mut d = desk();
+    assert_eq!(d.run("save 1"), "save: nothing is open. run starts a game");
+    assert_eq!(d.run("load last"), "load: nothing is open. run starts a game");
+    d.run("run gal");
+    d.world.freeze();
+    assert_eq!(d.run("load 1"), "load: place 1 of Galaga is empty");
+    assert_eq!(d.run("load before"), "load: Galaga has no such state yet");
+    for line in ["save 0", "load 9", "save 200"] {
+        assert!(d.run(line).ends_with(": a place from 1 to 8"), "{line}");
+    }
+    assert_eq!(d.run("save 1"), "Galaga is saved in place 1. load 1 goes back to it");
+    // Whoever saves stays in the shell, whoever loads is in the game.
+    assert!(d.world.guest.as_ref().unwrap().frozen && !d.world.on_screen);
+    d.run("load 1");
+    assert_eq!(d.world.started.last().unwrap(), "/open/Galaga/states/1");
+    assert!(d.world.on_screen && !d.world.guest.as_ref().unwrap().frozen);
+    d.world.freeze();
+
+    // Another one by its name; it doesn't come to the front.
+    d.run("run krak");
+    d.world.freeze();
+    assert_eq!(d.run("save 3 gal"), "Galaga is saved in place 3. load 3 goes back to it");
+    assert_eq!(d.world.guest.as_ref().unwrap().title, "Krakout");
+    assert_eq!(d.run("save 2"), "Krakout is saved in place 2. load 2 goes back to it");
+    assert_eq!(d.world.saved, [("Galaga".into(), 1), ("Galaga".into(), 3), ("Krakout".into(), 2)]);
+    assert_eq!(d.run("save 3 nothing"), "save: nothing isn't open");
+    assert!(d.run("load gal").contains('3') && !d.run("save").contains('3'));
+    d.run("load 3 gal");
+    assert_eq!(d.world.guest.as_ref().unwrap().title, "Galaga");
+    d.world.freeze();
+
+    // What can go wrong is said, and a script can ask for it.
+    assert_eq!(d.run("load 7 2>/dev/null || echo empty"), "empty");
+    d.world.room = 0;
+    assert_eq!(d.run("save 1"), "save: Galaga isn't saved: the card is full");
+    d.world.home = Where::Disk("T7".into());
+    assert_eq!(d.run("save 1"), "save: Galaga isn't saved: the disk T7 is full");
+    d.world.home = Where::Gone("T7".into());
+    assert_eq!(d.run("save 1"), "save: Galaga isn't saved: Beam's home, the disk T7, was pulled out");
 }

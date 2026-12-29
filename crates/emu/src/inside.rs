@@ -130,7 +130,7 @@ impl<C> Value<C> {
 }
 
 pub(crate) fn entry(name: &str, kind: Kind, size: usize) -> Entry {
-    Entry { name: name.to_string(), kind, size: size as u64, time: 0, picture: None }
+    Entry { name: name.to_string(), kind, size: size as u64, time: 0 }
 }
 
 const DISK: &str = "disk";

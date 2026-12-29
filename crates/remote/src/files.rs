@@ -178,7 +178,7 @@ fn inside(folder: &str, name: &str) -> String {
 }
 
 fn root() -> Entry {
-    Entry { name: "/".into(), kind: Kind::Folder, size: 0, time: 0, picture: None }
+    Entry { name: "/".into(), kind: Kind::Folder, size: 0, time: 0 }
 }
 
 fn entry(world: &mut dyn World, path: &str) -> Answer<Entry> {

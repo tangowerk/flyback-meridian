@@ -335,7 +335,7 @@ fn endless_ones_stop() {
 #[test]
 #[ignore]
 fn stack() {
-    for size in [1024, 1152, 1280, 1408, 1536, 1664, 1792, 1920, 2048, 3072, 4096] {
+    for size in [1024, 1536, 2048, 2304, 2560, 2816, 3072, 3584, 4096] {
         let me = std::env::current_exe().unwrap();
         let ok = std::process::Command::new(me).args(["--ignored", "--exact", "deepest", "--test-threads", "1"]).env("RUST_MIN_STACK", (size * 1024).to_string()).output().unwrap().status.success();
         println!("{size} KB: {ok}");
@@ -351,6 +351,8 @@ fn deepest() {
     assert!(desk().run("g() { echo $(g); }; g").contains("too many"));
     assert!(desk().run("g() { if true; then g | cat; fi; }; g").contains("too many"));
     assert!(desk().run("g() { for i in 1; do { ( g > x ); }; done; }; g").contains("too many"));
+    assert!(desk().run("echo 'sh ~/r | cat' > ~/r; sh ~/r").contains("too many"));
+    assert!(desk().run("export g='sh -c \"$g\"'; sh -c \"$g\"").contains("too many"));
 }
 
 /// Those in docs/shell.md do what it says.

@@ -11,6 +11,8 @@ publish = false
 [dependencies]
 embedded-sdmmc = { version = "0.10.0", default-features = false }
 linked_list_allocator = "0.10.6"
+luneo-beam-app = { path = "../app" }
+luneo-beam-crew = { path = "../crew" }
 luneo-beam-emu = { path = "../emu" }
 luneo-beam-files = { path = "../files" }
 luneo-beam-games = { path = "../games" }
@@ -70,8 +72,10 @@ codegen-units = 1
 panic = "abort"
 
 # Much code that seldom runs. What the kernel weighs takes its time over the network and to the card.
+# "z" saves 350 KB against "s". `time_of_a_turn` in its tests, on a PC: most turns as long as before, a few with
+# patterns or very long lines up to 1.6 times (0.4 ms at most), sort shorter.
 [profile.release.package.luneo-beam-shell]
-opt-level = "s"
+opt-level = "z"
 
 [profile.release.package.luneo-beam-tty]
 opt-level = "s"

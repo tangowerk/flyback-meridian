@@ -1,14 +1,14 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/a500", "crates/beam", "crates/control",
+    "crates/a500", "crates/app", "crates/beam", "crates/control", "crates/crew",
     "crates/badline-core", "crates/emu", "crates/emu-check", "crates/files", "crates/games", "crates/gpu", "crates/grow", "crates/intro", "crates/mcp", "crates/menu", "crates/net", "crates/pictures", "crates/proto", "crates/record", "crates/video", "crates/remote", "crates/ringlet",
     "crates/saves", "crates/shell", "crates/smb", "crates/storage", "crates/systems", "crates/term", "crates/tty",
     "crates/tool", "crates/tune", "crates/update", "crates/usb", "crates/web",
 ]
 # Only builds for aarch64-unknown-none, with a profile of its own (scripts/build.sh).
 # vendor: other people's code with changes of ours, see the README there.
-exclude = ["crates/kernel", "vendor"]
+exclude = ["crates/apps", "crates/kernel", "vendor"]
 
 [workspace.package]
 version = "0.1.0"

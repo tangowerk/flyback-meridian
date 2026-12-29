@@ -1,6 +1,6 @@
 //! Files, guests and settings, as the shell sees them.
 
-use crate::{Door, Net, Zone};
+use crate::{Door, Menus, Net, Wish, Zone};
 use alloc::format;
 use alloc::{string::String, sync::Arc, vec::Vec};
 use core::fmt;
@@ -33,7 +33,6 @@ pub struct Entry {
     pub size: u64,
     /// Seconds since 1970, 0: unknown.
     pub time: u64,
-    pub picture: Option<Arc<Picture>>,
 }
 
 /// What a folder lies on, in bytes.
@@ -371,6 +370,9 @@ pub trait World {
     fn opened(&self) -> Vec<Open>;
     /// To the front, where it goes on; the guest that is there stays open.
     fn bring(&mut self, id: u32) -> Answer<()>;
+    /// Keeps the state of one that is open in one of the places, 1 to 8, whatever was there. It stays where it is: in front or not, frozen or not. Ready
+    /// when it is on the card.
+    fn save(&mut self, id: u32, place: u8) -> Answer<()>;
     /// Ends one that is open; its state is kept for the next time.
     fn close(&mut self, id: u32) -> Result<(), Fault>;
     /// Ends the guest in the same way.
@@ -380,6 +382,12 @@ pub trait World {
 
     /// The start screen instead of the shell, until somebody presses a key.
     fn intro(&mut self);
+    /// For the menus of the bar.
+    fn menus(&self) -> Menus {
+        Menus::default()
+    }
+    /// Something that only a menu asks for; it is done in the next turn.
+    fn wish(&mut self, _wish: Wish) {}
     /// Whether a computer in the network may show its picture here. It fills the screen while it comes.
     fn receive(&mut self, on: bool);
     /// How it goes, for a person; `None`: off.

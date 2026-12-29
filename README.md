@@ -14,7 +14,7 @@ and emulators, and nothing underneath. It is made for one person, one screen and
 - **Real modes**: 240p, 288p, 480i and 576i, with 256, 320, 384 or 720 pixels a line, and free timings for everything else (arcade boards). A signal that
   could harm a TV set is refused, and each one is measured before it gets to the pins.
 - **Sound** from the Pi's jack, in the display's clock.
-- **A menu on the TV set** for a wireless remote in the Pi: modes on trial, position, size, shape of the picture, test images and tones.
+- **A menu bar on the TV set**, for a mouse, a keyboard, a controller or a wireless remote in the Pi: modes on trial, position, size, shape of the picture, test images and tones.
 - **Effects** over HDMI, drawn by the Pi's graphics chip: tube, monitor, scanlines, soft, each with controls. For the emulators to come; today the
   menu shows them with a demo picture. The shaders are compiled on a PC (`tools/shaders`), the chip needs no driver but ours.
 - **Games on the SD card** in a list on the TV set, disks of one game together. A C64 (the core of [badline](https://github.com/tangowerk/badline)) and an Amiga 500 play them on the Pi
@@ -46,6 +46,7 @@ retro games. The emulators on the Pi itself are a C64 and an Amiga 500; more are
    with the Raspberry Pi Imager ("Use custom") or `dd`. This deletes everything on the card.
 2. The image starts with 480p over HDMI, on the port next to USB-C. **For SCART** open `config.txt` on the card and change the line
    `# start 480p60` to `# start 576i50` (PAL) or `# start 480i60` (NTSC). It is a comment for the Raspberry Pi and a setting for luneo-beam.
+   Two of them in one network need different names: a line `# name beam-2` makes it one (else it is `luneo-beam`).
    If it is to be nothing but a screen for a PC, add a line `# receive`: then pictures from the network are shown without anybody asking for them.
 3. Put the card in, connect the network, switch on. The start screen stays until a key is pressed; then the device tells how it is, with its address, and then there is a shell.
 4. In luneo, enter it in `~/.config/luneo/luneo.toml`; it appears as a monitor:
@@ -60,9 +61,10 @@ retro games. The emulators on the Pi itself are a C64 and an Amiga 500; more are
 ### The shell
 
 Ten seconds after power on, or at the first key, the device tells what it found in itself, and then there is a shell; any key gets there at once. `help` shows what it can do on one page, `help ls` tells more about `ls`, `help all` has a line for each command. [docs/shell.md](docs/shell.md) is a page for the first evening with it, with scripts to copy. What it answers stays alive: go up with Tab or the arrows of a remote
-or a controller, open a folder, start a game, move a slider. Things go through pipes as things: `ls /games/c64 | grep gal` still shows a game that can be started.
+or a controller, open a folder, start a game, move a slider. Things go through pipes as things: `ls /games/c64 | grep -i gal` still shows a game that can be started.
 
-Any USB mouse works in the shell and in the menu: left does what Enter does, right (without a mouse F2, or OK held for half a second) shows what else can be done with a game, a folder or a file, and middle puts its name into the line.
+At the top is a menu bar: click on it, or press F2. The same menus come over a game when they are called. Any USB mouse works: left does what Enter does, right (without a mouse OK held for half a second) opens the menu for the game, folder or file
+under it, and middle puts its name into the line.
 In the picture viewer the wheel goes to the next picture, in the music player through the list.
 
 Ctrl+Alt+Del restarts the device from anywhere, as on an old PC: a game keeps its state, a text that isn't saved is lost.
@@ -125,8 +127,8 @@ Copy them to the SD card in a PC, into `games/c64` (D64, PRG, CRT; folders in it
 menu shows the list, `run name` in the shell starts one without it. It holds up to 32768 files in 1024 folders and says so if something was left out.
 While a game runs, the arrows with the right control key, the keypad, a remote's arrows with OK and a controller are the joystick, and a keyboard is the C64's
 (Escape: RUN/STOP, page up: RESTORE). F11 or Back on a remote freeze the game and go to the shell, F11 goes on. The menu key, F12 or Guide on a
-controller stop it and open its page: save and load a state,
-joystick port, reset, end. For systems with a mouse any USB mouse will do, a remote's pointer, or a controller's right stick with the triggers as buttons (right trigger: left button).
+controller stop it and open its menu in the bar, as a mouse does that is pushed on at the upper edge: save and load a state,
+joystick port, disks, reset, end. For systems with a mouse any USB mouse will do, a remote's pointer, or a controller's right stick with the triggers as buttons (right trigger: left button).
 
 Every system has a signal of its own over SCART, with exactly its lines, pixels and pictures a second. It is chosen by itself and stands in the menu's list of
 modes under the system's name: *Geometry* moves and stretches it, in the game or without one, and leaves all other modes as they are.
@@ -146,7 +148,7 @@ long as nothing is on the hard disk, up to eight can be changed with `disk`. Und
 disk of its time, too, as long as less than about 4 MB were written since then; an older one can't be loaded any more, and what was written after a state is gone when you go back to it.
 
 A game goes on where you stopped, also after a power cut: its state is saved every minute, when the menu opens and when the game ends. *Reset* starts it from the
-beginning. There are eight more places for states of your own, and *Undo* in *Load state* takes back the last loading or reset. What a game writes to its disk
+beginning. There are eight more places for states of your own (in the menu, or with `save 1` and `load 1` in the shell), and *Undo* in *Load state* takes back the last loading or reset. What a game writes to its disk
 (high scores, for example) is part of the state; the disk image itself is never changed (a hard disk's is). All of it is in `SAVES` on the card: whoever wants to keep it copies that folder.
 The dates come from the router if it answers questions for the time (NTP); nobody else is asked.
 
@@ -224,11 +226,15 @@ Not there: Kerberos and Windows domains, AES-256, links between servers (DFS). S
 
 ### Apps
 
-*Apps* in the menu starts them with a remote or a controller: for music and pictures it goes through the folders of the card, `music` and `pictures` first. In the shell `run`
+*Apps* in the menu bar starts them, also with a remote or a controller: for music and pictures it goes through the folders of the card, `music` and `pictures` first. In the shell `run`
 finds what is in these two and in `apps` from any folder, and Tab finishes the name.
 
-An app that wants to use the network asks once at the TV set, and the answer is kept; *Network for apps* at the end of the list or `allow` in the shell changes it.
+An app that wants to use the network asks once at the TV set, and the answer is kept; *Network for apps* there or `allow` in the shell changes it.
 The app never gets a connection of its own: Beam makes it, only to addresses outside of the home network, and only while the app is the one that is on.
+
+An app can also come as a file of its own: `scp ringlet.app ADDRESS:/apps/` brings a newer version, which counts from its next start on, instead of the one that is built in; its
+states and settings stay. `rm /apps/ringlet.app` goes back. A file that is damaged or made for another version of Beam says so and doesn't start, and whatever an app does, it
+only has its own memory. This needs a Pi with 2 GB or more; with 1 GB the ones that are built in run.
 
 They are open like games: Alt+Tab goes through all of them, and one that is left goes on where it was. There is one music player and one picture viewer: another song
 or picture takes the place of the one before, and begins at its beginning. The one that is on already just goes on.
@@ -267,12 +273,26 @@ In the image that is the project's. For kernels of your own put your own there (
 Sending pictures needs no pairing and has no encryption: anybody in the network can send a picture while nobody else does, and read the log. Use it at home, not in
 a network with strangers.
 
-## The menu
+## The menu bar
 
-The menu key (F1 on a keyboard) opens it over the picture. *Games* is a list: up and down, left and right or page up and down for a whole page, a letter on a keyboard
+It is always there at the top of the shell, and over a game or the picture of a PC when somebody calls it: with the menu key (F12, in the shell also F1 and F2, Guide on a controller) or with a mouse
+that is pushed on at the upper edge. A game stands still as long.
+
+| Menu | |
+|---|---|
+| *Beam* | help, sound with test tones, USB disks, diagnostics, a lag test, the start mode, restart |
+| *File* | what can be done with the thing that has the focus, and with the folder |
+| *Edit* | the keys of the editor, or of the line |
+| *View* | 40 or 80 columns, mode, geometry, shape, effects, test images |
+| *Apps* | games, apps, a list of whom to call (`dial`), what else is open |
+| the program in front | go on, states, joystick port, reset, end, disks, its settings |
+
+Left and right go through the menus, up and down through one of them, OK or Enter chooses, Back or Escape closes, a letter goes to the next entry that begins with it. With a mouse: click twice, or hold the button and let it go on what you want.
+Digits open pages at once: after the menu key 0 is *Games*, 1 *Mode*, 2 *Geometry*, 3 *Shape*, 4 *Test images*, 5 *Sound*, 6 *Lag test*, 7 *Diagnostics*, 8 *System*, 9 *Effects*, and in the menu of a game the entry with that number.
+
+What ends in dots opens a page over the picture; Back leads to the menu again. *Games* is a list: up and down, left and right or page up and down for a whole page, a letter on a keyboard
 jumps to it, 0 reads the card again. A mode is on trial for 15 seconds: without OK the old one comes back. *Geometry* moves and
-stretches the picture, with an image that shows how many percent the TV set hides; *Shape* straightens its sides. Then there are test images, test
-tones, a lag test, diagnostics, the start mode and a restart, and last the list of `dial`: whom to call. In lists the digits jump, on the first page from 0. Volume and mute work any time. With the menu closed the digits 1 to 9 call scenes:
+stretches the picture, with an image that shows how many percent the TV set hides; *Shape* straightens its sides. In lists the digits jump. Volume and mute work any time. Over the picture of a PC, with nothing open, the digits 1 to 9 call scenes:
 what they do is up to the sender. Settings are kept on the card.
 
 ## Build
@@ -283,6 +303,7 @@ or later and dtc.
 ```sh
 cargo test                  # on the host
 scripts/build.sh            # target/kernel8.img
+scripts/apps.sh             # target/apps: apps that are files of their own
 scripts/qemu-test.py        # boots it in QEMU: network, pictures, modes, menu, updates (no video signal there)
 scripts/smb_test.py         # storage in the network, with a Samba of its own that only this computer can reach
 scripts/emu-qemu-test.py    # the emulators on the Pi's processor in QEMU: the same picture, sound and memory as the originals
@@ -308,6 +329,7 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/usb`, `crates/update` | key reports, signed updates |
 | `crates/tool` | `beam-update` |
 | `crates/emu` | the emulators behind one interface; how to add one is in its `lib.rs` |
+| `crates/app`, `crates/apps` | an app as one file: what is in it and whether it can be loaded, and the programs themselves (`scripts/apps.sh`); a workspace of its own |
 | `crates/a500` | the Amiga 500: 68000, chips and drives on one bus, clock by clock |
 | `crates/tune`, `crates/pictures`, `crates/ringlet` | songs and pictures for the apps, and the game; the apps themselves are in `crates/emu` beside the emulators |
 | `crates/control`, `crates/mcp` | control from afar: the protocol, and `beam-mcp` for the PC |

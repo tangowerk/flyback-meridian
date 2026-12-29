@@ -16,6 +16,8 @@ const WORDS: &[(&str, &[&str])] = &[
     ("allow", &["weather", "radio"]),
     ("zone", &["cet", "uk", "utc"]),
     ("disk", &["none"]),
+    ("save", &["1", "2", "3", "4", "5", "6", "7", "8"]),
+    ("load", &["1", "2", "3", "4", "5", "6", "7", "8", "last", "before"]),
     ("columns", &["40", "80"]),
     ("telnet ping traceroute nslookup dig nc", &[]),
     ("date history seq sleep tr pwd clear open freeze reset option receive usb", &[]),
@@ -83,7 +85,7 @@ impl Spot {
 
     /// The name of something that is open.
     fn wants_open(&self) -> bool {
-        matches!(self.command.as_str(), "go" | "stop") && !self.text.contains('/')
+        (matches!(self.command.as_str(), "go" | "stop") || matches!(self.command.as_str(), "save" | "load") && self.before == 1) && !self.text.contains('/')
     }
 
     /// The name of a stick or of storage in the network, without its folder: that folder.
@@ -127,7 +129,7 @@ impl Spot {
 
     fn candidates(&self, settings: &[&str], entries: &[Entry], most: usize) -> Vec<Candidate> {
         let mut all: Vec<Candidate> = Vec::new();
-        if let Some((_, words)) = WORDS.iter().find(|w| w.0.split(' ').any(|c| c == self.command)) {
+        if let Some((_, words)) = WORDS.iter().find(|w| !self.wants_open() && w.0.split(' ').any(|c| c == self.command)) {
             let fitting = words.iter().filter(|w| self.before == 0 && path::behind(w, &self.text).is_some());
             all.extend(fitting.map(|w| Candidate { text: (*w).into(), open: false }));
             if self.names().is_some() {
@@ -214,7 +216,7 @@ mod tests {
     use super::*;
 
     fn entry(name: &str, kind: Kind) -> Entry {
-        Entry { name: name.into(), kind, size: 1, time: 0, picture: None }
+        Entry { name: name.into(), kind, size: 1, time: 0 }
     }
 
     fn all(line: &str) -> Vec<String> {

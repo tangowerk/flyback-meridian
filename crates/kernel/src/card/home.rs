@@ -53,7 +53,7 @@ impl Shelf {
             _ => {}
         }
         let is_there = |mount: u32| self.sticks.mounts.borrow().iter().any(|m| m.mount == mount);
-        if let Some(text) = self.home.poll(since_start(), is_there) {
+        if let Some(text) = self.home.poll(since(self.start), is_there) {
             self.sticks.tell(text);
             self.known_anew();
         }
@@ -207,8 +207,9 @@ impl Shelf {
         };
         if let Err(why) = &result {
             println!("{} not written: {why}", save.name);
-            if let Some(part) = save.part {
-                self.tickets.1 = part.ticket;
+            match save.part {
+                Some(part) => self.tickets.1 = part.ticket,
+                None => self.lost = Some((save.name.clone(), why.clone())),
             }
         } else if save.part.is_none() {
             self.states = self.states.wrapping_add(1);
@@ -266,6 +267,7 @@ impl Shelf {
 }
 
 /// Tests plug in by hand, and their processors have much to do.
-fn since_start() -> u64 {
-    if cfg!(feature = "usb-sim") { time::micros() / 3 } else { time::micros() }
+fn since(start: u64) -> u64 {
+    let since = time::micros() - start;
+    if cfg!(feature = "usb-sim") { since / 3 } else { since }
 }
