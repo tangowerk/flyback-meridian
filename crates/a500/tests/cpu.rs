@@ -132,6 +132,24 @@ fn traces_every_instruction() {
 }
 
 #[test]
+fn what_is_refused_is_not_traced() {
+    // Illegal, line A, line F, and eori #0,sr of a user. A copy protection of that time goes through all of them while it is traced.
+    for (op, number) in [(0x4AFC, 4), (0xA000, 10), (0xF000, 11), (0x0A7C, 8)] {
+        // move #$8000,sr
+        let (mut cpu, mut board) = start(&[0x46FC, 0x8000, op, 0]);
+        cpu.step(&mut board);
+        cpu.step(&mut board);
+        assert_eq!((at(&cpu), cpu.sr(), cpu.a[7]), (0x2000 + 16 * number, 0x2000, 0x7FFA), "{op:04x}");
+        assert_eq!((word(&board, 0x7FFA), word(&board, 0x7FFE)), (0x8000, 0x1004), "{op:04x}");
+    }
+    // trap #0 is done, and traced after it.
+    let (mut cpu, mut board) = start(&[0x46FC, 0xA000, 0x4E40]);
+    cpu.step(&mut board);
+    cpu.step(&mut board);
+    assert_eq!((at(&cpu), cpu.a[7]), (0x2090, 0x7FF4));
+}
+
+#[test]
 fn a_user_may_not_do_everything() {
     // move #0,sr; move #$2700,sr
     let (mut cpu, mut board) = start(&[0x46FC, 0x0000, 0x46FC, 0x2700]);
