@@ -151,3 +151,17 @@ fn much_text_waits_for_its_reader() {
         assert!(d.last().lines().count() < 300);
     }
 }
+
+/// A disk image, for example: the PC gets all of it, the screen the start of some lines.
+#[test]
+fn a_file_without_lines_stays_off_the_screen() {
+    for byte in [0, b'x'] {
+        let mut world = Fake::new();
+        world.put("/home/big.bin", Kind::File, &vec![byte; 3 << 20]);
+        let mut d = Desk::new(world, "/home", 40);
+        let (out, errors, code) = exec(&mut d, "cat big.bin");
+        assert_eq!((out.len(), errors.as_str(), code), (3 << 20, "", 0));
+        let shown = d.last();
+        assert!(shown.len() < 300_000 && shown.lines().all(|l| l.chars().count() <= 1000), "{}", shown.len());
+    }
+}

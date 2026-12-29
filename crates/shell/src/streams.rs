@@ -57,7 +57,7 @@ pub type Input = Box<dyn Stream>;
 /// Bytes of text at a time: every one could be a line of its own.
 const TEXT: usize = 4096;
 /// Longer lines are cut.
-const LONGEST: usize = 1000;
+pub const LONGEST: usize = 1000;
 /// Microseconds after which words of a talk are shown though their line may go on.
 const HALF_US: u64 = 200_000;
 /// Things at a time.

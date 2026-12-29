@@ -188,15 +188,20 @@ pub async fn elsewhere(ctx: Ctx, state: Rc<RefCell<State>>, line: String) -> Res
     // Bytes may end within a line.
     let (mut begun, mut shown) = (String::new(), 0);
     let mut show = |text: &str, end: bool| {
+        if shown > MOST_SHOWN {
+            return;
+        }
         begun += text;
         let all = core::mem::take(&mut begun);
         let mut lines: Vec<&str> = all.split('\n').collect();
         let rest = lines.pop().unwrap_or_default();
-        if end && !rest.is_empty() { lines.push(rest) } else { begun += rest }
+        // A file that isn't a text may have no line that ends.
+        if end && !rest.is_empty() || rest.len() >= streams::LONGEST { lines.push(rest) } else { begun += rest }
         // All at once: each one alone would make the transcript count its lines anew.
         let mut some: Vec<Line> = Vec::new();
         for line in lines.into_iter().take(MOST_SHOWN + 1 - shown) {
             shown += 1;
+            let line: String = line.chars().take(streams::LONGEST).collect();
             some.push(if shown <= MOST_SHOWN { text::clean(text::line(Ink::Normal, line)) } else { text::line(Ink::Dim, "and more") });
         }
         if !some.is_empty() {
