@@ -21,13 +21,15 @@ mod part;
 mod port;
 mod scsi;
 pub mod sim;
+mod stock;
 
-pub use disk::{About, Disk};
+pub use disk::{About, Disk, Stats};
 pub use drive::{Drive, State};
 pub use line::{End, Line, Service, Transfer};
 pub use look::{Look, Volume, What};
 pub use names::{Identity, Names};
 pub use part::Part;
+pub use stock::{Info, MILLIAMPERES, Mount, Plugged, Stock};
 pub use port::{Answer, BLOCK, Broken, Buffer, Data, Job, MOST, Outcome, PAGE, Page, STATUS, Stage, Why, Way, pages};
 
 use alloc::string::String;

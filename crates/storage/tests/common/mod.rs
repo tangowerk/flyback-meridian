@@ -83,6 +83,8 @@ pub struct Rig {
     pub line: Line,
     /// What the controller has.
     queue: VecDeque<Transfer>,
+    /// To be fetched.
+    waiting: Option<Result<([u8; STATUS], usize), Broken>>,
     pub device: Device<Image>,
     pub now: u64,
     pub jobs: u32,
@@ -93,7 +95,7 @@ pub struct Rig {
 
 impl Rig {
     pub fn new(device: Device<Image>) -> Self {
-        Self { line: Line::default(), queue: VecDeque::new(), device, now: 0, jobs: 0, gone_at: None, log: Vec::new() }
+        Self { line: Line::default(), queue: VecDeque::new(), waiting: None, device, now: 0, jobs: 0, gone_at: None, log: Vec::new() }
     }
 
     pub fn of(image: &Image) -> Self {
@@ -121,7 +123,9 @@ impl Rig {
         } else if self.queue.front().is_some_and(|t| t.way == Way::Out && t.len == 31) {
             self.exchange();
         } else if self.queue.front().is_some_and(|t| t.way == Way::In && t.len == STATUS) {
-            if let Answer::Outcome(Outcome { status, .. }) = self.device.run(Job::Status { us: 0 }) {
+            if let Some(status) = self.waiting.take() {
+                self.status(status);
+            } else if let Answer::Outcome(Outcome { status, .. }) = self.device.run(Job::Status { us: 0 }) {
                 self.status(status);
             }
         } else if !self.queue.is_empty() {
@@ -175,6 +179,7 @@ impl Rig {
     /// As the endpoints of a real device would do it with three transfers.
     fn exchange(&mut self) {
         self.jobs += 1;
+        self.waiting = None;
         let mut command = [0; 31];
         command.copy_from_slice(&self.queue[0].data[0].0[..31]);
         let len = u32::from_le_bytes(command[8..12].try_into().unwrap()) as usize;
@@ -202,10 +207,9 @@ impl Rig {
             self.queue[0].data = data.into_buffer();
             let stalled = matches!(status, Err(Broken { stage: Stage::Data, .. }));
             self.back(way, if stalled { End::Stall(got) } else { End::Moved(got) });
-            // A status that is asked for on the other endpoint comes there, on this one it waits for the end of the stall.
-            if stalled {
-                return;
-            }
+            // The status is asked for when this is through.
+            self.waiting = (!stalled).then_some(status);
+            return;
         }
         self.status(status);
     }

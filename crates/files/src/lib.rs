@@ -243,6 +243,11 @@ impl<D: Device + 'static> Files<D> {
         self.change(|r| *r == Request::Tidy, || Request::Tidy)
     }
 
+    /// `tidy` is begun and has no answer yet.
+    pub fn is_tidying(&self) -> bool {
+        self.is_busy() && self.job.as_ref().is_some_and(|(r, _)| *r == Request::Tidy)
+    }
+
     pub fn is_untidy(&self) -> bool {
         self.core.is_untidy()
     }

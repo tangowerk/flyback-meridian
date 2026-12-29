@@ -235,7 +235,7 @@ impl Flow {
 
     async fn work(&mut self, unit: &mut Unit, i: usize) -> Result<(), Over> {
         let now = self.port.now.get();
-        let eject = self.eject.borrow_mut().extract_if(.., |e| *e == i).next().is_some();
+        let eject = self.eject.borrow_mut().extract_if(.., |e| *e == i).count() > 0;
         if eject && self.disk(i).is_some() {
             let _ = survives(self.scsi.sync(unit.lun).await)?;
             let _ = survives(self.scsi.stop(unit.lun).await)?;

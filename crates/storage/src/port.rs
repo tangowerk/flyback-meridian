@@ -57,7 +57,7 @@ impl Data {
 }
 
 pub enum Job {
-    /// A command, its data, and the status: all three are to be asked for at once, as every wait for the next turn of the main loop costs time.
+    /// A command, its data, and the status.
     Exchange { command: [u8; 31], data: Data, us: u64 },
     /// The status alone, again. If the one of the exchange is still under way, that one.
     Status { us: u64 },

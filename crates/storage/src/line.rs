@@ -1,6 +1,7 @@
 //! Between a drive and the endpoints of its device: which transfers make a command, and what to do when one of them doesn't end well.
 //!
-//! The command, its data and the status go to the controller at once. The buffers come back from there in any case, as it writes to them: an
+//! The command and its data go to the controller at once, the status is asked for when the data are through: nobody asks earlier, and what no
+//! device ever saw some may not survive (QEMU's doesn't). The buffers come back from there in any case, as it writes to them: an
 //! answer is only given when nothing of the data is under way any more.
 
 use crate::port::{Answer, BLOCK, Broken, Buffer, Data, Job, Outcome, PAGE, STATUS, Stage, Way, Why, pages};
@@ -102,7 +103,10 @@ impl Line {
                 }
                 self.send(Way::Out, Stage::Command, page, command.len());
                 let data = match data {
-                    Data::None => Some(Data::None),
+                    Data::None => {
+                        self.ask_status();
+                        Some(Data::None)
+                    }
                     Data::In(buffer, len) => {
                         self.send(Way::In, Stage::Data, buffer, len);
                         None
@@ -112,7 +116,6 @@ impl Line {
                         None
                     }
                 };
-                self.ask_status();
                 self.exchange = Some(Exchange { data, got: 0, status: None, broken: None, us, end: Some(now + us) });
             }
             Job::Status { us } => {
@@ -169,6 +172,9 @@ impl Line {
             }
             (Stage::Data, None) => {}
         }
+        if stage == Stage::Data && self.service.is_none() && self.exchange.as_ref().is_some_and(|e| e.broken.is_none()) {
+            self.ask_status();
+        }
         self.settle();
     }
 
@@ -190,6 +196,11 @@ impl Line {
         let outcome = Outcome { data: exchange.data.take().unwrap_or(Data::None), got: exchange.got, status };
         self.exchange = None;
         self.drive.answer(Answer::Outcome(outcome));
+    }
+
+    /// Whether `service` has something.
+    pub fn is_waiting(&self) -> bool {
+        self.service.is_some() && !self.is_served
     }
 
     /// Something to be done by whoever talks to the device, once for each. Then `served`.
