@@ -11,6 +11,8 @@
 //! | I | `SELECT` | name and size |
 //! | Escape | | the end |
 //!
+//! Of a mouse the left button is OK, the right one a step back, and the wheel goes through the folder (as keys, from the kernel).
+//!
 //! What is on the screen is a `Face`: a picture with a `Look`. A new one is drawn behind the one that is seen, some lines a picture, and then takes its place.
 
 mod folder;

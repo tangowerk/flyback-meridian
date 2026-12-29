@@ -522,6 +522,11 @@ def menu(qmp_path, wait, port):
     press("d")
     at = seen(lambda at: at(62, 124) == amber)
     assert at(62, 92) != amber and at(62, 124) == amber
+    # A click on Sound, and the right button back: then the mark is there.
+    click_at(press, 200, 252)
+    press("~0,0,2", "~0,0")
+    at = seen(lambda at: at(62, 252) == amber)
+    assert at(62, 124) != amber and at(62, 252) == amber, "the menu doesn't hear the mouse"
     # Effects need the graphics chip, which QEMU doesn't have: the demo picture without one.
     press("b", "m9", "r")
     demo = lambda at: [at(*p) for p in [(700, 240), (610, 470), (540, 396)]]
@@ -2929,6 +2934,32 @@ def typed(text):
     return result
 
 
+def click_at(press, x, y, button=1):
+    """From the upper left corner, in steps as a mouse sends them."""
+    press(*["~-120,-120"] * 7, *[f"~{min(100, max(0, x - i))},{min(100, max(0, y - i))}" for i in range(0, max(x, y), 100)], f"~0,0,{button}", "~0,0", "@0.5")
+
+
+def with_the_mouse(press, look, frozen, plays):
+    """A frozen game goes on by a click on its card, and by the row of actions below it; a click puts the cursor into the line. In the end the game runs."""
+    click = functools.partial(click_at, press)
+
+    press(*typed("clear"), ENTER, "@0.5", *typed("open"), ENTER, "@1.5", *typed("echo 13 > /home/klick.txt"))
+    # On the 3.
+    click(106, 206)
+    press(*typed("2"), "@0.2")
+    look("line")
+    press(ENTER, "@1.5")
+    click(100, 100, 2)
+    look("actions")
+    # Go on, the first of them.
+    press(ENTER)
+    plays()
+    press(F11)
+    frozen()
+    click(100, 100)
+    plays()
+
+
 def shell(again, qmp_path, wait, port):
     """What a person does at the keyboard: looks around, writes a file, plays, freezes the game, changes it, goes on."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
@@ -3039,14 +3070,18 @@ def shell(again, qmp_path, wait, port):
     line("hex /c64/memory | from $0800 | head 3", 1.5)
     line("/c64/video/background = 5")
     look("guest")
-    press(F11)
-    until("goes on", lambda at: at == (168, 145))
+
+    def frozen():
+        assert wait("mode 480p60", 2), "not frozen again"
+        time.sleep(1)
+
+    with_the_mouse(press, look, frozen, lambda: until("goes on", lambda at: at == (168, 145)))
     screenshot(qmp_path, "qemu-shell")
     ground = (ROOT / "target/qemu-shell.ppm").read_bytes().split(b"\n", 3)[3][(60 * 384 + 60) * 3:][:3]
     assert ground[1] > ground[0] and ground[1] > ground[2], f"the background isn't green: {ground.hex()}"
     # The remote's way: the page of the game, its last row.
     press("m9")
-    assert wait("mode 480p60", 2), "not frozen by the menu"
+    assert wait("mode 480p60", 3), "not frozen by the menu"
     time.sleep(1)
     # As on a PC, from anywhere; the game keeps its state.
     press("=4c+e0+e2")
@@ -3074,7 +3109,7 @@ def test_shell():
     assert row.startswith(before) and row.endswith(after) and 3 <= len(row) - len(before + after) <= 10, marked
     text = subprocess.run(["mtype", "-i", f"{SHELL_CARD}@@1048576", "::home/neu.sh"], check=True, stdout=subprocess.PIPE, text=True).stdout
     assert text == "if test 1\n  echo Hallo\n  fi", text
-    for name, said in (("zahlen.txt", "6\n8\n"), ("ende.txt", "3000 6 8\n"), ("danach.txt", "zurueck\n"), ("zone.txt", "Central Europe")):
+    for name, said in (("zahlen.txt", "6\n8\n"), ("ende.txt", "3000 6 8\n"), ("danach.txt", "zurueck\n"), ("klick.txt", "123\n"), ("zone.txt", "Central Europe")):
         text = subprocess.run(["mtype", "-i", f"{SHELL_CARD}@@1048576", f"::home/{name}"], check=True, stdout=subprocess.PIPE, text=True).stdout
         # The time stands behind the zone, if the network tells it.
         assert text == said or name == "zone.txt" and text.startswith(said), (name, text)
