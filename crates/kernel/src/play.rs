@@ -400,6 +400,9 @@ enum Reply {
     Crashed,
 }
 
+/// So many bytes of a buffer are made in one turn.
+const ZEROED: usize = 1 << 20;
+
 /// What the game is loaded from.
 struct Files {
     system: System,
@@ -3044,7 +3047,14 @@ impl Files {
         }
         let Some(load) = self.loads.last_mut() else { return Ok(true) };
         if self.data.len() != load.len() {
-            self.data = vec![0; load.len()];
+            if self.data.is_empty() {
+                self.data.reserve_exact(load.len());
+            }
+            // All of a hard disk at once takes longer than a turn may.
+            self.data.resize(load.len().min(self.data.len() + ZEROED), 0);
+            if self.data.len() != load.len() {
+                return Ok(false);
+            }
         }
         match shelf.load(load, &mut self.data) {
             Ok(false) => return Ok(false),
