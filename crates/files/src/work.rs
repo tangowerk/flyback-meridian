@@ -1,18 +1,33 @@
 //! The operations.
 
-use crate::card::{BLOCK, Core, Next, Shape, damaged};
+use crate::card::{BLOCK, Core, Next, Shape, damaged, pause};
 use crate::folder::{ENTRY, FILE, FOLDER, Folder, Item, LOCKED, Survey, TWIN, entry};
 use crate::name::{self, New};
-use crate::{Device, Done, Error, Found, Request, Result};
+use crate::{Device, Done, Error, Found, Request, Result, Run};
 use alloc::{collections::BTreeMap, string::{String, ToString}, vec::Vec};
 use luneo_beam_home::{Entry, Fault, Kind};
 
-/// The file that was used last: whoever goes on with it needn't look for it again.
+/// Files that are remembered: a guest's, and those of others beside it.
+const OPEN: usize = 4;
+/// Clusters from one mark to the next.
+const STEP: u32 = 128;
+/// A file grows by so many clusters at a time: less has to be remembered, and less is lost if the power goes.
+const GROW: usize = 2048;
+
+/// A file that was used: whoever goes on with it needn't look for it again.
 pub(crate) struct Open {
     path: String,
     item: Item,
     /// One of its clusters, and which one that is.
     at: Option<(u32, u32)>,
+    /// Every so many clusters the one that is there, as far as anybody has been: the chain can't be followed backwards.
+    marks: Vec<u32>,
+}
+
+impl Open {
+    fn new(path: &str, item: Item) -> Self {
+        Self { path: path.to_string(), item, at: None, marks: Vec::new() }
+    }
 }
 
 fn found(item: Item) -> Found {
@@ -53,6 +68,7 @@ impl<D: Device> Core<D> {
                 self.patch(shape, &path, from, &data).await?;
                 Done::Nothing
             }
+            Request::Reserve(path, size) => Done::Runs(self.reserve(shape, &path, size).await?),
             Request::MakeFolder(path) => self.make_folder(shape, &path).await?,
             Request::Remove(path) => self.remove(shape, &path).await?,
             Request::Rename(from, to) => self.rename(shape, &from, &to).await?,
@@ -105,17 +121,36 @@ impl<D: Device> Core<D> {
 
     /// Finds a file, or knows it already.
     async fn open(&self, shape: &Shape, path: &str) -> Result<Open, D::Error> {
-        if let Some(open) = self.open.take().filter(|o| o.path == path) {
+        // Whoever gives up leaves nothing behind that may be wrong.
+        if let Some(open) = self.open.borrow_mut().extract_if(.., |o| o.path == path).next() {
             return Ok(open);
         }
         let (_, item) = self.item(shape, path).await?;
-        if item.is_folder() { Err(Fault::IsAFolder.into()) } else { Ok(Open { path: path.to_string(), item, at: None }) }
+        if item.is_folder() { Err(Fault::IsAFolder.into()) } else { Ok(Open::new(path, item)) }
+    }
+
+    fn remember(&self, open: Open) {
+        let all = &mut self.open.borrow_mut();
+        // The same file may have been asked for with another spelling.
+        all.retain(|o| o.item.place != open.item.place);
+        if all.len() >= OPEN {
+            all.remove(0);
+        }
+        all.push(open);
     }
 
     /// The cluster of this number in a file.
     async fn seek(&self, shape: &Shape, open: &mut Open, number: u32) -> Result<u32, D::Error> {
-        let (mut at, mut cluster) = open.at.filter(|(at, _)| *at <= number).unwrap_or((0, open.item.cluster));
-        while at < number {
+        let mark = (number / STEP).min((open.marks.len() as u32).saturating_sub(1));
+        let marked = open.marks.get(mark as usize).map_or((0, open.item.cluster), |cluster| (mark * STEP, *cluster));
+        let (mut at, mut cluster) = open.at.filter(|(at, _)| (marked.0..=number).contains(at)).unwrap_or(marked);
+        loop {
+            if at == open.marks.len() as u32 * STEP {
+                open.marks.push(cluster);
+            }
+            if at >= number {
+                break;
+            }
             let Next::To(next) = self.next(shape, cluster).await? else { return Err(damaged().into()) };
             (at, cluster) = (at + 1, next);
         }
@@ -137,7 +172,7 @@ impl<D: Device> Core<D> {
             let piece = &data[at % BLOCK..];
             out.extend_from_slice(&piece[..piece.len().min(len - out.len())]);
         }
-        self.open.replace(Some(open));
+        self.remember(open);
         Ok(out)
     }
 
@@ -164,7 +199,7 @@ impl<D: Device> Core<D> {
             self.write_block(block, &new).await?;
             done += n;
         }
-        self.open.replace(Some(open));
+        self.remember(open);
         Ok(())
     }
 
@@ -191,12 +226,13 @@ impl<D: Device> Core<D> {
     }
 
     async fn write_new(&self, shape: &Shape, path: &str, data: &[u8]) -> Result<(), D::Error> {
-        self.open.take();
         let (folder, file) = name::split(path).ok_or(Fault::IsAFolder)?;
         let folder = self.folder(shape, folder).await?;
         let new = New::of(file)?;
         let mut survey = self.survey(shape, folder, file, &new).await?;
         self.may_change(folder, file, survey.found.as_ref())?;
+        // The others stay as they are.
+        self.open.borrow_mut().retain(|o| survey.found.as_ref().is_none_or(|f| f.place != o.item.place));
         if survey.found.as_ref().is_some_and(Item::is_folder) {
             return Err(Fault::IsAFolder.into());
         }
@@ -212,14 +248,14 @@ impl<D: Device> Core<D> {
                 if old.flags & TWIN == 0 {
                     self.give_back(shape, old.cluster).await?;
                 }
-                Open { path: path.to_string(), item: Item { cluster: first, size, flags: old.flags & !TWIN, ..old }, at: None }
+                Open::new(path, Item { cluster: first, size, flags: old.flags & !TWIN, ..old })
             }
             None => {
                 return self.add_new(shape, &survey, &new, FILE, first, size).await;
             }
         };
         open.at = clusters.last().map(|c| (clusters.len() as u32 - 1, *c));
-        self.open.replace(Some(open));
+        self.remember(open);
         Ok(())
     }
 
@@ -279,10 +315,110 @@ impl<D: Device> Core<D> {
             self.flush(shape).await?;
             self.give_back(shape, rest).await?;
         }
+        if (size as u64) < old {
+            open.marks.truncate(size.saturating_sub(1) as usize / each / STEP as usize + 1);
+        }
         open.item.size = size;
         open.at = (size > 0).then_some(((size - 1) / each as u32, cluster));
-        self.open.replace(Some(open));
+        self.remember(open);
         Ok(())
+    }
+
+    async fn reserve(&self, shape: &Shape, path: &str, size: u64) -> Result<Vec<Run>, D::Error> {
+        let (size, each) = (self.fits(size)?, shape.cluster_size());
+        let (folder, _) = name::split(path).ok_or(Fault::IsAFolder)?;
+        let mut above = String::new();
+        for part in name::parts(folder) {
+            above = above + "/" + part;
+            if let Err(Error::Fault(Fault::NotFound)) = self.folder(shape, &above).await {
+                self.make_folder(shape, &above).await?;
+                self.done();
+            }
+        }
+        let mut is_new = false;
+        let mut item = match self.item(shape, path).await {
+            Err(Error::Fault(Fault::NotFound)) => {
+                is_new = true;
+                self.write_new(shape, path, &[]).await?;
+                self.done();
+                self.item(shape, path).await?.1
+            }
+            item => item?.1,
+        };
+        if item.is_folder() {
+            return Err(Fault::IsAFolder.into());
+        }
+        if item.flags & TWIN != 0 {
+            return Err(Fault::ReadOnly.into());
+        }
+        // There may be more than its size says, if the power went at the right moment.
+        let (mut runs, mut count, mut last): (Vec<Run>, usize, Option<u32>) = (Vec::new(), 0, None);
+        let add = |runs: &mut Vec<Run>, cluster: u32| match runs.last_mut() {
+            Some((start, n)) if *start + *n == shape.block(cluster) => *n += shape.per_cluster,
+            _ => runs.push((shape.block(cluster), shape.per_cluster)),
+        };
+        let want = (size as usize).div_ceil(each);
+        let mut next = if item.cluster == 0 { Next::End } else { Next::To(item.cluster) };
+        while count < want && let Next::To(cluster) = next {
+            if !shape.contains(cluster) {
+                return Err(damaged().into());
+            }
+            add(&mut runs, cluster);
+            (count, last) = (count + 1, Some(cluster));
+            next = self.next(shape, cluster).await?;
+            if count.is_multiple_of(256) {
+                pause().await;
+            }
+        }
+        if size <= item.size {
+            return if count < want { Err(damaged().into()) } else { Ok(runs) };
+        }
+        self.open.borrow_mut().retain(|o| o.item.place != item.place);
+        // Where it ended, for the case that there isn't enough.
+        let (old, old_last) = (item.size, last);
+        while count < want {
+            let new = match self.take(shape, (want - count).min(GROW)).await {
+                Err(Error::Fault(why)) => {
+                    if is_new {
+                        self.remove(shape, path).await?;
+                    } else if last != old_last {
+                        self.change(item.place, item.flags, if old_last.is_some() { item.cluster } else { 0 }, old).await?;
+                        let rest = match old_last {
+                            Some(end) => match self.next(shape, end).await? {
+                                Next::To(rest) => {
+                                    self.link(shape, end, None).await?;
+                                    self.flush(shape).await?;
+                                    rest
+                                }
+                                _ => 0,
+                            },
+                            None => item.cluster,
+                        };
+                        self.give_back(shape, rest).await?;
+                    }
+                    self.done();
+                    return Err(why.into());
+                }
+                new => new?,
+            };
+            self.flush(shape).await?;
+            match last {
+                Some(last) => {
+                    self.link(shape, last, Some(new[0])).await?;
+                    self.flush(shape).await?;
+                }
+                None => item.cluster = new[0],
+            }
+            new.iter().for_each(|cluster| add(&mut runs, *cluster));
+            (count, last) = (count + new.len(), new.last().copied());
+            // Each time it is a whole file.
+            self.change(item.place, item.flags, item.cluster, size.min((count * each).min(u32::MAX as usize) as u32)).await?;
+            self.done();
+        }
+        if old_last == last {
+            self.change(item.place, item.flags, item.cluster, size).await?;
+        }
+        Ok(runs)
     }
 
     async fn make_folder(&self, shape: &Shape, path: &str) -> Result<Done, D::Error> {

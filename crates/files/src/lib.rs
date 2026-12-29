@@ -49,6 +49,9 @@ impl<E> From<Fault> for Error<E> {
     }
 }
 
+/// Blocks one after the other: the first one, and how many.
+pub type Run = (u32, u32);
+
 /// `Kind::Game` is for the caller to know.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Found {
@@ -64,6 +67,8 @@ pub(crate) enum Request {
     Read(String, u64, usize),
     Write(String, u64, Rc<[u8]>),
     Patch(String, u64, Rc<[u8]>),
+    /// A path and bytes.
+    Reserve(String, u64),
     MakeFolder(String),
     Remove(String),
     Rename(String, String),
@@ -77,6 +82,7 @@ pub(crate) enum Done {
     Found(Found),
     Data(Vec<u8>),
     Room(u64, u64),
+    Runs(Vec<Run>),
     Nothing,
 }
 
@@ -95,12 +101,14 @@ enum Job<E> {
 pub struct Files<D: Device> {
     core: Rc<Core<D>>,
     job: Option<(Request, Job<D::Error>)>,
+    /// What had an answer that nobody has fetched when `reserve` came in between.
+    aside: Option<(Request, Job<D::Error>)>,
 }
 
 impl<D: Device + 'static> Files<D> {
     /// Reads nothing yet.
     pub fn new(device: D) -> Self {
-        Self { core: Rc::new(Core::new(device)), job: None }
+        Self { core: Rc::new(Core::new(device)), job: None, aside: None }
     }
 
     /// Begins anew with a card that was started again, or that somebody else has changed. What had no answer yet is begun again when it is
@@ -111,7 +119,8 @@ impl<D: Device + 'static> Files<D> {
         core.time.set(self.core.time.get());
         self.core = Rc::new(core);
         self.job = self.job.take().and_then(|(request, job)| match job {
-            Job::Working(_) if committed => Some((request, Job::Finished(Ok(Done::Nothing)))),
+            // This one has more to say than that it is done, and can be asked for twice.
+            Job::Working(_) if committed && !matches!(request, Request::Reserve(..)) => Some((request, Job::Finished(Ok(Done::Nothing)))),
             Job::Working(_) => None,
             done => Some((request, done)),
         });
@@ -154,6 +163,21 @@ impl<D: Device + 'static> Files<D> {
     /// Into a file that is there, whose length stays: a hard disk. Block by block in its place: a power cut leaves some old, some new.
     pub fn patch(&mut self, path: &str, from: u64, data: &[u8]) -> Answer<(), D::Error> {
         self.change(|r| matches!(r, Request::Patch(p, f, d) if p == path && *f == from && **d == *data), || Request::Patch(path.into(), from, data.into()))
+    }
+
+    /// Where the first `size` bytes of a file lie, for whoever writes them past this. Makes the file and its folders, or makes it longer, if it has
+    /// to be: what is in the new part then is left from others. One that is long enough isn't touched.
+    pub fn reserve(&mut self, path: &str, size: u64) -> Answer<Vec<Run>, D::Error> {
+        if let Some((request, Job::Finished(_))) = &self.job
+            && !matches!(request, Request::Reserve(..))
+        {
+            self.aside = self.job.take();
+        }
+        let answer = self.ask(|r| matches!(r, Request::Reserve(p, s) if p == path && *s == size), || Request::Reserve(path.into(), size));
+        if answer.is_ready() {
+            self.job = self.aside.take();
+        }
+        answer.map_ok(|done| if let Done::Runs(runs) = done { runs } else { Vec::new() })
     }
 
     pub fn make_folder(&mut self, path: &str) -> Answer<(), D::Error> {
@@ -237,8 +261,15 @@ impl<D: Device + 'static> Files<D> {
     }
 
     fn ask(&mut self, same: impl Fn(&Request) -> bool, make: impl FnOnce() -> Request) -> Answer<Done, D::Error> {
+        if let Some((_, Job::Finished(done))) = self.aside.take_if(|(request, _)| same(request)) {
+            return Poll::Ready(done);
+        }
         if self.job.as_ref().is_none_or(|(request, _)| !same(request)) {
             let (request, core) = (make(), self.core.clone());
+            // Nobody came back for it while there was time: what it says may not be true any more.
+            if !matches!(request, Request::Reserve(..)) {
+                self.aside = None;
+            }
             // The one before is gone, and what it had in mind with it.
             self.job = None;
             core.forget();

@@ -126,14 +126,15 @@ pub(crate) struct Core<D> {
     /// How many more are free than noted. The second one is that of the operation that is running.
     more: Cell<i64>,
     more_now: Cell<i64>,
-    pub open: RefCell<Option<Open>>,
+    /// The files used last, the last one at the end.
+    pub open: RefCell<Vec<Open>>,
     pub time: Cell<u64>,
     /// The block that counts is written.
     pub committed: Cell<bool>,
 }
 
 /// Lets the main loop turn.
-async fn pause() {
+pub(crate) async fn pause() {
     let mut turned = false;
     core::future::poll_fn(|_| if core::mem::replace(&mut turned, true) { Poll::Ready(()) } else { Poll::Pending }).await
 }
@@ -196,7 +197,6 @@ impl<D: Device> Core<D> {
     /// Forgets what isn't on the card.
     pub fn forget(&self) {
         self.tables.borrow_mut().retain(|_, t| !t.changed);
-        self.open.take();
         self.more_now.set(0);
     }
 
