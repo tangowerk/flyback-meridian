@@ -2,11 +2,14 @@
 //! come in is decided at the device (`Door`). Nothing here waits, and nothing knows of sockets: whoever has them is a `Wire`.
 //!
 //! By hand on a PC: `cargo run -p luneo-beam-remote --example serve`.
-#![no_std]
+#![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 extern crate alloc;
 
 mod caller;
+#[cfg(test)]
+#[path = "../../shell/tests/common/mod.rs"]
+mod common;
 mod control;
 mod files;
 mod keys;

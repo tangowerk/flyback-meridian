@@ -10,6 +10,8 @@ const MOST: usize = 32 << 10;
 /// A packet: one of the above with its head.
 const LONGEST: usize = MOST + 1024;
 const MOST_HANDLES: usize = 16;
+/// Names in all open folders: one can have more than 60000.
+const MOST_NAMES: usize = 70_000;
 /// Names in one answer.
 const NAMES: usize = 50;
 /// Folders in `/` that nobody may change: the firmware's, and the keys.
@@ -30,8 +32,8 @@ const NEW: u32 = 32;
 
 enum Handle {
     File { path: String, writes: bool, appends: bool, size: u64 },
-    /// What isn't told yet.
-    Folder(Vec<Entry>),
+    /// Its path, and what isn't told yet.
+    Folder(String, vec::IntoIter<Entry>),
 }
 
 enum What {
@@ -259,22 +261,21 @@ impl Files {
             7 | 17 => Ok(What::Entry(f.path()?)),
             8 => match self.handles.get(f.handle()?) {
                 Some(Some(Handle::File { path, .. })) => Ok(What::Entry(path.clone())),
-                Some(Some(Handle::Folder(_))) => Err(Reply::new(105, id).entry("/", &root()).done()),
+                Some(Some(Handle::Folder(..))) => Err(Reply::new(105, id).entry("/", &root()).done()),
                 _ => gone(),
             },
             // Rights and times are not kept: programs ask for it after every copy.
             9 | 10 => Err(status(id, OK, "done")),
             11 => Ok(What::Folder(f.path()?)),
             12 => match self.handles.get_mut(f.handle()?) {
-                Some(Some(Handle::Folder(list))) if list.is_empty() => Err(status(id, END, "that's all")),
-                Some(Some(Handle::Folder(list))) => {
-                    let some: Vec<Entry> = list.drain(..NAMES.min(list.len())).collect();
+                Some(Some(Handle::Folder(_, list))) if list.as_slice().is_empty() => Err(status(id, END, "that's all")),
+                Some(Some(Handle::Folder(path, list))) => {
+                    let some: Vec<Entry> = list.take(NAMES).collect();
                     let reply = Reply::new(104, id).number(some.len() as u32);
                     Err(some.iter().fold(reply, |reply, e| {
-                        // The path is in its name until here, for the rights.
-                        let name = e.name.rsplit('/').next().unwrap_or("");
-                        let long = format!("{}r{}-r--r-- 1 beam beam {:>10} {name}", if is_folder(e) { 'd' } else { '-' }, if mode(&e.name, e) & 0o200 != 0 { 'w' } else { '-' }, e.size);
-                        reply.string(name.as_bytes()).string(long.as_bytes()).entry(&e.name, e)
+                        let (name, whole) = (&e.name, inside(path, &e.name));
+                        let long = format!("{}r{}-r--r-- 1 beam beam {:>10} {name}", if is_folder(e) { 'd' } else { '-' }, if mode(&whole, e) & 0o200 != 0 { 'w' } else { '-' }, e.size);
+                        reply.string(name.as_bytes()).string(long.as_bytes()).entry(&whole, e)
                     }).done())
                 }
                 _ => gone(),
@@ -358,9 +359,12 @@ impl Files {
                 Err(why) => ready(fault(id, &why)),
             },
             What::Folder(path) => match ask!(world.list(path)) {
-                Ok(mut list) => {
-                    list.iter_mut().for_each(|e| (e.name, e.picture) = (inside(path, &e.name), None));
-                    ready(self.keep(id, Handle::Folder(list)))
+                Ok(list) => {
+                    let open = self.handles.iter().flatten().map(|h| if let Handle::Folder(_, list) = h { list.len() } else { 0 });
+                    if open.sum::<usize>() + list.len() > MOST_NAMES {
+                        return ready(status(id, FAILED, "too many names in open folders"));
+                    }
+                    ready(self.keep(id, Handle::Folder(core::mem::take(path), list.into_iter())))
                 }
                 Err(why) => ready(fault(id, &why)),
             },
@@ -419,6 +423,30 @@ impl Files {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whoever opens the largest folder again and again gets it once.
+    #[test]
+    fn large_folders() {
+        let mut world = crate::common::Fake::empty();
+        world.put("/many", Kind::Folder, b"");
+        (0..60_000).for_each(|i| world.put(&format!("/many/{i}"), Kind::File, b""));
+        let mut files = Files::default();
+        let mut ask = |kind: u8, text: &[u8]| {
+            files.feed(&Reply::new(kind, 7).string(text).done());
+            loop {
+                if let Some(reply) = files.turn(&mut world).unwrap() {
+                    return reply;
+                }
+            }
+        };
+        let first = ask(11, b"/many");
+        assert_eq!((first[4], ask(11, b"/many")[4]), (102, 101));
+        // Part of it is told: names without the path, and rights.
+        let some = ask(12, &first[13..]);
+        assert_eq!((some[4], &some[9..13], &some[17..18]), (104, &50u32.to_be_bytes()[..], &b"0"[..]));
+        assert_eq!(ask(4, &first[13..])[12], 0);
+        assert_eq!(ask(11, b"/many")[4], 102);
+    }
 
     #[test]
     fn what_may_be_changed() {
