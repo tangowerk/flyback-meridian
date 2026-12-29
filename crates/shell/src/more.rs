@@ -133,6 +133,28 @@ pub fn rev(input: Input) -> Input {
     })
 }
 
+/// All but so many at the end.
+pub fn without_last(input: Input, n: u64) -> Res<Input> {
+    let n = usize::try_from(n).ok().filter(|n| *n <= MOST_LINES).ok_or_else(|| format!("head: at most {MOST_LINES} lines"))?;
+    Ok(made(move |mouth| async move {
+        let (mut texts, mut pace, mut last) = (Texts::on(input), Pace::default(), VecDeque::new());
+        let mut bytes = 0;
+        while let Some(line) = texts.next().await? {
+            pace.step(line.len()).await;
+            bytes += line.len();
+            last.push_back(line);
+            if last.len() > n && let Some(line) = last.pop_front() {
+                bytes -= line.len();
+                mouth.line(&line).await;
+            }
+            if bytes > MOST_KEPT {
+                return Err("head: that is too much text".into());
+            }
+        }
+        Ok(())
+    }))
+}
+
 /// `filled`: lines with nothing in them have no number.
 pub fn numbered(input: Input, filled: bool) -> Input {
     made(move |mouth| async move {
@@ -499,9 +521,7 @@ impl Words {
 
     fn split(&mut self, line: &str) -> Res<()> {
         if self.lines {
-            if !line.trim().is_empty() {
-                self.ready.push_back(line.trim_start().into());
-            }
+            self.ready.extend(line.split('\0').filter(|l| !l.trim().is_empty()).map(|l| l.trim_start().into()));
             return Ok(());
         }
         let (mut word, mut any, mut quote) = (String::new(), false, None);

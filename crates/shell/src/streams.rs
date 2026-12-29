@@ -427,6 +427,39 @@ impl Stream for Chain {
     }
 }
 
+/// So many at the end.
+pub struct LastBytes {
+    input: Input,
+    n: usize,
+    ended: bool,
+}
+
+impl LastBytes {
+    pub fn on(input: Input, n: u64) -> Res<Input> {
+        let n = usize::try_from(n).ok().filter(|n| *n <= MOST_KEPT).ok_or("tail: that many bytes don't fit into the memory")?;
+        Ok(Box::new(Self { input, n, ended: false }))
+    }
+}
+
+impl Stream for LastBytes {
+    fn next(&mut self) -> Step<'_> {
+        Box::pin(async {
+            let mut kept = Vec::new();
+            while !self.ended {
+                match self.input.next().await? {
+                    Some(batch) => kept.extend(batch.bytes()),
+                    None => self.ended = true,
+                }
+                // Not for every piece: they all move.
+                if self.ended || kept.len() > 2 * self.n + (64 << 10) {
+                    kept.drain(..kept.len().saturating_sub(self.n));
+                }
+            }
+            Ok((!kept.is_empty()).then_some(Batch::Bytes(kept)))
+        })
+    }
+}
+
 /// Only some of the bytes.
 pub struct Bytes {
     input: Input,
@@ -498,22 +531,30 @@ impl Stream for Tail {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum By {
+    #[default]
     Name,
     Number,
     Size,
     Time,
 }
 
+#[derive(Clone, Copy, Default)]
+pub struct Order {
+    pub by: By,
+    pub reverse: bool,
+    /// Of several with the same key only the first.
+    pub only: bool,
+    /// Large and small letters are the same, as they always are in names of files.
+    pub fold: bool,
+    /// What stands between the fields, and from which to which the key is.
+    pub fields: Option<Fields>,
+}
+
 pub struct Sort {
     input: Lines,
-    by: By,
-    reverse: bool,
-    /// Of several with the same key only the first.
-    only: bool,
-    /// What stands between the fields, and from which to which the key is.
-    fields: Option<Fields>,
+    how: Order,
     sorted: Option<VecDeque<Keyed>>,
 }
 
@@ -534,9 +575,23 @@ impl Fields {
 
 type Keyed = ((u64, String), Thing);
 
-impl Sort {
-    pub fn on(input: Input, by: By, reverse: bool, only: bool, fields: Option<Fields>) -> Input {
-        Box::new(Self { input: Lines::on(input), by, reverse, only, fields, sorted: None })
+impl Order {
+    /// The first line that should stand before the one above it.
+    pub async fn wrong(&self, input: Input) -> Res<Option<String>> {
+        let mut input = Lines::on(input);
+        let mut last: Option<(u64, String)> = None;
+        while let Some(some) = things(&mut input).await? {
+            for t in some {
+                let key = self.key(&t);
+                let order = last.as_ref().map(|l| if self.reverse { key.cmp(l) } else { l.cmp(&key) });
+                if order.is_some_and(|o| o.is_gt() || self.only && o.is_eq()) {
+                    return Ok(Some(t.text()));
+                }
+                last = Some(key);
+            }
+            pause().await;
+        }
+        Ok(None)
     }
 
     fn key(&self, thing: &Thing) -> (u64, String) {
@@ -554,14 +609,27 @@ impl Sort {
             _ => 0,
         };
         let text = thing.text();
-        let low = |text: &str| text.chars().map(path::low).collect::<String>();
-        (number, match self.fields {
-            None if self.only && self.by == By::Number => String::new(),
-            None => low(&text),
-            Some(f) if self.by != By::Number => low(&f.of(&text)) + if self.only { "" } else { "\0" } + &if self.only { String::new() } else { low(&text) },
-            Some(_) if self.only => String::new(),
-            Some(_) => low(&text),
-        })
+        let fold = self.fold || matches!(thing, Thing::Entry(_));
+        let mut key = match self.fields {
+            _ if self.by == By::Number => String::new(),
+            None => text.clone(),
+            Some(f) => f.of(&text),
+        };
+        if fold {
+            key = key.chars().map(path::low).collect();
+        }
+        // The whole line decides between those with the same key.
+        if !self.only && (fold || self.fields.is_some() || self.by == By::Number) {
+            key.push('\0');
+            key += &text;
+        }
+        (number, key)
+    }
+}
+
+impl Sort {
+    pub fn on(input: Input, how: Order) -> Input {
+        Box::new(Self { input: Lines::on(input), how, sorted: None })
     }
 
     /// In small steps: runs that are sorted, then two of them into one until there is only one.
@@ -579,7 +647,7 @@ impl Sort {
             }
             let mut some = some.into_iter().peekable();
             while some.peek().is_some() {
-                let mut run: Vec<Keyed> = some.by_ref().take(SOME).map(|t| (self.key(&t), t)).collect();
+                let mut run: Vec<Keyed> = some.by_ref().take(SOME).map(|t| (self.how.key(&t), t)).collect();
                 run.sort_by(|a, b| a.0.cmp(&b.0));
                 runs.push_back(run.into());
                 pause().await;
@@ -607,7 +675,7 @@ impl Sort {
             pause().await;
         }
         let mut all = runs.pop_front().unwrap_or_default();
-        if self.only {
+        if self.how.only {
             let mut last: Option<(u64, String)> = None;
             all.retain(|(key, _)| {
                 let new = last.as_ref() != Some(key);
@@ -629,7 +697,7 @@ impl Stream for Sort {
             }
             pause().await;
             let Some(sorted) = &mut self.sorted else { return Ok(None) };
-            let mut next = || if self.reverse { sorted.pop_back() } else { sorted.pop_front() };
+            let mut next = || if self.how.reverse { sorted.pop_back() } else { sorted.pop_front() };
             let some: Vec<Thing> = core::iter::from_fn(&mut next).take(SOME).map(|(_, t)| t).collect();
             Ok((!some.is_empty()).then_some(Batch::Things(some)))
         })
@@ -638,7 +706,7 @@ impl Stream for Sort {
 
 /// How much it was, as one line.
 pub async fn count(mut input: Input, only: &str) -> Res<Line> {
-    let (mut lines, mut words, mut bytes, mut entries, mut size) = (0, 0, 0, 0, 0);
+    let (mut lines, mut words, mut letters, mut bytes, mut entries, mut size) = (0, 0, 0, 0, 0, 0);
     let mut in_word = false;
     let mut open = false;
     while let Some(batch) = input.next().await? {
@@ -647,6 +715,8 @@ pub async fn count(mut input: Input, only: &str) -> Res<Line> {
                 bytes += b.len();
                 for c in &b {
                     lines += (*c == b'\n') as usize;
+                    // Those of two and more bytes count once.
+                    letters += (*c & 0xC0 != 0x80) as usize;
                     let space = c.is_ascii_whitespace();
                     words += (!space && !in_word) as usize;
                     in_word = !space;
@@ -664,6 +734,7 @@ pub async fn count(mut input: Input, only: &str) -> Res<Line> {
                     let text = t.text();
                     lines += 1;
                     words += text.split_whitespace().count();
+                    letters += text.chars().count() + 1;
                     bytes += text.len() + 1;
                 }
             }
@@ -671,7 +742,7 @@ pub async fn count(mut input: Input, only: &str) -> Res<Line> {
     }
     if !only.is_empty() {
         // As numbers, for scripts. Things are lines, too.
-        let all = [('l', lines + entries), ('w', words + entries), ('c', bytes)];
+        let all = [('l', lines + entries), ('w', words + entries), ('m', letters), ('c', bytes)];
         let numbers: Vec<String> = all.iter().filter(|(c, _)| only.contains(*c)).map(|(_, n)| format!("{n}")).collect();
         return Ok(text::line(Ink::Normal, numbers.join(" ")));
     }

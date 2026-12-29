@@ -601,13 +601,15 @@ async fn open(env: &Env, stage: Rc<Stage>, input: Option<Input>, late: &Late) ->
         && stage.redirects.is_empty()
         && !env.state.borrow().all_count
         && !env.state.borrow().traced
+        // Known before its words are worked out: `$( )` in them may only run once.
+        && all.first().and_then(bare).is_some_and(|first| commands::is_known(first) && !env.state.borrow().functions.contains_key(first))
+        // `find` that runs others isn't one of these.
+        && !all.iter().filter_map(bare).any(|w| RUNS.contains(&w))
     {
         env.port.borrow_mut().code = None;
         let (words, held) = words(env, all, commands::finds_files).await?;
-        if words.first().is_some_and(|w| commands::is_known(&w.text) && !env.state.borrow().functions.contains_key(&w.text)) {
-            let input = input.or_else(|| shared(env, &words[0].text));
-            return Ok(Box::new(Holds(stream(env, words, input, false, false).await?, held)));
-        }
+        let input = input.or_else(|| shared(env, &words[0].text));
+        return Ok(Box::new(Holds(stream(env, words, input, false, false).await?, held)));
     }
     let input = input.map(|i| env.with_input(Some(i)).input).unwrap_or(env.input.clone());
     let env = Env { input, ..env.clone() };
@@ -1009,7 +1011,7 @@ async fn known_command(env: &Env, first: &str, function: Option<Rc<Kept<Rc<Funct
         env.complain(format!("{}.{:02} seconds", time / 1_000_000, time / 10_000 % 100)).await;
         return Ok(flow);
     }
-    let runs = first == "xargs" || path::same(first, "find") && words.iter().any(|w| !w.quoted && matches!(w.text.as_str(), "-exec" | "-ok" | "-delete"));
+    let runs = first == "xargs" || path::same(first, "find") && words.iter().any(|w| !w.quoted && RUNS.contains(&w.text.as_str()));
     if runs {
         let own = env.with_input(input);
         let words = Rc::new(words);
@@ -1233,6 +1235,9 @@ fn script(env: Env, path: String, args: Args) -> Going {
 /// Words of one command that `xargs` and `find -exec` make.
 const MOST_AT_ONCE: usize = 5000;
 
+/// What makes `find` run others.
+const RUNS: &[&str] = &["-exec", "-ok", "-delete"];
+
 /// `xargs` and `find -exec`: a command for all that comes, or once for each.
 async fn for_each(env: Env, words: Rc<Vec<parse::Word>>) -> Flow {
     match each(&env, &words).await {
@@ -1266,7 +1271,11 @@ async fn each(env: &Env, words: &[parse::Word]) -> Res<Flow> {
                 }
                 Some("-I") => (put, lines) = (Some(value("-I")?), true),
                 Some("-t") => told = true,
-                Some("-r") => always = false,
+                // -0: a name is a line here, or came as one from find.
+                Some("-r" | "-0") => {
+                    always &= !w.text.contains('r');
+                    lines |= w.text.contains('0');
+                }
                 _ => return Err(format!("xargs: there is no {}. {USE}", w.text)),
             }
         }
@@ -1276,8 +1285,14 @@ async fn each(env: &Env, words: &[parse::Word]) -> Res<Flow> {
         };
         (crate::more::Words::on(&env.ctx(), input, lines), if rest.is_empty() { vec![quoted("echo".into())] } else { rest.to_vec() })
     } else {
-        let at = words.iter().position(|w| !w.quoted && matches!(w.text.as_str(), "-exec" | "-ok" | "-delete")).unwrap_or(words.len());
+        let at = words.iter().position(|w| !w.quoted && RUNS.contains(&w.text.as_str())).unwrap_or(words.len());
         let (find, behind) = words.split_at(at);
+        // It gets what a -print at this place would show: with -o that isn't all.
+        let mut find = find.to_vec();
+        if find.iter().any(|w| !w.quoted && w.text.starts_with("-print")) {
+            return Err("find: -print and a command together don't go. -exec echo {} \\; shows them".into());
+        }
+        find.push(parse::Word { text: "-print".into(), quoted: false });
         let mut command = behind[1..].to_vec();
         if behind[0].text == "-delete" {
             command = vec![quoted("rm".into()), quoted("{}".into()), quoted(";".into())];
@@ -1299,7 +1314,7 @@ async fn each(env: &Env, words: &[parse::Word]) -> Res<Flow> {
         if command.is_empty() {
             return Err("find: -exec which command?".into());
         }
-        (crate::more::Words::on(&env.ctx(), stream(env, find.to_vec(), None, true, false).await?, true), command)
+        (crate::more::Words::on(&env.ctx(), stream(env, find, None, true, false).await?, true), command)
     };
     if put.is_some() {
         most = 1;

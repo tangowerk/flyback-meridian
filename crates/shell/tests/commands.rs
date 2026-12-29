@@ -489,7 +489,7 @@ fn parts_of_lines() {
         ("echo a | cut", "cut: which parts? Use: cut -f 1,3-5 [-d :] | -c 1-9 [file ...]"),
         ("echo a | cut -c 0", "cut: 0 isn't like 1,3-5"),
         ("printf 'a\\na\\nb\\na\\n' | uniq", "a\nb\na"),
-        ("printf 'a\\na\\nb\\nA\\n' | sort | uniq -ci", "   3 a\n   1 b"),
+        ("printf 'a\\na\\nb\\nA\\n' | sort | uniq -ci", "   3 A\n   1 b"),
         ("printf 'a\\na\\nb\\n' | uniq -d; printf 'a\\na\\nb\\n' | uniq -u", "a\nb"),
         ("echo Grüße aus Köln | tr a-zäöü A-ZÄÖÜ", "GRÜßE AUS KÖLN"),
         ("echo Über | tr [:upper:] [:lower:]", "über"),

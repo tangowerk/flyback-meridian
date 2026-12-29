@@ -2,7 +2,7 @@
 
 use crate::{
     complete::Names,
-    filters::{self, Cut, Find, Tee, Tr, Uniq, Wanted},
+    filters::{self, Cut, Find, Tee, Test, Tr, Uniq, Wanted},
     awk::Source,
     grep::{Grep, How, MOST_AROUND},
     history, more,
@@ -13,12 +13,13 @@ use crate::{
     safe::Writer,
     sed::Sed,
     share::NET,
-    streams::{self, By, Bytes, Chain, Fields, Files, Fixed, From, Head, Hex, Input, Sort, Tail},
+    streams::{self, By, Bytes, Chain, Fields, LastBytes, Order, Files, Fixed, From, Head, Hex, Input, Sort, Tail},
     text, tools,
     walk::{Listed, MOST_FILES, TOO_MANY, Walk, Way, few},
     work::{Ctx, Found, Out, Res, Target, Thing, pause, says},
 };
-use alloc::{format, string::String, vec, vec::Vec};
+use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
+use core::{future::Future, iter::Peekable, pin::Pin};
 use luneo_beam_home::{Choice, Disks, Entry, Fault, Ink, Kind, Line, Open, Setting, Zone};
 
 /// Name, how it is typed, what it does in a few words.
@@ -36,7 +37,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("grep", "grep [-i] [-v] [-n] [-c] [-l] [-r] [-E] [-o] text [file ...]", "only lines with this text or pattern"),
     ("sed", "sed [-n] [-E] [-i] 's/old/new/g' [file ...]", "change lines on their way, or a file with -i"),
     ("awk", "awk [-F:] [-v x=5] '{ print $1 }' [file ...]", "a small language for lines with fields"),
-    ("sort", "sort [-r] [-n] [-u] [-t :] [-k 2,3] [name|size|time] [file]", "in order"),
+    ("sort", "sort [-r] [-n] [-f] [-u] [-t :] [-k 2,3] [-o file] [name|size|time] [file]", "in order"),
     ("uniq", "uniq [-c] [-d] [-u] [-i] [file]", "the same lines only once"),
     ("cut", "cut -f 1,3-5 [-d :] | -c 1-9 [file ...]", "only parts of lines"),
     ("tr", "tr [-c] [-d] [-s] letters [letters]", "other letters for these"),
@@ -57,7 +58,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("touch", "touch file ...", "make an empty file, if there is none"),
     ("mkdir", "mkdir [-p] folder ...", "make a folder"),
     ("mkdisk", "mkdisk [-f] file [name|size]", "an empty disk: d64, adf, hdf"),
-    ("find", "find [folder ...] [-name *.txt] [-type f|d] [-size +100k] [-mtime -7] [-exec command {} ;]", "look in all folders below"),
+    ("find", "find [folder ...] [-name *.txt] [-type f|d] [-size +100k] [-mtime -7] [! ...] [-o ...] [-exec command {} ;]", "look in all folders below"),
     ("du", "du [-s] [-k] [folder ...]", "how much is in folders"),
     ("df", "df [folder]", "how much room is left"),
     ("usb", "usb", "what is plugged in"),
@@ -219,6 +220,10 @@ impl Args {
                 rest.push(w);
                 continue;
             }
+            // Scripts say it to `ls` and `grep`; what is shown has its colours anyway.
+            if w.text.starts_with("--color") {
+                continue;
+            }
             if w.text == "--" {
                 rest.extend(words.by_ref().map(|w| Word { quoted: w.quoted || w.text.starts_with('-'), ..w }));
                 break;
@@ -378,12 +383,13 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             let n = text::number(count.trim_start_matches(['+', '-'])).ok_or_else(|| format!("{command}: {count} isn't a number"))?;
             let input = read_from(ctx, &args, input).await?;
             Ok(match (command, count.starts_with('+'), bytes) {
-                ("head", _, _) if count.starts_with('-') && old.is_none() => return Err("head: only how many from the start on".into()),
+                ("head", _, false) if count.starts_with('-') && old.is_none() => more::without_last(input, n)?,
+                ("head", _, true) if count.starts_with('-') => return Err("head: -c only as -c 100, from the start on".into()),
                 ("head", _, true) => Bytes::on(input, 0, n),
                 ("head", ..) => Head::on(input, n as usize),
                 (_, true, true) => Bytes::on(input, n.saturating_sub(1), u64::MAX),
                 (_, true, false) => From::on(input, n),
-                (_, _, true) => return Err("tail: -c only as -c +100, from that byte on".into()),
+                (_, _, true) => LastBytes::on(input, n)?,
                 _ => Tail::on(input, n as usize),
             })
         }
@@ -398,7 +404,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         "sed" => sed(ctx, args, input).await,
         "awk" => awk(ctx, args, input).await,
         "sort" => {
-            let flags = args.flags("rnufbst:k:")?;
+            let flags = args.flags("rnufbsct:k:o:")?;
             let mut options: String = flags.iter().map(|f| f.0).collect();
             let mut fields = None;
             if let Some((_, key)) = flags.iter().find(|f| f.0 == 'k') {
@@ -422,15 +428,29 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
                 args.words.remove(0);
             }
             let by = if options.contains('n') { By::Number } else { by.unwrap_or(By::Name) };
-            Ok(Sort::on(read_from(ctx, &args, input).await?, by, reverse, options.contains('u'), fields))
+            let how = Order { by, reverse, only: options.contains('u'), fold: options.contains('f'), fields };
+            let input = read_from(ctx, &args, input).await?;
+            if options.contains('c') {
+                let wrong = how.wrong(input).await?;
+                ctx.code(wrong.is_some() as i32);
+                return wrong.map_or(Ok(none()), |line| Err(format!("sort: not in order: {line}")));
+            }
+            let sorted = Sort::on(input, how);
+            let Some((_, to)) = flags.iter().find(|f| f.0 == 'o') else { return Ok(sorted) };
+            // All of it is read before the first line is written: it may be the same file.
+            let reads = core::mem::take(&mut ctx.port.borrow_mut().reads);
+            let done = streams::store(ctx, sorted, &ctx.whole(to), false).await;
+            ctx.port.borrow_mut().reads = reads;
+            done.map(|()| none())
         }
         "tac" | "rev" | "nl" => {
-            args.options("")?;
+            // nl -ba: all lines.
+            let all = args.flags(if command == "nl" { "b:" } else { "" })?.iter().any(|f| f.1 == "a");
             let input = read_from(ctx, &args, input).await?;
             Ok(match command {
                 "tac" => more::tac(input),
                 "rev" => more::rev(input),
-                _ => more::numbered(input, true),
+                _ => more::numbered(input, !all),
             })
         }
         "fold" => {
@@ -537,7 +557,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             })
         }
         "wc" => {
-            let options = args.options("lwc")?;
+            let options = args.options("lwcm")?;
             Ok(Fixed::row(streams::count(read_from(ctx, &args, input).await?, &options).await?))
         }
         "columns" => {
@@ -561,7 +581,8 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         "rm" => rm(ctx, args, input).await,
         "mkdisk" => return make_disk(ctx, args).await,
         "mkdir" => {
-            let whole = args.options("p")?.contains('p');
+            // Whose it is and who may do what: nothing to be told here.
+            let whole = args.flags("pm:")?.iter().any(|f| f.0 == 'p');
             if args.words.is_empty() {
                 return Err(format!("mkdir: which name? {}", args.usage()));
             }
@@ -886,6 +907,17 @@ async fn ls(ctx: &Ctx, mut args: Args) -> Res<Input> {
     if args.words.is_empty() {
         args.words.push(Word { text: ".".into(), quoted: false });
     }
+    let by = if options.contains('t') { By::Time } else { By::Size };
+    let sorted = options.contains(['t', 'S', 'r']);
+    // Rows have no size and no time any more: they are in order before.
+    let in_order = |some: &mut Vec<Entry>| {
+        if long && sorted {
+            some.sort_by_key(|e| if options.contains('t') { u64::MAX - e.time } else if options.contains('S') { u64::MAX - e.size } else { 0 });
+            if options.contains('r') {
+                some.reverse();
+            }
+        }
+    };
     let mut all = Listed::default();
     let named_ls = |why| format!("ls: {why}");
     for w in &args.words {
@@ -896,6 +928,7 @@ async fn ls(ctx: &Ctx, mut args: Args) -> Res<Input> {
             if named && f.is_folder() && !options.contains('d') {
                 let mut inside = ctx.list(&f.path).await?;
                 inside.retain(|e| hidden || !path::is_hidden(&e.name));
+                in_order(&mut inside);
                 all.add(&f.path, inside).map_err(named_ls)?;
             } else {
                 // The folder itself, as it was typed.
@@ -903,20 +936,17 @@ async fn ls(ctx: &Ctx, mut args: Args) -> Res<Input> {
             }
         }
         // They are all in one folder.
+        in_order(&mut some);
         all.add(path::parent(&ctx.whole(&w.text)), some).map_err(named_ls)?;
     }
     if long {
         all.long(ctx.columns.saturating_sub(26).max(12), ctx.now(|w| w.zone()).await);
     }
-    let by = if options.contains('t') { By::Time } else { By::Size };
-    let reverse = options.contains('r');
-    Ok(match options.contains(['t', 'S', 'r']) {
-        // As words of a row they have no size any more.
-        true if long => return Err("ls: -l can't be sorted. ls -t and ls -S show the names, | sort time, too".into()),
-        true if options.contains(['t', 'S']) => Sort::on(all.on(), by, reverse != (by == By::Size), false, None),
-        true => Sort::on(all.on(), By::Name, reverse, false, None),
-        false => all.on(),
-    })
+    if long || !sorted {
+        return Ok(all.on());
+    }
+    let (named, reverse) = (!options.contains(['t', 'S']), options.contains('r'));
+    Ok(Sort::on(all.on(), if named { Order { by: By::Name, reverse, ..Order::default() } } else { Order { by, reverse: reverse != (by == By::Size), ..Order::default() } }))
 }
 
 /// Files and folders that `find` and `du` begin with, named as they were typed; nothing typed: the folder one is in.
@@ -949,42 +979,81 @@ fn signed(value: &str) -> (core::cmp::Ordering, &str) {
     }
 }
 
+/// `( )` inside each other.
+const DEEPEST: usize = 20;
+
+/// The tests of `find`: `-o` is looser than what only stands beside each other.
+fn tests<'a>(ctx: &'a Ctx, rest: &'a mut Peekable<vec::IntoIter<Word>>, wanted: &'a mut Wanted, depth: usize) -> Pin<Box<dyn Future<Output = Res<Test>> + 'a>> {
+    Box::pin(async move {
+        let mut any = vec![Vec::new()];
+        let mut not = false;
+        while let Some(w) = rest.next_if(|w| depth == 0 || w.text != ")") {
+            let option = w.text.as_str();
+            let mut test = match option {
+                "-o" | "-or" if !not && any.last().is_some_and(|all| !all.is_empty()) => {
+                    any.push(Vec::new());
+                    continue;
+                }
+                "-a" | "-and" => continue,
+                "!" | "-not" => {
+                    not = !not;
+                    continue;
+                }
+                "(" if depth < DEEPEST => {
+                    let inner = tests(ctx, rest, wanted, depth + 1).await?;
+                    rest.next().ok_or("find: ) is missing")?;
+                    inner
+                }
+                // Names are taken as whole ones by xargs.
+                "-print" | "-print0" => {
+                    wanted.prints = true;
+                    Test::Print
+                }
+                "-prune" => Test::Prune,
+                "-empty" => Test::Size(core::cmp::Ordering::Equal, 0, 1),
+                "-name" | "-iname" | "-path" | "-size" | "-mtime" | "-newer" | "-type" | "-maxdepth" | "-mindepth" => {
+                    let value = rest.next().map(|w| w.text).ok_or_else(|| format!("find: {option} what? {}", usage("find")))?;
+                    let wrong = |like: &str| format!("find: {option} {value} isn't like {like}");
+                    let (order, n) = signed(&value);
+                    match option {
+                        "-name" | "-iname" => Test::Name(value),
+                        "-path" => Test::Path(value),
+                        "-size" => {
+                            let (digits, unit) = [('c', 1), ('k', 1 << 10), ('M', 1 << 20), ('G', 1 << 30)].iter().find_map(|(c, unit)| n.strip_suffix(*c).map(|d| (d, *unit))).unwrap_or((n, 512));
+                            Test::Size(order, digits.parse().map_err(|_| wrong("+100k"))?, unit)
+                        }
+                        "-mtime" => Test::Days(order, n.parse().map_err(|_| wrong("-7"))?, ctx.now(|w| w.now()).await),
+                        "-newer" => Test::Newer(ctx.find(&ctx.whole(&value)).await?.entry.time),
+                        "-type" if value == "f" || value == "d" => Test::Folder(value == "d"),
+                        "-type" => return Err(wrong("f or d")),
+                        _ => {
+                            let n = value.parse().map_err(|_| wrong("2"))?;
+                            if option == "-maxdepth" { wanted.deepest = Some(n) } else { wanted.least = n }
+                            continue;
+                        }
+                    }
+                }
+                _ => return Err(format!("find: there is no {option}. {}", usage("find"))),
+            };
+            if core::mem::take(&mut not) {
+                test = Test::Not(Box::new(test));
+            }
+            any.last_mut().ok_or("find")?.push(test);
+        }
+        // Options that go for all of it leave nothing behind.
+        if not || any.len() > 1 && any.iter().any(Vec::is_empty) || depth > 0 && any[0].is_empty() {
+            return Err("find: a test is missing beside !, -o or ( )".into());
+        }
+        Ok(Test::Any(any.into_iter().map(Test::All).collect()))
+    })
+}
+
 async fn find(ctx: &Ctx, mut args: Args) -> Res<Input> {
     let mut wanted = Wanted::default();
-    let first = args.words.iter().position(|w| !w.quoted && w.text.len() > 1 && w.text.starts_with('-')).unwrap_or(args.words.len());
-    let mut rest = args.words.split_off(first).into_iter();
-    while let Some(option) = rest.next() {
-        match option.text.as_str() {
-            // That is what it does anyway.
-            "-print" => continue,
-            "-empty" => {
-                wanted.size = Some((core::cmp::Ordering::Equal, 0, 1));
-                continue;
-            }
-            _ => (),
-        }
-        let value = rest.next().map(|w| w.text).ok_or_else(|| format!("find: {} what? {}", option.text, args.usage()))?;
-        match (option.text.as_str(), value.as_str()) {
-            ("-name" | "-iname", _) => wanted.names.push(value),
-            ("-path", _) => wanted.paths.push(value),
-            ("-size", _) => {
-                let (order, n) = signed(&value);
-                let (digits, unit) = [('c', 1), ('k', 1 << 10), ('M', 1 << 20), ('G', 1 << 30)].iter().find_map(|(c, unit)| n.strip_suffix(*c).map(|d| (d, *unit))).unwrap_or((n, 512));
-                let n = digits.parse().map_err(|_| format!("find: -size {value} isn't like +100k"))?;
-                wanted.size = Some((order, n, unit));
-            }
-            ("-mtime", _) => {
-                let (order, n) = signed(&value);
-                let n = n.parse().map_err(|_| format!("find: -mtime {value} isn't like -7"))?;
-                wanted.days = Some((order, n, ctx.now(|w| w.now()).await));
-            }
-            ("-newer", _) => wanted.newer = Some(ctx.find(&ctx.whole(&value)).await?.entry.time),
-            ("-type", "f" | "d") => wanted.folder = Some(value == "d"),
-            ("-maxdepth", n) if n.parse::<usize>().is_ok() => wanted.deepest = n.parse().ok(),
-            ("-type" | "-maxdepth", _) => return Err(format!("find: {} {value} isn't known. {}", option.text, args.usage())),
-            _ => return Err(format!("find: there is no {}. {}", option.text, args.usage())),
-        }
-    }
+    let is_test = |w: &Word| !w.quoted && w.text.len() > 1 && w.text.starts_with('-') || matches!(w.text.as_str(), "!" | "(");
+    let first = args.words.iter().position(is_test).unwrap_or(args.words.len());
+    let mut rest = args.words.split_off(first).into_iter().peekable();
+    wanted.test = Some(tests(ctx, &mut rest, &mut wanted, 0).await?);
     let mut starts = starts(ctx, &args.words).await?;
     if args.words.is_empty() {
         // Its entries are named without it.
@@ -1147,7 +1216,7 @@ const TELL: u64 = 256 * 1024;
 
 async fn copy(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
     let moves = args.command == "mv";
-    let sure = args.options(if moves { "f" } else { "rf" })?.contains('f') || ctx.sure;
+    let sure = args.options(if moves { "fv" } else { "rRfpav" })?.contains('f') || ctx.sure;
     let Some(to) = args.words.pop() else { return Err(format!("{}: what and where to? {}", args.command, args.usage())) };
     let mut from = files(ctx, &args.words).await?;
     from.extend(piped(args.command, input).await?);
@@ -1397,7 +1466,7 @@ async fn make_disk(ctx: &Ctx, mut args: Args) -> Res<Input> {
 }
 
 async fn rm(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
-    let options = args.options("rf")?;
+    let options = args.options("rRfv")?.replace('R', "r");
     let mut all = Vec::new();
     for w in &args.words {
         match files(ctx, core::slice::from_ref(w)).await {
@@ -1590,7 +1659,7 @@ async fn go(ctx: &Ctx, name: Option<String>) -> Res<Input> {
 /// All files in these, folders with those in them.
 async fn below(ctx: &Ctx, starts: Vec<Found>) -> Res<Vec<Found>> {
     let mut all = Vec::new();
-    let mut find = Find::on(ctx, starts, Wanted { folder: Some(false), ..Wanted::default() });
+    let mut find = Find::on(ctx, starts, Wanted { test: Some(Test::Folder(false)), ..Wanted::default() });
     while let Some(streams::Batch::Things(things)) = find.next().await? {
         all.extend(things.into_iter().filter_map(|t| if let Thing::Entry(f) = t { Some(f) } else { None }));
         few(&all)?;
