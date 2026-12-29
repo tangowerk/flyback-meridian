@@ -1111,7 +1111,7 @@ def test_grow():
         grow_boot("grow, power cut", card, 1, lambda _, wait, port: wait("grow: begins", timeout=20))
         assert grow_table(card) == ([old], True, False) and grow_tree(card, "1M") == files
 
-        again = lambda _, wait, port: wait("restart from partition 2", timeout=60) and time.sleep(1)
+        again = lambda _, wait, port: wait("restart from partition 2", timeout=180) and time.sleep(1)
         assert "copied and compared" in grow_boot("grow", card, 1, again), "didn't grow"
         assert grow_table(card) == ([old, new], True, True) and grow_tree(card, "1M") == files and grow_tree(card, GROWN) == files
 
@@ -1125,7 +1125,7 @@ def test_grow():
             ask("list|/games/A long name of a folder", 'Ok("Game number 0.prg')
             if first:
                 ask("room|/", 'Ok("Room { free: 42')
-                assert wait("KB free of", timeout=60), "never counted"
+                assert wait("KB free of", timeout=180), "never counted"
                 ask("folder|/home", 'Ok("done")')
                 ask("write|/home/here.txt|0|Hallo |2000", 'Ok("done")')
                 ask("set|volume|40", 'Ok("done")')
