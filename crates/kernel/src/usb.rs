@@ -702,8 +702,9 @@ impl Tree<'_> {
         let storage = bulk(all, |kind| kind == STORAGE);
         let power = if self.supplied { 0 } else { milliamperes(all, slot.speed >= SUPER) };
         if let Some(storage) = storage {
-            // The VL805 has trouble with bursts to a device.
-            for (index, line, burst) in [(storage.output.number as usize * 2, storage.output, 0), (storage.input.number as usize * 2 + 1, storage.input, storage.input.burst)] {
+            // Behind a hub the VL805 may damage what it sends in bursts to a device with USB 3 (Linux knows it as XHCI_VLI_SS_BULK_OUT_BUG).
+            let out = if path.route == 0 { storage.output.burst } else { 0 };
+            for (index, line, burst) in [(storage.output.number as usize * 2, storage.output, out), (storage.input.number as usize * 2 + 1, storage.input, storage.input.burst)] {
                 if count == PIPES || endpoints[..count].iter().any(|e| e.index == index) {
                     return Err(Error::Unsupported("endpoints, too many or one twice", index as u32));
                 }

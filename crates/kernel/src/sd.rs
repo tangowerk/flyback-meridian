@@ -291,6 +291,52 @@ impl Card {
     }
 }
 
+/// What the card and the controller say of themselves, and how long reading takes without anything above: for tests.
+#[cfg(feature = "test-keys")]
+impl Card {
+    pub fn about(&self) -> alloc::string::String {
+        let caps = [read(0x40), read(0x44), read(0xFC), read(CLOCK), read(HOST_CONTROL), read(0x3C)];
+        let scr = self.short_data::<8>(51, true, 0);
+        let modes = self.short_data::<64>(6, false, 0x00FF_FFFF);
+        let gpio = mailbox::property(0x0003_0041, [LOW_VOLTAGE, 0]);
+        let power = mailbox::property(0x0003_0041, [128 + 6, 0]);
+        let base = mailbox::property(mailbox::CLOCK_RATE, [EMMC2_CLOCK, 0]);
+        alloc::format!("blocks {} of {}, controller {caps:x?}, scr {scr:x?}, modes {modes:x?}, low voltage {gpio:?}, power {power:?}, base {base:?}", self.blocks, Self::size())
+    }
+
+    /// An answer of a few bytes on the data lines.
+    fn short_data<const N: usize>(&self, index: u32, of_application: bool, argument: u32) -> Result<[u8; N], Error> {
+        if of_application {
+            command(55, R1, ADDRESS.load(Relaxed))?;
+        }
+        finish_many();
+        write(BLOCK_SIZE_COUNT, 1 << 16 | N as u32);
+        command(index, READ, argument)?;
+        event(index, CAN_READ, 500_000)?;
+        let mut out = [0; N];
+        for word in out.as_chunks_mut().0 {
+            *word = read(DATA).to_le_bytes();
+        }
+        event(index, TRANSFER_DONE, 500_000)?;
+        Ok(out)
+    }
+
+    /// Reads `count` times `each` blocks: microseconds, and a sum of what came. `far`: not one after the other.
+    pub fn measure(&self, start: u32, each: usize, count: u32, far: bool) -> Result<(u64, u64), Error> {
+        let mut data = alloc::vec![0; each * 512];
+        let (mut us, mut sum, mut at) = (0, 0u64, start);
+        for i in 0..count {
+            let begin = time::micros();
+            self.read_all(at, &mut data)?;
+            us += time::micros() - begin;
+            sum = crate::measure::sum(sum, &data);
+            at = if far { start + (i + 1).wrapping_mul(7919) % 12000 * 8 } else { at + each as u32 };
+        }
+        crate::restart::watchdog();
+        Ok((us, sum))
+    }
+}
+
 /// Blocks, by the card's CSD, whose last 8 bits the controller leaves out.
 fn size(csd: [u32; 4]) -> u64 {
     let csd = csd.iter().rev().fold(0u128, |all, part| all << 32 | *part as u128);

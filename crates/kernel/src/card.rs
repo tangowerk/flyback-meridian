@@ -265,6 +265,8 @@ pub fn build() -> Result<u64, Error> {
 /// Reading for games goes on for this long in a turn of the main loop, and then for the block that has begun (0.3 ms): the
 /// sound has 4 ms.
 const PIECE_US: u64 = 1000;
+/// For what is on a stick.
+const STICK_US: u64 = 250;
 
 /// The card counts as gone after this many faults in a row.
 const TRIES: u32 = 3;
@@ -804,7 +806,8 @@ impl Shelf {
     /// Asks for something on a stick, which never keeps the turn waiting: what isn't there yet comes in a later one.
     fn stick<T>(&mut self, user: User, i: usize, ask: &mut dyn FnMut(&mut Tree) -> luneo_beam_files::Answer<T, Trouble>) -> Answer<T> {
         let now = time::micros();
-        let end = now + self.budget();
+        // The next command goes to the device in another turn: it shouldn't wait for long.
+        let end = now + self.budget().min(STICK_US);
         let mounts = &mut *self.sticks.mounts.borrow_mut();
         let Some(mount) = mounts.get_mut(i) else { return Poll::Ready(Err(Fault::NotFound)) };
         let users = &mut self.stick_users;
