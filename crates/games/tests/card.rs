@@ -347,6 +347,39 @@ fn a_game_loads_while_others_write() {
     assert!(buffer == bytes(174_848, 3) && steps < 400);
 }
 
+/// Something else changes after every single block: it takes as many steps as without that, and hardly more is read.
+#[test]
+fn what_others_write_costs_no_way() {
+    let card = Maker::card(true, 1, vec![Folder("games", vec![Folder("amiga", vec![File("large.adf", bytes(901_120, 5))])])]);
+    let reads = card.reads.clone();
+    let (mut l, mut files) = (library(), Files::new(card).unwrap());
+    read(&mut l, &mut files);
+    let stored = l.disks(id(&l, "large")).next().unwrap().stored;
+    let (mut loading, mut buffer, mut steps) = (Load::new(stored), vec![0; stored.size as usize], 1);
+    reads.set(0);
+    while !loading.step(&mut files, &mut buffer).unwrap() {
+        files.others_wrote();
+        steps += 1;
+    }
+    assert!(buffer == bytes(901_120, 5));
+    // The block, and that of the table with the way to it.
+    let blocks = 901_120 / 512;
+    assert!(steps == blocks && reads.get() <= 2 * blocks + 10, "{steps} steps, {} blocks", reads.get());
+
+    // Whoever loses the place finds it again.
+    let mut loading = Load::new(stored);
+    buffer.fill(0);
+    for n in 0.. {
+        if n % 500 == 7 {
+            files.lose_place();
+        }
+        if loading.step(&mut files, &mut buffer).unwrap() {
+            break;
+        }
+    }
+    assert!(buffer == bytes(901_120, 5));
+}
+
 /// With clusters of one block the way to where it was is long.
 #[test]
 fn a_large_one_loads_while_others_write() {
