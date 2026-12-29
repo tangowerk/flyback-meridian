@@ -96,7 +96,7 @@ impl Board {
 
     fn copper_word(&mut self) -> u16 {
         self.taken = Taken::Copper;
-        let word = self.chip(self.copper.pc);
+        let word = self.fetch_chip(self.copper.pc);
         self.copper.pc = self.copper.pc.wrapping_add(2);
         word
     }

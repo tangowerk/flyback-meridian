@@ -253,10 +253,18 @@ impl Board {
         self.memory[(at >> 1) as usize & self.chip_mask]
     }
 
+    /// By a chip: what it reads stays on the bus until the next one.
+    #[inline(always)]
+    pub(crate) fn fetch_chip(&mut self, at: u32) -> u16 {
+        self.floating = self.chip(at);
+        self.floating
+    }
+
     #[inline(always)]
     pub(crate) fn set_chip(&mut self, at: u32, value: u16) {
         let at = (at >> 1) as usize & self.chip_mask;
         self.memory[at] = value;
+        self.floating = value;
     }
 
     pub(crate) fn last_line(&self) -> usize {
@@ -420,7 +428,7 @@ impl Board {
             self.taken = Taken::Slot(slot::PLANE + (which & 7));
             let p = which as usize & 7;
             let at = self.plane_pt[p];
-            let value = self.chip(at);
+            let value = self.fetch_chip(at);
             let more = if which & slot::LAST != 0 { self.plane_mod[p & 1] as i32 } else { 0 };
             self.plane_pt[p] = at.wrapping_add_signed(2 + more);
             self.show(0x110 + 2 * p as u16, value);
@@ -447,7 +455,7 @@ impl Board {
                     self.taken = Taken::Blocked;
                     return;
                 }
-                let value = self.chip(self.sprite_pt[n]);
+                let value = self.fetch_chip(self.sprite_pt[n]);
                 self.sprite_pt[n] = self.sprite_pt[n].wrapping_add(2);
                 let reg = 0x140 + 8 * n as u16 + if control { 2 * half } else { 4 + 2 * half };
                 if control {
@@ -629,7 +637,6 @@ impl Board {
 
     /// The processor or the copper writes to a register.
     pub(crate) fn write_register(&mut self, reg: u16, value: u16) {
-        self.floating = value;
         match reg {
             0x020 | 0x022 | 0x040 | 0x042 | 0x096 | 0x0E0..=0x0FE | 0x108 | 0x10A | 0x120..=0x13E => {
                 if reg == 0x096 {
@@ -838,7 +845,7 @@ impl Board {
                 let low = if at & 0x1000 == 0 { self.read_cia(0, reg) } else { 0xFF };
                 u16::from_be_bytes([high, low])
             }
-            0xC0..=0xDF => {
+            0xC0..=0xD7 | 0xDF => {
                 self.wait_for_the_bus();
                 self.read_register(at as u16 & 0x1FE)
             }
@@ -861,8 +868,9 @@ impl Board {
                     self.write_cia(1, reg, high);
                 }
             }
-            0xC0..=0xDF => {
+            0xC0..=0xD7 | 0xDF => {
                 self.wait_for_the_bus();
+                self.floating = value;
                 self.write_register(at as u16 & 0x1FE, value);
             }
             _ => {}

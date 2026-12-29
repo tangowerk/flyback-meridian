@@ -211,7 +211,7 @@ impl Board {
     pub(crate) fn voice_slot(&mut self, c: usize) {
         if core::mem::take(&mut self.voices[c].granted) {
             self.taken = Taken::Slot(slot::AUDIO + c as u8);
-            let value = self.chip(self.voices[c].pt);
+            let value = self.fetch_chip(self.voices[c].pt);
             self.voices[c].pt = self.voices[c].pt.wrapping_add(2);
             self.voice_word(c, value);
         }

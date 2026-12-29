@@ -272,15 +272,15 @@ impl Board {
         }
         if what & READ_A != 0 {
             let at = self.blitter_moves(0);
-            self.blitter.new[0] = self.chip(at);
+            self.blitter.new[0] = self.fetch_chip(at);
         }
         if what & READ_B != 0 {
             let at = self.blitter_moves(1);
-            self.blitter.new[1] = self.chip(at);
+            self.blitter.new[1] = self.fetch_chip(at);
         }
         if what & READ_C != 0 {
             let at = self.blitter_moves(2);
-            self.blitter.c = self.chip(at);
+            self.blitter.c = self.fetch_chip(at);
         }
         let b = &mut self.blitter;
         if what & SHIFT_A != 0 {
@@ -333,11 +333,11 @@ impl Board {
             self.set_chip(self.blitter.pt[3], self.blitter.d);
         }
         if what & READ_B != 0 {
-            self.blitter.new[1] = self.chip(self.blitter.pt[1]);
+            self.blitter.new[1] = self.fetch_chip(self.blitter.pt[1]);
             self.blitter.pt[1] = self.blitter.pt[1].wrapping_add_signed(self.blitter.modulo[1] as i32);
         }
         if what & READ_C != 0 {
-            self.blitter.c = self.chip(self.blitter.pt[2]);
+            self.blitter.c = self.fetch_chip(self.blitter.pt[2]);
         }
         let b = &mut self.blitter;
         if what & SHIFT_A != 0 {
