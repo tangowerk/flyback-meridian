@@ -850,3 +850,67 @@ fn sticks() {
     assert_eq!(d.shell.folder(), "/");
     assert_eq!(d.run("eject"), "HOLIDAY can be pulled out");
 }
+
+#[test]
+fn storage_in_the_network() {
+    let mut d = desk();
+    assert_eq!(d.run("mount"), "Nothing is mounted. mount //server/share [name] [-u user]");
+    assert_eq!(d.run("umount"), "umount: nothing is mounted");
+    for (line, says) in [
+        ("mount nas", "where?"), ("mount //nas", "where?"), ("mount //nas/", "where?"), ("mount //nas:x/a", "where?"), ("mount //n s/a", "where?"), ("mount //nas/a/b", "only a whole share: //nas/a"), ("mount //nas/a b/c", "can't be called"),
+        ("mount //nas/a b c", "too many words"), ("mount //nas/a -u", "which user?"), ("mount //nas/a -x", "there is no -x"), ("mount -k music", "music: isn't mounted"), ("umount music", "umount: nothing is mounted"), ("mount -k", "what?"),
+    ] {
+        let said = d.run(line);
+        assert!(said.contains(says) || line == "umount music" && said == "music: isn't mounted", "{line}: {said}");
+    }
+    assert!(d.world.opened.is_empty());
+    let card = d.run("df");
+    // As a guest, and written as others do it.
+    assert_eq!(d.run("mount \"smb://192.0.2.9:4450/Public Files\" pub"), "/net/pub is there");
+    let m = d.world.opened.pop().unwrap();
+    assert_eq!((m.server.as_str(), m.port, m.share.as_str(), m.user), ("192.0.2.9", Some(4450), "Public Files", None));
+    assert!(d.run("mount //nas/x PUB").contains("/net/PUB is there already"));
+    // The password is typed, and nowhere to be seen.
+    for (word, says) in [("wrong7", "mount: nas: wrong user or password"), ("right", "/net/music is there")] {
+        d.run("mount //nas/music -u kim");
+        assert!(d.last().ends_with("Password of kim for nas:"), "{}", d.last());
+        d.shell.text(word);
+        assert!(!common::whole(d.shell.transcript(), 80).contains(word));
+        d.shell.text("\n");
+        d.settle();
+        assert!(d.last().ends_with(says), "{}", d.last());
+        assert_eq!(d.world.opened.pop().unwrap().user, Some(("kim".into(), word.into())));
+    }
+    assert_eq!(d.run("mount"), "/net/pub  //192.0.2.9/Public Files as a guest: SMB 3.1.1, signed\n/net/music  //nas/music as kim: SMB 3.1.1, signed");
+    assert!(d.run("mount -k music").contains("Whoever takes the card out"));
+    assert!(!d.run("mount -k /net/pub").contains("card"));
+    assert!(d.run("mount").contains("as kim, kept:"));
+    assert_eq!(d.run("df"), format!("{card}  /\n{card}  /net/pub\n{card}  /net/music"));
+    // Files that are on their way have another name, also new ones.
+    let long: Vec<u8> = (0..1_500_000u32).map(|i| (i * 7 / 5) as u8).collect();
+    d.world.put("/games/long.bin", Kind::File, &long);
+    d.shell.run("cp /games/long.bin /net/music");
+    let mut seen = false;
+    for _ in 0..200 {
+        d.turn();
+        seen |= d.world.has("/net/music/long.bin.new~");
+        assert!(!d.world.has("/net/music/long.bin") || d.world.nodes["/net/music/long.bin"].data == long);
+    }
+    d.settle();
+    assert!(seen && d.world.nodes["/net/music/long.bin"].data == long && !d.world.has("/net/music/long.bin.new~"));
+    assert_eq!(d.run("mv /net/music/long.bin /net/pub/other.bin"), "");
+    assert!(d.world.has("/net/pub/other.bin") && !d.world.has("/net/music/long.bin"));
+    d.world.put("/net/music/games", Kind::Folder, b"");
+    d.world.put("/net/music/games/Quite alone.d64", Kind::Game, b"");
+    d.run("run quite");
+    assert_eq!(d.world.guest().unwrap().title, "Quite alone");
+    d.world.freeze();
+    d.settle();
+    d.world.plug("HOLIDAY");
+    assert_eq!(d.run("umount holiday"), "HOLIDAY is a stick: eject HOLIDAY".replace("HOLIDAY", "holiday"));
+    d.run("cd /net/music/games");
+    assert_eq!(d.run("umount"), "umount: which one? pub, music");
+    assert_eq!(d.run("umount /net/MUSIC/"), "music is gone");
+    assert_eq!(d.shell.folder(), "/");
+    assert_eq!(d.run("umount"), "pub is gone");
+}

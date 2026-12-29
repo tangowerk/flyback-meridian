@@ -24,6 +24,7 @@ mod path;
 mod purse;
 mod safe;
 mod script;
+mod share;
 mod sheet;
 mod ssh;
 mod streams;
