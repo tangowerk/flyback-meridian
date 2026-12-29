@@ -11,6 +11,7 @@ mod call;
 mod commands;
 mod complete;
 mod dial;
+mod disks;
 mod dns;
 mod edit;
 mod expand;
@@ -61,6 +62,7 @@ use work::{Ctx, Port, Res, Target, pause};
 
 pub use keys::{Button, Key, Keyboard, Layout};
 pub use luneo_beam_tty::{MouseAct, MouseButton};
+pub use text::size;
 pub use work::Heard;
 
 type Flow<T> = Pin<Box<dyn Future<Output = T>>>;

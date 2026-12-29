@@ -48,6 +48,7 @@ row, the wheel or a click on `<` and `>` changes its value, and the right button
 | `find / -name "*.sid"` | looks everywhere |
 | `df`, `du /saves` | how much room is left, and what takes it |
 | `usb`, `eject HOLIDAY` | what is plugged in; store everything on a stick, so that it can be pulled out |
+| `format 1 fat32 HOLIDAY` | erases a whole USB disk and makes it new; `format` alone shows which ones there are. It asks twice |
 | `grow` | gives the files the whole card; it says what it does and asks first |
 
 `|` gives what one command says to the next one, `>` writes it into a file, `>>` adds it at the end:

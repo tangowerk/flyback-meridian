@@ -171,16 +171,21 @@ Whatever has a FAT16, FAT32 or exFAT file system can be plugged in: sticks, card
 or a GPT one, up to eight volumes at once. Each is a folder with its name in `/usb`, as `/usb/HOLIDAY`; a second one of that name becomes `HOLIDAY 2`. `usb` lists what is
 plugged in, `df` how much room is left. Files are copied to it and from it like anywhere else. `mv` reads the copy again before it removes the original.
 
-**Before pulling one out: `eject`** (or `eject HOLIDAY`, if there are several). It says when everything is stored. Whoever pulls it out too early loses at most what was
+**Before pulling one out: `eject`** (or `eject HOLIDAY`, if there are several; in the menu: *USB disks*). It says when everything is stored. Whoever pulls it out too early loses at most what was
 written last: the files that were there before stay whole.
 
 - Games in `games/c64` and `games/amiga` on a stick are in the list, with its name below them; the apps show its folders `music` and `pictures`. A game whose stick is pulled out goes on as far as it
   can. States, settings and keys are always on the SD card, never on a stick.
 - On exFAT files may be larger than 4 GB. If an exFAT disk was pulled out of something in the middle of a change, Beam looks through all of it before it writes there for the first time, which takes a while on a
   full one; if two files share the same place, it is only read, and wants to be checked on a PC.
-- Not possible yet: NTFS, ext4 and other file systems (they are named, and never touched), devices with blocks of 4096 bytes. Beam never formats anything.
+- Not possible yet: NTFS, ext4 and other file systems (they are named, and never touched), devices with blocks of 4096 bytes. By itself Beam never formats anything.
 - A volume whose file system has errors, or that is write protected, can only be read.
 - All USB sockets of a Pi 4 together deliver 1.2 A. `usb` and the log tell when the devices may need more: then take a hub with a power supply.
+
+**`format` makes one new, and erases ALL of it.** Alone it lists what is plugged in, with numbers; `format 1` or `format HOLIDAY` begins, `format 1 exfat Holiday` says the file system and the name, too. It shows the
+maker, the size and what is on it, and asks twice: the second time the name of the disk has to be typed, so this needs a keyboard, also from the menu. The SD card isn't in the list, and what
+has a game or an app open is refused. There is one partition afterwards, on whole 4 MB, behind an **MBR**: PCs, TV sets, cameras and the Raspberry Pi's firmware all read that, while many TV sets can't read a GPT. An
+MBR reaches 2 TB; the rest of a larger disk stays unused. **FAT32** (what it takes if nothing is said) is read by everything but has no files over 4 GB, **exFAT** has them.
 
 ### Apps
 

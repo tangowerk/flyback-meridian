@@ -1281,6 +1281,15 @@ class Sticks:
         file = self.files[n]
         command(qmp_path, "pmemsave", val=0x4000_0000 + n * 0x0800_0000, size=STICK_MB << 20, filename=str(file))
 
+    def check_exfat(self, n):
+        part = self.folder / "check.img"
+        with self.files[n].open("rb") as f:
+            start, size = (int.from_bytes(f.read(512)[at:at + 4], "little") * 512 for at in (454, 458) if not f.seek(0))
+            f.seek(start)
+            part.write_bytes(f.read(size))
+        out = subprocess.run(["fsck.exfat", "-n", part], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        assert out.returncode == 0 and ": clean." in out.stdout and "files 1" in out.stdout, out.stdout
+
     def check(self, n, cut=False):
         whole = self.folder / "check.img"
         whole.write_bytes((b"" if self.at[n] else bytes(1 << 20)) + self.files[n].read_bytes())
@@ -1330,6 +1339,20 @@ def sticks(all, big, qmp_path, wait, port):
     keys.press("127.0.0.1", "=2c", port=port)
     assert wait("post: over"), "the start was never told to its end"
     time.sleep(0.5)
+    # The third one is made new: the shell asks twice. It leaves by the menu.
+    line("format 3 exfat Fresh")
+    time.sleep(1)
+    keys.press("127.0.0.1", "=4f", "=28", port=port)
+    time.sleep(1)
+    line("made up stick of nothing")
+    until("entry|/usb/Fresh", 'Ok("Entry')
+    line("cp /usb/holiday/big.bin /usb/fresh")
+    until("entry|/usb/Fresh/big.bin", f'Ok("Entry {{ name: \\"big.bin\\", kind: File, size: {len(big)}')
+    keys.press("127.0.0.1", "muuuo", "@0.3", "ddo", "@0.3", "o", port=port)
+    until("list|/usb", 'Ok("HOLIDAY:Folder:0 | HOLIDAY 2:Folder:0")')
+    until("pull|2", 'Ok("0 blocks in its cache")')
+    all.fetch(qmp_path, 2)
+    all.check_exfat(2)
     # From one stick to the other, and to the card.
     line("cp /usb/holiday/big.bin \"/usb/holiday 2\"")
     until("entry|/usb/HOLIDAY 2/big.bin", f'Ok("Entry {{ name: \\"big.bin\\", kind: File, size: {len(big)}')
@@ -1366,6 +1389,7 @@ def sticks(all, big, qmp_path, wait, port):
     while sprite(qmp_path, "qemu-sticks") != (168, 145):
         assert time.monotonic() < end, "the disk doesn't start"
         time.sleep(0.3)
+    ask("may format|1", 'Err(Other("a game or an app from it is open')
     ask("pull|0", "Ok(")
     time.sleep(1)
     assert sprite(qmp_path, "qemu-sticks") == (168, 145), "the game has ended"

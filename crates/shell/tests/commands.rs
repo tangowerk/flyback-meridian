@@ -2,7 +2,7 @@
 mod common;
 
 use common::{Desk, Fake, flat};
-use luneo_beam_home::{Choice, Disks, Growth, Kind, Part, Setting, World};
+use luneo_beam_home::{Format, Choice, Disks, Growth, Kind, Part, Setting, World};
 use luneo_beam_shell::Button;
 
 fn desk() -> Desk {
@@ -849,4 +849,41 @@ fn sticks() {
     assert_eq!(d.run("eject /usb/other/"), "OTHER can be pulled out");
     assert_eq!(d.shell.folder(), "/");
     assert_eq!(d.run("eject"), "HOLIDAY can be pulled out");
+}
+
+#[test]
+fn formats() {
+    let mut d = desk();
+    assert_eq!(d.run("format"), "Nothing is plugged in that could be formatted.");
+    d.world.plug("HOLIDAY");
+    d.world.plug("Other");
+    assert_eq!(d.run("format"), "4  32G  Maker Stick: HOLIDAY (FAT32, 32G)\n5  32G  Maker Stick: Other (FAT32, 32G)\nformat 4 erases that one and makes it new. It asks before.");
+    assert_eq!(d.run("format 7"), "format: there is no 7. format alone shows what is plugged in");
+    assert_eq!(d.run("format 4 ntfs"), "format: fat32 or exfat? Use: format [disk [fat32|exfat] [name]]");
+    assert_eq!(d.run("format 4 fat32 \"much too long a name\""), "format: Maker Stick: too long");
+    let question = d.run("format holiday exfat Games");
+    assert_eq!(question, "Maker Stick, 32G. On it: HOLIDAY (FAT32, 32G). ALL OF IT WILL BE ERASED, for good. Then it is empty: one partition with exFAT, named GAMES.\n<Not now> <Go on>");
+    // Whoever only presses OK hasn't read it, and OK twice isn't enough either.
+    d.push(Button::Ok);
+    assert!(d.world.erased.is_empty());
+    for typed in ["", "other", "games"] {
+        d.run("format holiday exfat Games");
+        d.push(Button::Right);
+        d.push(Button::Ok);
+        assert!(d.last().contains("To erase it type its name: HOLIDAY"), "{}", d.last());
+        assert!(d.run(typed).ends_with("That isn't its name. Nothing was changed.") && d.world.erased.is_empty(), "{}", d.last());
+    }
+    d.run("format 4 exfat Games");
+    d.push(Button::Right);
+    d.push(Button::Ok);
+    let done = d.run("holiday");
+    assert!(done.ends_with("/usb/GAMES is empty and ready, exFAT"), "{done}");
+    assert_eq!(d.world.erased, [(4, Format { exfat: true, label: "GAMES".into() })]);
+    // The old name stays if nobody wants another one. Tab knows the names.
+    assert!(d.run("format /usb/other").contains("with FAT32, named OTHER."));
+    d.push(Button::Ok);
+    // Nothing without a person.
+    d.world.put("/home/bad.sh", Kind::File, b"format 5\nyes | format 5");
+    assert!(d.run("/home/bad.sh").contains("only a person can do that"), "{}", d.last());
+    assert_eq!(d.world.erased.len(), 1);
 }

@@ -7,11 +7,12 @@ use alloc::{format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::task::{Poll, ready};
 use luneo_beam_emu::{answer::Answer as Answered, Inside, System};
 use luneo_beam_gpu::Effect;
-use luneo_beam_home::{Answer, Choice, Device, Disks, Door, Entry, Fault, Growth, Guest, Kind, Net, Open, Picture, Room, Setting, Volume, World, Zone};
+use luneo_beam_home::{Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Growth, Guest, Kind, Media, Net, Open, Picture, Room, Setting, Volume, World, Zone};
 use luneo_beam_menu::{Age, Menu};
 use luneo_beam_net::Lines;
 use luneo_beam_remote::{FOLDER, SECRETS};
 use luneo_beam_saves::{BLOCK, HEAD, Head, Slot, THUMB, head, thumb};
+use luneo_beam_storage::format;
 
 /// Reading in the machine: more takes too long for one turn.
 const MOST: usize = 16 << 10;
@@ -80,6 +81,10 @@ pub struct Turn<'a> {
     pub audio: &'a mut Audio,
     /// Who asks.
     pub user: User,
+}
+
+fn volume(i: luneo_beam_storage::Info) -> Volume {
+    Volume { name: i.name, device: i.device, kind: i.kind, bytes: i.bytes, why: i.why }
 }
 
 /// The path that a file has on its own volume.
@@ -601,7 +606,7 @@ impl World for Turn<'_> {
     }
 
     fn volumes(&self) -> Vec<Volume> {
-        self.shelf.sticks.infos().into_iter().map(|i| Volume { name: i.name, device: i.device, kind: i.kind, bytes: i.bytes, why: i.why }).collect()
+        self.shelf.sticks.infos().into_iter().map(volume).collect()
     }
 
     fn devices(&self) -> (Vec<Device>, u32) {
@@ -611,6 +616,39 @@ impl World for Turn<'_> {
 
     fn eject(&mut self, name: &str) -> Answer<Vec<String>> {
         self.shelf.sticks.eject(name, time::micros()).map_err(Fault::Other)
+    }
+
+    fn media(&self) -> Vec<Media> {
+        self.shelf.sticks.media().into_iter().map(|m| Media { number: m.number, name: m.name, bytes: m.bytes, protected: m.protected, volumes: m.volumes.into_iter().map(volume).collect() }).collect()
+    }
+
+    fn may_format(&self, number: u32, how: &Format) -> Result<String, Fault> {
+        let media = self.shelf.sticks.media().into_iter().find(|m| m.number == number).ok_or(Fault::NotFound)?;
+        if media.protected {
+            return Err(Fault::Other("it is write protected".into()));
+        }
+        if self.shelf.sticks.mounts_of(number).iter().any(|m| self.play.uses(*m, self.shelf)) {
+            return Err(Fault::Other("a game or an app from it is open: stop that first".into()));
+        }
+        let kind = if how.exfat { format::Kind::Exfat } else { format::Kind::Fat32 };
+        let label = format::label(kind, &how.label).map_err(|why| Fault::Other(why.into()))?;
+        format::fits(kind, media.bytes / 512).map_err(Fault::Other)?;
+        Ok(label)
+    }
+
+    fn format(&mut self, number: u32, how: &Format) -> Answer<String> {
+        // Once it has begun nothing can be open there.
+        if self.shelf.sticks.formatted().is_none() {
+            self.may_format(number, how)?;
+        }
+        let kind = if how.exfat { format::Kind::Exfat } else { format::Kind::Fat32 };
+        let now = time::micros();
+        let plan = format::Plan { kind, label: how.label.clone(), serial: (date::now() as u32).rotate_left(12) ^ now as u32 };
+        self.shelf.sticks.format(number, &plan, now).map_err(Fault::Other)
+    }
+
+    fn formatted(&self) -> Option<(u64, u64)> {
+        self.shelf.sticks.formatted()
     }
 
     fn growth(&mut self) -> Answer<Growth> {
@@ -880,6 +918,7 @@ impl Test {
             "pull" => Poll::Ready(crate::usb_sim::pull(w.shelf.sticks, path.parse().unwrap_or(9)).ok_or(Fault::NotFound)),
             "settle" => w.settle(path).map(small),
             "eject" => w.eject(path).map_ok(|names| names.join(", ")),
+            "may format" => Poll::Ready(w.may_format(path.parse().unwrap_or(0), &Format { exfat: false, label: "NEW".into() })),
             "volumes" => Poll::Ready(Ok(w.volumes().iter().map(|v| format!("{} {} {} {}", v.name, v.kind, v.bytes, v.why)).collect::<Vec<_>>().join(" | "))),
             "games" => {
                 let l = w.shelf.library();

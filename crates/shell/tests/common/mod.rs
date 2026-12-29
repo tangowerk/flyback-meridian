@@ -61,6 +61,7 @@ pub struct Fake {
     /// Names of sticks: `/usb/NAME`. What was written there and isn't stored yet.
     pub sticks: Vec<String>,
     pub unstored: Vec<String>,
+    pub erased: Vec<(u32, Format)>,
     /// Writes something else than it was told.
     pub garbles: bool,
     /// Path and end of the last writing.
@@ -131,6 +132,7 @@ impl Fake {
             zone: Zone::Utc,
             sticks: Vec::new(),
             unstored: Vec::new(),
+            erased: Vec::new(),
             garbles: false,
             written: None,
         }
@@ -358,6 +360,26 @@ impl World for Fake {
 
     fn devices(&self) -> (Vec<Device>, u32) {
         (self.sticks.iter().map(|_| Device { name: "Maker Stick".into(), speed: "USB 3", milliamperes: 800 }).collect(), 1200)
+    }
+
+    fn media(&self) -> Vec<Media> {
+        let volume = |n: &String| Volume { name: n.clone(), device: "Maker Stick".into(), kind: "FAT32".into(), bytes: 32 << 30, why: String::new() };
+        self.sticks.iter().zip(4..).map(|(n, number)| Media { number, name: "Maker Stick".into(), bytes: 32 << 30, protected: false, volumes: vec![volume(n)] }).collect()
+    }
+
+    fn may_format(&self, _: u32, how: &Format) -> Result<String, Fault> {
+        if how.label.len() > 11 { Err(Fault::Other("too long".into())) } else { Ok(how.label.to_uppercase()) }
+    }
+
+    fn format(&mut self, number: u32, how: &Format) -> Answer<String> {
+        slowly!(self, "format {number} {how:?}");
+        self.sticks[number as usize - 4] = how.label.clone();
+        self.erased.push((number, how.clone()));
+        Poll::Ready(Ok(how.label.clone()))
+    }
+
+    fn formatted(&self) -> Option<(u64, u64)> {
+        Some((1, 2))
     }
 
     fn eject(&mut self, name: &str) -> Answer<Vec<String>> {

@@ -1033,6 +1033,14 @@ impl Play {
         self.parks = (runs || self.parks) && self.memory.new_disk.is_none();
     }
 
+    /// Whether something that is open, or being opened, is on the stick with this mount.
+    pub fn uses(&self, mount: u32, shelf: &Shelf) -> bool {
+        let is_there = |c: &Option<Choice>| matches!(c, Some(Choice::File(path)) if shelf.volume(path) == mount);
+        let is_on = |stored: &Stored, own: &Option<Own>, choice: &Option<Choice>| stored.volume == mount || own.as_ref().is_some_and(|o| o.volume == mount) || is_there(choice);
+        !matches!(self.stage, Stage::Idle) && is_on(&self.stored, &self.memory.own, &self.game) || is_there(&self.wanted) || self.parked.iter().any(|p| is_on(&p.stored, &p.memory.own, &p.choice))
+            || matches!(self.wanted, Some(Choice::Listed(_)))
+    }
+
     /// All open games, the one in front first and then the one used last.
     pub fn opened(&self) -> impl Iterator<Item = Opened<'_>> {
         let front = self.runs().then_some(Opened { id: self.id, title: &self.title, system: self.system, game: self.memory.game, whole: true });

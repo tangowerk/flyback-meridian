@@ -9,11 +9,12 @@ use crate::v3d::{Gpu, Progress};
 use alloc::{format, string::{String, ToString}, vec::Vec};
 use core::cell::{Cell, RefCell};
 use core::ops::Range;
+use core::task::Poll;
 use core::fmt::Write;
 use luneo_beam_gpu::{demo, plain};
 use luneo_beam_games::Name;
 use luneo_beam_home::Zone;
-use luneo_beam_menu::{Action, Button, Facts, Menu, Running, Settings, Sign, Text, View};
+use luneo_beam_menu::{Action, Button, Facts, Menu, Running, Settings, Sign, Text, Usb, View};
 use luneo_beam_proto::{Desk, KeptNames, Mode, Remote, dither};
 use luneo_beam_usb::{Key, Look, Pad, Players, Typed};
 
@@ -277,7 +278,10 @@ pub struct Osd {
     /// What a remote or a controller has for the shell.
     for_shell: Vec<(Button, bool)>,
     /// The shell has to show whom one can call.
-    dial: bool,
+    /// A command for the shell.
+    type_in: Option<String>,
+    /// A stick that is to be ejected.
+    eject: Option<String>,
     /// The pages were given up: a new mode, or the signal began anew.
     replaced: bool,
     pub beam: Beam,
@@ -291,7 +295,7 @@ impl Osd {
         display.set_places(settings);
         let tv = scart::present() || !display.has_hardware();
         Self {
-            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: false, leaving: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Vec::new(), dial: false, replaced: false, beam: Beam::default(),
+            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: false, leaving: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Vec::new(), type_in: None, eject: None, replaced: false, beam: Beam::default(),
             #[cfg(feature = "test-keys")]
             test: Default::default(),
             #[cfg(feature = "test-keys")]
@@ -338,8 +342,8 @@ impl Osd {
         core::mem::take(&mut self.beam.intro)
     }
 
-    pub fn take_dial(&mut self) -> bool {
-        core::mem::take(&mut self.dial)
+    pub fn take_command(&mut self) -> Option<String> {
+        self.type_in.take()
     }
 
     /// A line over the picture, for a moment.
@@ -401,6 +405,15 @@ impl Osd {
         }
         self.act_later(audio, shelf);
         self.browse(shelf);
+        if let Some(name) = &self.eject
+            && let Poll::Ready(done) = shelf.sticks.eject(name, now)
+        {
+            match done {
+                Ok(names) => self.menu.tell(format_args!("{} can be pulled out", names.join(" and ")), now),
+                Err(why) => self.menu.tell(format_args!("{name}: {why}"), now),
+            }
+            self.eject = None;
+        }
         // Otherwise it is the game's, or the shell's.
         let mouse = if self.menu.is_open() { keys.mouse() } else { Mouse::default() };
         self.wheel(keys, now);
@@ -418,6 +431,7 @@ impl Osd {
         }
         let text = |t| core::str::from_utf8(t).unwrap_or("");
         let scenes = self.scenes;
+        let usb = if self.menu.is_open() { plugged(shelf) } else { Vec::new() };
         // Keys only change it from the next turn on.
         let browse = core::mem::take(&mut self.browse);
         let mut facts = Facts {
@@ -430,6 +444,7 @@ impl Osd {
             locked: self.locked,
             games: shelf.library(),
             files: browse.folder(),
+            usb: &usb,
             game,
         };
         let was_open = self.menu.is_open();
@@ -575,7 +590,19 @@ impl Osd {
             Action::Dial => {
                 self.play.freeze();
                 self.beam.receive(false);
-                self.dial = true;
+                self.type_in = Some("dial".into());
+            }
+            Action::Eject(number) => {
+                let name = shelf.sticks.media().into_iter().find(|m| m.number == number).and_then(|m| m.volumes.into_iter().map(|v| v.name).find(|n| !n.is_empty()));
+                if name.is_some() {
+                    self.menu.tell(format_args!("Storing everything ..."), time::micros());
+                }
+                self.eject = name;
+            }
+            Action::Format(number) => {
+                self.play.freeze();
+                self.beam.receive(false);
+                self.type_in = Some(format!("format {number}"));
             }
             Action::SwapPorts => self.play.swap_ports(),
             Action::InsertDisk { drive, disk } => _ = self.play.insert(drive.into(), disk.map(usize::from)),
@@ -850,4 +877,15 @@ fn save(settings: &Settings) {
         Ok(()) => println!("settings {} saved in {} us", settings.number, time::micros() - begin),
         Err(e) => println!("settings not saved: {e:?}"),
     }
+}
+
+/// For the menu. What a person knows it by goes first: the name of its first volume.
+fn plugged(shelf: &Shelf) -> Vec<Usb> {
+    let of = |m: luneo_beam_storage::Media| {
+        let first = m.volumes.iter().find(|v| !v.name.is_empty());
+        let kind = first.or(m.volumes.first()).map_or("", |v| &v.kind);
+        let name = first.map_or(&m.name, |v| &v.name);
+        Usb { number: m.number, name: if name.is_empty() { "USB disk".into() } else { name.clone() }, about: format!("{} {kind}", luneo_beam_shell::size(m.bytes)).trim_end().into(), ejects: first.is_some() }
+    };
+    shelf.sticks.media().into_iter().map(of).collect()
 }

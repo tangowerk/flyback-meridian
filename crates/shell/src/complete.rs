@@ -86,7 +86,7 @@ impl Spot {
 
     /// The name of a stick, without its folder.
     fn wants_stick(&self) -> bool {
-        self.command == "eject" && !self.text.contains('/')
+        (self.command == "eject" || self.command == "format" && self.before == 0) && !self.text.contains('/')
     }
 
     /// Names that are in no folder: settings of the guest and their values, and who is in the list of `dial`.
@@ -150,7 +150,7 @@ impl Spot {
         }
         let (dir, start) = self.text.split_at(self.text.rfind('/').map_or(0, |i| i + 1));
         let fits = |e: &&Entry| match self.command.as_str() {
-            "cd" | "mkdir" | "eject" => e.kind == Kind::Folder,
+            "cd" | "mkdir" | "eject" | "format" => e.kind == Kind::Folder,
             "run" => matches!(e.kind, Kind::Folder | Kind::Game | Kind::State) || is_script(&e.name),
             _ => true,
         };

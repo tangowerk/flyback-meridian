@@ -316,6 +316,64 @@ def exfat(kernel, folder):
     return f"read {said.split(', ')[-1]}"
 
 
+def partition(image, out):
+    """The one partition of an image, as a file of its own with the same holes."""
+    with open(image, "rb") as f, open(out, "wb") as to:
+        first = f.read(512)
+        assert first[510:] == b"\x55\xaa" and first[462:510] == bytes(48), "no table with one partition"
+        start, size = (int.from_bytes(first[at:at + 4], "little") * 512 for at in (454, 458))
+        to.truncate(size)
+        at = start
+        while at < start + size:
+            try:
+                at = os.lseek(f.fileno(), at, os.SEEK_DATA)
+            except OSError:
+                break
+            end = min(os.lseek(f.fileno(), at, os.SEEK_HOLE), start + size)
+            f.seek(at)
+            to.seek(at - start)
+            while at < end:
+                piece = f.read(min(1 << 20, end - at))
+                to.write(piece)
+                at += len(piece)
+    return out
+
+
+def formatted(kernel, folder):
+    """Large and small ones are formatted, and used by others."""
+    rig = Rig(kernel, folder, "qemu-xhci,p2=4,p3=4", [])
+    said = []
+    for i, (kind, size) in enumerate([("fat32", 64 << 20), ("exfat", 64 << 20), ("fat32", 31 << 30), ("exfat", 2_000_398_934_016), ("fat32", 2_000_398_934_016), ("exfat", 4 << 40)]):
+        image = f"{folder}/f{i}.img"
+        with open(image, "wb") as f:
+            f.truncate(size)
+        since = len(rig.log)
+        node = rig.plug(f"f{i}", image)
+        rig.expect("notice: USB: no file system", since=since)
+        number = rig.ask("media")[1].split("|")[0]
+        ok, name = rig.say("format", number, kind, f"DISK{i}")(200)
+        assert ok == "Ok" and name.startswith(f"DISK{i},"), name
+        said.append(name.split(", ")[1])
+        ok, wrote = rig.ask("write", f"DISK{i}", "/a new file.bin", 3_000_000, i)
+        assert ok == "Ok", wrote
+        assert rig.ask("eject", f"DISK{i}")[0] == "Ok"
+        rig.pull(f"f{i}")
+        rig.expect("usb: slot .* gone", since=since)
+        code, table = run("sfdisk", "--dump", image)
+        assert code == 0 and b"label: dos" in table and f"type={'c' if kind == 'fat32' else '7'}".encode() in table, table.decode()
+        part = partition(image, f"{folder}/part")
+        if kind == "fat32":
+            holds(part, "a new file.bin", content(i, 3_000_000))
+        else:
+            code, out = run("fsck.exfat", "-n", part)
+            assert code == 0 and b": clean." in out and b"files 1" in out, out.decode()
+        os.remove(part)
+        rig.qmp("blockdev-del", **{"node-name": node})
+        os.remove(image)
+    rig.end()
+    return ", ".join(said)
+
+
 def pulled(kernel, folder):
     """Pulled out while it is read and written, again and again. The other one doesn't notice, and nothing goes to the wrong one."""
     rig = Rig(kernel, folder, "qemu-xhci,p2=8,p3=8", [])
@@ -347,7 +405,7 @@ def pulled(kernel, folder):
     rig.end()
 
 
-TESTS = [superspeed, high, hub, mouse, early, several, exfat, pulled]
+TESTS = [superspeed, high, hub, mouse, early, several, exfat, formatted, pulled]
 
 
 def main():

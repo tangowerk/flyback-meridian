@@ -11,6 +11,7 @@ use core::fmt::Write;
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 use linked_list_allocator::LockedHeap;
+use luneo_beam_storage::format::{Kind, Plan};
 
 /// What the driver uses of the rest of the kernel.
 mod osd;
@@ -155,6 +156,14 @@ impl Task {
             }
             ["plugged"] => return Poll::Ready(Ok(format!("{:?}", sticks.plugged()))),
             ["eject", name] => return sticks.eject(name, time::micros()).map_ok(|names| names.join(",")),
+            ["media"] => {
+                let all: Vec<_> = sticks.media().iter().map(|m| format!("{}|{}|{}|{}", m.number, m.name, m.bytes, m.volumes.len())).collect();
+                return Poll::Ready(Ok(all.join(";")));
+            }
+            ["format", number, kind, label] => {
+                let plan = Plan { kind: if kind == "exfat" { Kind::Exfat } else { Kind::Fat32 }, label: label.into(), serial: 0x1234_5678 };
+                return sticks.format(number.parse().unwrap_or(0), &plan, time::micros()).map_ok(|name| format!("{name}, {} ms", (time::micros() - self.began) / 1000));
+            }
             _ => {}
         }
         let Some(i) = words.get(1).and_then(|name| sticks.find(name)) else { return Poll::Ready(Err("no such volume".into())) };

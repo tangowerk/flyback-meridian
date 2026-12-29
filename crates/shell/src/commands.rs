@@ -46,6 +46,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("df", "df [folder]", "how much room is left"),
     ("usb", "usb", "what is plugged in"),
     ("eject", "eject [name]", "store everything on a USB stick, so that it can be pulled out"),
+    ("format", "format [disk [fat32|exfat] [name]]", "erase a USB disk and make it new"),
     ("grow", "grow", "give the files the whole card"),
     ("run", "run name", "start a game, an app, a song, a picture or a state"),
     ("freeze", "freeze", "stop the running game or app for a while"),
@@ -83,6 +84,7 @@ pub const GRAMMAR: &[(&str, &[&str])] = &[
     ("vi", &["i a o: write, Esc: commands again. h j k l w b e 0 $ gg G: go.", "d c y with a way (dw, c$, yy), x p J r ~ u . and Ctrl+R; v V: mark. 3 in front: three times.", "/word n N: find. :w :q :q! :x :w name :%s/old/new/g :12. Words as they are, no patterns."]),
     ("mkdisk", &["mkdisk save.adf Games: formatted, with that name. Without a name as out of the box: programs format it.", "mkdisk work.hdf 20M: a hard disk for the Amiga, 256k to 2000M. The Amiga formats it.", "On the hard disk, once: format drive dh0: name Work"]),
     ("dial", &["dial shows the list, OK calls. dial name calls at once, the beginning of a name is enough.", "dial add asks; or: dial add \"My BBS\" telnet -t petscii bbs.example 6400", "The list is the text /home/dial.txt, a line for each: My BBS: telnet bbs.example 6400"]),
+    ("format", &["format alone shows the disks and sticks, each with a number. format 1, or by its name: format HOLIDAY.", "It shows what is on it and asks twice; the second time its name has to be typed. Then ALL of it is gone.", "fat32: read by everything, files up to 4 GB. exfat: larger files, PCs and newer TV sets. The table is MBR.", "What has a game open can't be formatted, nor the card that Beam starts from."]),
     ("grow", &["A card from the image has one small partition. grow makes one of the whole card behind it and copies all files there.", "They are compared before the new one counts: if the power goes, all files are still there.", "It asks first, and restarts for it. A fresh card does it by itself."]),
     ("telnet", &["telnet bbs.example 6400: a terminal for BBS systems, 80x25 with the letters of a PC; -t petscii: a C64 with 40 columns.", "F9, Back on a remote: files (ZMODEM, YMODEM, XMODEM, Punter) and hang up. Enter ~ . hangs up at once.", "A file that is sent with ZMODEM comes by itself, into the folder one was in."]),
     ("ssh", &["ssh user@name: a terminal there; with a command only what it says, also through pipes. F9 and Enter ~ . as in telnet.", "ssh key shows the key of this device, for authorized_keys there. ssh hosts [forget name]: computers that are known.", "ssh pair lets a PC in here, ssh forget 1 never again, ssh off nobody."]),
@@ -102,7 +104,7 @@ const ABOUT: &str = "Beam, the system of luneo-beam.\nCopyright (C) 2026 tangowe
 
 /// The commands by what they are for, and what `help` explains besides.
 pub const GROUPS: &[(&str, &[&str])] = &[
-    ("files", &["ls", "cd", "pwd", "cat", "edit", "vi", "cp", "mv", "rm", "mkdir", "mkdisk", "find", "du", "df", "usb", "eject", "grow"]),
+    ("files", &["ls", "cd", "pwd", "cat", "edit", "vi", "cp", "mv", "rm", "mkdir", "mkdisk", "find", "du", "df", "usb", "eject", "format", "grow"]),
     ("games", &["run", "freeze", "go", "stop", "open", "reset", "disk", "option", "apps"]),
     ("network", &["ssh", "telnet", "dial", "receive", "ping", "traceroute", "nslookup", "dig", "nc"]),
     ("device", &["set", "date", "zone", "intro", "about", "history", "clear", "help"]),
@@ -120,6 +122,7 @@ const FOREIGN: &[(&str, &str)] = &[
     ("md", "mkdir"),
     ("umount unmount sync", "eject"),
     ("lsusb lsblk mount", "usb"),
+    ("mkfs fdisk parted sfdisk diskpart", "format"),
     ("nano emacs pico touch", "edit"),
     ("vim", "vi"),
     ("play load start launch", "run"),
@@ -219,15 +222,15 @@ pub fn is_script(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(stem, ending)| !stem.is_empty() && path::same(ending, "sh"))
 }
 
-fn none() -> Input {
+pub fn none() -> Input {
     Fixed::of([])
 }
 
-fn say(words: impl Into<String>) -> Input {
+pub fn say(words: impl Into<String>) -> Input {
     Fixed::row(text::line(Ink::Normal, words))
 }
 
-fn say_all(lines: impl IntoIterator<Item = String>) -> Input {
+pub fn say_all(lines: impl IntoIterator<Item = String>) -> Input {
     Fixed::of(lines.into_iter().map(|l| Thing::Row(text::line(Ink::Normal, l), None)))
 }
 
@@ -417,6 +420,11 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             usb(ctx).await
         }
         "eject" => eject(ctx, args.name()).await,
+        "format" => {
+            args.at_most(3)?;
+            let words = args.words.iter().map(|w| w.text.clone()).collect();
+            crate::disks::format(ctx, words).await
+        }
         "grow" => {
             args.at_most(0)?;
             grow(ctx).await
