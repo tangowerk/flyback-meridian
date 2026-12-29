@@ -130,6 +130,8 @@ pub struct Ctx {
     pub elsewhere: bool,
     /// Nobody is asked before something is replaced or removed.
     pub sure: bool,
+    /// Others follow in the pipe: how this one ends counts for nobody.
+    pub before: bool,
     /// The folder it went to.
     pub moved: Rc<RefCell<Option<String>>>,
 }
@@ -295,7 +297,9 @@ impl Ctx {
     }
 
     pub fn code(&self, code: i32) {
-        self.port.borrow_mut().code = Some(code);
+        if !self.before {
+            self.port.borrow_mut().code = Some(code);
+        }
     }
 
     /// Waits for a person. Going back or another line ends the command instead.

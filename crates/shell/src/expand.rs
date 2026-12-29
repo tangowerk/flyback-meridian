@@ -371,6 +371,8 @@ pub async fn words(env: &Env, all: &[Word], finds: impl Fn(&str) -> bool) -> Res
             return Err(format!("more than {MOST_WORDS} words"));
         }
         for mut field in out.done {
+            // `-d' '` is an option all the same.
+            field.quoted &= field.letters.first() != Some(&('-', false));
             let as_text = |l: &[Letter]| l.iter().map(|l| l.0).collect::<String>();
             let typed = as_text(&field.letters);
             let last = typed.rfind('/').map_or(0, |i| typed[..=i].chars().count());

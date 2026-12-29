@@ -155,45 +155,6 @@ pub fn cut(line: Line, most: usize) -> Vec<Line> {
     all
 }
 
-/// Places that are marked in one line: each needs more than its letters.
-const MOST_MARKS: usize = 100;
-
-/// The line with every place, if there aren't too many, where `needle` (lower case) is in it, brighter. `None`: it isn't.
-pub fn mark(line: &Line, needle: &[char]) -> Option<Line> {
-    let text = flat(line);
-    let chars: Vec<char> = text.chars().collect();
-    let lower: Vec<char> = chars.iter().map(|c| crate::path::low(*c)).collect();
-    if needle.is_empty() {
-        return Some(line.clone());
-    }
-    let first = lower.windows(needle.len()).position(|w| w == needle)?;
-    // Whoever has inks of its own keeps them.
-    if line.len() != 1 {
-        return Some(line.clone());
-    }
-    let (mut marked, mut from, mut at) = (Vec::new(), 0, first);
-    let ink = line[0].ink;
-    let mut push = |ink, piece: &[char]| {
-        if !piece.is_empty() {
-            marked.push(span(ink, piece.iter().collect::<String>()));
-        }
-    };
-    let mut n = 0;
-    while at + needle.len() <= lower.len() && n < MOST_MARKS {
-        if lower[at..].starts_with(needle) {
-            n += 1;
-            push(ink, &chars[from..at]);
-            push(Ink::Bright, &chars[at..at + needle.len()]);
-            at += needle.len();
-            from = at;
-        } else {
-            at += 1;
-        }
-    }
-    push(ink, &chars[from..]);
-    Some(marked)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,8 +172,5 @@ mod tests {
     fn letters() {
         assert_eq!(decode(b"a\xC3\xA4b\xE4"), "aäbä");
         assert_eq!(flat(&clean(line(Ink::Normal, "a\tb\u{1}"))), "a       b.");
-        let marked = mark(&line(Ink::Normal, "a Big big"), &['b', 'i', 'g']).unwrap();
-        assert_eq!(marked.iter().map(|s| (s.ink, s.text.as_str())).collect::<Vec<_>>(), [(Ink::Normal, "a "), (Ink::Bright, "Big"), (Ink::Normal, " "), (Ink::Bright, "big")]);
-        assert!(mark(&line(Ink::Normal, "abc"), &['x']).is_none());
     }
 }
