@@ -103,6 +103,11 @@ pub fn call(m: &mut Message) -> Result<(), Error> {
     if m.0[1] == DONE { Ok(()) } else { Err(Error::Refused) }
 }
 
+/// What a message is sent as.
+fn bus(message: &'static Global<Message>) -> u32 {
+    &raw const *message as usize as u32 | BUS | PROPERTY_CHANNEL
+}
+
 fn wait_for(request: u32, deadline: u64) -> Result<(), Error> {
     loop {
         // SAFETY: mailbox registers.
@@ -126,11 +131,6 @@ static ARRIVED: AtomicBool = AtomicBool::new(false);
 static SINCE: AtomicU64 = AtomicU64::new(0);
 /// The firmware takes its time for a mode; QEMU doesn't, and is made to, so that everybody meets a change under way there, too.
 const SLOW_US: u64 = if cfg!(feature = "qemu-card") { 60_000 } else { 0 };
-
-/// What a message is sent as.
-fn bus(message: &'static Global<Message>) -> u32 {
-    &raw const *message as usize as u32 | BUS | PROPERTY_CHANNEL
-}
 
 /// Something from the mailbox that isn't for the one who reads it.
 fn note(value: u32) {
@@ -190,6 +190,22 @@ pub fn answer() -> Option<Result<&'static [u32; 48], Error>> {
     mmu::clean_invalidate(&raw const *sent as usize, size_of::<Message>());
     REQUEST.store(0, Relaxed);
     Some(if sent.0[1] == DONE { Ok(&sent.0) } else { Err(Error::Refused) })
+}
+
+/// Before another kernel starts: the firmware may still have to answer, also somebody who gave up, and would write into the new one's memory. The
+/// last to use the mailbox. False: it doesn't answer.
+pub fn settle() -> bool {
+    let deadline = time::micros() + PATIENCE_US;
+    while OWED.load(Relaxed) || is_busy() && !ARRIVED.load(Relaxed) {
+        // SAFETY: mailbox registers.
+        if unsafe { read_volatile(STATUS) } & EMPTY == 0 {
+            // SAFETY: as above.
+            note(unsafe { read_volatile(READ) });
+        } else if timeout(deadline).is_err() {
+            return false;
+        }
+    }
+    true
 }
 
 fn timeout(deadline: u64) -> Result<(), Error> {
