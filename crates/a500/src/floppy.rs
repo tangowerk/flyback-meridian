@@ -507,11 +507,11 @@ kept_kinds!(State { Off Waits Reads Writes });
 impl Keep for Controller {
     fn keep(&mut self, k: &mut Keeper) {
         let Self { at, pt, sync, length, state, shift, bits, fifo, held, byte, synced, lines, used, fast, tried } = self;
-        at.keep(k); pt.keep(k); sync.keep(k); length.keep(k); state.keep(k); shift.keep(k); bits.keep(k); fifo.keep(k); held.keep(k); byte.keep(k); synced.keep(k); lines.keep(k); used.keep(k);
+        at.keep(k); pt.keep(k); sync.keep(k); length.keep(k); state.keep(k); shift.keep(k); bits.keep(k); fifo.keep(k); held.keep(k); byte.keep(k); synced.keep(k); lines.keep(k);
         if k.old {
-            (*fast, *tried) = (false, false);
+            (*used, *fast, *tried) = (true, false, false);
         } else {
-            fast.keep(k); tried.keep(k);
+            used.keep(k); fast.keep(k); tried.keep(k);
         }
     }
 }
