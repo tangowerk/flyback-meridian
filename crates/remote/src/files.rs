@@ -189,8 +189,8 @@ impl Files {
         self.input.len() < LONGEST
     }
 
-    pub fn feed(&mut self, bytes: &[u8]) {
-        self.input.extend(bytes);
+    pub fn feed(&mut self, bytes: Vec<u8>) {
+        if self.input.is_empty() { self.input = bytes } else { self.input.extend(bytes) }
     }
 
     /// Asked the world something, and has to ask the same again.
@@ -211,7 +211,10 @@ impl Files {
         if self.input.len() < 4 + n {
             return Ok(None);
         }
-        let packet: Vec<u8> = self.input.drain(..4 + n).skip(4).collect();
+        // The rest stays, mostly nothing or the beginning of the next one.
+        let rest = self.input.split_off(4 + n);
+        let packet = core::mem::replace(&mut self.input, rest);
+        let packet = &packet[4..];
         let mut f = Fields(&packet[1..]);
         if packet[0] == 1 {
             // The version, then what else there is.
@@ -436,7 +439,7 @@ mod tests {
         (0..60_000).for_each(|i| world.put(&format!("/many/{i}"), Kind::File, b""));
         let mut files = Files::default();
         let mut ask = |kind: u8, text: &[u8]| {
-            files.feed(&Reply::new(kind, 7).string(text).done());
+            files.feed(Reply::new(kind, 7).string(text).done());
             loop {
                 if let Some(reply) = files.turn(&mut world).unwrap() {
                     return reply;

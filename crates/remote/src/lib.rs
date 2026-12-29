@@ -210,20 +210,26 @@ impl Remote {
 
     /// The files of those who want them, once in every turn. `world` is one of its own again, and guards what nobody may change.
     pub fn files(&mut self, world: &mut dyn World) {
+        for ((line, files), leaving) in self.lines.iter().zip(&mut self.files).zip(self.leaving) {
+            if !line.as_ref().is_some_and(|l| l.wants == Wants::Files && !l.is_ending() && !leaving) {
+                *files = None;
+            } else {
+                files.get_or_insert_default();
+            }
+        }
         if !self.files[self.asks].as_ref().is_some_and(Files::is_asking) {
-            self.asks = (self.asks + 1) % LINES;
+            // The next one that copies, not one in four turns for each of them.
+            let next = (1..=LINES).map(|n| (self.asks + n) % LINES).find(|i| self.files[*i].is_some());
+            let Some(next) = next else { return };
+            self.asks = next;
         }
         let i = self.asks;
-        let Some(line) = self.lines[i].as_mut().filter(|l| l.wants == Wants::Files && !l.is_ending() && !self.leaving[i]) else {
-            self.files[i] = None;
-            return;
-        };
+        let (Some(line), Some(files)) = (&mut self.lines[i], &mut self.files[i]) else { return };
         if line.who().is_none_or(|w| world.door().finds(&w.key).is_none()) {
             return;
         }
-        let files = self.files[i].get_or_insert_default();
         if files.wants_more() {
-            files.feed(&core::mem::take(&mut line.input));
+            files.feed(core::mem::take(&mut line.input));
         }
         if line.room() == 0 {
             return;

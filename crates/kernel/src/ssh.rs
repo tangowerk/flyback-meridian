@@ -8,8 +8,9 @@ use smoltcp::iface::{SocketHandle, SocketSet};
 use smoltcp::socket::tcp::{Socket, SocketBuffer, State};
 use smoltcp::time::Duration;
 
-const RECEIVE: usize = 8 << 10;
-const SEND: usize = 32 << 10;
+/// A PC that copies files here fills it while a packet is opened or stored; when it is full, the PC waits.
+const RECEIVE: usize = 128 << 10;
+const SEND: usize = 128 << 10;
 /// Whoever is silent gets asked, and is gone without an answer.
 const ASK: Duration = Duration::from_secs(10);
 const GONE: Duration = Duration::from_secs(30);
@@ -17,7 +18,7 @@ const GONE: Duration = Duration::from_secs(30);
 pub struct Sockets {
     all: [SocketHandle; LINES],
     next: usize,
-    /// Every other turn is for whoever has sent something: a PC may only have 1000 bytes on their way, so each of them waits for an answer.
+    /// Every other turn is for whoever has sent something.
     turn: bool,
 }
 

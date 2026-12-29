@@ -7,6 +7,13 @@ use sunset::{ChanData, ChanFail, ChanHandle, Error, Event, PubKey, Result, Runne
 
 /// Bytes that wait in here in each direction.
 const MOST: usize = 32 << 10;
+/// What a PC may send before anybody has read it: keys and words for a program need no more.
+const WINDOW: usize = 8 << 10;
+/// The same for files. It is more than there is room for in here, on purpose: whoever reads them slowly leaves them in the network's buffer,
+/// and TCP lets the PC wait. A smaller one would only cost speed.
+const FILES_WINDOW: usize = 512 << 10;
+/// The most in one packet; OpenSSH never sends more.
+const PACKET: usize = 32 << 10;
 /// A key exchange takes a millisecond: nothing more in the same turn.
 const TURN_US: u64 = 700;
 
@@ -52,8 +59,10 @@ pub struct Line {
 
 impl Line {
     pub fn new(from: String, now: u64) -> Self {
+        let mut runner = Runner::new_server_owned();
+        runner.set_channel_limits(WINDOW, PACKET);
         Self {
-            runner: Runner::new_server_owned(), from, who: None, inside: false, opened: None, chan: None, wants: Wants::Nothing, size: (80, 24), input: Vec::new(), heard_all: false, out: Vec::new(), errors: Vec::new(), done: None,
+            runner, from, who: None, inside: false, opened: None, chan: None, wants: Wants::Nothing, size: (80, 24), input: Vec::new(), heard_all: false, out: Vec::new(), errors: Vec::new(), done: None,
             said: false, settled: true, began: now,
         }
     }
@@ -198,16 +207,20 @@ impl Line {
             _ => (),
         }
         if let Some(wants) = wants {
-            self.begin(wants);
+            self.begin(wants)?;
         }
         Ok(true)
     }
 
-    fn begin(&mut self, wants: Wants) {
+    fn begin(&mut self, wants: Wants) -> Result<()> {
         (self.chan, self.wants) = (self.opened.take(), wants);
         (self.done, self.said) = (None, false);
         self.input.clear();
         self.heard_all = false;
+        if let (Some(chan), Wants::Files) = (&self.chan, &self.wants) {
+            self.runner.grow_channel_window(chan, FILES_WINDOW)?;
+        }
+        Ok(())
     }
 
     /// Between the channel and those who talk.
@@ -225,10 +238,14 @@ impl Line {
             }
             return Ok(true);
         }
-        if self.input.len() < MOST && self.runner.read_channel_ready().is_some() {
-            let mut data = [0; 1024];
-            let n = self.runner.read_channel(chan, ChanData::Normal, &mut data)?;
-            self.input.extend(&data[..n]);
+        if self.input.len() < MOST
+            && let Some((_, _, more)) = self.runner.read_channel_ready()
+        {
+            // All of the packet, straight to where it is needed.
+            let at = self.input.len();
+            self.input.resize(at + more, 0);
+            let n = self.runner.read_channel(chan, ChanData::Normal, &mut self.input[at..])?;
+            self.input.truncate(at + n);
             moved |= n > 0;
         }
         for (what, bytes) in [(ChanData::Stderr, &mut self.errors), (ChanData::Normal, &mut self.out)] {
