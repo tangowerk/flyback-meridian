@@ -167,3 +167,20 @@ fn a_state_with_all_of_it() {
         }
     }
 }
+
+/// After a restart nobody knows the call any more: the word is still there, and Enter asks again.
+#[test]
+fn a_state_from_the_middle_of_a_search() {
+    let mut o = Outside::new("");
+    o.wait(1);
+    [0x05, 0x08, 0x15, 0x28].into_iter().for_each(|k| o.key(k));
+    assert!(o.app.searching && o.app.desk.screen == Screen::Search);
+    let state = o.app.save_state();
+    let mut o = Outside::new("");
+    o.app.load_state(&state).unwrap();
+    o.wait(30);
+    assert!(o.asked.is_empty() && !o.app.searching && o.app.desk.trouble.is_empty() && o.app.desk.entry.text == "ber");
+    o.key(0x28);
+    o.wait(1);
+    assert!(o.asked.len() == 1 && o.app.desk.screen == Screen::Results);
+}

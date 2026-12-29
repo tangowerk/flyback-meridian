@@ -581,7 +581,6 @@ async fn stages(env: &Env, p: &Pipeline) -> Res<Flow> {
     for stage in before {
         // How it went counts for nobody but `set -o pipefail`, and what it changes neither.
         let inner = Env { asked: true, ..env.apart()? };
-        inner.status(0);
         states.push(inner.state.clone());
         input = Some(open(&inner, stage.clone(), input, &late).await?);
     }

@@ -519,16 +519,16 @@ def menu(qmp_path, wait, port):
     amber = b"\xe6\x8e\x0d"
     press("m")
     at = seen(lambda at: at(62, 92) == amber)
-    # The mark at the first row: panel at 24, 20 in pixels of 2 by 2, rows from 24 on.
+    # The mark at the first row: panel at 24, 20 in pixels of 2 by 2, rows from 24 on, 12 pixels each as there are 13.
     assert at(62, 92) == amber, at(62, 92)
     press("d")
     at = seen(lambda at: at(62, 124) == amber)
     assert at(62, 92) != amber and at(62, 124) == amber
     # A click on Sound, and the right button back: then the mark is there.
-    clicker(wait, port)(200, 252)
+    clicker(wait, port)(200, 222)
     press("~0,0,2", "~0,0")
-    at = seen(lambda at: at(62, 252) == amber)
-    assert at(62, 124) != amber and at(62, 252) == amber, "the menu doesn't hear the mouse"
+    at = seen(lambda at: at(62, 222) == amber)
+    assert at(62, 124) != amber and at(62, 222) == amber, "the menu doesn't hear the mouse"
     # Effects need the graphics chip, which QEMU doesn't have: the demo picture without one.
     press("b", "m9", "r")
     demo = lambda at: [at(*p) for p in [(700, 240), (610, 470), (540, 396)]]
@@ -1724,9 +1724,9 @@ def nas(again, server, big, qmp_path, wait, port):
         return
     ask("read|/ssh/mounts|0", 'Err(Other("nobody gets to read this key"))')
     assert says(f"mount //10.0.2.2:{server.port}/OPEN Public") == "/net/Public is there\n"
-    said = says("mount //10.0.2.2:1/x")
-    # Nothing goes into a pipe but good news.
-    assert said == "", said
+    # What went wrong is told on the screen, and nothing would go into the pipe.
+    said = says("mount //10.0.2.2:1/x; echo $?")
+    assert said == "1\n", said
     press(*typed(f"mount //10.0.2.2:{server.port}/FILES Work -k -u {server.user}"), ENTER, "@1", *typed("geheim7"), ENTER)
     until("entry|/net/work/big.bin", f'Ok("Entry {{ name: \\"big.bin\\", kind: File, size: {len(big)}')
     assert "geheim7" not in wait.log()
@@ -2553,7 +2553,7 @@ def weather(again, server, qmp_path, wait, port):
         while not answered(line, want, timeout=1):
             assert time.monotonic() < end, f"{line}: never {want}"
 
-    web = fake_web.Web
+    web = server.web
     web.asked.clear()
     ask(f"detour|10.0.2.2:{server.server_port}", "Ok")
     ask("start|/apps/weather", 'Ok("done")')
@@ -2613,7 +2613,7 @@ def radio(server, qmp_path, wait, port):
         while not answered(line, want, timeout=1):
             assert time.monotonic() < end, f"{line}: never {want}"
 
-    web = fake_web.Web
+    web = server.web
     ask(f"detour|10.0.2.2:{server.server_port}", "Ok")
     ask("start|/apps/radio", 'Ok("done")')
     until_said("guest|", 'Ok("Some')
