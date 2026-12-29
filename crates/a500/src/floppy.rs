@@ -1,11 +1,12 @@
-//! The disk drives and the part of Paula that reads and writes. A track is made from the 11 sectors of the image as the disk
-//! would have it, when the head gets there. What is written is kept apart from the image, whole tracks as the head left them, so
-//! that formats of their own stay, too.
+//! The disk drives and the part of Paula that reads and writes. A track is a ring of bits. It is made from the 11 sectors of the image as the
+//! disk would have it, when the head gets there, or comes from the image as it is (`medium.rs`). What is written is kept apart from the image,
+//! whole tracks as the head left them, so that formats of their own stay, too.
 
 use alloc::{collections::BTreeMap, sync::Arc, vec::Vec};
 
 use crate::board::{Board, NEVER, Taken, slot};
-use crate::state::{Keep, Keeper, kept, kept_kinds};
+use crate::medium::{Disk, LONGEST, SILENCE, time};
+use crate::state::{Keep, Keeper, kept_kinds};
 
 pub const DISK_SIZE: usize = 80 * 2 * 11 * 512;
 pub const TRACK: usize = 12_668;
@@ -45,6 +46,8 @@ pub struct Controller {
     held: usize,
     /// The last byte, and that nobody has read it.
     byte: u16,
+    /// Bits of the next one, on a disk whose bytes begin anywhere.
+    frame: u8,
     synced: u64,
     /// Port B of the second CIA.
     lines: u8,
@@ -58,7 +61,7 @@ pub struct Controller {
 
 impl Default for Controller {
     fn default() -> Self {
-        Self { at: NEVER, pt: 0, sync: 0, length: 0, state: State::Off, shift: 0, bits: 0, fifo: [0; 6], held: 0, byte: 0, synced: 0, lines: 0xFF, used: false, fast: false, tried: false }
+        Self { at: NEVER, pt: 0, sync: 0, length: 0, state: State::Off, shift: 0, bits: 0, fifo: [0; 6], held: 0, byte: 0, frame: 0, synced: 0, lines: 0xFF, used: false, fast: false, tried: false }
     }
 }
 
@@ -66,7 +69,7 @@ impl Default for Controller {
 pub struct Drive {
     /// It is there.
     pub connected: bool,
-    pub disk: Option<Arc<[u8]>>,
+    pub disk: Option<Disk>,
     cylinder: usize,
     side: usize,
     pub motor: bool,
@@ -78,7 +81,10 @@ pub struct Drive {
     stepped: u64,
     track: Vec<u8>,
     track_is: usize,
+    /// Bits of the track, and which one is under the head.
+    length: usize,
     offset: usize,
+    pace: Arc<[u16]>,
     /// The track under the head isn't in `written` as it is now.
     dirty: bool,
     written: Written,
@@ -94,29 +100,36 @@ pub type Written = BTreeMap<u8, Track>;
 pub enum Track {
     /// The usual 11 sectors, and where the first one begins.
     Sectors(u16, Arc<[u8]>),
-    /// Anything else, as it is on the disk.
-    Raw(Arc<[u8]>),
+    /// Anything else, as it is on the disk, and how many bits that are.
+    Raw(Arc<[u8]>, usize),
 }
 
 impl Track {
-    fn of(track: &[u8]) -> Self {
-        sectors(track).unwrap_or_else(|| Track::Raw(track.into()))
+    fn of(track: &[u8], bits: usize) -> Self {
+        let usual = if bits == 8 * TRACK { sectors(track) } else { None };
+        usual.unwrap_or_else(|| Track::Raw(track.into(), bits))
     }
 
     /// From a file: the size is all that can be wrong.
-    pub fn new(turn: Option<u16>, data: &[u8]) -> Option<Self> {
-        match turn {
-            Some(turn) => ((turn as usize) < TRACK && data.len() == SECTORS).then(|| Track::Sectors(turn, data.into())),
-            None => (data.len() == TRACK).then(|| Track::Raw(data.into())),
-        }
+    pub fn sectors(turn: u16, data: &[u8]) -> Option<Self> {
+        ((turn as usize) < TRACK && data.len() == SECTORS).then(|| Track::Sectors(turn, data.into()))
     }
 
-    fn lay(&self, out: &mut Vec<u8>) {
+    pub fn raw(data: &[u8], bits: usize) -> Option<Self> {
+        ((1..=LONGEST).contains(&bits) && data.len() == bits.div_ceil(8)).then(|| Track::Raw(data.into(), bits))
+    }
+
+    /// How many bits it has.
+    fn lay(&self, out: &mut Vec<u8>) -> usize {
         match self {
-            Track::Sectors(turn, plain) => lay(plain, *turn as usize, out),
-            Track::Raw(raw) => {
+            Track::Sectors(turn, plain) => {
+                lay(plain, *turn as usize, out);
+                8 * TRACK
+            }
+            Track::Raw(raw, bits) => {
                 out.clear();
                 out.extend_from_slice(raw);
+                *bits
             }
         }
     }
@@ -169,12 +182,12 @@ fn lay(plain: &[u8], turn: usize, out: &mut Vec<u8>) {
     out.rotate_right(turn);
 }
 
-pub(crate) fn encode(disk: &[u8], track: usize, out: &mut Vec<u8>) {
+/// A track of the usual sectors, `data`.
+pub fn encode(data: &[u8], track: usize, out: &mut Vec<u8>) {
     let mut plain = [0; SECTORS];
     for (sector, to) in plain.as_chunks_mut::<PLAIN>().0.iter_mut().enumerate() {
         to[..4].copy_from_slice(&[0xFF, track as u8, sector as u8, 11 - sector as u8]);
-        let start = (track * 11 + sector) * 512;
-        if let Some(data) = disk.get(start..start + 512) {
+        if let Some(data) = data.get(sector * 512..(sector + 1) * 512) {
             to[20..].copy_from_slice(data);
         }
     }
@@ -213,13 +226,13 @@ impl Controller {
     }
 
     pub(crate) fn fits(&self) -> bool {
-        self.held <= self.fifo.len() && self.bits < 8
+        self.held <= self.fifo.len() && self.bits < 8 && self.frame < 8
     }
 }
 
 impl Drive {
     pub(crate) fn fits(&self) -> bool {
-        self.cylinder <= 83 && self.side <= 1 && self.offset < TRACK
+        self.cylinder <= 83 && self.side <= 1 && self.offset < self.length && self.length <= LONGEST
     }
 
     pub fn new(connected: bool) -> Self {
@@ -235,7 +248,9 @@ impl Drive {
             stepped: 0,
             track: Vec::new(),
             track_is: usize::MAX,
+            length: 8 * TRACK,
             offset: 0,
+            pace: Arc::default(),
             dirty: false,
             written: Written::new(),
             wrote: false,
@@ -243,20 +258,20 @@ impl Drive {
     }
 
     /// Another disk or none, as in its image.
-    pub fn insert(&mut self, disk: Option<Arc<[u8]>>) {
+    pub fn insert(&mut self, disk: Option<Disk>) {
         self.holds(disk, Written::new());
         self.changed = true;
     }
 
     /// The disk that is in it all along, as after a state was loaded.
-    pub fn holds(&mut self, disk: Option<Arc<[u8]>>, written: Written) {
+    pub fn holds(&mut self, disk: Option<Disk>, written: Written) {
         (self.disk, self.written, self.track_is, self.dirty) = (disk, written, usize::MAX, false);
     }
 
     /// All that was written to this disk.
     pub fn written(&mut self) -> &Written {
         if core::mem::take(&mut self.dirty) {
-            self.written.insert(self.track_is as u8, Track::of(&self.track));
+            self.written.insert(self.track_is as u8, Track::of(&self.track, self.length));
         }
         &self.written
     }
@@ -281,25 +296,79 @@ impl Drive {
         self.cylinder = if out { self.cylinder.saturating_sub(1) } else { (self.cylinder + 1).min(83) };
     }
 
+    /// The track under the head is that of the disk.
+    fn follow(&mut self) {
+        let track = self.track();
+        if self.track_is == track {
+            return;
+        }
+        let Some(disk) = self.disk.clone() else { return };
+        let ring = disk.bits(track);
+        let length = match (self.written().get(&(track as u8)).cloned(), ring) {
+            (Some(written), _) => written.lay(&mut self.track),
+            (None, Some(ring)) => {
+                self.track.clear();
+                self.track.extend_from_slice(&ring.bits);
+                ring.len
+            }
+            (None, None) => {
+                match disk.sectors(track) {
+                    Some(data) => encode(data, track, &mut self.track),
+                    None => {
+                        self.track.clear();
+                        self.track.resize(SILENCE / 8, 0);
+                    }
+                }
+                SILENCE
+            }
+        };
+        // Whoever writes doesn't change how fast the bits go by.
+        self.pace = ring.filter(|r| r.len == length).map(|r| r.pace.clone()).unwrap_or_default();
+        if length != self.length {
+            // The disk hasn't turned meanwhile.
+            self.offset = self.offset * length / self.length;
+            self.length = length;
+        }
+        self.track_is = track;
+    }
+
     /// The next byte passes the head, and is another one afterwards if one is written. Also whether the disk begins anew.
     fn pass(&mut self, new: Option<u8>) -> (u8, bool) {
-        let Some(disk) = &self.disk else { return (0, false) };
-        let track = self.track();
-        if self.track_is != track {
-            let disk = disk.clone();
-            match self.written().get(&(track as u8)).cloned() {
-                Some(written) => written.lay(&mut self.track),
-                None => encode(&disk, track, &mut self.track),
-            }
-            self.track_is = track;
+        if self.disk.is_none() {
+            return (0, false);
         }
+        self.follow();
+        let (at, length) = (self.offset, self.length);
+        let whole = at.is_multiple_of(8) && at + 8 <= length;
         if let Some(new) = new {
-            self.track[self.offset] = new;
+            if whole {
+                self.track[at / 8] = new;
+            } else {
+                for i in 0..8 {
+                    let (at, bit) = ((at + i) % length, new << i & 0x80);
+                    let byte = &mut self.track[at / 8];
+                    *byte = *byte & !(0x80 >> (at % 8)) | bit >> (at % 8);
+                }
+            }
             (self.dirty, self.wrote) = (true, true);
         }
-        let byte = self.track[self.offset];
-        self.offset = (self.offset + 1) % TRACK;
-        (byte, self.offset == 0)
+        let byte = if whole {
+            self.track[at / 8]
+        } else {
+            (0..8).map(|i| (at + i) % length).fold(0, |b, at| b << 1 | self.track[at / 8] >> (7 - at % 8) & 1)
+        };
+        let over = at + 8 >= length;
+        self.offset = if over { at + 8 - length } else { at + 8 };
+        (byte, over)
+    }
+
+    /// Until the next byte has passed.
+    fn time(&self) -> u64 {
+        if self.pace.is_empty() || self.disk.is_none() { BYTE } else { time(&self.pace, self.length, self.offset) }
+    }
+
+    fn is_loose(&self) -> bool {
+        self.disk.as_ref().is_some_and(Disk::is_loose)
     }
 }
 
@@ -360,27 +429,35 @@ impl Board {
             return;
         };
         let d = &mut self.disk;
-        d.at += BYTE;
         let new = (d.state == State::Writes).then(|| d.next()).flatten();
         let (byte, index) = drive.pass(new);
+        d.at += drive.time();
+        let loose = drive.is_loose();
         if d.state == State::Writes {
             if d.held == 0 && d.length & 0x3FFF == 0 {
                 d.state = State::Off;
             }
         } else {
-            self.disk_reads(byte);
+            self.disk_reads(byte, loose);
         }
         if index {
             self.cias[1].flag(self.now);
         }
     }
 
-    /// The head has read a byte.
-    fn disk_reads(&mut self, byte: u8) {
-        self.disk.byte = 0x8000 | byte as u16;
+    /// The head has read a byte. `loose`: those of the disk begin anywhere, and each sync word tells where.
+    fn disk_reads(&mut self, byte: u8, loose: bool) {
+        if !loose {
+            self.disk.byte = 0x8000 | byte as u16;
+        }
+        let again = loose && self.adkcon & 0x400 != 0;
         for i in (0..8).rev() {
             let d = &mut self.disk;
             d.shift = d.shift << 1 | (byte >> i & 1) as u16;
+            d.frame = (d.frame + 1) % 8;
+            if loose && d.frame == 0 {
+                d.byte = 0x8000 | d.shift & 0xFF;
+            }
             d.bits += 1;
             if d.bits == 8 {
                 d.bits = 0;
@@ -395,6 +472,10 @@ impl Board {
                 d.synced = self.now;
                 if d.state == State::Waits {
                     (d.bits, d.held, d.state) = (0, 0, State::Reads);
+                }
+                if again {
+                    // Half a word before it is lost.
+                    (d.bits, d.frame, d.held) = (0, 0, d.held & !1);
                 }
                 self.request(12);
             }
@@ -452,7 +533,9 @@ impl Board {
         let mut index = false;
         let mut over = false;
         // Two turns to find the word, then all there is.
-        let mut left = 2 * TRACK + 2 * (self.disk.length & 0x3FFF) as usize;
+        self.drives[n].follow();
+        let loose = self.drives[n].is_loose();
+        let mut left = 2 * self.drives[n].length.div_ceil(8) + 2 * (self.disk.length & 0x3FFF) as usize;
         while self.disk.state != State::Off && left > 0 {
             left -= 1;
             if self.disk.state == State::Writes {
@@ -467,7 +550,7 @@ impl Board {
             } else {
                 let (byte, anew) = self.drives[n].pass(None);
                 index |= anew;
-                self.disk_reads(byte);
+                self.disk_reads(byte, loose);
                 over |= self.disk_word();
             }
         }
@@ -510,37 +593,58 @@ impl Board {
 kept_kinds!(State { Off Waits Reads Writes });
 impl Keep for Controller {
     fn keep(&mut self, k: &mut Keeper) {
-        let Self { at, pt, sync, length, state, shift, bits, fifo, held, byte, synced, lines, used, fast, tried } = self;
+        let Self { at, pt, sync, length, state, shift, bits, fifo, held, byte, synced, lines, used, fast, tried, frame } = self;
         at.keep(k); pt.keep(k); sync.keep(k); length.keep(k); state.keep(k); shift.keep(k); bits.keep(k); fifo.keep(k); held.keep(k); byte.keep(k); synced.keep(k); lines.keep(k);
-        if k.old {
+        if k.version == 0 {
             (*used, *fast, *tried) = (true, false, false);
         } else {
             used.keep(k); fast.keep(k); tried.keep(k);
         }
+        if k.version >= RINGS {
+            frame.keep(k);
+        } else {
+            *frame = 0;
+        }
     }
 }
-kept!(Drive { connected cylinder side motor since selected changed stepped offset; disk track track_is dirty written wrote });
+impl Keep for Drive {
+    fn keep(&mut self, k: &mut Keeper) {
+        let Self { connected, cylinder, side, motor, since, selected, changed, stepped, offset, length, disk: _, track: _, track_is: _, pace: _, dirty: _, written: _, wrote: _ } = self;
+        connected.keep(k); cylinder.keep(k); side.keep(k); motor.keep(k); since.keep(k); selected.keep(k); changed.keep(k); stepped.keep(k);
+        if k.version >= RINGS {
+            offset.keep(k); length.keep(k);
+        } else {
+            // In bytes, of which every track had as many.
+            let mut byte = *offset / 8;
+            byte.keep(k);
+            (*offset, *length) = (byte.saturating_mul(8), 8 * TRACK);
+        }
+    }
+}
+/// The version of a state since when tracks have a length.
+const RINGS: u8 = 2;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::medium::{Medium, Ring, TRACK_DATA};
 
     #[test]
     fn a_written_track_is_kept_whole() {
         let disk: Vec<u8> = (0..DISK_SIZE).map(|i| (i * 11 + i / 512) as u8).collect();
         let mut track = Vec::new();
-        encode(&disk, 90, &mut track);
+        encode(&disk[90 * TRACK_DATA..], 90, &mut track);
         for turn in [0, 1, 7000, TRACK - 1, TRACK - 6] {
             let mut turned = track.clone();
             turned.rotate_right(turn);
-            let kept = Track::of(&turned);
+            let kept = Track::of(&turned, 8 * TRACK);
             assert!(matches!(kept, Track::Sectors(at, _) if at as usize == turn), "{turn}");
             let mut again = Vec::new();
             kept.lay(&mut again);
             assert_eq!(again, turned);
             // One bit in the gap is enough to keep all as it is.
             turned[(turn + TRACK - 9) % TRACK] ^= 4;
-            assert_eq!(Track::of(&turned), Track::Raw(turned.into()));
+            assert_eq!(Track::of(&turned, 8 * TRACK), Track::Raw(turned.into(), 8 * TRACK));
         }
         let mut drive = Drive::new(true);
         drive.insert(Some(disk.into()));
@@ -559,10 +663,49 @@ mod tests {
     }
 
     #[test]
+    fn tracks_of_any_length_go_round() {
+        let ring = |len: usize| Ring::new(&(0..len.div_ceil(8)).map(|i| (i * 37 + i / 256 + len) as u8).collect::<Vec<_>>(), len).unwrap();
+        let rings = [100_123, 110_001, 95_008];
+        let bit = |bits: &[u8], at: usize| bits[at / 8] >> (7 - at % 8) & 1;
+        let tracks = rings.map(|len| Medium::Bits(ring(len)));
+        let mut drive = Drive::new(true);
+        drive.insert(Some(Disk::Tracks(tracks.to_vec().into())));
+        // Three turns, and the index once in each.
+        let (mut at, mut turns, first) = (0, 0, ring(rings[0]));
+        while turns < 3 {
+            let (byte, over) = drive.pass(None);
+            for i in (0..8).rev() {
+                assert_eq!(byte >> i & 1, bit(&first.bits, at % rings[0]));
+                at += 1;
+            }
+            assert_eq!(over, at / rings[0] > turns);
+            turns = at / rings[0];
+        }
+        // Another track under the head at the same angle.
+        (0..rings[0] / 16).for_each(|_| _ = drive.pass(None));
+        drive.side = 1;
+        drive.pass(None);
+        assert!(drive.offset.abs_diff(rings[1] / 2) < 50 && drive.length == rings[1], "{}", drive.offset);
+        // Written over the end, and back again. The rest stays.
+        drive.offset = rings[1] - 13;
+        (0..4).for_each(|_| _ = drive.pass(Some(0xA5)));
+        let written = drive.written()[&1].clone();
+        let Track::Raw(bits, len) = &written else { panic!() };
+        assert_eq!(*len, rings[1]);
+        for at in 0..rings[1] {
+            let since = (at + 13) % rings[1];
+            let wanted = if since < 32 { bit(&[0xA5], since % 8) } else { bit(&ring(rings[1]).bits, at) };
+            assert_eq!(bit(bits, at), wanted, "{at}");
+        }
+        assert_eq!(Track::raw(bits, *len).as_ref(), Some(&written));
+        assert!(Track::raw(bits, len + 8).is_none() && Track::raw(&[], 0).is_none());
+    }
+
+    #[test]
     fn a_track_can_be_read_back() {
         let disk: Vec<u8> = (0..DISK_SIZE).map(|i| (i * 7 + i / 512) as u8).collect();
         let mut track = Vec::new();
-        encode(&disk, 33, &mut track);
+        encode(&disk[33 * TRACK_DATA..], 33, &mut track);
         assert_eq!(track.len(), TRACK);
         for sector in 0..11 {
             let t = &track[sector * 1088..][..1088];

@@ -5,7 +5,7 @@
 
 use alloc::{vec, vec::Vec};
 
-use luneo_beam_a500::{DISK_SIZE, floppy::TRACK};
+use luneo_beam_a500::{DISK_SIZE, floppy::{TRACK, encode}, medium::TRACK_DATA};
 
 const ROM_SIZE: usize = 0x4_0000;
 const ROM: u32 = 0xFC_0000;
@@ -434,4 +434,95 @@ pub fn disk(kind: Kind) -> Vec<u8> {
     disk[..4].copy_from_slice(b"DOS\0");
     disk[HEAD..][..code.len()].copy_from_slice(&code);
     disk
+}
+
+/// The tracks with something on them as strings of bits, one each: longer than usual, each of another length, and they begin anywhere.
+fn tracks(disk: &[u8]) -> Vec<Vec<u8>> {
+    let used = disk.iter().rposition(|b| *b != 0).map_or(0, |last| last / TRACK_DATA + 1);
+    let mut coded = Vec::new();
+    (0..used).map(|track| {
+        encode(&disk[track * TRACK_DATA..][..TRACK_DATA], track, &mut coded);
+        let mut bits: Vec<u8> = coded.iter().flat_map(|b| (0..8).rev().map(move |i| b >> i & 1)).collect();
+        // More of the gap, whose end isn't quite right.
+        bits.extend((0..700 + 13 * track).map(|i| (i % 2) as u8 ^ 1));
+        bits.rotate_left(4001 + 777 * track);
+        bits
+    }).collect()
+}
+
+fn bytes(bits: &[u8]) -> Vec<u8> {
+    bits.chunks(8).map(|c| c.iter().enumerate().fold(0, |b, (i, bit)| b | bit << (7 - i))).collect()
+}
+
+/// An extended ADF. The first tracks are strings of bits, the rest is empty or as usual, in turn.
+pub fn extended(disk: &[u8]) -> Vec<u8> {
+    let raw = tracks(disk);
+    let mut out = b"UAE-1ADF\0\0\0\xA6".to_vec();
+    for i in 0..166 {
+        let head = raw.get(i).map_or(if i % 2 == 0 { [1, 0, 0] } else { [0, TRACK_DATA, 8 * TRACK_DATA] }, |bits| [1, bits.len().div_ceil(16) * 2, bits.len()]);
+        head.iter().for_each(|n| out.extend((*n as u32).to_be_bytes()));
+    }
+    for i in 0..166 {
+        match raw.get(i) {
+            Some(bits) => {
+                out.extend(bytes(bits));
+                out.resize(out.len().next_multiple_of(2), 0);
+            }
+            None if i % 2 == 0 => {}
+            None => out.resize(out.len() + TRACK_DATA, 0),
+        }
+    }
+    out
+}
+
+/// The older kind: a track begins behind a sync word and has whole bytes.
+pub fn first_extended(disk: &[u8]) -> Vec<u8> {
+    let raw: Vec<Vec<u8>> = tracks(disk).iter().map(|bits| {
+        let at = bits.windows(16).position(|w| bytes(w) == [0x44, 0x89]).unwrap_or(0);
+        let mut turned = bits.clone();
+        turned.rotate_left(at + 16);
+        turned.truncate((bits.len() - 16) / 8 * 8);
+        bytes(&turned)
+    }).collect();
+    let mut out = b"UAE--ADF".to_vec();
+    for i in 0..160 {
+        let (sync, size) = raw.get(i).map_or((0, TRACK_DATA), |r| (0x4489, r.len()));
+        [sync, size].iter().for_each(|n: &usize| out.extend((*n as u16).to_be_bytes()));
+    }
+    (0..160).for_each(|i| match raw.get(i) {
+        Some(raw) => out.extend(raw),
+        None => out.resize(out.len() + TRACK_DATA, 0),
+    });
+    out
+}
+
+/// What a drive that is a little too fast would have heard, twice around: SCP. Every change is a bit off its place.
+pub fn scp(disk: &[u8]) -> Vec<u8> {
+    const TURNS: usize = 2;
+    let raw = tracks(disk);
+    let mut out = [b"SCP\x19\x04", &[TURNS as u8, 0, 165, 1, 0, 0, 0, 0, 0, 0, 0][..]].concat();
+    out.resize(16 + 168 * 4, 0);
+    for (i, bits) in raw.iter().enumerate() {
+        let start = out.len() as u32;
+        out[16 + 4 * i..][..4].copy_from_slice(&start.to_le_bytes());
+        out.extend([b'T', b'R', b'K', i as u8]);
+        let (mut changes, mut turn, mut since, mut before, mut n) = (Vec::new(), 0u32, 0, 0, 5u32);
+        for (at, bit) in bits.iter().enumerate() {
+            since += 78;
+            if at + 1 == bits.len() {
+                turn += since - before;
+            } else if *bit != 0 {
+                n = n.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                let late = n >> 16 & 15;
+                let time = since + late - before;
+                (before, since, turn) = (late, 0, turn + time);
+                changes.extend((time as u16).to_be_bytes());
+            }
+        }
+        for at in 0..TURNS {
+            [turn, changes.len() as u32 / 2, (4 + 12 * TURNS + at * changes.len()) as u32].iter().for_each(|n| out.extend(n.to_le_bytes()));
+        }
+        (0..TURNS).for_each(|_| out.extend(&changes));
+    }
+    out
 }
