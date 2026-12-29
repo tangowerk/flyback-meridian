@@ -10,6 +10,8 @@ use alloc::{format, string::{String, ToString}, vec::Vec};
 pub const FOLDERS: [&str; 7] = ["games", "roms", "saves", "music", "pictures", "home", "programs"];
 /// On the card: which disk it is. On the disk: that it is this one. Both have the same number.
 pub const FILE: &str = "/beam-home.txt";
+/// The same on a USB disk that Beam is started from: `FILE` there says that it is one itself.
+pub const START: &str = "/beam-start.txt";
 /// The card's own folders while the home is a disk.
 pub const CARD: &str = "card";
 /// So long after the start the disk may take.

@@ -327,6 +327,8 @@ fn the_host() -> &'static mut Host {
     // SAFETY: only core 0 comes here, and nobody keeps the reference.
     unsafe { HOST.get() }.get_or_insert_with(|| {
         let (keys, sticks): (&'static Keys, &'static Sticks) = (Box::leak(Box::new(Keys::new())), Box::leak(Box::default()));
+        #[cfg(feature = "usb-sim")]
+        crate::usb_sim::begin(sticks);
         Host { keys, sticks, run: Some(Box::pin(run(keys, sticks))) }
     })
 }

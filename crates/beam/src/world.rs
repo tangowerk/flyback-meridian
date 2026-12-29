@@ -327,6 +327,11 @@ pub trait World {
     fn set_home(&mut self, _disk: Option<&str>) -> Answer<()> {
         Poll::Ready(Err(Fault::NotFound))
     }
+    /// Gives `NAME.new` in the root of the volume in `/usb` its name, also if it is one that the bootloader looks for, which nothing else may do.
+    /// Nothing of this name may be there.
+    fn fit(&mut self, _disk: &str, _name: &str) -> Answer<()> {
+        Poll::Ready(Err(Fault::NotFound))
+    }
     /// What `grow` would bring, or why there is nothing to be done.
     fn growth(&mut self) -> Answer<Growth> {
         Poll::Ready(Err(Fault::Other("there is no card that could grow".into())))

@@ -2,7 +2,7 @@
 //!
 //! `Beam` stays, `Turn` borrows for one turn of the main loop what the answers need, and is the `World`.
 
-use crate::{audio::Audio, card::{Shelf, User}, date, grow, nas::{self, At, NET}, play::Play, println, sticks::{self, USB}, time};
+use crate::{audio::Audio, card::{Shelf, User}, date, grow, nas::{self, At, NET}, play::Play, println, seat, sticks::{self, USB}, time};
 use alloc::{format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::task::{Poll, ready};
 use luneo_beam_app as app;
@@ -781,7 +781,7 @@ impl World for Turn<'_> {
             _ => {
                 let Some(name) = disk else {
                     // The disk keeps its mark: it can be taken again as it is.
-                    match ready!(self.change(home::FILE, |t, p| t.remove(p))) {
+                    match ready!(self.change(seat::note(), |t, p| t.remove(p))) {
                         Ok(()) | Err(Fault::NotFound) => {}
                         Err(why) => return Poll::Ready(Err(why)),
                     }
@@ -815,7 +815,7 @@ impl World for Turn<'_> {
                 0 => self.shelf.at(user, &on_disk, |t, p| t.write(p, 0, text.as_bytes())),
                 1 => self.shelf.settled(user, &on_disk),
                 2 => self.shelf.at(user, NEW, |t, p| t.write(p, 0, text.as_bytes())),
-                _ => self.shelf.at(user, NEW, |t, p| t.replace(p, home::FILE)),
+                _ => self.shelf.at(user, NEW, |t, p| t.replace(p, seat::note())),
             };
             match done {
                 Poll::Pending => {
@@ -830,6 +830,17 @@ impl World for Turn<'_> {
         println!("home: /{USB}/{name}, with the next start");
         self.beam.restart = true;
         Poll::Ready(Ok(()))
+    }
+
+    fn fit(&mut self, disk: &str, name: &str) -> Answer<()> {
+        if disk.contains('/') || name.contains('/') || self.shelf.sticks.find(disk).is_none() {
+            return Poll::Ready(Err(Fault::NotFound));
+        }
+        let to = format!("/{USB}/{disk}/{name}");
+        self.change(&format!("{to}.new"), |t, p| match t {
+            At::Disk(t) => t.fit(p, &format!("/{name}")),
+            At::Net(..) => Poll::Ready(Err(luneo_beam_files::Error::Fault(Fault::ReadOnly))),
+        })
     }
 
     fn growth(&mut self) -> Answer<Growth> {

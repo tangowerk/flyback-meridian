@@ -8,6 +8,8 @@ use luneo_beam_storage::{Drive, Plugged, Answer, Job, sim::{Device, Medium, Unit
 const FIRST: usize = 0x4000_0000;
 const ROOM: usize = 0x0800_0000;
 const COUNT: usize = 4;
+/// The end of the last one: for each how many KB it has if it is plugged in from the start, else 0. QEMU puts that there, too.
+const SIZES: usize = FIRST + COUNT * ROOM - 4096;
 /// As a stick at a USB 3 socket: per command, and per byte.
 const COMMAND_US: u64 = 250;
 const BYTES_PER_US: u64 = 40;
@@ -61,6 +63,17 @@ fn slot(n: usize) -> u8 {
     n as u8 + 1
 }
 
+/// Those that are there from the start.
+pub fn begin(sticks: &Sticks) {
+    for n in 0..COUNT {
+        // SAFETY: RAM, see `Ram`; no image is that long.
+        let kb = unsafe { ((SIZES + n * 4) as *const u32).read_volatile() };
+        if kb > 0 {
+            plug(sticks, n, kb.into());
+        }
+    }
+}
+
 /// An image of so many KB is in RAM for this socket.
 pub fn plug(sticks: &Sticks, n: usize, kb: u64) -> Option<()> {
     let socket = sockets().get_mut(n)?;
@@ -74,6 +87,7 @@ pub fn plug(sticks: &Sticks, n: usize, kb: u64) -> Option<()> {
 }
 
 /// Out it goes, whatever it is doing: of what is in its cache only every other block gets to the medium.
+#[cfg_attr(not(feature = "test-keys"), allow(dead_code))]
 pub fn pull(sticks: &Sticks, n: usize) -> Option<String> {
     let mut stick = sockets().get_mut(n)?.take()?;
     let mut cached = 0;

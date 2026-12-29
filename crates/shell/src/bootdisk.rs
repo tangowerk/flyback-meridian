@@ -1,0 +1,120 @@
+//! `bootdisk`: the system itself on a USB disk or stick, so that the Raspberry Pi starts from that without a card. Copies and compares, formats
+//! nothing, and changes neither the card nor the bootloader. The files that make it one that can be started get their names last.
+
+use crate::{
+    commands::{Done, check, copy_file, none, say, say_all},
+    home::{self, File},
+    path,
+    streams::Input,
+    text,
+    work::{Ctx, Res},
+};
+use alloc::{format, string::{String, ToString}, vec::Vec};
+use luneo_beam_home::Where;
+
+/// What stays with the system wherever the home is, except of the keys.
+const FOLDERS: [&str; 1] = ["/apps"];
+/// Without the last one the bootloader doesn't take the disk for one to start from.
+const LAST: [&str; 2] = ["config.txt", "start4.elf"];
+const KERNELS: [&str; 2] = ["kernel8.img", "kernelb.img"];
+/// Which disk is the home: the same as `MARK` on a card, but on a disk that would make it a home itself.
+const NOTE: &str = "beam-start.txt";
+const MOST_CONFIG: usize = 4096;
+
+/// The kernel that config.txt names.
+fn kernel(config: &str) -> Option<&str> {
+    let name = config.lines().find_map(|l| l.strip_prefix("kernel="))?.trim();
+    KERNELS.contains(&name).then_some(name)
+}
+
+/// The other kernel is one from before, and tryboot.txt belongs to it.
+fn belongs(name: &str, kernel: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    matches!(name.rsplit_once('.'), Some((_, "elf" | "dat" | "dtb" | "cfg"))) || name == kernel || matches!(&name[..], "config.txt" | "update.pub" | "gpl-3.0.txt" | "licenses.txt")
+}
+
+pub async fn bootdisk(ctx: &Ctx, word: Option<String>) -> Res<Input> {
+    let Some(word) = word else {
+        return Ok(say_all(["bootdisk /usb/NAME copies the system to a disk or stick with FAT32, so that Beam starts from it when no card is in.".to_string(), "It asks before, and erases nothing. help bootdisk tells more.".into()]));
+    };
+    if ctx.sure {
+        return Err("bootdisk: only a person can do that, not a script".into());
+    }
+    let disk = home::disk(ctx, "bootdisk", &word).await?;
+    let (name, root) = (disk.name.clone(), path::join("/usb", &disk.name));
+    if !disk.kind.starts_with("FAT") {
+        return Err(format!("bootdisk: a Raspberry Pi can't start from {}, only from FAT32. {} stays as it is, also as Beam's home: take a small stick with FAT32 for the system, and leave both plugged in", disk.kind, path::shown(&root)));
+    }
+    let at = ctx.now(|w| w.home()).await;
+    let (is_home, note) = match &at {
+        Where::Disk(n) if *n == name => (true, "Games and states are on it already.".to_string()),
+        Where::Disk(n) => (false, format!("Beam's home stays the disk {n}: leave that plugged in, too.")),
+        Where::Card => (false, format!("Games and states stay on the card. If they are to come along, choose Not now and use home /usb/{name} first.")),
+        Where::Looks(_) | Where::Missed(..) | Where::Gone(_) => return Err("bootdisk: Beam's home isn't there: plug it in and restart first".into()),
+    };
+
+    // The system: files in the root of the card.
+    let config = ctx.read("/config.txt", 0, MOST_CONFIG).await?;
+    let config = String::from_utf8_lossy(&config).into_owned();
+    let kernel = kernel(&config).ok_or("bootdisk: config.txt doesn't say which kernel is started")?;
+    let there = ctx.list(&root).await?;
+    let mut files = Vec::new();
+    for e in ctx.list("/").await?.into_iter().filter(|e| belongs(&e.name, kernel)) {
+        let (from, to) = (path::join("/", &e.name), path::join(&root, &e.name));
+        let old = there.iter().find(|o| o.name.eq_ignore_ascii_case(&e.name));
+        if old.is_some_and(|o| o.size != e.size) {
+            return Err(differ(&to));
+        }
+        files.push((File { from, to, there: old.is_some() }, e));
+    }
+    for needed in [LAST[0], LAST[1], "fixup4.dat", "bcm2711-rpi-4-b.dtb", kernel] {
+        if !files.iter().any(|(_, e)| e.name.eq_ignore_ascii_case(needed)) {
+            return Err(format!("bootdisk: {needed} isn't there, without which nothing starts"));
+        }
+    }
+    let place = |name: &str| LAST.iter().position(|l| l.eq_ignore_ascii_case(name)).map_or(0, |i| i + 1);
+    files.sort_by_key(|(_, e)| place(&e.name));
+    let apps = home::plan(ctx, "bootdisk", &FOLDERS, &root).await?;
+    let new = apps.new + files.iter().filter(|(f, _)| !f.there).map(|(_, e)| e.size).sum::<u64>();
+    let bytes = apps.bytes + files.iter().map(|(_, e)| e.size).sum::<u64>();
+    let free = home::fits(ctx, "bootdisk", new, &root).await?;
+    let what = format!("{}, {}", text::count(files.len() + apps.files.len(), "file"), text::size(bytes));
+    let question = format!("Copy the system, {what}, to {} ({} free)? Nothing on it is erased. {note}", path::shown(&root), text::size(free));
+    if ctx.ask(question, &["Not now", "Copy"]).await != 1 {
+        return Ok(none());
+    }
+
+    home::carry(ctx, "bootdisk", &apps).await?;
+    let mut done = Done { check: true, ..Done::default() };
+    for (f, _) in &files {
+        if f.there {
+            check(ctx, &f.from, &f.to, &f.to).await.map_err(|_| differ(&f.to))?;
+        } else {
+            copy_file(ctx, &f.from, &format!("{}.new", f.to), true, &mut done).await?;
+        }
+    }
+    // The same home as now, and none from before.
+    let note = path::join(&root, NOTE);
+    let of_disk = path::join("/", NOTE);
+    match &at {
+        Where::Disk(_) if !is_home => {
+            let from = if ctx.look(&of_disk).await?.is_some() { of_disk } else { path::join("/", home::MARK) };
+            copy_file(ctx, &from, &note, true, &mut done).await?;
+        }
+        _ if ctx.look(&note).await?.is_some() => ctx.remove(&note).await?,
+        _ => {}
+    }
+    for (_, e) in files.iter().filter(|(f, _)| !f.there) {
+        ctx.settle(&root).await?;
+        let (disk, name) = (name.clone(), e.name.clone());
+        ctx.world(move |w| w.fit(&disk, &name)).await.map_err(|f| format!("bootdisk: {}: {f}", e.name))?;
+    }
+    ctx.settle(&root).await?;
+    Ok(say(format!(
+        "The system is on {}. To start from it: switch off, take the card out, switch on. With the card in it is the card again. SSH has to be paired anew there.", path::shown(&root)
+    )))
+}
+
+fn differ(to: &str) -> String {
+    format!("bootdisk: {} is there already and is another one than here. Nothing is overwritten: take another stick, or erase this one with format", path::shown(to))
+}
