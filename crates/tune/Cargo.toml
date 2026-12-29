@@ -5,3 +5,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+
+[features]
+# Writes songs, for tests.
+make = []
+
+[[example]]
+name = "cases"
+required-features = ["make"]

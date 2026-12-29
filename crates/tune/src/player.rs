@@ -38,10 +38,13 @@ pub struct Player {
     tick: u32,
     /// The row that is heard: `flow` is ahead by a tick at its end.
     now: (usize, u16),
+    rounds: u32,
     channels: Vec<Channel>,
     rate: u32,
     /// Until the next tick, in samples times the tempo.
     wait: u32,
+    /// No more rows: what sounds goes on.
+    pub held: bool,
     /// One bit per channel.
     pub muted: u32,
     /// How far apart the sides are, of 100.
@@ -55,7 +58,7 @@ impl Player {
     /// From the beginning. The song has to be unpacked.
     pub fn new(song: Arc<Song>, rate: u32) -> Self {
         let channels = song.pans.iter().map(|p| Channel::new(*p)).collect();
-        Self { flow: Flow::new(&song), tick: 0, now: (0, 0), channels, rate, wait: 0, muted: 0, width: song.width, song }
+        Self { flow: Flow::new(&song), tick: 0, now: (0, 0), rounds: 0, channels, rate, wait: 0, held: false, muted: 0, width: song.width, song }
     }
 
     pub fn song(&self) -> &Arc<Song> {
@@ -99,7 +102,7 @@ impl Player {
 
     /// How often it came around since the start.
     pub fn rounds(&self) -> u32 {
-        self.flow.rounds
+        self.rounds
     }
 
     /// The instrument that sounds in a channel, from 1; 0: silence.
@@ -123,7 +126,7 @@ impl Player {
         let (song, flow) = (&*self.song, &mut self.flow);
         let first = self.tick == 0;
         if first {
-            self.now = (flow.order, flow.row);
+            (self.now, self.rounds) = ((flow.order, flow.row), flow.rounds);
         }
         for (i, channel) in self.channels.iter_mut().enumerate() {
             if first {
@@ -146,9 +149,15 @@ impl Player {
         }
     }
 
-    /// Adds the next samples, left and right, to `out`.
-    pub fn play(&mut self, mut out: &mut [[f32; 2]], mut waves: Option<&mut Waves>) {
-        while !out.is_empty() {
+    /// Whether the next sample is the first of another round.
+    fn at_end(&self) -> bool {
+        self.wait < self.flow.tempo && self.tick == 0 && self.flow.rounds != self.rounds
+    }
+
+    /// Adds the next samples, left and right, to `out`. With `to_end` it stops where the song would come around. Returns how many.
+    pub fn play(&mut self, mut out: &mut [[f32; 2]], mut waves: Option<&mut Waves>, to_end: bool) -> usize {
+        let all = out.len();
+        while !out.is_empty() && !(to_end && self.at_end()) {
             let count = self.tick_and_count(out.len());
             let (now, later) = out.split_at_mut(count);
             for (i, channel) in self.channels.iter_mut().enumerate() {
@@ -173,13 +182,16 @@ impl Player {
             }
             out = later;
         }
+        all - out.len()
     }
 
-    /// Time passes, but nothing is computed that only could be heard.
-    pub fn skip(&mut self, mut samples: usize) {
-        while samples > 0 {
-            samples -= self.tick_and_count(samples);
+    /// The same, but nothing is computed that only could be heard.
+    pub fn skip(&mut self, samples: usize, to_end: bool) -> usize {
+        let mut left = samples;
+        while left > 0 && !(to_end && self.at_end()) {
+            left -= self.tick_and_count(left);
         }
+        samples - left
     }
 
     /// The next tick if it is time, and how many samples there are up to the one after it.
@@ -187,7 +199,9 @@ impl Player {
         // A tick takes 2.5 s / tempo.
         if self.wait < self.flow.tempo {
             self.wait += self.rate * 5 / 2;
-            self.next_tick();
+            if !self.held {
+                self.next_tick();
+            }
         }
         let count = ((self.wait / self.flow.tempo) as usize).clamp(1, most);
         self.wait = self.wait.saturating_sub(count as u32 * self.flow.tempo);
@@ -196,12 +210,188 @@ impl Player {
 
     /// All but the song and the rate. What comes from another song does no harm, but makes no sense.
     pub fn keep(&mut self, to: &mut dyn Keep) {
-        keep!(to; self.flow, self.tick, self.now.0, self.now.1, self.wait, self.muted, self.width);
+        keep!(to; self.flow, self.tick, self.now.0, self.now.1, self.rounds, self.wait, self.held, self.muted, self.width);
         for channel in &mut self.channels {
             channel.keep(to);
         }
         // Nothing may be divided by zero.
         self.flow.speed = self.flow.speed.max(1);
         self.flow.tempo = self.flow.tempo.max(32);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keep::Reader;
+    use crate::make::{Sheet, Voice, cell};
+    use crate::song::{Cell, Loop};
+
+    const RATE: usize = 48_000;
+    /// At speed 6 and 125 beats per minute.
+    const ROW: usize = 5760;
+    const NONE: Cell = Cell { note: 0, instrument: 0, volume: 0, effect: 0, value: 0, period: 0 };
+
+    /// One channel, one instrument: a square of 32 samples in a loop.
+    fn sheet(patterns: &[&[Cell]]) -> Sheet {
+        let square = (0..32).map(|i| if i < 16 { 64 << 8 } else { -64 << 8 }).collect();
+        let patterns: Vec<Vec<Cell>> = patterns.iter().map(|p| p.to_vec()).collect();
+        let orders = (0..patterns.len() as u8).collect();
+        Sheet { title: "test", channels: 1, linear: true, speed: 6, tempo: 125, orders, patterns, voices: vec![Voice::new("square", square, Loop::Forward)] }
+    }
+
+    fn song(file: Vec<u8>) -> Arc<Song> {
+        let mut song = Song::read(file).expect("a module");
+        while !song.unpack(10) {}
+        Arc::new(song)
+    }
+
+    fn hear(player: &mut Player, samples: usize) -> Vec<f32> {
+        let mut out = vec![[0.0; 2]; samples];
+        player.play(&mut out, None, false);
+        out.iter().map(|s| s[0] + s[1]).collect()
+    }
+
+    fn play(file: Vec<u8>, samples: usize) -> Vec<f32> {
+        hear(&mut Player::new(song(file), RATE as u32), samples)
+    }
+
+    fn frequency(sound: &[f32]) -> f32 {
+        sound.windows(2).filter(|w| w[0] <= 0.0 && w[1] > 0.0).count() as f32 * RATE as f32 / sound.len() as f32
+    }
+
+    fn peak(sound: &[f32]) -> f32 {
+        sound.iter().fold(0.0, |a, b| a.max(b.abs()))
+    }
+
+    #[test]
+    fn plays_the_right_pitch() {
+        // C-4 is 8363 Hz / 32, C-5 twice that; on an Amiga 8287 Hz.
+        for (note, hz) in [(49, 261.3), (61, 522.7), (58, 439.5)] {
+            let mut sheet = sheet(&[&[cell(note, 1, 0, 0, 0), NONE, NONE, NONE, NONE, NONE, NONE, NONE]]);
+            let near = |file, hz: f32| {
+                let got = frequency(&play(file, 7 * ROW));
+                assert!((got - hz).abs() < 3.0, "{got} not {hz}");
+            };
+            near(sheet.xm(), hz);
+            sheet.linear = false;
+            near(sheet.xm(), hz);
+            near(sheet.module(), hz * 8287.0 / 8363.0);
+        }
+    }
+
+    #[test]
+    fn effects() {
+        let cells = [
+            cell(49, 1, 0, 0, 0),
+            cell(61, 0, 0, 3, 255), // glides to the octave
+            NONE,
+            NONE,
+            cell(0, 0, 0, 12, 0), // volume 0
+            cell(49, 1, 0x20, 0, 0), // a quarter
+            cell(97, 0, 0, 0, 0),
+            NONE,
+        ];
+        let sound = play(sheet(&[&cells]).xm(), 8 * ROW);
+        let row = |i: usize| &sound[i * ROW + 1000..(i + 1) * ROW];
+        assert!((frequency(row(3)) - 522.7).abs() < 15.0);
+        assert!(peak(row(4)) < 0.001 && peak(row(6)) < 0.001);
+        assert!((peak(row(5)) / peak(row(0)) - 0.25).abs() < 0.02);
+    }
+
+    /// Both widths of samples sound the same, also undone in small pieces.
+    #[test]
+    fn wide_samples() {
+        let mut sheet = sheet(&[&[cell(49, 1, 0, 0, 0), NONE]]);
+        let narrow = play(sheet.xm(), ROW);
+        sheet.voices[0].wide = true;
+        assert_eq!(play(sheet.xm(), ROW), narrow);
+        assert!(peak(&narrow) > 0.9);
+    }
+
+    #[test]
+    fn knows_its_length_and_its_end() {
+        let row = [cell(49, 1, 0, 0, 0), NONE, NONE, NONE];
+        // Four rows, two of the second pattern twice, and speed 3 from there on. The third one is never reached.
+        let second = [cell(0, 0, 0, 15, 3), cell(0, 0, 0, 14, 0x60), cell(0, 0, 0, 14, 0x61), cell(0, 0, 0, 11, 0)];
+        let song = song(sheet(&[&row, &second, &row]).xm());
+        assert_eq!(song.length, (4 * 6 + 6 * 3) * 20_000);
+        assert_eq!(song.marks.iter().map(|m| m.map(|m| (m.time, m.speed))).collect::<Vec<_>>(), [Some((0, 6)), Some((480_000, 6)), None]);
+        let mut player = Player::new(song.clone(), RATE as u32);
+        assert_eq!(player.skip(2 * RATE, true), RATE * 84 / 100);
+        assert_eq!((player.rounds(), player.now()), (0, (1, 3)));
+        player.skip(RATE / 50, false);
+        assert_eq!((player.rounds(), player.now(), player.time()), (1, (0, 0), 20_000));
+        // From the second pattern it is as far.
+        player.seek(1);
+        assert_eq!((player.time(), player.now()), (480_000, (1, 0)));
+        assert_eq!(player.skip(2 * RATE, true), RATE * 36 / 100);
+        player.seek(100);
+        assert_eq!(player.now(), (1, 3));
+    }
+
+    #[test]
+    fn goes_on_from_a_state() {
+        let mut sheet = sheet(&[&[cell(49, 1, 0, 4, 0x48), cell(0, 0, 0, 4, 0), cell(53, 1, 0, 0, 0x37), cell(0, 0, 0, 10, 2)]]);
+        sheet.voices[0].envelope = vec![(0, 64), (20, 10), (40, 64)];
+        let song = song(sheet.xm());
+        let mut player = Player::new(song.clone(), RATE as u32);
+        hear(&mut player, 12_345);
+        let mut state = Vec::new();
+        player.keep(&mut state);
+        let after = hear(&mut player, 20_000);
+        let mut other = Player::new(song.clone(), RATE as u32);
+        let mut reader = Reader::new(&state);
+        other.keep(&mut reader);
+        assert!(!reader.ended && reader.left.is_empty());
+        assert_eq!(hear(&mut other, 20_000), after);
+        // One that is cut off is noticed, and does no harm.
+        let mut reader = Reader::new(&state[..state.len() / 2]);
+        other.keep(&mut reader);
+        assert!(reader.ended);
+        hear(&mut other, 20_000);
+    }
+
+    #[test]
+    fn waves_and_mutes() {
+        let mut player = Player::new(song(sheet(&[&[cell(49, 1, 0, 0, 0), NONE]]).xm()), RATE as u32);
+        let mut waves = Waves::default();
+        waves.begin(1);
+        player.play(&mut [[0.0; 2]; 960], Some(&mut waves), false);
+        assert!(waves.of(0).len() == 480 && (63..76).contains(waves.of(0).iter().max().unwrap()));
+        assert_eq!((waves.of(1), player.sounds(0)), (&[][..], 1));
+        player.muted = 1;
+        hear(&mut player, 1100);
+        assert_eq!(peak(&hear(&mut player, 500)), 0.0);
+    }
+
+    /// Cut or damaged files: an error or odd sounds, never a panic.
+    #[test]
+    fn survives_damage() {
+        let cells = [cell(49, 1, 0, 9, 1), NONE, cell(49, 1, 0xF3, 14, 0x93), cell(97, 1, 0x62, 0, 0x37)];
+        let mut sheet = sheet(&[&cells, &cells]);
+        sheet.voices[0].envelope = vec![(0, 64), (20, 10), (40, 64)];
+        for good in [sheet.xm(), sheet.module()] {
+            for len in (0..good.len()).step_by(3) {
+                // The end of the samples may be missing.
+                assert!(Song::read(good[..len].to_vec()).is_err() || len + 5000 > good.len());
+            }
+            let mut random = 1u32;
+            for _ in 0..3000 {
+                let mut bad = good.clone();
+                for _ in 0..4 {
+                    random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    let at = (random >> 8) as usize % bad.len();
+                    bad[at] = random as u8;
+                }
+                if let Ok(mut song) = Song::read(bad) {
+                    while !song.unpack(usize::MAX) {}
+                    let mut player = Player::new(Arc::new(song), RATE as u32);
+                    hear(&mut player, 3000);
+                    player.seek(1);
+                    hear(&mut player, 3000);
+                }
+            }
+        }
     }
 }

@@ -11,13 +11,15 @@ extern crate alloc;
 mod channel;
 mod flow;
 mod keep;
+#[cfg(any(test, feature = "make"))]
+pub mod make;
 mod player;
 mod song;
 mod spectrum;
 
 pub use keep::{Keep, Kept, Reader};
 pub use player::{Player, Waves};
-pub use song::{Cell, Mark, Song};
+pub use song::{Cell, Loop, Mark, Song};
 pub use spectrum::{BARS, Bar, Spectrum};
 
 /// 127 * sine, 256 steps per turn (Bhaskara's approximation).

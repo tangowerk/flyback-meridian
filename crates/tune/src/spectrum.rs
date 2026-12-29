@@ -1,6 +1,8 @@
 //! How loud the music is from the low to the high notes, for the bars of the start screen: what is heard now, not what the
 //! player means to play. A Fourier transform of the last 43 ms, once per picture.
 
+use crate::keep::{Keep, keep};
+
 /// Bars side by side.
 pub const BARS: usize = 32;
 
@@ -24,6 +26,7 @@ pub struct Bar {
 }
 
 /// All zero at first, so that it takes no space in the kernel file.
+#[derive(Clone)]
 pub struct Spectrum {
     samples: [f32; N],
     at: usize,
@@ -81,6 +84,15 @@ impl Spectrum {
             }
         }
         self.bars
+    }
+
+    /// All that the next pictures depend on.
+    pub fn keep(&mut self, to: &mut dyn Keep) {
+        keep!(to; self.samples, self.at, self.half, self.held, self.top);
+        for bar in &mut self.bars {
+            keep!(to; bar.now, bar.peak);
+        }
+        self.at %= N;
     }
 
     /// The samples into `work`, as a spectrum.

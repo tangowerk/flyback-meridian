@@ -65,6 +65,7 @@ pub struct Channel {
     steps: bool,
     retrigger_count: u8,
     tremor_count: u8,
+    quiet: bool,
     volume_tick: u16,
     pan_tick: u16,
     fade_out: i32,
@@ -98,7 +99,7 @@ fn wave(shape: u8, at: u8) -> i32 {
 
 impl Channel {
     pub fn new(pan: u8) -> Self {
-        Self { pan, fade_out: FULL, ..Self::default() }
+        Self { pan, fade_out: FULL, quiet: true, ..Self::default() }
     }
 
     /// Silent, but what sounds now fades.
@@ -110,7 +111,11 @@ impl Channel {
     pub fn begin(&mut self, cell: Cell, song: &Song) {
         let Cell { effect, value, .. } = cell;
         self.cell = cell;
-        (self.arpeggio, self.bend, self.tremble) = (0, 0, 0);
+        (self.arpeggio, self.bend) = (0, 0);
+        // Tremolo and tremor stay where they were for the first tick.
+        if !matches!(effect, 7 | 29) {
+            self.tremble = 0;
+        }
         let is_mod = song.is_mod;
         // Unless the note comes late.
         if !(effect == 14 && value >> 4 == 13 && value & 15 > 0) {
@@ -353,9 +358,14 @@ impl Channel {
             27 => self.count_retrigger(),
             29 => {
                 // So many ticks on, then so many off.
-                let (on, off) = ((self.tremor >> 4) + 1, (self.tremor & 15) + 1);
-                self.tremor_count = (self.tremor_count + 1) % (on + off);
-                self.tremble = if self.tremor_count < on { 0 } else { -64 };
+                match self.tremor_count {
+                    0 => {
+                        self.quiet = !self.quiet;
+                        self.tremor_count = if self.quiet { self.tremor & 15 } else { self.tremor >> 4 };
+                    }
+                    _ => self.tremor_count -= 1,
+                }
+                self.tremble = if self.quiet { -64 } else { 0 };
             }
             _ => {}
         }
@@ -455,6 +465,10 @@ impl Channel {
         } else {
             // An Amiga in Europe, and what FastTracker makes of it.
             let clock = if song.is_mod { 3_546_895.0 * AMIGA as f32 } else { 8363.0 * 1712.0 };
+            if period < 28 && !song.is_mod {
+                // Slid out of what can be heard.
+                self.want = [0.0; 2];
+            }
             let period = period.max(28) as f32 * ratio(-self.arpeggio * SEMITONE);
             ((clock / period / rate as f32 * 16_777_216.0) as u64) << 8
         };
@@ -473,8 +487,8 @@ impl Channel {
         self.own_at = self.own_at.wrapping_add(speed);
         let at = self.own_at;
         let wave = match shape {
-            0 => SINE[at as usize] as i32 / 2,
-            1 => if at < 128 { 64 } else { -64 },
+            0 => -(SINE[at as usize] as i32) / 2,
+            1 => if at < 128 { -64 } else { 64 },
             2 => at as i8 as i32 / 2,
             _ => -(at as i8 as i32) / 2,
         };
@@ -609,7 +623,7 @@ impl Kept for Channel {
             self.volume, self.pan, self.period, self.target, self.bend, self.tremble, self.arpeggio, self.up, self.down, self.glide, self.slide, self.offset,
             self.retrigger, self.vibrato_speed, self.vibrato_depth, self.vibrato_at, self.tremolo_speed, self.tremolo_depth, self.tremolo_at, self.fine_up,
             self.fine_down, self.finest_up, self.finest_down, self.fine_louder, self.fine_softer, self.pan_slide, self.loudness_slide, self.tremor, self.shapes,
-            self.steps, self.retrigger_count, self.tremor_count, self.volume_tick, self.pan_tick, self.fade_out, self.own_depth, self.own_at, self.gain,
+            self.steps, self.retrigger_count, self.tremor_count, self.quiet, self.volume_tick, self.pan_tick, self.fade_out, self.own_depth, self.own_at, self.gain,
             self.want, self.last, self.tail, self.fade,
         );
     }

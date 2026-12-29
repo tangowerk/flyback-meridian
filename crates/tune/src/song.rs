@@ -53,7 +53,7 @@ pub struct Envelope {
 
 impl Envelope {
     fn read(points: &[u8], count: u8, sustain: u8, start: u8, end: u8, kind: u8) -> Option<Self> {
-        let points: Vec<_> = points.chunks_exact(4).take(count as usize).map(|p| (u16::from_le_bytes([p[0], p[1]]), u16::from_le_bytes([p[2], p[3]]).min(64))).collect();
+        let points: Vec<_> = points.as_chunks::<4>().0.iter().take(count as usize).map(|p| (u16::from_le_bytes([p[0], p[1]]), u16::from_le_bytes([p[2], p[3]]).min(64))).collect();
         if kind & 1 == 0 || points.is_empty() {
             return None;
         }
@@ -345,7 +345,7 @@ impl Song {
         let double = channels == 8 && matches!(&file[1080..1084], b"FLT8" | b"EXO8");
         let orders = &file[952..1080];
         let count = orders.iter().max().map_or(0, |n| *n as usize + 1);
-        let count = if double { (count + 1) / 2 * 2 } else { count };
+        let count = if double { count.next_multiple_of(2) } else { count };
         let row = if double { 16 } else { channels * 4 };
         let mut song = Self::empty();
         song.title = text(&file[..20]).trim_start().into();
@@ -369,7 +369,7 @@ impl Song {
             // One pattern further.
             song.four = 1024;
         }
-        for h in file[20..950].chunks_exact(30) {
+        for h in file[20..950].as_chunks::<30>().0 {
             let word = |i: usize| u16::from_be_bytes([h[i], h[i + 1]]) as u32 * 2;
             let bytes = word(22);
             let there = bytes.min(file.len().saturating_sub(data) as u32);

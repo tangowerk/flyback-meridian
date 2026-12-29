@@ -38,7 +38,7 @@ impl Module {
     pub fn sample(&mut self) -> [i16; 2] {
         let Some(player) = &mut self.player else { return [0; 2] };
         let mut sum = [[0.0f32; 2]];
-        player.play(&mut sum, None);
+        player.play(&mut sum, None, false);
         let [sum] = sum;
         // Up to about 150 Hz.
         self.low += ((sum[0] + sum[1]) * 0.5 * Player::LOUDNESS - self.low) * 0.02;
