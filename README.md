@@ -98,6 +98,11 @@ one; files can be copied beside it. `ssh` alone tells who may come in, `ssh forg
 `beam-mcp ADDRESS` on a paired PC is an MCP server: Claude Code or another client sees the picture, presses keys, moves the mouse, runs lines in the shell and copies files. The TV set shows a sign while that
 happens, and any key there goes first. [docs/mcp.md](docs/mcp.md) tells how to set it up.
 
+### As a video
+
+`beam-record ADDRESS video.mkv` on a paired PC records what is on the screen and what is heard, pixel by pixel and without a camera; with `--restart` from the first picture of the start screen on, and with `--script FILE` while a script types and
+plays. [docs/record.md](docs/record.md) tells more.
+
 ### To other computers and BBS systems
 
 `ssh user@name` opens a terminal on another computer (80x25, 256 colours), `ssh user@name command` only brings what the command says, also through pipes. `ssh key` shows the key of the device for the other side's `authorized_keys`;
@@ -220,6 +225,7 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/a500` | the Amiga 500: 68000, chips and drives on one bus, clock by clock |
 | `crates/tune`, `crates/pictures`, `crates/ringlet` | songs and pictures for the apps, and the game; the apps themselves are in `crates/emu` beside the emulators |
 | `crates/control`, `crates/mcp` | control from afar: the protocol, and `beam-mcp` for the PC |
+| `crates/record`, `crates/video` | recordings: the stream with pictures and sound, and `beam-record` for the PC |
 | `crates/badline-core` | the C64 of [badline](https://github.com/tangowerk/badline) without the standard library, made by `scripts/sync-badline.sh` |
 | `crates/emu-check` | what every system has to do, and scenarios that must give the same as with the original badline (`scripts/badline-hashes.sh`) |
 
