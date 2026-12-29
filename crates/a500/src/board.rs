@@ -420,7 +420,8 @@ impl Board {
         let blocked = self.fetch.begins.saturating_sub(!self.config.ecs_agnus as usize);
         for h in 0..CLOCKS {
             if self.fetch.planes[h] != 0 {
-                if self.slots[h] != slot::SPRITES {
+                // Without these two the sprites or the log would miss a line.
+                if !matches!(self.slots[h], slot::SPRITES | slot::SYNC) {
                     self.slots[h] = self.fetch.planes[h];
                 }
             } else if h >= blocked && (slot::SPRITE..slot::PLANE).contains(&self.slots[h]) {
@@ -996,7 +997,10 @@ impl Board {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
+    use crate::cpu::Bus as _;
     use crate::blitter::Phase;
+    use crate::denise::{HEIGHT, PARTS, WIDTH};
     use crate::{Amiga, Config};
 
     /// Programs that don't wait for the blitter change what it does in the middle: it comes to an end all the same.
@@ -1016,6 +1020,36 @@ mod tests {
                     board.set(0x042, then >> 4 & 1 | then >> 2 & 8);
                     (0..600).for_each(|_| board.tick());
                     assert!(board.blitter.phase == Phase::Off && !board.blitter.busy, "{first:x} {then:x} {after}");
+                }
+            }
+        }
+    }
+
+    /// Whatever a program does with the chips. `FUZZ=300` looks longer.
+    #[test]
+    fn any_numbers_for_the_chips() {
+        let rounds = std::env::var("FUZZ").ok().and_then(|n| n.parse().ok()).unwrap_or(5);
+        let mut n = 7u64;
+        let mut next = move |most: u32| {
+            n = n.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (n >> 33) as u32 % most
+        };
+        let mut picture = std::vec![0; HEIGHT / PARTS * WIDTH];
+        for _ in 0..rounds {
+            let mut amiga = Amiga::new(Config::default(), &[0x4E; 0x40000]);
+            amiga.board.memory.iter_mut().for_each(|w| *w = next(0x1_0000) as u16);
+            amiga.board.set(0x096, 0x87FF);
+            for _ in 0..60_000 {
+                let value = [0, 0xFFFF, 0x7FFF, 0x8000, next(0x1_0000) as u16, 1 << next(16)][next(6) as usize];
+                let at = [0xDF_F000 + next(0x100) * 2, 0xBF_D000 + next(0x20) * 0x100, 0xBF_E001 + next(16) * 0x100, next(0x100_0000)][next(4) as usize];
+                if next(5) == 0 { _ = amiga.board.read(at & !1) } else { amiga.board.write(at & !1, value, [0xFF, 0xFF00, 0xFFFF][next(3) as usize]) }
+                if next(30) == 0 {
+                    // Everything stays on.
+                    amiga.board.set(0x096, 0x8200 | next(0x800) as u16);
+                }
+                (0..next(60)).for_each(|_| amiga.board.tick());
+                if next(2000) == 0 {
+                    (0..PARTS).for_each(|part| amiga.board.shown.draw(part, &mut picture));
                 }
             }
         }
