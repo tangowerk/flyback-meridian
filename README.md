@@ -17,11 +17,12 @@ and emulators, and nothing underneath. It is made for one person, one screen and
 - **A menu on the TV set** for a wireless remote in the Pi: modes on trial, position, size, shape of the picture, test images and tones.
 - **Effects** over HDMI, drawn by the Pi's graphics chip: tube, monitor, scanlines, soft, each with controls. For the emulators to come; today the
   menu shows them with a demo picture. The shaders are compiled on a PC (`tools/shaders`), the chip needs no driver but ours.
-- **Games on the SD card** in a list on the TV set, disks of one game together. A C64 (the core of [badline](https://github.com/tangowerk/badline)) plays them on the Pi
-  itself, on a CRT at its own 50.12 Hz. No sound over HDMI yet.
+- **Games on the SD card** in a list on the TV set, disks of one game together. A C64 (the core of [badline](https://github.com/tangowerk/badline)) and an Amiga 500 play them on the Pi
+  itself, on a CRT at their own 50.12 and 49.92 Hz. No sound over HDMI yet.
 - **Apps of its own**: a music player (XM, MOD, SID), a picture viewer that chooses the mode of the TV set for each picture, and Ringlet, a game made for the tube. Bare
   metal, too.
-- **A game that crashes takes only itself along.** The shell says why, and everything else goes on.
+- **A game that crashes takes only itself along.** Every game and app runs in a room of its own, guarded by the processor: it can't touch the system, a device or another game.
+  The shell says why it ended, and everything else goes on.
 - **Updates over the network**, signed. A new kernel starts on trial; if it doesn't work, the old one comes back.
 
 **Status: early (0.1).** It runs daily with one Raspberry Pi 4, one Pi2SCART HAT and one TV set. The sender for pictures from a PC is
