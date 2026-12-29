@@ -78,7 +78,12 @@ impl Board {
 
     pub(crate) fn copper_after_blit(&mut self) {
         if self.copper.state == State::ForBlitter {
-            self.copper.at = self.now + (self.h & 1) as u64;
+            if self.h & 1 == 0 && matches!(self.taken, Taken::Free | Taken::Blitter) {
+                // Still in this cycle.
+                self.copper_sleeps();
+            } else {
+                self.copper.at = self.now + 1;
+            }
         }
     }
 

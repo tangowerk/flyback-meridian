@@ -113,7 +113,7 @@ fn stop_waits_for_an_interrupt() {
     cpu.step(&mut board);
     assert!(cpu.stopped && board.clocks == 4);
     (0..10).for_each(|_| cpu.step(&mut board));
-    assert!(cpu.stopped && board.clocks == 44);
+    assert!(cpu.stopped && board.clocks == 24);
     board.level = 2;
     (0..3).for_each(|_| cpu.step(&mut board));
     // It goes on behind the STOP.

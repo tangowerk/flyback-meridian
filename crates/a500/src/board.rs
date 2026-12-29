@@ -125,7 +125,6 @@ pub struct Board {
     /// The level goes to the processor through a chain.
     chain: u32,
     chained: u8,
-    level: u8,
 
     pub(crate) adkcon: u16,
     pub(crate) voices: [Voice; 4],
@@ -196,7 +195,6 @@ impl Board {
             irq_at: [NEVER; 15],
             chain: 0,
             chained: 0,
-            level: 0,
             adkcon: 0,
             voices: Default::default(),
             mixer: Mixer::default(),
@@ -340,7 +338,6 @@ impl Board {
             }
         }
         if self.chained > 0 {
-            self.level = (self.chain >> 24) as u8;
             self.chain = self.chain << 8 | self.chain & 0xFF;
             self.chained -= 1;
         }
@@ -545,7 +542,7 @@ impl Board {
         let level = if on == 0 { 0 } else { LEVEL[15 - on.leading_zeros() as usize] };
         if self.chain as u8 != level {
             self.chain = self.chain & !0xFF | level as u32;
-            self.chained = 6;
+            self.chained = 4;
             self.soon(self.now);
         }
     }
@@ -936,7 +933,8 @@ impl Bus for Board {
 
     #[inline(always)]
     fn level(&mut self) -> u8 {
-        self.level
+        // One cycle ahead: it is the end of this one that counts.
+        (self.chain >> 24) as u8
     }
 
     fn acknowledge(&mut self, level: u8) -> u8 {

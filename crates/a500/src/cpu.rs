@@ -217,9 +217,9 @@ impl Cpu {
             return false;
         }
         if self.stopped {
-            bus.idle(4);
             self.level_before = self.level;
-            self.level = bus.level();
+            self.look(bus);
+            bus.idle(2);
         }
         !self.stopped
     }
@@ -325,6 +325,18 @@ impl Cpu {
         Ok(())
     }
 
+    /// It looks for interrupts before the last access.
+    #[inline(always)]
+    fn write_looking(&mut self, bus: &mut impl Bus, at: u32, value: u32, size: u32) -> Done {
+        if size == L {
+            self.write(bus, at, value >> 16, W)?;
+            self.look(bus);
+            return self.write(bus, at.wrapping_add(2), value, W);
+        }
+        self.look(bus);
+        self.write(bus, at, value, size)
+    }
+
     /// The lower half first.
     #[inline(always)]
     fn write_back(&mut self, bus: &mut impl Bus, at: u32, value: u32, size: u32) -> Done {
@@ -354,7 +366,18 @@ impl Cpu {
     /// The last fetch of an instruction. What it does after that, the next one can't see. Interrupts are looked for here.
     #[inline(always)]
     fn next(&mut self, bus: &mut impl Bus) -> Done {
+        self.look(bus);
+        self.last(bus)
+    }
+
+    /// Some instructions look for interrupts one access earlier: then `last` has the end without looking.
+    #[inline(always)]
+    fn look(&mut self, bus: &mut impl Bus) {
         self.level = bus.level();
+    }
+
+    #[inline(always)]
+    fn last(&mut self, bus: &mut impl Bus) -> Done {
         self.ird = self.irc;
         self.fetch(bus)
     }
@@ -663,7 +686,7 @@ impl Cpu {
                 }
                 let (b, a) = self.two_below(bus, r, x, B)?;
                 let value = sum(self, a, b);
-                self.next(bus)?;
+                self.last(bus)?;
                 self.write(bus, self.a[x], value, B)
             }
             0xC if matches!(op & 0x1F8, 0x140 | 0x148 | 0x188) => {
@@ -704,11 +727,12 @@ impl Cpu {
                 let (b, a) = self.two_below(bus, r, x, size)?;
                 let value = sum(self, a, b);
                 if size == L {
+                    self.look(bus);
                     self.write(bus, self.a[x].wrapping_add(2), value, W)?;
-                    self.next(bus)?;
+                    self.last(bus)?;
                     return self.write(bus, self.a[x], value >> 16, W);
                 }
-                self.next(bus)?;
+                self.last(bus)?;
                 self.write(bus, self.a[x], value, size)
             }
             0xB if op & 0x138 == 0x108 => {
@@ -718,11 +742,12 @@ impl Cpu {
                 self.a[r] = at.wrapping_add(step(r).min(2));
                 let b = self.read(bus, at, size, false)?;
                 self.a[r] = at.wrapping_add(step(r));
+                self.look(bus);
                 let at = self.a[x];
                 let a = self.read(bus, at, size, false)?;
                 self.a[x] = at.wrapping_add(step(x));
                 self.compare(a, b, size);
-                self.next(bus)
+                self.last(bus)
             }
             0x8 | 0x9 | 0xB | 0xC | 0xD => {
                 let up = op & 0x100 != 0;
@@ -780,6 +805,7 @@ impl Cpu {
                 *value = self.read(bus, self.a[r], W, false)? << 16 | low;
             } else {
                 self.a[r] = self.a[r].wrapping_sub(if size == B && r == 7 { 2 } else { 1 << size });
+                self.look(bus);
                 *value = self.read(bus, self.a[r], size, false)?;
             }
         }
@@ -857,14 +883,17 @@ impl Cpu {
                 self.set_d(x, value, size);
                 self.next(bus)
             }
-            2 => {
+            2 if size != L || matches!(from, Place::M(..)) => {
                 self.write(bus, self.a[x], value, size)?;
                 self.next(bus)
             }
-            3 => {
-                self.write(bus, self.a[x], value, size)?;
-                self.a[x] = self.a[x].wrapping_add(step);
-                self.next(bus)
+            2 | 3 => {
+                let at = self.a[x];
+                self.write_looking(bus, at, value, size)?;
+                if mode == 3 {
+                    self.a[x] = at.wrapping_add(step);
+                }
+                self.last(bus)
             }
             4 => {
                 self.next(bus)?;
@@ -876,6 +905,10 @@ impl Cpu {
             5 => {
                 let at = self.a[x].wrapping_add(self.word(bus)? as i16 as u32);
                 self.report = self.pc.wrapping_sub(2);
+                if size == L && !matches!(from, Place::M(..)) {
+                    self.write_looking(bus, at, value, size)?;
+                    return self.last(bus);
+                }
                 self.write(bus, at, value, size)?;
                 self.next(bus)
             }
@@ -883,6 +916,10 @@ impl Cpu {
                 bus.idle(2);
                 let at = self.indexed(bus, self.a[x])?;
                 self.report = self.pc.wrapping_sub(2);
+                if size == L && !matches!(from, Place::M(..)) {
+                    self.write_looking(bus, at, value, size)?;
+                    return self.last(bus);
+                }
                 self.write(bus, at, value, size)?;
                 self.next(bus)
             }
@@ -1016,9 +1053,13 @@ impl Cpu {
         } else {
             let mut value = 0;
             for i in 0..count {
+                if i + 1 == count {
+                    self.look(bus);
+                }
                 value = value << 8 | self.read(bus, at.wrapping_add(2 * i), B, false)?;
             }
             self.set_d(x, value, if count == 4 { L } else { W });
+            return self.last(bus);
         }
         self.next(bus)
     }
@@ -1107,12 +1148,21 @@ impl Cpu {
                 if !is_in(CONTROL, op) {
                     return self.refuse(bus, ILLEGAL);
                 }
-                let at = self.address(bus, op, 2)?;
+                let indexed = matches!(op & 0x3F, 0x30..=0x37 | 0x3B);
+                let at = self.address(bus, op, 0)?;
+                if indexed {
+                    self.look(bus);
+                    bus.idle(2);
+                }
                 if matches!(op & 0x3F, 0x38 | 0x39) {
                     self.push(bus, at)?;
                     return self.next(bus);
                 }
-                self.next(bus)?;
+                if indexed {
+                    self.last(bus)?;
+                } else {
+                    self.next(bus)?;
+                }
                 self.push(bus, at)
             }
             0x880..=0x887 => {
@@ -1158,18 +1208,20 @@ impl Cpu {
                 let by = self.word(bus)? as i16 as u32;
                 let at = self.a[7].wrapping_sub(4);
                 // The stack pointer itself goes there as it was before.
+                self.look(bus);
                 self.push(bus, self.a[r])?;
                 self.a[r] = at;
                 self.a[7] = at.wrapping_add(by);
-                self.next(bus)
+                self.last(bus)
             }
             0xE58..=0xE5F => {
                 let at = self.a[r];
                 self.report = self.pc;
-                let value = self.read(bus, at, L, false)?;
+                let high = self.read(bus, at, W, false)?;
+                self.look(bus);
                 self.a[7] = at.wrapping_add(4);
-                self.a[r] = value;
-                self.next(bus)
+                self.a[r] = high << 16 | self.read(bus, at.wrapping_add(2), W, false)?;
+                self.last(bus)
             }
             0xE60..=0xE77 if !(0xE71..=0xE71).contains(&(op & 0xFFF)) && !(0xE75..=0xE77).contains(&(op & 0xFFF)) => {
                 if !self.supervisor {

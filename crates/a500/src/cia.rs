@@ -410,7 +410,7 @@ mod tests {
                 });
             }
             let fell = run(&mut cia, 400_000).unwrap();
-            assert_eq!(fell, 50 + 5 * (latch as u64 + 5), "{latch} {asked}");
+            assert_eq!(fell, 50 + 5 * (latch as u64 + 3), "{latch} {asked}");
         }
     }
 
