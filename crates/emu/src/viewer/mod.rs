@@ -290,7 +290,7 @@ impl Viewer {
 
     fn take_input(&mut self, input: &Input) {
         let pads = input.pads[0] | input.pads[1];
-        let held = PADS.iter().filter(|p| pads.has(p.0)).map(|p| p.1).chain(KEYS.iter().filter(|k| input.keys.has(k.0)).map(|k| k.1)).fold(0, |all, one| all | one);
+        let held = PADS.iter().filter(|p| pads.has(p.0)).map(|p| p.1).chain(KEYS.iter().filter(|k| input.keys.has(k.0)).map(|k| k.1)).chain(input.mouse.right.then_some(does::BACK)).fold(0, |all, one| all | one);
         let s = &mut self.set;
         s.long = if held == s.held { s.long.saturating_add(1) } else { 0 };
         let mut new = held & !s.held;

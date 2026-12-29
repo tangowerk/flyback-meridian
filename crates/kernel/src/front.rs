@@ -3,7 +3,7 @@
 
 use crate::{audio::Audio, card::{Shelf, User}, display::Display, far::Eye, home::{Home, OwnLetters}, osd::{Keys, Mouse, Osd}, picture::Picture, post::{Facts, Post}, println, status::Status, time};
 use luneo_beam_home::World;
-use luneo_beam_menu::Button;
+use luneo_beam_menu::{Button, Pace};
 use luneo_beam_remote::{Remote, Scene, Stage};
 use luneo_beam_shell::{Button as shell, Layout, MouseAct, MouseButton, NOTCH, Shell};
 
@@ -41,6 +41,7 @@ pub struct Front {
     marks: Option<luneo_beam_home::Place>,
     /// Where the pointer was last, also while it is hidden.
     tip: Option<(i32, i32)>,
+    pace: Pace,
     /// Held on the screen of another computer.
     there: Option<MouseButton>,
     pub remote: Remote,
@@ -53,7 +54,7 @@ impl Front {
         let mut shell = Shell::new(Layout::German, "/");
         shell.wait();
         Self {
-            shell, post: Post::default(), hurry: false, home: Home::new(display.mode(), false), letters: OwnLetters::default(), awake: false, started: false, intro: false, receiving: osd.beam.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None, marks: None, tip: None, there: None,
+            shell, post: Post::default(), hurry: false, home: Home::new(display.mode(), false), letters: OwnLetters::default(), awake: false, started: false, intro: false, receiving: osd.beam.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None, marks: None, tip: None, pace: Pace::default(), there: None,
             remote: Remote::default(), longest: 0, logged: time::micros(),
         }
     }
@@ -207,7 +208,7 @@ impl Front {
         self.mouse(mouse, now);
         for (button, down) in buttons {
             let of_mouse = match button {
-                Button::Ok => Some(MouseButton::Left),
+                Button::Ok | Button::Click => Some(MouseButton::Left),
                 Button::Context => Some(MouseButton::Right),
                 Button::Middle => Some(MouseButton::Middle),
                 _ => None,
@@ -235,7 +236,7 @@ impl Front {
                 continue;
             }
             // A remote's OK is the button of its mouse, too.
-            if let (Button::Ok, Some((x, y))) = (button, self.home.pointer) {
+            if let (Button::Ok | Button::Click, Some((x, y))) = (button, self.home.pointer) {
                 (self.drag, self.marks) = (None, None);
                 if let Some(cursor) = self.home.letter(x, y).filter(|_| down) {
                     self.shell.click_line(cursor);
@@ -251,6 +252,9 @@ impl Front {
                         }
                         (None, None) => self.shell.click(hit.place),
                     }
+                } else if down {
+                    // Beside everything: away with a row of actions.
+                    self.shell.context(None);
                 }
                 continue;
             }
@@ -259,7 +263,7 @@ impl Front {
                 Button::Down => shell::Down,
                 Button::Left => shell::Left,
                 Button::Right => shell::Right,
-                Button::Ok => shell::Ok,
+                Button::Ok | Button::Click => shell::Ok,
                 Button::Back => shell::Back,
                 Button::PageUp => shell::PageUp,
                 Button::PageDown => shell::PageDown,
@@ -280,7 +284,7 @@ impl Front {
         // The mode may be another one since.
         let (x, y) = self.home.pointer.or(self.tip).unwrap_or((width / 2, height / 2));
         self.moved = now;
-        self.home.pointer = Some(((x + mouse.x).clamp(0, width - 1), (y + mouse.y).clamp(0, height - 1)));
+        self.home.pointer = Some(((x + mouse.x).clamp(0, width - 1), (y + self.pace.down(mouse.y, (width as usize, height as usize))).clamp(0, height - 1)));
         self.tip = self.home.pointer;
         if let (Some(place), Some((x, _))) = (self.drag, self.home.pointer)
             && let Some(value) = self.home.slide(place, x)
