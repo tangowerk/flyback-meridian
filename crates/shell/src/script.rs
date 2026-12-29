@@ -218,7 +218,7 @@ pub async fn elsewhere(ctx: Ctx, state: Rc<RefCell<State>>, line: String) -> Res
 impl Env {
     pub fn ctx(&self) -> Ctx {
         let s = self.state.borrow();
-        Ctx { port: self.port.clone(), folder: s.folder.clone(), columns: self.columns, sure: s.sure, moved: Rc::default() }
+        Ctx { port: self.port.clone(), folder: s.folder.clone(), columns: self.columns, screen: false, elsewhere: matches!(self.errors, Errors::Elsewhere), sure: s.sure, moved: Rc::default() }
     }
 
     /// Changes in there stay in there.
@@ -466,7 +466,7 @@ async fn open(env: &Env, stage: Rc<Stage>, input: Option<Input>) -> Res<Input> {
         let words = words(env, all, commands::finds_files).await?;
         if words.first().is_some_and(|w| commands::is_known(&w.text) && !env.state.borrow().functions.contains_key(&w.text)) {
             let input = input.or_else(|| shared(env, &words[0].text));
-            return stream(env, words, input, false).await;
+            return stream(env, words, input, false, false).await;
         }
     }
     let input = input.map(|i| env.with_input(Some(i)).input).unwrap_or(env.input.clone());
@@ -490,8 +490,8 @@ fn shared(env: &Env, command: &str) -> Option<Input> {
 }
 
 /// One of the shell's own commands, and what it changed.
-async fn stream(env: &Env, words: Vec<parse::Word>, input: Option<Input>, last: bool) -> Res<Input> {
-    let ctx = env.ctx();
+async fn stream(env: &Env, words: Vec<parse::Word>, input: Option<Input>, last: bool, screen: bool) -> Res<Input> {
+    let ctx = Ctx { screen, ..env.ctx() };
     let result = commands::stage(&ctx, words, input, last).await;
     if let Some(folder) = ctx.moved.take() {
         env.state.borrow_mut().folder.clone_from(&folder);
@@ -833,7 +833,8 @@ async fn command(env: &Env, first: &str, words: Vec<parse::Word>, input: Option<
     };
     env.port.borrow_mut().code = None;
     let input = input.or_else(|| shared(env, first));
-    let said = stream(env, words, input, true).await?;
+    let screen = out.is_none() && env.sink.is_none() && !env.state.borrow().sure;
+    let said = stream(env, words, input, true, screen).await?;
     match out {
         Some((file, append)) => store(env, said, &file, append).await?,
         None => env.deliver(said, nothing).await?,

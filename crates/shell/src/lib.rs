@@ -272,6 +272,11 @@ impl Shell {
         self.apart = apart;
     }
 
+    /// Letters in a line and lines of the terminal of somebody elsewhere who sees the same.
+    pub fn set_terminal(&mut self, size: Option<(usize, usize)>) {
+        self.port.borrow_mut().terminal = size;
+    }
+
     /// Runs a line for somebody elsewhere, after those that wait. `hear` tells what it says; one at a time. False: not now.
     pub fn exec(&mut self, line: &str) -> bool {
         let elsewhere = |w: &Waiting| w.elsewhere;
@@ -628,6 +633,7 @@ impl Shell {
         (port.enough, port.reading, port.leaving, port.open) = (false, false, false, false);
         (port.page, port.call, port.secret) = (None, None, false);
         port.scripts.clear();
+        port.farewell.clear();
         if core::mem::take(&mut port.pairing) {
             self.wants.push(Want::Shut);
         }
@@ -657,6 +663,8 @@ impl Shell {
         }
         self.waiting.clear();
         if let Some(job) = self.job.take() {
+            let farewell = core::mem::take(&mut self.port.borrow_mut().farewell);
+            farewell.into_iter().for_each(|words| self.answers.add_line(job.id, text::line(Ink::Normal, words)));
             self.answers.add_line(job.id, text::line(Ink::Dim, "stopped"));
             let last = script::stopped(&self.port);
             self.clean_up();
@@ -695,8 +703,11 @@ impl Shell {
 
     /// Somebody typed the line that `read` waits for.
     fn told(&mut self, line: String) {
+        let open = core::mem::take(&mut self.port.borrow_mut().open);
         if let Some(job) = self.job.as_ref().filter(|_| !self.port.borrow().secret) {
-            self.answers.add_line(job.id, text::line(Ink::Bright, line.clone()));
+            let words = text::line(Ink::Bright, line.clone());
+            // Behind the question, as on every terminal.
+            self.answers.add_words(job.id, words, open);
         }
         self.port.borrow_mut().line = Some(line);
         self.editor.show("");

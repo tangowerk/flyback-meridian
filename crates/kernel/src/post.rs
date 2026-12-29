@@ -8,6 +8,7 @@ use core::ops::Range;
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use core::task::Poll;
 use luneo_beam_games::State;
+use luneo_beam_home::Zone;
 use luneo_beam_proto::Mode;
 use luneo_beam_shell::Shell;
 use smoltcp::wire::Ipv4Address;
@@ -82,6 +83,7 @@ fn test_memory() {
 pub struct Facts {
     pub mbit: Option<u32>,
     pub address: Option<Ipv4Address>,
+    pub zone: Zone,
 }
 
 /// Name and value of a line, and whether all is well.
@@ -191,7 +193,7 @@ fn line(n: usize, last: bool, facts: Facts, keys: &Keys, display: &Display, shel
         _ => match date::now() {
             0 if !last => return None,
             0 => ("Clock", "not set, the router doesn't tell".to_string(), true),
-            now => ("Clock", format!("{} UTC", crate::status::when(now)), true),
+            now => ("Clock", format!("{} {}", crate::status::when(facts.zone.local(now)), facts.zone.name(now)), true),
         },
     })
 }

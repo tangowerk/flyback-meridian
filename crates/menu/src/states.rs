@@ -4,6 +4,7 @@ use crate::menu::Panel;
 use crate::view::{DIM, LINE, PANEL, View};
 use alloc::sync::Arc;
 use core::fmt;
+use luneo_beam_home::{Zone, day};
 use luneo_beam_saves::{OWN, THUMB, Thumb};
 
 /// A state on the card.
@@ -23,6 +24,8 @@ pub type States = [Option<Saved>; 1 + OWN as usize];
 pub struct Age {
     pub now: u64,
     pub then: u64,
+    /// For the day of one that is older.
+    pub zone: Zone,
 }
 
 impl fmt::Display for Age {
@@ -35,7 +38,7 @@ impl fmt::Display for Age {
         }
         // A clock that isn't set yet, or was wrong once.
         let Some(age) = self.now.checked_sub(self.then).filter(|a| *a < 14 * DAY) else {
-            let (y, m, d) = date(self.then / DAY);
+            let (y, m, d) = day(self.zone.local(self.then));
             return write!(f, "{y}-{m:02}-{d:02}");
         };
         match age {
@@ -45,17 +48,6 @@ impl fmt::Display for Age {
             _ => write!(f, "{} day{} ago", age / DAY, if age < 2 * DAY { "" } else { "s" }),
         }
     }
-}
-
-/// Year, month and day, from the days since 1970 (Howard Hinnant's civil_from_days).
-fn date(days: u64) -> (u64, u64, u64) {
-    let z = days + 719_468;
-    let (era, doe) = (z / 146_097, z % 146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    (yoe + era * 400 + (month <= 2) as u64, month, doy - (153 * mp + 2) / 5 + 1)
 }
 
 /// The row to begin with: for saving the first empty one or else the oldest, for loading the newest.
@@ -76,7 +68,7 @@ pub(crate) fn rows(save: bool) -> usize {
     OWN as usize + !save as usize
 }
 
-pub(crate) fn view(v: &mut View, states: &States, save: bool, row: usize, now: u64) {
+pub(crate) fn view(v: &mut View, states: &States, save: bool, row: usize, (now, zone): (u64, Zone)) {
     let (title, hint) = if save { ("SAVE STATE", "OK save  Back") } else { ("LOAD STATE", "OK load  Back") };
     let mut p = Panel::new(v, title, rows(save), hint);
     for i in 0..rows(save) {
@@ -86,7 +78,7 @@ pub(crate) fn view(v: &mut View, states: &States, save: bool, row: usize, now: u
         let _ = if n == 0 { fmt::write(&mut name, format_args!("Undo")) } else { fmt::write(&mut name, format_args!("{n}")) };
         let y = p.row(i, i == row, core::str::from_utf8(name.bytes()).unwrap_or(""));
         match &states[n] {
-            Some(s) => p.value(y, format_args!("{}", Age { now, then: s.time })),
+            Some(s) => p.value(y, format_args!("{}", Age { now, then: s.time, zone })),
             None => p.faint(y, format_args!("empty")),
         }
     }
@@ -111,15 +103,15 @@ mod tests {
     #[test]
     fn ages() {
         let now = 1_798_471_502;
-        let age = |then| format!("{}", Age { now, then });
+        let age = |then| format!("{}", Age { now, then, zone: Zone::Utc });
         for (seconds, text) in [(0, "just now"), (59, "just now"), (60, "1 min ago"), (3599, "59 min ago"), (3600, "1 h ago"), (86_400, "1 day ago"), (3 * 86_400, "3 days ago")] {
             assert_eq!(age(now - seconds), text);
         }
         assert_eq!(age(0), "saved");
         assert_eq!(age(now - 40 * 86_400), "2026-11-18");
         // From the future: the clock isn't set.
-        assert_eq!(format!("{}", Age { now: 0, then: now }), "2026-12-28");
-        assert_eq!([0, 59, 11_016, 20_088].map(date), [(1970, 1, 1), (1970, 3, 1), (2000, 2, 29), (2024, 12, 31)]);
+        assert_eq!(format!("{}", Age { now: 0, then: now, zone: Zone::Utc }), "2026-12-28");
+        assert_eq!([0, 59, 11_016, 20_088].map(|days| day(days * 86_400)), [(1970, 1, 1), (1970, 3, 1), (2000, 2, 29), (2024, 12, 31)]);
     }
 
     #[test]

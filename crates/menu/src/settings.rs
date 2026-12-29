@@ -4,6 +4,7 @@ use crate::view::Text;
 use core::fmt::Write;
 use luneo_beam_games::{Picture, System};
 use luneo_beam_gpu::{Effect, Look};
+use luneo_beam_home::Zone;
 use luneo_beam_proto::{Mode, Place, Scart, Shape};
 
 /// Parts with a sum each. Kernels from before the shapes read only the first, those from before the third system the first two.
@@ -46,6 +47,7 @@ pub struct Settings {
     /// The shell with 40 letters in a line instead of 80, and a US keyboard instead of a German one.
     pub large: bool,
     pub us: bool,
+    pub zone: Zone,
     /// What pictures over HDMI go through.
     pub effect: Effect,
     /// How each effect is set, in the order of `Effect::ALL`.
@@ -67,7 +69,7 @@ impl Default for Settings {
             // Some are a preset, which is there already.
             *mode = made_for(p.width.into(), p.height.into(), p.ticks as u64 * 1_000_000_000 / p.clock as u64).filter(|m| m.name().is_none());
         }
-        Self { number: 0, volume: 100, start: None, large: false, us: false, effect: Effect::Off, looks, places: [None; PRESETS], shapes: [None; PRESETS], made, made_places: [None; MADE] }
+        Self { number: 0, volume: 100, start: None, large: false, us: false, zone: Zone::Utc, effect: Effect::Off, looks, places: [None; PRESETS], shapes: [None; PRESETS], made, made_places: [None; MADE] }
     }
 }
 
@@ -183,6 +185,9 @@ impl Settings {
         close(t, &mut out[PART..2 * PART]);
         let mut t = Text::<PART>::new();
         let _ = writeln!(t, "{PICTURES}\nnumber {}", self.number);
+        if self.zone != Zone::Utc {
+            let _ = writeln!(t, "zone {}", self.zone);
+        }
         pictures().zip(self.made_places).for_each(|(p, place)| write_place(&mut t, p.name, place));
         close(t, &mut out[2 * PART..]);
         out
@@ -206,7 +211,10 @@ impl Settings {
             });
         }
         if let Some(part) = parts.next() {
-            further(part, PICTURES)?.for_each(|line| _ = s.read_place(line));
+            further(part, PICTURES)?.for_each(|line| match line.strip_prefix("zone ") {
+                Some(zone) => s.zone = Zone::parse(zone).unwrap_or_default(),
+                None => _ = s.read_place(line),
+            });
         }
         Some(s)
     }
@@ -304,7 +312,7 @@ mod tests {
 
     #[test]
     fn come_back_as_written() {
-        let mut s = Settings { number: 4_000_000_000, volume: 35, start: Some("240p60-384"), large: true, us: true, ..Default::default() };
+        let mut s = Settings { number: 4_000_000_000, volume: 35, start: Some("240p60-384"), large: true, us: true, zone: Zone::Fixed(-570), ..Default::default() };
         for effect in Effect::ALL.into_iter().skip(1) {
             s.set_look(Look { effect, controls: [100; 6] });
         }

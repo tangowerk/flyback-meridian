@@ -7,8 +7,8 @@ use crate::{
     work::{Ctx, Found, Out, Res, Target, Thing, pause, says},
 };
 use alloc::{boxed::Box, collections::VecDeque, format, string::String, vec, vec::Vec};
-use core::{future::Future, pin::Pin};
-use luneo_beam_home::{Fault, Icon, Ink, Item, Kind, Line};
+use core::{future::{Future, poll_fn}, pin::Pin, task::Poll::{Pending, Ready}};
+use luneo_beam_home::{Fault, Icon, Ink, Item, Kind, Line, Zone};
 
 pub enum Batch {
     Bytes(Vec<u8>),
@@ -45,6 +45,11 @@ pub trait Stream {
     fn is_open(&self) -> bool {
         false
     }
+
+    /// Somebody at the other end may take a while, and nothing is lost if `next` is given up and asked again.
+    fn is_talk(&self) -> bool {
+        false
+    }
 }
 
 pub type Input = Box<dyn Stream>;
@@ -53,6 +58,8 @@ pub type Input = Box<dyn Stream>;
 const TEXT: usize = 4096;
 /// Longer lines are cut.
 const LONGEST: usize = 1000;
+/// Microseconds after which words of a talk are shown though their line may go on.
+const HALF_US: u64 = 200_000;
 /// Things at a time.
 const SOME: usize = 256;
 const MOST_TO_SORT: usize = 10_000;
@@ -128,11 +135,32 @@ pub struct Lines {
     rest: Vec<u8>,
     /// Offers this line instead if it isn't text.
     or_else: Option<(Ctx, String)>,
+    /// For a person: words of a talk don't wait for the end of their line.
+    eager: Option<Ctx>,
+    /// The last line was such a one: the next one goes on with it.
+    half: bool,
 }
 
 impl Lines {
     pub fn on(input: Input) -> Self {
-        Self { input, rest: Vec::new(), or_else: None }
+        Self { input, rest: Vec::new(), or_else: None, eager: None, half: false }
+    }
+
+    /// The next batch, or nothing if words have been waiting for it long enough.
+    async fn more(&mut self) -> Res<Option<Option<Batch>>> {
+        // A line feed may follow, or the rest of a letter.
+        let whole = !self.rest.ends_with(b"\r") && core::str::from_utf8(&self.rest).err().is_none_or(|e| e.error_len().is_some());
+        let Some(ctx) = self.eager.as_ref().filter(|_| !self.rest.is_empty() && whole && self.input.is_talk()) else {
+            return self.input.next().await.map(Some);
+        };
+        let until = ctx.port.borrow().now + HALF_US;
+        let mut next = self.input.next();
+        poll_fn(|c| match next.as_mut().poll(c) {
+            Ready(some) => Ready(some.map(Some)),
+            Pending if ctx.port.borrow().now >= until => Ready(Ok(None)),
+            Pending => Pending,
+        })
+        .await
     }
 
     fn cut(&mut self, end: bool) -> Vec<Thing> {
@@ -177,10 +205,15 @@ impl Stream for Lines {
                 // A piece can have more lines than are made at once.
                 let rows = self.cut(false);
                 if !rows.is_empty() {
+                    self.half = false;
                     pause().await;
                     return Ok(Some(Batch::Things(rows)));
                 }
-                match self.input.next().await? {
+                let Some(more) = self.more().await? else {
+                    self.half = true;
+                    return Ok(Some(Batch::Things(self.cut(true))));
+                };
+                match more {
                     Some(Batch::Bytes(bytes)) => {
                         // Only the start tells.
                         if let Some((ctx, line)) = self.or_else.take().filter(|_| is_binary(&bytes)) {
@@ -591,10 +624,10 @@ async fn room(ctx: &Ctx) -> usize {
 pub async fn show(ctx: &Ctx, input: Input, nothing: &str) -> Res<()> {
     let name = ctx.port.borrow().reads.last().cloned().unwrap_or_default();
     let typed = crate::parse::quote(&path::typed(&ctx.folder, &name), false);
-    let mut input = Lines { or_else: Some((ctx.clone(), format!("hex {typed}"))), ..Lines::on(input) };
+    let mut input = Lines { or_else: Some((ctx.clone(), format!("hex {typed}"))), eager: Some(ctx.clone()), ..Lines::on(input) };
     let mut any = false;
     let mut entries: Vec<Found> = Vec::new();
-    let (mut now, mut more) = (0, 0);
+    let (mut now, mut zone, mut more) = (0, Zone::Utc, 0);
     while let Some(some) = things(&mut input).await? {
         any |= !some.is_empty();
         let mut rows = Vec::new();
@@ -608,9 +641,9 @@ pub async fn show(ctx: &Ctx, input: Input, nothing: &str) -> Res<()> {
                             Kind::Value => text::decode(&ctx.read(&f.path, 0, 24).await?).trim().into(),
                             Kind::State => {
                                 if now == 0 {
-                                    now = ctx.now(|w| w.now()).await;
+                                    (now, zone) = ctx.now(|w| (w.now(), w.zone())).await;
                                 }
-                                text::age(now, f.entry.time)
+                                text::age(now, f.entry.time, zone)
                             }
                             Kind::File | Kind::Game => text::size(f.entry.size),
                         });
@@ -630,9 +663,12 @@ pub async fn show(ctx: &Ctx, input: Input, nothing: &str) -> Res<()> {
             ctx.port.borrow_mut().shown += some.len();
             ctx.out(Out::Lines(some));
         }
+        if input.half {
+            ctx.port.borrow_mut().open = true;
+        }
     }
-    if any && input.input.is_open() {
-        ctx.port.borrow_mut().open = true;
+    if any {
+        ctx.port.borrow_mut().open = input.input.is_open();
     }
     if !any && !nothing.is_empty() {
         ctx.out(Out::Lines(vec![text::line(Ink::Dim, nothing)]));

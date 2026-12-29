@@ -1,13 +1,23 @@
 //! How a line could go on: names of commands, settings, files.
 
 use crate::{
-    commands::{COMMANDS, GRAMMAR, is_script},
+    commands::{COMMANDS, GRAMMAR, GROUPS, is_script},
     parse::{self, Mark},
     path,
     script::QUICK,
 };
 use alloc::{format, string::String, vec::Vec};
 use luneo_beam_home::{Entry, Kind};
+
+/// What takes no files, and the words it knows itself.
+const WORDS: &[(&str, &[&str])] = &[
+    ("ssh", &["pair", "on", "off", "forget", "hosts", "key"]),
+    ("dial", &["add", "remove"]),
+    ("zone", &["cet", "uk", "utc"]),
+    ("disk", &["none"]),
+    ("telnet ping traceroute nslookup dig nc", &[]),
+    ("date history seq sleep tr pwd clear open freeze reset option receive", &[]),
+];
 
 /// The word in front of the cursor.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,6 +27,8 @@ pub struct Spot {
     text: String,
     /// Of its command; empty: it is the command itself.
     command: String,
+    /// Words between them.
+    before: usize,
 }
 
 /// `text`: the word without quotes. `open`: it goes on, a folder.
@@ -39,7 +51,7 @@ pub fn spot(before: &str) -> Option<Spot> {
         None if stage == 0 || earlier[stage - 1].mark == Mark::Pipe => String::new(),
         None => ">".into(),
     };
-    Some(Spot { start, text, command })
+    Some(Spot { start, text, command, before: earlier.len().saturating_sub(stage + 1) })
 }
 
 impl Spot {
@@ -52,8 +64,16 @@ impl Spot {
         self.command == "run" && !self.text.contains('/')
     }
 
+    /// The name of something that is open.
+    fn wants_open(&self) -> bool {
+        matches!(self.command.as_str(), "go" | "stop") && !self.text.contains('/')
+    }
+
     /// The folder whose entries could be meant.
     pub fn folder(&self, here: &str) -> String {
+        if self.wants_open() {
+            return "/open".into();
+        }
         let dir = self.text.rfind('/').map_or("", |i| &self.text[..=i]);
         path::whole(here, dir)
     }
@@ -63,12 +83,23 @@ impl Spot {
     }
 
     fn candidates(&self, settings: &[&str], entries: &[Entry]) -> Vec<Candidate> {
-        let mut all = Vec::new();
+        let mut all: Vec<Candidate> = Vec::new();
+        if let Some((_, words)) = WORDS.iter().find(|w| w.0.split(' ').any(|c| c == self.command)) {
+            let fitting = words.iter().filter(|w| self.before == 0 && path::behind(w, &self.text).is_some());
+            return fitting.map(|w| Candidate { text: (*w).into(), open: false }).collect();
+        }
+        // They take a number.
+        if settings.iter().any(|s| path::same(s, &self.command)) {
+            return all;
+        }
         if self.wants_words() {
+            if self.before > 0 {
+                return all;
+            }
+            let groups = GROUPS.iter().map(|g| g.0).chain(["all"]).filter(|_| self.command == "help");
             let topics = GRAMMAR.iter().filter(|_| self.command == "help").flat_map(|g| g.0.split(' '));
             let commands = COMMANDS.iter().chain(QUICK).map(|c| c.0).chain(topics).filter(|_| self.command != "set");
-            let settings = settings.iter().copied().filter(|_| self.command != "help");
-            let fitting = commands.chain(settings).filter(|c| path::behind(c, &self.text).is_some());
+            let fitting = commands.chain(settings.iter().copied()).chain(groups).filter(|c| path::behind(c, &self.text).is_some());
             all.extend(fitting.map(|c| Candidate { text: c.into(), open: false }));
             if !all.is_empty() || !self.command.is_empty() || self.is_empty() {
                 return all;
@@ -85,7 +116,7 @@ impl Spot {
         };
         let fitting = entries.iter().filter(fits).filter(|e| path::behind(&e.name, start).is_some() && (start.starts_with('.') || !path::is_hidden(&e.name)));
         all.extend(fitting.map(|e| {
-            let open = e.kind == Kind::Folder;
+            let open = e.kind == Kind::Folder && !self.wants_open();
             Candidate { text: format!("{dir}{}{}", e.name, if open { "/" } else { "" }), open }
         }));
         all
@@ -154,8 +185,19 @@ mod tests {
         assert_eq!(all("cat a/mi"), ["cat a/mirror.txt "]);
         assert_eq!(all("echo x > mi"), ["echo x > mirror.txt "]);
         assert_eq!(all("ls ~"), ["ls ~/"]);
-        assert_eq!(all("help uni"), ["help uniq "]);
+        assert_eq!(all("help mkdir"), ["help mkdir "]);
+        assert_eq!(all("zone c"), ["zone cet "]);
         assert_eq!(all("help wh"), ["help while "]);
+        for (line, whole) in [
+            ("help vo", "help volume "), ("help fil", "help files "), ("set vo", "set volume "), ("ssh pa", "ssh pair "), ("dial a", "dial add "), ("stop \"my g", "stop \"My Games\" "),
+        ] {
+            assert_eq!(all(line), [whole], "{line}");
+        }
+        // No files where none are meant.
+        for line in ["ping m", "ssh me@there m", "volume ", "set volume ", "date ", "zone cet "] {
+            assert_eq!(all(line), [""; 0], "{line}");
+        }
+        assert_eq!(spot("stop my").unwrap().folder("/a"), "/open");
         assert_eq!(all("for f in *; do pw"), ["for f in *; do pwd "]);
         assert_eq!(all("x=$(pw"), ["x=$(pwd "]);
         assert_eq!(all("mirr"), ["mirror.txt "]);

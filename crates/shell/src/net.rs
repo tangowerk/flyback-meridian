@@ -114,6 +114,11 @@ impl Wire {
         self.ctx.now(move |w| w.net().answer(id, reply.clone())).await;
     }
 
+    pub async fn resize(&self, size: (u16, u16)) {
+        let id = self.held.0;
+        self.ctx.now(move |w| w.net().resize(id, size)).await;
+    }
+
     async fn finish(&self) {
         let id = self.held.0;
         self.ctx.now(move |w| w.net().finish(id)).await;
@@ -158,6 +163,10 @@ impl Stream for Tale {
                 Pending => (),
             }
         }))
+    }
+
+    fn is_talk(&self) -> bool {
+        true
     }
 }
 
@@ -331,6 +340,15 @@ fn why(why: Why) -> String {
     }
 }
 
+/// What `ping` says at the end; `times`: the shortest, all together and the longest.
+fn summary(sent: usize, back: u64, times: (u64, u64, u64)) -> Vec<String> {
+    let mut all = vec![format!("{sent} sent, {back} came back, {} % lost", (sent as u64 - back) * 100 / sent as u64)];
+    if let Some(average) = times.1.checked_div(back) {
+        all.push(format!("shortest {}, average {}, longest {}", ms(times.0), ms(average), ms(times.2)));
+    }
+    all
+}
+
 async fn ping(ctx: &Ctx, told: &Told, args: Vec<String>) -> Res<bool> {
     let mut flags = Flags::of("ping", args, "c:i:s:t:W:")?;
     let count = flags.number('c', 4, 0..=1_000_000)?;
@@ -372,12 +390,14 @@ async fn ping(ctx: &Ctx, told: &Told, args: Vec<String>) -> Res<bool> {
                 }
                 waits
             });
+            // The one that is on its way isn't lost.
+            if ctx.screen && sent > open.len() {
+                ctx.port.borrow_mut().farewell = summary(sent - open.len(), back, times);
+            }
         }
     }
-    told.say(format!("{sent} sent, {back} came back, {} % lost", (sent as u64 - back) * 100 / sent as u64));
-    if let Some(average) = times.1.checked_div(back) {
-        told.say(format!("shortest {}, average {}, longest {}", ms(times.0), ms(average), ms(times.2)));
-    }
+    ctx.port.borrow_mut().farewell.clear();
+    summary(sent, back, times).into_iter().for_each(|words| told.say(words));
     Ok(back > 0)
 }
 

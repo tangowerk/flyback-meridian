@@ -418,6 +418,12 @@ impl Shelf {
         }
     }
 
+    /// Nothing is on its way to the card, and nothing follows from what was written.
+    #[cfg(feature = "test-keys")]
+    pub fn is_quiet(&self) -> bool {
+        self.saves.is_empty() && self.changed.is_none() && !self.tree.as_ref().is_some_and(|t| t.is_changing() || t.is_untidy())
+    }
+
     /// Nothing is left half done on the card: before a restart. The watchdog ends it if the card hangs.
     pub fn sync(&mut self) {
         self.finish();

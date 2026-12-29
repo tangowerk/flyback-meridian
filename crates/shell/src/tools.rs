@@ -7,7 +7,7 @@ use crate::{
     work::{Ctx, Res, Thing, pause},
 };
 use alloc::{boxed::Box, collections::VecDeque, format, string::String, vec::Vec};
-use luneo_beam_home::Ink;
+use luneo_beam_home::{Ink, Zone};
 
 /// Whether what stands in `[ ]` is true.
 pub async fn test(ctx: &Ctx, args: &[&str]) -> Res<bool> {
@@ -222,8 +222,8 @@ pub fn seq(args: &[&str]) -> Res<Input> {
 }
 
 /// `%Y-%m-%d`
-pub fn date(pattern: &str, now: u64) -> Res<String> {
-    let (day, clock) = (text::date(now), text::clock(now));
+pub fn date(pattern: &str, now: u64, zone: Zone) -> Res<String> {
+    let (day, clock) = (text::date(zone.local(now)), text::clock(zone.local(now)));
     let mut out = String::new();
     let mut rest = pattern.chars();
     while let Some(c) = rest.next() {
@@ -241,6 +241,11 @@ pub fn date(pattern: &str, now: u64) -> Res<String> {
             Some('S') => out += &format!("{:02}", now % 60),
             Some('T') => out += &format!("{}:{:02}", &clock[..5], now % 60),
             Some('s') => out += &format!("{now}"),
+            Some('Z') => out += &zone.name(now),
+            Some('z') => {
+                let minutes = zone.offset(now) / 60;
+                out += &format!("{}{:02}{:02}", if minutes < 0 { '-' } else { '+' }, minutes.abs() / 60, minutes.abs() % 60);
+            }
             Some('%') => out.push('%'),
             c => return Err(format!("date: %{} isn't known", c.unwrap_or(' '))),
         }
@@ -261,6 +266,7 @@ mod tests {
             assert_eq!(printf(args).as_deref(), Ok(text));
         }
         assert!(printf(&["%d", "x"]).is_err() && printf(&["%q", "x"]).is_err() && printf(&[]).is_err());
-        assert_eq!(date("%Y%m%d-%H%M%S %s%%", 1_798_416_061).as_deref(), Ok("20261228-000101 1798416061%"));
+        assert_eq!(date("%Y%m%d-%H%M%S %s%%", 1_798_416_061, Zone::Utc).as_deref(), Ok("20261228-000101 1798416061%"));
+        assert_eq!(date("%F %T %Z %z", 1_798_416_061, Zone::Fixed(-210)).as_deref(), Ok("2026-12-27 20:31:01 UTC-3:30 -0330"));
     }
 }

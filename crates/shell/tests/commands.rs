@@ -269,7 +269,7 @@ fn removes() {
 #[test]
 fn games_are_found_from_anywhere() {
     let mut d = Desk::new(Fake::new(), "/", 80);
-    assert_eq!(d.run("run nothing"), "/nothing: not found");
+    assert_eq!(d.run("run nothing"), "run: no game, app, song or picture begins with nothing");
     assert_eq!(d.run("run g"), "g: 2 names start like this");
     assert_eq!(d.run("run galaga"), "(Galaga: running)");
     // An app without a file, also if there is a folder of its name.
@@ -557,8 +557,8 @@ fn lines_from_before() {
 fn the_rest() {
     let mut d = desk();
     assert_eq!(d.run("date"), "2026-12-28 00:00 UTC");
-    for command in ["ls", "cd", "pwd", "cat", "hex", "head", "tail", "from", "grep", "sort", "wc", "echo", "cp", "mv", "rm", "mkdir", "mkdisk", "df", "run", "go", "stop", "set", "date", "clear", "help", "find", "du", "uniq", "cut", "tr", "tee", "history"] {
-        assert!(d.run("help").contains(&format!("\n{command} ")) || command == "ls", "{command}");
+    for command in ["ls", "cd", "pwd", "cat", "hex", "head", "tail", "from", "grep", "sort", "wc", "echo", "cp", "mv", "rm", "mkdir", "mkdisk", "df", "run", "go", "stop", "set", "date", "zone", "clear", "help", "find", "du", "uniq", "cut", "tr", "tee", "history"] {
+        assert!(format!("\n{}", d.run("help all")).contains(&format!("\n{command} ")), "{command}");
         assert!(d.run(&format!("help {command}")).starts_with(command));
     }
     assert_eq!(d.run("foo"), "foo: no such command. help shows them all");
@@ -571,6 +571,53 @@ fn the_rest() {
     d.shell.text("yes\n");
     d.settle();
     assert_eq!(d.last(), "yes");
+}
+
+/// What somebody types who hasn't been here before.
+#[test]
+fn a_stranger_is_helped() {
+    let mut d = Desk::new(Fake::new(), "/games", 40);
+    let all = d.run("help");
+    assert!(all.lines().count() < 30 && all.starts_with("files    ls cd pwd cat edit vi cp mv rm\n         mkdir mkdisk find"), "{all}");
+    for (line, said) in [
+        ("dir", "dir: no such command. Here it is ls: what is in a folder"),
+        ("reboot", "reboot: no such command. Ctrl+Alt+Del restarts the device"),
+        ("help man", "man: no such command. Here it is help: what there is, and how it is used"),
+        ("pwd --help", "pwd\nwhere you are"),
+        ("ping --help | tail 1", "whether a computer answers"),
+        ("echo --help", "--help"),
+        ("ls --all", "ls: there are only options with one letter. Use: ls [-l] [-a] [folder ...]"),
+        ("help volume", "volume [0 to 100]\na setting. volume alone shows a slider; volume 100 and volume = 100 are the same"),
+        ("help scripts", "help and one of these: script, values, if, for, while, case, fn"),
+        ("run nothing at all", "run: no game, app, song or picture begins with nothing at all"),
+        ("cd my songs; pwd", "/games/My Songs"),
+        ("cat ../home/Ein Brief.txt", "~/Ein: not found. With spaces it needs quotes: \"../home/Ein Brief.txt\""),
+        ("date now", "date: Use: date [+%Y-%m-%d]"),
+    ] {
+        assert_eq!(d.run(line), said, "{line}");
+        d.run("cd /games");
+    }
+    assert_eq!((d.run("ls -1h list.txt"), d.run("ls list.txt")), ("ls: there is no -1. Use: ls [-l] [-a] [folder ...]".into(), "list.txt (27)".into()));
+    assert!(d.run("help vi").starts_with("vi file\n") && d.run("help games").contains("\nstop "));
+    d.run("run giana sis");
+    assert!(d.world.guest.is_some());
+}
+
+#[test]
+fn zones() {
+    let mut d = Desk::new(Fake::new(), "/games", 80);
+    // Not set by anybody.
+    assert_eq!(d.run("zone").lines().next(), Some("UTC. It is 00:00 UTC"));
+    assert_eq!(d.run("zone cet"), "Central Europe. It is 01:00 CET");
+    assert_eq!((d.run("date"), d.run("date +%z")), ("2026-12-28 01:00 CET".into(), "+0100".into()));
+    assert!(d.run("ls -l").contains("list.txt  27  2026-12-27 23:00"));
+    assert_eq!(d.run("zone -3:30; date"), "UTC-3:30. It is 20:30 UTC-3:30\n2026-12-27 20:30 UTC-3:30");
+    // In a pipe only the words, with a person a choice.
+    assert_eq!(d.run("zone | wc -l"), "1");
+    assert_eq!(d.run("zone > z; cat z; echo $(zone)"), "UTC-3:30. It is 20:30 UTC-3:30\nUTC-3:30. It is 20:30 UTC-3:30");
+    assert!(d.run("zone").contains("Central Europe"));
+    assert_eq!(d.run("zone mars"), "zone: mars isn't known. Use: zone [cet|uk|utc|+5:30]");
+    assert_eq!(d.run("zone UTC"), "UTC. It is 00:00 UTC");
 }
 
 #[test]

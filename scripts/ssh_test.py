@@ -267,6 +267,8 @@ def control(me, other):
 
 
 def commands(me):
+    r = me.run("edit x")
+    assert r.returncode == 1 and b"only somebody in the shell" in r.stderr, r
     assert me.says("ls /games/c64").splitlines()[0] == "Galaga.d64"
     r = me.run("cat nothing; echo on; exit 5")
     assert (r.returncode, r.stdout) == (5, b"on\n") and b"not found" in r.stderr, r

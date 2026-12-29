@@ -98,9 +98,12 @@ impl Laid {
         self.rows.push(row);
     }
 
-    fn screen(&mut self, cells: &Cells, columns: usize, chosen: bool) {
+    fn screen(&mut self, cells: &Cells, columns: usize, height: usize, chosen: bool) {
         let top = self.rows.len();
-        for row in 0..cells.rows.min(MOST_CELLS) {
+        // A screen with more lines than there are: those down to the cursor.
+        let rows = cells.rows.min(MOST_CELLS).min(if cells.open { height.saturating_sub(cells.status.len()).max(1) } else { MOST_CELLS });
+        let first = cells.cursor.map_or(0, |c| (c.0 + 1).min(cells.rows)).saturating_sub(rows);
+        for row in first..first + rows {
             let letters = (0..cells.columns.min(columns)).map(|column| {
                 let cell = cells.cell(row, column);
                 let (letter, reversed) = cells.letters.unicode(cell.letter);
@@ -120,7 +123,7 @@ impl Laid {
         }
         if chosen {
             self.focus = Some(top..self.rows.len());
-            self.cursor = cells.cursor.filter(|c| cells.open && c.0 < cells.rows).map(|(row, column)| (top + row, column.min(columns - 1)));
+            self.cursor = cells.cursor.filter(|c| cells.open && c.0 < cells.rows).map(|(row, column)| (top + row - first, column.min(columns - 1)));
         }
     }
 
@@ -160,7 +163,7 @@ impl Laid {
 }
 
 /// `grid`: columns of the shell, by which it goes up and down among things.
-fn block(b: &Block, focus: Option<(usize, usize)>, columns: usize, grid: usize) -> Laid {
+fn block(b: &Block, focus: Option<(usize, usize)>, columns: usize, height: usize, grid: usize) -> Laid {
     let mut l = Laid { rows: Vec::new(), focus: None, cursor: None };
     if let Some(typed) = &b.typed {
         wrap(cells(&b.folder, DIM).chain(cells(" ", DIM)).chain(cells(typed, BRIGHT)).collect(), columns, &mut l.rows);
@@ -197,7 +200,7 @@ fn block(b: &Block, focus: Option<(usize, usize)>, columns: usize, grid: usize) 
                 lines.iter().for_each(|line| wrap(letters(line), columns, &mut l.rows));
             }
             Part::Page(page) => l.page(page, columns),
-            Part::Cells(cells) => l.screen(cells, columns, chosen.is_some()),
+            Part::Cells(cells) => l.screen(cells, columns, height, chosen.is_some()),
         }
     }
     if b.busy {
@@ -233,7 +236,7 @@ fn lay_out(t: &Transcript, columns: usize, height: usize, grid: usize) -> (Vec<R
             break;
         }
         let place = |f: Place| (f.part, f.choice);
-        let l = block(b, t.focus.filter(|f| f.block == n).map(place), columns, grid);
+        let l = block(b, t.focus.filter(|f| f.block == n).map(place), columns, height, grid);
         all += l.rows.len();
         if let Some(f) = &l.focus {
             // Counted from the end.
@@ -399,6 +402,8 @@ mod tests {
         assert_eq!(all[..3], ["♥?═?", "", "keys"]);
         let out = View::default().show(&t, (20, 6), 20).unwrap();
         assert!(out.contains("\x1b[0m\x1b[38;2;255;255;0;48;2;0;0;128m♥?═?\x1b[0m") && out.ends_with("\x1b[2;3H\x1b[?25h"), "{out:?}");
+        // In a terminal with too few lines the one with the cursor stays, and the keys.
+        assert_eq!(text(&t, (20, 2)), ["", "keys"]);
         (cells.letters, cells.open) = (Letters::Petscii, false);
         cells.cells = vec![cell('\u{1}'), cell('\u{81}')];
         t.blocks[0].parts = vec![Part::Cells(cells.into())];
