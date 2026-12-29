@@ -1204,8 +1204,8 @@ pub(crate) struct Done {
 }
 
 const PIECE: usize = 16 * 1024;
-/// Of files that are copied: each piece costs some blocks more for the tables and the folder, and larger ones don't fit into the cache.
-const LARGE: usize = 64 * 1024;
+/// Of files that are copied: the longest that a card writes in one command. Each one costs it 2 ms beside its data.
+const LARGE: usize = 256 * 1024;
 /// To a share: each piece is a way there and back, however long. What comes from one is on its way before it is asked for.
 const FAR: usize = 512 * 1024;
 

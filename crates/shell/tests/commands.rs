@@ -700,7 +700,7 @@ fn empty_disks() {
 #[test]
 fn stopping() {
     let mut d = Desk::new(Fake::new(), "/home", 80);
-    d.world.put("/home/big", Kind::File, &[b'x'; 4_000_000]);
+    d.world.put("/home/big", Kind::File, &[b'x'; 16_000_000]);
     let ctrl_c = |d: &mut Desk| {
         d.shell.key(0xE0, true);
         d.shell.key(6, true);
