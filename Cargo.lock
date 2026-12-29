@@ -489,6 +489,7 @@ dependencies = [
  "badline-core",
  "luneo-beam-a500",
  "luneo-beam-home",
+ "luneo-beam-ringlet",
  "luneo-beam-systems",
  "lz4_flex 0.14.2",
 ]
@@ -501,6 +502,7 @@ dependencies = [
  "luneo-beam-a500",
  "luneo-beam-emu",
  "luneo-beam-home",
+ "luneo-beam-proto",
 ]
 
 [[package]]
@@ -569,6 +571,10 @@ dependencies = [
  "sha2",
  "sunset",
 ]
+
+[[package]]
+name = "luneo-beam-ringlet"
+version = "0.1.0"
 
 [[package]]
 name = "luneo-beam-saves"

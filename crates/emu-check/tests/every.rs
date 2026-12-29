@@ -3,6 +3,7 @@
 use luneo_beam_emu::{Crew, Emulator, Error, Game, Input, Job, Mouse, Pad, Progress, System, sum};
 use luneo_beam_emu_check::{roms, samples};
 use luneo_beam_home::{Answer, Fault, Kind};
+use luneo_beam_proto::Mode;
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
@@ -84,6 +85,14 @@ fn pictures_fit_the_receiver() {
 fn its_picture_is_in_the_list_of_systems() {
     for (name, e) in running() {
         let v = e.video();
+        // One that names a mode of the general ones has just that size and rate.
+        if let Some(mode) = e.screen() {
+            let mode = Mode::from_name(mode).unwrap_or_else(|| panic!("{name}: no mode {mode}"));
+            assert_eq!((mode.width(), mode.height()), (v.width, v.height), "{name}");
+            let period = v.ticks as i64 * 1_000_000_000 / v.clock as i64;
+            assert!((mode.period_ns() as i64 - period).abs() < 1000, "{name}: {period} ns, not {}", mode.period_ns());
+            continue;
+        }
         let known = e.system().about().pictures.iter().any(|p| (p.width as usize, p.height as usize, p.clock, p.ticks) == (v.width, v.height, v.clock, v.ticks));
         assert!(known, "{name}: {v:?}");
     }

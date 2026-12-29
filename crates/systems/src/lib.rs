@@ -176,6 +176,19 @@ systems! {
         // All that a TV set shows, in high resolution; the lines of an interlaced picture come one half after the other.
         pictures: &[Picture { name: "AMIGA", width: 720, height: 285, clock: 3_546_895, ticks: 227 * 313 }],
     };
+    // A game of our own, crates/ringlet.
+    Ringlet: About {
+        name: "Ringlet",
+        title: "Ringlet",
+        folder: "ringlet",
+        app: true,
+        alone: true,
+        options: &[],
+        endings: &[],
+        roms: &[],
+        state_kb: 24,
+        pictures: &[],
+    };
     #[cfg(feature = "probe")]
     Probe: About { name: "PROBE", title: "Probe", folder: "probe", app: false, alone: false, options: &[
             Choice { name: "tone", values: &["low", "high"], standard: 0 },
