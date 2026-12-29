@@ -1578,6 +1578,9 @@ def several(_, wait, port):
     ask("guest|", title("G3", "true"))
     press(alt_tab)
     ask("guest|", title("G1"))
+    # What is still being written shall not be cut off.
+    ask("freeze|", 'Ok("done")')
+    time.sleep(3)
 
 
 def test_open():
