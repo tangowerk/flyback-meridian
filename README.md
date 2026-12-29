@@ -140,7 +140,11 @@ If `receive` says that the PC or this device needs an update, luneo and luneo-be
 
 ### Apps
 
-They are open like games: Alt+Tab goes through all of them, the menu keeps their states, and one that is left goes on where it was.
+*Apps* in the menu starts them with a remote or a controller: for music and pictures it goes through the folders of the card, `music` and `pictures` first. In the shell `run`
+finds what is in these two and in `apps` from any folder, and Tab finishes the name.
+
+They are open like games: Alt+Tab goes through all of them, and one that is left goes on where it was. There is one music player and one picture viewer: another song
+or picture takes the place of the one before, and begins at its beginning. The one that is on already just goes on.
 
 - **Music**: `run song.xm` or `run song.mod`; the other songs of the folder follow. Left and right change the song, up and down show the list, space pauses, Page up and Page down
   go back and forth in the song, Tab changes the view (waves, notes, names), 1 to 0 mute a channel, Escape ends it.

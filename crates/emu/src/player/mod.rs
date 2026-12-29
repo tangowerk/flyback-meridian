@@ -686,6 +686,10 @@ impl Machine for Player {
         Some(MODE)
     }
 
+    fn file(&self) -> Option<&str> {
+        Some(self.resume.as_ref().map_or(&self.record.name, |r| &r.name))
+    }
+
     fn wants(&mut self) -> Option<Wish> {
         if self.asked != Asked::Nothing {
             return None;

@@ -1,11 +1,12 @@
 //! The menu on the screen: keys in, settings to the card, the pages of `luneo-beam-menu` over the picture.
 
+use crate::browse::{Browse, Wish};
 use crate::far::Hand;
 use crate::play::{Event, Play};
 use crate::world::{Beam, Turn};
 use crate::{audio::Audio, card::{self, Shelf}, date, display::Display, picture::Picture, println, restart, scart, time};
 use crate::v3d::{Gpu, Progress};
-use alloc::{string::{String, ToString}, vec::Vec};
+use alloc::{format, string::{String, ToString}, vec::Vec};
 use core::cell::{Cell, RefCell};
 use core::fmt::Write;
 use luneo_beam_gpu::{demo, plain};
@@ -245,6 +246,9 @@ pub struct Osd {
     reset: Option<u64>,
     /// To be done in the next turn.
     later: Option<Action>,
+    /// Files for an app, and what the menu wants there next.
+    browse: Browse,
+    wish: Option<Wish>,
     /// What a remote or a controller has for the shell.
     for_shell: Vec<(Button, bool)>,
     /// The shell has to show whom one can call.
@@ -262,7 +266,7 @@ impl Osd {
         display.set_places(settings);
         let tv = scart::present() || !display.has_hardware();
         Self {
-            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: None, later: None, for_shell: Vec::new(), dial: false, replaced: false, beam: Beam::default(),
+            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: None, later: None, browse: Browse::default(), wish: None, for_shell: Vec::new(), dial: false, replaced: false, beam: Beam::default(),
             #[cfg(feature = "test-keys")]
             test: Default::default(),
             #[cfg(feature = "test-keys")]
@@ -359,19 +363,23 @@ impl Osd {
             self.later = Some(Action::Restart);
         }
         self.act_later(audio, shelf);
+        self.browse(shelf);
         self.play(keys, sender, display, picture, audio, shelf);
         let (title, swapped) = (Name::new(self.play.title().unwrap_or("")), self.play.swapped());
         // A copy, as a key may change them; the pictures in it are shared.
         let (states, disk) = self.play.states();
         let states = if self.menu.is_open() { states.clone() } else { Default::default() };
         let options = if self.menu.is_open() { self.play.options().collect::<Vec<_>>() } else { Vec::new() };
-        let game = self.play.title().map(|_| Running { title: title.as_str(), swapped, drives: self.play.drives(), options: &options, disk, states: &states, now: date::now() });
+        let system = self.play.system_shown();
+        let game = self.play.title().map(|_| Running { title: title.as_str(), system, swapped, drives: self.play.drives(), options: &options, disk, states: &states, now: date::now() });
         #[cfg(feature = "test-keys")]
         if display.has_hardware() {
             self.watch.poll(display.period_ns() * 2 / 1000, display.count());
         }
         let text = |t| core::str::from_utf8(t).unwrap_or("");
         let scenes = self.scenes;
+        // Keys only change it from the next turn on.
+        let browse = core::mem::take(&mut self.browse);
         let mut facts = Facts {
             mode: display.mode(),
             tv: self.tv,
@@ -381,6 +389,7 @@ impl Osd {
             scenes: scenes.names(),
             locked: self.locked,
             games: shelf.library(),
+            files: browse.folder(),
             game,
         };
         let was_open = self.menu.is_open();
@@ -452,6 +461,7 @@ impl Osd {
             save(&settings);
         }
         self.draw(display, &facts);
+        self.browse = browse;
         #[cfg(feature = "test-keys")]
         {
             let mut test = core::mem::take(&mut self.test);
@@ -498,6 +508,11 @@ impl Osd {
                 self.menu.tell(format_args!("Loading ..."), time::micros());
                 self.play.start(game);
             }
+            Action::OpenApp(app) => self.open_file(&format!("/apps/{}", app.folder())),
+            Action::Files(app) => self.wish = Some(Wish::Files(app)),
+            Action::OpenItem(i) => self.wish = Some(Wish::Into(i)),
+            Action::FolderUp => self.wish = Some(Wish::Up),
+            Action::ReadFolder => self.wish = Some(Wish::Again),
             Action::ResetGame { new_disk } => self.play.reset(new_disk),
             Action::SaveState(n) => self.play.save(n),
             Action::LoadState(_) => self.later = Some(action),
@@ -518,6 +533,28 @@ impl Osd {
                     self.menu.failed(time::micros());
                 }
             },
+        }
+    }
+
+    fn open_file(&mut self, path: &str) {
+        self.menu.tell(format_args!("Loading ..."), time::micros());
+        self.play.start_file(path, None);
+    }
+
+    /// The folder that the menu shows.
+    fn browse(&mut self, shelf: &mut Shelf) {
+        if let Some(wish) = self.wish.take() {
+            let open = match wish {
+                Wish::Files(app) => self.play.file_of(app),
+                _ => None,
+            };
+            if let Some(path) = self.browse.wish(wish, open.as_deref()) {
+                self.open_file(&path);
+            }
+            self.refresh = 0;
+        }
+        if self.browse.poll(self.menu.is_open(), shelf) {
+            self.refresh = 0;
         }
     }
 
