@@ -5,12 +5,15 @@
 
 use alloc::{format, string::String, vec::Vec};
 
+use badline_core::c64::sid::Voice;
 use luneo_beam_term::font::{self, Font};
 use luneo_beam_tune::{BARS, Cell, SINE};
 
+use super::music::Music;
+use super::sid::Sid;
 use super::{DARK, HEIGHT, LIST, Player, WIDTH};
 
-/// Waves, notes, names.
+/// Waves, notes or the sound chips of a SID file, names.
 pub const VIEWS: u8 = 3;
 
 const LEFT: i32 = 44;
@@ -139,11 +142,37 @@ fn clock(micros: u64) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
+/// Without its octave, from 1.
+fn note_name(note: u8) -> &'static str {
+    ["C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-", "A#", "B-"][(note as usize - 1) % 12]
+}
+
+/// The nearest note of a frequency.
+fn note_at(hertz: f32) -> String {
+    // A quarter below the lowest C.
+    let (mut edge, mut note) = (15.89, 0u8);
+    while hertz > edge && note < 108 {
+        (edge, note) = (edge * 1.059_463_1, note + 1);
+    }
+    if note == 0 { "···".into() } else { format!("{}{}", note_name(note), (note - 1) / 12) }
+}
+
+/// What a voice sounds like, in a word.
+fn wave_name(voice: &Voice) -> &'static str {
+    match voice.ctrl >> 4 {
+        0 => "",
+        1 => "TRIANGLE",
+        2 => "SAWTOOTH",
+        4 => "PULSE",
+        8.. => "NOISE",
+        _ => "MIXED",
+    }
+}
+
 fn note(cell: &Cell) -> String {
-    const NAMES: [&str; 12] = ["C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-", "A#", "B-"];
     match cell.note {
         0 => "···".into(),
-        1..=96 => format!("{}{}", NAMES[(cell.note as usize - 1) % 12], (cell.note - 1) / 12),
+        1..=96 => format!("{}{}", note_name(cell.note), (cell.note - 1) / 12),
         _ => "===".into(),
     }
 }
@@ -188,7 +217,10 @@ impl Scene {
         self.seen = (TOP, BOTTOM);
         match desk.view {
             0 => self.waves(player),
-            1 => self.notes(player),
+            1 => match player.tune.sid() {
+                Some(sid) => self.chips(player, sid),
+                None => self.notes(player),
+            },
             _ => self.names(player),
         }
         if desk.list > 0 {
@@ -200,7 +232,7 @@ impl Scene {
     }
 
     fn head(&mut self, player: &Player) {
-        let song = &player.record.song;
+        let song = &player.record.source.song;
         let title = if song.title.trim().is_empty() { &player.record.name } else { &song.title };
         let letters = title.chars().count() as i32;
         let size = [Size::Large, Size::Wide].into_iter().find(|s| letters * s.width() <= RIGHT - LEFT).unwrap_or(Size::Small);
@@ -233,12 +265,12 @@ impl Scene {
     /// Every channel as on an oscilloscope.
     fn waves(&mut self, player: &Player) {
         const GAP: (i32, i32) = (8, 4);
-        let song = &player.record.song;
+        let song = &player.record.source.song;
         let channels = song.channels as i32;
         let across = match channels {
             0 => return,
-            1..=2 => 1,
-            3..=8 => 2,
+            1..=3 => 1,
+            4..=8 => 2,
             9..=12 => 3,
             _ => 4,
         };
@@ -247,7 +279,7 @@ impl Scene {
         for i in 0..channels {
             let (x, y) = (LEFT + i % across * (width + GAP.0), TOP + i / across * (height + GAP.1));
             let colour = COLOURS[i as usize % 8];
-            let (muted, lamp) = (player.tune.muted >> i & 1 != 0, player.desk.lamps[i as usize] as i32);
+            let (muted, lamp) = (player.tune.muted() >> i & 1 != 0, player.desk.lamps[i as usize] as i32);
             self.add(What::Glass(150), x, y, (width, height), mix(0x10_0828, colour, lamp, 127 * 9));
             // How loud it is.
             let high = height * lamp / 127;
@@ -259,7 +291,7 @@ impl Scene {
             if muted {
                 self.text(Size::Small, end + 12, y + 1, 48, "MUTE", DIM);
             } else if above > 0 {
-                self.text(Size::Small, end + 12, y + 1, x + width - end - 12, song.name(player.tune.sounds(i as usize)).trim_start(), ink);
+                self.text(Size::Small, end + 12, y + 1, x + width - end - 12, &player.tune.module().map_or_else(|| player.tune.sid().and_then(|s| s.voice(i as usize)).map_or("", wave_name), |m| song.name(m.sounds(i as usize)).trim_start()), ink);
             }
             let left = if above > 0 { 10 } else { 40 };
             let columns = self.columns.len();
@@ -292,10 +324,90 @@ impl Scene {
         }
     }
 
+    /// The registers of the sound chips, side by side: what each voice does, and the filter.
+    fn chips(&mut self, player: &Player, sid: &Sid) {
+        const PITCH: i32 = 38;
+        let count = player.record.source.song.channels as i32 / 3;
+        let width = (RIGHT - LEFT + 8) / count - 8;
+        let roomy = count == 1;
+        for (c, chip) in (0..).zip(sid.chips()) {
+            let left = LEFT + c * (width + 8);
+            for (i, voice) in (0..).zip(&chip.voices) {
+                let (n, y) = (c * 3 + i, TOP + i * PITCH);
+                let muted = player.tune.muted() >> n & 1 != 0;
+                let colour = if muted { FAINT } else { COLOURS[n as usize % 8] };
+                let (env, sounds) = (voice.env as i32, voice.ctrl & 0xF0 != 0);
+                self.add(What::Glass(150), left, y, (width, PITCH - 3), mix(0x10_0828, colour, env, 255 * 6));
+                let high = (PITCH - 3) * env / 255;
+                self.put(left, y + PITCH - 3 - high, 6, high, colour);
+                let ink = mix(DIM, colour, env + 60, 255);
+                self.text(Size::Wide, left + 12, y + 3, 48, &if sounds { note_at(sid.hertz(voice)) } else { "···".into() }, ink);
+                // The four waves, and what else is on.
+                let mut x = left + 72;
+                for (bit, long, short) in [(4, "TRI", "T"), (5, "SAW", "S"), (6, "PUL", "P"), (7, "NOI", "N"), (1, "SYNC", "Y"), (2, "RING", "R")] {
+                    let on = voice.ctrl >> bit & 1 != 0;
+                    x = self.text(Size::Small, x, y + 3, 48, if roomy { long } else { short }, if on { ink } else { FAINT }) + if roomy { 12 } else { 4 };
+                }
+                // How wide the pulse is: one of them, high for this part of it.
+                let pulse = if voice.ctrl & 0x40 != 0 { ink } else { FAINT };
+                let (from, wide) = (left + 48, if roomy { 240 } else { width - 56 });
+                self.text(Size::Small, left + 12, y + 14, 24, "PW", pulse);
+                let part = wide * voice.pw as i32 / 4096;
+                self.put(from, y + 15, part, 2, pulse);
+                self.put(from + part, y + 15, 2, 6, pulse);
+                self.put(from + part, y + 20, wide - part, 2, pulse);
+                let [a, d, s, r] = [voice.ad >> 4, voice.ad & 15, voice.sr >> 4, voice.sr & 15].map(i32::from);
+                let words = if roomy { format!("ATTACK {a:X} DECAY {d:X} SUSTAIN {s:X} RELEASE {r:X}") } else { format!("ADSR {a:X}{d:X}{s:X}{r:X}") };
+                self.text(Size::Small, left + 12, y + 25, width - 16, &words, if env > 0 { ink } else { DIM });
+                if roomy {
+                    self.envelope(RIGHT - 184, y + 3, (180, PITCH - 10), [a, d, s, r], if muted { FAINT } else { mix(0, colour, env + 90, 345) });
+                }
+            }
+            // The filter: what goes through it, how far it is open, and the volume.
+            let y = TOP + 3 * PITCH + 2;
+            let (mode, routed) = (chip.mode_vol, chip.res_filt);
+            let lit = |on: bool| if on { WARM } else { FAINT };
+            let mut x = left;
+            for i in 0..3 {
+                let on = routed >> i & 1 != 0;
+                x = self.text(Size::Small, x, y, 12, &format!("{}", c * 3 + i + 1), if on { COLOURS[(c * 3 + i) as usize % 8] } else { FAINT });
+            }
+            x += 12;
+            for (bit, long, short) in [(4, "LOW", "L"), (5, "BAND", "B"), (6, "HIGH", "H")] {
+                x = self.text(Size::Small, x, y, 48, if roomy { long } else { short }, lit(mode >> bit & 1 != 0 && routed & 7 != 0)) + if roomy { 12 } else { 0 };
+            }
+            let words = if roomy { format!("RESONANCE {:X}  VOLUME {:X}", routed >> 4, mode & 15) } else { format!("R{:X} V{:X}", routed >> 4, mode & 15) };
+            self.text_right(Size::Small, left + width, y, &words, DIM);
+            self.put(left, y + 12, width, 6, 0x28_1848);
+            self.put(left, y + 12, width * chip.fc as i32 / 2047, 6, lit(routed & 7 != 0));
+        }
+    }
+
+    /// The four numbers of an envelope as a line: up, down to where it stays, and away.
+    fn envelope(&mut self, x: i32, y: i32, (width, height): (i32, i32), [a, d, s, r]: [i32; 4], colour: u32) {
+        let (top, floor) = (0, height - 2);
+        let stays = floor - floor * s / 15;
+        // Corners; the longer it takes the wider.
+        let up = 2 + a * width / 60;
+        let down = up + 2 + d * width / 60;
+        let away = down + width / 5;
+        let corners = [(0, floor), (up, top), (down, stays), (away, stays), (away + 2 + r * width / 60, floor), (width, floor)];
+        let first = self.columns.len();
+        for x in 0..width {
+            let i = corners.iter().position(|c| c.0 > x).unwrap_or(5).max(1);
+            let ((x0, y0), (x1, y1)) = (corners[i - 1], corners[i]);
+            let at = |x: i32| (y0 + (y1 - y0) * (x - x0) / (x1 - x0).max(1)).clamp(0, floor);
+            let (p, q) = (at(x), at(x + 1));
+            self.columns.push(Column { high: p.min(q) as i16, low: p.max(q) as i16, light: 255 });
+        }
+        self.add(What::Wave(first), x, y, (width, height), colour);
+    }
+
     /// The notes of the pattern, that come up from below as they are played.
     fn notes(&mut self, player: &Player) {
         const PITCH: i32 = 10;
-        let (song, (order, row)) = (&player.record.song, player.tune.now());
+        let Some(tune) = player.tune.module() else { return };
+        let (song, (order, row)) = (&player.record.source.song, tune.now());
         let pattern = song.orders.get(order).copied().unwrap_or(0) as usize;
         let rows = song.pattern_rows(pattern) as i32;
         let channels = song.channels as i32;
@@ -321,7 +433,7 @@ impl Scene {
         }
         self.add(What::Glass(110), LEFT - 8, MIDDLE - 6, (RIGHT - LEFT + 16, 12), mix(0x50_3090, 0xA0_60E0, self.glow, 255));
         // Half of its way it comes to the middle.
-        let on = (player.tune.part() * PITCH as f32) as i32 - PITCH / 2;
+        let on = (tune.part() * PITCH as f32) as i32 - PITCH / 2;
         for r in row as i32 - 8..=row as i32 + 8 {
             let y = MIDDLE - 4 + (r - row as i32) * PITCH - on;
             if !(0..rows).contains(&r) || y >= BOTTOM || y + 8 <= TOP {
@@ -333,7 +445,7 @@ impl Scene {
             self.text(Size::Small, LEFT, y, 24, &format!("{r:02}"), ink(if r % 4 == 0 { TEXT } else { DIM }));
             for i in 0..channels {
                 let cell = song.cell(pattern, r as u16, i as usize);
-                let (x, muted) = (left + i * room, player.tune.muted >> i & 1 != 0);
+                let (x, muted) = (left + i * room, player.tune.muted() >> i & 1 != 0);
                 let colour = if muted || cell.note == 0 { FAINT } else { COLOURS[i as usize % 8] };
                 let mut x = self.text(size, x, y, room, &note(&cell), ink(colour)) + size.width() / 2;
                 if letters >= 6 && cell.instrument > 0 {
@@ -356,9 +468,11 @@ impl Scene {
     /// What the musician wrote in place of the names of the instruments: often a letter to the listener.
     fn names(&mut self, player: &Player) {
         const PITCH: i32 = 9;
-        let song = &player.record.song;
+        let song = &player.record.source.song;
         let used = (1..=song.instruments.len()).rev().find(|i| !song.name(*i).is_empty()).unwrap_or(song.instruments.len());
-        let rows = used.div_ceil(2) as i32;
+        // The words of a SID file are long ones.
+        let across = if player.tune.sid().is_some() { 1 } else { 2 };
+        let rows = used.div_ceil(across) as i32;
         // Too many go around slowly.
         let (all, fits) = ((rows + 2) * PITCH, rows * PITCH <= BOTTOM - TOP);
         let way = if fits { 0 } else { (player.desk.pictures / 4) as i32 % all };
@@ -366,7 +480,7 @@ impl Scene {
         let mut loud = [0u8; 129];
         let mut whose = [0u8; 129];
         for i in 0..song.channels {
-            let (n, lamp) = (player.tune.sounds(i).min(128), player.desk.lamps[i]);
+            let (n, lamp) = (player.tune.module().map_or(0, |m| m.sounds(i)).min(128), player.desk.lamps[i]);
             if n > 0 && lamp >= loud[n] {
                 (loud[n], whose[n]) = (lamp, i as u8);
             }
@@ -380,8 +494,10 @@ impl Scene {
             if lamp > 0 {
                 self.add(What::Glass(40 + lamp as u32), x - 4, y, (320 - 8, 8), mix(0x10_0828, colour, 1, 2));
             }
-            self.text(Size::Small, x, y, 36, &format!("{i:02}"), mix(FAINT, colour, lamp, 60));
-            self.text(Size::Small, x + 36, y, 22 * 12, song.name(i), mix(0xA8_A0C8, 0xFF_FFFF, lamp, 60));
+            if across == 2 {
+                self.text(Size::Small, x, y, 36, &format!("{i:02}"), mix(FAINT, colour, lamp, 60));
+            }
+            self.text(Size::Small, x + 36, y, if across == 2 { 22 * 12 } else { RIGHT - x - 36 }, song.name(i), mix(0xA8_A0C8, 0xFF_FFFF, lamp, 60));
         }
     }
 
@@ -441,20 +557,24 @@ impl Scene {
 
     /// Where it is.
     fn foot(&mut self, player: &Player) {
-        let (song, tune, desk) = (&player.record.song, &player.tune, &player.desk);
+        let (song, tune, desk) = (&player.record.source.song, &player.tune, &player.desk);
         let y = 242;
         self.text(Size::Wide, LEFT, y, 96, &clock(tune.time()), TEXT);
-        self.text_right(Size::Wide, RIGHT, y, &clock(song.length), DIM);
+        let length = if tune.sid().is_some() { desk.length as u64 * 1_000_000 } else { song.length };
+        self.text_right(Size::Wide, RIGHT, y, &if length > 0 { clock(length) } else { "-:--".into() }, DIM);
         let (from, to) = (LEFT + 96, RIGHT - 96);
-        let way = (tune.time() as f32 / song.length.max(1) as f32).min(1.0);
+        let way = if length > 0 { (tune.time() as f32 / length as f32).min(1.0) } else { 0.0 };
         let at = (way * (to - from) as f32) as i32;
         self.put(from, y + 2, to - from, 4, 0x28_1848);
         self.put(from, y + 2, at, 4, 0xD0_3890);
         self.put(from + at - 3, y, 8, 8, 0xFF_F0C0);
 
-        let ((order, row), (speed, tempo)) = (tune.now(), tune.speed());
+        let (order, row) = tune.now();
         let y = 256;
-        let words = format!("ORDER {:02}/{:02}  ROW {row:02}  SPEED {speed}  {tempo} BPM", order, song.orders.len() - 1);
+        let words = match tune {
+            Music::Module(m) => format!("ORDER {order:02}/{:02}  ROW {row:02}  SPEED {}  {} BPM", song.orders.len() - 1, m.speed().0, m.speed().1),
+            Music::Sid(s) => format!("TUNE {}/{}  {}", order + 1, song.orders.len(), s.about()),
+        };
         self.text(Size::Small, LEFT, y, 480, &words, DIM);
         // Blinks, once a second.
         let (state, ink) = match () {

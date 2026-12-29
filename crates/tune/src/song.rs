@@ -226,6 +226,11 @@ impl Song {
         Self::empty()
     }
 
+    /// Names of instruments that there are none of: for another kind of music, which only shows itself as a song.
+    pub fn set_names(&mut self, names: impl IntoIterator<Item = String>) {
+        self.instruments = names.into_iter().map(|name| Instrument { name, ..Instrument::default() }).collect();
+    }
+
     fn empty() -> Song {
         Song {
             file: Vec::new(),

@@ -25,6 +25,18 @@ impl Waves {
         self.count = 0;
     }
 
+    /// The next samples of all channels, as many of each.
+    pub fn put(&mut self, channels: impl Iterator<Item = impl ExactSizeIterator<Item = i8>>) {
+        let mut count = 0;
+        for (to, from) in self.data.as_chunks_mut::<{ Self::MOST }>().0.iter_mut().zip(channels) {
+            count = from.len();
+            let first = self.count.div_ceil(2);
+            let to = to.get_mut(first..).unwrap_or_default();
+            to.iter_mut().zip(from.skip(self.count % 2).step_by(2)).for_each(|(to, from)| *to = from);
+        }
+        self.count += count;
+    }
+
     pub fn of(&self, channel: usize) -> &[i8] {
         self.data.get(channel * Self::MOST..).and_then(|d| d.get(..self.count.div_ceil(2).min(Self::MOST))).unwrap_or(&[])
     }
