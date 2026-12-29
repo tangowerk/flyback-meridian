@@ -969,7 +969,7 @@ impl Bus for Board {
     fn acknowledge(&mut self, level: u8) -> u8 {
         // A read like any other at the end of the address space: the numbers are the last words of a Kickstart.
         self.idle(4);
-        self.rom.len().checked_sub(8).map_or(24 + level, |end| self.rom[end + level as usize] as u8)
+        self.rom.len().checked_sub(8).map_or(24 + level, |end| self.rom[end + (level & 7) as usize] as u8)
     }
 
     fn reset(&mut self) {

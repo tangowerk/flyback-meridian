@@ -1,7 +1,8 @@
 //! What crates/emu promises, with our own free ROMs and programs.
 
+use badline_core::c64::C64;
 use badline_core::media::crt::{Chip, ChipKind, Crt};
-use luneo_beam_emu::{Emulator, Error, Game, Input, Pad, Progress, Roms, System};
+use luneo_beam_emu::{Emulator, Error, Game, Input, Pad, Progress, Roms, System, sum};
 use luneo_beam_emu_check::{DOS, KERNAL, PROBE, image, roms};
 
 const RATE: u32 = 48_000;
@@ -188,6 +189,22 @@ fn bad_states_change_nothing() {
         assert_eq!(e.load_state(bad), Err(Error::State));
         assert!(e.save_state() == state);
     }
+    // Numbers that no machine has: it would compute for minutes, or look beside its tables.
+    const CORE: usize = 20 + 15;
+    let with = |change: fn(&mut C64)| {
+        let mut core = C64::from_state(&state[CORE..]).unwrap();
+        change(&mut core);
+        let mut bad = [&state[..CORE], &core.save_state()].concat();
+        let check = sum(&bad[20..]);
+        bad[12..20].copy_from_slice(&check.to_le_bytes());
+        bad
+    };
+    assert_eq!(e.load_state(&with(|_| {})), Ok(()));
+    let changes: [fn(&mut C64); 4] = [|c| c.cpu.cycles += 1 << 36, |c| c.bus.vic.cycle = 0, |c| c.bus.vic.cycle = 200, |c| c.bus.vic.line = 400];
+    for change in changes {
+        assert_eq!(e.load_state(&with(change)), Err(Error::State));
+        assert!(e.save_state() == state);
+    }
 }
 
 #[test]
@@ -265,7 +282,10 @@ fn writes_stay_apart_from_the_image() {
 
     let mut damaged = changes.clone();
     *damaged.last_mut().unwrap() ^= 1;
-    for bad in [&damaged[..], &changes[..20], &[]] {
+    // More than there is memory for, if it were true.
+    let mut large = changes.clone();
+    large[4..8].copy_from_slice(&33_000_000u32.to_le_bytes());
+    for bad in [&damaged[..], &large, &changes[..20], &[]] {
         assert_eq!(again(Some(bad)).err(), Some(Error::Changes));
     }
     let other = luneo_beam_emu_check::image(3001);

@@ -97,7 +97,8 @@ fn changes(image: &Disk, disk: &Disk, id: u64) -> Vec<u8> {
 fn apply(disk: &mut Disk, changes: &[u8], id: u64) -> Option<()> {
     let (header, packed) = changes.split_at_checked(HEADER)?;
     let size = u32::from_le_bytes(header[4..8].try_into().ok()?) as usize;
-    if header[..4] != *MAGIC || header[8..16] != id.to_le_bytes() || size > MAX_SIZE {
+    // What isn't there can't be so large.
+    if header[..4] != *MAGIC || header[8..16] != id.to_le_bytes() || size > MAX_SIZE || size > packed.len().saturating_mul(256) {
         return None;
     }
     let plain = lz4_flex::block::decompress(packed, size).ok()?;
