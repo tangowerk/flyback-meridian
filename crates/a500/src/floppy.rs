@@ -123,16 +123,20 @@ impl Track {
 }
 
 /// The even and the odd bits of a block apart, with room for the clock bits.
+// None of these is inlined: a track is made once in a while, and that would take 25 KB.
+#[inline(never)]
 fn halves(block: &[u8], out: &mut Vec<u8>) {
     out.extend(block.iter().map(|b| b >> 1 & 0x55));
     out.extend(block.iter().map(|b| b & 0x55));
 }
 
+#[inline(never)]
 fn sum(coded: &[u8]) -> [u8; 4] {
     coded.as_chunks::<4>().0.iter().fold([0; 4], |s, c| core::array::from_fn(|i| s[i] ^ c[i]))
 }
 
 /// A clock bit is set between two zeros. The marks break this rule on purpose: they are left out. A track is a ring.
+#[inline(never)]
 fn with_clock(track: &mut [u8]) {
     let mut before = track.last().copied().unwrap_or(0);
     for (i, b) in track.iter_mut().enumerate() {
