@@ -62,7 +62,7 @@ pub fn read(data: &[u8]) -> Result<(Song, Arc<SidTune>), &'static str> {
         tune.author.clone(),
         tune.released.clone(),
         String::new(),
-        format!("{}, {} tunes, the {}. first", if tune.rsid { "RSID" } else { "PSID" }, tune.songs, tune.start_song),
+        format!("{}, {}, starts with {}", if tune.rsid { "RSID" } else { "PSID" }, if tune.songs == 1 { "1 tune".into() } else { format!("{} tunes", tune.songs) }, tune.start_song),
         format!("${:04X} to ${:04X}", tune.load, tune.end() - 1),
         format!("Init ${:04X}, play ${:04X}", tune.init, tune.play),
         chips,

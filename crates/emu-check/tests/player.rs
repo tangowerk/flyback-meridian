@@ -369,3 +369,25 @@ fn an_old_state_is_taken() {
     again.e.load_state(&old).unwrap();
     assert!(again.e.save_state() == new);
 }
+
+/// Started with a song, left in a SID file further on in the folder, on after the power was off.
+#[test]
+fn a_state_of_another_file() {
+    let files = || vec![("a.xm", songs::all().into_iter().find(|(n, _)| *n == "probe.xm").unwrap().1), ("b.sid", songs::sid(songs::PSID))];
+    let mut t = Table::new(files(), 0);
+    t.pictures(20);
+    t.press(RIGHT);
+    t.pictures(20);
+    t.write("song/tune", "3");
+    t.write("sound/chip", "1");
+    t.pictures(100);
+    let state = t.e.save_state();
+    t.sound.clear();
+    t.pictures(50);
+    let mut again = Table::new(files(), 0);
+    again.e.load_state(&state).unwrap();
+    again.pictures(20);
+    assert_eq!((again.name(), again.number("song/tune"), again.text("song/title")), ("b.sid".into(), 3, "Three Voices".into()));
+    again.pictures(50);
+    assert!(sounds(&again));
+}
