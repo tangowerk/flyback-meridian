@@ -673,8 +673,8 @@ def games(big, qmp_path, wait, port):
     press = functools.partial(keys.press, "127.0.0.1", port=port)
 
     def page(want):
-        """Waits until the page's title ends with this place in the list."""
-        end = time.monotonic() + 4
+        """Waits until the page's title ends with this place in the list. With all tests at once QEMU has a few pictures a second, many half drawn."""
+        end = time.monotonic() + 15
         while True:
             screenshot(qmp_path, "qemu-games")
             title, rows, foot = page_text("qemu-games")
@@ -1014,7 +1014,7 @@ def world(again, qmp_path, wait, port):
     ask("start|/games/c64/Probe.prg", 'Ok("done")')
     ask("remove|/home/grüße.txt", 'Ok("done")')
     ask("remove|/home", 'Ok("done")')
-    ask("list|/", 'Ok("c64:Folder:0 | games:Folder:0 | roms:Folder:0 | SAVES:Folder:0 | ')
+    ask("list|/", 'Ok("c64:Folder:0 | games:Folder:0 | open:Folder:0 | roms:Folder:0 | SAVES:Folder:0 | ')
     ask("room|/", 'Ok("(')
     # What follows from the changes, and the note which game was the last.
     time.sleep(3)
@@ -1422,6 +1422,7 @@ def test_crashes():
 
 
 OPEN_CARD = ROOT / "target/test-open-card.img"
+BEHIND = 8
 
 
 def several(qmp_path, wait, port):
@@ -1462,11 +1463,13 @@ def several(qmp_path, wait, port):
     ask("read|/open/G9/video/red", "Err(NotFound)")
     ask("bring|10", "Err(NoGuest)")
     # One that crashes behind the others, because somebody looks into it: the one in front goes on.
-    ask("start|/crash7.prb", 'Ok("done")')
-    ask("bring|2", 'Ok("done")')
-    ask("read|/open/crash7/memory", "Err(NoGuest)")
-    assert wait("crash7 crashed behind the others: made to ("), "crash not seen"
-    red("G1", 77)
+    # Several times, as it may happen while that one waits for its next picture, or has one that nobody has fetched yet.
+    for n in range(BEHIND):
+        ask("start|/crash7.prb", 'Ok("done")')
+        ask("bring|2", 'Ok("done")')
+        ask("read|/open/crash7/memory", "Err(NoGuest)")
+        assert wait("crash7 crashed behind the others: made to (", n + 1), "crash not seen"
+        red("G1", 77)
     ask("guest|", 'Ok("Some(Guest { title: \\"G1\\", folder: \\"/probe\\", frozen: false')
     # And one in front.
     ask("start|/crash1.prb", 'Ok("done")')
@@ -1505,7 +1508,7 @@ def test_open():
         subprocess.run(["mcopy", "-s", "-i", f"{OPEN_CARD}@@1048576", same.parents[1], "::"], check=True)
     log = run("open", "systems", "ready", several, ("-drive", f"if=sd,format=raw,file={OPEN_CARD}"))
     assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1 and "never came back" not in log and "not written" not in log
-    assert log.count(" of memory wiped") == 1 and log.count("crashed behind the others") == 1, "not only the two that crashed"
+    assert log.count(" of memory wiped") == 1 and log.count("crashed behind the others") == BEHIND, "not only the two that crashed"
     check_card(OPEN_CARD)
 
 
@@ -1944,6 +1947,7 @@ os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
 KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe"}
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "play", "states", "menu", "broken_card", "modes")}
+NEEDS["games"] = {"keys"}
 NEEDS |= {name: {"systems"} for name in ("open", "crashes", "systems")}
 wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]))
 for name, features in KERNELS.items():

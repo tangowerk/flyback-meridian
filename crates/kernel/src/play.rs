@@ -238,8 +238,9 @@ fn take() -> Option<Box<Bench>> {
 /// is wiped. The rest was the kernel's all along.
 fn clear_away(room: usize, bench: Option<Box<Bench>>) {
     let lent = cores::was_lent();
+    // Core 1 may have finished a picture of another game that nobody has fetched yet: that one is whole.
     // SAFETY: see Shared; the other cores have been stopped.
-    for bench in [bench, unsafe { (*SHARED.0.get()).take() }].into_iter().flatten() {
+    for bench in [bench, unsafe { (*SHARED.0.get()).take_if(|b| b.room == room) }].into_iter().flatten() {
         bench.forget(lent);
     }
     // SAFETY: only the bench has something of it (`for_kernel` for all that leaves it), and the other cores have nothing to do.
