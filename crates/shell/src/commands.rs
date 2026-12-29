@@ -388,8 +388,8 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             args.at_most(1)?;
             let path = ctx.whole(args.words.first().map_or("", |w| &w.text));
             let p = path.clone();
-            let (free, all) = ctx.world(move |w| w.room(&p)).await.map_err(|f| says(&path, &f))?;
-            Ok(say(format!("{} free of {}", text::size(free), text::size(all))))
+            let room = ctx.world(move |w| w.room(&p)).await.map_err(|f| says(&path, &f))?;
+            Ok(say(format!("{}{} free of {}", if room.about { "about " } else { "" }, text::size(room.free), text::size(room.all))))
         }
         "run" => start(ctx, args, input).await,
         "freeze" => {
@@ -924,7 +924,7 @@ async fn make_disk(ctx: &Ctx, mut args: Args) -> Res<Input> {
         May::Replace(old) => (old.path, true),
     };
     let p = to.clone();
-    let (free, _) = ctx.world(move |w| w.room(path::parent(&p))).await.map_err(|f| says(&to, &f))?;
+    let free = ctx.world(move |w| w.room(path::parent(&p))).await.map_err(|f| says(&to, &f))?.free;
     if free < size {
         return Err(format!("{}: needs {}, there is room for {}", path::shown(&to), text::size(size), text::size(free)));
     }

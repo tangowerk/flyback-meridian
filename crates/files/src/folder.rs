@@ -323,13 +323,9 @@ impl<D: Device> Core<D> {
             }
             let taken = self.take(shape, clusters as usize).await?;
             for cluster in &taken {
-                for block in (0..shape.per_cluster).map(|i| shape.block(*cluster) + i) {
-                    if blocks.len() < count {
-                        blocks.push(block);
-                    } else {
-                        self.write_block(block, &[0; BLOCK]).await?;
-                    }
-                }
+                let own = ((count - blocks.len()) as u32).min(shape.per_cluster);
+                blocks.extend((0..own).map(|i| shape.block(*cluster) + i));
+                self.clear_blocks(shape.block(*cluster) + own, shape.per_cluster - own).await?;
             }
             link = Some((walk.cluster, taken[0]));
         } else if need == count * PER_BLOCK {

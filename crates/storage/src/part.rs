@@ -5,6 +5,9 @@ use alloc::rc::Rc;
 use embedded_sdmmc::{Block, BlockCount, BlockDevice, BlockIdx};
 use luneo_beam_files::Device;
 
+/// Blocks in one step of whoever uses the files.
+const MANY: usize = 64;
+
 #[derive(Clone)]
 pub struct Part {
     disk: Rc<Disk>,
@@ -69,11 +72,23 @@ impl Device for Part {
         self.disk.has_room()
     }
 
-    fn ready(&self, at: BlockIdx) -> Result<bool, Error> {
-        if at.0 == 0 {
-            return self.disk.why_dead().map_or(Ok(true), Err);
+    fn fetch(&self, blocks: &mut [Block], at: BlockIdx) -> Result<bool, Error> {
+        self.disk.why_dead().map_or(Ok(()), Err)?;
+        for index in at.0..at.0.saturating_add(blocks.len() as u32) {
+            if index > 0 && !self.disk.is_there(self.place(BlockIdx(index)).ok_or(Error::Read)?)? {
+                return Ok(false);
+            }
         }
-        self.disk.is_there(self.place(at).ok_or(Error::Read)?)
+        self.read(blocks, at).map(|()| true)
+    }
+
+    /// They only go to memory and come from there.
+    fn reads(&self) -> usize {
+        MANY
+    }
+
+    fn writes(&self) -> usize {
+        MANY
     }
 
     fn barrier(&self) {

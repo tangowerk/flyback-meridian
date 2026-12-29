@@ -3,6 +3,7 @@
 //! The card stays the home of the system: settings, states and journals are never on a stick.
 
 use crate::sd::{self, Card};
+use alloc::rc::Rc;
 use embedded_sdmmc::{Block, BlockCount, BlockDevice, BlockIdx};
 use luneo_beam_files::Device;
 use luneo_beam_storage::{Part, Stock};
@@ -82,8 +83,26 @@ impl Device for Medium {
         either!(self, m => m.stored())
     }
 
-    fn ready(&self, at: BlockIdx) -> Result<bool, Trouble> {
-        either!(self, m => m.ready(at))
+    fn begin_many(&self, data: &Rc<[u8]>, from: usize, count: usize, at: BlockIdx) -> Result<(), Trouble> {
+        either!(self, m => m.begin_many(data, from, count, at))
+    }
+
+    fn fetch(&self, blocks: &mut [Block], at: BlockIdx) -> Result<bool, Trouble> {
+        either!(self, m => m.fetch(blocks, at))
+    }
+
+    fn reads(&self) -> usize {
+        match self {
+            Medium::Card(m) => m.reads(),
+            Medium::Stick(m) => m.reads(),
+        }
+    }
+
+    fn writes(&self) -> usize {
+        match self {
+            Medium::Card(m) => m.writes(),
+            Medium::Stick(m) => m.writes(),
+        }
     }
 
     fn barrier(&self) {

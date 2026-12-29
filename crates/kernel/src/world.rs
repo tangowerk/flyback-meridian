@@ -7,7 +7,7 @@ use alloc::{format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::task::{Poll, ready};
 use luneo_beam_emu::{answer::Answer as Answered, Inside, System};
 use luneo_beam_gpu::Effect;
-use luneo_beam_home::{Answer, Choice, Device, Disks, Door, Entry, Fault, Guest, Kind, Net, Open, Picture, Setting, Volume, World, Zone};
+use luneo_beam_home::{Answer, Choice, Device, Disks, Door, Entry, Fault, Guest, Kind, Net, Open, Picture, Room, Setting, Volume, World, Zone};
 use luneo_beam_menu::{Age, Menu};
 use luneo_beam_net::Lines;
 use luneo_beam_remote::{FOLDER, SECRETS};
@@ -573,12 +573,12 @@ impl World for Turn<'_> {
         }
     }
 
-    fn room(&mut self, path: &str) -> Answer<(u64, u64)> {
+    fn room(&mut self, path: &str) -> Answer<Room> {
         match self.place(path) {
-            Place::Guest(whose, path) if whose.id.is_some() => self.inside(whose, with(path, |i, path| i.room(path))),
+            Place::Guest(whose, path) if whose.id.is_some() => self.inside(whose, with(path, |i, path| i.room(path))).map_ok(|(free, all)| Room { free, all, about: false }),
             Place::Usb => Poll::Ready(Err(Fault::IsAFolder)),
             Place::Card => self.shelf.at(self.user, path, |t, _| t.room()),
-            _ => self.shelf.tree(self.user, |t| t.room()),
+            _ => self.shelf.free(self.user),
         }
     }
 
@@ -836,6 +836,8 @@ impl Test {
             "remove" => w.remove(path).map(small),
             "rename" => w.rename(path, a).map(small),
             "replace" => w.replace(path, a).map(small),
+            // Commands and blocks for reading, commands and blocks for writing, since the start.
+            "counts" => Poll::Ready(Ok(format!("{:?}", crate::sd::COUNTS.each_ref().map(|n| n.load(core::sync::atomic::Ordering::Relaxed))))),
             "room" => w.room(path).map_ok(|r| format!("{r:?}")),
             "start" => w.start(path).map(small),
             "guest" => Poll::Ready(Ok(format!("{:?} {:?}", w.guest(), w.guest_picture().map(|p| (p.width, p.height))))),

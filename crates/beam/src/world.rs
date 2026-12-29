@@ -35,6 +35,15 @@ pub struct Entry {
     pub picture: Option<Arc<Picture>>,
 }
 
+/// What a folder lies on, in bytes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Room {
+    pub free: u64,
+    pub all: u64,
+    /// Not counted, only noted by whoever used the card last: a little more or less is free if the power went then.
+    pub about: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fault {
     NotFound,
@@ -168,8 +177,8 @@ pub trait World {
     fn rename(&mut self, from: &str, to: &str) -> Answer<()>;
     /// Like `rename`, but a file that is at `to` makes way. Whenever the power goes, all of the old one or all of the new one is there.
     fn replace(&mut self, from: &str, to: &str) -> Answer<()>;
-    /// Free and all bytes of what `path` lies on.
-    fn room(&mut self, path: &str) -> Answer<(u64, u64)>;
+    /// Of what `path` lies on. On a large card it takes a while until that is counted; nobody waits for it.
+    fn room(&mut self, path: &str) -> Answer<Room>;
     /// Whether everything that was written at this path is there for good: a stick may still be busy with it.
     fn settle(&mut self, _path: &str) -> Answer<()> {
         Poll::Ready(Ok(()))
