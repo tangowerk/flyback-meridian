@@ -514,7 +514,7 @@ impl Core {
         self.quiet(|o| o.writes && o.path.rsplit_once('/').map_or("", |p| p.0) == folder && (pattern == "*" || o.path.ends_with(&pattern.to_lowercase()))).await?;
         let to_found = |n: Named| {
             let place = place(&folder, &n.name);
-            Found { entry: Entry { kind: if n.folder { Kind::Folder } else { Kind::File }, name: n.name, size: n.size, time: msg::seconds(n.written), picture: None }, place, stamp: n.written }
+            Found { entry: Entry { kind: if n.folder { Kind::Folder } else { Kind::File }, name: n.name, size: n.size, time: msg::seconds(n.written) }, place, stamp: n.written }
         };
         let open = msg::create(&known(path)?, msg::READS, msg::SHARE_ALL, msg::OPEN, msg::FOLDER);
         if pattern != "*" {

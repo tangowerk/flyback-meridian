@@ -3,7 +3,7 @@
 use crate::font::{self, Font};
 use crate::frame::{Element, Frame, Hit, Kind, mix};
 use crate::layout::{Live, Pen};
-use crate::{Faces, GROUND, Geometry, colour, icons};
+use crate::{Faces, GROUND, Geometry, colour, pointer};
 use alloc::{sync::Arc, vec, vec::Vec};
 use luneo_beam_home::{Ink, Part, Picture, Place, Transcript};
 use luneo_beam_proto::Mode;
@@ -235,7 +235,7 @@ impl Screen {
         if let Some((x, y)) = self.pointer {
             let (x, y) = (x.clamp(0, g.width as i32), y.clamp(0, g.height as i32));
             let across = ((g.cell + 4) / 8).max(1);
-            for (art, colour) in [(&icons::AROUND, GROUND), (&icons::POINTER, colour(Ink::Bright))] {
+            for (art, colour) in [(&pointer::AROUND, GROUND), (&pointer::POINTER, colour(Ink::Bright))] {
                 over.push(Element {
                     x: x - across as i32,
                     y: y - g.dot as i32,

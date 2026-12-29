@@ -20,7 +20,7 @@ fn typing(d: &Desk) -> &str {
 fn many(columns: usize) -> Desk {
     let mut w = Fake::new();
     for i in 0..8 {
-        w.put(&format!("/home/saves/{i}"), Kind::State, b"");
+        w.put(&format!("/home/saves/the state {i}"), Kind::State, b"");
     }
     let mut d = Desk::new(w, "/home/saves", columns);
     d.run("ls /games/c64");
@@ -59,7 +59,7 @@ fn from_one_game_to_the_other() {
         while d.world.bring(id).is_pending() {}
         d.settle();
         assert_eq!(d.shell.transcript().blocks.len(), blocks + 1, "{n}");
-        assert_eq!(d.last(), format!("({title}: running)"));
+        assert_eq!(d.last(), format!("({title})"));
     }
     d.world.freeze();
     d.settle();
@@ -160,31 +160,32 @@ fn pictures_from_the_network() {
 
 #[test]
 fn grids() {
-    // 13 columns for an icon and for a picture in 40, 16 for one in 80: 3 and 5 in a row, and 3 and 6.
-    for (columns, pictures, icons) in [(40, 3, 3), (80, 5, 6)] {
+    // 13 letters for a state, and 24 for a game with its size.
+    for (columns, across, above) in [(40, 3, "Überfall.d64"), (80, 6, "Krakout.d64")] {
+        let state = |i: usize| Some(format!("the state {i}"));
         let mut d = many(columns);
         d.push(Button::Up);
-        assert_eq!(d.focus().unwrap(), "0");
+        assert_eq!(d.focus(), state(0));
         d.push(Button::Right);
         d.push(Button::Down);
-        assert_eq!(d.focus().unwrap(), (1 + pictures).to_string());
+        assert_eq!(d.focus(), state(1 + across));
         d.push(Button::Left);
         d.push(Button::Up);
-        assert_eq!(d.focus().unwrap(), "0");
+        assert_eq!(d.focus(), state(0));
         d.push(Button::Up);
         // Into the last row of the answer above.
-        assert_eq!(d.focus().unwrap(), if icons == 3 { "Krakout.d64" } else { "Galaga.d64" });
+        assert_eq!(d.focus().unwrap(), above);
         d.push(Button::Down);
-        assert_eq!(d.focus().unwrap(), "0");
-        for _ in 0..8usize.div_ceil(pictures) {
+        assert_eq!(d.focus(), state(0));
+        for _ in 0..8usize.div_ceil(across) {
             d.push(Button::Down);
         }
         assert_eq!(d.focus(), None);
         d.push(Button::Up);
         d.press(0x4D);
-        assert_eq!(d.focus().unwrap(), "7");
+        assert_eq!(d.focus(), state(7));
         d.push(Button::Right);
-        assert_eq!(d.focus().unwrap(), "7");
+        assert_eq!(d.focus(), state(7));
         d.press(ESCAPE);
         assert_eq!(d.focus(), None);
     }
@@ -424,12 +425,12 @@ fn a_guest_that_was_there_before() {
     assert!(w.start("/games/c64/Galaga.d64").is_ready());
     w.freeze();
     let mut d = Desk::new(w, "/", 40);
-    assert_eq!((d.last().as_str(), d.focus().as_deref()), ("(Galaga: frozen / Enter goes on)", Some("Galaga")));
+    assert_eq!((d.last().as_str(), d.focus().as_deref()), ("(Galaga)", Some("Galaga")));
     // It ends by itself.
     d.world.guest = None;
     d.settle();
     assert_eq!(d.focus().as_deref(), Some("Galaga"));
-    assert!(!d.last().contains("frozen"), "{}", d.last());
+    assert_eq!(d.last(), "(Galaga, still)");
 }
 
 #[test]
@@ -441,7 +442,7 @@ fn a_guest_that_crashes() {
     let mut d = Desk::new(w, "/", 40);
     (d.world.guest, d.world.crash) = (None, Some("made to (probe.rs:1)".into()));
     d.settle();
-    assert!(d.last().contains("crashed: made to (probe.rs:1)") && !d.last().contains("frozen"), "{}", d.last());
+    assert!(d.last().contains("crashed: made to (probe.rs:1)"), "{}", d.last());
     // The shell is as it was.
     d.run("echo still here");
     assert!(d.last().contains("still here"), "{}", d.last());

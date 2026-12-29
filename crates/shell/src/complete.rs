@@ -214,7 +214,7 @@ mod tests {
     use super::*;
 
     fn entry(name: &str, kind: Kind) -> Entry {
-        Entry { name: name.into(), kind, size: 1, time: 0, picture: None }
+        Entry { name: name.into(), kind, size: 1, time: 0 }
     }
 
     fn all(line: &str) -> Vec<String> {

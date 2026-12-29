@@ -1,7 +1,7 @@
 //! Made-up transcripts, for looking at the screen without a shell: examples/render.rs and the kernel's feature `home-test`.
 
 use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
-use luneo_beam_home::{ACTIONS, Actions, Block, Cell, Cells, Icon, Ink, Item, Letters, Line, Page, Part, Picture, Place, Row, Span, Transcript};
+use luneo_beam_home::{ACTIONS, Actions, Block, Cell, Cells, Ink, Item, Letters, Line, Page, Part, Picture, Place, Row, Span, Transcript};
 
 pub const NAMES: [&str; 11] = ["files", "guest", "actions", "states", "fresh", "machine", "editor", "vi", "long", "pc", "c64"];
 
@@ -10,9 +10,9 @@ pub fn transcript(name: &str) -> Transcript {
     match name {
         "files" => {
             t.blocks = vec![
-                block("ls games", vec![Part::Items { items: vec![
-                    item("Lanterns", "", Icon::Game), item("Lighthouse Keeper", "", Icon::Game), item("demos", "", Icon::Folder), item("Orbit", "", Icon::Game), item("my-ship", "", Icon::Game), item("notes.txt", "", Icon::File),
-                ], large: true }]),
+                block("ls games", vec![Part::Items(vec![
+                    item("Lanterns", "", false), item("Lighthouse Keeper", "", false), item("demos", "", true), item("Orbit", "", false), item("my-ship", "", false), item("notes.txt", "", false),
+                ])]),
                 block("ls -l games | sort size | head 3", vec![Part::Text(vec![
                     line("lanterns.d64    171K   today"), line("orbit.d64       171K   today"), line("maze.crt         80K   yesterday"),
                 ])]),
@@ -29,27 +29,25 @@ pub fn transcript(name: &str) -> Transcript {
         }
         "guest" => {
             t.blocks = vec![
-                block("run lanterns.crt", vec![Part::Guest { title: "lanterns.crt".into(), still: Some(Arc::new(picture(1))), lines: vec![vec![span(Ink::Dim, "C64, frozen. Enter goes on.")]] }]),
+                block("run lanterns.crt", vec![Part::Guest { title: "lanterns.crt".into(), still: Some(Arc::new(picture(1))), lines: vec![] }]),
                 block("run ball", vec![Part::Guest {
-                    title: "ball".into(), still: None,
-                    lines: vec![line("running"), line("50 pictures/s"), vec![span(Ink::Dim, "Enter  fill the screen")]],
+                    title: "ball".into(), still: None, lines: vec![],
                 }]),
                 block("ball.speed", vec![Part::Slider { name: "ball.speed".into(), value: 3, min: 0, max: 7 }]),
             ];
             (t.typing, t.cursor, t.hint) = ("run or".into(), 6, "bit.d64".into());
         }
         "states" => {
-            let state = |i: usize, name: &str, note: &str| Item { name: name.into(), note: note.into(), icon: Icon::Game, picture: Some(Arc::new(picture(i))) };
             let memory = |at: &str, bytes: &str, text: &str| vec![span(Ink::Dim, at), span(Ink::Normal, bytes), span(Ink::Bright, text)];
             t.blocks = vec![
-                block("ls /c64", vec![Part::Items { items: ["cpu", "disk", "memory", "sound", "states", "video"].map(|n| item(n, "", Icon::Folder)).into(), large: false }]),
-                block("ls /c64/disk", vec![Part::Items { items: vec![item("intro.prg", "12", Icon::File), item("game.prg", "148", Icon::File), item("scores.seq", "1", Icon::File)], large: false }]),
+                block("ls /c64", vec![Part::Items(["cpu", "disk", "memory", "sound", "states", "video"].map(|n| item(n, "", true)).into())]),
+                block("ls /c64/disk", vec![Part::Items(vec![item("intro.prg", "12", false), item("game.prg", "148", false), item("scores.seq", "1", false)])]),
                 block("cp /c64/disk/scores.seq ~/saves", vec![Part::Text(vec![line("1 file")])]),
                 block("hex /c64/memory | from $0400 | head 2", vec![Part::Text(vec![
                     memory("0400  ", "13 03 0f 12 05 20 30 30  34 32 30 30 20 20 20 20  ", "SCORE 004200"),
                     memory("0410  ", "20 20 0c 09 16 05 13 20  33 20 20 20 20 20 20 20  ", "  LIVES 3"),
                 ])]),
-                block("ls /c64/states", vec![Part::Items { items: vec![state(1, "today 21:40", "level 3"), state(2, "today 20:15", ""), state(3, "yesterday", "")], large: true }]),
+                block("ls /c64/states", vec![Part::Items(vec![item("last, today 21:40", "2h", false), item("1, today 20:15", "4h", false), item("2, yesterday", "1d", false)])]),
             ];
             t.focus = Some(Place { block: 4, part: 0, choice: 1 });
         }
@@ -61,7 +59,7 @@ pub fn transcript(name: &str) -> Transcript {
         }
         "machine" => {
             t.blocks = vec![
-                block("ls /", vec![Part::Items { items: vec![item("games", "", Icon::Folder), item("c64", "runs", Icon::Machine), item("volume", "66", Icon::Value), item("Straße.txt", "2K", Icon::File)], large: true }]),
+                block("ls /", vec![Part::Items(vec![item("games", "", true), item("c64", "runs", false), item("volume", "66", false), item("Straße.txt", "2K", false)])]),
                 block("set", vec![
                     Part::Slider { name: "volume".into(), value: 66, min: 0, max: 100 }, Part::Slider { name: "brightness".into(), value: -20, min: -50, max: 50 }, Part::Slider { name: "width".into(), value: 100, min: 90, max: 110 },
                 ]),
@@ -178,8 +176,8 @@ fn line(text: &str) -> Line {
     vec![span(Ink::Normal, text)]
 }
 
-fn item(name: &str, note: &str, icon: Icon) -> Item {
-    Item { name: name.into(), note: note.into(), icon, picture: None }
+fn item(name: &str, note: &str, is_folder: bool) -> Item {
+    Item { name: name.into(), note: note.into(), is_folder }
 }
 
 /// A picture like that of a game. 0: a ball over hills, larger.

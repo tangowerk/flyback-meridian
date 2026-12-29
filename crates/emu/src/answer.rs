@@ -226,7 +226,7 @@ impl Answer for Entry {
     }
 
     fn get(from: &mut Bytes) -> Option<Self> {
-        Some(Self { kind: Kind::get(from)?, name: String::from_utf8_lossy(from.slice(MOST_NAME)?).into_owned(), size: u64::get(from)?, time: u64::get(from)?, picture: None })
+        Some(Self { kind: Kind::get(from)?, name: String::from_utf8_lossy(from.slice(MOST_NAME)?).into_owned(), size: u64::get(from)?, time: u64::get(from)? })
     }
 }
 

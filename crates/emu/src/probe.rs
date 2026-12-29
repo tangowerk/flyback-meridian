@@ -284,13 +284,13 @@ impl Inside for Hostile {
     fn list(&mut self, _: &str) -> Answer<Vec<Entry>> {
         self.answer();
         let (count, len) = if self.kind == trouble::ENTRIES { (4096, 4000) } else { (3, 8) };
-        let entry = |n| Entry { name: format!("{n:0len$}"), kind: Kind::File, size: 1, time: 0, picture: None };
+        let entry = |n| Entry { name: format!("{n:0len$}"), kind: Kind::File, size: 1, time: 0 };
         Poll::Ready(Ok((0..count).map(|n| if n % 4 == 0 { entry(n) } else { Entry { name: format!("{n:0200}"), ..entry(0) } }).collect()))
     }
 
     fn entry(&mut self, _: &str) -> Answer<Entry> {
         self.answer();
-        Poll::Ready(Ok(Entry { name: "slow".into(), kind: Kind::Folder, size: 0, time: 0, picture: None }))
+        Poll::Ready(Ok(Entry { name: "slow".into(), kind: Kind::Folder, size: 0, time: 0 }))
     }
 
     fn read(&mut self, _: &str, _: u64, buffer: &mut [u8]) -> Answer<usize> {

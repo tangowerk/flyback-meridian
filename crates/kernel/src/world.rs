@@ -11,7 +11,7 @@ use luneo_beam_home::{Answer, Choice, Device, Disks, Door, Entry, Fault, Format,
 use luneo_beam_menu::{Age, Menu};
 use luneo_beam_net::Lines;
 use luneo_beam_remote::{FOLDER, SECRETS};
-use luneo_beam_saves::{BLOCK, HEAD, Head, Slot, THUMB, head, thumb};
+use luneo_beam_saves::{BLOCK, HEAD, Head, Slot, head};
 use luneo_beam_storage::format;
 
 /// Reading in the machine: more takes too long for one turn.
@@ -70,7 +70,6 @@ struct States {
 struct State {
     slot: Slot,
     head: Head,
-    picture: Option<Arc<Picture>>,
 }
 
 pub struct Turn<'a> {
@@ -169,7 +168,7 @@ fn app(system: System) -> Entry {
 }
 
 fn folder(name: &str) -> Entry {
-    Entry { name: name.to_string(), kind: Kind::Folder, size: 0, time: 0, picture: None }
+    Entry { name: name.to_string(), kind: Kind::Folder, size: 0, time: 0 }
 }
 
 /// Folders first, then by name, like the card's.
@@ -209,7 +208,7 @@ impl States {
     fn entry(&self, state: &State, zone: Zone) -> Entry {
         let age = Age { now: date::now(), then: state.head.time, zone };
         let name = format!("{}, {age}", state.key(self.newest()));
-        Entry { name, kind: Kind::State, size: (state.head.blocks() * BLOCK) as u64, time: state.head.time, picture: state.picture.clone() }
+        Entry { name, kind: Kind::State, size: (state.head.blocks() * BLOCK) as u64, time: state.head.time }
     }
 
     fn find(&self, name: &str) -> Result<&State, Fault> {
@@ -379,8 +378,7 @@ impl Turn<'_> {
             if s.got == s.data.len()
                 && let Some(head) = head(&s.data).filter(|h| h.game == game)
             {
-                let picture = thumb(&s.data).map(|t| Arc::new(Picture { width: THUMB.0, height: THUMB.1, pixels: t.to_vec() }));
-                s.found.push(State { slot, head, picture });
+                s.found.push(State { slot, head });
             }
             (s.next, s.got) = (s.next + 1, 0);
         }
@@ -436,8 +434,8 @@ impl World for Turn<'_> {
             }
             Place::Open => {
                 let mut list = Vec::new();
-                for (whose, name) in self.names() {
-                    insert(&mut list, Entry { picture: whose.id.and_then(|id| self.play.picture_of(id)), ..folder(&name) });
+                for (_, name) in self.names() {
+                    insert(&mut list, folder(&name));
                 }
                 Ok(list)
             }
@@ -933,7 +931,7 @@ impl Test {
         let from = a.parse().unwrap_or(0);
         let small = |r: Result<(), Fault>| r.map(|()| "done".to_string());
         let answer = match verb {
-            "list" => w.list(path).map_ok(|l| l.iter().map(|e| format!("{}:{:?}:{}{}", e.name, e.kind, e.size, if e.picture.is_some() { ":picture" } else { "" })).collect::<Vec<_>>().join(" | ")),
+            "list" => w.list(path).map_ok(|l| l.iter().map(|e| format!("{}:{:?}:{}", e.name, e.kind, e.size)).collect::<Vec<_>>().join(" | ")),
             // Without the time that a long line in the log takes.
             "count" => w.list(path).map_ok(|l| l.len().to_string()),
             "entry" => w.entry(path).map_ok(|e| format!("{e:?}")),

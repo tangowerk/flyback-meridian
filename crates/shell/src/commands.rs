@@ -682,7 +682,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
                 return Ok(say("Nothing is open. run starts a game or an app."));
             }
             Ok(Fixed::of(open.into_iter().map(|o| {
-                let entry = Entry { name: path::name(&o.folder).into(), kind: Kind::Folder, size: 0, time: 0, picture: o.picture };
+                let entry = Entry { name: path::name(&o.folder).into(), kind: Kind::Folder, size: 0, time: 0 };
                 let note = format!("{}{}", o.what, if o.front { ", in front" } else if o.whole { "" } else { ", on the card" });
                 Thing::Entry(Found { note: Some(note), ..Found::new(o.folder, entry) })
             })))
@@ -1932,7 +1932,7 @@ pub async fn named(ctx: &Ctx, names: &Names) -> Vec<Entry> {
             ctx.now(move |w| setting_name(w.settings(), &of).and_then(|n| w.setting(n))).await.map_or(Vec::new(), |s| s.words.iter().map(|w| (*w).into()).collect())
         }
     };
-    all.into_iter().map(|name| Entry { name, kind: Kind::Value, size: 0, time: 0, picture: None }).collect()
+    all.into_iter().map(|name| Entry { name, kind: Kind::Value, size: 0, time: 0 }).collect()
 }
 
 /// The card's own speed is 12 MB/s.

@@ -1907,7 +1907,7 @@ def systems(again, qmp_path, wait, port):
     ask("list|/saves", 'Ok("C64:Folder:0 | PROBE:Folder:0 | last.txt:File:')
     # The one before stays open.
     ask("list|/probe", 'Ok("card:Folder:0 | states:Folder:0 | video:Folder:0 | memory:File:2048")')
-    ask("list|/open", 'Ok("One:Folder:0:picture | Probe:Folder:0:picture")')
+    ask("list|/open", 'Ok("One:Folder:0 | Probe:Folder:0")')
     ask("list|/c64", 'Ok("cpu:Folder:0 | sound:Folder:0 | states:Folder:0 | video:Folder:0 | memory:File:65536")')
     ask("go on|", 'Ok("done")')
     ask("start|/games/probe/One.prb", 'Ok("done")')

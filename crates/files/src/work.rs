@@ -54,7 +54,7 @@ const MOST: usize = 2048;
 
 fn found(item: Item, zone: Zone) -> Found {
     let folder = item.is_folder();
-    let entry = Entry { name: item.name, kind: if folder { Kind::Folder } else { Kind::File }, size: if folder { 0 } else { item.size as u64 }, time: zone.utc(item.time), picture: None };
+    let entry = Entry { name: item.name, kind: if folder { Kind::Folder } else { Kind::File }, size: if folder { 0 } else { item.size as u64 }, time: zone.utc(item.time) };
     Found { entry, cluster: item.cluster, stamp: item.time }
 }
 
@@ -93,7 +93,7 @@ impl<D: Device> Core<D> {
             Request::Settle => Done::Nothing,
             Request::List(path) => Done::List(self.list(shape, &path).await?),
             Request::Find(path) => match name::split(&path) {
-                None => Done::Found(Found { entry: Entry { name: "/".to_string(), kind: Kind::Folder, size: 0, time: 0, picture: None }, cluster: 0, stamp: 0 }),
+                None => Done::Found(Found { entry: Entry { name: "/".to_string(), kind: Kind::Folder, size: 0, time: 0 }, cluster: 0, stamp: 0 }),
                 Some(_) => Done::Found(found(self.item(shape, &path).await?.1, self.zone.get())),
             },
             Request::Read(path, from, len) => Done::Data(self.read(shape, &path, from, len).await?),

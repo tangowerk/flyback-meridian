@@ -83,7 +83,7 @@ impl<D: Device> Core<D> {
             Request::Settle => Done::Nothing,
             Request::List(path) => Done::List(self.ex_list(s, &path).await?),
             Request::Find(path) => match name::split(&path) {
-                None => Done::Found(Found { entry: Entry { name: "/".to_string(), kind: Kind::Folder, size: 0, time: 0, picture: None }, cluster: 0, stamp: 0 }),
+                None => Done::Found(Found { entry: Entry { name: "/".to_string(), kind: Kind::Folder, size: 0, time: 0 }, cluster: 0, stamp: 0 }),
                 Some(_) => Done::Found(self.ex_found(self.ex_item(s, &path).await?.1)),
             },
             Request::Read(path, from, len) => {
@@ -132,7 +132,7 @@ impl<D: Device> Core<D> {
         } else {
             self.ex.partial.borrow_mut().remove(&c.cluster);
         }
-        let entry = Entry { name: item.name, kind: if folder { Kind::Folder } else { Kind::File }, size: if folder { 0 } else { c.size }, time: item.time, picture: None };
+        let entry = Entry { name: item.name, kind: if folder { Kind::Folder } else { Kind::File }, size: if folder { 0 } else { c.size }, time: item.time };
         Found { entry, cluster: c.cluster & !STRAIGHT | if c.straight { STRAIGHT } else { 0 }, stamp: item.local }
     }
 

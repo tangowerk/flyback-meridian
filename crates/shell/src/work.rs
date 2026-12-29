@@ -28,7 +28,7 @@ pub enum Out {
     /// Goes on with the last line.
     More(Line),
     Lines(Vec<Line>),
-    Items { items: Vec<Item>, large: bool, targets: Vec<Target> },
+    Items { items: Vec<Item>, targets: Vec<Target> },
     Slider(String),
     /// The answer comes to `Port::answer`.
     Question { text: String, buttons: Vec<String> },
@@ -207,7 +207,7 @@ impl Ctx {
     /// `None`: there is nothing of this name.
     pub async fn look(&self, path: &str) -> Res<Option<Found>> {
         if path == "/" {
-            let entry = Entry { name: "/".into(), kind: Kind::Folder, size: 0, time: 0, picture: None };
+            let entry = Entry { name: "/".into(), kind: Kind::Folder, size: 0, time: 0 };
             return Ok(Some(Found::new(path.into(), entry)));
         }
         match self.with(path, |w, p| w.entry(p)).await {

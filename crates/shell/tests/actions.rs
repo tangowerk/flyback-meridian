@@ -26,7 +26,7 @@ fn find(d: &Desk, name: &str) -> Place {
     let mut all = blocks.flat_map(|(block, b)| b.parts.iter().enumerate().map(move |(part, p)| (block, part, p)));
     all.find_map(|(block, part, p)| {
         let choice = match p {
-            Part::Items { items, .. } => items.iter().position(|i| i.name == name)?,
+            Part::Items(items) => items.iter().position(|i| i.name == name)?,
             Part::Guest { title, .. } => (title == name).then_some(0)?,
             Part::Buttons(names) => names.iter().position(|n| n == name)?,
             Part::Slider { name: n, .. } => (n == name).then_some(0)?,

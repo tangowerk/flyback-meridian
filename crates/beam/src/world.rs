@@ -33,7 +33,6 @@ pub struct Entry {
     pub size: u64,
     /// Seconds since 1970, 0: unknown.
     pub time: u64,
-    pub picture: Option<Arc<Picture>>,
 }
 
 /// What a folder lies on, in bytes.

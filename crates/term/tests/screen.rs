@@ -1,6 +1,6 @@
 //! What a page needs: everything can be hit, and drawing only the lines that changed gives the same as drawing all.
 
-use luneo_beam_home::{ACTIONS, Actions, Block, Cell, Cells, Icon, Ink, Item, Letters, Page, Part, Picture, Place, Row, Span, Transcript, grid_columns};
+use luneo_beam_home::{ACTIONS, Actions, Block, Cell, Cells, Ink, Item, Letters, Page, Part, Picture, Place, Row, Span, Transcript, grid_columns};
 use luneo_beam_proto::Mode;
 use luneo_beam_term::{Faces, GROUND, Screen, sample};
 use std::{collections::HashSet, sync::{Arc, LazyLock}};
@@ -47,9 +47,7 @@ impl Dice {
         match self.roll(8) {
             0 | 1 => Part::Text(self.lines()),
             2 => {
-                let large = self.roll(2) == 0;
-                let items = (0..self.roll(9)).map(|_| Item { name: self.text(30), note: self.text(8), icon: [Icon::Folder, Icon::File, Icon::Game, Icon::Machine, Icon::Value][self.roll(5)], picture: self.picture() });
-                Part::Items { items: items.collect(), large }
+                Part::Items((0..self.roll(9)).map(|_| Item { name: self.text(30), note: self.text(8), is_folder: self.roll(3) == 0 }).collect())
             }
             3 => Part::Slider { name: self.text(20), value: self.roll(200) as i32 - 50, min: 0, max: self.roll(120) as i32 },
             4 => Part::Buttons((0..self.roll(5)).map(|_| self.text(12)).collect()),
@@ -200,33 +198,6 @@ fn every_choice_can_be_hit() {
     }
 }
 
-#[test]
-fn buttons_are_below_their_thing() {
-    let mut dice = Dice(5);
-    let mut version = 0;
-    for name in MODES {
-        let mode = Mode::from_name(name).unwrap();
-        let mut screen = Screen::new(mode, false, faces());
-        screen.smooth = false;
-        let all = |screen: &Screen, place: Place| (0..mode.height() as i32).flat_map(|y| (0..mode.width() as i32).step_by(3).map(move |x| (x, y))).filter(|&(x, y)| screen.hit(x, y).is_some_and(|h| h.place == place)).map(|p| p.1).collect::<Vec<_>>();
-        for page in ["files", "guest", "states"].map(sample::transcript).into_iter().chain((0..5).map(|_| Transcript { blocks: vec![dice.block(), dice.block()], ..Transcript::default() })) {
-            for of in places(&page).into_iter().step_by(3) {
-                if matches!(page.blocks[of.block].parts[of.part], Part::Cells(_) | Part::Page(_)) {
-                    continue;
-                }
-                for choice in 0..2 {
-                    let focus = Place { block: of.block, part: ACTIONS, choice };
-                    let t = Transcript { version: { version += 1; version }, actions: Some(Actions { of, names: vec!["Open".into(), "End".into()] }), focus: Some(focus), ..page.clone() };
-                    screen.show(&t, None, 0);
-                    let (thing, button) = (all(&screen, of), all(&screen, focus));
-                    assert!(!button.is_empty() && thing.last() < button.first(), "{name}: {of:?}");
-                    assert!(button[0] - thing.last().unwrap_or(&button[0]) < 3 * screen.geometry().pitch as i32, "{name}: {of:?}");
-                }
-            }
-        }
-    }
-}
-
 /// A text made for a larger terminal: the part with the cursor is in sight, and a click finds its letters.
 #[test]
 fn a_text_has_the_whole_screen() {
@@ -301,11 +272,11 @@ fn grids_are_as_the_shell_thinks() {
     for name in &MODES[..7] {
         let mode = Mode::from_name(name).unwrap();
         for large in [false, true] {
-            for tiles in [false, true] {
-                let items: Vec<Item> = (0..7).map(|i| Item { name: format!("game {i}"), note: String::new(), icon: Icon::Game, picture: None }).collect();
+            for note in ["", "12k"] {
+                let items: Vec<Item> = (0..7).map(|i| Item { name: format!("game {i}"), note: note.into(), is_folder: false }).collect();
                 let mut screen = Screen::new(mode, large, faces());
-                let columns = grid_columns(&items, tiles, screen.geometry().columns);
-                let t = Transcript { blocks: vec![Block { parts: vec![Part::Items { items, large: tiles }], ..Block::default() }], ..Transcript::default() };
+                let columns = grid_columns(&items, screen.geometry().columns);
+                let t = Transcript { blocks: vec![Block { parts: vec![Part::Items(items)], ..Block::default() }], ..Transcript::default() };
                 screen.show(&t, None, 0);
                 let middle = |choice: usize| {
                     let all: Vec<(i32, i32)> = (0..mode.height() as i32).flat_map(|y| (0..mode.width() as i32).map(move |x| (x, y))).filter(|&(x, y)| screen.hit(x, y).is_some_and(|h| h.place.choice == choice)).collect();
@@ -360,15 +331,16 @@ fn scrolling_ends() {
 fn absurd_input() {
     let long = "x".repeat(30_000);
     let bad = |width, height, n| Some(Arc::new(Picture { width, height, pixels: vec![1; n] }));
-    let item = |name: &str, picture| Item { name: name.into(), note: long.clone(), icon: Icon::File, picture };
+    let item = |name: &str| Item { name: name.into(), note: long.clone(), is_folder: false };
     let mut t = Transcript { folder: long.clone(), typing: long.clone(), cursor: usize::MAX, hint: long.clone(), focus: Some(Place { block: 9, part: 9, choice: 9 }), back: usize::MAX, ..Transcript::default() };
     t.blocks = vec![
         Block { folder: long.clone(), typed: Some(long.clone()), parts: vec![], busy: true },
         Block { parts: vec![
-            Part::Text(vec![]), Part::Text(vec![vec![]; 5000]), Part::Text(vec![vec![Span { ink: Ink::Dim, text: "\n\t\u{7}\u{1F600}".repeat(99) }]]), Part::Items { items: vec![], large: true }, Part::Items { items: vec![], large: false },
-            Part::Items { items: vec![item(&long, None), item("", bad(0, 0, 0)), item("", bad(9, 9, 3)), item("", bad(usize::MAX, usize::MAX, 1)), item("", bad(5000, 1, 5000)), item("", bad(1, 5000, 5000))], large: true },
-            Part::Items { items: vec![item(&long, None)], large: false }, Part::Buttons(vec![]), Part::Buttons(vec![long.clone(), String::new()]), Part::Slider { name: long.clone(), value: i32::MAX, min: i32::MIN, max: i32::MAX },
+            Part::Text(vec![]), Part::Text(vec![vec![]; 5000]), Part::Text(vec![vec![Span { ink: Ink::Dim, text: "\n\t\u{7}\u{1F600}".repeat(99) }]]), Part::Items(vec![]),
+            Part::Items(vec![item(&long), item("")]), Part::Buttons(vec![]), Part::Buttons(vec![long.clone(), String::new()]), Part::Slider { name: long.clone(), value: i32::MAX, min: i32::MIN, max: i32::MAX },
             Part::Slider { name: String::new(), value: 5, min: 9, max: -9 }, Part::Guest { title: long.clone(), still: bad(7, 0, 0), lines: vec![vec![]; 3000] },
+            Part::Guest { title: String::new(), still: bad(9, 9, 3), lines: vec![] }, Part::Guest { title: String::new(), still: bad(usize::MAX, usize::MAX, 1), lines: vec![] }, Part::Guest { title: String::new(), still: bad(5000, 1, 5000), lines: vec![] },
+            Part::Guest { title: String::new(), still: bad(1, 5000, 5000), lines: vec![] },
             Part::Page(Page { rows: vec![Row { number: usize::MAX, line: vec![Span { ink: Ink::Dim, text: long.clone() }], marked: 5..usize::MAX, cut: (true, true) }; 99], numbers: usize::MAX, status: vec![vec![]; 99], cursor: Some((50, usize::MAX)), open: true, whole: false }),
             Part::Page(Page { rows: vec![Row { number: usize::MAX, line: vec![Span { ink: Ink::Dim, text: long.clone() }], marked: 5..usize::MAX, cut: (true, true) }; 99], numbers: usize::MAX, status: vec![vec![]; 99], cursor: Some((usize::MAX, usize::MAX)), open: true, whole: true }),
             Part::Page(Page { rows: vec![], status: vec![vec![Span { ink: Ink::Dim, text: long.clone() }]; 99], cursor: Some((3, usize::MAX)), open: true, whole: true, ..Page::default() }),

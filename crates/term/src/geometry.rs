@@ -13,7 +13,7 @@ pub struct Geometry {
     pub rows: usize,
     /// Pixels from letter to letter.
     pub cell: usize,
-    /// Lines per dot of a letter or an icon. Two or more in interlaced pictures.
+    /// Lines per dot of a letter. Two or more in interlaced pictures.
     pub dot: usize,
     /// Lines from text to text.
     pub pitch: usize,
@@ -68,8 +68,8 @@ impl Geometry {
         self.height - 2 * self.top
     }
 
-    /// Pixels per dot of an icon.
-    pub fn icon(&self) -> usize {
+    /// Pixels of a line from top to bottom that looks as thick as a dot is high.
+    pub fn side(&self) -> usize {
         (self.cell / 4).max(1)
     }
 }

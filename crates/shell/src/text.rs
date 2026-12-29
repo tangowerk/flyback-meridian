@@ -1,7 +1,7 @@
 //! Pieces of lines, sizes and times as a person reads them.
 
 use alloc::{format, string::String, vec, vec::Vec};
-use luneo_beam_home::{Ink, Line, Span, Zone, day};
+use luneo_beam_home::{Ink, Line, Span, day};
 
 pub fn span(ink: Ink, text: impl Into<String>) -> Span {
     Span { ink, text: text.into() }
@@ -72,21 +72,6 @@ pub fn count(n: usize, thing: &str) -> String {
 const MINUTE: u64 = 60;
 const HOUR: u64 = 60 * MINUTE;
 const DAY: u64 = 24 * HOUR;
-
-/// How long ago, or the day it was there.
-pub fn age(now: u64, then: u64, zone: Zone) -> String {
-    if then == 0 {
-        return String::new();
-    }
-    // A clock that isn't set yet, or was wrong once.
-    match now.checked_sub(then) {
-        Some(..MINUTE) => "just now".into(),
-        Some(a @ ..HOUR) => format!("{} min ago", a / MINUTE),
-        Some(a @ ..DAY) => format!("{} h ago", a / HOUR),
-        Some(a) if a < 14 * DAY => format!("{} ago", count((a / DAY) as usize, "day")),
-        _ => date(zone.local(then)),
-    }
-}
 
 /// 2026-12-28
 pub fn date(time: u64) -> String {
@@ -164,8 +149,6 @@ mod tests {
         assert_eq!([0, 999, 1000, 174_848, 1 << 21, 30 << 30].map(size), ["0", "999", "0.9k", "170k", "2.0M", "30G"]);
         assert_eq!((number("$0400"), number("0x10"), number("12"), number("x"), number("+1"), number("$")), (Some(1024), Some(16), Some(12), None, None, None));
         assert_eq!((date(1_798_416_000), clock(1_798_416_000 + 3_720)), ("2026-12-28".into(), "01:02".into()));
-        assert_eq!(age(10_000, 9_990, Zone::Utc), "just now");
-        assert_eq!((age(100_000, 10_000, Zone::Utc), age(5, 86_400, Zone::Utc), age(5, 0, Zone::Utc)), ("1 day ago".into(), "1970-01-02".into(), "".into()));
     }
 
     #[test]

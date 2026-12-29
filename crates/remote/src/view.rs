@@ -179,20 +179,12 @@ fn block(b: &Block, focus: Option<(usize, usize)>, row: Option<((usize, usize), 
         let chosen = row.map(|r| r.0).or(focus).filter(|f| f.0 == i).map(|f| f.1);
         match part {
             Part::Text(lines) => lines.iter().for_each(|line| wrap(letters(line), columns, &mut l.rows)),
-            Part::Items { items, large } => {
-                let across = grid_columns(items, *large, grid);
-                let width = if *large { grid / across } else { item_width(items, grid) };
+            Part::Items(items) => {
+                let (across, width) = (grid_columns(items, grid), item_width(items, grid));
                 for (n, some) in items.chunks(across).enumerate() {
                     let at = chosen.and_then(|c| c.checked_sub(n * across)).filter(|c| *c < some.len());
-                    // As the grid of the screen has them, but the note of an icon stands below its name.
-                    let name = |i: &luneo_beam_home::Item| match large {
-                        true => cells(&i.name, PLAIN).collect(),
-                        false => cells(&i.name, PLAIN).chain(cells(" ", DIM)).chain(cells(&i.note, DIM)).collect::<Row>(),
-                    };
+                    let name = |i: &luneo_beam_home::Item| cells(&i.name, PLAIN).chain(cells(" ", DIM)).chain(cells(&i.note, DIM)).collect();
                     l.things(some.iter().map(|i| fit(name(i), width - 1)), at, 1);
-                    if *large && some.iter().any(|i| !i.note.is_empty()) {
-                        l.things(some.iter().map(|i| fit(cells(&i.note, DIM).collect(), width - 1)), None, 1);
-                    }
                     if let (Some(_), Some((_, names, choice))) = (at, row) {
                         l.buttons(names, Some(choice));
                     }
@@ -352,7 +344,7 @@ impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use luneo_beam_home::{Icon, Item, Span};
+    use luneo_beam_home::{Item, Span};
 
     fn text(t: &Transcript, size: (usize, usize)) -> Vec<String> {
         let (rows, _) = lay_out(t, size.0, size.1, size.0);
@@ -365,9 +357,9 @@ mod tests {
     }
 
     fn sample() -> Transcript {
-        let item = |n: &str| Item { name: n.into(), note: "2 KB".into(), icon: Icon::File, picture: None };
+        let item = |n: &str| Item { name: n.into(), note: "2 KB".into(), is_folder: false };
         let blocks = vec![
-            Block { folder: "/".into(), typed: Some("ls".into()), parts: vec![Part::Items { items: vec![item("a"), item("bb"), item("c")], large: false }], busy: false },
+            Block { folder: "/".into(), typed: Some("ls".into()), parts: vec![Part::Items(vec![item("a"), item("bb"), item("c")])], busy: false },
             Block { folder: "/".into(), typed: Some("volume".into()), parts: vec![Part::Slider { name: "volume".into(), value: 50, min: 0, max: 100 }], busy: false },
             Block { folder: "/".into(), typed: Some("cat a".into()), parts: vec![Part::Text((0..30).map(|i| line(&format!("line {i}"))).collect())], busy: true },
         ];

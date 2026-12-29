@@ -12,7 +12,7 @@ mod cells;
 pub mod font;
 mod frame;
 mod geometry;
-mod icons;
+mod pointer;
 mod layout;
 pub mod sample;
 mod screen;

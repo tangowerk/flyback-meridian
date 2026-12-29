@@ -226,8 +226,7 @@ impl Fake {
     }
 
     fn to_entry(node: &Node) -> Entry {
-        let picture = (node.kind == Kind::State).then(|| picture(1));
-        Entry { name: node.name.clone(), kind: node.kind, size: node.data.len() as u64, time: node.time, picture }
+        Entry { name: node.name.clone(), kind: node.kind, size: node.data.len() as u64, time: node.time }
     }
 
     fn inside(&self, path: &str) -> Vec<&Node> {
@@ -688,7 +687,7 @@ impl Desk {
             return Some(format!("<{}>", t.actions.as_ref().unwrap().names[f.choice]));
         }
         Some(match &t.blocks[f.block].parts[f.part] {
-            Part::Items { items, .. } => items[f.choice].name.clone(),
+            Part::Items(items) => items[f.choice].name.clone(),
             Part::Buttons(names) => names[f.choice].clone(),
             Part::Slider { name, value, .. } => format!("{name} {value}"),
             Part::Guest { title, .. } => title.clone(),
@@ -709,11 +708,10 @@ pub fn parts(parts: &[Part], columns: usize) -> String {
     for part in parts {
         match part {
             Part::Text(lines) => all.extend(lines.iter().map(flat)),
-            Part::Items { items, large } => {
-                for row in items.chunks(grid_columns(items, *large, columns)) {
+            Part::Items(items) => {
+                for row in items.chunks(grid_columns(items, columns)) {
                     let names = row.iter().map(|i| if i.note.is_empty() { i.name.clone() } else { format!("{} ({})", i.name, i.note) });
-                    let names = names.collect::<Vec<_>>().join(", ");
-                    all.push(if *large { format!("[{names}]") } else { names });
+                    all.push(names.collect::<Vec<_>>().join(", "));
                 }
             }
             Part::Slider { name, value, min, max } => all.push(format!("{name} {min}--{value}--{max}")),
@@ -725,7 +723,7 @@ pub fn parts(parts: &[Part], columns: usize) -> String {
             Part::Buttons(names) => all.push(format!("<{}>", names.join("> <"))),
             Part::Guest { title, still, lines } => {
                 let words = lines.iter().map(flat).collect::<Vec<_>>().join(" / ");
-                all.push(format!("({title}{}: {words})", if still.is_some() { ", still" } else { "" }));
+                all.push(format!("({title}{}{}{words})", if still.is_some() { ", still" } else { "" }, if words.is_empty() { "" } else { ": " }));
             }
         }
     }
