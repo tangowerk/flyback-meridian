@@ -259,7 +259,7 @@ impl Scene {
             if muted {
                 self.text(Size::Small, end + 12, y + 1, 48, "MUTE", DIM);
             } else if above > 0 {
-                self.text(Size::Small, end + 12, y + 1, x + width - end - 12, song.name(player.tune.sounds(i as usize)), ink);
+                self.text(Size::Small, end + 12, y + 1, x + width - end - 12, song.name(player.tune.sounds(i as usize)).trim_start(), ink);
             }
             let left = if above > 0 { 10 } else { 40 };
             let columns = self.columns.len();
@@ -317,10 +317,11 @@ impl Scene {
             // How loud each is, behind the notes.
             let (colour, lamp) = (COLOURS[i as usize % 8], player.desk.lamps[i as usize] as i32);
             let high = (MIDDLE - TOP - 6) * lamp / 127;
-            self.add(What::Glass(70), left + i * room - 4, MIDDLE - 5 - high, (letters * size.width() + 8, high), colour);
+            self.add(What::Glass(70), left + i * room - 4, MIDDLE - 5 - high, ((letters * size.width() + 8).min(room - 2), high), colour);
         }
         self.add(What::Glass(110), LEFT - 8, MIDDLE - 6, (RIGHT - LEFT + 16, 12), mix(0x50_3090, 0xA0_60E0, self.glow, 255));
-        let on = (player.tune.part() * PITCH as f32) as i32;
+        // Half of its way it comes to the middle.
+        let on = (player.tune.part() * PITCH as f32) as i32 - PITCH / 2;
         for r in row as i32 - 8..=row as i32 + 8 {
             let y = MIDDLE - 4 + (r - row as i32) * PITCH - on;
             if !(0..rows).contains(&r) || y >= BOTTOM || y + 8 <= TOP {
