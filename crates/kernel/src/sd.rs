@@ -300,6 +300,11 @@ pub fn stop() {
     let _ = finish();
 }
 
+/// Somebody has to wait. If the CPU copies, asking again is what makes it go on.
+fn waits() {
+    WAITS.fetch_or(flight().is_some_and(|f| f.by_itself), Relaxed);
+}
+
 /// Whether somebody had to wait for the card since this was asked: then it is no use to ask again in the same turn.
 pub fn take_waits() -> bool {
     WAITS.swap(false, Relaxed)
@@ -774,7 +779,7 @@ impl Device for Card {
             if flight().is_none() {
                 self.bring(at.0 + missing as u32, blocks.len() - missing, LONG)?;
             }
-            WAITS.store(true, Relaxed);
+            waits();
             return Ok(false);
         }
         // Copying the last one may begin to read what follows, in the place of one that is done.
@@ -798,7 +803,7 @@ impl Device for Card {
     fn is_free(&self) -> bool {
         // A fault of what is read ahead is found again by whoever wants it.
         if flight().is_some_and(|f| f.area != OUT) && matches!(go_on(), Ok(false)) {
-            WAITS.store(true, Relaxed);
+            waits();
             return false;
         }
         true
@@ -812,7 +817,9 @@ impl Device for Card {
             return Ok(true);
         }
         let done = go_on()?;
-        WAITS.fetch_or(!done, Relaxed);
+        if !done {
+            waits();
+        }
         Ok(done)
     }
 }
