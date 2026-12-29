@@ -42,7 +42,7 @@ fn anything(seed: u64) {
         "f() { local a=$1; echo $a; f $a; }; f 1", "run gal; echo back", "if [ -e ~/x ]; then rm ~/x; fi", "cd /games && ls || pwd", "{ ls; foo; } > ~/all 2>&1", "volume=$((volume + 1))",
         "edit ~/notes.txt", "edit ~/new.sh", "edit /games/list.txt", "edit /c64/disk/scores.seq", "edit /games", "edit ~/new.sh; echo left",
         "vi ~/notes.txt", "vi ~/new.sh", "vi /games/list.txt", "vi ~/vi.txt; echo left", "dw", "3ddp", "ci(x", ":%s/a/b/g", ":w ~/copy", "/a", "vjd", "u.",
-        "cat <<E", "E", "cat <<E | tr a-z A-Z", "eval 'echo $x'", "( trap 'echo bye' EXIT; sleep 1 )", "find / | tee ~/all | head 3", "du /", "history", "find ~ -name '*.txt' | cut -c 1-3 | uniq",
+        "cat <<E", "E", "cat <<E | tr a-z A-Z", "eval 'echo $x'", "( trap 'echo bye' EXIT; sleep 1 )", "find / | tee ~/all | head 3", "du /", "history", "ping 192.0.2.1", "nc -l 80", "dig a.example mx", "echo a | nc -u 192.0.2.1 7", "find ~ -name '*.txt' | cut -c 1-3 | uniq",
     ];
     const BUTTONS: [Button; 8] = [Button::Up, Button::Down, Button::Left, Button::Right, Button::Ok, Button::Back, Button::PageUp, Button::PageDown];
     let mut random = seed;

@@ -1065,6 +1065,28 @@ def net(qmp_path, wait, port):
         ask("ping|4|10.0.2.2", 'Ok("at ')
         ask("news|4", 'Ok("Echo { from: 10.0.2.2, number: 7, bytes: 56, ttl: ')
     ask("listen|22", 'Err(Other("the port is taken"))')
+    # The commands of the shell; what they say comes here through `nc`.
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
+    time.sleep(0.5)
+
+    def says(line):
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            server.settimeout(20)
+            press(*typed(f"{line} | nc 10.0.2.2 {server.getsockname()[1]}"), ENTER)
+            there, _ = server.accept()
+            with there:
+                there.settimeout(20)
+                said = b""
+                while some := there.recv(4096):
+                    said += some
+                return said.decode()
+
+    said = says("ping -c 2 -i 0.2 10.0.2.2")
+    assert "2: 56 bytes from 10.0.2.2, ttl " in said and "2 sent, 2 came back, 0 % lost" in said, said
+    said = says("seq 9000")
+    assert said == "".join(f"{i}\n" for i in range(1, 9001)), (len(said), said[-40:])
 
 
 def test_net():
