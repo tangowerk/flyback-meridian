@@ -525,7 +525,7 @@ def menu(qmp_path, wait, port):
     at = seen(lambda at: at(62, 124) == amber)
     assert at(62, 92) != amber and at(62, 124) == amber
     # A click on Sound, and the right button back: then the mark is there.
-    click_at(press, 200, 252)
+    clicker(wait, port)(200, 252)
     press("~0,0,2", "~0,0")
     at = seen(lambda at: at(62, 252) == amber)
     assert at(62, 124) != amber and at(62, 252) == amber, "the menu doesn't hear the mouse"
@@ -3278,16 +3278,22 @@ def typed(text):
     return result
 
 
-def click_at(press, x, y, button=1):
-    """From the upper left corner, in steps as a mouse sends them, and then on, all in one turn."""
-    way = [f"{min(100, max(0, x - i))},{min(100, max(0, y - i))}" for i in range(0, max(x, y), 100)]
-    press("~" + ";".join(["-120,-120"] * 7 + way + [f"0,0,{button}", "0,0", "90,70"]), "@0.5")
+def clicker(wait, port):
+    """A click at a place, and the pointer goes on, all in one turn of the main loop. Before it the pointer goes into the upper left corner, in a
+    turn of its own: the ways of one turn are added up, and a sum knows nothing of the edges."""
+    press, (_, ask) = functools.partial(keys.press, "127.0.0.1", port=port), asker(wait, port)
+
+    def click(x, y, button=1):
+        press("~" + ";".join(["-120,-120"] * 7))
+        ask("guest|", "Ok(")
+        way = [f"{min(100, max(0, x - i))},{min(100, max(0, y - i))}" for i in range(0, max(x, y), 100)]
+        press("~" + ";".join(way + [f"0,0,{button}", "0,0", "90,70"]), "@0.5")
+
+    return click
 
 
-def with_the_mouse(press, look, frozen, plays):
+def with_the_mouse(press, click, look, frozen, plays):
     """A frozen game goes on by a click on its card, and by the row of actions below it; a click puts the cursor into the line. In the end the game runs."""
-    click = functools.partial(click_at, press)
-
     press(*typed("clear"), ENTER, "@0.5", *typed("open"), ENTER, "@1.5", *typed("echo 13 > /home/klick.txt"))
     # On the 3.
     click(106, 206)
@@ -3420,7 +3426,7 @@ def shell(again, qmp_path, wait, port):
         assert wait("mode 480p60", 2), "not frozen again"
         time.sleep(1)
 
-    with_the_mouse(press, look, frozen, lambda: until("goes on", lambda at: at == (168, 145)))
+    with_the_mouse(press, clicker(wait, port), look, frozen, lambda: until("goes on", lambda at: at == (168, 145)))
     screenshot(qmp_path, "qemu-shell")
     ground = (ROOT / "target/qemu-shell.ppm").read_bytes().split(b"\n", 3)[3][(60 * 384 + 60) * 3:][:3]
     assert ground[1] > ground[0] and ground[1] > ground[2], f"the background isn't green: {ground.hex()}"
