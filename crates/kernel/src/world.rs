@@ -589,7 +589,7 @@ impl World for Turn<'_> {
         match self.place(path) {
             Place::Guest(whose, path) if whose.id.is_some() => self.inside(whose, with(path, |i, path| i.room(path))).map_ok(|(free, all)| Room { free, all, about: false }),
             Place::Usb => Poll::Ready(Err(Fault::IsAFolder)),
-            Place::Card => self.shelf.at(self.user, path, |t, _| t.room()),
+            Place::Card if sticks::split(path).is_some() => self.shelf.at(self.user, path, |t, _| t.room()),
             _ => self.shelf.free(self.user),
         }
     }
