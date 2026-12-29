@@ -5,6 +5,7 @@
 use crate::{audio::Audio, card::{Shelf, User}, date, grow, nas::{self, At, NET}, play::Play, println, sticks::{self, USB}, time};
 use alloc::{format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::task::{Poll, ready};
+use luneo_beam_app as app;
 use luneo_beam_emu::{System, answer::Answer as Answered, ask::Look};
 use luneo_beam_gpu::Effect;
 use luneo_beam_home::{Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Growth, Guest, Kind, Media, Mount, Mounted, Net, Open, Picture, Room, Setting, Volume, Where, World, Zone};
@@ -168,6 +169,20 @@ fn folder(name: &str) -> Entry {
     Entry { name: name.to_string(), kind: Kind::Folder, size: 0, time: 0, picture: None }
 }
 
+/// What starts the app in this file, or why nothing does.
+fn app_of_file(path: &str) -> Result<String, String> {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let Some(inside) = luneo_beam_emu::app_of(path).filter(|n| !n.contains('/')) else {
+        return Err(format!("the file of an app has to be in /{APPS}"));
+    };
+    let folder = inside.rsplit_once('.').map_or(inside, |(folder, _)| folder);
+    match System::ALL.iter().find(|s| s.folder().eq_ignore_ascii_case(folder)) {
+        Some(s) if s.about().alone => Ok(format!("/{APPS}/{folder}")),
+        Some(_) => Err("this one starts with a file of its own".to_string()),
+        None => Err(format!("this Beam doesn't know the app {name}")),
+    }
+}
+
 /// Folders first, then by name, like the card's.
 fn insert(list: &mut Vec<Entry>, entry: Entry) {
     let key = |e: &Entry| (e.kind != Kind::Folder, e.name.to_lowercase());
@@ -262,7 +277,8 @@ impl Turn<'_> {
             return if name.is_empty() { Place::Net } else { Place::Card };
         }
         if first.eq_ignore_ascii_case(APPS) && apps().next().is_some() {
-            return if rest.is_empty() { Place::Apps } else { System::alone(rest).map_or(Place::Nowhere, Place::App) };
+            // All others are files on the card.
+            return if rest.is_empty() { Place::Apps } else { System::alone(rest).map_or(Place::Card, Place::App) };
         }
         let (whose, rest) = if first.eq_ignore_ascii_case(OPEN) {
             if rest.is_empty() {
@@ -471,7 +487,9 @@ impl World for Turn<'_> {
             }
             Place::Nowhere => Err(Fault::NotFound),
             Place::Apps => {
-                let mut list = Vec::new();
+                // The folder comes with the first file.
+                let files = ready!(self.shelf.at(self.user, path, |t, p| t.list(p))).unwrap_or_default();
+                let mut list = files.into_iter().map(|f| f.entry).collect();
                 apps().for_each(|a| insert(&mut list, a));
                 Ok(list)
             }
@@ -545,7 +563,15 @@ impl World for Turn<'_> {
 
     fn write(&mut self, path: &str, from: u64, data: &[u8]) -> Answer<()> {
         match self.place(path) {
-            Place::Card => self.change(path, |t, p| t.write(p, from, data)),
+            Place::Card => match ready!(self.change(path, |t, p| t.write(p, from, data))) {
+                // It is always in the list, so nobody would think of making it.
+                Err(Fault::NotFound) if luneo_beam_emu::app_of(path).is_some_and(|name| !name.contains('/')) => {
+                    ready!(self.change(APPS, |t, p| t.make_folder(p)))?;
+                    // And once more, in the next turn.
+                    Poll::Pending
+                }
+                done => Poll::Ready(done),
+            },
             Place::Nowhere => Poll::Ready(Err(Fault::NotFound)),
             Place::Guest(_, "") | Place::States(_) | Place::Open | Place::Apps | Place::Usb | Place::Net => Poll::Ready(Err(Fault::IsAFolder)),
             Place::Guest(whose, path) => {
@@ -827,6 +853,11 @@ impl World for Turn<'_> {
         match self.place(path) {
             Place::Card => {
                 let entry = with_kind(ready!(self.shelf.at(self.user, path, |t, p| t.find(p)))?.entry);
+                if entry.kind == Kind::File && luneo_beam_emu::has_ending(&entry.name, app::ENDING) {
+                    self.play.start_file(&app_of_file(path).map_err(Fault::Other)?, None);
+                    self.beam.starting = Some(Starting { user: self.user, what: path.to_string(), asked: time::micros() });
+                    return Poll::Pending;
+                }
                 match entry.kind {
                     Kind::Game => self.play.start_file(path, None),
                     Kind::Folder => return Poll::Ready(Err(Fault::IsAFolder)),
@@ -1072,6 +1103,10 @@ impl Test {
             }
             // Commands and blocks for reading, commands and blocks for writing, since the start.
             "counts" => Poll::Ready(Ok(format!("{:?}", crate::sd::COUNTS.each_ref().map(|n| n.load(core::sync::atomic::Ordering::Relaxed))))),
+            "one gigabyte" => {
+                crate::post::shrink();
+                Poll::Ready(Ok("done".to_string()))
+            }
             // The longest turns, and how often the sound had nothing to play: that of the system, and that of the game.
             "turns" => {
                 let [all, net, game, shell] = PARTS.each_ref().map(|n| n.swap(0, core::sync::atomic::Ordering::Relaxed));

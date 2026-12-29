@@ -230,6 +230,10 @@ finds what is in these two and in `apps` from any folder, and Tab finishes the n
 An app that wants to use the network asks once at the TV set, and the answer is kept; *Network for apps* at the end of the list or `allow` in the shell changes it.
 The app never gets a connection of its own: Beam makes it, only to addresses outside of the home network, and only while the app is the one that is on.
 
+An app can also come as a file of its own: `scp ringlet.app ADDRESS:/apps/` brings a newer version, which counts from its next start on, instead of the one that is built in; its
+states and settings stay. `rm /apps/ringlet.app` goes back. A file that is damaged or made for another version of Beam says so and doesn't start, and whatever an app does, it
+only has its own memory. This needs a Pi with 2 GB or more; with 1 GB the ones that are built in run.
+
 They are open like games: Alt+Tab goes through all of them, and one that is left goes on where it was. There is one music player and one picture viewer: another song
 or picture takes the place of the one before, and begins at its beginning. The one that is on already just goes on.
 
