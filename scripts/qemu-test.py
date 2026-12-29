@@ -1546,6 +1546,17 @@ def harddisk(folder, step, qmp_path, wait, port):
         ask("start|/games/amiga/hard/Work.hdf", 'Ok("done")')
         until(20)
         leave()
+        # A disk as a drive hears it, larger than other files may be. The program on it writes to it.
+        ask("start|/games/amiga/Heard.scp", 'Ok("done")')
+        assert wait("14680064 bytes from the card", timeout=30) and wait("game in ", 2, timeout=20), "no disk of flux"
+        time.sleep(10)
+        leave()
+        ask("start|/games/amiga/Heard.scp", 'Ok("done")')
+        changed = wait.log().count("with changes on its disk")
+        assert wait("14680064 bytes from the card", 2, timeout=30) and wait(", goes on", 2, timeout=20), "it doesn't go on"
+        ask("reset|", 'Ok("done")')
+        assert wait("with changes on its disk", changed + 1, timeout=30), "what it wrote is lost"
+        leave()
         # Empty ones, by the shell.
         press(*typed("mkdisk /new.adf Games; mkdisk /new.hdf 1M"), "=28")
         end = time.monotonic() + 60
@@ -1568,6 +1579,7 @@ def test_harddisk():
         image("mcopy", tmp / "free.rom", "::roms/amiga/")
         image("mcopy", tmp / "user.adf", "::games/amiga/hard/User.adf")
         image("mcopy", tmp / "work.hdf", "::games/amiga/hard/Work.hdf")
+        image("mcopy", tmp / "heard.scp", "::games/amiga/Heard.scp")
         extra = ("-drive", f"if=sd,format=raw,file={HARD_CARD}")
         for step in range(4):
             log = run(f"harddisk {step}", "systems", "ready", functools.partial(harddisk, folder, step), extra)
