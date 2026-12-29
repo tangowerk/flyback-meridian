@@ -2668,6 +2668,87 @@ def test_crashes():
     check_card(CRASH_CARD)
 
 
+HOSTILE_CARD = ROOT / "target/test-hostile-card.img"
+# Those that don't crash but hurt (probe.rs), and what they do.
+HOSTILE = {
+    31: "a second for every answer", 32: "writes on all cores", 33: "reads on all cores", 34: "zeroes on all cores", 35: "locks on all cores", 36: "barriers on all cores",
+    37: "the largest answers", 38: "asks for names", 39: "asks for files", 40: "50 ms a picture", 41: "4.6 s a picture", 42: "other modes", 43: "other sizes", 44: "takes its whole room",
+    45: "hangs while it is saved", 46: "hangs when somebody looks", 47: "a long folder", 48: "options that change",
+}
+# Longest turn of the main loop, in ms. On a Pi it is a few; here a processor may be away for a while. What waits for a guest takes 1000.
+MOST_TURN = 300
+
+
+def turns(wait, ask):
+    """The longest turn of the main loop since the last call, in ms, and the whole answer."""
+    all_said = lambda: re.findall(r'WORLD turns\| = Ok\("(\d+) us(.*?)"\)', wait.log())
+    before = len(all_said())
+    ask("turns|", 'Ok("')
+    # The rest of the line may still be on its way.
+    end = time.monotonic() + 10
+    while len(all_said()) == before:
+        assert time.monotonic() < end, "half a line in the log"
+        time.sleep(0.02)
+    said = all_said()[before]
+    return int(said[0]) / 1000, f"{said[0]} us{said[1]}"
+
+
+def hostile(_, wait, port):
+    """However badly a game behaves, the main loop goes on, and so do keys, files and the shell."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    ask("start|/good.prb", 'Ok("done")')
+    for kind, what in HOSTILE.items():
+        ask(f"start|/hurt{kind}.prb", 'Ok("done")')
+        press("=40", "@0.2", "=40")
+        turns(wait, ask)
+        time.sleep(1.5)
+        playing, all_playing = turns(wait, ask)
+        ask("count|/probe", "Err(NoGuest)" if kind == 46 else 'Ok("')
+        ask("list|/", 'Ok("')
+        looking, all_looking = turns(wait, ask)
+        # What a person is told.
+        if kind == 40:
+            assert wait("hurt40 is too slow", 1, 20), "too slow, and nobody says so"
+        if kind == 41:
+            assert wait("hurt41 doesn't answer", 1, 20), "nobody says who is waited for"
+        # To the shell and back by the keys, and away while it works.
+        begin = time.monotonic()
+        press("=2b+e2")
+        ask("guest|", 'Ok("')
+        press("=2b+e2")
+        ask("freeze|", "")  # it may have been stopped
+        ask("read|/open/good/video/red", 'Ok("2 \\"32')
+        frozen, all_frozen = turns(wait, ask)
+        ask("start|/good.prb", 'Ok("done")')
+        ask("read|/probe/video/red", 'Ok("2 \\"32')
+        switched, all_switched = turns(wait, ask)
+        seconds = time.monotonic() - begin
+        print(f"HOSTILE {kind} {what}: playing {all_playing}; looking {all_looking}; frozen {all_frozen}; switched {all_switched}; {seconds:.1f} s for leaving", flush=True)
+        assert max(playing, looking, frozen, switched) < MOST_TURN, f"{kind} {what}: the main loop waited"
+        assert seconds < 30, f"{kind} {what}: {seconds:.1f} s until another game runs"
+        # Out of memory, so that every kind meets the same.
+        ask("opened|", 'Ok("')
+        for number in re.findall(rf"(\d+) \S*hurt{kind}\b", re.findall(r"WORLD opened\| = .*", wait.log())[-1]):
+            ask(f"shut|{number}", 'Ok("done")')
+
+
+def test_hostile():
+    make_card(HOSTILE_CARD)
+    with tempfile.TemporaryDirectory() as tmp:
+        for kind in (*HOSTILE, 0):
+            path = pathlib.Path(tmp, f"hurt{kind}.prb" if kind else "good.prb")
+            path.write_bytes(b"PRB1" + bytes([0x40 if kind else 0x20, 0x80, 0xc0, kind]))
+            subprocess.run(["mcopy", "-i", f"{HOSTILE_CARD}@@1048576", path, "::"], check=True)
+        (path := pathlib.Path(tmp, "large.prb")).write_bytes(bytes(300_000))
+        subprocess.run(["mcopy", "-i", f"{HOSTILE_CARD}@@1048576", path, "::"], check=True)
+    log = run("hostile", "systems", "ready", hostile, ("-drive", f"if=sd,format=raw,file={HOSTILE_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1 and "never came back" not in log, "not only the game"
+    assert "good is too slow" not in log, "a good game is called slow"
+    check_card(HOSTILE_CARD)
+
+
 OPEN_CARD = ROOT / "target/test-open-card.img"
 BEHIND = 8
 
@@ -3291,7 +3372,7 @@ KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,s
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "play", "states", "menu", "broken_card", "modes")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote")}
-NEEDS |= {name: {"systems"} for name in ("harddisk", "open", "crashes", "systems", "viewer", "ringlet", "player", "apps", "mcp")}
+NEEDS |= {name: {"systems"} for name in ("harddisk", "open", "crashes", "hostile", "systems", "viewer", "ringlet", "player", "apps", "mcp")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 NEEDS |= {name: {"sticks"} for name in ("sticks", "stick_disk")}
 wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]))
@@ -3355,7 +3436,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_sticks, test_net, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_viewer, test_ringlet, test_player, test_apps, test_game_modes, test_crashes, test_open, test_shell, test_ssh, test_mcp, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_sticks, test_net, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_viewer, test_ringlet, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_open, test_shell, test_ssh, test_mcp, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):
