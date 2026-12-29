@@ -25,8 +25,8 @@
 //!    all that is promised here, and says how long a picture takes.
 //!
 //! If it has disk drives, two things more, and they are heard: `DRIVE_SOUND` in the list of its options, and [`Machine::drives_did`], a line for each
-//! drive with its motor and the place of its head. Whoever knows when the head moved says that, too; a new kind of drive is a table of numbers
-//! in `drives/kinds.rs`. The rest is done here for all of them: sound, loudness, silence after a state was loaded.
+//! drive with its motor and the place of its head. Whoever knows when the head moved says that, too; a system takes one of the recorded
+//! kinds in `drives/kinds.rs`, and `drives/mod.rs` says how to add one. The rest is done here for all of them: sound, loudness, silence after a state was loaded.
 //!
 //! On the Pi a guest sees only its own memory, constants and what it is told: nothing here may have a `static` that changes.
 //!

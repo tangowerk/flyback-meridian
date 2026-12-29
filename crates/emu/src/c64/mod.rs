@@ -91,9 +91,9 @@ impl Head {
         let (place, coil) = (drive.bus.mech.half_track, drive.bus.via2.pb_out() & 3);
         if place != self.place {
             (0..place.abs_diff(self.place)).for_each(|_| self.moves.push((at, false)));
-        } else if place == 0 && coil == self.coil.wrapping_sub(1) & 3 {
-            // Driven on outwards at the stop: one coil after the other pulls it a little, and with every fourth it is thrown back against it.
-            self.moves.push((at, coil == 0));
+        } else if place == 0 && coil == 0 && self.coil == 1 {
+            // Driven on outwards at the stop: with every fourth coil it is thrown against it.
+            self.moves.push((at, true));
         }
         (self.place, self.coil) = (place, coil);
     }

@@ -46,12 +46,13 @@ fn seek(level: usize, kind: &'static kinds::Kind, every: u32, ways: &[(u16, u16)
     let mut times = Vec::new();
     let mut now = 1_200_000;
     for (from, to) in ways {
-        (0..from.abs_diff(*to)).for_each(|_| { times.push(now); now += every; });
+        (1..=from.abs_diff(*to)).for_each(|n| { times.push((now, if to > from { from + n } else { from - n })); now += every; });
         now += 400_000;
     }
     by_hand(level, now / 20_000 + 60, |i, doings| {
-        let doing = doings.drive(0, kind, i > 10 && i < now / 20_000, 0);
-        times.iter().filter(|t| **t / 20_000 == i).for_each(|t| doing.step(t % 20_000));
+        let head = times.iter().rfind(|(t, _)| *t / 20_000 <= i).map_or(ways[0].0, |(_, head)| *head);
+        let doing = doings.drive(0, kind, i > 10 && i < now / 20_000, head);
+        times.iter().filter(|(t, _)| *t / 20_000 == i).for_each(|(t, _)| doing.step(t % 20_000));
     })
 }
 
@@ -91,8 +92,8 @@ fn main() {
     fs::create_dir_all(dir).unwrap();
     for (level, word) in [(1, "soft"), (3, "loud")] {
         let put = |name: &str, sound: Sound| wav(&dir.join(format!("{name}-{word}.wav")), &sound);
-        put("amiga-seek", seek(level, &kinds::AMIGA, 3000, &[(0, 79), (79, 40), (40, 41), (41, 42), (42, 43), (43, 0)]));
-        put("1541-seek", seek(level, &kinds::C1541, 15_000, &[(0, 34), (34, 36), (36, 38), (38, 0)]));
+        put("amiga-seek", seek(level, &kinds::AMIGA, 4200, &[(0, 79), (79, 40), (40, 41), (41, 42), (42, 43), (43, 0)]));
+        put("1541-seek", seek(level, &kinds::C1541, 15_000, &[(0, 34), (34, 36), (36, 38), (38, 68), (68, 0)]));
         let [kickstart, c64, adf, d64] = files else { continue };
         let mut roms = Roms::default();
         for rom in c64.split(',').chain([&kickstart[..]]) {

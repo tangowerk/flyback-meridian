@@ -1,16 +1,34 @@
-//! What people hear of a machine's disk drives: motor, steps of the head, a disk that goes in. All of it is calculated, from tones, noise and
-//! things that ring when they are hit; there is no recording. One part for all systems: a machine only says what its drives did
-//! ([`crate::Machine::drives_did`]), and a kind of drive is a few numbers (`kinds.rs`).
+//! What people hear of a machine's disk drives: motor, steps of the head, a disk that goes in. All of it is recorded from real drives
+//! (`recorded.bin`, whose sources and licenses are in SOURCES.md). One part for all systems: a machine only says what its drives did
+//! ([`crate::Machine::drives_did`]) and which kind they are (`kinds.rs`).
+//!
+//! A step alone and a step in a fast seek don't sound the same, and a seek put together from single steps sounds like a machine gun. So whole seeks
+//! are recorded: every step plays the next piece of one, cut where the next step began, and the last one its end. Steps as fast as the recorded ones
+//! give the recording again.
 //!
 //! It is no part of the emulation: it only adds to the sound, no state knows of it, and after a state was loaded or a stretch without sound it begins
 //! anew with what the drives are doing then.
+//!
+//! # How to add a recording
+//!
+//! 1. Its license has to fit the GPL-3.0. Source, author and license go into SOURCES.md.
+//! 2. Cut it in `tools/drives/make.py`: seeks with their steps (or single steps), a ring of whole turns of the motor, and what there is of start, stop,
+//!    bump and disks. The tool writes recorded.bin and the places in it, recorded.rs. About 22 KB a second.
+//! 3. A `Kind` in kinds.rs names these pieces. What isn't there is [`kinds::Clip::NONE`].
+//!
+//! A new system takes one of the kinds there are, if the drive was alike.
 
 pub mod kinds;
+mod recorded;
 
-use alloc::vec::Vec;
+use alloc::{vec, vec::Vec};
 
 use crate::{DRIVES, Machine};
-use kinds::{Kind, Ring};
+use kinds::{Clip, Kind};
+
+static RECORDINGS: &[u8] = include_bytes!("recorded.bin");
+/// Samples a second in it.
+pub const RECORDED: u32 = 22_050;
 
 /// Of each value of the option `drive-sound`, in 256ths.
 const GAINS: [i32; 4] = [0, 420, 900, 2000];
@@ -18,12 +36,12 @@ const GAINS: [i32; 4] = [0, 420, 900, 2000];
 const MOST: usize = 64;
 /// All drives together stay below this at each of them. Up to half of it nothing is bent.
 const LOUDEST: [i32; 4] = [0, 12_000, 17_000, 23_000];
-/// States of the filters have so many bits below the point.
-const FINE: u32 = 10;
-/// The motor's speed and turns are looked at once in so many samples.
-const SLOW: usize = 16;
-/// What is left of a ring when it is over.
-const OVER: i32 = 1 << FINE >> 2;
+/// The speed of a motor and what comes next are looked at once in so many samples.
+const SLOW: usize = 64;
+/// Samples in which one piece of a recording gives way to another.
+const FADE: u32 = 24;
+/// Of the speed of a motor.
+const FULL: i32 = 1 << 24;
 /// Left and right, in 256ths, of one drive alone and of several: the first one of an Amiga is on the right of its case.
 const MIDDLE: [i32; 2] = [256, 256];
 const PLACES: [[i32; 2]; DRIVES] = [[170, 256], [256, 170], [120, 256], [256, 120]];
@@ -82,144 +100,316 @@ fn part(a: i32, b: i32) -> i32 {
     ((a as i64 * b as i64) >> 16) as i32
 }
 
-/// A parabola for each half: close enough to a sine. -32768 to 32768.
-fn wave(phase: u32) -> i32 {
-    let p = phase as i32 >> 16;
-    (p * (32768 - p.abs())) >> 13
-}
-
 /// The next number of 32 bits, any one but the last.
-fn white(seed: &mut u32) -> i32 {
+fn any(seed: &mut u32) -> u32 {
     *seed ^= *seed << 13;
     *seed ^= *seed >> 17;
     *seed ^= *seed << 5;
-    *seed as i32
+    *seed
 }
 
-/// So much further with each sample for so many a second, of the whole circle.
-fn pace(hz: u32, rate: u32) -> u32 {
-    (((hz as u64) << 32) / rate as u64) as u32
+/// 8 bits as `pack` in tools/drives/make.py made them of 16.
+const fn unpack(byte: u8) -> i16 {
+    let v = (((((byte & 15) as i16) << 1) | 33) << (byte >> 4 & 7)) - 33;
+    (if byte & 0x80 != 0 { -v } else { v }) * 4
 }
 
-/// A filter that rings. What comes out has no constant part.
-#[derive(Clone, Copy, Default)]
-struct Filter {
-    /// 2 pi times its pitch, and what it loses, both per sample and with 16 bits.
-    turn: i32,
-    loss: i32,
-    low: i32,
-    band: i32,
-    /// What a blow still has for it: within some samples, as nothing hits without yielding a little.
-    blow: i32,
+static UNPACKED: [i16; 256] = {
+    let (mut all, mut i) = ([0; 256], 0);
+    while i < all.len() {
+        all[i] = unpack(i as u8);
+        i += 1;
+    }
+    all
+};
+
+/// From the rate of the recordings to any higher one: for each of 128 places between two samples what the 16 around it count.
+static BETWEEN: [[i16; TAPS]; 1 << PLACE_BITS] = between();
+const TAPS: usize = 16;
+const PLACE_BITS: u32 = 7;
+
+const fn cos(x: f64) -> f64 {
+    // -pi to pi is all that is asked for.
+    let (mut sum, mut term, mut n) = (1.0, 1.0, 1);
+    while n < 14 {
+        term *= -x * x / ((2 * n - 1) * 2 * n) as f64;
+        sum += term;
+        n += 1;
+    }
+    sum
 }
 
-impl Filter {
-    fn tune(&mut self, ring: &Ring, rate: u32) {
-        self.turn = (ring.hz as u64 * 411_775 / rate as u64) as i32;
-        self.loss = (((2 * 100_000u64) << 16) / (ring.fades as u64 * rate as u64)).min(1 << 16) as i32;
-    }
-
-    fn next(&mut self, input: i32) -> i32 {
-        self.low += part(self.turn, self.band);
-        let now = self.blow >> 3;
-        self.blow -= now;
-        self.band += part(self.turn, input - self.low) - part(self.loss, self.band) + now;
-        self.band
-    }
-
-    /// After a blow, without anything else that drives it.
-    fn ring(&mut self, out: &mut [i32]) {
-        let mut f = *self;
-        out.iter_mut().for_each(|out| *out += f.next(0));
-        *self = f;
-    }
-
-    /// Rests as soon as nothing can be heard: rounding would keep it alive.
-    fn rest(&mut self) -> bool {
-        let over = self.low.abs() < OVER && self.band.abs() < OVER && self.blow < 8;
-        if over {
-            (self.low, self.band, self.blow) = (0, 0, 0);
+const fn between() -> [[i16; TAPS]; 1 << PLACE_BITS] {
+    use core::f64::consts::PI;
+    let (mut all, mut place) = ([[0; TAPS]; 1 << PLACE_BITS], 0);
+    while place < all.len() {
+        let (mut taps, mut sum, mut i) = ([0.0; TAPS], 0.0, 0);
+        while i < TAPS {
+            let x = i as f64 - 7.0 - place as f64 / all.len() as f64;
+            // sin(pi x) / (pi x), in a Blackman window.
+            let mut turn = x;
+            while turn > 1.0 {
+                turn -= 2.0;
+            }
+            while turn < -1.0 {
+                turn += 2.0;
+            }
+            let sinc = if x == 0.0 { 1.0 } else { sin(PI * turn) / (PI * x) };
+            let window = if x.abs() >= 8.0 { 0.0 } else { 0.42 + 0.5 * cos(PI * x / 8.0) + 0.08 * (2.0 * cos(PI * x / 8.0) * cos(PI * x / 8.0) - 1.0) };
+            taps[i] = sinc * window;
+            sum += taps[i];
+            i += 1;
         }
-        over
+        i = 0;
+        while i < TAPS {
+            let v = taps[i] / sum * 32768.0;
+            all[place][i] = if v > 32767.0 { 32767 } else { (v + if v < 0.0 { -0.5 } else { 0.5 }) as i16 };
+            i += 1;
+        }
+        place += 1;
     }
+    all
+}
+
+const fn sin(x: f64) -> f64 {
+    let (mut sum, mut term, mut n) = (x, x, 1);
+    while n < 14 {
+        term *= -x * x / (2 * n * (2 * n + 1)) as f64;
+        sum += term;
+        n += 1;
+    }
+    sum
+}
+
+/// A piece of the recordings that is being played.
+#[derive(Clone, Copy)]
+struct Tape {
+    clip: Clip,
+    /// Where it is, with 16 bits below the point.
+    at: u64,
+    /// It begins again at its end.
+    ring: bool,
+    /// Of 1 << 16, how loud now, how much louder with each sample, up to 1 << 16 or down to 0.
+    heard: i32,
+    fade: i32,
+    /// Of the whole piece, in 256ths.
+    level: i32,
+}
+
+impl Tape {
+    const NONE: Tape = Tape { clip: Clip::NONE, at: 0, ring: false, heard: 0, fade: 0, level: 0 };
+
+    /// From a place in the piece on, there in full after `edge` samples.
+    fn new(clip: Clip, from: u32, level: i32, edge: u32) -> Self {
+        let fade = (1 << 16) / edge.max(1) as i32;
+        Self { clip, at: (from as u64) << 16, ring: false, heard: fade, fade, level: ((clip.peak as i64 * level as i64) >> 8) as i32 }
+    }
+
+    fn is_over(&self) -> bool {
+        self.at >> 16 >= self.clip.len as u64
+    }
+
+    /// Adds it to `out`, `speed` samples of 1 << 16 with each.
+    fn play(&mut self, speed: u32, out: &mut [i32]) {
+        let data = &RECORDINGS[self.clip.from as usize..][..self.clip.len as usize];
+        if data.is_empty() || speed == 0 {
+            return;
+        }
+        let whole = speed == 1 << 16;
+        for out in out {
+            let i = (self.at >> 16) as usize;
+            if i >= data.len() {
+                return;
+            }
+            let mut now = UNPACKED[data[i] as usize] as i32;
+            if !whole {
+                let next = data.get(i + 1).unwrap_or(&data[0]);
+                now += ((UNPACKED[*next as usize] as i32 - now) * (self.at as u32 >> 2 & 0x3FFF) as i32) >> 14;
+            }
+            *out += part(part(now, self.level), self.heard);
+            self.heard += self.fade;
+            if self.heard >= 1 << 16 {
+                (self.heard, self.fade) = (1 << 16, 0);
+            } else if self.heard <= 0 {
+                *self = Self::NONE;
+                return;
+            }
+            self.at += speed as u64;
+            if self.ring && self.is_over() {
+                self.at -= (data.len() as u64) << 16;
+            }
+        }
+    }
+}
+
+/// One after the other: what was before fades out meanwhile.
+#[derive(Clone, Copy)]
+struct Player {
+    now: Tape,
+    before: Tape,
+}
+
+impl Player {
+    const NONE: Player = Player { now: Tape::NONE, before: Tape::NONE };
+
+    fn change(&mut self, to: Tape, fade: u32) {
+        self.before = core::mem::replace(&mut self.now, to);
+        self.before.fade = -(1 << 16) / fade as i32;
+        // Both together are 1 from the first sample on.
+        self.before.heard += self.before.fade;
+    }
+
+    fn play(&mut self, speed: u32, out: &mut [i32]) {
+        self.now.play(speed, out);
+        self.before.play(speed, out);
+    }
+
+    fn is_over(&self) -> bool {
+        self.now.is_over() && self.before.is_over()
+    }
+}
+
+/// The step that is heard: which of the seeks, which step of it, and the 256ths of samples until it is over.
+#[derive(Clone, Copy, Default)]
+struct Step {
+    seek: usize,
+    number: u32,
+    left: Option<u32>,
 }
 
 /// One drive as it sounds.
 #[derive(Clone)]
 struct Voice {
     kind: &'static Kind,
-    rate: u32,
     head: u16,
     disk: Option<usize>,
-    /// Of the motor, 0 to 1 << 24, and what of it is heard already, 1 << 16: it never begins or ends with a jump.
+    steps: Player,
+    step: Step,
+    motor: Player,
+    runs: bool,
+    /// Of the motor, up to 1 << 24, if there is no recording of its start or stop.
     speed: i32,
-    heard: i32,
-    turn: u32,
-    hum: [u32; 2],
-    rush: Filter,
-    /// Those of clicks, of bumps, of disks.
-    rings: [[Filter; 3]; 3],
-    ringing: [bool; 3],
-    scratch: i32,
-    coil: u8,
-    noise: u32,
-    /// Samples since the last click.
+    disks: Player,
+    seed: u32,
+    /// Samples of the recordings since the last step.
     since: u32,
+    /// The last samples of the picture before, and how far between two of them it ended, of 1 << 32.
+    last: [i16; TAPS],
+    between: u32,
 }
 
 impl Voice {
     fn new(doing: &Doing, disk: Option<usize>, place: usize) -> Self {
-        Self {
-            kind: doing.kind, rate: 0, head: doing.head, disk, speed: if doing.motor { 1 << 24 } else { 0 }, heard: 0, turn: (place as u32) << 30, hum: [0; 2],
-            rush: Filter::default(), rings: Default::default(), ringing: [false; 3], scratch: 0, coil: 0, noise: 0x1234_5678 + place as u32, since: u32::MAX >> 1,
+        let kind = doing.kind;
+        let mut voice = Self {
+            kind, head: doing.head, disk, steps: Player::NONE, step: Step::default(), motor: Player::NONE, runs: doing.motor, speed: 0, disks: Player::NONE,
+            seed: 0x1234_5678 + place as u32, since: u32::MAX >> 1, last: [0; TAPS], between: 0,
+        };
+        if doing.motor {
+            voice.speed = FULL;
+            // Not two drives in step.
+            voice.motor.now = voice.turning(kind.run.len / DRIVES as u32 * place as u32, 1000);
+        }
+        voice
+    }
+
+    fn turning(&self, from: u32, edge: u32) -> Tape {
+        Tape { ring: true, ..Tape::new(self.kind.run, from, self.kind.levels[1] as i32, edge) }
+    }
+
+    fn switch_motor(&mut self, on: bool) {
+        let level = self.kind.levels[1] as i32;
+        self.runs = on;
+        match (on, self.kind.up.len > 0, self.kind.down.len > 0) {
+            (true, true, _) => {
+                self.motor.change(Tape::new(self.kind.up, 0, level, 1), 200);
+                self.speed = FULL;
+            }
+            // The ring gets faster or slower by itself.
+            (true, false, _) if self.speed == 0 => self.motor.now = self.turning(0, 1),
+            (false, _, true) => self.motor.change(Tape::new(self.kind.down, 0, level, 200), 200),
+            _ => {}
         }
     }
 
-    fn set_rate(&mut self, rate: u32) {
-        if self.rate == rate {
+    /// Plays the motor. `each`: samples until its speed is looked at again.
+    fn run_motor(&mut self, out: &mut [i32]) {
+        let (kind, mut out) = (self.kind, out);
+        if kind.up.len == 0 {
+            let ramp = |ms: u16| (FULL as i64 * 1000 * SLOW as i64 / (ms.max(1) as i64 * RECORDED as i64)) as i32;
+            self.speed = if self.runs { (self.speed + ramp(kind.ramp.0)).min(FULL) } else { (self.speed - ramp(kind.ramp.1)).max(0) };
+            if self.speed == 0 {
+                self.motor = Player::NONE;
+                return;
+            }
+            // Softer, too.
+            let (speed, full) = (self.speed >> 8, self.motor.now.level);
+            self.motor.now.level = part(full, speed);
+            self.motor.play(((1 << 14) + speed - (speed >> 2)) as u32, out);
+            self.motor.now.level = full;
             return;
         }
-        self.rate = rate;
-        self.rush.tune(&self.kind.rush, rate);
-        for (filters, rings) in self.rings.iter_mut().zip([&self.kind.click, &self.kind.bump, &self.kind.clunk]) {
-            filters.iter_mut().zip(rings).for_each(|(f, ring)| f.tune(ring, rate));
+        // From the start into the ring without a seam.
+        if self.runs && !self.motor.now.ring {
+            let left = (self.motor.now.clip.len as usize).saturating_sub((self.motor.now.at >> 16) as usize);
+            if left <= out.len() {
+                let start;
+                (start, out) = out.split_at_mut(left);
+                self.motor.play(1 << 16, start);
+                self.motor.now = self.turning(0, 1);
+            }
         }
+        self.motor.play(1 << 16, out);
     }
 
     fn strike(&mut self, hit: Hit) {
         let kind = self.kind;
-        let (which, rings, force) = match hit {
-            // The coils of the stepper aren't quite the same: a fast seek growls.
-            Hit::Step => (0, &kind.click, [256, 215, 240, 200][self.coil as usize % 4]),
-            Hit::Bump => (1, &kind.bump, 256),
-            Hit::In => (2, &kind.clunk, 256),
-            Hit::Out => (2, &kind.clunk, 128),
-        };
-        for (f, ring) in self.rings[which].iter_mut().zip(rings) {
-            f.blow = (ring.level as i32 * force) << (FINE - 8);
-        }
-        self.ringing[which] = true;
-        if hit == Hit::Step {
-            self.coil = self.coil.wrapping_add(1);
-            self.scratch = (kind.scratch as i32) << FINE;
+        let any = any(&mut self.seed);
+        match hit {
+            Hit::Step if !kind.steps.is_empty() => {
+                // The next one of the seek that is on, or another one from its beginning.
+                let step = &mut self.step;
+                let goes_on = step.left.is_some() || self.since < kind.steps[step.seek].step >> 7;
+                let all = kind.steps[step.seek].steps;
+                if goes_on && all > 1 {
+                    // At the end back into its middle, not always to the same step.
+                    step.number = if step.number + 1 < all { step.number + 1 } else { 4 + any % (all / 2).max(1) };
+                } else {
+                    let (which, all) = (any as usize >> 8, kind.steps.len());
+                    step.seek = match kind.places as usize {
+                        0 => which % all,
+                        // Those of the tracks around it, not always the same.
+                        places => (self.head as usize * all / places + (which % 4 / 3)).min(all - 1),
+                    };
+                    step.number = 0;
+                }
+                let seek = &kind.steps[step.seek];
+                step.left = (seek.step > 0).then_some(seek.step);
+                // Some a little louder than others, up to 1 dB.
+                let level = (kind.levels[0] as i32 * (240 + (any >> 24 & 31) as i32)) >> 8;
+                self.steps.change(Tape::new(seek.clip, (step.number * seek.step) >> 8, level, kind.edge as u32), FADE);
+            }
+            Hit::Step => {}
+            Hit::Bump => {
+                self.step.left = None;
+                self.steps.change(Tape::new(kind.bump, 0, kind.levels[0] as i32, 1), FADE);
+            }
+            Hit::In => self.disks.change(Tape::new(kind.inwards, 0, kind.levels[2] as i32, 1), FADE),
+            Hit::Out => self.disks.change(Tape::new(kind.outwards, 0, kind.levels[2] as i32, 1), FADE),
         }
     }
 
-    fn run_motor(&mut self, around: i32, pitch: [u32; 2], out: &mut [i32]) {
-        let (kind, mut rush, mut noise, [mut low, mut high]) = (self.kind, self.rush, self.noise, self.hum);
-        let [first, second] = kind.hum.map(|(_, level)| level as i32);
-        for out in out {
-            let air = part((white(&mut noise) >> 16) * kind.rush.level as i32, 2 << FINE);
-            (low, high) = (low.wrapping_add(pitch[0]), high.wrapping_add(pitch[1]));
-            let hum = (wave(low) * first + wave(high) * second) >> (15 - FINE);
-            *out += part(part(rush.next(air), around) + hum, self.heard);
-        }
-        (self.rush, self.noise, self.hum) = (rush, noise, [low, high]);
+    /// No step has followed: the last one dies away.
+    fn end_step(&mut self) {
+        self.step.left = None;
+        // After a single one that of any seek will do.
+        let seek = if self.step.number == 0 { any(&mut self.seed) as usize % self.kind.steps.len() } else { self.step.seek };
+        self.steps.change(Tape::new(self.kind.steps[seek].end, 0, self.kind.levels[0] as i32, FADE), FADE);
     }
 
-    /// Adds one picture of `ticks` to `out`.
-    fn play(&mut self, doing: &mut Doing, disk: Option<usize>, ticks: u32, out: &mut [i32]) {
-        let (kind, rate) = (self.kind, self.rate);
+    /// One picture of `ticks` with `out.len()` samples, `rate` a second.
+    fn play(&mut self, doing: &mut Doing, disk: Option<usize>, ticks: u32, rate: u32, out: &mut [i32]) {
+        let kind = self.kind;
         let away = doing.head.abs_diff(self.head) as u32;
         if doing.hits.is_empty() && away > 0 {
             // As many as the drive can do, one after the other from the beginning on.
@@ -231,68 +421,66 @@ impl Voice {
             doing.hits.insert(0, (0, if disk.is_some() { Hit::In } else { Hit::Out }));
         }
         (self.head, self.disk) = (doing.head, disk);
-        let len = out.len();
+        if doing.motor != self.runs {
+            self.switch_motor(doing.motor);
+        }
+        // As many samples of the recordings as this picture needs, after the last ones of the one before.
+        let pace = ((RECORDED as u64) << 32) / rate as u64;
+        let end = self.between as u64 + out.len() as u64 * pace;
+        let len = (end >> 32) as usize;
+        let mut all = vec![0; len];
         let mut hits = doing.hits.iter().map(|(at, hit)| ((*at as u64 * len as u64 / ticks.max(1) as u64) as usize, *hit)).peekable();
-        let least = (kind.least as u64 * rate as u64 / 1_000_000) as u32;
-        let ramp = |ms: u16| ((1u64 << 24) * 1000 * SLOW as u64 / (ms.max(1) as u64 * rate as u64)) as i32;
-        let (up, down) = (ramp(kind.up), ramp(kind.down));
-        let steps = kind.hum.map(|(hz, _)| pace(hz as u32, rate));
-        let turn = pace(kind.turns as u32, rate) / 60 * SLOW as u32;
-        let last = len.saturating_sub(1);
-        let depth = if disk.is_some() { kind.sway as i32 } else { 0 };
-        let (mut around, mut pitch) = (0, [0; 2]);
-        // From one thing that changes to the next: between them nothing is asked for each sample.
+        let least = (kind.least as u64 * RECORDED as u64 / 1_000_000) as u32;
         let mut from = 0;
         while from < len {
-            while let Some((_, hit)) = hits.next_if(|(at, _)| (*at).min(last) <= from) {
+            while let Some((_, hit)) = hits.next_if(|(at, _)| (*at).min(len - 1) <= from) {
                 // Closer together than the mechanics can move they are one.
                 if self.since >= least || matches!(hit, Hit::In | Hit::Out) {
                     self.strike(hit);
-                    self.since = 0;
-                }
-            }
-            let to = hits.peek().map_or(len, |(at, _)| (*at).min(last)).min((from / SLOW + 1) * SLOW).min(len);
-            let out = &mut out[from..to];
-            if self.speed > 0 || doing.motor || self.heard > 0 {
-                if from % SLOW == 0 {
-                    self.speed = if doing.motor { (self.speed + up).min(1 << 24) } else { (self.speed - down).max(0) };
-                    let speed = self.speed >> 8;
-                    self.heard += (part(speed, speed) - self.heard) >> 5;
-                    if self.speed == 0 && self.heard < 1 << 8 {
-                        (self.heard, self.rush.low, self.rush.band) = (0, 0, 0);
+                    if matches!(hit, Hit::Step | Hit::Bump) {
+                        self.since = 0;
                     }
-                    self.turn = self.turn.wrapping_add(((turn as u64 * speed as u64) >> 16) as u32);
-                    // Not a pure one: a disk is never quite even.
-                    let sway = (wave(self.turn) * 3 + wave(self.turn.wrapping_mul(2).wrapping_add(1 << 29))) >> 2;
-                    around = (1 << 16) + ((sway * depth) >> 7);
-                    pitch = steps.map(|step| ((step as u64 * speed as u64) >> 16) as u32);
-                }
-                self.run_motor(around, pitch, out);
-            }
-            for (which, rings) in self.rings.iter_mut().enumerate().filter(|(i, _)| self.ringing[*i]) {
-                let [low, middle, high] = rings;
-                low.ring(out);
-                middle.ring(out);
-                if which > 0 || self.scratch <= 0 {
-                    high.ring(out);
-                    continue;
-                }
-                for out in &mut *out {
-                    *out += high.next(part(white(&mut self.noise) >> 15, self.scratch));
-                    self.scratch = (self.scratch - (self.scratch >> 6) - 1).max(0);
                 }
             }
-            self.since = self.since.saturating_add((to - from) as u32);
+            let mut to = hits.peek().map_or(len, |(at, _)| (*at).min(len - 1)).min((from / SLOW + 1) * SLOW).min(len);
+            if let Some(left) = self.step.left {
+                // The next one of a seek may come in the same moment: it goes on then. A little later is soon enough.
+                let left = left as usize >> 8;
+                if left == 0 {
+                    self.end_step();
+                } else {
+                    to = to.min(from + left);
+                }
+            }
+            let part = &mut all[from..to];
+            self.steps.play(1 << 16, part);
+            self.disks.play(1 << 16, part);
+            self.step.left = self.step.left.map(|left| left.saturating_sub((part.len() as u32) << 8));
+            self.since = self.since.saturating_add(part.len() as u32);
             from = to;
         }
-        for (rings, ringing) in self.rings.iter_mut().zip(&mut self.ringing) {
-            // All of them are asked.
-            *ringing &= !rings.iter_mut().fold(true, |over, f| f.rest() & over);
+        if self.speed > 0 || self.runs {
+            all.chunks_mut(SLOW).for_each(|part| self.run_motor(part));
+        }
+        let mut samples = Vec::with_capacity(TAPS + len);
+        samples.extend_from_slice(&self.last);
+        samples.extend(all.iter().map(|v| (*v).clamp(-32768, 32767) as i16));
+        for (i, out) in out.iter_mut().enumerate() {
+            let at = self.between as u64 + i as u64 * pace;
+            let taps = &BETWEEN[(at as u32 >> (32 - PLACE_BITS)) as usize];
+            let Some(around) = samples[(at >> 32) as usize..].first_chunk::<TAPS>() else { break };
+            *out = around.iter().zip(taps).map(|(a, b)| *a as i32 * *b as i32).sum::<i32>() >> 15;
+        }
+        self.between = end as u32;
+        self.last.copy_from_slice(&samples[samples.len() - TAPS..]);
+        if self.motor.is_over() && !self.runs {
+            self.speed = 0;
         }
     }
 
     fn is_quiet(&self, doing: &Doing, disk: Option<usize>) -> bool {
-        !doing.motor && self.speed == 0 && self.heard == 0 && self.ringing == [false; 3] && doing.hits.is_empty() && doing.head == self.head && disk == self.disk
+        let over = self.steps.is_over() && self.disks.is_over() && self.motor.is_over() && self.step.left.is_none() && self.last == [0; TAPS];
+        over && !doing.motor && !self.runs && doing.hits.is_empty() && doing.head == self.head && disk == self.disk
     }
 }
 
@@ -359,14 +547,13 @@ impl Mixer {
             all.resize(sound.len(), [0; 2]);
             one.clear();
             one.resize(sound.len(), 0);
-            voice.set_rate(self.rate);
-            voice.play(doing, disk, ticks, &mut one);
+            voice.play(doing, disk, ticks, self.rate, &mut one);
             let [left, right] = if several { PLACES[place] } else { MIDDLE }.map(|side| side * gain);
             all.iter_mut().zip(&one).for_each(|(all, one)| *all = [all[0] + part(*one, left), all[1] + part(*one, right)]);
         }
         for (out, noise) in sound.iter_mut().zip(all) {
             for (out, noise) in out.iter_mut().zip(noise) {
-                *out = out.saturating_add(bend(noise >> FINE, half) as i16);
+                *out = out.saturating_add(bend(noise, half) as i16);
             }
         }
     }

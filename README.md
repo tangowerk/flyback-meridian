@@ -128,7 +128,7 @@ Some systems can be set for each game alone: *Settings* on the game's page, or `
 and is kept beside the game's states. For the music player and the pictures it is one setting for all files, and what is changed within them is kept as well. An Amiga with `option drives 2` has two drives: `disk 2 2` puts the second disk into the second one, `disk none 2` takes it out.
 
 The disk drives of the C64 and the Amiga can be heard: motor, steps of the head, the rattle at the first track. `option drive-sound off`, `soft` (as long as nothing is said), `normal` or `loud`, for each game alone and at once, without a reset.
-The sound is calculated, no recording. What is loaded faster than it was, as a C64's first program is, stays silent.
+The sounds are recordings of real drives, a 1541 and one of an Amiga 600. What is loaded faster than it was, as a C64's first program is, stays silent.
 
 A hard disk for the Amiga is an image of a single partition (HDF). `mkdisk work.hdf 20M` makes an empty one; put it into a folder with the disks (ADF) to start from: the first of them is in the drive as
 long as nothing is on the hard disk, up to eight can be changed with `disk`. Under Workbench 1.3 `format drive dh0: name Work` in the CLI makes it ready. Unlike a disk the image itself is written. A state brings back the hard
@@ -228,4 +228,4 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 
 ## License
 
-GPL-3.0-only; `crates/badline-core` and `crates/emu-check/c64/heavy.*` are from badline, MIT OR Apache-2.0. The card image also has the Raspberry Pi's boot firmware in it, under its own license (`LICENCE.broadcom` on the card): only for use with a Raspberry Pi.
+GPL-3.0-only; `crates/badline-core` and `crates/emu-check/c64/heavy.*` are from badline, MIT OR Apache-2.0. The sounds of the disk drives (`crates/emu/src/drives/SOURCES.md`): the 1541 from [VICE](https://vice-emu.sourceforge.io), recorded by Kajtar Zsolt, GPL-2.0-or-later; the Amiga's from [Amiga 600 floppy drive sounds](https://opengameart.org/content/amiga-600-floppy-drive-sounds) by asie, CC0. The card image also has the Raspberry Pi's boot firmware in it, under its own license (`LICENCE.broadcom` on the card): only for use with a Raspberry Pi.
