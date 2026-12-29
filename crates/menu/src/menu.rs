@@ -1482,6 +1482,7 @@ impl Sign {
         let (width, y) = (len * LETTER + 20, h / 16);
         let x = w - w / 16 - width;
         v.fill(x, y, width, 12, PANEL);
+        v.private = Some([x, y, width, 12]);
         // Red while they have the keys.
         v.fill(x + 5, y + 3, 6, 6, if self.waits { DIM } else { 0xFFE0_2020 });
         let mut name = Text::<MOST>::new();
@@ -1581,6 +1582,14 @@ mod tests {
             assert!(m.view(size, 0, 0, &f).is_empty());
             m.sign = Some(Sign { name: "somebody@a-very-long-name.example".into(), waits: false });
             assert!(m.only_sign().is_some() && lit(&m) >= 36, "{mode}");
+            // All of it is where a video has nothing of it.
+            let v = m.view(size, 0, 0, &f);
+            let (across, down) = v.private().unwrap();
+            let mut line = vec![0; size.0];
+            for y in 0..size.1 {
+                v.draw(y, &mut line);
+                assert!(line.iter().enumerate().all(|(x, p)| (*p != 0) == (across.contains(&x) && down.contains(&y))), "{mode} {y}");
+            }
             press(&mut m, S, &f, &[Main]);
             assert!(m.only_sign().is_none() && lit(&m) >= 36, "{mode}");
             m.sign = Some(Sign { name: String::new(), waits: true });

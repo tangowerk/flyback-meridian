@@ -8,6 +8,7 @@ use crate::{audio::Audio, card::{self, Shelf}, date, display::Display, picture::
 use crate::v3d::{Gpu, Progress};
 use alloc::{format, string::{String, ToString}, vec::Vec};
 use core::cell::{Cell, RefCell};
+use core::ops::Range;
 use core::fmt::Write;
 use luneo_beam_gpu::{demo, plain};
 use luneo_beam_games::Name;
@@ -217,6 +218,9 @@ enum Below {
     Plain,
 }
 
+/// Pixels and lines, see `View::private`.
+pub type Private = Option<(Range<usize>, Range<usize>)>;
+
 struct Drawing {
     page: usize,
     /// The next one.
@@ -236,6 +240,8 @@ pub struct Osd {
     refresh: u64,
     /// There is nothing but this sign of somebody's control: it needs no new page.
     signed: Option<Sign>,
+    /// Of each page over the picture: where it names somebody.
+    private: [Private; 2],
     /// The mode before the one on trial.
     before: Option<Mode>,
     /// When somebody last sent sound.
@@ -273,7 +279,7 @@ impl Osd {
         display.set_places(settings);
         let tv = scart::present() || !display.has_hardware();
         Self {
-            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: false, leaving: None, later: None, browse: Browse::default(), wish: None, for_shell: Vec::new(), dial: false, replaced: false, beam: Beam::default(),
+            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: false, leaving: None, later: None, browse: Browse::default(), wish: None, for_shell: Vec::new(), dial: false, replaced: false, beam: Beam::default(),
             #[cfg(feature = "test-keys")]
             test: Default::default(),
             #[cfg(feature = "test-keys")]
@@ -301,6 +307,11 @@ impl Osd {
             self.menu.sign = name.map(|n| Sign { name: n.to_string(), waits });
             self.refresh = 0;
         }
+    }
+
+    /// What isn't for a video: whether nothing else is over the picture, and where it is on each page.
+    pub fn private(&self) -> (bool, &[Private; 2]) {
+        (self.signed.is_some(), &self.private)
     }
 
     pub fn take_replaced(&mut self) -> bool {
@@ -691,6 +702,7 @@ impl Osd {
                 Some(look) if display.has_hardware() && self.gpu.start(look, (demo::WIDTH, demo::HEIGHT), size, display.overlay_page(page), demo::line) => Below::Waiting,
                 Some(_) => Below::Plain,
             };
+            self.private[page] = view.private();
             self.drawing = Some(Drawing { page, line: 0, view, below });
             if below == Below::Waiting {
                 return;

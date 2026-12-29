@@ -7,6 +7,7 @@ use crate::{PERIPHERALS, clock, display, global::Global, mmu, println, time};
 use core::ptr::{read_volatile, write_volatile};
 use luneo_beam_intro::{Music, Sound, Spectrum};
 use luneo_beam_menu::{Player, Tone};
+use luneo_beam_record::Sum;
 use luneo_beam_proto::{self as proto, AudioBuffer, AudioReport, Modulator, Sample, OVERSAMPLING, PWM_RANGE};
 
 const GPIO_FUNCTION_4: usize = PERIPHERALS + 0x20_0010;
@@ -64,6 +65,41 @@ static SHARED: Global<Shared> = Global::new(Shared { ring: [[[0; 2]; OVERSAMPLIN
 static BUFFER: Global<AudioBuffer<16384>> = Global::new(AudioBuffer::new());
 static TUNE: Global<Music> = Global::new(Music::new());
 static SPECTRUM: Global<Spectrum> = Global::new(Spectrum::new());
+/// For a recording: more than what comes in one turn of the main loop and what waits from those before.
+const TAP: usize = 2048;
+static TAPPED: Global<[Sample; TAP]> = Global::new([[0; 2]; TAP]);
+
+/// Everything that goes to the jack, once more for a recording.
+struct Tap {
+    on: bool,
+    samples: &'static mut [Sample; TAP],
+    len: usize,
+    /// The number of the first one.
+    at: u64,
+    /// From this one on they go on with another number: the main loop was away.
+    cut: Option<(usize, u64)>,
+    count: u64,
+    sum: Sum,
+}
+
+impl Tap {
+    fn push(&mut self, at: u64, sample: Sample) {
+        if !self.on || self.len == TAP {
+            return;
+        }
+        // The sum also counts what a second cut would lose: then the PC says so.
+        self.count += 1;
+        self.sum.add(sample);
+        match self.cut {
+            _ if self.len == 0 => self.at = at,
+            None if at != self.at + self.len as u64 => self.cut = Some((self.len, at)),
+            Some((from, second)) if at != second + (self.len - from) as u64 => return,
+            _ => {}
+        }
+        self.samples[self.len] = sample;
+        self.len += 1;
+    }
+}
 
 /// The music comes slowly (2 s) and goes fast (20 ms), of 1 << 16 per sample.
 const FADE_IN: i32 = 1;
@@ -92,6 +128,7 @@ pub struct Audio {
     last_poll: u64,
     /// Position of the next sample of a game.
     game: u32,
+    tap: Tap,
 }
 
 impl Audio {
@@ -99,7 +136,7 @@ impl Audio {
     /// Once.
     pub unsafe fn new() -> Self {
         // SAFETY: the caller calls once.
-        let (shared, buffer, tune, spectrum) = unsafe { (SHARED.get(), BUFFER.get(), TUNE.get(), SPECTRUM.get()) };
+        let (shared, buffer, tune, spectrum, samples) = unsafe { (SHARED.get(), BUFFER.get(), TUNE.get(), SPECTRUM.get(), TAPPED.get()) };
         let hardware = display::port().is_some();
         // Slowly from zero to the middle, as a step would crack.
         for (i, pulses) in shared.ring.iter_mut().enumerate() {
@@ -126,6 +163,7 @@ impl Audio {
             written: RING as u64,
             last_poll,
             game: 0,
+            tap: Tap { on: false, samples, len: 0, at: 0, cut: None, count: 0, sum: Sum::default() },
         }
     }
 
@@ -229,6 +267,7 @@ impl Audio {
             let at = self.written as usize % RING;
             self.ring[at] = {
                 let sample = self.sample();
+                self.tap.push(self.written, sample);
                 self.modulator.push(sample)
             }.map(|[left, right]| [right, left]);
             mmu::clean(self.ring[at].as_ptr() as usize, size_of::<Pulses>());
@@ -240,10 +279,9 @@ impl Audio {
         let now = time::micros();
         let expected = (now - self.last_poll) * proto::SAMPLE_RATE as u64 / 1_000_000;
         if !self.hardware {
-            if expected > 0 {
-                self.played += expected;
-                self.last_poll += expected * 1_000_000 / proto::SAMPLE_RATE as u64;
-            }
+            // From the time since the start: what is rounded away in every turn would add up.
+            self.played = now * proto::SAMPLE_RATE as u64 / 1_000_000;
+            self.last_poll = self.played * 1_000_000 / proto::SAMPLE_RATE as u64;
             return;
         }
         self.last_poll = now;
@@ -261,6 +299,41 @@ impl Audio {
         self.follow();
         let position = self.buffer.position()?.wrapping_sub(self.written.saturating_sub(self.played) as u32 + FILTER_DELAY);
         Some(AudioReport { position, missing: self.buffer.missing() })
+    }
+
+    /// Keeps all samples from now on for `tapped`, or no more.
+    pub fn tap(&mut self, on: bool) {
+        (self.tap.on, self.tap.len, self.tap.cut, self.tap.count, self.tap.sum) = (on, 0, None, 0, Sum::default());
+    }
+
+    /// Gives what came since the last call, each time with the number of the first sample. `all`: also if it is only little.
+    pub fn tapped(&mut self, all: bool, mut take: impl FnMut(u64, &[Sample])) {
+        const ENOUGH: usize = 480;
+        let tap = &mut self.tap;
+        if tap.len == 0 || !all && tap.len < ENOUGH && tap.cut.is_none() {
+            return;
+        }
+        let samples = &tap.samples[..tap.len];
+        match tap.cut.take() {
+            None => take(tap.at, samples),
+            Some((from, second)) => {
+                take(tap.at, &samples[..from]);
+                take(second, &samples[from..]);
+            }
+        }
+        tap.len = 0;
+    }
+
+    /// How many samples were kept since `tap`, and their sum.
+    pub fn tap_sum(&self) -> (u64, u64) {
+        (self.tap.count, self.tap.sum.0)
+    }
+
+    /// The number of the sample that was or will be heard at this time, by the numbers of `tapped`.
+    pub fn at(&mut self, time_us: u64) -> u64 {
+        self.follow();
+        let off = (time_us as i64 - self.last_poll as i64) * proto::SAMPLE_RATE as i64 / 1_000_000;
+        self.played.saturating_add_signed(off)
     }
 
     pub fn missing(&self) -> u32 {

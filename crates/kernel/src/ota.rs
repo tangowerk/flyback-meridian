@@ -40,6 +40,13 @@ impl Ota {
         Self { state: START, heard: 0, boot, confirmed: false, began: time::micros() }
     }
 
+    /// Restarts the device as after an install: what runs is ended first, and answers still get out.
+    pub fn restart(&mut self) {
+        if !matches!(self.state, State::Starting { .. }) {
+            self.state = State::Starting { kernel: None, at: time::micros() + GOODBYE_US };
+        }
+    }
+
     fn on_trial(&self) -> bool {
         self.boot.origin == Origin::Trial && !self.confirmed
     }

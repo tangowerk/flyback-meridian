@@ -20,6 +20,8 @@ pub enum Wants {
     Files,
     /// Screen and keys, for a program.
     Control,
+    /// The key for a recording.
+    Record,
 }
 
 pub struct Line {
@@ -179,6 +181,7 @@ impl Line {
                     wants = match r.command()? {
                         "sftp" => Some(Wants::Files),
                         luneo_beam_control::NAME => Some(Wants::Control),
+                        luneo_beam_record::NAME => Some(Wants::Record),
                         _ => None,
                     }.filter(|_| self.opened.is_some());
                     if wants.is_some() { r.succeed()? } else { r.fail()? }

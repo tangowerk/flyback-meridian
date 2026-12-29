@@ -1,0 +1,20 @@
+[package]
+name = "luneo-beam-video"
+description = "Records pictures and sound of a luneo-beam in the network as a video"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "beam-record"
+path = "src/main.rs"
+
+[dependencies]
+luneo-beam-control = { path = "../control" }
+luneo-beam-mcp = { path = "../mcp" }
+luneo-beam-proto = { path = "../proto" }
+luneo-beam-record = { path = "../record" }
+luneo-beam-term = { path = "../term" }
+serde_json = "1"

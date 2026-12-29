@@ -2,13 +2,13 @@
 //!
 //! No pairing yet: any host in the network can send a picture.
 
-use crate::{audio::Audio, card::{self, Shelf}, cores, date, front::Front, display::Display, eth::Ethernet, global::Global, led, load::Loader, osd::{self, Keys, Osd, Report}, ota::Ota, picture::Picture, post::Facts, println, restart::{self, Start}, status::{self, Status}, sticks::Sticks, time, uart, usb};
+use crate::{audio::Audio, card::{self, Shelf}, cores, date, front::Front, display::Display, eth::Ethernet, global::Global, led, load::Loader, osd::{self, Keys, Osd, Report}, ota::Ota, picture::Picture, post::Facts, println, record::Tape, restart::{self, Start}, status::{self, Status}, sticks::Sticks, time, uart, usb};
 use alloc::{boxed::Box, format, vec::Vec};
 use core::{fmt::Write, future::Future, pin::pin, task::{Context, Waker}};
 use luneo_beam_home::Link;
 use luneo_beam_menu::Settings;
 use luneo_beam_proto::{Error, MAX_PACKET, PORT, Packet, VERSION, VSYNC_LEN, Vsync, hello};
-use smoltcp::iface::{Config, Interface, PollIngressSingleResult, SocketSet};
+use smoltcp::iface::{Config, Interface, PollIngressSingleResult, PollResult, SocketSet};
 use smoltcp::socket::{dhcpv4, tcp, udp};
 use smoltcp::time::{Duration, Instant};
 use smoltcp::wire::{DhcpOption, EthernetAddress, IpAddress, IpCidr, Ipv4Address};
@@ -44,6 +44,7 @@ struct Second {
 pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: Start, settings: Settings) -> ! {
     // SAFETY: the caller calls once.
     let (mut picture, mut audio) = unsafe { (Picture::new(), Audio::new()) };
+    let mut tape = Tape::new(&mut audio);
     let now = || Instant::from_micros(time::micros() as i64);
 
     let mut config = Config::new(EthernetAddress(mac).into());
@@ -176,7 +177,8 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         beam.lines.login = front.remote.login();
         beam.lines.poll(&mut interface, &mut sockets, &mut beam.door);
         audio.poll();
-        if let Some(vsync) = display.vsync() {
+        let vsync = display.vsync();
+        if let Some(vsync) = vsync {
             let page = picture.page(vsync.page);
             let ready = core::mem::replace(&mut shown_ready, page.ready_us) != page.ready_us && page.ready_us > 0;
             let ready_us = if ready { vsync.time_us.saturating_sub(page.ready_us) as u32 } else { 0 };
@@ -211,11 +213,15 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                 status.vsync(vsync.seq, &display, &mut audio);
             }
         }
+        tape.look(vsync, osd.private(), &mut display, &mut audio);
         status.poll(&mut display, &mut picture);
         if osd.wants_report() && turn >= next_report {
             next_report = turn + REPORT_US;
             let sending = sender.is_some().then(|| status.last_sender()).flatten();
             report = write_report(&display, &last, sending, interface.ipv4_addr(), eth.link().map(|l| l.mbit), &keys, &mut status);
+            if let Some(name) = tape.name() {
+                osd::line(&mut report, "Recorded", format_args!("by {name}"));
+            }
         }
         if turn >= next_words {
             next_words = turn + REPORT_US;
@@ -240,12 +246,20 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
             done
         });
         ssh.poll(&mut sockets, &mut front.remote, &osd.beam.door);
+        tape.poll(&mut sockets, &mut front.remote, &mut osd.beam.door, &mut audio);
+        if tape.take_restart() {
+            ota.restart();
+        }
         ota.trial(interface.ipv4_addr().is_some(), &mut audio);
         asking.poll(sockets.get_mut::<udp::Socket>(date_socket));
         let beam = &mut osd.beam;
         beam.lines.poll(&mut interface, &mut sockets, &mut beam.door);
         interface.poll_maintenance(now());
-        interface.poll_egress(now(), &mut eth, &mut sockets);
+        for _ in 0..tape.packets() {
+            if interface.poll_egress(now(), &mut eth, &mut sockets) == PollResult::None {
+                break;
+            }
+        }
 
         match sockets.get_mut::<dhcpv4::Socket>(dhcp).poll() {
             None => {}

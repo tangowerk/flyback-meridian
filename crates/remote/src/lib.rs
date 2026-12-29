@@ -21,7 +21,8 @@ mod view;
 use alloc::{format, string::{String, ToString}, vec::Vec};
 use files::Files;
 use line::{Line, Wants};
-use luneo_beam_home::{Door, World};
+use luneo_beam_home::{Door, Known, World};
+use luneo_beam_record::{Answer, Ask};
 use luneo_beam_shell::{Key, Shell};
 use store::Store;
 use terminal::Decoder;
@@ -110,8 +111,8 @@ impl Remote {
     }
 
     /// Whether somebody works here who doesn't need the screen.
-    fn is_apart(&self) -> bool {
-        self.terminal.is_some() || self.command.is_some() || self.lines.iter().flatten().any(|l| l.who().is_some() && !matches!(l.wants, Wants::Nothing | Wants::Control))
+    pub fn is_apart(&self) -> bool {
+        self.terminal.is_some() || self.command.is_some() || self.lines.iter().flatten().any(|l| l.who().is_some() && !matches!(l.wants, Wants::Nothing | Wants::Control | Wants::Record))
     }
 
     /// Who sees the screen and has the keys from elsewhere.
@@ -273,6 +274,23 @@ impl Remote {
         }
         if line.heard_all && line.is_quiet() && control.is_idle() {
             line.end(0);
+        }
+    }
+
+    /// Those who want to record, once in every turn. `answer`: `None` if it has to be asked again.
+    pub fn record(&mut self, door: &Door, answer: &mut dyn FnMut(Ask, &Known) -> Option<Answer>) {
+        for (line, leaving) in self.lines.iter_mut().zip(self.leaving) {
+            let Some(line) = line.as_mut().filter(|l| l.wants == Wants::Record && !l.is_ending() && !leaving) else { continue };
+            let Some(who) = line.who().filter(|w| door.finds(&w.key).is_some()).cloned() else { continue };
+            let said = match line.input.first_chunk() {
+                Some(ask) => Ask::read(*ask).map_or_else(|why| Some(Answer::No(why.to_string())), |ask| answer(ask, &who)),
+                None if line.heard_all => return line.end(1),
+                None => None,
+            };
+            if let Some(said) = said {
+                line.say(&said.write());
+                line.end(0);
+            }
         }
     }
 

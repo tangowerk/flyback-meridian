@@ -135,6 +135,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chacha20poly1305"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9b89e1c441e926b9c82a8d023f6e1b7ae0adcfaa7d621814e4d60789bac751cb"
+dependencies = [
+ "aead",
+ "chacha20",
+ "cipher",
+ "poly1305",
+]
+
+[[package]]
 name = "cipher"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -609,11 +621,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-record"
+version = "0.1.0"
+dependencies = [
+ "chacha20poly1305",
+ "luneo-beam-intro",
+ "luneo-beam-proto",
+]
+
+[[package]]
 name = "luneo-beam-remote"
 version = "0.1.0"
 dependencies = [
  "luneo-beam-control",
  "luneo-beam-home",
+ "luneo-beam-record",
  "luneo-beam-shell",
  "sha2",
  "sunset",
@@ -685,6 +707,18 @@ dependencies = [
 [[package]]
 name = "luneo-beam-usb"
 version = "0.1.0"
+
+[[package]]
+name = "luneo-beam-video"
+version = "0.1.0"
+dependencies = [
+ "luneo-beam-control",
+ "luneo-beam-mcp",
+ "luneo-beam-proto",
+ "luneo-beam-record",
+ "luneo-beam-term",
+ "serde_json",
+]
 
 [[package]]
 name = "lz4_flex"

@@ -21,6 +21,7 @@ luneo-beam-intro = { path = "../intro" }
 luneo-beam-menu = { path = "../menu" }
 luneo-beam-net = { path = "../net" }
 luneo-beam-proto = { path = "../proto" }
+luneo-beam-record = { path = "../record" }
 luneo-beam-saves = { path = "../saves" }
 luneo-beam-shell = { path = "../shell" }
 luneo-beam-storage = { path = "../storage" }
@@ -99,12 +100,6 @@ opt-level = "s"
 opt-level = "s"
 
 [profile.release.package.x25519-dalek]
-opt-level = "s"
-
-[profile.release.package.chacha20]
-opt-level = "s"
-
-[profile.release.package.poly1305]
 opt-level = "s"
 
 [profile.release.package.aes]

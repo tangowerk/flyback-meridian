@@ -44,6 +44,8 @@ pub struct Door {
     pub answer: Option<bool>,
     /// Who works in the shell from elsewhere.
     pub here: Option<String>,
+    /// Who records what is on the screen and what is heard.
+    pub records: Option<String>,
     pub hosts: Vec<Host>,
     /// `hosts` are to be written to the card.
     pub hosts_changed: bool,

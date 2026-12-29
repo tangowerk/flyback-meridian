@@ -6,6 +6,7 @@
 use crate::Image;
 use alloc::sync::Arc;
 use core::fmt;
+use core::ops::Range;
 use luneo_beam_gpu::Look;
 use luneo_beam_saves::{THUMB, Thumb};
 
@@ -81,12 +82,14 @@ pub struct View {
     items: [Item; ITEMS],
     count: usize,
     text: Text<1536>,
+    /// Names somebody, so it is for the TV set and not for a video: left, top, width and height in large pixels.
+    pub(crate) private: Option<[i32; 4]>,
 }
 
 impl View {
     pub fn new(size: (usize, usize)) -> Self {
         let nothing = Item { x: 0, y: 0, colour: 0, kind: Kind::Fill { width: 0, height: 0 } };
-        Self { size, scale: scale(size), image: None, look: None, picture: None, items: [nothing; ITEMS], count: 0, text: Text::new() }
+        Self { size, scale: scale(size), image: None, look: None, picture: None, private: None, items: [nothing; ITEMS], count: 0, text: Text::new() }
     }
 
     /// Whether it was made for a screen of this size.
@@ -101,6 +104,14 @@ impl View {
 
     pub fn is_empty(&self) -> bool {
         self.image.is_none() && self.look.is_none() && self.count == 0
+    }
+
+    /// What isn't for a video, as pixels and lines.
+    pub fn private(&self) -> Option<(Range<usize>, Range<usize>)> {
+        let [x, y, width, height] = self.private?;
+        let range = |from: i32, len: i32, by: usize, most: usize| [from, from + len].map(|n| (n.max(0) as usize * by).min(most));
+        let ([left, right], [top, bottom]) = (range(x, width, self.scale.0, self.size.0), range(y, height, self.scale.1, self.size.1));
+        Some((left..right, top..bottom))
     }
 
     fn push(&mut self, item: Item) {

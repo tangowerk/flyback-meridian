@@ -3,6 +3,7 @@
 
 Arguments: names of single tests, e.g. pictures modes. The picture is kept in target/qemu.ppm. QEMU has no HDMI or DPI timing: this proves nothing about the signal.
 """
+import collections
 import contextlib
 import concurrent.futures
 import fcntl
@@ -44,6 +45,7 @@ def build(name, features=""):
 
 # Where the shell of a receiver answers, by its port for pictures.
 ssh_ports = {}
+record_ports = {}
 
 
 class QemuCrashed(Exception):
@@ -53,13 +55,13 @@ class QemuCrashed(Exception):
 def run(name, kernel, until, after=None, extra=(), network=True):
     """Boots target/test-KERNEL.img, waits until the log has `until`, calls after(qmp, wait, port), returns the log."""
     port = ssh_test.free_port()
-    ssh_ports[port] = ssh_test.free_port()
+    ssh_ports[port], record_ports[port] = ssh_test.free_port(), ssh_test.free_port()
     with tempfile.TemporaryDirectory() as tmp:
         qmp_path = f"{tmp}/qmp"
         qemu = subprocess.Popen(
             ["qemu-system-aarch64", "-M", "raspi4b", "-kernel", ROOT / f"target/test-{kernel}.img", "-display", "none",
              "-serial", "stdio", "-qmp", f"unix:{qmp_path},server=on,wait=off", *extra, "-nic",
-             f"user,hostfwd=udp:127.0.0.1:{port}-:24198,hostfwd=tcp:127.0.0.1:{port}-:24198,hostfwd=tcp:127.0.0.1:{ssh_ports[port]}-:22" if network else "none"],
+             f"user,hostfwd=udp:127.0.0.1:{port}-:24198,hostfwd=tcp:127.0.0.1:{port}-:24198,hostfwd=tcp:127.0.0.1:{ssh_ports[port]}-:22,hostfwd=tcp:127.0.0.1:{record_ports[port]}-:24199" if network else "none"],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         log = bytearray()
 
@@ -2493,6 +2495,131 @@ def test_mcp():
     check_card(MCP_CARD)
 
 
+RECORD_CARD = ROOT / "target/test-record-card.img"
+# What the device does by itself while it is recorded: start screen, shell, a game, another mode, and an interlaced one.
+RECORD_SCRIPT = '''
+until start
+sleep 4
+wake
+until shell within 60
+until still within 60
+enter echo hello
+until text hello within 20
+until still
+sleep 2
+enter run one
+until game one
+sleep 3
+pad right down 1.5
+sleep 1
+press f11
+until shell
+sleep 9
+'''
+
+
+def record(folder, me, qmp_path, wait, port):
+    """Whole pictures and all of the sound, from the first picture after a restart on, and nobody else gets them."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    me.call(ssh_ports[port])
+    press("=2c")
+    assert wait("post: over", timeout=30), "the start was never told to its end"
+    press(*typed("ssh pair"), ENTER)
+    time.sleep(1)
+    with concurrent.futures.ThreadPoolExecutor() as pool:
+        first = pool.submit(me.run, "echo in")
+        assert wait("asks to be let in", timeout=20), "nobody asks"
+        time.sleep(0.7)
+        press(ENTER)
+        assert first.result().returncode == 0
+    time.sleep(5)  # so long the keys are a person's
+    # A recording starts for this PC only, and without the key of the stream there is nothing to be had.
+    ask = lambda *question: subprocess.run(["ssh", *me.options, "-s", me.host, "record"], input=bytes(question), capture_output=True, timeout=20).stdout
+    assert b"different versions" in ask(99, 1) and b"no sense" in ask(1, 9)
+    ready = ask(1, 1)
+    assert ready[:3] == b"\1" + (24199).to_bytes(2, "little") and len(ready) == 67, ready
+    assert b"runs already" in ask(1, 1)
+    with socket.create_connection(("127.0.0.1", record_ports[port]), timeout=10) as s:
+        challenge = s.recv(100)
+        s.sendall(bytes(16))
+        try:
+            more = s.recv(100)
+        except ConnectionResetError:
+            more = b""
+        assert len(challenge) == 12 and not more, (challenge, more)
+    assert wait("record: somebody without the key was here"), "anybody may listen"
+    assert "recorded" in me.says("ssh"), "nobody says that somebody records"
+    press(*typed("ssh off"), ENTER)
+    assert wait("record: over: that PC isn't let in any more"), "it goes on for a PC that may not come in"
+    press(*typed("ssh on"), ENTER)
+    time.sleep(6)
+    program = [ROOT / "target/release/beam-record", *me.options, "--port", str(record_ports[port]), me.host]
+    script = pathlib.Path(folder, "script")
+    script.write_text(RECORD_SCRIPT)
+    recorder = subprocess.Popen([*program, f"{folder}/rec.mkv", "--restart", "--raw", "--keep", "--script", script], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        assert wait("luneo-beam 0", 2, timeout=30), "no restart"
+        assert wait("record: for the PC that asked before the start"), "the note is lost"
+        assert wait(" is here, ", timeout=60), "the PC never came"
+        shots, is_interlaced = [], False
+        end = time.monotonic() + 240
+        while recorder.poll() is None and not wait("record: ends", timeout=0.4):
+            assert time.monotonic() < end, "it never ends"
+            if not is_interlaced and wait("mode 480p60 after", timeout=0):
+                # By a person, while the script sleeps: the fields of an interlaced one take turns.
+                is_interlaced = True
+                time.sleep(2)
+                press("m1", "@0.3", "3o", "bb")
+            screenshot(qmp_path, "qemu-record")
+            head, data = (shot := (ROOT / "target/qemu-record.ppm").read_bytes()).split(b"\n255\n", 1)
+            shots.append((head.split(b"\n")[1].decode().replace(" ", "x"), hashlib.sha256(data).digest()))
+        said = recorder.communicate(timeout=240)[0]
+    finally:
+        recorder.kill()
+    print(said)
+    assert recorder.returncode == 0 and "exactly those of the device" in said and "script ended early" not in said, "not whole"
+    # QEMU's clock and its sound are the same one: whatever is between them was lost on the way.
+    assert abs(int(re.search(r"device's clock went (-?\d+) us", said)[1])) < 1000, "picture and sound drift apart"
+    # Each picture of each mode, as ffmpeg has kept it.
+    seen = collections.defaultdict(set)
+    for file, size in re.findall(r"^(\S+\.mkv): (\d+x\d+)", said, re.M):
+        width, height = map(int, size.split("x"))
+        with subprocess.Popen(["ffmpeg", "-loglevel", "error", "-i", file, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as ffmpeg:
+            while len(picture := ffmpeg.stdout.read(width * height * 3)) == width * height * 3:
+                seen[size].add(hashlib.sha256(picture).digest())
+    results = [(size, digest in seen[size]) for size, digest in shots]
+    # What the device had to drop can't be there; with a calm computer that is nearly nothing.
+    dropped, shown = map(int, re.search(r"Dropped: (\d+) of the (\d+)", said).groups())
+    missing = sum(not good for _, good in results)
+    assert missing / len(results) <= dropped / shown + 0.1, f"{missing} of {len(results)} pictures differ from the screen, but only {dropped} of {shown} were dropped"
+    print("record:", {size: len(all) for size, all in seen.items()}, "pictures,", [f"{size}{'' if good else ' MISSING'}" for size, good in results])
+    assert "720x480 interlaced" in said and "mode 480i60 after" in wait.log(), "no interlaced mode"
+    # The same as a video: as long as the sound, and all modes in one.
+    subprocess.run([ROOT / "target/release/beam-record", "--from", f"{folder}/rec.beam", f"{folder}/all.mp4"], check=True, stdin=subprocess.DEVNULL, timeout=600)
+    probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name,pix_fmt,width,height,r_frame_rate,duration", "-of", "json", f"{folder}/all.mp4"], check=True, stdout=subprocess.PIPE).stdout
+    video, sound = json.loads(probe)["streams"]
+    assert (video["codec_name"], video["pix_fmt"], video["width"], video["height"], video["r_frame_rate"], sound["codec_name"]) == ("h264", "yuv420p", 1440, 1080, "60/1", "aac"), probe
+    assert abs(float(video["duration"]) - float(sound["duration"])) < 0.05, probe
+    shutil.copy(f"{folder}/all.mp4", ROOT / "target/test-record.mp4")
+    return results
+
+
+def test_record():
+    fill_states(RECORD_CARD)
+    with tempfile.TemporaryDirectory() as folder:
+        (game := pathlib.Path(folder, "games/probe/One.prb")).parent.mkdir(parents=True)
+        game.write_bytes(b"PRB1" + bytes([0x40, 0x80, 0xc0, 0]))
+        subprocess.run(["mcopy", "-s", "-i", f"{RECORD_CARD}@@1048576", game.parent, "::games/"], check=True)
+        results = []
+        me = ssh_test.Pc(folder, "me", 0)
+        log = run("record", "systems", "ready", lambda *a: results.extend(record(folder, me, *a)), ("-drive", f"if=sd,format=raw,file={RECORD_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log and "crashed" not in log
+    check_card(RECORD_CARD)
+    for size in ("720x480", "256x240"):
+        assert any(good for s, good in results if s == size), f"no picture of {size} is as on the screen"
+
+
 MODES_CARD = ROOT / "target/test-modes-card.img"
 
 
@@ -3281,7 +3408,7 @@ def test_key(name):
 
 
 subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "image", "--example", "player"], cwd=ROOT, check=True)
-subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-tool", "--package", "luneo-beam-mcp", "--package", "luneo-beam-proto",
+subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-tool", "--package", "luneo-beam-mcp", "--package", "luneo-beam-video", "--package", "luneo-beam-proto",
                 "--bins", "--example", "send", "--target-dir", "target"], cwd=ROOT, check=True)
 subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-term", "--example", "render", "--target-dir", "target"], cwd=ROOT, check=True)
 test_key("other")
@@ -3291,7 +3418,7 @@ KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,s
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "play", "states", "menu", "broken_card", "modes")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote")}
-NEEDS |= {name: {"systems"} for name in ("harddisk", "open", "crashes", "systems", "viewer", "ringlet", "player", "apps", "mcp")}
+NEEDS |= {name: {"systems"} for name in ("harddisk", "open", "crashes", "systems", "viewer", "ringlet", "player", "apps", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 NEEDS |= {name: {"sticks"} for name in ("sticks", "stick_disk")}
 wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]))
@@ -3355,7 +3482,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_sticks, test_net, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_viewer, test_ringlet, test_player, test_apps, test_game_modes, test_crashes, test_open, test_shell, test_ssh, test_mcp, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_sticks, test_net, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_viewer, test_ringlet, test_player, test_apps, test_game_modes, test_crashes, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):
