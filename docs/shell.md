@@ -57,6 +57,10 @@ row, the wheel or a click on `<` and `>` changes its value, and the right button
 ls /games/c64 | grep giana     # still a game: OK starts it
 find / -name "*.d64" | wc -l   # how many disks there are
 date >> diary.txt
+sed -i 's/colour/color/g' notes.txt                      # change a word everywhere in a text
+awk -F, '{ n += $3 } END { print n }' table.csv          # add up the third column
+find / -name "*.txt" -mtime -7 | xargs grep -l disk      # texts of this week that have a word
+diff old.txt new.txt                                     # what has changed
 ```
 
 What the device starts from can't be changed or removed here.
@@ -96,6 +100,7 @@ edit /programs/evening.sh
 
 It is the language of every Unix shell, so what you find in books mostly works. `x=5` keeps a value and `$x` is it, `$1` is the first word behind the script's name. `help script` has
 the rest on a few lines.
+What is there and what isn't, compared with other systems: [posix.md](posix.md).
 
 **Not so loud, large letters, and a game.** `evening` starts Galaga, `evening krakout` another one:
 
