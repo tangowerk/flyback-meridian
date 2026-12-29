@@ -71,7 +71,7 @@ fn whoever_only_says_where_the_head_is_has_steps_too() {
     let mut doings = Doings::default();
     let doing = doings.drive(0, &AMIGA, false, 0);
     n.voices[0].as_mut().unwrap().set_rate(RATE);
-    n.voices[0].as_mut().unwrap().play(doing, Some(0), TICKS, &mut vec![[0; 2]; PICTURE], MIDDLE);
+    n.voices[0].as_mut().unwrap().play(doing, Some(0), TICKS, &mut [0; PICTURE]);
     assert_eq!(doing.hits.len(), 6);
 }
 

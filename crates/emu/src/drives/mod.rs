@@ -127,6 +127,13 @@ impl Filter {
         self.band
     }
 
+    /// After a blow, without anything else that drives it.
+    fn ring(&mut self, out: &mut [i32]) {
+        let mut f = *self;
+        out.iter_mut().for_each(|out| *out += f.next(0));
+        *self = f;
+    }
+
     /// Rests as soon as nothing can be heard: rounding would keep it alive.
     fn rest(&mut self) -> bool {
         let over = self.low.abs() < OVER && self.band.abs() < OVER && self.blow < 8;
@@ -198,8 +205,20 @@ impl Voice {
         }
     }
 
+    fn run_motor(&mut self, around: i32, pitch: [u32; 2], out: &mut [i32]) {
+        let (kind, mut rush, mut noise, [mut low, mut high]) = (self.kind, self.rush, self.noise, self.hum);
+        let [first, second] = kind.hum.map(|(_, level)| level as i32);
+        for out in out {
+            let air = part((white(&mut noise) >> 16) * kind.rush.level as i32, 2 << FINE);
+            (low, high) = (low.wrapping_add(pitch[0]), high.wrapping_add(pitch[1]));
+            let hum = (wave(low) * first + wave(high) * second) >> (15 - FINE);
+            *out += part(part(rush.next(air), around) + hum, self.heard);
+        }
+        (self.rush, self.noise, self.hum) = (rush, noise, [low, high]);
+    }
+
     /// Adds one picture of `ticks` to `out`.
-    fn play(&mut self, doing: &mut Doing, disk: Option<usize>, ticks: u32, out: &mut [[i32; 2]], sides: [i32; 2]) {
+    fn play(&mut self, doing: &mut Doing, disk: Option<usize>, ticks: u32, out: &mut [i32]) {
         let (kind, rate) = (self.kind, self.rate);
         let away = doing.head.abs_diff(self.head) as u32;
         if doing.hits.is_empty() && away > 0 {
@@ -222,18 +241,20 @@ impl Voice {
         let last = len.saturating_sub(1);
         let depth = if disk.is_some() { kind.sway as i32 } else { 0 };
         let (mut around, mut pitch) = (0, [0; 2]);
-        for (i, out) in out.iter_mut().enumerate() {
-            self.since = self.since.saturating_add(1);
-            while let Some((_, hit)) = hits.next_if(|(at, _)| (*at).min(last) <= i) {
+        // From one thing that changes to the next: between them nothing is asked for each sample.
+        let mut from = 0;
+        while from < len {
+            while let Some((_, hit)) = hits.next_if(|(at, _)| (*at).min(last) <= from) {
                 // Closer together than the mechanics can move they are one.
                 if self.since >= least || matches!(hit, Hit::In | Hit::Out) {
                     self.strike(hit);
                     self.since = 0;
                 }
             }
-            let mut all = 0;
+            let to = hits.peek().map_or(len, |(at, _)| (*at).min(last)).min((from / SLOW + 1) * SLOW).min(len);
+            let out = &mut out[from..to];
             if self.speed > 0 || doing.motor || self.heard > 0 {
-                if i % SLOW == 0 {
+                if from % SLOW == 0 {
                     self.speed = if doing.motor { (self.speed + up).min(1 << 24) } else { (self.speed - down).max(0) };
                     let speed = self.speed >> 8;
                     self.heard += (part(speed, speed) - self.heard) >> 5;
@@ -246,25 +267,23 @@ impl Voice {
                     around = (1 << 16) + ((sway * depth) >> 7);
                     pitch = steps.map(|step| ((step as u64 * speed as u64) >> 16) as u32);
                 }
-                let air = part((white(&mut self.noise) >> 16) * kind.rush.level as i32, 2 << FINE);
-                let mut motor = part(self.rush.next(air), around);
-                for ((phase, step), (_, level)) in self.hum.iter_mut().zip(pitch).zip(kind.hum) {
-                    *phase = phase.wrapping_add(step);
-                    motor += (wave(*phase) * level as i32) >> (15 - FINE);
-                }
-                all += part(motor, self.heard);
+                self.run_motor(around, pitch, out);
             }
             for (which, rings) in self.rings.iter_mut().enumerate().filter(|(i, _)| self.ringing[*i]) {
-                let mut scratch = 0;
-                if which == 0 && self.scratch > 0 {
-                    scratch = part(white(&mut self.noise) >> 15, self.scratch);
-                    self.scratch -= (self.scratch >> 6) + 1;
+                let [low, middle, high] = rings;
+                low.ring(out);
+                middle.ring(out);
+                if which > 0 || self.scratch <= 0 {
+                    high.ring(out);
+                    continue;
                 }
-                let [a, b, c] = rings;
-                all += a.next(0) + b.next(0) + c.next(scratch);
+                for out in &mut *out {
+                    *out += high.next(part(white(&mut self.noise) >> 15, self.scratch));
+                    self.scratch = (self.scratch - (self.scratch >> 6) - 1).max(0);
+                }
             }
-            out[0] += part(all, sides[0] << 8);
-            out[1] += part(all, sides[1] << 8);
+            self.since = self.since.saturating_add((to - from) as u32);
+            from = to;
         }
         for (rings, ringing) in self.rings.iter_mut().zip(&mut self.ringing) {
             // All of them are asked.
@@ -321,7 +340,8 @@ impl Mixer {
     /// The same with what somebody else knows of the drives, and of the disk in each.
     pub fn mix(&mut self, doings: &mut Doings, disk: impl Fn(usize) -> Option<usize>, ticks: u32, sound: &mut [[i16; 2]]) {
         let several = doings.0.iter().flatten().count() > 1;
-        let mut all: Vec<[i32; 2]> = Vec::new();
+        let (gain, half) = (GAINS[self.level], LOUDEST[self.level] / 2);
+        let (mut all, mut one) = (Vec::new(), Vec::new());
         for (place, (doing, voice)) in doings.0.iter_mut().zip(&mut self.voices).enumerate() {
             let Some(doing) = doing else {
                 *voice = None;
@@ -337,13 +357,16 @@ impl Mixer {
                 continue;
             }
             all.resize(sound.len(), [0; 2]);
+            one.clear();
+            one.resize(sound.len(), 0);
             voice.set_rate(self.rate);
-            voice.play(doing, disk, ticks, &mut all, if several { PLACES[place] } else { MIDDLE });
+            voice.play(doing, disk, ticks, &mut one);
+            let [left, right] = if several { PLACES[place] } else { MIDDLE }.map(|side| side * gain);
+            all.iter_mut().zip(&one).for_each(|(all, one)| *all = [all[0] + part(*one, left), all[1] + part(*one, right)]);
         }
-        let (gain, half) = (GAINS[self.level], LOUDEST[self.level] / 2);
         for (out, noise) in sound.iter_mut().zip(all) {
             for (out, noise) in out.iter_mut().zip(noise) {
-                *out = out.saturating_add(bend(((noise as i64 * gain as i64) >> (FINE + 8)) as i32, half) as i16);
+                *out = out.saturating_add(bend(noise >> FINE, half) as i16);
             }
         }
     }
