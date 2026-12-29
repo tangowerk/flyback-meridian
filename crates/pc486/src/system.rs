@@ -2,7 +2,7 @@
 
 use crate::blocks::Step;
 use crate::flags::{self, RF, VM, ZF};
-use crate::ops::{jumps, ops};
+use crate::ops::{ANY, REG, jumps, ops};
 use crate::segments::{CS, SS, Segment};
 use crate::{Bus, Cpu, Done, MP, EM, PE, PG, TS, WP};
 
@@ -68,11 +68,11 @@ impl<B: Bus> Cpu<B> {
 
 ops! {
     /// To memory always 2 bytes.
-    fn mov_rm_seg[S: u8, M: bool](c, o) {
+    fn mov_rm_seg[S: u8, M: u8](c, o) {
         let v = c.seg[(o.reg & 7) as usize].selector as u32;
-        if M { c.write::<1, true>(o, v) } else { c.write::<S, false>(o, v) }
+        if M != REG { c.write::<1, ANY>(o, v) } else { c.write::<S, REG>(o, v) }
     }
-    fn mov_seg_rm[M: bool](c, o) { let v = c.read::<1, M>(o)?; c.load_segment(o.reg as usize, v as u16) }
+    fn mov_seg_rm[M: u8](c, o) { let v = c.read::<1, M>(o)?; c.load_segment(o.reg as usize, v as u16) }
     fn push_seg[S: u8](c, o) {
         let v = c.seg[(o.reg & 7) as usize].selector as u32;
         // Of 4 bytes the upper two stay as they are.
@@ -119,18 +119,18 @@ ops! {
         if I { c.idt = table } else { c.gdt = table }
         Some(())
     }
-    fn smsw[S: u8, M: bool](c, o) { let v = c.cr0; if M { c.write::<1, true>(o, v) } else { c.write::<S, false>(o, v) } }
+    fn smsw[S: u8, M: u8](c, o) { let v = c.cr0; if M != REG { c.write::<1, ANY>(o, v) } else { c.write::<S, REG>(o, v) } }
     fn clts[](c, _o) { c.supervisor()?; c.cr0 &= !TS; Some(()) }
     /// INVD, WBINVD: there is no cache.
     fn no_cache[](c, _o) { c.supervisor() }
     fn invlpg[](c, _o) { c.supervisor()?; c.remap(); Some(()) }
     /// SLDT, STR.
-    fn store_selector[T: bool, S: u8, M: bool](c, o) {
+    fn store_selector[T: bool, S: u8, M: u8](c, o) {
         if !c.descriptors() { return c.undefined(); }
         let v = if T { c.task.selector } else { c.ldt.selector } as u32;
-        if M { c.write::<1, true>(o, v) } else { c.write::<S, false>(o, v) }
+        if M != REG { c.write::<1, ANY>(o, v) } else { c.write::<S, REG>(o, v) }
     }
-    fn lldt[M: bool](c, o) {
+    fn lldt[M: u8](c, o) {
         if !c.descriptors() { return c.undefined(); }
         c.supervisor()?;
         let selector = c.read::<1, M>(o)? as u16;
@@ -146,7 +146,7 @@ ops! {
         c.ldt = Segment::new(selector, d);
         Some(())
     }
-    fn ltr[M: bool](c, o) {
+    fn ltr[M: u8](c, o) {
         if !c.descriptors() { return c.undefined(); }
         c.supervisor()?;
         let selector = c.read::<1, M>(o)? as u16;
@@ -160,7 +160,7 @@ ops! {
         c.task_is_wide = d.kind() & 8 != 0;
         Some(())
     }
-    fn lar[S: u8, M: bool](c, o) {
+    fn lar[S: u8, M: u8](c, o) {
         if !c.descriptors() { return c.undefined(); }
         let selector = c.read::<1, M>(o)? as u16;
         let d = c.visible(selector)?.filter(|d| d.is_normal() || matches!(d.kind(), 1..=5 | 9 | 11 | 12));
@@ -168,7 +168,7 @@ ops! {
         c.set_zero(d.is_some());
         Some(())
     }
-    fn lsl[S: u8, M: bool](c, o) {
+    fn lsl[S: u8, M: u8](c, o) {
         if !c.descriptors() { return c.undefined(); }
         let selector = c.read::<1, M>(o)? as u16;
         let d = c.visible(selector)?.filter(|d| d.is_normal() || matches!(d.kind(), 1 | 2 | 3 | 9 | 11));
@@ -177,14 +177,14 @@ ops! {
         Some(())
     }
     /// VERR, VERW.
-    fn verify[W: bool, M: bool](c, o) {
+    fn verify[W: bool, M: u8](c, o) {
         if !c.descriptors() { return c.undefined(); }
         let selector = c.read::<1, M>(o)? as u16;
         let ok = c.visible(selector)?.is_some_and(|d| if W { d.is_data() && d.is_open() } else { d.is_data() || d.is_code() && d.is_open() });
         c.set_zero(ok);
         Some(())
     }
-    fn arpl[M: bool](c, o) {
+    fn arpl[M: u8](c, o) {
         if !c.descriptors() { return c.undefined(); }
         let (a, b) = (c.read::<1, M>(o)?, c.reg::<1>(o.reg));
         let raise = a & 3 < b & 3;
@@ -215,7 +215,7 @@ ops! {
 
 jumps! {
     /// No interrupt may come before the next instruction, which loads SP.
-    fn mov_ss_rm[M: bool](c, o) {
+    fn mov_ss_rm[M: u8](c, o) {
         let v = c.read::<1, M>(o)?;
         c.load_segment(SS, v as u16)?;
         c.shadow = true;
@@ -243,7 +243,7 @@ jumps! {
         c.away = true;
         c.leave(o)
     }
-    fn lmsw[M: bool](c, o) {
+    fn lmsw[M: u8](c, o) {
         c.supervisor()?;
         let v = c.read::<1, M>(o)?;
         // It can't leave protected mode.

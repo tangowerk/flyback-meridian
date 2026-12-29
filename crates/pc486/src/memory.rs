@@ -1,6 +1,7 @@
 //! From an address of a program to a byte: segment, page, what is there. A table in front remembers where pages are, so that most
 //! accesses cost two comparisons.
 
+use crate::bytes::{get, put};
 use crate::segments::{SS, Segment};
 use crate::{Bus, Cpu, Done, PG, WP};
 
@@ -67,6 +68,41 @@ impl<B: Bus> Cpu<B> {
             Some(at) => put::<S>(&mut self.mem, at, value),
             None => self.slow_store(linear, S, value, self.user),
         }
+    }
+
+    /// The usual case of a load alone, for [`crate::ops::quick`]: `None` is no error, only not that easy.
+    #[inline(always)]
+    pub(crate) fn quick_load<const S: u8>(&self, seg: u8, offset: u32) -> Option<u32> {
+        let s = &self.seg[(seg & 7) as usize];
+        if offset >= s.readable {
+            return None;
+        }
+        get::<S>(&self.mem, self.known(s.base.wrapping_add(offset), 1 << S, self.user)?)
+    }
+
+    /// Where in `mem` something may simply be written.
+    #[inline(always)]
+    pub(crate) fn quick_place<const S: u8>(&self, seg: u8, offset: u32) -> Option<usize> {
+        let s = &self.seg[(seg & 7) as usize];
+        if offset >= s.writable {
+            return None;
+        }
+        self.known(s.base.wrapping_add(offset), 1 << S, self.user + WRITE)
+    }
+
+    /// Q: the quick way or none.
+    #[inline(always)]
+    pub(crate) fn load_by<const S: u8, const Q: bool>(&mut self, seg: u8, offset: u32) -> Option<u32> {
+        if Q { self.quick_load::<S>(seg, offset) } else { self.load::<S>(seg, offset) }
+    }
+
+    #[inline(always)]
+    pub(crate) fn store_by<const S: u8, const Q: bool>(&mut self, seg: u8, offset: u32, value: u32) -> Done {
+        if Q {
+            let at = self.quick_place::<S>(seg, offset)?;
+            return put::<S>(&mut self.mem, at, value);
+        }
+        self.store::<S>(seg, offset, value)
     }
 
     /// Whether this may be written: before the first of several steps.
@@ -266,22 +302,29 @@ impl<B: Bus> Cpu<B> {
 
     /// S: 1 or 2.
     #[inline(always)]
-    pub(crate) fn push<const S: u8>(&mut self, value: u32) -> Done {
+    pub(crate) fn push_by<const S: u8, const Q: bool>(&mut self, value: u32) -> Done {
         let sp = self.r[4].wrapping_sub(1 << S) & self.stack;
-        self.store::<S>(SS as u8, sp, value)?;
+        self.store_by::<S, Q>(SS as u8, sp, value)?;
         self.set_sp(sp);
         Some(())
     }
 
     #[inline(always)]
-    pub(crate) fn pop<const S: u8>(&mut self) -> Option<u32> {
-        let value = self.peek::<S>(0)?;
+    pub(crate) fn pop_by<const S: u8, const Q: bool>(&mut self) -> Option<u32> {
+        let value = self.load_by::<S, Q>(SS as u8, self.r[4] & self.stack)?;
         self.set_sp(self.r[4].wrapping_add(1 << S));
         Some(value)
     }
 
+    pub(crate) fn push<const S: u8>(&mut self, value: u32) -> Done {
+        self.push_by::<S, false>(value)
+    }
+
+    pub(crate) fn pop<const S: u8>(&mut self) -> Option<u32> {
+        self.pop_by::<S, false>()
+    }
+
     /// `n` values above the top.
-    #[inline(always)]
     pub(crate) fn peek<const S: u8>(&mut self, n: u32) -> Option<u32> {
         self.load::<S>(SS as u8, self.r[4].wrapping_add(n << S) & self.stack)
     }
@@ -292,23 +335,4 @@ impl<B: Bus> Cpu<B> {
             self.stack = if s.big() { !0 } else { 0xFFFF };
         }
     }
-}
-
-#[inline(always)]
-pub(crate) fn get<const S: u8>(mem: &[u8], at: usize) -> Option<u32> {
-    Some(match S {
-        0 => *mem.get(at)? as u32,
-        1 => u16::from_le_bytes(mem.get(at..at + 2)?.try_into().ok()?) as u32,
-        _ => u32::from_le_bytes(mem.get(at..at + 4)?.try_into().ok()?),
-    })
-}
-
-#[inline(always)]
-pub(crate) fn put<const S: u8>(mem: &mut [u8], at: usize, value: u32) -> Done {
-    match S {
-        0 => *mem.get_mut(at)? = value as u8,
-        1 => mem.get_mut(at..at + 2)?.copy_from_slice(&(value as u16).to_le_bytes()),
-        _ => mem.get_mut(at..at + 4)?.copy_from_slice(&value.to_le_bytes()),
-    }
-    Some(())
 }

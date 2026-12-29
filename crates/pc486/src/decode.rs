@@ -73,8 +73,17 @@ macro_rules! by_size {
 macro_rules! by_size_and_memory {
     ($f:ident[$($g:tt),*], $s:expr, $m:expr) => {
         match ($s, $m) {
-            (0, false) => $f::<B, $($g,)* 0, false> as Run<B>, (1, false) => $f::<B, $($g,)* 1, false>, (_, false) => $f::<B, $($g,)* 2, false>,
-            (0, true) => $f::<B, $($g,)* 0, true>, (1, true) => $f::<B, $($g,)* 1, true>, (_, true) => $f::<B, $($g,)* 2, true>,
+            (0, false) => $f::<B, $($g,)* 0, REG> as Run<B>, (1, false) => $f::<B, $($g,)* 1, REG>, (_, false) => $f::<B, $($g,)* 2, REG>,
+            (0, true) => $f::<B, $($g,)* 0, ANY>, (1, true) => $f::<B, $($g,)* 1, ANY>, (_, true) => $f::<B, $($g,)* 2, ANY>,
+        }
+    };
+}
+/// The same, and near memory apart.
+macro_rules! by_size_and_place {
+    ($f:ident[$($g:tt),*], $s:expr, $m:expr, $near:expr) => {
+        match $s {
+            _ if !$near => by_size_and_memory!($f[$($g),*], $s, $m),
+            0 => $f::<B, $($g,)* 0, NEAR>, 1 => $f::<B, $($g,)* 1, NEAR>, _ => $f::<B, $($g,)* 2, NEAR>,
         }
     };
 }
@@ -86,34 +95,37 @@ macro_rules! by_width {
 macro_rules! by_width_and_memory {
     ($f:ident[$($g:tt),*], $s:expr, $m:expr, [$($h:tt),*]) => {
         match ($s, $m) {
-            (2, false) => $f::<B, $($g,)* 2, false, $($h),*> as Run<B>, (2, true) => $f::<B, $($g,)* 2, true, $($h),*>,
-            (_, false) => $f::<B, $($g,)* 1, false, $($h),*>, (_, true) => $f::<B, $($g,)* 1, true, $($h),*>,
+            (2, false) => $f::<B, $($g,)* 2, REG, $($h),*> as Run<B>, (2, true) => $f::<B, $($g,)* 2, ANY, $($h),*>,
+            (_, false) => $f::<B, $($g,)* 1, REG, $($h),*>, (_, true) => $f::<B, $($g,)* 1, ANY, $($h),*>,
         }
     };
 }
 macro_rules! by_memory {
-    ($f:ident[$($g:tt),*], $m:expr) => { if $m { $f::<B, $($g,)* true> as Run<B> } else { $f::<B, $($g,)* false> } };
+    ($f:ident[$($g:tt),*], $m:expr) => { if $m { $f::<B, $($g,)* ANY> as Run<B> } else { $f::<B, $($g,)* REG> } };
+}
+macro_rules! by_place {
+    ($f:ident[$($g:tt),*], $m:expr, $near:expr) => { if $near { $f::<B, $($g,)* NEAR> as Run<B> } else { by_memory!($f[$($g),*], $m) } };
 }
 macro_rules! doubles {
     ($left:tt, $s:expr, $m:expr, $cl:tt) => {
         match ($s, $m) {
-            (2, false) => double_shift::<B, 2, $left, false, $cl> as Run<B>, (2, true) => double_shift::<B, 2, $left, true, $cl>,
-            (_, false) => double_shift::<B, 1, $left, false, $cl>, (_, true) => double_shift::<B, 1, $left, true, $cl>,
+            (2, false) => double_shift::<B, 2, $left, REG, $cl> as Run<B>, (2, true) => double_shift::<B, 2, $left, ANY, $cl>,
+            (_, false) => double_shift::<B, 1, $left, REG, $cl>, (_, true) => double_shift::<B, 1, $left, ANY, $cl>,
         }
     };
 }
 macro_rules! alu_table {
-    ($f:ident, $o:expr, $s:expr, $m:expr, $($n:literal)*) => { match $o { $($n => by_size_and_memory!($f[$n], $s, $m),)* _ => undefined::<B> } };
+    ($f:ident, $o:expr, $s:expr, $m:expr, $near:expr, $($n:literal)*) => { match $o { $($n => by_size_and_place!($f[$n], $s, $m, $near),)* _ => undefined::<B> } };
 }
 macro_rules! conditions {
     (jump, $c:expr, $s:expr, $($n:literal)*) => { match $c { $($n => if $s == 2 { jump_if::<B, $n, 2> as Run<B> } else { jump_if::<B, $n, 1> },)* _ => undefined::<B> } };
-    (set, $c:expr, $m:expr, $($n:literal)*) => { match $c { $($n => if $m { set_if::<B, $n, true> as Run<B> } else { set_if::<B, $n, false> },)* _ => undefined::<B> } };
+    (set, $c:expr, $m:expr, $($n:literal)*) => { match $c { $($n => if $m { set_if::<B, $n, ANY> as Run<B> } else { set_if::<B, $n, REG> },)* _ => undefined::<B> } };
 }
 macro_rules! shifts {
     ($o:expr, $s:expr, $m:expr, $cl:tt, $($n:literal)*) => {
         match $o { $($n => match ($s, $m) {
-            (0, false) => shift::<B, $n, 0, false, $cl> as Run<B>, (1, false) => shift::<B, $n, 1, false, $cl>, (_, false) => shift::<B, $n, 2, false, $cl>,
-            (0, true) => shift::<B, $n, 0, true, $cl>, (1, true) => shift::<B, $n, 1, true, $cl>, (_, true) => shift::<B, $n, 2, true, $cl>,
+            (0, false) => shift::<B, $n, 0, REG, $cl> as Run<B>, (1, false) => shift::<B, $n, 1, REG, $cl>, (_, false) => shift::<B, $n, 2, REG, $cl>,
+            (0, true) => shift::<B, $n, 0, ANY, $cl>, (1, true) => shift::<B, $n, 1, ANY, $cl>, (_, true) => shift::<B, $n, 2, ANY, $cl>,
         },)* _ => undefined::<B> }
     };
 }
@@ -172,6 +184,7 @@ fn instruction<B: Bus>(code: &mut Reader, big: bool) -> Option<(Op<B>, bool)> {
     if let Some(seg) = seg {
         o.seg = seg as u8;
     }
+    let near = m && o.index == 8 && o.short == 0;
     let mut ends = false;
     let run: Run<B> = if two {
         match b {
@@ -234,10 +247,10 @@ fn instruction<B: Bus>(code: &mut Reader, big: bool) -> Option<(Op<B>, bool)> {
             0xB0 | 0xB1 => by_size_and_memory!(cmpxchg[], s, m),
             0xC0 | 0xC1 => by_size_and_memory!(xadd[], s, m),
             0xB2 | 0xB4 | 0xB5 if m => { o.x = match b { 0xB2 => SS, 0xB4 => FS, _ => GS } as u8; by_width!(load_pointer[], z) }
-            0xB6 => if z == 2 { by_memory!(mov_zero[0, 2], m) } else { by_memory!(mov_zero[0, 1], m) },
-            0xB7 => if z == 2 { by_memory!(mov_zero[1, 2], m) } else { by_memory!(mov_zero[1, 1], m) },
-            0xBE => if z == 2 { by_memory!(mov_sign[0, 2], m) } else { by_memory!(mov_sign[0, 1], m) },
-            0xBF => if z == 2 { by_memory!(mov_sign[1, 2], m) } else { by_memory!(mov_sign[1, 1], m) },
+            0xB6 => if z == 2 { by_place!(mov_zero[0, 2], m, near) } else { by_place!(mov_zero[0, 1], m, near) },
+            0xB7 => if z == 2 { by_place!(mov_zero[1, 2], m, near) } else { by_place!(mov_zero[1, 1], m, near) },
+            0xBE => if z == 2 { by_place!(mov_sign[0, 2], m, near) } else { by_place!(mov_sign[0, 1], m, near) },
+            0xBF => if z == 2 { by_place!(mov_sign[1, 2], m, near) } else { by_place!(mov_sign[1, 1], m, near) },
             0xBC => by_width_and_memory!(bit_first[], z, m, []),
             0xBD => by_width_and_memory!(bit_last[], z, m, []),
             0xC8..=0xCF => { o.reg = b & 7; bswap::<B> }
@@ -255,9 +268,9 @@ fn instruction<B: Bus>(code: &mut Reader, big: bool) -> Option<(Op<B>, bool)> {
             0x00..=0x3F => {
                 let k = b >> 3;
                 match b & 7 {
-                    0 | 1 => alu_table!(alu_rm_reg, k, s, m, 0 1 2 3 4 5 6 7),
-                    2 | 3 => alu_table!(alu_reg_rm, k, s, m, 0 1 2 3 4 5 6 7),
-                    _ => { o.imm = code.number(s)?; alu_table!(alu_rm_imm, k, s, false, 0 1 2 3 4 5 6 7) }
+                    0 | 1 => alu_table!(alu_rm_reg, k, s, m, near, 0 1 2 3 4 5 6 7),
+                    2 | 3 => alu_table!(alu_reg_rm, k, s, m, near, 0 1 2 3 4 5 6 7),
+                    _ => { o.imm = code.number(s)?; alu_table!(alu_rm_imm, k, s, false, false, 0 1 2 3 4 5 6 7) }
                 }
             }
             0x40..=0x47 => { o.rm = b & 7; by_size_and_memory!(inc[], z, false) }
@@ -279,12 +292,12 @@ fn instruction<B: Bus>(code: &mut Reader, big: bool) -> Option<(Op<B>, bool)> {
             0x70..=0x7F => { o.imm = code.signed_byte()?; ends = true; conditions!(jump, b & 15, z, 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15) }
             0x80..=0x83 => {
                 o.imm = if b == 0x83 { let v = code.signed_byte()?; if z == 2 { v } else { v & 0xFFFF } } else { code.number(s)? };
-                alu_table!(alu_rm_imm, g, s, m, 0 1 2 3 4 5 6 7)
+                alu_table!(alu_rm_imm, g, s, m, near, 0 1 2 3 4 5 6 7)
             }
             0x84 | 0x85 => by_size_and_memory!(test_reg[], s, m),
             0x86 | 0x87 => by_size_and_memory!(xchg[], s, m),
-            0x88 | 0x89 => by_size_and_memory!(mov_rm_reg[], s, m),
-            0x8A | 0x8B => by_size_and_memory!(mov_reg_rm[], s, m),
+            0x88 | 0x89 => by_size_and_place!(mov_rm_reg[], s, m, near),
+            0x8A | 0x8B => by_size_and_place!(mov_reg_rm[], s, m, near),
             0x8C if g < 6 => by_width_and_memory!(mov_rm_seg[], z, m, []),
             0x8D if m => by_size!(lea[], z),
             0x8E if g == 2 => { ends = true; by_memory!(mov_ss_rm[], m) }
@@ -319,7 +332,7 @@ fn instruction<B: Bus>(code: &mut Reader, big: bool) -> Option<(Op<B>, bool)> {
                 }
             }
             0xA8 | 0xA9 => { o.imm = code.number(s)?; by_size_and_memory!(test_imm[], s, false) }
-            0xB0..=0xB7 => { (o.rm, o.imm) = (b & 7, code.byte()?); mov_imm::<B, 0, false> }
+            0xB0..=0xB7 => { (o.rm, o.imm) = (b & 7, code.byte()?); mov_imm::<B, 0, REG> }
             0xB8..=0xBF => { (o.rm, o.imm) = (b & 7, code.number(z)?); by_size_and_memory!(mov_imm[], z, false) }
             0xC0 | 0xC1 => { o.imm = code.byte()?; shifts!(g, s, m, false, 0 1 2 3 4 5 6 7) }
             0xD0 | 0xD1 => { o.imm = 1; shifts!(g, s, m, false, 0 1 2 3 4 5 6 7) }
@@ -327,7 +340,7 @@ fn instruction<B: Bus>(code: &mut Reader, big: bool) -> Option<(Op<B>, bool)> {
             0xC2 => { o.imm = code.word()?; ends = true; by_width!(ret[], z) }
             0xC3 => { ends = true; by_width!(ret[], z) }
             0xC4 | 0xC5 if m => { o.x = if b == 0xC4 { ES } else { DS } as u8; by_width!(load_pointer[], z) }
-            0xC6 | 0xC7 if g == 0 => { o.imm = code.number(s)?; by_size_and_memory!(mov_imm[], s, m) }
+            0xC6 | 0xC7 if g == 0 => { o.imm = code.number(s)?; by_size_and_place!(mov_imm[], s, m, near) }
             0xC8 => { o.imm = code.word()? | code.byte()? << 16; by_width!(enter[], z) }
             0xC9 => by_width!(leave[], z),
             0xCA => { o.imm = code.word()?; ends = true; by_width!(return_far[], z) }
@@ -378,7 +391,7 @@ fn instruction<B: Bus>(code: &mut Reader, big: bool) -> Option<(Op<B>, bool)> {
             0xFC => up::<B>,
             0xFD => down::<B>,
             0xF6 | 0xF7 => match g {
-                0 | 1 => { o.imm = code.number(s)?; by_size_and_memory!(test_imm[], s, m) }
+                0 | 1 => { o.imm = code.number(s)?; by_size_and_place!(test_imm[], s, m, near) }
                 2 => by_size_and_memory!(not[], s, m),
                 3 => by_size_and_memory!(neg[], s, m),
                 4 => by_size_and_memory!(mul[], s, m),
@@ -387,8 +400,8 @@ fn instruction<B: Bus>(code: &mut Reader, big: bool) -> Option<(Op<B>, bool)> {
                 _ => by_size_and_memory!(idiv[], s, m),
             },
             0xFE | 0xFF => match (g, m) {
-                (0, _) => by_size_and_memory!(inc[], s, m),
-                (1, _) => by_size_and_memory!(dec[], s, m),
+                (0, _) => by_size_and_place!(inc[], s, m, near),
+                (1, _) => by_size_and_place!(dec[], s, m, near),
                 _ if b == 0xFE => undefined::<B>,
                 (2, _) => { ends = true; by_width_and_memory!(call_rm[], z, m, []) }
                 (4, _) => { ends = true; by_width_and_memory!(jump_rm[], z, m, []) }

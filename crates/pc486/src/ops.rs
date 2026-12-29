@@ -1,10 +1,19 @@
-//! What each instruction does. S is the size of its numbers (0 to 2: 1, 2, 4 bytes), M whether its operand is in memory.
+//! What each instruction does. S is the size of its numbers (0 to 2: 1, 2, 4 bytes), M where its operand
+//! is ([`REG`], [`NEAR`], [`ANY`]).
 
 use crate::alu::{self, bits, cut, signed};
 use crate::blocks::Step;
+use crate::bytes::{get, put};
 use crate::flags::{self, DF, IF};
-use crate::segments::CS;
+use crate::segments::{CS, SS};
 use crate::{Bus, Cpu, Done};
+
+/// In a register.
+pub const REG: u8 = 0;
+/// In memory, at an address of 32 bits that is only a register and a number: most are.
+pub const NEAR: u8 = 1;
+/// In memory, anywhere.
+pub const ANY: u8 = 2;
 
 impl<B: Bus> Cpu<B> {
     #[inline(always)]
@@ -40,26 +49,65 @@ impl<B: Bus> Cpu<B> {
     }
 
     #[inline(always)]
-    pub(crate) fn read<const S: u8, const M: bool>(&mut self, o: Step<B>) -> Option<u32> {
-        if M { self.load::<S>(o.seg, self.address(o)) } else { Some(self.reg::<S>(o.rm)) }
+    fn place<const M: u8>(&self, o: Step<B>) -> u32 {
+        if M == NEAR { o.disp.wrapping_add(self.reg::<2>(o.base)) } else { self.address(o) }
     }
 
     #[inline(always)]
-    pub(crate) fn write<const S: u8, const M: bool>(&mut self, o: Step<B>, v: u32) -> Done {
-        if M {
-            return self.store::<S>(o.seg, self.address(o), v);
+    pub(crate) fn read_by<const S: u8, const M: u8, const Q: bool>(&mut self, o: Step<B>) -> Option<u32> {
+        if M == REG { Some(self.reg::<S>(o.rm)) } else { self.load_by::<S, Q>(o.seg, self.place::<M>(o)) }
+    }
+
+    #[inline(always)]
+    pub(crate) fn write_by<const S: u8, const M: u8, const Q: bool>(&mut self, o: Step<B>, v: u32) -> Done {
+        if M == REG {
+            self.set_reg::<S>(o.rm, v);
+            return Some(());
         }
-        self.set_reg::<S>(o.rm, v);
-        Some(())
+        self.store_by::<S, Q>(o.seg, self.place::<M>(o), v)
+    }
+
+    #[inline(always)]
+    pub(crate) fn read<const S: u8, const M: u8>(&mut self, o: Step<B>) -> Option<u32> {
+        self.read_by::<S, M, false>(o)
+    }
+
+    #[inline(always)]
+    pub(crate) fn write<const S: u8, const M: u8>(&mut self, o: Step<B>, v: u32) -> Done {
+        self.write_by::<S, M, false>(o, v)
     }
 
     /// Reads what the instruction will write back: if that isn't allowed, it is the error of a write.
     #[inline(always)]
-    fn change<const S: u8, const M: bool>(&mut self, o: Step<B>) -> Option<u32> {
-        if M && self.seg[(o.seg & 7) as usize].writable == 0 {
+    fn change<const S: u8, const M: u8>(&mut self, o: Step<B>) -> Option<u32> {
+        if M != REG && self.seg[(o.seg & 7) as usize].writable == 0 {
             self.may_store(o.seg, self.address(o), 1 << S)?;
         }
         self.read::<S, M>(o)
+    }
+
+    /// Makes something else of the operand. If that can't be written, nothing has happened.
+    #[inline(always)]
+    fn modify<const S: u8, const M: u8, const Q: bool>(&mut self, o: Step<B>, f: impl FnOnce(&mut flags::Flags, u32) -> u32) -> Done {
+        if M == REG {
+            let a = self.reg::<S>(o.rm);
+            let r = f(&mut self.flags, a);
+            self.set_reg::<S>(o.rm, r);
+            return Some(());
+        }
+        if Q {
+            let at = self.quick_place::<S>(o.seg, self.place::<M>(o))?;
+            let a = get::<S>(&self.mem, at)?;
+            return put::<S>(&mut self.mem, at, f(&mut self.flags, a));
+        }
+        let a = self.change::<S, M>(o)?;
+        let old = self.flags.clone();
+        let r = f(&mut self.flags, a);
+        let done = self.write::<S, M>(o, r);
+        if done.is_none() {
+            self.flags = old;
+        }
+        done
     }
 
     /// Goes to an address in the same segment. S: size of the operand.
@@ -112,6 +160,32 @@ macro_rules! ops {
 }
 pub(crate) use ops;
 
+/// The same for those that are used all the time. Their body gets Q: with it, it only tries the usual case, without calling anything, and
+/// changes nothing if that fails. Then all is done again thoroughly, somewhere else, so that the usual case needn't save any registers.
+macro_rules! quick {
+    ($last:tt; $($(#[$a:meta])* fn $name:ident[$($g:ident: $t:ty),*]($c:ident, $o:ident) $body:block)*) => {$(
+        $(#[$a])*
+        pub(crate) fn $name<B: Bus, $(const $g: $t),*>(c: &mut Cpu<B>, o: Step<B>) -> Done {
+            #[inline(always)]
+            fn body<B: Bus, const Q: bool, $(const $g: $t),*>($c: &mut Cpu<B>, $o: Step<B>) -> Done $body
+            #[cold]
+            #[inline(never)]
+            fn thorough<B: Bus, $(const $g: $t),*>(c: &mut Cpu<B>, o: Step<B>) -> Done {
+                if body::<B, false, $($g),*>(c, o).is_none() {
+                    return stop(c, o);
+                }
+                quick!(@$last c, o)
+            }
+            if body::<B, true, $($g),*>(c, o).is_none() {
+                return thorough::<B, $($g),*>(c, o);
+            }
+            quick!(@$last c, o)
+        }
+    )*};
+    (@goes_on $c:ident, $o:ident) => { $o.next($c) };
+    (@ends $c:ident, $o:ident) => { Some(()) };
+}
+
 /// Instructions that are the last of their block: they set EIP.
 macro_rules! jumps {
     ($($(#[$a:meta])* fn $name:ident[$($g:ident: $t:ty),*]($c:ident, $o:ident) $body:block)*) => {$(
@@ -134,33 +208,80 @@ pub(crate) fn stale<B: Bus>(c: &mut Cpu<B>, o: Step<B>) -> Done {
     None
 }
 
-ops! {
-    fn alu_rm_reg[O: u8, S: u8, M: bool](c, o) { let b = c.reg::<S>(o.reg); alu_rm::<B, O, S, M>(c, o, b) }
-    fn alu_rm_imm[O: u8, S: u8, M: bool](c, o) { alu_rm::<B, O, S, M>(c, o, o.imm) }
-    fn alu_reg_rm[O: u8, S: u8, M: bool](c, o) {
-        let b = c.read::<S, M>(o)?;
+quick! { goes_on;
+    fn alu_rm_reg[O: u8, S: u8, M: u8](c, o) { let b = c.reg::<S>(o.reg); alu_rm::<B, O, S, M, Q>(c, o, b) }
+    fn alu_rm_imm[O: u8, S: u8, M: u8](c, o) { alu_rm::<B, O, S, M, Q>(c, o, o.imm) }
+    fn alu_reg_rm[O: u8, S: u8, M: u8](c, o) {
+        let b = c.read_by::<S, M, Q>(o)?;
         let a = c.reg::<S>(o.reg);
         let r = alu::alu::<O, S>(&mut c.flags, a, b);
-        if O != alu::CMP {
-            c.set_reg::<S>(o.reg, r);
-        }
+        if O != alu::CMP { c.set_reg::<S>(o.reg, r); }
         Some(())
     }
-    fn test_reg[S: u8, M: bool](c, o) {
-        let a = c.read::<S, M>(o)? & c.reg::<S>(o.reg);
+    fn test_reg[S: u8, M: u8](c, o) {
+        let a = c.read_by::<S, M, Q>(o)? & c.reg::<S>(o.reg);
         alu::logic::<S>(&mut c.flags, a);
         Some(())
     }
-    fn test_imm[S: u8, M: bool](c, o) {
-        let a = c.read::<S, M>(o)? & o.imm;
+    fn test_imm[S: u8, M: u8](c, o) {
+        let a = c.read_by::<S, M, Q>(o)? & o.imm;
         alu::logic::<S>(&mut c.flags, a);
         Some(())
     }
-    fn mov_rm_reg[S: u8, M: bool](c, o) { let v = c.reg::<S>(o.reg); c.write::<S, M>(o, v) }
-    fn mov_reg_rm[S: u8, M: bool](c, o) { let v = c.read::<S, M>(o)?; c.set_reg::<S>(o.reg, v); Some(()) }
-    fn mov_imm[S: u8, M: bool](c, o) { c.write::<S, M>(o, o.imm) }
+    fn mov_rm_reg[S: u8, M: u8](c, o) { let v = c.reg::<S>(o.reg); c.write_by::<S, M, Q>(o, v) }
+    fn mov_reg_rm[S: u8, M: u8](c, o) { let v = c.read_by::<S, M, Q>(o)?; c.set_reg::<S>(o.reg, v); Some(()) }
+    fn mov_imm[S: u8, M: u8](c, o) { c.write_by::<S, M, Q>(o, o.imm) }
+    /// From 1 or 2 bytes (S) to 2 or 4 (T).
+    fn mov_zero[S: u8, T: u8, M: u8](c, o) { let v = c.read_by::<S, M, Q>(o)?; c.set_reg::<T>(o.reg, v); Some(()) }
+    fn mov_sign[S: u8, T: u8, M: u8](c, o) { let v = c.read_by::<S, M, Q>(o)?; c.set_reg::<T>(o.reg, signed::<S>(v)); Some(()) }
+    fn inc[S: u8, M: u8](c, o) {
+        c.modify::<S, M, Q>(o, |f, a| { let carry = f.carry; let r = alu::add::<S>(f, a, 1, 0); f.carry = carry; r })
+    }
+    fn dec[S: u8, M: u8](c, o) {
+        c.modify::<S, M, Q>(o, |f, a| { let carry = f.carry; let r = alu::sub::<S>(f, a, 1, 0); f.carry = carry; r })
+    }
+    fn not[S: u8, M: u8](c, o) { c.modify::<S, M, Q>(o, |_, a| !a) }
+    fn neg[S: u8, M: u8](c, o) { c.modify::<S, M, Q>(o, |f, a| alu::sub::<S>(f, 0, a, 0)) }
+    /// By CL, or by a number. By 0 it is written back all the same.
+    fn shift[O: u8, S: u8, M: u8, CL: bool](c, o) {
+        let n = if CL { c.r[1] } else { o.imm } & 31;
+        c.modify::<S, M, Q>(o, |f, a| if n == 0 { a } else { alu::shift::<O, S>(f, a, n) })
+    }
+    fn push_reg[S: u8](c, o) { let v = c.reg::<S>(o.reg); c.push_by::<S, Q>(v) }
+    fn push_imm[S: u8](c, o) { c.push_by::<S, Q>(o.imm) }
+    fn push_mem[S: u8](c, o) { let v = c.read_by::<S, ANY, Q>(o)?; c.push_by::<S, Q>(v) }
+    fn pop_reg[S: u8](c, o) { let v = c.pop_by::<S, Q>()?; c.set_reg::<S>(o.reg, v); Some(()) }
+}
+
+quick! { ends;
+    fn jump_rm[S: u8, M: u8](c, o) { let to = c.read_by::<S, M, Q>(o)?; c.jump::<S>(to) }
+    fn call[S: u8](c, o) {
+        let (back, to) = (c.after(o), cut::<S>(c.after(o).wrapping_add(o.imm)));
+        if to > c.seg[CS].limit { return if Q { None } else { c.gp(0) }; }
+        c.push_by::<S, Q>(back)?;
+        c.eip = to;
+        Some(())
+    }
+    fn call_rm[S: u8, M: u8](c, o) {
+        let to = c.read_by::<S, M, Q>(o)?;
+        if to > c.seg[CS].limit { return if Q { None } else { c.gp(0) }; }
+        let back = c.after(o);
+        c.push_by::<S, Q>(back)?;
+        c.eip = to;
+        Some(())
+    }
+    fn ret[S: u8](c, o) {
+        let to = c.load_by::<S, Q>(SS as u8, c.r[4] & c.stack)?;
+        if to > c.seg[CS].limit { return if Q { None } else { c.gp(0) }; }
+        c.eip = to;
+        c.set_sp(c.r[4].wrapping_add((1 << S) + o.imm));
+        Some(())
+    }
+}
+
+ops! {
     fn lea[S: u8](c, o) { let v = c.address(o); c.set_reg::<S>(o.reg, v); Some(()) }
-    fn xchg[S: u8, M: bool](c, o) {
+    fn xchg[S: u8, M: u8](c, o) {
         let a = c.change::<S, M>(o)?;
         let b = c.reg::<S>(o.reg);
         c.write::<S, M>(o, b)?;
@@ -168,38 +289,14 @@ ops! {
         Some(())
     }
     fn nop[](_c, _o) { Some(()) }
-    /// From 1 or 2 bytes (S) to 2 or 4 (T).
-    fn mov_zero[S: u8, T: u8, M: bool](c, o) { let v = c.read::<S, M>(o)?; c.set_reg::<T>(o.reg, v); Some(()) }
-    fn mov_sign[S: u8, T: u8, M: bool](c, o) { let v = c.read::<S, M>(o)?; c.set_reg::<T>(o.reg, signed::<S>(v)); Some(()) }
-    fn inc[S: u8, M: bool](c, o) {
-        let (a, carry) = (c.change::<S, M>(o)?, c.flags.carry);
-        let old = c.flags.clone();
-        let r = alu::add::<S>(&mut c.flags, a, 1, 0);
-        c.flags.carry = carry;
-        c.write_or_undo::<S, M>(o, r, old)
-    }
-    fn dec[S: u8, M: bool](c, o) {
-        let (a, carry) = (c.change::<S, M>(o)?, c.flags.carry);
-        let old = c.flags.clone();
-        let r = alu::sub::<S>(&mut c.flags, a, 1, 0);
-        c.flags.carry = carry;
-        c.write_or_undo::<S, M>(o, r, old)
-    }
-    fn not[S: u8, M: bool](c, o) { let a = c.change::<S, M>(o)?; c.write::<S, M>(o, !a) }
-    fn neg[S: u8, M: bool](c, o) {
-        let a = c.change::<S, M>(o)?;
-        let old = c.flags.clone();
-        let r = alu::sub::<S>(&mut c.flags, 0, a, 0);
-        c.write_or_undo::<S, M>(o, r, old)
-    }
-    fn mul[S: u8, M: bool](c, o) {
+    fn mul[S: u8, M: u8](c, o) {
         let wide = c.read::<S, M>(o)? as u64 * c.reg::<S>(0) as u64;
         c.set_wide::<S>(wide as u32, (wide >> bits(S)) as u32);
         let over = wide >> bits(S) != 0;
         c.product::<S>(wide as u32, over);
         Some(())
     }
-    fn imul[S: u8, M: bool](c, o) {
+    fn imul[S: u8, M: u8](c, o) {
         let wide = signed::<S>(c.read::<S, M>(o)?) as i32 as i64 * signed::<S>(c.reg::<S>(0)) as i32 as i64;
         c.set_wide::<S>(wide as u32, (wide >> bits(S)) as u32);
         let over = signed::<S>(wide as u32) as i32 as i64 != wide;
@@ -207,7 +304,7 @@ ops! {
         Some(())
     }
     /// With the register, or with a number (I).
-    fn imul_reg[S: u8, M: bool, I: bool](c, o) {
+    fn imul_reg[S: u8, M: u8, I: bool](c, o) {
         let b = if I { o.imm } else { signed::<S>(c.reg::<S>(o.reg)) };
         let wide = signed::<S>(c.read::<S, M>(o)?) as i32 as i64 * b as i32 as i64;
         c.set_reg::<S>(o.reg, wide as u32);
@@ -215,7 +312,7 @@ ops! {
         c.product::<S>(wide as u32, over);
         Some(())
     }
-    fn div[S: u8, M: bool](c, o) {
+    fn div[S: u8, M: u8](c, o) {
         let d = c.read::<S, M>(o)? as u64;
         let n = c.wide::<S>();
         if d == 0 || n / d >> bits(S) != 0 {
@@ -224,7 +321,7 @@ ops! {
         c.set_wide::<S>((n / d) as u32, (n % d) as u32);
         Some(())
     }
-    fn idiv[S: u8, M: bool](c, o) {
+    fn idiv[S: u8, M: u8](c, o) {
         let d = signed::<S>(c.read::<S, M>(o)?) as i32 as i64;
         let free = 64 - 2 * bits(S);
         let n = (c.wide::<S>() << free) as i64 >> free;
@@ -238,38 +335,22 @@ ops! {
         c.set_wide::<S>(q as u32, (n % d) as u32);
         Some(())
     }
-    /// By CL, or by a number.
-    fn shift[O: u8, S: u8, M: bool, CL: bool](c, o) {
+    fn double_shift[S: u8, LEFT: bool, M: u8, CL: bool](c, o) {
         let n = if CL { c.r[1] } else { o.imm } & 31;
         let a = c.change::<S, M>(o)?;
         if n == 0 {
-            // Written back all the same.
-            return if M { c.write::<S, M>(o, a) } else { Some(()) };
-        }
-        let old = c.flags.clone();
-        let r = alu::shift::<O, S>(&mut c.flags, a, n);
-        c.write_or_undo::<S, M>(o, r, old)
-    }
-    fn double_shift[S: u8, LEFT: bool, M: bool, CL: bool](c, o) {
-        let n = if CL { c.r[1] } else { o.imm } & 31;
-        let a = c.change::<S, M>(o)?;
-        if n == 0 {
-            return if M { c.write::<S, M>(o, a) } else { Some(()) };
+            return if M != REG { c.write::<S, M>(o, a) } else { Some(()) };
         }
         let old = c.flags.clone();
         let b = c.reg::<S>(o.reg);
         let r = alu::double_shift::<S, LEFT>(&mut c.flags, a, b, n);
         c.write_or_undo::<S, M>(o, r, old)
     }
-    fn push_reg[S: u8](c, o) { let v = c.reg::<S>(o.reg); c.push::<S>(v) }
-    fn push_imm[S: u8](c, o) { c.push::<S>(o.imm) }
-    fn push_mem[S: u8](c, o) { let v = c.read::<S, true>(o)?; c.push::<S>(v) }
-    fn pop_reg[S: u8](c, o) { let v = c.pop::<S>()?; c.set_reg::<S>(o.reg, v); Some(()) }
     fn pop_mem[S: u8](c, o) {
         // An address with ESP counts with it as it is afterwards.
         let old = c.r[4];
         let v = c.pop::<S>()?;
-        let done = c.write::<S, true>(o, v);
+        let done = c.write::<S, ANY>(o, v);
         if done.is_none() {
             c.r[4] = old;
         }
@@ -343,22 +424,22 @@ ops! {
     fn widen[S: u8](c, _o) { let v = if S == 2 { signed::<1>(c.r[0]) } else { signed::<0>(c.r[0]) }; c.set_reg::<S>(0, v); Some(()) }
     /// CWD, CDQ.
     fn widen_twice[S: u8](c, _o) { let v = (signed::<S>(c.r[0]) as i32 >> 31) as u32; c.set_reg::<S>(2, v); Some(()) }
-    fn set_if[C: u8, M: bool](c, o) { let v = c.flags.condition(C) as u32; c.write::<0, M>(o, v) }
+    fn set_if[C: u8, M: u8](c, o) { let v = c.flags.condition(C) as u32; c.write::<0, M>(o, v) }
     fn bswap[](c, o) { let v = c.reg::<2>(o.reg).swap_bytes(); c.set_reg::<2>(o.reg, v); Some(()) }
-    fn bit_first[S: u8, M: bool](c, o) {
+    fn bit_first[S: u8, M: u8](c, o) {
         let v = c.read::<S, M>(o)?;
         c.flags.logic(v);
         if v != 0 { c.set_reg::<S>(o.reg, v.trailing_zeros()); }
         Some(())
     }
-    fn bit_last[S: u8, M: bool](c, o) {
+    fn bit_last[S: u8, M: u8](c, o) {
         let v = c.read::<S, M>(o)?;
         c.flags.logic(v);
         if v != 0 { c.set_reg::<S>(o.reg, 31 - v.leading_zeros()); }
         Some(())
     }
     /// BT BTS BTR BTC (O 0 to 3) with a number, or in a register.
-    fn bit[O: u8, S: u8, M: bool, I: bool](c, o) {
+    fn bit[O: u8, S: u8, M: u8, I: bool](c, o) {
         let n = if I { o.imm } else { c.reg::<S>(o.reg) } & (bits(S) - 1);
         let v = if O == 0 { c.read::<S, M>(o)? } else { c.change::<S, M>(o)? };
         if O != 0 { c.write::<S, M>(o, toggle::<O>(v, 1 << n))?; }
@@ -376,7 +457,7 @@ ops! {
         c.flags.carry = v >> n & 1;
         Some(())
     }
-    fn cmpxchg[S: u8, M: bool](c, o) {
+    fn cmpxchg[S: u8, M: u8](c, o) {
         let v = c.change::<S, M>(o)?;
         let a = c.reg::<S>(0);
         let new = if a == v { c.reg::<S>(o.reg) } else { v };
@@ -385,12 +466,12 @@ ops! {
         if a != v { c.set_reg::<S>(0, v); }
         Some(())
     }
-    fn xadd[S: u8, M: bool](c, o) {
+    fn xadd[S: u8, M: u8](c, o) {
         let a = c.change::<S, M>(o)?;
         let old = c.flags.clone();
         let b = c.reg::<S>(o.reg);
         let r = alu::add::<S>(&mut c.flags, a, b, 0);
-        if M { c.write_or_undo::<S, M>(o, r, old)?; c.set_reg::<S>(o.reg, a) } else { c.set_reg::<S>(o.reg, a); c.set_reg::<S>(o.rm, r) }
+        if M != REG { c.write_or_undo::<S, M>(o, r, old)?; c.set_reg::<S>(o.reg, a) } else { c.set_reg::<S>(o.reg, a); c.set_reg::<S>(o.rm, r) }
         Some(())
     }
     /// The pointer goes to the segment `x` and the register.
@@ -486,30 +567,21 @@ fn toggle<const O: u8>(v: u32, bit: u32) -> u32 {
 
 /// With its operand first: where it is.
 #[inline(always)]
-fn alu_rm<B: Bus, const O: u8, const S: u8, const M: bool>(c: &mut Cpu<B>, o: Step<B>, b: u32) -> Done {
+fn alu_rm<B: Bus, const O: u8, const S: u8, const M: u8, const Q: bool>(c: &mut Cpu<B>, o: Step<B>, b: u32) -> Done {
     if O == alu::CMP {
-        let a = c.read::<S, M>(o)?;
+        let a = c.read_by::<S, M, Q>(o)?;
         alu::alu::<O, S>(&mut c.flags, a, b);
         return Some(());
     }
-    if !M {
-        let a = c.reg::<S>(o.rm);
-        let r = alu::alu::<O, S>(&mut c.flags, a, b);
-        c.set_reg::<S>(o.rm, r);
-        return Some(());
-    }
-    let a = c.change::<S, M>(o)?;
-    let old = c.flags.clone();
-    let r = alu::alu::<O, S>(&mut c.flags, a, b);
-    c.write_or_undo::<S, M>(o, r, old)
+    c.modify::<S, M, Q>(o, |f, a| alu::alu::<O, S>(f, a, b))
 }
 
 impl<B: Bus> Cpu<B> {
     /// If the result can't be written, nothing has happened.
     #[inline(always)]
-    fn write_or_undo<const S: u8, const M: bool>(&mut self, o: Step<B>, v: u32, old: flags::Flags) -> Done {
+    fn write_or_undo<const S: u8, const M: u8>(&mut self, o: Step<B>, v: u32, old: flags::Flags) -> Done {
         let done = self.write::<S, M>(o, v);
-        if M && done.is_none() {
+        if M != REG && done.is_none() {
             self.flags = old;
         }
         done
@@ -554,28 +626,6 @@ jumps! {
         if c.flags.condition(C) { let to = c.after(o).wrapping_add(o.imm); c.jump::<S>(to) } else { c.eip = c.after(o); Some(()) }
     }
     fn jump_to[S: u8](c, o) { let to = c.after(o).wrapping_add(o.imm); c.jump::<S>(to) }
-    fn jump_rm[S: u8, M: bool](c, o) { let to = c.read::<S, M>(o)?; c.jump::<S>(to) }
-    fn call[S: u8](c, o) {
-        let (back, to) = (c.after(o), cut::<S>(c.after(o).wrapping_add(o.imm)));
-        if to > c.seg[CS].limit { return c.gp(0); }
-        c.push::<S>(back)?;
-        c.eip = to;
-        Some(())
-    }
-    fn call_rm[S: u8, M: bool](c, o) {
-        let to = c.read::<S, M>(o)?;
-        if to > c.seg[CS].limit { return c.gp(0); }
-        let back = c.after(o);
-        c.push::<S>(back)?;
-        c.eip = to;
-        Some(())
-    }
-    fn ret[S: u8](c, o) {
-        let to = c.peek::<S>(0)?;
-        c.jump::<S>(to)?;
-        c.set_sp(c.r[4].wrapping_add((1 << S) + o.imm));
-        Some(())
-    }
     /// LOOPNE, LOOPE, LOOP, JCXZ (O 0 to 3). What it counts with goes by the size of addresses.
     fn count_down[O: u8, S: u8](c, o) {
         let mask = !0 >> (o.short & 31);

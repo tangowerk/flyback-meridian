@@ -13,6 +13,7 @@ extern crate alloc;
 
 mod alu;
 mod blocks;
+mod bytes;
 mod decode;
 pub mod flags;
 pub mod float;
