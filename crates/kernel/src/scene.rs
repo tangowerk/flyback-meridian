@@ -82,6 +82,9 @@ pub fn ask(line: &str, gpu: &mut Gpu, display: &mut Display) -> bool {
 }
 
 fn draw(line: &str, gpu: &mut Gpu, display: &mut Display) -> Option<&'static str> {
+    if line == "hang" {
+        return if gpu.take() { hang(gpu) } else { Some("no graphics chip") };
+    }
     let mut parts = line.split('|');
     let kind = Kind::from_name(parts.next()?)?;
     let [triangles, width, height, smooth, time, count] = core::array::from_fn(|_| parts.next().and_then(|n| n.parse::<usize>().ok()).unwrap_or(0));
@@ -133,6 +136,17 @@ fn draw(line: &str, gpu: &mut Gpu, display: &mut Display) -> Option<&'static str
         last.draws, last.triangles, last.written >> 10, gpu.binned().1 >> 10, cpu.0, cpu.1 / n, cpu.2, bin.0, bin.1 / n, bin.2, render.0, render.1 / n, render.2,
     );
     Some("done")
+}
+
+/// `3d|hang`: a list for binning that never says it is finished. What comes after has to work again.
+fn hang(gpu: &mut Gpu) -> Option<&'static str> {
+    const NOTHING: u8 = 1;
+    let start = GPU_MEMORY.start;
+    memory(start, 4096).fill(NOTHING);
+    mmu::clean(start, 4096);
+    let first = start as u32;
+    gpu.begin(Work { bin: [first, first + 64], render: [first, first + 64], lists: [first + 0x10000, 0x10000], more: [0; 2], state: first + 0x2000, target: (start + 0x20000, 4096) });
+    Some(if finish(gpu) { "it didn't hang" } else { "the graphics chip gave up" })
 }
 
 /// Waits for the picture.

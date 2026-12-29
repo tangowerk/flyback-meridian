@@ -62,6 +62,8 @@ const SET_CLOCK_STATE: u32 = 0x0003_8001;
 
 /// A picture takes about 10 ms.
 const PATIENCE_US: u64 = 200_000;
+/// After so many failures without a picture in between the chip stays off: each one costs our patience.
+const TRIES: u32 = 3;
 
 /// Whether its registers answer.
 static POWERED: AtomicBool = AtomicBool::new(false);
@@ -116,13 +118,16 @@ pub enum Progress {
     Busy,
     /// Nothing to do: the last picture is there.
     Done,
-    /// The chip doesn't work, now or ever.
+    /// There is no last picture. Said until the next one begins, which may work again.
     Failed,
 }
 
 pub struct Gpu {
-    /// Not tried yet: `None`.
+    /// `None`: not tried yet, or off since a job failed.
     works: Option<bool>,
+    /// The last job did, and how many did one after the other.
+    failed: bool,
+    failures: u32,
     /// In its memory: for which effect and screen.
     loaded: Option<(Effect, (usize, usize), Job)>,
     step: Step,
@@ -140,7 +145,7 @@ const PIECE: u32 = 256 << 10;
 
 impl Gpu {
     pub fn new() -> Self {
-        Self { works: None, loaded: None, step: Step::Idle, started: 0, work: None, more: [0; 2], took: 0, binned: 0 }
+        Self { works: None, failed: false, failures: 0, loaded: None, step: Step::Idle, started: 0, work: None, more: [0; 2], took: 0, binned: 0 }
     }
 
     /// Microseconds the last picture took.
@@ -185,6 +190,7 @@ impl Gpu {
     /// Lets the chip draw. All it reads has left the CPU's cache already. Only when it isn't busy.
     pub fn begin(&mut self, work: Work) {
         assert!(self.step == Step::Idle && self.works == Some(true));
+        self.failed = false;
         // Nothing may go from the cache over the new picture.
         mmu::clean_invalidate(work.target.0, work.target.1);
         write(INTERRUPT_CLEAR, !0);
@@ -223,6 +229,7 @@ impl Gpu {
                 if !clean_caches() {
                     return self.fail();
                 }
+                self.failures = 0;
                 // What the CPU read ahead meanwhile is old.
                 mmu::clean_invalidate(target.0, target.1);
             }
@@ -231,7 +238,7 @@ impl Gpu {
             _ => {}
         }
         match self.step {
-            _ if self.works == Some(false) => Progress::Failed,
+            _ if self.failed || self.works == Some(false) => Progress::Failed,
             Step::Idle => Progress::Done,
             _ => Progress::Busy,
         }
@@ -239,7 +246,11 @@ impl Gpu {
 
     fn fail(&mut self) -> Progress {
         println!("graphics chip: no picture, interrupts {:#x}, threads {:x?}, error {:#x}", read(INTERRUPT_STATUS), THREAD_STATUS.map(read), read(ERROR));
-        (self.works, self.step) = (Some(false), Step::Idle);
+        // Off, so that it forgets the job; whoever wants the next picture switches it on again.
+        off();
+        self.failures += 1;
+        self.works = (self.failures >= TRIES).then_some(false);
+        (self.failed, self.loaded, self.step) = (true, None, Step::Idle);
         Progress::Failed
     }
 }
@@ -249,6 +260,17 @@ pub fn stop() {
     if POWERED.load(Ordering::Relaxed) && !wait(|| THREAD_STATUS.iter().all(|&s| read(s) & THREAD_RUNS == 0)) {
         write(POWER_GRAFX, PASSWORD | read(POWER_GRAFX) & 0xFF_FFFF & !OUT_OF_RESET);
     }
+}
+
+/// As `bcm2835_asb_power_off`: first the bridge, then the reset. A chip that hangs may never say that its side is closed.
+fn off() {
+    POWERED.store(false, Ordering::Relaxed);
+    let closed = [BRIDGE_SLAVE, BRIDGE_MASTER].map(|side| {
+        write(side, PASSWORD | read(side) & 0xFF_FFFF | 1);
+        wait(|| read(side) & 2 != 0)
+    });
+    write(POWER_GRAFX, PASSWORD | read(POWER_GRAFX) & 0xFF_FFFF & !OUT_OF_RESET);
+    println!("graphics chip: reset, bridge closed {closed:?}");
 }
 
 fn power() -> bool {
