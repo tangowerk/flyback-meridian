@@ -30,9 +30,21 @@ pub struct About {
     /// Every picture its machine can start with, the usual one first. Each gets a signal of its own over SCART, which is in the list of
     /// modes and has a place of its own on the TV set.
     pub pictures: &'static [Picture],
-    /// What can be set for each game, and for an app with files once for all of them. In force from the next start or reset on; what is changed
+    /// What can be set for each game, and for an app with files once for all of them. In force from the next start or reset on, but for [`DRIVE_SOUND`]; what is changed
     /// within an app holds at once and is kept, too. At most [`OPTIONS`].
     pub options: &'static [Choice],
+}
+
+/// How loud the disk drives are, one setting for all games, and which of them holds if nobody has said anything.
+pub const DRIVE_SOUNDS: [&str; 4] = ["off", "soft", "normal", "loud"];
+pub const DRIVE_SOUND_STANDARD: usize = 2;
+
+/// The same for one game, which may differ: in the options of every system that has disk drives. The only option of an emulator that holds at once.
+pub const DRIVE_SOUND: Choice = Choice { name: "drive-sound", values: &["as set", "off", "soft", "normal", "loud"], standard: 0 };
+
+/// Which of [`DRIVE_SOUNDS`] holds in a game with this value of [`DRIVE_SOUND`], if `all` is set for all games.
+pub fn drive_sound(own: usize, all: usize) -> usize {
+    own.checked_sub(1).unwrap_or(all).min(DRIVE_SOUNDS.len() - 1)
 }
 
 /// Most options of a system.
@@ -53,11 +65,22 @@ pub struct Drives {
 /// Something that can be set for a game, one of a few words. Kept by these words: they are never changed, others may be added.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Choice {
-    /// Small letters, digits and `-`.
+    /// Small letters, digits and `-`; in the values single spaces, too.
     pub name: &'static str,
     pub values: &'static [&'static str],
     /// Which of `values` holds if nobody has said anything.
     pub standard: usize,
+}
+
+impl Choice {
+    fn is_drive_sound(&self) -> bool {
+        self.name == DRIVE_SOUND.name
+    }
+
+    /// Whether it holds at once in an emulator, not only from the next reset on.
+    pub fn at_once(&self) -> bool {
+        self.is_drive_sound()
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -144,7 +167,7 @@ systems! {
         alone: false,
         home: "",
         shared: &[],
-        options: &[],
+        options: &[DRIVE_SOUND],
         endings: &[Ending { name: "D64", disk: true, whole: true }, Ending { name: "PRG", disk: false, whole: true }, Ending { name: "CRT", disk: false, whole: true }],
         // Usual names first (as the archives and VICE have them), then short ones that a card without long names can hold.
         roms: &[
@@ -186,6 +209,7 @@ systems! {
             // Fast: a disk doesn't take its time to turn. Some programs notice.
             Choice { name: "floppy", values: &["normal", "fast"], standard: 0 },
             Choice { name: "drives", values: &["1", "2"], standard: 0 },
+            DRIVE_SOUND,
         ],
         endings: &[Ending { name: "ADF", disk: true, whole: true }, Ending { name: "HDF", disk: false, whole: false }, Ending { name: "SCP", disk: true, whole: true }],
         roms: &[Rom {
@@ -272,7 +296,7 @@ systems! {
     };
     #[cfg(feature = "probe")]
     Probe: About { name: "PROBE", title: "Probe", folder: "probe", app: false, alone: false, home: "", shared: &[], options: &[
-            Choice { name: "tone", values: &["low", "high"], standard: 0 },
+            Choice { name: "tone", values: &["low", "high"], standard: 0 }, DRIVE_SOUND,
         ], endings: &[Ending { name: "PRB", disk: true, whole: true }], roms: &[], state_kb: 16,
         pictures: &[Picture { name: "PROBE", width: 256, height: 240, clock: 1_789_773, ticks: 29_781 }] };
 }
@@ -292,6 +316,11 @@ impl System {
 
     pub const fn options(self) -> &'static [Choice] {
         self.about().options
+    }
+
+    /// The place of [`DRIVE_SOUND`] in its options.
+    pub fn drive_sound(self) -> Option<usize> {
+        self.options().iter().position(Choice::is_drive_sound)
     }
 
     /// What holds as long as nobody has said anything.
@@ -363,9 +392,14 @@ mod tests {
             assert!(s.options().len() <= OPTIONS);
             for o in s.options() {
                 assert!(o.values.len() > 1 && o.standard < o.values.len(), "{}", o.name);
-                let words = o.values.iter().chain([&o.name]);
+                assert!(!o.name.contains(' '));
+                let words = o.values.iter().flat_map(|v| v.split(' ')).chain([o.name]);
                 assert!(words.clone().all(|w| !w.is_empty() && w.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')), "{}", o.name);
             }
+            // Whoever has drives has them heard, all in the same way.
+            assert_eq!(s.drive_sound().is_some(), s.endings().iter().any(|e| e.disk), "{}", s.name());
+            assert!(s.drive_sound().is_none_or(|i| s.options()[i] == DRIVE_SOUND));
+            assert!(DRIVE_SOUND.values[1..] == DRIVE_SOUNDS && (0..4).all(|i| drive_sound(0, i) == i && drive_sound(i + 1, 2) == i));
             for rom in s.roms() {
                 assert!(rom.size > 0 && !rom.files.is_empty() && rom.files.iter().all(|f| *f == f.to_ascii_lowercase()), "{}", rom.name);
                 assert!(rom.only.iter().all(|e| s.can_load(&std::format!("a.{e}"))), "{}", rom.name);

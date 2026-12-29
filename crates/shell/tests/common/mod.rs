@@ -97,7 +97,7 @@ impl Fake {
             most: 0,
             crash: None,
             on_screen: false,
-            values: values.map(|(n, min, max, value)| (n, Setting { value, min, max })).into(),
+            values: values.map(|(n, min, max, value)| (n, Setting { value, min, max, words: &[] })).into(),
             last: None,
             room: 1 << 30,
             room_is_noted: false,
@@ -488,7 +488,7 @@ impl World for Fake {
     }
 
     fn settings(&self) -> &'static [&'static str] {
-        &["volume", "brightness", "scanlines"]
+        &["volume", "brightness", "scanlines", "drive-sound"]
     }
 
     fn now(&self) -> u64 {

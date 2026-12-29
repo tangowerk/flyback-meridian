@@ -5,7 +5,7 @@ use crate::games::List;
 use crate::view::{ACCENT, DIM, LETTER, LIGHT, LINE, MARKED, PANEL, Text, View, WHITE};
 use crate::{Button, Image, Settings, States, Tone, states};
 use alloc::string::String;
-use luneo_beam_games::{Choice, Drives, GameId, Library, State, System};
+use luneo_beam_games::{Choice, DRIVE_SOUND, DRIVE_SOUNDS, Drives, GameId, Library, State, System};
 use luneo_beam_gpu::{Control, Effect};
 use luneo_beam_proto::{Mode, Place, Remote, SceneNames, Shape};
 
@@ -223,6 +223,9 @@ const RESET: [&str; 3] = ["No", "Reset", "Reset, disk as new"];
 const SHAPES: [&str; 8] = ["Left", "Right", "Top", "Bottom", "Pincushion", "Trapezoid", "Slant", "Bow"];
 const TONES: [(Tone, &str); 4] =
     [(Tone::Left, "Left"), (Tone::Right, "Right"), (Tone::Both, "Both"), (Tone::Sweep, "Sweep 40-15000 Hz")];
+
+/// Of the sound page.
+const DRIVES_ROW: usize = 1 + TONES.len();
 
 pub struct Menu {
     pub settings: Settings,
@@ -849,13 +852,19 @@ impl Menu {
                 None
             }
             Page::Sound => {
-                let pick = self.choose(button, 1 + TONES.len())?;
+                let pick = self.choose(button, 2 + TONES.len())?;
                 match (pick, self.row) {
                     (Pick::Back, _) => {
                         self.main();
                         self.stop(now)
                     }
                     (Pick::Side(up), 0) => self.volume(up, now),
+                    // Last, as each tone keeps its digit.
+                    (Pick::Row(_) | Pick::Side(_), DRIVES_ROW) => {
+                        let step = if button == Button::Left { DRIVE_SOUNDS.len() - 1 } else { 1 };
+                        self.change(now, |s| s.drive_sound = (s.drive_sound + step) % DRIVE_SOUNDS.len());
+                        None
+                    }
                     (Pick::Row(row), _) if row > 0 => {
                         let tone = TONES[row - 1].0;
                         self.tone = if self.tone == Some(tone) { None } else { Some(tone) };
@@ -1109,10 +1118,15 @@ impl Menu {
             }
             Page::Options => {
                 let options = facts.game.map_or(&[][..], |g| g.options);
-                let mut p = Panel::new(&mut v, "SETTINGS", options.len() + 1, "OK change    Back");
-                for (i, (choice, now)) in options.iter().enumerate() {
+                // Room for `as set (normal)`.
+                let as_set = |(choice, now): &(&Choice, usize)| choice.name == DRIVE_SOUND.name && *now == 0;
+                let mut p = Panel::wide(&mut v, "SETTINGS", options.len() + 1, "OK change    Back", if options.iter().any(as_set) { 27 } else { 0 });
+                for (i, option @ (choice, now)) in options.iter().enumerate() {
                     let y = p.row(i, i == self.row, choice.name);
-                    p.value(y, format_args!("{}", choice.values[*now]));
+                    match as_set(option) {
+                        true => p.value(y, format_args!("{} ({})", choice.values[0], DRIVE_SOUNDS[self.settings.drive_sound])),
+                        false => p.value(y, format_args!("{}", choice.values[*now])),
+                    }
                 }
                 p.row(options.len(), self.row == options.len(), "Reset to apply");
             }
@@ -1214,7 +1228,7 @@ impl Menu {
             Page::Shape { image } => self.shape_view(&mut v, image, facts),
             Page::Images => v.image = Some((Image::ALL[self.image].0, frame)),
             Page::Sound => {
-                let mut p = Panel::new(&mut v, "SOUND", 1 + TONES.len(), "OK play    Back");
+                let mut p = Panel::new(&mut v, "SOUND", 2 + TONES.len(), "OK play    Back");
                 let y = p.row(0, self.row == 0, "Volume");
                 p.value(y, format_args!("{} %", self.settings.volume));
                 for (i, (tone, name)) in TONES.iter().enumerate() {
@@ -1223,6 +1237,8 @@ impl Menu {
                         p.dot(y);
                     }
                 }
+                let y = p.row(DRIVES_ROW, self.row == DRIVES_ROW, "Disk drives");
+                p.value(y, format_args!("{}", DRIVE_SOUNDS[self.settings.drive_sound]));
             }
             Page::Lag => self.lag.view(&mut v, time),
             Page::Details => {
@@ -1487,8 +1503,13 @@ pub(crate) struct Panel<'a> {
 
 impl<'a> Panel<'a> {
     pub fn new(v: &'a mut View, title: &str, rows: usize, hint: &str) -> Self {
+        Self::wide(v, title, rows, hint, 0)
+    }
+
+    /// Wide enough for so many letters in a row, name and value.
+    pub fn wide(v: &'a mut View, title: &str, rows: usize, hint: &str, letters: i32) -> Self {
         let (w, h) = v.size();
-        let width = WIDTH.max(hint.len() as i32 * LETTER + 16);
+        let width = WIDTH.max(hint.len() as i32 * LETTER + 16).max(letters * LETTER + 28);
         let (x, y) = ((w / 15).max(12).min(w - width), h / 12);
         // One row more than fits is one that nobody finds: closer together then.
         let row = if rows > LONGEST { LONGEST as i32 * ROW / rows as i32 } else { ROW };
@@ -1662,6 +1683,19 @@ mod tests {
         let Mode::Scart(s) = f.mode else { panic!() };
         let x = m.settings.place(f.mode).x;
         assert!(s.shifted(x.into(), 0).is_some() && s.shifted(i16::from(x) - 1, 0).is_none(), "{x}");
+    }
+
+    #[test]
+    fn disk_drives_are_set_beside_the_volume() {
+        let (mut m, f) = (Menu::new(Settings::default()), facts("480i60"));
+        press(&mut m, S, &f, &[Main, Digit(5), Up]);
+        assert_eq!(m.settings.drive_sound, 2);
+        press(&mut m, S, &f, &[Right]);
+        assert_eq!(m.settings.drive_sound, 3);
+        press(&mut m, S, &f, &[Ok]);
+        assert_eq!(m.settings.drive_sound, 0);
+        press(&mut m, S, &f, &[Left, Left]);
+        assert_eq!(m.unsaved(5 * S).map(|s| s.drive_sound), Some(2));
     }
 
     #[test]

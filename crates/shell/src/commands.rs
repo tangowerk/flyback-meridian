@@ -96,7 +96,7 @@ pub const GRAMMAR: &[(&str, &[&str])] = &[
 ];
 
 /// What the GPL wants a program with a prompt to say (section 5d), and where the names of all are.
-const ABOUT: &str = "Beam, the system of luneo-beam.\nCopyright (C) 2026 tangowerk\n\nFree software: you may use it, pass it on and change it under the GNU General Public License, version 3. There is no warranty, as far as the law allows.\n\nSource: github.com/tangowerk/luneo-beam\n\nIt has work of others in it, among them badline, font8x8 by Daniel Hepper, smoltcp, sunset and many more crates of Rust. All of them with their licenses are in /licenses.txt, the GPL is in /gpl-3.0.txt. A card without these files: they are beside every release there.";
+const ABOUT: &str = "Beam, the system of luneo-beam.\nCopyright (C) 2026 tangowerk\n\nFree software: you may use it, pass it on and change it under the GNU General Public License, version 3. There is no warranty, as far as the law allows.\n\nSource: github.com/tangowerk/luneo-beam\n\nIt has work of others in it, among them badline, font8x8 by Daniel Hepper, the drive sounds of VICE (Kajtar Zsolt) and WinUAE (James Bagg, Toni Wilen), smoltcp, sunset and many more crates of Rust. All of them with their licenses are in /licenses.txt, the GPL is in /gpl-3.0.txt. A card without these files: they are beside every release there.";
 
 /// The commands by what they are for, and what `help` explains besides.
 pub const GROUPS: &[(&str, &[&str])] = &[
@@ -428,7 +428,6 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             Ok(say(format!("Disk {wanted} of {count} is in {}", name(drive))))
         }
         "option" => {
-            args.at_most(2)?;
             let guest = ctx.now(|w| w.guest()).await.ok_or("option: nothing is running")?;
             let options = ctx.now(|w| w.options()).await;
             if options.is_empty() {
@@ -436,15 +435,20 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             }
             let line = |o: &Choice| {
                 let others: Vec<_> = o.values.iter().enumerate().filter(|(i, _)| *i != o.now).map(|(_, v)| *v).collect();
-                format!("{} {} ({})", o.name, o.values[o.now], others.join(", "))
+                format!("{} {} ({})", o.name, o.said(o.now), others.join(", "))
             };
             let Some(name) = args.words.first().map(|w| w.text.clone()) else { return Ok(say_all(options.iter().map(line))) };
             let option = options.iter().find(|o| o.name.eq_ignore_ascii_case(&name)).ok_or_else(|| format!("option: there is no {name}"))?;
-            let Some(value) = args.words.get(1).map(|w| w.text.clone()) else { return Ok(say(line(option))) };
+            // One of them has two words.
+            let value = args.words[1..].iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
+            if value.is_empty() {
+                return Ok(say(line(option)));
+            }
             let at = option.values.iter().position(|v| v.eq_ignore_ascii_case(&value)).ok_or_else(|| format!("option: {} is {}", option.name, option.values.join(" or ")))?;
             let name = option.name;
+            let when = if option.at_once { "from now on" } else { "from the next reset on" };
             ctx.now(move |w| w.set_option(name, at)).await.map_err(|f| format!("option: {f}"))?;
-            Ok(say(format!("{name} {} from the next reset on", option.values[at])))
+            Ok(say(format!("{name} {} {when}", option.said(at))))
         }
         "reset" => {
             args.at_most(0)?;
@@ -1152,6 +1156,13 @@ async fn go(ctx: &Ctx, name: Option<String>) -> Res<Input> {
     gone.map(|()| none())
 }
 
+/// A setting as it is: with a slider, or its word and the others.
+fn shown(name: &str, now: Setting) -> Thing {
+    let Some(word) = now.words.get((now.value - now.min) as usize) else { return Thing::Setting(name.into(), now.value) };
+    let others: Vec<_> = now.words.iter().filter(|w| *w != word).copied().collect();
+    Thing::Row(text::line(Ink::Normal, format!("{name} {word} ({})", others.join(", "))), None)
+}
+
 fn setting_name(all: &'static [&'static str], typed: &str) -> Option<&'static str> {
     all.iter().copied().find(|s| path::same(s, typed))
 }
@@ -1160,11 +1171,13 @@ async fn setting(ctx: &Ctx, name: &'static str, words: &[Word]) -> Res<Input> {
     let now: Setting = ctx.now(move |w| w.setting(name)).await.ok_or_else(|| format!("{name}: can't be set now"))?;
     let words: Vec<&str> = words.iter().map(|w| w.text.as_str()).skip_while(|w| *w == "=").collect();
     let value = match words[..] {
-        [] => return Ok(Fixed::of([Thing::Setting(name.into(), now.value)])),
+        [] => return Ok(Fixed::of([shown(name, now)])),
         [one] => one,
         _ => return Err(format!("{name}: one value is enough")),
     };
+    let word = now.words.iter().position(|w| w.eq_ignore_ascii_case(value)).map(|i| now.min + i as i32);
     let value = match value {
+        _ if !now.words.is_empty() => word,
         "on" if (now.min, now.max) == (0, 1) => Some(1),
         "off" if (now.min, now.max) == (0, 1) => Some(0),
         v => match v.strip_prefix('-') {
@@ -1172,14 +1185,17 @@ async fn setting(ctx: &Ctx, name: &'static str, words: &[Word]) -> Res<Input> {
             None => text::number(v).and_then(|n| i32::try_from(n).ok()),
         },
     };
-    let value = value.filter(|v| (now.min..=now.max).contains(v)).ok_or_else(|| format!("{name}: goes from {} to {}", now.min, now.max))?;
+    let value = value.filter(|v| (now.min..=now.max).contains(v)).ok_or_else(|| match now.words {
+        [] => format!("{name}: goes from {} to {}", now.min, now.max),
+        words => format!("{name} is {}", words.join(" or ")),
+    })?;
     ctx.now(move |w| w.set(name, value)).await.map_err(|f| format!("{name}: {f}"))?;
     Ok(none())
 }
 
 async fn set(ctx: &Ctx, mut args: Args) -> Res<Input> {
     if args.words.is_empty() {
-        let all = ctx.now(|w| w.settings().iter().filter_map(|s| w.setting(s).map(|v| Thing::Setting((*s).into(), v.value))).collect::<Vec<_>>()).await;
+        let all = ctx.now(|w| w.settings().iter().filter_map(|s| w.setting(s).map(|v| shown(s, v))).collect::<Vec<_>>()).await;
         return Ok(Fixed::of(all));
     }
     let first = args.words.remove(0).text;
@@ -1230,7 +1246,10 @@ async fn help(ctx: &Ctx, name: Option<&str>) -> Res<Input> {
     }
     let typed = String::from(name);
     let setting = ctx.now(move |w| setting_name(w.settings(), &typed).and_then(|n| Some((n, w.setting(n)?)))).await;
-    let Some((name, Setting { min, max, .. })) = setting else { return Err(unknown(name)) };
+    let Some((name, Setting { min, max, words, .. })) = setting else { return Err(unknown(name)) };
+    if let [first, ..] = words {
+        return Ok(say_all([format!("{name} [{}]", words.join(", ")), format!("a setting. {name} alone says what it is; {name} {first} and {name} = {first} are the same")]));
+    }
     Ok(say_all([format!("{name} [{min} to {max}]"), format!("a setting. {name} alone shows a slider; {name} {max} and {name} = {max} are the same")]))
 }
 
@@ -1290,6 +1309,10 @@ pub async fn named(ctx: &Ctx, names: &Names) -> Vec<Entry> {
         Names::Values(of) => {
             let options = ctx.now(|w| w.options()).await;
             options.iter().find(|o| o.name.eq_ignore_ascii_case(of)).map_or(Vec::new(), |o| o.values.iter().map(|v| (*v).into()).collect())
+        }
+        Names::Words(of) => {
+            let of = of.clone();
+            ctx.now(move |w| setting_name(w.settings(), &of).and_then(|n| w.setting(n))).await.map_or(Vec::new(), |s| s.words.iter().map(|w| (*w).into()).collect())
         }
     };
     all.into_iter().map(|name| Entry { name, kind: Kind::Value, size: 0, time: 0, picture: None }).collect()

@@ -2,7 +2,7 @@
 mod common;
 
 use common::{Desk, Fake, flat};
-use luneo_beam_home::{Choice, Disks, Growth, Kind, Part, World};
+use luneo_beam_home::{Choice, Disks, Growth, Kind, Part, Setting, World};
 use luneo_beam_shell::Button;
 
 fn desk() -> Desk {
@@ -776,11 +776,30 @@ fn a_game_has_settings_of_its_own() {
     assert!(d.run("option").contains("nothing is running") && d.run("reset").contains("nothing is running"));
     let mut d = guest();
     assert!(d.run("option").contains("nothing to set"));
-    d.world.options = vec![Choice { name: "chips", values: &["ocs", "ecs"], now: 0 }, Choice { name: "memory", values: &["512k", "1m", "2m"], now: 1 }];
+    d.world.options = vec![Choice { name: "chips", values: &["ocs", "ecs"], now: 0, at_once: false, means: None }, Choice { name: "memory", values: &["512k", "1m", "2m"], now: 1, at_once: true, means: None }];
     assert_eq!(d.run("option"), "chips ocs (ecs)\nmemory 1m (512k, 2m)");
     assert_eq!(d.run("option CHIPS ecs"), "chips ecs from the next reset on");
     assert_eq!(d.run("option chips"), "chips ecs (ocs)");
+    assert_eq!(d.run("option memory 2m"), "memory 2m from now on");
     assert!(d.run("option chips aga").contains("ocs or ecs") && d.run("option speed").contains("there is no speed"));
+    // One that may follow what is set for all games.
+    d.world.options = vec![Choice { name: "drive-sound", values: &["as set", "off", "loud"], now: 0, at_once: true, means: Some("off") }];
+    assert_eq!(d.run("option"), "drive-sound as set (off) (off, loud)");
+    assert_eq!(d.run("option drive-sound loud"), "drive-sound loud from now on");
+    assert_eq!(d.run("option drive-sound as set"), "drive-sound as set (off) from now on");
+    assert_eq!(d.run("option drive-sound \"as set\""), "drive-sound as set (off) from now on");
     d.run("reset");
     assert_eq!(d.world.resets, 1);
+}
+
+#[test]
+fn a_setting_may_have_words() {
+    let mut d = desk();
+    d.world.values.insert("drive-sound", Setting { value: 2, min: 0, max: 3, words: &["off", "soft", "normal", "loud"] });
+    assert_eq!(d.run("set drive-sound"), "drive-sound normal (off, soft, loud)");
+    for (line, value) in [("set drive-sound off", 0), ("drive-sound LOUD", 3), ("set drive-sound = soft", 1)] {
+        assert_eq!((d.run(line).as_str(), d.world.values["drive-sound"].value), ("", value), "{line}");
+    }
+    assert_eq!(d.run("set drive-sound 2"), "drive-sound is off or soft or normal or loud");
+    assert_eq!(d.run("help drive-sound"), "drive-sound [off, soft, normal, loud]\na setting. drive-sound alone says what it is; drive-sound off and drive-sound = off are the same");
 }

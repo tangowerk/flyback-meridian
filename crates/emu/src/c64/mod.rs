@@ -12,12 +12,15 @@ use badline_core::c64::{C64 as Core, Roms as CoreRoms, palette};
 use badline_core::drive::{DosRom, MechConfig};
 use badline_core::media::{Disk, FluxTrack, crt::Crt, d64};
 
+use crate::drives::{Doings, kinds};
 use crate::state::{self, Reader};
 use crate::{Error, Game as Files, Input, Inside, Machine, Pad, Progress, Roms, System, Video, has_ending, sum};
 
 /// Pictures until BASIC must have said READY, and until a program must have been loaded: 10 s and 10 min.
 const READY_LIMIT: u32 = 500;
 const LOAD_LIMIT: u32 = 30_000;
+/// Cycles from one look at the head of the drive to the next, about 1 ms.
+const LOOK: u32 = 1024;
 /// Pictures with the processor outside of the ROMs, after which a program has started itself while loading.
 const TAKEN_OVER: u32 = 50;
 
@@ -69,6 +72,31 @@ pub struct C64 {
     rate: u32,
     colours: [u32; 16],
     seen: files::Seen,
+    head: Head,
+}
+
+/// What was seen of the drive's head, for its noise only.
+#[derive(Clone, Default)]
+struct Head {
+    /// In half tracks, and which coil pulls it.
+    place: u8,
+    coil: u8,
+    /// In this picture: when, and whether it hit the stop.
+    moves: Vec<(u32, bool)>,
+}
+
+impl Head {
+    fn look(&mut self, core: &Core, at: u32) {
+        let Some(drive) = core.drive(8) else { return };
+        let (place, coil) = (drive.bus.mech.half_track, drive.bus.via2.pb_out() & 3);
+        if place != self.place {
+            (0..place.abs_diff(self.place)).for_each(|_| self.moves.push((at, false)));
+        } else if place == 0 && coil == 0 && self.coil == 1 {
+            // Driven on outwards at the stop: with every fourth coil it is thrown against it.
+            self.moves.push((at, true));
+        }
+        (self.place, self.coil) = (place, coil);
+    }
 }
 
 impl C64 {
@@ -116,6 +144,7 @@ impl C64 {
             rate: 0,
             colours: palette::colodore(Default::default()).map(|[r, g, b]| u32::from_be_bytes([0, r, g, b])),
             seen: Default::default(),
+            head: Head::default(),
         })
     }
 
@@ -261,11 +290,19 @@ impl Machine for C64 {
         // A key held too early would get between the letters typed.
         let nothing = Input::default();
         self.hold(if self.stage == Stage::Over { input } else { &nothing });
-        let frame = self.core.bus.vic.frame;
+        let (frame, begin) = (self.core.bus.vic.frame, self.core.cpu.cycles);
+        self.head.moves.clear();
         while self.core.bus.vic.frame == frame {
-            self.core.tick();
+            for _ in 0..LOOK {
+                self.core.tick();
+                if self.core.bus.vic.frame != frame {
+                    self.core.sync_drives();
+                    break;
+                }
+            }
+            // The drive is only as far as somebody has asked it, but whoever waits for it asks all the time.
+            self.head.look(&self.core, (self.core.cpu.cycles - begin) as u32);
         }
-        self.core.sync_drives();
         if self.rate == 0 && self.stage != Stage::Over {
             // The caller runs fast without sound. The SID is only computed when somebody asks for it, and then all that was left
             // out: seconds of it would hold up the first picture of the game.
@@ -390,6 +427,12 @@ impl Machine for C64 {
         self.core.insert_disk(8, Some(next));
         self.seen = Default::default();
         true
+    }
+
+    fn drives_did(&mut self, doings: &mut Doings) {
+        let Some(drive) = self.core.drive(8) else { return };
+        let doing = doings.drive(0, &kinds::C1541, drive.bus.via2.pb_out() & 4 != 0, drive.bus.mech.half_track.into());
+        self.head.moves.iter().for_each(|(at, stop)| if *stop { doing.bump(*at) } else { doing.step(*at) });
     }
 
     fn inside(&mut self) -> &mut dyn Inside {

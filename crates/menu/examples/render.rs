@@ -48,8 +48,10 @@ fn main() {
         ("shape", &[Main, Digit(3), Right, Right, Right, Down, Down, Down, Down, Right, Right, Right, Right, Right, Right, Right, Right]), ("scene", &[Digit(1)]), ("card", &[Main, Digit(4)]), ("bars", &[Main, Digit(4), Ok]), ("grid", &[Main, Digit(4), Digit(3)]), ("greys", &[Main, Digit(4), Digit(4)]),
         ("lines", &[Main, Digit(4), Digit(5)]), ("motion", &[Main, Digit(4), Left, Left]), ("size", &[Main, Digit(2), Ok, Left, Down]), ("edges", &[Main, Digit(4), Left]), ("sound", &[Main, Digit(5), Digit(4)]), ("lag", &[Main, Digit(6), Ok]),
         ("details", &[Home]), ("effects", &[Main, Digit(9), Right, Down]), ("system", &[Main, Digit(8)]), ("sure", &[Main, Digit(8), Digit(3)]), ("volume", &[VolumeDown, VolumeDown]), ("status", &[Status]),
-        ("games", &[Ok, Down, Down]), ("games-long", &[Ok, Letter(b'T')]), ("games-end", &[Ok, Up]), ("games-play", &[Ok, Letter(b'M'), Ok]), ("apps", &[Main, Up, Up, Ok, Down]), ("files", &[Main, Up, Up, Ok, Digit(2), Down, Down]), ("files-none", &[Main, Up, Up, Ok, Digit(3)]), ("game", &[Main, Down]), ("game-app", &[Main, Down]), ("game-save", &[Main, Digit(2)]), ("game-load", &[Main, Digit(3)]), ("game-disk", &[Main, Up]), ("game-disks", &[Main, Up, Ok]), ("game-reset", &[Main, Digit(5), Down]), ("games-none", &[Ok]), ("games-new", &[Ok]), ("games-failed", &[Ok]),
+        ("games", &[Ok, Down, Down]), ("games-long", &[Ok, Letter(b'T')]), ("games-end", &[Ok, Up]), ("games-play", &[Ok, Letter(b'M'), Ok]), ("apps", &[Main, Up, Up, Ok, Down]), ("files", &[Main, Up, Up, Ok, Digit(2), Down, Down]), ("files-none", &[Main, Up, Up, Ok, Digit(3)]), ("game", &[Main, Down]), ("game-app", &[Main, Down]), ("game-save", &[Main, Digit(2)]), ("game-load", &[Main, Digit(3)]), ("game-settings", &[Main, Up, Ok]), ("game-disk", &[Main, Up]), ("game-disks", &[Main, Up, Ok]), ("game-reset", &[Main, Digit(5), Down]), ("games-none", &[Ok]), ("games-new", &[Ok]), ("games-failed", &[Ok]),
     ];
+    let floppy = &System::Amiga.options()[0];
+    let set = [(floppy, floppy.standard), (&luneo_beam_games::DRIVE_SOUND, 0)];
     for (name, buttons) in pages {
         let mut other = OTHER.lock().unwrap();
         match *name {
@@ -60,7 +62,7 @@ fn main() {
         }
         let games: &Library = if matches!(*name, "games-none" | "games-new" | "games-failed") { &other } else { &games };
         let files = if *name == "files-none" { &empty } else { &files };
-        let facts = Facts { games, files, game: (name.starts_with("game") && !name.starts_with("games")).then_some(Running { title: "Lighthouse Keeper", system: if *name == "game-app" { System::Player } else { System::C64 }, swapped: false, disk: true, drives: name.contains("disk").then_some(Drives { disks: 3, count: 1, inside: [Some(0), None, None, None] }), options: &[], states: &states, now }), ..facts };
+        let facts = Facts { games, files, game: (name.starts_with("game") && !name.starts_with("games")).then_some(Running { title: "Lighthouse Keeper", system: if *name == "game-app" { System::Player } else { System::C64 }, swapped: false, disk: true, drives: name.contains("disk").then_some(Drives { disks: 3, count: 1, inside: [Some(0), None, None, None] }), options: if *name == "game-settings" { &set } else { &[] }, states: &states, now }), ..facts };
         let mut menu = Menu::new(Settings::default());
         for &b in *buttons {
             menu.key(b, true, 1_000_000, &facts);

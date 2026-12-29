@@ -50,6 +50,8 @@ struct Bench {
     input: Input,
     /// Samples per second for the pace of the display.
     rate: u32,
+    /// How loud its drives are, a value of that option.
+    drive_sound: usize,
     // The answers
     error: Option<emu::Error>,
     sound: Vec<Sample>,
@@ -94,7 +96,7 @@ struct Desk {
 enum Task {
     Load(Start),
     /// Into the picture on this side.
-    Picture { input: Input, rate: u32, side: usize, told: Option<Told> },
+    Picture { input: Input, rate: u32, drive_sound: usize, side: usize, told: Option<Told> },
     Serve(Option<Told>),
     Keep(usize),
     Restore(Vec<u8>),
@@ -195,7 +197,7 @@ impl Bench {
         }
         let task = || match &self.order {
             Order::Load(start) => Task::Load(start.copy()),
-            Order::Picture => Task::Picture { input: self.input, rate: self.rate, side: 1 - self.side, told: self.told.clone() },
+            Order::Picture => Task::Picture { input: self.input, rate: self.rate, drive_sound: self.drive_sound, side: 1 - self.side, told: self.told.clone() },
             Order::Serve => Task::Serve(self.told.clone()),
             Order::Keep(..) => Task::Keep(1 - self.side),
             Order::Restore(state) => Task::Restore(state.clone()),
@@ -297,7 +299,10 @@ impl Desk {
                 self.answer(told.as_ref());
                 self.ask();
             }
-            Task::Picture { input, rate, side, told } => self.picture(input, *rate, *side, told.as_ref()),
+            Task::Picture { input, rate, drive_sound, side, told } => {
+                self.machine.iter_mut().for_each(|m| m.set_drive_sound(*drive_sound));
+                self.picture(input, *rate, *side, told.as_ref());
+            }
         }
         Ok(false)
     }
@@ -690,6 +695,8 @@ enum Drawing {
 
 pub struct Play {
     stage: Stage,
+    /// How loud disk drives are in all games that don't say something else, one of `emu::DRIVE_SOUNDS`.
+    pub drive_sound: usize,
     /// Of the game in front, and the last one given away.
     id: u32,
     ids: u32,
@@ -897,6 +904,7 @@ fn saved(head: &Head, file: &[u8]) -> Saved {
 impl Play {
     pub fn new() -> Self {
         Self {
+            drive_sound: emu::DRIVE_SOUND_STANDARD,
             stage: Stage::Idle, id: 0, ids: 0, parked: Vec::new(), parks: false, anew: false, quick: false, room: 0, wanted: None, beside: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Shot::None, size: (0, 0), fresh: false, drawing: Drawing::None,
             pace: Pace { machine: 1, display: 1, locked: false, behind: 0, due: false, vsyncs: 0 }, before: None, hands: Hands::default(), failed: false, began: 0, loads: false, stats: Stats::default(), memory: Memory::default(),
             mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), notes_folder: NotesFolder::Unknown, crash: None, ending: None,
@@ -1651,7 +1659,7 @@ impl Play {
                     println!("{} bytes from the card after {ms} ms", data.len());
                     self.room = self.find_room(shelf);
                     give(Box::new(Bench {
-                        room: self.room, order: Order::Load(Box::new(Start { system, name, disks, first, options, roms, state, changes })), whole: false, now: Now::default(), input: Input::default(), rate: SAMPLE_RATE, error: None, sound: Vec::new(),
+                        room: self.room, order: Order::Load(Box::new(Start { system, name, disks, first, options, roms, state, changes })), whole: false, now: Now::default(), input: Input::default(), rate: SAMPLE_RATE, drive_sound: 0, error: None, sound: Vec::new(),
                         side: 0, video: None, count: 0, took: 0, fetched: 0, kept: None, resumed: false, changed: false, wish: None, told: None, content: false,
                     }));
                     self.stage = Stage::Building;
@@ -1746,6 +1754,11 @@ impl Play {
                 {
                     self.pace.due = false;
                     (bench.input, bench.rate) = (self.hands.input(), self.pace.rate());
+                    // The only option that doesn't wait for a reset.
+                    let drive_sound = self.system.drive_sound().map_or(0, |i| emu::drive_sound(self.memory.options.get(i).copied().unwrap_or(0), self.drive_sound));
+                    if core::mem::replace(&mut bench.drive_sound, drive_sound) != drive_sound {
+                        println!("drives: {}", emu::DRIVE_SOUNDS[drive_sound]);
+                    }
                     give(bench);
                 }
                 self.remember(paused);

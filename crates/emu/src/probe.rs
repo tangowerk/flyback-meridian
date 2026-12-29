@@ -8,6 +8,7 @@
 
 use alloc::{boxed::Box, vec, vec::Vec};
 
+use crate::drives::{Doings, kinds};
 use crate::inside::{Value, Values};
 use crate::state::{self, Reader};
 use crate::{Alone, Told, Wish, Crew, Error, Game, Input, Job, Inside, Machine, Pad, Progress, Video, sum};
@@ -339,6 +340,12 @@ impl Machine for Probe {
             c.colour = (c.disks[0] as usize).checked_sub(1).map_or([0; 3], |d| self.disks[d]);
         }
         true
+    }
+
+    /// It reads one track after the other from the first drive, for a while. More than this a system needn't say.
+    fn drives_did(&mut self, doings: &mut Doings) {
+        let now = self.chips.frames.min(100);
+        doings.drive(0, &kinds::AMIGA, now < 100, now as u16 / 4);
     }
 
     fn screen(&self) -> Option<&'static str> {

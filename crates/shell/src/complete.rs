@@ -40,6 +40,8 @@ pub struct Spot {
 pub enum Names {
     Options,
     Values(String),
+    /// Of a setting that has some.
+    Words(String),
     Dial,
 }
 
@@ -87,6 +89,7 @@ impl Spot {
         match (self.command.as_str(), self.before) {
             ("option", 0) => Some(Names::Options),
             ("option", 1) => Some(Names::Values(self.about.clone())),
+            ("set", 1) => Some(Names::Words(self.about.clone())),
             ("dial", 0) => Some(Names::Dial),
             ("dial", 1) if self.about == "remove" => Some(Names::Dial),
             _ => None,

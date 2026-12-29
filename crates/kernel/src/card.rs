@@ -798,7 +798,9 @@ impl Shelf {
             self.read();
             return;
         }
-        if !self.tree.as_ref().is_some_and(|t| t.is_untidy()) || self.tree(User::Tidy, |t| t.tidy()).is_ready() {
+        // One that has begun is ended, even if nobody knows any more what for: the card may have been started anew meanwhile, by the settings.
+        let begun = self.user.0 == User::Tidy && self.tree.as_ref().is_some_and(|t| t.is_changing());
+        if !begun && !self.tree.as_ref().is_some_and(|t| t.is_untidy()) || self.tree(User::Tidy, |t| t.tidy()).is_ready() {
             self.changed = None;
         }
     }

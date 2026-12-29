@@ -1,6 +1,6 @@
 //! What every system has to do, whatever it is. A new one gets here with its line in `samples`.
 
-use luneo_beam_emu::{Choice, Crew, Emulator, Error, Game, Input, Job, Mouse, Pad, Progress, System, blank_disk, sum};
+use luneo_beam_emu::{Choice, Crew, Emulator, Machine, Error, Game, Input, Job, Mouse, Pad, Progress, System, blank_disk, sum};
 use luneo_beam_emu_check::{roms, samples};
 use luneo_beam_home::{Answer, Fault, Kind};
 use luneo_beam_proto::Mode;
@@ -18,8 +18,11 @@ fn games() -> impl Iterator<Item = (String, Emulator)> {
     })
 }
 
+/// Without the noise of its drives: that isn't the machine's, and no state knows how it goes on.
 fn load(system: System, name: &str, data: &[u8]) -> Emulator {
-    Emulator::load(system, name, data, &roms(), RATE, None).unwrap_or_else(|e| panic!("{system:?} {name}: {e}"))
+    let mut e = Emulator::load(system, name, data, &roms(), RATE, None).unwrap_or_else(|e| panic!("{system:?} {name}: {e}"));
+    e.set_drive_sound(0);
+    e
 }
 
 /// The same, once they run.
@@ -346,10 +349,12 @@ fn settings_make_another_machine() {
                 assert_eq!(other.option(i), Some(*value), "{name} {set:?}");
             }
             assert_eq!(e.option(options.len()), None, "{name}");
+            e.set_drive_sound(0);
             play(&mut e, 0..30);
             let state = e.save_state();
             let after = play(&mut e, 30..45);
             let mut fresh = start(set);
+            fresh.set_drive_sound(0);
             fresh.load_state(&state).unwrap_or_else(|e| panic!("{name} {set:?}: {e}"));
             assert_eq!(play(&mut fresh, 30..45), after, "{name} {set:?}");
             tried += 1;
@@ -466,6 +471,7 @@ fn disks_can_be_changed() {
             let mut other = start(&disks, 0, None);
             other.load_state(&state).unwrap();
             assert_eq!(other.disk(0), Some(1), "{name}");
+            [&mut e, &mut other].into_iter().for_each(|e| e.set_drive_sound(0));
             assert_eq!(play(&mut other, 30..60), play(&mut e, 30..60), "{name}");
             // What is on them outlives the state, and it begins with the first one.
             if e.has_disk() {
@@ -505,6 +511,58 @@ fn nonsense_is_refused() {
             }
         }
         assert_eq!(Emulator::load(system, "a.nothing", &[0; 100], &roms(), RATE, None).err(), Some(Error::Ending));
+    }
+}
+
+/// Whoever has disk drives has them heard, and nothing else changes by that.
+#[test]
+fn drives_are_heard() {
+    for &system in System::ALL {
+        let Some(option) = system.drive_sound() else { continue };
+        let mut heard = 0;
+        for (name, data) in samples(system).into_iter().filter(|(name, _)| system.endings().iter().any(|e| e.disk && name.to_uppercase().ends_with(e.name))) {
+            let start = |level: usize| {
+                let mut set: Vec<usize> = system.standard().collect();
+                set[option] = level;
+                Emulator::load_game(system, &Game { name, disks: &[&data], first: 0, options: &set }, &roms(), RATE, None).unwrap()
+            };
+            let last = system.options()[option].values.len() - 1;
+            let (mut off, mut soft, mut loud, mut again, mut alone) = (start(1), start(2), start(last), start(last), start(1));
+            let (mut unsaid, mut normal, mut same) = (start(0), start(3), [Vec::new(), Vec::new()]);
+            let mut sounds: [Vec<[i16; 2]>; 5] = Default::default();
+            // From the start on, where disks are read.
+            for i in 0..400 {
+                let [a, b, c, d, e] = &mut sounds;
+                off.run_frame(&held(i), a);
+                soft.run_frame(&held(i), b);
+                loud.run_frame(&held(i), c);
+                again.run_frame(&held(i), d);
+                // The machine itself, without what is around it.
+                Machine::run_frame(&mut *alone, &held(i), e);
+                unsaid.run_frame(&held(i), &mut same[0]);
+                normal.run_frame(&held(i), &mut same[1]);
+                if i % 50 == 20 {
+                    assert!(picture(&off) == picture(&loud), "{system:?} {name}: other pictures");
+                    let ahead = loud.ahead(2, &held(i));
+                    assert!(picture(&ahead) == picture(&off.ahead(2, &held(i))), "{system:?} {name}");
+                }
+            }
+            let [a, b, c, d, e] = &sounds;
+            assert!(same[0] == same[1] && same[0] != *a, "{system:?} {name}: as long as nothing is said they are normal");
+            assert!(a == e, "{system:?} {name}: off changes the sound");
+            assert!(c == d, "{system:?} {name}: not the same each time");
+            let state = off.save_state();
+            assert!(state == loud.save_state() && state == alone.save_state(), "{system:?} {name}: it is in the state");
+            let louder = |s: &[[i16; 2]]| s.iter().zip(a).map(|(s, a)| (s[0] as i64 - a[0] as i64).pow(2)).sum::<i64>();
+            assert!(louder(c) >= 10 * louder(b), "{system:?} {name}: {} and {}", louder(b), louder(c));
+            heard += (louder(b) > 0) as usize;
+            // At once, and nothing hangs on.
+            loud.set_drive_sound(0);
+            let mut both = [Vec::new(), Vec::new()];
+            (400..450).for_each(|i| [&mut off, &mut loud].into_iter().zip(&mut both).for_each(|(e, s)| e.run_frame(&held(i), s)));
+            assert!(both[0] == both[1], "{system:?} {name}: it is off");
+        }
+        assert!(heard > 0, "{system:?}: its drives say nothing");
     }
 }
 

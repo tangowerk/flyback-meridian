@@ -101,6 +101,8 @@ pub struct Drive {
     written: Written,
     /// Something was written since somebody took this back.
     pub wrote: bool,
+    /// When the head moved, until somebody takes it back, but not without end: only to be heard, and in no state.
+    pub moved: Vec<u64>,
 }
 
 /// The tracks of a disk that aren't as in its image any more.
@@ -265,6 +267,7 @@ impl Drive {
             dirty: false,
             written: Written::new(),
             wrote: false,
+            moved: Vec::new(),
         }
     }
 
@@ -304,7 +307,11 @@ impl Drive {
             return;
         }
         self.stepped = now;
-        self.cylinder = if out { self.cylinder.saturating_sub(1) } else { (self.cylinder + 1).min(83) };
+        let from = self.cylinder;
+        self.cylinder = if out { from.saturating_sub(1) } else { (from + 1).min(83) };
+        if self.cylinder != from && self.moved.len() < 64 {
+            self.moved.push(now);
+        }
     }
 
     /// The track under the head is that of the disk.
@@ -650,7 +657,7 @@ impl Keep for Controller {
 }
 impl Keep for Drive {
     fn keep(&mut self, k: &mut Keeper) {
-        let Self { connected, cylinder, side, motor, since, selected, changed, stepped, offset, length, disk: _, track: _, track_is: _, pace: _, dirty: _, written: _, wrote: _ } = self;
+        let Self { connected, cylinder, side, motor, since, selected, changed, stepped, offset, length, disk: _, track: _, track_is: _, pace: _, dirty: _, written: _, wrote: _, moved: _ } = self;
         connected.keep(k); cylinder.keep(k); side.keep(k); motor.keep(k); since.keep(k); selected.keep(k); changed.keep(k); stepped.keep(k);
         if k.version >= RINGS {
             offset.keep(k); length.keep(k);
