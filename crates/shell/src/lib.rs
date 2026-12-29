@@ -60,6 +60,7 @@ use walk::MOST_FILES;
 use work::{Ctx, Port, Res, Target, pause};
 
 pub use keys::{Button, Key, Keyboard, Layout};
+pub use luneo_beam_tty::{MouseAct, MouseButton};
 pub use work::Heard;
 
 type Flow<T> = Pin<Box<dyn Future<Output = T>>>;
@@ -109,6 +110,8 @@ const MOST_WAITING: usize = 8;
 const STOPPED: i32 = 130;
 /// A long press, in microseconds.
 const LONG: u64 = 500_000;
+/// Lines for a step of the wheel.
+pub const NOTCH: u32 = 3;
 /// Lines for a key.
 const PAGE: usize = 10;
 
@@ -477,6 +480,28 @@ impl Shell {
         }
     }
 
+    /// The mouse on the screen of another computer, at this row and column of it. False: it isn't that one's. If the program there doesn't
+    /// want to know of it, the right button asks what to do with the call.
+    pub fn mouse_there(&mut self, place: Place, at: (usize, usize), act: MouseAct) -> bool {
+        if !self.is_calling() || self.answers.is_question() || self.answers.transcript.focus != Some(place) {
+            return false;
+        }
+        self.touched();
+        let held = self.held_keys();
+        if let Some(call) = &mut self.port.borrow_mut().call {
+            if act == MouseAct::Down(MouseButton::Right) && !call.wants_mouse {
+                call.menu();
+            }
+            call.mouse(Some(at), act, held);
+        }
+        true
+    }
+
+    fn held_keys(&self) -> luneo_beam_tty::Held {
+        let k = &self.keyboard;
+        luneo_beam_tty::Held { shift: k.is_shift(), ctrl: k.is_ctrl(), alt: k.is_alt() }
+    }
+
     /// Into a text that is edited, at this place of what is in sight.
     pub fn click_text(&mut self, place: Place, row: usize, column: usize) {
         if !self.is_writing() || self.answers.is_question() || self.answers.transcript.focus != Some(place) {
@@ -526,8 +551,14 @@ impl Shell {
     pub fn wheel(&mut self, lines: i32) {
         self.touched();
         if self.is_writing() {
-            if let Some(page) = &mut self.port.borrow_mut().page {
+            let held = self.held_keys();
+            let mut port = self.port.borrow_mut();
+            if let Some(page) = &mut port.page {
                 page.wheel(lines);
+            } else if let Some(call) = port.call.as_mut().filter(|_| !self.answers.is_question()) {
+                for _ in 0..lines.unsigned_abs().div_ceil(NOTCH).min(10) {
+                    call.mouse(None, MouseAct::Wheel { up: lines > 0 }, held);
+                }
             }
             return;
         }
@@ -875,6 +906,7 @@ impl Shell {
     }
 
     fn write(&mut self, key: Key) {
+        let held = self.held_keys();
         if self.answers.is_question() {
             // Nothing else goes away or on until it is answered.
             match key {
@@ -895,8 +927,7 @@ impl Shell {
         } else if let Some(page) = &mut self.port.borrow_mut().page {
             page.key(key, self.keyboard.is_shift(), self.keyboard.is_ctrl(), &mut self.clipboard);
         } else if let Some(call) = &mut self.port.borrow_mut().call {
-            let k = &self.keyboard;
-            call.key(key, luneo_beam_tty::Held { shift: k.is_shift(), ctrl: k.is_ctrl(), alt: k.is_alt() });
+            call.key(key, held);
         }
     }
 

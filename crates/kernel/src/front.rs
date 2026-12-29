@@ -5,7 +5,7 @@ use crate::{audio::Audio, card::{Shelf, User}, display::Display, far::Eye, home:
 use luneo_beam_home::World;
 use luneo_beam_menu::Button;
 use luneo_beam_remote::{Remote, Scene, Stage};
-use luneo_beam_shell::{Button as shell, Layout, Shell};
+use luneo_beam_shell::{Button as shell, Layout, MouseAct, MouseButton, NOTCH, Shell};
 
 /// So long without a key, and the start screen comes back.
 const IDLE_US: u64 = 600_000_000;
@@ -39,6 +39,10 @@ pub struct Front {
     drag: Option<luneo_beam_home::Place>,
     /// The text that is being marked with the button held.
     marks: Option<luneo_beam_home::Place>,
+    /// Where the pointer was last, also while it is hidden.
+    tip: Option<(i32, i32)>,
+    /// Held on the screen of another computer.
+    there: Option<MouseButton>,
     pub remote: Remote,
     longest: u64,
     logged: u64,
@@ -49,7 +53,7 @@ impl Front {
         let mut shell = Shell::new(Layout::German, "/");
         shell.wait();
         Self {
-            shell, post: Post::default(), hurry: false, home: Home::new(display.mode(), false), letters: OwnLetters::default(), awake: false, started: false, intro: false, receiving: osd.beam.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None, marks: None,
+            shell, post: Post::default(), hurry: false, home: Home::new(display.mode(), false), letters: OwnLetters::default(), awake: false, started: false, intro: false, receiving: osd.beam.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None, marks: None, tip: None, there: None,
             remote: Remote::default(), longest: 0, logged: time::micros(),
         }
     }
@@ -143,6 +147,8 @@ impl Front {
         osd.sign(self.remote.controls(), eye.paused().is_some());
         if shown {
             self.home.pointer = self.home.pointer.filter(|_| now < self.moved + POINTER_US);
+            let under = self.home.pointer.and_then(|(x, y)| self.home.hit(x, y));
+            self.home.hover = under.map(|h| h.place).filter(|p| self.shell.does(*p));
             self.letters.poll(self.shell.transcript(), shelf, &mut self.home);
             self.home.poll(self.shell.transcript(), live.as_ref().map(|(still, frame)| (still, *frame)), now, display, picture);
             let back = self.shell.transcript().back;
@@ -169,7 +175,7 @@ impl Front {
             // What was typed before, or is held, isn't meant for it.
             if core::mem::replace(&mut self.keys, mine) != mine {
                 self.shell.release();
-                (self.drag, self.marks) = (None, None);
+                (self.drag, self.marks, self.there) = (None, None, None);
                 keys.forget_typed();
             }
             if osd.is_open() {
@@ -200,10 +206,40 @@ impl Front {
         self.hurry |= buttons.iter().any(|b| b.1);
         self.mouse(mouse, now);
         for (button, down) in buttons {
+            let of_mouse = match button {
+                Button::Ok => Some(MouseButton::Left),
+                Button::Context => Some(MouseButton::Right),
+                Button::Middle => Some(MouseButton::Middle),
+                _ => None,
+            };
+            if matches!(button, Button::Context | Button::Middle) && self.home.pointer.is_none() {
+                // Only a mouse has these: it is where it was.
+                let (width, height) = self.home.size();
+                (self.home.pointer, self.moved) = (Some(self.tip.unwrap_or((width / 2, height / 2))), now);
+            }
+            if let (Some(b), Some((x, y))) = (of_mouse, self.home.pointer)
+                && let Some(hit) = self.home.hit(x, y)
+                && let Some(at) = hit.letter
+                && self.shell.mouse_there(hit.place, at, if down { MouseAct::Down(b) } else { MouseAct::Up(b) })
+            {
+                self.there = down.then_some(b);
+                continue;
+            }
+            if let (Button::Context | Button::Middle, Some((x, y))) = (button, self.home.pointer) {
+                let hit = self.home.hit(x, y).filter(|_| down).map(|h| h.place);
+                match button {
+                    Button::Context if down => self.shell.context(hit),
+                    Button::Middle => hit.into_iter().for_each(|p| self.shell.take_name(p)),
+                    _ => (),
+                }
+                continue;
+            }
             // A remote's OK is the button of its mouse, too.
             if let (Button::Ok, Some((x, y))) = (button, self.home.pointer) {
                 (self.drag, self.marks) = (None, None);
-                if let Some(hit) = self.home.hit(x, y).filter(|_| down) {
+                if let Some(cursor) = self.home.letter(x, y).filter(|_| down) {
+                    self.shell.click_line(cursor);
+                } else if let Some(hit) = self.home.hit(x, y).filter(|_| down) {
                     match (hit.value, hit.letter) {
                         (Some(value), _) => {
                             self.shell.drag(hit.place, value);
@@ -235,19 +271,27 @@ impl Front {
 
     fn mouse(&mut self, mouse: Mouse, now: u64) {
         if mouse.wheel != 0 {
-            self.shell.wheel(mouse.wheel * 3);
+            self.shell.wheel(mouse.wheel.saturating_mul(NOTCH as i32));
         }
         if (mouse.x, mouse.y) == (0, 0) {
             return;
         }
         let (width, height) = self.home.size();
-        let (x, y) = self.home.pointer.unwrap_or((width / 2, height / 2));
+        // The mode may be another one since.
+        let (x, y) = self.home.pointer.or(self.tip).unwrap_or((width / 2, height / 2));
         self.moved = now;
         self.home.pointer = Some(((x + mouse.x).clamp(0, width - 1), (y + mouse.y).clamp(0, height - 1)));
+        self.tip = self.home.pointer;
         if let (Some(place), Some((x, _))) = (self.drag, self.home.pointer)
             && let Some(value) = self.home.slide(place, x)
         {
             self.shell.drag(place, value);
+        }
+        if let Some((x, y)) = self.home.pointer
+            && let Some(hit) = self.home.hit(x, y)
+            && let Some(at) = hit.letter
+        {
+            self.shell.mouse_there(hit.place, at, MouseAct::Move(self.there));
         }
         if let (Some(place), Some((x, y))) = (self.marks, self.home.pointer)
             && let Some(hit) = self.home.hit(x, y).filter(|h| h.place == place)

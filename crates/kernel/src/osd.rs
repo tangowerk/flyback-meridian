@@ -450,7 +450,7 @@ impl Osd {
                 continue;
             }
             use Button::*;
-            if keys.shell.get() && !self.menu.is_open() && matches!(button, Up | Down | Left | Right | Ok | Back | PageUp | PageDown) {
+            if keys.shell.get() && !self.menu.is_open() && matches!(button, Up | Down | Left | Right | Ok | Back | PageUp | PageDown | Context | Middle) {
                 self.for_shell.push((button, down));
                 continue;
             }

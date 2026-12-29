@@ -521,7 +521,9 @@ impl Menu {
 
     fn press(&mut self, button: Button, now: u64, facts: &Facts) -> Option<Action> {
         self.last_key = now;
+        let button = if button == Button::Context { Button::Back } else { button };
         match button {
+            Button::Middle => return None,
             Button::VolumeUp | Button::VolumeDown => return self.volume(button == Button::VolumeUp, now),
             Button::Mute => {
                 self.muted = !self.muted;

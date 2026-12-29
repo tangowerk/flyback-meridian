@@ -29,6 +29,10 @@ pub enum Button {
     VolumeUp,
     VolumeDown,
     Mute,
+    /// The right button of a mouse: what else there is. In the menu it goes back.
+    Context,
+    /// The one in the middle.
+    Middle,
 }
 
 impl Button {
@@ -54,6 +58,10 @@ impl Button {
             Key::Keyboard(0x4E) => Self::PageDown,
             Key::Keyboard(usage @ 0x1E..=0x27) => Self::Digit((usage - 0x1D) % 10),
             Key::Keyboard(usage @ 0x04..=0x1D) => Self::Letter(usage - 0x04 + b'A'),
+            Key::Button(1) => Self::Context,
+            Key::Button(2) => Self::Middle,
+            // The one at its side
+            Key::Button(3) => Self::Back,
             Key::Consumer(0xE9) => Self::VolumeUp,
             Key::Consumer(0xEA) => Self::VolumeDown,
             Key::Consumer(0xE2) => Self::Mute,

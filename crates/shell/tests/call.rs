@@ -3,7 +3,7 @@ mod common;
 
 use common::{Desk, Fake, flat};
 use luneo_beam_home::{Ask, Cells, Fault, Host, Ipv4Addr, Kind, Letters, LineId, Link, Net, News, Part, Reply, SocketAddrV4, Stage, Way};
-use luneo_beam_shell::{Button, Key};
+use luneo_beam_shell::{Button, Key, MouseAct, MouseButton};
 use luneo_beam_tty::transfer::{File, News as Told, Protocol, Transfer};
 use std::{cell::RefCell, collections::VecDeque, rc::Rc, sync::Arc};
 
@@ -165,6 +165,54 @@ fn a_bbs() {
     assert!(d.last().ends_with("hung up") && !screen(&d).open, "{}", d.last());
     assert_eq!(net.heard(), b"");
     is_over(&mut d, &net);
+}
+
+#[test]
+fn the_mouse_there() {
+    let (mut d, net) = desk();
+    d.shell.text("telnet -t xterm 198.51.100.7\n");
+    turns(&mut d, 200);
+    net.heard();
+    let place = d.shell.transcript().focus.unwrap();
+    let click = |d: &mut Desk, button| {
+        for act in [MouseAct::Down(button), MouseAct::Up(button)] {
+            assert!(d.shell.mouse_there(place, (2, 4), act));
+        }
+        turns(d, 40);
+    };
+    // Nobody there wants to know.
+    click(&mut d, MouseButton::Left);
+    d.shell.wheel(3);
+    turns(&mut d, 40);
+    assert_eq!(net.heard(), b"");
+    // The wheel in a program that has the whole screen.
+    net.say(b"\x1B[?1049h");
+    turns(&mut d, 40);
+    d.shell.wheel(-3);
+    turns(&mut d, 40);
+    assert_eq!(net.heard(), b"\x1B[B\x1B[B\x1B[B");
+    net.say(b"\x1B[?1002h\x1B[?1006h");
+    turns(&mut d, 40);
+    click(&mut d, MouseButton::Right);
+    assert_eq!(net.heard(), b"\x1B[<2;5;3M\x1B[<2;5;3m");
+    // Of a way only its end counts, and only another cell is one.
+    for column in [4, 5, 6, 7, 7] {
+        d.shell.mouse_there(place, (2, column), MouseAct::Move(Some(MouseButton::Left)));
+    }
+    d.shell.wheel(6);
+    turns(&mut d, 40);
+    assert_eq!(net.heard(), b"\x1B[<32;8;3M\x1B[<64;8;3M\x1B[<64;8;3M");
+    // Nobody any more: the right button asks, and then the mouse is the shell's.
+    net.say(b"\x1B[?1002l");
+    turns(&mut d, 40);
+    click(&mut d, MouseButton::Right);
+    assert!(d.last().ends_with("<Hang up> <Files> <Go on>"), "{}", d.last());
+    assert!(!d.shell.mouse_there(place, (0, 0), MouseAct::Down(MouseButton::Left)));
+    let hang_up = d.shell.transcript().focus.unwrap();
+    assert!(d.shell.does(hang_up));
+    d.shell.click(hang_up);
+    is_over(&mut d, &net);
+    assert!(!d.shell.mouse_there(place, (0, 0), MouseAct::Down(MouseButton::Left)));
 }
 
 #[test]
