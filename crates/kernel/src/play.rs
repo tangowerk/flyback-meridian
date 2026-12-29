@@ -336,10 +336,8 @@ struct Hard {
 /// What a machine has on the card while it runs.
 #[derive(Clone)]
 struct Own {
-    /// Its file, and where the contents begin: somebody else may have put another one in its place.
     path: String,
-    cluster: u32,
-    /// The number of the game: that of this file as it is.
+    /// The number of the game: that of this file as it is. Somebody else may put another one in its place, which has another number.
     whose: u64,
     journal: String,
 }
@@ -430,6 +428,11 @@ impl Finder {
     }
 }
 
+/// The number of the image of a hard disk. Our own writing changes nothing of it.
+fn whose(found: &luneo_beam_files::Found) -> u64 {
+    emu::sum(format!("{} {} {} {}", found.entry.name.to_lowercase(), found.cluster, found.entry.time, found.entry.size).as_bytes())
+}
+
 impl Hard {
     /// The disks beside it that are to be loaded, and what the machine has on the card.
     fn poll(&mut self, system: System, shelf: &mut Shelf) -> Poll<Result<(Vec<Stored>, Own), String>> {
@@ -444,12 +447,10 @@ impl Hard {
         let is_disk = |name: &str| system.endings().iter().any(|e| e.disk && emu::has_ending(name, e.name));
         let disks = list.iter().filter(|f| Some(f.entry.size) == usual && is_disk(&f.entry.name)).take(BESIDE).map(|f| Stored::new(f.cluster, f.entry.size as u32));
         let Some(found) = list.iter().find(|f| f.entry.name.eq_ignore_ascii_case(name)) else { return Poll::Ready(Err("it isn't on the card any more".to_string())) };
-        let small = found.entry.name.to_lowercase();
-        // Our own writing changes none of these.
-        let whose = emu::sum(format!("{small} {} {} {}", found.cluster, found.entry.time, found.entry.size).as_bytes());
-        let id = emu::sum(small.as_bytes());
-        let path = format!("{folder}/{}", found.entry.name);
-        Poll::Ready(Ok((disks.collect(), Own { path, cluster: found.cluster, whose, journal: format!("{:08X}.LOG", id as u32 ^ (id >> 32) as u32) })))
+        let whose = whose(found);
+        // Beside its states, which go by the same number.
+        let journal = format!("{:08X}.LOG", whose as u32 ^ (whose >> 32) as u32);
+        Poll::Ready(Ok((disks.collect(), Own { path: format!("{folder}/{}", found.entry.name), whose, journal })))
     }
 }
 
@@ -1580,8 +1581,14 @@ impl Play {
                 if self.bench.is_none() {
                     self.bench = take();
                 }
+                if !self.memory.last {
+                    self.take_done(shelf);
+                }
                 if time::micros() < *self.ending.get_or_insert(time::micros() + SETTLE_US) && self.settle(shelf) {
                     return None;
+                }
+                if !self.memory.last && self.memory.own.is_some() && self.bench.as_ref().is_some_and(|b| !b.content) {
+                    println!("the hard disk isn't as the game left it: not all is written");
                 }
                 // The state follows as soon as nobody plays, or when it has to make room.
                 let quick = self.quick && self.bench.as_ref().is_some_and(|b| b.kept.is_none() && !b.now.starting) && self.memory.keep.is_none() && self.memory.restore.is_none();
@@ -1661,6 +1668,18 @@ impl Play {
         give(bench);
     }
 
+    /// What core 1 had begun when the end came. A state in the way would keep the hard disk from being written.
+    fn take_done(&mut self, shelf: &mut Shelf) {
+        let Some(bench) = &mut self.bench else { return };
+        // What the machine had asked for before it was given another state isn't for this one.
+        if self.memory.loading.take().is_some() && bench.error.take().is_none() {
+            self.asking = None;
+        }
+        if let Some((keep, file)) = bench.kept.take() {
+            self.memory.kept(keep, file, shelf);
+        }
+    }
+
     /// The state for the next start, before the machine goes. True: core 1 makes it.
     fn last_state(&mut self, shelf: &mut Shelf) -> bool {
         let Some(mut bench) = self.bench.take_if(|b| b.machine.is_some()) else { return false };
@@ -1723,8 +1742,30 @@ impl Play {
                 return Found::Not("it isn't open any more".to_string());
             };
             if self.parked[at].bench.is_some() {
-                self.wanted = None;
-                return Found::Parked(at);
+                let own = self.parked[at].memory.own.as_ref();
+                let found = match own.map(|own| (own, shelf.tree(User::Play, |t| t.find(&own.path)))) {
+                    Some((_, Poll::Pending)) => return Found::Nothing,
+                    Some((own, Poll::Ready(Ok(found)))) if whose(&found) != own.whose => Err(Fault::NotFound),
+                    Some((_, Poll::Ready(found))) => found.map(|_| ()),
+                    None => Ok(()),
+                };
+                match found {
+                    Ok(()) => {
+                        self.wanted = None;
+                        return Found::Parked(at);
+                    }
+                    // Its machine still has the disk of before in mind.
+                    Err(Fault::NotFound) => {
+                        let parked = self.parked.remove(at);
+                        println!("{} begins anew: another file has taken the place of its hard disk", parked.title);
+                        self.wanted = parked.memory.own.map(|own| Choice::File(own.path));
+                        return Found::Nothing;
+                    }
+                    Err(why) => {
+                        self.wanted = None;
+                        return Found::Not(why.to_string());
+                    }
+                }
             }
             self.wanted = self.parked[at].choice.clone();
         }
@@ -1748,8 +1789,9 @@ impl Play {
         };
         if let Some(at) = self.parked.iter().position(is_it) {
             if self.parked[at].bench.is_some() {
-                self.wanted = None;
-                return Found::Parked(at);
+                // Then it is looked at whether its file is still the same.
+                self.wanted = Some(Choice::Open(self.parked[at].id));
+                return Found::Nothing;
             }
             // Loaded again it is still the same one for whoever knows its number.
             self.id = self.parked.remove(at).id;
@@ -1958,10 +2000,11 @@ impl Asking {
                 && !self.same
             {
                 let found = core::task::ready!(shelf.tree(User::Guest, |t| t.find(&own.path)));
-                if found.is_ok_and(|f| f.cluster != own.cluster) {
-                    return Poll::Ready(Told::Failed("another file has taken its place".to_string()));
+                match found {
+                    Ok(found) if whose(&found) == own.whose => self.same = true,
+                    Ok(_) => return Poll::Ready(Told::Failed("another file has taken its place".to_string())),
+                    Err(why) => return Poll::Ready(Told::Failed(why.to_string())),
                 }
-                self.same = true;
             }
         }
         // Only names, no ways to other folders, and nothing that isn't its business.
@@ -1998,6 +2041,8 @@ impl Asking {
                     return failed(why);
                 }
                 self.done += piece.len();
+                // Others may write before the next piece.
+                self.same = false;
                 if self.done == data.len() { Poll::Ready(Told::Written) } else { Poll::Pending }
             }
         }
