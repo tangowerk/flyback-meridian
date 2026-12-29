@@ -38,6 +38,8 @@ test-keys = []
 probe = ["luneo-beam-emu/probe"]
 # Shows made-up transcripts of the shell instead of everything else.
 home-test = []
+# Guests run with all the rights of the kernel, to compare (cores.rs `enter`).
+unguarded = []
 # Reads an unmapped address after boot, to test the exception report.
 fault-test = []
 # Shows pictures from the network from the start, as "# receive" in config.txt does.

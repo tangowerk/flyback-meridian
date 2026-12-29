@@ -1613,6 +1613,13 @@ def test_game_modes():
 CRASH_CARD = ROOT / "target/test-crash-card.img"
 # How the made-up system crashes (crates/emu/src/probe.rs, `trouble`), and what is said about it.
 CRASHES = {1: "made to (", 2: "it doesn't answer any more", 3: "made to (", 4: "it doesn't answer any more", 5: "out of stack, exception sync", 6: "memory allocation of ", 7: "made to (", 8: "made to (", 9: "made to (", 10: "out of stack, exception sync"}
+# What only wrong machine code does: the guest can't, and everybody hears what it was.
+CRASHES |= {
+    11: "wrote to 0x21000100 (the kernel's memory), which isn't its own", 12: "read from 0x21000100 (the kernel's memory), which isn't its own",
+    13: "wrote to 0x", 14: "read from 0x", 15: "jumped to 0x", 16: "jumped to 0x1234567890 (nowhere), which isn't code", 17: "jumped to 0x80002 (the program), which isn't code",
+    18: "wrote to 0x", 19: "wrote to 0x14000000 (what it was told)", 20: "wrote to 0xfe200000 (a device)", 21: "used an instruction that is only for the kernel",
+    22: "asked the kernel for something that there isn't", 23: "", 24: "wrote to 0x21000100 (the kernel's memory), which isn't its own",
+}
 
 
 def crashes(qmp_path, wait, port):
@@ -1656,6 +1663,8 @@ def test_crashes():
             pathlib.Path(disks, f"crash9 (Disk {n} of 2).prb").write_bytes(b"PRB1" + bytes([0x40, 0x80, 0xc0, 9]))
         subprocess.run(["mcopy", "-s", "-i", f"{CRASH_CARD}@@1048576", disks.parent, "::"], check=True)
     log = run("crashes", "systems", "ready", crashes, ("-drive", f"if=sd,format=raw,file={CRASH_CARD}"))
+    assert "guests are kept in their rooms" in log, "guests have the kernel's rights"
+    assert log.count("(a guest's room), which isn't its own") == 2 and "(a guest's room), which isn't code" in log and "(the program), which isn't its own" in log, "not for the right reason"
     assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1 and "never came back" not in log, "not only the game"
     assert log.count(" of memory wiped") == len(CRASHES), log.count(" of memory wiped")
     # From the second one on the good game is open besides them.

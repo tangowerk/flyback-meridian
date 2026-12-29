@@ -6,7 +6,8 @@
 //!
 //! A guest, i.e. a machine or whatever else isn't the system itself, runs through `run_guest` and `ask`: if it crashes or never comes back,
 //! core 0 stops all three cores, wherever they are, and lets them begin anew. Everything else on them that crashes is a crash of the kernel.
-//! Core 1 leaves the kernel only in `visit`: before that it puts what the guest is told on the tray, and afterwards it fetches the answer.
+//! Core 1 leaves the kernel only in `visit`: before that it puts what the guest is told on the tray, and afterwards it fetches the answer. In
+//! between it is at EL0 and with a map of its own (mmu.rs), where nothing of the kernel or of other guests can be written, or read.
 //!
 //! The firmware lets each wait for an address at its `slot`, and before another kernel starts they go back to such a loop.
 
@@ -30,6 +31,8 @@ const fn slot(core: usize) -> usize {
 /// RAM that nothing else uses, behind the log: the loop that the cores wait in between two kernels, and their answers. A core may still be in
 /// it, put there by the kernel before this one, when another one is sent there: never change this code.
 const PARKING: usize = 0x0F08_0000;
+/// Of the memory map.
+pub const PARKING_BLOCK: usize = PARKING & !0x1F_FFFF;
 const fn parked(core: usize) -> usize {
     PARKING + 0x800 + 8 * (core - 1)
 }
@@ -62,6 +65,7 @@ static LAST_WORDS: [LastWords; CORES] = [const { LastWords(UnsafeCell::new(Text:
 unsafe extern "C" {
     static second_start: u8;
     fn second_again() -> !;
+    fn enter_guest(a: *const (), b: *const (), work: Guest, stack: usize, who: usize) -> *const ();
     static parking_start: u8;
     static parking_end: u8;
 }
@@ -171,6 +175,13 @@ pub fn start() -> bool {
             HELPERS.store(0, Ordering::Relaxed);
         } else {
             println!("cores 2 and 3 help: {} us instead of {}", HELPED.load(Ordering::Relaxed), ALONE.load(Ordering::Relaxed));
+        }
+        if GUARDED {
+            run(try_map);
+            assert!(wait(ANSWERS_US, || !busy()), "core 1 doesn't come back from a guest");
+            let wrong = MAP_WRONG.load(Ordering::Relaxed);
+            assert!(wrong == 0, "the map for guests is wrong: {wrong:#x}");
+            println!("guests are kept in their rooms, {} ns there and back", ROUND_NS.load(Ordering::Relaxed));
         }
     }
     if all == [true; 3] && !busy() {
@@ -334,14 +345,25 @@ fn help() {
 
 type Guest = extern "C" fn(*const (), *const ()) -> *const ();
 
+/// Feature `unguarded`: guests have all the rights of the kernel, otherwise everything is the same. To compare.
+const GUARDED: bool = !cfg!(feature = "unguarded");
+
 /// Does `work` as the guest in this room.
 fn enter(room: usize, work: Guest, a: *const (), b: *const ()) -> *const () {
     let me = current();
+    let who = heap::start(room) | VISITING | me;
+    if GUARDED {
+        mmu::enter(Some(room));
+        // SAFETY: from here on `work` can't do anything to the kernel. It returns at most once, or this core is stopped and begins anew.
+        let answer = unsafe { enter_guest(a, b, work, mmu::guest_stack(me).end, who) };
+        mmu::enter(None);
+        return answer;
+    }
     let set = |who: usize| {
         // SAFETY: only says who this core is.
         unsafe { asm!("msr tpidrro_el0, {}", in(reg) who, options(nostack, preserves_flags)) };
     };
-    set(heap::start(room) | VISITING | me);
+    set(who);
     let answer = work(a, b);
     set(me);
     answer
@@ -396,6 +418,31 @@ fn try_helpers() {
         ALONE.store(alone.1, Ordering::Relaxed);
         HELPED.store(if alone.0 == together.0 { together.1.max(1) } else { 0 }, Ordering::Relaxed);
     });
+}
+
+/// Places where the map for guests isn't as it should be, one bit each.
+static MAP_WRONG: AtomicUsize = AtomicUsize::new(0);
+/// How long it takes to do nothing as a guest.
+static ROUND_NS: AtomicUsize = AtomicUsize::new(0);
+
+/// On core 1: asks the MMU itself what a guest in the first room could do.
+fn try_map() {
+    let (text, data) = (try_map as *const () as usize, addr_of!(WORK) as usize);
+    let (mine, stack) = (heap::start(0), mmu::guest_stack(1));
+    // Address, whether it can be read, and written.
+    let places = [
+        (mine, true, true), (mine + heap::SIZE - 8, true, true), (stack.start, true, true), (stack.end - 8, true, true), (text, true, false), (heap::TRAY.start, true, false),
+        (heap::TRAY.end - 8, true, false), (mine + heap::SIZE, false, false), (heap::start(heap::GUESTS - 1), false, false), (stack.start - 8, false, false), (data, false, false),
+        (addr_of!(LAST_WORDS) as usize, false, false), (heap::KERNEL.start, false, false), (heap::KERNEL.end - 8, false, false), (slot(1), false, false), (PARKING, false, false),
+        (mmu::SHARED, false, false), (crate::load::STAGING, false, false), (crate::PERIPHERALS, false, false), (0x4000_0000, false, false), (mmu::PCIE, false, false),
+    ];
+    mmu::enter(Some(0));
+    let wrong = places.iter().enumerate().filter(|(_, (at, read, write))| mmu::is_open(*at, false) != *read || mmu::is_open(*at, true) != *write).fold(0, |all, (i, _)| all | 1 << i);
+    mmu::enter(None);
+    MAP_WRONG.store(wrong, Ordering::Relaxed);
+    let begin = time::micros();
+    (0..1000).for_each(|_| visit(0, false, || (), |_| (), |_| ()));
+    ROUND_NS.store((time::micros() - begin) as usize, Ordering::Relaxed);
 }
 
 /// Whether core 1 does what `run` says.
@@ -499,7 +546,7 @@ impl Crew for Helpers {
 
     fn work(&self, jobs: &mut [Job]) {
         let hands = self.hands();
-        let (Some(calls), Some(count @ 2..)) = (calls(), Some(jobs.len()).filter(|_| hands > 1 && current() == 1)) else {
+        let (Some(calls), Some(count @ 2..)) = (calls(), (hands > 1 && current() == 1).then_some(jobs.len())) else {
             return jobs.iter_mut().for_each(|job| job());
         };
         // Nobody helps yet: the ones before have all gone to sleep. The first one is for this core.
@@ -542,10 +589,51 @@ pub fn check() {
 
 /// This core, not core 0, has found an error: leaves the message to core 0.
 pub fn crash(message: core::fmt::Arguments) -> ! {
+    if GUARDED && room().is_some() {
+        // A guest can't write there.
+        let mut words = Text::<256>::new();
+        let _ = words.write_fmt(message);
+        let words = words.bytes();
+        // SAFETY: never comes back: `last_words`.
+        unsafe { asm!("svc #1", in("x0") words.as_ptr(), in("x1") words.len(), options(noreturn)) };
+    }
     let core = current();
     // SAFETY: see LastWords; a core comes here once, or again while it writes, and then only the message suffers.
     let _ = unsafe { &mut *LAST_WORDS[core].0.get() }.write_fmt(message);
     set_aside(CRASHED)
+}
+
+/// This core was at EL0 and has done something that it may not, or gives up with `svc #1`: `a` and `b` are its first two registers.
+pub fn guest_crashed(esr: u64, elr: u64, far: u64, a: usize, b: usize) -> ! {
+    const UNKNOWN: u64 = 0x00;
+    const SVC: u64 = 0x15;
+    const REGISTER: u64 = 0x18;
+    const NO_CODE: u64 = 0x20;
+    const ODD_CODE: u64 = 0x22;
+    const NO_DATA: u64 = 0x24;
+    const WRITES: u64 = 1 << 6;
+    let at = far as usize;
+    let place = format_args!("exception sync esr {esr:#x} elr {elr:#x} far {far:#x}");
+    match esr >> 26 {
+        SVC if esr & 0xFFFF == 1 => {
+            // By its map it may read that itself, and it isn't longer than what `crash` has.
+            let end = a.saturating_add(b);
+            let stack = mmu::guest_stack(current());
+            if b > 256 || !(a >= stack.start && end <= stack.end || is_visited(a, b)) {
+                crash(format_args!("its last words aren't its own"));
+            }
+            // SAFETY: RAM that this core can read.
+            let words = unsafe { core::slice::from_raw_parts(a as *const u8, b) };
+            crash(format_args!("{}", core::str::from_utf8(words).unwrap_or("?")))
+        }
+        SVC => crash(format_args!("asked the kernel for something that there isn't, {place}")),
+        UNKNOWN | REGISTER => crash(format_args!("used an instruction that is only for the kernel, {place}")),
+        NO_DATA if mmu::is_guest_guard(at) => crash(format_args!("out of stack, {place}")),
+        NO_DATA if esr & WRITES != 0 => crash(format_args!("wrote to {at:#x} ({}), which isn't its own, {place}", mmu::name(at))),
+        NO_DATA => crash(format_args!("read from {at:#x} ({}), which isn't its own, {place}", mmu::name(at))),
+        NO_CODE | ODD_CODE => crash(format_args!("jumped to {at:#x} ({}), which isn't code, {place}", mmu::name(at))),
+        _ => crash(format_args!("{place}")),
+    }
 }
 
 /// Core 0 has interrupted this one.

@@ -19,7 +19,7 @@ use luneo_beam_emu::{Error, Wish};
 use luneo_beam_home::{Entry, Fault};
 
 /// Free RAM on every Pi 4, also one with 1 GiB: behind the graphics chip's, before the firmware's.
-const KERNEL: Range<usize> = 0x2100_0000..0x2800_0000;
+pub const KERNEL: Range<usize> = 0x2100_0000..0x2800_0000;
 pub const GUEST: Range<usize> = 0x2800_0000..0x3800_0000;
 /// So many can be open, and what each of them has.
 pub const GUESTS: usize = 8;
@@ -145,6 +145,7 @@ pub fn init(memory: usize) {
     KERNELS.0.with(|heap| unsafe { heap.init(KERNEL.start as *mut u8, KERNEL.len()) });
     // SAFETY: the same.
     (0..there).for_each(|n| unsafe { wipe(n) });
+    crate::mmu::make_rooms();
 }
 
 /// How many guests have room.
@@ -160,7 +161,7 @@ pub fn is_broken() -> bool {
 /// Bytes that a guest has, by its own word.
 pub fn guest_used(guest: usize) -> usize {
     // SAFETY: a number in RAM. Whoever runs there may change it meanwhile: nothing depends on it.
-    unsafe { (*Room::of(guest).part.heap.get()).used() }
+    unsafe { (*Room::of(guest).part.heap.get()).used() }.min(SIZE)
 }
 
 /// Bytes that the kernel has.

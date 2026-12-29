@@ -196,7 +196,12 @@ fn halt() -> ! {
 const DATA_ABORT: u64 = 0x25;
 
 #[unsafe(no_mangle)]
-extern "C" fn exception(kind: u64, esr: u64, elr: u64, far: u64) -> ! {
+extern "C" fn exception(kind: u64, esr: u64, elr: u64, far: u64, a: usize, b: usize) -> ! {
+    // The next four are of guests that were 32 bit programs, which nothing here is.
+    const GUEST: u64 = 8;
+    if kind == GUEST {
+        cores::guest_crashed(esr, elr, far, a, b);
+    }
     let name = ["sync", "irq", "fiq", "serror"][kind as usize & 3];
     let why = if name == "sync" && esr >> 26 == DATA_ABORT && mmu::is_guard(far as usize) { "out of stack, " } else { "" };
     if cores::current() != 0 {

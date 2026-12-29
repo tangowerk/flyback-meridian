@@ -30,7 +30,9 @@
 //! Then run it: `cargo test`, and a game on the card (`scripts/qemu-test.py systems` is the example). `probe.rs` is the smallest
 //! system there is, a place to begin.
 #![no_std]
-#![forbid(unsafe_code)]
+// The probe does what no guest may: to test that it can't.
+#![cfg_attr(not(feature = "probe"), forbid(unsafe_code))]
+#![cfg_attr(feature = "probe", deny(unsafe_code))]
 
 extern crate alloc;
 
