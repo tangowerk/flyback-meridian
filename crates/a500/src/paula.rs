@@ -357,7 +357,8 @@ impl Default for Serial {
 
 impl Board {
     pub(crate) fn serial_send(&mut self, value: u16) {
-        self.serial.next = Some(value);
+        // A word without a single bit is none.
+        self.serial.next = (value != 0).then_some(value);
         if !self.serial.busy {
             self.serial_step();
         }
@@ -374,7 +375,7 @@ impl Board {
             let bits = 17 - word.leading_zeros() as u64;
             self.serial.at = self.now + bits * ((self.serial.period & 0x7FFF) as u64 + 1);
             self.soon(self.serial.at);
-            self.request_at(0, self.now + 1);
+            self.request_at(0, self.now + 2);
         }
     }
 

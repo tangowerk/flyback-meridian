@@ -581,6 +581,7 @@ impl Board {
                 let (width, height) = (value as u32 & 63, value as u32 >> 6);
                 self.blit(if width == 0 { 64 } else { width }, if height == 0 { 1024 } else { height });
             }
+            0x030 => self.serial_send(value),
             0x05A => self.blitter.con[0] = self.blitter.con[0] & 0xFF00 | value & 0xFF,
             0x05C => self.blitter.size[1] = value as u32 & 0x7FFF,
             0x08E | 0x090 | 0x1E4 => self.set_window(reg, value),
@@ -653,7 +654,7 @@ impl Board {
                     self.long = long;
                 }
             }
-            0x030 => self.serial_send(value),
+            0x030 => self.later(1, reg, value),
             0x032 => self.serial.period = value,
             0x034 => {
                 self.potgo = value;
