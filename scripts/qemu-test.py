@@ -682,7 +682,10 @@ def games(big, qmp_path, wait, port):
             if title.endswith(want) and "Reading" not in foot[2]:
                 print("--- games\n" + "\n".join([title, *rows, *foot]))
                 return title, rows, foot
-            assert time.monotonic() < end, f"no {want}: {title!r} {rows} {foot}"
+            if time.monotonic() > end:
+                # Seen once, not understood: does the kernel have the right page, and only the screen an old one? Its points get into the log.
+                press("p", "@1")
+                raise AssertionError(f"no {want}: {title!r} {rows} {foot}")
             time.sleep(0.1)
 
     count = GAMES + 2
