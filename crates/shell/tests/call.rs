@@ -559,6 +559,27 @@ fn until_somebody_picks_up() {
     is_over(&mut d, &net);
 }
 
+#[test]
+fn until_an_ssh_picks_up() {
+    let (mut d, net) = desk();
+    d.world.put("/home/dial.txt", Kind::File, b"Box: ssh me@198.51.100.7");
+    // It is there and doesn't want us: once is enough.
+    net.stage(Stage::Failed(Fault::Other("wrong password".into())));
+    assert!(d.run("dial box").ends_with("ssh: 198.51.100.7: wrong password"), "{}", d.last());
+    net.stage(Stage::Failed(Fault::Other("no answer".into())));
+    let said = d.run("ssh me@198.51.100.7");
+    assert!(said.contains("no answer") && !said.contains("again"), "{said}");
+    assert!(d.run("dial box").contains("no answer. Call again until somebody picks up?"), "{}", d.last());
+    d.press(0x28);
+    turns(&mut d, 12_000);
+    assert!(d.last().contains(", 2 times now") && !d.shell.is_calling(), "{}", d.last());
+    net.stage(Stage::Open(None));
+    turns(&mut d, 12_000);
+    assert!(d.shell.is_calling(), "{}", d.last());
+    d.shell.text("~.");
+    is_over(&mut d, &net);
+}
+
 /// Stopped at any moment nothing stays open.
 #[test]
 fn stopped() {

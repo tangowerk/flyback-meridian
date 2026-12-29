@@ -11,7 +11,7 @@ use crate::{
     work::{Ctx, Out, Res, pause},
 };
 use alloc::{collections::VecDeque, format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
-use luneo_beam_home::{Ask, Cell, Cells, Ink, Letters, News, Reply, SocketAddrV4, Stage, Way};
+use luneo_beam_home::{Ask, Cell, Cells, Ink, Letters, NO_ANSWER, News, REFUSED, Reply, SocketAddrV4, Stage, Way};
 use luneo_beam_tty::{
     Held, Key, Kind, Terminal,
     telnet::Telnet,
@@ -195,7 +195,23 @@ fn say(ctx: &Ctx, words: impl Into<String>) {
 async fn ring(ctx: &Ctx, to: SocketAddrV4) -> Res<Wire> {
     let wire = Wire::open(ctx, Way::Tcp(to)).await?;
     let until = ctx.port.borrow().now + RING;
-    if wire.is_open(until).await? { Ok(wire) } else { Err("no answer".into()) }
+    if wire.is_open(until).await? { Ok(wire) } else { Err(NO_ANSWER.into()) }
+}
+
+fn rings(ctx: &Ctx, to: SocketAddrV4, calls: usize) {
+    ctx.status(if calls == 1 { format!("Calling {to}. Ctrl+C ends it.") } else { format!("Calling {to}, {calls} times now. Ctrl+C ends it.") });
+}
+
+/// After a call that nobody took: asks once whether to go on until somebody does, and waits for the next one.
+async fn again(ctx: &Ctx, calls: usize, why: String) -> Res<()> {
+    if ctx.sure || calls == 1 && ctx.ask(format!("{why}. Call again until somebody picks up?"), AGAIN).await != 0 {
+        return Err(why);
+    }
+    let next = ctx.port.borrow().now + BETWEEN;
+    while ctx.port.borrow().now < next {
+        pause().await;
+    }
+    Ok(())
 }
 
 /// `dialled`: from the list. Whoever is busy then may be called again until somebody picks up.
@@ -214,25 +230,22 @@ pub async fn telnet(ctx: &Ctx, words: Vec<String>, last: bool, dialled: bool) ->
     let mut calls = 0;
     let wire = loop {
         calls += 1;
-        ctx.status(if calls == 1 { format!("Calling {to}. Ctrl+C ends it.") } else { format!("Calling {to}, {calls} times now. Ctrl+C ends it.") });
+        rings(ctx, to, calls);
         let why = match ring(ctx, to).await {
             Ok(wire) => break wire,
             Err(why) => fault(why),
         };
-        if !dialled || ctx.sure || calls == 1 && ctx.ask(format!("{why}. Call again until somebody picks up?"), AGAIN).await != 0 {
+        if !dialled {
             return Err(why);
         }
-        let next = ctx.port.borrow().now + BETWEEN;
-        while ctx.port.borrow().now < next {
-            pause().await;
-        }
+        again(ctx, calls, why).await?;
     };
     let telnet = Telnet::new(Terminal::new(target.kind, 1, 1).name(), target.fitting(ctx));
     Line::new(ctx, wire, target, Some(telnet)).run().await
 }
 
-/// `None`: the words are those of the old command, for whoever comes in.
-pub async fn ssh(ctx: &Ctx, words: Vec<String>, input: Option<Input>, last: bool) -> Res<Option<Input>> {
+/// `None`: the words are those of the old command, for whoever comes in. `dialled` as with `telnet`.
+pub async fn ssh(ctx: &Ctx, words: Vec<String>, input: Option<Input>, last: bool, dialled: bool) -> Res<Option<Input>> {
     let mut words = Words::of("ssh", words)?;
     if matches!(words.words.front().map(String::as_str), None | Some("pair" | "on" | "off" | "forget" | "hosts" | "key")) && words.words.len() < 4 {
         return Ok(None);
@@ -255,11 +268,24 @@ pub async fn ssh(ctx: &Ctx, words: Vec<String>, input: Option<Input>, last: bool
     };
     let fault = |why: String| if why.starts_with(&target.name) { format!("ssh: {why}") } else { format!("ssh: {}: {why}", target.name) };
     let to = SocketAddrV4::new(net::find(ctx, &target.name).await.map_err(fault)?, target.port);
-    ctx.status(format!("Calling {to}. Ctrl+C ends it."));
     let term = Terminal::new(target.kind, 1, 1).name().into();
     let way = Way::Ssh { to, host: target.name.clone(), user: user.clone(), command: command.clone(), term, size: target.fitting(ctx) };
-    let wire = Wire::open(ctx, way).await.map_err(fault)?;
-    let early = meet(ctx, &wire, &format!("{user}@{}", target.name)).await.map_err(fault)?;
+    let who = format!("{user}@{}", target.name);
+    let mut calls = 0;
+    let (wire, early) = loop {
+        calls += 1;
+        rings(ctx, to, calls);
+        let wire = Wire::open(ctx, way.clone()).await.map_err(fault)?;
+        match meet(ctx, &wire, &who).await {
+            Ok(early) => break (wire, early),
+            // Whoever was there and didn't let us in won't do it the next time.
+            Err(why) if dialled && [NO_ANSWER, REFUSED].contains(&&*why) => {
+                drop(wire);
+                again(ctx, calls, fault(why)).await?;
+            }
+            Err(why) => return Err(fault(why)),
+        }
+    };
     if command.is_none() {
         let mut line = Line::new(ctx, wire, target, None);
         line.came(&early).await?;

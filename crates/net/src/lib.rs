@@ -11,7 +11,7 @@ extern crate alloc;
 
 use alloc::{boxed::Box, collections::VecDeque, format, string::{String, ToString}, vec, vec::Vec};
 use core::mem;
-use luneo_beam_home::{Ask, Door, Fault, Host, Ipv4Addr, LineId, Link, MOST_LINES, Net, News, PACKET, Reply, SocketAddrV4, Stage, Way, Why};
+use luneo_beam_home::{Ask, Door, Fault, Host, Ipv4Addr, LineId, Link, MOST_LINES, NO_ANSWER, Net, News, PACKET, REFUSED, Reply, SocketAddrV4, Stage, Way, Why};
 use luneo_beam_remote::{Caller, State};
 use smoltcp::iface::{Interface, SocketHandle, SocketSet};
 use smoltcp::phy::ChecksumCapabilities;
@@ -119,7 +119,7 @@ impl Cable {
                 self.stage = Stage::Open(peer);
             } else if state == tcp::State::Closed {
                 let late = now >= self.began + PATIENCE_US;
-                self.stage = Stage::Failed(fault(if late { "no answer" } else { "refused" }));
+                self.stage = Stage::Failed(fault(if late { NO_ANSWER } else { REFUSED }));
             }
         }
         while self.unread < UNREAD && socket.can_recv() {

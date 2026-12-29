@@ -9,6 +9,10 @@ pub const MOST_LINES: usize = 8;
 /// The most data one packet carries, of UDP and of an echo.
 pub const PACKET: usize = 1472;
 
+/// Why a line failed that never came about: the same call may get through later.
+pub const NO_ANSWER: &str = "no answer";
+pub const REFUSED: &str = "refused";
+
 /// What the network has told this device about itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
