@@ -90,7 +90,7 @@ pub const CORNER: usize = 36;
 impl Corner {
     pub fn bytes(&self) -> [u8; CORNER] {
         let mut out = [0; CORNER];
-        for (to, v) in out.chunks_exact_mut(4).zip(self.clip.iter().chain(&self.at)) {
+        for (to, v) in out.as_chunks_mut::<4>().0.iter_mut().zip(self.clip.iter().chain(&self.at)) {
             to.copy_from_slice(&v.to_le_bytes());
         }
         out[32..].copy_from_slice(&self.paint);
@@ -162,6 +162,7 @@ impl Lights {
     }
 
     /// A disc that always faces us, across the line from us to its middle. `at` gives the third and fourth value of its corners, `colour` gets their direction from the middle.
+    #[expect(clippy::too_many_arguments)]
     fn disc(&mut self, camera: &Camera, kind: Kind, middle: V3, radius: f32, reach: f32, at: [f32; 2], colour: impl Fn(V3) -> [f32; 4]) {
         // Partly behind us it would be turned inside out.
         if !camera.sees(middle, radius * reach) || camera.clip(middle)[3] < camera.near {

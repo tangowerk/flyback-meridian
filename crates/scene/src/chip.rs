@@ -323,6 +323,7 @@ impl Chip {
         states
     }
 
+    #[expect(clippy::too_many_arguments)]
     fn state(&self, w: &mut Writer, name: Name, numbers: &[f32], vertices: u32, indices: u32, count: usize, size: usize) -> State {
         let program: Program = name.program();
         debug_assert_eq!(numbers.len(), program.numbers());

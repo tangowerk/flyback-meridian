@@ -49,7 +49,7 @@ pub fn column(b: &mut Builder, foot: V3, radius: [f32; 2], height: f32, points: 
 /// A ball of facets that are all about as large: a solid of 20, each divided `times` times into four. `shape` gives the place of a direction,
 /// `paint` the colour of a facet by its corners.
 pub fn ball(b: &mut Builder, times: u32, shape: impl Fn(V3) -> V3, paint: impl Fn([V3; 3]) -> (u32, f32)) {
-    const G: f32 = 1.618_034;
+    const G: f32 = core::f32::consts::GOLDEN_RATIO;
     let corners = [
         v3(-1.0, G, 0.0), v3(1.0, G, 0.0), v3(-1.0, -G, 0.0), v3(1.0, -G, 0.0), v3(0.0, -1.0, G), v3(0.0, 1.0, G),
         v3(0.0, -1.0, -G), v3(0.0, 1.0, -G), v3(G, 0.0, -1.0), v3(G, 0.0, 1.0), v3(-G, 0.0, -1.0), v3(-G, 0.0, 1.0),
@@ -117,7 +117,7 @@ mod tests {
         // Without a floor, seen from it.
         assert_eq!((volume(&built(|b| block(b, V3::ZERO, v3(2.0, 3.0, 4.0), 0, 0.0))) / 6.0).round(), 24.0);
         let column = volume(&built(|b| column(b, V3::ZERO, [1.0, 1.0], 2.0, 32, 0))) / 6.0;
-        assert!((column - 6.28).abs() < 0.1, "{column}");
+        assert!((column - core::f32::consts::TAU).abs() < 0.1, "{column}");
         let ground = built(|b| ground(b, [0.0, 0.0], 8.0, 8, |x, z| (x * z) * 0.01, |_| Some((0, 0.0))));
         assert!(ground.corners.len() == 128 && ground.vertices.iter().all(|v| v.facing[1] >= 0));
         assert!(ground.corners.iter().all(|c| ground.vertices[c[2] as usize].facing[1] > 100));

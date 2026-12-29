@@ -19,7 +19,7 @@ pub const VERTEX: usize = 20;
 impl Vertex {
     pub fn bytes(&self) -> [u8; VERTEX] {
         let mut out = [0; VERTEX];
-        for (to, v) in out.chunks_exact_mut(4).zip([self.place.x, self.place.y, self.place.z]) {
+        for (to, v) in out.as_chunks_mut::<4>().0.iter_mut().zip([self.place.x, self.place.y, self.place.z]) {
             to.copy_from_slice(&v.to_le_bytes());
         }
         out[12..16].copy_from_slice(&self.facing.map(|f| f as u8));
@@ -145,7 +145,7 @@ mod tests {
             let [a, b, d] = c.map(|c| mesh.vertices[c as usize].place);
             assert!((b - a).cross(d - a).y > 0.0);
             let v = mesh.vertices[c[2] as usize];
-            assert_eq!((v.facing, v.paint), ([0, 127, 0, 0], [0, (i / 2 >> 8) as u8, (i / 2) as u8, 0]));
+            assert_eq!((v.facing, v.paint), ([0, 127, 0, 0], [0, ((i / 2) >> 8) as u8, (i / 2) as u8, 0]));
         }
         assert!((mesh.middle - v3(10.0, 0.0, -10.0)).length() < 1e-4 && (mesh.radius - 14.142).abs() < 0.01);
     }
