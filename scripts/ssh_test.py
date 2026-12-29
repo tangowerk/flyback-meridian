@@ -125,7 +125,11 @@ class Terminal:
         while (done := os.waitpid(self.pid, os.WNOHANG))[0] == 0:
             assert time.monotonic() < end, f"ssh never ends:\n{self.screen()}"
             self.read()
-        self.read()
+        # A terminal gives 4 KB at a time, and there may be more.
+        before = -1
+        while len(self.raw) > before:
+            before = len(self.raw)
+            self.read()
         return os.waitstatus_to_exitcode(done[1])
 
 

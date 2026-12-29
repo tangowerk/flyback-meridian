@@ -24,6 +24,8 @@ const SETTINGS: [&str; 4] = ["volume", "letters", "keyboard", "effect"];
 pub struct Beam {
     states: States,
     pub receiving: bool,
+    /// Somebody wants to see the start screen.
+    pub intro: bool,
     /// How that goes, or would go.
     pub reception: String,
     /// The game or state that is being started.
@@ -38,7 +40,7 @@ pub struct Beam {
 impl Default for Beam {
     fn default() -> Self {
         let taken = &[luneo_beam_proto::PORT, luneo_beam_remote::PORT, date::PORT];
-        Self { states: States::default(), receiving: false, reception: String::new(), starting: None, restart: false, door: Door::default(), lines: Lines::new(time::micros, taken) }
+        Self { states: States::default(), receiving: false, intro: false, reception: String::new(), starting: None, restart: false, door: Door::default(), lines: Lines::new(time::micros, taken) }
     }
 }
 
@@ -699,6 +701,10 @@ impl World for Turn<'_> {
 
     fn net(&mut self) -> &mut dyn Net {
         &mut self.beam.lines
+    }
+
+    fn intro(&mut self) {
+        self.beam.intro = true;
     }
 
     fn receive(&mut self, on: bool) {

@@ -625,6 +625,17 @@ fn a_stranger_is_helped() {
     assert!(d.world.guest.is_some());
 }
 
+/// Not while a game has the screen.
+#[test]
+fn start_screen() {
+    let mut d = desk();
+    assert_eq!((d.run("intro"), d.world.intros), (String::new(), 1));
+    d.run("run giana");
+    assert!(d.world.guest().is_some_and(|g| !g.frozen));
+    d.run("intro");
+    assert_eq!(d.world.intros, 1);
+}
+
 #[test]
 fn zones() {
     let mut d = Desk::new(Fake::new(), "/games", 80);

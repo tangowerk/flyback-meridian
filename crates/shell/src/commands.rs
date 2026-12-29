@@ -53,6 +53,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("open", "open", "all games and apps that are open"),
     ("go", "go [name]", "go on with what is frozen, or with another open one"),
     ("stop", "stop [name]", "end a game or an app, keep its state"),
+    ("intro", "intro", "the start screen, until a key is pressed"),
     ("receive", "receive", "show the picture of a PC in the network"),
     ("ping", "ping [-c n] [-i s] [-s n] [-t n] [-W s] name", "whether a computer answers"),
     ("traceroute", "traceroute [-n] [-m n] [-q n] [-w s] name", "the way to a computer"),
@@ -98,7 +99,7 @@ pub const GROUPS: &[(&str, &[&str])] = &[
     ("files", &["ls", "cd", "pwd", "cat", "edit", "vi", "cp", "mv", "rm", "mkdir", "mkdisk", "find", "du", "df", "grow"]),
     ("games", &["run", "freeze", "go", "stop", "open", "reset", "disk", "option", "apps"]),
     ("network", &["ssh", "telnet", "dial", "receive", "ping", "traceroute", "nslookup", "dig", "nc"]),
-    ("device", &["set", "date", "zone", "history", "clear", "help"]),
+    ("device", &["set", "date", "zone", "intro", "history", "clear", "help"]),
     ("texts", &["echo", "grep", "head", "tail", "from", "sort", "uniq", "cut", "tr", "wc", "tee", "hex", "printf", "seq", "basename", "dirname"]),
     ("scripts", &["script", "values", "if", "for", "while", "case", "fn"]),
 ];
@@ -483,6 +484,14 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             Ok(say(format!("{title} ended. Its state is kept.")))
         }
         "set" => set(ctx, args).await,
+        "intro" => {
+            args.at_most(0)?;
+            if let Some(guest) = ctx.now(|w| w.guest()).await.filter(|g| !g.frozen) {
+                return Err(format!("intro: {} has the screen. freeze stops it for a while", guest.title));
+            }
+            ctx.now(|w| w.intro()).await;
+            Ok(none())
+        }
         "receive" => {
             args.at_most(0)?;
             ctx.port.borrow_mut().receiver = true;
