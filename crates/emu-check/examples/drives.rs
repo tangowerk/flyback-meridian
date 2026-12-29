@@ -20,22 +20,24 @@ fn wav(path: &Path, sound: &Sound) {
     fs::write(path, wav).unwrap();
 }
 
-/// Seconds, and what the drives do in each picture (of 20 ms, in microseconds).
+/// So many pictures of 20 ms; `each` says what the drives do in one, in microseconds.
 fn by_hand(level: usize, pictures: u32, mut each: impl FnMut(u32, &mut Doings)) -> Sound {
     let mut mixer = Mixer::default();
     mixer.set_level(level);
     mixer.set_rate(RATE);
     let mut all = Sound::new();
-    let mut took = std::time::Duration::ZERO;
+    let mut times = Vec::new();
     for i in 0..pictures {
         let (mut doings, mut sound) = (Doings::default(), vec![[0; 2]; RATE as usize / 50]);
         each(i, &mut doings);
         let begin = Instant::now();
         mixer.mix(&mut doings, |_| Some(0), 20_000, &mut sound);
-        took += begin.elapsed();
+        times.push(begin.elapsed());
         all.extend(sound);
     }
-    println!("{:?} a picture", took / pictures);
+    // The middle one, as other programs take their part of the time.
+    times.sort_unstable();
+    println!("{:?} a picture, 95 of 100 below {:?}", times[times.len() / 2], times[times.len() * 95 / 100]);
     all
 }
 
