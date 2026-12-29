@@ -46,7 +46,7 @@ const KEEP_US: u64 = 60_000_000;
 /// A picture that was begun when somebody wants to get away gets so much time more. QEMU has a computer of its own to wait for.
 const HURRY_US: u64 = if cfg!(feature = "qemu-card") { 3_000_000 } else { 1_000_000 };
 /// The last state of a game that somebody leaves.
-const LAST_US: u64 = cores::ANSWER_US * if cfg!(feature = "qemu-card") { 3 } else { 1 };
+const LAST_US: u64 = cores::ANSWER_US;
 /// After this long a person is told whom everybody waits for.
 const SILENT_US: u64 = 1_500_000;
 const LEAVES_US: u64 = 400_000;
