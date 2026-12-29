@@ -245,8 +245,9 @@ or picture takes the place of the one before, and begins at its beginning. The o
   hours, the days to come, and the clock alone in large. OK opens the settings: place, Celsius or Fahrenheit, 24 or 12 hours. Without a network the last forecast stays and says from when it is.
   Weather data by [Open-Meteo.com](https://open-meteo.com/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), drawn anew and rounded here; it gets the place, rounded to
   about a kilometre, and your address in the internet, at most every 15 minutes, by plain HTTP.
-- **Web radio**: `run radio`. Stations that send MP3 by plain HTTP: search by name and country ([radio-browser.info](https://www.radio-browser.info/), which gets the words you look for and your
-  address), write an address by hand, or `run list.m3u` (or `.pls`) from the card. *Keep this station* puts the one that plays into the list, which is `/saves/RADIO/RADIO.TXT`, an M3U.
+- **Web radio**: `run radio`. Stations that send MP3 by plain HTTP: *Search for stations* takes a line of any words, `jazz berlin`, `80s` or
+  `klassik schweiz`: each has to be in the name, in a genre, or say where the station is, and a country can be set for all searches. [radio-browser.info](https://www.radio-browser.info/)
+  gets these words and your address, in up to 8 short questions. Or write an address by hand, or `run list.m3u` (or `.pls`) from the card. *Keep this station* puts the one that plays into the list, which is `/saves/RADIO/RADIO.TXT`, an M3U.
   OK switches a station on and off, left and right change the volume. The bar shows the seconds that wait against a line that stalls; if that isn't enough it says how many gaps there were.
 - **Ringlet**: `run ringlet`. Draw rings of light around the motes and darts, stay away from the thorns, never ring the violet squares. Eight directions and one button to dash; a remote's
   arrows and OK will do. Much in one ring is worth far more than one by one.

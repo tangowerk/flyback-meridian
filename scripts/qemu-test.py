@@ -2647,6 +2647,19 @@ def radio(server, qmp_path, wait, port):
         time.sleep(0.2)
     ask("write|/radio/radio/on|0|1", 'Ok("done")')
     until_said("read|/radio/radio/says", 'Ok("18 \\"Playing, 64 kbit/s')
+    # Two words, a genre and a place: one station has both. It is in no name, and the best one that stalls isn't from there.
+    press(*"=51 @0.3 =28 @0.3 =28 @0.3 =0d @0.1 =04 @0.1 =1c @0.1 =1c @0.1 =2c @0.1 =05 @0.1 =08 @0.1 =15 @0.1 =0f @0.1 =0c @0.1 =11 @0.2 =28".split())
+    end = time.monotonic() + 30
+    while len(asked := [path.split("?")[1].split("&codec")[0] for host, path in web.asked if host == "all.api.radio-browser.info"]) < 5:
+        assert time.monotonic() < end, asked
+        time.sleep(0.2)
+    assert asked == ["name=jazz%20berlin", "tagList=berlin,jazz", "name=berlin", "tag=berlin", "state=berlin"], asked
+    time.sleep(3)
+    screenshot(qmp_path, "qemu-radio-found")
+    press("=28")
+    until_said("read|/radio/radio/says", 'Ok("18 \\"Playing, 64 kbit/s')
+    ask("read|/radio/radio/station", 'Ok("9 \\"Test good')
+    assert ("radio.example", "/good") in web.asked, web.asked
     press("=29")
     until_said("guest|", 'Ok("None')
     end = time.monotonic() + 20

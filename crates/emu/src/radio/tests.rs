@@ -268,16 +268,47 @@ fn a_state_goes_on_playing() {
 
 #[test]
 fn the_answer_of_a_search() {
-    const ANSWER: &str = r#"[{"name":" One  FM ","url":"x","url_resolved":"http://one.example:8000/live","bitrate":128,"countrycode":"DE"},{"name":"Two","url_resolved":"https://two.example/"},{"name":"","url":"http://three.example/","bitrate":0},{"name":5}]"#;
+    const ANSWER: &str = r#"[{"name":" One  FM ","url":"x","url_resolved":"http://one.example:8000/live","bitrate":128,"countrycode":"DE","tags":"pop,rock","clickcount":7},{"name":"Two","url_resolved":"https://two.example/"},{"name":"","url":"http://three.example/","bitrate":0},{"name":5}]"#;
     let answer: &'static str = Box::leak(format!("HTTP/1.1 200 OK\r\n\r\n{ANSWER}").into_boxed_str());
     let mut air = Air::new(Mood::Says(answer));
     air.app.switch_off();
-    air.app.desk.screen = Screen::Search;
-    (air.app.desk.name, air.app.desk.country) = ("one fm".into(), "de".into());
-    air.app.desk.row = 2;
-    air.key(0x28);
-    air.wait(1.0);
-    let found: Vec<_> = air.app.desk.found.iter().map(|f| (&f.station.name[..], &f.station.url[..], &f.info[..])).collect();
-    assert_eq!(found, [("One FM", "http://one.example:8000/live", "DE 128 kbit/s"), ("three.example", "http://three.example/", "")]);
-    assert_eq!((air.app.desk.screen, &air.calls[..]), (Screen::Results, &["all.api.radio-browser.info:80".to_string()][..]));
+    air.app.write(Field::Words);
+    // "one rock", Enter.
+    [0x12, 0x11, 0x08, 0x2C, 0x15, 0x12, 0x06, 0x0E, 0x28].into_iter().for_each(|k| air.key(k));
+    air.wait(2.0);
+    let found: Vec<_> = air.app.desk.found.iter().map(|f| (&f.station.name[..], &f.station.url[..], &f.info[..], &f.genre[..])).collect();
+    // The others don't have both words.
+    assert_eq!(found, [("One FM", "http://one.example:8000/live", "DE 128 kbit/s", "rock, pop")]);
+    assert_eq!((air.app.desk.screen, &air.calls[..]), (Screen::Results, &vec!["all.api.radio-browser.info:80".to_string(); 5][..]));
+    // Nothing fits: what to try instead.
+    air.app.desk.words = "polka".into();
+    air.app.search();
+    air.wait(3.0);
+    assert!(air.app.desk.screen == Screen::Search && air.app.desk.trouble.starts_with("No station like this. Try "), "{}", air.app.desk.trouble);
+    // No more questions than a minute has room for: the others wait.
+    for _ in 0..4 {
+        air.app.search();
+        air.wait(3.0);
+    }
+    assert!(air.calls.len() == CALLS && air.app.search.is_some(), "{}", air.calls.len());
+    air.wait(60.0);
+    assert!(air.calls.len() > CALLS && air.app.search.is_none());
+    // Without a network the first question is the only one.
+    air.wait(60.0);
+    air.mood = Mood::Gone(0, 10_000);
+    let calls = air.calls.len();
+    air.app.search();
+    air.wait(3.0);
+    assert_eq!((air.calls.len(), &air.app.desk.trouble[..]), (calls + 1, "no network"));
+}
+
+#[test]
+fn a_country_that_is_deleted() {
+    let mut air = Air::new(Mood::Good);
+    air.app.desk.country = "de".into();
+    air.app.write(Field::Country);
+    [0x2A, 0x2A].into_iter().for_each(|k| air.key(k));
+    assert!(air.app.desk.screen == Screen::Entry);
+    air.key(0x29);
+    assert!(air.app.desk.screen == Screen::Search && air.app.desk.country.is_empty());
 }
