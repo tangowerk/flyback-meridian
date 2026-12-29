@@ -395,6 +395,8 @@ pub struct Shelf {
     tickets: (u32, u32),
     /// Where games, states and the like are.
     home: Home,
+    /// Of this kernel: one that came over the network has a clock that runs since the one before.
+    start: u64,
     /// Numbers of hard disks that were copied there.
     moved: Moved,
     /// Mounts whose mark was read, and what is read of the next one.
@@ -576,7 +578,7 @@ impl Shelf {
             library: unsafe { LIBRARY.get() },
             files: None, wanted: Cell::new(false), began: 0, longest: 0, saves: VecDeque::new(), rooms: Vec::new(),
             tree: None, tree_of: 0, spent: 0, most: 0, careful: false, user: (User::Shell, 0), faults: 0, changed: None, old: false, states: 0, reserves: false, counts: false, tickets: (0, 0),
-            home: Home::Unknown, moved: Moved::default(), looked: Vec::new(), look: None, long: Vec::new(), making: None, folders: 0,
+            home: Home::Unknown, start: time::micros(), moved: Moved::default(), looked: Vec::new(), look: None, long: Vec::new(), making: None, folders: 0,
         }
     }
 
