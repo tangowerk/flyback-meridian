@@ -46,9 +46,11 @@ extern crate alloc;
 
 mod amiga;
 pub mod answer;
+pub mod ask;
 mod c64;
 mod caller;
 mod crew;
+pub mod desk;
 pub mod drives;
 mod input;
 mod inside;

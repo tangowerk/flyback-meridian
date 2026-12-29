@@ -9,8 +9,10 @@ use alloc::{boxed::Box, format, string::{String, ToString}, sync::Arc, vec, vec:
 use core::any::Any;
 use core::cell::{Cell, RefCell, UnsafeCell};
 use core::task::{Poll, ready};
-use luneo_beam_emu::answer::{Answer as Answered, Bytes, Facts, MOST_STATE, Report, put_slice};
-use luneo_beam_emu::{self as emu, DRIVES, Drives, Emulator, Input, Inside, JOURNAL, Progress, Roms, System, Told, Video, Wish};
+use luneo_beam_emu::answer::{Answer as Answered, Bytes, Facts, MOST_STATE, Report};
+use luneo_beam_emu::ask::{self, Ask};
+use luneo_beam_emu::desk::{Desk, Host};
+use luneo_beam_emu::{self as emu, DRIVES, Drives, Input, JOURNAL, Roms, System, Told, Video, Wish};
 use luneo_beam_games::{GameId, Load, OneOf, Slow, State, Stored};
 use luneo_beam_gpu::{Look, plain};
 use luneo_beam_home::{Answer, Door, Fault, Net};
@@ -24,8 +26,6 @@ use luneo_beam_usb::{Buttons, Clicks};
 const LINES: usize = 32;
 /// Displays this near to the machine's own rate set its pace, in 1/1000; others show some pictures twice or not at all.
 const NEAR: u64 = 20;
-/// While a game loads core 1 computes as many pictures as fit in this time.
-const FAST_US: u64 = 14_000;
 /// A game larger than this with all its disks isn't one.
 const LARGEST: usize = 12 << 20;
 /// The same for disks as a drive hears them, some 12 MB for every turn. Only what the machine makes of them goes into its own memory.
@@ -99,29 +99,6 @@ struct Bench {
     content: bool,
 }
 
-/// What a guest has in its room.
-#[derive(Default)]
-struct Desk {
-    machine: Option<Emulator>,
-    sound: Vec<Sample>,
-    /// Pictures computed for the last task.
-    count: u32,
-    wish: Option<Wish>,
-    /// For an answer: until then it asks for nothing else.
-    waits: bool,
-    content: bool,
-}
-
-/// What a guest is told: a copy of it on the tray.
-enum Task {
-    Load(Start),
-    /// Into the picture on this side.
-    Picture { input: Input, rate: u32, drive_sound: usize, side: usize, told: Option<Told> },
-    Serve(Option<Told>),
-    Keep(usize),
-    Restore(Vec<u8>),
-}
-
 #[derive(Default)]
 struct Now {
     starting: bool,
@@ -164,37 +141,50 @@ struct Start {
     first: usize,
     options: Vec<usize>,
     roms: Roms,
-    /// A state to go on from, only in the guest's copy.
-    state: Option<Vec<u8>>,
     /// What the game wrote to its disk.
     changes: Option<Vec<u8>>,
 }
 
 impl Start {
-    /// With nothing in it that is shared.
-    fn copy(&self, state: Option<&[u8]>) -> Self {
-        let Self { system, name, disks, first, options, roms, state: _, changes } = self;
-        Self { system: *system, name: name.clone(), disks: disks.clone(), first: *first, options: options.clone(), roms: roms.copy(), state: state.and_then(unpacked), changes: changes.clone() }
+    /// For the guest, with a state to go on from.
+    fn ask<'a>(&'a self, state: Option<&'a [u8]>) -> Ask<'a> {
+        let Self { system, name, disks, first, options, roms, changes } = self;
+        Ask::Load(ask::Start { system: *system, name, disks: disks.iter().map(|d| &d[..]).collect(), first: *first, options: options.clone(), roms: roms.iter().collect(), state, changes: changes.as_deref() })
+    }
+}
+
+/// On core 1: puts a question on the tray.
+fn tell(ask: &Ask) -> &'static [u8] {
+    heap::tell(ask.len(), |out| ask.put(out))
+}
+
+/// A guest that is built in: all of them have a desk in their room.
+struct BuiltIn;
+
+impl cores::Work for BuiltIn {
+    fn work(told: &[u8], out: &mut Vec<u8>) {
+        desk().answer(told, &Here, out);
+    }
+}
+
+/// As a guest.
+fn desk() -> &'static mut Desk {
+    heap::own_root().expect("not a guest")
+}
+
+struct Here;
+
+impl Host for Here {
+    fn canvas(&self, side: usize, pixels: usize) -> Option<&'static mut [u32]> {
+        heap::canvas(side, pixels)
     }
 
-    fn work(&self) -> Result<(Emulator, bool), emu::Error> {
-        let disks: Vec<&[u8]> = self.disks.iter().map(|d| &d[..]).collect();
-        let game = emu::Game { name: &self.name, disks: &disks, first: self.first, options: &self.options };
-        let load = |changes| Emulator::load_game(self.system, &game, &self.roms, 0, changes);
-        if let Some(state) = &self.state {
-            let mut machine = load(None)?;
-            if machine.load_state(state).is_ok() {
-                // With another file they may have been changed since.
-                self.options.iter().enumerate().filter(|_| self.system.is_for_files()).for_each(|(i, value)| machine.set_option(i, *value));
-                return Ok((machine, true));
-            }
-        }
-        // From another version of the emulator, perhaps: then at least the disk is as it was.
-        let changes = self.changes.as_deref().or_else(|| Emulator::changes_in(self.system, self.state.as_ref()?));
-        match load(changes) {
-            Err(emu::Error::Changes) => load(None),
-            loaded => loaded,
-        }.map(|m| (m, false))
+    fn micros(&self) -> u64 {
+        time::micros()
+    }
+
+    fn crew(&self) -> &dyn emu::Crew {
+        &cores::Helpers
     }
 }
 
@@ -222,13 +212,14 @@ impl Bench {
             cores::clear_stacks();
         }
         let task = || match &self.order {
-            Order::Load(start, state) => Task::Load(start.copy(state.as_ref().map(|file| &file[..]))),
-            Order::Picture => Task::Picture { input: self.input, rate: self.rate, drive_sound: self.drive_sound, side: 1 - self.side, told: self.told.clone() },
-            Order::Serve => Task::Serve(self.told.clone()),
-            Order::Keep(..) => Task::Keep(1 - self.side),
-            Order::Restore(file) => Task::Restore(unpacked(file).unwrap_or_default()),
+            // The state is unpacked in the kernel's memory, which it has left again before the guest begins.
+            Order::Load(start, file) => tell(&start.ask(file.as_ref().and_then(|file| unpacked(file)).as_deref())),
+            Order::Picture => tell(&Ask::Picture { input: self.input, rate: self.rate, drive_sound: self.drive_sound, side: 1 - self.side, told: self.told.clone() }),
+            Order::Serve => tell(&Ask::Serve(self.told.clone())),
+            Order::Keep(..) => tell(&Ask::Keep(1 - self.side)),
+            Order::Restore(file) => tell(&Ask::Restore(&unpacked(file).unwrap_or_default())),
         };
-        let done = cores::visit(self.room, matches!(self.order, Order::Picture), task, Desk::work, |mut answer| {
+        let done = cores::visit::<BuiltIn, _>(self.room, matches!(self.order, Order::Picture), task, |mut answer| {
             let begin = time::micros();
             let report = Report::get(&mut answer)?;
             let file = match &self.order {
@@ -285,116 +276,10 @@ fn known(inside: [Option<usize>; DRIVES], disks: usize) -> [Option<usize>; DRIVE
     inside.map(|disk| disk.filter(|n| *n < disks))
 }
 
-/// As a guest: touches nothing but its room and what it is told.
-impl Desk {
-    fn get() -> &'static mut Desk {
-        heap::own_root().expect("not a guest")
-    }
-
-    fn work(task: &Task, out: &mut Vec<u8>) {
-        let desk = Self::get();
-        desk.count = 0;
-        let done = desk.do_it(task);
-        let machine = desk.machine.as_ref();
-        let sound = match task {
-            Task::Picture { .. } => core::mem::take(&mut desk.sound),
-            _ => Vec::new(),
-        };
-        let report = Report { done, video: machine.map(|m| m.video()), count: desk.count, sound, wish: desk.wish.take(), content: desk.content, facts: machine.map(facts).unwrap_or_default() };
-        report.put(out);
-        desk.sound = report.sound;
-        if let (Task::Keep(_), Some(machine)) = (task, &mut desk.machine) {
-            put_slice(&machine.save_state(), out);
-        }
-    }
-
-    /// True: the machine goes on from a state.
-    fn do_it(&mut self, task: &Task) -> Result<bool, emu::Error> {
-        match task {
-            Task::Load(start) => {
-                let (machine, resumed) = start.work()?;
-                self.machine = Some(machine);
-                return Ok(resumed);
-            }
-            Task::Restore(state) => {
-                self.machine.as_mut().map_or(Ok(()), |m| m.load_state(state))?;
-                self.waits = false;
-            }
-            Task::Keep(side) => self.draw(*side),
-            Task::Serve(told) => {
-                self.answer(told.as_ref());
-                self.ask();
-            }
-            Task::Picture { input, rate, drive_sound, side, told } => {
-                self.machine.iter_mut().for_each(|m| m.set_drive_sound(*drive_sound));
-                self.picture(input, *rate, *side, told.as_ref());
-            }
-        }
-        Ok(false)
-    }
-
-    fn picture(&mut self, input: &Input, rate: u32, side: usize, told: Option<&Told>) {
-        let start = time::micros();
-        self.sound.clear();
-        self.answer(told);
-        let Some(machine) = &mut self.machine else { return };
-        loop {
-            let fast = *machine.progress() == Progress::Starting;
-            machine.set_sound_rate(if fast { 0 } else { rate });
-            machine.run_frame_with(input, &mut self.sound, &cores::Helpers);
-            self.count += 1;
-            if !fast || time::micros() > start + FAST_US {
-                break;
-            }
-        }
-        self.draw(side);
-        self.ask();
-    }
-
-    fn answer(&mut self, told: Option<&Told>) {
-        if let (Some(told), Some(machine)) = (told, &mut self.machine) {
-            machine.told(told);
-            self.waits = false;
-        }
-    }
-
-    fn ask(&mut self) {
-        // The kernel has fetched the last one.
-        self.wish = self.machine.as_mut().filter(|_| !self.waits).and_then(|m| m.wants());
-        self.waits |= self.wish.is_some();
-        self.content = !self.waits;
-    }
-
-    fn draw(&mut self, side: usize) {
-        let Some(machine) = &self.machine else { return };
-        let video = machine.video();
-        let picture = heap::canvas(side, video.width * video.height).expect("a picture that can't be");
-        for (y, line) in picture.chunks_exact_mut(video.width).enumerate() {
-            machine.line(y, line);
-        }
-    }
-}
-
-/// As a guest: how its machine is.
-fn facts(machine: &Emulator) -> Facts {
-    let progress = machine.progress();
-    Facts {
-        starting: *progress == Progress::Starting,
-        failed: match progress {
-            Progress::Failed(why) => Some(why.clone()),
-            _ => None,
-        },
-        drives: machine.drives().min(DRIVES), inside: core::array::from_fn(|i| machine.disk(i)), has_disk: machine.has_disk(), screen: machine.screen(),
-        over: *progress == Progress::Over, file: machine.file().map(str::to_string), options: core::array::from_fn(|i| machine.option(i)),
-    }
-}
-
 /// As a guest: lets the probe damage its answer.
 #[cfg(feature = "probe")]
 pub fn spoil(answer: &mut Vec<u8>) {
-    if let Some(machine) = &mut Desk::get().machine {
-        machine.spoil(answer);
-    }
+    desk().spoil(answer);
 }
 
 /// A picture for the kernel to show.
@@ -452,11 +337,6 @@ fn clear_away(room: usize, bench: Option<Box<Bench>>) {
     drop((bench, unsafe { (*SHARED.0.get()).take_if(|b| b.room == room) }));
     // SAFETY: the other cores have nothing to do.
     unsafe { heap::wipe(room) };
-}
-
-/// As a guest: something of its machine.
-fn with_machine<T>(ask: impl Fn(&mut Emulator) -> T) -> Option<T> {
-    Desk::get().machine.as_mut().map(ask)
 }
 
 /// Something that core 1 is asked about a machine beside its pictures. Whoever wants to know it asks the same again in every turn of the main loop
@@ -1142,7 +1022,7 @@ impl Play {
             let head = p.memory.head(&p.title);
             p.keeping = true;
             // The next picture that core 1 makes there chooses its side again.
-            self.put(User::Play, id, room, WHAT, || (), |()| with_machine(|m| m.save_state()), move |mut answer| match bool::get(&mut answer)? {
+            self.put(User::Play, id, room, WHAT, || tell(&Ask::State), move |mut answer| match bool::get(&mut answer)? {
                 true => answer.slice(MOST_STATE).map(|state| pack(&head, heap::drawn(room, side, video.width * video.height), video.width, state)),
                 false => Some(Vec::new()),
             });
@@ -1157,13 +1037,10 @@ impl Play {
     }
 
     /// Lets core 1 answer this. It must be free, and nobody have asked the same.
-    #[expect(clippy::too_many_arguments, reason = "who asks whom what, and how")]
-    fn put<A: 'static, T: Answered + 'static, K: 'static>(
-        &mut self, user: User, id: u32, room: usize, what: &str, tell: impl Fn() -> A + 'static, work: fn(&A) -> T, take: impl Fn(Bytes) -> Option<K> + 'static,
-    ) {
+    fn put<K: 'static>(&mut self, user: User, id: u32, room: usize, what: &str, tell: impl Fn() -> &'static [u8] + 'static, take: impl Fn(Bytes) -> Option<K> + 'static) {
         self.fetch_answer();
         let begin = time::micros();
-        cores::ask(room, tell, work, take);
+        cores::ask::<BuiltIn, K>(room, tell, take);
         self.questions.push(Question { user, id, what: what.to_string(), last: begin, reply: Reply::Waits });
         cores::wait_a_moment(MOMENT_US);
         self.spent += time::micros() - begin;
@@ -1515,8 +1392,8 @@ impl Play {
     }
 
     /// Looks into the machine, or changes something there, between two pictures. `what` tells this question from all others of this user: the same has
-    /// to be asked again until there is an answer.
-    pub fn inside<T: Answered + 'static>(&mut self, user: User, id: u32, what: &str, ask: impl Fn(&mut dyn Inside) -> Answer<T> + Clone + 'static) -> Answer<T> {
+    /// to be asked again until there is an answer. `T` is what `Look` says of it.
+    pub fn inside<T: Answered + 'static>(&mut self, user: User, id: u32, what: &str, look: ask::Look) -> Answer<T> {
         // By its path the next one may be meant now, which nobody has asked.
         self.fetch_answer();
         if let Some(at) = self.questions.iter().position(|q| q.user == user && q.what == what && matches!(q.reply, Reply::Crashed)) {
@@ -1530,7 +1407,9 @@ impl Play {
                 if !self.may_ask() {
                     return Poll::Pending;
                 }
-                self.put(user, id, room, what, move || ask.clone(), |ask| with_machine(|machine| ask(machine.inside())), |answer| answer.whole::<Option<Answer<T>>>());
+                let mut told = Vec::new();
+                Ask::Look(look).put(&mut told);
+                self.put(user, id, room, what, move || heap::tell(told.len(), |out| out.extend_from_slice(&told)), |answer| answer.whole::<Option<Answer<T>>>());
                 ready!(self.reply(user, id, what).unwrap_or(Poll::Pending))
             }
         };
@@ -1798,8 +1677,7 @@ impl Play {
                 if !cores::is_free() {
                     return None;
                 }
-                let work = |&(drive, disk): &(usize, Option<usize>)| with_machine(|machine| (machine.insert(drive, disk), core::array::from_fn::<_, DRIVES, _>(|i| machine.disk(i))));
-                self.put(User::Play, self.id, room, &what, move || (drive, disk), work, |answer| answer.whole::<Option<(bool, [Option<usize>; DRIVES])>>());
+                self.put(User::Play, self.id, room, &what, move || tell(&Ask::Insert { drive, disk }), |answer| answer.whole::<Option<(bool, [Option<usize>; DRIVES])>>());
                 self.reply(User::Play, self.id, &what)
             });
             // It goes in before the next picture.
@@ -1982,7 +1860,7 @@ impl Play {
                     self.room = room;
                     let options = self.memory.options.clone();
                     self.give(Box::new(Bench {
-                        room, order: Order::Load(Box::new(Start { system, name, disks, first, options, roms, state: None, changes }), state), whole: false, now: Now::default(), input: Input::default(), rate: SAMPLE_RATE, drive_sound: 0, error: None, sound: Vec::new(),
+                        room, order: Order::Load(Box::new(Start { system, name, disks, first, options, roms, changes }), state), whole: false, now: Now::default(), input: Input::default(), rate: SAMPLE_RATE, drive_sound: 0, error: None, sound: Vec::new(),
                         side: 0, video: None, count: 0, took: 0, fetched: 0, kept: None, resumed: false, changed: false, wish: None, told: None, content: false,
                     }), cores::PATIENCE_US);
                     None
@@ -2320,8 +2198,8 @@ impl Play {
             {
                 let Some(reply) = self.reply::<Option<Vec<u8>>>(User::Play, self.id, WHAT) else {
                     let (system, state) = (self.system, file);
-                    let work = |(system, state): &(System, Option<Vec<u8>>)| Emulator::changes_in(*system, state.as_ref()?).map(<[u8]>::to_vec);
-                    self.put(User::Play, self.id, room, WHAT, move || (system, unpacked(&state)), work, |answer| answer.whole::<Option<Vec<u8>>>());
+                    // Without a state in the file there is nothing in it.
+                    self.put(User::Play, self.id, room, WHAT, move || tell(&Ask::Changes { system, state: &unpacked(&state).unwrap_or_default() }), |answer| answer.whole::<Option<Vec<u8>>>());
                     return true;
                 };
                 let Poll::Ready(changes) = reply else { return true };

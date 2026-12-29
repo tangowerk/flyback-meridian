@@ -1,0 +1,154 @@
+//! What a guest is asked goes to it as bytes: all of it arrives, and a guest from a file, which nobody has checked, is asked nothing else than one
+//! that is built in.
+
+use luneo_beam_emu::answer::{Bytes, Report};
+use luneo_beam_emu::ask::{Ask, Look, Start};
+use luneo_beam_emu::desk::{Desk, Host};
+use luneo_beam_emu::{Alone, Crew, Input, Keys, Mouse, Pad, Roms, System, Told};
+use luneo_beam_home::{Calling, Entry, Fault};
+use std::cell::{Cell, RefCell};
+use std::task::Poll;
+
+fn put(ask: &Ask) -> Vec<u8> {
+    let mut out = Vec::new();
+    ask.put(&mut out);
+    out
+}
+
+fn start<'a>(system: System, state: Option<&'a [u8]>) -> Start<'a> {
+    Start { system, name: "", disks: vec![], first: 0, options: vec![], roms: vec![], state, changes: None }
+}
+
+fn tolds() -> Vec<Option<Told>> {
+    let mut all: Vec<_> = [
+        Told::Names(vec![("Größe.adf".into(), 7), ("b".into(), u64::MAX)]), Told::Names(vec![]), Told::Read(vec![1; 70_000]), Told::Written,
+        Told::Journal { size: 512, whose: u64::MAX, seed: 3, note: "Grüße".into() }, Told::Time { now: 1 << 40, zone: -3600 }, Told::Notes("x".repeat(16 << 10)), Told::Call(9),
+        Told::Said(100), Told::HungUp, Told::Failed("why".into()),
+    ].map(Some).into();
+    all.extend([Calling::Asks, Calling::Opening, Calling::Open, Calling::Ended, Calling::Failed("no".into())].map(|how| Some(Told::Taken(vec![2; 30], how))));
+    all.push(None);
+    all
+}
+
+fn asks() -> Vec<Ask<'static>> {
+    let mut keys = Keys::default();
+    [0, 4, 0x2C, 0xE1, 255].iter().for_each(|k| keys.set(*k, true));
+    let input = Input { pads: [Pad::UP | Pad::FIRE, Pad::SELECT], keys, mouse: Mouse { x: -7, y: i16::MIN, left: true, right: false, middle: true } };
+    let rom = &System::C64.roms()[1];
+    let full = Start {
+        system: System::C64, name: "Größe.d64", disks: vec![&[1; 500], &[], &[2; 3]], first: 2, options: vec![1, 0], roms: vec![(rom, &[5; 0x2000])], state: Some(&[6; 9]), changes: Some(&[]),
+    };
+    let mut all = vec![
+        Ask::Load(full), Ask::Load(start(System::Ringlet, None)), Ask::Keep(1), Ask::Restore(&[3; 5]), Ask::State, Ask::Insert { drive: 1, disk: Some(4) }, Ask::Insert { drive: 0, disk: None },
+        Ask::Changes { system: System::Amiga, state: &[4; 6] }, Ask::Look(Look::List("")), Ask::Look(Look::Entry("a/ö")), Ask::Look(Look::Read { path: "memory", from: 1 << 33, len: 16 << 10 }),
+        Ask::Look(Look::Write { path: "memory", from: 5, data: &[1, 2] }), Ask::Look(Look::Remove("disk/a")), Ask::Look(Look::Rename { from: "disk/a", to: "disk/b" }), Ask::Look(Look::Room("disk")),
+    ];
+    all.extend(tolds().into_iter().flat_map(|told| [Ask::Serve(told.clone()), Ask::Picture { input, rate: 48_000, drive_sound: 3, side: 1, told }]));
+    all
+}
+
+#[test]
+fn all_that_is_asked_arrives() {
+    for ask in asks() {
+        let bytes = put(&ask);
+        assert_eq!(Ask::whole(&bytes).as_ref(), Some(&ask));
+        // The tray has room for it from the beginning.
+        assert!(bytes.len() <= ask.len(), "{} of {}: {ask:?}", bytes.len(), ask.len());
+        for n in (0..bytes.len()).step_by(1 + bytes.len() / 300) {
+            assert_eq!(Ask::whole(&bytes[..n]), None, "{n} of {}", bytes.len());
+        }
+        assert_eq!(Ask::whole(&[&bytes[..], &[0]].concat()), None);
+    }
+}
+
+#[test]
+fn nothing_panics() {
+    for ask in asks() {
+        let good = put(&ask);
+        for at in 0..good.len().min(200) {
+            for value in [0, 1, 7, 127, 128, 255] {
+                let mut bytes = good.clone();
+                bytes[at] = value;
+                let _ = Ask::whole(&bytes);
+            }
+        }
+    }
+}
+
+/// As on the Pi, but for the canvas, which lives as long as the test.
+struct Here {
+    clock: Cell<u64>,
+    canvas: RefCell<Vec<*const [u32]>>,
+}
+
+impl Host for Here {
+    fn canvas(&self, side: usize, pixels: usize) -> Option<&'static mut [u32]> {
+        let new = vec![0; pixels].leak();
+        let mut all = self.canvas.borrow_mut();
+        assert!(side < 2);
+        all.push(new);
+        Some(new)
+    }
+
+    fn micros(&self) -> u64 {
+        self.clock.set(self.clock.get() + 1000);
+        self.clock.get()
+    }
+
+    fn crew(&self) -> &dyn Crew {
+        &Alone
+    }
+}
+
+#[test]
+fn a_game_is_played_with_nothing_but_bytes() {
+    let (mut desk, host) = (Desk::default(), Here { clock: Cell::new(0), canvas: RefCell::default() });
+    let say = |desk: &mut Desk, ask: Ask| {
+        let mut out = Vec::new();
+        desk.answer(&put(&ask), &host, &mut out);
+        out
+    };
+    let whole = |bytes: Vec<u8>| Bytes::new(&bytes).whole::<Report>().unwrap();
+    let picture = Ask::Picture { input: Input::default(), rate: 48_000, drive_sound: 0, side: 0, told: None };
+    // Before there is a machine.
+    assert_eq!(say(&mut desk, Ask::State), [0]);
+    assert_eq!(whole(say(&mut desk, picture.clone())).video, None);
+
+    let begun = whole(say(&mut desk, Ask::Load(start(System::Ringlet, None))));
+    assert_eq!(begun.done, Ok(false));
+    for _ in 0..100 {
+        let report = whole(say(&mut desk, picture.clone()));
+        assert!(report.count == 1 && !report.sound.is_empty() && report.video.is_some() && report.content);
+    }
+    let bytes = say(&mut desk, Ask::State);
+    let state = Bytes::new(&bytes).whole::<Option<Vec<u8>>>().unwrap().unwrap();
+    assert!(state.len() > 100);
+    let list = Bytes::new(&say(&mut desk, Ask::Look(Look::List("")))).whole::<Option<Poll<Result<Vec<Entry>, Fault>>>>().unwrap();
+    assert!(matches!(list, Some(Poll::Ready(Ok(all))) if all.iter().any(|e| e.name == "memory")));
+    let read = Bytes::new(&say(&mut desk, Ask::Look(Look::Read { path: "memory", from: 0, len: 16 }))).whole::<Option<Poll<Result<Vec<u8>, Fault>>>>().unwrap();
+    assert!(matches!(read, Some(Poll::Ready(Ok(data))) if data.len() == 16));
+
+    // Another one goes on from there, and is the same from then on.
+    let mut other = Desk::default();
+    assert_eq!(whole(say(&mut other, Ask::Load(start(System::Ringlet, Some(&state))))).done, Ok(true));
+    // The first one, too: that it goes on from a state is a part of its next state, for the scores.
+    assert_eq!(whole(say(&mut desk, Ask::Restore(&state))).done, Ok(false));
+    for _ in 0..50 {
+        assert_eq!(whole(say(&mut desk, picture.clone())), whole(say(&mut other, picture.clone())));
+    }
+    assert_eq!(say(&mut desk, Ask::State), say(&mut other, Ask::State));
+    // Damage is no crash.
+    assert!(whole(say(&mut other, Ask::Restore(&state[..50]))).done.is_err());
+    assert_eq!(whole(say(&mut other, Ask::Load(start(System::Ringlet, Some(&state[..50]))))).done, Ok(false));
+}
+
+#[test]
+fn roms_are_known_by_their_places() {
+    let mut roms = Roms::default();
+    System::C64.roms().iter().for_each(|rom| roms.put(rom, &vec![1; rom.size]));
+    let ask = Ask::Load(Start { roms: roms.iter().collect(), ..start(System::C64, None) });
+    let bytes = put(&ask);
+    let Some(Ask::Load(got)) = Ask::whole(&bytes) else { panic!() };
+    let got = got.roms();
+    assert!(System::C64.roms().iter().all(|rom| got.get(rom) == roms.get(rom) && got.get(rom).is_some()));
+}

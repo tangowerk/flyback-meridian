@@ -17,6 +17,7 @@ use core::any::Any;
 use core::arch::{asm, global_asm};
 use core::cell::UnsafeCell;
 use core::fmt::Write;
+use core::marker::PhantomData;
 use core::ptr::{addr_of, read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
 use luneo_beam_emu::{Alone, Crew, Job, answer::{Answer, Bytes}};
@@ -66,7 +67,7 @@ static LAST_WORDS: [LastWords; CORES] = [const { LastWords(UnsafeCell::new(Text:
 unsafe extern "C" {
     static second_start: u8;
     fn second_again() -> !;
-    fn enter_guest(a: *const (), b: *const (), work: Guest, stack: usize, who: usize);
+    fn enter_guest(told: *const u8, len: usize, work: Guest, stack: usize, who: usize);
     static parking_start: u8;
     static parking_end: u8;
 }
@@ -288,20 +289,20 @@ trait Question: Send {
     fn answer(&mut self) -> Option<Box<dyn Any>>;
 }
 
-struct Call<F, A, T, G, K> {
+struct Call<W, F, G, K> {
+    work: PhantomData<W>,
     room: usize,
     tell: F,
-    work: fn(&A) -> T,
     take: G,
     answer: Option<K>,
 }
 // SAFETY: core 1 has it while it is busy with it, core 0 before and after that. What is in it is the kernel's own, and nothing in it is of one core only.
-unsafe impl<F, A, T, G, K> Send for Call<F, A, T, G, K> {}
+unsafe impl<W, F, G, K> Send for Call<W, F, G, K> {}
 
-impl<F: Fn() -> A, A: 'static, T: Answer + 'static, G: Fn(Bytes) -> Option<K>, K: 'static> Question for Call<F, A, T, G, K> {
+impl<W: Work, F: Fn() -> &'static [u8], G: Fn(Bytes) -> Option<K>, K: 'static> Question for Call<W, F, G, K> {
     fn work(&mut self) {
         // Nothing of it changes before the answer is there, which core 1 isn't stopped in the middle of: after a crash it can be dropped.
-        self.answer = Some(visit(self.room, false, || ((self.tell)(), self.work), |(told, work), out| work(told).put(out), &self.take));
+        self.answer = Some(visit::<W, K>(self.room, false, &self.tell, &self.take));
     }
 
     fn answer(&mut self) -> Option<Box<dyn Any>> {
@@ -314,13 +315,13 @@ struct Asked(UnsafeCell<Option<Box<dyn Question>>>);
 unsafe impl Sync for Asked {}
 static ASKED: Asked = Asked(UnsafeCell::new(None));
 
-/// Lets the guest in this room answer something, on core 1, which must be free. Core 0 goes on: `answer` has it in a later turn. `tell` makes what
-/// the guest is told, on core 1 and on the tray: nothing in it may refer to the kernel's memory. `take` makes of the answer what the kernel wants;
-/// `None`: no such answer can be, which is a crash, too.
-pub fn ask<A: 'static, T: Answer + 'static, K: 'static>(room: usize, tell: impl Fn() -> A + 'static, work: fn(&A) -> T, take: impl Fn(Bytes) -> Option<K> + 'static) {
+/// Lets the guest in this room answer something, on core 1, which must be free. Core 0 goes on: `answer` has it in a later turn. `tell` puts what
+/// the guest is told on the tray, on core 1 (`heap::tell`). `take` makes of the answer what the kernel wants; `None`: no such answer can be, which
+/// is a crash, too.
+pub fn ask<W: Work + 'static, K: 'static>(room: usize, tell: impl Fn() -> &'static [u8] + 'static, take: impl Fn(Bytes) -> Option<K> + 'static) {
     assert!(!busy());
     // SAFETY: see Asked.
-    unsafe { *ASKED.0.get() = Some(Box::new(Call { room, tell, work, take, answer: None })) };
+    unsafe { *ASKED.0.get() = Some(Box::new(Call { work: PhantomData::<W>, room, tell, take, answer: None })) };
     run_guest(|| {
         // SAFETY: see Asked.
         if let Some(question) = unsafe { &mut *ASKED.0.get() } {
@@ -359,20 +360,26 @@ pub fn is_visited(address: usize, len: usize) -> bool {
     address >= start && address.checked_add(len).is_some_and(|end| end <= start + heap::SIZE)
 }
 
-/// Core 1 becomes the guest in this room for a while. `give` makes what the guest is told, all of it on the tray; `work` is the guest and
-/// must not touch anything but this, its room and its stack; `take` is the kernel again and makes values of the bytes that it has answered.
-/// `None`: they make no sense, and the guest is ended. `crew`: cores 2 and 3 go there, too, and wait for jobs.
-pub fn visit<A: 'static, K>(room: usize, crew: bool, give_it: impl FnOnce() -> A, work: fn(&A, &mut Vec<u8>), take: impl FnOnce(Bytes) -> Option<K>) -> K {
-    extern "C" fn guest<A: 'static>(told: *const (), work: *const ()) {
+/// What a guest does.
+pub trait Work {
+    /// As the guest: from what it is told to its answer. It must not touch anything but this, its room and its stack.
+    fn work(told: &[u8], out: &mut Vec<u8>);
+}
+
+/// Core 1 becomes the guest in this room for a while. `tell` puts what the guest is told on the tray (`heap::tell`); `take` is the kernel again
+/// and makes values of the bytes that it has answered. `None`: they make no sense, and the guest is ended. `crew`: cores 2 and 3 go there, too,
+/// and wait for jobs.
+pub fn visit<W: Work, K>(room: usize, crew: bool, tell: impl FnOnce() -> &'static [u8], take: impl FnOnce(Bytes) -> Option<K>) -> K {
+    extern "C" fn guest<W: Work>(told: *const u8, len: usize) {
         if let Some(sheet) = heap::sheet() {
-            // SAFETY: `visit` has made them of these types.
-            unsafe { core::mem::transmute::<*const (), fn(&A, &mut Vec<u8>)>(work)(&*told.cast(), sheet) };
+            // SAFETY: `visit` has put it on the tray, where it stays until this returns.
+            W::work(unsafe { core::slice::from_raw_parts(told, len) }, sheet);
             #[cfg(feature = "probe")]
             crate::play::spoil(sheet);
             heap::leave(sheet);
         }
     }
-    let told = heap::fill_tray(give_it);
+    let told = tell();
     if VISITED.swap(room, Ordering::Relaxed) != room {
         clear_stacks();
     }
@@ -380,7 +387,7 @@ pub fn visit<A: 'static, K>(room: usize, crew: bool, give_it: impl FnOnce() -> A
     let helping = 2..2 + if crew { helpers() } else { 0 };
     calls.begin(1 + helping.len());
     helping.clone().for_each(|core| give(core, help));
-    enter(room, guest::<A>, told.cast(), work as *const ());
+    enter(room, guest::<W>, told);
     helping.clone().for_each(|core| calls.ring(core, OVER));
     for core in helping {
         while WORK[core].load(Ordering::Acquire) != IDLE {
@@ -416,27 +423,27 @@ pub fn clear_stacks() {
 
 /// Cores 2 and 3 go to the guest that core 1 is with.
 fn help() {
-    extern "C" fn guest(_: *const (), _: *const ()) {
+    extern "C" fn guest(_: *const u8, _: usize) {
         if let Some(calls) = calls() {
             calls.answer();
         }
     }
-    enter(VISITED.load(Ordering::Relaxed), guest, core::ptr::null(), core::ptr::null());
+    enter(VISITED.load(Ordering::Relaxed), guest, &[]);
 }
 
-type Guest = extern "C" fn(*const (), *const ());
+type Guest = extern "C" fn(*const u8, usize);
 
 /// Feature `unguarded`: guests have all the rights of the kernel, otherwise everything is the same. To compare.
 const GUARDED: bool = !cfg!(feature = "unguarded");
 
 /// Does `work` as the guest in this room.
-fn enter(room: usize, work: Guest, a: *const (), b: *const ()) {
+fn enter(room: usize, work: Guest, told: &[u8]) {
     let me = current();
     let who = heap::start(room) | VISITING | me;
     if GUARDED {
         mmu::enter(Some(room));
         // SAFETY: from here on `work` can't do anything to the kernel. It returns at most once, or this core is stopped and begins anew.
-        unsafe { enter_guest(a, b, work, mmu::guest_stack(me).end, who) };
+        unsafe { enter_guest(told.as_ptr(), told.len(), work, mmu::guest_stack(me).end, who) };
         mmu::enter(None);
         return;
     }
@@ -445,7 +452,7 @@ fn enter(room: usize, work: Guest, a: *const (), b: *const ()) {
         unsafe { asm!("msr tpidrro_el0, {}", in(reg) who, options(nostack, preserves_flags)) };
     };
     set(who);
-    work(a, b);
+    work(told.as_ptr(), told.len());
     set(me);
 }
 
@@ -494,7 +501,13 @@ fn try_helpers() {
         }
         (sum as u64, time::micros() - begin)
     }
-    visit(0, true, || (), |_, out| (compute(&Alone), compute(&Helpers)).put(out), |answer| {
+    struct Both;
+    impl Work for Both {
+        fn work(_: &[u8], out: &mut Vec<u8>) {
+            (compute(&Alone), compute(&Helpers)).put(out);
+        }
+    }
+    visit::<Both, _>(0, true, || &[], |answer| {
         let (alone, together) = answer.whole::<((u64, u64), (u64, u64))>()?;
         ALONE.store(alone.1 as usize, Ordering::Relaxed);
         HELPED.store(if alone.0 == together.0 { together.1.max(1) as usize } else { 0 }, Ordering::Relaxed);
@@ -523,8 +536,12 @@ fn try_map() {
     let wrong = places.iter().enumerate().filter(|(_, (at, read, write))| mmu::is_open(*at, false) != *read || mmu::is_open(*at, true) != *write).fold(0, |all, (i, _)| all | 1 << i);
     mmu::enter(None);
     MAP_WRONG.store(wrong, Ordering::Relaxed);
+    struct Nothing;
+    impl Work for Nothing {
+        fn work(_: &[u8], _: &mut Vec<u8>) {}
+    }
     let begin = time::micros();
-    (0..1000).for_each(|_| visit(0, false, || (), |_, _| (), |_| Some(())));
+    (0..1000).for_each(|_| visit::<Nothing, _>(0, false, || &[], |_| Some(())));
     ROUND_NS.store((time::micros() - begin) as usize, Ordering::Relaxed);
 }
 

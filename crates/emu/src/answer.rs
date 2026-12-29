@@ -39,7 +39,11 @@ impl<'a> Bytes<'a> {
         self.take(N)?.try_into().ok()
     }
 
-    fn byte(&mut self) -> Option<u8> {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(crate) fn byte(&mut self) -> Option<u8> {
         self.array().map(|[b]| b)
     }
 
@@ -268,7 +272,7 @@ impl Answer for Fault {
     }
 }
 
-fn all_roms() -> impl Iterator<Item = &'static Rom> {
+pub(crate) fn all_roms() -> impl Iterator<Item = &'static Rom> {
     System::ALL.iter().flat_map(|s| s.roms())
 }
 

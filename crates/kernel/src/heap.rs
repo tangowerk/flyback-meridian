@@ -232,13 +232,14 @@ fn on_tray(layout: Layout) -> *mut u8 {
     from as *mut u8
 }
 
-/// On core 1: what `make` makes, all of it on the tray. It must not refer to anything elsewhere: an `Arc` that is cloned does.
-pub fn fill_tray<A>(make: impl FnOnce() -> A) -> *const A {
+/// On core 1: what `put` writes, `most` bytes or a little more, on the tray.
+pub fn tell(most: usize, put: impl FnOnce(&mut Vec<u8>)) -> &'static [u8] {
     empty_tray();
     FILLING.store(true, Relaxed);
-    let made = Box::into_raw(Box::new(make()));
+    let mut told = Vec::with_capacity(most);
+    put(&mut told);
     FILLING.store(false, Relaxed);
-    made
+    told.leak()
 }
 
 /// The next guest shall not read what this one was told.

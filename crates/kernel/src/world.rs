@@ -5,7 +5,7 @@
 use crate::{audio::Audio, card::{Shelf, User}, date, grow, nas::{self, At, NET}, play::Play, println, sticks::{self, USB}, time};
 use alloc::{format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::task::{Poll, ready};
-use luneo_beam_emu::{answer::Answer as Answered, Inside, System};
+use luneo_beam_emu::{System, answer::Answer as Answered, ask::Look};
 use luneo_beam_gpu::Effect;
 use luneo_beam_home::{Answer, Choice, Device, Disks, Door, Entry, Fault, Growth, Guest, Kind, Mount, Mounted, Net, Open, Picture, Room, Setting, Volume, World, Zone};
 use luneo_beam_menu::{Age, Menu};
@@ -124,12 +124,6 @@ enum Place<'a> {
     /// All apps that need no file, and one of them.
     Apps,
     App(System),
-}
-
-/// A question about this path of a machine, with a path of its own.
-fn with<T>(path: &str, ask: impl Fn(&mut dyn Inside, &str) -> T + Clone + 'static) -> impl Fn(&mut dyn Inside) -> T + Clone + 'static {
-    let path = path.to_string();
-    move |inside| ask(inside, &path)
 }
 
 /// The name of a folder for a game: what a file couldn't be called is left out.
@@ -317,19 +311,19 @@ impl Turn<'_> {
         all
     }
 
-    /// Something in the machine, which can read nothing here: what `ask` needs must be its own. `what` says all that makes this question another one.
+    /// Something in the machine; `T` is what `Look` says of it. `what` says all that makes this question another one.
     /// Without a machine there is nothing but the states.
-    fn inside<T: Answered + 'static>(&mut self, whose: Whose, what: &str, ask: impl Fn(&mut dyn Inside) -> Answer<T> + Clone + 'static) -> Answer<T> {
+    fn inside<T: Answered + 'static>(&mut self, whose: Whose, what: &str, look: Look) -> Answer<T> {
         match whose.id {
-            Some(id) => self.play.inside(self.user, id, what, ask),
+            Some(id) => self.play.inside(self.user, id, what, look),
             None => Poll::Ready(Err(Fault::NoGuest)),
         }
     }
 
     /// The same for something that changes the machine.
-    fn alter<T: Answered + 'static>(&mut self, whose: Whose, what: &str, ask: impl Fn(&mut dyn Inside) -> Answer<T> + Clone + 'static) -> Answer<T> {
+    fn alter<T: Answered + 'static>(&mut self, whose: Whose, what: &str, look: Look) -> Answer<T> {
         whose.id.into_iter().for_each(|id| self.play.alter(id));
-        self.inside(whose, what, ask)
+        self.inside(whose, what, look)
     }
 
     /// Something that changes the card at `path`.
@@ -456,11 +450,11 @@ impl World for Turn<'_> {
             Place::Guest(whose, "") => {
                 // One that made room has only its states here.
                 let whole = self.play.opened().any(|o| Some(o.id) == whose.id && o.whole);
-                let mut list = if whole { ready!(self.inside(whose, "list ", |i| i.list("")))? } else { Vec::new() };
+                let mut list = if whole { ready!(self.inside(whose, "list ", Look::List("")))? } else { Vec::new() };
                 insert(&mut list, folder("states"));
                 Ok(list)
             }
-            Place::Guest(whose, path) => ready!(self.inside(whose, &format!("list {path}"), with(path, |i, path| i.list(path)))),
+            Place::Guest(whose, path) => ready!(self.inside(whose, &format!("list {path}"), Look::List(path))),
             Place::States(whose) => ready!(self.states(whose)).map(|()| {
                 let (states, zone) = (&self.beam.states, self.zone());
                 states.found.iter().map(|s| states.entry(s, zone)).collect()
@@ -488,7 +482,7 @@ impl World for Turn<'_> {
                 let name = self.names().into_iter().find(|(w, _)| own && w.id == whose.id).map(|(_, name)| name);
                 Ok(folder(name.as_deref().unwrap_or(whose.system.folder())))
             }
-            Place::Guest(whose, path) => ready!(self.inside(whose, &format!("entry {path}"), with(path, |i, path| i.entry(path)))),
+            Place::Guest(whose, path) => ready!(self.inside(whose, &format!("entry {path}"), Look::Entry(path))),
             Place::States(_) => Ok(folder("states")),
             Place::State(whose, name) => ready!(self.state(whose, name)).map(|s| self.beam.states.entry(&s, self.zone())),
         })
@@ -503,15 +497,7 @@ impl World for Turn<'_> {
             Place::Guest(_, "") | Place::States(_) | Place::Open | Place::Apps | Place::Usb | Place::Net => Poll::Ready(Err(Fault::IsAFolder)),
             Place::Guest(whose, path) => {
                 let n = buffer.len().min(MOST);
-                let ask = with(path, move |i, path| {
-                    let mut data = vec![0; n];
-                    let n = ready!(i.read(path, from, &mut data));
-                    Poll::Ready(n.map(|n| {
-                        data.truncate(n);
-                        data
-                    }))
-                });
-                let data = ready!(self.inside(whose, &format!("read {from} {n} {path}"), ask))?;
+                let data: Vec<u8> = ready!(self.inside(whose, &format!("read {from} {n} {path}"), Look::Read { path, from, len: n }))?;
                 let n = data.len().min(n);
                 buffer[..n].copy_from_slice(&data[..n]);
                 Poll::Ready(Ok(n))
@@ -534,8 +520,7 @@ impl World for Turn<'_> {
             Place::Guest(_, "") | Place::States(_) | Place::Open | Place::Apps | Place::Usb | Place::Net => Poll::Ready(Err(Fault::IsAFolder)),
             Place::Guest(whose, path) => {
                 let what = format!("write {from} {} {:x} {path}", data.len(), luneo_beam_emu::sum(data));
-                let data = data.to_vec();
-                self.alter(whose, &what, with(path, move |i, path| i.write(path, from, &data)))
+                self.alter(whose, &what, Look::Write { path, from, data })
             },
             Place::State(..) | Place::App(_) => Poll::Ready(Err(Fault::ReadOnly)),
         }
@@ -554,7 +539,7 @@ impl World for Turn<'_> {
             Place::Card => self.change(path, |t, p| t.remove(p)),
             Place::Nowhere => Poll::Ready(Err(Fault::NotFound)),
             Place::Guest(_, "") | Place::States(_) | Place::Open | Place::Apps | Place::Usb | Place::Net | Place::App(_) => Poll::Ready(Err(Fault::ReadOnly)),
-            Place::Guest(whose, path) => self.alter(whose, &format!("remove {path}"), with(path, |i, path| i.remove(path))),
+            Place::Guest(whose, path) => self.alter(whose, &format!("remove {path}"), Look::Remove(path)),
             Place::State(whose, name) => {
                 let state = ready!(self.state(whose, name))?;
                 let path = state.path(whose.system);
@@ -580,8 +565,7 @@ impl World for Turn<'_> {
                 Poll::Ready(Ok(()))
             }
             (Place::Guest(a, from), Place::Guest(b, to)) if a.id == b.id => {
-                let to = to.to_string();
-                self.alter(a, &format!("rename {from}/{to}"), with(from, move |i, from| i.rename(from, &to)))
+                self.alter(a, &format!("rename {from}/{to}"), Look::Rename { from, to })
             },
             (Place::State(..) | Place::States(_), Place::State(..) | Place::States(_)) => Poll::Ready(Err(Fault::ReadOnly)),
             _ => Poll::Ready(Err(Fault::Other("only a copy can go there".to_string()))),
@@ -604,7 +588,7 @@ impl World for Turn<'_> {
 
     fn room(&mut self, path: &str) -> Answer<Room> {
         match self.place(path) {
-            Place::Guest(whose, path) if whose.id.is_some() => self.inside(whose, &format!("room {path}"), with(path, |i, path| i.room(path))).map_ok(|(free, all)| Room { free, all, about: false }),
+            Place::Guest(whose, path) if whose.id.is_some() => self.inside(whose, &format!("room {path}"), Look::Room(path)).map_ok(|(free, all)| Room { free, all, about: false }),
             Place::Usb | Place::Net => Poll::Ready(Err(Fault::IsAFolder)),
             Place::Card if nas::outside(path).is_some() => self.shelf.at(self.user, path, |t, _| t.room()),
             _ => self.shelf.free(self.user),
