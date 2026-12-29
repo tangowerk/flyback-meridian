@@ -2,12 +2,12 @@
 //!
 //! `Beam` stays, `Turn` borrows for one turn of the main loop what the answers need, and is the `World`.
 
-use crate::{audio::Audio, card::{Shelf, User}, date, play::Play, println, time};
+use crate::{audio::Audio, card::{Shelf, User}, date, grow, play::Play, println, time};
 use alloc::{format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::task::{Poll, ready};
 use luneo_beam_emu::{answer::Answer as Answered, Inside, System};
 use luneo_beam_gpu::Effect;
-use luneo_beam_home::{Answer, Choice, Disks, Door, Entry, Fault, Guest, Kind, Net, Open, Picture, Room, Setting, World, Zone};
+use luneo_beam_home::{Answer, Choice, Disks, Door, Entry, Fault, Growth, Guest, Kind, Net, Open, Picture, Room, Setting, World, Zone};
 use luneo_beam_menu::{Age, Menu};
 use luneo_beam_net::Lines;
 use luneo_beam_remote::{FOLDER, SECRETS};
@@ -28,6 +28,8 @@ pub struct Beam {
     pub reception: String,
     /// The game or state that is being started.
     starting: Option<Starting>,
+    /// The system has to restart.
+    pub restart: bool,
     pub door: Door,
     /// Connections of the shell to others.
     pub lines: Lines,
@@ -36,7 +38,7 @@ pub struct Beam {
 impl Default for Beam {
     fn default() -> Self {
         let taken = &[luneo_beam_proto::PORT, luneo_beam_remote::PORT, date::PORT];
-        Self { states: States::default(), receiving: false, reception: String::new(), starting: None, door: Door::default(), lines: Lines::new(time::micros, taken) }
+        Self { states: States::default(), receiving: false, reception: String::new(), starting: None, restart: false, door: Door::default(), lines: Lines::new(time::micros, taken) }
     }
 }
 
@@ -369,6 +371,16 @@ impl Turn<'_> {
     }
 }
 
+fn why_not(e: luneo_beam_grow::Error<crate::sd::Error>) -> Fault {
+    match e {
+        luneo_beam_grow::Error::Stays(why) => Fault::Other(format!("{why}")),
+        luneo_beam_grow::Error::Disk(e) => {
+            println!("grow: {e}");
+            Fault::NoCard
+        }
+    }
+}
+
 impl World for Turn<'_> {
     fn list(&mut self, path: &str) -> Answer<Vec<Entry>> {
         Poll::Ready(match self.place(path) {
@@ -544,6 +556,26 @@ impl World for Turn<'_> {
             Place::Guest(whose, path) if whose.id.is_some() => self.inside(whose, with(path, |i, path| i.room(path))).map_ok(|(free, all)| Room { free, all, about: false }),
             _ => self.shelf.free(self.user),
         }
+    }
+
+    fn growth(&mut self) -> Answer<Growth> {
+        // It asks the card at once, which must not be in the middle of a state.
+        if self.shelf.is_writing() {
+            return Poll::Pending;
+        }
+        let plan = grow::plan().map_err(why_not)?;
+        // Two tables, read and perhaps written and read again.
+        Poll::Ready(Ok(Growth { now: plan.now, then: plan.then, fixed: plan.fixed * 512, last: plan.last.map(|why| format!("{why}")) }))
+    }
+
+    fn grow(&mut self) -> Answer<()> {
+        if self.shelf.is_writing() {
+            return Poll::Pending;
+        }
+        grow::ask().map_err(why_not)?;
+        println!("grow: asked for, with the next start");
+        self.beam.restart = true;
+        Poll::Ready(Ok(()))
     }
 
     fn blank_disk(&self, path: &str, name: Option<&str>) -> Option<Vec<u8>> {

@@ -44,6 +44,17 @@ pub struct Room {
     pub about: bool,
 }
 
+/// What a new partition for the whole card would bring, in bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Growth {
+    pub now: u64,
+    pub then: u64,
+    /// Has to go to the card and back, whatever is on it.
+    pub fixed: u64,
+    /// Why nothing came of it the last time.
+    pub last: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fault {
     NotFound,
@@ -156,6 +167,14 @@ pub trait World {
     fn replace(&mut self, from: &str, to: &str) -> Answer<()>;
     /// Of what `path` lies on. On a large card it takes a while until that is counted; nobody waits for it.
     fn room(&mut self, path: &str) -> Answer<Room>;
+    /// What `grow` would bring, or why there is nothing to be done.
+    fn growth(&mut self) -> Answer<Growth> {
+        Poll::Ready(Err(Fault::Other("there is no card that could grow".into())))
+    }
+    /// Gives the files a partition of the whole card. For that the system restarts, as soon as everything is written.
+    fn grow(&mut self) -> Answer<()> {
+        self.growth().map_ok(|_| ())
+    }
     /// What an empty disk of the kind that the name's ending says has in it: formatted with a name, or as it comes out of the box. `None`: there is
     /// no such kind.
     fn blank_disk(&self, _path: &str, _name: Option<&str>) -> Option<Vec<u8>> {

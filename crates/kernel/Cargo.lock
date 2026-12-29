@@ -541,6 +541,10 @@ name = "luneo-beam-gpu"
 version = "0.1.0"
 
 [[package]]
+name = "luneo-beam-grow"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-home"
 version = "0.1.0"
 
@@ -562,6 +566,7 @@ dependencies = [
  "luneo-beam-files",
  "luneo-beam-games",
  "luneo-beam-gpu",
+ "luneo-beam-grow",
  "luneo-beam-home",
  "luneo-beam-intro",
  "luneo-beam-menu",

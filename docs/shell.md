@@ -33,6 +33,7 @@ run gal             # start the only game whose name begins like that
 | `mkdir texts`, `rm b.txt` | a new folder, and away with a file. `rm -r` for folders. It asks before, and nothing comes back |
 | `find / -name "*.sid"` | looks everywhere |
 | `df`, `du /saves` | how much room is left, and what takes it |
+| `grow` | gives the files the whole card; it says what it does and asks first |
 
 `|` gives what one command says to the next one, `>` writes it into a file, `>>` adds it at the end:
 

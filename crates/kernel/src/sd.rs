@@ -5,7 +5,7 @@
 use crate::{PERIPHERALS, global::Global, mailbox, time};
 use alloc::rc::Rc;
 use core::ptr::{read_volatile, write_volatile};
-use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed};
 use embedded_sdmmc::{Block, BlockCount, BlockDevice, BlockIdx};
 use luneo_beam_files::Device;
 
@@ -94,6 +94,10 @@ static STARTED: AtomicU8 = AtomicU8::new(NOT);
 const NOT: u8 = 0;
 const BYTES: u8 = 1;
 const BLOCKS: u8 = 2;
+
+/// What the card says of itself: its address in the high half, and how many blocks it has.
+static ADDRESS: AtomicU32 = AtomicU32::new(0);
+static SIZE: AtomicU64 = AtomicU64::new(0);
 
 /// Commands for reading, the blocks they read, commands for writing, and those blocks: for tests.
 pub static COUNTS: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
@@ -229,6 +233,9 @@ impl Card {
         };
         command(2, R2, 0)?;
         let address = command(3, R1, 0)? & 0xFFFF_0000;
+        ADDRESS.store(address, Relaxed);
+        command(9, R2, address)?;
+        SIZE.store(size(core::array::from_fn(|i| read(RESPONSE + 4 * i))), Relaxed);
         command(7, R1_BUSY, address)?;
         command(16, R1, 512)?;
         command(55, R1, address)?;
@@ -240,8 +247,59 @@ impl Card {
         Ok(Self { blocks })
     }
 
+    /// How many blocks the card says it has; 0: it says something that nobody understands.
+    pub fn size() -> u64 {
+        SIZE.load(Relaxed)
+    }
+
+    /// Waits until the card has stored all that it was given, and has nothing to complain about.
+    pub fn settle(&self) -> Result<(), Error> {
+        const READY: u32 = 1 << 8;
+        const TRANSFER: u32 = 4;
+        // All that tells of something that went wrong.
+        const WRONG: u32 = 0xFDF9_8008;
+        if !finish_many() {
+            return Err(Error::Interrupted);
+        }
+        let end = time::micros() + 2_000_000;
+        loop {
+            let status = command(13, R1, ADDRESS.load(Relaxed))?;
+            if status & WRONG != 0 || time::micros() > end {
+                return Err(Error::Command(13, status));
+            }
+            if status & READY != 0 && status >> 9 & 15 == TRANSFER {
+                return Ok(());
+            }
+            time::sleep(100);
+        }
+    }
+
+    /// Up to 256 blocks at once, whole ones. For the time before the main loop runs.
+    pub fn read_all(&self, at: u32, data: &mut [u8]) -> Result<(), Error> {
+        self.read_into(at, data.len() / 512, data.as_chunks_mut().0.iter_mut())
+    }
+
+    /// The same for writing.
+    pub fn write_all(&self, at: u32, data: &[u8]) -> Result<(), Error> {
+        let mut feed = Feed::begin(self, at, (data.len() / 512) as u32)?;
+        while !feed.step(data)? {}
+        Ok(())
+    }
+
     fn address(&self, block: u32) -> u32 {
         if self.blocks { block } else { block * 512 }
+    }
+}
+
+/// Blocks, by the card's CSD, whose last 8 bits the controller leaves out.
+fn size(csd: [u32; 4]) -> u64 {
+    let csd = csd.iter().rev().fold(0u128, |all, part| all << 32 | *part as u128);
+    let bits = |from: u32, count: u32| (csd >> (from - 8)) as u64 & ((1 << count) - 1);
+    match bits(126, 2) {
+        0 => (bits(62, 12) + 1) << (bits(47, 3) + 2 + bits(80, 4)) >> 9,
+        1 => (bits(48, 22) + 1) << 10,
+        2 => (bits(48, 28) + 1) << 10,
+        _ => 0,
     }
 }
 

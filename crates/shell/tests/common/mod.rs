@@ -33,6 +33,9 @@ pub struct Fake {
     /// Bytes that still fit.
     pub room: usize,
     pub room_is_noted: bool,
+    pub growth: Option<Growth>,
+    /// Somebody has asked for it.
+    pub grows: bool,
     /// Reading this fails.
     pub broken: Option<String>,
     pub asked: u64,
@@ -97,6 +100,8 @@ impl Fake {
             last: None,
             room: 1 << 30,
             room_is_noted: false,
+            growth: None,
+            grows: false,
             broken: None,
             asked: 0,
             slow: 3,
@@ -315,6 +320,17 @@ impl World for Fake {
     fn room(&mut self, path: &str) -> Answer<Room> {
         slowly!(self, "room {path}");
         Poll::Ready(self.folder(path).map(|()| Room { free: self.room as u64, all: 30 << 30, about: self.room_is_noted }))
+    }
+
+    fn growth(&mut self) -> Answer<Growth> {
+        slowly!(self, "growth");
+        Poll::Ready(self.growth.clone().ok_or(Fault::Other("the partition has the whole card already".into())))
+    }
+
+    fn grow(&mut self) -> Answer<()> {
+        slowly!(self, "grow");
+        self.grows = true;
+        Poll::Ready(Ok(()))
     }
 
     fn blank_disk(&self, path: &str, name: Option<&str>) -> Option<Vec<u8>> {

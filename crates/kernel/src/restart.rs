@@ -35,6 +35,8 @@ pub struct Start {
     pub origin: Origin,
     /// The bootloader's build, seconds since 1970; `None` if unknown.
     pub bootloader: Option<u32>,
+    /// The partition it was read from, from 1 on; 0: the bootloader's own choice. `None` if unknown.
+    pub partition: Option<u32>,
     /// To hand on.
     pub tree: usize,
 }
@@ -49,7 +51,7 @@ impl Start {
             Some(_) => Origin::Trial,
         };
         let tree = tree.map_or(0, |t| t.as_ptr() as usize);
-        Self { origin, bootloader: value(b"build-timestamp"), tree }
+        Self { origin, bootloader: value(b"build-timestamp"), partition: value(b"partition"), tree }
     }
 
     /// Whether the bootloader would ignore a request for a trial and start the old kernel.
@@ -123,14 +125,29 @@ pub fn request_trial() -> Result<(), mailbox::Error> {
     mailbox::property(mailbox::SET_REBOOT_FLAGS, [1]).map(|_| ())
 }
 
-pub fn restart() -> ! {
-    audio::stop();
-    let _ = mailbox::property(mailbox::NOTIFY_REBOOT, []);
+/// Asks the firmware for a partition with the next start, 0: its own choice. Linux does it with the same bits.
+fn ask_for(partition: u32) {
+    let bits = (0..6).map(|i| (partition >> i & 1) << (2 * i)).sum::<u32>();
     // SAFETY: a register of the power manager.
     unsafe {
         let status = read_volatile(RSTS as *const u32) & 0xFF_FFFF & !PARTITION;
-        write_volatile(RSTS as *mut u32, PASSWORD | status);
+        write_volatile(RSTS as *mut u32, PASSWORD | status | bits);
     }
+}
+
+/// It was for this start only: the watchdog's restart takes the usual way.
+pub fn forget_partition() {
+    ask_for(0);
+}
+
+pub fn restart() -> ! {
+    restart_from(0)
+}
+
+pub fn restart_from(partition: u32) -> ! {
+    audio::stop();
+    let _ = mailbox::property(mailbox::NOTIFY_REBOOT, []);
+    ask_for(partition);
     arm(10);
     loop {
         time::sleep(1000);
