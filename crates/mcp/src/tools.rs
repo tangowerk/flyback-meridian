@@ -357,7 +357,7 @@ fn pad(beam: &mut Beam, a: &Args) -> Result<String> {
     let names = a.list("buttons")?;
     let mut held = Buttons::NONE;
     for name in &names {
-        held = held | button(name).ok_or(format!("a controller has no button {name:?}"))?;
+        held |= button(name).ok_or(format!("a controller has no button {name:?}"))?;
     }
     let player = a.number("player", 1, 2)?.unwrap_or(1) as u8 - 1;
     let ms = a.number("ms", 20, 20_000)?.unwrap_or(200) as u16;

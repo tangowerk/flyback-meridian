@@ -236,9 +236,11 @@ impl Remote {
         let may = |line: &Line, leaving: bool, door: &Door| line.wants == Wants::Control && !line.is_ending() && !leaving && line.who().is_some_and(|w| door.finds(&w.key).is_some());
         let door = world.door();
         if self.control.as_ref().is_some_and(|(i, _)| !self.lines[*i].as_ref().is_some_and(|l| may(l, self.leaving[*i], door))) {
-            self.log.push("control: over".to_string());
             stage.release();
-            self.control = None;
+            if let Some((_, control)) = self.control.take() {
+                let c = control.cost;
+                self.log.push(format!("control: over, {} pictures of {} us and at most {} KB, longest turn {} us", c.pictures, c.took / c.pictures.max(1) as u64, c.bytes >> 10, c.longest));
+            }
         }
         for (i, line) in self.lines.iter_mut().enumerate() {
             let Some(line) = line.as_mut().filter(|l| may(l, self.leaving[i], door)) else { continue };

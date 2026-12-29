@@ -105,10 +105,21 @@ struct Watch {
 }
 
 enum Job {
-    Picture(Shot),
+    Picture(Box<Shot>),
     Act { steps: Vec<Step>, done: usize, due: u64, turns: u32 },
     Wait(Box<Watch>),
     Bring(u32),
+}
+
+/// What pictures cost the main loop.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Cost {
+    pub pictures: u32,
+    /// Of all of them, in microseconds, and of the longest turn.
+    pub took: u64,
+    pub longest: u64,
+    /// Of the largest one.
+    pub bytes: usize,
 }
 
 #[derive(Default)]
@@ -121,6 +132,7 @@ pub struct Control {
     holds: bool,
     /// What it held was let go, and it doesn't know.
     lost: bool,
+    pub cost: Cost,
     /// It wants to press something: the shell has to be there.
     pub used: bool,
 }
@@ -184,7 +196,15 @@ impl Control {
                 Poll::Ready(result) => Some(done(result)),
             },
         };
+        let took = clock() - now;
+        self.cost.longest = self.cost.longest.max(took);
+        if let Job::Picture(_) = job {
+            self.cost.took += took;
+        }
         if let Some(answer) = answer {
+            if let Answer::Picture(.., data) = &answer {
+                (self.cost.pictures, self.cost.bytes) = (self.cost.pictures + 1, self.cost.bytes.max(data.len()));
+            }
             if let Job::Act { .. } = job {
                 self.holds = stage.holds();
             }
@@ -207,7 +227,7 @@ impl Control {
         }
         self.job = Some(match ask {
             Ask::State => return Some(Answer::State(state(world, stage))),
-            Ask::Picture => Job::Picture(Shot::new(true, 0, world, stage)),
+            Ask::Picture => Job::Picture(Box::new(Shot::new(true, 0, world, stage))),
             Ask::Act(steps) => {
                 let rests: u32 = steps.iter().map(|s| if let Step::Rest(ms) = s { *ms as u32 } else { 0 }).sum();
                 if rests > MOST_MS {

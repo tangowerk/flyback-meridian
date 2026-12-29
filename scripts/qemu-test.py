@@ -1317,6 +1317,126 @@ def test_systems():
         check_card(SYSTEMS_CARD)
 
 
+MCP_CARD = ROOT / "target/test-mcp-card.img"
+
+
+def mcp(me, other, qmp_path, wait, port):
+    """An AI on a PC sees the screen and has the keys, as soon as that PC may come in, and a person at the TV set goes first."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    program = ROOT / "target/release/beam-mcp"
+    for pc in (me, other):
+        pc.call(ssh_ports[port])
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
+    stranger = ssh_test.Mcp(other, program)
+    # Nobody is known: it isn't even at the door.
+    assert "`ssh pair` there" in stranger.call("screenshot", fails=True)
+    press(*typed("ssh pair"), ENTER)
+    time.sleep(1)
+    with concurrent.futures.ThreadPoolExecutor() as pool:
+        first = pool.submit(me.run, "echo in")
+        assert wait("asks to be let in"), "nobody asks"
+        time.sleep(0.7)
+        press(ENTER)
+        assert first.result().returncode == 0
+    assert "isn't paired" in stranger.call("status", fails=True)
+    stranger.close()
+
+    ai = ssh_test.Mcp(me, program)
+    signs = lambda: (screenshot(qmp_path, "qemu-mcp"), (ROOT / "target/qemu-mcp.ppm").read_bytes().split(b"\n", 3)[3].count(b"\xe0\x20\x20"))[1]
+    assert not signs(), "a sign before anybody is there"
+    # A person has just used the keys.
+    assert "A person at the TV set" in ai.call("status")
+    assert "Somebody at the TV set" in ai.call("type", fails=True, text="x")
+    time.sleep(5)
+    said = ai.call("status")
+    assert "On the screen: the shell" in said and "A person" not in said, said
+    ai.call("screenshot")
+    before = ai.picture
+    assert before[:2] == (720, 480), before[:2]
+    ai.call("type", text="mkdir /afar; echo \"{done}\" | cat\n", look=True)
+    assert ai.picture != before, "nothing on the screen"
+    assert "afar" in ai.call("run", command="ls /")
+    end = time.monotonic() + 5
+    while not signs():
+        assert time.monotonic() < end, "no sign on the TV set"
+    shutil.copy(ROOT / "target/qemu-mcp.ppm", ROOT / "target/qemu-mcp-sign.ppm")
+
+    # A game: what it shows is what comes, and its pads and its mouse are ours.
+    ai.call("run", command="run one")
+    assert wait("game in 240p60-256 of 256x240"), "no game"
+    value = lambda name: int(ai.call("run", command=f"cat /probe/video/{name}"))
+    x = value("x")
+    ai.call("pad", buttons=["right"], ms=300)
+    assert value("x") > x, "the pad does nothing"
+    ai.call("mouse", from_corner=True, dx=40, dy=30)
+    assert value("x") == 40, "the mouse went somewhere else"
+    ai.call("mouse", action="down", button="right", look=True)
+    assert value("mouse") == 2
+    width, height, data = ai.picture
+    assert (width, height) == (512, 480)
+    at = lambda x, y: data[(y * 2 * width + x * 2) * 3:][:3]
+    assert at(0, 0) == b"\x40\x80\xc0" and at(39, 35) == at(0, 0) != at(40, 35) == at(55, 45), "not the picture of the game"
+    assert len({data[i:i + 3] for i in range(0, len(data), 3)}) == 2, "the sign is in the picture"
+    assert "It changed" not in ai.call("wait", timeout_ms=300, **{"for": "change"})
+    # Somebody takes the keys: the button isn't held any more, and nothing else gets in.
+    press("=04")
+    assert value("mouse") == 0, "still held"
+    x = value("x")
+    said = ai.call("pad", fails=True, buttons=["right"])
+    assert "Somebody at the TV set" in said and value("x") == x, said
+    time.sleep(5.2)
+    ai.call("press", keys=["F11"])
+    assert wait("mode 480p60"), "not to the shell"
+    ai.call("wait", **{"for": "still"}, still_ms=500)
+    assert "the shell" in ai.call("status")
+    ai.call("open", name="ONE")
+    assert "a game" in ai.call("status")
+    ai.call("open", name="shell")
+    said = ai.call("run", command="run '/games/probe/Two (Disk 1 of 2).prb'")
+    assert "Disk 1 of 2" in ai.call("status"), said
+    ai.call("insert_disk", disk=2)
+    ai.call("wait", **{"for": "still"}, still_ms=300)
+    assert value("red") == 0x50
+    assert "not found" in ai.call("insert_disk", fails=True, disk=3)
+    assert "nothing that is open" in ai.call("open", fails=True, name="three")
+    # Pictures without an end, for the longest turn in the log.
+    count, begin = 0, time.monotonic()
+    while time.monotonic() < begin + 5:
+        ai.call("screenshot")
+        count += 1
+    print(f"mcp: {count / 5} pictures of a game a second")
+    # Whether another PC may come in is for people only.
+    ai.call("open", name="shell")
+    ai.call("type", text="ssh pair\n")
+    with concurrent.futures.ThreadPoolExecutor() as pool:
+        first = pool.submit(other.run, "echo in")
+        assert wait("asks to be let in", 2), "nobody asks"
+        time.sleep(0.5)
+        assert "only a person" in ai.call("press", fails=True, keys=["Return"])
+        press("=4f", ENTER)
+        assert first.result().returncode == 1
+    ai.close()
+    assert wait("control: over"), "it is never over"
+    end = time.monotonic() + 5
+    while signs():
+        assert time.monotonic() < end, "the sign stays"
+
+
+def test_mcp():
+    fill_states(MCP_CARD)
+    with tempfile.TemporaryDirectory() as folder:
+        for name, colour in (("One", 0x40), ("Two (Disk 1 of 2)", 0x10), ("Two (Disk 2 of 2)", 0x50)):
+            (game := pathlib.Path(folder, f"games/probe/{name}.prb")).parent.mkdir(parents=True, exist_ok=True)
+            game.write_bytes(b"PRB1" + bytes([colour, 0x80, 0xc0, 0]))
+        subprocess.run(["mcopy", "-s", "-i", f"{MCP_CARD}@@1048576", game.parent, "::games/"], check=True)
+        me, other = ssh_test.Pc(folder, "me", 0), ssh_test.Pc(folder, "other", 0)
+        log = run("mcp", "systems", "ready", functools.partial(mcp, me, other), ("-drive", f"if=sd,format=raw,file={MCP_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log and "crashed" not in log
+    check_card(MCP_CARD)
+
+
 MODES_CARD = ROOT / "target/test-modes-card.img"
 
 
@@ -1952,7 +2072,7 @@ def test_key(name):
 
 
 subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "image"], cwd=ROOT, check=True)
-subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-tool", "--package", "luneo-beam-proto",
+subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-tool", "--package", "luneo-beam-mcp", "--package", "luneo-beam-proto",
                 "--bins", "--example", "send", "--target-dir", "target"], cwd=ROOT, check=True)
 subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-term", "--example", "render", "--target-dir", "target"], cwd=ROOT, check=True)
 test_key("other")
@@ -1962,7 +2082,7 @@ KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,s
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "play", "states", "menu", "broken_card", "modes")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote")}
-NEEDS |= {name: {"systems"} for name in ("open", "crashes", "systems")}
+NEEDS |= {name: {"systems"} for name in ("open", "crashes", "systems", "mcp")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]))
 for name, features in KERNELS.items():
@@ -2025,7 +2145,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_net, test_call, test_systems, test_game_modes, test_crashes, test_open, test_shell, test_ssh, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_net, test_call, test_systems, test_game_modes, test_crashes, test_open, test_shell, test_ssh, test_mcp, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 # QEMU's timing suffers when more of them run than there are processors, so other checkouts wait for their turn.
 turn = open(pathlib.Path(tempfile.gettempdir()) / f"luneo-beam-qemu-{os.getuid()}.lock", "w")

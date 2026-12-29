@@ -1,0 +1,58 @@
+# Control by an AI: beam-mcp
+
+`beam-mcp` is an [MCP](https://modelcontextprotocol.io) server. It runs on a PC and gives an AI there (Claude Code or any other MCP client) what a person has in front of the TV set:
+the picture, keyboard, mouse and joystick, and the shell and the files on the card besides. Everybody in the room sees what it does.
+
+## Set up
+
+1. Pair the PC, as for SSH: `ssh pair` at the device, `ssh ADDRESS` on the PC, yes at the device. Every PC that is paired may control the device, and nobody else.
+2. Build it: `cargo build --release -p luneo-beam-mcp`. The program is `target/release/beam-mcp`; it needs `ssh` and `sftp` of OpenSSH.
+3. Tell the client. Claude Code:
+
+   ```sh
+   claude mcp add beam -- /path/to/beam-mcp ADDRESS
+   ```
+
+   Others mostly want something like this:
+
+   ```json
+   { "mcpServers": { "beam": { "command": "/path/to/beam-mcp", "args": ["ADDRESS"] } } }
+   ```
+
+ADDRESS is whatever `ssh` takes: a number, a name, `user@name`, or a host from `~/.ssh/config`. `-i KEY`, `-F FILE` and `-o OPTION` go before it and are those of `ssh`. The program asks nothing
+and keeps no secrets: if a question has to be answered, `ssh ADDRESS` in a terminal does that.
+
+## Tools
+
+| Tool | |
+|---|---|
+| `status` | what has the screen, what is open, which disk is in the drive, whether a person has the keys |
+| `screenshot` | the picture: a machine's own pixels, or the shell's page |
+| `run` | a line for the shell: its words and its exit status |
+| `press`, `type` | keys by their names, held if need be; a text |
+| `mouse` | steps, clicks, dragging |
+| `pad` | joystick or controller, for two players |
+| `wait` | until the picture stands still, or changes |
+| `open` | another open game, or the shell |
+| `insert_disk` | the next disk of a game |
+| `put_file`, `get_file` | a file to the card and from it |
+
+Those that press or change something can return the next picture at once (`look`).
+
+**The mouse has no positions.** A real Amiga only learns how many steps its mouse went, and its system makes pixels of them, one, two or half a one for each step, and more when it goes fast. So the AI
+moves, looks and corrects, as a person does. `from_corner` pushes the pointer into the upper left corner first: from there the same steps lead to the same place.
+
+**Letters** depend on the keyboard that the system in front believes in. The shell's is known (`keyboard`), a C64 has its own, an Amiga is taken for a US one until `layout` says otherwise.
+
+## Who goes first
+
+- While a program has the screen and the keys, a small sign with its name is in the upper right corner of the TV set. It isn't in the pictures that are sent. A minute after the last call it is gone.
+- **Any key, button or mouse at the TV set goes first.** What is held from afar is let go before that key counts, and for five seconds after the last one nothing from afar gets in; the AI is told so. Pictures, the shell's
+  lines and files still work meanwhile.
+- One program at a time. Whether another PC may come in can only be answered at the device.
+- `ssh forget 1` takes it back from a PC, `ssh off` closes the door for all.
+
+## The protocol
+
+`ssh -s ADDRESS control` (a subsystem of the SSH connection) speaks it, `crates/control` has both sides. The PC asks, the device answers in the same order; each message is a length (u32, little endian), a kind and its fields. Pictures are
+packed as QOI packs them, some lines in every turn of the main loop, so that the sound of a game goes on. Keys come as a list of steps with pauses between them, and the device keeps the time.
