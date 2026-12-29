@@ -57,7 +57,8 @@ fn texts() {
     assert_eq!(d.run("tail -2 notes.txt"), "four\nfünf");
     assert_eq!(d.run("from 4 notes.txt"), "four\nfünf");
     assert_eq!(d.run("cat notes.txt | from 2 | head 1"), "two words");
-    assert_eq!(d.run("grep T notes.txt"), "two words\nthree");
+    assert_eq!(d.run("grep t notes.txt"), "two words\nthree");
+    assert_eq!((d.run("grep T notes.txt"), d.run("grep -i T notes.txt"), d.run("grep -iF TW notes.txt")), ("nothing found".into(), "two words\nthree".into(), "two words".into()));
     assert_eq!(d.run("grep -v t notes.txt"), "one\nfour\nfünf");
     assert_eq!(d.run("grep xyz notes.txt"), "nothing found");
     assert_eq!(d.run("sort notes.txt"), "four\nfünf\none\nthree\ntwo words");
@@ -111,7 +112,7 @@ fn into_files() {
     assert_eq!(d.run("echo a > saves"), "~/saves: is a folder");
     assert_eq!(d.run("echo a > x/y"), "~/x/y: not found");
     d.world.put("/home/long", Kind::File, "0123456789abcde\n".repeat(5000).as_bytes());
-    d.run("cat long | grep A > long2");
+    d.run("cat long | grep a > long2");
     assert_eq!(d.world.data("/home/long2"), d.world.data("/home/long"));
 }
 
@@ -132,7 +133,7 @@ fn copies() {
     assert_eq!(d.run("cp notes.txt new/"), "~/new: not found");
     assert_eq!(d.run("cp *.txt nowhere"), "~/nowhere: not found");
     assert_eq!(d.run("cp notes.txt"), "cp: where to? Use: cp from ... to");
-    assert_eq!(d.run("ls /games/c64 | grep g | cp saves"), "2 files");
+    assert_eq!(d.run("ls /games/c64 | grep -i g | cp saves"), "2 files");
     assert!(d.world.has("/home/saves/galaga.d64"));
     d.world.put("/home/empty", Kind::File, b"");
     assert_eq!(d.run("cp empty empty2"), "1 file");
@@ -402,7 +403,7 @@ fn games() {
     // It came down to the end, and what was above is a picture now.
     let guests: Vec<bool> = d.shell.transcript().blocks.iter().flat_map(|b| &b.parts).filter_map(|p| if let Part::Guest { still, .. } = p { Some(still.is_some()) } else { None }).collect();
     assert_eq!(guests, [true, false]);
-    d.run("ls | grep kra | run");
+    d.run("ls | grep -i kra | run");
     assert_eq!(d.last(), "(Krakout: running)");
     d.world.freeze();
     d.settle();
@@ -443,7 +444,7 @@ fn values() {
 #[test]
 fn entries_stay_entries() {
     let mut d = Desk::new(Fake::new(), "/games", 80);
-    assert_eq!(d.run("ls c64 | grep gal"), "[Galaga.d64 (1.9k)]");
+    assert_eq!(d.run("ls c64 | grep -i gal"), "[Galaga.d64 (1.9k)]");
     assert_eq!(d.run("ls c64 | sort -r | head 2"), "[Überfall.d64 (1.9k), Krakout.d64 (1.9k)]");
     assert_eq!(d.run("ls c64 | sort size | tail 1"), "[Giana Sisters.d64 (1.9k)]");
     assert_eq!(d.run("ls c64 | from 5"), "[Überfall.d64 (1.9k)]");
@@ -511,7 +512,7 @@ fn desk_at_home() -> Desk {
 fn into_files_on_the_way() {
     let mut d = desk_at_home();
     let old = d.world.data("/home/notes.txt");
-    assert_eq!(d.run("ls /games/c64 | grep gal | tee a notes.txt"), "[Galaga.d64 (1.9k)]");
+    assert_eq!(d.run("ls /games/c64 | grep -i gal | tee a notes.txt"), "[Galaga.d64 (1.9k)]");
     assert_eq!((d.world.data("/home/a"), d.world.data("/home/notes.txt")), ("Galaga.d64\n".into(), "Galaga.d64\n".into()));
     assert_eq!(d.run("printf x | tee -a a | wc -c; cat a"), "1\nGalaga.d64\nx");
     d.world.put("/home/notes.txt", Kind::File, old.as_bytes());
