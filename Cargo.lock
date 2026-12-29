@@ -553,6 +553,7 @@ dependencies = [
  "luneo-beam-a500",
  "luneo-beam-app",
  "luneo-beam-emu",
+ "luneo-beam-heap",
  "luneo-beam-home",
  "luneo-beam-proto",
  "luneo-beam-systems",

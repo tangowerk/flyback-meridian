@@ -131,6 +131,13 @@ impl<B: Bus> Cpu<B> {
         self.blocks.leave_native()
     }
 
+    /// Its memory, and that for code. All else that it had is given back: nothing can run any more, but another one finds room now.
+    pub fn take_apart(&mut self) -> (Vec<u8>, Option<Zone>) {
+        let zone = self.give_zone();
+        self.blocks.give_back();
+        (core::mem::take(&mut self.mem), zone)
+    }
+
     /// Only what has run so often. For measuring.
     pub fn translate_after(&mut self, times: u16) {
         self.blocks.set_hot(times);

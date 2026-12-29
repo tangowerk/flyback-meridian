@@ -98,11 +98,12 @@ impl Pc {
 
     /// Off and on again, perhaps with another disk, in the same memory.
     pub fn start_again(&mut self, config: &Config) {
-        let mut mem = core::mem::take(&mut self.cpu.mem);
+        // All of the old one goes before the new one comes, or the memory is in pieces afterwards, and a state finds no room.
+        let (mut mem, zone) = self.cpu.take_apart();
+        self.cpu.bus.vga.picture.give_back();
         mem.fill(0);
         // Nothing the first time but a little less or more.
         mem.resize(Self::ram(config) + vga::SIZE + ROMS, 0);
-        let zone = self.cpu.give_zone();
         *self = Self::with(config, mem);
         if let Some(zone) = zone {
             self.cpu.translate_into(zone);

@@ -88,6 +88,8 @@ pub struct Pc {
 
 /// In MB. A guest has 32 MB for everything: 16 would leave nothing for a state.
 const MEMORY: usize = 8;
+/// Pieces of 64 KB of its disk: with more of them a state wouldn't find room.
+const PIECES: usize = 16;
 
 fn config(settings: &Settings, sectors: u64) -> Config {
     let speed = SPEEDS[settings[SPEED] as usize & 3];
@@ -98,7 +100,8 @@ impl Pc {
     pub fn load(game: &Game) -> Result<Self, Error> {
         let settings: Settings = core::array::from_fn(|i| game.option(System::Pc, i) as u8);
         let usable = |_: &[u8]| None;
-        let image = if game.data().is_empty() { Image::new(game.name, usable) } else { Image::whole(game.name, usable, game.data()) };
+        let mut image = if game.data().is_empty() { Image::new(game.name, usable) } else { Image::whole(game.name, usable, game.data()) };
+        image.room = PIECES;
         Ok(Self {
             core: Core::new(&config(&settings, 0)),
             settings,

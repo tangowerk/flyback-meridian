@@ -38,6 +38,10 @@ pub struct Picture {
 kept!(Picture { width height wide high step line start row second split recolour count; pixels next colours });
 
 impl Picture {
+    pub fn give_back(&mut self) {
+        (self.pixels, self.next) = Default::default();
+    }
+
     pub fn new() -> Self {
         Self {
             pixels: vec![0; WIDTH * HEIGHT],

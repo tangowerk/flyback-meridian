@@ -202,6 +202,12 @@ impl<B: Bus> Blocks<B> {
         self.unlink();
     }
 
+    /// Without its tables it is good for nothing.
+    pub fn give_back(&mut self) {
+        (self.ops, self.blocks, self.hash, self.killed) = Default::default();
+        (self.parts, self.pages, self.code, self.places) = Default::default();
+    }
+
     fn place(linear: u32) -> usize {
         (linear ^ linear >> 11) as usize & (PLACES - 1)
     }

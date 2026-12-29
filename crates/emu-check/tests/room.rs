@@ -1,7 +1,61 @@
 //! A computer whose whole memory is in use still has room for its state, in the part of a guest's memory that the kernel leaves it.
 
-#[path = "../../shell/tests/common/counting.rs"]
-mod counting;
+/// The kernel's own heap, for the thread that is in the room: whether there is enough depends on where things are, not only on how much it is.
+mod inside {
+    use luneo_beam_heap::Heap;
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+    use std::ptr::{NonNull, null_mut};
+    use std::sync::Mutex;
+
+    struct Room(Mutex<(Heap, usize)>);
+
+    thread_local! {
+        static INSIDE: Cell<bool> = const { Cell::new(false) };
+    }
+
+    // SAFETY: the heap's own word for what is in the room, the system's for the rest.
+    unsafe impl GlobalAlloc for Room {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            if !INSIDE.get() {
+                return unsafe { System.alloc(layout) };
+            }
+            self.0.lock().unwrap().0.allocate(layout).map_or(null_mut(), |p| p.as_ptr())
+        }
+
+        unsafe fn dealloc(&self, at: *mut u8, layout: Layout) {
+            let mut room = self.0.lock().unwrap();
+            if (room.1..room.1 + super::ROOM).contains(&(at as usize)) {
+                unsafe { room.0.deallocate(NonNull::new_unchecked(at), layout) };
+            } else {
+                drop(room);
+                unsafe { System.dealloc(at, layout) };
+            }
+        }
+    }
+
+    #[global_allocator]
+    static HEAP: Room = Room(Mutex::new((Heap::empty(), 0)));
+
+    /// Once. Everything that `work` takes is in the room, and gone afterwards.
+    pub fn run(work: impl FnOnce()) {
+        let layout = Layout::from_size_align(super::ROOM, 4096).unwrap();
+        // SAFETY: never given back.
+        let at = unsafe { System.alloc(layout) };
+        {
+            let mut room = HEAP.0.lock().unwrap();
+            unsafe { room.0.init(at, super::ROOM) };
+            room.1 = at as usize;
+        }
+        INSIDE.set(true);
+        work();
+        INSIDE.set(false);
+    }
+
+    pub fn used() -> usize {
+        HEAP.0.lock().unwrap().0.used()
+    }
+}
 
 use luneo_beam_emu::answer::{Answer, Bytes, MOST_STATE, Report};
 use luneo_beam_emu::ask::{Ask, Look, Start};
@@ -11,7 +65,7 @@ use luneo_beam_emu_check::{roms, samples};
 use std::cell::Cell;
 
 /// As in the kernel's heap.rs: a room, without its head and the memory for code.
-const ROOM: isize = (32 << 20) - 4096 - (4 << 20);
+const ROOM: usize = (32 << 20) - 4096 - (4 << 20);
 
 struct Here {
     clock: Cell<u64>,
@@ -72,7 +126,8 @@ fn a_full_computer_has_room_for_its_state() {
     let load = put(&Ask::Load(Start { system: System::Pc, name: "Game.IMG", disks: vec![&[]], first: 0, options: vec![], roms, state: None, changes: None }));
     let host = Here { clock: Cell::new(0), canvas: vec![0; 1 << 20].leak() };
     let mut size = 0;
-    let peak = counting::peak(|| {
+    let mut used = 0;
+    inside::run(|| {
         let (mut desk, mut out) = (Desk::new(all), Vec::new());
         report(&mut desk, &load, &host, &mut out).done.unwrap();
         let mut answer = None;
@@ -80,6 +135,8 @@ fn a_full_computer_has_room_for_its_state() {
             let picture = put(&Ask::Picture { input: Input::default(), rate: 48_000, drive_sound: 0, side: 0, told: answer.take() });
             answer = report(&mut desk, &picture, &host, &mut out).wish.map(|wish| told(wish, &image));
         }
+        // This program reads next to nothing. A game's disk has 1 MB in pieces, and half of one that is still to be written.
+        let _disk: Vec<Vec<u8>> = (0..24).map(|_| vec![1; 64 << 10]).collect();
         let piece = [0xA5; 16 << 10];
         for from in (1 << 20..8 << 20).step_by(piece.len()) {
             ask(&mut desk, &put(&Ask::Look(Look::Write { path: "memory", from, data: &piece })), &host, &mut out);
@@ -90,9 +147,8 @@ fn a_full_computer_has_room_for_its_state() {
             assert_eq!(bool::get(&mut bytes), Some(true));
             size = bytes.slice(MOST_STATE).unwrap().len();
             assert!(size > 7 << 20 && size + 9 == out.len(), "{size}");
+            used = inside::used();
         }
     });
-    println!("{} KB at most with a state of {} KB", peak >> 10, size >> 10);
-    // Some is lost between the pieces.
-    assert!(peak < ROOM - (3 << 20), "{} KB", peak >> 10);
+    println!("{} KB in use with a state of {} KB", used >> 10, size >> 10);
 }

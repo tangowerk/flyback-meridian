@@ -29,7 +29,7 @@ pub type Check = fn(first: &[u8]) -> Option<&'static str>;
 const PIECE: usize = 64 << 10;
 /// What an old file system needs to be of any use.
 const SMALLEST: u64 = 256 << 10;
-/// Pieces kept.
+/// Pieces kept, if the machine leaves room for them.
 const ROOM: usize = 64;
 /// Sectors that wait to be written before the machine has to wait, too.
 const MANY: usize = (512 << 10) / SECTOR;
@@ -119,6 +119,8 @@ pub struct Image {
     /// As soon as the card has said it.
     pub size: Option<u64>,
     pieces: Vec<Piece>,
+    /// So many are kept. It changes only how often the card is asked.
+    pub room: usize,
     count: u64,
     /// The machine needs this one before it goes on, and will soon need that one.
     needed: Option<u32>,
@@ -140,7 +142,7 @@ impl Image {
     pub fn new(file: &str, check: Check) -> Self {
         let file = file.rsplit('/').next().unwrap_or(file).to_string();
         Self {
-            file, check, whole: None, size: None, pieces: Vec::new(), count: 0, needed: Some(0), next: None, dirty: Sectors::default(), job: None, journal: Journal::Unknown, back: None, goal: None, lost: false,
+            file, check, whole: None, size: None, pieces: Vec::new(), room: ROOM, count: 0, needed: Some(0), next: None, dirty: Sectors::default(), job: None, journal: Journal::Unknown, back: None, goal: None, lost: false,
             waits: None, broken: None,
         }
     }
@@ -477,7 +479,7 @@ impl Image {
 
     /// The piece that nobody has needed for the longest time goes.
     fn make_room(&mut self) {
-        while self.pieces.len() >= ROOM && let Some((i, _)) = self.pieces.iter().enumerate().min_by_key(|(_, p)| p.used) {
+        while self.pieces.len() >= self.room && let Some((i, _)) = self.pieces.iter().enumerate().min_by_key(|(_, p)| p.used) {
             self.pieces.swap_remove(i);
         }
     }
