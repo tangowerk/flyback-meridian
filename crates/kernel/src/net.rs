@@ -113,6 +113,8 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
     loop {
         let turn = time::micros();
         longest = longest.max(turn - last_turn);
+        #[cfg(feature = "test-keys")]
+        crate::world::PARTS[0].fetch_max(turn - last_turn, core::sync::atomic::Ordering::Relaxed);
         last_turn = turn;
         cores::check();
         // A bounded number of frames, so the rest gets its turn under full load.
@@ -228,10 +230,19 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
             }
         }
         crate::date::set_zone(osd.zone());
+        let part = |_n: usize, _since: u64| {
+            #[cfg(feature = "test-keys")]
+            crate::world::PARTS[_n].fetch_max(time::micros() - _since, core::sync::atomic::Ordering::Relaxed);
+        };
+        part(1, turn);
+        let before = time::micros();
         osd.poll(&keys, &report, sender.is_some(), &mut display, &mut picture, &mut audio, &mut shelf);
+        part(2, before);
+        let before = time::micros();
         let facts = Facts { mbit: eth.link().map(|l| l.mbit), address: interface.ipv4_addr(), zone: osd.zone() };
         front.poll(facts, &keys, sender.is_some(), &mut osd, &mut status, &mut display, &mut picture, &mut audio, &mut shelf);
         picture.menu_open = osd.is_open();
+        part(3, before);
         ota.poll(sockets.get_mut::<tcp::Socket>(tcp), PORT, &mut audio, || {
             let done = osd.leave(&mut shelf);
             if done {

@@ -121,7 +121,8 @@ impl Front {
         self.shell.turn(&mut world, columns);
         // A game that was started needs a moment for its picture; until then this is still there.
         let shown = self.awake && free && !(status.waits(now, self.used));
-        let live = world.guest().zip(world.guest_picture()).map(|(guest, still)| (still, guest.frame));
+        // A copy, which takes a millisecond: only for whoever shows it.
+        let live = if shown { world.guest().zip(world.guest_picture()).map(|(guest, still)| (still, guest.frame)) } else { None };
         if shown != self.shown || osd.take_replaced() {
             self.home.gone();
             if shown {

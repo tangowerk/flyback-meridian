@@ -73,7 +73,7 @@ fn test_piece() {
 
 /// The next piece, if there is one and core 1 has nothing else to do.
 fn test_memory() {
-    if cores::works() && !cores::busy() && DONE.load(Relaxed) < free_len() {
+    if cores::works() && !cores::busy() && !cores::is_wanted() && DONE.load(Relaxed) < free_len() {
         cores::run(test_piece);
     }
 }

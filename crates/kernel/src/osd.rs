@@ -576,13 +576,12 @@ impl Osd {
     pub fn leave(&mut self, shelf: &mut Shelf) -> bool {
         let now = time::micros();
         let end = *self.leaving.get_or_insert_with(|| {
-            self.play.keep_changes(shelf);
             let wait = if self.play.has_own() { HARD_US } else { RESET_US };
-            self.play.end();
+            self.play.finish();
             now + wait
         });
         // Sticks get a little longer: one that stores 120 KB at a time may be slow.
-        let done = self.play.is_over() && shelf.sticks.is_quiet() || now > end + if shelf.sticks.is_quiet() { 0 } else { STICKS_US };
+        let done = self.play.is_done() && shelf.sticks.is_quiet() || now > end + if shelf.sticks.is_quiet() { 0 } else { STICKS_US };
         if done {
             println!("usb: {}", if shelf.sticks.is_quiet() { "everything stored" } else { "NOT everything stored" });
             self.leaving = None;
@@ -599,12 +598,7 @@ impl Osd {
                 crate::uart::flush();
                 restart::restart()
             }
-            Some(Action::LoadState(n)) => {
-                audio.silence();
-                if self.play.load(n, shelf).is_none() {
-                    self.not_loaded(n);
-                }
-            }
+            Some(Action::LoadState(n)) => self.play.load(n),
             _ => {}
         }
     }
@@ -629,6 +623,9 @@ impl Osd {
             Some(Event::NotLoaded(n)) => self.not_loaded(n),
             Some(Event::Ended) if sender => picture.release(display, audio),
             _ => {}
+        }
+        if let Some(told) = self.play.take_told() {
+            self.menu.tell(format_args!("{told}"), time::micros());
         }
         let playing = picture.playing && !paused;
         keys.game.set(playing);

@@ -3,15 +3,15 @@
 //! into config.txt, in one write of a single sector. Until then every other start brings the old one back.
 
 use crate::{date, global::Global, println, restart, sd::{self, Card, Stream}, sticks::{self, Medium, Sticks, Trouble}, time};
-use alloc::{collections::VecDeque, string::String, vec, vec::Vec};
+use alloc::{collections::VecDeque, string::String, sync::Arc, vec, vec::Vec};
 use core::cell::Cell;
 use core::task::{Poll, ready};
-use luneo_beam_emu::System;
+use luneo_beam_emu::{System, answer::MOST_STATE};
 use luneo_beam_games::{Files, Library, Load, State, Stored};
 use luneo_beam_home::{Answer, Fault, Kind};
 use luneo_beam_menu::{FILE_LEN, PART, Settings};
 use luneo_beam_proto as proto;
-use luneo_beam_saves::{BLOCK, HEAD, Room, Run, head, unpack};
+use luneo_beam_saves::{BLOCK, Check, HEAD, Room, Run, head};
 use embedded_sdmmc::{Block, BlockDevice, BlockIdx, Mode, TimeSource, Timestamp, VolumeIdx, VolumeManager};
 use luneo_beam_update::{MAX_CONFIG, Update, config};
 
@@ -296,6 +296,8 @@ pub enum User {
     Guest,
     /// The settings of the games.
     Notes,
+    /// The states of the game that starts, or goes back to one of them.
+    States,
     /// Looks for games on sticks.
     Lists,
     /// The questions of a test. Not the shell's: they would drop what that is just writing.
@@ -394,7 +396,7 @@ struct Save {
     folder: &'static str,
     name: String,
     /// Whole blocks.
-    data: Vec<u8>,
+    data: Arc<Vec<u8>>,
     /// Blocks that are written, and the ones that are on their way.
     at: usize,
     stream: Option<(Stream, usize)>,
@@ -405,6 +407,85 @@ struct Save {
     part: Option<Part>,
     /// Blocks its file is to have, so that a longer one finds its place, too.
     room: usize,
+}
+
+/// States that are read, a piece in every turn: a guest may have large ones.
+pub struct Reading {
+    folder: &'static str,
+    /// Those that are still to be read, the next one last.
+    names: Vec<String>,
+    /// More than the first `HEAD` blocks of each.
+    whole: bool,
+    /// Of the next one, how long it gets, and once that is known whether it is damaged.
+    data: Vec<u8>,
+    len: usize,
+    check: Option<Check>,
+    found: Vec<Option<Vec<u8>>>,
+}
+
+impl Reading {
+    pub fn new(folder: &'static str, names: impl IntoIterator<Item = String>, whole: bool) -> Self {
+        let mut names: Vec<String> = names.into_iter().collect();
+        names.reverse();
+        Self { folder, names, whole, data: Vec::new(), len: HEAD * BLOCK, check: None, found: Vec::new() }
+    }
+
+    /// All of them in their order. What isn't there or damaged is `None`.
+    pub fn poll(&mut self, shelf: &mut Shelf) -> Poll<Vec<Option<Vec<u8>>>> {
+        let end = time::micros() + PIECE_US;
+        while let Some(name) = self.names.last() {
+            let path = room_path(self.folder, name);
+            let there = ready!(self.read_on(&path, shelf));
+            if let Some(there) = there {
+                let data = core::mem::take(&mut self.data);
+                self.found.push(there.then_some(data));
+                (self.len, self.check) = (HEAD * BLOCK, None);
+                self.names.pop();
+            }
+            if time::micros() > end && !self.names.is_empty() {
+                return Poll::Pending;
+            }
+        }
+        Poll::Ready(core::mem::take(&mut self.found))
+    }
+
+    /// The next piece of a file. `Some`: that was all, and whether it is good.
+    fn read_on(&mut self, path: &str, shelf: &mut Shelf) -> Poll<Option<bool>> {
+        let mut piece = [0; 16 << 10];
+        let n = piece.len().min(self.len - self.data.len());
+        let got = match ready!(shelf.tree(User::States, |t| t.read(path, self.data.len() as u64, &mut piece[..n]))) {
+            Ok(got) => got,
+            Err(Fault::NotFound | Fault::NotAFolder | Fault::IsAFolder) => 0,
+            Err(why) => {
+                println!("{path}: {why}");
+                0
+            }
+        };
+        self.data.extend_from_slice(&piece[..got]);
+        if let Some(check) = &mut self.check {
+            check.add(&piece[..got]);
+        }
+        if got < n {
+            // Those of old kernels end with the state, in the middle of a block.
+            return Poll::Ready(Some(self.check.is_some_and(|c| c.is_whole())));
+        }
+        if self.data.len() < self.len {
+            return Poll::Ready(None);
+        }
+        if let Some(check) = self.check {
+            return Poll::Ready(Some(check.is_whole()));
+        }
+        let Some(head) = head(&self.data) else { return Poll::Ready(Some(false)) };
+        if !self.whole {
+            return Poll::Ready(Some(true));
+        }
+        if head.state == 0 || head.state > MOST_STATE {
+            return Poll::Ready(Some(false));
+        }
+        (self.len, self.check) = (head.blocks() * BLOCK, Check::new(&self.data));
+        self.data.reserve_exact(self.len - self.data.len());
+        Poll::Ready(None)
+    }
 }
 
 /// Blocks in the middle of a file, instead of a state.
@@ -437,7 +518,7 @@ impl Shelf {
     }
 
     /// Writes a state while everything goes on; `poll` tells when it is there. Its file gets `room` blocks at least.
-    pub fn save(&mut self, folder: &'static str, name: String, data: Vec<u8>, room: usize, asked: Option<u8>) {
+    pub fn save(&mut self, folder: &'static str, name: String, data: Arc<Vec<u8>>, room: usize, asked: Option<u8>) {
         // Only the newest counts, unless the older one has begun.
         self.saves.retain(|s| s.name != name || s.at > 0 || s.stream.is_some() || s.part.is_some());
         let room = room.max(data.len() / BLOCK);
@@ -448,7 +529,7 @@ impl Shelf {
     pub fn write_part(&mut self, folder: &'static str, name: &str, blocks: usize, first: usize, data: Vec<u8>) -> u32 {
         self.tickets.0 = self.tickets.0.wrapping_add(1).max(1);
         let part = Some(Part { first, ticket: self.tickets.0 });
-        self.saves.push_back(Save { folder, name: name.into(), data, at: 0, stream: None, tries: 0, began: time::micros(), asked: None, part, room: blocks });
+        self.saves.push_back(Save { folder, name: name.into(), data: Arc::new(data), at: 0, stream: None, tries: 0, began: time::micros(), asked: None, part, room: blocks });
         self.tickets.0
     }
 
@@ -504,8 +585,8 @@ impl Shelf {
         core::mem::take(&mut self.most)
     }
 
-    /// Waits until all states are written, for a second at most: before a restart, or for reading them.
-    pub fn finish(&mut self) {
+    /// Waits until all states are written, for a second at most.
+    fn finish(&mut self) {
         let end = time::micros() + 1_000_000;
         while !self.saves.is_empty() && time::micros() < end {
             self.write();
@@ -625,51 +706,6 @@ impl Shelf {
             }
         };
         Some((save.asked, result))
-    }
-
-    /// Reads states in one piece: the first `HEAD` blocks of each, or `whole`. What isn't there or damaged is `None`.
-    pub fn states(&mut self, folder: &str, names: &[String], whole: bool) -> Vec<Option<Vec<u8>>> {
-        self.finish();
-        let read = |card: Card| -> Result<Vec<Option<Vec<u8>>>, Error> {
-            let manager = VolumeManager::new(card, Clock);
-            let volume = manager.open_volume(VolumeIdx(0))?;
-            let mut dir: Directory = volume.open_root_dir()?;
-            for name in ["SAVES", folder] {
-                match dir.change_dir(name) {
-                    Err(embedded_sdmmc::Error::NotFound) => return Ok(vec![None; names.len()]),
-                    done => done?,
-                }
-            }
-            names.iter().map(|name| {
-                let file = match dir.open_file_in_dir(name.as_str(), Mode::ReadOnly) {
-                    Err(embedded_sdmmc::Error::NotFound) => return Ok(None),
-                    file => file?,
-                };
-                let mut data = vec![0; HEAD * BLOCK];
-                let mut got = 0;
-                loop {
-                    while got < data.len() {
-                        match file.read(&mut data[got..]) {
-                            Ok(0) | Err(embedded_sdmmc::Error::EndOfFile) => return Ok(None),
-                            n => got += n?,
-                        }
-                    }
-                    match head(&data) {
-                        Some(head) if whole && data.len() == HEAD * BLOCK && head.state <= file.length() as usize && head.state > 0 => data.resize(head.blocks() * BLOCK, 0),
-                        Some(_) if !whole || unpack(&data).is_some() => return Ok(Some(data)),
-                        _ => return Ok(None),
-                    }
-                }
-            }).collect()
-        };
-        let result = match Card::started().map_err(Error::Card).and_then(read) {
-            Err(Error::Files(embedded_sdmmc::Error::DeviceError(_)) | Error::Card(_)) => Card::new().map_err(Error::Card).and_then(read),
-            result => result,
-        };
-        result.unwrap_or_else(|e| {
-            println!("states not read: {e:?}");
-            vec![None; names.len()]
-        })
     }
 
     /// Call in every turn of the main loop. `Some`: a state that a person saved is written, or not.

@@ -4,7 +4,7 @@
 //! Each runs one piece of work at a time and sleeps in between. They must not print or use anything of core 0's; memory from the heap is
 //! fine (heap.rs tells whose).
 //!
-//! A guest, i.e. a machine or whatever else isn't the system itself, runs through `run_guest` and `ask`: if it crashes or never comes back,
+//! A guest, i.e. a machine or whatever else isn't the system itself, runs through `run_guest` and `ask`, and core 0 never waits for it. If it crashes or hangs,
 //! core 0 stops all three cores, wherever they are, and lets them begin anew. Everything else on them that crashes is a crash of the kernel.
 //! Core 1 leaves the kernel only in `visit`: before that it puts what the guest is told on the tray, and afterwards it fetches the answer. In
 //! between it is at EL0 and with a map of its own (mmu.rs), where nothing of the kernel or of other guests can be written, or read.
@@ -12,7 +12,8 @@
 //! The firmware lets each wait for an address at its `slot`, and before another kernel starts they go back to such a loop.
 
 use crate::{gic, heap, mmu, println, time};
-use alloc::{string::{String, ToString}, vec::Vec};
+use alloc::{boxed::Box, string::{String, ToString}, vec::Vec};
+use core::any::Any;
 use core::arch::{asm, global_asm};
 use core::cell::UnsafeCell;
 use core::fmt::Write;
@@ -165,7 +166,7 @@ pub fn start() -> bool {
             println!("core {core} doesn't start");
             return false;
         }
-        give(core, || SEEN[current()].store(*alloc::boxed::Box::new(current()), Ordering::Relaxed));
+        give(core, || SEEN[current()].store(*Box::new(current()), Ordering::Relaxed));
         let works = wait(ANSWERS_US, || WORK[core].load(Ordering::Acquire) == IDLE) && SEEN[core].load(Ordering::Relaxed) == core;
         println!("core {core} {} after {} us", if works { "works" } else { "computes nothing" }, time::micros() - begin);
         works
@@ -225,9 +226,9 @@ const FETCHES: usize = 1;
 const STOPS: usize = 2;
 
 /// Longer than anything a guest does in one go, also in QEMU on a slow computer.
-const PATIENCE_US: u64 = 5_000_000;
-/// For an answer that core 0 waits for: sound and network stand still meanwhile.
-const ANSWER_US: u64 = 1_500_000;
+pub const PATIENCE_US: u64 = 5_000_000;
+/// For the answer to a question: somebody waits for it, or the next game does.
+pub const ANSWER_US: u64 = 1_500_000;
 
 /// All others stand still after this, wherever they were.
 fn stop_all() -> Result<(), &'static str> {
@@ -247,66 +248,106 @@ fn begin_anew() -> Result<(), &'static str> {
     if wait(ANSWERS_US, || (1..CORES).all(on)) { Ok(()) } else { Err("a core doesn't begin anew") }
 }
 
-/// Like `run`, for a guest: `take_failure` tells if it crashes or takes too long.
-pub fn run_guest(work: fn()) {
-    give_guest(work, PATIENCE_US);
-}
-
-fn give_guest(work: fn(), patience: u64) {
+/// Like `run`, for a guest: `take_failure` tells if it crashes or takes longer than `patience`. Only when core 1 `is_free`.
+pub fn run_guest(work: fn(), patience: u64) {
     // After a crash its machine is still there, and nobody may touch it.
     assert!(works() && !busy() && !has_failed());
     DEADLINE.store(time::micros() + patience, Ordering::Relaxed);
     GUEST.store(true, Ordering::Relaxed);
     TURN.store(GUESTS, Ordering::Relaxed);
+    WANTED.store(0, Ordering::Relaxed);
     give(1, work);
 }
 
-/// Lets the guest in this room answer something at once, on core 1, which must not be busy with a guest. `None`: it has crashed. `work` is
-/// copied to where the guest can read it: nothing in it may refer to the kernel's memory. `take` makes of the answer what the kernel wants;
+/// Somebody waits for the guest that core 1 is with: it gets this long from now on, if it had longer.
+pub fn hurry(us: u64) {
+    DEADLINE.fetch_min(time::micros() + us, Ordering::Relaxed);
+}
+
+/// Until when somebody who found core 1 busy is likely to come back for it.
+static WANTED: AtomicU64 = AtomicU64::new(0);
+const WANTED_US: u64 = 100_000;
+
+/// Whether core 1 can be given something of a guest now. If not, ask again in a later turn: nobody waits for it here.
+pub fn is_free() -> bool {
+    let free = works() && !busy() && !has_failed();
+    if !free {
+        WANTED.store(time::micros() + WANTED_US, Ordering::Relaxed);
+    }
+    free
+}
+
+/// Whether somebody waits until it `is_free`: then nobody else begins something there.
+pub fn is_wanted() -> bool {
+    time::micros() < WANTED.load(Ordering::Relaxed)
+}
+
+/// What core 1 is asked by `ask`.
+trait Question: Send {
+    fn work(&mut self);
+    fn answer(&mut self) -> Option<Box<dyn Any>>;
+}
+
+struct Call<F, A, T, G, K> {
+    room: usize,
+    tell: F,
+    work: fn(&A) -> T,
+    take: G,
+    answer: Option<K>,
+}
+// SAFETY: core 1 has it while it is busy with it, core 0 before and after that. What is in it is the kernel's own, and nothing in it is of one core only.
+unsafe impl<F, A, T, G, K> Send for Call<F, A, T, G, K> {}
+
+impl<F: Fn() -> A, A: 'static, T: Answer + 'static, G: Fn(Bytes) -> Option<K>, K: 'static> Question for Call<F, A, T, G, K> {
+    fn work(&mut self) {
+        // Nothing of it changes before the answer is there, which core 1 isn't stopped in the middle of: after a crash it can be dropped.
+        self.answer = Some(visit(self.room, false, || ((self.tell)(), self.work), |(told, work), out| work(told).put(out), &self.take));
+    }
+
+    fn answer(&mut self) -> Option<Box<dyn Any>> {
+        self.answer.take().map(|answer| Box::new(answer) as Box<dyn Any>)
+    }
+}
+
+struct Asked(UnsafeCell<Option<Box<dyn Question>>>);
+// SAFETY: core 0 touches it only while core 1 isn't busy, and core 1 only while it is.
+unsafe impl Sync for Asked {}
+static ASKED: Asked = Asked(UnsafeCell::new(None));
+
+/// Lets the guest in this room answer something, on core 1, which must be free. Core 0 goes on: `answer` has it in a later turn. `tell` makes what
+/// the guest is told, on core 1 and on the tray: nothing in it may refer to the kernel's memory. `take` makes of the answer what the kernel wants;
 /// `None`: no such answer can be, which is a crash, too.
-pub fn ask<F, T, K>(room: usize, work: F, take: impl FnOnce(Bytes) -> Option<K>) -> Option<K>
-where
-    F: Fn() -> T + Clone + 'static,
-    T: Answer + 'static,
-{
-    struct Call<F, G, K> {
-        room: usize,
-        work: F,
-        take: Option<G>,
-        answer: Option<K>,
-    }
-    static CALL: AtomicPtr<()> = AtomicPtr::new(core::ptr::null_mut());
-    fn answer<F: Fn() -> T + Clone + 'static, T: Answer + 'static, G: FnOnce(Bytes) -> Option<K>, K>() {
-        // SAFETY: `ask` leaves it to this core until it isn't busy any more.
-        let call = unsafe { &mut *CALL.load(Ordering::Relaxed).cast::<Call<F, G, K>>() };
-        if let Some(take) = call.take.take() {
-            call.answer = Some(visit(call.room, false, || call.work.clone(), |work, out| work().put(out), take));
+pub fn ask<A: 'static, T: Answer + 'static, K: 'static>(room: usize, tell: impl Fn() -> A + 'static, work: fn(&A) -> T, take: impl Fn(Bytes) -> Option<K> + 'static) {
+    assert!(!busy());
+    // SAFETY: see Asked.
+    unsafe { *ASKED.0.get() = Some(Box::new(Call { room, tell, work, take, answer: None })) };
+    run_guest(|| {
+        // SAFETY: see Asked.
+        if let Some(question) = unsafe { &mut *ASKED.0.get() } {
+            question.work();
         }
-    }
-    fn of<F: Fn() -> T + Clone + 'static, T: Answer + 'static, G: FnOnce(Bytes) -> Option<K>, K>(_: &Call<F, G, K>) -> fn() {
-        answer::<F, T, G, K>
-    }
-    if has_failed() {
+    }, ANSWER_US);
+}
+
+/// What came of the last `ask`, once; of the type that its `take` makes. `None`: not yet, or the guest has crashed.
+pub fn answer() -> Option<Box<dyn Any>> {
+    if busy() || has_failed() {
         return None;
     }
-    // A piece of the memory test after the start, a few milliseconds.
-    while busy() {
-        check();
-        core::hint::spin_loop();
-    }
-    // Core 1 may have been stopped in the middle of it: then the kernel's memory in it is lost.
-    let mut call = core::mem::ManuallyDrop::new(Call { room, work, take: Some(take), answer: None });
-    let run = of(&call);
-    CALL.store((&raw mut *call).cast(), Ordering::Relaxed);
-    give_guest(run, ANSWER_US);
-    while busy() {
-        check();
-        core::hint::spin_loop();
-    }
-    if has_failed() {
-        return None;
-    }
-    core::mem::ManuallyDrop::into_inner(call).answer
+    // SAFETY: see Asked.
+    unsafe { (*ASKED.0.get()).take() }?.answer()
+}
+
+/// After a crash: nobody will answer.
+pub fn forget_question() {
+    assert!(!busy());
+    // SAFETY: see Asked; the other cores have been stopped.
+    unsafe { *ASKED.0.get() = None };
+}
+
+/// Lets core 1 finish if it is done within this time: most answers need less than a turn of the main loop. Short enough for everything else.
+pub fn wait_a_moment(us: u64) {
+    wait(us, || !busy());
 }
 
 /// The room that core 1 works for, or worked for last.
@@ -738,6 +779,9 @@ fn park() -> ! {
     unsafe { asm!("br {}", in(reg) PARKING, in("x0") parked(core), in("x1") slot(core), options(noreturn)) }
 }
 
+/// So long a guest has for its picture before another kernel takes the place of this one.
+const LEAVE_US: u64 = 20_000;
+
 /// Before another kernel takes this one's place: the others wait outside of it, as after power on.
 pub fn stop() {
     let running = (1..CORES).filter(|core| STATE[*core].load(Ordering::Relaxed) != OFF);
@@ -760,9 +804,10 @@ pub fn stop() {
             // SAFETY: as above.
             unsafe { read_volatile(parked(core) as *const u64) == HERE }
         };
-        let mut gone = wait(ANSWERS_US, is_gone);
+        // A guest may hang, and has nothing to finish.
+        let guest = GUEST.load(Ordering::Relaxed) && CAN_STOP.load(Ordering::Relaxed);
+        let mut gone = wait(if guest { LEAVE_US } else { ANSWERS_US }, is_gone);
         if !gone {
-            // It hangs in a game.
             gic::stop(core);
             gone = wait(ANSWERS_US, is_gone);
         }

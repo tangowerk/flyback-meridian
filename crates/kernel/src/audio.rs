@@ -73,6 +73,8 @@ const FULL: i32 = 1 << 16;
 pub struct Audio {
     buffer: &'static mut AudioBuffer<16384>,
     gaps: u32,
+    /// How often the main loop was away for so long that the output had nothing to play.
+    away: u32,
     ring: &'static mut [Pulses; RING],
     modulator: Modulator,
     tune: &'static mut Music,
@@ -112,6 +114,7 @@ impl Audio {
         Self {
             buffer,
             gaps: 0,
+            away: 0,
             ring: &mut shared.ring,
             modulator: Modulator::default(),
             tune,
@@ -169,6 +172,12 @@ impl Audio {
         core::mem::take(&mut self.gaps)
     }
 
+    /// How often the main loop came too late for the output, since the last call.
+    #[cfg(feature = "test-keys")]
+    pub fn away(&mut self) -> u32 {
+        core::mem::take(&mut self.away)
+    }
+
     /// The own music, from the beginning each time.
     pub fn music(&mut self, on: bool) {
         if on && !self.music && self.volume == 0 {
@@ -220,6 +229,7 @@ impl Audio {
         self.follow();
         if self.written < self.played + RESTART {
             // Away for too long. The stream goes on where it would be by now.
+            self.away = self.away.wrapping_add(1);
             for _ in self.written..self.played + RESTART {
                 self.buffer.pop();
             }
