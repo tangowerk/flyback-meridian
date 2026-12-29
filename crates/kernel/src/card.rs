@@ -292,6 +292,9 @@ pub enum User {
     Guest,
     /// The settings of the games.
     Notes,
+    /// The questions of a test. Not the shell's: they would drop what that is just writing.
+    #[cfg(feature = "test-keys")]
+    Test,
 }
 
 static LIBRARY: Global<Library> = Global::new(Library::new());
