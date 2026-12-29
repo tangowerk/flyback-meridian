@@ -512,6 +512,11 @@ impl Shelf {
         }
     }
 
+    /// A state is on its way to the card, or waits for that: nobody else may use it.
+    pub fn is_writing(&self) -> bool {
+        !self.saves.is_empty()
+    }
+
     /// Nothing is on its way to the card, and nothing follows from what was written.
     #[cfg(feature = "test-keys")]
     pub fn is_quiet(&self) -> bool {

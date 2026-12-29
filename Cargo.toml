@@ -2,7 +2,7 @@
 resolver = "3"
 members = [
     "crates/a500", "crates/beam", "crates/control",
-    "crates/badline-core", "crates/emu", "crates/emu-check", "crates/files", "crates/games", "crates/gpu", "crates/intro", "crates/mcp", "crates/menu", "crates/net", "crates/pictures", "crates/proto", "crates/remote", "crates/ringlet",
+    "crates/badline-core", "crates/emu", "crates/emu-check", "crates/files", "crates/games", "crates/gpu", "crates/grow", "crates/intro", "crates/mcp", "crates/menu", "crates/net", "crates/pictures", "crates/proto", "crates/remote", "crates/ringlet",
     "crates/saves", "crates/shell", "crates/storage", "crates/systems", "crates/term", "crates/tty",
     "crates/tool", "crates/tune", "crates/update", "crates/usb",
 ]
@@ -34,6 +34,10 @@ opt-level = 3
 
 # Its tests look at whole cards after every block.
 [profile.dev.package.luneo-beam-files]
+opt-level = 2
+
+# So do these.
+[profile.dev.package.luneo-beam-grow]
 opt-level = 2
 
 # As in the kernel, which is only built for release: numbers of a damaged card wrap around instead of ending the program.

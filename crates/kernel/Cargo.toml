@@ -15,6 +15,7 @@ luneo-beam-emu = { path = "../emu" }
 luneo-beam-files = { path = "../files" }
 luneo-beam-games = { path = "../games" }
 luneo-beam-gpu = { path = "../gpu" }
+luneo-beam-grow = { path = "../grow" }
 luneo-beam-home = { path = "../beam" }
 luneo-beam-intro = { path = "../intro" }
 luneo-beam-menu = { path = "../menu" }
@@ -129,6 +130,9 @@ opt-level = "s"
 
 # Waits for the card, the network and people.
 [profile.release.package.luneo-beam-files]
+opt-level = "s"
+
+[profile.release.package.luneo-beam-grow]
 opt-level = "s"
 
 [profile.release.package.luneo-beam-net]

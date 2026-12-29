@@ -369,6 +369,7 @@ impl Osd {
             println!("restart by Ctrl+Alt+Del");
             self.reset = true;
         }
+        self.reset |= core::mem::take(&mut self.beam.restart);
         if self.reset && self.leave(shelf) {
             if let Some(settings) = self.menu.unsaved_now() {
                 let _ = card::save(&settings);

@@ -385,18 +385,22 @@ def check_card(card=CARD, cut=False):
     with tempfile.NamedTemporaryFile() as f:
         f.write(card.read_bytes()[1 << 20:])
         f.flush()
-        r = subprocess.run(["fsck.fat", "-n", f.name], stdout=subprocess.PIPE, text=True)
-        # embedded-sdmmc 0.10 counts one freed cluster too few when it empties a file: only a hint, nothing is lost.
-        hint = ("Free cluster summary wrong", "  Auto-correcting.", "Leaving filesystem unchanged.")
-        rest = [line for line in r.stdout.splitlines()[1:-1] if line and not line.startswith(hint) and not (cut and re.fullmatch(r"Reclaimed \d+ unused clusters? \(\d+ bytes\)\.", line))]
-        assert not rest, r.stdout
+        check_files(f.name, cut)
 
 
-def device_tree(trial, built):
+def check_files(path, cut=False):
+    r = subprocess.run(["fsck.fat", "-n", path], stdout=subprocess.PIPE, text=True)
+    # embedded-sdmmc 0.10 counts one freed cluster too few when it empties a file: only a hint, nothing is lost.
+    hint = ("Free cluster summary wrong", "  Auto-correcting.", "Leaving filesystem unchanged.")
+    rest = [line for line in r.stdout.splitlines()[1:-1] if line and not line.startswith(hint) and not (cut and re.fullmatch(r"Reclaimed \d+ unused clusters? \(\d+ bytes\)\.", line))]
+    assert not rest, r.stdout
+
+
+def device_tree(trial, built, partition=1):
     """What the firmware tells the kernel about the boot, as far as the kernel looks."""
-    path = ROOT / f"target/test-{trial}-{built}.dtb"
+    path = ROOT / f"target/test-{trial}-{built}-{partition}.dtb"
     tree = f"""/dts-v1/; / {{ #address-cells = <2>; #size-cells = <1>; compatible = "raspberrypi,4-model-b";
-        chosen {{ bootloader {{ partition = <1>; build-timestamp = <{built}>; tryboot = <{trial}>; }}; }}; }};"""
+        chosen {{ bootloader {{ partition = <{partition}>; build-timestamp = <{built}>; tryboot = <{trial}>; }}; }}; }};"""
     subprocess.run(["dtc", "-q", "-O", "dtb", "-o", path], input=tree.encode(), check=True)
     return ("-dtb", path)
 
@@ -921,6 +925,158 @@ def test_states():
         log = run(name, "keys", "ready", after, extra)
         assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log, name
         check_card(STATES_CARD)
+
+
+GROW_CARD = ROOT / "target/test-grow-card.img"
+GROWN = 131072 * 512
+FRESH = b"luneo-beam: fresh card, may grow"
+
+
+def grow_card(card, fresh):
+    """A card of 4 GB with what is in the image, and some files more."""
+    make_card(card)
+    subprocess.run(["mlabel", "-i", f"{card}@@1M", "::LUNEO-BEAM"], check=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        for i in range(40):
+            path = pathlib.Path(tmp, "games", "c64" if i % 2 else "A long name of a folder", f"Game number {i}.prg")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(random.Random(i).randbytes(i * 1777))
+        pathlib.Path(tmp, "many.bin").write_bytes(random.Random(99).randbytes(3_000_000))
+        subprocess.run(["mcopy", "-s", "-i", f"{card}@@1M", f"{tmp}/games", f"{tmp}/many.bin", "::"], check=True)
+    with card.open("r+b") as f:
+        f.truncate(4 << 30)
+        if fresh:
+            f.seek(256)
+            f.write(FRESH)
+
+
+def grow_tree(card, at):
+    """All files of the partition that begins there, read by mtools."""
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run(["mcopy", "-s", "-Q", "-i", f"{card}@@{at}", "::*", tmp], check=True)
+        return {str(p.relative_to(tmp)): p.read_bytes() if p.is_file() else None for p in pathlib.Path(tmp).rglob("*")}
+
+
+def grow_table(card):
+    """Start and length of the partitions, and whether the marks are there."""
+    with card.open("rb") as f:
+        block = f.read(512)
+    entries = [struct.unpack("<II", block[454 + 16 * i:462 + 16 * i]) for i in range(4)]
+    return [e for e in entries if e != (0, 0)], FRESH in block, b"tries partition two" in block
+
+
+def check_grown(card):
+    with tempfile.NamedTemporaryFile(dir=ROOT / "target") as f:
+        subprocess.run(["dd", f"if={card}", f"of={f.name}", "bs=4M", "skip=16", "conv=sparse", "status=none"], check=True)
+        check_files(f.name)
+
+
+def grow_boot(name, card, partition, after, until="luneo-beam 0", kernel="keys", trial=0):
+    """What the firmware does: starts from this partition. QEMU ends where the Raspberry Pi would start anew."""
+    tree = device_tree(trial, 1700000001, partition)[1]  # not the file of another test
+    log = run(name, kernel, until, after, ("-drive", f"if=sd,format=raw,file={card}", "-dtb", tree, "-no-reboot"))
+    assert "PANIC" not in log and "EXCEPTION" not in log, name
+    return log
+
+
+def test_grow():
+    """A fresh image on a larger card: it grows, starts from the new partition, and everything is there. Then a card in use."""
+    card = GROW_CARD
+    try:
+        grow_card(card, True)
+        files = grow_tree(card, "1M")
+        old, new = (2048, 129024), (131072, (4 << 21) - 131072)
+
+        # The power goes while it copies.
+        grow_boot("grow, power cut", card, 1, lambda _, wait, port: wait("grow: begins", timeout=20))
+        assert grow_table(card) == ([old], True, False) and grow_tree(card, "1M") == files
+
+        again = lambda _, wait, port: wait("restart from partition 2", timeout=60) and time.sleep(1)
+        assert "copied and compared" in grow_boot("grow", card, 1, again), "didn't grow"
+        assert grow_table(card) == ([old, new], True, True) and grow_tree(card, "1M") == files and grow_tree(card, GROWN) == files
+
+        # Something else than what the firmware was asked for has started: back, and once more from the beginning.
+        log = grow_boot("grow, not from there", card, 1, again)
+        assert grow_table(card) == ([old, new], True, True) and "copied and compared" in log
+
+        def use(first, qmp_path, wait, port):
+            assert wait("address 10.0.2.15/24"), "no address from DHCP"
+            answered, ask = asker(wait, port)
+            ask("list|/games/A long name of a folder", 'Ok("Game number 0.prg')
+            if first:
+                ask("room|/", 'Ok("Room { free: 42')
+                assert wait("KB free of", timeout=60), "never counted"
+                ask("folder|/home", 'Ok("done")')
+                ask("write|/home/here.txt|0|Hallo |2000", 'Ok("done")')
+                ask("set|volume|40", 'Ok("done")')
+                ask("write|/home/more.txt|0|Hallo |2000", 'Ok("done")')
+                quiet(answered)
+                time.sleep(2)
+            else:
+                ask("setting|volume", 'Ok("Some(Setting { value: 40')
+                ask("read|/home/here.txt|11994", 'Ok("6 \\"Hallo')
+
+        log = grow_boot("grown", card, 2, functools.partial(use, True))
+        assert "it is the only one now" in log
+        assert grow_table(card) == ([new], False, False)
+        check_grown(card)
+        now = grow_tree(card, GROWN)
+        assert {name: data for name, data in now.items() if name in files} == files and "home/here.txt" in now
+        # The usual start: the first and only partition.
+        log = grow_boot("grown, again", card, 1, functools.partial(use, False))
+        assert "partition 1, looked at" in log and "grow:" not in log
+        check_grown(card)
+
+        # Updates find their places there.
+        log = grow_boot("grown, install", card, 1, install, kernel="card")
+        assert b"kernel=kernelb.img" in grow_tree(card, GROWN)["TRYBOOT.TXT"]
+        log = grow_boot("grown, trial", card, 1, lambda _, wait, port: wait("is permanent", timeout=20), kernel="card", trial=1)
+        now = grow_tree(card, GROWN)
+        now = {name.lower(): data for name, data in now.items()}
+        assert b"kernel=kernelb.img" in now["config.txt"] and now["kernelb.img"] == (ROOT / "target/test-card.img").read_bytes()
+        check_grown(card)
+
+        # A card in use stays as it is until somebody wants it.
+        grow_card(card, False)
+
+        def wanted(qmp_path, wait, port):
+            assert wait("address 10.0.2.15/24"), "no address from DHCP"
+            press = functools.partial(keys.press, "127.0.0.1", port=port)
+            time.sleep(1)
+            press(ENTER, "@0.5", ENTER)
+            assert wait("post: over", timeout=30), "the start was never told to its end"
+            time.sleep(0.5)
+            press(*typed("grow"), ENTER)
+            time.sleep(3)
+            screenshot(qmp_path, "qemu-grow-question")
+            press("=4f", "@0.3", ENTER)
+            assert wait("grow: asked for", timeout=20), "not asked for"
+            assert wait("card: all written", timeout=20), "no restart"
+            time.sleep(1)
+
+        log = grow_boot("grow, wanted", card, 1, wanted)
+        assert "grow: begins" not in log and grow_table(card) == ([old], False, False)
+        files = grow_tree(card, "1M")
+
+        def page(qmp_path, wait, port):
+            if wait("grow: begins", timeout=20):
+                time.sleep(0.5)
+                screenshot(qmp_path, "qemu-grow-page")
+                again(qmp_path, wait, port)
+
+        grow_boot("grow, asked for", card, 1, page)
+        assert grow_table(card) == ([old, new], False, True)
+        # The bootloader can't do it, or somebody has switched it off and on: it isn't tried for ever.
+        subprocess.run(["cp", "--sparse=always", card, card.with_suffix(".trial")], check=True)
+        log = grow_boot("grow, no start", card, 1, lambda _, wait, port: wait("ready", timeout=20))
+        assert "didn't start from the new partition" in log and grow_table(card) == ([old], False, False) and grow_tree(card, "1M") == files
+        card.with_suffix(".trial").replace(card)
+        log = grow_boot("grown card in use", card, 2, lambda _, wait, port: wait("ready", timeout=30))
+        assert grow_table(card) == ([new], False, False) and grow_tree(card, GROWN) == files
+        check_grown(card)
+    finally:
+        card.unlink(missing_ok=True)
+        card.with_suffix(".trial").unlink(missing_ok=True)
 
 
 WORLD_CARD = ROOT / "target/test-world-card.img"
@@ -3170,7 +3326,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_sticks, test_net, test_call, test_systems, test_harddisk, test_stick_disk, test_viewer, test_ringlet, test_player, test_apps, test_game_modes, test_crashes, test_open, test_shell, test_ssh, test_mcp, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_sticks, test_net, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_viewer, test_ringlet, test_player, test_apps, test_game_modes, test_crashes, test_open, test_shell, test_ssh, test_mcp, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 # QEMU's timing suffers when more of them run than there are processors, so other checkouts wait for their turn.
 turn = open(pathlib.Path(tempfile.gettempdir()) / f"luneo-beam-qemu-{os.getuid()}.lock", "w")

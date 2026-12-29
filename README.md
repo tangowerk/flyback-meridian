@@ -141,8 +141,14 @@ If an emulator crashes or hangs (it has five seconds to answer), Beam ends it an
 
 What isn't in the font is written in plain letters: "Müde" becomes "Muede". `Name (Disk 1 of 2).d64` and `Name (Disk 2 of 2).d64` are one entry.
 
-The image is only 64 MB, whatever the card has, so there is room for about 300 disks. For more, use the whole card: format it with **one FAT32 partition** and an MBR
-partition table (not exFAT, which cards over 32 GB come with, and not GPT), and copy all files of the image onto it. The Raspberry Pi needs nothing else to start from it.
+The image is only 64 MB, but a fresh card takes all the room it has by itself: with its first start a page tells how far it is, after some seconds the device restarts once, and then
+the games have the whole card. It does so only if nothing else is on the card. A card in use stays as it is until you type `grow` in the shell: it says how much room there is to gain and how long
+it takes, and asks before it begins. That is also the way for a card that was written with the image again, on which the device finds something from before. All files are copied behind the old
+partition and compared, and only then the new one counts, so nothing is lost if the power goes; a copy of what matters to you is wise all the same. If the card turns out to be smaller than it says,
+everything stays as it was. `df` tells how much is free.
+
+You can also format a card yourself: **one FAT32 partition** and an MBR
+partition table (not exFAT, which cards over 32 GB come with, and not GPT), and all files of the image on it. The Raspberry Pi needs nothing else to start from it. Up to 2 TB of a card are used.
 
 If `receive` says that the PC or this device needs an update, luneo and luneo-beam speak different versions of the
 [protocol](docs/protocol.md): bring the one it names up to date.
@@ -229,6 +235,7 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/games` | the list of games, folders and files on the SD card |
 | `crates/files` | all files and folders on the card with long names, for reading and changing |
 | `crates/storage` | USB sticks: SCSI, partitions, what is still to be written, and a made-up device to test all of it |
+| `crates/grow` | gives the files the whole card, with the first start or when somebody wants it |
 | `crates/shell`, `crates/remote` | the shell, and the same one over SSH with `sftp` |
 | `crates/net` | connections of the shell to others: TCP, UDP, echoes, SSH |
 | `crates/usb`, `crates/update` | key reports, signed updates |
