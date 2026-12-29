@@ -225,8 +225,9 @@ impl<D: Device + 'static> Files<D> {
     /// Where the first `size` bytes of a file lie, for whoever writes them past this. Makes the file and its folders, or makes it longer, if it has
     /// to be: what is in the new part then is left from others. One that is long enough isn't touched.
     pub fn reserve(&mut self, path: &str, size: u64) -> Answer<Vec<Run>, D::Error> {
+        // A note of what is free isn't kept: it is old as soon as this has taken its clusters.
         if let Some((request, Job::Finished(_))) = &self.job
-            && !matches!(request, Request::Reserve(..))
+            && !matches!(request, Request::Reserve(..) | Request::Tidy)
         {
             self.aside = self.job.take();
         }
