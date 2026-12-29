@@ -1,9 +1,9 @@
 //! Beam's side of the subsystem `control`: a program on a PC sees the screen, presses keys and moves the mouse, as a person here would. Whoever
 //! is at the TV set goes first. Every turn does a small piece: a picture is packed over many of them.
 
-use alloc::{string::{String, ToString}, sync::Arc, vec::Vec};
+use alloc::{boxed::Box, string::{String, ToString}, sync::Arc, vec::Vec};
 use core::task::Poll;
-use luneo_beam_control::{Answer, Ask, Game, LONGEST, Look, MOST_MS, Packer, Scene, State, Step, Tiles, different, take};
+use luneo_beam_control::{Answer, Ask, Game, LONGEST, Look, MOST_MS, Nonsense, Packer, Scene, State, Step, Tiles, different, take};
 use luneo_beam_home::{Fault, Picture, World};
 
 /// Longest piece of work in one turn: the sound of a game waits for nobody.
@@ -107,7 +107,7 @@ struct Watch {
 enum Job {
     Picture(Shot),
     Act { steps: Vec<Step>, done: usize, due: u64, turns: u32 },
-    Wait(Watch),
+    Wait(Box<Watch>),
     Bring(u32),
 }
 
@@ -150,7 +150,7 @@ impl Control {
     }
 
     /// Goes on for a short time; `Err`: it said something that makes no sense.
-    pub fn turn(&mut self, world: &mut dyn World, stage: &mut dyn Stage, clock: &dyn Fn() -> u64) -> Result<(), ()> {
+    pub fn turn(&mut self, world: &mut dyn World, stage: &mut dyn Stage, clock: &dyn Fn() -> u64) -> Result<(), Nonsense> {
         let now = clock();
         if self.holds && !stage.holds() {
             (self.holds, self.lost) = (false, true);
@@ -159,7 +159,7 @@ impl Control {
             match take(&mut self.input, LONGEST)? {
                 Some(message) => {
                     self.heard = now;
-                    let ask = Ask::read(&message).ok_or(())?;
+                    let ask = Ask::read(&message).ok_or(Nonsense)?;
                     if let Some(answer) = self.begin(ask, world, stage, now) {
                         self.out = answer.write();
                     }
@@ -216,7 +216,7 @@ impl Control {
                 self.used = true;
                 Job::Act { steps, done: 0, due: now + WAKE_US, turns: 0 }
             }
-            Ask::Wait { still, most, spare } => Job::Wait(Watch { still: still.map(|ms| ms as u64 * 1000), end: now + most.min(MOST_MS) as u64 * 1000, spare: spare.into(), begun: now, first: None, shot: None }),
+            Ask::Wait { still, most, spare } => Job::Wait(Box::new(Watch { still: still.map(|ms| ms as u64 * 1000), end: now + most.min(MOST_MS) as u64 * 1000, spare: spare.into(), begun: now, first: None, shot: None })),
             Ask::Bring(0) => return Some(done(world.freeze())),
             Ask::Bring(id) => Job::Bring(id),
             Ask::Insert(disk) => return Some(done(world.insert_disk(disk.into()))),

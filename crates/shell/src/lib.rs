@@ -50,11 +50,11 @@ use core::{
     task::{Context, Poll, Waker},
 };
 use edit::Editor;
-use keys::{Held, Keyboard};
+use keys::Held;
 use luneo_beam_home::{Entry, Guest, Ink, Kind, Part, Picture, Place, Transcript, World};
 use work::{Ctx, Port, Res, Target};
 
-pub use keys::{Button, Key, Layout};
+pub use keys::{Button, Key, Keyboard, Layout};
 pub use work::Heard;
 
 type Flow<T> = Pin<Box<dyn Future<Output = T>>>;

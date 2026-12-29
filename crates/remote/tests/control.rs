@@ -3,7 +3,7 @@
 mod common;
 
 use common::Fake;
-use luneo_beam_control::{Answer, Ask, take, unpack};
+use luneo_beam_control::{Answer, Ask, Nonsense, take, unpack};
 use luneo_beam_home::{Known, World};
 use luneo_beam_remote::{Control, Scene, Stage, Step};
 use std::cell::Cell;
@@ -108,7 +108,7 @@ fn a_picture_is_whole() {
     assert_eq!(t.turn(), None);
     // Another page comes while the first one is packed.
     t.desk.page = 1;
-    t.desk.pixels = (0..320 * 200).map(|i| i * 77 & 0xFF_FFFF).collect();
+    t.desk.pixels = (0..320 * 200).map(|i| (i * 77) & 0xFF_FFFF).collect();
     let Answer::Picture(320, 200, data) = t.answer() else { panic!() };
     assert_eq!(unpack(&data, 320 * 200), Some(t.desk.pixels.clone()));
     // One that changes all the time comes, too.
@@ -220,5 +220,5 @@ fn tells_what_is_open() {
     t.ask(Ask::Insert(1));
     assert!(matches!(t.answer(), Answer::No(_)));
     t.control.feed(&[1, 0, 0, 0, 77]);
-    assert_eq!(t.control.turn(&mut t.world, &mut t.desk, &|| 0), Err(()));
+    assert_eq!(t.control.turn(&mut t.world, &mut t.desk, &|| 0), Err(Nonsense));
 }

@@ -5,11 +5,71 @@ mod common;
 
 use common::Fake;
 use luneo_beam_home::World;
-use luneo_beam_remote::{LINES, Remote, Wire};
+use luneo_beam_remote::{LINES, Remote, Scene, Stage, Step, Wire};
 use luneo_beam_shell::{Button, Layout, Shell};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// A screen that shows the line that is typed as stripes, and what was pressed.
+#[derive(Default)]
+struct Desk {
+    page: usize,
+    stripes: Vec<u8>,
+    typed: Vec<(u8, bool)>,
+    held: Vec<u8>,
+    paused: Option<Instant>,
+}
+
+impl Stage for Desk {
+    fn scene(&self) -> Scene {
+        Scene::Shell
+    }
+
+    fn menu(&self) -> bool {
+        false
+    }
+
+    fn us(&self) -> bool {
+        false
+    }
+
+    fn size(&self) -> (usize, usize) {
+        (720, 288)
+    }
+
+    fn page(&self) -> usize {
+        self.page
+    }
+
+    fn line(&mut self, y: usize, out: &mut [u32]) {
+        out.fill(self.stripes.get(y / 8).map_or(0, |b| *b as u32 * 0x01_0101));
+    }
+
+    fn act(&mut self, step: Step) {
+        if let Step::Key(usage, down) = step {
+            self.typed.push((usage, down));
+            self.held.retain(|u| *u != usage);
+            self.held.extend(down.then_some(usage));
+        }
+    }
+
+    fn holds(&self) -> bool {
+        !self.held.is_empty()
+    }
+
+    fn release(&mut self) {
+        self.typed.extend(self.held.drain(..).map(|u| (u, false)));
+    }
+
+    fn paused(&self) -> Option<u64> {
+        let left = PAUSE.checked_sub(self.paused?.elapsed())?;
+        Some(left.as_micros() as u64)
+    }
+}
+
+/// How long somebody at the device keeps the keys: `brightness 13` stands for them.
+const PAUSE: Duration = Duration::from_secs(2);
 
 struct Net<'a> {
     listener: &'a TcpListener,
@@ -82,6 +142,7 @@ fn main() {
     let mut wires: [(Option<TcpStream>, bool, Vec<u8>); LINES] = Default::default();
     let mut lines = args.collect::<Vec<_>>().into_iter();
     let mut asked = false;
+    let mut desk = Desk::default();
     loop {
         let now = clock();
         shell.time(now);
@@ -90,6 +151,17 @@ fn main() {
         }
         remote.poll(&mut shell, &mut world, 80, now);
         remote.files(&mut world);
+        remote.control(&mut world, &mut desk, &clock);
+        desk.typed.drain(..).for_each(|(usage, down)| shell.key(usage, down));
+        if world.values.get("brightness").is_some_and(|v| v.value == 13) {
+            world.values.get_mut("brightness").unwrap().value = 14;
+            desk.paused = Some(Instant::now());
+            desk.release();
+        }
+        let stripes = shell.transcript().typing.as_bytes();
+        if desk.stripes != stripes {
+            (desk.stripes, desk.page) = (stripes.to_vec(), desk.page + 1);
+        }
         shell.turn(&mut world, remote.size().map_or(80, |s| s.0.min(80)));
         remote.log.drain(..).for_each(|l| eprintln!("{l}"));
         if world.door().ready && !shell.is_busy()

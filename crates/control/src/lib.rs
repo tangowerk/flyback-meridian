@@ -172,12 +172,16 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// Not of this protocol.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Nonsense;
+
 /// Takes a whole message from the beginning of what came: kind and fields. `Ok(None)`: more has to come; `Err`: longer than `most`.
-pub fn take(input: &mut Vec<u8>, most: usize) -> Result<Option<Vec<u8>>, ()> {
+pub fn take(input: &mut Vec<u8>, most: usize) -> Result<Option<Vec<u8>>, Nonsense> {
     let Some(head) = input.first_chunk() else { return Ok(None) };
     let n = u32::from_le_bytes(*head) as usize;
     if n == 0 || n > most {
-        return Err(());
+        return Err(Nonsense);
     }
     if input.len() < 4 + n {
         return Ok(None);
@@ -378,8 +382,8 @@ mod tests {
     fn nonsense_is_no_question() {
         let mut short = vec![5, 0, 0, 0, 1];
         assert_eq!(take(&mut short, 100), Ok(None));
-        assert_eq!(take(&mut vec![200, 0, 0, 0, 1], 100), Err(()));
-        assert_eq!(take(&mut vec![0; 4], 100), Err(()));
+        assert_eq!(take(&mut vec![200, 0, 0, 0, 1], 100), Err(Nonsense));
+        assert_eq!(take(&mut vec![0; 4], 100), Err(Nonsense));
         for bad in [&[][..], &[0], &[1, 1], &[3, 1, 4], &[3, 9], &[3, 3, 3, 1], &[3, 4, 2, 0, 0, 0, 0], &[5, 1], &[6]] {
             assert_eq!(Ask::read(bad), None, "{bad:?}");
         }
