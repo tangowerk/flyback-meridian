@@ -42,6 +42,8 @@ enum Does {
     /// Into the line.
     Insert(String),
     Key(Key),
+    Copy,
+    Paste,
     /// The frozen program goes on, or the bar over it goes.
     GoOn,
     Wish(Wish),
@@ -146,6 +148,14 @@ impl List {
     #[inline(never)]
     fn key(&mut self, name: &str, note: &str, key: Key) {
         self.push(name.into(), note, Does::Key(key));
+    }
+
+    /// `ctrl`: how the keys for them begin.
+    #[inline(never)]
+    fn clipboard(&mut self, ctrl: &str, shell: &Shell) {
+        for (name, key, does, can) in [("Copy", "C", Does::Copy, shell.is_marked()), ("Paste", "V", Does::Paste, shell.has_clipboard())] {
+            self.push(name.into(), &format!("{ctrl}{key}"), if can { does } else { Does::Nothing });
+        }
     }
 }
 
@@ -450,6 +460,8 @@ impl Shell {
             }
             Does::Insert(name) => self.insert_name(&name),
             Does::Key(key) => self.press(key),
+            Does::Copy => self.copy(),
+            Does::Paste => self.paste(),
             Does::Wish(wish) => self.bar.wishes.push(wish),
             Does::Leave => self.leave_writing(),
         }
@@ -667,20 +679,24 @@ impl Shell {
     fn fill_edit(&self, l: &mut List) {
         let port = self.port.borrow();
         match &port.page {
-            Some(page) if page.is_vi() => l.caption("vi has keys of its own"),
+            Some(page) if page.is_vi() => {
+                l.caption("vi has keys of its own");
+                l.clipboard("Ctrl+Shift+", self);
+            }
             Some(_) => {
                 l.key("Undo", "Ctrl+Z", Key::Ctrl('z'));
                 l.key("Redo", "Ctrl+Y", Key::Ctrl('y'));
                 l.rule();
-                l.key("Cut", "Ctrl+X", Key::Ctrl('x'));
-                l.key("Copy", "Ctrl+C", Key::Ctrl('c'));
-                l.key("Paste", "Ctrl+V", Key::Ctrl('v'));
+                l.push("Cut".into(), "Ctrl+X", if self.is_marked() { Does::Key(Key::Ctrl('x')) } else { Does::Nothing });
+                l.clipboard("Ctrl+", self);
                 l.key("Select all", "Ctrl+A", Key::Ctrl('a'));
                 l.rule();
                 l.key("Find", "Ctrl+F", Key::Ctrl('f'));
             }
             None if port.call.is_some() => l.caption("The keys are the other computer's"),
             None => {
+                l.clipboard("Ctrl+Shift+", self);
+                l.rule();
                 l.key(if self.job.is_some() { "Stop" } else { "Clear line" }, "Ctrl+C", Key::Ctrl('c'));
                 l.key("Clear screen", "Ctrl+L", Key::Ctrl('l'));
             }
