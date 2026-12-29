@@ -10,6 +10,7 @@ use crate::{
     safe::Writer,
     streams::{self, By, Files, Fixed, From, Grep, Head, Hex, Input, Sort, Tail},
     text, tools,
+    walk::{Listed, MOST_FILES, TOO_MANY, Walk, Way, few},
     work::{Ctx, Found, Out, Res, Target, Thing, pause, says},
 };
 use alloc::{format, string::String, vec, vec::Vec};
@@ -567,7 +568,8 @@ async fn files(ctx: &Ctx, words: &[Word]) -> Res<Vec<Found>> {
         }
         let before = all.len();
         let fitting = ctx.list(folder).await?.into_iter().filter(|e| path::fits(pattern, &e.name) && (pattern.starts_with('.') || !path::is_hidden(&e.name)));
-        all.extend(fitting.map(|e| Found::new(path::join(folder, &e.name), e)));
+        all.extend(fitting.take(MOST_FILES + 1).map(|e| Found::new(path::join(folder, &e.name), e)));
+        few(&all)?;
         if all.len() == before {
             return Err(format!("{}: nothing fits", w.text));
         }
@@ -600,6 +602,7 @@ async fn piped(command: &str, input: Option<Input>) -> Res<Vec<Found>> {
                 _ => return Err(format!("{command}: takes files out of a pipe, not text")),
             }
         }
+        few(&all)?;
     }
     Ok(all)
 }
@@ -612,42 +615,28 @@ async fn ls(ctx: &Ctx, mut args: Args) -> Res<Input> {
     if args.words.is_empty() {
         args.words.push(Word { text: ".".into(), quoted: false });
     }
-    let mut all = Vec::new();
+    let mut all = Listed::default();
+    let named_ls = |why| format!("ls: {why}");
     for w in &args.words {
         // What fits a pattern is shown itself, a folder that was named is opened.
         let named = w.quoted || !path::is_pattern(path::name(&w.text));
+        let mut some = Vec::new();
         for f in files(ctx, core::slice::from_ref(w)).await? {
             if named && f.is_folder() {
-                for (i, e) in ctx.list(&f.path).await?.into_iter().enumerate() {
-                    if i % 256 == 255 {
-                        pause().await;
-                    }
-                    if hidden || !path::is_hidden(&e.name) {
-                        all.push(Found::new(path::join(&f.path, &e.name), e));
-                    }
-                }
+                let mut inside = ctx.list(&f.path).await?;
+                inside.retain(|e| hidden || !path::is_hidden(&e.name));
+                all.add(&f.path, inside).map_err(named_ls)?;
             } else {
-                all.push(f);
+                some.push(f.entry);
             }
         }
+        // They are all in one folder.
+        all.add(path::parent(&ctx.whole(&w.text)), some).map_err(named_ls)?;
     }
     if long {
-        let zone = ctx.now(|w| w.zone()).await;
-        for f in &mut all {
-            let time = zone.local(f.entry.time);
-            let time = if time == 0 { String::new() } else { format!("  {} {}", text::date(time), text::clock(time)) };
-            let size = if f.is_folder() { "folder".into() } else { text::size(f.entry.size) };
-            // A line each, so that the columns stand below each other.
-            f.note = Some(format!("{size}{time}"));
-        }
-        let longest = all.iter().map(|f| f.entry.name.chars().count()).max().unwrap_or(0).min(ctx.columns.saturating_sub(26).max(12));
-        return Ok(Fixed::of(all.iter().map(|f| {
-            let note = f.note.as_deref().unwrap_or_default();
-            let name = format!("{:longest$}  ", f.entry.name);
-            Thing::Row(vec![text::span(Ink::Normal, name), text::span(Ink::Dim, note)], None)
-        })));
+        all.long(ctx.columns.saturating_sub(26).max(12), ctx.now(|w| w.zone()).await);
     }
-    Ok(Fixed::of(all.into_iter().map(Thing::Entry)))
+    Ok(all.on())
 }
 
 /// Files and folders that `find` and `du` begin with, named as they were typed; nothing typed: the folder one is in.
@@ -660,6 +649,7 @@ async fn starts(ctx: &Ctx, words: &[Word]) -> Res<Vec<Found>> {
             f.entry.name = if named { w.text.clone() } else { format!("{folder}{}", f.entry.name) };
             all.push(f);
         }
+        few(&all)?;
     }
     if words.is_empty() {
         let mut here = ctx.find(&ctx.folder).await?;
@@ -820,8 +810,20 @@ async fn move_one(ctx: &Ctx, from: &Found, to: &str, same: bool, several: bool, 
 async fn copy_tree(ctx: &Ctx, from: &Found, to: &str, several: bool, done: &mut Done) -> Res<usize> {
     let several = several || from.is_folder();
     let mut kept = 0;
-    let mut open = vec![(from.clone(), String::from(to))];
-    while let Some((f, to)) = open.pop() {
+    let mut walk = Walk::<(String, String)>::new();
+    let mut next = Some((from.clone(), String::from(to)));
+    loop {
+        let (f, to) = match next.take() {
+            Some(first) => first,
+            None => match walk.next() {
+                Some(Way::To((from, to), e)) => {
+                    let to = path::join(to, &e.name);
+                    (Found::new(path::join(from, &e.name), e), to)
+                }
+                Some(Way::Out(_)) => continue,
+                None => return Ok(kept),
+            },
+        };
         if f.is_folder() {
             match ctx.look(&to).await? {
                 Some(t) if !t.is_folder() => return Err(says(&to, &Fault::NotAFolder)),
@@ -829,7 +831,7 @@ async fn copy_tree(ctx: &Ctx, from: &Found, to: &str, several: bool, done: &mut 
                 None => ctx.make_folder(&to).await.map_err(|e| says(&to, &e))?,
             }
             let inside = ctx.list(&f.path).await?;
-            open.extend(inside.into_iter().rev().map(|e| (Found::new(path::join(&f.path, &e.name), e.clone()), path::join(&to, &e.name))));
+            walk.enter((f.path, to), inside).map_err(|why| format!("cp: {why}"))?;
             continue;
         }
         match may_replace(ctx, &to, several, done).await? {
@@ -839,7 +841,6 @@ async fn copy_tree(ctx: &Ctx, from: &Found, to: &str, several: bool, done: &mut 
             May::Replace(old) => copy_file(ctx, &f.path, &old.path, true, done).await?,
         }
     }
-    Ok(kept)
 }
 
 async fn copy_value(ctx: &Ctx, from: &str, to: &str, done: &mut Done) -> Res<()> {
@@ -947,9 +948,10 @@ async fn rm(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
         match files(ctx, core::slice::from_ref(w)).await {
             Ok(some) => all.extend(some),
             // What isn't there needs no removing.
-            Err(_) if options.contains('f') && (path::is_pattern(&w.text) || ctx.look(&ctx.whole(&w.text)).await?.is_none()) => (),
+            Err(why) if options.contains('f') && why != TOO_MANY && (path::is_pattern(&w.text) || ctx.look(&ctx.whole(&w.text)).await?.is_none()) => (),
             Err(why) => return Err(why),
         }
+        few(&all)?;
     }
     all.extend(piped("rm", input).await?);
     let Some(first) = all.first() else {
@@ -984,13 +986,22 @@ async fn rm(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
 
 /// How many files and folders it were.
 async fn remove_tree(ctx: &Ctx, f: &Found) -> Res<usize> {
-    let mut open = vec![(f.path.clone(), f.is_folder())];
+    let mut walk = Walk::<String>::new();
+    let mut next = Some((f.path.clone(), f.is_folder()));
     let mut n = 0usize;
-    while let Some((path, full)) = open.pop() {
+    loop {
+        let (path, full) = match next.take() {
+            Some(first) => first,
+            None => match walk.next() {
+                Some(Way::To(folder, e)) => (path::join(folder, &e.name), e.kind == Kind::Folder),
+                // It is empty now.
+                Some(Way::Out(folder)) => (folder, false),
+                None => return Ok(n),
+            },
+        };
         if full {
-            // Comes again when it is empty.
-            open.push((path.clone(), false));
-            open.extend(ctx.list(&path).await?.into_iter().map(|e| (path::join(&path, &e.name), e.kind == Kind::Folder)));
+            let inside = ctx.list(&path).await?;
+            walk.enter(path, inside).map_err(|why| format!("rm: {why}"))?;
             continue;
         }
         ctx.remove(&path).await?;
@@ -999,7 +1010,6 @@ async fn remove_tree(ctx: &Ctx, f: &Found) -> Res<usize> {
             ctx.status(format!("{n} removed"));
         }
     }
-    Ok(n)
 }
 
 /// Games and states in these folders whose names begin like this; with `deep` in their folders, too, whether they are there or not.
@@ -1015,8 +1025,8 @@ async fn beginning(ctx: &Ctx, mut folders: Vec<String>, start: &str, deep: bool)
         };
         for e in entries {
             match e.kind {
-                Kind::Folder if deep => folders.push(path::join(&folder, &e.name)),
-                Kind::Game | Kind::State if path::behind(&e.name, start).is_some() => games.push(Found::new(path::join(&folder, &e.name), e)),
+                Kind::Folder if deep && folders.len() < 1000 => folders.push(path::join(&folder, &e.name)),
+                Kind::Game | Kind::State if games.len() < MOST_FILES && path::behind(&e.name, start).is_some() => games.push(Found::new(path::join(&folder, &e.name), e)),
                 _ => {}
             }
         }

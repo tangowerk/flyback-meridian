@@ -1,0 +1,116 @@
+//! Names of files in large numbers: a folder of a card can have more than 60000.
+
+use crate::{
+    path,
+    streams::{Batch, Input, Step, Stream},
+    text,
+    work::{Found, Res, Thing, pause},
+};
+use alloc::{boxed::Box, collections::VecDeque, format, string::String, vec, vec::Vec};
+use luneo_beam_home::{Entry, Ink, Kind, Zone};
+
+/// So many at once: a whole folder, however large it is, and what is left of those around it.
+const MOST_NAMES: usize = 70_000;
+/// The same with all their paths.
+pub const MOST_FILES: usize = 10_000;
+const DEEPEST: usize = 200;
+
+/// What it says then.
+pub const TOO_MANY: &str = "more than 10000 files at once";
+
+pub fn few(all: &[Found]) -> Res<()> {
+    if all.len() > MOST_FILES { Err(TOO_MANY.into()) } else { Ok(()) }
+}
+
+fn not_too_many(n: usize) -> Res<()> {
+    if n > MOST_NAMES { Err(format!("more than {MOST_NAMES} names at once")) } else { Ok(()) }
+}
+
+/// Folders whose entries still have their turn, the innermost last, and what is known of each.
+pub struct Walk<T>(Vec<(T, vec::IntoIter<Entry>)>);
+
+pub enum Way<'a, T> {
+    To(&'a T, Entry),
+    /// All in this one had its turn.
+    Out(T),
+}
+
+impl<T> Walk<T> {
+    pub fn new() -> Self {
+        Self(Vec::new())
+    }
+
+    pub fn enter(&mut self, folder: T, all: Vec<Entry>) -> Res<()> {
+        not_too_many(self.0.iter().map(|o| o.1.len()).sum::<usize>() + all.len())?;
+        if self.0.len() == DEEPEST {
+            return Err("too many folders inside each other".into());
+        }
+        self.0.push((folder, all.into_iter()));
+        Ok(())
+    }
+
+    pub fn depth(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn next(&mut self) -> Option<Way<'_, T>> {
+        if self.0.last()?.1.as_slice().is_empty() {
+            return self.0.pop().map(|(folder, _)| Way::Out(folder));
+        }
+        let (folder, rest) = self.0.last_mut()?;
+        rest.next().map(|e| Way::To(folder, e))
+    }
+}
+
+/// What `ls` shows: folders and what of them.
+#[derive(Default)]
+pub struct Listed {
+    all: VecDeque<(String, vec::IntoIter<Entry>)>,
+    n: usize,
+    /// How wide the names are, for sizes and times behind them.
+    long: Option<(usize, Zone)>,
+}
+
+impl Listed {
+    pub fn add(&mut self, folder: &str, some: Vec<Entry>) -> Res<()> {
+        self.n += some.len();
+        not_too_many(self.n)?;
+        self.all.push_back((folder.into(), some.into_iter()));
+        Ok(())
+    }
+
+    pub fn long(&mut self, most: usize, zone: Zone) {
+        let names = self.all.iter().flat_map(|(_, some)| some.as_slice()).map(|e| e.name.chars().count());
+        self.long = Some((names.max().unwrap_or(0).min(most), zone));
+    }
+
+    pub fn on(self) -> Input {
+        Box::new(self)
+    }
+}
+
+impl Stream for Listed {
+    fn next(&mut self) -> Step<'_> {
+        Box::pin(async {
+            pause().await;
+            let mut out = Vec::new();
+            while let Some((folder, some)) = self.all.front_mut().filter(|_| out.len() < 256) {
+                let Some(e) = some.next() else {
+                    self.all.pop_front();
+                    continue;
+                };
+                out.push(match self.long {
+                    None => Thing::Entry(Found::new(path::join(folder, &e.name), e)),
+                    // A line each, so that the columns stand below each other.
+                    Some((longest, zone)) => {
+                        let time = zone.local(e.time);
+                        let time = if time == 0 { String::new() } else { format!("  {} {}", text::date(time), text::clock(time)) };
+                        let size = if e.kind == Kind::Folder { "folder".into() } else { text::size(e.size) };
+                        Thing::Row(vec![text::span(Ink::Normal, format!("{:longest$}  ", e.name)), text::span(Ink::Dim, format!("{size}{time}"))], None)
+                    }
+                });
+            }
+            Ok((!out.is_empty()).then_some(Batch::Things(out)))
+        })
+    }
+}

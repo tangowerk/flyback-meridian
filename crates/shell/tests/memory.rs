@@ -55,11 +55,11 @@ fn peak(work: impl FnOnce()) -> isize {
 const MOST: isize = 8 << 20;
 
 /// Every line on a new shell; those that take too much are all told. Without optimizing each step needs far more of the stack.
-fn all_below(world: impl Fn() -> Fake + Send + 'static, lines: &'static [&str]) {
-    std::thread::Builder::new().stack_size(64 << 20).spawn(move || each_below(world, lines)).unwrap().join().unwrap()
+fn all_below(most: isize, world: impl Fn() -> Fake + Send + 'static, lines: &'static [&str]) {
+    std::thread::Builder::new().stack_size(64 << 20).spawn(move || each_below(most, world, lines)).unwrap().join().unwrap()
 }
 
-fn each_below(world: impl Fn() -> Fake, lines: &[&str]) {
+fn each_below(most: isize, world: impl Fn() -> Fake, lines: &[&str]) {
     let mut bad = Vec::new();
     for line in lines {
         let mut d = Desk::new(world(), "/", 80);
@@ -70,18 +70,18 @@ fn each_below(world: impl Fn() -> Fake, lines: &[&str]) {
             d.shell.exec(line);
             for _ in 0..200_000 {
                 d.turn();
-                if !d.shell.is_busy() || start.elapsed().as_secs() > 20 {
+                if !d.shell.is_busy() || start.elapsed().as_secs() >= 3 {
                     break;
                 }
             }
         });
         said.push_str(&d.last().chars().rev().take(150).collect::<Vec<_>>().into_iter().rev().collect::<String>());
         println!("{:9} KB {:6} ms  {}\n      {}", n >> 10, start.elapsed().as_millis(), line.chars().take(150).collect::<String>(), said.replace('\n', " / "));
-        if n > MOST {
+        if n > most {
             bad.push(*line);
         }
     }
-    assert!(bad.is_empty(), "more than {MOST} bytes: {bad:#?}");
+    assert!(bad.is_empty(), "more than {most} bytes: {bad:#?}");
 }
 
 fn files() -> Fake {
@@ -94,7 +94,7 @@ fn files() -> Fake {
 
 #[test]
 fn scripts() {
-    all_below(files, &[
+    all_below(MOST, files, &[
         "x=abcdefgh; for i in $(seq 40); do x=$x$x; done",
         "x=abcdefgh; for i in $(seq 40); do x=\"$x$x\"; done",
         "x=abcdefgh; for i in $(seq 14); do x=$x$x; done; echo $x$x$x$x$x$x$x$x$x$x$x$x$x$x$x$x | wc",
@@ -130,6 +130,58 @@ fn scripts() {
     ]);
 }
 
+/// As many as fit into one folder of a card, and folders in folders.
+fn many() -> Fake {
+    let mut w = Fake::new();
+    for i in 0..60_000 {
+        w.put(&format!("/many/a file with a name {i}"), Kind::File, b"");
+    }
+    w.put("/many", Kind::Folder, b"");
+    let mut path = String::from("/deep");
+    for _ in 0..210 {
+        w.put(&path, Kind::Folder, b"");
+        path += "/x";
+    }
+    w
+}
+
+#[test]
+fn folders() {
+    // The list itself is most of it.
+    all_below(MOST * 5 / 4, many, &[
+        "ls /many | wc",
+        "ls /many",
+        "ls -l /many | tail -n 3",
+        "ls /many /many",
+        "cat /many/*",
+        "echo /many/*",
+        "find /many | wc",
+        "find /deep | wc",
+        "du /many",
+        "du /deep",
+        "rm -r /many",
+        "rm -rf /deep",
+        "rm -f /many/a*",
+        "cp -r /many /new",
+        "cp -r /deep /new",
+        "ls /many | sort",
+        "run a",
+    ]);
+}
+
+/// Tab in there.
+#[test]
+fn names() {
+    let mut d = Desk::new(many(), "/many", 80);
+    let n = peak(|| {
+        d.shell.text("cat a");
+        d.press(0x2b);
+        d.press(0x2b);
+    });
+    println!("{} KB", n >> 10);
+    assert!(n < 2 * MOST && d.shell.transcript().typing.contains("a file with a name"), "{n} {}", d.shell.transcript().typing);
+}
+
 #[test]
 fn long_lines() {
     let long = |piece: &str| Box::leak(piece.repeat(65_000 / piece.len()).into_boxed_str()) as &'static str;
@@ -138,5 +190,5 @@ fn long_lines() {
         long("x"),
     ];
     let lines: Vec<&'static str> = lines.into_iter().map(|l| l.trim_end_matches(['|', ';']).trim_end()).collect();
-    all_below(Fake::new, lines.leak());
+    all_below(MOST, Fake::new, lines.leak());
 }

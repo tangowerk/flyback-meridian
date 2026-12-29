@@ -19,6 +19,9 @@ const WORDS: &[(&str, &[&str])] = &[
     ("date history seq sleep tr pwd clear open freeze reset option receive", &[]),
 ];
 
+/// So many lines are offered one after the other.
+const MOST: usize = 1000;
+
 /// The word in front of the cursor.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Spot {
@@ -103,7 +106,7 @@ impl Spot {
         self.text.is_empty()
     }
 
-    fn candidates(&self, settings: &[&str], entries: &[Entry]) -> Vec<Candidate> {
+    fn candidates(&self, settings: &[&str], entries: &[Entry], most: usize) -> Vec<Candidate> {
         let mut all: Vec<Candidate> = Vec::new();
         if let Some((_, words)) = WORDS.iter().find(|w| w.0.split(' ').any(|c| c == self.command)) {
             let fitting = words.iter().filter(|w| self.before == 0 && path::behind(w, &self.text).is_some());
@@ -141,7 +144,7 @@ impl Spot {
             _ => true,
         };
         let fitting = entries.iter().filter(fits).filter(|e| path::behind(&e.name, start).is_some() && (start.starts_with('.') || !path::is_hidden(&e.name)));
-        all.extend(fitting.map(|e| {
+        all.extend(fitting.take(most).map(|e| {
             let open = e.kind == Kind::Folder && !self.wants_open();
             Candidate { text: format!("{dir}{}{}", e.name, if open { "/" } else { "" }), open }
         }));
@@ -162,8 +165,8 @@ impl Spot {
 
     /// Lines for Tab, one after the other. If all go on with the same letters, first the line with these.
     pub fn lines(&self, line: &str, cursor: usize, settings: &[&str], entries: &[Entry]) -> Vec<(String, usize)> {
-        let all = self.candidates(settings, entries);
-        let mut lines: Vec<_> = all.iter().map(|c| self.with(line, cursor, c)).collect();
+        let all = self.candidates(settings, entries, usize::MAX);
+        let mut lines: Vec<_> = all.iter().take(MOST).map(|c| self.with(line, cursor, c)).collect();
         if let [first, _, ..] = &all[..] {
             let mut common = first.text.chars().count();
             for c in &all {
@@ -179,7 +182,8 @@ impl Spot {
 
     /// The rest of the first one, and the whole line with it.
     pub fn hint(&self, line: &str, settings: &[&str], entries: &[Entry]) -> Option<(String, String)> {
-        let all = self.candidates(settings, entries);
+        // Shorter than what is typed is none, and as long only the same with other letters.
+        let all = self.candidates(settings, entries, 10);
         let first = all.iter().find(|c| c.text.chars().count() > self.text.chars().count())?;
         let rest = path::behind(&first.text, &self.text)?;
         Some((rest.into(), self.with(line, line.chars().count(), first).0.trim_end().into()))

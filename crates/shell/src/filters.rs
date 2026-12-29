@@ -5,6 +5,7 @@ use crate::{
     safe::Writer,
     streams::{Batch, Input, Lines, Step, Stream},
     text,
+    walk::{MOST_FILES, Walk, Way},
     work::{Ctx, Found, Res, Thing, pause, says},
 };
 use alloc::{boxed::Box, collections::VecDeque, format, string::String, vec, vec::Vec};
@@ -435,12 +436,14 @@ pub struct Find {
     ctx: Ctx,
     wanted: Wanted,
     /// The next one is the last.
-    open: Vec<(Found, usize)>,
+    starts: Vec<Found>,
+    /// Paths, and how they are named.
+    walk: Walk<(String, String)>,
 }
 
 impl Find {
     pub fn on(ctx: &Ctx, starts: Vec<Found>, wanted: Wanted) -> Input {
-        Box::new(Self { ctx: ctx.clone(), wanted, open: starts.into_iter().rev().map(|f| (f, 0)).collect() })
+        Box::new(Self { ctx: ctx.clone(), wanted, starts: starts.into_iter().rev().collect(), walk: Walk::new() })
     }
 }
 
@@ -454,18 +457,31 @@ fn below(folder: &str, shown: &str, e: Entry) -> Found {
 impl Stream for Find {
     fn next(&mut self) -> Step<'_> {
         Box::pin(async {
-            let mut out = Vec::new();
-            while let Some((f, depth)) = self.open.pop() {
+            let (mut out, mut looked) = (Vec::new(), 0);
+            loop {
+                let depth = self.walk.depth();
+                let f = match self.walk.next() {
+                    Some(Way::To((folder, shown), e)) => below(folder, shown, e),
+                    Some(Way::Out(_)) => continue,
+                    None => match self.starts.pop() {
+                        Some(f) => f,
+                        None => break,
+                    },
+                };
                 let goes_on = f.is_folder() && self.wanted.deepest.is_none_or(|d| depth < d);
                 if goes_on {
                     let all = self.ctx.list(&f.path).await?;
-                    self.open.extend(all.into_iter().rev().map(|e| (below(&f.path, &f.entry.name, e), depth + 1)));
+                    self.walk.enter((f.path.clone(), f.entry.name.clone()), all).map_err(|why| format!("find: {why}"))?;
                 }
                 if !f.entry.name.is_empty() && self.wanted.fits(&f) {
                     out.push(Thing::Entry(f));
                 }
                 if goes_on && !out.is_empty() || out.len() >= 128 {
                     break;
+                }
+                looked += 1;
+                if looked % 256 == 0 {
+                    pause().await;
                 }
             }
             pause().await;
@@ -484,6 +500,7 @@ pub async fn du(ctx: &Ctx, starts: Vec<Found>, each: bool, kilobytes: bool) -> R
     let size = |n: u64| if kilobytes { format!("{}", n.div_ceil(1024)) } else { text::size(n) };
     let row = |sum: u64, name: &str| Thing::Row(vec![text::span(Ink::Normal, format!("{:>6}  ", size(sum))), text::span(Ink::Normal, name)], None);
     let mut rows = Vec::new();
+    let many = || format!("du: more than {MOST_FILES} folders");
     for start in starts {
         if !start.is_folder() {
             rows.push(row(start.entry.size, &start.entry.name));
@@ -497,6 +514,9 @@ pub async fn du(ctx: &Ctx, starts: Vec<Found>, each: bool, kilobytes: bool) -> R
                 for e in ctx.list(&f.path).await? {
                     if e.kind == Kind::Folder { folders.push_back(below(&f.path, &f.entry.name, e)) } else { sum += e.size }
                 }
+                if open.iter().map(|o| o.folders.len() + 1).sum::<usize>() + folders.len() > MOST_FILES {
+                    return Err(many());
+                }
                 open.push(Open { name: f.entry.name, sum, folders });
             }
             let Some(last) = open.last_mut() else { break };
@@ -505,6 +525,9 @@ pub async fn du(ctx: &Ctx, starts: Vec<Found>, each: bool, kilobytes: bool) -> R
                 && let Some(done) = open.pop()
             {
                 if each || open.is_empty() {
+                    if rows.len() == MOST_FILES {
+                        return Err(many());
+                    }
                     rows.push(row(done.sum, &done.name));
                 }
                 if let Some(above) = open.last_mut() {
