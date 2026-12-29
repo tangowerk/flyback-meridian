@@ -19,10 +19,12 @@ and emulators, and nothing underneath. It is made for one person, one screen and
   menu shows them with a demo picture. The shaders are compiled on a PC (`tools/shaders`), the chip needs no driver but ours.
 - **Games on the SD card** in a list on the TV set, disks of one game together. A C64 (the core of [badline](https://github.com/tangowerk/badline)) plays them on the Pi
   itself, on a CRT at its own 50.12 Hz. No sound over HDMI yet.
+- **Apps of its own**: a music player (XM, MOD), a picture viewer that chooses the mode of the TV set for each picture, and Ringlet, a game made for the tube. Bare
+  metal, too.
 - **A game that crashes takes only itself along.** The shell says why, and everything else goes on.
 - **Updates over the network**, signed. A new kernel starts on trial; if it doesn't work, the old one comes back.
 
-**Status: early (0.1).** It runs daily with one Raspberry Pi 4, one Pi2SCART HAT and one TV set. Today it needs a sender: that is
+**Status: early (0.1).** It runs daily with one Raspberry Pi 4, one Pi2SCART HAT and one TV set. The sender for pictures from a PC is
 [luneo](https://github.com/tangowerk/luneo), a desktop for Arch Linux, for which the TV set is one more monitor and a screen for
 retro games. The emulators on the Pi itself are a C64 and an Amiga 500; more are the plan.
 
@@ -136,6 +138,17 @@ partition table (not exFAT, which cards over 32 GB come with, and not GPT), and 
 If `receive` says that the PC or this device needs an update, luneo and luneo-beam speak different versions of the
 [protocol](docs/protocol.md): bring the one it names up to date.
 
+### Apps
+
+They are open like games: Alt+Tab goes through all of them, the menu keeps their states, and one that is left goes on where it was.
+
+- **Music**: `run song.xm` or `run song.mod`; the other songs of the folder follow. Left and right change the song, up and down show the list, space pauses, Page up and Page down
+  go back and forth in the song, Tab changes the view (waves, notes, names), 1 to 0 mute a channel, Escape ends it.
+- **Pictures**: `run photo.jpg` (JPEG, PNG, GIF, BMP and the Amiga's IFF); the arrows go through the folder. Enter starts a slide show, up goes nearer, F changes how it fits, I tells the
+  name and size. Each picture gets the mode that suits it: 240p for pixel art, all the lines there are for a photo.
+- **Ringlet**: `run ringlet`. Draw rings of light around the motes and darts, stay away from the thorns, never ring the violet squares. Eight directions and one button to dash; a remote's
+  arrows and OK will do. Much in one ring is worth far more than one by one.
+
 ### Updates
 
 ```sh
@@ -189,6 +202,8 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/tool` | `beam-update` |
 | `crates/emu` | the emulators behind one interface; how to add one is in its `lib.rs` |
 | `crates/a500` | the Amiga 500: 68000, chips and drives on one bus, clock by clock |
+| `crates/tune`, `crates/pictures`, `crates/ringlet` | songs and pictures for the apps, and the game; the apps themselves are in `crates/emu` beside the emulators |
+| `crates/control`, `crates/mcp` | control from afar: the protocol, and `beam-mcp` for the PC |
 | `crates/badline-core` | the C64 of [badline](https://github.com/tangowerk/badline) without the standard library, made by `scripts/sync-badline.sh` |
 | `crates/emu-check` | what every system has to do, and scenarios that must give the same as with the original badline (`scripts/badline-hashes.sh`) |
 
