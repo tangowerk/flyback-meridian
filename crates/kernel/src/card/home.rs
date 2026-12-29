@@ -188,9 +188,11 @@ impl Shelf {
         Poll::Ready(Ok(blocks))
     }
 
-    /// `write` for a home that is a disk. What is told to be written is stored.
-    pub(super) fn write_at_home(&mut self) -> Option<(Option<u8>, Result<(), Error>)> {
+    /// `write` for a home that is a disk, and for what is written beside an old one. What is told to be written is stored.
+    pub(super) fn write_beside(&mut self) -> Option<(Option<u8>, Result<(), Error>)> {
         let mut save = self.saves.pop_front()?;
+        // They keep others from the card, but not this one.
+        let rest = core::mem::take(&mut self.saves);
         let end = time::micros() + PIECE_US;
         let result = loop {
             match self.step_at_home(&mut save) {
@@ -201,6 +203,7 @@ impl Shelf {
                 Poll::Ready(Err(why)) => break Some(Err(why)),
             }
         };
+        self.saves = rest;
         let Some(result) = result else {
             self.saves.push_front(save);
             return None;
@@ -213,7 +216,7 @@ impl Shelf {
             }
         } else if save.part.is_none() {
             self.states = self.states.wrapping_add(1);
-            println!("{}: {} KB written in {} ms, at home", save.name, save.data.len() >> 10, (time::micros() - save.began) / 1000);
+            println!("{}: {} KB written in {} ms{}", save.name, save.data.len() >> 10, (time::micros() - save.began) / 1000, if self.home.is_disk() { ", at home" } else { "" });
         }
         Some((save.asked, result.map_err(Error::Fault)))
     }
@@ -252,9 +255,15 @@ impl Shelf {
             }
             (Step::Replace, _) => {
                 // Both are paths of the home, which is one volume.
-                let to = ready!(self.resolve(&path))?;
-                let to = sticks::split(&to).map(|(_, rest)| format!("/{rest}")).ok_or(Fault::NoCard)?;
+                let whole = ready!(self.resolve(&path))?;
+                let to = sticks::split(&whole).map(|(_, rest)| format!("/{rest}"));
+                let is_card = to.is_none();
+                let to = to.unwrap_or(whole);
                 ready!(self.at(User::Home, &new, |t, p| t.replace(p, &to)))?;
+                if is_card {
+                    // Its file is another one now.
+                    self.changed(&path);
+                }
                 Step::Last
             }
             (Step::Last, _) => {

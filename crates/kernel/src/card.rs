@@ -432,7 +432,7 @@ struct Look {
     data: Vec<u8>,
 }
 
-/// How far something is that is written to a home on a stick. A state is written beside the old one, which makes way when all of it is stored.
+/// How far something is that is written beside the old one, which makes way when all of it is stored.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Step {
     Write,
@@ -492,7 +492,8 @@ struct Save {
     part: Option<Part>,
     /// Blocks its file is to have, so that a longer one finds its place, too.
     room: usize,
-    /// Only on a stick.
+    /// There is no other one like it: the old one stays until this one is whole. Always so on a disk.
+    beside: bool,
     step: Step,
 }
 
@@ -605,13 +606,14 @@ impl Shelf {
         self.wanted.set(true);
     }
 
-    /// Writes a state while everything goes on; `poll` tells when it is there. Its file gets `room` blocks at least.
+    /// Writes a state while everything goes on; `poll` tells when it is there. Its file gets `room` blocks at least, and is written where it is:
+    /// for those that take turns. With 0 the old one stays until the new one is stored.
     pub fn save(&mut self, folder: &'static str, name: String, data: Arc<Vec<u8>>, room: usize, asked: Option<u8>) {
         // Only the newest counts, unless the older one has begun.
         self.saves.retain(|s| s.name != name || s.at > 0 || s.stream.is_some() || s.part.is_some());
         self.lost.take_if(|l| l.0 == name);
-        let room = room.max(data.len() / BLOCK);
-        self.saves.push_back(Save { folder, name, data, at: 0, stream: None, tries: 0, began: time::micros(), asked, part: None, room, step: Step::Write });
+        let (beside, room) = (room == 0, room.max(data.len() / BLOCK));
+        self.saves.push_back(Save { folder, name, data, at: 0, stream: None, tries: 0, began: time::micros(), asked, part: None, room, beside, step: Step::Write });
     }
 
     /// What became of the last state with this name.
@@ -626,7 +628,7 @@ impl Shelf {
     pub fn write_part(&mut self, folder: &'static str, name: &str, blocks: usize, first: usize, data: Vec<u8>) -> u32 {
         self.tickets.0 = self.tickets.0.wrapping_add(1).max(1);
         let part = Some(Part { first, ticket: self.tickets.0 });
-        self.saves.push_back(Save { folder, name: name.into(), data: Arc::new(data), at: 0, stream: None, tries: 0, began: time::micros(), asked: None, part, room: blocks, step: Step::Write });
+        self.saves.push_back(Save { folder, name: name.into(), data: Arc::new(data), at: 0, stream: None, tries: 0, began: time::micros(), asked: None, part, room: blocks, beside: false, step: Step::Write });
         self.tickets.0
     }
 
@@ -698,6 +700,8 @@ impl Shelf {
         }
         let end = time::micros() + 1_000_000;
         while !self.saves.is_empty() && time::micros() < end {
+            // No turn of the main loop ends here.
+            self.spent = 0;
             self.write();
         }
     }
@@ -760,9 +764,12 @@ impl Shelf {
     /// The next piece of the first state. `Some`: it is there, or never will be.
     fn write(&mut self) -> Option<(Option<u8>, Result<(), Error>)> {
         match self.home {
-            Home::Here(..) | Home::Gone(_) => return self.write_at_home(),
+            Home::Here(..) | Home::Gone(_) => return self.write_beside(),
             Home::Wanted(_) => return None,
             Home::Unknown | Home::Card | Home::Missed(..) => {}
+        }
+        if self.saves.front().is_some_and(|s| s.beside) {
+            return self.write_beside();
         }
         // What is being deleted may be the file of this state.
         let end = time::micros() + PIECE_US;
@@ -838,8 +845,9 @@ impl Shelf {
         // One at a time has the card.
         if !self.saves.is_empty() {
             let now = time::micros();
+            let before = self.spent;
             let written = self.write();
-            self.spent += time::micros() - now;
+            self.spent = before + time::micros() - now;
             let (asked, result) = written?;
             return Some((asked?, result));
         }
