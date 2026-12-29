@@ -1,6 +1,7 @@
 //! The SD card at EMMC2 (an SDHCI controller): single blocks, or many while something else goes on, copied by the CPU, 25 MHz.
+//! Whoever reads one block after the other gets the next ones from memory (`Ahead`).
 
-use crate::{PERIPHERALS, mailbox, time};
+use crate::{PERIPHERALS, global::Global, mailbox, time};
 use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering::Relaxed};
 use embedded_sdmmc::{Block, BlockCount, BlockDevice, BlockIdx};
@@ -39,6 +40,7 @@ const READ: u32 = R1 | 1 << 21 | 1 << 4;
 const WRITE: u32 = R1 | 1 << 21;
 /// Many blocks, counted by the controller, which also sends the command that ends them.
 const WRITE_MANY: u32 = WRITE | 1 << 5 | 1 << 2 | 1 << 1;
+const READ_MANY: u32 = READ | 1 << 5 | 1 << 2 | 1 << 1;
 const ABORT: u32 = R1_BUSY | 3 << 22;
 const DATA_LINE: u32 = 1 << 20;
 
@@ -102,6 +104,39 @@ static LOST: AtomicBool = AtomicBool::new(false);
 /// When it began: the lower half of the timer.
 static SINCE: AtomicU32 = AtomicU32::new(0);
 const STORE_US: u32 = 1_000_000;
+
+/// Blocks that are read at once: more would take too long for one turn of the main loop.
+const RUN: usize = 8;
+/// So many runs are kept: files with small clusters are read in turns with the table that says where they go on.
+const RUNS: usize = 4;
+
+/// What was read lately, and what follows it. Every command that writes, and every start of the card, empties it, so it is never old.
+struct Ahead {
+    runs: [Run; RUNS],
+    /// The run that makes room next.
+    next: usize,
+    /// The card has refused to give many at once: one by one until it is started again.
+    single: bool,
+}
+
+struct Run {
+    start: u32,
+    count: u32,
+    data: [[u8; 512]; RUN],
+}
+
+static AHEAD: Global<Ahead> = Global::new(Ahead { runs: [const { Run { start: 0, count: 0, data: [[0; 512]; RUN] } }; RUNS], next: 0, single: false });
+
+fn ahead() -> &'static mut Ahead {
+    // SAFETY: only core 0 uses the card, and nobody keeps the reference while calling something that asks for it again.
+    unsafe { AHEAD.get() }
+}
+
+impl Run {
+    fn has(&self, index: u32) -> bool {
+        index.wrapping_sub(self.start) < self.count
+    }
+}
 
 pub fn starts() -> u32 {
     STARTS.load(Relaxed)
@@ -221,6 +256,11 @@ fn command(index: u32, kind: u32, argument: u32) -> Result<u32, Error> {
         // Somebody else wants the card first.
         LOST.store(true, Relaxed);
     }
+    if matches!(index, 0 | 24 | 25) {
+        let ahead = ahead();
+        ahead.runs.iter_mut().for_each(|r| r.count = 0);
+        ahead.single &= index != 0;
+    }
     let data = kind & 1 << 21 != 0 || kind == R1_BUSY;
     wait(1_000_000, || read(PRESENT) & (COMMAND_BUSY | if data { DATA_BUSY } else { 0 }) == 0)?;
     write(INTERRUPT, !0);
@@ -303,15 +343,57 @@ impl Card {
 
     fn read_blocks(&self, blocks: &mut [Block], start: BlockIdx) -> Result<(), Error> {
         for (block, index) in blocks.iter_mut().zip(start.0..) {
-            write(BLOCK_SIZE_COUNT, 1 << 16 | 512);
-            command(17, READ, self.address(index))?;
-            event(17, CAN_READ, 500_000)?;
-            for word in block.contents.as_chunks_mut().0 {
-                *word = read(DATA).to_le_bytes();
-            }
-            event(17, TRANSFER_DONE, 500_000)?;
+            let ahead = ahead();
+            let at = match ahead.runs.iter().position(|r| r.has(index)) {
+                Some(at) => at,
+                None => {
+                    let follows = !ahead.single && ahead.runs.iter().any(|r| r.count > 0 && r.start + r.count == index);
+                    self.read_run(index, if follows { RUN } else { 1 })?
+                }
+            };
+            let run = &self::ahead().runs[at];
+            block.contents = run.data[(index - run.start) as usize];
         }
         Ok(())
+    }
+
+    /// Reads blocks that follow each other to the place of an older run.
+    fn read_run(&self, start: u32, count: usize) -> Result<usize, Error> {
+        let ahead = ahead();
+        // The run before this one has done its duty; else it is the oldest one's turn.
+        let at = ahead.runs.iter().position(|r| r.count > 0 && r.start + r.count == start).unwrap_or(ahead.next);
+        if at == ahead.next {
+            ahead.next = (at + 1) % RUNS;
+        }
+        ahead.runs[at].count = 0;
+        match self.read_into(start, &mut ahead.runs[at].data[..count]) {
+            Err(_) if count > 1 => {
+                // There may be no more blocks, or the card can't do it.
+                let _ = command(12, ABORT, 0);
+                let _ = reset_lines();
+                ahead.single = true;
+                self.read_into(start, &mut ahead.runs[at].data[..1])?;
+                (ahead.runs[at].start, ahead.runs[at].count) = (start, 1);
+            }
+            done => {
+                done?;
+                (ahead.runs[at].start, ahead.runs[at].count) = (start, count as u32);
+            }
+        }
+        Ok(at)
+    }
+
+    fn read_into(&self, start: u32, data: &mut [[u8; 512]]) -> Result<(), Error> {
+        let (index, kind) = if data.len() > 1 { (18, READ_MANY) } else { (17, READ) };
+        write(BLOCK_SIZE_COUNT, (data.len() as u32) << 16 | 512);
+        command(index, kind, self.address(start))?;
+        for block in data {
+            event(index, CAN_READ, 500_000)?;
+            for word in block.as_chunks_mut().0 {
+                *word = read(DATA).to_le_bytes();
+            }
+        }
+        event(index, TRANSFER_DONE, 500_000)
     }
 }
 
