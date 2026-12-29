@@ -352,3 +352,36 @@ fn deepest() {
     assert!(desk().run("g() { if true; then g | cat; fi; }; g").contains("too many"));
     assert!(desk().run("g() { for i in 1; do { ( g > x ); }; done; }; g").contains("too many"));
 }
+
+/// Those in docs/shell.md do what it says.
+#[test]
+fn scripts_of_the_docs() {
+    let docs = include_str!("../../../docs/shell.md");
+    let mut d = Desk::new(Fake::new(), "/", 80);
+    d.world.put("/programs", Kind::Folder, b"");
+    let scripts = docs.split("```sh\n# ").skip(1).map(|s| s.split("```").next().unwrap().split_once('\n').unwrap());
+    let mut names = Vec::new();
+    for (name, text) in scripts {
+        d.world.put(&format!("/programs/{name}"), Kind::File, text.as_bytes());
+        names.push(name);
+    }
+    assert_eq!(names, ["evening.sh", "backup.sh", "any.sh"]);
+    d.world.put("/saves", Kind::Folder, b"");
+    d.world.put("/saves/c64", Kind::Folder, b"");
+    d.world.put("/saves/c64/one.sta", Kind::File, b"1");
+    d.world.put("/saves/c64/two.sta", Kind::File, b"2");
+    assert!(d.run("backup").contains("2 files are in /home/backup/20"), "{}", d.last());
+    assert!(d.run("backup || echo no").contains("There is one of today already\nno"), "{}", d.last());
+    assert!(d.run("find /home/backup -name one.sta").ends_with("/saves/c64/one.sta (1)"), "{}", d.last());
+    assert!(d.run("any amiga").contains("not found"), "{}", d.last());
+    assert!(d.run("any").contains("Today it is "), "{}", d.last());
+    let title = d.last().split("Today it is ").nth(1).unwrap().lines().next().unwrap().to_string();
+    assert!(d.world.guest.as_ref().is_some_and(|g| g.title == title), "{title}");
+    let mut d2 = Desk::new(Fake::new(), "/", 80);
+    d2.world.nodes = d.world.nodes.clone();
+    d2.run("evening krakout");
+    assert_eq!(d2.world.guest.as_ref().unwrap().title, "Krakout");
+    d2.world.freeze();
+    d2.settle();
+    assert_eq!(d2.run("echo $volume"), "15");
+}
