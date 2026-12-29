@@ -166,11 +166,15 @@ impl<B: Bus> Cpu<B> {
     fn physical_load(&mut self, at: u32) -> u32 {
         match self.bus.map(at >> 12) {
             Map::Ram(to) | Map::Rom(to) => get::<2>(&self.mem, (to + (at & PAGE)) as usize).unwrap_or(!0),
-            Map::Bus => self.bus.read(&mut self.mem, at, 2, &mut self.count),
+            Map::Bus => {
+                self.touched = true;
+                self.bus.read(&mut self.mem, at, 2, &mut self.count)
+            }
         }
     }
 
     fn physical_store(&mut self, at: u32, value: u32) {
+        self.touched = true;
         if let Map::Ram(to) = self.bus.map(at >> 12) {
             let _ = put::<2>(&mut self.mem, (to + (at & PAGE)) as usize, value);
         }
@@ -205,14 +209,20 @@ impl<B: Bus> Cpu<B> {
                 }
                 .unwrap_or(!0))
             }
-            Map::Bus => Some(self.bus.read(&mut self.mem, at, size, &mut self.count) & !0 >> (32 - 8 * bytes)),
+            Map::Bus => {
+                self.touched = true;
+                Some(self.bus.read(&mut self.mem, at, size, &mut self.count) & !0 >> (32 - 8 * bytes))
+            }
         }
     }
 
     pub(crate) fn physical_byte(&mut self, at: u32) -> u32 {
         match self.bus.map(at >> 12) {
             Map::Ram(to) | Map::Rom(to) => self.mem.get((to + (at & PAGE)) as usize).copied().unwrap_or(0xFF) as u32,
-            Map::Bus => self.bus.read(&mut self.mem, at, 0, &mut self.count) & 0xFF,
+            Map::Bus => {
+                self.touched = true;
+                self.bus.read(&mut self.mem, at, 0, &mut self.count) & 0xFF
+            }
         }
     }
 
@@ -234,7 +244,9 @@ impl<B: Bus> Cpu<B> {
             return Some(());
         }
         let at = self.translate(linear, true, user != 0)?;
-        if let Map::Ram(to) = self.bus.map(at >> 12) {
+        if let Map::Ram(to) = self.bus.map(at >> 12)
+            && !self.watching
+        {
             self.remember(linear, to, if self.blocks.page_has_code(to >> 12) { PLAIN + user / 2 } else { user + WRITE });
         }
         self.physical_write(at, size, value);
@@ -243,18 +255,21 @@ impl<B: Bus> Cpu<B> {
 
     /// In `mem`, within a page, where there may be code. Only what is another value than before changes a program.
     fn write_plain(&mut self, at: u32, size: u8, value: u32) {
-        if self.blocks.is_code(at, 1 << size) {
-            let place = at as usize..at as usize + (1 << size);
-            if self.mem.get(place) != value.to_le_bytes().get(..1 << size) {
-                self.blocks.written(at, 1 << size);
-            }
+        if self.watching {
+            self.note(at, 1 << size);
         }
+        let place = at as usize..at as usize + (1 << size);
+        let changes = self.blocks.is_code(at, 1 << size) && self.mem.get(place) != value.to_le_bytes().get(..1 << size);
+        let to = at;
         let at = at as usize;
         let _ = match size {
             0 => put::<0>(&mut self.mem, at, value),
             1 => put::<1>(&mut self.mem, at, value),
             _ => put::<2>(&mut self.mem, at, value),
         };
+        if changes {
+            self.blocks.written(&self.mem, to, 1 << size);
+        }
     }
 
     /// Within a page.
@@ -264,13 +279,21 @@ impl<B: Bus> Cpu<B> {
                 self.write_plain(to + (at & PAGE), size, value);
             }
             Map::Rom(_) => {}
-            Map::Bus => self.bus.write(&mut self.mem, at, size, value, &mut self.count),
+            Map::Bus => {
+                self.touched = true;
+                self.bus.write(&mut self.mem, at, size, value, &mut self.count);
+            }
         }
     }
 
     /// Somebody else than the processor has written there (a disk's DMA): `at` in [`Cpu::mem`].
     pub fn changed(&mut self, at: u32, bytes: u32) {
-        self.blocks.written(at, bytes);
+        self.blocks.written(&self.mem, at, bytes);
+    }
+
+    /// Every write is seen from now on.
+    pub(crate) fn see_writes(&mut self) {
+        self.tlb[..PLAIN].as_chunks_mut::<WRITE>().0.iter_mut().skip(1).step_by(2).flatten().for_each(|e| *e = Entry::NONE);
     }
 
     /// Code was decoded in this page: every write to it has to be seen from now on.

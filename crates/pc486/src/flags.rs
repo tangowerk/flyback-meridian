@@ -19,7 +19,7 @@ const ALWAYS: u32 = 2;
 const KEPT: u32 = TF | IF | DF | IOPL | NT | RF | VM | AC;
 pub const ALL: u32 = CF | PF | AF | ZF | SF | OF | KEPT;
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub struct Flags {
     /// With the sign of its size in bit 31: zero, sign, parity.
     pub result: u32,

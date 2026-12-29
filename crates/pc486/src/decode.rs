@@ -61,7 +61,7 @@ fn end_run<B: Bus>(c: &mut crate::Cpu<B>, o: crate::blocks::Step<B>) -> crate::D
 }
 
 fn empty<B: Bus>(run: Run<B>) -> Op<B> {
-    Op { run: Cell::new(run), disp: 0, imm: 0, next: 0, len: 0, base: 8, index: 8, scale: 0, short: 0, reg: 0, rm: 0, seg: DS as u8, x: 0 }
+    Op { run: Cell::new(run), disp: Cell::new(0), imm: Cell::new(0), next: 0, len: 0, base: 8, index: 8, scale: 0, short: 0, reg: 0, rm: 0, seg: DS as u8, x: 0, ends: false }
 }
 
 /// The function for these numbers, which are known only now: $f::<B, ..., S, M>.
@@ -218,7 +218,7 @@ fn instruction<B: Bus>(code: &mut Reader, big: bool) -> Option<(Op<B>, bool)> {
             0x24 => mov_test::<B, false>,
             0x26 => mov_test::<B, true>,
             0x80..=0x8F => {
-                o.imm = if z == 2 { code.long()? } else { code.word()? as i16 as u32 };
+                o.imm = Cell::new(if z == 2 { code.long()? } else { code.word()? as i16 as u32 });
                 ends = true;
                 conditions!(jump, b & 15, z, 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15)
             }
@@ -234,11 +234,11 @@ fn instruction<B: Bus>(code: &mut Reader, big: bool) -> Option<(Op<B>, bool)> {
                 }
             }
             0xBA => {
-                o.imm = code.byte()?;
+                o.imm = Cell::new(code.byte()?);
                 match g { 4 => by_width_and_memory!(bit[0], z, m, [true]), 5 => by_width_and_memory!(bit[1], z, m, [true]), 6 => by_width_and_memory!(bit[2], z, m, [true]), 7 => by_width_and_memory!(bit[3], z, m, [true]), _ => undefined::<B> }
             }
             0xA4 | 0xAC => {
-                o.imm = code.byte()?;
+                o.imm = Cell::new(code.byte()?);
                 if b == 0xA4 { doubles!(true, z, m, false) } else { doubles!(false, z, m, false) }
             }
             0xA5 => doubles!(true, z, m, true),
@@ -270,7 +270,7 @@ fn instruction<B: Bus>(code: &mut Reader, big: bool) -> Option<(Op<B>, bool)> {
                 match b & 7 {
                     0 | 1 => alu_table!(alu_rm_reg, k, s, m, near, 0 1 2 3 4 5 6 7),
                     2 | 3 => alu_table!(alu_reg_rm, k, s, m, near, 0 1 2 3 4 5 6 7),
-                    _ => { o.imm = code.number(s)?; alu_table!(alu_rm_imm, k, s, false, false, 0 1 2 3 4 5 6 7) }
+                    _ => { o.imm = Cell::new(code.number(s)?); alu_table!(alu_rm_imm, k, s, false, false, 0 1 2 3 4 5 6 7) }
                 }
             }
             0x40..=0x47 => { o.rm = b & 7; by_size_and_memory!(inc[], z, false) }
@@ -281,17 +281,17 @@ fn instruction<B: Bus>(code: &mut Reader, big: bool) -> Option<(Op<B>, bool)> {
             0x61 => by_width!(popa[], z),
             0x62 if m => by_width!(bound[], z),
             0x63 => by_memory!(arpl[], m),
-            0x68 => { o.imm = code.number(z)?; by_width!(push_imm[], z) }
-            0x6A => { o.imm = code.signed_byte()?; by_width!(push_imm[], z) }
+            0x68 => { o.imm = Cell::new(code.number(z)?); by_width!(push_imm[], z) }
+            0x6A => { o.imm = Cell::new(code.signed_byte()?); by_width!(push_imm[], z) }
             0x69 | 0x6B => {
-                o.imm = if b == 0x6B { code.signed_byte()? } else if z == 2 { code.long()? } else { alu::signed::<1>(code.word()?) };
+                o.imm = Cell::new(if b == 0x6B { code.signed_byte()? } else if z == 2 { code.long()? } else { alu::signed::<1>(code.word()?) });
                 by_width_and_memory!(imul_reg[], z, m, [true])
             }
             0x6C | 0x6D => { o.x = rep; ends = true; by_size!(string[INS], s) }
             0x6E | 0x6F => { o.x = rep; ends = true; by_size!(string[OUTS], s) }
-            0x70..=0x7F => { o.imm = code.signed_byte()?; ends = true; conditions!(jump, b & 15, z, 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15) }
+            0x70..=0x7F => { o.imm = Cell::new(code.signed_byte()?); ends = true; conditions!(jump, b & 15, z, 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15) }
             0x80..=0x83 => {
-                o.imm = if b == 0x83 { let v = code.signed_byte()?; if z == 2 { v } else { v & 0xFFFF } } else { code.number(s)? };
+                o.imm = Cell::new(if b == 0x83 { let v = code.signed_byte()?; if z == 2 { v } else { v & 0xFFFF } } else { code.number(s)? });
                 alu_table!(alu_rm_imm, g, s, m, near, 0 1 2 3 4 5 6 7)
             }
             0x84 | 0x85 => by_size_and_memory!(test_reg[], s, m),
@@ -308,7 +308,7 @@ fn instruction<B: Bus>(code: &mut Reader, big: bool) -> Option<(Op<B>, bool)> {
             0x98 => by_width!(widen[], z),
             0x99 => by_width!(widen_twice[], z),
             0x9A | 0xEA => {
-                (o.imm, o.disp) = (code.number(z)?, code.word()?);
+                (o.imm, o.disp) = (Cell::new(code.number(z)?), Cell::new(code.word()?));
                 ends = true;
                 if b == 0x9A { by_width!(call_far[], z) } else { by_width!(jump_far[], z) }
             }
@@ -318,7 +318,7 @@ fn instruction<B: Bus>(code: &mut Reader, big: bool) -> Option<(Op<B>, bool)> {
             0x9E => sahf::<B>,
             0x9F => lahf::<B>,
             0xA0..=0xA3 => {
-                o.disp = if wide { code.long()? } else { code.word()? };
+                o.disp = Cell::new(if wide { code.long()? } else { code.word()? });
                 if b < 0xA2 { by_size_and_memory!(mov_reg_rm[], s, true) } else { by_size_and_memory!(mov_rm_reg[], s, true) }
             }
             0xA4..=0xA7 | 0xAA..=0xAF => {
@@ -331,31 +331,31 @@ fn instruction<B: Bus>(code: &mut Reader, big: bool) -> Option<(Op<B>, bool)> {
                     _ => by_size!(string[SCAS], s),
                 }
             }
-            0xA8 | 0xA9 => { o.imm = code.number(s)?; by_size_and_memory!(test_imm[], s, false) }
-            0xB0..=0xB7 => { (o.rm, o.imm) = (b & 7, code.byte()?); mov_imm::<B, 0, REG> }
-            0xB8..=0xBF => { (o.rm, o.imm) = (b & 7, code.number(z)?); by_size_and_memory!(mov_imm[], z, false) }
-            0xC0 | 0xC1 => { o.imm = code.byte()?; shifts!(g, s, m, false, 0 1 2 3 4 5 6 7) }
-            0xD0 | 0xD1 => { o.imm = 1; shifts!(g, s, m, false, 0 1 2 3 4 5 6 7) }
+            0xA8 | 0xA9 => { o.imm = Cell::new(code.number(s)?); by_size_and_memory!(test_imm[], s, false) }
+            0xB0..=0xB7 => { (o.rm, o.imm) = (b & 7, Cell::new(code.byte()?)); mov_imm::<B, 0, REG> }
+            0xB8..=0xBF => { (o.rm, o.imm) = (b & 7, Cell::new(code.number(z)?)); by_size_and_memory!(mov_imm[], z, false) }
+            0xC0 | 0xC1 => { o.imm = Cell::new(code.byte()?); shifts!(g, s, m, false, 0 1 2 3 4 5 6 7) }
+            0xD0 | 0xD1 => { o.imm = Cell::new(1); shifts!(g, s, m, false, 0 1 2 3 4 5 6 7) }
             0xD2 | 0xD3 => shifts!(g, s, m, true, 0 1 2 3 4 5 6 7),
-            0xC2 => { o.imm = code.word()?; ends = true; by_width!(ret[], z) }
+            0xC2 => { o.imm = Cell::new(code.word()?); ends = true; by_width!(ret[], z) }
             0xC3 => { ends = true; by_width!(ret[], z) }
             0xC4 | 0xC5 if m => { o.x = if b == 0xC4 { ES } else { DS } as u8; by_width!(load_pointer[], z) }
-            0xC6 | 0xC7 if g == 0 => { o.imm = code.number(s)?; by_size_and_place!(mov_imm[], s, m, near) }
-            0xC8 => { o.imm = code.word()? | code.byte()? << 16; by_width!(enter[], z) }
+            0xC6 | 0xC7 if g == 0 => { o.imm = Cell::new(code.number(s)?); by_size_and_place!(mov_imm[], s, m, near) }
+            0xC8 => { o.imm = Cell::new(code.word()? | code.byte()? << 16); by_width!(enter[], z) }
             0xC9 => by_width!(leave[], z),
-            0xCA => { o.imm = code.word()?; ends = true; by_width!(return_far[], z) }
+            0xCA => { o.imm = Cell::new(code.word()?); ends = true; by_width!(return_far[], z) }
             0xCB => { ends = true; by_width!(return_far[], z) }
-            0xCC => { (o.imm, ends) = (3, true); software_interrupt::<B, true> }
-            0xCD => { (o.imm, ends) = (code.byte()?, true); software_interrupt::<B, false> }
+            0xCC => { (o.imm, ends) = (Cell::new(3), true); software_interrupt::<B, true> }
+            0xCD => { (o.imm, ends) = (Cell::new(code.byte()?), true); software_interrupt::<B, false> }
             0xCE => { ends = true; into::<B> }
             0xCF => { ends = true; by_width!(interrupt_return[], z) }
-            0xD4 => { o.imm = code.byte()?; aam::<B> }
-            0xD5 => { o.imm = code.byte()?; aad::<B> }
+            0xD4 => { o.imm = Cell::new(code.byte()?); aam::<B> }
+            0xD5 => { o.imm = Cell::new(code.byte()?); aad::<B> }
             0xD6 => carry_to_al::<B>,
             0xD7 => xlat::<B>,
             0xD8..=0xDF => {
                 // The instruction itself, for whoever asks what the last one was; and its size.
-                (o.x, o.imm) = (b & 7 | if z == 2 { 0x80 } else { 0 }, code.bytes[at] as u32);
+                (o.x, o.imm) = (b & 7 | if z == 2 { 0x80 } else { 0 }, Cell::new(code.bytes[at] as u32));
                 match b & 7 {
                     _ if !m => fpu_register::<B>,
                     0 => fpu_memory::<B, 0>,
@@ -369,18 +369,18 @@ fn instruction<B: Bus>(code: &mut Reader, big: bool) -> Option<(Op<B>, bool)> {
                 }
             }
             0xE0..=0xE3 => {
-                (o.imm, ends) = (code.signed_byte()?, true);
+                (o.imm, ends) = (Cell::new(code.signed_byte()?), true);
                 match b & 3 { 0 => by_width!(@k count_down, z, 0), 1 => by_width!(@k count_down, z, 1), 2 => by_width!(@k count_down, z, 2), _ => by_width!(@k count_down, z, 3) }
             }
-            0xE4 | 0xE5 => { o.imm = code.byte()?; match s { 0 => input::<B, 0, true>, 1 => input::<B, 1, true>, _ => input::<B, 2, true> } }
+            0xE4 | 0xE5 => { o.imm = Cell::new(code.byte()?); match s { 0 => input::<B, 0, true>, 1 => input::<B, 1, true>, _ => input::<B, 2, true> } }
             0xEC | 0xED => match s { 0 => input::<B, 0, false>, 1 => input::<B, 1, false>, _ => input::<B, 2, false> },
-            0xE6 | 0xE7 => { (o.imm, ends) = (code.byte()?, true); match s { 0 => output::<B, 0, true>, 1 => output::<B, 1, true>, _ => output::<B, 2, true> } }
+            0xE6 | 0xE7 => { (o.imm, ends) = (Cell::new(code.byte()?), true); match s { 0 => output::<B, 0, true>, 1 => output::<B, 1, true>, _ => output::<B, 2, true> } }
             0xEE | 0xEF => { ends = true; match s { 0 => output::<B, 0, false>, 1 => output::<B, 1, false>, _ => output::<B, 2, false> } }
             0xE8 | 0xE9 => {
-                (o.imm, ends) = (if z == 2 { code.long()? } else { alu::signed::<1>(code.word()?) }, true);
+                (o.imm, ends) = (Cell::new(if z == 2 { code.long()? } else { alu::signed::<1>(code.word()?) }), true);
                 if b == 0xE8 { by_width!(call[], z) } else { by_width!(jump_to[], z) }
             }
-            0xEB => { (o.imm, ends) = (code.signed_byte()?, true); by_width!(jump_to[], z) }
+            0xEB => { (o.imm, ends) = (Cell::new(code.signed_byte()?), true); by_width!(jump_to[], z) }
             0xF1 => { ends = true; trap::<B> }
             0xF4 => { ends = true; halt::<B> }
             0xF5 => turn_carry::<B>,
@@ -391,7 +391,7 @@ fn instruction<B: Bus>(code: &mut Reader, big: bool) -> Option<(Op<B>, bool)> {
             0xFC => up::<B>,
             0xFD => down::<B>,
             0xF6 | 0xF7 => match g {
-                0 | 1 => { o.imm = code.number(s)?; by_size_and_place!(test_imm[], s, m, near) }
+                0 | 1 => { o.imm = Cell::new(code.number(s)?); by_size_and_place!(test_imm[], s, m, near) }
                 2 => by_size_and_memory!(not[], s, m),
                 3 => by_size_and_memory!(neg[], s, m),
                 4 => by_size_and_memory!(mul[], s, m),
@@ -439,7 +439,7 @@ fn address<B: Bus>(code: &mut Reader, o: &mut Op<B>, modes: u8, wide: bool) -> O
             }
         }
         if base == 5 && kind == 0 {
-            o.disp = code.long()?;
+            o.disp = Cell::new(code.long()?);
         } else {
             o.base = base;
             if base == 4 || base == 5 {
@@ -450,7 +450,7 @@ fn address<B: Bus>(code: &mut Reader, o: &mut Op<B>, modes: u8, wide: bool) -> O
         const NONE: u8 = 8;
         let (base, index, stack) = [(3, 6, false), (3, 7, false), (5, 6, true), (5, 7, true), (6, NONE, false), (7, NONE, false), (5, NONE, true), (3, NONE, false)][rm as usize];
         if kind == 0 && rm == 6 {
-            o.disp = code.word()?;
+            o.disp = Cell::new(code.word()?);
         } else {
             (o.base, o.index) = (base, index);
             if stack {
@@ -459,8 +459,8 @@ fn address<B: Bus>(code: &mut Reader, o: &mut Op<B>, modes: u8, wide: bool) -> O
         }
     }
     match kind {
-        1 => o.disp = code.signed_byte()?,
-        2 => o.disp = if wide { code.long()? } else { code.word()? },
+        1 => o.disp = Cell::new(code.signed_byte()?),
+        2 => o.disp = Cell::new(if wide { code.long()? } else { code.word()? }),
         _ => {}
     }
     Some(())

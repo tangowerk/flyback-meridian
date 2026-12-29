@@ -246,6 +246,11 @@ impl Bus for Board {
         (0..1u16 << size).fold(0, |v, i| v | (self.read_port(port.wrapping_add(i), *now) as u32) << (8 * i))
     }
 
+    fn is_steady(&self, port: u16) -> bool {
+        // Nobody has connected a joystick. Many games ask for one all the time.
+        port == 0x201
+    }
+
     fn output(&mut self, mem: &mut [u8], port: u16, size: u8, value: u32, now: &mut u64) -> bool {
         *now += self.wait(port);
         if port == 0x1F0 && size > 0 && self.has_disk {

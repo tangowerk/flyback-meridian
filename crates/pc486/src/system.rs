@@ -95,8 +95,9 @@ ops! {
         c.push::<S>(v)
     }
     fn input[S: u8, I: bool](c, o) {
-        let port = if I { o.imm } else { c.r[2] } as u16;
+        let port = if I { o.imm.get() } else { c.r[2] } as u16;
         c.may_port(port, S)?;
+        c.touched |= S > 0 || !c.bus.is_steady(port);
         let v = c.bus.input(port, S, &mut c.count);
         c.set_reg::<S>(0, v);
         Some(())
@@ -236,9 +237,10 @@ jumps! {
         c.leave(o)
     }
     fn output[S: u8, I: bool](c, o) {
-        let port = if I { o.imm } else { c.r[2] } as u16;
+        let port = if I { o.imm.get() } else { c.r[2] } as u16;
         c.may_port(port, S)?;
         let v = c.reg::<S>(0);
+        c.touched = true;
         c.away |= c.bus.output(&mut c.mem, port, S, v, &mut c.count);
         c.leave(o)
     }
@@ -260,11 +262,11 @@ jumps! {
         }
         c.leave(o)
     }
-    fn jump_far[S: u8](c, o) { c.far_from::<S>(o, o.disp as u16, o.imm, false) }
-    fn call_far[S: u8](c, o) { c.far_from::<S>(o, o.disp as u16, o.imm, true) }
+    fn jump_far[S: u8](c, o) { c.far_from::<S>(o, o.disp.get() as u16, o.imm.get(), false) }
+    fn call_far[S: u8](c, o) { c.far_from::<S>(o, o.disp.get() as u16, o.imm.get(), true) }
     fn jump_far_mem[S: u8](c, o) { let (selector, offset) = c.far_pointer::<S>(o)?; c.far_from::<S>(o, selector, offset, false) }
     fn call_far_mem[S: u8](c, o) { let (selector, offset) = c.far_pointer::<S>(o)?; c.far_from::<S>(o, selector, offset, true) }
-    fn return_far[S: u8](c, o) { c.far_return::<S>(o.imm)?; None }
+    fn return_far[S: u8](c, o) { c.far_return::<S>(o.imm.get())?; None }
     fn interrupt_return[S: u8](c, o) {
         c.back = o.next as u32;
         c.interrupt_return::<S>()?;
@@ -274,7 +276,7 @@ jumps! {
     /// INT n. INT 3 and INTO aren't asked for IOPL in virtual 8086 mode (K).
     fn software_interrupt[K: bool](c, o) {
         if !K && c.virtual_8086() && c.flags.iopl() != 3 { return c.gp(0); }
-        c.interrupt_by(o, o.imm as u8)
+        c.interrupt_by(o, o.imm.get() as u8)
     }
     fn into[](c, o) {
         if c.flags.over() { c.interrupt_by(o, 4) } else { c.eip = c.after(o); Some(()) }

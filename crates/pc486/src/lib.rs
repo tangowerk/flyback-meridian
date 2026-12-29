@@ -25,6 +25,7 @@ mod segments;
 mod strings;
 mod system;
 mod tasks;
+mod waiting;
 
 use alloc::{vec, vec::Vec};
 
@@ -44,6 +45,10 @@ pub trait Bus: Sized {
     fn read(&mut self, mem: &mut [u8], at: u32, size: u8, now: &mut u64) -> u32;
     fn write(&mut self, mem: &mut [u8], at: u32, size: u8, value: u32, now: &mut u64);
     fn input(&mut self, port: u16, size: u8, now: &mut u64) -> u32;
+    /// Reading this port does nothing, and gives the same until something is written or [`Cpu::run`] is over.
+    fn is_steady(&self, _port: u16) -> bool {
+        false
+    }
     /// True: the processor comes back from [`Cpu::run`], as somebody has to look at the devices now. `mem` is there for a graphics card that draws.
     fn output(&mut self, mem: &mut [u8], port: u16, size: u8, value: u32, now: &mut u64) -> bool;
     /// The number of the interrupt that is asked for by [`Cpu::intr`].
@@ -116,6 +121,10 @@ pub struct Cpu<B: Bus> {
     pub fpu_error: bool,
     pub(crate) blocks: Blocks<B>,
     tlb: [Entry; memory::ENTRIES],
+    /// Every write is noted, to find out whether a program only waits. Something else than memory was asked or changed.
+    watching: bool,
+    touched: bool,
+    patience: waiting::Patience,
     pub bus: B,
 }
 
@@ -165,6 +174,9 @@ impl<B: Bus> Cpu<B> {
             fpu: Default::default(),
             fpu_error: false,
             blocks: Blocks::new(pages),
+            watching: false,
+            touched: false,
+            patience: Default::default(),
             mem,
             bus,
         };
@@ -227,23 +239,32 @@ impl<B: Bus> Cpu<B> {
     /// Runs until `count` is at least `until`, or a port that was written to says so. Interrupts are looked for before every block.
     pub fn run(&mut self, until: u64) {
         (self.until, self.away) = (until, false);
-        while !self.shut_down && !self.away {
-            if self.intr && !self.shadow && self.flags.interrupts() {
-                self.halted = false;
-                let vector = self.bus.acknowledge();
-                self.intr = false;
-                self.interrupt(vector, None, false);
-                continue;
-            }
-            if self.count >= until {
-                return;
-            }
-            if self.halted {
-                self.count = until;
-                return;
-            }
-            self.go();
+        self.wait();
+        while self.turn::<false>() {}
+    }
+
+    /// Up to the next thing that has to be looked at, or with ONE only a block. False: `run` is over.
+    fn turn<const ONE: bool>(&mut self) -> bool {
+        if self.shut_down || self.away {
+            return false;
         }
+        if self.intr && !self.shadow && self.flags.interrupts() {
+            self.halted = false;
+            self.touched = true;
+            let vector = self.bus.acknowledge();
+            self.intr = false;
+            self.interrupt(vector, None, false);
+            return true;
+        }
+        if self.count >= self.until {
+            return false;
+        }
+        if self.halted {
+            self.count = self.until;
+            return false;
+        }
+        self.go::<ONE>();
+        true
     }
 
     /// All but the memory and the bus, between two calls of [`Cpu::run`]. What is only remembered to be quicker is forgotten here, in the one
@@ -251,7 +272,7 @@ impl<B: Bus> Cpu<B> {
     pub fn keep_state(&mut self, k: &mut Keeper) {
         let Self {
             seg, r, eip, flags, stack, user, cpl, mem: _, count, until, intr, shadow, halted, shut_down, away, fault, back, switched, quiet, cr0, cr2, cr3, dr, tr, gdt, idt, ldt, task,
-            task_is_wide, a20, fpu, fpu_error, blocks: _, tlb: _, bus: _,
+            task_is_wide, a20, fpu, fpu_error, blocks: _, tlb: _, watching: _, touched: _, patience: _, bus: _,
         } = self;
         k.refuse_if(fault.is_some());
         (seg, r, eip, flags, stack).keep_all(k);
@@ -270,7 +291,7 @@ impl<B: Bus> Cpu<B> {
     }
 
     /// From block to block, until something has to be looked at.
-    fn go(&mut self) {
+    fn go<const ONE: bool>(&mut self) {
         let single = self.shadow || self.flags.trap();
         self.shadow = false;
         let trap = self.flags.trap();
@@ -292,7 +313,7 @@ impl<B: Bus> Cpu<B> {
                 }
                 return;
             }
-            if self.count >= self.until || self.intr {
+            if ONE || self.count >= self.until || self.intr {
                 return;
             }
             let linear = self.seg[CS].base.wrapping_add(self.eip);

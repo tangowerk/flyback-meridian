@@ -1,0 +1,122 @@
+//! Programs wait a lot: for the clock, for a key, for the picture. If after some instructions everything is as it was, registers and memory, and
+//! nothing outside was asked, then the same happens again and again until something comes from outside: so these rounds needn't be run, only
+//! counted. It is exactly what would have happened, whenever somebody looks for it.
+
+use alloc::vec::Vec;
+
+use crate::flags::Flags;
+use crate::fpu::Fpu;
+use crate::segments::Segment;
+use crate::{Bus, Cpu};
+
+/// So many blocks are looked at, and where a round may begin.
+const MOST: u32 = 256;
+const BEGINS: [u32; 3] = [12, 48, 112];
+/// Places in memory that a round writes to.
+const NOTES: usize = 128;
+/// After that many failures in a row it is tried only at every so many calls.
+const SELDOM: u32 = 16;
+
+/// All that decides what a program does next, but for the memory.
+#[derive(PartialEq)]
+struct Moment {
+    eip: u32,
+    r: [u32; 16],
+    flags: Flags,
+    seg: [Segment; 8],
+    stack: u32,
+    user: usize,
+    cpl: u8,
+    lines: [bool; 6],
+    control: [u32; 4],
+    dr: [u32; 8],
+    tr: [u32; 8],
+    tables: [(u32, u32); 2],
+    system: [Segment; 2],
+    fpu: Fpu,
+}
+
+/// When to look again.
+#[derive(Clone, Default)]
+pub(crate) struct Patience {
+    left: u32,
+    failures: u32,
+    /// Places in `mem`, 4 bytes each, and what was there.
+    notes: Vec<(u32, u32)>,
+}
+
+impl<B: Bus> Cpu<B> {
+    fn moment(&self) -> Moment {
+        Moment {
+            eip: self.eip,
+            r: self.r,
+            flags: self.flags.clone(),
+            seg: self.seg,
+            stack: self.stack,
+            user: self.user,
+            cpl: self.cpl,
+            lines: [self.intr, self.shadow, self.halted, self.task_is_wide, self.fpu_error, self.quiet],
+            control: [self.cr0, self.cr2, self.cr3, self.a20],
+            dr: self.dr,
+            tr: self.tr,
+            tables: [self.gdt, self.idt],
+            system: [self.ldt, self.task],
+            fpu: self.fpu.clone(),
+        }
+    }
+
+    fn word(&self, at: u32) -> u32 {
+        self.mem.get(at as usize..at as usize + 4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+
+    /// Before something is written there.
+    pub(crate) fn note(&mut self, at: u32, bytes: u32) {
+        for at in [at & !3, (at + bytes - 1) & !3] {
+            if self.patience.notes.iter().any(|n| n.0 == at) {
+                continue;
+            }
+            if self.patience.notes.len() == NOTES {
+                self.touched = true;
+                return;
+            }
+            let was = self.word(at);
+            self.patience.notes.push((at, was));
+        }
+    }
+
+    /// Runs a little, and if the program only waits, `count` is close to `until` afterwards.
+    pub(crate) fn wait(&mut self) {
+        if self.patience.left > 0 {
+            self.patience.left -= 1;
+            return;
+        }
+        self.see_writes();
+        self.watching = true;
+        let found = self.is_waiting();
+        self.watching = false;
+        let p = &mut self.patience;
+        p.failures = if found { 0 } else { (2 * p.failures + 1).min(SELDOM) };
+        p.left = p.failures;
+    }
+
+    fn is_waiting(&mut self) -> bool {
+        let (mut begin, mut from) = (self.moment(), self.count);
+        self.patience.notes.clear();
+        self.touched = false;
+        for n in 0..MOST {
+            if !self.turn::<true>() {
+                return false;
+            }
+            if self.touched || BEGINS.contains(&n) {
+                (begin, from) = (self.moment(), self.count);
+                self.patience.notes.clear();
+                self.touched = false;
+            } else if self.eip == begin.eip && self.r == begin.r && self.count < self.until && self.moment() == begin && self.patience.notes.iter().all(|n| self.word(n.0) == n.1) {
+                let round = self.count - from;
+                self.count += (self.until - 1 - self.count) / round.max(1) * round;
+                return true;
+            }
+        }
+        false
+    }
+}

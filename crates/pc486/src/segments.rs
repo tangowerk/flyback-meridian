@@ -25,7 +25,7 @@ const ACCESSED: u16 = 1;
 const BIG: u16 = 0x4000;
 
 /// A segment register with what the processor remembers of its descriptor. With 32 bytes each is found quicker than with 20.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[repr(align(32))]
 pub struct Segment {
     pub selector: u16,

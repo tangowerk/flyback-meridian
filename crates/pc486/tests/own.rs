@@ -1,5 +1,6 @@
 //! What the other tests don't try: programs that change themselves, interrupts, single steps, pages that go away under a program.
 
+use luneo_beam_pc486::keep::Keeper;
 use luneo_beam_pc486::{Bus, Cpu, Map, PE, PG};
 
 #[derive(Default)]
@@ -140,4 +141,94 @@ fn pages_change_under_a_program() {
     run(&mut cpu);
     assert!(cpu.halted && cpu.cr0 & (PE | PG) == PE | PG, "stopped at {:x}", cpu.eip);
     assert_eq!((cpu.r[3] & 0xFF, cpu.r[0] & 0xFF), (0x66, 0x77));
+}
+
+/// Goes on in a machine that has just been switched on: nothing is decoded there, and no page is known.
+fn moved(cpu: &mut Cpu<Board>) -> Cpu<Board> {
+    let mut k = Keeper::writer(Vec::new());
+    cpu.keep_state(&mut k);
+    let mut new = Cpu::new(Board { out: cpu.bus.out.clone(), asked: cpu.bus.asked }, cpu.mem.clone());
+    let state = k.written();
+    new.keep_state(&mut Keeper::reader(&state));
+    new
+}
+
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, n: u64) -> usize {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((self.0 >> 33) % n) as usize
+    }
+}
+
+/// Programs that write into their own loops, copy, wait and are interrupted: the same whether the processor remembers everything or nothing.
+#[test]
+fn what_is_remembered_changes_nothing() {
+    let mut looked = 0;
+    for round in 0..400 {
+        let mut r = Random(round);
+        // A loop out of these; what they write to is in the loop itself, mostly numbers or the beginning of an instruction.
+        let mut code = vec![0xFC, 0xB9, 0x40, 0x00];
+        for _ in 0..12 + r.below(20) {
+            let place = 0x1004 + r.below(120) as u16;
+            let [low, high] = place.to_le_bytes();
+            let value = [0x90, 0xC3, 0x40, 0x8A, 0xB8, 0x05, 0xEB, 0x00, 0x43][r.below(9)];
+            code.extend(match r.below(12) {
+                // MOV [place],value; the same with AL; ADD AX,n; MOV BX,n; INC BYTE [place + 2].
+                0 | 1 => vec![0xC6, 0x06, low, high, value],
+                2 => vec![0xA2, low, high],
+                3 => vec![0x05, value, 0],
+                4 => vec![0xBB, value, 1],
+                5 => vec![0xFE, 0x06, low, high],
+                // MOV SI,..; MOV DI,..; PUSH CX; MOV CX,n; REP MOVSB; POP CX.
+                6 => vec![0xBE, value, 0x10, 0xBF, 0, 0x40, 0x51, 0xB9, 0, 3, 0xF3, 0xA4, 0x59],
+                // CALL place: often something with a RET.
+                7 => vec![0x50, 0xE8, value & 7, 0, 0x58],
+                8 => vec![0x74, value & 3],
+                // Waits for a number that never comes, some time.
+                9 => vec![0x51, 0xB9, 9, 0, 0xA1, 0, 0x50, 0x3B, 0x06, 2, 0x50, 0xE2, 0xF7, 0x59],
+                10 => vec![0xFB],
+                _ => vec![0x89, 0xC2, 0x01, 0xD0],
+            });
+        }
+        let back = -(code.len() as i32 + 3 - 4);
+        code.extend([0xE9, back as u8, (back >> 8) as u8]);
+        let mut one = machine(&code);
+        // Every exception and interrupt goes on at the loop's beginning.
+        (0..64).for_each(|n| one.mem[0x2000 + 16 * n..][..5].copy_from_slice(&[0xBC, 0, 0x10, 0xE9, (0x1004 - (0x2005 + 16 * n as i32)) as u8]));
+        (0..64).for_each(|n| one.mem[0x2005 + 16 * n] = ((0x1004 - (0x2006 + 16 * n as i32)) >> 8) as u8);
+        (0..64).for_each(|n| one.mem[0x2004 + 16 * n] = (0x1004 - (0x2006 + 16 * n as i32)) as u8);
+        let mut other = moved(&mut one);
+        for _ in 0..60 {
+            let until = one.count + 1 + r.below(700) as u64;
+            other = moved(&mut other);
+            one.intr = r.below(4) == 0;
+            other.intr = one.intr;
+            one.run(until);
+            other.run(until);
+            assert_eq!((one.count, one.eip, one.r, one.eflags(), one.halted), (other.count, other.eip, other.r, other.eflags(), other.halted), "{round}: {code:x?}");
+            assert!(one.mem == other.mem, "{round}");
+            if one.halted || one.shut_down {
+                break;
+            }
+            looked += 1;
+        }
+    }
+    assert!(looked > 10_000, "{looked}");
+}
+
+/// Waiting takes the time it takes, and ends when something has changed.
+#[test]
+fn waiting_is_only_counted() {
+    // L: INC WORD [5000h]; DEC WORD [5000h]; PUSH AX; POP AX; CMP BYTE [6000h],0; JE L; HLT.
+    let code = [0xFF, 0x06, 0, 0x50, 0xFF, 0x0E, 0, 0x50, 0x50, 0x58, 0x80, 0x3E, 0, 0x60, 0, 0x74, 0xEF, 0xF4];
+    let mut cpu = machine(&code);
+    cpu.run(1_000_000_000_000);
+    // Six instructions a round.
+    assert!(!cpu.halted && cpu.count >= 1_000_000_000_000 && cpu.count < 1_000_000_000_006 && cpu.count % 6 == 0, "{}", cpu.count);
+    cpu.mem[0x6000] = 1;
+    cpu.changed(0x6000, 1);
+    cpu.run(cpu.count + 100);
+    assert!(cpu.halted);
 }

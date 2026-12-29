@@ -19,7 +19,7 @@ const BUSY: u16 = 0x8000;
 /// Exceptions that come before the result: nothing is changed then.
 const BEFORE: u16 = 7;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Fpu {
     regs: [Float; 8],
     /// Which registers are in use.
@@ -662,7 +662,7 @@ impl<B: Bus> Cpu<B> {
         }
         if waits {
             self.fpu_waits()?;
-            self.fpu.opcode = (o.x as u16 & 7) << 8 | o.imm as u16;
+            self.fpu.opcode = (o.x as u16 & 7) << 8 | o.imm.get() as u16;
             self.fpu.code = (self.selector(1), self.after(o).wrapping_sub(o.len as u32));
         }
         Some(())
@@ -911,7 +911,7 @@ ops! {
         }
     }
     fn fpu_register[](c, o) {
-        let (op, n) = (o.x & 7, o.imm as u8 & 0x3F);
+        let (op, n) = (o.x & 7, o.imm.get() as u8 & 0x3F);
         // FNSTSW AX, FNCLEX, FNINIT and three of older ones that do nothing now.
         let quiet = op == 7 && n == 0x20 || op == 3 && matches!(n, 0x20..=0x24);
         c.may_calculate(o, !quiet)?;

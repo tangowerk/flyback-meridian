@@ -38,7 +38,10 @@ jumps! {
                 c.eip = c.after(o) - o.len as u32;
                 return Some(());
             }
-            let n = c.string_step::<O, S>(o, mask, left)?;
+            // Many at once stop where one after the other would: which of the two it is depends on what the tables remember.
+            let time = c.until.saturating_sub(c.count) + (done == 0) as u64;
+            let most = left.min(AT_ONCE - done).min(time.clamp(1, AT_ONCE as u64) as u32);
+            let n = c.string_step::<O, S>(o, mask, most)?;
             done += n;
             c.count += n as u64 - (done == n) as u64;
             left -= n;
@@ -62,7 +65,7 @@ impl<B: Bus> Cpu<B> {
         let size = 1u32 << S;
         let up = !self.flags.has(DF);
         if left > 1 && up && (O == MOVS || O == STOS) && mask == !0 >> (o.short & 31) {
-            let n = self.many::<O, S>(o, si, di, left.min(AT_ONCE), mask);
+            let n = self.many::<O, S>(o, si, di, left, mask);
             if n > 0 {
                 return Some(n);
             }
@@ -88,11 +91,13 @@ impl<B: Bus> Cpu<B> {
             }
             INS => {
                 self.may_store(ES as u8, di, size)?;
+                self.touched = true;
                 let v = self.bus.input(self.r[2] as u16, S, &mut self.count);
                 self.store::<S>(ES as u8, di, cut::<S>(v))?;
             }
             _ => {
                 let v = self.load::<S>(o.seg, si)?;
+                self.touched = true;
                 self.away |= self.bus.output(&mut self.mem, self.r[2] as u16, S, v, &mut self.count);
             }
         }
