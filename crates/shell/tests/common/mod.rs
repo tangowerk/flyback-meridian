@@ -44,6 +44,7 @@ pub struct Fake {
     others: u32,
     random: u64,
     pub receives: bool,
+    pub intros: usize,
     pub door: Door,
     pub net: Box<dyn Net>,
     /// Of whatever game runs.
@@ -104,6 +105,7 @@ impl Fake {
             loading: false,
             random: 7,
             receives: false,
+            intros: 0,
             net: Box::new(NoNet),
             door: Door { ready: true, address: Some("192.0.2.17".into()), host: Some("SHA256:device".into()), ..Door::default() },
             disks: None,
@@ -431,6 +433,10 @@ impl World for Fake {
         guest.frozen = false;
         self.on_screen = true;
         Ok(())
+    }
+
+    fn intro(&mut self) {
+        self.intros += 1;
     }
 
     fn receive(&mut self, on: bool) {

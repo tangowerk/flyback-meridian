@@ -309,6 +309,10 @@ impl Osd {
         core::mem::take(&mut self.for_shell)
     }
 
+    pub fn take_intro(&mut self) -> bool {
+        core::mem::take(&mut self.beam.intro)
+    }
+
     pub fn take_dial(&mut self) -> bool {
         core::mem::take(&mut self.dial)
     }
