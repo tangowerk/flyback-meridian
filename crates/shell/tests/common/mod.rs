@@ -44,7 +44,9 @@ pub struct Fake {
     pub door: Door,
     pub net: Box<dyn Net>,
     /// Of whatever game runs.
-    pub disks: Option<(usize, usize)>,
+    pub disks: Option<Disks>,
+    pub options: Vec<Choice>,
+    pub resets: u32,
     /// Path and end of the last writing.
     written: Option<(String, u64)>,
 }
@@ -91,6 +93,8 @@ impl Fake {
             net: Box::new(NoNet),
             door: Door { ready: true, address: Some("192.0.2.17".into()), host: Some("SHA256:device".into()), ..Door::default() },
             disks: None,
+            options: Vec::new(),
+            resets: 0,
             written: None,
         }
     }
@@ -364,12 +368,27 @@ impl World for Fake {
         Ok(())
     }
 
-    fn disks(&self) -> Option<(usize, usize)> {
-        self.guest.as_ref().and(self.disks)
+    fn disks(&self) -> Option<Disks> {
+        self.guest.as_ref().and(self.disks.clone())
     }
 
-    fn insert_disk(&mut self, disk: usize) -> Result<(), Fault> {
-        self.disks.as_mut().filter(|d| disk < d.1).ok_or(Fault::NotFound)?.0 = disk;
+    fn options(&self) -> Vec<Choice> {
+        self.options.clone()
+    }
+
+    fn set_option(&mut self, name: &str, value: usize) -> Result<(), Fault> {
+        self.options.iter_mut().find(|o| o.name == name).ok_or(Fault::NotFound)?.now = value;
+        Ok(())
+    }
+
+    fn reset(&mut self) -> Result<(), Fault> {
+        self.guest.as_ref().ok_or(Fault::NoGuest)?;
+        self.resets += 1;
+        Ok(())
+    }
+
+    fn insert_disk(&mut self, drive: usize, disk: Option<usize>) -> Result<(), Fault> {
+        *self.disks.as_mut().filter(|d| disk.is_none_or(|n| n < d.count)).and_then(|d| d.drives.get_mut(drive)).ok_or(Fault::NotFound)? = disk;
         Ok(())
     }
 

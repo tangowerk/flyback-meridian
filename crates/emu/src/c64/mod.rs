@@ -359,7 +359,7 @@ impl Machine for C64 {
     }
 
     fn disk(&self, drive: usize) -> Option<usize> {
-        if let Game::Disks(disks) = &self.game { Some(disks.inside).filter(|_| drive == 0) } else { None }
+        if let Game::Disks(disks) = &self.game { (drive == 0).then_some(disks.inside) } else { None }
     }
 
     fn insert(&mut self, drive: usize, disk: Option<usize>) -> bool {

@@ -8,7 +8,7 @@ use crate::{audio::Audio, card::{Shelf, User}, cores, date, display::Display, he
 use alloc::{boxed::Box, format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::cell::{Cell, RefCell, UnsafeCell};
 use core::task::Poll;
-use luneo_beam_emu::{self as emu, Emulator, Input, Inside, Progress, Roms, System, Video};
+use luneo_beam_emu::{self as emu, DRIVES, Drives, Emulator, Input, Inside, Progress, Roms, System, Told, Video, Wish};
 use luneo_beam_games::{GameId, Load, State, Stored};
 use luneo_beam_gpu::{Look, plain};
 use luneo_beam_home::{Answer, Fault};
@@ -29,8 +29,6 @@ const LARGEST: usize = 12 << 20;
 const MOST_OPEN: usize = 24;
 /// How much of a game a power cut may cost.
 const KEEP_US: u64 = 60_000_000;
-/// More than any system has.
-const DRIVES: usize = 4;
 
 /// The machine and all that core 1 needs for its work.
 struct Bench {
@@ -62,6 +60,8 @@ struct Bench {
     /// What the machine asked the card for, and what became of it.
     wish: Option<Wish>,
     told: Option<Told>,
+    /// For an answer: until then it asks for nothing else.
+    waits: bool,
 }
 
 #[derive(Default)]
@@ -69,9 +69,7 @@ struct Now {
     starting: bool,
     /// It says that it can't go on.
     failed: Option<String>,
-    /// In each drive.
-    drives: [Option<usize>; DRIVES],
-    drives_there: usize,
+    drives: Drives,
     has_disk: bool,
     /// The mode it wants.
     screen: Option<&'static str>,
@@ -151,6 +149,7 @@ impl Bench {
         match &self.order {
             Order::Load(start) => {
                 self.changed = start.changes.is_some();
+                self.now.drives.disks = start.disks.len();
                 match start.work() {
                     Ok((machine, resumed)) => (self.machine, self.resumed) = (Some(machine), resumed),
                     Err(e) => self.error = Some(e),
@@ -160,6 +159,8 @@ impl Bench {
             }
             Order::Restore(state) => {
                 self.error = self.machine.as_mut().and_then(|m| m.load_state(state).err());
+                // It was for the machine as it was before.
+                (self.wish, self.told, self.waits) = (None, None, false);
                 self.look();
                 return;
             }
@@ -177,6 +178,7 @@ impl Bench {
         let Some(machine) = &mut self.machine else { return };
         if let Some(told) = &self.told {
             machine.told(told);
+            (self.told, self.waits) = (None, false);
         }
         loop {
             let fast = *machine.progress() == Progress::Starting;
@@ -188,7 +190,10 @@ impl Bench {
             }
         }
         self.video = Some(draw(machine, &mut self.picture));
-        self.wish = machine.wants().map(|wish| heap::for_kernel(|| wish.clone()));
+        if !self.waits {
+            self.wish = machine.wants().map(|wish| heap::for_kernel(|| wish.clone()));
+            self.waits = self.wish.is_some();
+        }
         self.look();
         self.took = time::micros() - start;
     }
@@ -201,8 +206,8 @@ impl Bench {
             Progress::Failed(why) => Some(heap::for_kernel(|| why.clone())),
             _ => None,
         };
-        self.now.drives = core::array::from_fn(|i| machine.disk(i));
-        (self.now.drives_there, self.now.has_disk) = (machine.drives().min(DRIVES), machine.has_disk());
+        self.now.drives = Drives { disks: self.now.drives.disks, count: machine.drives().min(DRIVES), inside: core::array::from_fn(|i| machine.disk(i)) };
+        self.now.has_disk = machine.has_disk();
         (self.now.screen, self.now.over) = (machine.screen(), *progress == Progress::Over);
     }
 }
@@ -281,6 +286,7 @@ struct Files {
     disks: Vec<Vec<u8>>,
     first: usize,
     roms: Roms,
+    sum: Option<u64>,
 }
 
 /// What is to be started.
@@ -289,6 +295,8 @@ enum Choice {
     /// In the list, as long as it isn't read again.
     Listed(GameId),
     File(String),
+    /// It has no file.
+    App(System),
     /// One that is open already.
     Open(u32),
 }
@@ -305,8 +313,9 @@ struct Parked {
     memory: Memory,
     mode: Option<Mode>,
     stored: Stored,
-    disks: usize,
-    disk: Option<usize>,
+    drives: Drives,
+    screen: Option<&'static str>,
+    asking: Option<Asking>,
     frame: u32,
     swapped: bool,
     period: u64,
@@ -474,17 +483,32 @@ pub struct Play {
     /// What became of the last start.
     result: Option<Result<(), String>>,
     last: Lasts,
-    /// How many disks the game has, the one in the drive, and the one to be put in as soon as core 1 has done its picture.
-    disks: usize,
-    disk: Option<usize>,
-    insert: Option<usize>,
+    drives: Drives,
+    /// Drive and disk, as soon as core 1 has done its picture.
+    insert: Option<(usize, Option<usize>)>,
+    /// The mode that the machine wants.
+    screen: Option<&'static str>,
+    /// What the game wants of the card.
+    asking: Option<Asking>,
+    /// Settings of games on their way to the card: file and text.
+    notes: Vec<(String, String)>,
     /// Why the last one crashed, for the shell.
     crash: Option<String>,
+}
+
+/// A wish on its way through the card.
+struct Asking {
+    wish: Wish,
+    /// What was read of it.
+    data: Vec<u8>,
+    /// Bytes of it that are written.
+    done: usize,
 }
 
 /// What is known and wanted of the states of the game.
 #[derive(Default)]
 struct Memory {
+    options: Vec<usize>,
     /// Sum of the game's file.
     game: u64,
     folder: &'static str,
@@ -531,7 +555,7 @@ impl Memory {
     fn read(&mut self, system: System, data: &[u8], shelf: &mut Shelf) -> Option<Vec<u8>> {
         let (folder, room) = (system.name(), (system.about().state_kb << 10) / BLOCK);
         let (game, before) = (emu::sum(data), core::mem::take(self));
-        *self = Self { game, folder, ..Self::default() };
+        *self = Self { game, folder, options: before.options, ..Self::default() };
         if before.game == game {
             (self.undo, self.states[0]) = (before.undo, before.states[0].clone());
             // It hadn't even begun when somebody reset it.
@@ -601,7 +625,7 @@ impl Play {
         Self {
             stage: Stage::Idle, id: 0, ids: 0, parked: Vec::new(), parks: false, quick: false, broken: None, room: 0, wanted: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Vec::new(), size: (0, 0), fresh: false, drawing: Drawing::None,
             pace: Pace { machine: 1, display: 1, locked: false, behind: 0, due: false, vsyncs: 0 }, before: None, hands: Hands::default(), failed: false, began: 0, stats: Stats::default(), memory: Memory::default(),
-            mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), disks: 0, disk: None, insert: None, crash: None,
+            mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), crash: None,
         }
     }
 
@@ -612,7 +636,8 @@ impl Play {
 
     /// The same for any file. It goes on where somebody stopped, or `from` one of its states. `result` tells what became of it.
     pub fn start_file(&mut self, path: &str, from: Option<Slot>) {
-        self.choose(Choice::File(path.to_string()), from);
+        let app = emu::app_of(path).and_then(System::alone);
+        self.choose(app.map_or_else(|| Choice::File(path.to_string()), Choice::App), from);
     }
 
     fn choose(&mut self, choice: Choice, from: Option<Slot>) {
@@ -750,7 +775,7 @@ impl Play {
         println!("{} stays open, {} KB; {} others", self.title, heap::guest_used(self.room) >> 10, self.parked.len());
         self.parked.push(Parked {
             id: self.id, choice: self.game.take(), title: core::mem::take(&mut self.title), system: self.system, bench: Some(bench), shown, memory: core::mem::take(&mut self.memory), mode: self.mode, stored: self.stored,
-            disks: self.disks, disk: self.disk, frame: self.frame, swapped: self.hands.swapped, period: self.pace.machine, last, altered,
+            drives: self.drives, screen: self.screen, asking: self.asking.take(), frame: self.frame, swapped: self.hands.swapped, period: self.pace.machine, last, altered,
         });
         if self.parked.len() > MOST_OPEN {
             self.parked.remove(0);
@@ -763,7 +788,7 @@ impl Play {
         self.room = p.bench.as_ref().map_or(0, |b| b.room);
         (self.id, self.game, self.title, self.system, self.bench) = (p.id, p.choice, p.title, p.system, p.bench);
         (self.memory, self.mode, self.stored) = (p.memory, p.mode, p.stored);
-        (self.disks, self.disk, self.insert) = (p.disks, p.disk, None);
+        (self.drives, self.screen, self.asking, self.insert) = (p.drives, p.screen, p.asking, None);
         self.hands.swapped = p.swapped;
         // Others count by it whether there is a new picture.
         self.frame = self.frame.max(p.frame) + 1;
@@ -784,6 +809,7 @@ impl Play {
         match (&self.game, p.last) {
             (_, Some(last)) => self.note_last(last.path),
             (Some(Choice::File(path)), _) => self.note_last(path.clone()),
+            (Some(Choice::App(system)), _) => self.note_last(format!("/apps/{}", system.folder())),
             _ => self.last.finder = Some(Finder { folders: vec![format!("/games/{}", self.system.folder())], stored: self.stored }),
         }
         println!("{} goes on, {} us after the key", self.title, time::micros() - self.began);
@@ -994,33 +1020,126 @@ impl Play {
         Event::Crashed(why)
     }
 
-    /// The disk in the drive, from 0, and how many the running game has; `None` if there is nothing to change.
-    pub fn disks(&self) -> Option<(usize, usize)> {
-        Some((self.insert.or(self.disk)?, self.disks)).filter(|_| self.runs() && self.disks > 1)
+    /// The drives of the running game; `None` if there is nothing to change.
+    pub fn drives(&self) -> Option<Drives> {
+        let mut drives = self.drives;
+        if let Some((drive, disk)) = self.insert {
+            // It is taken out of any other one.
+            drives.inside.iter_mut().filter(|d| disk.is_some() && **d == disk).for_each(|d| *d = None);
+            drives.inside[drive] = disk;
+        }
+        Some(drives).filter(|d| self.runs() && d.count > 0 && (d.disks > 1 || d.count > 1))
     }
 
-    /// Another disk, also into a frozen game. False: there is none.
-    pub fn insert(&mut self, disk: usize) -> bool {
-        let there = self.disks().is_some_and(|(_, count)| disk < count);
+    /// Another disk, or none, also into a frozen game. False: there is no such one.
+    pub fn insert(&mut self, drive: usize, disk: Option<usize>) -> bool {
+        let there = self.drives().is_some_and(|d| drive < d.count && disk.is_none_or(|n| n < d.disks) && (disk.is_some() || d.count > 1));
         if there {
-            self.insert = Some(disk);
+            self.insert = Some((drive, disk));
         }
         there
+    }
+
+    /// What can be set for the running game, and which value holds from the next start on.
+    pub fn options(&self) -> impl Iterator<Item = (&'static emu::Choice, usize)> {
+        let all = if self.runs() { self.system.options() } else { &[] };
+        all.iter().zip(&self.memory.options).map(|(c, now)| (c, *now))
+    }
+
+    /// False: there is no such one.
+    pub fn set_option(&mut self, i: usize, value: usize) -> bool {
+        let there = self.options().nth(i).is_some_and(|(c, _)| value < c.values.len());
+        if there {
+            self.memory.options[i] = value;
+            let mut text = String::new();
+            // Also those that are as usual: that may change some day.
+            self.options().for_each(|(c, now)| text += &format!("{} {}\n", c.name, c.values[now]));
+            let path = options_file(self.system, self.memory.game);
+            self.notes.retain(|(p, _)| *p != path);
+            self.notes.push((path, text));
+        }
+        there
+    }
+
+    /// Writes settings of games to the card.
+    fn write_notes(&mut self, shelf: &mut Shelf) {
+        let Some((path, text)) = self.notes.first() else { return };
+        let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+        match shelf.tree(User::Guest, |t| t.write(path, 0, text.as_bytes())) {
+            Poll::Pending => return,
+            // It is there since the first state, unless somebody has removed it meanwhile.
+            Poll::Ready(Err(why)) => println!("settings of a game not written to {folder}: {why}"),
+            Poll::Ready(Ok(())) => shelf.settle_later(),
+        }
+        self.notes.remove(0);
+    }
+
+    /// `None`: not known yet.
+    fn read_options(&self, system: System, game: u64, shelf: &mut Shelf) -> Option<Vec<usize>> {
+        let mut all: Vec<usize> = system.standard().collect();
+        if all.is_empty() {
+            return Some(all);
+        }
+        let path = options_file(system, game);
+        let mut data = [0; 512];
+        let text = match self.notes.iter().find(|(p, _)| *p == path) {
+            Some((_, text)) => text.as_bytes(),
+            None => {
+                let Poll::Ready(read) = shelf.tree(User::Guest, |t| t.read(&path, 0, &mut data)) else { return None };
+                &data[..read.unwrap_or(0)]
+            }
+        };
+        for (name, value) in core::str::from_utf8(text).unwrap_or("").lines().filter_map(|l| l.split_once(' ')) {
+            if let Some(i) = system.options().iter().position(|o| o.name == name)
+                && let Some(value) = system.options()[i].values.iter().position(|v| *v == value)
+            {
+                all[i] = value;
+            }
+        }
+        Some(all)
+    }
+
+    /// The card for the game itself, a piece in every turn.
+    fn serve(&mut self, shelf: &mut Shelf) {
+        // The card is asked while core 1 computes, and the answer goes in between two pictures.
+        if let Some(bench) = &mut self.bench
+            && self.asking.is_none()
+            && bench.told.is_none()
+            && let Some(wish) = bench.wish.take()
+        {
+            self.asking = Some(Asking { wish, data: Vec::new(), done: 0 });
+        }
+        let Some(asking) = &mut self.asking else { return };
+        let answer = match &self.game {
+            Some(Choice::File(path)) => asking.poll(path.rsplit_once('/').map_or("", |(folder, _)| folder), self.system, shelf),
+            // Its place on the card is being looked for.
+            Some(Choice::Listed(_)) if self.last.finder.is_some() => return,
+            _ => Poll::Ready(Told::Failed("it has no folder".to_string())),
+        };
+        if let (Poll::Ready(told), Some(bench)) = (answer, &mut self.bench) {
+            (bench.told, self.asking) = (Some(told), None);
+        }
     }
 
     fn change_disk(&mut self) {
         if self.bench.as_ref().is_none_or(|b| b.machine.is_none()) {
             return;
         }
-        if let Some(disk) = self.insert.take() {
+        if let Some((drive, disk)) = self.insert.take() {
             let begin = time::micros();
-            let Some((done, now)) = self.ask(false, |machine| (machine.insert(disk), machine.disk())) else { return };
+            let Some((done, now)) = self.ask(false, |machine| (machine.insert(drive, disk), core::array::from_fn(|i| machine.disk(i)))) else { return };
             if let Some(bench) = &mut self.bench {
-                bench.now.disk = now;
+                bench.now.drives.inside = now;
             }
-            println!("disk {} of {} {} after {} us", disk + 1, self.disks, if done { "is in the drive" } else { "doesn't go in" }, time::micros() - begin);
+            let us = time::micros() - begin;
+            match disk {
+                Some(disk) => println!("disk {} of {} {} {} after {us} us", disk + 1, self.drives.disks, if done { "is in drive" } else { "doesn't go into drive" }, drive + 1),
+                None => println!("drive {} is empty after {us} us", drive + 1),
+            }
         }
-        self.disk = self.bench.as_ref().and_then(|b| b.now.disk);
+        if let Some(bench) = &self.bench {
+            self.drives = bench.now.drives;
+        }
     }
 
     /// The game that was played last. It may be read from the card first: ask again.
@@ -1138,6 +1257,7 @@ impl Play {
                         self.keep_parked(at, shelf);
                     }
                     self.remember_last(shelf);
+                    self.write_notes(shelf);
                     return None;
                 }
                 // The ROMs are known when the whole list is.
@@ -1157,9 +1277,14 @@ impl Play {
             Stage::Files(files) => match files.poll(shelf) {
                 Ok(false) => None,
                 Ok(true) => {
+                    let (system, sum) = (files.system, *files.sum.get_or_insert_with(|| emu::sum(files.disks.get(files.first).map_or(&[], |d| d))));
+                    let Some(options) = self.read_options(system, sum, shelf) else { return None };
+                    let Stage::Files(files) = &mut self.stage else { return None };
+                    self.memory.options = options.clone();
                     let Files { system, name, disks, first, roms, .. } = core::mem::replace(&mut **files, Files::nothing());
-                    let data = &disks[first];
-                    (self.disks, self.disk, self.insert) = (disks.len(), None, None);
+                    // One without a file is known by its name.
+                    let data = disks.get(first).map_or(system.folder().as_bytes(), |d| &d[..]);
+                    (self.drives, self.screen, self.insert, self.asking) = (Drives::default(), None, None, None);
                     // The card is read in one piece, longer than the sound can wait.
                     audio.silence();
                     let folder = system.name();
@@ -1179,13 +1304,13 @@ impl Play {
                     };
                     let ms = (time::micros() - self.began) / 1000;
                     #[cfg(feature = "test-keys")]
-                    println!("{} bytes from the card, sum {:08x}, after {ms} ms", data.len(), sum(data));
+                    println!("{} bytes from the card, sum {:08x}, after {ms} ms", data.len(), self::sum(data));
                     #[cfg(not(feature = "test-keys"))]
                     println!("{} bytes from the card after {ms} ms", data.len());
                     self.room = self.find_room(shelf);
                     give(Box::new(Bench {
-                        room: self.room, order: Order::Load(Box::new(Start { system, name, disks, first, roms, state, changes })), machine: None, now: Now::default(), input: Input::default(), rate: SAMPLE_RATE, error: None, sound: Vec::new(),
-                        picture: Vec::new(), video: None, count: 0, took: 0, kept: None, resumed: false, changed: false,
+                        room: self.room, order: Order::Load(Box::new(Start { system, name, disks, first, options, roms, state, changes })), machine: None, now: Now::default(), input: Input::default(), rate: SAMPLE_RATE, error: None, sound: Vec::new(),
+                        picture: Vec::new(), video: None, count: 0, took: 0, kept: None, resumed: false, changed: false, wish: None, told: None, waits: false,
                     }));
                     self.stage = Stage::Building;
                     None
@@ -1202,16 +1327,14 @@ impl Play {
                 let video = bench.machine.as_ref()?.video();
                 self.memory.disk = bench.now.has_disk;
                 self.follow(video);
-                let mode = match tv {
-                    true => made_for(video.width, video.height, self.pace.machine),
-                    false => [Mode::Hdmi720p50, Mode::Hdmi720p60].into_iter().min_by_key(|m| m.period_ns().abs_diff(self.pace.machine)),
-                };
-                self.mode = mode;
+                self.screen = self.bench.as_ref().and_then(|b| b.now.screen);
+                self.mode = self.mode_for(video, tv);
                 self.take_tv(keys, display, picture, audio);
                 (self.fresh, self.failed, self.stats) = (false, false, Stats::default());
                 (self.frozen, self.result) = (false, Some(Ok(())));
                 match &self.game {
                     Some(Choice::File(path)) => self.note_last(path.clone()),
+                    Some(Choice::App(system)) => self.note_last(format!("/apps/{}", system.folder())),
                     _ => self.last.finder = Some(Finder { folders: vec![format!("/games/{}", self.system.folder())], stored: self.stored }),
                 }
                 self.stage = Stage::Running;
@@ -1223,6 +1346,28 @@ impl Play {
             }
             Stage::Running => {
                 let event = self.answers(audio, shelf);
+                self.serve(shelf);
+                if self.bench.as_ref().is_some_and(|b| b.now.over) {
+                    self.end();
+                    return event;
+                }
+                // Another mode, by its own wish.
+                if let Some(bench) = &self.bench
+                    && bench.now.screen != self.screen
+                    && let Some(video) = bench.video
+                    && !self.frozen && self.before.is_some() && !matches!(self.drawing, Drawing::Chip(..))
+                {
+                    self.screen = bench.now.screen;
+                    self.mode = self.mode_for(video, tv);
+                    if let Some(mode) = self.mode.filter(|m| *m != display.mode()) {
+                        println!("{} wants {mode}", self.title);
+                        self.drawing = Drawing::None;
+                        if !picture.hold(mode, display, audio) {
+                            println!("no {mode} for the game");
+                        }
+                        (self.pace.vsyncs, self.pace.due, self.pace.display, self.fresh) = (display.count(), true, 0, true);
+                    }
+                }
                 if self.frozen && event.is_none() && self.before.is_some() && !matches!(self.drawing, Drawing::Chip(..)) {
                     self.drawing = Drawing::None;
                     return self.leave(display, picture, audio);
@@ -1259,6 +1404,7 @@ impl Play {
                     self.draw(paused, look, gpu, display, picture);
                 }
                 self.remember_last(shelf);
+                self.write_notes(shelf);
                 event
             }
             Stage::Ending => {
@@ -1286,6 +1432,14 @@ impl Play {
                 // The next one takes over the TV set.
                 if self.wanted.is_some() { None } else { self.leave(display, picture, audio) }
             }
+        }
+    }
+
+    /// The best mode for its pictures, or that of its choice.
+    fn mode_for(&self, video: Video, tv: bool) -> Option<Mode> {
+        match tv {
+            true => self.screen.and_then(Mode::from_name).filter(|m| m.is_scart()).or_else(|| made_for(video.width, video.height, self.pace.machine)),
+            false => [Mode::Hdmi720p50, Mode::Hdmi720p60].into_iter().min_by_key(|m| m.period_ns().abs_diff(self.pace.machine)),
         }
     }
 
@@ -1330,6 +1484,7 @@ impl Play {
             }
             None => m.restore.take().map_or(Order::Picture, |(n, state)| {
                 m.loading = Some(n);
+                self.asking = None;
                 Order::Restore(state)
             }),
         };
@@ -1407,6 +1562,8 @@ impl Play {
         let found = match wanted {
             Choice::Open(_) => return Found::Nothing,
             Choice::Listed(id) => self.listed(*id, shelf),
+            // A place that no file has: the number of the system.
+            Choice::App(system) => Ok((system.about().title.to_string(), *system, String::new(), Stored::new(u32::MAX - *system as u32, 0))),
             Choice::File(path) => match shelf.tree(User::Play, |t| t.find(path)) {
                 Poll::Pending => return Found::Nothing,
                 Poll::Ready(found) => found.map_err(|why| format!("{path}: {why}")).and_then(|found| self.stored_file(path, found, shelf)),
@@ -1463,6 +1620,9 @@ impl Play {
         if !cores::works() {
             return Err("the second core doesn't work".to_string());
         }
+        if name.is_empty() {
+            return Ok(Box::new(Files { system, stored, ..Files::nothing() }));
+        }
         let mut loads = Vec::new();
         for rom in system.roms().iter().filter(|r| r.needed_by(&name)) {
             let found = library.roms().find(|f| f.system == system && f.stored.size as usize == rom.size && rom.is_file(f.name));
@@ -1478,7 +1638,7 @@ impl Play {
         if set.iter().map(|d| d.size as usize).sum::<usize>() > LARGEST {
             return Err("the file is too large".to_string());
         }
-        Ok(Box::new(Files { system, name, stored, loads, data: Vec::new(), disks: Vec::new(), first, roms: Roms::default() }))
+        Ok(Box::new(Files { system, name, stored, loads, data: Vec::new(), disks: Vec::new(), first, ..Files::nothing() }))
     }
 
     /// What core 1 has done.
@@ -1595,6 +1755,55 @@ impl Last {
     }
 }
 
+/// Beside the states of the game.
+fn options_file(system: System, game: u64) -> String {
+    format!("/saves/{}/{:08X}.CFG", system.name(), game as u32 ^ (game >> 32) as u32)
+}
+
+impl Asking {
+    fn poll(&mut self, folder: &str, system: System, shelf: &mut Shelf) -> Poll<Told> {
+        // Only names, no ways to other folders, and nothing that isn't its business.
+        let path = |file: &str| (!file.contains('/') && system.can_load(file)).then(|| format!("{folder}/{file}"));
+        let bad = || Poll::Ready(Told::Failed("no such file".to_string()));
+        let failed = |why: Fault| Poll::Ready(Told::Failed(why.to_string()));
+        match &self.wish {
+            Wish::Names => match core::task::ready!(shelf.tree(User::Guest, |t| t.list(if folder.is_empty() { "/" } else { folder }))) {
+                Ok(list) => {
+                    let ours = list.into_iter().filter(|f| f.entry.kind == luneo_beam_home::Kind::File && system.can_load(&f.entry.name));
+                    Poll::Ready(Told::Names(ours.map(|f| (f.entry.name, f.entry.size)).collect()))
+                }
+                Err(why) => failed(why),
+            },
+            Wish::Read { file, from, len } => {
+                let (Some(path), len) = (path(file), (*len).min(emu::MOST)) else { return bad() };
+                let mut piece = [0; PIECE];
+                let n = PIECE.min(len - self.data.len());
+                let got = match n {
+                    0 => 0,
+                    _ => match core::task::ready!(shelf.tree(User::Guest, |t| t.read(&path, from + self.data.len() as u64, &mut piece[..n]))) {
+                        Ok(got) => got,
+                        Err(why) => return failed(why),
+                    },
+                };
+                self.data.extend_from_slice(&piece[..got]);
+                if got == 0 || self.data.len() == len { Poll::Ready(Told::Read(core::mem::take(&mut self.data))) } else { Poll::Pending }
+            }
+            Wish::Write { file, from, data } => {
+                let Some(path) = path(file) else { return bad() };
+                let piece = &data[self.done..data.len().min(self.done + PIECE)];
+                if let Err(why) = core::task::ready!(shelf.tree(User::Guest, |t| t.patch(&path, from + self.done as u64, piece))) {
+                    return failed(why);
+                }
+                self.done += piece.len();
+                if self.done == data.len() { Poll::Ready(Told::Written) } else { Poll::Pending }
+            }
+        }
+    }
+}
+
+/// Of the card in one request for a game.
+const PIECE: usize = 16 << 10;
+
 /// Adler-32, to see that a file arrives as it is.
 #[cfg(feature = "test-keys")]
 fn sum(data: &[u8]) -> u32 {
@@ -1667,7 +1876,7 @@ impl Pace {
 
 impl Files {
     fn nothing() -> Self {
-        Self { system: System::ALL[0], name: String::new(), stored: Stored::default(), loads: Vec::new(), data: Vec::new(), disks: Vec::new(), first: 0, roms: Roms::default() }
+        Self { system: System::ALL[0], name: String::new(), stored: Stored::default(), loads: Vec::new(), data: Vec::new(), disks: Vec::new(), first: 0, roms: Roms::default(), sum: None }
     }
 
     /// True: all are there.

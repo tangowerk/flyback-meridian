@@ -3,7 +3,7 @@
 use crate::games::List;
 use crate::view::{ACCENT, DIM, LETTER, LIGHT, LINE, MARKED, PANEL, Text, View, WHITE};
 use crate::{Button, Image, Settings, States, Tone, states};
-use luneo_beam_games::{GameId, Library, State};
+use luneo_beam_games::{Choice, Drives, GameId, Library, State};
 use luneo_beam_gpu::{Control, Effect};
 use luneo_beam_proto::{Mode, Place, Remote, SceneNames, Shape};
 
@@ -57,8 +57,10 @@ pub enum Action {
     ToShell,
     /// The first player's joystick into the other port.
     SwapPorts,
-    /// This one of the game's disks into the drive, from 0.
-    InsertDisk(u8),
+    /// This one of the game's disks into this drive, both from 0; `None`: none.
+    InsertDisk { drive: u8, disk: Option<u8> },
+    /// One of the settings of the running game, for its next start.
+    SetOption { option: u8, value: u8 },
 }
 
 /// A game that runs, or stands still while the menu is open.
@@ -69,8 +71,10 @@ pub struct Running<'a> {
     pub swapped: bool,
     /// It has a disk that it can write to.
     pub disk: bool,
-    /// The one in the drive, from 0, and how many there are, if there are several.
-    pub disks: Option<(usize, usize)>,
+    /// If there is something to change.
+    pub drives: Option<Drives>,
+    /// What can be set for this game, and which value holds.
+    pub options: &'a [(&'static Choice, usize)],
     pub states: &'a States,
     /// Seconds since 1970, 0: unknown.
     pub now: u64,
@@ -104,7 +108,9 @@ enum Page {
     /// Its saved states.
     States { save: bool },
     Reset,
-    Disks,
+    Disks { drive: usize },
+    /// The settings of the game.
+    Options,
     Mode,
     Trial { mode: Mode, until: u64 },
     /// With the image for it, or over the running picture.
@@ -167,8 +173,10 @@ const MAIN: [(Entry, &str); 10] = [
     (Entry::System, "System"),
     (Entry::Effects, "Effects"),
 ];
-/// The last one only if there are several.
-const GAME: [&str; 10] = ["Continue", "Save state", "Load state", "Joystick", "Reset", "End game", "Other game", "Main menu", "To the shell", "Disk"];
+/// The last two only if there is something to choose.
+const GAME: [&str; 11] = ["Continue", "Save state", "Load state", "Joystick", "Reset", "End game", "Other game", "Main menu", "To the shell", "Disk", "Settings"];
+const DISK: usize = 9;
+const OPTIONS: usize = 10;
 /// As many rows as fit on the screen; a longer list moves.
 const LONGEST: usize = 10;
 const RESET: [&str; 3] = ["No", "Reset", "Reset, disk as new"];
@@ -219,8 +227,15 @@ fn reset_rows(facts: &Facts) -> usize {
     RESET.len() - !facts.game.is_some_and(|g| g.disk) as usize
 }
 
-fn game_rows(facts: &Facts) -> usize {
-    GAME.len() - facts.game.and_then(|g| g.disks).is_none() as usize
+/// Which of `GAME` are there.
+fn game_rows(facts: &Facts) -> impl Iterator<Item = usize> + use<> {
+    let (disk, options) = (facts.game.is_some_and(|g| g.drives.is_some()), facts.game.is_some_and(|g| !g.options.is_empty()));
+    (0..GAME.len()).filter(move |i| (*i != DISK || disk) && (*i != OPTIONS || options))
+}
+
+/// All disks, and of more than one drive one may be empty.
+fn disk_rows(drives: &Drives) -> usize {
+    drives.disks + (drives.count > 1) as usize
 }
 
 fn modes(facts: &Facts) -> impl Iterator<Item = (&'static str, Mode)> + use<> {
@@ -346,7 +361,7 @@ impl Menu {
         match self.page {
             Page::Trial { until, .. } if now >= until => self.leave_trial(facts),
             Page::Position { trial: Some(Trial { until, .. }), .. } if now >= until => self.leave_size(now),
-            Page::Main | Page::Games { .. } | Page::Game | Page::States { .. } | Page::Reset | Page::Disks | Page::Mode | Page::System | Page::Sure { .. } if now >= self.last_key + IDLE_US => {
+            Page::Main | Page::Games { .. } | Page::Game | Page::States { .. } | Page::Reset | Page::Disks { .. } | Page::Options | Page::Mode | Page::System | Page::Sure { .. } if now >= self.last_key + IDLE_US => {
                 self.page = Page::Closed;
                 None
             }
@@ -489,15 +504,18 @@ impl Menu {
                     None
                 }
             },
-            Page::Game | Page::States { .. } | Page::Reset if facts.game.is_none() => {
+            Page::Game | Page::States { .. } | Page::Reset | Page::Options if facts.game.is_none() => {
                 self.main();
                 None
             }
-            Page::Disks if facts.game.is_none_or(|g| g.disks.is_none()) => {
+            Page::Disks { .. } if facts.game.is_none_or(|g| g.drives.is_none()) => {
                 self.main();
                 None
             }
-            Page::Game => match self.choose(button, game_rows(facts))? {
+            Page::Game => match self.choose(button, game_rows(facts).count()).map(|pick| match pick {
+                Pick::Row(row) => Pick::Row(game_rows(facts).nth(row).unwrap_or(0)),
+                other => other,
+            })? {
                 Pick::Row(row @ (1 | 2)) => {
                     let save = row == 1;
                     self.open(Page::States { save }, facts.game.map_or(0, |g| states::first_row(g.states, save)));
@@ -508,10 +526,14 @@ impl Menu {
                     self.open(Page::Reset, 0);
                     None
                 }
-                Pick::Row(9) => {
+                Pick::Row(DISK) => {
                     // Mostly it is the next one that a game asks for.
-                    let next = facts.game.and_then(|g| g.disks).map_or(0, |(inside, count)| (inside + 1) % count.max(1));
-                    self.open(Page::Disks, next);
+                    let next = facts.game.and_then(|g| g.drives).map_or(0, |d| d.inside[0].map_or(0, |inside| (inside + 1) % d.disks.max(1)));
+                    self.open(Page::Disks { drive: 0 }, next);
+                    None
+                }
+                Pick::Row(OPTIONS) => {
+                    self.open(Page::Options, 0);
                     None
                 }
                 Pick::Row(6) => self.games_page(true, facts),
@@ -557,17 +579,43 @@ impl Menu {
                     None
                 }
             },
-            Page::Disks => match self.choose(button, facts.game?.disks?.1)? {
-                Pick::Row(row) => {
-                    self.page = Page::Closed;
-                    Some(Action::InsertDisk(row as u8))
+            Page::Disks { drive } => {
+                let drives = facts.game?.drives?;
+                match self.choose(button, disk_rows(&drives))? {
+                    Pick::Row(row) => {
+                        self.page = Page::Closed;
+                        Some(Action::InsertDisk { drive: drive as u8, disk: (row < drives.disks).then_some(row as u8) })
+                    }
+                    Pick::Side(_) => {
+                        self.page = Page::Disks { drive: (drive + 1) % drives.count.max(1) };
+                        None
+                    }
+                    Pick::Back => {
+                        self.open(Page::Game, game_rows(facts).position(|r| r == DISK).unwrap_or(0));
+                        None
+                    }
                 }
-                Pick::Side(_) => None,
-                Pick::Back => {
-                    self.open(Page::Game, 9);
-                    None
+            }
+            Page::Options => {
+                let options = facts.game?.options;
+                match self.choose(button, options.len() + 1)? {
+                    // The last row makes them count.
+                    Pick::Row(row) if row == options.len() => {
+                        self.open(Page::Reset, 0);
+                        None
+                    }
+                    Pick::Row(_) | Pick::Side(_) if self.row < options.len() => {
+                        let (choice, now) = options[self.row];
+                        let step = if button == Button::Left { choice.values.len() - 1 } else { 1 };
+                        Some(Action::SetOption { option: self.row as u8, value: ((now + step) % choice.values.len()) as u8 })
+                    }
+                    Pick::Back => {
+                        self.open(Page::Game, game_rows(facts).position(|r| r == OPTIONS).unwrap_or(0));
+                        None
+                    }
+                    _ => None,
                 }
-            },
+            }
             Page::Mode => match self.choose(button, self.all_modes(facts).count())? {
                 Pick::Row(row) => {
                     let (_, mode) = self.all_modes(facts).nth(row).filter(|(_, m)| *m != facts.mode)?;
@@ -887,30 +935,48 @@ impl Menu {
                 let mut short = Text::<21>::new();
                 let _ = core::fmt::write(&mut short, format_args!("{title}"));
                 let short = short.bytes().utf8_chunks().next().map_or("", |c| c.valid());
-                let mut p = Panel::new(&mut v, short, game_rows(facts), "OK select  Back game");
-                for (i, name) in GAME[..game_rows(facts)].iter().enumerate() {
-                    let y = p.row(i, i == self.row, name);
-                    match i {
+                let first = (self.row + 1).saturating_sub(LONGEST);
+                let mut p = Panel::new(&mut v, short, game_rows(facts).count().min(LONGEST), "OK select  Back game");
+                for (i, which) in game_rows(facts).enumerate().skip(first).take(LONGEST) {
+                    let y = p.row(i - first, i == self.row, GAME[which]);
+                    match which {
                         3 => p.value(y, format_args!("Port {}", if facts.game.is_some_and(|g| g.swapped) { 1 } else { 2 })),
                         5 if facts.sender => p.value(y, format_args!("to the PC")),
-                        9 => {
-                            if let Some((inside, count)) = facts.game.and_then(|g| g.disks) {
-                                p.value(y, format_args!("{} of {count}", inside + 1));
+                        DISK => {
+                            if let Some(d) = facts.game.and_then(|g| g.drives) {
+                                match d.inside[0] {
+                                    Some(inside) => p.value(y, format_args!("{} of {}", inside + 1, d.disks)),
+                                    None => p.value(y, format_args!("empty")),
+                                }
                             }
                         }
                         _ => {}
                     }
                 }
             }
-            Page::Disks => {
-                let (inside, count) = facts.game.and_then(|g| g.disks).unwrap_or((0, 0));
+            Page::Options => {
+                let options = facts.game.map_or(&[][..], |g| g.options);
+                let mut p = Panel::new(&mut v, "SETTINGS", options.len() + 1, "OK change    Back");
+                for (i, (choice, now)) in options.iter().enumerate() {
+                    let y = p.row(i, i == self.row, choice.name);
+                    p.value(y, format_args!("{}", choice.values[*now]));
+                }
+                p.row(options.len(), self.row == options.len(), "Reset to apply");
+            }
+            Page::Disks { drive } => {
+                let drives = facts.game.and_then(|g| g.drives).unwrap_or_default();
+                let (inside, count) = (drives.inside[drive], disk_rows(&drives));
                 let first = (self.row + 1).saturating_sub(LONGEST);
-                let mut p = Panel::new(&mut v, "DISK", count.min(LONGEST), "OK insert    Back");
+                let mut title = Text::<8>::new();
+                let _ = core::fmt::write(&mut title, format_args!("DRIVE {}", drive + 1));
+                let title = if drives.count > 1 { core::str::from_utf8(title.bytes()).unwrap_or("") } else { "DISK" };
+                let mut p = Panel::new(&mut v, title, count.min(LONGEST), if drives.count > 1 { "OK insert  </> drive" } else { "OK insert    Back" });
                 for i in first..count.min(first + LONGEST) {
                     let mut name = Text::<8>::new();
                     let _ = core::fmt::write(&mut name, format_args!("Disk {}", i + 1));
-                    let y = p.row(i - first, i == self.row, core::str::from_utf8(name.bytes()).unwrap_or(""));
-                    if i == inside {
+                    let name = if i < drives.disks { core::str::from_utf8(name.bytes()).unwrap_or("") } else { "Empty" };
+                    let y = p.row(i - first, i == self.row, name);
+                    if inside == Some(i) || inside.is_none() && i >= drives.disks {
                         p.dot(y);
                     }
                 }
@@ -1523,12 +1589,41 @@ mod tests {
         }
     }
 
+    static CHIPS: Choice = Choice { name: "chips", values: &["ocs", "ecs"], standard: 0 };
+    static MEMORY: Choice = Choice { name: "chip-memory", values: &["256k", "512k", "1m"], standard: 1 };
+    static SET: [(&Choice, usize); 2] = [(&CHIPS, 0), (&MEMORY, 1)];
+
+    fn one_drive(inside: usize, disks: usize) -> Drives {
+        Drives { disks, count: 1, inside: [Some(inside), None, None, None] }
+    }
+
+    #[test]
+    fn drives_and_settings_of_a_game() {
+        let (mut m, mut f) = (menu(), facts("480i60"));
+        let states = States::default();
+        let drives = Drives { disks: 3, count: 2, inside: [Some(0), Some(1), None, None] };
+        f.game = Some(Running { title: "Boxes", swapped: false, disk: true, drives: Some(drives), options: &SET, states: &states, now: 0 });
+        let put = |drive, disk| Some(Action::InsertDisk { drive, disk });
+        let set = |option, value| Some(Action::SetOption { option, value });
+        for (keys, action, open) in [
+            (&[Main, Up, Up, Ok, Ok][..], put(0, Some(1)), false), (&[Main, Up, Up, Ok, Right, Digit(1)], put(1, Some(0)), false), (&[Main, Up, Up, Ok, Right, Digit(4)], put(1, None), false),
+            (&[Main, Up, Up, Ok, Left, Left, Digit(4)], put(0, None), false), (&[Main, Up, Ok, Ok], set(0, 1), true), (&[Main, Up, Ok, Down, Right], set(1, 2), true), (&[Main, Up, Ok, Down, Left], set(1, 0), true),
+            (&[Main, Up, Ok, Up, Ok, Digit(2)], Some(Action::ResetGame { new_disk: false }), false), (&[Main, Up, Ok, Back, Up, Ok, Ok], put(0, Some(1)), false),
+        ] {
+            let mut m = menu();
+            assert_eq!((press(&mut m, S, &f, keys), m.is_open()), (action, open), "{keys:?}");
+        }
+        // Without disks the settings are where those were.
+        f.game = f.game.map(|g| Running { drives: None, ..g });
+        assert_eq!(press(&mut m, S, &f, &[Main, Up, Ok, Ok]), set(0, 1));
+    }
+
     #[test]
     fn a_running_game_has_a_page_of_its_own() {
         let (mut m, mut f) = (menu(), facts("480i60"));
         let mut states = States::default();
         states[2] = Some(crate::Saved { number: 3, time: 5, picture: None });
-        f.game = Some(Running { title: "Bärenmühle and a very long name", swapped: false, disk: true, disks: None, states: &states, now: 0 });
+        f.game = Some(Running { title: "Bärenmühle and a very long name", swapped: false, disk: true, drives: None, options: &[], states: &states, now: 0 });
         // The keys belong to the game, but for the menu's.
         assert_eq!(press(&mut m, S, &f, &[Ok, Down, Digit(3), Back]), None);
         assert!(!m.is_open());
@@ -1553,18 +1648,18 @@ mod tests {
         assert!(m.note.is_none());
         // Several disks are one more row, and a list of them.
         for (inside, keys, action, open) in [
-            (0, &[Main, Up, Ok, Ok][..], Some(Action::InsertDisk(1)), false), (11, &[Main, Up, Ok, Ok], Some(Action::InsertDisk(0)), false), (2, &[Main, Up, Ok, Digit(1)], Some(Action::InsertDisk(0)), false),
-            (10, &[Main, Up, Ok, Back], None, true), (3, &[Main, Up, Ok, Up, Up, Ok], Some(Action::InsertDisk(2)), false),
+            (0, &[Main, Up, Ok, Ok][..], Some(Action::InsertDisk { drive: 0, disk: Some(1) }), false), (11, &[Main, Up, Ok, Ok], Some(Action::InsertDisk { drive: 0, disk: Some(0) }), false), (2, &[Main, Up, Ok, Digit(1)], Some(Action::InsertDisk { drive: 0, disk: Some(0) }), false),
+            (10, &[Main, Up, Ok, Back], None, true), (3, &[Main, Up, Ok, Up, Up, Ok], Some(Action::InsertDisk { drive: 0, disk: Some(2) }), false),
         ] {
             let mut m = menu();
-            f.game = f.game.map(|g| Running { disks: Some((inside, 12)), ..g });
+            f.game = f.game.map(|g| Running { drives: Some(one_drive(inside, 12)), ..g });
             assert_eq!((press(&mut m, S, &f, keys), m.is_open()), (action, open), "{keys:?}");
         }
-        f.game = f.game.map(|g| Running { disks: Some((0, 2)), ..g });
+        f.game = f.game.map(|g| Running { drives: Some(one_drive(0, 2)), ..g });
         let mut m = menu();
         press(&mut m, S, &f, &[Main, Up, Ok]);
-        assert_eq!(m.page, Page::Disks);
-        f.game = f.game.map(|g| Running { disks: None, ..g });
+        assert_eq!(m.page, Page::Disks { drive: 0 });
+        f.game = f.game.map(|g| Running { drives: None, ..g });
         assert_eq!((press(&mut m, S, &f, &[Ok]), m.page), (None, Page::Main));
         let mut m = menu();
         f.sender = true;
@@ -1609,7 +1704,7 @@ mod tests {
             let r = (seed >> 8) as usize;
             let mut f = facts(Mode::PRESETS[r % 13].0);
             f.tv = !r.is_multiple_of(7);
-            f.game = (i / 100 % 2 == 1).then_some(Running { title: "Größenwahn, Größenwahn!", swapped: i % 200 > 150, disk: i % 3 == 0, disks: (i % 5 == 0).then_some((i as usize % 14, 14)), states: &states, now: now / S });
+            f.game = (i / 100 % 2 == 1).then_some(Running { title: "Größenwahn, Größenwahn!", swapped: i % 200 > 150, disk: i % 3 == 0, drives: (i % 5 == 0).then(|| Drives { count: 1 + i as usize % 3, ..one_drive(i as usize % 14, 14) }), options: if i % 4 == 0 { &SET } else { &[] }, states: &states, now: now / S });
             now += (r % 3_000_000) as u64;
             m.key(all[r / 13 % all.len()], !r.is_multiple_of(5), now, &f);
             m.tick(now, &f);
