@@ -8,7 +8,7 @@ use crate::{
     sheet::{self, Ends, MOST, Sheet, at_column, wide},
     text,
     vi::{self, Does, Vi},
-    work::{Ctx, Found, Res, pause, says},
+    work::{Ctx, Found, Out, Res, pause, says},
 };
 use alloc::{format, rc::Rc, string::String, vec, vec::Vec};
 use core::{
@@ -21,9 +21,10 @@ use luneo_beam_home::{Entry, Fault, Ink, Kind, Line, Page as Sight, Row, Span};
 const PIECE: usize = 16 * 1024;
 /// From so many columns on there are numbers and longer lines below.
 const FROM_WIDE: usize = 60;
-/// Rows of a short text, and of one that is closed.
+/// Columns and rows of the largest screen.
+const LARGEST_SCREEN: (usize, usize) = (300, 200);
+/// Rows of a short text.
 const FEW: usize = 6;
-const CLOSED: usize = 8;
 const LONG: usize = 1000;
 const LONGEST_WORD: usize = 60;
 const LONGEST_NAME: usize = 300;
@@ -80,7 +81,6 @@ pub struct Page {
     note: String,
     wish: Option<Wish>,
     saving: bool,
-    closed: bool,
     /// The first line and column in sight, and how many lines there are.
     top: usize,
     left: usize,
@@ -98,7 +98,7 @@ impl Page {
         let (text, ends) = content.unwrap_or((String::new(), Ends::Unix));
         let is_script = is_script(&path, &text);
         Self {
-            path, saved: text.as_str().into(), sheet: Sheet::new(text), ends, on_card, is_script, find: None, naming: None, vi: vi.then(Vi::default), click: (0, 0, 0), note: String::new(), wish: None, saving: false, closed: false,
+            path, saved: text.as_str().into(), sheet: Sheet::new(text), ends, on_card, is_script, find: None, naming: None, vi: vi.then(Vi::default), click: (0, 0, 0), note: String::new(), wish: None, saving: false,
             top: 0, left: 0, height: FEW, away: false, changed: true, size: (0, 0),
         }
     }
@@ -117,18 +117,13 @@ impl Page {
         self.note.clear();
     }
 
-    /// Back to what is on the card.
-    fn discard(&mut self) {
-        self.sheet = Sheet::new(String::from(&*self.saved));
-    }
-
     pub fn leave(&mut self) {
         self.touched();
         (self.find, self.naming) = (None, None);
         self.wish = Some(Wish::Leave);
     }
 
-    /// `clipboard` stays when the page is closed.
+    /// `clipboard` stays when the text is left.
     pub fn key(&mut self, key: Key, shift: bool, ctrl: bool, clipboard: &mut String) {
         self.touched();
         let Some(vi) = &mut self.vi else { return self.type_key(key, shift, ctrl, clipboard) };
@@ -151,6 +146,11 @@ impl Page {
     /// Whether Escape is no way out of it.
     pub fn is_vi(&self) -> bool {
         self.vi.is_some()
+    }
+
+    /// vi has the whole screen, as everywhere.
+    pub fn is_whole(&self) -> bool {
+        self.is_vi()
     }
 
     fn type_key(&mut self, key: Key, shift: bool, ctrl: bool, clipboard: &mut String) {
@@ -348,6 +348,7 @@ impl Page {
 
     /// What is in sight, if that isn't what was asked for the last time.
     pub fn look(&mut self, columns: usize, rows: usize) -> Option<Sight> {
+        let (columns, rows) = (columns.min(LARGEST_SCREEN.0), rows.min(LARGEST_SCREEN.1));
         if !core::mem::take(&mut self.changed) && self.size == (columns, rows) {
             return None;
         }
@@ -357,10 +358,12 @@ impl Page {
         let lines = sheet::lines(text) + 1;
         let is_wide = columns >= FROM_WIDE;
         let numbers = if is_wide { (lines.ilog10() as usize + 1).max(3) } else { 0 };
-        let width = Sight::width(columns, numbers);
+        let whole = self.is_whole();
+        let width = Sight::width(columns, numbers, whole);
         // What was typed, the frame and the line that follows are to be seen, too.
-        let most = rows.saturating_sub(if is_wide { 5 } else { 6 }).max(1);
-        self.height = (lines + 1).max(self.height).max(FEW).min(most);
+        let below = if whole { 1 } else { 5 } + !is_wide as usize;
+        let most = rows.saturating_sub(below).max(1);
+        self.height = if whole { most } else { (lines + 1).max(self.height).max(FEW).min(most) };
         let (line, column) = (sheet::lines(&text[..cursor]), s.column_of(cursor));
         if self.away {
             self.top = self.top.min(lines.saturating_sub(self.height));
@@ -372,12 +375,12 @@ impl Page {
                 self.left = if column < self.left { column.saturating_sub(width / 4) } else { column + 1 + width / 4 - width };
             }
         }
-        let shown = if self.closed { self.height.min(lines - self.top).min(CLOSED) } else { self.height };
+        let shown = self.height;
         let mut all = Vec::with_capacity(shown);
         let mut start = s.line(self.top);
         for n in self.top..self.top + shown {
             if n >= lines {
-                all.push(Row::default());
+                all.push(Row { line: if whole { text::line(Ink::Dim, "~") } else { Line::new() }, ..Row::default() });
                 continue;
             }
             let end = s.end_of(start);
@@ -385,13 +388,13 @@ impl Page {
             start = end + 1;
         }
         let place = (line.checked_sub(self.top).filter(|r| *r < shown)).zip(column.checked_sub(self.left).filter(|c| *c < width));
-        let (status, field) = self.status(Sight::width(columns, 0), is_wide, (line + 1, column + 1), lines);
-        let cursor = if self.closed { None } else { field.map(|column| (shown, column)).or(place) };
-        Some(Sight { rows: all, numbers, status, cursor, open: !self.closed })
+        let (status, field) = self.status(Sight::width(columns, 0, whole), is_wide, (line + 1, column + 1));
+        let cursor = field.map(|column| (shown, column)).or(place);
+        Some(Sight { rows: all, numbers, status, cursor, whole })
     }
 
     fn row(&self, number: usize, line: Range<usize>, width: usize) -> Row {
-        let (text, marked) = (&self.sheet.text()[line.clone()], if self.closed { 0..0 } else { self.marks() });
+        let (text, marked) = (&self.sheet.text()[line.clone()], self.marks());
         let (from, to) = (self.left, self.left + width);
         // In a very long line there are no inks, or it would take too long to get there.
         let skipped = if from > LONG { at_column(text, from) } else { 0 };
@@ -429,7 +432,7 @@ impl Page {
     }
 
     /// The lines below the text, and the cursor's column in the first one, if somebody types there.
-    fn status(&self, width: usize, is_wide: bool, (line, column): (usize, usize), lines: usize) -> (Vec<Line>, Option<usize>) {
+    fn status(&self, width: usize, is_wide: bool, (line, column): (usize, usize)) -> (Vec<Line>, Option<usize>) {
         let keys = |all: &[(&str, &str)]| -> Line {
             let mut out = Line::new();
             for (i, (key, what)) in all.iter().enumerate() {
@@ -439,10 +442,6 @@ impl Page {
             out
         };
         let name = cut(path::name(&self.path), width / 2);
-        if self.closed {
-            let what = if self.on_card { text::count(lines - self.sheet.text().ends_with('\n') as usize - self.sheet.text().is_empty() as usize, "line") } else { "wasn't saved".into() };
-            return (vec![spread(vec![text::span(Ink::Normal, name), text::span(Ink::Dim, format!("  {what}"))], keys(&[("Enter", "opens it")]), width)], None);
-        }
         if let Some(f) = &self.find {
             let (label, room) = ("Find: ", width.saturating_sub(18));
             let skip = f.word.chars().count().saturating_sub(room);
@@ -604,14 +603,13 @@ pub async fn edit(ctx: &Ctx, typed: &str, vi: bool) -> Res<()> {
                 }
                 saved
             }),
-            Wish::Discard => {
-                with(ctx, Page::discard);
-                true
-            }
+            Wish::Discard => true,
             Wish::Leave => may_leave(ctx).await,
         };
         if leaves {
-            with(ctx, |p| (p.closed, p.changed) = (true, true));
+            // As in any shell, only the line stays that opened it.
+            ctx.port.borrow_mut().page = None;
+            ctx.out(Out::Left);
             return Ok(());
         }
     }
@@ -625,10 +623,7 @@ async fn may_leave(ctx: &Ctx) -> bool {
     let name = with(ctx, |p| cut(path::name(&p.path), 20));
     let leaves = match ctx.ask(format!("Save {name}?"), LEAVE).await {
         0 => save(ctx).await,
-        1 => {
-            with(ctx, Page::discard);
-            true
-        }
+        1 => true,
         _ => false,
     };
     // Shows it again, without the question.

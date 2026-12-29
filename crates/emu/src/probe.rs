@@ -98,6 +98,10 @@ mod trouble {
     pub const ENTRIES: u8 = 47;
     /// an option that changes with every picture.
     pub const OPTIONS: u8 = 48;
+    /// More wrong machine code, for one that is an app from a file: it writes to a constant, jumps into one, and reads the kernel's program and
+    /// its own room where that is in RAM.
+    pub const CONSTANT: u8 = 49;
+    pub const OWN_RAM: u8 = 52;
     pub const KEY: u8 = 0x40;
 
     #[cfg(target_os = "none")]
@@ -185,12 +189,15 @@ mod trouble {
     #[allow(unsafe_code)]
     fn wild(kind: u8) {
         use core::arch::asm;
-        const ROOM: usize = 32 << 20;
         const KERNELS: usize = 0x2100_0000;
         const TRAY: usize = 0x1400_0000;
         const GPIO: usize = 0xFE20_0000;
         let here = core::hint::black_box(alloc::boxed::Box::new([0u32; 64]));
-        let mine = &raw const *here as usize & !(ROOM - 1);
+        // An app from a file has a larger room, at an address of its own.
+        const APP: usize = 0x2_0000_0000;
+        let at = &raw const *here as usize;
+        let (mine, room) = if at >= APP { (APP, 128 << 20) } else { (at & !((32 << 20) - 1), 32 << 20) };
+        static RET: [u64; 4] = [0xD65F_03C0; 4];
         // SAFETY: not at all: whoever runs this has to stop it.
         let write = |at: usize| unsafe { (at as *mut u64).write_volatile(0x5A5A_5A5A_5A5A_5A5A) };
         let read = |at: usize| _ = core::hint::black_box(unsafe { (at as *const u64).read_volatile() });
@@ -199,10 +206,10 @@ mod trouble {
             11 => write(KERNELS + 0x100),
             12 => read(KERNELS + 0x100),
             // The room beside this one.
-            13 => write(mine ^ ROOM | 0x2000),
-            14 => read(mine ^ ROOM | 0x2000),
+            13 => write(mine ^ room | 0x2000),
+            14 => read(mine ^ room | 0x2000),
             // Its own data, nothing at all, and an address that no instruction can have.
-            15 => jump(&raw const *here as usize),
+            15 => jump(at),
             16 => jump(0x12_3456_7890),
             17 => jump(0x8_0002),
             // The program, what it was told, a device.
@@ -212,8 +219,12 @@ mod trouble {
             // Never to be stopped again.
             21 => unsafe { asm!("msr daifset, #2") },
             22 => unsafe { asm!("svc #77") },
-            // All it has, and then it goes on as if nothing was. What comes of that is anybody's guess.
-            23 => (mine..mine + ROOM).step_by(8).for_each(write),
+            // All it has, from its data on, and then it goes on as if nothing was. What comes of that is anybody's guess.
+            23 => (if mine == APP { at & !0x1F_FFFF } else { mine }..mine + room).step_by(8).for_each(write),
+            CONSTANT => write(&raw const RET as usize),
+            50 => jump(&raw const RET as usize),
+            51 => read(0x8_0000),
+            OWN_RAM => read(0x6000_0000),
             _ => {}
         }
     }
@@ -258,7 +269,7 @@ mod trouble {
                     all.push(core::hint::black_box(alloc::vec![1u8; 1 << 20]));
                 }
             }
-            WILD..=HELPER_WILD => wild(kind),
+            WILD..=HELPER_WILD | CONSTANT..=OWN_RAM => wild(kind),
             _ => {}
         }
     }
@@ -284,13 +295,13 @@ impl Inside for Hostile {
     fn list(&mut self, _: &str) -> Answer<Vec<Entry>> {
         self.answer();
         let (count, len) = if self.kind == trouble::ENTRIES { (4096, 4000) } else { (3, 8) };
-        let entry = |n| Entry { name: format!("{n:0len$}"), kind: Kind::File, size: 1, time: 0, picture: None };
+        let entry = |n| Entry { name: format!("{n:0len$}"), kind: Kind::File, size: 1, time: 0 };
         Poll::Ready(Ok((0..count).map(|n| if n % 4 == 0 { entry(n) } else { Entry { name: format!("{n:0200}"), ..entry(0) } }).collect()))
     }
 
     fn entry(&mut self, _: &str) -> Answer<Entry> {
         self.answer();
-        Poll::Ready(Ok(Entry { name: "slow".into(), kind: Kind::Folder, size: 0, time: 0, picture: None }))
+        Poll::Ready(Ok(Entry { name: "slow".into(), kind: Kind::Folder, size: 0, time: 0 }))
     }
 
     fn read(&mut self, _: &str, _: u64, buffer: &mut [u8]) -> Answer<usize> {
@@ -327,6 +338,8 @@ pub struct Chips {
     pads: [u16; 2],
     key: u8,
     small: bool,
+    /// Processors that worked at the last picture.
+    hands: u8,
     /// In its drives, from 1; 0: none.
     disks: [u8; 2],
     /// Of the folder on the card: how many there are, and the size of the last one as it was read.
@@ -447,6 +460,7 @@ impl Machine for Probe {
         let mut parts: Vec<_> = self.memory[MEMORY / 2..].chunks_mut(MEMORY / 8).zip(self.chips.frames..).map(|(part, seed)| move || stir(part, seed)).collect();
         crew.work(&mut parts.iter_mut().map(|p| p as Job).collect::<Vec<_>>());
         drop(parts);
+        self.chips.hands = crew.hands() as u8;
         let c = &mut self.chips;
         let [first, second] = input.pads;
         let step = |now: u16, less, more| now.saturating_add(2 * first.has(more) as u16).saturating_sub(2 * first.has(less) as u16);
@@ -629,6 +643,7 @@ impl Values for Probe {
     ), (
         "video",
         &[
+            Value::fixed("hands", |c| c.hands.into()),
             Value::fixed("lines", |c| if c.small { 224 } else { 240 }),
             Value::fixed("mouse", |c| c.mouse.into()),
             Value::new("red", 255, |c| c.colour[0].into(), |c, v| c.colour[0] = v as u8),

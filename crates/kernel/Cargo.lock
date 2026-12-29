@@ -513,7 +513,15 @@ name = "luneo-beam-a500"
 version = "0.1.0"
 
 [[package]]
+name = "luneo-beam-app"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-control"
+version = "0.1.0"
+
+[[package]]
+name = "luneo-beam-crew"
 version = "0.1.0"
 
 [[package]]
@@ -529,7 +537,9 @@ dependencies = [
  "luneo-beam-systems",
  "luneo-beam-term",
  "luneo-beam-tune",
+ "luneo-beam-web",
  "lz4_flex",
+ "nanomp3-core",
 ]
 
 [[package]]
@@ -574,6 +584,8 @@ dependencies = [
  "embedded-sdmmc",
  "getrandom",
  "linked_list_allocator",
+ "luneo-beam-app",
+ "luneo-beam-crew",
  "luneo-beam-emu",
  "luneo-beam-files",
  "luneo-beam-games",
@@ -589,6 +601,7 @@ dependencies = [
  "luneo-beam-saves",
  "luneo-beam-shell",
  "luneo-beam-signal",
+ "luneo-beam-smb",
  "luneo-beam-storage",
  "luneo-beam-term",
  "luneo-beam-update",
@@ -672,6 +685,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-smb"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "ctr",
+ "getrandom",
+ "ghash",
+ "hmac",
+ "luneo-beam-home",
+ "sha2",
+]
+
+[[package]]
 name = "luneo-beam-storage"
 version = "0.1.0"
 dependencies = [
@@ -709,6 +735,10 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-usb"
+version = "0.1.0"
+
+[[package]]
+name = "luneo-beam-web"
 version = "0.1.0"
 
 [[package]]
@@ -767,6 +797,12 @@ dependencies = [
  "num-traits",
  "zeroize",
 ]
+
+[[package]]
+name = "nanomp3-core"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63fa2238e662d3d3c1a71168b3278f23422cf9bf76f6943ee6b1c2581d74eb5c"
 
 [[package]]
 name = "num-traits"
@@ -1046,11 +1082,9 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 [[package]]
 name = "sunset"
 version = "0.6.0"
-source = "git+https://github.com/mkj/sunset?rev=bf8dd1f#bf8dd1f0691a7ad489532121f7dec6150a1313ef"
 dependencies = [
  "aes",
  "ascii",
- "chacha20",
  "cipher",
  "ctr",
  "digest",
@@ -1066,15 +1100,22 @@ dependencies = [
  "snafu",
  "ssh-key",
  "subtle",
+ "sunset-chacha",
  "sunset-sshwire-derive",
  "x25519-dalek",
  "zeroize",
 ]
 
 [[package]]
+name = "sunset-chacha"
+version = "0.1.0"
+dependencies = [
+ "zeroize",
+]
+
+[[package]]
 name = "sunset-sshwire-derive"
 version = "0.3.0"
-source = "git+https://github.com/mkj/sunset?rev=bf8dd1f#bf8dd1f0691a7ad489532121f7dec6150a1313ef"
 dependencies = [
  "virtue",
 ]

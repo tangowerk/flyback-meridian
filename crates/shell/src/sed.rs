@@ -1,0 +1,679 @@
+//! `sed`: changes lines on their way.
+
+use crate::{
+    regex::{Desk, Hit, Regex},
+    streams::{Batch, Files, Input, Step, Stream},
+    text,
+    texts::Texts,
+    work::{Ctx, Res, pause},
+};
+use alloc::{boxed::Box, collections::VecDeque, format, rc::Rc, string::String, vec::Vec};
+use core::{iter::Peekable, mem::take, str::Chars};
+
+/// Letters that it keeps for a line and beside it.
+const MOST: usize = 128 << 10;
+const MOST_COMMANDS: usize = 1000;
+/// Bytes that go on at once.
+const PIECE: usize = 4096;
+/// Commands in one turn of the main loop.
+const AT_ONCE: usize = 500;
+
+enum At {
+    Line(usize),
+    /// Every so many lines from the first number on.
+    Every(usize, usize),
+    Last,
+    Hit(Rc<Regex>),
+    /// So many lines more, as the end.
+    More(usize),
+}
+
+enum What {
+    /// `{`: where it goes on if the lines don't fit.
+    Block(usize),
+    End,
+    Swap { find: Rc<Regex>, with: Vec<Part>, nth: usize, all: bool, print: bool },
+    Letters(Vec<(char, char)>),
+    Append(String),
+    Insert(String),
+    Change(String),
+    Read(String),
+    /// `b`, `t`, `T`
+    Jump(char, usize),
+    /// Those with one letter.
+    Plain(char),
+    Quit(bool, i32),
+}
+
+enum Part {
+    Text(char),
+    Group(usize),
+    /// `\U`, `\L`, `\u`, `\l`, `\E`
+    Case(char),
+}
+
+struct Command {
+    from: Option<At>,
+    to: Option<At>,
+    not: bool,
+    what: What,
+    /// Lines from here to there fit; the last one, if it is known.
+    on: Option<Option<usize>>,
+}
+
+struct Parser<'a> {
+    rest: Peekable<Chars<'a>>,
+    extended: bool,
+    last: Option<Rc<Regex>>,
+}
+
+impl Parser<'_> {
+    fn blanks(&mut self) {
+        while self.rest.next_if(|c| *c == ' ' || *c == '\t').is_some() {}
+    }
+
+    fn number(&mut self) -> Option<usize> {
+        let mut n = None;
+        while let Some(d) = self.rest.peek().and_then(|c| c.to_digit(10)) {
+            n = Some((n.unwrap_or(0) * 10 + d as usize).min(1 << 40));
+            self.rest.next();
+        }
+        n
+    }
+
+    /// Up to the sign that ends it. `\` in front of it makes it a letter.
+    fn until(&mut self, end: char, of: &str) -> Res<String> {
+        let (mut out, mut inside) = (String::new(), false);
+        loop {
+            match self.rest.next() {
+                Some('\\') => match self.rest.next() {
+                    Some(c) if c == end => out.push(c),
+                    Some('\n') if of == "s" => out.push('\n'),
+                    Some(c) => {
+                        out.push('\\');
+                        out.push(c);
+                    }
+                    None => return Err(format!("{of}: {end} is missing")),
+                },
+                Some(c) if c == end && !inside => return Ok(out),
+                None => return Err(format!("{of}: {end} is missing")),
+                Some(c) => {
+                    // In [ ] it is a letter like others.
+                    if of != "s with" {
+                        inside = if inside { c != ']' || out.ends_with('[') || out.ends_with("[^") } else { c == '[' };
+                    }
+                    out.push(c);
+                }
+            }
+        }
+    }
+
+    /// Without letters it is the one from before.
+    fn regex(&mut self, pattern: &str, fold: bool) -> Res<Rc<Regex>> {
+        if pattern.is_empty() {
+            return self.last.clone().ok_or_else(|| "// means the pattern before, and there is none".into());
+        }
+        let r = Rc::new(Regex::new(pattern, self.extended, fold)?);
+        self.last = Some(r.clone());
+        Ok(r)
+    }
+
+    fn at(&mut self) -> Res<Option<At>> {
+        self.blanks();
+        if let Some(n) = self.number() {
+            return Ok(Some(if self.rest.next_if_eq(&'~').is_some() { At::Every(n, self.number().unwrap_or(0)) } else { At::Line(n) }));
+        }
+        let end = match self.rest.peek() {
+            Some('$') => {
+                self.rest.next();
+                return Ok(Some(At::Last));
+            }
+            Some('/') => self.rest.next().unwrap_or('/'),
+            Some('\\') => {
+                self.rest.next();
+                self.rest.next().ok_or("a \\ stands at the end")?
+            }
+            _ => return Ok(None),
+        };
+        let pattern = self.until(end, "/")?;
+        let fold = self.rest.next_if_eq(&'I').is_some();
+        Ok(Some(At::Hit(self.regex(&pattern, fold)?)))
+    }
+
+    /// Behind `a`, `i` and `c`: the text, up to a line without `\` at its end.
+    fn text(&mut self) -> Res<String> {
+        self.blanks();
+        if self.rest.next_if_eq(&'\\').is_some() {
+            self.blanks();
+            self.rest.next_if_eq(&'\n');
+        }
+        let mut out = String::new();
+        while let Some(c) = self.rest.next() {
+            match c {
+                '\n' => break,
+                '\\' => out.extend(self.rest.next()),
+                c => out.push(c),
+            }
+        }
+        if out.is_empty() { Err("a, i and c want a text".into()) } else { Ok(out) }
+    }
+
+    fn label(&mut self) -> String {
+        self.blanks();
+        let mut out = String::new();
+        while let Some(c) = self.rest.next_if(|c| !matches!(c, ';' | '\n' | '}')) {
+            out.push(c);
+        }
+        out.trim().into()
+    }
+
+    fn swap(&mut self) -> Res<What> {
+        let end = self.rest.next().filter(|c| !matches!(c, '\n' | '\\')).ok_or("s: like s/old/new/")?;
+        let pattern = self.until(end, "s")?;
+        // A \ in front of the sign that ends it is still needed: & and \1 count in there.
+        let with = self.until(end, "s with").map_err(|_| format!("s: {end} is missing"))?;
+        let (mut nth, mut all, mut print, mut fold) = (1, false, false, false);
+        loop {
+            match self.rest.peek() {
+                Some('g') => all = true,
+                Some('p') => print = true,
+                Some('i' | 'I') => fold = true,
+                Some('0'..='9') => {
+                    nth = self.number().filter(|n| *n > 0).ok_or("s: the first one is 1")?;
+                    continue;
+                }
+                Some('w' | 'e' | 'm' | 'M') => return Err("s: only g, p, i and a number may follow".into()),
+                _ => break,
+            }
+            self.rest.next();
+        }
+        let find = self.regex(&pattern, fold)?;
+        let mut parts = Vec::new();
+        let mut rest = with.chars();
+        while let Some(c) = rest.next() {
+            parts.push(match c {
+                '&' => Part::Group(0),
+                '\\' => match rest.next() {
+                    Some(d @ '0'..='9') => {
+                        let n = d as usize - 48;
+                        if n > find.groups {
+                            return Err(format!("s: \\{n}, but there are only {} groups", find.groups));
+                        }
+                        Part::Group(n)
+                    }
+                    Some('n') => Part::Text('\n'),
+                    Some('t') => Part::Text('\t'),
+                    Some('r') => Part::Text('\r'),
+                    Some(c @ ('U' | 'L' | 'u' | 'l' | 'E')) => Part::Case(c),
+                    Some(c) => Part::Text(c),
+                    None => Part::Text('\\'),
+                },
+                c => Part::Text(c),
+            });
+        }
+        Ok(What::Swap { find, with: parts, nth, all, print })
+    }
+
+    fn letters(&mut self) -> Res<What> {
+        let end = self.rest.next().ok_or("y: like y/abc/xyz/")?;
+        let mut set = || -> Res<Vec<char>> {
+            let (mut out, rest) = (Vec::new(), &mut self.rest);
+            loop {
+                match rest.by_ref().next().ok_or_else(|| format!("y: {end} is missing"))? {
+                    '\\' => out.push(match rest.next() {
+                        Some('n') => '\n',
+                        Some('t') => '\t',
+                        Some(c) => c,
+                        None => '\\',
+                    }),
+                    c if c == end => return Ok(out),
+                    c => out.push(c),
+                }
+            }
+        };
+        let (from, to) = (set()?, set()?);
+        if from.len() != to.len() { Err("y: both need the same number of letters".into()) } else { Ok(What::Letters(from.into_iter().zip(to).collect())) }
+    }
+}
+
+fn parse(script: &str, extended: bool) -> Res<Vec<Command>> {
+    let mut p = Parser { rest: script.chars().peekable(), extended, last: None };
+    let (mut all, mut open): (Vec<Command>, Vec<usize>) = (Vec::new(), Vec::new());
+    let mut labels: Vec<(String, usize)> = Vec::new();
+    let mut jumps: Vec<(String, usize)> = Vec::new();
+    loop {
+        while p.rest.next_if(|c| c.is_whitespace() || *c == ';').is_some() {}
+        if p.rest.peek().is_none() {
+            break;
+        }
+        if all.len() == MOST_COMMANDS {
+            return Err(format!("more than {MOST_COMMANDS} commands"));
+        }
+        let from = p.at()?;
+        p.blanks();
+        let to = if from.is_some() && p.rest.next_if_eq(&',').is_some() {
+            p.blanks();
+            Some(if p.rest.next_if_eq(&'+').is_some() { At::More(p.number().unwrap_or(0)) } else { p.at()?.ok_or("behind , belongs a line")? })
+        } else {
+            None
+        };
+        p.blanks();
+        let mut not = false;
+        while p.rest.next_if(|c| *c == '!' || *c == ' ').is_some_and(|c| {
+            not |= c == '!';
+            true
+        }) {}
+        let c = p.rest.next().ok_or("a command is missing")?;
+        let mut ends = true;
+        let what = match c {
+            '#' if from.is_none() => {
+                while p.rest.next_if(|c| *c != '\n').is_some() {}
+                continue;
+            }
+            ':' => {
+                labels.push((p.label(), all.len()));
+                continue;
+            }
+            '{' => {
+                open.push(all.len());
+                ends = false;
+                What::Block(0)
+            }
+            '}' => {
+                let start = open.pop().ok_or("} without {")?;
+                all[start].what = What::Block(all.len());
+                What::End
+            }
+            's' => p.swap()?,
+            'y' => p.letters()?,
+            'a' | 'i' | 'c' => {
+                ends = false;
+                let text = p.text()?;
+                match c {
+                    'a' => What::Append(text),
+                    'i' => What::Insert(text),
+                    _ => What::Change(text),
+                }
+            }
+            'r' => What::Read(p.label()),
+            'b' | 't' | 'T' => {
+                jumps.push((p.label(), all.len()));
+                What::Jump(c, 0)
+            }
+            'q' | 'Q' => {
+                p.blanks();
+                What::Quit(c == 'q', p.number().unwrap_or(0) as i32)
+            }
+            'd' | 'D' | 'g' | 'G' | 'h' | 'H' | 'n' | 'N' | 'p' | 'P' | 'x' | '=' => What::Plain(c),
+            'w' => return Err("w isn't here: > file writes what it says".into()),
+            c => return Err(format!("{c} isn't known")),
+        };
+        if ends {
+            p.blanks();
+            match p.rest.peek() {
+                None | Some(';' | '\n' | '}' | '#') => (),
+                Some(other) => return Err(format!("{other} behind {c}: a ; is missing")),
+            }
+        }
+        all.push(Command { from, to, not, what, on: None });
+    }
+    if !open.is_empty() {
+        return Err("{ isn't closed".into());
+    }
+    let end = all.len();
+    for (label, i) in jumps {
+        let to = if label.is_empty() { end } else { labels.iter().find(|l| l.0 == label).ok_or_else(|| format!("there is no :{label}"))?.1 };
+        if let What::Jump(_, at) = &mut all[i].what {
+            *at = to;
+        }
+    }
+    Ok(all)
+}
+
+pub struct Sed {
+    ctx: Ctx,
+    texts: Texts,
+    commands: Vec<Command>,
+    /// `-n`
+    quiet: bool,
+    /// The line, and what is kept beside it.
+    space: Vec<char>,
+    hold: Vec<char>,
+    n: usize,
+    out: String,
+    /// What follows the line: a text, or a file.
+    behind: VecDeque<(bool, String)>,
+    desk: Desk,
+    worked: usize,
+    ended: bool,
+    open: bool,
+}
+
+/// Where it goes on after a command.
+enum Next {
+    On,
+    To(usize),
+    /// The line is over; true: it says it, if it isn't quiet.
+    Over(bool),
+    /// Once more from the first command, without a new line.
+    Again,
+    Quit(bool),
+}
+
+impl Sed {
+    pub fn on(ctx: &Ctx, input: Input, script: &str, quiet: bool, extended: bool) -> Res<Input> {
+        let commands = parse(script, extended).map_err(|why| format!("sed: {why}"))?;
+        Ok(Box::new(Self { ctx: ctx.clone(), texts: Texts::on(input), commands, quiet, space: Vec::new(), hold: Vec::new(), n: 0, out: String::new(), behind: VecDeque::new(), desk: Desk::default(), worked: 0, ended: false, open: false }))
+    }
+
+    async fn work(&mut self) {
+        self.worked += 1;
+        if self.worked >= AT_ONCE {
+            self.worked = 0;
+            pause().await;
+        }
+    }
+
+    async fn is_at(&mut self, i: usize, end: bool) -> Res<bool> {
+        let c = &self.commands[i];
+        Ok(match if end { &c.to } else { &c.from } {
+            None => true,
+            Some(At::Line(n)) => self.n == *n,
+            Some(At::Every(first, 0)) => self.n == *first,
+            Some(At::Every(first, by)) => self.n >= *first && (self.n - first).is_multiple_of(*by),
+            Some(At::Last) => self.texts.is_last().await?,
+            Some(At::Hit(r)) => r.find(&self.space, 0, &mut self.desk).await.is_some(),
+            Some(At::More(_)) => false,
+        })
+    }
+
+    async fn fits(&mut self, i: usize) -> Res<bool> {
+        if self.commands[i].to.is_none() {
+            return Ok(self.is_at(i, false).await? != self.commands[i].not);
+        }
+        let inside = match self.commands[i].on {
+            Some(last) => {
+                let over = match last {
+                    Some(last) => self.n >= last,
+                    None => self.is_at(i, true).await?,
+                };
+                if over {
+                    self.commands[i].on = None;
+                }
+                // The line may already be behind the end.
+                last.is_none_or(|last| self.n <= last) || self.is_at(i, false).await?
+            }
+            None => {
+                let begins = self.is_at(i, false).await?;
+                if begins {
+                    let last = match &self.commands[i].to {
+                        Some(At::Line(n)) => Some(*n),
+                        Some(At::More(more)) => Some(self.n + more),
+                        _ => None,
+                    };
+                    if last.is_none_or(|last| last > self.n) {
+                        self.commands[i].on = Some(last);
+                    }
+                }
+                begins
+            }
+        };
+        Ok(inside != self.commands[i].not)
+    }
+
+    fn say(&mut self, end: bool) {
+        self.out.extend(&self.space);
+        if end {
+            self.out.push('\n');
+        }
+    }
+
+    async fn swap(&mut self, i: usize) -> Res<bool> {
+        let What::Swap { find, with, nth, all, print } = &self.commands[i].what else { return Ok(false) };
+        let (mut new, mut from, mut at, mut n, mut done) = (Vec::new(), 0, 0, 0, false);
+        while at <= self.space.len() {
+            let Some(hit) = find.find(&self.space, at, &mut self.desk).await else { break };
+            let (start, end) = hit.all();
+            // Nothing, right behind a hit, is none.
+            let counts = !(start == end && n > 0 && start == from);
+            if counts {
+                n += 1;
+                if n >= *nth {
+                    new.extend(&self.space[from..start]);
+                    put(&mut new, with, &hit, &self.space);
+                    from = end;
+                    done = true;
+                    if !all {
+                        break;
+                    }
+                }
+            }
+            if n < *nth {
+                // Those that don't count yet stay.
+                new.extend(&self.space[from..end]);
+                from = end;
+            }
+            at = if start == end { end + 1 } else { end };
+            if new.len() > MOST {
+                return Err("sed: that is too much text".into());
+            }
+        }
+        if done {
+            new.extend(&self.space[from.min(self.space.len())..]);
+            let print = *print;
+            self.space = new;
+            if print {
+                self.say(true);
+            }
+        }
+        Ok(done)
+    }
+
+    async fn run(&mut self, i: usize, swapped: &mut bool) -> Res<Next> {
+        match &self.commands[i].what {
+            What::Block(_) | What::End => (),
+            What::Swap { .. } => *swapped |= self.swap(i).await?,
+            What::Letters(all) => {
+                for c in &mut self.space {
+                    if let Some((_, to)) = all.iter().find(|(from, _)| from == c) {
+                        *c = *to;
+                    }
+                }
+            }
+            What::Append(text) => self.behind.push_back((false, text.clone())),
+            What::Read(file) => self.behind.push_back((true, file.clone())),
+            What::Insert(text) => {
+                self.out += text;
+                self.out.push('\n');
+            }
+            What::Change(text) => {
+                // Of several lines the last one says it.
+                if self.commands[i].to.is_none() || self.commands[i].not || self.commands[i].on.is_none() {
+                    self.out += text;
+                    self.out.push('\n');
+                }
+                return Ok(Next::Over(false));
+            }
+            What::Jump(kind, to) => {
+                let jumps = match kind {
+                    'b' => true,
+                    't' => take(swapped),
+                    _ => !take(swapped),
+                };
+                if jumps {
+                    return Ok(Next::To(*to));
+                }
+            }
+            What::Quit(say, code) => {
+                if *code > 0 {
+                    self.ctx.code(*code);
+                }
+                return Ok(Next::Quit(*say));
+            }
+            What::Plain(c) => match c {
+                'd' => return Ok(Next::Over(false)),
+                'D' => match self.space.iter().position(|c| *c == '\n') {
+                    None => return Ok(Next::Over(false)),
+                    Some(i) => {
+                        self.space.drain(..=i);
+                        return Ok(Next::Again);
+                    }
+                },
+                'g' => self.space.clone_from(&self.hold),
+                'h' => self.hold.clone_from(&self.space),
+                'G' => {
+                    self.space.push('\n');
+                    self.space.extend(&self.hold);
+                }
+                'H' => {
+                    self.hold.push('\n');
+                    self.hold.extend(&self.space);
+                }
+                'x' => core::mem::swap(&mut self.space, &mut self.hold),
+                'p' => self.say(true),
+                'P' => {
+                    self.out.extend(self.space.iter().take_while(|c| **c != '\n'));
+                    self.out.push('\n');
+                }
+                '=' => self.out += &format!("{}\n", self.n),
+                c => {
+                    if self.texts.is_last().await? {
+                        return Ok(Next::Quit(true));
+                    }
+                    if *c == 'n' {
+                        if !self.quiet {
+                            self.say(true);
+                        }
+                        self.space.clear();
+                    } else {
+                        self.space.push('\n');
+                    }
+                    self.after().await?;
+                    let line = self.texts.next().await?.unwrap_or_default();
+                    self.space.extend(line.chars());
+                    self.n += 1;
+                }
+            },
+        }
+        if self.space.len().max(self.hold.len()) > MOST {
+            return Err("sed: that is too much text".into());
+        }
+        Ok(Next::On)
+    }
+
+    /// What was to follow the line.
+    async fn after(&mut self) -> Res<()> {
+        while let Some((file, text)) = self.behind.pop_front() {
+            if !self.out.is_empty() && !self.out.ends_with('\n') {
+                self.out.push('\n');
+            }
+            if !file {
+                self.out += &text;
+                self.out.push('\n');
+                continue;
+            }
+            // One that isn't there is nothing.
+            let Ok(Some(found)) = self.ctx.look(&self.ctx.whole(&text)).await else { continue };
+            let mut bytes = Vec::new();
+            let mut input = Files::of(&self.ctx, [found].into())?;
+            while let Some(batch) = input.next().await? {
+                bytes.extend(batch.bytes());
+                if bytes.len() > MOST {
+                    return Err(format!("sed: {text} is too large for r"));
+                }
+            }
+            self.out += &text::decode(&bytes);
+        }
+        Ok(())
+    }
+
+    async fn line(&mut self) -> Res<()> {
+        let Some(line) = self.texts.next().await? else {
+            self.ended = true;
+            return Ok(());
+        };
+        self.space.clear();
+        self.space.extend(line.chars());
+        self.n += 1;
+        let (mut i, mut swapped) = (0, false);
+        let mut say = true;
+        while i < self.commands.len() {
+            self.work().await;
+            if self.out.len() > 2 * MOST {
+                return Err("sed: one line says too much".into());
+            }
+            if !self.fits(i).await? {
+                if let What::Block(end) = self.commands[i].what {
+                    i = end;
+                }
+                i += 1;
+                continue;
+            }
+            match self.run(i, &mut swapped).await? {
+                Next::On => i += 1,
+                Next::To(to) => i = to,
+                Next::Over(also) => {
+                    say = also;
+                    break;
+                }
+                Next::Again => {
+                    self.after().await?;
+                    i = 0;
+                }
+                Next::Quit(also) => {
+                    (say, self.ended) = (also, true);
+                    break;
+                }
+            }
+        }
+        if say && !self.quiet {
+            // The last line ends as it did before.
+            let end = !(self.texts.is_last().await? && self.texts.open);
+            self.say(end);
+        }
+        self.after().await
+    }
+}
+
+fn put(new: &mut Vec<char>, with: &[Part], hit: &Hit, text: &[char]) {
+    // For all that follows, and for one letter.
+    let (mut all, mut once) = ('E', 'E');
+    let mut push = |c: char, all: char, once: &mut char| match if *once == 'E' { all } else { core::mem::replace(once, 'E') } {
+        'U' | 'u' => new.extend(c.to_uppercase()),
+        'L' | 'l' => new.extend(c.to_lowercase()),
+        _ => new.push(c),
+    };
+    for part in with {
+        match part {
+            Part::Text(c) => push(*c, all, &mut once),
+            Part::Group(n) => {
+                if let Some((from, to)) = hit.group(*n) {
+                    text[from..to].iter().for_each(|c| push(*c, all, &mut once));
+                }
+            }
+            Part::Case(c @ ('u' | 'l')) => once = *c,
+            Part::Case(c) => all = *c,
+        }
+    }
+}
+
+impl Stream for Sed {
+    fn next(&mut self) -> Step<'_> {
+        Box::pin(async {
+            while !self.ended && self.out.len() < PIECE {
+                self.line().await?;
+                self.work().await;
+            }
+            pause().await;
+            if self.out.is_empty() {
+                return Ok(None);
+            }
+            self.open = !self.out.ends_with('\n');
+            Ok(Some(Batch::Bytes(take(&mut self.out).into_bytes())))
+        })
+    }
+
+    fn is_open(&self) -> bool {
+        self.open
+    }
+}

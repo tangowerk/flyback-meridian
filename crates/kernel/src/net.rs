@@ -16,7 +16,8 @@ use smoltcp::wire::{DhcpOption, EthernetAddress, IpAddress, IpCidr, Ipv4Address}
 static TCP_RX: Global<[u8; 65535]> = Global::new([0; 65535]);
 static TCP_TX: Global<[u8; 4096]> = Global::new([0; 4096]);
 
-const HOST_NAME: DhcpOption = DhcpOption { kind: 12, data: status::NAME.as_bytes() };
+/// Option of DHCP for the name.
+const HOST_NAME: u8 = 12;
 const LINK_CHECK_US: u64 = 250_000;
 /// A sender that is silent for this long gets no more vsync reports.
 const SENDER_TIMEOUT_US: u64 = 1_000_000;
@@ -67,7 +68,9 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
     );
     date_socket.bind(date::PORT).expect("a valid port");
     let mut asking = date::Asking::default();
-    let options = [HOST_NAME];
+    let name = card::name(boot.origin == restart::Origin::Trial).unwrap_or_else(|| status::NAME.into());
+    println!("called {name}");
+    let options = [DhcpOption { kind: HOST_NAME, data: name.as_bytes() }];
     let mut dhcp = dhcpv4::Socket::new();
     dhcp.set_outgoing_options(&options);
     // A switch may drop the first request right after the link came up, and the default is to wait 10 s.
@@ -111,6 +114,8 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
     let mut usb = pin!(usb::run(&keys, sticks));
     let mut usb_longest = 0;
     let mut last_turn = time::micros();
+    // Servers for names.
+    let mut names = Vec::new();
     loop {
         let turn = time::micros();
         longest = longest.max(turn - last_turn);
@@ -252,11 +257,11 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         let before = time::micros();
         let facts = Facts { mbit: eth.link().map(|l| l.mbit), address: interface.ipv4_addr(), zone: osd.zone() };
         front.poll(facts, &keys, sender.is_some(), &mut osd, &mut status, &mut display, &mut picture, &mut audio, &mut shelf);
-        picture.menu_open = osd.is_open();
+        picture.menu_open = osd.is_used();
         part(3, before);
-        ota.poll(sockets.get_mut::<tcp::Socket>(tcp), PORT, &mut audio, || {
+        ota.poll(sockets.get_mut::<tcp::Socket>(tcp), PORT, &mut audio, |cut| {
             // The next kernel begins with whole ones.
-            let done = !display.is_changing() && osd.leave(&mut shelf);
+            let done = !display.is_changing() && osd.leave(&mut shelf, cut);
             if done {
                 shelf.sync();
             }
@@ -271,8 +276,9 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         asking.poll(sockets.get_mut::<udp::Socket>(date_socket));
         let beam = &mut osd.beam;
         beam.lines.poll(&mut interface, &mut sockets, &mut beam.door);
+        shelf.nets.poll(&mut interface, &mut sockets, &names, &mut beam.door, shelf.careful, date::now());
         interface.poll_maintenance(now());
-        for _ in 0..tape.packets() {
+        for _ in 0..tape.packets().max(ssh.packets(&sockets)).max(shelf.nets.packets(&sockets)) {
             if interface.poll_egress(now(), &mut eth, &mut sockets) == PollResult::None {
                 break;
             }
@@ -287,11 +293,12 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                     let _ = a.push(IpCidr::Ipv4(lease.address));
                 });
                 osd.beam.door.address = Some(format!("{}", lease.address.address()));
+                names = lease.dns_servers.to_vec();
                 osd.beam.lines.set_link(Some(Link {
                     address: lease.address.address(),
                     prefix: lease.address.prefix_len(),
                     router: lease.router,
-                    names: lease.dns_servers.to_vec(),
+                    names: names.clone(),
                     mac,
                 }));
                 asking.router(lease.router);

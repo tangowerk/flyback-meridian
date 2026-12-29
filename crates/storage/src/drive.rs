@@ -317,6 +317,16 @@ impl Flow {
                 disk.has_stored(done.is_ok());
                 (String::from("storing"), done)
             }
+            Order::Stop => {
+                let done = match self.scsi.stop(lun).await {
+                    // Many have nothing that could stop.
+                    Err(Fault::Refused(_)) => Ok(()),
+                    done => done,
+                };
+                // Nobody waits for one that fails at that.
+                disk.has_stopped();
+                (String::from("stopping"), done)
+            }
         };
         let Err(fault) = survives(done)? else { return Ok(()) };
         self.doubt();
@@ -350,6 +360,16 @@ impl Flow {
             }
             // Whoever wants it again pulls it out first.
             _ if ejected => return Ok(()),
+            // It was stopped, and its power stayed on.
+            Err(Fault::Refused(sense)) if sense.is_stopped() => {
+                let _ = survives(self.scsi.start(unit.lun).await)?;
+                unit.next_look = now;
+                if now >= *unit.since.get_or_insert(now) + START_US {
+                    unit.next_look = now + LOOK_US;
+                    self.state(i, State::No("it doesn't get ready".into()));
+                }
+                return Ok(());
+            }
             Ok(()) => unit.since = None,
             Err(_) => {
                 self.doubt();

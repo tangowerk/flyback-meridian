@@ -1,0 +1,16 @@
+[package]
+name = "luneo-beam-smb"
+description = "Storage of other computers for the shell of the luneo-beam receiver: a client for SMB 2.1 to 3.1.1, without sockets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+aes = "0.9"
+ctr = "0.10"
+getrandom = "0.4"
+ghash = "0.6"
+hmac = "0.13"
+luneo-beam-home = { path = "../beam" }
+sha2 = { version = "0.11", default-features = false }

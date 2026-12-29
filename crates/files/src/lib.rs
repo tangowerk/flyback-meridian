@@ -1,4 +1,4 @@
-//! Files and folders on a FAT16 or FAT32 card, with long names, for the shell.
+//! Files and folders on a FAT16, FAT32 or exFAT medium, with long names, for the shell.
 //!
 //! Every operation goes on in steps of one block of the card, or of a few that follow each other, so that the main loop turns in between: ask the same again until
 //! the answer is there. The power may go after every block. What an operation needs is written first where nobody sees it, then one
@@ -11,6 +11,10 @@
 extern crate alloc;
 
 mod card;
+mod exchange;
+mod exdir;
+pub mod exfat;
+mod exwork;
 mod folder;
 mod name;
 mod work;
@@ -18,7 +22,9 @@ mod work;
 pub use folder::dos_time;
 
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
+use core::cell::Cell;
 use card::Core;
+pub use exchange::exchange;
 use core::pin::Pin;
 use core::task::{Context, Poll, Waker};
 use embedded_sdmmc::{Block, BlockDevice, BlockIdx};
@@ -46,6 +52,11 @@ pub trait Device: BlockDevice {
     /// Goes on with what `begin` or `begin_many` has begun. True: all of it is stored.
     fn stored(&self) -> core::result::Result<bool, Self::Error> {
         Ok(true)
+    }
+
+    /// Whether it takes a block now. False: it reads something that nobody has to wait for; ask again. `begin` would wait in place.
+    fn is_free(&self) -> bool {
+        true
     }
 
     /// Whatever was handed over before must be on the medium for good before anything that is handed over later. For devices that have a cache
@@ -87,6 +98,9 @@ impl<E> From<Fault> for Error<E> {
     }
 }
 
+/// See `Files::watch`.
+pub const LOST: u32 = u32::MAX;
+
 /// Blocks one after the other: the first one, and how many.
 pub type Run = (u32, u32);
 
@@ -94,10 +108,17 @@ pub type Run = (u32, u32);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Found {
     pub entry: Entry,
-    /// Where the contents begin.
+    /// Where the contents begin, as `Files::contents` wants it: nothing else can be done with it.
     pub cluster: u32,
     /// The time as it stands on the card, whatever zone is set: it stays the same as long as nobody writes to the file.
     pub stamp: u64,
+}
+
+impl Found {
+    /// The size for whoever has no use for files of 4 GB and more: those are as large as can be.
+    pub fn size(&self) -> u32 {
+        u32::try_from(self.entry.size).unwrap_or(u32::MAX)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,7 +127,7 @@ pub(crate) enum Request {
     Find(String),
     Read(String, u64, usize),
     /// Where the contents begin and their size; from where, and how much.
-    Contents(u32, u32, u64, usize),
+    Contents(u32, u64, u64, usize),
     Write(String, u64, Rc<[u8]>),
     Patch(String, u64, Rc<[u8]>),
     /// A path and bytes.
@@ -168,6 +189,7 @@ impl<D: Device + 'static> Files<D> {
         let core = Core::new(device);
         core.time.set(self.core.time.get());
         core.zone.set(self.core.zone.get());
+        core.place.swap(&self.core.place);
         self.core = Rc::new(core);
         self.job = self.job.take().and_then(|(request, job)| match job {
             // This one has more to say than that it is done, and can be asked for twice.
@@ -175,6 +197,12 @@ impl<D: Device + 'static> Files<D> {
             Job::Working(_) => None,
             done => Some((request, done)),
         });
+    }
+
+    /// `place` has a block of a file that somebody else reads, past this. It becomes `LOST` when that is given back, before anybody can get
+    /// it: the file is removed, shorter or a new one. As long as it doesn't, what follows that block is still the same.
+    pub fn watch(&self, place: Rc<Cell<u32>>) {
+        *self.core.place.borrow_mut() = place;
     }
 
     /// Seconds since 1970 for whatever is written from now on, 0: unknown. On the card is what a clock in this zone shows, as other systems
@@ -208,7 +236,7 @@ impl<D: Device + 'static> Files<D> {
     }
 
     /// Like `read`, for contents whose place is known: `Found::cluster` and the size.
-    pub fn contents(&mut self, cluster: u32, size: u32, from: u64, buffer: &mut [u8]) -> Answer<usize, D::Error> {
+    pub fn contents(&mut self, cluster: u32, size: u64, from: u64, buffer: &mut [u8]) -> Answer<usize, D::Error> {
         let len = buffer.len();
         let same = Request::Contents(cluster, size, from, len);
         self.ask(|r| *r == same, || same.clone()).map_ok(|done| {
@@ -230,7 +258,7 @@ impl<D: Device + 'static> Files<D> {
     }
 
     /// Where the first `size` bytes of a file lie, for whoever writes them past this. Makes the file and its folders, or makes it longer, if it has
-    /// to be: what is in the new part then is left from others. One that is long enough isn't touched.
+    /// to be: what is in the new part then is left from others. One that is long enough isn't touched. Not on exFAT.
     pub fn reserve(&mut self, path: &str, size: u64) -> Answer<Vec<Run>, D::Error> {
         // A note of what is free isn't kept: it is old as soon as this has taken its clusters.
         if let Some((request, Job::Finished(_))) = &self.job
@@ -291,7 +319,7 @@ impl<D: Device + 'static> Files<D> {
     }
 
     /// How long that file is, for whoever wants to see whether it still grows.
-    pub fn behind(&self) -> Option<u32> {
+    pub fn behind(&self) -> Option<u64> {
         self.core.behind()
     }
 

@@ -97,6 +97,10 @@ const CONTROL_US: u64 = 1_000_000;
 /// For what a device may leave unanswered. A slow one needs about 100 ms for a long descriptor.
 const TRY_US: u64 = 300_000;
 
+/// Bytes of a command or a status of storage, and how long it is worth waiting for one.
+const SHORT: usize = 31;
+const SHORT_US: u64 = 40;
+
 /// Speeds as the controller numbers them.
 pub const FULL: u32 = 1;
 pub const HIGH: u32 = 3;
@@ -345,6 +349,8 @@ pub struct Xhci<L> {
     done: [Option<Done>; SLOTS + 1],
     pipes: [Option<Pipe>; SLOTS * PIPES],
     bulks: Vec<Bulk>,
+    /// When a short transfer has begun in this turn.
+    short: Option<u64>,
 }
 
 impl<L: Listener> Xhci<L> {
@@ -404,6 +410,7 @@ impl<L: Listener> Xhci<L> {
             done: [None; SLOTS + 1],
             pipes: [None; SLOTS * PIPES],
             bulks: Vec::new(),
+            short: None,
         };
         put(operational + CONFIGURE, (SLOTS as u32).min(limits & 0xFF));
         put64(operational + CONTEXTS, contexts);
@@ -455,6 +462,23 @@ impl<L: Listener> Xhci<L> {
 
     /// Takes in the controller's answers and tells the listener. Costs one look into uncached memory if there are none.
     pub fn poll(&mut self) {
+        self.take_answers();
+        // What was just sent and is that short has its answer in some microseconds: what comes after it needn't wait for the next turn.
+        while let Some(begun) = self.short.take() {
+            while self.next_control() & CYCLE != self.event_cycle {
+                if time::micros() > begun + SHORT_US {
+                    return;
+                }
+            }
+            self.take_answers();
+        }
+    }
+
+    fn next_control(&self) -> u32 {
+        get(self.events + self.next_event * ENTRY + 12)
+    }
+
+    fn take_answers(&mut self) {
         let before = self.next_event;
         loop {
             let at = self.events + self.next_event * ENTRY;
@@ -487,6 +511,9 @@ impl<L: Listener> Xhci<L> {
         }
         self.send();
         while let Some(Transfer { slot, index, data, len }) = self.listener.transfer() {
+            if len <= SHORT {
+                self.short = Some(time::micros());
+            }
             self.start_moving(slot, index, data, len);
         }
     }

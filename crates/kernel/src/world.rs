@@ -2,16 +2,18 @@
 //!
 //! `Beam` stays, `Turn` borrows for one turn of the main loop what the answers need, and is the `World`.
 
-use crate::{audio::Audio, card::{Shelf, User}, date, grow, play::Play, println, sticks::{self, USB}, time};
+use crate::{audio::Audio, card::{Shelf, User}, date, grow, nas::{self, At, NET}, play::Play, println, sticks::{self, USB}, time};
 use alloc::{format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::task::{Poll, ready};
-use luneo_beam_emu::{answer::Answer as Answered, Inside, System};
+use luneo_beam_app as app;
+use luneo_beam_emu::{System, answer::Answer as Answered, ask::Look};
 use luneo_beam_gpu::Effect;
-use luneo_beam_home::{Answer, Choice, Device, Disks, Door, Entry, Fault, Growth, Guest, Kind, Net, Open, Picture, Room, Setting, Volume, World, Zone};
+use luneo_beam_home::{Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Growth, Guest, Kind, Media, Menus, Mount, Mounted, Net, Open, Picture, Room, Setting, Volume, Where, Wish, World, Zone, bar::App};
 use luneo_beam_menu::{Age, Menu};
 use luneo_beam_net::Lines;
 use luneo_beam_remote::{FOLDER, SECRETS};
-use luneo_beam_saves::{BLOCK, HEAD, Head, Slot, THUMB, head, thumb};
+use luneo_beam_saves::{BLOCK, HEAD, Head, Slot, head};
+use luneo_beam_storage::{format, home::{self, Home, Mark, Moved}};
 
 /// Reading in the machine: more takes too long for one turn.
 const MOST: usize = 16 << 10;
@@ -30,8 +32,14 @@ pub struct Beam {
     pub reception: String,
     /// The game or state that is being started.
     starting: Option<Starting>,
+    /// Who writes the first file for `/apps`, while that folder is made.
+    makes_apps: Option<User>,
+    /// What was chosen in the bar and is no line, for the next turn.
+    pub wishes: Vec<Wish>,
     /// The system has to restart.
     pub restart: bool,
+    /// Which disk is just made the home, its mark, and how far that is.
+    homing: Option<(String, Mark, u8)>,
     pub door: Door,
     /// Connections of the shell to others.
     pub lines: Lines,
@@ -40,7 +48,7 @@ pub struct Beam {
 impl Default for Beam {
     fn default() -> Self {
         let taken = &[luneo_beam_proto::PORT, luneo_beam_remote::PORT, date::PORT];
-        Self { states: States::default(), receiving: false, intro: false, reception: String::new(), starting: None, restart: false, door: Door::default(), lines: Lines::new(time::micros, taken) }
+        Self { states: States::default(), receiving: false, intro: false, reception: String::new(), starting: None, makes_apps: None, wishes: Vec::new(), restart: false, homing: None, door: Door { apps: System::ALL.iter().filter(|s| s.may_call()).map(|s| s.folder().to_string()).collect(), ..Door::default() }, lines: Lines::new(time::micros, taken) }
     }
 }
 
@@ -69,7 +77,6 @@ struct States {
 struct State {
     slot: Slot,
     head: Head,
-    picture: Option<Arc<Picture>>,
 }
 
 pub struct Turn<'a> {
@@ -82,9 +89,13 @@ pub struct Turn<'a> {
     pub user: User,
 }
 
+fn volume(i: luneo_beam_storage::Info) -> Volume {
+    Volume { name: i.name, device: i.device, kind: i.kind, bytes: i.bytes, why: i.why }
+}
+
 /// The path that a file has on its own volume.
 fn there(path: &str) -> String {
-    sticks::split(path).map_or_else(|| path.to_string(), |(_, rest)| format!("/{rest}"))
+    nas::outside(path).map_or_else(|| path.to_string(), |(_, rest)| format!("/{rest}"))
 }
 
 /// The folder with the keys belongs to the server: the shell may look, but let nobody in by writing there.
@@ -107,10 +118,12 @@ struct Whose {
 }
 
 enum Place<'a> {
-    /// Or on a stick.
+    /// Or on a stick, or in the network.
     Card,
     /// The folder with all sticks.
     Usb,
+    /// The one with all that is in the network.
+    Net,
     /// The folder with all that are open.
     Open,
     /// None of them has this name.
@@ -122,12 +135,6 @@ enum Place<'a> {
     /// All apps that need no file, and one of them.
     Apps,
     App(System),
-}
-
-/// A question about this path of a machine, with a path of its own.
-fn with<T>(path: &str, ask: impl Fn(&mut dyn Inside, &str) -> T + Clone + 'static) -> impl Fn(&mut dyn Inside) -> T + Clone + 'static {
-    let path = path.to_string();
-    move |inside| ask(inside, &path)
 }
 
 /// The name of a folder for a game: what a file couldn't be called is left out.
@@ -162,7 +169,21 @@ fn app(system: System) -> Entry {
 }
 
 fn folder(name: &str) -> Entry {
-    Entry { name: name.to_string(), kind: Kind::Folder, size: 0, time: 0, picture: None }
+    Entry { name: name.to_string(), kind: Kind::Folder, size: 0, time: 0 }
+}
+
+/// What starts the app in this file, or why nothing does.
+fn app_of_file(path: &str) -> Result<String, String> {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let Some(inside) = luneo_beam_emu::app_of(path).filter(|n| !n.contains('/')) else {
+        return Err(format!("the file of an app has to be in /{APPS}"));
+    };
+    let folder = inside.rsplit_once('.').map_or(inside, |(folder, _)| folder);
+    match System::ALL.iter().find(|s| s.folder().eq_ignore_ascii_case(folder)) {
+        Some(s) if s.about().alone => Ok(format!("/{APPS}/{folder}")),
+        Some(_) => Err("this one starts with a file of its own".to_string()),
+        None => Err(format!("this Beam doesn't know the app {name}")),
+    }
 }
 
 /// Folders first, then by name, like the card's.
@@ -202,7 +223,7 @@ impl States {
     fn entry(&self, state: &State, zone: Zone) -> Entry {
         let age = Age { now: date::now(), then: state.head.time, zone };
         let name = format!("{}, {age}", state.key(self.newest()));
-        Entry { name, kind: Kind::State, size: (state.head.blocks() * BLOCK) as u64, time: state.head.time, picture: state.picture.clone() }
+        Entry { name, kind: Kind::State, size: (state.head.blocks() * BLOCK) as u64, time: state.head.time }
     }
 
     fn find(&self, name: &str) -> Result<&State, Fault> {
@@ -255,8 +276,12 @@ impl Turn<'_> {
         if let Some((name, _)) = sticks::split(path) {
             return if name.is_empty() { Place::Usb } else { Place::Card };
         }
+        if let Some((name, _)) = nas::split(path) {
+            return if name.is_empty() { Place::Net } else { Place::Card };
+        }
         if first.eq_ignore_ascii_case(APPS) && apps().next().is_some() {
-            return if rest.is_empty() { Place::Apps } else { System::alone(rest).map_or(Place::Nowhere, Place::App) };
+            // All others are files on the card.
+            return if rest.is_empty() { Place::Apps } else { System::alone(rest).map_or(Place::Card, Place::App) };
         }
         let (whose, rest) = if first.eq_ignore_ascii_case(OPEN) {
             if rest.is_empty() {
@@ -312,25 +337,32 @@ impl Turn<'_> {
         all
     }
 
-    /// Something in the machine, which can read nothing here: what `ask` needs must be its own. `what` says all that makes this question another one.
+    /// Something in the machine; `T` is what `Look` says of it. `what` says all that makes this question another one.
     /// Without a machine there is nothing but the states.
-    fn inside<T: Answered + 'static>(&mut self, whose: Whose, what: &str, ask: impl Fn(&mut dyn Inside) -> Answer<T> + Clone + 'static) -> Answer<T> {
+    fn inside<T: Answered + 'static>(&mut self, whose: Whose, what: &str, look: Look) -> Answer<T> {
         match whose.id {
-            Some(id) => self.play.inside(self.user, id, what, ask),
+            Some(id) => self.play.inside(self.user, id, what, look),
             None => Poll::Ready(Err(Fault::NoGuest)),
         }
     }
 
     /// The same for something that changes the machine.
-    fn alter<T: Answered + 'static>(&mut self, whose: Whose, what: &str, ask: impl Fn(&mut dyn Inside) -> Answer<T> + Clone + 'static) -> Answer<T> {
+    fn alter<T: Answered + 'static>(&mut self, whose: Whose, what: &str, look: Look) -> Answer<T> {
         whose.id.into_iter().for_each(|id| self.play.alter(id));
-        self.inside(whose, what, ask)
+        self.inside(whose, what, look)
+    }
+
+    /// The folders of the home in its root.
+    fn list_home(&mut self) -> Answer<Vec<Entry>> {
+        let Home::Here(_, _, name) = self.shelf.home() else { return Poll::Ready(Ok(Vec::new())) };
+        let root = format!("/{USB}/{name}");
+        self.shelf.at(self.user, &root, |t, p| t.list(p)).map_ok(|l| l.into_iter().map(|f| f.entry).filter(|e| home::moves(&e.name)).collect())
     }
 
     /// Something that changes the card at `path`.
-    fn change(&mut self, path: &str, ask: impl FnMut(&mut crate::card::Tree, &str) -> luneo_beam_files::Answer<(), sticks::Trouble>) -> Answer<()> {
+    fn change(&mut self, path: &str, ask: impl FnMut(&mut At, &str) -> luneo_beam_files::Answer<(), sticks::Trouble>) -> Answer<()> {
         // The volume itself.
-        if sticks::split(path).is_some_and(|(_, rest)| rest.is_empty()) {
+        if nas::outside(path).is_some_and(|(_, rest)| rest.is_empty()) {
             return Poll::Ready(Err(Fault::ReadOnly));
         }
         if self.user != User::Remote && is_keys(path) {
@@ -356,7 +388,7 @@ impl Turn<'_> {
                 return Poll::Pending;
             }
             let path = path(system, slot, game);
-            let n = match ready!(self.shelf.tree(self.user, |t| t.read(&path, s.got as u64, &mut s.data[s.got..]))) {
+            let n = match ready!(self.shelf.at(self.user, &path, |t, p| t.read(p, s.got as u64, &mut s.data[s.got..]))) {
                 Ok(n) => n,
                 Err(Fault::NotFound | Fault::NotAFolder | Fault::IsAFolder) => 0,
                 Err(why) => return Poll::Ready(Err(why)),
@@ -369,8 +401,7 @@ impl Turn<'_> {
             if s.got == s.data.len()
                 && let Some(head) = head(&s.data).filter(|h| h.game == game)
             {
-                let picture = thumb(&s.data).map(|t| Arc::new(Picture { width: THUMB.0, height: THUMB.1, pixels: t.to_vec() }));
-                s.found.push(State { slot, head, picture });
+                s.found.push(State { slot, head });
             }
             (s.next, s.got) = (s.next + 1, 0);
         }
@@ -403,9 +434,24 @@ impl World for Turn<'_> {
     fn list(&mut self, path: &str) -> Answer<Vec<Entry>> {
         Poll::Ready(match self.place(path) {
             Place::Card => {
+                let at_home = self.shelf.home().is_disk();
+                if at_home && path.trim_matches('/').eq_ignore_ascii_case(home::CARD) {
+                    let list = ready!(self.shelf.at(self.user, "/", |t, p| t.list(p)));
+                    return Poll::Ready(list.map(|l| l.into_iter().map(|f| f.entry).filter(|e| home::moves(&e.name)).collect()));
+                }
                 let list = ready!(self.shelf.at(self.user, path, |t, p| t.list(p)));
+                // What is there of the home's folders, instead of the card's.
+                let moved = match self.shelf.home().mount().filter(|_| path.trim_matches('/').is_empty()) {
+                    Some(_) => ready!(self.list_home()).unwrap_or_default(),
+                    None => Vec::new(),
+                };
                 list.map(|list| {
                     let mut list: Vec<Entry> = list.into_iter().map(|f| with_kind(f.entry)).collect();
+                    if at_home && path.trim_matches('/').is_empty() {
+                        list.retain(|e| !home::moves(&e.name));
+                        moved.into_iter().for_each(|e| insert(&mut list, e));
+                        insert(&mut list, folder(home::CARD));
+                    }
                     if path.trim_matches('/').is_empty() {
                         self.systems().iter().for_each(|w| insert(&mut list, folder(w.system.folder())));
                         if self.play.opened().next().is_some() {
@@ -417,14 +463,17 @@ impl World for Turn<'_> {
                         if !self.shelf.sticks.mounts.borrow().is_empty() {
                             insert(&mut list, folder(USB));
                         }
+                        if !self.shelf.nets.is_empty() {
+                            insert(&mut list, folder(NET));
+                        }
                     }
                     list
                 })
             }
             Place::Open => {
                 let mut list = Vec::new();
-                for (whose, name) in self.names() {
-                    insert(&mut list, Entry { picture: whose.id.and_then(|id| self.play.picture_of(id)), ..folder(&name) });
+                for (_, name) in self.names() {
+                    insert(&mut list, folder(&name));
                 }
                 Ok(list)
             }
@@ -433,9 +482,16 @@ impl World for Turn<'_> {
                 self.shelf.sticks.mounts.borrow().iter().for_each(|m| insert(&mut list, folder(&m.name)));
                 Ok(list)
             }
+            Place::Net => {
+                let mut list = Vec::new();
+                self.shelf.nets.names().for_each(|name| insert(&mut list, folder(name)));
+                Ok(list)
+            }
             Place::Nowhere => Err(Fault::NotFound),
             Place::Apps => {
-                let mut list = Vec::new();
+                // The folder comes with the first file.
+                let files = ready!(self.shelf.at(self.user, path, |t, p| t.list(p))).unwrap_or_default();
+                let mut list = files.into_iter().map(|f| f.entry).collect();
                 apps().for_each(|a| insert(&mut list, a));
                 Ok(list)
             }
@@ -443,11 +499,11 @@ impl World for Turn<'_> {
             Place::Guest(whose, "") => {
                 // One that made room has only its states here.
                 let whole = self.play.opened().any(|o| Some(o.id) == whose.id && o.whole);
-                let mut list = if whole { ready!(self.inside(whose, "list ", |i| i.list("")))? } else { Vec::new() };
+                let mut list = if whole { ready!(self.inside(whose, "list ", Look::List("")))? } else { Vec::new() };
                 insert(&mut list, folder("states"));
                 Ok(list)
             }
-            Place::Guest(whose, path) => ready!(self.inside(whose, &format!("list {path}"), with(path, |i, path| i.list(path)))),
+            Place::Guest(whose, path) => ready!(self.inside(whose, &format!("list {path}"), Look::List(path))),
             Place::States(whose) => ready!(self.states(whose)).map(|()| {
                 let (states, zone) = (&self.beam.states, self.zone());
                 states.found.iter().map(|s| states.entry(s, zone)).collect()
@@ -459,10 +515,13 @@ impl World for Turn<'_> {
     fn entry(&mut self, path: &str) -> Answer<Entry> {
         Poll::Ready(match self.place(path) {
             Place::Usb => Ok(folder(USB)),
+            Place::Net => Ok(folder(NET)),
+            Place::Card if let Some((name, "")) = nas::split(path) => self.shelf.nets.name(name).map(folder).ok_or(Fault::NotFound),
             Place::Card if sticks::split(path).is_some_and(|(_, rest)| rest.is_empty()) => {
                 let name = sticks::split(path).map_or("", |(name, _)| name);
                 self.shelf.sticks.find(name).map(|i| folder(&self.shelf.sticks.mounts.borrow()[i].name)).ok_or(Fault::NotFound)
             }
+            Place::Card if self.shelf.home().is_disk() && path.trim_matches('/').eq_ignore_ascii_case(home::CARD) => Ok(folder(home::CARD)),
             Place::Card => ready!(self.shelf.at(self.user, path, |t, p| t.find(p))).map(|f| with_kind(f.entry)),
             Place::Open => Ok(folder(OPEN)),
             Place::Apps => Ok(folder(APPS)),
@@ -473,7 +532,7 @@ impl World for Turn<'_> {
                 let name = self.names().into_iter().find(|(w, _)| own && w.id == whose.id).map(|(_, name)| name);
                 Ok(folder(name.as_deref().unwrap_or(whose.system.folder())))
             }
-            Place::Guest(whose, path) => ready!(self.inside(whose, &format!("entry {path}"), with(path, |i, path| i.entry(path)))),
+            Place::Guest(whose, path) => ready!(self.inside(whose, &format!("entry {path}"), Look::Entry(path))),
             Place::States(_) => Ok(folder("states")),
             Place::State(whose, name) => ready!(self.state(whose, name)).map(|s| self.beam.states.entry(&s, self.zone())),
         })
@@ -485,18 +544,10 @@ impl World for Turn<'_> {
             Place::Card => self.shelf.at(self.user, path, |t, p| t.read(p, from, buffer)),
             Place::Nowhere => Poll::Ready(Err(Fault::NotFound)),
             Place::App(_) => Poll::Ready(Ok(0)),
-            Place::Guest(_, "") | Place::States(_) | Place::Open | Place::Apps | Place::Usb => Poll::Ready(Err(Fault::IsAFolder)),
+            Place::Guest(_, "") | Place::States(_) | Place::Open | Place::Apps | Place::Usb | Place::Net => Poll::Ready(Err(Fault::IsAFolder)),
             Place::Guest(whose, path) => {
                 let n = buffer.len().min(MOST);
-                let ask = with(path, move |i, path| {
-                    let mut data = vec![0; n];
-                    let n = ready!(i.read(path, from, &mut data));
-                    Poll::Ready(n.map(|n| {
-                        data.truncate(n);
-                        data
-                    }))
-                });
-                let data = ready!(self.inside(whose, &format!("read {from} {n} {path}"), ask))?;
+                let data: Vec<u8> = ready!(self.inside(whose, &format!("read {from} {n} {path}"), Look::Read { path, from, len: n }))?;
                 let n = data.len().min(n);
                 buffer[..n].copy_from_slice(&data[..n]);
                 Poll::Ready(Ok(n))
@@ -507,20 +558,36 @@ impl World for Turn<'_> {
                 let left = (state.head.blocks() * BLOCK) as u64;
                 let n = (buffer.len() as u64).min(left.saturating_sub(from)) as usize;
                 let path = state.path(whose.system);
-                self.shelf.tree(self.user, |t| t.read(&path, from, &mut buffer[..n]))
+                self.shelf.at(self.user, &path, |t, p| t.read(p, from, &mut buffer[..n]))
             }
         }
     }
 
     fn write(&mut self, path: &str, from: u64, data: &[u8]) -> Answer<()> {
         match self.place(path) {
-            Place::Card => self.change(path, |t, p| t.write(p, from, data)),
+            Place::Card => {
+                // Making the folder takes many turns, and the write that didn't find it would throw away in each what is known of the card.
+                if self.beam.makes_apps == Some(self.user) {
+                    let made = ready!(self.change(APPS, |t, p| t.make_folder(p)));
+                    self.beam.makes_apps = None;
+                    if let Err(why) = made && !matches!(why, Fault::Exists) {
+                        return Poll::Ready(Err(why));
+                    }
+                    return Poll::Pending;
+                }
+                let done = ready!(self.change(path, |t, p| t.write(p, from, data)));
+                // It is always in the list, so nobody would think of making it.
+                if matches!(done, Err(Fault::NotFound)) && luneo_beam_emu::app_of(path).is_some_and(|name| !name.contains('/')) {
+                    self.beam.makes_apps = Some(self.user);
+                    return Poll::Pending;
+                }
+                Poll::Ready(done)
+            }
             Place::Nowhere => Poll::Ready(Err(Fault::NotFound)),
-            Place::Guest(_, "") | Place::States(_) | Place::Open | Place::Apps | Place::Usb => Poll::Ready(Err(Fault::IsAFolder)),
+            Place::Guest(_, "") | Place::States(_) | Place::Open | Place::Apps | Place::Usb | Place::Net => Poll::Ready(Err(Fault::IsAFolder)),
             Place::Guest(whose, path) => {
                 let what = format!("write {from} {} {:x} {path}", data.len(), luneo_beam_emu::sum(data));
-                let data = data.to_vec();
-                self.alter(whose, &what, with(path, move |i, path| i.write(path, from, &data)))
+                self.alter(whose, &what, Look::Write { path, from, data })
             },
             Place::State(..) | Place::App(_) => Poll::Ready(Err(Fault::ReadOnly)),
         }
@@ -529,7 +596,7 @@ impl World for Turn<'_> {
     fn make_folder(&mut self, path: &str) -> Answer<()> {
         match self.place(path) {
             Place::Card => self.change(path, |t, p| t.make_folder(p)),
-            Place::Guest(_, "") | Place::States(_) | Place::Open | Place::Apps | Place::Usb => Poll::Ready(Err(Fault::Exists)),
+            Place::Guest(_, "") | Place::States(_) | Place::Open | Place::Apps | Place::Usb | Place::Net => Poll::Ready(Err(Fault::Exists)),
             _ => Poll::Ready(Err(Fault::ReadOnly)),
         }
     }
@@ -538,8 +605,8 @@ impl World for Turn<'_> {
         match self.place(path) {
             Place::Card => self.change(path, |t, p| t.remove(p)),
             Place::Nowhere => Poll::Ready(Err(Fault::NotFound)),
-            Place::Guest(_, "") | Place::States(_) | Place::Open | Place::Apps | Place::Usb | Place::App(_) => Poll::Ready(Err(Fault::ReadOnly)),
-            Place::Guest(whose, path) => self.alter(whose, &format!("remove {path}"), with(path, |i, path| i.remove(path))),
+            Place::Guest(_, "") | Place::States(_) | Place::Open | Place::Apps | Place::Usb | Place::Net | Place::App(_) => Poll::Ready(Err(Fault::ReadOnly)),
+            Place::Guest(whose, path) => self.alter(whose, &format!("remove {path}"), Look::Remove(path)),
             Place::State(whose, name) => {
                 let state = ready!(self.state(whose, name))?;
                 let path = state.path(whose.system);
@@ -559,14 +626,13 @@ impl World for Turn<'_> {
             (Place::Card, Place::Card) if self.user != User::Remote && is_keys(to) => Poll::Ready(Err(Fault::ReadOnly)),
             (Place::Card, Place::Card) if self.shelf.volume(from) != self.shelf.volume(to) => Poll::Ready(Err(Fault::Other("only a copy can go there".to_string()))),
             (Place::Card, Place::Card) => {
-                let target = there(to);
+                let target = there(&ready!(self.shelf.resolve(to))?);
                 ready!(self.change(from, |t, p| t.rename(p, &target)))?;
                 self.shelf.changed(to);
                 Poll::Ready(Ok(()))
             }
             (Place::Guest(a, from), Place::Guest(b, to)) if a.id == b.id => {
-                let to = to.to_string();
-                self.alter(a, &format!("rename {from}/{to}"), with(from, move |i, from| i.rename(from, &to)))
+                self.alter(a, &format!("rename {from}/{to}"), Look::Rename { from, to })
             },
             (Place::State(..) | Place::States(_), Place::State(..) | Place::States(_)) => Poll::Ready(Err(Fault::ReadOnly)),
             _ => Poll::Ready(Err(Fault::Other("only a copy can go there".to_string()))),
@@ -578,7 +644,7 @@ impl World for Turn<'_> {
             (Place::Card, Place::Card) if self.user != User::Remote && is_keys(to) => Poll::Ready(Err(Fault::ReadOnly)),
             (Place::Card, Place::Card) if self.shelf.volume(from) != self.shelf.volume(to) => Poll::Ready(Err(Fault::Other("only a copy can go there".to_string()))),
             (Place::Card, Place::Card) => {
-                let target = there(to);
+                let target = there(&ready!(self.shelf.resolve(to))?);
                 ready!(self.change(from, |t, p| t.replace(p, &target)))?;
                 self.shelf.changed(to);
                 Poll::Ready(Ok(()))
@@ -589,9 +655,9 @@ impl World for Turn<'_> {
 
     fn room(&mut self, path: &str) -> Answer<Room> {
         match self.place(path) {
-            Place::Guest(whose, path) if whose.id.is_some() => self.inside(whose, &format!("room {path}"), with(path, |i, path| i.room(path))).map_ok(|(free, all)| Room { free, all, about: false }),
-            Place::Usb => Poll::Ready(Err(Fault::IsAFolder)),
-            Place::Card if sticks::split(path).is_some() => self.shelf.at(self.user, path, |t, _| t.room()),
+            Place::Guest(whose, path) if whose.id.is_some() => self.inside(whose, &format!("room {path}"), Look::Room(path)).map_ok(|(free, all)| Room { free, all, about: false }),
+            Place::Usb | Place::Net => Poll::Ready(Err(Fault::IsAFolder)),
+            Place::Card if self.shelf.volume(path) != 0 => self.shelf.at(self.user, path, |t, _| t.room()),
             _ => self.shelf.free(self.user),
         }
     }
@@ -601,7 +667,7 @@ impl World for Turn<'_> {
     }
 
     fn volumes(&self) -> Vec<Volume> {
-        self.shelf.sticks.infos().into_iter().map(|i| Volume { name: i.name, device: i.device, kind: i.kind, bytes: i.bytes, why: i.why }).collect()
+        self.shelf.sticks.infos().into_iter().map(volume).collect()
     }
 
     fn devices(&self) -> (Vec<Device>, u32) {
@@ -610,7 +676,160 @@ impl World for Turn<'_> {
     }
 
     fn eject(&mut self, name: &str) -> Answer<Vec<String>> {
+        if self.shelf.home().is_on(name) && self.play.has_any() {
+            return Poll::Ready(Err(Fault::Other("Beam's home is there: end the games and apps that are open first".into())));
+        }
         self.shelf.sticks.eject(name, time::micros()).map_err(Fault::Other)
+    }
+
+    fn media(&self) -> Vec<Media> {
+        self.shelf.sticks.media().into_iter().map(|m| Media { number: m.number, name: m.name, bytes: m.bytes, protected: m.protected, volumes: m.volumes.into_iter().map(volume).collect() }).collect()
+    }
+
+    fn may_format(&self, number: u32, how: &Format) -> Result<String, Fault> {
+        let media = self.shelf.sticks.media().into_iter().find(|m| m.number == number).ok_or(Fault::NotFound)?;
+        if media.protected {
+            return Err(Fault::Other("it is write protected".into()));
+        }
+        if media.volumes.iter().any(|v| self.shelf.home().is_on(&v.name)) {
+            return Err(Fault::Other("it is Beam's home. home card goes back to the card first".into()));
+        }
+        if self.shelf.sticks.mounts_of(number).iter().any(|m| self.play.uses(*m, self.shelf)) {
+            return Err(Fault::Other("a game or an app from it is open: stop that first".into()));
+        }
+        let kind = if how.exfat { format::Kind::Exfat } else { format::Kind::Fat32 };
+        let label = format::label(kind, &how.label).map_err(|why| Fault::Other(why.into()))?;
+        format::fits(kind, media.bytes / 512).map_err(Fault::Other)?;
+        Ok(label)
+    }
+
+    fn format(&mut self, number: u32, how: &Format) -> Answer<String> {
+        // Once it has begun nothing can be open there.
+        if self.shelf.sticks.formatted().is_none() {
+            self.may_format(number, how)?;
+        }
+        let kind = if how.exfat { format::Kind::Exfat } else { format::Kind::Fat32 };
+        let now = time::micros();
+        let plan = format::Plan { kind, label: how.label.clone(), serial: (date::now() as u32).rotate_left(12) ^ now as u32 };
+        self.shelf.sticks.format(number, &plan, now).map_err(Fault::Other)
+    }
+
+    fn formatted(&self) -> Option<(u64, u64)> {
+        self.shelf.sticks.formatted()
+    }
+
+    fn mounts(&self) -> Vec<Mounted> {
+        self.shelf.nets.list()
+    }
+
+    fn mount(&mut self, mount: &Mount) -> Answer<()> {
+        self.shelf.nets.mount(mount)
+    }
+
+    fn keep_mount(&mut self, name: &str, keep: bool) -> Result<(), Fault> {
+        self.shelf.nets.keep(name, keep, &mut self.beam.door)
+    }
+
+    fn unmount(&mut self, name: &str) -> Answer<()> {
+        // Once: it stays forgotten, whatever the server says to it.
+        let _ = self.shelf.nets.keep(name, false, &mut self.beam.door);
+        self.shelf.nets.unmount(name)
+    }
+
+    fn home(&self) -> Where {
+        let name = |m: &Mark| m.name.clone();
+        match self.shelf.home() {
+            Home::Unknown | Home::Card => Where::Card,
+            Home::Wanted(m) => Where::Looks(name(m)),
+            Home::Missed(m, back) => Where::Missed(name(m), *back),
+            Home::Here(_, _, name) => Where::Disk(name.clone()),
+            Home::Gone(m) => Where::Gone(name(m)),
+        }
+    }
+
+    fn hold(&mut self, on: bool) -> Answer<()> {
+        self.play.held = false;
+        if !on {
+            return Poll::Ready(Ok(()));
+        }
+        if self.play.has_any() {
+            return Poll::Ready(Err(Fault::Other("games or apps are open: end them first".into())));
+        }
+        if !self.play.is_done() || self.shelf.is_writing() || !self.shelf.home().is_known() {
+            return Poll::Pending;
+        }
+        self.play.held = true;
+        Poll::Ready(Ok(()))
+    }
+
+    fn copied(&mut self, from: &str, to: &str) -> Answer<Option<String>> {
+        // Only a hard disk is known by its place.
+        let Some(system) = System::of_path(from).filter(|s| !s.is_for_files()) else { return Poll::Ready(Ok(None)) };
+        if !system.endings().iter().any(|e| !e.whole && luneo_beam_emu::has_ending(from, e.name)) {
+            return Poll::Ready(Ok(None));
+        }
+        let old = ready!(self.shelf.at(self.user, from, |t, p| t.find(p)))?;
+        let new = ready!(self.shelf.at(self.user, to, |t, p| t.find(p)))?;
+        Poll::Ready(Ok(Some(Moved::line(self.shelf.whose(&new, to), self.shelf.whose(&old, from), from))))
+    }
+
+    fn set_home(&mut self, disk: Option<&str>) -> Answer<()> {
+        const NEW: &str = "/beam-home.new";
+        let (user, was) = (self.user, self.beam.homing.take());
+        let (mark, mut step) = match was {
+            Some((name, mark, step)) if disk == Some(&name) => (mark, step),
+            _ => {
+                let Some(name) = disk else {
+                    // The disk keeps its mark: it can be taken again as it is.
+                    match ready!(self.change(home::FILE, |t, p| t.remove(p))) {
+                        Ok(()) | Err(Fault::NotFound) => {}
+                        Err(why) => return Poll::Ready(Err(why)),
+                    }
+                    println!("home: the card, with the next start");
+                    self.beam.restart = true;
+                    return Poll::Ready(Ok(()));
+                };
+                if self.shelf.sticks.find(name).is_none_or(|i| self.shelf.sticks.mounts.borrow()[i].locked.is_some()) {
+                    return Poll::Ready(Err(Fault::Other(format!("nothing can be written to /{USB}/{name}"))));
+                }
+                let mut data = [0; home::LONGEST];
+                let there = match ready!(self.shelf.at(user, &format!("/{USB}/{name}{}", home::FILE), |t, p| t.read(p, 0, &mut data))) {
+                    Ok(n) => Mark::read(&data[..n]),
+                    Err(Fault::NotFound) => None,
+                    Err(why) => return Poll::Ready(Err(why)),
+                };
+                let mut id = [0; 16];
+                if there.is_none() && !crate::rng::fill(&mut id) {
+                    return Poll::Pending;
+                }
+                let id = there.map_or(home::Id(u128::from_le_bytes(id) | 1), |m| m.id);
+                (Mark { id, name: name.to_string() }, 0)
+            }
+        };
+        let name = mark.name.clone();
+        let on_disk = format!("/{USB}/{name}{}", home::FILE);
+        let text = mark.text();
+        // First the disk knows that it is one, then the card which one. In between nothing has changed.
+        while step < 4 {
+            let done = match step {
+                0 => self.shelf.at(user, &on_disk, |t, p| t.write(p, 0, text.as_bytes())),
+                1 => self.shelf.settled(user, &on_disk),
+                2 => self.shelf.at(user, NEW, |t, p| t.write(p, 0, text.as_bytes())),
+                _ => self.shelf.at(user, NEW, |t, p| t.replace(p, home::FILE)),
+            };
+            match done {
+                Poll::Pending => {
+                    self.beam.homing = Some((name, mark, step));
+                    return Poll::Pending;
+                }
+                Poll::Ready(done) => done?,
+            }
+            step += 1;
+        }
+        self.shelf.settle_later();
+        println!("home: /{USB}/{name}, with the next start");
+        self.beam.restart = true;
+        Poll::Ready(Ok(()))
     }
 
     fn growth(&mut self) -> Answer<Growth> {
@@ -645,6 +864,11 @@ impl World for Turn<'_> {
         match self.place(path) {
             Place::Card => {
                 let entry = with_kind(ready!(self.shelf.at(self.user, path, |t, p| t.find(p)))?.entry);
+                if entry.kind == Kind::File && luneo_beam_emu::has_ending(&entry.name, app::ENDING) {
+                    self.play.start_file(&app_of_file(path).map_err(Fault::Other)?, None);
+                    self.beam.starting = Some(Starting { user: self.user, what: path.to_string(), asked: time::micros() });
+                    return Poll::Pending;
+                }
                 match entry.kind {
                     Kind::Game => self.play.start_file(path, None),
                     Kind::Folder => return Poll::Ready(Err(Fault::IsAFolder)),
@@ -697,6 +921,10 @@ impl World for Turn<'_> {
         }
         self.beam.starting = Some(Starting { user: self.user, what: key, asked: time::micros() });
         Poll::Pending
+    }
+
+    fn save(&mut self, id: u32, place: u8) -> Answer<()> {
+        self.play.save_of(id, place, self.shelf)
     }
 
     fn close(&mut self, id: u32) -> Result<(), Fault> {
@@ -759,6 +987,28 @@ impl World for Turn<'_> {
 
     fn intro(&mut self) {
         self.beam.intro = true;
+    }
+
+    fn menus(&self) -> Menus {
+        let app = |s: &System| App { folder: s.folder(), title: s.about().title, for_files: s.is_for_files() };
+        let mut menus = Menus { apps: System::ALL.iter().filter(|s| s.about().app).map(app).collect(), ..Menus::default() };
+        if let Some(system) = self.play.system() {
+            let is_app = system.about().app;
+            menus.app = is_app.then(|| app(&system));
+            // Nobody goes back in a song or a picture by its state: it is chosen again.
+            menus.states = !system.is_for_files();
+            menus.port = (!is_app).then(|| 2 - self.play.swapped() as u8);
+            (menus.disks, menus.options) = (self.play.drives().is_some(), self.play.options().next().is_some());
+        }
+        menus
+    }
+
+    fn wish(&mut self, wish: Wish) {
+        match wish {
+            // The menu that is still open shows it at once.
+            Wish::SwapPorts => self.play.swap_ports(),
+            _ => self.beam.wishes.push(wish),
+        }
     }
 
     fn receive(&mut self, on: bool) {
@@ -850,6 +1100,7 @@ pub struct Test {
     line: Option<String>,
     longest: u64,
     turns: u32,
+    bench: crate::measure::Bench,
 }
 
 #[cfg(feature = "test-keys")]
@@ -860,6 +1111,7 @@ impl Test {
         if let Some(line) = new {
             // A packet may come twice.
             (self.line, self.longest, self.turns) = (Some(line), 0, 0);
+            self.bench = Default::default();
         }
         let Some(line) = &self.line else { return };
         let begin = time::micros();
@@ -870,7 +1122,7 @@ impl Test {
         let from = a.parse().unwrap_or(0);
         let small = |r: Result<(), Fault>| r.map(|()| "done".to_string());
         let answer = match verb {
-            "list" => w.list(path).map_ok(|l| l.iter().map(|e| format!("{}:{:?}:{}{}", e.name, e.kind, e.size, if e.picture.is_some() { ":picture" } else { "" })).collect::<Vec<_>>().join(" | ")),
+            "list" => w.list(path).map_ok(|l| l.iter().map(|e| format!("{}:{:?}:{}", e.name, e.kind, e.size)).collect::<Vec<_>>().join(" | ")),
             // Without the time that a long line in the log takes.
             "count" => w.list(path).map_ok(|l| l.len().to_string()),
             "entry" => w.entry(path).map_ok(|e| format!("{e:?}")),
@@ -890,6 +1142,7 @@ impl Test {
             "pull" => Poll::Ready(crate::usb_sim::pull(w.shelf.sticks, path.parse().unwrap_or(9)).ok_or(Fault::NotFound)),
             "settle" => w.settle(path).map(small),
             "eject" => w.eject(path).map_ok(|names| names.join(", ")),
+            "may format" => Poll::Ready(w.may_format(path.parse().unwrap_or(0), &Format { exfat: false, label: "NEW".into() })),
             "volumes" => Poll::Ready(Ok(w.volumes().iter().map(|v| format!("{} {} {} {}", v.name, v.kind, v.bytes, v.why)).collect::<Vec<_>>().join(" | "))),
             "games" => {
                 let l = w.shelf.library();
@@ -897,6 +1150,10 @@ impl Test {
             }
             // Commands and blocks for reading, commands and blocks for writing, since the start.
             "counts" => Poll::Ready(Ok(format!("{:?}", crate::sd::COUNTS.each_ref().map(|n| n.load(core::sync::atomic::Ordering::Relaxed))))),
+            "one gigabyte" => {
+                crate::post::shrink();
+                Poll::Ready(Ok("done".to_string()))
+            }
             // The longest turns, and how often the sound had nothing to play: that of the system, and that of the game.
             "turns" => {
                 let [all, net, game, shell] = PARTS.each_ref().map(|n| n.swap(0, core::sync::atomic::Ordering::Relaxed));
@@ -906,6 +1163,12 @@ impl Test {
                 MODE.0.set(Some(mode));
                 "asked".to_string()
             })),
+            // `card|` what it is; `card|START|BLOCKS|COMMANDS`, behind it `far` or `self`, see `Card::measure`.
+            "card" => Poll::Ready(crate::sd::Card::started().and_then(|card| if path.is_empty() { Ok(card.about()) } else {
+                let (each, count) = (from as usize, b.parse().unwrap_or(1));
+                let (us, sum) = card.measure(path.parse().unwrap_or(0), each, count, parts.next().unwrap_or(""))?;
+                Ok(format!("{us} us, {} KB/s, {} us each, sum {sum:016x}", each as u64 * count as u64 * 512_000 / us.max(1), us / count.max(1) as u64))
+            }).map_err(|e| Fault::Other(format!("{e}")))),
             "room" => w.room(path).map_ok(|r| format!("{r:?}")),
             "start" => w.start(path).map(small),
             "guest" => Poll::Ready(Ok(format!("{:?} {:?}", w.guest(), w.guest_picture().map(|p| (p.width, p.height))))),
@@ -925,15 +1188,31 @@ impl Test {
                 w.door().wants_login = true;
                 w.door().login.clone().map_or(Poll::Pending, |l| Poll::Ready(Ok(l)))
             }
+            // All calls of apps go there, or where they should: `detour|10.0.2.2:80`.
+            "detour" => {
+                w.play.calls.detour = path.parse().ok();
+                Poll::Ready(Ok(format!("{:?}", w.play.calls.detour)))
+            }
+            "passes" => Poll::Ready(Ok({ let door = w.door(); format!("{:?} {:?}", door.passes, door.app_asks) })),
             "opened" => Poll::Ready(Ok(w.opened().iter().map(|o| format!("{} {}{}{}{}", o.id, o.folder, if o.front { " front" } else { "" }, if o.whole { "" } else { " away" }, if o.picture.is_some() { " picture" } else { "" })).collect::<Vec<_>>().join(" | "))),
+            "home" => Poll::Ready(Ok(format!("{:?}", World::home(w)))),
             "quiet" => if w.shelf.is_quiet() { Poll::Ready(Ok("yes".to_string())) } else { Poll::Pending },
             "bring" => w.bring(path.parse().unwrap_or(0)).map(small),
+            "save" => w.save(path.parse().unwrap_or(0), from as u8).map(small),
             "shut" => Poll::Ready(small(w.close(path.parse().unwrap_or(0)))),
             "unhost" => {
                 w.door().hosts.retain(|h| !h.name.trim_start_matches('[').starts_with(path));
                 w.door().hosts_changed = true;
                 Poll::Ready(Ok(format!("{} left", w.door().hosts.len())))
             }
+            // `on`: something changes on the card before every piece that is loaded. The answer is how often it was until now.
+            "restless" => Poll::Ready(Ok(crate::card::RESTLESS.swap((path == "on").into(), core::sync::atomic::Ordering::Relaxed).saturating_sub(1).to_string())),
+            // The card's line has a fault, so many steps from now.
+            "stumble" => {
+                crate::sd::STUMBLE.store(path.parse().unwrap_or(1), core::sync::atomic::Ordering::Relaxed);
+                Poll::Ready(Ok("done".to_string()))
+            }
+            "raw" | "drink" | "pour" | "hop" | "dab" => self.bench.poll(verb, path, from, b.parse().unwrap_or(1), w.shelf),
             _ => net(w.net(), verb, path, a, b),
         };
         (self.longest, self.turns) = (self.longest.max(time::micros() - begin), self.turns + 1);

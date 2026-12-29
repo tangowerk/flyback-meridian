@@ -13,13 +13,15 @@ pub struct Geometry {
     pub rows: usize,
     /// Pixels from letter to letter.
     pub cell: usize,
-    /// Lines per dot of a letter or an icon. Two or more in interlaced pictures.
+    /// Lines per dot of a letter. Two or more in interlaced pictures.
     pub dot: usize,
     /// Lines from text to text.
     pub pitch: usize,
-    /// Where the text begins; the margin on the other side is as large. A tube hides something at the edges.
+    /// Margins, on both sides: a tube hides something at the edges.
     pub left: usize,
     pub top: usize,
+    /// Where the text begins: at the margin, or below the bar.
+    pub first: usize,
     /// Pixels of a line that can be seen on every tube.
     pub seen: usize,
     /// Lines per pixel of width for a 4:3 picture, as a fraction.
@@ -55,7 +57,7 @@ impl Geometry {
             // 16:9, whatever the pixels are.
             (height as u64 * 4, width as u64 * 3)
         };
-        Self { width, height, columns, rows: view / pitch, cell, dot, pitch, left: (width - columns * cell) / 2, top: margin, seen, shape }
+        Self { width, height, columns, rows: view / pitch, cell, dot, pitch, left: (width - columns * cell) / 2, top: margin, first: margin, seen, shape }
     }
 
     /// Lines of a 4:3 picture so many pixels wide: pixels are hardly ever square.
@@ -63,13 +65,29 @@ impl Geometry {
         ((width as u64 * self.shape.0 + self.shape.1 / 2) / self.shape.1) as usize
     }
 
-    /// Between the margins.
+    /// From the first line of text to the lower margin.
     pub fn view(&self) -> usize {
-        self.height - 2 * self.top
+        self.height - self.top - self.first
     }
 
-    /// Pixels per dot of an icon.
-    pub fn icon(&self) -> usize {
+    /// Of the lines that are thick enough for every tube.
+    pub fn rule(&self) -> usize {
+        (self.height / 240).max(2)
+    }
+
+    /// How high the bar is, from the upper edge of the picture on.
+    pub fn bar(&self) -> usize {
+        self.top + 10 * self.dot + self.rule()
+    }
+
+    /// The same with the bar above the text.
+    pub fn below_bar(&self) -> Self {
+        let below = Self { first: self.bar() + 3 * self.dot, ..*self };
+        Self { rows: below.view() / self.pitch, ..below }
+    }
+
+    /// Pixels of a line from top to bottom that looks as thick as a dot is high.
+    pub fn side(&self) -> usize {
         (self.cell / 4).max(1)
     }
 }

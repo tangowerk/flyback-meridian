@@ -13,8 +13,12 @@ use luneo_beam_home::{Entry, Kind};
 const WORDS: &[(&str, &[&str])] = &[
     ("ssh", &["pair", "on", "off", "forget", "hosts", "key"]),
     ("dial", &["add", "remove"]),
+    ("allow", &["weather", "radio"]),
     ("zone", &["cet", "uk", "utc"]),
     ("disk", &["none"]),
+    ("save", &["1", "2", "3", "4", "5", "6", "7", "8"]),
+    ("load", &["1", "2", "3", "4", "5", "6", "7", "8", "last", "before"]),
+    ("columns", &["40", "80"]),
     ("telnet ping traceroute nslookup dig nc", &[]),
     ("date history seq sleep tr pwd clear open freeze reset option receive usb", &[]),
 ];
@@ -81,12 +85,18 @@ impl Spot {
 
     /// The name of something that is open.
     fn wants_open(&self) -> bool {
-        matches!(self.command.as_str(), "go" | "stop") && !self.text.contains('/')
+        (matches!(self.command.as_str(), "go" | "stop") || matches!(self.command.as_str(), "save" | "load") && self.before == 1) && !self.text.contains('/')
     }
 
-    /// The name of a stick, without its folder.
-    fn wants_stick(&self) -> bool {
-        self.command == "eject" && !self.text.contains('/')
+    /// The name of a stick or of storage in the network, without its folder: that folder.
+    fn wants_storage(&self) -> Option<&'static str> {
+        match self.command.as_str() {
+            _ if self.text.contains('/') => None,
+            "eject" | "home" => Some("/usb"),
+            "format" if self.before == 0 => Some("/usb"),
+            "umount" => Some(crate::share::NET),
+            _ => None,
+        }
     }
 
     /// Names that are in no folder: settings of the guest and their values, and who is in the list of `dial`.
@@ -106,8 +116,8 @@ impl Spot {
         if self.wants_open() {
             return "/open".into();
         }
-        if self.wants_stick() {
-            return "/usb".into();
+        if let Some(folder) = self.wants_storage() {
+            return folder.into();
         }
         let dir = self.text.rfind('/').map_or("", |i| &self.text[..=i]);
         path::whole(here, dir)
@@ -119,7 +129,7 @@ impl Spot {
 
     fn candidates(&self, settings: &[&str], entries: &[Entry], most: usize) -> Vec<Candidate> {
         let mut all: Vec<Candidate> = Vec::new();
-        if let Some((_, words)) = WORDS.iter().find(|w| w.0.split(' ').any(|c| c == self.command)) {
+        if let Some((_, words)) = WORDS.iter().find(|w| !self.wants_open() && w.0.split(' ').any(|c| c == self.command)) {
             let fitting = words.iter().filter(|w| self.before == 0 && path::behind(w, &self.text).is_some());
             all.extend(fitting.map(|w| Candidate { text: (*w).into(), open: false }));
             if self.names().is_some() {
@@ -150,13 +160,13 @@ impl Spot {
         }
         let (dir, start) = self.text.split_at(self.text.rfind('/').map_or(0, |i| i + 1));
         let fits = |e: &&Entry| match self.command.as_str() {
-            "cd" | "mkdir" | "eject" => e.kind == Kind::Folder,
+            "cd" | "mkdir" | "eject" | "umount" | "format" | "home" => e.kind == Kind::Folder,
             "run" => matches!(e.kind, Kind::Folder | Kind::Game | Kind::State) || is_script(&e.name),
             _ => true,
         };
         let fitting = entries.iter().filter(fits).filter(|e| path::behind(&e.name, start).is_some() && (start.starts_with('.') || !path::is_hidden(&e.name)));
         all.extend(fitting.take(most).map(|e| {
-            let open = e.kind == Kind::Folder && !self.wants_open() && !self.wants_stick();
+            let open = e.kind == Kind::Folder && !self.wants_open() && self.wants_storage().is_none();
             Candidate { text: format!("{dir}{}{}", e.name, if open { "/" } else { "" }), open }
         }));
         all
@@ -206,7 +216,7 @@ mod tests {
     use super::*;
 
     fn entry(name: &str, kind: Kind) -> Entry {
-        Entry { name: name.into(), kind, size: 1, time: 0, picture: None }
+        Entry { name: name.into(), kind, size: 1, time: 0 }
     }
 
     fn all(line: &str) -> Vec<String> {

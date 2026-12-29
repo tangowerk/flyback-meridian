@@ -2,17 +2,19 @@
 //! the firmware reads instead of config.txt after a restart with a flag. Only a kernel that works then puts itself
 //! into config.txt, in one write of a single sector. Until then every other start brings the old one back.
 
-use crate::{date, global::Global, println, restart, sd::{self, Card, Stream}, sticks::{self, Medium, Sticks, Trouble}, time};
-use alloc::{collections::VecDeque, string::String, sync::Arc, vec, vec::Vec};
+use crate::{date, global::Global, nas::{self, At, Nets}, println, restart, sd::{self, Card, Stream}, sticks::{self, Medium, Sticks, Trouble}, time};
+use alloc::{collections::VecDeque, rc::Rc, string::String, sync::Arc, vec, vec::Vec};
 use core::cell::Cell;
 use core::task::{Poll, ready};
 use luneo_beam_emu::{System, answer::MOST_STATE};
+use luneo_beam_files::LOST;
 use luneo_beam_games::{Files, Library, Load, State, Stored};
 use luneo_beam_home::{Answer, Fault, Kind};
 use luneo_beam_menu::{FILE_LEN, PART, Settings};
 use luneo_beam_proto as proto;
 use luneo_beam_saves::{BLOCK, Check, HEAD, Room, Run, head};
 use embedded_sdmmc::{Block, BlockDevice, BlockIdx, Mode, TimeSource, Timestamp, VolumeIdx, VolumeManager};
+use luneo_beam_storage::home::{self, Home, Mark, Moved};
 use luneo_beam_update::{MAX_CONFIG, Update, config};
 
 const CONFIG: &str = "CONFIG.TXT";
@@ -21,6 +23,8 @@ const TRIAL: &str = "TRYBOOT.TXT";
 const SETTINGS: [&str; 2] = ["BEAM-A.CFG", "BEAM-B.CFG"];
 /// The public key that updates have to be signed with. The owner of the card may put another one there.
 const KEY: &str = "UPDATE.PUB";
+/// A new kernel until all of it is on the card.
+const NEW_KERNEL: &str = "KERNEL.NEW";
 /// A kernel is larger than this.
 const LEAST_KERNEL: u32 = 64 << 10;
 
@@ -115,27 +119,52 @@ fn verify(root: &Directory, name: &str, mut want: &[u8]) -> Result<(), Error> {
 
 fn replace(root: &Directory, name: &str, data: &[u8]) -> Result<(), Error> {
     let file = root.open_file_in_dir(name, Mode::ReadWriteCreateOrTruncate)?;
-    // A kernel takes longer than the watchdog waits, a piece never does.
-    for piece in data.chunks(32 << 10) {
-        file.write(piece)?;
-        restart::watchdog();
-    }
+    file.write(data)?;
     file.close()?;
     verify(root, name, data)?;
     restart::watchdog();
     Ok(())
 }
 
+/// Writes a kernel into the unused place. It gets its name when the card has given all of it back.
+fn write_kernel(name: &str, data: &[u8]) -> Result<(), Error> {
+    // As the firmware finds it in any case: in capitals there is no long name.
+    let name = name.to_ascii_uppercase();
+    let mut faults = 0;
+    loop {
+        // Each one starts the card, which forgets what was read and ends what others write.
+        return match luneo_beam_files::exchange(|| Card::new().map(Medium::Card).map_err(Trouble::Card), restart::watchdog, (date::now(), date::zone()), NEW_KERNEL, &name, data) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(Error::Verify),
+            Err(luneo_beam_files::Error::Fault(why)) => Err(Error::Fault(why)),
+            Err(luneo_beam_files::Error::Card(why)) => {
+                println!("card: {why}");
+                faults += 1;
+                if faults < TRIES {
+                    continue;
+                }
+                match why {
+                    Trouble::Card(why) => Err(Error::Card(why)),
+                    Trouble::Stick(_) => Err(Error::Verify),
+                }
+            }
+        };
+    }
+}
+
 /// Writes the kernel into the unused place and a tryboot.txt that starts it.
 pub fn install(update: &Update) -> Result<(), Error> {
-    with_card(|root| {
+    let (other, start, trial, len) = with_card(|root| {
         let current = Config::read(root, CONFIG)?;
         let other = 1 - config::kernel(current.text()).ok_or(Error::Config)?;
         let from = if update.config.is_empty() { current.text() } else { update.config };
         let start = update.start.and_then(|i| proto::Mode::PRESETS.get(i as usize)).map(|(name, _)| *name);
         let mut trial = [0; MAX_CONFIG];
         let len = config::make(from, other, update.build, start, &mut trial).ok_or(Error::Config)?;
-        replace(root, config::KERNELS[other], update.kernel)?;
+        Ok((other, start, trial, len))
+    })?;
+    write_kernel(config::KERNELS[other], update.kernel)?;
+    with_card(|root| {
         replace(root, TRIAL, &trial[..len])?;
         // The newer word counts, and the one in our own file would win.
         match read_settings(root) {
@@ -257,14 +286,24 @@ pub fn receive(trial: bool) -> bool {
     with_card(|root| Ok(config::receive(Config::read(root, if trial { TRIAL } else { CONFIG })?.text()))).unwrap_or(false)
 }
 
+/// The name in the network that config.txt gives, if it does.
+pub fn name(trial: bool) -> Option<String> {
+    with_card(|root| Ok(config::name(Config::read(root, if trial { TRIAL } else { CONFIG })?.text()).map(String::from))).ok().flatten()
+}
+
 /// The build that always starts.
 pub fn build() -> Result<u64, Error> {
     with_card(|root| Ok(config::build(Config::read(root, CONFIG)?.text())))
 }
 
+#[path = "card/home.rs"]
+mod at_home;
+
 /// Reading for games goes on for this long in a turn of the main loop, and then for the block that has begun (0.3 ms): the
 /// sound has 4 ms.
 const PIECE_US: u64 = 1000;
+/// For what is on a stick.
+const STICK_US: u64 = 250;
 
 /// The card counts as gone after this many faults in a row.
 const TRIES: u32 = 3;
@@ -300,6 +339,8 @@ pub enum User {
     States,
     /// Looks for games on sticks.
     Lists,
+    /// Looks for Beam's home, and writes states there.
+    Home,
     /// The questions of a test. Not the shell's: they would drop what that is just writing.
     #[cfg(feature = "test-keys")]
     Test,
@@ -319,6 +360,8 @@ fn room_path(folder: &str, name: &str) -> String {
 /// The games on the card, and the card for reading them, a piece in every turn of the main loop.
 pub struct Shelf {
     pub sticks: &'static Sticks,
+    /// What is in the network.
+    pub nets: Nets,
     /// Who had each of them last, by the number of its mount.
     stick_users: Vec<(u32, User, u64)>,
     lists: Lists,
@@ -332,9 +375,13 @@ pub struct Shelf {
     longest: u64,
     /// States on their way to the card, the first one first.
     saves: VecDeque<Save>,
+    /// The last state that couldn't be written, and why.
+    lost: Option<(String, Fault)>,
     /// Where files are for which there is room, as of which start of the card.
     rooms: Vec<(String, u32, Room)>,
     tree: Option<Tree>,
+    /// Of the file that loads from the card: the block that was read last, or 0, or `LOST`. And of which start of the card that is.
+    place: (Rc<Cell<u32>>, u32),
     /// The start of the card that it knows of.
     tree_of: u32,
     /// How long `tree` and those who read and write past it had the card in this turn, and the longest of all turns since `longest_turn`.
@@ -356,6 +403,39 @@ pub struct Shelf {
     counts: bool,
     /// The last one for a part of a file, and the last of them that failed.
     tickets: (u32, u32),
+    /// Where games, states and the like are.
+    home: Home,
+    /// Of this kernel: one that came over the network has a clock that runs since the one before.
+    start: u64,
+    /// Numbers of hard disks that were copied there.
+    moved: Moved,
+    /// Mounts whose mark was read, and what is read of the next one.
+    looked: Vec<u32>,
+    look: Option<Look>,
+    /// Files there that are as long as they are to be, by the mount; and the one that is made so long, with where it ends.
+    long: Vec<(u32, String, usize)>,
+    making: Option<(String, Step, u64)>,
+    /// Folders of states that are made there: how many of a path are there.
+    folders: u8,
+}
+
+/// A stick that may be the home.
+struct Look {
+    mount: u32,
+    name: String,
+    mark: Option<Mark>,
+    /// Of `Moved::FILE`.
+    data: Vec<u8>,
+}
+
+/// How far something is that is written to a home on a stick. A state is written beside the old one, which makes way when all of it is stored.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Write,
+    Folders,
+    Store,
+    Replace,
+    Last,
 }
 
 /// The games on sticks, for the list, and what else is there for apps.
@@ -382,7 +462,8 @@ struct Dir {
 
 struct Scan {
     mount: u32,
-    name: String,
+    /// Where its folders begin.
+    root: String,
     todo: Vec<Dir>,
     /// What is still to be looked at in the folder that was read last, and that folder.
     found: vec::IntoIter<luneo_beam_files::Found>,
@@ -407,6 +488,8 @@ struct Save {
     part: Option<Part>,
     /// Blocks its file is to have, so that a longer one finds its place, too.
     room: usize,
+    /// Only on a stick.
+    step: Step,
 }
 
 /// States that are read, a piece in every turn: a guest may have large ones.
@@ -453,7 +536,7 @@ impl Reading {
     fn read_on(&mut self, path: &str, shelf: &mut Shelf) -> Poll<Option<bool>> {
         let mut piece = [0; 16 << 10];
         let n = piece.len().min(self.len - self.data.len());
-        let got = match ready!(shelf.tree(User::States, |t| t.read(path, self.data.len() as u64, &mut piece[..n]))) {
+        let got = match ready!(shelf.at(User::States, path, |t, path| t.read(path, self.data.len() as u64, &mut piece[..n]))) {
             Ok(got) => got,
             Err(Fault::NotFound | Fault::NotAFolder | Fault::IsAFolder) => 0,
             Err(why) => {
@@ -500,11 +583,12 @@ impl Shelf {
     /// Once.
     pub unsafe fn new(sticks: &'static Sticks) -> Self {
         Self {
-            sticks, stick_users: Vec::new(), lists: Lists::default(),
+            sticks, nets: Nets::default(), stick_users: Vec::new(), lists: Lists::default(),
             // SAFETY: the caller calls once.
             library: unsafe { LIBRARY.get() },
-            files: None, wanted: Cell::new(false), began: 0, longest: 0, saves: VecDeque::new(), rooms: Vec::new(),
-            tree: None, tree_of: 0, spent: 0, most: 0, careful: false, user: (User::Shell, 0), faults: 0, changed: None, old: false, states: 0, reserves: false, counts: false, tickets: (0, 0),
+            files: None, wanted: Cell::new(false), began: 0, longest: 0, saves: VecDeque::new(), lost: None, rooms: Vec::new(),
+            tree: None, place: Default::default(), tree_of: 0, spent: 0, most: 0, careful: false, user: (User::Shell, 0), faults: 0, changed: None, old: false, states: 0, reserves: false, counts: false, tickets: (0, 0),
+            home: Home::Unknown, start: time::micros(), moved: Moved::default(), looked: Vec::new(), look: None, long: Vec::new(), making: None, folders: 0,
         }
     }
 
@@ -521,15 +605,24 @@ impl Shelf {
     pub fn save(&mut self, folder: &'static str, name: String, data: Arc<Vec<u8>>, room: usize, asked: Option<u8>) {
         // Only the newest counts, unless the older one has begun.
         self.saves.retain(|s| s.name != name || s.at > 0 || s.stream.is_some() || s.part.is_some());
+        self.lost.take_if(|l| l.0 == name);
         let room = room.max(data.len() / BLOCK);
-        self.saves.push_back(Save { folder, name, data, at: 0, stream: None, tries: 0, began: time::micros(), asked, part: None, room });
+        self.saves.push_back(Save { folder, name, data, at: 0, stream: None, tries: 0, began: time::micros(), asked, part: None, room, step: Step::Write });
+    }
+
+    /// What became of the last state with this name.
+    pub fn is_saved(&self, name: &str) -> Answer<()> {
+        if self.saves.iter().any(|s| s.name == name) {
+            return Poll::Pending;
+        }
+        Poll::Ready(self.lost.as_ref().filter(|l| l.0 == name).map_or(Ok(()), |l| Err(l.1.clone())))
     }
 
     /// Writes whole blocks into a file beside the states, from block `first` on. What it returns is for `is_written`.
     pub fn write_part(&mut self, folder: &'static str, name: &str, blocks: usize, first: usize, data: Vec<u8>) -> u32 {
         self.tickets.0 = self.tickets.0.wrapping_add(1).max(1);
         let part = Some(Part { first, ticket: self.tickets.0 });
-        self.saves.push_back(Save { folder, name: name.into(), data: Arc::new(data), at: 0, stream: None, tries: 0, began: time::micros(), asked: None, part, room: blocks });
+        self.saves.push_back(Save { folder, name: name.into(), data: Arc::new(data), at: 0, stream: None, tries: 0, began: time::micros(), asked: None, part, room: blocks, step: Step::Write });
         self.tickets.0
     }
 
@@ -542,6 +635,14 @@ impl Shelf {
         let known = ready!(self.room(folder, name, blocks))?;
         if known < first {
             return Poll::Ready(Err(Fault::NoCard));
+        }
+        if self.home.is_disk() {
+            // In the order in which it was asked for.
+            if self.is_writing() {
+                return Poll::Pending;
+            }
+            let got = ready!(self.at(User::Home, &room_path(folder, name), |t, p| t.read(p, (first * BLOCK) as u64, data)))?;
+            return Poll::Ready(if got < BLOCK { Err(Fault::NoCard) } else { Ok(got / BLOCK) });
         }
         // What is being changed there has the card.
         if !self.saves.is_empty() || self.tree.as_ref().is_some_and(|t| t.is_changing()) || self.is_spent() {
@@ -587,6 +688,10 @@ impl Shelf {
 
     /// Waits until all states are written, for a second at most.
     fn finish(&mut self) {
+        // A stick needs turns of the main loop: whoever ends something waits for `is_writing` before.
+        if self.home.is_disk() {
+            return;
+        }
         let end = time::micros() + 1_000_000;
         while !self.saves.is_empty() && time::micros() < end {
             self.write();
@@ -627,6 +732,9 @@ impl Shelf {
 
     /// Finds or makes room for a file, a piece in every turn: how many blocks it has. The same has to be asked again until there is an answer.
     pub fn room(&mut self, folder: &'static str, name: &str, blocks: usize) -> Answer<usize> {
+        if self.home.is_disk() {
+            return self.room_at_home(folder, name, blocks);
+        }
         if let Some(room) = self.known(name, blocks) {
             return Poll::Ready(Ok(room.blocks()));
         }
@@ -647,6 +755,11 @@ impl Shelf {
 
     /// The next piece of the first state. `Some`: it is there, or never will be.
     fn write(&mut self) -> Option<(Option<u8>, Result<(), Error>)> {
+        match self.home {
+            Home::Here(..) | Home::Gone(_) => return self.write_at_home(),
+            Home::Wanted(_) => return None,
+            Home::Unknown | Home::Card | Home::Missed(..) => {}
+        }
         // What is being deleted may be the file of this state.
         let end = time::micros() + PIECE_US;
         while let Some(tree) = self.tree.as_mut().filter(|t| t.is_changing() && !self.reserves) {
@@ -699,8 +812,10 @@ impl Shelf {
             }
             Err(e) => {
                 println!("{} not written: {e:?}", save.name);
-                if let Some(part) = save.part {
-                    self.tickets.1 = part.ticket;
+                match (&e, save.part) {
+                    (_, Some(part)) => self.tickets.1 = part.ticket,
+                    (Error::Fault(why), None) => self.lost = Some((save.name.clone(), why.clone())),
+                    (_, None) => self.lost = Some((save.name.clone(), Fault::Other("the card can't be written".into()))),
                 }
                 Err(e)
             }
@@ -715,6 +830,7 @@ impl Shelf {
         if self.careful {
             self.most = self.most.max(spent);
         }
+        self.poll_home();
         // One at a time has the card.
         if !self.saves.is_empty() {
             let now = time::micros();
@@ -723,9 +839,14 @@ impl Shelf {
             let (asked, result) = written?;
             return Some((asked?, result));
         }
-        if self.wanted.take() {
+        if self.home.is_known() && self.wanted.take() {
             (self.began, self.longest) = (time::micros(), 0);
-            self.library.read();
+            if self.home.is_disk() {
+                self.library.read_elsewhere();
+                self.lists = Lists::default();
+            } else {
+                self.library.read();
+            }
             // Whoever asks may have put another card in.
             self.files = None;
         }
@@ -776,7 +897,7 @@ impl Shelf {
                     self.user.1 = time::micros();
                     break;
                 }
-                if time::micros() >= end {
+                if sd::take_waits() || time::micros() >= end {
                     break;
                 }
             }
@@ -800,14 +921,15 @@ impl Shelf {
                 let Ok(card) = Card::started().map(Medium::Card) else { return Poll::Ready(Err(Fault::NoCard)) };
                 match &mut self.tree {
                     Some(tree) => tree.renew(card),
-                    None => self.tree = Some(Tree::new(card)),
+                    None => self.tree.insert(Tree::new(card)).watch(self.place.0.clone()),
                 }
                 self.tree_of = sd::starts();
             }
             let Some(tree) = &mut self.tree else { return Poll::Pending };
             tree.set_time(date::now(), date::zone());
+            sd::take_waits();
             let done = match ask(tree) {
-                Poll::Pending if time::micros() < now + budget => continue,
+                Poll::Pending if !sd::take_waits() && time::micros() < now + budget => continue,
                 Poll::Pending => return Poll::Pending,
                 Poll::Ready(Ok(done)) => Ok(done),
                 Poll::Ready(Err(luneo_beam_files::Error::Fault(why))) => Err(why),
@@ -826,21 +948,26 @@ impl Shelf {
         }
     }
 
-    /// Like `tree` for a path, which may also be one on a stick: `ask` gets the path that it has there.
-    pub fn at<T>(&mut self, user: User, path: &str, mut ask: impl FnMut(&mut Tree, &str) -> luneo_beam_files::Answer<T, Trouble>) -> Answer<T> {
-        let Some((name, rest)) = sticks::split(path) else { return self.tree(user, |t| ask(t, path)) };
+    /// Like `tree` for a path, which may also be one on a stick or in the network: `ask` gets the path that it has there.
+    pub fn at<T>(&mut self, user: User, path: &str, mut ask: impl FnMut(&mut At, &str) -> luneo_beam_files::Answer<T, Trouble>) -> Answer<T> {
+        let path = &*ready!(self.resolve(path))?;
+        if let Some((name, rest)) = nas::split(path) {
+            return self.nets.at(user as u32, name, rest, &mut ask);
+        }
+        let Some((name, rest)) = sticks::split(path) else { return self.tree(user, |t| ask(&mut At::Disk(t), path)) };
         let rest = alloc::format!("/{rest}");
         let Some(i) = self.sticks.find(name) else {
             let was = !name.is_empty() && self.sticks.was_there(name);
             return Poll::Ready(Err(if was { Fault::Other("this stick isn't there any more".into()) } else { Fault::NotFound }));
         };
-        self.stick(user, i, &mut |t| ask(t, &rest))
+        self.stick(user, i, &mut |t| ask(&mut At::Disk(t), &rest))
     }
 
     /// Asks for something on a stick, which never keeps the turn waiting: what isn't there yet comes in a later one.
     fn stick<T>(&mut self, user: User, i: usize, ask: &mut dyn FnMut(&mut Tree) -> luneo_beam_files::Answer<T, Trouble>) -> Answer<T> {
         let now = time::micros();
-        let end = now + self.budget();
+        // The next command goes to the device in another turn: it shouldn't wait for long.
+        let end = now + self.budget().min(STICK_US);
         let mounts = &mut *self.sticks.mounts.borrow_mut();
         let Some(mount) = mounts.get_mut(i) else { return Poll::Ready(Err(Fault::NotFound)) };
         let users = &mut self.stick_users;
@@ -886,9 +1013,13 @@ impl Shelf {
 
     /// Whether everything that was written there is stored for good. On the card it is when it is written.
     pub fn settled(&mut self, user: User, path: &str) -> Answer<()> {
+        let path = &*ready!(self.resolve(path))?;
+        if nas::split(path).is_some_and(|(name, _)| !name.is_empty()) {
+            return self.at(user, path, |t, p| t.settle(p));
+        }
         let Some((name, _)) = sticks::split(path).filter(|(name, _)| !name.is_empty()) else { return Poll::Ready(Ok(())) };
         // The folder knows of all of it.
-        ready!(self.at(user, path, |t, _| t.settle()))?;
+        ready!(self.at(user, path, |t, p| t.settle(p)))?;
         match self.sticks.is_stored(name) {
             Ok(true) => Poll::Ready(Ok(())),
             Ok(false) => Poll::Pending,
@@ -896,30 +1027,51 @@ impl Shelf {
         }
     }
 
-    /// Of a path: 0 for the card, else the number that its stick has as long as it is plugged in.
+    /// Of a path: 0 for the card, else the number that its stick or share has as long as it is there.
     pub fn volume(&self, path: &str) -> u32 {
+        if let Some((name, _)) = nas::split(path) {
+            return self.nets.number(name).unwrap_or(u32::MAX);
+        }
         let find = |(name, _): (&str, &str)| self.sticks.find(name).map(|i| self.sticks.mounts.borrow()[i].mount);
-        sticks::split(path).map_or(0, |parts| find(parts).unwrap_or(u32::MAX))
+        match self.resolve(path) {
+            Poll::Ready(Ok(path)) => sticks::split(&path).map_or(0, |parts| find(parts).unwrap_or(u32::MAX)),
+            _ => u32::MAX,
+        }
     }
 
-    /// 0 for the card, else what a stick is known by at any time.
+    /// 0 for the card, else what a stick or share is known by at any time.
     pub fn identity(&self, path: &str) -> u64 {
+        if let Some((name, _)) = nas::split(path) {
+            return self.nets.identity(name).unwrap_or(u64::MAX);
+        }
         let find = |(name, _): (&str, &str)| self.sticks.find(name).map(|i| self.sticks.mounts.borrow()[i].identity);
-        sticks::split(path).map_or(0, |parts| find(parts).unwrap_or(u64::MAX))
+        match self.resolve(path) {
+            Poll::Ready(Ok(path)) => sticks::split(&path).map_or(0, |parts| find(parts).unwrap_or(u64::MAX)),
+            _ => u64::MAX,
+        }
     }
 
-    /// Where the folders of a volume begin: "" for the card, "/usb/NAME" for a stick.
+    /// The number of the image of a hard disk at this path. A copy in the home has that of the original, and so its states and its journal.
+    pub fn whose(&self, found: &luneo_beam_files::Found, path: &str) -> u64 {
+        let number = crate::play::whose(found, self.identity(path));
+        if self.home.mount() == Some(self.volume(path)) { self.moved.number(number) } else { number }
+    }
+
+    /// Where the folders of a volume begin: "" for the home, "/usb/NAME" for a stick, "/net/NAME".
     pub fn root(&self, volume: u32) -> Option<String> {
         if volume == 0 {
+            return Some(if self.home.is_disk() { alloc::format!("/{}", home::CARD) } else { String::new() });
+        }
+        if self.home.mount() == Some(volume) {
             return Some(String::new());
         }
-        self.sticks.mounts.borrow().iter().find(|m| m.mount == volume).map(|m| alloc::format!("/{}/{}", sticks::USB, m.name))
+        self.sticks.mounts.borrow().iter().find(|m| m.mount == volume).map(|m| alloc::format!("/{}/{}", sticks::USB, m.name)).or_else(|| self.nets.root(volume))
     }
 
-    /// Folders with this name in the root of a stick, as paths.
+    /// Folders with this name in the root of a stick or share, as paths.
     pub fn homes(&self, home: &str) -> Vec<String> {
         let has = |h: &&(u32, Vec<String>)| h.1.iter().any(|n| n.eq_ignore_ascii_case(home));
-        self.lists.homes.iter().filter(has).filter_map(|h| Some(alloc::format!("{}/{home}", self.root(h.0)?))).collect()
+        self.lists.homes.iter().filter(|h| self.home.mount() != Some(h.0)).filter(has).filter_map(|h| Some(alloc::format!("{}/{home}", self.root(h.0)?))).collect()
     }
 
     /// Goes on with what somebody has begun on a stick and doesn't ask for any more, and with the games there.
@@ -940,16 +1092,23 @@ impl Shelf {
             self.lists.done.clear();
             return;
         }
-        let there: Vec<(u32, String)> = self.sticks.mounts.borrow().iter().map(|m| (m.mount, m.name.clone())).collect();
+        let mut there: Vec<(u32, String)> = self.sticks.mounts.borrow().iter().map(|m| (m.mount, alloc::format!("/{}/{}", sticks::USB, m.name))).collect();
+        // One that sleeps still has its games, but isn't woken for them.
+        there.extend(self.nets.numbers(false));
         let is_there = |mount: u32| there.iter().any(|t| t.0 == mount);
         if self.lists.old.is_some_and(|at| now > at + SETTLED_US) || !self.lists.done.iter().all(|m| is_there(*m)) || self.lists.now.as_ref().is_some_and(|s| !is_there(s.mount)) {
             self.library.drop_sticks();
+            self.library.more = self.home.mount().is_some();
             self.lists = Lists::default();
         }
         if self.lists.now.is_none() {
-            let Some((mount, name)) = there.into_iter().find(|t| !self.lists.done.contains(&t.0)) else { return };
-            let todo = vec![Dir { path: "/games".into(), label: name.clone(), games: None }, Dir { path: "/".into(), ..Dir::default() }];
-            self.lists.now = Some(Scan { mount, name, todo, found: Vec::new().into_iter(), at: Dir::default(), games: 0, began: now });
+            let up: Vec<u32> = self.nets.numbers(true).map(|n| n.0).collect();
+            let can = |t: &(u32, String)| !self.lists.done.contains(&t.0) && (nas::split(&t.1).is_none() || up.contains(&t.0));
+            let Some((mount, root)) = there.into_iter().find(can) else { return };
+            // Those of the home are simply there, as the card's are else.
+            let label = if self.home.mount() == Some(mount) { String::new() } else { root.rsplit('/').next().unwrap_or_default().into() };
+            let todo = vec![Dir { path: "/games".into(), label, games: None }, Dir { path: "/".into(), ..Dir::default() }];
+            self.lists.now = Some(Scan { mount, root, todo, found: Vec::new().into_iter(), at: Dir::default(), games: 0, began: now });
         }
         let Some(mut scan) = self.lists.now.take() else { return };
         while time::micros() < now + PIECE_US {
@@ -957,8 +1116,9 @@ impl Shelf {
                 Poll::Pending => break,
                 Poll::Ready(false) => {}
                 Poll::Ready(true) => {
-                    println!("/usb/{}: {} files of games found in {} ms", scan.name, scan.games, (time::micros() - scan.began) / 1000);
+                    println!("{}: {} files of games found in {} ms", scan.root, scan.games, (time::micros() - scan.began) / 1000);
                     self.lists.done.push(scan.mount);
+                    self.library.more &= self.home.mount().is_some_and(|m| m != scan.mount);
                     return;
                 }
             }
@@ -983,7 +1143,7 @@ impl Shelf {
             } else if is_folder {
                 let (system, label) = match games {
                     None => (System::ALL.iter().copied().find(|s| s.folder().eq_ignore_ascii_case(name)), label.clone()),
-                    Some((system, _)) => (Some(*system), alloc::format!("{label}/{name}")),
+                    Some((system, _)) => (Some(*system), if label.is_empty() { name.clone() } else { alloc::format!("{label}/{name}") }),
                 };
                 // Longer or more than anybody has: a damaged stick. One that is in itself is known already.
                 if let Some(system) = system.filter(|_| next.len() < 500 && scan.todo.len() < 1000)
@@ -993,12 +1153,12 @@ impl Shelf {
                 }
             } else if let Some((_, folder)) = games {
                 scan.games += 1;
-                self.library.add_stick_file(*folder, name, Stored::new(found.cluster, found.entry.size as u32).on(scan.mount));
+                self.library.add_stick_file(*folder, name, Stored::new(found.cluster, found.size()).on(scan.mount));
             }
             return Poll::Ready(false);
         }
         let Some(Dir { path, .. }) = scan.todo.last() else { return Poll::Ready(true) };
-        let full = alloc::format!("/{}/{}{path}", sticks::USB, scan.name);
+        let full = alloc::format!("{}{path}", scan.root);
         let list = ready!(self.at(User::Lists, &full, |t, p| t.list(p))).unwrap_or_default();
         scan.at = scan.todo.pop().unwrap_or_default();
         scan.found = list.into_iter();
@@ -1007,15 +1167,29 @@ impl Shelf {
 
     /// Call after `tree` has changed something at this path: others remember some of it.
     pub fn changed(&mut self, path: &str) {
-        if let Some((_, rest)) = sticks::split(path) {
+        let Poll::Ready(Ok(path)) = self.resolve(path) else { return };
+        let path = &*path;
+        if let Some((name, rest)) = sticks::split(path)
+            && self.home.is_on(name)
+            && rest.split('/').next().is_some_and(|f| f.eq_ignore_ascii_case("saves"))
+        {
+            self.long.clear();
+            self.states = self.states.wrapping_add(1);
+        }
+        if let Some((_, rest)) = nas::outside(path) {
             if !rest.contains('/') || rest.split('/').next().is_some_and(|f| f.eq_ignore_ascii_case("games")) {
                 self.lists.old = Some(time::micros());
             }
             return;
         }
         self.changed = Some(time::micros());
-        // It remembers a part of the tables.
-        self.files = None;
+        if let Some(files) = &mut self.files {
+            files.others_wrote();
+        }
+        // It is gone now, and whoever looks for it from its beginning finds that out.
+        if self.place.0.get() == LOST {
+            self.place.0.set(0);
+        }
         let folder = path.trim_start_matches('/').split('/').next().unwrap_or("");
         if folder.eq_ignore_ascii_case("saves") {
             self.rooms.clear();
@@ -1098,12 +1272,31 @@ impl Shelf {
         if !self.saves.is_empty() {
             return Ok(false);
         }
-        let start = time::micros();
-        let files = self.files()?;
-        let mut done = Ok(false);
-        while matches!(done, Ok(false)) && time::micros() < start + PIECE_US {
-            done = load.step(files, buffer).map_err(of_card);
+        #[cfg(feature = "test-keys")]
+        if RESTLESS.load(core::sync::atomic::Ordering::Relaxed) > 0 {
+            RESTLESS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            self.changed("/restless");
         }
+        let start = time::micros();
+        // Until the change that takes the place away is done, some of it still looks as before: no place is good for longer than now.
+        let is_lost = self.place.0.get() == LOST && load.got() > 0;
+        let is_there = ![0, LOST].contains(&self.place.0.get()) && self.place.1 == sd::starts();
+        let files = self.files()?;
+        if !is_there {
+            files.lose_place();
+        }
+        // At least one, however long the beginning took.
+        let done = loop {
+            let done = load.step(files, buffer).map_err(of_card);
+            if !matches!(done, Ok(false)) || time::micros() >= start + PIECE_US {
+                break done;
+            }
+        };
+        let last = if done.is_ok() { files.last_block() } else { 0 };
+        if !is_lost {
+            self.place.0.set(last);
+        }
+        self.place.1 = sd::starts();
         self.forget_after(done)
     }
 
@@ -1115,9 +1308,20 @@ impl Shelf {
             return Ok(true);
         }
         let n = rest.len().min(LARGE);
+        if self.nets.root(stored.volume).is_some() {
+            return match self.nets.contents(User::Play as u32, stored.volume, stored.cluster, got, &mut rest[..n]) {
+                Poll::Pending => Ok(false),
+                Poll::Ready(Ok(0)) => Err(GamesError::Damaged),
+                Poll::Ready(Ok(n)) => Ok(load.add(n)),
+                Poll::Ready(Err(why)) => {
+                    println!("{why}");
+                    Err(GamesError::Card(Trouble::Stick(luneo_beam_storage::Error::Read)))
+                }
+            };
+        }
         let there = self.sticks.mounts.borrow().iter().position(|m| m.mount == stored.volume);
         let i = there.ok_or(GamesError::Card(Trouble::Stick(luneo_beam_storage::Error::Gone)))?;
-        match self.stick(User::Play, i, &mut |t| t.contents(stored.cluster, stored.size, got, &mut rest[..n])) {
+        match self.stick(User::Play, i, &mut |t| t.contents(stored.cluster, stored.size.into(), got, &mut rest[..n])) {
             Poll::Pending => Ok(false),
             Poll::Ready(Ok(0)) => Err(GamesError::Damaged),
             Poll::Ready(Ok(n)) => Ok(load.add(n)),
@@ -1136,6 +1340,10 @@ impl Shelf {
         done
     }
 }
+
+/// For tests, if it isn't 0: something else on the card changes before every piece that is loaded, and this grows.
+#[cfg(feature = "test-keys")]
+pub static RESTLESS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 pub type GamesError = luneo_beam_games::Error<Trouble>;
 

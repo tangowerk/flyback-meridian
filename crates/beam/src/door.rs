@@ -23,6 +23,33 @@ pub struct Host {
     pub print: String,
 }
 
+/// Storage in the network that comes back after each start.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Share {
+    /// Its folder in `/net`.
+    pub name: String,
+    pub server: String,
+    pub port: Option<u16>,
+    pub share: String,
+    /// With the hash of the password: whoever has it gets in as if it was the password.
+    pub user: Option<(String, [u8; 16])>,
+}
+
+impl core::fmt::Debug for Share {
+    /// Without the secret.
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        write!(f, "{} //{}/{}", self.name, self.server, self.share)
+    }
+}
+
+/// Whether an app may use the network, as a person has said.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pass {
+    /// As its folder is called.
+    pub app: String,
+    pub may: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Door {
     /// The card was read: before that nobody knows anything.
@@ -49,11 +76,26 @@ pub struct Door {
     pub hosts: Vec<Host>,
     /// `hosts` are to be written to the card.
     pub hosts_changed: bool,
+    /// Storage in the network, and whether it was read from the card.
+    pub shares: Vec<Share>,
+    pub shares_known: bool,
+    /// `shares` are to be written to the card.
+    pub shares_changed: bool,
     /// The lists are just read from the card.
     pub looking: bool,
     /// The public half of the key this device shows others, as a line for their `authorized_keys`. Set `wants_login` to have one made.
     pub login: Option<String>,
     pub wants_login: bool,
+    /// The apps there are that want to use the network.
+    pub apps: Vec<String>,
+    /// What was said about them. One that is missing asks.
+    pub passes: Vec<Pass>,
+    /// `passes` are to be written to the card.
+    pub passes_changed: bool,
+    /// The app in front, which asks right now.
+    pub app_asks: Option<String>,
+    /// What a person said to that; `None`: neither yes nor no, it asks again the next time.
+    pub app_told: Option<Option<bool>>,
 }
 
 impl Door {
@@ -64,6 +106,18 @@ impl Door {
 
     pub fn finds(&self, key: &[u8; 32]) -> Option<&Known> {
         self.known.iter().find(|k| k.key == *key).filter(|_| !self.off)
+    }
+
+    /// Whether this app may use the network. `None`: nobody has said anything yet.
+    pub fn may_call(&self, app: &str) -> Option<bool> {
+        self.passes.iter().find(|p| p.app.eq_ignore_ascii_case(app)).map(|p| p.may)
+    }
+
+    /// `None`: it asks again.
+    pub fn set_pass(&mut self, app: &str, may: Option<bool>) {
+        self.passes.retain(|p| !p.app.eq_ignore_ascii_case(app));
+        self.passes.extend(may.map(|may| Pass { app: app.to_ascii_lowercase(), may }));
+        self.passes_changed = true;
     }
 
     /// Nobody can ask any more.

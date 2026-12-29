@@ -7,7 +7,7 @@ use alloc::{sync::Arc, vec::Vec};
 use crate::{card::{Shelf, User}, println, roms::Finder};
 use core::task::Poll;
 use luneo_beam_games::System;
-use luneo_beam_home::{Letters, Part, Picture as Still, Place, Transcript};
+use luneo_beam_home::{BarSpot, Letters, Part, Picture as Still, Place, Transcript};
 use luneo_beam_proto::{Mode, dither};
 use luneo_beam_term::{Faces, Hit, Screen};
 
@@ -55,12 +55,18 @@ impl Home {
 
     /// Letters in a line, for the shell. Changes with the mode.
     pub fn columns(&self) -> usize {
-        self.screen.geometry().columns
+        self.screen.bare().columns
     }
 
-    /// Lines of text between the margins.
-    pub fn rows(&self) -> usize {
-        self.screen.geometry().rows
+    /// Lines of text below the bar, and on the whole screen.
+    pub fn rows(&self) -> (usize, usize) {
+        let g = self.screen.bare();
+        (g.below_bar().rows, g.rows)
+    }
+
+    /// What of the bar is there.
+    pub fn bar(&self, x: i32, y: i32) -> Option<BarSpot> {
+        self.screen.bar(x, y)
     }
 
     /// In pixels.

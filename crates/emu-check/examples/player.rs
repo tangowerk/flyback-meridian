@@ -36,7 +36,7 @@ fn answer(wish: Wish, folder: &Path) -> Told {
             Ok(data) => Told::Read(data.iter().skip(from as usize).take(len).copied().collect()),
             Err(why) => Told::Failed(why.to_string()),
         },
-        Wish::Write { .. } | Wish::Journal => Told::Failed("never asked for".into()),
+        _ => Told::Failed("never asked for".into()),
     }
 }
 

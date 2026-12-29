@@ -2,6 +2,7 @@
 
 use crate::{
     calc,
+    format::{self, Spec},
     purse::MOST_TEXT,
     streams::{Batch, Input, Step, Stream},
     text,
@@ -15,8 +16,14 @@ pub async fn test(ctx: &Ctx, args: &[&str]) -> Res<bool> {
     if args.len() > 200 {
         return Err("test: too many words".into());
     }
-    // `-o` is the loosest, then `-a`.
-    let split = |by: &str| args.iter().enumerate().position(|(i, a)| *a == by && i > 0 && i + 1 < args.len() && !(args.len() == 3 && i == 1 && by == "="));
+    // `-o` is the loosest, then `-a`; not those in ( ).
+    let split = |by: &str| {
+        let mut open = 0;
+        args.iter().enumerate().position(|(i, a)| {
+            open += (*a == "(") as i32 - (*a == ")") as i32;
+            *a == by && open == 0 && i > 0 && i + 1 < args.len()
+        })
+    };
     if args.len() > 3 {
         for (sign, or) in [("-o", true), ("-a", false)] {
             if let Some(i) = split(sign) {
@@ -28,6 +35,7 @@ pub async fn test(ctx: &Ctx, args: &[&str]) -> Res<bool> {
     match args {
         [] => Ok(false),
         [a] => Ok(!a.is_empty()),
+        ["(", inner @ .., ")"] if inner.len() != 1 || !["=", "==", "!="].contains(&inner[0]) => Box::pin(test(ctx, inner)).await,
         ["!", rest @ ..] if rest.len() != 2 || rest[0].starts_with('-') => Ok(!Box::pin(test(ctx, rest)).await?),
         [what, name] => match *what {
             "-z" => Ok(name.is_empty()),
@@ -42,13 +50,26 @@ pub async fn test(ctx: &Ctx, args: &[&str]) -> Res<bool> {
                     _ => true,
                 }))
             }
+            // There are no such things.
+            "-L" | "-h" | "-p" | "-S" | "-b" | "-c" | "-u" | "-g" => Ok(false),
+            // Whether somebody sits there.
+            "-t" => Ok(ctx.screen && !ctx.elsewhere),
             _ => Err(format!("test: {what} isn't known")),
         },
+        [a, sign @ ("-nt" | "-ot"), b] => {
+            let mut times = [None; 2];
+            for (time, name) in times.iter_mut().zip([a, b]) {
+                *time = ctx.look(&ctx.whole(name)).await.ok().flatten().map(|f| f.entry.time);
+            }
+            Ok(if *sign == "-nt" { times[0] > times[1] } else { times[0] < times[1] })
+        }
         [a, sign, b] => {
             let number = |t: &str| calc::value(t).filter(|_| !t.trim().is_empty()).ok_or_else(|| format!("test: {t} isn't a number"));
             Ok(match *sign {
                 "=" | "==" => a == b,
                 "!=" => a != b,
+                "<" => a < b,
+                ">" => a > b,
                 "-eq" => number(a)? == number(b)?,
                 "-ne" => number(a)? != number(b)?,
                 "-lt" => number(a)? < number(b)?,
@@ -62,20 +83,48 @@ pub async fn test(ctx: &Ctx, args: &[&str]) -> Res<bool> {
     }
 }
 
+/// Up to `most` digits behind the first one.
+fn code(rest: &mut core::iter::Peekable<impl Iterator<Item = char>>, first: u32, base: u32, most: usize) -> char {
+    let mut n = first;
+    for _ in 0..most {
+        let Some(d) = rest.peek().and_then(|c| c.to_digit(base)) else { break };
+        rest.next();
+        n = n * base + d;
+    }
+    char::from_u32(n).unwrap_or('?')
+}
+
 /// What a `\` makes of the letters behind it.
-fn escape(rest: &mut core::iter::Peekable<core::str::Chars>, out: &mut String) {
+pub fn escape(rest: &mut core::iter::Peekable<impl Iterator<Item = char>>, out: &mut String) {
     match rest.next() {
         Some('n') => out.push('\n'),
         Some('t') => out.push('\t'),
         Some('r') => out.push('\r'),
+        Some('a') => out.push('\x07'),
+        Some('b') => out.push('\x08'),
+        Some('e') => out.push('\x1B'),
+        Some('f') => out.push('\x0C'),
+        Some('v') => out.push('\x0B'),
         Some('\\') | None => out.push('\\'),
-        Some('0') => out.push('\0'),
+        // `\033` and, as `echo -e` and %b have it, `\0033`.
+        Some('0') => out.push(code(rest, 0, 8, 3)),
+        Some(c @ '1'..='7') => out.push(code(rest, c as u32 - 48, 8, 2)),
+        Some('x') if rest.peek().is_some_and(char::is_ascii_hexdigit) => out.push(code(rest, 0, 16, 2)),
+        Some('u') if rest.peek().is_some_and(char::is_ascii_hexdigit) => out.push(code(rest, 0, 16, 4)),
         Some(c) if c == '"' || c == '\'' => out.push(c),
         Some(c) => {
             out.push('\\');
             out.push(c);
         }
     }
+}
+
+pub fn unescape(text: &str) -> String {
+    let (mut out, mut rest) = (String::new(), text.chars().peekable());
+    while let Some(c) = rest.next() {
+        if c == '\\' { escape(&mut rest, &mut out) } else { out.push(c) }
+    }
+    out
 }
 
 pub fn printf(args: &[&str]) -> Res<String> {
@@ -92,69 +141,31 @@ pub fn printf(args: &[&str]) -> Res<String> {
                 '\\' => escape(&mut rest, &mut out),
                 '%' if rest.next_if_eq(&'%').is_some() => out.push('%'),
                 '%' => {
-                    let (mut left, mut zero) = (false, false);
-                    while let Some(c) = rest.next_if(|c| "-0+ ".contains(*c)) {
-                        left |= c == '-';
-                        zero |= c == '0';
-                    }
-                    let mut number = || {
-                        let mut n = None;
-                        while let Some(d) = rest.peek().and_then(|c| c.to_digit(10)) {
-                            n = Some((n.unwrap_or(0) * 10 + d as usize).min(1000));
-                            rest.next();
-                        }
-                        n
+                    let mut next = || {
+                        args.split_first().map_or("", |(a, more)| {
+                            args = more;
+                            a
+                        })
                     };
-                    let width = number().unwrap_or(0);
-                    let longest = if rest.next_if_eq(&'.').is_some() {
-                        let mut n = 0;
-                        while let Some(d) = rest.peek().and_then(|c| c.to_digit(10)) {
-                            n = (n * 10 + d as usize).min(1000);
-                            rest.next();
-                        }
-                        Some(n)
-                    } else {
-                        None
-                    };
-                    let arg = args.split_first().map_or("", |(a, more)| {
-                        args = more;
-                        a
-                    });
-                    let kind = rest.next().unwrap_or(' ');
-                    let n = || calc::value(arg).ok_or_else(|| format!("printf: {arg} isn't a number"));
-                    let word = match kind {
-                        's' => arg.chars().take(longest.unwrap_or(usize::MAX)).collect(),
-                        'b' => {
-                            let (mut text, mut rest) = (String::new(), arg.chars().peekable());
-                            while let Some(c) = rest.next() {
-                                if c == '\\' { escape(&mut rest, &mut text) } else { text.push(c) }
+                    let spec = Spec::read(&mut rest, || calc::value(next()).unwrap_or(0));
+                    let arg = next();
+                    // `'A` is the number of the letter.
+                    let letter = arg.strip_prefix(['\'', '"']).and_then(|l| l.chars().next()).map(|c| c as i64);
+                    let wrong = || format!("printf: {arg} isn't a number");
+                    out += &match spec.kind {
+                        's' => spec.text(arg),
+                        'b' => spec.text(&unescape(arg)),
+                        'c' => spec.text(arg.get(..arg.chars().next().map_or(0, char::len_utf8)).unwrap_or("")),
+                        'd' | 'i' | 'u' | 'x' | 'X' | 'o' => spec.whole(letter.or_else(|| calc::value(arg)).ok_or_else(wrong)?),
+                        'e' | 'f' | 'g' | 'E' | 'F' | 'G' => {
+                            let (n, len) = format::number(arg);
+                            if len < arg.trim_end().len() {
+                                return Err(wrong());
                             }
-                            text
+                            spec.real(n)
                         }
-                        'c' => arg.chars().take(1).collect(),
-                        'd' | 'i' | 'u' => format!("{}", n()?),
-                        'x' => format!("{:x}", n()?),
-                        'X' => format!("{:X}", n()?),
-                        'o' => format!("{:o}", n()?),
                         c => return Err(format!("printf: %{c} isn't known")),
                     };
-                    let gap = width.saturating_sub(word.chars().count());
-                    match (left, zero && !matches!(kind, 's' | 'b' | 'c')) {
-                        (true, _) => {
-                            out += &word;
-                            out.extend(core::iter::repeat_n(' ', gap));
-                        }
-                        (_, true) => {
-                            let digits = word.trim_start_matches('-');
-                            out += &word[..word.len() - digits.len()];
-                            out.extend(core::iter::repeat_n('0', gap));
-                            out += digits;
-                        }
-                        _ => {
-                            out.extend(core::iter::repeat_n(' ', gap));
-                            out += &word;
-                        }
-                    }
                 }
                 c => out.push(c),
             }
@@ -193,6 +204,7 @@ struct Seq {
     at: i64,
     step: i64,
     last: i64,
+    width: usize,
     end: bool,
 }
 
@@ -202,7 +214,7 @@ impl Stream for Seq {
             pause().await;
             let mut some = VecDeque::new();
             while some.len() < 256 && !self.end && if self.step > 0 { self.at <= self.last } else { self.at >= self.last } {
-                some.push_back(Thing::Row(text::line(Ink::Normal, format!("{}", self.at)), None));
+                some.push_back(Thing::Row(text::line(Ink::Normal, format!("{:01$}", self.at, self.width)), None));
                 match self.at.checked_add(self.step) {
                     Some(next) => self.at = next,
                     None => self.end = true,
@@ -215,6 +227,8 @@ impl Stream for Seq {
 
 pub fn seq(args: &[&str]) -> Res<Input> {
     let mut n = Vec::new();
+    // -w: all as wide as the widest, with zeros in front.
+    let (wide, args) = if args.first() == Some(&"-w") { (true, &args[1..]) } else { (false, args) };
     for a in args {
         n.push(calc::value(a).ok_or_else(|| format!("seq: {a} isn't a number"))?);
     }
@@ -225,7 +239,8 @@ pub fn seq(args: &[&str]) -> Res<Input> {
         [at, step, last] => (at, step, last),
         _ => return Err("seq: from where to where? Use: seq [first [step]] last".into()),
     };
-    Ok(Box::new(Seq { at, step, last, end: false }))
+    let width = if wide { [at, last].iter().map(|n| format!("{n}").len()).max().unwrap_or(0) } else { 0 };
+    Ok(Box::new(Seq { at, step, last, width, end: false }))
 }
 
 /// `%Y-%m-%d`

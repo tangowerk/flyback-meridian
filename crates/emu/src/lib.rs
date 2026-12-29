@@ -32,7 +32,8 @@
 //!
 //! An app of Beam's own is a system like the others, with `app` in its entry: it is stopped, kept, taken back and ended in the same way. What
 //! an emulator doesn't need is at the end of [`Machine`]: files of its folder ([`Machine::wants`]), a mode of its
-//! choice ([`Machine::screen`]) and options that are changed within ([`Machine::option`]).
+//! choice ([`Machine::screen`]) and options that are changed within ([`Machine::option`]). One that wants to call into the network is in
+//! `System::may_call`.
 //!
 //! Then run it: `cargo test`, and a game on the card (`scripts/qemu-test.py systems` is the example). `probe.rs` is the smallest
 //! system there is, a place to begin.
@@ -45,18 +46,24 @@ extern crate alloc;
 
 mod amiga;
 pub mod answer;
+pub mod ask;
 mod c64;
+mod caller;
 mod crew;
+pub mod desk;
 pub mod drives;
 mod input;
 mod inside;
+mod page;
 mod player;
 #[cfg(feature = "probe")]
 mod probe;
+mod radio;
 mod ringlet;
 mod rom;
 mod state;
 mod viewer;
+mod weather;
 mod wish;
 
 use alloc::{boxed::Box, string::String, vec::Vec};
@@ -73,7 +80,7 @@ pub use input::{Input, Keys, Mouse, Pad};
 pub use inside::Inside;
 pub use luneo_beam_systems::{Choice, Rom, System};
 pub use rom::{Roms, Search};
-pub use wish::{JOURNAL, MOST, Told, Wish};
+pub use wish::{Calling, JOURNAL, MOST, PIECE, Told, Wish};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Video {
@@ -268,7 +275,8 @@ impl<'a> Game<'a> {
 type Load = fn(game: &Game, roms: &Roms, changes: Option<&[u8]>) -> Result<Box<dyn Machine>, Error>;
 
 /// What this crate has to know of a system to begin with it.
-struct Core {
+#[derive(Clone, Copy)]
+pub struct Core {
     load: Load,
     /// See [`Emulator::changes_in`].
     changes_in: fn(state: &[u8]) -> Option<&[u8]>,
@@ -276,15 +284,31 @@ struct Core {
     blank: fn(name: Option<&str>) -> Option<Vec<u8>>,
 }
 
+impl Core {
+    pub const RINGLET: Core = Core { load: |_, _, changes| Ok(Box::new(ringlet::Ringlet::load(changes)?)), changes_in: ringlet::changes_in, blank: |_| None };
+    #[cfg(feature = "probe")]
+    pub const PROBE: Core = Core { load: |game, _, _| Ok(Box::new(probe::Probe::load(game)?)), changes_in: |_| None, blank: |_| None };
+}
+
+/// The systems that a guest knows. An app from a file only has its own, and the linker leaves the others out of it.
+pub type Known = fn(System) -> Option<Core>;
+
+/// All of them.
+pub fn all(system: System) -> Option<Core> {
+    Some(core(system))
+}
+
 fn core(system: System) -> Core {
     match system {
         System::C64 => Core { load: |game, roms, changes| Ok(Box::new(c64::C64::load(game, roms, changes)?)), changes_in: c64::changes_in, blank: c64::blank_disk },
         System::Amiga => Core { load: |game, roms, changes| Ok(Box::new(amiga::Amiga::load(game, roms, changes)?)), changes_in: amiga::changes_in, blank: |name| Some(amiga::blank::blank_disk(name)) },
-        System::Ringlet => Core { load: |_, _, changes| Ok(Box::new(ringlet::Ringlet::load(changes)?)), changes_in: ringlet::changes_in, blank: |_| None },
+        System::Ringlet => Core::RINGLET,
         System::Player => Core { load: |game, _, _| Ok(Box::new(player::Player::load(game)?)), changes_in: |_| None, blank: |_| None },
         System::Viewer => Core { load: |game, _, _| Ok(Box::new(viewer::Viewer::load(game)?)), changes_in: |_| None, blank: |_| None },
+        System::Weather => Core { load: |_, _, _| Ok(Box::new(weather::Weather::load())), changes_in: |_| None, blank: |_| None },
+        System::Radio => Core { load: |game, _, _| Ok(Box::new(radio::Radio::load(game)?)), changes_in: |_| None, blank: |_| None },
         #[cfg(feature = "probe")]
-        System::Probe => Core { load: |game, _, _| Ok(Box::new(probe::Probe::load(game)?)), changes_in: |_| None, blank: |_| None },
+        System::Probe => Core::PROBE,
     }
 }
 
@@ -317,6 +341,12 @@ impl Emulator {
 
     /// The same for a game with several disks.
     pub fn load_game(system: System, game: &Game, roms: &Roms, sound_rate: u32, changes: Option<&[u8]>) -> Result<Emulator, Error> {
+        Self::load_known(all, system, game, roms, sound_rate, changes)
+    }
+
+    /// The same if it is one of these systems.
+    pub fn load_known(known: Known, system: System, game: &Game, roms: &Roms, sound_rate: u32, changes: Option<&[u8]>) -> Result<Emulator, Error> {
+        let core = known(system).ok_or(Error::Ending)?;
         let name = game.name;
         if !(system.can_load(name) || name.is_empty() && system.about().alone) {
             return Err(Error::Ending);
@@ -325,7 +355,7 @@ impl Emulator {
         if !missing.is_empty() {
             return Err(Error::Roms(missing));
         }
-        let mut emulator = Emulator { system, machine: (core(system).load)(game, roms, changes)?, noise: drives::Mixer::default() };
+        let mut emulator = Emulator { system, machine: (core.load)(game, roms, changes)?, noise: drives::Mixer::default() };
         emulator.set_drive_sound(system.drive_sound().map_or(0, |i| drive_sound(game.option(system, i), DRIVE_SOUND_STANDARD)));
         emulator.set_sound_rate(sound_rate);
         Ok(emulator)
@@ -369,7 +399,12 @@ impl Emulator {
 
     /// The changes on disk in a state, for [`Emulator::load`]: they outlive a state that can't be loaded any more.
     pub fn changes_in(system: System, state: &[u8]) -> Option<&[u8]> {
-        (core(system).changes_in)(state)
+        Self::changes_known(all, system, state)
+    }
+
+    /// The same if it is one of these systems.
+    pub fn changes_known(known: Known, system: System, state: &[u8]) -> Option<&[u8]> {
+        (known(system)?.changes_in)(state)
     }
 
     /// A copy that is `frames` pictures ahead if `input` stays as it is, without sound. Its picture hides the time the game

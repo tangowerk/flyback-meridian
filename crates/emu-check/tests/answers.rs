@@ -3,7 +3,7 @@
 use core::task::Poll;
 
 use luneo_beam_emu::answer::{Answer, Bytes, Facts, MOST_ENTRIES, MOST_NAME, MOST_SOUND, MOST_TEXT, Report};
-use luneo_beam_emu::{Error, JOURNAL, MOST, OPTIONS, System, Video, Wish};
+use luneo_beam_emu::{Error, JOURNAL, MOST, OPTIONS, PIECE, System, Video, Wish};
 use luneo_beam_home::{Entry, Fault, Kind};
 
 fn put(value: &impl Answer) -> Vec<u8> {
@@ -25,7 +25,7 @@ fn there_and_back<T: Answer + PartialEq + core::fmt::Debug>(value: T) {
 type Asked<T> = Option<Poll<Result<T, Fault>>>;
 
 fn entry(name: &str, kind: Kind) -> Entry {
-    Entry { name: name.into(), kind, size: 1 << 33, time: 7, picture: None }
+    Entry { name: name.into(), kind, size: 1 << 33, time: 7 }
 }
 
 fn entries() -> Asked<Vec<Entry>> {
@@ -39,14 +39,18 @@ fn faults() -> Vec<Fault> {
 }
 
 fn wishes() -> Vec<Wish> {
-    vec![Wish::Names, Wish::Journal, Wish::Read { file: "a.adf".into(), from: 5, len: MOST }, Wish::Write { file: JOURNAL.into(), from: 512, data: vec![3; 512] }]
+    vec![
+        Wish::Names, Wish::Journal, Wish::Time, Wish::Notes, Wish::Note("Grüße".into()), Wish::Call { host: "a.example".into(), port: 8000 }, Wish::Say { call: 3, data: vec![1; 9] },
+        Wish::Take { call: 3, len: PIECE }, Wish::HangUp(u32::MAX),
+        Wish::Read { file: "a.adf".into(), from: 5, len: MOST }, Wish::Write { file: JOURNAL.into(), from: 512, data: vec![3; 512] },
+    ]
 }
 
 fn report(wish: Option<Wish>, done: Result<bool, Error>) -> Report {
     let mut options = [None; OPTIONS];
     options[1] = Some(3);
     let facts = Facts { starting: true, failed: Some("no".into()), drives: 2, inside: Default::default(), has_disk: true, screen: Some("288p50"), over: false, file: Some("b".into()), options };
-    Report { done, video: Some(Video { width: 768, height: 576, clock: 50, ticks: 1 }), count: 1, sound: (0..960).map(|n| [n, -n]).collect(), wish, content: true, facts }
+    Report { done, video: Some(Video { width: 768, height: 576, clock: 50, ticks: 1 }), count: 1, sound: (0..960).map(|n| [n, -n]).collect(), wish, content: true, facts, used: 9 }
 }
 
 #[test]

@@ -1,4 +1,4 @@
-//! What can be done with a thing besides choosing it: a row of buttons below it. All of them are lines somebody could have typed.
+//! What can be done with a thing besides choosing it, for the menu File. All of them are lines somebody could have typed.
 
 use crate::{
     answers::{Card, Means},
@@ -18,10 +18,6 @@ pub enum Act {
     Line(String),
     /// Puts its name into the line.
     Take,
-    /// Asks before it runs this line, with this as its button.
-    Sure(&'static str, String),
-    /// Nothing after all.
-    No,
 }
 
 type Row = Vec<(&'static str, Act)>;
@@ -47,13 +43,11 @@ pub fn of(means: &Means, choice: usize, guest: Option<&Guest>, folder: &str) -> 
         Means::Nothing | Means::Answer | Means::Setting(_) => vec![],
         Means::Guest(Card { live: true, .. }) => {
             let states = guest.map(|g| ("States", Act::Line(format!("ls /{}/states", g.folder.trim_start_matches('/')))));
-            let ends = [("Reset", Act::Sure("Yes, reset", "reset".into())), ("End", Act::Line("stop".into()))];
-            [("Go on", Act::Choose)].into_iter().chain(states).chain(ends).collect()
+            [("Go on", Act::Choose)].into_iter().chain(states).chain([("End", Act::Line("stop".into()))]).collect()
         }
         Means::Guest(Card { open: Some(name), .. }) => open(name),
         Means::Guest(Card { path: Some(path), .. }) => vec![("Start", Act::Choose), ("Its folder", line("ls", path::parent(path))), take],
         Means::Guest(_) => vec![],
-        Means::Page(..) => vec![("Edit", Act::Choose), take],
         Means::Targets(all) => match all.get(choice) {
             None => vec![],
             Some(Target::Line(_)) => vec![("Run", Act::Choose), ("Into the line", Act::Take)],
@@ -74,6 +68,11 @@ pub fn of(means: &Means, choice: usize, guest: Option<&Guest>, folder: &str) -> 
     }
 }
 
+/// The picture of the program that is in front.
+pub fn is_front(means: &Means) -> bool {
+    matches!(means, Means::Guest(Card { live: true, .. }))
+}
+
 /// How the thing is called in a line, in quotes if it has to be.
 pub fn name(means: &Means, choice: usize, title: Option<&str>, folder: &str) -> Option<String> {
     let typed = |path: &str| quote(&path::typed(folder, path), false);
@@ -82,7 +81,7 @@ pub fn name(means: &Means, choice: usize, title: Option<&str>, folder: &str) -> 
         Means::Setting(name) => Some(name.clone()),
         // `go` and `stop` want this one.
         Means::Guest(Card { open: Some(name), .. }) => Some(quote(name, false)),
-        Means::Guest(Card { path: Some(path), .. }) | Means::Page(path, _) => Some(typed(path)),
+        Means::Guest(Card { path: Some(path), .. }) => Some(typed(path)),
         Means::Guest(_) => title.map(|t| quote(t, false)),
         Means::Targets(all) => match all.get(choice)? {
             Target::Path(path, _) => Some(typed(path)),

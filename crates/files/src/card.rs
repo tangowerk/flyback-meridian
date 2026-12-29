@@ -11,7 +11,7 @@ pub(crate) const BLOCK: usize = 512;
 pub(crate) type Data = [u8; BLOCK];
 
 /// Blocks of the table that are remembered.
-const TABLES: usize = 64;
+const TABLES: usize = 256;
 /// While clusters are given back: no more than these wait to be written.
 const WAITING: usize = 32;
 /// The end of a chain, for both kinds of table.
@@ -19,6 +19,10 @@ const END: u32 = 0x0FFF_FFFF;
 
 pub(crate) fn damaged() -> Fault {
     Fault::Other("the card is damaged".to_string())
+}
+
+pub(crate) fn no_files() -> Fault {
+    Fault::Other("no FAT file system on the card".to_string())
 }
 
 pub(crate) fn short(data: &[u8], at: usize) -> u16 {
@@ -128,6 +132,11 @@ pub(crate) enum Next {
 pub(crate) struct Core<D> {
     device: D,
     shape: Cell<Option<Shape>>,
+    /// Blocks that anybody may read and write: behind the first one of the partition, up to its end.
+    bounds: Cell<(u32, u32)>,
+    /// Which of the two kinds of file system it is, once that is known.
+    pub is_ex: Cell<Option<bool>>,
+    pub ex: crate::exfat::State,
     tables: RefCell<BTreeMap<u32, Table>>,
     /// Where to look for free clusters.
     next: Cell<u32>,
@@ -149,6 +158,10 @@ pub(crate) struct Core<D> {
     /// As on the card: local.
     pub time: Cell<u64>,
     pub zone: Cell<luneo_beam_home::Zone>,
+    /// A block that somebody else has just read of a file, to go on from there: `LOST` as soon as its cluster is given back.
+    pub place: RefCell<Rc<Cell<u32>>>,
+    /// The one of the files that the Pi starts from which may be changed: only `exchange` does that.
+    pub mine: RefCell<Option<alloc::string::String>>,
     /// The block that counts is written.
     pub committed: Cell<bool>,
     /// Something of the tables or a folder is written, and not yet all that belongs to it.
@@ -164,7 +177,7 @@ pub(crate) async fn pause() {
 impl<D: Device> Core<D> {
     pub fn new(device: D) -> Self {
         Self {
-            device, shape: Cell::new(None), tables: RefCell::default(), next: Cell::new(2), counted: Cell::new((0, 0)), counted_now: Cell::new(0), noted: Cell::new(None), more: Cell::new(0), more_now: Cell::new(0),
+            device, place: RefCell::default(), mine: RefCell::default(), shape: Cell::new(None), bounds: Cell::new((0, 0)), is_ex: Cell::new(None), ex: Default::default(), tables: RefCell::default(), next: Cell::new(2), counted: Cell::new((0, 0)), counted_now: Cell::new(0), noted: Cell::new(None), more: Cell::new(0), more_now: Cell::new(0),
             tail: RefCell::default(), hurry: Cell::new(false), open: RefCell::default(), time: Cell::new(0), zone: Cell::default(), committed: Cell::new(false), halfway: Cell::new(false),
         }
     }
@@ -207,14 +220,22 @@ impl<D: Device> Core<D> {
 
     fn check(&self, block: u32) -> Result<(), D::Error> {
         // Never the first block, whatever the tables say: it describes the rest.
-        if self.shape.get().is_some_and(|s| (s.from + 1..s.to).contains(&block)) { Ok(()) } else { Err(damaged().into()) }
+        let (from, to) = self.bounds.get();
+        if block > from && block < to { Ok(()) } else { Err(damaged().into()) }
     }
 
     /// `counts`: the operation counts from when the card has this block, also if it is started anew before it says so.
     async fn put(&self, block: u32, data: &Data, counts: bool) -> Result<(), D::Error> {
         self.check(block)?;
+        self.put_any(block, data, counts).await
+    }
+
+    async fn put_any(&self, block: u32, data: &Data, counts: bool) -> Result<(), D::Error> {
         let mut out = Block::new();
         out.contents = *data;
+        while !self.device.is_free() {
+            pause().await;
+        }
         if counts {
             self.device.barrier();
         }
@@ -241,6 +262,22 @@ impl<D: Device> Core<D> {
         self.put(block, data, false).await
     }
 
+    /// The first block of the partition, which nobody else may touch: `change` gets it as it is.
+    pub async fn change_first(&self, change: impl FnOnce(&mut Data)) -> Result<(), D::Error> {
+        let from = self.bounds.get().0;
+        let mut data = self.read_any(from).await?;
+        change(&mut data);
+        self.fence();
+        self.put_any(from, &data, false).await?;
+        self.fence();
+        Ok(())
+    }
+
+    /// What was written until now is on the medium before what comes after.
+    pub fn fence(&self) {
+        self.device.barrier();
+    }
+
     /// Writes blocks that follow each other: `len` bytes of `data` from byte `from` on, the last block filled up with zeros.
     pub async fn write_blocks(&self, block: u32, data: &Rc<[u8]>, from: usize, len: usize) -> Result<(), D::Error> {
         let most = self.device.writes().max(1);
@@ -257,6 +294,9 @@ impl<D: Device> Core<D> {
                 continue;
             }
             self.check_all(at, count)?;
+            while !self.device.is_free() {
+                pause().await;
+            }
             self.device.begin_many(data, from, count, BlockIdx(at)).map_err(Error::Card)?;
             pause().await;
             while !self.device.stored().map_err(Error::Card)? {
@@ -267,10 +307,14 @@ impl<D: Device> Core<D> {
         Ok(())
     }
 
-    /// Zeros, for no more than one cluster.
+    /// Zeros. A cluster of exFAT may be larger than what is good for one piece of memory.
     pub async fn clear_blocks(&self, block: u32, count: u32) -> Result<(), D::Error> {
-        let len = count as usize * BLOCK;
-        self.write_blocks(block, &vec![0; len].into(), 0, len).await
+        const PIECE: u32 = 128;
+        let zeros: Rc<[u8]> = vec![0; count.min(PIECE) as usize * BLOCK].into();
+        for from in (0..count).step_by(PIECE as usize) {
+            self.write_blocks(block + from, &zeros, 0, (count - from).min(PIECE) as usize * BLOCK).await?;
+        }
+        Ok(())
     }
 
     /// Writes the block after which the operation counts.
@@ -283,28 +327,45 @@ impl<D: Device> Core<D> {
         self.tables.borrow_mut().retain(|_, t| !t.changed);
         self.more_now.set(0);
         self.counted_now.set(0);
+        self.ex.forget();
     }
 
     /// The operation is complete.
     pub fn done(&self) {
         self.halfway.set(false);
+        self.ex.done();
         let more = self.more_now.take();
         self.more.set(self.more.get() + more);
         let (blocks, free) = self.counted.get();
         self.counted.set((blocks, (free as i64 + self.counted_now.take()) as u32));
     }
 
+    /// The first block of the partition, where that begins, and how long it is.
+    pub async fn first(&self) -> Result<(Data, u32, u32), D::Error> {
+        let first = self.read_any(0).await?;
+        let (from, len) = (long(&first, 454), long(&first, 458));
+        if short(&first, 510) != 0xAA55 || from == 0 || from.checked_add(len).is_none() {
+            return Err(no_files().into());
+        }
+        Ok((self.read_any(from).await?, from, len))
+    }
+
+    pub fn set_bounds(&self, from: u32, to: u32) {
+        self.bounds.set((from, to));
+    }
+
     pub async fn shape(&self) -> Result<Shape, D::Error> {
         if let Some(shape) = self.shape.get() {
             return Ok(shape);
         }
-        let first = self.read_any(0).await?;
-        let (from, len) = (long(&first, 454), long(&first, 458));
-        let no_files = || Fault::Other("no FAT file system on the card".to_string());
-        if short(&first, 510) != 0xAA55 || from == 0 || from.checked_add(len).is_none() {
-            return Err(no_files().into());
-        }
-        let shape = Shape::read(&self.read_any(from).await?, from, len).ok_or_else(no_files)?;
+        let (first, from, len) = self.first().await?;
+        self.shape_of(&first, from, len).await
+    }
+
+    /// The same if the first block is known already.
+    pub async fn shape_of(&self, first: &Data, from: u32, len: u32) -> Result<Shape, D::Error> {
+        let shape = Shape::read(first, from, len).ok_or_else(no_files)?;
+        self.set_bounds(shape.from, shape.to);
         self.shape.set(Some(shape));
         if let Some(info) = shape.info {
             let data = self.read_block(info).await?;
@@ -367,6 +428,10 @@ impl<D: Device> Core<D> {
         self.table(shape, index).await?;
         if let Some(t) = self.tables.borrow_mut().get_mut(&index) {
             t.changed = true;
+            let place = self.place.borrow();
+            if value == 0 && place.get().wrapping_sub(shape.block(cluster)) < shape.per_cluster {
+                place.set(crate::LOST);
+            }
             // Those that aren't counted yet will be.
             if index < self.counted.get().0 {
                 self.counted_now.set(self.counted_now.get() + (value == 0) as i64 - shape.is_free(&t.data, cluster) as i64);
@@ -487,8 +552,12 @@ impl<D: Device> Core<D> {
             }
             self.set(shape, cluster, 0).await?;
             self.more_now.set(self.more_now.get() + 1);
-            if self.tables.borrow().values().filter(|t| t.changed).count() >= WAITING {
-                self.flush(shape).await?;
+            // Whenever it goes on in another block of the table: looking through all of them each time takes longer than the rest.
+            if value / shape.per_table() != cluster / shape.per_table() {
+                if self.tables.borrow().values().filter(|t| t.changed).count() >= WAITING {
+                    self.flush(shape).await?;
+                }
+                pause().await;
             }
             cluster = value;
         }
@@ -529,11 +598,11 @@ impl<D: Device> Core<D> {
 
     /// Whether a file has more than its folder knows.
     pub fn is_behind(&self) -> bool {
-        self.tail.borrow().is_some()
+        self.tail.borrow().is_some() || self.ex.tail.borrow().is_some()
     }
 
-    pub fn behind(&self) -> Option<u32> {
-        self.tail.borrow().as_ref().map(|t| t.size)
+    pub fn behind(&self) -> Option<u64> {
+        self.tail.borrow().as_ref().map(|t| t.size as u64).or_else(|| self.ex.tail.borrow().as_ref().map(|t| t.size))
     }
 
     pub fn is_lazy(&self) -> bool {
@@ -541,7 +610,7 @@ impl<D: Device> Core<D> {
     }
 
     pub fn is_untidy(&self) -> bool {
-        self.is_behind() || self.shape.get().is_some_and(|s| s.info.is_some()) && self.free() != self.noted.get()
+        self.is_behind() || self.ex.is_marked() || self.shape.get().is_some_and(|s| s.info.is_some()) && self.free() != self.noted.get()
     }
 
     /// Free clusters, as far as anybody knows.

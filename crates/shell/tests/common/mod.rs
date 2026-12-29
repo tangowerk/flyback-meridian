@@ -23,6 +23,9 @@ pub struct Fake {
     pub parked: Vec<(u32, String)>,
     ids: u32,
     most: u32,
+    /// Which game in which place.
+    pub saved: Vec<(String, u8)>,
+    pub started: Vec<String>,
     /// Why the guest went, if it wasn't ended.
     pub crash: Option<String>,
     /// Somebody else has another one started, and it is still loading.
@@ -49,6 +52,8 @@ pub struct Fake {
     random: u64,
     pub receives: bool,
     pub intros: usize,
+    /// What only menus ask for.
+    pub wishes: Vec<Wish>,
     pub door: Door,
     pub net: Box<dyn Net>,
     /// Of whatever game runs.
@@ -61,6 +66,15 @@ pub struct Fake {
     /// Names of sticks: `/usb/NAME`. What was written there and isn't stored yet.
     pub sticks: Vec<String>,
     pub unstored: Vec<String>,
+    pub erased: Vec<(u32, Format)>,
+    pub home: Where,
+    /// What it was set to.
+    pub homes: Vec<Option<String>>,
+    /// No game may start.
+    pub held: bool,
+    /// Storage in the network, and what it was told to be opened with.
+    pub mounts: Vec<Mounted>,
+    pub opened: Vec<Mount>,
     /// Writes something else than it was told.
     pub garbles: bool,
     /// Path and end of the last writing.
@@ -72,7 +86,9 @@ fn key(path: &str) -> String {
 }
 
 fn stick(path: &str) -> Option<String> {
-    Some(key(path).strip_prefix("/usb/")?.split('/').next().unwrap().into())
+    let key = key(path);
+    let (all, rest) = ["/usb/", "/net/"].iter().find_map(|all| Some((all, key.strip_prefix(all)?)))?;
+    Some(format!("{all}{}", rest.split('/').next().unwrap()))
 }
 
 fn parent(path: &str) -> &str {
@@ -103,7 +119,7 @@ impl Fake {
             guest: None,
             parked: vec![],
             ids: 0,
-            most: 0,
+            saved: Vec::new(), started: Vec::new(), most: 0,
             crash: None,
             on_screen: false,
             values: values.map(|(n, min, max, value)| (n, Setting { value, min, max, words: &[] })).into(),
@@ -122,6 +138,7 @@ impl Fake {
             random: 7,
             receives: false,
             intros: 0,
+            wishes: Vec::new(),
             net: Box::new(NoNet),
             door: Door { ready: true, address: Some("192.0.2.17".into()), host: Some("SHA256:device".into()), ..Door::default() },
             disks: None,
@@ -131,6 +148,12 @@ impl Fake {
             zone: Zone::Utc,
             sticks: Vec::new(),
             unstored: Vec::new(),
+            erased: Vec::new(),
+            home: Where::Card,
+            homes: Vec::new(),
+            held: false,
+            mounts: Vec::new(),
+            opened: Vec::new(),
             garbles: false,
             written: None,
         }
@@ -217,8 +240,7 @@ impl Fake {
     }
 
     fn to_entry(node: &Node) -> Entry {
-        let picture = (node.kind == Kind::State).then(|| picture(1));
-        Entry { name: node.name.clone(), kind: node.kind, size: node.data.len() as u64, time: node.time, picture }
+        Entry { name: node.name.clone(), kind: node.kind, size: node.data.len() as u64, time: node.time }
     }
 
     fn inside(&self, path: &str) -> Vec<&Node> {
@@ -262,7 +284,8 @@ impl World for Fake {
     }
 
     fn write(&mut self, path: &str, from: u64, data: &[u8]) -> Answer<()> {
-        slowly!(self, "write {path} {from} {data:?}");
+        let sum = data.iter().fold(7u64, |s, b| s.wrapping_mul(31).wrapping_add(*b as u64));
+        slowly!(self, "write {path} {from} {} {sum}", data.len());
         self.folder(parent(path))?;
         if data.len() > self.room {
             return Poll::Ready(Err(Fault::Full));
@@ -360,6 +383,26 @@ impl World for Fake {
         (self.sticks.iter().map(|_| Device { name: "Maker Stick".into(), speed: "USB 3", milliamperes: 800 }).collect(), 1200)
     }
 
+    fn media(&self) -> Vec<Media> {
+        let volume = |n: &String| Volume { name: n.clone(), device: "Maker Stick".into(), kind: "FAT32".into(), bytes: 32 << 30, why: String::new() };
+        self.sticks.iter().zip(4..).map(|(n, number)| Media { number, name: "Maker Stick".into(), bytes: 32 << 30, protected: false, volumes: vec![volume(n)] }).collect()
+    }
+
+    fn may_format(&self, _: u32, how: &Format) -> Result<String, Fault> {
+        if how.label.len() > 11 { Err(Fault::Other("too long".into())) } else { Ok(how.label.to_uppercase()) }
+    }
+
+    fn format(&mut self, number: u32, how: &Format) -> Answer<String> {
+        slowly!(self, "format {number} {how:?}");
+        self.sticks[number as usize - 4] = how.label.clone();
+        self.erased.push((number, how.clone()));
+        Poll::Ready(Ok(how.label.clone()))
+    }
+
+    fn formatted(&self) -> Option<(u64, u64)> {
+        Some((1, 2))
+    }
+
     fn eject(&mut self, name: &str) -> Answer<Vec<String>> {
         slowly!(self, "eject {name}");
         let Some(i) = self.sticks.iter().position(|n| n.eq_ignore_ascii_case(name)) else { return Poll::Ready(Err(Fault::Other("there is no such volume".into()))) };
@@ -370,9 +413,61 @@ impl World for Fake {
         Poll::Ready(Ok(vec![name]))
     }
 
+    fn mounts(&self) -> Vec<Mounted> {
+        self.mounts.clone()
+    }
+
+    fn mount(&mut self, mount: &Mount) -> Answer<()> {
+        slowly!(self, "mount {}", mount.name);
+        self.opened.push(mount.clone());
+        if mount.user.as_ref().is_some_and(|u| u.1 != "right") {
+            return Poll::Ready(Err(Fault::Other("wrong user or password".into())));
+        }
+        self.put("/net", Kind::Folder, b"");
+        self.put(&format!("/net/{}", mount.name), Kind::Folder, b"");
+        let user = mount.user.as_ref().map(|u| u.0.clone());
+        self.mounts.push(Mounted { name: mount.name.clone(), from: format!("//{}/{}", mount.server, mount.share), user, kept: false, state: "SMB 3.1.1, signed".into() });
+        Poll::Ready(Ok(()))
+    }
+
+    fn keep_mount(&mut self, name: &str, keep: bool) -> Result<(), Fault> {
+        self.mounts.iter_mut().find(|m| m.name.eq_ignore_ascii_case(name)).ok_or(Fault::NotFound).map(|m| m.kept = keep)
+    }
+
+    fn unmount(&mut self, name: &str) -> Answer<()> {
+        slowly!(self, "unmount {name}");
+        self.mounts.retain(|m| m.name != name);
+        let start = key(&format!("/net/{name}"));
+        self.nodes.retain(|p, _| *p != start && !p.starts_with(&format!("{start}/")));
+        self.unstored.clear();
+        Poll::Ready(Ok(()))
+    }
+
     fn room(&mut self, path: &str) -> Answer<Room> {
         slowly!(self, "room {path}");
         Poll::Ready(self.folder(path).map(|()| Room { free: self.room as u64, all: 30 << 30, about: self.room_is_noted }))
+    }
+
+    fn home(&self) -> Where {
+        self.home.clone()
+    }
+
+    fn hold(&mut self, on: bool) -> Answer<()> {
+        self.held = on && self.guest.is_none();
+        if on && !self.held { Poll::Ready(Err(Fault::Other("games or apps are open: end them first".into()))) } else { Poll::Ready(Ok(())) }
+    }
+
+    fn copied(&mut self, from: &str, to: &str) -> Answer<Option<String>> {
+        slowly!(self, "copied {from} {to}");
+        assert!(self.held && self.data(from) == self.data(to));
+        Poll::Ready(Ok(from.ends_with(".hdf").then(|| format!("new old {from}\n"))))
+    }
+
+    fn set_home(&mut self, disk: Option<&str>) -> Answer<()> {
+        slowly!(self, "home {disk:?}");
+        assert!(self.held);
+        self.homes.push(disk.map(String::from));
+        Poll::Ready(Ok(()))
     }
 
     fn growth(&mut self) -> Answer<Growth> {
@@ -397,6 +492,9 @@ impl World for Fake {
             return Poll::Ready(Err(Fault::NoGuest));
         }
         let title = node.name.rsplit_once('.').map_or(node.name.as_str(), |n| n.0).to_string();
+        // A state of an open one.
+        let title = path.strip_prefix("/open/").and_then(|p| p.split('/').next()).map_or(title, String::from);
+        self.started.push(path.into());
         self.last = Some((title.clone(), path.into()));
         self.park();
         // One that is open keeps its number.
@@ -430,6 +528,23 @@ impl World for Fake {
         self.ids = id;
         self.guest = Some(Guest { id, title, folder: "/c64".into(), frozen: false, frame: 1 });
         self.on_screen = true;
+        Poll::Ready(Ok(()))
+    }
+
+    fn save(&mut self, id: u32, place: u8) -> Answer<()> {
+        slowly!(self, "save {id} {place}");
+        let title = self.opened().into_iter().find(|o| o.id == id).ok_or(Fault::NoGuest)?.title;
+        if !matches!(self.home, Where::Card | Where::Disk(_)) {
+            return Poll::Ready(Err(Fault::NoCard));
+        }
+        if self.room < 1000 {
+            return Poll::Ready(Err(Fault::Full));
+        }
+        for folder in ["/open".into(), format!("/open/{title}"), format!("/open/{title}/states")] {
+            self.put(&folder, Kind::Folder, b"");
+        }
+        self.saved.push((title.clone(), place));
+        self.put(&format!("/open/{title}/states/{place}"), Kind::State, b"state");
         Poll::Ready(Ok(()))
     }
 
@@ -506,6 +621,21 @@ impl World for Fake {
 
     fn intro(&mut self) {
         self.intros += 1;
+    }
+
+    fn menus(&self) -> Menus {
+        let app = |folder, title, for_files| bar::App { folder, title, for_files };
+        let runs = self.guest.is_some();
+        Menus { apps: vec![app("ringlet", "Ringlet", false), app("player", "Music player", true)], app: None, states: runs, port: runs.then_some(2), disks: self.disks.is_some(), options: !self.options.is_empty() }
+    }
+
+    fn wish(&mut self, wish: Wish) {
+        match wish {
+            Wish::ToShell if self.guest.is_some() => self.freeze(),
+            Wish::End => _ = self.end(),
+            _ => (),
+        }
+        self.wishes.push(wish);
     }
 
     fn receive(&mut self, on: bool) {
@@ -615,20 +745,24 @@ impl Desk {
         self.shell.transcript().blocks.last().map_or(String::new(), |b| parts(&b.parts, self.columns))
     }
 
-    /// The buttons below a thing.
-    pub fn actions(&self) -> Vec<&str> {
-        self.shell.transcript().actions.iter().flat_map(|a| &a.names).map(String::as_str).collect()
+    /// What can be chosen in the menu that is open.
+    pub fn menu(&self) -> Vec<&str> {
+        let open = self.shell.transcript().bar.open.as_ref();
+        open.into_iter().flat_map(|o| &o.entries).filter(|e| e.kind == bar::Kind::Choice).map(|e| &*e.name).collect()
+    }
+
+    /// Its title, and what is marked in it.
+    pub fn marked(&self) -> (&str, &str) {
+        let bar = &self.shell.transcript().bar;
+        bar.open.as_ref().map_or(("", ""), |o| (&*bar.titles[o.title], o.mark.map_or("", |m| &*o.entries[m].name)))
     }
 
     /// Name of what has the focus.
     pub fn focus(&self) -> Option<String> {
         let t = self.shell.transcript();
         let f = t.focus?;
-        if f.part == ACTIONS {
-            return Some(format!("<{}>", t.actions.as_ref().unwrap().names[f.choice]));
-        }
         Some(match &t.blocks[f.block].parts[f.part] {
-            Part::Items { items, .. } => items[f.choice].name.clone(),
+            Part::Items(items) => items[f.choice].name.clone(),
             Part::Buttons(names) => names[f.choice].clone(),
             Part::Slider { name, value, .. } => format!("{name} {value}"),
             Part::Guest { title, .. } => title.clone(),
@@ -649,11 +783,10 @@ pub fn parts(parts: &[Part], columns: usize) -> String {
     for part in parts {
         match part {
             Part::Text(lines) => all.extend(lines.iter().map(flat)),
-            Part::Items { items, large } => {
-                for row in items.chunks(grid_columns(items, *large, columns)) {
+            Part::Items(items) => {
+                for row in items.chunks(grid_columns(items, columns)) {
                     let names = row.iter().map(|i| if i.note.is_empty() { i.name.clone() } else { format!("{} ({})", i.name, i.note) });
-                    let names = names.collect::<Vec<_>>().join(", ");
-                    all.push(if *large { format!("[{names}]") } else { names });
+                    all.push(names.collect::<Vec<_>>().join(", "));
                 }
             }
             Part::Slider { name, value, min, max } => all.push(format!("{name} {min}--{value}--{max}")),
@@ -665,7 +798,7 @@ pub fn parts(parts: &[Part], columns: usize) -> String {
             Part::Buttons(names) => all.push(format!("<{}>", names.join("> <"))),
             Part::Guest { title, still, lines } => {
                 let words = lines.iter().map(flat).collect::<Vec<_>>().join(" / ");
-                all.push(format!("({title}{}: {words})", if still.is_some() { ", still" } else { "" }));
+                all.push(format!("({title}{}{}{words})", if still.is_some() { ", still" } else { "" }, if words.is_empty() { "" } else { ": " }));
             }
         }
     }

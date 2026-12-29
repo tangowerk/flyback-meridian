@@ -6,7 +6,7 @@ use core::task::Poll;
 use luneo_beam_home::{Entry, Fault, Kind};
 use luneo_beam_proto::{Mode, Sample};
 
-use crate::{DRIVES, Error, MOST, OPTIONS, Rom, System, Video, Wish};
+use crate::{DRIVES, Error, MOST, OPTIONS, PIECE, Rom, System, Video, Wish};
 
 /// Bytes of a name, a path or a reason.
 pub const MOST_TEXT: usize = 4 << 10;
@@ -39,7 +39,11 @@ impl<'a> Bytes<'a> {
         self.take(N)?.try_into().ok()
     }
 
-    fn byte(&mut self) -> Option<u8> {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(crate) fn byte(&mut self) -> Option<u8> {
         self.array().map(|[b]| b)
     }
 
@@ -226,7 +230,7 @@ impl Answer for Entry {
     }
 
     fn get(from: &mut Bytes) -> Option<Self> {
-        Some(Self { kind: Kind::get(from)?, name: String::from_utf8_lossy(from.slice(MOST_NAME)?).into_owned(), size: u64::get(from)?, time: u64::get(from)?, picture: None })
+        Some(Self { kind: Kind::get(from)?, name: String::from_utf8_lossy(from.slice(MOST_NAME)?).into_owned(), size: u64::get(from)?, time: u64::get(from)? })
     }
 }
 
@@ -268,7 +272,7 @@ impl Answer for Fault {
     }
 }
 
-fn all_roms() -> impl Iterator<Item = &'static Rom> {
+pub(crate) fn all_roms() -> impl Iterator<Item = &'static Rom> {
     System::ALL.iter().flat_map(|s| s.roms())
 }
 
@@ -324,6 +328,31 @@ impl Answer for Wish {
                 data.put(out);
             }
             Wish::Journal => out.push(3),
+            Wish::Time => out.push(4),
+            Wish::Notes => out.push(5),
+            Wish::Note(text) => {
+                out.push(6);
+                put_slice(&text.as_bytes()[..text.floor_char_boundary(PIECE)], out);
+            }
+            Wish::Call { host, port } => {
+                out.push(7);
+                put_slice(&host.as_bytes()[..host.floor_char_boundary(MOST_NAME)], out);
+                (*port as u32).put(out);
+            }
+            Wish::Say { call, data } => {
+                out.push(8);
+                call.put(out);
+                put_slice(&data[..data.len().min(PIECE)], out);
+            }
+            Wish::Take { call, len } => {
+                out.push(9);
+                call.put(out);
+                (*len).min(PIECE).put(out);
+            }
+            Wish::HangUp(call) => {
+                out.push(10);
+                call.put(out);
+            }
         }
     }
 
@@ -334,6 +363,13 @@ impl Answer for Wish {
             1 => Wish::Read { file: String::get(from)?, from: place(from)?, len: from.len(MOST)? },
             2 => Wish::Write { file: String::get(from)?, from: place(from)?, data: from.slice(MOST)?.to_vec() },
             3 => Wish::Journal,
+            4 => Wish::Time,
+            5 => Wish::Notes,
+            6 => Wish::Note(String::from_utf8_lossy(from.slice(PIECE)?).into_owned()),
+            7 => Wish::Call { host: String::from_utf8_lossy(from.slice(MOST_NAME)?).into_owned(), port: u32::get(from)?.try_into().ok()? },
+            8 => Wish::Say { call: u32::get(from)?, data: from.slice(PIECE)?.to_vec() },
+            9 => Wish::Take { call: u32::get(from)?, len: from.len(PIECE)? },
+            10 => Wish::HangUp(u32::get(from)?),
             _ => return None,
         })
     }
@@ -407,6 +443,8 @@ pub struct Report {
     /// It was asked, and wants nothing of the card.
     pub content: bool,
     pub facts: Facts,
+    /// Bytes of memory that it has.
+    pub used: usize,
 }
 
 impl Answer for Report {
@@ -418,6 +456,7 @@ impl Answer for Report {
         self.content.put(out);
         self.wish.put(out);
         self.facts.put(out);
+        self.used.put(out);
         let sound = &self.sound[..self.sound.len().min(MOST_SOUND)];
         sound.len().put(out);
         out.extend(sound.iter().flat_map(|[l, r]| (*l as u16 as u32 | (*r as u16 as u32) << 16).to_le_bytes()));
@@ -427,8 +466,9 @@ impl Answer for Report {
         let (done, video) = Answer::get(from)?;
         let (count, content) = Answer::get(from)?;
         let (wish, facts) = Answer::get(from)?;
+        let used = usize::get(from)?;
         let samples = from.len(MOST_SOUND)?;
         let sound = from.take(4 * samples)?.as_chunks().0.iter().map(|[a, b, c, d]| [i16::from_le_bytes([*a, *b]), i16::from_le_bytes([*c, *d])]).collect();
-        Some(Self { done, video, count, sound, wish, content, facts })
+        Some(Self { done, video, count, sound, wish, content, facts, used })
     }
 }

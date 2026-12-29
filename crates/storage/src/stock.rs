@@ -1,9 +1,10 @@
 //! All volumes that are plugged in, with their names. The USB driver brings media here and takes them away, everybody else finds the files.
 
-use crate::{Disk, Drive, Error, Identity, Look, Names, Part, Stats, Volume, What};
-use alloc::{format, rc::Rc, string::{String, ToString}, vec::Vec};
+use crate::{format::{self, Plan}, Disk, Drive, Error, Identity, Look, Names, Part, Stats, Volume, What};
+use alloc::{boxed::Box, format, rc::Rc, string::{String, ToString}, vec::Vec};
 use core::cell::{Cell, RefCell};
-use core::task::Poll;
+use core::pin::Pin;
+use core::task::{Context, Poll, Waker};
 use luneo_beam_files::{Device, Files};
 
 /// Volumes at once; more are named in the log and left alone.
@@ -40,7 +41,7 @@ pub struct Mount<D: Device> {
     /// Since when nobody has written there.
     calm: Option<u64>,
     /// A file has more than its folder knows: since when, when it has grown last, and how long it was then.
-    behind: Option<(u64, u64, u32)>,
+    behind: Option<(u64, u64, u64)>,
     /// While much is read or written: since when, when the last of it came, what had been read and written before, and then.
     work: Option<(u64, u64, Stats)>,
     seen: Stats,
@@ -71,6 +72,41 @@ pub struct Plugged {
     pub milliamperes: u32,
 }
 
+/// One medium, whatever is on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Media {
+    /// Never the same twice, also not for the same one when it comes back.
+    pub number: u32,
+    /// What the device calls itself.
+    pub name: String,
+    pub bytes: u64,
+    pub protected: bool,
+    pub volumes: Vec<Info>,
+}
+
+enum Stage {
+    /// Until what was still to be written is.
+    Leaving(Plan),
+    Writing(Pin<Box<dyn Future<Output = Result<(), String>>>>),
+    /// Until the new volume has its name.
+    Looking,
+    /// Since when nobody has fetched this.
+    Done(Result<String, String>, u64),
+}
+
+/// A medium that is made new.
+struct Making {
+    number: u32,
+    disk: Rc<Disk>,
+    stage: Stage,
+    done: Rc<Cell<(u64, u64)>>,
+    end: u64,
+}
+
+fn info<D: Device>(m: &Mount<D>) -> Info {
+    Info { name: m.name.clone(), device: m.disk.about.name.clone(), kind: m.kind.into(), bytes: m.blocks * 512, why: m.locked.unwrap_or_default().into() }
+}
+
 struct Leaving {
     disk: Rc<Disk>,
     names: Vec<String>,
@@ -88,6 +124,10 @@ pub struct Stock<D: Device> {
     /// Changes whenever a volume comes or goes.
     pub changes: Cell<u32>,
     leaving: RefCell<Option<Leaving>>,
+    making: RefCell<Option<Making>>,
+    /// All that were looked at and are still there, each with its number.
+    media: RefCell<Vec<(u32, Rc<Disk>)>>,
+    next_media: Cell<u32>,
     /// Ejected: the drive is to let go of them.
     out: RefCell<Vec<Rc<Disk>>>,
     plugged: RefCell<Vec<Plugged>>,
@@ -100,7 +140,7 @@ impl<D: Device> Default for Stock<D> {
     fn default() -> Self {
         Self {
             new: RefCell::default(), mounts: RefCell::new(Vec::new()), others: RefCell::default(), names: RefCell::default(), next_mount: Cell::new(1), changes: Cell::new(0),
-            leaving: RefCell::default(), out: RefCell::default(), plugged: RefCell::default(), log: RefCell::default(), notices: RefCell::default(),
+            leaving: RefCell::default(), making: RefCell::default(), media: RefCell::default(), next_media: Cell::new(1), out: RefCell::default(), plugged: RefCell::default(), log: RefCell::default(), notices: RefCell::default(),
         }
     }
 }
@@ -158,6 +198,12 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
         core::mem::take(&mut self.log.borrow_mut())
     }
 
+    /// Something for the log and for whoever sits in front of it.
+    pub fn tell(&self, text: String) {
+        self.say(text.clone());
+        self.notice(text);
+    }
+
     pub fn take_notice(&self) -> Option<String> {
         let notices = &mut *self.notices.borrow_mut();
         if notices.is_empty() { None } else { Some(notices.remove(0)) }
@@ -204,12 +250,17 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
             }
         });
         for (disk, found) in done {
+            if !self.media.borrow().iter().any(|m| Rc::ptr_eq(&m.1, &disk)) {
+                let number = self.next_media.replace(self.next_media.get().wrapping_add(1));
+                self.media.borrow_mut().push((number, disk.clone()));
+            }
             match found {
                 Ok(volumes) => self.mount(&disk, volumes),
                 Err(why) => self.say(format!("{}: {why}", disk.about.name)),
             }
         }
         self.sweep();
+        self.make(now);
     }
 
     /// For the log: how fast it was, whenever somebody has read or written a lot.
@@ -275,6 +326,7 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
     fn sweep(&self) {
         let before = self.mounts.borrow().len() + self.others.borrow().len();
         self.others.borrow_mut().retain(|(disk, _)| disk.why_dead().is_none());
+        self.media.borrow_mut().retain(|(_, disk)| disk.why_dead().is_none());
         let mut gone = Vec::new();
         self.mounts.borrow_mut().retain_mut(|m| {
             let is_gone = m.disk.why_dead();
@@ -304,8 +356,134 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
 
     /// Everything that can be told about the volumes.
     pub fn infos(&self) -> Vec<Info> {
-        let of = |m: &Mount<D>| Info { name: m.name.clone(), device: m.disk.about.name.clone(), kind: m.kind.into(), bytes: m.blocks * 512, why: m.locked.unwrap_or_default().into() };
-        self.mounts.borrow().iter().map(of).chain(self.others.borrow().iter().map(|o| o.1.clone())).collect()
+        self.mounts.borrow().iter().map(info).chain(self.others.borrow().iter().map(|o| o.1.clone())).collect()
+    }
+
+    /// All media with what is on them.
+    pub fn media(&self) -> Vec<Media> {
+        let volumes = |disk: &Rc<Disk>| {
+            let mounts = self.mounts.borrow();
+            let mounts = mounts.iter().filter(|m| Rc::ptr_eq(&m.disk, disk)).map(info);
+            mounts.chain(self.others.borrow().iter().filter(|o| Rc::ptr_eq(&o.0, disk)).map(|o| o.1.clone())).collect()
+        };
+        self.media.borrow().iter().map(|(number, disk)| Media { number: *number, name: disk.about.name.clone(), bytes: disk.about.blocks * 512, protected: disk.about.protected, volumes: volumes(disk) }).collect()
+    }
+
+    /// The mounts of a medium: see `Mount::mount`.
+    pub fn mounts_of(&self, number: u32) -> Vec<u32> {
+        let media = self.media.borrow();
+        let Some((_, disk)) = media.iter().find(|m| m.0 == number) else { return Vec::new() };
+        self.mounts.borrow().iter().filter(|m| Rc::ptr_eq(&m.disk, disk)).map(|m| m.mount).collect()
+    }
+
+    /// ERASES a medium and makes one new volume on it. Ask again until there is an answer: its name. Once begun it goes on by itself.
+    /// Whoever asks makes sure that nothing on it is open.
+    pub fn format(&self, number: u32, plan: &Plan, now: u64) -> Poll<Result<String, String>> {
+        let making = &mut *self.making.borrow_mut();
+        if let Some(m) = making.as_ref() {
+            if m.number != number {
+                return Poll::Ready(Err("another one is being formatted".into()));
+            }
+            if !matches!(m.stage, Stage::Done(..)) {
+                return Poll::Pending;
+            }
+            let Some(Making { stage: Stage::Done(done, _), .. }) = making.take() else { return Poll::Pending };
+            return Poll::Ready(done);
+        }
+        let Some(disk) = self.media.borrow().iter().find(|m| m.0 == number).map(|m| m.1.clone()) else { return Poll::Ready(Err("it isn't there any more".into())) };
+        if disk.about.protected {
+            return Poll::Ready(Err("it is write protected".into()));
+        }
+        let plan = match format::label(plan.kind, &plan.label).map_err(String::from).and_then(|label| format::fits(plan.kind, disk.about.blocks).map(|()| Plan { label, ..plan.clone() })) {
+            Ok(plan) => plan,
+            Err(why) => return Poll::Ready(Err(why)),
+        };
+        let mounts = &mut *self.mounts.borrow_mut();
+        let of_it = |m: &&mut Mount<D>| Rc::ptr_eq(&m.disk, &disk);
+        if mounts.iter_mut().filter(of_it).any(|m| m.leaves || m.files.is_in_use() && !m.files.is_tidying() || m.files.is_behind()) {
+            return Poll::Ready(Err("somebody is just using it".into()));
+        }
+        mounts.iter_mut().filter(of_it).for_each(|m| m.leaves = true);
+        self.say(format!("{}: is formatted with {}, name {:?}", disk.about.name, plan.kind.name(), plan.label));
+        *making = Some(Making { number, disk, stage: Stage::Leaving(plan), done: Rc::default(), end: now + EJECT_US });
+        Poll::Pending
+    }
+
+    /// How far that is, in blocks: written, and all.
+    pub fn formatted(&self) -> Option<(u64, u64)> {
+        self.making.borrow().as_ref().map(|m| m.done.get())
+    }
+
+    /// Goes on with the medium that is made new.
+    fn make(&self, now: u64) {
+        let mut making = self.making.borrow_mut();
+        let Some(m) = making.as_mut() else { return };
+        if let Stage::Done(_, since) = m.stage {
+            // Whoever wanted to know has gone.
+            if now > since + CALM_US {
+                *making = None;
+            }
+            return;
+        }
+        let over = |done: Result<String, String>| Stage::Done(done, now);
+        if let Some(why) = m.disk.why_dead() {
+            m.stage = over(Err(format!("{why}: format it again")));
+            return;
+        }
+        let next = match &mut m.stage {
+            Stage::Leaving(plan) => {
+                let mut changing = false;
+                for mount in self.mounts.borrow_mut().iter_mut().filter(|x| Rc::ptr_eq(&x.disk, &m.disk) && x.files.is_changing()) {
+                    mount.files.go_on();
+                    changing = true;
+                }
+                match m.disk.is_stored() {
+                    _ if now > m.end => {
+                        self.mounts.borrow_mut().iter_mut().filter(|x| Rc::ptr_eq(&x.disk, &m.disk)).for_each(|x| x.leaves = false);
+                        over(Err("it doesn't get ready. Nothing was changed".into()))
+                    }
+                    Ok(true) if !changing => {
+                        let names = &mut *self.names.borrow_mut();
+                        self.mounts.borrow_mut().retain(|x| {
+                            let stays = !Rc::ptr_eq(&x.disk, &m.disk);
+                            if !stays {
+                                names.forget(x.number);
+                            }
+                            stays
+                        });
+                        self.others.borrow_mut().retain(|o| !Rc::ptr_eq(&o.0, &m.disk));
+                        self.changed();
+                        Stage::Writing(Box::pin(format::format(m.disk.clone(), plan.clone(), m.done.clone())))
+                    }
+                    _ => return,
+                }
+            }
+            Stage::Writing(flow) => match flow.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+                Poll::Pending => return,
+                done => {
+                    // Also after a fault: people should see what is there now.
+                    self.new.borrow_mut().push(Look::new(m.disk.clone()));
+                    match done {
+                        Poll::Ready(Err(why)) => over(Err(why)),
+                        _ => Stage::Looking,
+                    }
+                }
+            },
+            Stage::Looking => {
+                if let Some(mount) = self.mounts.borrow().iter().find(|x| Rc::ptr_eq(&x.disk, &m.disk)) {
+                    over(match mount.locked {
+                        None => Ok(mount.name.clone()),
+                        Some(why) => Err(why.into()),
+                    })
+                } else if self.others.borrow().iter().any(|o| Rc::ptr_eq(&o.0, &m.disk)) {
+                    over(Err("it doesn't give back what was written to it".into()))
+                } else {
+                    return;
+                }
+            }
+            Stage::Done(..) => return,
+        };
+        m.stage = next;
     }
 
     /// The volume with this name, as a person writes it.
@@ -325,7 +503,16 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
 
     /// Whether nothing is being written anywhere: a restart should wait for that.
     pub fn is_quiet(&self) -> bool {
+        self.making.borrow().as_ref().is_none_or(|m| matches!(m.stage, Stage::Done(..))) &&
         self.mounts.borrow().iter().all(|m| !m.files.is_changing() && !m.files.is_behind() && m.disk.is_stored().unwrap_or(true))
+    }
+
+    /// Before the power may go: true when every medium has stored everything and has stopped.
+    pub fn park(&self) -> bool {
+        let mounts = self.mounts.borrow();
+        let others = self.others.borrow();
+        // All of them at once, not one after the other.
+        mounts.iter().map(|m| &m.disk).chain(others.iter().map(|o| &o.0)).filter(|disk| !disk.park()).count() == 0
     }
 
     /// Ends the use of a volume and of all others on the same medium: ask again until there is an answer, the names of all that can be
@@ -335,7 +522,7 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
         // Somebody else's goes on, too, but the answer is for the name.
         if leaving.as_ref().is_none_or(|l| !l.names.iter().any(|n| n.eq_ignore_ascii_case(name))) {
             let Some(i) = self.find(name) else { return Poll::Ready(Err("there is no such volume".into())) };
-            if leaving.is_some() {
+            if leaving.is_some() || self.making.borrow().is_some() {
                 return Poll::Pending;
             }
             let mounts = &mut *self.mounts.borrow_mut();

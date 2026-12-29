@@ -19,6 +19,8 @@ const SMALL: u32 = (PAGE / BLOCK) as u32;
 const SAFE: u32 = 128;
 /// After a fault of a large command they are small, until so many went well. After every other one it takes four times as many.
 const PROBATION: u32 = 32;
+/// So many large pieces are read before somebody wants them.
+const AHEAD: usize = 2;
 /// Bytes of blocks that were read. The oldest make room.
 const KEPT: usize = 4 << 20;
 /// Whoever writes more than this waits until some is written.
@@ -46,6 +48,8 @@ struct Run {
     count: u32,
     data: Buffer,
     used: u64,
+    /// Nobody has wanted any of it yet.
+    fresh: bool,
 }
 
 impl Run {
@@ -88,6 +92,8 @@ pub(crate) enum Order {
     Read { at: u64, count: u32, data: Buffer },
     Write { at: u64, count: u32, data: Buffer },
     Sync,
+    /// To park: see `Disk::park`.
+    Stop,
 }
 
 #[derive(Default)]
@@ -114,6 +120,9 @@ struct State {
     hurry: bool,
     /// Blocks of the last command for writing.
     writing: u32,
+    /// It is to park when it has nothing else to do, and it has.
+    park: bool,
+    parked: bool,
     dead: Option<Error>,
     /// Somebody was told to wait.
     waits: bool,
@@ -230,13 +239,25 @@ impl Disk {
             s.waits = true;
             return Ok(false);
         };
-        run.used = clock;
-        // Whoever has read a small piece to its end goes on, and from then on in large ones: one of them is always on its way.
-        if run.count > SMALL || at + 1 == run.end() {
-            let (end, count) = (run.end(), (run.count * 4).clamp(SMALL, self.large));
-            let is_known = s.reading.is_some_and(|(from, _)| from == end) || s.runs.iter().any(|r| r.get(end).is_some());
-            if !is_known && end < self.about.blocks && s.bad.is_none() {
-                s.ahead = Some((end, count));
+        (run.used, run.fresh) = (clock, false);
+        // Whoever has read a small piece to its end goes on, and from then on in large ones: one of them is always on its way, and one more is
+        // there already, so that the device needn't wait while somebody copies what came.
+        let is_large = run.count > SMALL;
+        if is_large && (at - run.at).is_multiple_of(64) || at + 1 == run.end() {
+            let (mut end, count) = (run.end(), (run.count * 4).clamp(SMALL, self.large));
+            for _ in 0..if is_large { AHEAD } else { 1 } {
+                if s.reading.is_some_and(|(from, _)| from == end) {
+                    break;
+                }
+                let Some(next) = s.runs.iter_mut().find(|r| r.get(end).is_some()) else {
+                    if end < self.about.blocks && s.bad.is_none() {
+                        s.ahead = Some((end, count));
+                    }
+                    break;
+                };
+                // It is needed soon.
+                next.used = clock;
+                end = next.end();
             }
         }
         Ok(true)
@@ -312,6 +333,16 @@ impl Disk {
         Ok(!s.hurry)
     }
 
+    /// Before the power may go: stores everything and tells the device to stop, true when it has. There are some that say at once that they
+    /// have stored their cache, and lose it when the power goes right after; stopping is what they take seriously. Whoever writes afterwards
+    /// has to ask again.
+    pub fn park(&self) -> bool {
+        let s = &mut *self.state.borrow_mut();
+        s.park = true;
+        s.hurry = s.waiting + s.cached > 0;
+        s.dead.is_some() || s.parked && !s.hurry
+    }
+
     pub fn why_dead(&self) -> Option<Error> {
         self.state.borrow().dead
     }
@@ -333,7 +364,7 @@ impl Disk {
             s.stats.us[what] += now - since;
             s.stats.each[what] += 1;
         }
-        s.busy = order.as_ref().map(|o| (match o { Order::Read { .. } => 0, Order::Write { .. } => 1, Order::Sync => 2 }, now));
+        s.busy = order.as_ref().map(|o| (match o { Order::Read { .. } => 0, Order::Write { .. } => 1, Order::Sync | Order::Stop => 2 }, now));
         order
     }
 
@@ -352,6 +383,8 @@ impl Disk {
             }
         } else if let Some(order) = s.write(now) {
             return Some(order);
+        } else if s.park && !s.parked && s.waiting + s.cached == 0 {
+            return Some(Order::Stop);
         }
         let (at, count) = s.ahead.take()?;
         let count = (count as u64).min(self.about.blocks - at).min(s.most as u64) as u32;
@@ -398,7 +431,11 @@ impl Disk {
                 i += 1;
             }
         }
-        s.runs.push(Run { at, count, data, used });
+        s.runs.push(Run { at, count, data, used, fresh: true });
+        // The device goes on at once while somebody reads: see `is_there`.
+        if count > SMALL && s.ahead.is_none() && end < self.about.blocks && s.runs.iter().filter(|r| r.fresh).count() < AHEAD && !s.runs.iter().any(|r| r.get(end).is_some()) {
+            s.ahead = Some((end, (count * 4).min(self.large)));
+        }
         while s.runs.iter().map(|r| r.data.len() * PAGE).sum::<usize>() > KEPT {
             let Some(oldest) = (0..s.runs.len()).min_by_key(|i| s.runs[*i].used) else { break };
             let old = s.runs.swap_remove(oldest);
@@ -419,6 +456,10 @@ impl Disk {
         } else {
             s.grow(self.large);
         }
+    }
+
+    pub(crate) fn has_stopped(&self) {
+        self.state.borrow_mut().parked = true;
     }
 
     /// The device was reset, or may have been: what of this round was in its cache may be lost.
@@ -481,6 +522,7 @@ impl State {
                 self.waiting -= count as usize;
                 self.cached += count as usize;
                 self.writing = count;
+                self.parked = false;
                 return Some(Order::Write { at, count, data });
             }
             if !round.cached.is_empty() {

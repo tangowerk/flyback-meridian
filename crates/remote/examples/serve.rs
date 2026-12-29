@@ -1,4 +1,6 @@
 //! The shell in a made-up world, for the real `ssh` of this PC: `cargo run -p luneo-beam-remote --example serve -- 2222 [LINE ...]`.
+//! `--fast` before the lines: without the pauses that show what happens between turns, for large files. `--crawl`: the same with a card that
+//! takes 32 KB in 20 ms, and says how much waits for it in here at most.
 //! The lines are typed at the device first, e.g. `ssh pair`; whoever asks is let in. Prints the transcript when it changes with `-v`.
 #[path = "../../shell/tests/common/mod.rs"]
 mod common;
@@ -76,6 +78,8 @@ struct Net<'a> {
     stream: &'a mut Option<TcpStream>,
     ended: &'a mut bool,
     buffer: &'a mut Vec<u8>,
+    fast: bool,
+    received: &'a mut usize,
 }
 
 impl Wire for Net<'_> {
@@ -97,8 +101,8 @@ impl Wire for Net<'_> {
     }
 
     fn receive(&mut self, take: &mut dyn FnMut(&[u8]) -> usize) {
-        let mut data = [0; 4096];
-        if self.buffer.len() < 16384 {
+        let mut data = [0; 16384];
+        if self.buffer.len() < 65536 {
             match self.stream.as_mut().unwrap().read(&mut data) {
                 Ok(0) => *self.ended = true,
                 Ok(n) => self.buffer.extend(&data[..n]),
@@ -106,8 +110,9 @@ impl Wire for Net<'_> {
             }
         }
         // In pieces, as they come from a network.
-        let n = self.buffer.len().min(1 + std::time::UNIX_EPOCH.elapsed().unwrap().subsec_nanos() as usize / 100 % 700);
+        let n = if self.fast { usize::MAX } else { 1 + std::time::UNIX_EPOCH.elapsed().unwrap().subsec_nanos() as usize / 100 % 700 }.min(self.buffer.len());
         let used = take(&self.buffer[..n]);
+        *self.received += used;
         self.buffer.drain(..used);
     }
 
@@ -127,6 +132,9 @@ impl Wire for Net<'_> {
 fn main() {
     let mut args = std::env::args().skip(1);
     let port: u16 = args.next().map_or(2222, |p| p.parse().expect("a port"));
+    let mut args = args.peekable();
+    let crawl = args.next_if_eq("--crawl").is_some();
+    let fast = args.next_if_eq("--fast").is_some() || crawl;
     let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
     listener.set_nonblocking(true).unwrap();
     let (mut world, mut shell, mut remote) = (Fake::new(), Shell::new(Layout::German, "/"), Remote::default());
@@ -135,22 +143,34 @@ fn main() {
     let clock = || begin.elapsed().as_micros() as u64;
     // Every look at it takes so long that a turn is over after one or two steps: things that happen between turns happen here.
     let slow = || {
-        let end = clock() + 300;
+        let end = clock() + if fast { 0 } else { 300 };
         while clock() < end {}
         clock()
     };
     let mut wires: [(Option<TcpStream>, bool, Vec<u8>); LINES] = Default::default();
     let mut lines = args.collect::<Vec<_>>().into_iter();
     let mut asked = false;
+    let (mut received, mut stored, mut waits, mut rest) = (0, 0, 0, 0);
     let mut desk = Desk::default();
     loop {
         let now = clock();
         shell.time(now);
         for (i, (stream, ended, buffer)) in wires.iter_mut().enumerate() {
-            remote.wire(i, &mut Net { listener: &listener, stream, ended, buffer }, world.door(), &slow);
+            remote.wire(i, &mut Net { listener: &listener, stream, ended, buffer, fast, received: &mut received }, world.door(), &slow);
         }
         remote.poll(&mut shell, &mut world, 80, now);
-        remote.files(&mut world);
+        if now >= rest {
+            let room = world.room;
+            remote.files(&mut world);
+            stored += room.saturating_sub(world.room);
+            if crawl && world.room < room {
+                rest = now + 20_000;
+            }
+            if crawl && received.saturating_sub(stored) > waits + 100_000 {
+                waits = received - stored;
+                eprintln!("{waits} bytes wait");
+            }
+        }
         remote.control(&mut world, &mut desk, &clock);
         desk.typed.drain(..).for_each(|(usage, down)| shell.key(usage, down));
         if world.values.get("brightness").is_some_and(|v| v.value == 13) {

@@ -14,12 +14,13 @@ and emulators, and nothing underneath. It is made for one person, one screen and
 - **Real modes**: 240p, 288p, 480i and 576i, with 256, 320, 384 or 720 pixels a line, and free timings for everything else (arcade boards). A signal that
   could harm a TV set is refused, and each one is measured before it gets to the pins.
 - **Sound** from the Pi's jack, in the display's clock.
-- **A menu on the TV set** for a wireless remote in the Pi: modes on trial, position, size, shape of the picture, test images and tones.
+- **A menu bar on the TV set**, for a mouse, a keyboard, a controller or a wireless remote in the Pi: modes on trial, position, size, shape of the picture, test images and tones.
 - **Effects** over HDMI, drawn by the Pi's graphics chip: tube, monitor, scanlines, soft, each with controls. For the emulators to come; today the
   menu shows them with a demo picture. The shaders are compiled on a PC (`tools/shaders`), the chip needs no driver but ours.
 - **Games on the SD card** in a list on the TV set, disks of one game together. A C64 (the core of [badline](https://github.com/tangowerk/badline)) and an Amiga 500 play them on the Pi
   itself, on a CRT at their own 50.12 and 49.92 Hz. No sound over HDMI yet.
 - **USB sticks**, several at once: each volume is a folder in `/usb`, for the shell, the games, the apps and `sftp`.
+- **Storage in the network**: a share of a NAS, of Samba or of Windows is a folder in `/net`, for reading and writing.
 - **Apps of its own**: a music player (XM, MOD, SID), a picture viewer that chooses the mode of the TV set for each picture, and Ringlet, a game made for the tube. Bare
   metal, too.
 - **A game that crashes takes only itself along.** Every game and app runs in a room of its own, guarded by the processor: it can't touch the system, a device or another game.
@@ -45,6 +46,7 @@ retro games. The emulators on the Pi itself are a C64 and an Amiga 500; more are
    with the Raspberry Pi Imager ("Use custom") or `dd`. This deletes everything on the card.
 2. The image starts with 480p over HDMI, on the port next to USB-C. **For SCART** open `config.txt` on the card and change the line
    `# start 480p60` to `# start 576i50` (PAL) or `# start 480i60` (NTSC). It is a comment for the Raspberry Pi and a setting for luneo-beam.
+   Two of them in one network need different names: a line `# name beam-2` makes it one (else it is `luneo-beam`).
    If it is to be nothing but a screen for a PC, add a line `# receive`: then pictures from the network are shown without anybody asking for them.
 3. Put the card in, connect the network, switch on. The start screen stays until a key is pressed; then the device tells how it is, with its address, and then there is a shell.
 4. In luneo, enter it in `~/.config/luneo/luneo.toml`; it appears as a monitor:
@@ -59,9 +61,10 @@ retro games. The emulators on the Pi itself are a C64 and an Amiga 500; more are
 ### The shell
 
 Ten seconds after power on, or at the first key, the device tells what it found in itself, and then there is a shell; any key gets there at once. `help` shows what it can do on one page, `help ls` tells more about `ls`, `help all` has a line for each command. [docs/shell.md](docs/shell.md) is a page for the first evening with it, with scripts to copy. What it answers stays alive: go up with Tab or the arrows of a remote
-or a controller, open a folder, start a game, move a slider. Things go through pipes as things: `ls /games/c64 | grep gal` still shows a game that can be started.
+or a controller, open a folder, start a game, move a slider. Things go through pipes as things: `ls /games/c64 | grep -i gal` still shows a game that can be started.
 
-Any USB mouse works in the shell and in the menu: left does what Enter does, right (without a mouse F2, or OK held for half a second) shows what else can be done with a game, a folder or a file, and middle puts its name into the line.
+At the top is a menu bar: click on it, or press F2. The same menus come over a game when they are called. Any USB mouse works: left does what Enter does, right (without a mouse OK held for half a second) opens the menu for the game, folder or file
+under it, and middle puts its name into the line.
 In the picture viewer the wheel goes to the next picture, in the music player through the list.
 
 Ctrl+Alt+Del restarts the device from anywhere, as on an old PC: a game keeps its state, a text that isn't saved is lost.
@@ -124,8 +127,8 @@ Copy them to the SD card in a PC, into `games/c64` (D64, PRG, CRT; folders in it
 menu shows the list, `run name` in the shell starts one without it. It holds up to 32768 files in 1024 folders and says so if something was left out.
 While a game runs, the arrows with the right control key, the keypad, a remote's arrows with OK and a controller are the joystick, and a keyboard is the C64's
 (Escape: RUN/STOP, page up: RESTORE). F11 or Back on a remote freeze the game and go to the shell, F11 goes on. The menu key, F12 or Guide on a
-controller stop it and open its page: save and load a state,
-joystick port, reset, end. For systems with a mouse any USB mouse will do, a remote's pointer, or a controller's right stick with the triggers as buttons (right trigger: left button).
+controller stop it and open its menu in the bar, as a mouse does that is pushed on at the upper edge: save and load a state,
+joystick port, disks, reset, end. For systems with a mouse any USB mouse will do, a remote's pointer, or a controller's right stick with the triggers as buttons (right trigger: left button).
 
 Every system has a signal of its own over SCART, with exactly its lines, pixels and pictures a second. It is chosen by itself and stands in the menu's list of
 modes under the system's name: *Geometry* moves and stretches it, in the game or without one, and leaves all other modes as they are.
@@ -145,7 +148,7 @@ long as nothing is on the hard disk, up to eight can be changed with `disk`. Und
 disk of its time, too, as long as less than about 4 MB were written since then; an older one can't be loaded any more, and what was written after a state is gone when you go back to it.
 
 A game goes on where you stopped, also after a power cut: its state is saved every minute, when the menu opens and when the game ends. *Reset* starts it from the
-beginning. There are eight more places for states of your own, and *Undo* in *Load state* takes back the last loading or reset. What a game writes to its disk
+beginning. There are eight more places for states of your own (in the menu, or with `save 1` and `load 1` in the shell), and *Undo* in *Load state* takes back the last loading or reset. What a game writes to its disk
 (high scores, for example) is part of the state; the disk image itself is never changed (a hard disk's is). All of it is in `SAVES` on the card: whoever wants to keep it copies that folder.
 The dates come from the router if it answers questions for the time (NTP); nobody else is asked.
 
@@ -160,30 +163,78 @@ partition and compared, and only then the new one counts, so nothing is lost if 
 everything stays as it was. `df` tells how much is free.
 
 You can also format a card yourself: **one FAT32 partition** and an MBR
-partition table (not exFAT, which cards over 32 GB come with, and not GPT), and all files of the image on it. The Raspberry Pi needs nothing else to start from it. Up to 2 TB of a card are used.
+partition table (not exFAT, which cards over 32 GB come with and the Raspberry Pi doesn't start from, and not GPT), and all files of the image on it. The Raspberry Pi needs nothing else to start from it. Up to 2 TB of a card are used.
 
 If `receive` says that the PC or this device needs an update, luneo and luneo-beam speak different versions of the
 [protocol](docs/protocol.md): bring the one it names up to date.
 
 ### USB sticks
 
-Whatever has a FAT16 or FAT32 file system can be plugged in: sticks, card readers, disks with a power supply of their own; without a partition table, with an MBR
+Whatever has a FAT16, FAT32 or exFAT file system can be plugged in: sticks, card readers, disks with a power supply of their own; without a partition table, with an MBR
 or a GPT one, up to eight volumes at once. Each is a folder with its name in `/usb`, as `/usb/HOLIDAY`; a second one of that name becomes `HOLIDAY 2`. `usb` lists what is
 plugged in, `df` how much room is left. Files are copied to it and from it like anywhere else. `mv` reads the copy again before it removes the original.
 
-**Before pulling one out: `eject`** (or `eject HOLIDAY`, if there are several). It says when everything is stored. Whoever pulls it out too early loses at most what was
+**Before pulling one out: `eject`** (or `eject HOLIDAY`, if there are several; in the menu: *USB disks*). It says when everything is stored. Whoever pulls it out too early loses at most what was
 written last: the files that were there before stay whole.
 
 - Games in `games/c64` and `games/amiga` on a stick are in the list, with its name below them; the apps show its folders `music` and `pictures`. A game whose stick is pulled out goes on as far as it
-  can. States, settings and keys are always on the SD card, never on a stick.
-- Not possible yet: exFAT, NTFS, ext4 and other file systems (they are named, and never touched), devices with blocks of 4096 bytes. Beam never formats anything.
+  can. States are on the SD card, not on the stick, unless the disk is Beam's home (below). The device's settings and keys are always on the card.
+- On exFAT files may be larger than 4 GB. If an exFAT disk was pulled out of something in the middle of a change, Beam looks through all of it before it writes there for the first time, which takes a while on a
+  full one; if two files share the same place, it is only read, and wants to be checked on a PC.
+- Not possible yet: NTFS, ext4 and other file systems (they are named, and never touched), devices with blocks of 4096 bytes. By itself Beam never formats anything.
 - A volume whose file system has errors, or that is write protected, can only be read.
 - All USB sockets of a Pi 4 together deliver 1.2 A. `usb` and the log tell when the devices may need more: then take a hub with a power supply.
 
+**`format` makes one new, and erases ALL of it.** Alone it lists what is plugged in, with numbers; `format 1` or `format HOLIDAY` begins, `format 1 exfat Holiday` says the file system and the name, too. It shows the
+maker, the size and what is on it, and asks twice: the second time the name of the disk has to be typed, so this needs a keyboard, also from the menu. The SD card isn't in the list, and what
+has a game or an app open is refused. There is one partition afterwards, on whole 4 MB, behind an **MBR**: PCs, TV sets, cameras and the Raspberry Pi's firmware all read that, while many TV sets can't read a GPT. An
+MBR reaches 2 TB; the rest of a larger disk stays unused. **FAT32** (what it takes if nothing is said) is read by everything but has no files over 4 GB, **exFAT** has them.
+
+### Beam's home on a USB disk
+
+`home /usb/NAME` copies the folders `games`, `roms`, `saves`, `music`, `pictures`, `home` and `programs` from the SD card to that disk, compares every file, and restarts Beam. From then on these folders are those of
+the disk: `/games` is the disk's, also in the list of games and over `sftp`. FAT32 and exFAT both do. On the card everything stays as it was, as `/card/games` and so on. The card still starts the
+Raspberry Pi, and keeps the kernel, `config.txt`, the settings of the device and the keys. No game can be played while it copies.
+
+**With its start Beam looks for that disk, for 8 seconds, and what it takes then it keeps until the next start:**
+
+- The disk is there: it is the home. It is known by a number that is on both, not by its name; another disk, also one that was somebody else's home, never takes its place.
+- The disk isn't there: this time it is the card, with the games and states that are on it, and Beam says so. What you save then stays on the card. If the disk comes later, it counts from the next start on.
+- It is pulled out in the middle: its folders are gone until it is back, and nothing can be saved, on the card neither. It loses at most what was written last. `eject NAME` first is better; games have to be closed for that.
+
+Nothing is ever merged: states of the card and those of the disk stay apart. `home` alone tells how it is. `home card` goes back to the card as it was; the disk keeps everything, and `home /usb/NAME` takes it again as it
+is, without a copy. To fetch something from the other one: `cp /card/games/c64/new.d64 /games/c64`.
+
+### Storage in the network
+
+`mount //nas/music` makes the share `music` of the computer `nas` the folder `/net/music`: NAS, Samba and Windows, with SMB 2.1 to 3.1.1. The first version of SMB isn't safe and isn't
+spoken. The server is a name or an address, `//nas:4450/music` has another port.
+
+- `mount //nas/music -u kim` asks for the password of `kim`; without `-u` it goes there as a guest. `mount //nas/music songs` calls the folder `/net/songs`.
+- `mount` alone lists what is there and how it stands, `umount music` stores what was written and ends it.
+- `ls`, `cp`, `mv`, `rm`, `find`, `df`, `run` and `sftp` work there as on a USB stick, and games in `games/c64` and `games/amiga` of a share are in the list, too.
+- A file that is copied there is called `NAME.new~` until all of it has arrived. If the connection is lost in the middle, the command says so, and nothing half done has the real name. The
+  next one who wants something there makes a new connection by itself.
+- `mount -k music` has it come back after each start, until `umount music`. The start doesn't wait for it.
+
+**How safe that is.** With a password everything is signed: nobody on the way can change it, and a server that doesn't know the password is refused. It is encrypted only if the server
+demands it (Samba: `server smb encrypt = required`); else whoever listens in the network can read the files, and try passwords against what they heard of the login: a long one is what helps. As a guest there are neither signatures nor
+encryption. With `mount -k` what opens the server lies in `/ssh/mounts` on the SD card: not the password itself, but a hash that does the same there. No command, app, `sftp` or `beam-mcp` gets to
+read it, but it isn't encrypted: **whoever takes the card out has it.** So give Beam a user of its own that may do nothing else on the server.
+
+Not there: Kerberos and Windows domains, AES-256, links between servers (DFS). States and settings of games are never kept there.
+
 ### Apps
 
-*Apps* in the menu starts them with a remote or a controller: for music and pictures it goes through the folders of the card, `music` and `pictures` first. In the shell `run`
+*Apps* in the menu bar starts them, also with a remote or a controller: for music and pictures it goes through the folders of the card, `music` and `pictures` first. In the shell `run`
 finds what is in these two and in `apps` from any folder, and Tab finishes the name.
+
+An app that wants to use the network asks once at the TV set, and the answer is kept; *Network for apps* there or `allow` in the shell changes it.
+The app never gets a connection of its own: Beam makes it, only to addresses outside of the home network, and only while the app is the one that is on.
+
+An app can also come as a file of its own: `scp ringlet.app ADDRESS:/apps/` brings a newer version, which counts from its next start on, instead of the one that is built in; its
+states and settings stay. `rm /apps/ringlet.app` goes back. A file that is damaged or made for another version of Beam says so and doesn't start, and whatever an app does, it
+only has its own memory. This needs a Pi with 2 GB or more; with 1 GB the ones that are built in run.
 
 They are open like games: Alt+Tab goes through all of them, and one that is left goes on where it was. There is one music player and one picture viewer: another song
 or picture takes the place of the one before, and begins at its beginning. The one that is on already just goes on.
@@ -196,6 +247,14 @@ or picture takes the place of the one before, and begins at its beginning. The o
   as they were set, for all songs.
 - **Pictures**: `run photo.jpg` (JPEG, PNG, GIF, BMP and the Amiga's IFF); the arrows go through the folder. Enter starts a slide show, up goes nearer, F changes how it fits, I tells the
   name and size. Each picture gets the mode that suits it: 240p for pixel art, all the lines there are for a photo.
+- **Clock and weather**: `run weather`. It asks for a place first; nobody in the network hears of you before. Left and right go through three pages: the clock with the weather now and the next
+  hours, the days to come, and the clock alone in large. OK opens the settings: place, Celsius or Fahrenheit, 24 or 12 hours. Without a network the last forecast stays and says from when it is.
+  Weather data by [Open-Meteo.com](https://open-meteo.com/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), drawn anew and rounded here; it gets the place, rounded to
+  about a kilometre, and your address in the internet, at most every 15 minutes, by plain HTTP.
+- **Web radio**: `run radio`. Stations that send MP3 by plain HTTP: *Search for stations* takes a line of any words, `jazz berlin`, `80s` or
+  `klassik schweiz`: each has to be in the name, in a genre, or say where the station is, and a country can be set for all searches. [radio-browser.info](https://www.radio-browser.info/)
+  gets these words and your address, in up to 8 short questions. Or write an address by hand, or `run list.m3u` (or `.pls`) from the card. *Keep this station* puts the one that plays into the list, which is `/saves/RADIO/RADIO.TXT`, an M3U.
+  OK switches a station on and off, left and right change the volume. The bar shows the seconds that wait against a line that stalls; if that isn't enough it says how many gaps there were.
 - **Ringlet**: `run ringlet`. Draw rings of light around the motes and darts, stay away from the thorns, never ring the violet squares. Eight directions and one button to dash; a remote's
   arrows and OK will do. Much in one ring is worth far more than one by one.
 
@@ -214,12 +273,26 @@ In the image that is the project's. For kernels of your own put your own there (
 Sending pictures needs no pairing and has no encryption: anybody in the network can send a picture while nobody else does, and read the log. Use it at home, not in
 a network with strangers.
 
-## The menu
+## The menu bar
 
-The menu key (F1 on a keyboard) opens it over the picture. *Games* is a list: up and down, left and right or page up and down for a whole page, a letter on a keyboard
+It is always there at the top of the shell, and over a game or the picture of a PC when somebody calls it: with the menu key (F12, in the shell also F1 and F2, Guide on a controller) or with a mouse
+that is pushed on at the upper edge. A game stands still as long.
+
+| Menu | |
+|---|---|
+| *Beam* | help, sound with test tones, USB disks, diagnostics, a lag test, the start mode, restart |
+| *File* | what can be done with the thing that has the focus, and with the folder |
+| *Edit* | the keys of the editor, or of the line |
+| *View* | 40 or 80 columns, mode, geometry, shape, effects, test images |
+| *Apps* | games, apps, a list of whom to call (`dial`), what else is open |
+| the program in front | go on, states, joystick port, reset, end, disks, its settings |
+
+Left and right go through the menus, up and down through one of them, OK or Enter chooses, Back or Escape closes, a letter goes to the next entry that begins with it. With a mouse: click twice, or hold the button and let it go on what you want.
+Digits open pages at once: after the menu key 0 is *Games*, 1 *Mode*, 2 *Geometry*, 3 *Shape*, 4 *Test images*, 5 *Sound*, 6 *Lag test*, 7 *Diagnostics*, 8 *System*, 9 *Effects*, and in the menu of a game the entry with that number.
+
+What ends in dots opens a page over the picture; Back leads to the menu again. *Games* is a list: up and down, left and right or page up and down for a whole page, a letter on a keyboard
 jumps to it, 0 reads the card again. A mode is on trial for 15 seconds: without OK the old one comes back. *Geometry* moves and
-stretches the picture, with an image that shows how many percent the TV set hides; *Shape* straightens its sides. Then there are test images, test
-tones, a lag test, diagnostics, the start mode and a restart, and last the list of `dial`: whom to call. In lists the digits jump, on the first page from 0. Volume and mute work any time. With the menu closed the digits 1 to 9 call scenes:
+stretches the picture, with an image that shows how many percent the TV set hides; *Shape* straightens its sides. In lists the digits jump. Volume and mute work any time. Over the picture of a PC, with nothing open, the digits 1 to 9 call scenes:
 what they do is up to the sender. Settings are kept on the card.
 
 ## Build
@@ -230,7 +303,9 @@ or later and dtc.
 ```sh
 cargo test                  # on the host
 scripts/build.sh            # target/kernel8.img
+scripts/apps.sh             # target/apps: apps that are files of their own
 scripts/qemu-test.py        # boots it in QEMU: network, pictures, modes, menu, updates (no video signal there)
+scripts/smb_test.py         # storage in the network, with a Samba of its own that only this computer can reach
 scripts/emu-qemu-test.py    # the emulators on the Pi's processor in QEMU: the same picture, sound and memory as the originals
 scripts/sdcard.sh           # target/luneo-beam.img; START=576i50 for SCART
 scripts/ota.sh run ADDRESS  # starts a new kernel on a running receiver until the next restart; install: for good
@@ -250,9 +325,11 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/grow` | gives the files the whole card, with the first start or when somebody wants it |
 | `crates/shell`, `crates/remote` | the shell, and the same one over SSH with `sftp` |
 | `crates/net` | connections of the shell to others: TCP, UDP, echoes, SSH |
+| `crates/smb` | storage in the network: a client for SMB, and a made-up server that does everything wrong |
 | `crates/usb`, `crates/update` | key reports, signed updates |
 | `crates/tool` | `beam-update` |
 | `crates/emu` | the emulators behind one interface; how to add one is in its `lib.rs` |
+| `crates/app`, `crates/apps` | an app as one file: what is in it and whether it can be loaded, and the programs themselves (`scripts/apps.sh`); a workspace of its own |
 | `crates/a500` | the Amiga 500: 68000, chips and drives on one bus, clock by clock |
 | `crates/tune`, `crates/pictures`, `crates/ringlet` | songs and pictures for the apps, and the game; the apps themselves are in `crates/emu` beside the emulators |
 | `crates/control`, `crates/mcp` | control from afar: the protocol, and `beam-mcp` for the PC |
