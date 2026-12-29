@@ -102,7 +102,11 @@ impl Pc {
         mem.fill(0);
         // Nothing the first time but a little less or more.
         mem.resize(Self::ram(config) + vga::SIZE + ROMS, 0);
+        let zone = self.cpu.give_zone();
         *self = Self::with(config, mem);
+        if let Some(zone) = zone {
+            self.cpu.translate_into(zone);
+        }
     }
 
     /// Up to the end of the picture of the VGA that runs, which is complete then. False: the disk is needed first ([`Pc::asked`]).

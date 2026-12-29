@@ -78,6 +78,10 @@ impl<B: Bus> Native<B> {
         self.at = Places { enter, out, gone, beside, planes, flags, flat: 0, jumps, exits: 0 };
     }
 
+    pub fn into_zone(self) -> Zone {
+        self.zone
+    }
+
     pub fn set_hot(&mut self, times: u16) {
         self.hot = times;
     }
@@ -120,6 +124,11 @@ impl<B: Bus> Cpu<B> {
     /// From now on blocks that run often are translated, into this memory. The results are the same.
     pub fn translate_into(&mut self, zone: Zone) {
         self.blocks.use_native(zone);
+    }
+
+    /// Interprets from now on, and gives that memory back.
+    pub fn give_zone(&mut self) -> Option<Zone> {
+        self.blocks.leave_native()
     }
 
     /// Only what has run so often. For measuring.

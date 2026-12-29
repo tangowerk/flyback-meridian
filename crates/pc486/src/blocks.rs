@@ -221,6 +221,13 @@ impl<B: Bus> Blocks<B> {
         self.clear();
     }
 
+    pub fn leave_native(&mut self) -> Option<Zone> {
+        let native = self.native.take()?;
+        // Their first instructions still lead there.
+        self.clear();
+        Some(native.into_zone())
+    }
+
     pub fn set_hot(&mut self, times: u16) {
         if let Some(native) = &mut self.native {
             native.set_hot(times);

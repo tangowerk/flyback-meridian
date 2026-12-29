@@ -7,4 +7,4 @@ target=aarch64-unknown-linux-musl
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUNNER="qemu-aarch64 -cpu cortex-a72"
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C target-cpu=cortex-a72"
-exec cargo test --target "$target" -p luneo-beam-jit -p luneo-beam-pc486 --test asm --test native --test own "$@"
+exec cargo test --target "$target" -p luneo-beam-jit -p luneo-beam-pc486 -p luneo-beam-emu-check --test asm --test native --test own --test pc "$@"

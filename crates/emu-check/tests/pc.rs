@@ -123,3 +123,27 @@ fn what_is_no_disk_is_told() {
     assert!(matches!(e.progress(), Progress::Failed(why) if why.contains("too small")), "{:?}", e.progress());
     assert_eq!(start().load_state(b"nonsense"), Err(Error::State));
 }
+
+/// With memory for code of its own the machine does the same, picture for picture, also after it was switched off and with a state.
+#[cfg(all(target_arch = "aarch64", target_os = "linux"))]
+#[test]
+fn translated_code_does_the_same() {
+    use luneo_beam_emu::Zone;
+    let (mut one, mut other) = (start(), start());
+    let (mut card, mut its) = (Card::new(0), Card::new(0));
+    // As much as the kernel gives, 4 MB.
+    other.translate_into(Zone::of_linux(1 << 20));
+    for i in 0..600 {
+        run(&mut one, &mut card, i..i + 1);
+        run(&mut other, &mut its, i..i + 1);
+        if i % 50 == 0 {
+            assert!(one.save_state() == other.save_state(), "picture {i}");
+        }
+        if i == 300 {
+            // Both, as they stand still then until they have read their disks again. All that was translated is gone.
+            let state = one.save_state();
+            [&mut one, &mut other].map(|e| e.load_state(&state).unwrap());
+        }
+    }
+    assert!(is_at_the_end(&one) && is_at_the_end(&other));
+}

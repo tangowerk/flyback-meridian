@@ -17,7 +17,7 @@ use luneo_beam_proto::Mode;
 use crate::hard::{self, Image};
 use crate::input::Keys;
 use crate::state::{self, Reader};
-use crate::{Error, Game, Input, Inside, Machine, Progress, System, Told, Video, Wish};
+use crate::{Error, Game, Input, Inside, Machine, Progress, System, Told, Video, Wish, Zone};
 
 const STATE: &[u8; 4] = b"LBP1";
 /// Pictures until it runs, whatever it does.
@@ -308,6 +308,10 @@ impl Machine for Pc {
 
     fn inside(&mut self) -> &mut dyn Inside {
         self
+    }
+
+    fn translate_into(&mut self, zone: Zone) {
+        self.core.cpu.translate_into(zone);
     }
 
     fn screen(&self) -> Option<&'static str> {

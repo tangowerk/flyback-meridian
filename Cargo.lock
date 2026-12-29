@@ -518,6 +518,7 @@ dependencies = [
  "luneo-beam-a500",
  "luneo-beam-home",
  "luneo-beam-pc",
+ "luneo-beam-pc486",
  "luneo-beam-pictures",
  "luneo-beam-proto",
  "luneo-beam-ringlet",

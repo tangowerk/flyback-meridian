@@ -78,6 +78,7 @@ pub use luneo_beam_systems::{DRIVE_SOUND, DRIVE_SOUND_STANDARD, DRIVE_SOUNDS, DR
 pub use crew::{Alone, Crew, Job};
 pub use input::{Input, Keys, Mouse, Pad};
 pub use inside::Inside;
+pub use luneo_beam_pc486::Zone;
 pub use luneo_beam_systems::{Choice, Rom, System};
 pub use rom::{Roms, Search};
 pub use wish::{Calling, JOURNAL, MOST, PIECE, Told, Wish};
@@ -155,6 +156,11 @@ pub trait Machine: Send {
     fn set_sound_rate(&mut self, rate: u32);
 
     fn progress(&self) -> &Progress;
+
+    /// Memory that code may run from, for a machine that makes some of its program: it is quicker then, and does the same.
+    fn translate_into(&mut self, zone: Zone) {
+        let _ = zone;
+    }
 
     /// For the probe: damages what the kernel is answered.
     #[cfg(feature = "probe")]
