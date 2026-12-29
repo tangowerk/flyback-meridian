@@ -1051,7 +1051,7 @@ def is_whole_state(data):
     """What crates/saves/src/file.rs asks of one."""
     if data[:8] not in (b"LBSAVE1\n", b"LBSAVE2\n"):
         return False
-    size, small = int.from_bytes(data[28:32], "little"), 0
+    size = int.from_bytes(data[28:32], "little")
     state, most = data[len(data) - (size + 511) // 512 * 512:][:size], (1 << 64) - 1
     total = size
     for i in range(0, size, 8):
@@ -1061,19 +1061,28 @@ def is_whole_state(data):
     return size > 0 and total == int.from_bytes(data[40:48], "little")
 
 
+CUT_CARD = ROOT / "target/test-cut-card.img"
+
+
 def test_saved_cut():
     """The power goes while a state is written over an older one: one of them is whole, whenever that is."""
-    fill_states(STATES_CARD)
-    drive = f"if=sd,format=raw,file={STATES_CARD}"
+    fill_states(CUT_CARD)
+    drive = f"if=sd,format=raw,file={CUT_CARD}"
 
-    def saves(again, wait_for, _qmp, wait, port):
+    def saves(again, wait_for, qmp_path, wait, port):
         assert wait("address 10.0.2.15/24"), "no address from DHCP"
         press = functools.partial(keys.press, "127.0.0.1", port=port)
         press("m0")
         assert wait("2 games and 4 ROMs read in"), "list not read"
         press("P", "o")
-        assert wait("goes on" if again else "game in 384x272"), "no game"
-        press("@1", *["=4f"] * 5, "@0.5", "m2", "@0.5", "o")
+        assert wait("goes on" if again else "game in 384x272", timeout=30), "no game"
+        press("@1", *["=4f"] * 5, "@0.5", "m2")
+        # The menu's opening makes a state, too.
+        quiet(asker(wait, port)[0])
+        if wait_for is not None:
+            # So slow that the power goes in the middle of it.
+            command(qmp_path, "block_set_io_throttle", device="sd0", bps=0, bps_rd=0, bps_wr=0, iops=0, iops_rd=0, iops_wr=60)
+        press("1")
         if wait_for is None:
             assert wait(".S1: ") and wait("KB written"), "not saved"
             quiet(asker(wait, port)[0])
@@ -1081,24 +1090,26 @@ def test_saved_cut():
             time.sleep(wait_for)
 
     def state():
-        names = subprocess.run(["mdir", "-b", "-/", "-i", f"{STATES_CARD}@@1M", "::/saves"], stdout=subprocess.PIPE, check=True, text=True).stdout.split("\n")
+        names = subprocess.run(["mdir", "-b", "-/", "-i", f"{CUT_CARD}@@1M", "::/saves"], stdout=subprocess.PIPE, check=True, text=True).stdout.split("\n")
         name = next(n for n in names if n.lower().endswith(".s1"))
-        return subprocess.run(["mtype", "-i", f"{STATES_CARD}@@1M", name], stdout=subprocess.PIPE, check=True).stdout, any(n.lower().endswith(".s1.new") for n in names)
+        return subprocess.run(["mtype", "-i", f"{CUT_CARD}@@1M", name], stdout=subprocess.PIPE, check=True).stdout, any(n.lower().endswith(".s1.new") for n in names)
 
     log = run("saved", "keys", "ready", functools.partial(saves, False, None), ("-drive", drive))
     assert "not written" not in log
     old, seen = state()[0], set()
     assert is_whole_state(old) and not is_whole_state(old[:-600] + bytes(600))
-    # So slow that the power goes in the middle of it.
     for i in range(8):
-        run("saved, power cut", "keys", "ready", functools.partial(saves, True, 0.1 + i * 0.25), ("-drive", drive + ",throttling.iops-write=60"))
+        run("saved, power cut", "keys", "ready", functools.partial(saves, True, 0.2 + i * 0.15), ("-drive", drive))
         now, half = state()
         assert is_whole_state(now), f"cut {i}: neither the old nor the new one"
         seen.add("new" if now != old else "half" if half else "old")
         old = now
-        check_card(STATES_CARD, cut=True, behind=True)
     print("saved_cut:", sorted(seen))
     assert "half" in seen, "never cut in the middle"
+    # A cut may leave two names for the same contents. The next one that is written brings that in order.
+    log = run("saved after the cuts", "keys", "ready", functools.partial(saves, True, None), ("-drive", drive))
+    assert "not written" not in log and is_whole_state(state()[0]) and not state()[1]
+    check_card(CUT_CARD, cut=True, behind=True)
 
 
 GROW_CARD = ROOT / "target/test-grow-card.img"
