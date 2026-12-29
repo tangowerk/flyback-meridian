@@ -21,6 +21,14 @@ const BYTE: u64 = 56;
 const MS: u64 = crate::paula::CLOCK / 1000;
 /// Until a transfer that was done at once says that it is over: some programs get ready for it only then.
 const SOON: u64 = 4 * 227;
+/// Slots until a transfer is done at once, more than a line has. DSKLEN is written twice, and often the first time already starts one, because it
+/// still has its highest bit from the transfer before: a disk has no word ready in between, and there would be two transfers.
+const SLOTS: u8 = 5;
+const TRIED: u8 = 1;
+/// Bytes of a sector and what is before it.
+const SECTOR: usize = 1088;
+/// Bits: some 20 lines, more than an interrupt takes that is still busy with the index before.
+const BEFORE_INDEX: usize = 640;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum State {
@@ -38,7 +46,7 @@ pub struct Controller {
     pub at: u64,
     pub pt: u32,
     pub sync: u16,
-    length: u16,
+    pub(crate) length: u16,
     state: State,
     shift: u16,
     bits: u8,
@@ -55,13 +63,16 @@ pub struct Controller {
     used: bool,
     /// What is read or written is there at once instead of after some turns of the disk.
     pub fast: bool,
-    /// In vain, for this transfer.
-    tried: bool,
+    /// How far that is for this transfer: [`TRIED`], in vain perhaps, or the slots until then and one more. 0 in states of old: now.
+    /// Afterwards the lines that its end was held back.
+    wait: u8,
+    /// The last one of a whole track that was done at once: where to, how much, which track.
+    last: (u32, u16, usize),
 }
 
 impl Default for Controller {
     fn default() -> Self {
-        Self { at: NEVER, pt: 0, sync: 0, length: 0, state: State::Off, shift: 0, bits: 0, fifo: [0; 6], held: 0, byte: 0, frame: 0, synced: 0, lines: 0xFF, used: false, fast: false, tried: false }
+        Self { at: NEVER, pt: 0, sync: 0, length: 0, state: State::Off, shift: 0, bits: 0, fifo: [0; 6], held: 0, byte: 0, frame: 0, synced: 0, lines: 0xFF, used: false, fast: false, wait: 0, last: (0, 0, 0) }
     }
 }
 
@@ -488,8 +499,12 @@ impl Board {
         if d.state == State::Off || d.length & 0x3FFF == 0 {
             return;
         }
-        if d.fast && !d.tried {
-            self.disk_at_once();
+        if d.fast && d.wait != TRIED {
+            if d.wait > TRIED + 1 {
+                self.disk.wait -= 1;
+            } else {
+                self.disk_at_once();
+            }
         } else if self.disk_word() {
             self.request(1);
         }
@@ -528,15 +543,27 @@ impl Board {
     /// The whole transfer, if there is a disk and the word it waits for.
     #[cold]
     fn disk_at_once(&mut self) {
-        self.disk.tried = true;
+        self.disk.wait = TRIED;
         let Some(n) = self.drives.iter().position(|d| d.turns() && d.disk.is_some()) else { return };
         let mut index = false;
         let mut over = false;
         // Two turns to find the word, then all there is.
         self.drives[n].follow();
         let loose = self.drives[n].is_loose();
-        let mut left = 2 * self.drives[n].length.div_ceil(8) + 2 * (self.disk.length & 0x3FFF) as usize;
-        while self.disk.state != State::Off && left > 0 {
+        // Whoever wants the same track again at the same place didn't believe that it was there so soon: some loaders count the time. Now it takes as
+        // long as it does.
+        if 32 * (self.disk.length & 0x3FFF) as usize >= self.drives[n].length {
+            let this = (self.disk.pt, self.disk.length, 2 * self.drives[n].cylinder + self.drives[n].side);
+            if core::mem::replace(&mut self.disk.last, this) == this {
+                return;
+            }
+        }
+        let most = 2 * self.drives[n].length.div_ceil(8) + 2 * (self.disk.length & 0x3FFF) as usize;
+        let mut left = most;
+        // Whoever hears the index may end the transfer there, and see by its length how long the track is: from shortly before it on, all goes as
+        // fast as the disk turns.
+        let until = if self.cias[1].hears_flag() { self.drives[n].length.saturating_sub(BEFORE_INDEX) } else { usize::MAX };
+        while self.disk.state != State::Off && left > 0 && self.drives[n].offset < until {
             left -= 1;
             if self.disk.state == State::Writes {
                 while self.disk.length & 0x3FFF != 0 && self.disk.held + 2 <= self.disk.fifo.len() {
@@ -560,7 +587,19 @@ impl Board {
         if over {
             self.irq_at[1] = self.now + SOON;
             self.soon(self.irq_at[1]);
+            // The disk is ahead of its time and waits there: whoever reads sector by sector finds the next one, as if all had taken as long as it
+            // does. Otherwise it would always be the one after that, and some never.
+            self.disk.at = self.now + (most - left).min(SECTOR) as u64 * BYTE;
         }
+    }
+
+    /// Some interrupts of the picture end by taking back all that was requested meanwhile, and the program waits for its disk forever. A disk seldom
+    /// hits that moment; one that is always there at once does so again and again. Not for long: a program without interrupts never takes them back.
+    #[cold]
+    pub(crate) fn disk_waits_for_the_picture(&mut self) -> bool {
+        let waits = self.disk.fast && self.disk.wait < 100 && self.intena & 0x4000 != 0 && self.intena & self.intreq & 0x70 != 0;
+        self.disk.wait += waits as u8;
+        waits
     }
 
     /// DSKLEN: it has to be written twice.
@@ -575,7 +614,7 @@ impl Board {
                 self.request(1);
             } else {
                 let writes = value & 0x4000 != 0;
-                (d.held, d.used, d.tried) = (0, true, false);
+                (d.held, d.used, d.wait) = (0, true, SLOTS);
                 d.state = if writes { State::Writes } else if waits { State::Waits } else { State::Reads };
             }
         }
@@ -593,13 +632,15 @@ impl Board {
 kept_kinds!(State { Off Waits Reads Writes });
 impl Keep for Controller {
     fn keep(&mut self, k: &mut Keeper) {
-        let Self { at, pt, sync, length, state, shift, bits, fifo, held, byte, synced, lines, used, fast, tried, frame } = self;
+        let Self { at, pt, sync, length, state, shift, bits, fifo, held, byte, synced, lines, used, fast, wait, last, frame } = self;
         at.keep(k); pt.keep(k); sync.keep(k); length.keep(k); state.keep(k); shift.keep(k); bits.keep(k); fifo.keep(k); held.keep(k); byte.keep(k); synced.keep(k); lines.keep(k);
         if k.version == 0 {
-            (*used, *fast, *tried) = (true, false, false);
+            (*used, *fast, *wait) = (true, false, 0);
         } else {
-            used.keep(k); fast.keep(k); tried.keep(k);
+            used.keep(k); fast.keep(k); wait.keep(k);
         }
+        // Not worth a new kind of state: at worst a track is read once more.
+        *last = (0, 0, 0);
         if k.version >= RINGS {
             frame.keep(k);
         } else {

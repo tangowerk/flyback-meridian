@@ -343,6 +343,10 @@ impl Board {
         }
         for i in 0..15 {
             if self.irq_at[i] <= now {
+                if i == 1 && self.disk_waits_for_the_picture() {
+                    self.irq_at[i] = now + 227;
+                    continue;
+                }
                 self.irq_at[i] = NEVER;
                 self.request(i);
             }
@@ -1064,5 +1068,127 @@ mod tests {
         assert_eq!(board.read_cia(0, 0) & 0xC0, 0x80);
         board.fire = [false, true];
         assert_eq!(board.read_cia(0, 0) & 0xC0, 0x40);
+    }
+
+    /// Some loaders read until the index interrupt and see by the length how long the track is.
+    #[test]
+    fn a_transfer_at_once_stops_before_an_index_that_is_heard() {
+        for heard in [false, true] {
+            let mut amiga = Amiga::new(Config::default(), &[0; 0x40000]);
+            let board = &mut amiga.board;
+            board.drives[0].insert(Some(std::vec![1; crate::DISK_SIZE].into()));
+            board.disk.fast = true;
+            for (reg, value) in [(3, 0xFF), (1, 0x7F), (1, 0x77), (13, if heard { 0x90 } else { 0x10 })] {
+                board.write_cia(1, reg, value);
+            }
+            (0..200_000).for_each(|_| board.tick());
+            for (reg, value) in [(0x096, 0x8210), (0x020, 0), (0x022, 0x1000), (0x024, 0xA000), (0x024, 0xA000)] {
+                board.set(reg, value);
+            }
+            (0..1000).for_each(|_| board.tick());
+            let left = board.disk.length & 0x3FFF;
+            if !heard {
+                assert_eq!(left, 0);
+                continue;
+            }
+            // Not over the index, and from there on as fast as the disk turns: a word in some 112 cycles.
+            assert!(left > 0x2000 - 6334, "{left:x}");
+            (0..11_200).for_each(|_| board.tick());
+            let more = left - (board.disk.length & 0x3FFF);
+            assert!((90..110).contains(&more), "{more}");
+        }
+    }
+
+    fn with_a_fast_disk() -> Amiga {
+        let mut amiga = Amiga::new(Config::default(), &[0; 0x40000]);
+        let board = &mut amiga.board;
+        board.drives[0].insert(Some(std::vec![1; crate::DISK_SIZE].into()));
+        board.disk.fast = true;
+        for (reg, value) in [(3, 0xFF), (1, 0x7F), (1, 0x77)] {
+            board.write_cia(1, reg, value);
+        }
+        for (reg, value) in [(0x096, 0x8210), (0x07E, 0x4489), (0x09E, 0x8400), (0x024, 0x8000)] {
+            board.set(reg, value);
+        }
+        amiga
+    }
+
+    /// DSKLEN still has its highest bit from the transfer before: the first write starts one, the second one starts it anew, and nothing is
+    /// ready in between.
+    #[test]
+    fn a_transfer_at_once_is_done_once() {
+        let mut amiga = with_a_fast_disk();
+        let board = &mut amiga.board;
+        for _ in 0..300 {
+            for (reg, value) in [(0x020, 0), (0x022, 0x1000), (0x024, 0x821E)] {
+                board.set(reg, value);
+            }
+            (0..6).for_each(|_| board.tick());
+            board.set(0x024, 0x821E);
+            (0..2000).for_each(|_| board.tick());
+            assert_eq!((board.disk.pt, board.disk.length & 0x3FFF), (0x1000 + 2 * 0x21E, 0));
+            board.tick();
+        }
+    }
+
+    /// A loader that reads one sector after the other and works on each for a while.
+    #[test]
+    fn no_sector_is_missed_after_a_transfer_at_once() {
+        for work in [1500, 5000, 20_000, 50_000] {
+            let mut amiga = with_a_fast_disk();
+            let board = &mut amiga.board;
+            let sectors: std::vec::Vec<u32> = (0..23).map(|_| {
+                for (reg, value) in [(0x020, 0), (0x022, 0x1000), (0x024, 0x821E), (0x024, 0x821E)] {
+                    board.set(reg, value);
+                }
+                (0..work).for_each(|_| board.tick());
+                // Behind the second mark, or behind the first one.
+                let at = 0x1000 / 2 + (board.memory[0x1000 / 2] == 0x4489) as usize;
+                let odd = (board.memory[at] as u32) << 16 | board.memory[at + 1] as u32;
+                let even = (board.memory[at + 2] as u32) << 16 | board.memory[at + 3] as u32;
+                ((odd & 0x5555_5555) << 1 | even & 0x5555_5555) >> 8 & 0xFF
+            }).collect();
+            assert!(sectors.windows(2).all(|w| w[1] == (w[0] + 1) % 11), "{work}: {sectors:?}");
+        }
+    }
+
+    /// Some loaders count how long a track takes, and read it again if it was there too soon.
+    #[test]
+    fn a_track_read_again_takes_its_time() {
+        let mut amiga = with_a_fast_disk();
+        let board = &mut amiga.board;
+        let mut left = |pt| {
+            for (reg, value) in [(0x020, 0), (0x022, pt), (0x024, 0x99CE), (0x024, 0x99CE)] {
+                board.set(reg, value);
+            }
+            (0..100_000).for_each(|_| board.tick());
+            let left = board.disk.length & 0x3FFF;
+            (0..800_000).for_each(|_| board.tick());
+            assert_eq!(board.disk.length & 0x3FFF, 0);
+            left
+        };
+        assert_eq!(left(0x1000), 0);
+        assert!(left(0x1000) > 0x1500 && left(0x1000) > 0x1500);
+        assert_eq!(left(0x5000), 0);
+    }
+
+    /// Until the interrupt of the picture is over, but not forever.
+    #[test]
+    fn the_end_of_a_transfer_at_once_waits_for_the_picture() {
+        for (taken, least, most) in [(true, 5000, 5300), (false, 20_000, 30_000)] {
+            let mut amiga = with_a_fast_disk();
+            let board = &mut amiga.board;
+            for (reg, value) in [(0x09A, 0xC010), (0x09C, 0x8010), (0x09C, 0x0002), (0x022, 0x1000), (0x024, 0x821E), (0x024, 0x821E)] {
+                board.set(reg, value);
+            }
+            let ends = (0..60_000).find(|i| {
+                if *i == 5000 && taken {
+                    board.set(0x09C, 0x0010);
+                }
+                board.tick();
+                board.intreq & 2 != 0
+            });
+            assert!(ends.is_some_and(|n| (least..most).contains(&n)), "{ends:?}");
+        }
     }
 }
