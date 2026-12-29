@@ -751,16 +751,13 @@ fn a_large_file_is_read_everywhere() {
 #[test]
 fn a_place_is_lost_in_time() {
     use luneo_beam_files::LOST;
+    type End = fn(&mut Files<Card>) -> luneo_beam_files::Answer<(), std::io::Error>;
     for kinds in [KINDS[0], KINDS[1], KINDS[4]] {
         let image = Image::new("place", kinds);
         let (card, f, place) = (&image.card, &mut image.files(), Rc::new(Cell::new(0)));
         f.watch(place.clone());
         let (data, len) = (Random(5).data(300_000), 300_000);
-        let mut ends: Vec<fn(&mut Files<Card>) -> luneo_beam_files::Answer<(), std::io::Error>> = vec![];
-        ends.push(|f| f.remove("/big"));
-        ends.push(|f| f.write("/big", 0, b"new"));
-        ends.push(|f| f.write("/big", 5000, b"shorter"));
-        ends.push(|f| f.replace("/other", "/big"));
+        let ends: [End; 4] = [|f| f.remove("/big"), |f| f.write("/big", 0, b"new"), |f| f.write("/big", 5000, b"shorter"), |f| f.replace("/other", "/big")];
         for (i, end) in ends.into_iter().enumerate() {
             for path in ["/before", "/big", "/other", "/after"] {
                 wait(card, || f.write(path, 0, &data)).unwrap();
