@@ -127,6 +127,9 @@ type `disk 2` in the shell. What was written to each of them is kept.
 Some systems can be set for each game alone: *Settings* on the game's page, or `option` in the shell (`option floppy fast`, `option chips ecs`). It holds from the next `reset` on
 and is kept beside the game's states. For the music player and the pictures it is one setting for all files, and what is changed within them is kept as well. An Amiga with `option drives 2` has two drives: `disk 2 2` puts the second disk into the second one, `disk none 2` takes it out.
 
+The disk drives of the C64 and the Amiga can be heard: motor, steps of the head, the rattle at the first track. `option drive-sound off`, `soft` (as long as nothing is said), `normal` or `loud`, for each game alone and at once, without a reset.
+The sound is calculated, no recording. What is loaded faster than it was, as a C64's first program is, stays silent.
+
 A hard disk for the Amiga is an image of a single partition (HDF). `mkdisk work.hdf 20M` makes an empty one; put it into a folder with the disks (ADF) to start from: the first of them is in the drive as
 long as nothing is on the hard disk, up to eight can be changed with `disk`. Under Workbench 1.3 `format drive dh0: name Work` in the CLI makes it ready. Unlike a disk the image itself is written. A state brings back the hard
 disk of its time, too, as long as less than about 4 MB were written since then; an older one can't be loaded any more, and what was written after a state is gone when you go back to it.
