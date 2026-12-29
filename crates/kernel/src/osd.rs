@@ -15,7 +15,7 @@ use luneo_beam_games::Name;
 use luneo_beam_home::Zone;
 use luneo_beam_menu::{Action, Button, Facts, Menu, Running, Settings, Sign, Text, View};
 use luneo_beam_proto::{Desk, KeptNames, Mode, Remote, dither};
-use luneo_beam_usb::{Key, Look, Pad, Players, Typed};
+use luneo_beam_usb::{Events, Key, Look, Pad, Players, Typed, Way};
 
 /// How long a restart by the keyboard waits for the game.
 const RESET_US: u64 = 1_500_000;
@@ -30,21 +30,17 @@ const REFRESH_US: u64 = 200_000;
 /// Longer in the SD card's way than the sound can wait: only in silence.
 const QUIET_US: u64 = 1_000_000;
 
-/// Enough for all that two controllers and a keyboard can change in one turn of the main loop.
-const WAITING: usize = 32;
-
-/// How far a mouse went since somebody looked.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Mouse {
-    pub x: i32,
-    pub y: i32,
-    /// Up is positive.
-    pub wheel: i32,
+/// What is pressed for the menu and the shell.
+#[derive(Clone, Copy, Debug)]
+pub enum Did {
+    Button(Button, bool),
+    /// The next one in `Keys::typed`, for the shell: here is only its place in the order.
+    Key,
 }
 
 /// Keys and controllers on their way from USB to the menu, and to a game.
 pub struct Keys {
-    waiting: Cell<[Option<(Button, bool)>; WAITING]>,
+    events: RefCell<Events<Did>>,
     players: Cell<Players>,
     typed: Cell<Typed>,
     device: Cell<Option<(u16, u16)>>,
@@ -56,15 +52,19 @@ pub struct Keys {
     shell: Cell<bool>,
     /// And the shell gives them to a computer it called.
     called: Cell<bool>,
-    mouse: Cell<Mouse>,
-    /// Its buttons as bits: held now, and pressed since the last look.
-    clicks: Cell<(u8, u8)>,
+    /// The mouse alone, for a game: its buttons by their number.
+    clicks: RefCell<Events<(u8, bool)>>,
+    /// And its wheel, for an app.
+    wheel: Cell<i32>,
     /// Those from afar, and whether a person goes first (far.rs).
     pub hand: Hand,
     /// Ctrl+Alt+Del was pressed.
     reset: Cell<bool>,
     #[cfg(feature = "test-keys")]
     points: Cell<bool>,
+    /// Buttons of its mouse.
+    #[cfg(feature = "test-keys")]
+    pressed: Cell<u8>,
     #[cfg(feature = "test-keys")]
     asked: Cell<Option<alloc::string::String>>,
 }
@@ -72,9 +72,11 @@ pub struct Keys {
 impl Keys {
     pub const fn new() -> Self {
         Self {
-            waiting: Cell::new([None; WAITING]), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None), name: RefCell::new(String::new()), game: Cell::new(false), shell: Cell::new(false), called: Cell::new(false), mouse: Cell::new(Mouse { x: 0, y: 0, wheel: 0 }), clicks: Cell::new((0, 0)), hand: Hand::NONE, reset: Cell::new(false),
+            events: RefCell::new(Events::NONE), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None), name: RefCell::new(String::new()), game: Cell::new(false), shell: Cell::new(false), called: Cell::new(false), clicks: RefCell::new(Events::NONE), wheel: Cell::new(0), hand: Hand::NONE, reset: Cell::new(false),
             #[cfg(feature = "test-keys")]
             points: Cell::new(false),
+            #[cfg(feature = "test-keys")]
+            pressed: Cell::new(0),
             #[cfg(feature = "test-keys")]
             asked: Cell::new(None),
         }
@@ -83,7 +85,7 @@ impl Keys {
     pub fn push(&self, key: Key, down: bool) {
         self.person_presses(down);
         if let Key::Button(n @ 0..8) = key {
-            change(&self.clicks, |(held, clicked)| if down { (*held, *clicked) = (*held | 1 << n, *clicked | 1 << n) } else { *held &= !(1 << n) });
+            self.clicks.borrow_mut().push((n, down), !down);
         }
         // A remote's OK is the fire button next to its arrows, which are a keyboard's.
         const RIGHT_CONTROL: u8 = 0xE4;
@@ -98,6 +100,9 @@ impl Keys {
         }
         if let Some(usage) = typed {
             change(&self.typed, |typed| typed.push(usage, down));
+            if self.shell.get() {
+                self.events.borrow_mut().push(Did::Key, !down);
+            }
             if down && change(&self.typed, |typed| typed.is_reset()) {
                 self.reset.set(true);
             }
@@ -115,21 +120,15 @@ impl Keys {
     }
 
     pub fn press(&self, button: Button, down: bool) {
-        let mut waiting = self.waiting.get();
-        if let Some(place) = waiting.iter_mut().find(|k| k.is_none()) {
-            *place = Some((button, down));
-        }
-        self.waiting.set(waiting);
+        self.events.borrow_mut().push(Did::Button(button, down), !down);
     }
 
     pub fn move_mouse(&self, x: i16, y: i16, wheel: i16) {
         self.person_moves(x, y, wheel);
-        change(&self.mouse, |m| *m = Mouse { x: m.x.saturating_add(x.into()), y: m.y.saturating_add(y.into()), wheel: m.wheel.saturating_add(wheel.into()) });
-    }
-
-    /// Of the mouse only the wheel.
-    fn wheel(&self) -> i32 {
-        change(&self.mouse, |m| core::mem::take(&mut m.wheel))
+        let way = Way { x: x.into(), y: y.into(), wheel: wheel.into() };
+        self.events.borrow_mut().go(way);
+        self.clicks.borrow_mut().go(way);
+        self.wheel.set(self.wheel.get().saturating_add(way.wheel));
     }
 
     /// A key for the app in front, pressed and let go.
@@ -137,13 +136,9 @@ impl Keys {
         change(&self.typed, |typed| [true, false].into_iter().for_each(|down| typed.push(usage, down)));
     }
 
-    pub fn mouse(&self) -> Mouse {
-        self.mouse.take()
-    }
-
-    /// The mouse's buttons as bits, left, right, middle: those held now, and those pressed since the last call.
-    pub fn clicks(&self) -> (u8, u8) {
-        change(&self.clicks, |(held, clicked)| (*held, core::mem::take(clicked)))
+    /// What the mouse did since the last call, for a game: its buttons are 0 left, 1 right, 2 middle.
+    pub fn clicks(&self) -> (Vec<(Way, (u8, bool))>, Way) {
+        self.clicks.borrow_mut().take()
     }
 
     pub fn give_to_shell(&self, shell: bool, called: bool) {
@@ -151,8 +146,13 @@ impl Keys {
         self.called.set(called);
     }
 
-    fn take(&self) -> [Option<(Button, bool)>; WAITING] {
-        self.waiting.replace([None; WAITING])
+    fn take(&self) -> (Vec<(Way, Did)>, Way) {
+        self.events.borrow_mut().take()
+    }
+
+    /// Like `typed`, for the place of one key among the events.
+    pub fn typed_one(&self, tell: impl FnMut(u8, bool)) {
+        change(&self.typed, |typed| typed.take_one(tell));
     }
 
     /// Calls `tell` for every key of the keyboards that went down (true) or up since the last call, by its usage in the HID tables.
@@ -275,7 +275,7 @@ pub struct Osd {
     /// Notches of the wheel that an app hasn't got yet, and when it gets the next one.
     notches: (i32, u64),
     /// What a remote or a controller has for the shell.
-    for_shell: Vec<(Button, bool)>,
+    for_shell: Events<Did>,
     /// The shell has to show whom one can call.
     dial: bool,
     /// The pages were given up: a new mode, or the signal began anew.
@@ -291,7 +291,7 @@ impl Osd {
         display.set_places(settings);
         let tv = scart::present() || !display.has_hardware();
         Self {
-            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: false, leaving: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Vec::new(), dial: false, replaced: false, beam: Beam::default(),
+            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: false, leaving: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, dial: false, replaced: false, beam: Beam::default(),
             #[cfg(feature = "test-keys")]
             test: Default::default(),
             #[cfg(feature = "test-keys")]
@@ -330,8 +330,8 @@ impl Osd {
         core::mem::take(&mut self.replaced)
     }
 
-    pub fn take_buttons(&mut self) -> Vec<(Button, bool)> {
-        core::mem::take(&mut self.for_shell)
+    pub fn take_events(&mut self) -> (Vec<(Way, Did)>, Way) {
+        self.for_shell.take()
     }
 
     pub fn take_intro(&mut self) -> bool {
@@ -401,8 +401,10 @@ impl Osd {
         }
         self.act_later(audio, shelf);
         self.browse(shelf);
-        // Otherwise it is the game's, or the shell's.
-        let mouse = if self.menu.is_open() { keys.mouse() } else { Mouse::default() };
+        if !keys.game.get() {
+            // The click that starts a game isn't meant for it.
+            keys.clicks();
+        }
         self.wheel(keys, now);
         self.play(keys, sender, display, picture, audio, shelf);
         let (title, swapped) = (Name::new(self.play.title().unwrap_or("")), self.play.swapped());
@@ -433,18 +435,21 @@ impl Osd {
             game,
         };
         let was_open = self.menu.is_open();
-        let size = (facts.mode.width(), facts.mode.height());
-        if (mouse.x, mouse.y) != (0, 0) {
-            self.menu.point((mouse.x, mouse.y), size, now);
-            self.refresh = 0;
-        }
-        if mouse.wheel != 0 {
-            let action = self.menu.wheel(mouse.wheel, size, now, &facts);
-            self.refresh = 0;
-            self.act(action, display, picture, audio, shelf);
-            facts.mode = display.mode();
-        }
-        for (button, down) in keys.take().into_iter().flatten() {
+        let (events, rest) = keys.take();
+        for (way, did) in events.into_iter().map(|(way, did)| (way, Some(did))).chain([(rest, None)]) {
+            let action = self.mouse(way, keys, now, &facts);
+            if action.is_some() {
+                self.act(action, display, picture, audio, shelf);
+                facts.mode = display.mode();
+            }
+            let (button, down) = match did {
+                Some(Did::Button(button, down)) => (button, down),
+                Some(Did::Key) => {
+                    self.for_shell.push(Did::Key, false);
+                    continue;
+                }
+                None => continue,
+            };
             if button == Button::Receive {
                 if down && !self.menu.is_open() {
                     self.beam.receive(!self.beam.receiving);
@@ -477,7 +482,7 @@ impl Osd {
             }
             use Button::*;
             if keys.shell.get() && !self.menu.is_open() && matches!(button, Up | Down | Left | Right | Ok | Click | Back | PageUp | PageDown | Context | Middle) {
-                self.for_shell.push((button, down));
+                self.for_shell.push(Did::Button(button, down), !down);
                 continue;
             }
             let action = match button {
@@ -647,11 +652,31 @@ impl Osd {
         self.menu.tell(format_args!("State {n} can't be loaded"), time::micros());
     }
 
+    /// The mouse went this way: over the menu, or it is the shell's.
+    fn mouse(&mut self, way: Way, keys: &Keys, now: u64, facts: &Facts) -> Option<Action> {
+        if way == Way::NONE {
+            return None;
+        }
+        if !self.menu.is_open() {
+            if keys.shell.get() {
+                self.for_shell.go(way);
+            }
+            return None;
+        }
+        self.refresh = 0;
+        let size = (facts.mode.width(), facts.mode.height());
+        if (way.x, way.y) != (0, 0) {
+            self.menu.point((way.x, way.y), size, now);
+        }
+        if way.wheel != 0 { self.menu.wheel(way.wheel, size, now, facts) } else { None }
+    }
+
     /// A machine's mouse has no wheel: for our own apps with a list it is keys.
     fn wheel(&mut self, keys: &Keys, now: u64) {
         /// Pressed and let go, an app has to see both in its pictures.
         const PACE_US: u64 = 50_000;
         const MOST: i32 = 8;
+        let turned = keys.wheel.take();
         let (up, down) = match self.play.system_shown() {
             luneo_beam_games::System::Viewer => (0x4B, 0x4E),
             luneo_beam_games::System::Player => (0x52, 0x51),
@@ -661,7 +686,7 @@ impl Osd {
             return self.notches = (0, 0);
         }
         let (steps, next) = &mut self.notches;
-        *steps = (*steps + keys.wheel()).clamp(-MOST, MOST);
+        *steps = steps.saturating_add(turned).clamp(-MOST, MOST);
         if *steps != 0 && now >= *next {
             keys.tap(if *steps > 0 { up } else { down });
             (*steps, *next) = (*steps - steps.signum(), now + PACE_US);
@@ -799,11 +824,13 @@ pub fn test_key(keys: &Keys, data: &[u8]) -> bool {
         held.iter().for_each(|&k| keys.push(Key::Keyboard(k), false));
         return true;
     }
-    // A mouse: how far, its buttons, and perhaps its wheel
-    if let Some(&[x, y, buttons, ref wheel @ ..]) = data.strip_prefix(b"LB-KEY~") {
-        keys.move_mouse((x as i8).into(), (y as i8).into(), wheel.first().map_or(0, |w| (*w as i8).into()));
-        let held = keys.clicks.get().0;
-        (0..3).filter(|n| (held ^ buttons) >> n & 1 != 0).for_each(|n| keys.push(Key::Button(n), buttons >> n & 1 != 0));
+    // Reports of a mouse, all of them in one turn: how far, its buttons, its wheel
+    if let Some(reports) = data.strip_prefix(b"LB-KEY~") {
+        for &[x, y, buttons, wheel] in reports.as_chunks().0 {
+            keys.move_mouse((x as i8).into(), (y as i8).into(), (wheel as i8).into());
+            let held = keys.pressed.replace(buttons);
+            (0..3).filter(|n| (held ^ buttons) >> n & 1 != 0).for_each(|n| keys.push(Key::Button(n), buttons >> n & 1 != 0));
+        }
         return true;
     }
     // A question for the world.

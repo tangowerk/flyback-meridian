@@ -12,7 +12,7 @@ impl Pace {
         if width < 2 * height {
             return y;
         }
-        let all = self.rest + y;
+        let all = self.rest.saturating_add(y);
         self.rest = all % 2;
         all / 2
     }

@@ -17,7 +17,7 @@ use luneo_beam_home::{Answer, Fault};
 use luneo_beam_menu::{Saved, States, made_for};
 use luneo_beam_proto::{Mode, SAMPLE_RATE, Sample, dither};
 use luneo_beam_saves::{BLOCK, Head, OWN, Slot, head, pack, thumb, unpack};
-use luneo_beam_usb::Buttons;
+use luneo_beam_usb::{Buttons, Clicks};
 
 /// Drawn per turn of the main loop: with the graphics chip's help or not, sound and network never wait for a whole picture.
 const LINES: usize = 32;
@@ -2870,10 +2870,9 @@ struct Hands {
     tapped: emu::Keys,
     pads: [emu::Pad; 2],
     sticks: [Buttons; 2],
-    /// Since the last picture, in 1/256 of a step, and its buttons as bits: those held, and those that went down.
+    /// Since the last picture, in 1/256 of a step, and what is still to come.
     mouse: (i32, i32),
-    held: u8,
-    clicked: u8,
+    clicks: Clicks,
     /// The right sticks, tilted now, and the triggers under them: 1 left, 2 right.
     tilt: [luneo_beam_usb::Stick; 2],
     pulled: u8,
@@ -2909,9 +2908,9 @@ impl Hands {
             // What is held for the menu isn't meant for the game.
             keys.forget_typed();
             (self.keys, self.tapped, self.pads) = Default::default();
-            (self.mouse, self.held, self.clicked, self.tilt, self.pulled) = Default::default();
+            (self.mouse, self.clicks, self.tilt, self.pulled) = Default::default();
             (0..2).for_each(|i| _ = keys.pad(i));
-            (_, _) = (keys.mouse(), keys.clicks());
+            keys.clicks();
             return;
         }
         keys.typed(|usage, down| {
@@ -2920,11 +2919,8 @@ impl Hands {
                 self.tapped.set(usage, true);
             }
         });
-        let (moved, (held, clicked)) = (keys.mouse(), keys.clicks());
-        self.mouse = (self.mouse.0.saturating_add(moved.x << 8), self.mouse.1.saturating_add(moved.y << 8));
-        // One that was pressed in the menu doesn't count until it is let go.
-        self.held = (self.held | clicked) & held;
-        self.clicked |= clicked;
+        // A button that was pressed in the menu doesn't count until it is let go.
+        self.clicks.push(keys.clicks());
         self.pulled = 0;
         for i in 0..2 {
             let Some(look) = keys.pad(i) else {
@@ -2944,9 +2940,11 @@ impl Hands {
     /// For the next picture.
     fn input(&mut self) -> Input {
         // Slow near the middle, to hit something, and fast at the end.
+        let (way, clicked) = self.clicks.next();
+        self.mouse = (self.mouse.0.saturating_add(way.x.saturating_mul(256)), self.mouse.1.saturating_add(way.y.saturating_mul(256)));
         let speed = |v: i16| (v as i64 * v.unsigned_abs() as i64 * STICK >> 30) as i32;
         for stick in self.tilt {
-            self.mouse = (self.mouse.0 + speed(stick.x), self.mouse.1 + speed(stick.y));
+            self.mouse = (self.mouse.0.saturating_add(speed(stick.x)), self.mouse.1.saturating_add(speed(stick.y)));
         }
         // What isn't a whole step yet stays for the next picture.
         let whole = |v: &mut i32| {
@@ -2954,7 +2952,7 @@ impl Hands {
             *v -= steps * 256;
             steps as i16
         };
-        let buttons = self.held | core::mem::take(&mut self.clicked) | self.pulled;
+        let buttons = clicked | self.pulled;
         let mouse = emu::Mouse { x: whole(&mut self.mouse.0), y: whole(&mut self.mouse.1), left: buttons & 1 != 0, right: buttons & 2 != 0, middle: buttons & 4 != 0 };
         let mut input = Input { pads: core::mem::take(&mut self.pads), keys: self.keys, mouse };
         (0..=u8::MAX).filter(|&u| self.tapped.has(u)).for_each(|u| input.keys.set(u, true));

@@ -161,3 +161,13 @@ opt-level = "s"
 
 [profile.release.package.luneo-beam-storage]
 opt-level = "s"
+
+# Seldom runs: what is in the transcript (not how it is drawn), tables of states, updates.
+[profile.release.package.luneo-beam-home]
+opt-level = "s"
+
+[profile.release.package.luneo-beam-saves]
+opt-level = "s"
+
+[profile.release.package.luneo-beam-update]
+opt-level = "s"

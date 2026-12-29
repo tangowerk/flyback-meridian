@@ -3016,8 +3016,9 @@ def typed(text):
 
 
 def click_at(press, x, y, button=1):
-    """From the upper left corner, in steps as a mouse sends them."""
-    press(*["~-120,-120"] * 7, *[f"~{min(100, max(0, x - i))},{min(100, max(0, y - i))}" for i in range(0, max(x, y), 100)], f"~0,0,{button}", "~0,0", "@0.5")
+    """From the upper left corner, in steps as a mouse sends them, and then on, all in one turn."""
+    way = [f"{min(100, max(0, x - i))},{min(100, max(0, y - i))}" for i in range(0, max(x, y), 100)]
+    press("~" + ";".join(["-120,-120"] * 7 + way + [f"0,0,{button}", "0,0", "90,70"]), "@0.5")
 
 
 def with_the_mouse(press, look, frozen, plays):
@@ -3108,9 +3109,9 @@ def shell(again, qmp_path, wait, port):
     look("leave")
     press(*typed("d"))
     time.sleep(0.5)
-    # The mouse, from the middle of the screen to the right with its button held; a letter takes the place of what is marked.
+    # The mouse, from the middle of the screen to the right with its button held, and down without it, all in one turn; a letter takes the place of what is marked.
     line("edit /home/maus.txt", 1)
-    press("~2,0", "~0,0,1", *["~8,0,1"] * 8, "~0,0", "~0,60", "=32", CTRL_S)
+    press("~2,0;0,0,1;" + "8,0,1;" * 8 + "0,0;0,60", "=32", CTRL_S)
     time.sleep(1.5)
     look("marked")
     press(ESCAPE)

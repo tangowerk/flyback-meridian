@@ -428,7 +428,7 @@ impl Menu {
         let (width, height) = (size.0 as i32, size.1 as i32);
         let y = self.pace.down(y, size);
         let (px, py) = self.pointer.map_or((width / 2, height / 2), |p| p.0);
-        self.pointer = Some((((px + x).clamp(0, width - 1), (py + y).clamp(0, height - 1)), now));
+        self.pointer = Some(((px.saturating_add(x).clamp(0, width - 1), py.saturating_add(y).clamp(0, height - 1)), now));
         self.last_key = now;
     }
 
