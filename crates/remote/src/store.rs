@@ -41,6 +41,8 @@ pub struct Store {
     asks: VecDeque<Ask>,
     /// When it was begun.
     from: Option<u64>,
+    /// To make a key without being asked, once: whoever can't store it would try for ever.
+    tried: bool,
     pub host: Option<SignKey>,
     pub login: Option<[u8; 32]>,
     pub log: Vec<String>,
@@ -76,7 +78,8 @@ impl Store {
                 self.asks = [Ask::Folder, Ask::WriteList(SHARES, shares::write(&door.shares)), Ask::Replace(SHARES)].into();
             } else if core::mem::take(&mut door.passes_changed) {
                 self.asks = [Ask::Folder, Ask::WriteList(APPS, write_passes(&door.passes)), Ask::Replace(APPS)].into();
-            } else if door.pairing && self.host.is_none() {
+            } else if self.host.is_none() && (door.pairing || !door.off && !door.known.is_empty() && !core::mem::replace(&mut self.tried, true)) {
+                // Also if somebody put `authorized_keys` on the card: a device without a screen can be reached that way.
                 match generate() {
                     Some(seed) => self.asks = [Ask::Folder, Ask::WriteSecret(HOST, seed)].into(),
                     None => {
