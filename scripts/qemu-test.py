@@ -2349,7 +2349,8 @@ def harddisk(folder, step, qmp_path, wait, port):
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.sendto(b"LB-ASK start|/games/amiga/Heard.scp", ("127.0.0.1", port))
         time.sleep(0.05)
-        end, n = time.monotonic() + 60, 0
+        # 4 s on a quick computer. The folder grows with every file, so a slow one needs longer and longer for each.
+        end, n = time.monotonic() + 180, 0
         while not wait("game in ", begun + 1, timeout=0.01):
             assert "can't be read" not in wait.log() and time.monotonic() < end, "a disk isn't loaded beside others"
             ask(f"write|/small{n}.txt|0|x", 'Ok("done")')
