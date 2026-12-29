@@ -42,6 +42,8 @@ mod restart;
 mod rng;
 mod roms;
 mod scart;
+#[cfg(feature = "test-keys")]
+mod scene;
 mod sd;
 mod ssh;
 mod status;

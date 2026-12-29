@@ -589,6 +589,7 @@ dependencies = [
  "luneo-beam-record",
  "luneo-beam-remote",
  "luneo-beam-saves",
+ "luneo-beam-scene",
  "luneo-beam-shell",
  "luneo-beam-smb",
  "luneo-beam-storage",
@@ -656,6 +657,13 @@ name = "luneo-beam-saves"
 version = "0.1.0"
 dependencies = [
  "lz4_flex",
+]
+
+[[package]]
+name = "luneo-beam-scene"
+version = "0.1.0"
+dependencies = [
+ "libm",
 ]
 
 [[package]]

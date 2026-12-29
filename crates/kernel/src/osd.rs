@@ -591,7 +591,9 @@ impl Osd {
         #[cfg(feature = "test-keys")]
         {
             let mut test = core::mem::take(&mut self.test);
-            test.poll(keys.asked.take(), &mut self.world(crate::card::User::Test, shelf, audio));
+            let asked = keys.asked.take();
+            let drawn = asked.as_deref().is_some_and(|line| crate::scene::ask(line, &mut self.gpu, display));
+            test.poll(asked.filter(|_| !drawn), &mut self.world(crate::card::User::Test, shelf, audio));
             self.test = test;
         }
         #[cfg(feature = "test-keys")]

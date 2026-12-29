@@ -1,4 +1,4 @@
-//! The graphics chip (V3D 4.2) for effects: runs the jobs of `luneo-beam-gpu`, one at a time, without interrupts.
+//! The graphics chip (V3D 4.2): runs the jobs of `luneo-beam-gpu` for effects and those of `luneo-beam-scene`, one at a time, without interrupts.
 //!
 //! Its MMU stays off, so it sees RAM where the CPU does. Nothing here waits for a picture: `poll` says when it is there.
 //! Registers: Linux `drivers/gpu/drm/v3d/v3d_regs.h`; power as in its `bcm2835-power.c`.
@@ -8,8 +8,8 @@ use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, Ordering};
 use luneo_beam_gpu::{Effect, Job, Look, Patch, tiles};
 
-/// The jobs' memory, free RAM on every Pi 4.
-const GPU_MEMORY: core::ops::Range<usize> = 0x2000_0000..0x2100_0000;
+/// The jobs' memory, free RAM on every Pi 4. Whoever has the `Gpu` may use it while it isn't busy.
+pub const GPU_MEMORY: core::ops::Range<usize> = 0x2000_0000..0x2100_0000;
 
 const HUB: usize = 0xFEC0_0000;
 const HUB_MMU_CONTROL: usize = HUB + 0x1200;
@@ -30,6 +30,8 @@ const INTERRUPT_STATUS: usize = CORE + 0x50;
 const INTERRUPT_CLEAR: usize = CORE + 0x58;
 const RENDERED: u32 = 1;
 const BINNED: u32 = 2;
+/// The lists of the tiles need more memory: binning waits until it gets some.
+const WANTS_MORE: u32 = 4;
 /// Of the threads for binning and rendering.
 const THREAD_STATUS: [usize; 2] = [CORE + 0x100, CORE + 0x104];
 const THREAD_RUNS: u32 = 1 << 5;
@@ -41,6 +43,7 @@ const BIN_LAST: usize = CORE + 0x168;
 const RENDER_LAST: usize = CORE + 0x16C;
 const TILE_LISTS: usize = CORE + 0x170;
 const TILE_LISTS_SIZE: usize = CORE + 0x174;
+const MORE_TILE_LISTS: usize = CORE + 0x308;
 const MORE_TILE_LISTS_SIZE: usize = CORE + 0x30C;
 const ERROR: usize = CORE + 0xF20;
 
@@ -93,6 +96,21 @@ enum Step {
     Rendering,
 }
 
+/// What the chip needs to know for a picture.
+#[derive(Clone, Copy, Debug)]
+pub struct Work {
+    /// First and behind the last command.
+    pub bin: [u32; 2],
+    pub render: [u32; 2],
+    /// Address and size of the memory for the lists of tiles, and of what they can have if that isn't enough.
+    pub lists: [u32; 2],
+    pub more: [u32; 2],
+    /// Address of the tiles' state.
+    pub state: u32,
+    /// Address and length of the picture.
+    pub target: (usize, usize),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Progress {
     Busy,
@@ -109,21 +127,39 @@ pub struct Gpu {
     loaded: Option<(Effect, (usize, usize), Job)>,
     step: Step,
     started: u64,
-    /// Address and length of the picture being drawn.
-    target: (usize, usize),
-    /// Of the last picture.
+    work: Option<Work>,
+    /// Memory for lists that hasn't been given away yet.
+    more: [u32; 2],
+    /// Of the last picture: all of it, and only the binning.
     took: u64,
+    binned: u64,
 }
+
+/// So much at a time for lists that ask for more.
+const PIECE: u32 = 256 << 10;
 
 impl Gpu {
     pub fn new() -> Self {
-        Self { works: None, loaded: None, step: Step::Idle, started: 0, target: (0, 0), took: 0 }
+        Self { works: None, loaded: None, step: Step::Idle, started: 0, work: None, more: [0; 2], took: 0, binned: 0 }
     }
 
     /// Microseconds the last picture took.
     #[cfg(feature = "test-keys")]
     pub fn took(&self) -> u64 {
         self.took
+    }
+
+    /// Of these, how many the binning took, and how many bytes the lists of tiles had to ask for.
+    #[cfg(feature = "test-keys")]
+    pub fn binned(&self) -> (u64, u32) {
+        (self.binned, self.work.map_or(0, |w| w.more[1] - self.more[1]))
+    }
+
+    /// Whether the chip is there; switches it on. The effect that was in its memory has to be loaded again: somebody else wants it.
+    #[cfg(feature = "test-keys")]
+    pub fn take(&mut self) -> bool {
+        self.loaded = None;
+        self.step == Step::Idle && *self.works.get_or_insert_with(power)
     }
 
     /// Begins to draw a picture of `picture` pixels to a page for a screen of `screen` pixels; `line` gives its lines. False: not with
@@ -141,42 +177,54 @@ impl Gpu {
         upload(&job, picture, line);
         let (address, pitch) = page;
         job.target(address, pitch).into_iter().chain(job.controls(look.values(picture, screen))).for_each(patch);
-        self.target = (address, pitch * screen.1);
-        // Nothing may go from the cache over the new picture.
-        mmu::clean_invalidate(address, pitch * screen.1);
+        let ([first, last, render, end], [lists, size, state]) = (job.commands(), job.tiles());
+        self.begin(Work { bin: [first, last], render: [render, end], lists: [lists, size], more: [0; 2], state, target: (address, pitch * screen.1) });
+        true
+    }
 
-        let ([first, last, ..], [lists, size, state]) = (job.commands(), job.tiles());
+    /// Lets the chip draw. All it reads has left the CPU's cache already. Only when it isn't busy.
+    pub fn begin(&mut self, work: Work) {
+        assert!(self.step == Step::Idle && self.works == Some(true));
+        // Nothing may go from the cache over the new picture.
+        mmu::clean_invalidate(work.target.0, work.target.1);
         write(INTERRUPT_CLEAR, !0);
         write(MORE_TILE_LISTS_SIZE, 0);
         forget_caches();
-        write(TILE_LISTS, lists);
-        write(TILE_LISTS_SIZE, size);
-        write(TILE_STATE, state | TILE_STATE_ON);
-        write(BIN_FIRST, first);
-        write(BIN_LAST, last);
-        (self.step, self.started) = (Step::Binning, time::micros());
-        true
+        write(TILE_LISTS, work.lists[0]);
+        write(TILE_LISTS_SIZE, work.lists[1]);
+        write(TILE_STATE, work.state | TILE_STATE_ON);
+        write(BIN_FIRST, work.bin[0]);
+        write(BIN_LAST, work.bin[1]);
+        (self.step, self.started, self.more, self.work) = (Step::Binning, time::micros(), work.more, Some(work));
     }
 
     /// Call often until it isn't busy any more.
     pub fn poll(&mut self) -> Progress {
         let status = if self.step == Step::Idle { 0 } else { read(INTERRUPT_STATUS) };
-        match (self.step, &self.loaded) {
-            (Step::Binning, Some((.., job))) if status & BINNED != 0 => {
-                let [.., first, last] = job.commands();
+        match (self.step, &self.work) {
+            (Step::Binning, Some(work)) if status & BINNED != 0 => {
                 forget_caches();
-                write(RENDER_FIRST, first);
-                write(RENDER_LAST, last);
-                self.step = Step::Rendering;
+                write(RENDER_FIRST, work.render[0]);
+                write(RENDER_LAST, work.render[1]);
+                (self.step, self.binned) = (Step::Rendering, time::micros() - self.started);
             }
-            (Step::Rendering, _) if status & RENDERED != 0 => {
+            // Said once each time, as in `v3d_irq.c`. With nothing left it waits until our patience ends.
+            (Step::Binning, _) if status & WANTS_MORE != 0 && self.more[1] > 0 => {
+                let size = self.more[1].min(PIECE);
+                write(INTERRUPT_CLEAR, WANTS_MORE);
+                write(MORE_TILE_LISTS, self.more[0]);
+                write(MORE_TILE_LISTS_SIZE, size);
+                self.more = [self.more[0] + size, self.more[1] - size];
+            }
+            (Step::Rendering, Some(work)) if status & RENDERED != 0 => {
                 self.step = Step::Idle;
                 self.took = time::micros() - self.started;
+                let target = work.target;
                 if !clean_caches() {
                     return self.fail();
                 }
                 // What the CPU read ahead meanwhile is old.
-                mmu::clean_invalidate(self.target.0, self.target.1);
+                mmu::clean_invalidate(target.0, target.1);
             }
             (Step::Idle, _) => {}
             _ if time::micros() > self.started + PATIENCE_US => return self.fail(),
@@ -256,7 +304,7 @@ fn clean_caches() -> bool {
 }
 
 /// Of the chip's memory, while it doesn't run.
-fn memory(address: usize, len: usize) -> &'static mut [u8] {
+pub fn memory(address: usize, len: usize) -> &'static mut [u8] {
     assert!(address >= GPU_MEMORY.start && address + len <= GPU_MEMORY.end);
     // SAFETY: nothing else uses this memory, and the callers let go of it before the next call.
     unsafe { core::slice::from_raw_parts_mut(address as *mut u8, len) }
