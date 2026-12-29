@@ -324,7 +324,8 @@ impl<D: Device> Core<D> {
 
     /// Checks whether something may be changed.
     fn may_change(&self, folder: Folder, name: &str, item: Option<&Item>) -> Result<(), D::Error> {
-        let vital = folder.root && (name::is_vital(name) || item.is_some_and(|i| name::is_vital(&i.name)));
+        let vital = |name: &str| name::is_vital(name) && !self.mine.borrow().as_ref().is_some_and(|m| name::same(m, name));
+        let vital = folder.root && (vital(name) || item.is_some_and(|i| vital(&i.name)));
         if vital || item.is_some_and(|i| i.kind & LOCKED != 0) { Err(Fault::ReadOnly.into()) } else { Ok(()) }
     }
 

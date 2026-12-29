@@ -22,6 +22,8 @@ const TRIAL: &str = "TRYBOOT.TXT";
 const SETTINGS: [&str; 2] = ["BEAM-A.CFG", "BEAM-B.CFG"];
 /// The public key that updates have to be signed with. The owner of the card may put another one there.
 const KEY: &str = "UPDATE.PUB";
+/// A new kernel until all of it is on the card.
+const NEW_KERNEL: &str = "KERNEL.NEW";
 /// A kernel is larger than this.
 const LEAST_KERNEL: u32 = 64 << 10;
 
@@ -116,27 +118,52 @@ fn verify(root: &Directory, name: &str, mut want: &[u8]) -> Result<(), Error> {
 
 fn replace(root: &Directory, name: &str, data: &[u8]) -> Result<(), Error> {
     let file = root.open_file_in_dir(name, Mode::ReadWriteCreateOrTruncate)?;
-    // A kernel takes longer than the watchdog waits, a piece never does.
-    for piece in data.chunks(32 << 10) {
-        file.write(piece)?;
-        restart::watchdog();
-    }
+    file.write(data)?;
     file.close()?;
     verify(root, name, data)?;
     restart::watchdog();
     Ok(())
 }
 
+/// Writes a kernel into the unused place. It gets its name when the card has given all of it back.
+fn write_kernel(name: &str, data: &[u8]) -> Result<(), Error> {
+    // As the firmware finds it in any case: in capitals there is no long name.
+    let name = name.to_ascii_uppercase();
+    let mut faults = 0;
+    loop {
+        // Each one starts the card, which forgets what was read and ends what others write.
+        return match luneo_beam_files::exchange(|| Card::new().map(Medium::Card).map_err(Trouble::Card), restart::watchdog, (date::now(), date::zone()), NEW_KERNEL, &name, data) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(Error::Verify),
+            Err(luneo_beam_files::Error::Fault(why)) => Err(Error::Fault(why)),
+            Err(luneo_beam_files::Error::Card(why)) => {
+                println!("card: {why}");
+                faults += 1;
+                if faults < TRIES {
+                    continue;
+                }
+                match why {
+                    Trouble::Card(why) => Err(Error::Card(why)),
+                    Trouble::Stick(_) => Err(Error::Verify),
+                }
+            }
+        };
+    }
+}
+
 /// Writes the kernel into the unused place and a tryboot.txt that starts it.
 pub fn install(update: &Update) -> Result<(), Error> {
-    with_card(|root| {
+    let (other, start, trial, len) = with_card(|root| {
         let current = Config::read(root, CONFIG)?;
         let other = 1 - config::kernel(current.text()).ok_or(Error::Config)?;
         let from = if update.config.is_empty() { current.text() } else { update.config };
         let start = update.start.and_then(|i| proto::Mode::PRESETS.get(i as usize)).map(|(name, _)| *name);
         let mut trial = [0; MAX_CONFIG];
         let len = config::make(from, other, update.build, start, &mut trial).ok_or(Error::Config)?;
-        replace(root, config::KERNELS[other], update.kernel)?;
+        Ok((other, start, trial, len))
+    })?;
+    write_kernel(config::KERNELS[other], update.kernel)?;
+    with_card(|root| {
         replace(root, TRIAL, &trial[..len])?;
         // The newer word counts, and the one in our own file would win.
         match read_settings(root) {

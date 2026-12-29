@@ -158,6 +158,8 @@ pub(crate) struct Core<D> {
     /// As on the card: local.
     pub time: Cell<u64>,
     pub zone: Cell<luneo_beam_home::Zone>,
+    /// The one of the files that the Pi starts from which may be changed: only `exchange` does that.
+    pub mine: RefCell<Option<alloc::string::String>>,
     /// The block that counts is written.
     pub committed: Cell<bool>,
     /// Something of the tables or a folder is written, and not yet all that belongs to it.
@@ -173,7 +175,7 @@ pub(crate) async fn pause() {
 impl<D: Device> Core<D> {
     pub fn new(device: D) -> Self {
         Self {
-            device, shape: Cell::new(None), bounds: Cell::new((0, 0)), is_ex: Cell::new(None), ex: Default::default(), tables: RefCell::default(), next: Cell::new(2), counted: Cell::new((0, 0)), counted_now: Cell::new(0), noted: Cell::new(None), more: Cell::new(0), more_now: Cell::new(0),
+            device, mine: RefCell::default(), shape: Cell::new(None), bounds: Cell::new((0, 0)), is_ex: Cell::new(None), ex: Default::default(), tables: RefCell::default(), next: Cell::new(2), counted: Cell::new((0, 0)), counted_now: Cell::new(0), noted: Cell::new(None), more: Cell::new(0), more_now: Cell::new(0),
             tail: RefCell::default(), hurry: Cell::new(false), open: RefCell::default(), time: Cell::new(0), zone: Cell::default(), committed: Cell::new(false), halfway: Cell::new(false),
         }
     }

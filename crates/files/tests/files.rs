@@ -931,3 +931,79 @@ fn large_cards() {
         s.spawn(|| on_a_large_card("large-2000", u32::MAX - 100_000, 64));
     });
 }
+
+/// An update with the power cut after every block: the kernel that runs and its config never change, and a file with the name of a kernel is
+/// always a whole one. Whatever is left over, the next update gets on the card.
+#[test]
+fn a_kernel_is_exchanged() {
+    std::thread::scope(|s| {
+        for (i, kinds) in KINDS.into_iter().enumerate() {
+            s.spawn(move || exchanged(kinds, [1, 64][i % 2], 500 + i as u32));
+        }
+    });
+}
+
+fn exchanged(kinds: Kinds, most: usize, seed: u32) {
+    const ASIDE: &str = "/KERNEL.NEW";
+    // As the image of a release has it, and as older kernels wrote it.
+    const OTHER: [&str; 2] = ["/kernelb.img", "/KERNELB.IMG"];
+    let image = Image::new("exchange", kinds);
+    image.card.most.set(most);
+    let mut random = Random(seed);
+    let (old, new) = (random.data(150_000), random.data(200_001));
+    let mut before = Tree::new();
+    for (name, data) in [("/config.txt", b"kernel=kernel8.img\n".to_vec()), ("/kernel8.img", random.data(180_000)), (OTHER[seed as usize % 2], old), ("/game.d64", random.data(3000))] {
+        let from = image.path.with_extension("one");
+        std::fs::write(&from, &data).unwrap();
+        image.mtools("mcopy", &[from.to_str().unwrap(), &format!("::{name}")]);
+        std::fs::remove_file(&from).unwrap();
+        before.insert(name.into(), Some(data));
+    }
+    let slow = image.copy("slow");
+    image.card.writes.take();
+    let update = |image: &Image| luneo_beam_files::exchange(|| Ok(image.card.clone()), || (), (TIME, Zone::Utc), ASIDE, OTHER[1], &new);
+    let after: Tree = before.iter().filter(|(k, _)| !k.eq_ignore_ascii_case(OTHER[1])).map(|(k, v)| (k.clone(), v.clone())).chain([(OTHER[1].to_string(), Some(new.clone()))]).collect();
+
+    assert!(update(&image).unwrap());
+    let (now, lost) = look(&image.card).unwrap();
+    assert!(now == after && lost == 0, "{kinds:?}: {:?}, {lost} lost", now.keys());
+    assert_eq!(image.fsck(), Vec::<String>::new());
+    // As the firmware may look for it: without a long name.
+    assert!(image.mtools("mdir", &["-a", "::/"]).contains("KERNELB  IMG"));
+
+    let writes = image.card.writes.take();
+    for (i, (block, data)) in writes.iter().enumerate() {
+        slow.card.file.write_all_at(data, (block - START) as u64 * 512).unwrap();
+        let what = format!("{kinds:?}, {} of {} blocks", i + 1, writes.len());
+        let (mut now, _) = look(&slow.card).unwrap_or_else(|e| panic!("{what}: {e}"));
+        if i % 97 == 0 || i + 9 > writes.len() {
+            let next = slow.copy("next");
+            assert!(update(&next).unwrap(), "{what}");
+            assert!(look(&next.card).unwrap().0 == after, "{what}: the next one");
+        }
+        let aside = now.remove(ASIDE).flatten();
+        assert!(aside.is_none_or(|a| new.starts_with(&a)), "{what}");
+        let kernel = OTHER.iter().find_map(|n| now.remove(*n)).flatten();
+        assert!(kernel.is_none_or(|k| k == new || Some(&k) == before[OTHER[seed as usize % 2]].as_ref()), "{what}: half a kernel");
+        now.iter().for_each(|(name, data)| assert!(before[name] == *data, "{what}: {name}"));
+        assert_eq!(now.len(), before.len() - 1, "{what}");
+    }
+
+    // A card that has something else than was written: that file never gets the name of a kernel.
+    let mut times = 0;
+    let bad = luneo_beam_files::exchange(
+        || {
+            times += 1;
+            if times == 2 {
+                let (block, mut data) = *image.card.writes.borrow().iter().rev().find(|(_, d)| new.as_chunks().0.contains(d)).unwrap();
+                data[77] ^= 1;
+                image.card.file.write_all_at(&data, (block - START) as u64 * 512).unwrap();
+            }
+            Ok(image.card.clone())
+        },
+        || (), (TIME, Zone::Utc), ASIDE, OTHER[1], &new,
+    );
+    assert!(!bad.unwrap());
+    let (now, _) = look(&image.card).unwrap();
+    assert!(now.contains_key(ASIDE) && !now.contains_key(OTHER[1]) && now["/config.txt"] == before["/config.txt"], "{:?}", now.keys());
+}
