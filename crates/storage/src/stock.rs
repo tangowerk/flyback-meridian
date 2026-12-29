@@ -512,7 +512,7 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
         let mounts = self.mounts.borrow();
         let others = self.others.borrow();
         // All of them at once, not one after the other.
-        mounts.iter().map(|m| &m.disk).chain(others.iter().map(|o| &o.0)).fold(true, |all, disk| disk.park() && all)
+        mounts.iter().map(|m| &m.disk).chain(others.iter().map(|o| &o.0)).filter(|disk| !disk.park()).count() == 0
     }
 
     /// Ends the use of a volume and of all others on the same medium: ask again until there is an answer, the names of all that can be

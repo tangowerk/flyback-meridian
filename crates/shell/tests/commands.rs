@@ -891,7 +891,10 @@ fn moves_home() {
     let said = yes(&mut d);
     assert!(said.contains("is another one") && d.world.data("/usb/T7/games/list.txt") == same && d.world.homes.is_empty(), "{said}");
     d.world.nodes.remove("/usb/t7/games/list.txt");
-    // What was copied before stays, the rest is added.
+    // What was copied before stays, the rest is added; only the typed lines are always newer than their copy.
+    assert!(d.world.has("/home/.history"));
+    d.world.put("/usb/T7/home", Kind::Folder, b"");
+    d.world.put("/usb/T7/home/.history", Kind::File, b"pwd\n");
     d.run("home T7");
     let said = yes(&mut d);
     assert!(said.contains("and the same.") && said.ends_with("Beam restarts, and its home is /usb/T7."), "{said}");
