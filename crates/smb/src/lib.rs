@@ -113,6 +113,8 @@ pub(crate) struct Core {
     pub most_read: Cell<usize>,
     pub most_write: Cell<usize>,
     pub opens: RefCell<Vec<Rc<ops::Open>>>,
+    /// Those that are just being put away.
+    pub closing: RefCell<Vec<Rc<ops::Open>>>,
     /// Files that were being written when the connection was lost, or couldn't be stored: until somebody hears of it.
     pub broken: RefCell<Vec<(String, String)>>,
     pub log: RefCell<Vec<String>>,
@@ -147,7 +149,7 @@ impl Share {
     pub fn new(goal: Goal) -> Self {
         let core = Core {
             goal, line: RefCell::new(Line::new()), now: Cell::new(0), clock: Cell::new(0), state: RefCell::new(State::Asleep), link: Cell::new(Link::Closed("")), wanted: Cell::new(false), calls: Cell::new(false), tries: Cell::new(0), tried: Cell::new(0),
-            most_read: Cell::new(PIECE), most_write: Cell::new(PIECE), opens: RefCell::default(), broken: RefCell::default(), log: RefCell::default(),
+            most_read: Cell::new(PIECE), most_write: Cell::new(PIECE), opens: RefCell::default(), closing: RefCell::default(), broken: RefCell::default(), log: RefCell::default(),
         };
         Self { core: Rc::new(core), jobs: Vec::new(), enters: None, tends: None }
     }
@@ -272,7 +274,7 @@ impl Share {
 
     /// Whether nothing is being written: a restart should wait for that.
     pub fn is_quiet(&self) -> bool {
-        !self.core.opens.borrow().iter().any(|o| o.is_dirty()) && !self.jobs.iter().any(|j| !j.request.only_reads())
+        self.core.closing.borrow().is_empty() && !self.core.opens.borrow().iter().any(|o| o.is_dirty()) && !self.jobs.iter().any(|j| !j.request.only_reads())
     }
 
     /// Whether it can be used, and if it can't be, why. Somebody has to ask again.
