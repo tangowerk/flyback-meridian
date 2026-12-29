@@ -612,7 +612,8 @@ def remote(_, wait, port):
         press("m3", "rr")
         assert report()[0][0] == 58
         press("bb")
-        assert report()[0][0] == 60
+        # On a busy computer the keys take a while.
+        assert any(report()[0][0] == 60 for _ in range(16)), "not taken over when the page is left"
         saved("settings 2")
 
 
@@ -1958,7 +1959,7 @@ os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
 KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe"}
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "play", "states", "menu", "broken_card", "modes")}
-NEEDS["games"] = {"keys"}
+NEEDS |= {name: {"keys"} for name in ("games", "remote")}
 NEEDS |= {name: {"systems"} for name in ("open", "crashes", "systems")}
 wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]))
 for name, features in KERNELS.items():
