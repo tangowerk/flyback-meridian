@@ -20,5 +20,5 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-          key: ${{ matrix.part }}-${{ hashFiles('Cargo.lock', 'crates/kernel/Cargo.lock', 'crates/emu-check/bare/Cargo.lock') }}
+          key: ${{ matrix.part }}-${{ hashFiles('Cargo.lock', 'crates/kernel/Cargo.lock', 'crates/emu-check/bare/Cargo.lock', 'crates/usb-check/Cargo.lock') }}
       - run: scripts/ci.sh ${{ matrix.part }}

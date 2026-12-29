@@ -28,6 +28,7 @@ test)
 qemu)
     scripts/qemu-test.py
     scripts/emu-qemu-test.py
+    scripts/usb-qemu-test.py
     ;;
 image)
     out=$(realpath -m "${2:?output directory}")

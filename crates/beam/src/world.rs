@@ -165,6 +165,29 @@ pub struct Setting {
     pub words: &'static [&'static str],
 }
 
+/// Storage that is plugged in: a volume with files, or something that can't be used.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Volume {
+    /// Its folder in `/usb`; empty: it has none.
+    pub name: String,
+    /// What the device calls itself.
+    pub device: String,
+    /// `FAT32`, or what it is instead.
+    pub kind: String,
+    pub bytes: u64,
+    /// Why it can't be used, or only be read. Empty: nothing is wrong.
+    pub why: String,
+}
+
+/// A device at a USB socket.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Device {
+    pub name: String,
+    pub speed: &'static str,
+    /// What it may take; 0: it doesn't say.
+    pub milliamperes: u32,
+}
+
 /// All paths are whole ones, without `.`, `..` or `~`: `/`, `/games/c64/Name.d64`, `/c64/disk/scores.seq`. Letters: upper and lower
 /// case are the same, but kept.
 pub trait World {
@@ -184,6 +207,21 @@ pub trait World {
     fn replace(&mut self, from: &str, to: &str) -> Answer<()>;
     /// Of what `path` lies on. On a large card it takes a while until that is counted; nobody waits for it.
     fn room(&mut self, path: &str) -> Answer<Room>;
+    /// Whether everything that was written at this path is there for good: a stick may still be busy with it.
+    fn settle(&mut self, _path: &str) -> Answer<()> {
+        Poll::Ready(Ok(()))
+    }
+    fn volumes(&self) -> Vec<Volume> {
+        Vec::new()
+    }
+    /// What is at the USB sockets, and how much current they all can deliver.
+    fn devices(&self) -> (Vec<Device>, u32) {
+        (Vec::new(), 0)
+    }
+    /// Writes what is still to be written and ends the use of a volume and all others on the same device: their names.
+    fn eject(&mut self, _name: &str) -> Answer<Vec<String>> {
+        Poll::Ready(Err(Fault::NotFound))
+    }
     /// What `grow` would bring, or why there is nothing to be done.
     fn growth(&mut self) -> Answer<Growth> {
         Poll::Ready(Err(Fault::Other("there is no card that could grow".into())))

@@ -3,9 +3,11 @@
 //! Numbers and names follow the xHCI specification 1.0. All it shares with the controller lies in uncached memory, and
 //! no interrupt is used: `poll` looks for answers.
 
-use crate::{mmu, time};
+use crate::{mmu, println, time};
+use alloc::{collections::VecDeque, vec::Vec};
 use core::arch::asm;
 use core::ptr::{read_volatile, write_bytes, write_volatile};
+use luneo_beam_storage::{Buffer, End, PAGE};
 use luneo_beam_usb::{MAX_TRANSFER, Message, Path};
 
 // Operational registers
@@ -30,6 +32,17 @@ const NOT_READY: u32 = 1 << 11;
 const PORT_CONNECTED: u32 = 1;
 const PORT_RESET: u32 = 1 << 4;
 const PORT_POWER: u32 = 1 << 9;
+const PORT_ENABLED: u32 = 1 << 1;
+/// What changed since somebody wrote ones there.
+const PORT_CHANGES: u32 = 0x7F << 17;
+const PORT_CONNECT_CHANGE: u32 = 1 << 17;
+/// Of a SuperSpeed link that has lost its way: a reset with other signals than usual.
+const PORT_WARM_RESET: u32 = 1 << 31;
+/// To write the state of the link, at bit 5, and two of them.
+const LINK_WRITE: u32 = 1 << 16;
+const LINK_DISABLED: u32 = 4;
+const LINK_INACTIVE: u32 = 6;
+const LINK_COMPLIANCE: u32 = 10;
 
 // Kinds of entries in the rings, at their place
 const NORMAL: u32 = 1 << 10;
@@ -51,21 +64,29 @@ const COMMAND_EVENT: u32 = 33;
 const CYCLE: u32 = 1;
 const SWITCH_CYCLE: u32 = 1 << 1;
 const REPORT_SHORT: u32 = 1 << 2;
+const CHAIN: u32 = 1 << 4;
 const REPORT: u32 = 1 << 5;
 const IMMEDIATE: u32 = 1 << 6;
 const IN: u32 = 1 << 16;
 
 const SUCCESS: u8 = 1;
+const STALL: u8 = 6;
 const SHORT_PACKET: u8 = 13;
+/// Of a transfer that a command has ended.
+const STOPPED: core::ops::RangeInclusive<u8> = 26..=28;
 /// The endpoint is in no state for the command.
 const WRONG_STATE: u8 = 19;
 
 /// Devices at once, hubs included.
-pub const SLOTS: usize = 8;
-/// Interrupt endpoints of one device.
+pub const SLOTS: usize = 16;
+/// Endpoints of one device, besides the one for control.
 pub const PIPES: usize = 6;
+/// Ports of the controller. The VL805 has one for USB 2, where the Pi's own hub is, and four for USB 3.
+pub const ROOTS: usize = 8;
 const ENTRY: usize = 16;
 const RING_LEN: usize = 32;
+/// The VL805 reads up to four entries past the end of a ring: they must be there, and be zeros.
+const RING_SIZE: usize = (RING_LEN + 4) * ENTRY;
 const EVENTS: usize = 256;
 const CONTEXT: usize = 32;
 /// Input control, slot, endpoints.
@@ -79,6 +100,7 @@ const TRY_US: u64 = 300_000;
 /// Speeds as the controller numbers them.
 pub const FULL: u32 = 1;
 pub const HIGH: u32 = 3;
+pub const SUPER: u32 = 4;
 
 #[derive(Debug)]
 #[allow(dead_code)] // read by Debug
@@ -140,27 +162,59 @@ pub struct Ring {
 impl Ring {
     fn new(memory: usize) -> Self {
         // SAFETY: a ring's memory, see `Memory`.
-        unsafe { write_bytes(memory as *mut u8, 0, RING_LEN * ENTRY) };
+        unsafe { write_bytes(memory as *mut u8, 0, RING_SIZE) };
         Self { base: memory, index: 0, cycle: CYCLE }
     }
 
     fn push(&mut self, parameter: u64, status: u32, control: u32) {
-        self.write(parameter, status, control);
+        let (at, last) = self.lay(parameter, status, control);
+        barrier();
+        put(at + 12, last);
+        barrier();
+    }
+
+    /// Writes an entry but for its last word, which gives it to the controller. Returns where that belongs, and the word.
+    fn lay(&mut self, parameter: u64, status: u32, control: u32) -> (usize, u32) {
+        let entry = (self.base + self.index * ENTRY, control | self.cycle);
+        put64(entry.0, parameter as usize);
+        put(entry.0 + 8, status);
         self.index += 1;
         if self.index == RING_LEN - 1 {
-            self.write(self.base as u64, 0, LINK | SWITCH_CYCLE);
+            // The way back is a part of the transfer that goes on behind it.
+            let link = self.base + self.index * ENTRY;
+            put64(link, self.base);
+            put(link + 8, 0);
+            barrier();
+            put(link + 12, LINK | SWITCH_CYCLE | control & CHAIN | self.cycle);
             self.index = 0;
             self.cycle ^= CYCLE;
         }
+        entry
     }
 
-    fn write(&self, parameter: u64, status: u32, control: u32) {
-        let at = self.base + self.index * ENTRY;
-        put64(at, parameter as usize);
-        put(at + 8, status);
+    /// A transfer of any length in several entries, which the controller gets all at once. Returns where they are and how much is before each.
+    fn push_bulk(&mut self, address: usize, len: usize, max_packet: usize, input: bool) -> Vec<(usize, usize)> {
+        // No entry crosses a boundary of 64 KB. Only the last one may end in the middle of a packet: the buffer begins with a page.
+        const PIECE: usize = 1 << 16;
+        let (mut entries, mut before, mut first) = (Vec::new(), 0, None);
+        while before < len || entries.is_empty() {
+            let n = (PIECE - (address + before) % PIECE).min(len - before);
+            let left = len - before - n;
+            let control = NORMAL | if left > 0 { CHAIN } else { REPORT } | if input { REPORT_SHORT } else { 0 };
+            let (at, last) = self.lay((address + before) as u64, n as u32 | (left.div_ceil(max_packet).min(31) as u32) << 17, control);
+            match first {
+                None => first = Some((at, last)),
+                Some(_) => put(at + 12, last),
+            }
+            entries.push((at, before));
+            before += n;
+        }
         barrier();
-        put(at + 12, control | self.cycle);
+        if let Some((at, last)) = first {
+            put(at + 12, last);
+        }
         barrier();
+        entries
     }
 }
 
@@ -219,7 +273,32 @@ struct Pipe {
     broken: bool,
 }
 
-/// An interrupt endpoint to open.
+/// An open bulk endpoint, and what is under way there.
+struct Bulk {
+    slot: u8,
+    index: usize,
+    max_packet: u16,
+    burst: u8,
+    ring: Ring,
+    moving: VecDeque<Moving>,
+}
+
+/// A buffer that the controller may read or write at any moment.
+struct Moving {
+    data: Buffer,
+    len: usize,
+    entries: Vec<(usize, usize)>,
+}
+
+/// To be moved by a bulk endpoint, from the beginning of the buffer or to there.
+pub struct Transfer {
+    pub slot: u8,
+    pub index: usize,
+    pub data: Buffer,
+    pub len: usize,
+}
+
+/// An endpoint to open.
 #[derive(Clone, Copy)]
 pub struct Endpoint {
     /// As the controller numbers them: twice the number, and one more if it sends to us.
@@ -227,6 +306,8 @@ pub struct Endpoint {
     pub max_packet: u16,
     /// 2^n times 125 us between two questions.
     pub interval: u32,
+    /// Of a bulk endpoint: so many packets more in a row.
+    pub bulk: Option<u8>,
 }
 
 /// Who hears from the interrupt endpoints. That goes on while something else is waited for, such as a new device.
@@ -235,6 +316,12 @@ pub trait Listener {
     fn report(&mut self, slot: u8, index: usize, data: Result<&[u8], Error>);
     /// The next message for a device that takes some; asked in every turn while none is under way.
     fn message(&mut self, slot: u8) -> Option<Message>;
+    /// What a bulk endpoint is to move next, of any device; asked in every turn until there is nothing.
+    fn transfer(&mut self) -> Option<Transfer>;
+    /// The oldest transfer of this endpoint has ended.
+    fn moved(&mut self, slot: u8, index: usize, data: Buffer, len: usize, end: End);
+    /// Whether something waits for whoever called `pause`.
+    fn is_waiting(&self) -> bool;
 }
 
 /// Nothing of interest comes later in a report.
@@ -257,6 +344,7 @@ pub struct Xhci<L> {
     /// Of the control endpoints.
     done: [Option<Done>; SLOTS + 1],
     pipes: [Option<Pipe>; SLOTS * PIPES],
+    bulks: Vec<Bulk>,
 }
 
 impl<L: Listener> Xhci<L> {
@@ -283,7 +371,7 @@ impl<L: Listener> Xhci<L> {
         let mut memory = Memory(mmu::SHARED);
         let contexts = memory.take(256 * 8);
         let input = memory.take(INPUT_CONTEXT);
-        let commands = Ring::new(memory.take(RING_LEN * ENTRY));
+        let commands = Ring::new(memory.take(RING_SIZE));
         let events = memory.take(EVENTS * ENTRY);
         let table = memory.take(ENTRY);
         // Pages the controller wants for itself.
@@ -315,6 +403,7 @@ impl<L: Listener> Xhci<L> {
             command: None,
             done: [None; SLOTS + 1],
             pipes: [None; SLOTS * PIPES],
+            bulks: Vec::new(),
         };
         put(operational + CONFIGURE, (SLOTS as u32).min(limits & 0xFF));
         put64(operational + CONTEXTS, contexts);
@@ -331,10 +420,10 @@ impl<L: Listener> Xhci<L> {
     }
 
     pub fn place(&mut self) -> Place {
-        let pipes = core::array::from_fn(|_| (self.memory.take(RING_LEN * ENTRY), self.memory.take(MAX_TRANSFER)));
+        let pipes = core::array::from_fn(|_| (self.memory.take(RING_SIZE), self.memory.take(MAX_TRANSFER)));
         Place {
             context: self.memory.take(32 * CONTEXT),
-            control: self.memory.take(RING_LEN * ENTRY),
+            control: self.memory.take(RING_SIZE),
             buffer: self.memory.take(BUFFER),
             pipes,
         }
@@ -344,6 +433,15 @@ impl<L: Listener> Xhci<L> {
     pub fn check(&self) -> Result<(), Error> {
         let status = get(self.operational + USB_STATUS);
         if status & FAILED != 0 { Err(Error::Halted(status)) } else { Ok(()) }
+    }
+
+    /// Like `pause`, but only until the listener has something to do.
+    pub async fn rest(&mut self, us: u64) {
+        let _ = time::until(us, || {
+            self.poll();
+            self.listener.is_waiting().then_some(())
+        })
+        .await;
     }
 
     /// Lets time pass and goes on listening.
@@ -373,6 +471,7 @@ impl<L: Listener> Xhci<L> {
                     let done = Done { code, missing: (status & 0xFF_FFFF) as usize };
                     match (control >> 16 & 0x1F) as usize {
                         1 => self.done[slot as usize] = Some(done),
+                        index if self.bulks.iter().any(|b| (b.slot, b.index) == (slot, index)) => self.moved(slot, index, get(at) as usize, done),
                         index => self.transferred(slot, index, done),
                     }
                 }
@@ -387,6 +486,55 @@ impl<L: Listener> Xhci<L> {
             put64(self.runtime + EVENT_NEXT, (self.events + self.next_event * ENTRY) | 1 << 3);
         }
         self.send();
+        while let Some(Transfer { slot, index, data, len }) = self.listener.transfer() {
+            self.start_moving(slot, index, data, len);
+        }
+    }
+
+    fn start_moving(&mut self, slot: u8, index: usize, data: Buffer, len: usize) {
+        let Some(bulk) = self.bulks.iter_mut().find(|b| (b.slot, b.index) == (slot, index)) else {
+            return self.listener.moved(slot, index, data, len, End::Failed);
+        };
+        // A quarter of the ring is far more than anybody has under way.
+        if len > data.len() * PAGE || bulk.moving.iter().map(|m| m.entries.len()).sum::<usize>() > RING_LEN / 4 {
+            return self.listener.moved(slot, index, data, len, End::Failed);
+        }
+        let address = data.as_ptr() as usize;
+        mmu::clean_invalidate(address, len);
+        let entries = bulk.ring.push_bulk(address, len, bulk.max_packet as usize, index % 2 == 1);
+        bulk.moving.push_back(Moving { data, len, entries });
+        self.ring_doorbell(slot, index as u32);
+    }
+
+    /// `entry`: the one that it is about. After a short packet there may be a second event for the same transfer, which nobody knows any more.
+    fn moved(&mut self, slot: u8, index: usize, entry: usize, done: Done) {
+        if STOPPED.contains(&done.code) {
+            return;
+        }
+        let Some(bulk) = self.bulks.iter_mut().find(|b| (b.slot, b.index) == (slot, index)) else { return };
+        // Only the oldest can end. Some errors name no entry.
+        let is_good = matches!(done.code, SUCCESS | SHORT_PACKET);
+        let Some(Moving { len, entries, .. }) = bulk.moving.front() else { return };
+        let place = entries.iter().position(|e| e.0 == entry);
+        if place.is_none() && (is_good || entry != 0) {
+            return;
+        }
+        let moved = place.map_or(0, |i| {
+            let end = entries.get(i + 1).map_or(*len, |next| next.1);
+            end.saturating_sub(done.missing).max(entries[i].1)
+        });
+        let Some(Moving { data, len, .. }) = bulk.moving.pop_front() else { return };
+        // Lines that the processor fetched on its own meanwhile are old.
+        mmu::clean_invalidate(data.as_ptr() as usize, len);
+        let end = match done.code {
+            _ if is_good => End::Moved(moved),
+            STALL => End::Stall(moved),
+            code => {
+                println!("usb: slot {slot}: endpoint {} {} failed: {code}", index / 2, if index % 2 == 1 { "in" } else { "out" });
+                End::Failed
+            }
+        };
+        self.listener.moved(slot, index, data, len, end);
     }
 
     /// Something came from an interrupt endpoint, or was sent there.
@@ -456,9 +604,14 @@ impl<L: Listener> Xhci<L> {
         }
     }
 
-    /// The first USB 2 port with something in it, and its number from 1.
+    /// Ports of the controller itself, by their numbers.
+    pub fn ports(&self) -> core::ops::RangeInclusive<u8> {
+        1..=self.ports.min(ROOTS) as u8
+    }
+
+    /// The first USB 2 port with something in it.
     pub fn connected(&self) -> Option<u8> {
-        (1..=self.ports as u8).find(|&port| {
+        self.ports().find(|&port| {
             let status = get(self.port(port));
             status & PORT_CONNECTED != 0 && status >> 10 & 0xF <= HIGH
         })
@@ -468,14 +621,41 @@ impl<L: Listener> Xhci<L> {
         self.operational + PORTS + (port as usize - 1) * 16
     }
 
-    /// Resets the device at a port of the controller itself, returns its speed.
-    pub async fn reset_port(&mut self, port: u8) -> Result<u32, Error> {
+    /// Whether something is at a port of the controller, and whether it was pulled out in between.
+    pub fn look(&mut self, port: u8) -> (bool, bool) {
+        let register = self.port(port);
+        let status = get(register);
+        put(register, status & (PORT_POWER | PORT_CHANGES));
+        // A link of USB 3 that has lost its way says so, and nothing else would wake it.
+        if matches!(status >> 5 & 0xF, LINK_INACTIVE | LINK_COMPLIANCE) && status >> 10 & 0xF != HIGH && status & PORT_ENABLED == 0 {
+            put(register, status & PORT_POWER | PORT_WARM_RESET);
+        }
+        (status & PORT_CONNECTED != 0, status & PORT_CONNECT_CHANGE != 0)
+    }
+
+    /// Resets the device at a port of the controller itself, returns its speed. None: it isn't ready for use after that.
+    pub async fn reset_port(&mut self, port: u8) -> Result<Option<u32>, Error> {
         let register = self.port(port);
         // The other bits would clear or switch something.
         put(register, get(register) & PORT_POWER | PORT_RESET);
         time::until(500_000, || (get(register) & PORT_RESET == 0).then_some(())).await.ok_or(Error::Timeout("port reset"))?;
         self.pause(100_000).await;
-        Ok(get(register) >> 10 & 0xF)
+        let status = get(register);
+        put(register, status & PORT_POWER | PORT_CHANGES & !PORT_CONNECT_CHANGE);
+        Ok((status & PORT_ENABLED != 0).then_some(status >> 10 & 0xF))
+    }
+
+    /// Nobody listens any more at a port of the controller. A SuperSpeed device then tries it as one of USB 2.
+    pub fn disable_port(&self, port: u8, superspeed: bool) {
+        let register = self.port(port);
+        let how = if superspeed { LINK_WRITE | LINK_DISABLED << 5 } else { PORT_ENABLED };
+        put(register, get(register) & PORT_POWER | how);
+    }
+
+    /// A SuperSpeed port that was disabled looks for devices again.
+    pub fn enable_port(&self, port: u8) {
+        const LOOK: u32 = 5;
+        put(self.port(port), get(self.port(port)) & PORT_POWER | LINK_WRITE | LOOK << 5);
     }
 
     fn clear_input(&self) {
@@ -501,7 +681,11 @@ impl<L: Listener> Xhci<L> {
         put(slot, route | 1 << 27);
         put(slot + 4, (root as u32) << 16);
         put(slot + 8, path.translator());
-        self.control_context(control.base, if speed == HIGH { 64 } else { 8 });
+        self.control_context(control.base, match speed {
+            SUPER => 512,
+            HIGH => 64,
+            _ => 8,
+        });
         let device = Slot { id, speed, route, context: place.context, control, buffer: place.buffer };
         if let Err(e) = self.command(self.input, ADDRESS | (id as u32) << 24).await {
             let _ = self.detach(id).await;
@@ -525,6 +709,8 @@ impl<L: Listener> Xhci<L> {
         }
         self.command(0, DISABLE_SLOT | (slot as u32) << 24).await?;
         put64(self.contexts + slot as usize * 8, 0);
+        // Only now nothing writes to their buffers any more.
+        self.bulks.retain(|b| b.slot != slot);
         Ok(())
     }
 
@@ -555,11 +741,17 @@ impl<L: Listener> Xhci<L> {
     pub async fn open(&mut self, device: &Slot, place: &Place, endpoints: &[Endpoint]) -> Result<(), Error> {
         self.clear_input();
         let (mut add, mut last) = (1, 1);
-        let mut pipes = [None; PIPES];
+        let (mut pipes, mut bulks) = ([None; PIPES], Vec::new());
         for ((endpoint, &(ring, buffer)), pipe) in endpoints.iter().zip(&place.pipes).zip(&mut pipes) {
-            let Endpoint { index, max_packet, interval } = *endpoint;
+            let Endpoint { index, max_packet, interval, bulk } = *endpoint;
             (add, last) = (add | 1 << index, last.max(index));
             let ring = Ring::new(ring);
+            if let Some(burst) = bulk {
+                let bulk = Bulk { slot: device.id, index, max_packet, burst, ring, moving: VecDeque::new() };
+                self.bulk_context(&bulk);
+                bulks.push(bulk);
+                continue;
+            }
             let context = self.input + (1 + index) * CONTEXT;
             // 3 is an interrupt endpoint that takes, 7 one that sends.
             let kind = if index % 2 == 1 { 7 } else { 3 };
@@ -580,6 +772,52 @@ impl<L: Listener> Xhci<L> {
         let free = self.pipes.iter_mut().filter(|p| p.is_none());
         for (free, pipe) in free.zip(pipes.into_iter().flatten()) {
             *free = Some(pipe);
+        }
+        self.bulks.append(&mut bulks);
+        Ok(())
+    }
+
+    fn bulk_context(&self, bulk: &Bulk) {
+        let context = self.input + (1 + bulk.index) * CONTEXT;
+        let kind = if bulk.index % 2 == 1 { 6 } else { 2 };
+        put(context, 0);
+        put(context + 4, 3 << 1 | kind << 3 | (bulk.burst as u32) << 8 | (bulk.max_packet as u32) << 16);
+        put64(context + 8, bulk.ring.base | CYCLE as usize);
+        put(context + 16, 32 << 10); // what a transfer has on average
+    }
+
+    /// A bulk endpoint begins anew: what was under way comes back, and the counting of packets starts at 0, as the device does it
+    /// after CLEAR_FEATURE(ENDPOINT_HALT).
+    pub async fn renew(&mut self, device: &Slot, index: usize) -> Result<(), Error> {
+        let Some(at) = self.bulks.iter().position(|b| (b.slot, b.index) == (device.id, index)) else { return Ok(()) };
+        let target = (index as u32) << 16 | (device.id as u32) << 24;
+        // One of them fits to its state, or none is needed.
+        for command in [STOP_ENDPOINT, RESET_ENDPOINT] {
+            match self.command(0, command | target).await {
+                Ok(_) | Err(Error::Command(WRONG_STATE)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        let bulk = &mut self.bulks[at];
+        let moving = core::mem::take(&mut bulk.moving);
+        bulk.ring = Ring::new(bulk.ring.base);
+        self.clear_input();
+        let slot = self.input + CONTEXT;
+        for word in (0..12).step_by(4) {
+            put(slot + word, get(device.context + word));
+        }
+        put(self.input, 1 << index);
+        put(self.input + 4, 1 | 1 << index);
+        self.bulk_context(&self.bulks[at]);
+        let result = self.command(self.input, CONFIGURE_ENDPOINTS | (device.id as u32) << 24).await;
+        if result.is_err() {
+            // The controller may still know them. Only its end makes them free.
+            self.bulks[at].moving = moving;
+            return result.map(|_| ());
+        }
+        for Moving { data, len, .. } in moving {
+            mmu::clean_invalidate(data.as_ptr() as usize, len);
+            self.listener.moved(device.id, index, data, len, End::Stopped);
         }
         Ok(())
     }

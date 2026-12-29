@@ -788,6 +788,24 @@ fn the_free_room_is_what_fsck_counts() {
     }
 }
 
+/// A state is written while the note is on its way: what it says is old then, and nobody would write another one.
+#[test]
+fn a_reservation_makes_the_note_old() {
+    let image = Image::new("note", *KINDS.iter().find(|k| k.fat == 32).unwrap());
+    let (card, mut files) = (&image.card, image.files());
+    wait(card, || files.room()).unwrap();
+    wait(card, || files.write("/x", 0, &[1; 100_000])).unwrap();
+    assert!(files.tidy().is_pending());
+    while files.is_changing() {
+        files.go_on();
+    }
+    wait(card, || files.reserve("/y", 100_000)).unwrap();
+    assert!(files.is_untidy());
+    wait(card, || files.tidy()).unwrap();
+    assert!(!files.is_untidy());
+    assert_eq!(image.fsck(), Vec::<String>::new());
+}
+
 #[test]
 fn a_file_is_written_with_few_blocks() {
     let image = Image::new("few", KINDS[0]);

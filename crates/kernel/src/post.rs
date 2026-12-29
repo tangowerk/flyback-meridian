@@ -19,7 +19,7 @@ const LINE_US: u64 = 130_000;
 const PATIENCE_US: u64 = 1_500_000;
 
 /// RAM that nothing else uses: behind the pages of the menu, the tray and the pictures of guests (heap.rs), and all behind the first GiB up to the peripherals.
-const FREE: [Range<usize>; 2] = [PICTURES.end..0x2000_0000, 0x4000_0000..0xFC00_0000];
+const FREE: [Range<usize>; 2] = [PICTURES.end..0x2000_0000, if cfg!(feature = "usb-sim") { 0x6000_0000 } else { 0x4000_0000 }..0xFC00_0000];
 /// In one go of core 1, a few milliseconds: a game that wants the core waits for it.
 const PIECE: usize = 4 << 20;
 /// The whole RAM, once `size` was asked.

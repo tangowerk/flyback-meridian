@@ -48,7 +48,11 @@ pub trait Device: BlockDevice {
         Ok(true)
     }
 
-    /// Reads blocks that follow each other, no more than `reads`. False: ask the same again, with nothing else in between.
+    /// Whatever was handed over before must be on the medium for good before anything that is handed over later. For devices that have a cache
+    /// or put blocks together; doesn't wait.
+    fn barrier(&self) {}
+
+    /// Reads blocks that follow each other, no more than `reads`. False: a device that needs a while doesn't have them yet; ask the same again.
     fn fetch(&self, blocks: &mut [Block], at: BlockIdx) -> core::result::Result<bool, Self::Error> {
         self.read(blocks, at).map(|()| true)
     }
@@ -95,6 +99,8 @@ pub(crate) enum Request {
     List(String),
     Find(String),
     Read(String, u64, usize),
+    /// Where the contents begin and their size; from where, and how much.
+    Contents(u32, u32, u64, usize),
     Write(String, u64, Rc<[u8]>),
     Patch(String, u64, Rc<[u8]>),
     /// A path and bytes.
@@ -106,6 +112,12 @@ pub(crate) enum Request {
     /// True: counted, whatever is noted.
     Room(bool),
     Tidy,
+}
+
+impl Request {
+    pub fn only_reads(&self) -> bool {
+        matches!(self, Request::List(_) | Request::Find(_) | Request::Read(..) | Request::Contents(..) | Request::Room(_))
+    }
 }
 
 pub(crate) enum Done {
@@ -188,6 +200,17 @@ impl<D: Device + 'static> Files<D> {
         })
     }
 
+    /// Like `read`, for contents whose place is known: `Found::cluster` and the size.
+    pub fn contents(&mut self, cluster: u32, size: u32, from: u64, buffer: &mut [u8]) -> Answer<usize, D::Error> {
+        let len = buffer.len();
+        let same = Request::Contents(cluster, size, from, len);
+        self.ask(|r| *r == same, || same.clone()).map_ok(|done| {
+            let Done::Data(data) = done else { return 0 };
+            buffer[..data.len()].copy_from_slice(&data);
+            data.len()
+        })
+    }
+
     /// Makes the file if there is none. `from` is 0 (a new file, whatever was there), or where the last writing ended. The file ends
     /// behind `data`.
     pub fn write(&mut self, path: &str, from: u64, data: &[u8]) -> Answer<(), D::Error> {
@@ -202,8 +225,9 @@ impl<D: Device + 'static> Files<D> {
     /// Where the first `size` bytes of a file lie, for whoever writes them past this. Makes the file and its folders, or makes it longer, if it has
     /// to be: what is in the new part then is left from others. One that is long enough isn't touched.
     pub fn reserve(&mut self, path: &str, size: u64) -> Answer<Vec<Run>, D::Error> {
+        // A note of what is free isn't kept: it is old as soon as this has taken its clusters.
         if let Some((request, Job::Finished(_))) = &self.job
-            && !matches!(request, Request::Reserve(..))
+            && !matches!(request, Request::Reserve(..) | Request::Tidy)
         {
             self.aside = self.job.take();
         }
@@ -254,6 +278,11 @@ impl<D: Device + 'static> Files<D> {
         self.change(|r| *r == Request::Tidy, || Request::Tidy)
     }
 
+    /// `tidy` is begun and has no answer yet.
+    pub fn is_tidying(&self) -> bool {
+        self.is_busy() && self.job.as_ref().is_some_and(|(r, _)| *r == Request::Tidy)
+    }
+
     pub fn is_untidy(&self) -> bool {
         self.core.is_untidy()
     }
@@ -270,7 +299,7 @@ impl<D: Device + 'static> Files<D> {
 
     /// Like `is_busy`, and it changes the card.
     pub fn is_changing(&self) -> bool {
-        self.is_busy() && self.job.as_ref().is_some_and(|(r, _)| !matches!(r, Request::List(_) | Request::Find(_) | Request::Read(..) | Request::Room(_)))
+        self.is_busy() && self.job.as_ref().is_some_and(|(r, _)| !r.only_reads())
     }
 
     /// Goes on a step with what is begun, whoever has asked for it. The answer waits.

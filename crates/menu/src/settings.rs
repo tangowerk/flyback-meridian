@@ -348,7 +348,7 @@ mod tests {
         // kernels before leave out, as all they don't know.
         assert_eq!(read.drive_sound, DRIVE_SOUND_STANDARD);
         let third = |lines: &str| Settings::read((two.clone() + &part(format!("{PICTURES}\nnumber 13\nshift C64 1 1 0 0\n{lines}"))).as_bytes()).unwrap();
-        assert_eq!((third("").drive_sound, third("drive-sound off\n").drive_sound, third("drive-sound deafening\n").drive_sound), (2, 0, 2));
+        assert_eq!((third("").drive_sound, third("drive-sound off\n").drive_sound, third("drive-sound deafening\n").drive_sound), (3, 0, 3));
         assert_eq!(third("something new\n"), third(""));
         // As written before there was a size.
         let text = format!("{TITLE}\nnumber 3\nvolume 80\nshift 480i60 2 1\n");

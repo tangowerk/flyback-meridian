@@ -44,6 +44,8 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("find", "find [folder ...] [-name *.txt] [-type f|d] [-maxdepth n]", "look in all folders below"),
     ("du", "du [-s] [-k] [folder ...]", "how much is in folders"),
     ("df", "df [folder]", "how much room is left"),
+    ("usb", "usb", "what is plugged in"),
+    ("eject", "eject [name]", "store everything on a USB stick, so that it can be pulled out"),
     ("grow", "grow", "give the files the whole card"),
     ("run", "run name", "start a game, an app, a song, a picture or a state"),
     ("freeze", "freeze", "stop the running game or app for a while"),
@@ -100,7 +102,7 @@ const ABOUT: &str = "Beam, the system of luneo-beam.\nCopyright (C) 2026 tangowe
 
 /// The commands by what they are for, and what `help` explains besides.
 pub const GROUPS: &[(&str, &[&str])] = &[
-    ("files", &["ls", "cd", "pwd", "cat", "edit", "vi", "cp", "mv", "rm", "mkdir", "mkdisk", "find", "du", "df", "grow"]),
+    ("files", &["ls", "cd", "pwd", "cat", "edit", "vi", "cp", "mv", "rm", "mkdir", "mkdisk", "find", "du", "df", "usb", "eject", "grow"]),
     ("games", &["run", "freeze", "go", "stop", "open", "reset", "disk", "option", "apps"]),
     ("network", &["ssh", "telnet", "dial", "receive", "ping", "traceroute", "nslookup", "dig", "nc"]),
     ("device", &["set", "date", "zone", "intro", "about", "history", "clear", "help"]),
@@ -116,6 +118,8 @@ const FOREIGN: &[(&str, &str)] = &[
     ("move ren rename", "mv"),
     ("del erase delete", "rm"),
     ("md", "mkdir"),
+    ("umount unmount sync", "eject"),
+    ("lsusb lsblk mount", "usb"),
     ("nano emacs pico touch", "edit"),
     ("vim", "vi"),
     ("play load start launch", "run"),
@@ -393,11 +397,26 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             // It is always like that.
             args.options("h")?;
             args.at_most(1)?;
-            let path = ctx.whole(args.words.first().map_or("", |w| &w.text));
-            let p = path.clone();
-            let room = ctx.world(move |w| w.room(&p)).await.map_err(|f| says(&path, &f))?;
-            Ok(say(format!("{}{} free of {}", if room.about { "about " } else { "" }, text::size(room.free), text::size(room.all))))
+            let sticks = if args.words.is_empty() { sticks(ctx).await } else { Vec::new() };
+            if sticks.is_empty() {
+                return Ok(say(room(ctx, ctx.whole(args.words.first().map_or("", |w| &w.text))).await?));
+            }
+            let mut all = vec![format!("{}  /", room(ctx, "/".into()).await?)];
+            for name in sticks {
+                let path = path::join(STICKS, &name);
+                // One that doesn't answer says nothing about the others.
+                all.push(match room(ctx, path.clone()).await {
+                    Ok(room) => format!("{room}  {}", path::shown(&path)),
+                    Err(why) => why,
+                });
+            }
+            Ok(say_all(all))
         }
+        "usb" => {
+            args.at_most(0)?;
+            usb(ctx).await
+        }
+        "eject" => eject(ctx, args.name()).await,
         "grow" => {
             args.at_most(0)?;
             grow(ctx).await
@@ -725,7 +744,67 @@ async fn cd(ctx: &Ctx, mut args: Args) -> Res<Input> {
     Ok(none())
 }
 
-/// The machine whose storage a path belongs to, if any: nothing can be renamed from there to the card.
+/// The folder with the sticks.
+const STICKS: &str = "/usb";
+
+/// The names of volumes on sticks.
+async fn sticks(ctx: &Ctx) -> Vec<String> {
+    ctx.now(|w| w.volumes()).await.into_iter().map(|v| v.name).filter(|n| !n.is_empty()).collect()
+}
+
+async fn room(ctx: &Ctx, path: String) -> Res<String> {
+    let p = path.clone();
+    let room = ctx.world(move |w| w.room(&p)).await.map_err(|f| says(&path, &f))?;
+    Ok(format!("{}{} free of {}", if room.about { "about " } else { "" }, text::size(room.free), text::size(room.all)))
+}
+
+async fn usb(ctx: &Ctx) -> Res<Input> {
+    let ((devices, most), volumes) = ctx.now(|w| (w.devices(), w.volumes())).await;
+    if devices.is_empty() && volumes.is_empty() {
+        return Ok(say("Nothing is plugged in."));
+    }
+    let sum: u32 = devices.iter().map(|d| d.milliamperes).sum();
+    let mut lines: Vec<String> = devices.into_iter().map(|d| {
+        let takes = if d.milliamperes > 0 { format!(", up to {} mA", d.milliamperes) } else { String::new() };
+        format!("{}: {}{takes}", d.name, d.speed)
+    }).collect();
+    if sum > most {
+        lines.push(format!("Together they may take {sum} mA, the sockets deliver {most} mA: use a hub with a power supply."));
+    }
+    lines.extend(volumes.into_iter().map(|v| {
+        let place = if v.name.is_empty() { v.device } else { path::shown(&path::join(STICKS, &v.name)) };
+        let why = if v.why.is_empty() { v.why } else { format!(": {}", v.why) };
+        format!("{place}  {} {}{why}", text::size(v.bytes), v.kind)
+    }));
+    Ok(say_all(lines))
+}
+
+async fn eject(ctx: &Ctx, name: Option<String>) -> Res<Input> {
+    let name = match name {
+        // As it is, or as a path.
+        Some(name) => path::name(name.trim_end_matches('/')).into(),
+        None => match &sticks(ctx).await[..] {
+            [] => return Err("eject: no stick is plugged in".into()),
+            [one] => one.clone(),
+            several => return Err(format!("eject: which one? {}", several.join(", "))),
+        },
+    };
+    let n = name.clone();
+    let names = ctx.world(move |w| w.eject(&n)).await.map_err(|f| format!("{name}: {f}"))?;
+    if names.iter().any(|n| path::inside(&ctx.folder, &path::join(STICKS, n)).is_some()) {
+        *ctx.moved.borrow_mut() = Some("/".into());
+    }
+    Ok(say(format!("{} can be pulled out", names.join(" and "))))
+}
+
+/// The stick or machine that a path belongs to, `None`: the card. Nothing can be renamed from one to the other.
+async fn place(ctx: &Ctx, path: &str) -> Option<String> {
+    if let Some(rest) = path::inside(path, STICKS) {
+        return Some(path::join(STICKS, rest.split('/').next().unwrap_or("")).to_lowercase());
+    }
+    machine(ctx, path).await
+}
+
 async fn machine(ctx: &Ctx, path: &str) -> Option<String> {
     let folder = ctx.now(|w| w.guest()).await?.folder;
     path::inside(path, &folder).is_some().then_some(folder)
@@ -739,9 +818,17 @@ struct Done {
     told: u64,
     /// Replaces whatever is there.
     all: bool,
+    /// Reads what was written before the original goes.
+    check: bool,
 }
 
 const PIECE: usize = 16 * 1024;
+/// To a stick and from there: a device takes a long piece nearly as fast as a short one.
+const LARGE: usize = 512 * 1024;
+
+fn piece(path: &str) -> usize {
+    if path::inside(path, STICKS).is_some() { LARGE } else { PIECE }
+}
 /// So many bytes until it tells how far it is.
 const TELL: u64 = 256 * 1024;
 
@@ -762,6 +849,7 @@ async fn copy(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
     }
     let mut done = Done { all: sure, ..Done::default() };
     let several = from.len() > 1;
+    let place_of_it = folder.clone().unwrap_or(whole.clone());
     for f in from {
         let mut to = folder.as_ref().map_or(whole.clone(), |t| path::join(t, path::name(&f.path)));
         let same = path::same(&f.path, &to);
@@ -781,6 +869,8 @@ async fn copy(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
             return Err(why);
         }
     }
+    // Whoever reads that it is done may pull the stick out.
+    ctx.settle(&place_of_it).await?;
     Ok(if moves || ctx.sure { none() } else { say(text::count(done.files, "file")) })
 }
 
@@ -809,10 +899,13 @@ async fn may_replace(ctx: &Ctx, to: &str, several: bool, done: &mut Done) -> Res
 }
 
 async fn move_one(ctx: &Ctx, from: &Found, to: &str, same: bool, several: bool, done: &mut Done) -> Res<()> {
-    if machine(ctx, &from.path).await != machine(ctx, to).await {
+    if place(ctx, &from.path).await != place(ctx, to).await {
+        // What a machine makes of a file may be something else.
+        done.check = machine(ctx, &from.path).await.is_none() && machine(ctx, to).await.is_none();
         let kept = copy_tree(ctx, from, to, several, done).await?;
-        // Nothing goes away that wasn't copied.
+        // Nothing goes away that wasn't copied, and is there to stay.
         if kept == 0 {
+            ctx.settle(to).await?;
             remove_tree(ctx, from).await?;
         }
         return Ok(());
@@ -889,9 +982,9 @@ async fn copy_file(ctx: &Ctx, from: &str, to: &str, over: bool, done: &mut Done)
 }
 
 async fn copy_pieces(ctx: &Ctx, from: &str, to: &str, writer: &mut Writer, done: &mut Done) -> Res<()> {
-    let mut at = 0;
+    let (mut at, most) = (0, piece(from).max(piece(to)));
     loop {
-        let data = ctx.read(from, at, PIECE).await?;
+        let data = ctx.read(from, at, most).await?;
         let len = data.len() as u64;
         if len == 0 {
             break;
@@ -904,9 +997,30 @@ async fn copy_pieces(ctx: &Ctx, from: &str, to: &str, writer: &mut Writer, done:
             ctx.status(format!("{}  {}", text::count(done.files, "file"), text::size(done.bytes)));
         }
     }
+    if done.check && at > 0 {
+        check(ctx, from, writer.path(), to).await?;
+    }
     writer.finish().await.map_err(|f| says(to, &f))?;
     done.files += 1;
     Ok(())
+}
+
+/// Whether both are the same. `to`: what it will be called.
+async fn check(ctx: &Ctx, from: &str, copy: &str, to: &str) -> Res<()> {
+    // Else it may come from memory.
+    ctx.settle(copy).await?;
+    let (mut at, len) = (0, piece(from).max(piece(copy)));
+    loop {
+        let (a, b) = (ctx.read(from, at, len).await?, ctx.read(copy, at, len).await?);
+        if a != b {
+            return Err(format!("{}: the copy isn't the same, nothing was moved", path::shown(to)));
+        }
+        if a.is_empty() {
+            return Ok(());
+        }
+        at += a.len() as u64;
+        ctx.status(format!("checked  {}", text::size(at)));
+    }
 }
 
 /// Of the image of a hard disk: what an old file system needs, and what can be counted with 32 bits.
@@ -1077,13 +1191,17 @@ async fn start(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
                 // The folder of a machine may have the name of its app.
                 Some(f) if is_game(f.entry.kind) || name.contains('/') => f,
                 other => {
-                    // The start of a name is enough if only one has it: here, or else an app or anywhere below the games, songs and pictures.
+                    // The start of a name is enough if only one has it: here, or else an app or anywhere below the games, songs and pictures, on the card before the sticks.
                     let start = path::name(&whole);
                     let mut games = beginning(ctx, vec![path::parent(&whole).into()], start, false).await?;
                     if games.is_empty() && !name.contains('/') {
                         games = beginning(ctx, vec![APPS.into()], start, false).await.unwrap_or_default();
                         if !games.iter().any(|g| path::same(&g.entry.name, start)) {
                             games.extend(beginning(ctx, GAMES.map(String::from).into(), start, true).await?);
+                            if games.is_empty() {
+                                let on = |stick: &String| GAMES.map(|folder| path::join(STICKS, &format!("{stick}{folder}")));
+                                games = beginning(ctx, sticks(ctx).await.iter().flat_map(on).collect(), start, true).await?;
+                            }
                         } else {
                             games.retain(|g| path::same(&g.entry.name, start));
                         }

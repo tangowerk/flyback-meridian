@@ -37,7 +37,7 @@ pub struct About {
 
 /// How loud the disk drives are, one setting for all games, and which of them holds if nobody has said anything.
 pub const DRIVE_SOUNDS: [&str; 4] = ["off", "soft", "normal", "loud"];
-pub const DRIVE_SOUND_STANDARD: usize = 2;
+pub const DRIVE_SOUND_STANDARD: usize = 3;
 
 /// The same for one game, which may differ: in the options of every system that has disk drives. The only option of an emulator that holds at once.
 pub const DRIVE_SOUND: Choice = Choice { name: "drive-sound", values: &["as set", "off", "soft", "normal", "loud"], standard: 0 };

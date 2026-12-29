@@ -575,6 +575,7 @@ dependencies = [
  "luneo-beam-remote",
  "luneo-beam-saves",
  "luneo-beam-shell",
+ "luneo-beam-storage",
  "luneo-beam-term",
  "luneo-beam-update",
  "luneo-beam-usb",
@@ -639,6 +640,15 @@ version = "0.1.0"
 dependencies = [
  "luneo-beam-home",
  "luneo-beam-tty",
+]
+
+[[package]]
+name = "luneo-beam-storage"
+version = "0.1.0"
+dependencies = [
+ "embedded-sdmmc",
+ "luneo-beam-files",
+ "luneo-beam-home",
 ]
 
 [[package]]

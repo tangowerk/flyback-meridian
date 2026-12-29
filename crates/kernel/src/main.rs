@@ -40,10 +40,13 @@ mod scart;
 mod sd;
 mod ssh;
 mod status;
+mod sticks;
 mod sweep;
 mod time;
 mod uart;
 mod usb;
+#[cfg(feature = "usb-sim")]
+mod usb_sim;
 mod v3d;
 mod world;
 mod xhci;

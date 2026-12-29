@@ -152,6 +152,8 @@ enum Role {
 struct Folder {
     name: Text,
     cluster: u32,
+    /// As in `Stored`.
+    volume: u32,
     role: Role,
     system: System,
 }
@@ -178,7 +180,13 @@ pub struct Library {
     roms: [RomFile; ROMS],
     rom_count: usize,
     state: State,
+    /// What the ids of the card's games have, and those of the games on sticks.
     reading: u16,
+    plugged: u16,
+    /// The last one given to either.
+    readings: u16,
+    /// Files, folders and text of the card: behind them is what is on sticks.
+    card: Option<(usize, usize, usize)>,
     full: bool,
     damaged: u16,
     /// The folder that is being read, whether it is open, and the long name on its way.
@@ -229,12 +237,15 @@ impl Library {
             game_count: 0,
             text: [0; TEXT],
             text_len: 0,
-            folders: [Folder { name: text, cluster: 0, role: Role::Systems, system: SYSTEM }; FOLDERS],
+            folders: [Folder { name: text, cluster: 0, volume: 0, role: Role::Systems, system: SYSTEM }; FOLDERS],
             folder_count: 0,
             roms: [RomFile { name: [0; 40], len: 0, system: SYSTEM, stored: nothing }; ROMS],
             rom_count: 0,
             state: State::New,
             reading: 0,
+            plugged: 0,
+            readings: 0,
+            card: None,
             full: false,
             damaged: 0,
             at: 0,
@@ -274,13 +285,17 @@ impl Library {
 
     /// `None` after the card was read again.
     pub fn game(&self, id: GameId) -> Option<Game<'_>> {
-        (id.reading == self.reading && (id.file as usize) < self.file_count).then(|| self.game_of(id.file))
+        ((id.file as usize) < self.file_count && id.reading == self.reading_of(id.file)).then(|| self.game_of(id.file))
+    }
+
+    fn reading_of(&self, file: u16) -> u16 {
+        if self.card.is_some_and(|(files, ..)| file as usize >= files) { self.plugged } else { self.reading }
     }
 
     fn game_of(&self, file: u16) -> Game<'_> {
         let f = &self.files[file as usize];
         let folder = &self.folders[f.folder as usize];
-        Game { id: GameId { file, reading: self.reading }, title: self.text(f.title), system: folder.system, folder: self.text(folder.name), kind: f.kind, disks: self.chain(file).count() }
+        Game { id: GameId { file, reading: self.reading_of(file) }, title: self.text(f.title), system: folder.system, folder: self.text(folder.name), kind: f.kind, disks: self.chain(file).count() }
     }
 
     /// Where the game is in the list now.
@@ -333,7 +348,43 @@ impl Library {
     fn empty(&mut self) {
         (self.file_count, self.game_count, self.text_len, self.folder_count, self.rom_count) = (0, 0, 0, 0, 0);
         (self.full, self.damaged, self.at, self.open) = (false, 0, 0, false);
-        self.reading = self.reading.wrapping_add(1);
+        self.readings = self.readings.wrapping_add(1);
+        (self.reading, self.card) = (self.readings, None);
+    }
+
+    /// Forgets the games on sticks. Those of the card stay as they are, with their ids; they must have been read to the end.
+    pub fn drop_sticks(&mut self) {
+        let Some((files, folders, text)) = self.card else { return };
+        let mut kept = 0;
+        for i in 0..self.game_count {
+            // The disks of a game are all in one folder.
+            if (self.games[i] as usize) < files {
+                self.games[kept] = self.games[i];
+                kept += 1;
+            }
+        }
+        (self.game_count, self.file_count, self.folder_count, self.text_len, self.card) = (kept, files, folders, text, None);
+    }
+
+    /// A folder with games of a system on a stick. `name`: what people see of where it is. Returns its number for `add_stick_file`.
+    pub fn add_stick_folder(&mut self, name: &str, volume: u32, cluster: u32, system: System) -> Option<usize> {
+        if self.state != State::Ready || volume == 0 {
+            return None;
+        }
+        if self.card.is_none() {
+            self.readings = self.readings.wrapping_add(1);
+            self.plugged = self.readings;
+            self.card = Some((self.file_count, self.folder_count, self.text_len));
+        }
+        let before = self.folder_count;
+        self.add_folder_on(&Name::new(name), cluster, volume, Role::Games, system);
+        (self.folder_count > before).then_some(before)
+    }
+
+    pub fn add_stick_file(&mut self, folder: usize, name: &str, stored: Stored) {
+        if stored.size > 0 && self.card.is_some_and(|(_, folders, _)| (folders..self.folder_count).contains(&folder)) {
+            self.add_game(folder, &Name::new(name), stored);
+        }
     }
 
     /// The card is gone, or there never was one. The list goes too: nothing in it can be loaded.
@@ -454,15 +505,19 @@ impl Library {
     }
 
     fn add_folder(&mut self, name: &Name, cluster: u32, role: Role, system: System) {
+        self.add_folder_on(name, cluster, 0, role, system);
+    }
+
+    fn add_folder_on(&mut self, name: &Name, cluster: u32, volume: u32, role: Role, system: System) {
         // On a damaged card a folder may be in itself.
-        if self.folders[..self.folder_count].iter().any(|f| f.cluster == cluster) {
+        if self.folders[..self.folder_count].iter().any(|f| (f.cluster, f.volume) == (cluster, volume)) {
             return;
         }
         let Some(name) = self.add_text(title(name.bytes(), false).0.bytes()).filter(|_| self.folder_count < FOLDERS) else {
             self.full = true;
             return;
         };
-        self.folders[self.folder_count] = Folder { name, cluster, role, system };
+        self.folders[self.folder_count] = Folder { name, cluster, volume, role, system };
         self.folder_count += 1;
     }
 
@@ -617,6 +672,35 @@ mod tests {
             let list = list(&l);
             assert_eq!((list.len(), first.get_or_insert(list.clone())), (40, &mut list.clone()));
         }
+    }
+
+    #[test]
+    fn games_on_sticks_come_and_go() {
+        let mut l = library();
+        l.fill(["Apple.prg", "Zebra (Disk 1).d64", "Zebra (Disk 2).d64"].into_iter());
+        let before = list(&l);
+        let zebra = l.get(1).unwrap().id;
+        let plug = |l: &mut Library, volume| {
+            let folder = l.add_stick_folder("STICK", volume, 2, System::C64).unwrap();
+            // The same folder again.
+            assert_eq!(l.add_stick_folder("STICK/x", volume, 2, System::C64), None);
+            for (i, name) in ["Blue Rock (Disk 2).d64", "Blue Rock (Disk 1).d64", "zebra (Disk 1).d64", "notes.txt"].iter().enumerate() {
+                l.add_stick_file(folder, name, Stored::new(i as u32 + 2, 1).on(volume));
+            }
+        };
+        plug(&mut l, 1);
+        plug(&mut l, 2);
+        assert_eq!(list(&l).iter().map(|(t, n)| (t.as_str(), *n)).collect::<Vec<_>>(), [("Apple", 1), ("Blue Rock", 2), ("Blue Rock", 2), ("Zebra", 2), ("zebra", 1), ("zebra", 1)]);
+        let rock = l.get(1).unwrap();
+        assert_eq!((rock.folder, l.disks(rock.id).map(|d| (d.stored.cluster, d.stored.volume)).collect::<Vec<_>>()), ("STICK", vec![(3, 1), (2, 1)]));
+        let rock = rock.id;
+        l.drop_sticks();
+        assert_eq!((list(&l), l.place(zebra), l.game(rock)), (before, Some(1), None));
+        plug(&mut l, 3);
+        // Another one at the same place in the memory isn't the same.
+        assert_eq!((l.len(), l.game(rock), l.place(zebra)), (4, None, Some(2)));
+        l.fill([].into_iter());
+        assert!(l.is_empty() && l.add_stick_folder("STICK", 4, 2, System::C64).is_some());
     }
 
     #[test]

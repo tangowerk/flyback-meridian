@@ -1689,12 +1689,12 @@ mod tests {
     fn disk_drives_are_set_beside_the_volume() {
         let (mut m, f) = (Menu::new(Settings::default()), facts("480i60"));
         press(&mut m, S, &f, &[Main, Digit(5), Up]);
-        assert_eq!(m.settings.drive_sound, 2);
-        press(&mut m, S, &f, &[Right]);
         assert_eq!(m.settings.drive_sound, 3);
-        press(&mut m, S, &f, &[Ok]);
+        press(&mut m, S, &f, &[Right]);
         assert_eq!(m.settings.drive_sound, 0);
-        press(&mut m, S, &f, &[Left, Left]);
+        press(&mut m, S, &f, &[Ok]);
+        assert_eq!(m.settings.drive_sound, 1);
+        press(&mut m, S, &f, &[Right]);
         assert_eq!(m.unsaved(5 * S).map(|s| s.drive_sound), Some(2));
     }
 

@@ -18,6 +18,8 @@ use luneo_beam_usb::{Key, Look, Pad, Players, Typed};
 
 /// How long a restart by the keyboard waits for the game.
 const RESET_US: u64 = 1_500_000;
+/// Longest wait for a stick that is still storing.
+const STICKS_US: u64 = 5_000_000;
 /// The same with a hard disk that has still to be written.
 const HARD_US: u64 = 10_000_000;
 /// Drawn per turn of the main loop, as in status.rs.
@@ -579,8 +581,10 @@ impl Osd {
             self.play.end();
             now + wait
         });
-        let done = self.play.is_over() || now > end;
+        // Sticks get a little longer: one that stores 120 KB at a time may be slow.
+        let done = self.play.is_over() && shelf.sticks.is_quiet() || now > end + if shelf.sticks.is_quiet() { 0 } else { STICKS_US };
         if done {
+            println!("usb: {}", if shelf.sticks.is_quiet() { "everything stored" } else { "NOT everything stored" });
             self.leaving = None;
         }
         done
