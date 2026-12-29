@@ -4,7 +4,8 @@
 //! only takes it out; `?cpu` prints what is in the machine's folder, `shot/FILE.ppm` writes a
 //! picture, `type/dir+df0;!` types `dir df0:` and Return, `save/FILE` and `load/FILE` a state. `restart` switches off and on again with what was written to the disks; `fast`: an Amiga's disks don't take their time.
 //!
-//! PLAN: `12:fire,14.5:click,20:disk2,25:key28,30:right`: from this second on for a fifth of one, `right*3` for three seconds, `mouse/-3/1` so far with every picture. Without a
+//! PLAN: `12:fire,14.5:click,20:disk2,25:key28,30:right`: from this second on for a fifth of one, `right*3` for three seconds, `2fire` on the second joystick, `rclick`,
+//! `mouse/-3/1` so far with every picture. Without a
 //! plan fire and the mouse button are pressed in turn, every two seconds.
 
 use std::{env, fs, io::{Read, Seek, SeekFrom, Write}, path::Path, task::Poll, time::Instant};
@@ -16,19 +17,23 @@ const ACROSS: usize = 6;
 const SMALL: usize = 2;
 
 fn hold(input: &mut Input, what: &str) {
-    match what {
-        "fire" => input.pads[0] = input.pads[0] | Pad::FIRE,
-        "up" => input.pads[0] = input.pads[0] | Pad::UP,
-        "down" => input.pads[0] = input.pads[0] | Pad::DOWN,
-        "left" => input.pads[0] = input.pads[0] | Pad::LEFT,
-        "right" => input.pads[0] = input.pads[0] | Pad::RIGHT,
-        "click" => input.mouse.left = true,
+    // `2fire`: on the second joystick.
+    let (pad, name) = what.strip_prefix('2').map_or((0, what), |name| (1, name));
+    let button = match name {
+        "fire" => Pad::FIRE,
+        "up" => Pad::UP,
+        "down" => Pad::DOWN,
+        "left" => Pad::LEFT,
+        "right" => Pad::RIGHT,
+        "click" => return input.mouse.left = true,
+        "rclick" => return input.mouse.right = true,
         _ if what.starts_with("mouse/") => {
             let (x, y) = what[6..].split_once('/').expect("mouse/X/Y");
-            (input.mouse.x, input.mouse.y) = (x.parse().unwrap(), y.parse().unwrap());
+            return (input.mouse.x, input.mouse.y) = (x.parse().unwrap(), y.parse().unwrap());
         }
-        _ => input.keys.set(u8::from_str_radix(what.trim_start_matches("key"), 16).expect("a key's usage"), true),
-    }
+        _ => return input.keys.set(u8::from_str_radix(what.trim_start_matches("key"), 16).expect("a key's usage"), true),
+    };
+    input.pads[pad] = input.pads[pad] | button;
 }
 
 fn write_ppm(file: &str, width: usize, picture: &[u32]) {
