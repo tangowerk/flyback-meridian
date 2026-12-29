@@ -111,6 +111,8 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
     let mut usb = pin!(usb::run(&keys, sticks));
     let mut usb_longest = 0;
     let mut last_turn = time::micros();
+    // Servers for names.
+    let mut names = Vec::new();
     loop {
         let turn = time::micros();
         longest = longest.max(turn - last_turn);
@@ -265,6 +267,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         asking.poll(sockets.get_mut::<udp::Socket>(date_socket));
         let beam = &mut osd.beam;
         beam.lines.poll(&mut interface, &mut sockets, &mut beam.door);
+        shelf.nets.poll(&mut interface, &mut sockets, &names, &mut beam.door, shelf.careful, date::now());
         interface.poll_maintenance(now());
         for _ in 0..tape.packets() {
             if interface.poll_egress(now(), &mut eth, &mut sockets) == PollResult::None {
@@ -281,11 +284,12 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                     let _ = a.push(IpCidr::Ipv4(lease.address));
                 });
                 osd.beam.door.address = Some(format!("{}", lease.address.address()));
+                names = lease.dns_servers.to_vec();
                 osd.beam.lines.set_link(Some(Link {
                     address: lease.address.address(),
                     prefix: lease.address.prefix_len(),
                     router: lease.router,
-                    names: lease.dns_servers.to_vec(),
+                    names: names.clone(),
                     mac,
                 }));
                 asking.router(lease.router);

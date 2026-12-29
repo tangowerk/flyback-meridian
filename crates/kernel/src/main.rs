@@ -25,6 +25,7 @@ mod load;
 mod log;
 mod mailbox;
 mod mmu;
+mod nas;
 mod net;
 mod osd;
 mod ota;

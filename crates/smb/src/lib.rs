@@ -265,6 +265,11 @@ impl Share {
         self.ask(u32::MAX, |r| *r == Request::Leave, || Request::Leave).map_ok(|_| ())
     }
 
+    /// Calls the server, if nobody has yet.
+    pub fn wake(&self) {
+        self.core.wanted.set(true);
+    }
+
     /// Whether nothing is being written: a restart should wait for that.
     pub fn is_quiet(&self) -> bool {
         !self.core.opens.borrow().iter().any(|o| o.is_dirty()) && !self.jobs.iter().any(|j| !j.request.only_reads())

@@ -588,6 +588,7 @@ dependencies = [
  "luneo-beam-remote",
  "luneo-beam-saves",
  "luneo-beam-shell",
+ "luneo-beam-smb",
  "luneo-beam-storage",
  "luneo-beam-term",
  "luneo-beam-update",
@@ -661,6 +662,19 @@ version = "0.1.0"
 dependencies = [
  "luneo-beam-home",
  "luneo-beam-tty",
+]
+
+[[package]]
+name = "luneo-beam-smb"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "ctr",
+ "getrandom",
+ "ghash",
+ "hmac",
+ "luneo-beam-home",
+ "sha2",
 ]
 
 [[package]]

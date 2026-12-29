@@ -2,12 +2,12 @@
 //!
 //! `Beam` stays, `Turn` borrows for one turn of the main loop what the answers need, and is the `World`.
 
-use crate::{audio::Audio, card::{Shelf, User}, date, grow, play::Play, println, sticks::{self, USB}, time};
+use crate::{audio::Audio, card::{Shelf, User}, date, grow, nas::{self, At, NET}, play::Play, println, sticks::{self, USB}, time};
 use alloc::{format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::task::{Poll, ready};
 use luneo_beam_emu::{answer::Answer as Answered, Inside, System};
 use luneo_beam_gpu::Effect;
-use luneo_beam_home::{Answer, Choice, Device, Disks, Door, Entry, Fault, Growth, Guest, Kind, Net, Open, Picture, Room, Setting, Volume, World, Zone};
+use luneo_beam_home::{Answer, Choice, Device, Disks, Door, Entry, Fault, Growth, Guest, Kind, Mount, Mounted, Net, Open, Picture, Room, Setting, Volume, World, Zone};
 use luneo_beam_menu::{Age, Menu};
 use luneo_beam_net::Lines;
 use luneo_beam_remote::{FOLDER, SECRETS};
@@ -84,7 +84,7 @@ pub struct Turn<'a> {
 
 /// The path that a file has on its own volume.
 fn there(path: &str) -> String {
-    sticks::split(path).map_or_else(|| path.to_string(), |(_, rest)| format!("/{rest}"))
+    nas::outside(path).map_or_else(|| path.to_string(), |(_, rest)| format!("/{rest}"))
 }
 
 /// The folder with the keys belongs to the server: the shell may look, but let nobody in by writing there.
@@ -107,10 +107,12 @@ struct Whose {
 }
 
 enum Place<'a> {
-    /// Or on a stick.
+    /// Or on a stick, or in the network.
     Card,
     /// The folder with all sticks.
     Usb,
+    /// The one with all that is in the network.
+    Net,
     /// The folder with all that are open.
     Open,
     /// None of them has this name.
@@ -255,6 +257,9 @@ impl Turn<'_> {
         if let Some((name, _)) = sticks::split(path) {
             return if name.is_empty() { Place::Usb } else { Place::Card };
         }
+        if let Some((name, _)) = nas::split(path) {
+            return if name.is_empty() { Place::Net } else { Place::Card };
+        }
         if first.eq_ignore_ascii_case(APPS) && apps().next().is_some() {
             return if rest.is_empty() { Place::Apps } else { System::alone(rest).map_or(Place::Nowhere, Place::App) };
         }
@@ -328,9 +333,9 @@ impl Turn<'_> {
     }
 
     /// Something that changes the card at `path`.
-    fn change(&mut self, path: &str, ask: impl FnMut(&mut crate::card::Tree, &str) -> luneo_beam_files::Answer<(), sticks::Trouble>) -> Answer<()> {
+    fn change(&mut self, path: &str, ask: impl FnMut(&mut At, &str) -> luneo_beam_files::Answer<(), sticks::Trouble>) -> Answer<()> {
         // The volume itself.
-        if sticks::split(path).is_some_and(|(_, rest)| rest.is_empty()) {
+        if nas::outside(path).is_some_and(|(_, rest)| rest.is_empty()) {
             return Poll::Ready(Err(Fault::ReadOnly));
         }
         if self.user != User::Remote && is_keys(path) {
@@ -417,6 +422,9 @@ impl World for Turn<'_> {
                         if !self.shelf.sticks.mounts.borrow().is_empty() {
                             insert(&mut list, folder(USB));
                         }
+                        if !self.shelf.nets.is_empty() {
+                            insert(&mut list, folder(NET));
+                        }
                     }
                     list
                 })
@@ -431,6 +439,11 @@ impl World for Turn<'_> {
             Place::Usb => {
                 let mut list = Vec::new();
                 self.shelf.sticks.mounts.borrow().iter().for_each(|m| insert(&mut list, folder(&m.name)));
+                Ok(list)
+            }
+            Place::Net => {
+                let mut list = Vec::new();
+                self.shelf.nets.names().for_each(|name| insert(&mut list, folder(name)));
                 Ok(list)
             }
             Place::Nowhere => Err(Fault::NotFound),
@@ -459,6 +472,8 @@ impl World for Turn<'_> {
     fn entry(&mut self, path: &str) -> Answer<Entry> {
         Poll::Ready(match self.place(path) {
             Place::Usb => Ok(folder(USB)),
+            Place::Net => Ok(folder(NET)),
+            Place::Card if let Some((name, "")) = nas::split(path) => self.shelf.nets.name(name).map(folder).ok_or(Fault::NotFound),
             Place::Card if sticks::split(path).is_some_and(|(_, rest)| rest.is_empty()) => {
                 let name = sticks::split(path).map_or("", |(name, _)| name);
                 self.shelf.sticks.find(name).map(|i| folder(&self.shelf.sticks.mounts.borrow()[i].name)).ok_or(Fault::NotFound)
@@ -485,7 +500,7 @@ impl World for Turn<'_> {
             Place::Card => self.shelf.at(self.user, path, |t, p| t.read(p, from, buffer)),
             Place::Nowhere => Poll::Ready(Err(Fault::NotFound)),
             Place::App(_) => Poll::Ready(Ok(0)),
-            Place::Guest(_, "") | Place::States(_) | Place::Open | Place::Apps | Place::Usb => Poll::Ready(Err(Fault::IsAFolder)),
+            Place::Guest(_, "") | Place::States(_) | Place::Open | Place::Apps | Place::Usb | Place::Net => Poll::Ready(Err(Fault::IsAFolder)),
             Place::Guest(whose, path) => {
                 let n = buffer.len().min(MOST);
                 let ask = with(path, move |i, path| {
@@ -516,7 +531,7 @@ impl World for Turn<'_> {
         match self.place(path) {
             Place::Card => self.change(path, |t, p| t.write(p, from, data)),
             Place::Nowhere => Poll::Ready(Err(Fault::NotFound)),
-            Place::Guest(_, "") | Place::States(_) | Place::Open | Place::Apps | Place::Usb => Poll::Ready(Err(Fault::IsAFolder)),
+            Place::Guest(_, "") | Place::States(_) | Place::Open | Place::Apps | Place::Usb | Place::Net => Poll::Ready(Err(Fault::IsAFolder)),
             Place::Guest(whose, path) => {
                 let what = format!("write {from} {} {:x} {path}", data.len(), luneo_beam_emu::sum(data));
                 let data = data.to_vec();
@@ -529,7 +544,7 @@ impl World for Turn<'_> {
     fn make_folder(&mut self, path: &str) -> Answer<()> {
         match self.place(path) {
             Place::Card => self.change(path, |t, p| t.make_folder(p)),
-            Place::Guest(_, "") | Place::States(_) | Place::Open | Place::Apps | Place::Usb => Poll::Ready(Err(Fault::Exists)),
+            Place::Guest(_, "") | Place::States(_) | Place::Open | Place::Apps | Place::Usb | Place::Net => Poll::Ready(Err(Fault::Exists)),
             _ => Poll::Ready(Err(Fault::ReadOnly)),
         }
     }
@@ -538,7 +553,7 @@ impl World for Turn<'_> {
         match self.place(path) {
             Place::Card => self.change(path, |t, p| t.remove(p)),
             Place::Nowhere => Poll::Ready(Err(Fault::NotFound)),
-            Place::Guest(_, "") | Place::States(_) | Place::Open | Place::Apps | Place::Usb | Place::App(_) => Poll::Ready(Err(Fault::ReadOnly)),
+            Place::Guest(_, "") | Place::States(_) | Place::Open | Place::Apps | Place::Usb | Place::Net | Place::App(_) => Poll::Ready(Err(Fault::ReadOnly)),
             Place::Guest(whose, path) => self.alter(whose, &format!("remove {path}"), with(path, |i, path| i.remove(path))),
             Place::State(whose, name) => {
                 let state = ready!(self.state(whose, name))?;
@@ -590,8 +605,8 @@ impl World for Turn<'_> {
     fn room(&mut self, path: &str) -> Answer<Room> {
         match self.place(path) {
             Place::Guest(whose, path) if whose.id.is_some() => self.inside(whose, &format!("room {path}"), with(path, |i, path| i.room(path))).map_ok(|(free, all)| Room { free, all, about: false }),
-            Place::Usb => Poll::Ready(Err(Fault::IsAFolder)),
-            Place::Card if sticks::split(path).is_some() => self.shelf.at(self.user, path, |t, _| t.room()),
+            Place::Usb | Place::Net => Poll::Ready(Err(Fault::IsAFolder)),
+            Place::Card if nas::outside(path).is_some() => self.shelf.at(self.user, path, |t, _| t.room()),
             _ => self.shelf.free(self.user),
         }
     }
@@ -611,6 +626,24 @@ impl World for Turn<'_> {
 
     fn eject(&mut self, name: &str) -> Answer<Vec<String>> {
         self.shelf.sticks.eject(name, time::micros()).map_err(Fault::Other)
+    }
+
+    fn mounts(&self) -> Vec<Mounted> {
+        self.shelf.nets.list()
+    }
+
+    fn mount(&mut self, mount: &Mount) -> Answer<()> {
+        self.shelf.nets.mount(mount)
+    }
+
+    fn keep_mount(&mut self, name: &str, keep: bool) -> Result<(), Fault> {
+        self.shelf.nets.keep(name, keep, &mut self.beam.door)
+    }
+
+    fn unmount(&mut self, name: &str) -> Answer<()> {
+        // Once: it stays forgotten, whatever the server says to it.
+        let _ = self.shelf.nets.keep(name, false, &mut self.beam.door);
+        self.shelf.nets.unmount(name)
     }
 
     fn growth(&mut self) -> Answer<Growth> {

@@ -37,6 +37,8 @@ pub struct Found {
     pub entry: Entry,
     /// Of its path in this share: always the same number.
     pub place: u32,
+    /// Another one as soon as somebody writes to it, except with `patch`.
+    pub stamp: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,6 +128,8 @@ pub struct Open {
     writes: bool,
     /// Not stored for good yet.
     dirty: Cell<bool>,
+    /// Whoever writes in the middle of it leaves the time of its last change as it was.
+    time: Option<u64>,
     size: Cell<u64>,
     used: Cell<u64>,
     /// Where the last reading ended, and whether it went on from the one before.
@@ -303,7 +307,9 @@ impl Core {
             self.line.borrow_mut().post(msg::close(&open.id), self.now.get());
             return Ok(());
         }
-        let answers = match self.call([msg::flush(&open.id), msg::close(&open.id)]).answers().await {
+        let time = open.time.map(|t| msg::set_written(&open.id, t));
+        let asks: Vec<Ask> = [Some(msg::flush(&open.id)), time, Some(msg::close(&open.id))].into_iter().flatten().collect();
+        let answers = match self.call(asks).answers().await {
             Ok(answers) => answers,
             Err(_) => {
                 self.breaks(&open.path, "the connection was lost before it was stored".into());
@@ -322,7 +328,7 @@ impl Core {
         }
     }
 
-    async fn keep(&self, user: u32, path: &str, made: msg::Opened, writes: bool) -> Res<Rc<Open>> {
+    async fn keep(&self, user: u32, path: &str, made: msg::Opened, writes: bool, time: Option<u64>) -> Res<Rc<Open>> {
         while self.opens.borrow().len() >= OPENS {
             let oldest = {
                 let opens = &mut *self.opens.borrow_mut();
@@ -334,7 +340,7 @@ impl Core {
             self.put_away(&oldest).await?;
         }
         let open = Rc::new(Open {
-            user, path: key(path), id: made.id, writes, dirty: Cell::new(false), size: Cell::new(made.size), used: Cell::new(self.now.get()), next: Cell::new(0), steady: Cell::new(false), queue: RefCell::default(),
+            user, path: key(path), id: made.id, writes, dirty: Cell::new(false), time, size: Cell::new(made.size), used: Cell::new(self.now.get()), next: Cell::new(0), steady: Cell::new(false), queue: RefCell::default(),
         });
         self.opens.borrow_mut().push(open.clone());
         Ok(open)
@@ -356,7 +362,7 @@ impl Core {
             Some(open) => open,
             None => {
                 let made = self.create(&known(path)?, msg::READS, msg::SHARE_ALL, msg::OPEN, msg::NO_FOLDER).await?;
-                self.keep(user, path, made, false).await?
+                self.keep(user, path, made, false, None).await?
             }
         };
         let done = self.read_open(&open, from, len).await;
@@ -432,14 +438,14 @@ impl Core {
     }
 
     async fn write(&self, user: u32, path: &str, from: u64, data: &[u8], patches: bool) -> Res<()> {
-        let mut open = self.known(user, path, true);
+        let mut open = self.known(user, path, true).filter(|o| o.time.is_some() == patches);
         if from == 0 && !patches {
             let name = there(path)?;
             let key = key(path);
             self.quiet(|o| o.path == key).await?;
             self.broken.borrow_mut().retain(|b| b.0 != key);
             let made = self.create(&name, msg::WRITES, msg::SHARE_READ, msg::EMPTY, msg::NO_FOLDER).await?;
-            let new = self.keep(user, path, msg::Opened { size: 0, ..made }, true).await?;
+            let new = self.keep(user, path, msg::Opened { size: 0, ..made }, true, None).await?;
             // Also an empty one has to be stored.
             new.dirty.set(true);
             open = Some(new);
@@ -453,7 +459,7 @@ impl Core {
                 }
                 self.quiet(|o| o.path == key).await?;
                 let made = self.create(&known(path)?, msg::WRITES, msg::SHARE_READ, msg::OPEN, msg::NO_FOLDER).await?;
-                self.keep(user, path, made, true).await?
+                self.keep(user, path, made, true, patches.then_some(made.written)).await?
             }
         };
         let end = from.checked_add(data.len() as u64).ok_or(Fault::BadName)?;
@@ -506,7 +512,7 @@ impl Core {
         self.quiet(|o| o.writes && o.path.rsplit_once('/').map_or("", |p| p.0) == folder && (pattern == "*" || o.path.ends_with(&pattern.to_lowercase()))).await?;
         let to_found = |n: Named| {
             let place = place(&folder, &n.name);
-            Found { entry: Entry { kind: if n.folder { Kind::Folder } else { Kind::File }, name: n.name, size: n.size, time: n.time, picture: None }, place }
+            Found { entry: Entry { kind: if n.folder { Kind::Folder } else { Kind::File }, name: n.name, size: n.size, time: msg::seconds(n.written), picture: None }, place, stamp: n.written }
         };
         let open = msg::create(&known(path)?, msg::READS, msg::SHARE_ALL, msg::OPEN, msg::FOLDER);
         if pattern != "*" {

@@ -154,7 +154,11 @@ def everything(nas, tmp, share, log, *who):
     # Behind the end, and in the middle.
     c.says("append", tmp / "a", "/none")
     c.says("append", tmp / "a", "/none")
+    # Whoever writes in the middle changes nothing by which it is known.
+    was = c.says("stamp", "/none")
+    time.sleep(0.02)
     c.says("patch", tmp / "a", "/none", 1000)
+    assert c.says("stamp", "/none") == was
     assert "shorter" in c.fails("patch", tmp / "a", "/none", 6_000_000)
     c.says("settle", "/none")
     assert (there / "none").read_bytes() == data[:1000] + data + data[1000:]
@@ -282,7 +286,8 @@ def changed_on_the_way(nas, tmp):
             (tmp / "b").unlink(missing_ok=True)
             good, said = c.ask("get", "/x", tmp / "b")
             assert not good or (tmp / "b").read_bytes() == data, (share, after)
-            assert not good, (share, after)
+            # Far behind, what came before it is good, and a new connection goes on from there.
+            assert not good or after > 128 << 10, (share, after)
             c.close()
         (nas.folder / share.lower() / "x").unlink()
 

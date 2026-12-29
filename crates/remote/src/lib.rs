@@ -14,6 +14,7 @@ mod control;
 mod files;
 mod keys;
 mod line;
+mod shares;
 mod store;
 mod terminal;
 mod view;

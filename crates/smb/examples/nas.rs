@@ -92,6 +92,7 @@ impl Pc {
                 Ok(all.iter().map(|f| format!("{}:{:?}:{}:{}", f.entry.name, f.entry.kind, f.entry.size, f.entry.time)).collect::<Vec<_>>().join("|"))
             }
             ["find", path] => self.wait(|s| s.find(1, path)).map(|f| format!("{}:{:?}:{}", f.entry.name, f.entry.kind, f.entry.size)),
+            ["stamp", path] => self.wait(|s| s.find(1, path)).map(|f| f.stamp.to_string()),
             ["get", path, to] => {
                 let (mut all, mut buffer) = (Vec::new(), vec![0; LARGE]);
                 loop {

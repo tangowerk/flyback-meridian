@@ -165,12 +165,14 @@ pub fn create(path: &str, access: u32, share: u32, what: u32, options: u32) -> A
 pub struct Opened {
     pub id: Id,
     pub size: u64,
+    /// When somebody wrote to it last, as the server counts.
+    pub written: u64,
 }
 
 pub fn opened(a: &Answer) -> Option<Opened> {
-    let mut r = a.body(48)?;
-    let (size, _, _, id) = (r.u64()?, r.u32()?, r.u32()?, r.array()?);
-    Some(Opened { id, size })
+    let mut r = a.body(24)?;
+    let (written, _, _, size, _, _, id) = (r.u64()?, r.u64()?, r.u64()?, r.u64()?, r.u32()?, r.u32()?, r.array()?);
+    Some(Opened { id, size, written })
 }
 
 pub fn close(id: &Id) -> Ask {
@@ -214,8 +216,8 @@ pub struct Named {
     pub name: String,
     pub folder: bool,
     pub size: u64,
-    /// Seconds since 1970, 0: unknown.
-    pub time: u64,
+    /// When somebody wrote to it last, as the server counts; `seconds` makes something of it.
+    pub written: u64,
 }
 
 fn buffer(a: &Answer) -> Option<&[u8]> {
@@ -247,7 +249,7 @@ pub fn listed(a: &Answer) -> Option<Vec<Named>> {
         let (size, _, kind, len) = (r.u64()?, r.u64()?, r.u32()?, r.u32()?);
         let name = text(r.bytes(len as usize)?);
         if is_name(&name) {
-            out.push(Named { name, folder: kind & 0x10 != 0, size: if kind & 0x10 != 0 { 0 } else { size }, time: seconds(time) });
+            out.push(Named { name, folder: kind & 0x10 != 0, size: if kind & 0x10 != 0 { 0 } else { size }, written: time });
         }
         match next {
             0 => return Some(out),
@@ -280,6 +282,11 @@ fn set(id: &Id, class: u8, data: Writer) -> Ask {
 pub fn rename(id: &Id, to: &str, over: bool) -> Ask {
     let name = utf16(to);
     set(id, 10, Writer::default().u8(over as u8).zeros(7).u64(0).u32(name.len() as u32).bytes(&name).zeros(8usize.saturating_sub(name.len())))
+}
+
+/// As if somebody had written to it last at that time.
+pub fn set_written(id: &Id, time: u64) -> Ask {
+    set(id, 4, Writer::default().u64(0).u64(0).u64(time).u64(0).u32(0).u32(0))
 }
 
 pub fn remove(id: &Id) -> Ask {

@@ -1,6 +1,6 @@
 //! The key of this device and those who may come in, on the card. One question to the world at a time, asked until it is answered.
 
-use crate::keys;
+use crate::{keys, shares};
 use alloc::{collections::VecDeque, format, string::String, vec, vec::Vec};
 use core::task::Poll;
 use luneo_beam_home::{Door, Fault, World};
@@ -11,7 +11,10 @@ pub const FOLDER: &str = "/ssh";
 const HOST: &str = "/ssh/host";
 /// The same of the key this device shows others.
 const LOGIN: &str = "/ssh/login";
-pub const SECRETS: [&str; 2] = [HOST, LOGIN];
+/// Storage in the network, with what opens it.
+const SHARES: &str = "/ssh/mounts";
+/// Also while the new one is written.
+pub const SECRETS: [&str; 4] = [HOST, LOGIN, SHARES, "/ssh/mounts.new"];
 const KNOWN: &str = "/ssh/authorized_keys";
 const HOSTS: &str = "/ssh/known_hosts";
 /// More would be another file.
@@ -22,7 +25,7 @@ const AGAIN_US: u64 = 5_000_000;
 enum Ask {
     /// One of `SECRETS`.
     Secret(&'static str),
-    /// `KNOWN` or `HOSTS`, and what was read of it so far.
+    /// `KNOWN`, `HOSTS` or `SHARES`, and what was read of it so far.
     List(&'static str, Vec<u8>),
     Folder,
     WriteSecret(&'static str, [u8; 32]),
@@ -58,7 +61,7 @@ impl Store {
         if self.from.is_none_or(|at| now >= at + AGAIN_US && !world.door().ready && self.asks.is_empty()) {
             self.from = Some(now);
             // The one that makes the door ready is the last.
-            self.asks = [Ask::Secret(HOST), Ask::Secret(LOGIN), Ask::List(HOSTS, Vec::new()), Ask::List(KNOWN, Vec::new())].into();
+            self.asks = [Ask::Secret(HOST), Ask::Secret(LOGIN), Ask::List(HOSTS, Vec::new()), Ask::List(SHARES, Vec::new()), Ask::List(KNOWN, Vec::new())].into();
         }
         let door = world.door();
         door.looking = !door.ready && !self.asks.is_empty();
@@ -67,6 +70,8 @@ impl Store {
                 self.asks = [Ask::Folder, Ask::WriteList(KNOWN, keys::write(&door.known, door.off)), Ask::Replace(KNOWN)].into();
             } else if core::mem::take(&mut door.hosts_changed) {
                 self.asks = [Ask::Folder, Ask::WriteList(HOSTS, keys::write_hosts(&door.hosts)), Ask::Replace(HOSTS)].into();
+            } else if core::mem::take(&mut door.shares_changed) {
+                self.asks = [Ask::Folder, Ask::WriteList(SHARES, shares::write(&door.shares)), Ask::Replace(SHARES)].into();
             } else if door.pairing && self.host.is_none() {
                 match generate() {
                     Some(seed) => self.asks = [Ask::Folder, Ask::WriteSecret(HOST, seed)].into(),
@@ -112,6 +117,11 @@ impl Store {
                             let door = world.door();
                             if *path == HOSTS {
                                 door.hosts = keys::read_hosts(&text);
+                            } else if *path == SHARES {
+                                // Without a card it is read again and again: what somebody has done since stays.
+                                if !core::mem::replace(&mut door.shares_known, true) {
+                                    door.shares = shares::read(&text);
+                                }
                             } else {
                                 (door.known, door.off) = keys::read(&text);
                                 door.ready = true;
@@ -138,7 +148,7 @@ impl Store {
             },
             Ask::Replace(path) => match world.replace(&new(path), path) {
                 Poll::Pending => return,
-                Poll::Ready(done) => done.map(|()| self.log.push(format!("ssh: who {} is on the card", if *path == KNOWN { "may come in" } else { "others are" }))),
+                Poll::Ready(done) => done.map(|()| self.log.push(format!("ssh: who {} is on the card", match *path { KNOWN => "may come in", HOSTS => "others are", _ => "has storage for us" }))),
             },
         };
         self.asks.pop_front();
@@ -175,10 +185,10 @@ fn none_is_fine(why: Fault) -> Result<(), Fault> {
     if why == Fault::NotFound { Ok(()) } else { Err(why) }
 }
 
-fn from_hex(text: &str) -> Option<[u8; 32]> {
+pub fn from_hex<const N: usize>(text: &str) -> Option<[u8; N]> {
     let bytes = text.as_bytes();
-    let mut out = [0; 32];
-    if bytes.len() != 64 {
+    let mut out = [0; N];
+    if bytes.len() != 2 * N {
         return None;
     }
     for (o, two) in out.iter_mut().zip(bytes.chunks(2)) {

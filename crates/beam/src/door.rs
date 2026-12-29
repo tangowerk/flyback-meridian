@@ -23,6 +23,25 @@ pub struct Host {
     pub print: String,
 }
 
+/// Storage in the network that comes back after each start.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Share {
+    /// Its folder in `/net`.
+    pub name: String,
+    pub server: String,
+    pub port: Option<u16>,
+    pub share: String,
+    /// With the hash of the password: whoever has it gets in as if it was the password.
+    pub user: Option<(String, [u8; 16])>,
+}
+
+impl core::fmt::Debug for Share {
+    /// Without the secret.
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        write!(f, "{} //{}/{}", self.name, self.server, self.share)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Door {
     /// The card was read: before that nobody knows anything.
@@ -49,6 +68,11 @@ pub struct Door {
     pub hosts: Vec<Host>,
     /// `hosts` are to be written to the card.
     pub hosts_changed: bool,
+    /// Storage in the network, and whether it was read from the card.
+    pub shares: Vec<Share>,
+    pub shares_known: bool,
+    /// `shares` are to be written to the card.
+    pub shares_changed: bool,
     /// The lists are just read from the card.
     pub looking: bool,
     /// The public half of the key this device shows others, as a line for their `authorized_keys`. Set `wants_login` to have one made.
