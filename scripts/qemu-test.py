@@ -1047,7 +1047,11 @@ def test_world():
     extra = ("-drive", f"if=sd,format=raw,file={WORLD_CARD}")
     for again in (False, True):
         log = run("world again" if again else "world", "keys", "ready", functools.partial(world, again), extra)
-        assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log and "not noted" not in log
+        # Settings that are saved meanwhile interrupt a state: it has to be there a moment later.
+        for name in re.findall(r"(\S+) not written yet: Card\(Interrupted\)", log):
+            assert re.search(rf"{re.escape(name)} not written yet.*{re.escape(name)}: \d+ KB written", log, re.S), f"{name} never came"
+        rest = log.replace("not written yet: Card(Interrupted)", "")
+        assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in rest and "not noted" not in log
         check_card(WORLD_CARD)
 
 
@@ -1461,6 +1465,7 @@ def viewer(qmp_path, wait, port):
     end = time.monotonic() + 10
     while not answered("guest|", 'Ok("None', timeout=1):
         assert time.monotonic() < end, "Escape doesn't end it"
+    quiet(answered)
 
 
 def harddisk(folder, step, qmp_path, wait, port):
