@@ -187,7 +187,7 @@ systems! {
             Choice { name: "floppy", values: &["normal", "fast"], standard: 0 },
             Choice { name: "drives", values: &["1", "2"], standard: 0 },
         ],
-        endings: &[Ending { name: "ADF", disk: true, whole: true }, Ending { name: "HDF", disk: false, whole: false }],
+        endings: &[Ending { name: "ADF", disk: true, whole: true }, Ending { name: "HDF", disk: false, whole: false }, Ending { name: "SCP", disk: true, whole: true }],
         roms: &[Rom {
             name: "Kickstart 1.3",
             files: &[

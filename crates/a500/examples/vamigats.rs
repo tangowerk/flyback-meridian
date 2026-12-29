@@ -13,7 +13,7 @@ use std::{
 };
 
 use luneo_beam_a500::{
-    Amiga, Config, DISK_SIZE,
+    Amiga, Config, DISK_SIZE, Disk,
     denise::{HEIGHT, PARTS, WIDTH},
 };
 
@@ -65,7 +65,7 @@ fn started(rom: &[u8], config: Config, disk: Arc<[u8]>, kept: &Kept) -> (Amiga, 
     }
     let (_, amiga, pictures) = kept.iter().find(|k| k.0 == config).unwrap();
     let (mut amiga, pictures) = (amiga.clone(), *pictures);
-    amiga.board.drives[0].disk = Some(disk);
+    amiga.board.drives[0].disk = Some(Disk::Sectors(disk));
     (amiga, pictures)
 }
 

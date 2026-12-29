@@ -16,20 +16,23 @@ mod values;
 
 use core::mem::take;
 
-use alloc::{boxed::Box, format, sync::Arc, vec, vec::Vec};
+use alloc::{boxed::Box, format, sync::Arc, string::String, vec, vec::Vec};
 
 use luneo_beam_a500::floppy::Written;
 use luneo_beam_a500::harddisk::Controller;
 use luneo_beam_a500::denise::{HEIGHT, PARTS, WIDTH};
-use luneo_beam_a500::{Amiga as Core, Config, DISK_SIZE};
+use luneo_beam_a500::{Amiga as Core, Config, Disk as Medium, state::NOW};
 
 use crate::input::Keys;
 use crate::state::{self, Reader};
 use crate::{Alone, Crew, Error, Game, Input, Inside, Job, Machine, Pad, Progress, Roms, System, Told, Video, Wish, has_ending, sum};
 
-const STATE: &[u8; 4] = b"LBA3";
-/// Those before it that are still taken: without anything about written disks, then without settings and a second drive.
-const OLD: [&[u8; 4]; 2] = [b"LBA1", b"LBA2"];
+const STATE: &[u8; 4] = b"LBA4";
+/// Those before it that are still taken: without anything about written disks, then without settings and a second drive, then with tracks that
+/// were all of one length.
+const OLD: [&[u8; 4]; 3] = [b"LBA1", b"LBA2", b"LBA3"];
+/// All disks of a game together, as they are in memory: some more than 12 as strings of bits. The machine needs the rest.
+const MOST: usize = 28 << 19;
 /// Colour clocks a second.
 const CLOCK: u32 = 3_546_895;
 const LINE: u32 = 227;
@@ -44,7 +47,7 @@ const NONE: u8 = 0xFF;
 /// The counters of the mouse have 8 bits: in one picture it can't go further, the rest comes in the next one.
 const FAR: i32 = 100;
 
-type Disk = (Arc<[u8]>, u64);
+type Disk = (Medium, u64);
 
 /// The value of each of `System::Amiga.options()`.
 type Settings = [u8; 5];
@@ -116,10 +119,12 @@ fn switches(pad: Pad) -> u16 {
 
 impl Amiga {
     pub fn load(game: &Game, roms: &Roms, changes: Option<&[u8]>) -> Result<Self, Error> {
-        let disks = game.disks.iter().map(|data| {
-            // Some have a few tracks more than the usual 80.
-            let whole = data.len().is_multiple_of(DISK_SIZE / 80) && (80..=84).contains(&(data.len() / (DISK_SIZE / 80)));
-            if whole { Ok((Arc::from(*data), sum(data))) } else { Err(Error::Game(format!("a disk of {} bytes, not of {DISK_SIZE}", data.len()))) }
+        let mut size = 0;
+        let disks = game.disks.iter().enumerate().map(|(i, data)| {
+            let which = if game.disks.len() > 1 { format!("disk {}: ", i + 1) } else { String::new() };
+            let disk = Medium::read(data).map_err(|why| Error::Game(format!("{which}{why} ({} bytes)", data.len())))?;
+            size += disk.size();
+            if size > MOST { Err(Error::Game("there isn't enough memory for so many disks".into())) } else { Ok((disk, sum(data))) }
         });
         let disks = disks.collect::<Result<Arc<[Disk]>, _>>()?;
         // The caller has checked that it is there.
@@ -322,7 +327,7 @@ impl Amiga {
 
 /// See [`crate::Emulator::changes_in`].
 pub fn changes_in(state: &[u8]) -> Option<&[u8]> {
-    let mut r = Reader(state::peek(state, STATE).or_else(|| state::peek(state, OLD[1]))?);
+    let mut r = Reader([STATE, OLD[2], OLD[1]].iter().find_map(|magic| state::peek(state, magic))?);
     let size = r.number().ok()? as usize;
     // Of a machine without disks there are none.
     r.take(size).ok().filter(|changes| !changes.is_empty())
@@ -416,7 +421,7 @@ impl Machine for Amiga {
         let mut held = Keys::default();
         r.take(32)?.iter().enumerate().for_each(|(i, b)| (0..8).for_each(|bit| held.set((i * 8 + bit) as u8, b >> bit & 1 != 0)));
         let (mut settings, mut slots) = (FIRST, [Slot { disk: first, empty }, Slot::default()]);
-        if version == OLD.len() {
+        if version >= 2 {
             settings = *r.take(settings.len())?.first_chunk().ok_or(Error::State)?;
             slots[1] = Slot { disk: self.find(&mut r)?, empty: r.number()? };
         }
@@ -435,7 +440,7 @@ impl Machine for Amiga {
             (now, halfway) = (r.number()?, r.byte()? != 0);
         }
         // Only now, so that a bad one changes nothing.
-        self.core = self.core.restored(r.0, version == 0).ok_or(Error::State)?;
+        self.core = self.core.restored(r.0, match version { 0 => 0, 1 | 2 => 1, _ => NOW }).ok_or(Error::State)?;
         if slower {
             self.core.board.disk.fast = settings[SPEED] != 0;
         }

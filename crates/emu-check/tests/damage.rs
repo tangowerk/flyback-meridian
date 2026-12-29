@@ -1,8 +1,8 @@
 //! Damaged and cut off games: an error or a machine that runs somehow, never a panic. And a hard disk whose file is changed, shorter or gone.
 
 use badline_core::media::crt::{Chip, ChipKind, Crt};
-use luneo_beam_emu::{Emulator, Game, Input, Progress, System, JOURNAL, Told, Wish};
-use luneo_beam_emu_check::amiga::hard_disk_user;
+use luneo_beam_emu::{Emulator, Game, Input, Progress, System, JOURNAL, Told, Wish, sum};
+use luneo_beam_emu_check::amiga::{Kind, disk, extended, first_extended, hard_disk_user, scp};
 use luneo_beam_emu_check::{PROBE, roms, samples};
 
 struct Random(u64);
@@ -42,6 +42,7 @@ fn damaged_games() {
     let (roms, mut random) = (roms(), Random(3));
     let mut games: Vec<_> = [System::C64, System::Amiga].into_iter().flat_map(|s| samples(s).into_iter().map(move |(n, d)| (s, n, d))).collect();
     games.push((System::C64, "probe.crt", cartridge));
+    games.push((System::Amiga, "first.adf", first_extended(&disk(Kind::Writes))));
     for round in 0..rounds(1) {
         for (system, name, data) in &games {
             let mut data = data.clone();
@@ -118,4 +119,55 @@ fn a_hard_disk_that_changes() {
             assert!(!why.is_empty(), "round {round}");
         }
     }
+}
+
+/// Tables with sizes and places that can't be, tracks of any length, and what programs do with them: an error, or a machine that runs, writes
+/// and takes its own states.
+#[test]
+fn damaged_tracks() {
+    let (roms, mut random) = (roms(), Random(8));
+    let writes = disk(Kind::Writes);
+    // Without the many empty tracks at its end.
+    let games = [("a.adf", extended(&writes), 12 + 166 * 12), ("a.adf", first_extended(&writes), 648), ("a.scp", scp(&writes), 16 + 168 * 4 + 28)];
+    let mut played = 0;
+    for round in 0..rounds(60) {
+        let (name, data, head) = &games[random.below(3)];
+        let mut data = data.clone();
+        for _ in 0..1 + random.below(3) {
+            // What belongs to the first tracks, all of the head, or anything.
+            let most = [60, *head, data.len()][random.below(3)];
+            let at = random.below(most);
+            let to = [0, 0xFF, 0x7F, 1, random.below(256) as u8][random.below(5)];
+            data[at] = to;
+        }
+        if random.below(10) == 0 {
+            data.truncate(random.below(data.len()));
+        }
+        let options = [0, 0, 1, random.below(2), 1];
+        let load = |changes: Option<&[u8]>| Emulator::load_game(System::Amiga, &Game { name, disks: &[&data, &writes], first: 0, options: &options }, &roms, 48_000, changes);
+        let Ok(mut e) = load(None) else { continue };
+        played += 1;
+        for _ in 0..60 {
+            e.run_frame(&Input::default(), &mut Vec::new());
+        }
+        let changes = e.save_changes();
+        let mut again = load(changes.as_deref()).unwrap_or_else(|e| panic!("round {round}: {e}"));
+        let state = e.save_state();
+        again.load_state(&state).unwrap_or_else(|e| panic!("round {round}: {e}"));
+        assert!(again.save_state() == state, "round {round}");
+        // Changes that say something else, with the right sum.
+        if let Some(mut bad) = changes {
+            let size = u32::from_le_bytes(bad[4..8].try_into().unwrap()) as usize;
+            let mut plain = lz4_flex::block::decompress(&bad[16..], size).unwrap();
+            let at = random.below(plain.len().min(40));
+            plain[at] = random.below(256) as u8;
+            bad.truncate(8);
+            bad.extend(sum(&plain).to_le_bytes());
+            bad.extend(lz4_flex::block::compress(&plain));
+            if let Ok(mut e) = load(Some(&bad)) {
+                (0..30).for_each(|_| e.run_frame(&Input::default(), &mut Vec::new()));
+            }
+        }
+    }
+    assert!(played > rounds(60) / 4, "{played}");
 }
