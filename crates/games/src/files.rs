@@ -153,6 +153,8 @@ pub struct Files<D: BlockDevice> {
     manager: VolumeManager<Guard<D>, NoTime, 1, 2, 1>,
     root: RawDirectory,
     open: [Option<(RawFile, Stored)>; 2],
+    /// More blocks for the next reading, which follows a file from its beginning.
+    way: u32,
 }
 
 impl<D: BlockDevice> Files<D> {
@@ -165,7 +167,7 @@ impl<D: BlockDevice> Files<D> {
         // Never closed: closing writes to the card.
         let volume = manager.open_raw_volume(VolumeIdx(0))?;
         let root = manager.open_root_dir(volume)?;
-        Ok(Self { manager, root, open: [None; 2] })
+        Ok(Self { manager, root, open: [None; 2], way: 0 })
     }
 
     /// The first cluster of a folder in the root folder. In one piece.
@@ -214,6 +216,8 @@ impl<D: BlockDevice> Files<D> {
 
     fn go_to(&mut self, slot: Slot, at: usize) -> Result<(), Error<D::Error>> {
         let (file, _) = self.open[slot as usize].ok_or(Error::Damaged)?;
+        // At most one for each link: clusters of one block that lie all over the card.
+        self.way = (at / Block::LEN) as u32;
         self.manager.file_seek_from_start(file, at as u32).map_err(|_| Error::Damaged)
     }
 
@@ -230,7 +234,8 @@ impl<D: BlockDevice> Files<D> {
     /// The next block of what is open. `None` at the end, for a file that is shorter than it should be too.
     pub(crate) fn read(&mut self, slot: Slot, data: &mut [u8]) -> Result<Option<usize>, Error<D::Error>> {
         let (file, _) = self.open[slot as usize].ok_or(Error::Damaged)?;
-        self.manager.device(|guard| guard.left.set(FEW_BLOCKS));
+        let blocks = FEW_BLOCKS + core::mem::take(&mut self.way);
+        self.manager.device(|guard| guard.left.set(blocks));
         match self.manager.read(file, data) {
             Ok(0) | Err(embedded_sdmmc::Error::EndOfFile) => Ok(None),
             Ok(n) => Ok(Some(n)),
