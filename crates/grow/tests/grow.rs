@@ -201,7 +201,7 @@ fn look(card: &Card, entry: usize) -> Result<Tree, String> {
             };
             let mut name = part(&e[..8], 8) + if e[8] == b' ' || e[11] & 8 != 0 { "" } else { "." } + &part(&e[8..11], 16);
             if !long.is_empty() {
-                name = String::from_utf16(&long[..long.iter().position(|u| *u == 0).unwrap_or(long.len())]).unwrap();
+                name = String::from_utf16(&long[..long.iter().position(|u| *u == 0).unwrap_or(long.len())]).map_err(|e| e.to_string())?;
             }
             long.clear();
             let path = format!("{path}/{name}");
@@ -369,6 +369,14 @@ fn is_as_it_was(card: &Card, before: &Card) {
     for at in (1..OLD_END).filter(|at| *at != NOTE) {
         assert!(card.get(at) == before.get(at), "block {at}");
     }
+}
+
+#[test]
+fn the_image_has_the_mark() {
+    let mark = str::from_utf8(FRESH).unwrap();
+    let line = format!("printf '{mark}' | dd of=\"$image\" bs=1 seek=256 conv=notrunc");
+    assert!(include_str!("../../../scripts/sdcard.sh").contains(&line));
+    assert!(include_str!("../../../scripts/qemu-test.py").contains(mark));
 }
 
 #[test]
@@ -592,6 +600,20 @@ fn the_firmware_cant_start_from_there() {
 }
 
 #[test]
+fn a_bootloader_that_says_nothing() {
+    let before = image("silent", 4 * GB, 100_000);
+    let mut card = before.clone();
+    assert_eq!(start(&mut card, 4 * GB, None, &mut |_| ()), Ok(Start::Nothing(Some(Reason::OldLoader))));
+    assert!(card.log.is_empty());
+    let mut card = used_by_a_person(before);
+    ask(&mut card, 4 * GB).unwrap();
+    card.log.clear();
+    assert_eq!(start(&mut card, 4 * GB, None, &mut |_| ()), Ok(Start::Stays(Reason::OldLoader)));
+    assert_eq!(card.log, [NOTE]);
+    assert_eq!(start(&mut card, 4 * GB, None, &mut |_| ()), Ok(Start::Nothing(None)));
+}
+
+#[test]
 fn only_if_it_is_certain() {
     let blocks = 4 * GB;
     let before = image("certain", blocks, 100_000);
@@ -709,8 +731,9 @@ fn what_a_power_cut_has_left() {
     ask(&mut card, 4 * GB).unwrap();
     assert_eq!(start(&mut card, 4 * GB, Some(1), &mut |_| ()), Ok(Start::Stays(Reason::Damaged)));
     // Whatever is there: an answer, and the table as it was.
-    let mut random = Random(5);
-    let places: Vec<u32> = before.stored.keys().copied().filter(|at| (START..START + 4000).contains(at)).collect();
+    let mut random = Random(std::env::var("SEED").map_or(5, |s| s.parse().unwrap()));
+    let mut places: Vec<u32> = before.stored.keys().copied().filter(|at| (START..START + 4000).contains(at)).collect();
+    places.sort_unstable();
     for round in 0..200 {
         let mut card = before.clone();
         for _ in 0..1 + round % 5 {
@@ -721,9 +744,17 @@ fn what_a_power_cut_has_left() {
         }
         let _ = ask(&mut card, 4 * GB);
         if start(&mut card, 4 * GB, Some(1), &mut |_| ()) == Ok(Start::Restart) {
-            // What is damaged in the second table alone is damaged for this reader only.
-            let new = look(&card, 1).unwrap();
-            assert!(look(&card, 0).is_ok_and(|old| old == new) || look(&card, 0).is_err());
+            // What this reader can't read is as it was, or better: it looks at more than what counts.
+            if let Ok(old) = look(&card, 0) {
+                let new = look(&card, 1);
+                // The contents: of a long name that isn't whole each system reads something else.
+                let all = |tree: &Tree| {
+                    let mut all: Vec<_> = tree.values().cloned().collect();
+                    all.sort_unstable();
+                    all
+                };
+                assert!(new.as_ref().is_ok_and(|new| all(new) == all(&old)), "{round}: {:?}", new.err());
+            }
         }
     }
     // With rules of its own for the firmware.

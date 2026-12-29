@@ -14,6 +14,8 @@ const LABEL: u8 = 0x08;
 const LONG: u8 = 0x0F;
 const GONE: u8 = 0xE5;
 const END: u32 = 0x0FFF_FFF8;
+/// So many pieces of the table are kept: 8 MB.
+const PIECES: usize = 64;
 
 /// Clusters one after the other: the first one, and how many.
 pub type Run = (u32, u32);
@@ -28,7 +30,7 @@ pub struct Volume {
     pub root: u32,
     pub id: u32,
     pub label: [u8; 11],
-    /// Pieces of the table that were read.
+    /// Pieces of the table that were read lately.
     pieces: BTreeMap<u32, Vec<u8>>,
 }
 
@@ -148,6 +150,9 @@ impl Volume {
     fn next<D: Disk>(&mut self, disk: &mut D, cluster: u32) -> Result<u32, D::Error> {
         let (piece, at) = (cluster / 128 / MOST as u32, cluster as usize % (128 * MOST) * 4);
         if !self.pieces.contains_key(&piece) {
+            if self.pieces.len() >= PIECES {
+                self.pieces.clear();
+            }
             let first = piece * MOST as u32;
             let mut data = vec![0; (self.table_len - first).min(MOST as u32) as usize * BLOCK];
             disk.read(self.table + first, &mut data).map_err(Error::Disk)?;

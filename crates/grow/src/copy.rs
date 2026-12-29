@@ -7,6 +7,8 @@ use alloc::{vec, vec::Vec};
 const HEAD: usize = 32;
 /// One with two names that is in itself would never end.
 const MOST_FOLDERS: usize = 100_000;
+/// Their part of the table is made in memory: 32 MB.
+const MOST_CLUSTERS: u32 = 8 << 20;
 
 enum Child {
     Folder(usize),
@@ -74,7 +76,7 @@ fn scan<D: Disk>(disk: &mut D, old: &mut Volume, layout: &Layout, tell: &mut dyn
     let mut tree = Tree { folders: vec![Folder::default()], files: Vec::new(), end: 2 };
     // Of each folder of the tree: where it is, and whether it, or one above it, has two names.
     let mut places = vec![(old.root, false)];
-    let mut room = layout.clusters;
+    let mut room = layout.clusters.min(MOST_CLUSTERS);
     let mut take = |clusters: usize| {
         room = u32::try_from(clusters).ok().and_then(|n| room.checked_sub(n)).ok_or(Reason::TooFull)?;
         core::result::Result::<_, Reason>::Ok(())

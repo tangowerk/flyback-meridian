@@ -61,11 +61,12 @@ pub enum Reason {
     NoStart = 8,
     OwnRules = 9,
     TooFull = 10,
+    OldLoader = 11,
 }
 
 impl Reason {
-    const ALL: [Self; 10] = [
-        Self::Interrupted, Self::OtherTable, Self::NothingToGain, Self::SomethingBehind, Self::Damaged, Self::Smaller, Self::Faulty, Self::NoStart, Self::OwnRules, Self::TooFull,
+    const ALL: [Self; 11] = [
+        Self::Interrupted, Self::OtherTable, Self::NothingToGain, Self::SomethingBehind, Self::Damaged, Self::Smaller, Self::Faulty, Self::NoStart, Self::OwnRules, Self::TooFull, Self::OldLoader,
     ];
 }
 
@@ -81,7 +82,8 @@ impl fmt::Display for Reason {
             Self::Faulty => "the card gives back something else than was written",
             Self::NoStart => "the Raspberry Pi didn't start from the new partition",
             Self::OwnRules => "autoboot.txt on the card says where to start from",
-            Self::TooFull => "the files don't fit into the new partition",
+            Self::OldLoader => "the bootloader in the EEPROM of the Raspberry Pi is too old: it doesn't say from which partition it starts",
+            Self::TooFull => "there is too much on it",
         })
     }
 }
@@ -202,6 +204,15 @@ fn begin<D: Disk>(disk: &mut D, blocks: u64, partition: Option<u32>, tell: &mut 
         }
         return Ok(Start::Nothing(None));
     };
+    // Nobody could tell whether the start from the new one has worked. Another Raspberry Pi may be able to, so a fresh card isn't given up.
+    if partition.is_none() {
+        if note.wanted {
+            (note.wanted, note.last) = (false, Some(Reason::OldLoader));
+            note.write(disk, old)?;
+            return Err(Reason::OldLoader.into());
+        }
+        return Ok(Start::Nothing(Some(Reason::OldLoader)));
+    }
     // What was found on the rest of the card after the first try is our own.
     if !note.wanted && note.tries == 0 && let Err(e) = untouched(disk, old, &layout, blocks) {
         // Nobody looks again at the next start.
