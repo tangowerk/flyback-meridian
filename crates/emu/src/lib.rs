@@ -229,16 +229,24 @@ struct Core {
     load: Load,
     /// See [`Emulator::changes_in`].
     changes_in: fn(state: &[u8]) -> Option<&[u8]>,
+    /// See [`blank_disk`].
+    blank: fn(name: Option<&str>) -> Option<Vec<u8>>,
 }
 
 fn core(system: System) -> Core {
     match system {
-        System::C64 => Core { load: |game, roms, changes| Ok(Box::new(c64::C64::load(game, roms, changes)?)), changes_in: c64::changes_in },
-        System::Amiga => Core { load: |game, roms, changes| Ok(Box::new(amiga::Amiga::load(game, roms, changes)?)), changes_in: amiga::changes_in },
-        System::Ringlet => Core { load: |_, _, changes| Ok(Box::new(ringlet::Ringlet::load(changes)?)), changes_in: ringlet::changes_in },
+        System::C64 => Core { load: |game, roms, changes| Ok(Box::new(c64::C64::load(game, roms, changes)?)), changes_in: c64::changes_in, blank: c64::blank_disk },
+        System::Amiga => Core { load: |game, roms, changes| Ok(Box::new(amiga::Amiga::load(game, roms, changes)?)), changes_in: amiga::changes_in, blank: |name| Some(luneo_beam_a500::blank_disk(name)) },
+        System::Ringlet => Core { load: |_, _, changes| Ok(Box::new(ringlet::Ringlet::load(changes)?)), changes_in: ringlet::changes_in, blank: |_| None },
         #[cfg(feature = "probe")]
-        System::Probe => Core { load: |game, _, _| Ok(Box::new(probe::Probe::load(game)?)), changes_in: |_| None },
+        System::Probe => Core { load: |game, _, _| Ok(Box::new(probe::Probe::load(game)?)), changes_in: |_| None, blank: |_| None },
     }
+}
+
+/// The image of an empty disk for this system, a file with the first ending that is a disk: formatted, with this name (what the system doesn't
+/// know in it is left out), or unformatted. `None`: there are none.
+pub fn blank_disk(system: System, name: Option<&str>) -> Option<Vec<u8>> {
+    (core(system).blank)(name)
 }
 
 /// A running game. A copy costs little (0.2 ms on the Pi): for read-ahead and rewind.

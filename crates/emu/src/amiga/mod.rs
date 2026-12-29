@@ -1,9 +1,14 @@
 //! The Amiga 500 of `crates/a500` with disks in its drives. What is written belongs to the disk, whichever drive it is in.
 //!
+//! Or started with the image of a hard disk (`hard.rs`): then the disks are only at hand, and the first one is in the drive as long as nothing is on
+//! the hard disk. The machine stands still until the card has given what it needs, in the middle of a picture if it must be: the one before stays,
+//! and there is no sound.
+//!
 //! The first pad is in port 2, where games look for it, the mouse in port 1. The second pad takes port 1 as soon as it is used, until
 //! the mouse moves.
 
 mod disk;
+mod hard;
 mod keys;
 mod values;
 
@@ -12,12 +17,13 @@ use core::mem::take;
 use alloc::{boxed::Box, format, sync::Arc, vec, vec::Vec};
 
 use luneo_beam_a500::floppy::Written;
+use luneo_beam_a500::harddisk::Controller;
 use luneo_beam_a500::denise::{HEIGHT, PARTS, WIDTH};
 use luneo_beam_a500::{Amiga as Core, Config, DISK_SIZE};
 
 use crate::input::Keys;
 use crate::state::{self, Reader};
-use crate::{Alone, Crew, Error, Game, Input, Inside, Job, Machine, Pad, Progress, Roms, System, Video, sum};
+use crate::{Alone, Crew, Error, Game, Input, Inside, Job, Machine, Pad, Progress, Roms, System, Told, Video, Wish, has_ending, sum};
 
 const STATE: &[u8; 4] = b"LBA3";
 /// Those before it that are still taken: without anything about written disks, then without settings and a second drive.
@@ -29,6 +35,8 @@ const LINE: u32 = 227;
 const START: u32 = 500;
 /// Pictures without a disk when it is changed: programs look now and then whether there is one.
 const EMPTY: u32 = 50;
+/// Of the image of a hard disk.
+const HARD: &str = "hdf";
 /// In a state, instead of a disk.
 const NONE: u8 = 0xFF;
 /// The counters of the mouse have 8 bits: in one picture it can't go further, the rest comes in the next one.
@@ -87,6 +95,11 @@ pub struct Amiga {
     way: [i32; 2],
     counters: [u8; 2],
     pixels: Arc<Vec<u32>>,
+    hard: Option<Box<hard::Image>>,
+    /// The number of the picture that runs, and whether it isn't complete.
+    now: u32,
+    halfway: bool,
+    rate: u32,
 }
 
 /// As the switches of a joystick arrive in JOYxDAT.
@@ -106,9 +119,14 @@ impl Amiga {
         // The caller has checked that it is there.
         let settings = core::array::from_fn(|i| game.option(System::Amiga, i) as u8);
         let mut core = Core::new(config(&settings), roms.get(&System::Amiga.roms()[0]).unwrap_or_default());
+        let mut id = sum(game.data());
         core.board.disk.fast = settings[SPEED] != 0;
         core.board.drives[1].connected = settings[DRIVES] != 0;
-        if game.first >= disks.len() {
+        let hard = has_ending(game.name, HARD).then(|| Box::new(hard::Image::new(game.name)));
+        if let Some(image) = &hard {
+            core.board.hard = Some(Box::default());
+            id = image.id();
+        } else if game.first >= disks.len() {
             return Err(Error::Game("no disk".into()));
         }
         let away = match changes {
@@ -117,7 +135,7 @@ impl Amiga {
         };
         let mut amiga = Self {
             core,
-            id: sum(game.data()),
+            id,
             settings,
             slots: [Slot::default(); 2],
             disks,
@@ -130,6 +148,10 @@ impl Amiga {
             way: [0; 2],
             counters: [0; 2],
             pixels: Arc::new(vec![0; WIDTH * HEIGHT]),
+            hard,
+            now: 0,
+            halfway: false,
+            rate: 0,
         };
         for drive in 0..amiga.drives() {
             amiga.slots[drive].disk = Some(game.first + drive).filter(|d| *d < amiga.disks.len());
@@ -205,8 +227,55 @@ impl Amiga {
         out.extend(disk.map_or(0, |d| self.disks[d].1).to_le_bytes());
     }
 
+    /// The beginning of the hard disk is here: the machine can be switched on.
+    fn begin(&mut self) {
+        let Some(image) = &self.hard else { return };
+        self.core.board.hard = image.size.filter(|_| image.broken.is_none()).map(|size| Box::new(Controller::new(size)));
+        if image.is_formatted() {
+            (0..2).for_each(|drive| self.take_out(drive));
+        }
+    }
+
+    /// One picture, or what of it can be done. False: it isn't complete, the hard disk is needed.
+    fn run(&mut self, input: &Input) -> bool {
+        if let Some(image) = &self.hard && self.core.board.hard.as_ref().is_some_and(|h| h.sectors == 0) {
+            if !image.ready() {
+                return false;
+            }
+            self.begin();
+        }
+        if !self.halfway {
+            self.take_input(input);
+            for drive in 0..2 {
+                let empty = &mut self.slots[drive].empty;
+                if *empty > 0 {
+                    *empty -= 1;
+                    if *empty == 0 {
+                        self.put_in(drive);
+                    }
+                }
+            }
+            self.now = self.core.board.pictures;
+        }
+        self.halfway = true;
+        loop {
+            if let Some(asked) = self.core.board.asked() {
+                let Some(answer) = self.hard.as_mut().and_then(|image| image.serve(&asked)) else { return false };
+                self.core.board.answer(answer.as_deref().ok());
+                self.started = START;
+            }
+            if self.core.run_from(self.now) {
+                self.halfway = false;
+                return true;
+            }
+        }
+    }
+
     /// Of all disks.
     fn changes(&mut self) -> Vec<u8> {
+        if self.disks.is_empty() {
+            return Vec::new();
+        }
         let mut all: Vec<&Written> = self.away.iter().collect();
         for (slot, drive) in self.slots.iter().zip(&mut self.core.board.drives) {
             if let Some(d) = slot.now() {
@@ -221,7 +290,8 @@ impl Amiga {
 pub fn changes_in(state: &[u8]) -> Option<&[u8]> {
     let mut r = Reader(state::peek(state, STATE).or_else(|| state::peek(state, OLD[1]))?);
     let size = r.number().ok()? as usize;
-    r.take(size).ok()
+    // Of a machine without disks there are none.
+    r.take(size).ok().filter(|changes| !changes.is_empty())
 }
 
 impl Machine for Amiga {
@@ -234,17 +304,14 @@ impl Machine for Amiga {
     }
 
     fn run_frame_with(&mut self, input: &Input, sound: &mut Vec<[i16; 2]>, crew: &dyn Crew) {
-        self.take_input(input);
-        for drive in 0..2 {
-            let empty = &mut self.slots[drive].empty;
-            if *empty > 0 {
-                *empty -= 1;
-                if *empty == 0 {
-                    self.put_in(drive);
-                }
-            }
+        if !self.run(input) {
+            // The way of the mouse isn't lost.
+            self.way[0] = (self.way[0] + input.mouse.x as i32).clamp(-5 * FAR, 5 * FAR);
+            self.way[1] = (self.way[1] + input.mouse.y as i32).clamp(-5 * FAR, 5 * FAR);
+            let samples = self.rate as u64 * self.video().ticks as u64 / CLOCK as u64;
+            sound.resize(sound.len() + samples as usize, [0; 2]);
+            return;
         }
-        self.core.run_picture();
         if self.started < START {
             self.started = if self.core.board.used_disk() { START } else { self.started + 1 };
         }
@@ -265,12 +332,17 @@ impl Machine for Amiga {
     }
 
     fn set_sound_rate(&mut self, rate: u32) {
+        self.rate = rate;
         let now = self.core.board.now;
         self.core.board.mixer.set_rate(now, rate);
     }
 
     fn progress(&self) -> &Progress {
-        if self.started < START { &Progress::Starting } else { &Progress::Running }
+        match self.hard.as_ref().and_then(|image| image.broken.as_ref()) {
+            Some(failed) => failed,
+            None if self.started < START => &Progress::Starting,
+            None => &Progress::Running,
+        }
     }
 
     fn save_state(&mut self) -> Vec<u8> {
@@ -285,6 +357,11 @@ impl Machine for Amiga {
         out.extend(self.settings);
         self.name_disk(1, &mut out);
         out.extend(self.slots[1].empty.to_le_bytes());
+        if let Some(image) = &self.hard {
+            image.save(&mut out);
+            out.extend(self.now.to_le_bytes());
+            out.push(self.halfway as u8);
+        }
         out.extend(self.core.save());
         state::finish(out)
     }
@@ -296,7 +373,8 @@ impl Machine for Amiga {
             vec![Written::new(); self.disks.len()]
         } else {
             let size = r.number()? as usize;
-            disk::unpack(&self.disks, r.take(size)?).ok_or(Error::State)?
+            let changes = r.take(size)?;
+            if self.disks.is_empty() && changes.is_empty() { Vec::new() } else { disk::unpack(&self.disks, changes).ok_or(Error::State)? }
         };
         let first = self.find(&mut r)?;
         let (caps, second, counters) = (r.byte()? != 0, r.byte()? != 0, [r.byte()?, r.byte()?]);
@@ -317,11 +395,17 @@ impl Machine for Amiga {
         if slots.iter().any(|s| s.empty > EMPTY) || way.iter().any(|w| w.unsigned_abs() > 5 * FAR as u32) {
             return Err(Error::State);
         }
+        let (mut image, mut now, mut halfway) = (None, 0, false);
+        if let Some(hard) = &self.hard {
+            image = Some(Box::new(hard.restored(&mut r)?));
+            (now, halfway) = (r.number()?, r.byte()? != 0);
+        }
         // Only now, so that a bad one changes nothing.
         self.core = self.core.restored(r.0, version == 0).ok_or(Error::State)?;
         if slower {
             self.core.board.disk.fast = settings[SPEED] != 0;
         }
+        (self.hard, self.now, self.halfway) = (image, now, halfway);
         (self.slots, self.caps, self.second, self.counters) = (slots, caps, second, counters);
         (self.started, self.way, self.held) = (started, way, held);
         (self.away, self.altered) = (away, true);
@@ -330,12 +414,12 @@ impl Machine for Amiga {
     }
 
     fn has_disk(&self) -> bool {
-        true
+        !self.disks.is_empty()
     }
 
     fn save_changes(&mut self) -> Option<Vec<u8>> {
         let wrote = self.core.board.drives.iter_mut().fold(false, |any, d| any | take(&mut d.wrote));
-        (take(&mut self.altered) || wrote).then(|| self.changes())
+        ((take(&mut self.altered) || wrote) && self.has_disk()).then(|| self.changes())
     }
 
     fn drives(&self) -> usize {
@@ -356,6 +440,16 @@ impl Machine for Amiga {
         self.take_out(drive);
         self.slots[drive] = Slot { disk, empty: if disk.is_some() { EMPTY } else { 0 } };
         true
+    }
+
+    fn wants(&mut self) -> Option<Wish> {
+        self.hard.as_mut()?.wants()
+    }
+
+    fn told(&mut self, answer: &Told) {
+        if let Some(image) = &mut self.hard {
+            image.told(answer);
+        }
     }
 
     fn inside(&mut self) -> &mut dyn Inside {

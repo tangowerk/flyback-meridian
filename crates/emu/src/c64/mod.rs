@@ -10,7 +10,7 @@ use badline_core::c64::cart::Cartridge;
 use badline_core::c64::input::{self as matrix, RSHIFT, key_by_name};
 use badline_core::c64::{C64 as Core, Roms as CoreRoms, palette};
 use badline_core::drive::{DosRom, MechConfig};
-use badline_core::media::{Disk, FluxTrack, crt::Crt};
+use badline_core::media::{Disk, FluxTrack, crt::Crt, d64};
 
 use crate::state::{self, Reader};
 use crate::{Error, Game as Files, Input, Inside, Machine, Pad, Progress, Roms, System, Video, has_ending, sum};
@@ -215,6 +215,13 @@ fn put_tracks(core: &mut Core, tracks: Vec<FluxTrack>) {
     if let Some(drive) = core.bus.iec.drives[0].as_deref_mut() {
         drive.bus.mech.reseek();
     }
+}
+
+/// See [`crate::blank_disk`]. The usual 35 tracks.
+pub fn blank_disk(name: Option<&str>) -> Option<Vec<u8>> {
+    let Some(name) = name else { return Some(vec![0; 683 * 256]) };
+    let name: String = name.chars().filter(|c| *c == ' ' || c.is_ascii_graphic()).take(16).collect();
+    d64::build(&name, b"00", &[]).ok()
 }
 
 /// The changes on disk in a state, also in one whose machine can't be loaded any more.

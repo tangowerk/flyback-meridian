@@ -71,6 +71,9 @@ pub struct Ending {
     pub name: &'static str,
     /// Such files may be the disks of one game: "Name (Disk 2 of 3)".
     pub disk: bool,
+    /// Loaded before the game starts. If not, the machine reads and writes it in pieces (`Wish` in crates/emu), it may be of any size, and the
+    /// disks of the game are those beside it: the files of its folder with an ending that is a disk, or none.
+    pub whole: bool,
 }
 
 /// What a system needs besides the game. None of it is in this project: the user brings it.
@@ -133,7 +136,7 @@ systems! {
         app: false,
         alone: false,
         options: &[],
-        endings: &[Ending { name: "D64", disk: true }, Ending { name: "PRG", disk: false }, Ending { name: "CRT", disk: false }],
+        endings: &[Ending { name: "D64", disk: true, whole: true }, Ending { name: "PRG", disk: false, whole: true }, Ending { name: "CRT", disk: false, whole: true }],
         // Usual names first (as the archives and VICE have them), then short ones that a card without long names can hold.
         roms: &[
             Rom { name: "BASIC", files: &["basic.901226-01.bin", "basic-901226-01.bin", "basic.rom", "basic.bin", "basic"], size: 0x2000, sum: 0xf64d_3d86_49fd_7b13, changed: true, only: &[] },
@@ -173,7 +176,7 @@ systems! {
             Choice { name: "floppy", values: &["normal", "fast"], standard: 0 },
             Choice { name: "drives", values: &["1", "2"], standard: 0 },
         ],
-        endings: &[Ending { name: "ADF", disk: true }],
+        endings: &[Ending { name: "ADF", disk: true, whole: true }, Ending { name: "HDF", disk: false, whole: false }],
         roms: &[Rom {
             name: "Kickstart 1.3",
             files: &[
@@ -211,7 +214,7 @@ systems! {
     #[cfg(feature = "probe")]
     Probe: About { name: "PROBE", title: "Probe", folder: "probe", app: false, alone: false, options: &[
             Choice { name: "tone", values: &["low", "high"], standard: 0 },
-        ], endings: &[Ending { name: "PRB", disk: true }], roms: &[], state_kb: 16,
+        ], endings: &[Ending { name: "PRB", disk: true, whole: true }], roms: &[], state_kb: 16,
         pictures: &[Picture { name: "PROBE", width: 256, height: 240, clock: 1_789_773, ticks: 29_781 }] };
 }
 

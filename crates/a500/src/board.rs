@@ -1,7 +1,7 @@
 //! All but the processor: the memory and the chips on one bus. [`Board::tick`] is one colour clock, 227 a line, in which one of them
 //! may use it. The chips write what is to be seen into a log; `denise.rs` draws from it.
 
-use alloc::{sync::Arc, vec, vec::Vec};
+use alloc::{boxed::Box, sync::Arc, vec, vec::Vec};
 
 use crate::blitter::{Blitter, Phase};
 use crate::cia::Cia;
@@ -9,6 +9,7 @@ use crate::copper::Copper;
 use crate::cpu::Bus;
 use crate::denise::{Collisions, Event, Log, Look};
 use crate::floppy::{Controller, Drive};
+use crate::harddisk;
 use crate::keyboard::Keyboard;
 use crate::paula::{Mixer, Serial, Voice};
 use crate::planes::Fetch;
@@ -134,6 +135,8 @@ pub struct Board {
     pub disk: Controller,
     pub drives: [Drive; 2],
     pub cias: [Cia; 2],
+    /// The card in the slot at the side.
+    pub hard: Option<Box<harddisk::Controller>>,
     line_at: u64,
     pub keyboard: Keyboard,
 
@@ -203,6 +206,7 @@ impl Board {
             disk: Controller::default(),
             drives: [Drive::new(true), Drive::new(false)],
             cias: [Cia::new(95), Cia::new(210)],
+            hard: None,
             line_at: NEVER,
             keyboard: Keyboard::default(),
             joy: [0; 2],
@@ -240,6 +244,9 @@ impl Board {
             self.show(reg, 0);
         }
         self.keyboard.restart(now);
+        if let Some(hard) = &mut self.hard {
+            hard.reset();
+        }
         self.dma_changed();
         self.check_level();
     }
@@ -857,8 +864,8 @@ impl Board {
             }
             // The ROM is there twice.
             0xE0..=0xE7 | 0xF8..=0xFF if !self.rom.is_empty() => self.rom[(at >> 1) as usize % self.rom.len()],
-            // No card in any slot.
-            0xE8..=0xEF => 0xFFFF,
+            // Nothing where no card is.
+            0xE8..=0xEF => self.read_card(at).unwrap_or(0xFFFF),
             _ => self.floating,
         }
     }
@@ -880,6 +887,7 @@ impl Board {
                 self.floating = value;
                 self.write_register(at as u16 & 0x1FE, value);
             }
+            0xE8..=0xEF => self.write_card(at, value),
             _ => {}
         }
     }
@@ -972,8 +980,8 @@ impl Bus for Board {
 impl Board {
     /// All that changes while it runs; one that is forgotten doesn't compile.
     pub(crate) fn keep_chips(&mut self, k: &mut Keeper) {
-        let Self { memory, overlay, floating, now, h, v, long, laced, pictures, due, changes, waiting, slots, fixed, fixed_for, taken, taken_before, cpu_waits, dmacon, con0, fetch, plane_pt, plane_mod, sprite_pt, sprite_from, sprite_to, sprite_on, copper, blitter, intreq, intena, irq_at, chain, chained, adkcon, voices, mixer, serial, disk, drives, cias, line_at, keyboard, joy, fire, second, potgo, pots, pot_waits, look, log, collisions, config: _, chip_mask: _, rom: _, shown: _ } = self;
-        memory.keep(k); overlay.keep(k); floating.keep(k); now.keep(k); h.keep(k); v.keep(k); long.keep(k); laced.keep(k); pictures.keep(k); due.keep(k); changes.keep(k); waiting.keep(k); slots.keep(k); fixed.keep(k); fixed_for.keep(k); taken.keep(k); taken_before.keep(k); cpu_waits.keep(k); dmacon.keep(k); con0.keep(k); fetch.keep(k); plane_pt.keep(k); plane_mod.keep(k); sprite_pt.keep(k); sprite_from.keep(k); sprite_to.keep(k); sprite_on.keep(k); copper.keep(k); blitter.keep(k); intreq.keep(k); intena.keep(k); irq_at.keep(k); chain.keep(k); chained.keep(k); adkcon.keep(k); voices.keep(k); mixer.keep(k); serial.keep(k); disk.keep(k); drives.keep(k); cias.keep(k); line_at.keep(k); keyboard.keep(k); joy.keep(k); fire.keep(k); second.keep(k); potgo.keep(k); pots.keep(k); pot_waits.keep(k); look.keep(k); log.keep(k); collisions.keep(k);
+        let Self { memory, overlay, floating, now, h, v, long, laced, pictures, due, changes, waiting, slots, fixed, fixed_for, taken, taken_before, cpu_waits, dmacon, con0, fetch, plane_pt, plane_mod, sprite_pt, sprite_from, sprite_to, sprite_on, copper, blitter, intreq, intena, irq_at, chain, chained, adkcon, voices, mixer, serial, disk, drives, cias, hard, line_at, keyboard, joy, fire, second, potgo, pots, pot_waits, look, log, collisions, config: _, chip_mask: _, rom: _, shown: _ } = self;
+        memory.keep(k); overlay.keep(k); floating.keep(k); now.keep(k); h.keep(k); v.keep(k); long.keep(k); laced.keep(k); pictures.keep(k); due.keep(k); changes.keep(k); waiting.keep(k); slots.keep(k); fixed.keep(k); fixed_for.keep(k); taken.keep(k); taken_before.keep(k); cpu_waits.keep(k); dmacon.keep(k); con0.keep(k); fetch.keep(k); plane_pt.keep(k); plane_mod.keep(k); sprite_pt.keep(k); sprite_from.keep(k); sprite_to.keep(k); sprite_on.keep(k); copper.keep(k); blitter.keep(k); intreq.keep(k); intena.keep(k); irq_at.keep(k); chain.keep(k); chained.keep(k); adkcon.keep(k); voices.keep(k); mixer.keep(k); serial.keep(k); disk.keep(k); drives.keep(k); cias.keep(k); if let Some(hard) = hard { hard.keep(k) } line_at.keep(k); keyboard.keep(k); joy.keep(k); fire.keep(k); second.keep(k); potgo.keep(k); pots.keep(k); pot_waits.keep(k); look.keep(k); log.keep(k); collisions.keep(k);
     }
 
     /// Numbers that are used without another look.
