@@ -2075,12 +2075,12 @@ def record(folder, me, qmp_path, wait, port):
     press = functools.partial(keys.press, "127.0.0.1", port=port)
     me.call(ssh_ports[port])
     press("=2c")
-    assert wait("post: over"), "the start was never told to its end"
+    assert wait("post: over", timeout=30), "the start was never told to its end"
     press(*typed("ssh pair"), ENTER)
     time.sleep(1)
     with concurrent.futures.ThreadPoolExecutor() as pool:
         first = pool.submit(me.run, "echo in")
-        assert wait("asks to be let in"), "nobody asks"
+        assert wait("asks to be let in", timeout=20), "nobody asks"
         time.sleep(0.7)
         press(ENTER)
         assert first.result().returncode == 0
@@ -2140,6 +2140,10 @@ def record(folder, me, qmp_path, wait, port):
             while len(picture := ffmpeg.stdout.read(width * height * 3)) == width * height * 3:
                 seen[size].add(hashlib.sha256(picture).digest())
     results = [(size, digest in seen[size]) for size, digest in shots]
+    # What the device had to drop can't be there; with a calm computer that is nearly nothing.
+    dropped, shown = map(int, re.search(r"Dropped: (\d+) of the (\d+)", said).groups())
+    missing = sum(not good for _, good in results)
+    assert missing / len(results) <= dropped / shown + 0.1, f"{missing} of {len(results)} pictures differ from the screen, but only {dropped} of {shown} were dropped"
     print("record:", {size: len(all) for size, all in seen.items()}, "pictures,", [f"{size}{'' if good else ' MISSING'}" for size, good in results])
     assert "720x480 interlaced" in said and "mode 480i60 after" in wait.log(), "no interlaced mode"
     # The same as a video: as long as the sound, and all modes in one.
@@ -2165,7 +2169,6 @@ def test_record():
     check_card(RECORD_CARD)
     for size in ("720x480", "256x240"):
         assert any(good for s, good in results if s == size), f"no picture of {size} is as on the screen"
-    assert sum(good for _, good in results) * 2 > len(results), "most pictures differ from the screen"
 
 
 MODES_CARD = ROOT / "target/test-modes-card.img"
