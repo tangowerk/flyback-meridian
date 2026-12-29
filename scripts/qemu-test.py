@@ -3064,10 +3064,11 @@ def record(folder, me, qmp_path, wait, port):
         while recorder.poll() is None and not wait("record: ends", timeout=0.4):
             assert time.monotonic() < end, "it never ends"
             if not is_interlaced and wait("mode 480p60 after", timeout=0):
-                # By a person, while the script sleeps: the fields of an interlaced one take turns.
+                # By a person, while the script sleeps: the fields of an interlaced one take turns. The menu key opens the menu of the game that
+                # has just been left; the one beside it has the digits of the pages.
                 is_interlaced = True
                 time.sleep(2)
-                press("m1", "@0.3", "3o", "bb")
+                press("mr1", "@0.3", "3o", "bb")
             screenshot(qmp_path, "qemu-record")
             head, data = (shot := (ROOT / "target/qemu-record.ppm").read_bytes()).split(b"\n255\n", 1)
             shots.append((head.split(b"\n")[1].decode().replace(" ", "x"), hashlib.sha256(data).digest()))

@@ -48,6 +48,8 @@ pub struct Front {
     push: Push,
     /// Something else than the shell has the screen, a program or a sender: then only the bar is here for keys.
     over: bool,
+    /// The mouse is moved from afar, where a push into the corner is how a program finds out where the pointer is.
+    afar: bool,
     /// Held on the screen of another computer.
     there: Option<MouseButton>,
     pub remote: Remote,
@@ -60,7 +62,7 @@ impl Front {
         let mut shell = Shell::new(Layout::German, "/");
         shell.wait();
         Self {
-            shell, post: Post::default(), hurry: false, home: Home::new(display.mode(), false), letters: OwnLetters::default(), awake: false, started: false, intro: false, receiving: osd.beam.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None, marks: None, tip: None, pace: Pace::default(), push: Push::default(), over: false, there: None,
+            shell, post: Post::default(), hurry: false, home: Home::new(display.mode(), false), letters: OwnLetters::default(), awake: false, started: false, intro: false, receiving: osd.beam.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None, marks: None, tip: None, pace: Pace::default(), push: Push::default(), over: false, afar: false, there: None,
             remote: Remote::default(), longest: 0, logged: time::micros(),
         }
     }
@@ -194,6 +196,7 @@ impl Front {
     /// What was pressed since the last turn.
     fn keys(&mut self, keys: &Keys, free: bool, sender: bool, osd: &mut Osd, now: u64) {
         self.over = !free;
+        self.afar = keys.hand.take_moved();
         self.shell.set_over(self.over);
         if self.over {
             self.home.pointer = None;
@@ -281,7 +284,7 @@ impl Front {
             return;
         }
         let far = if sender { NEAR } else { FAR };
-        if osd.over.go(way, far, now) {
+        if osd.over.go(way, far, now) && !self.afar {
             self.shell.call_bar();
         }
         if mine && (way.x, way.y) != (0, 0) {
@@ -419,7 +422,7 @@ impl Front {
         self.tip = self.home.pointer;
         // Where a text has the whole screen the bar comes as it does over a game.
         let beyond = if self.shell.transcript().is_whole() { -y.saturating_add(mouse.y) } else { 0 };
-        if self.push.go(beyond, NEAR * height, now) {
+        if self.push.go(beyond, NEAR * height, now) && !self.afar {
             self.shell.call_bar();
         }
         let spot = self.tip.and_then(|(x, y)| self.home.bar(x, y));

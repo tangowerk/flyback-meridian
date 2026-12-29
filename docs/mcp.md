@@ -44,6 +44,7 @@ Those that press or change something can return the next picture at once (`look`
 
 **The mouse has no positions.** A real Amiga only learns how many steps its mouse went, and its system makes pixels of them, one, two or half a one for each step, and more when it goes fast. So the AI
 moves, looks and corrects, as a person does. `from_corner` pushes the pointer into the upper left corner first: from there the same steps lead to the same place.
+That never calls the menu bar over a game, as a hand on the mouse does by pushing on at the upper edge.
 
 **Letters** depend on the keyboard that the system in front believes in. The shell's is known (`keyboard`), a C64 has its own, an Amiga is taken for a US one until `layout` says otherwise.
 
