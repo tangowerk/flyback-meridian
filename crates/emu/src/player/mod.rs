@@ -584,6 +584,9 @@ impl Player {
     /// Everything behind the names. The song that is meant has to be there.
     fn keep(desk: &mut Desk, spectrum: &mut Spectrum, to: &mut dyn Keep) {
         desk.keep(to);
+        // Whatever was read, it goes on.
+        (desk.volume, desk.view, desk.list) = (desk.volume.min(100), desk.view % picture::VIEWS, desk.list.min(LIST));
+        [&mut desk.open, &mut desk.limit].into_iter().filter(|n| !(0.0..=1.0).contains(*n)).for_each(|n| *n = 1.0);
         spectrum.keep(to);
     }
 }

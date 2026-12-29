@@ -64,7 +64,7 @@ impl Folder {
 
     /// Another one that waits for nothing and has no work of its own to do, but for a picture that is still missing.
     pub fn copy(&self, missing: bool) -> Self {
-        Self { load: self.load.clone().filter(|_| missing), asked: None, names: self.names.clone(), kept: self.kept.clone() }
+        Self { load: if missing { self.load.clone() } else { None }, asked: None, names: self.names.clone(), kept: self.kept.clone() }
     }
 
     /// Nobody answers what was asked before.

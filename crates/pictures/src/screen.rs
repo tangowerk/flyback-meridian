@@ -204,6 +204,10 @@ impl Canvas {
     pub fn line(&self, (x, y): (&Axis, &Axis), line: usize, out: &mut [u32]) {
         out.fill(0);
         let (columns, lines) = (x.seen(), y.seen());
+        // It may lie beside the screen.
+        if columns.is_empty() {
+            return;
+        }
         let Some(row) = usize::try_from(line as i32 - y.at).ok().filter(|row| lines.contains(row)) else { return };
         let from = &self.pixels[row % self.height * self.width..][..self.width];
         let left = (columns.start as i32 + x.at) as usize;
