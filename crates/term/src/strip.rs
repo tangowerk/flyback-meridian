@@ -47,24 +47,24 @@ struct Row {
     clock: bool,
 }
 
+/// Where the titles are, and the end of the last one. The first `skip` are left out.
+fn place(skip: usize, long: &[usize], gap: usize) -> (Vec<(usize, usize)>, usize) {
+    let mut at = 0;
+    let mut titles = Vec::new();
+    for (i, long) in long.iter().enumerate() {
+        let long = if i < skip { 0 } else { *long };
+        titles.push((at, long));
+        at += if i < skip { 0 } else { long + gap };
+    }
+    (titles, at.saturating_sub(gap))
+}
+
 /// Room is made in this order: the titles come closer, a program's name is cut off, the clock goes, and then the first titles.
 #[inline(never)]
 fn arrange(bar: &Bar, columns: usize) -> Row {
     let long: Vec<usize> = bar.titles.iter().map(|t| t.chars().count()).collect();
     let clock = if bar.clock.is_empty() { 0 } else { bar.clock.chars().count() };
     let open = bar.open.as_ref().map_or(0, |o| o.title);
-    let place = |skip: usize, long: &[usize], gap: usize| {
-        let mut at = 0;
-        let titles = long.iter().enumerate().map(|(i, long)| {
-            let is_there = i >= skip;
-            let from = at;
-            at += if is_there { long + gap } else { 0 };
-            (from, if is_there { *long } else { 0 })
-        });
-        let titles: Vec<_> = titles.collect();
-        (titles, at.saturating_sub(gap))
-    };
-    let place: &dyn Fn(usize, &[usize], usize) -> (Vec<(usize, usize)>, usize) = &place;
     for with_clock in [true, false] {
         let room = columns.saturating_sub(if with_clock && clock > 0 { clock + 1 } else { 0 });
         for gap in [3, 2, 1] {
