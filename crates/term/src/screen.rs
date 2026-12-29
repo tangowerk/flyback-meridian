@@ -47,7 +47,7 @@ impl Screen {
         Self {
             font: Font::new(geometry.cell, geometry.dot),
             faces,
-            frame: Frame::default(),
+            frame: Frame { soft: mode.timing().interlaced, ..Frame::default() },
             keys: vec![0; geometry.height],
             over: Vec::new(),
             letters: 0,

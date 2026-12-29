@@ -159,8 +159,8 @@ fn pictures_from_the_network() {
 
 #[test]
 fn grids() {
-    // 13 columns for an icon, 19 for a picture: 2 and 4 in a row, and 3 and 6.
-    for (columns, pictures, icons) in [(40, 2, 3), (80, 4, 6)] {
+    // 13 columns for an icon and for a picture in 40, 16 for one in 80: 3 and 5 in a row, and 3 and 6.
+    for (columns, pictures, icons) in [(40, 3, 3), (80, 5, 6)] {
         let mut d = many(columns);
         d.push(Button::Up);
         assert_eq!(d.focus().unwrap(), "0");
@@ -175,7 +175,7 @@ fn grids() {
         assert_eq!(d.focus().unwrap(), if icons == 3 { "Krakout.d64" } else { "Galaga.d64" });
         d.push(Button::Down);
         assert_eq!(d.focus().unwrap(), "0");
-        for _ in 0..8 / pictures {
+        for _ in 0..8usize.div_ceil(pictures) {
             d.push(Button::Down);
         }
         assert_eq!(d.focus(), None);

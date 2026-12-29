@@ -4,7 +4,7 @@ use crate::frame::{Bar, Element, Frame, Grid, Kind, Spot, is_whole};
 use crate::{Faces, GROUND, Geometry, colour, font, icons};
 use alloc::{string::String, sync::Arc, vec::Vec};
 use core::ops::Range;
-use luneo_beam_home::{Block, Cells, Icon, Ink, Item, Letters, Line, Page, Part, Picture, Place, Transcript, grid_columns, item_width};
+use luneo_beam_home::{Block, Cells, Icon, Ink, Item, Letters, Line, Page, Part, Picture, Place, Transcript, grid_columns, item_width, tile_width};
 
 /// The guest's picture and a number that changes with it.
 pub type Live<'a> = Option<(&'a Arc<Picture>, u32)>;
@@ -273,7 +273,7 @@ impl Pen<'_> {
         let columns = grid_columns(items, true, self.g.columns);
         let pictures = items.iter().any(|i| i.picture.is_some());
         // As in `grid_columns`; one column stays free between two.
-        let width = if pictures { 19 } else { 13 }.min(self.g.columns.max(4));
+        let width = tile_width(items, self.g.columns).min(self.g.columns.max(4));
         let (outer, inner) = (width - 1, width - 3 + !pictures as usize);
         let picture = self.px(width - 3);
         let above = self.dots(3);
@@ -432,9 +432,10 @@ impl Pen<'_> {
     fn guest(&mut self, place: Place, title: &str, still: Option<&Arc<Picture>>, lines: &[Line], y: i32) -> i32 {
         let columns = self.g.columns;
         let (wide, beside) = match (columns >= FROM_WIDE, still) {
-            (true, None) => (40, true),
-            (true, Some(_)) => (20, true),
-            (false, still) if columns >= 30 => (columns * if still.is_some() { 8 } else { 11 } / 20, true),
+            // A third of the lines there are, frame included.
+            (true, None) => (24, true),
+            (true, Some(_)) => (16, true),
+            (false, still) if columns >= 30 => (columns * if still.is_some() { 3 } else { 4 } / 10, true),
             _ => (columns, false),
         };
         // Lower than the screen, with a line above and below.

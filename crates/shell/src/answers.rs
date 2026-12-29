@@ -129,7 +129,7 @@ impl Answers {
             Part::Text(lines) => wrapped(lines),
             Part::Items { items, large } => items.len().div_ceil(grid_columns(items, *large, columns)) * if *large { 8 } else { 1 },
             Part::Slider { .. } | Part::Buttons(_) => 2,
-            Part::Guest { .. } => 16,
+            Part::Guest { .. } => 10,
             Part::Page(page) => page.rows.len() + page.status.len() + 2,
             Part::Cells(cells) => cells.rows + 1,
         };
