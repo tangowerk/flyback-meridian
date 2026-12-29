@@ -32,6 +32,8 @@ pub struct Beam {
     pub reception: String,
     /// The game or state that is being started.
     starting: Option<Starting>,
+    /// Who writes the first file for `/apps`, while that folder is made.
+    makes_apps: Option<User>,
     /// The system has to restart.
     pub restart: bool,
     /// Which disk is just made the home, its mark, and how far that is.
@@ -44,7 +46,7 @@ pub struct Beam {
 impl Default for Beam {
     fn default() -> Self {
         let taken = &[luneo_beam_proto::PORT, luneo_beam_remote::PORT, date::PORT];
-        Self { states: States::default(), receiving: false, intro: false, reception: String::new(), starting: None, restart: false, homing: None, door: Door { apps: System::ALL.iter().filter(|s| s.may_call()).map(|s| s.folder().to_string()).collect(), ..Door::default() }, lines: Lines::new(time::micros, taken) }
+        Self { states: States::default(), receiving: false, intro: false, reception: String::new(), starting: None, makes_apps: None, restart: false, homing: None, door: Door { apps: System::ALL.iter().filter(|s| s.may_call()).map(|s| s.folder().to_string()).collect(), ..Door::default() }, lines: Lines::new(time::micros, taken) }
     }
 }
 
@@ -563,15 +565,24 @@ impl World for Turn<'_> {
 
     fn write(&mut self, path: &str, from: u64, data: &[u8]) -> Answer<()> {
         match self.place(path) {
-            Place::Card => match ready!(self.change(path, |t, p| t.write(p, from, data))) {
-                // It is always in the list, so nobody would think of making it.
-                Err(Fault::NotFound) if luneo_beam_emu::app_of(path).is_some_and(|name| !name.contains('/')) => {
-                    ready!(self.change(APPS, |t, p| t.make_folder(p)))?;
-                    // And once more, in the next turn.
-                    Poll::Pending
+            Place::Card => {
+                // Making the folder takes many turns, and the write that didn't find it would throw away in each what is known of the card.
+                if self.beam.makes_apps == Some(self.user) {
+                    let made = ready!(self.change(APPS, |t, p| t.make_folder(p)));
+                    self.beam.makes_apps = None;
+                    if let Err(why) = made && !matches!(why, Fault::Exists) {
+                        return Poll::Ready(Err(why));
+                    }
+                    return Poll::Pending;
                 }
-                done => Poll::Ready(done),
-            },
+                let done = ready!(self.change(path, |t, p| t.write(p, from, data)));
+                // It is always in the list, so nobody would think of making it.
+                if matches!(done, Err(Fault::NotFound)) && luneo_beam_emu::app_of(path).is_some_and(|name| !name.contains('/')) {
+                    self.beam.makes_apps = Some(self.user);
+                    return Poll::Pending;
+                }
+                Poll::Ready(done)
+            }
             Place::Nowhere => Poll::Ready(Err(Fault::NotFound)),
             Place::Guest(_, "") | Place::States(_) | Place::Open | Place::Apps | Place::Usb | Place::Net => Poll::Ready(Err(Fault::IsAFolder)),
             Place::Guest(whose, path) => {
