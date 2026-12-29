@@ -15,6 +15,7 @@ mod dns;
 mod edit;
 mod expand;
 mod filters;
+mod format;
 mod history;
 mod keys;
 mod net;

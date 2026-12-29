@@ -181,6 +181,69 @@ async fn value(env: &Env, name: &str, how: &How, quoted: bool, out: &mut Fields)
             let left: String = if *end { &text[..n - cut] } else { &text[cut..] }.iter().collect();
             out.value(&left, quoted)?;
         }
+        How::Swap { place, pattern, with } => {
+            let (pattern, with) = (letters(env, pattern).await?, one(env, with).await?);
+            let text: Vec<char> = known.unwrap_or_default().chars().collect();
+            let (n, mut new, mut at, mut looked) = (text.len(), String::new(), 0, 0);
+            'all: while at < n && !pattern.is_empty() {
+                // The longest one that begins here.
+                let ends = if *place == '%' { n..n + 1 } else { at + 1..n + 1 };
+                for end in ends.rev() {
+                    looked += end - at;
+                    if looked > AT_ONCE {
+                        looked = 0;
+                        pause().await;
+                    }
+                    if matches(&pattern, &text[at..end], false) {
+                        new += &with;
+                        if new.len() > MOST_TEXT {
+                            return Err(format!("{name}: that is too much text"));
+                        }
+                        at = end;
+                        if *place != '/' {
+                            break 'all;
+                        }
+                        continue 'all;
+                    }
+                }
+                if *place == '#' {
+                    break;
+                }
+                new.push(text[at]);
+                at += 1;
+            }
+            new.extend(&text[at..]);
+            out.value(&new, quoted)?;
+        }
+        How::Part { from, len } => {
+            let text: Vec<char> = known.unwrap_or_default().chars().collect();
+            let n = text.len() as i64;
+            let from = one(env, from).await?;
+            let from = math(env, &from).await?;
+            // Less than 0 counts from the end.
+            let from = if from < 0 { n.saturating_add(from) } else { from };
+            let end = match len {
+                None => n,
+                Some(len) => {
+                    let len = one(env, len).await?;
+                    let len = math(env, &len).await?;
+                    if len < 0 { n.saturating_add(len) } else { from.saturating_add(len) }
+                }
+            };
+            let part = if from < 0 { "".into() } else { text.iter().take(end.max(0) as usize).skip(from as usize).collect::<String>() };
+            out.value(&part, quoted)?;
+        }
+        How::Letters { large, all } => {
+            let mut new = String::new();
+            for (i, c) in known.unwrap_or_default().chars().enumerate() {
+                match (i == 0 || *all, large) {
+                    (true, true) => new.extend(c.to_uppercase()),
+                    (true, false) => new.extend(c.to_lowercase()),
+                    _ => new.push(c),
+                }
+            }
+            out.value(&new, quoted)?;
+        }
     }
     Ok(())
 }
@@ -200,9 +263,15 @@ async fn find(env: &Env, name: &str) -> Option<String> {
         match name {
             "#" => return Some(format!("{}", s.args.list().len())),
             "?" => return Some(format!("{}", s.status)),
-            "@" | "*" => return Some(s.args.list().join(" ")),
+            "@" => return Some(s.args.list().join(" ")),
+            // The first letter of IFS stands between them.
+            "*" => {
+                let between = s.vars.get("IFS").map_or(" ".into(), |v| v.it.chars().take(1).collect::<String>());
+                return Some(s.args.list().join(&between));
+            }
             "$" => return Some("1".into()),
-            "!" | "-" => return Some(String::new()),
+            "!" => return Some(String::new()),
+            "-" => return Some(s.flags()),
             "RANDOM" => return Some(format!("{}", s.random())),
             _ => (),
         }
@@ -287,6 +356,12 @@ pub async fn words(env: &Env, all: &[Word], finds: impl Fn(&str) -> bool) -> Res
     let (mut patterns, mut len) = (false, 0);
     let mut held = env.state.borrow().purse.take(0)?;
     for word in all {
+        // Alone it is no word if there are none, although it is in quotes.
+        if let [Piece::Text { text, quoted: true }, Piece::Value { name, how: How::Plain, quoted: true }] = &word[..]
+            && text.is_empty() && name == "@" && env.state.borrow().args.list().is_empty()
+        {
+            continue;
+        }
         let split = env.state.borrow().vars.get("IFS").map_or(" \t\n".into(), |v| v.it.clone());
         let mut out = Fields { len, ..Fields::new(env, Some(split))? };
         pieces(env, word, false, &mut out).await?;
@@ -302,11 +377,11 @@ pub async fn words(env: &Env, all: &[Word], finds: impl Fn(&str) -> bool) -> Res
             if words.len() == 1 {
                 patterns = finds(&words[0].text);
             }
-            let pattern = is_pattern(&field.letters);
+            let pattern = is_pattern(&field.letters) && !env.state.borrow().plain;
             let simple = !field.quoted && !is_pattern(&field.letters[..last]) && !typed.contains('[');
             held.more(typed.len() + EACH)?;
             if patterns && (!pattern || simple) {
-                words.push(parse::Word { text: typed, quoted: field.quoted });
+                words.push(parse::Word { text: typed, quoted: field.quoted || env.state.borrow().plain });
                 continue;
             }
             home(&mut field.letters);
@@ -424,27 +499,43 @@ pub async fn assign(env: &Env, name: &str, value: String) -> Res<()> {
     match setting {
         Some(name) => crate::commands::change(&env.ctx(), name, &value).await,
         None => {
-            env.state.borrow_mut().set(name, value)
+            let mut s = env.state.borrow_mut();
+            // It ends the script, not only this line.
+            s.fatal |= s.may_change(name).is_err();
+            s.set(name, value)
         }
     }
 }
 
-/// Splits a line for `read`: the last name gets the rest.
-pub fn parts(line: &str, at: &str, n: usize) -> Vec<String> {
-    let white = |c: char| at.contains(c) && c.is_whitespace();
-    let mut rest = line.trim_matches(white);
+/// Splits a line for `read`: the last name gets the rest. What is quoted is no border.
+pub fn parts(line: &[Letter], at: &str, n: usize) -> Vec<String> {
+    let border = |l: &Letter| !l.1 && at.contains(l.0);
+    let white = |l: &Letter| border(l) && l.0.is_whitespace();
+    let behind = |l: &[Letter]| l.iter().take_while(|l| white(l)).count();
+    let text = |l: &[Letter]| l.iter().map(|l| l.0).collect::<String>();
+    let mut rest = &line[behind(line)..];
     let mut all = Vec::new();
     while all.len() + 1 < n {
-        let Some(i) = rest.find(|c| at.contains(c)) else { break };
-        all.push(rest[..i].into());
-        let behind = rest[i..].trim_start_matches(white);
+        let Some(i) = rest.iter().position(border) else { break };
+        all.push(text(&rest[..i]));
+        rest = &rest[i..];
+        rest = &rest[behind(rest)..];
         // One sign that isn't a space, with spaces around it, is one border.
-        rest = match behind.chars().next() {
-            Some(c) if at.contains(c) => behind[c.len_utf8()..].trim_start_matches(white),
-            _ => behind,
-        };
+        if rest.first().is_some_and(border) {
+            rest = &rest[1..];
+            rest = &rest[behind(rest)..];
+        }
     }
-    all.push(rest.into());
+    while let Some((_, front)) = rest.split_last().filter(|(l, _)| white(l)) {
+        rest = front;
+    }
+    // One border at the end belongs to nobody, if nothing else is behind it.
+    if let Some((last, front)) = rest.split_last()
+        && border(last) && !front.iter().any(border)
+    {
+        rest = front;
+    }
+    all.push(text(rest));
     all.resize(n, String::new());
     all
 }
@@ -482,6 +573,7 @@ mod tests {
 
     #[test]
     fn lines_in_parts() {
+        let parts = |line: &str, at, n| parts(&line.chars().map(|c| (c, false)).collect::<Vec<_>>(), at, n);
         assert_eq!(parts("  a b  c d ", " \t\n", 3), ["a", "b", "c d"]);
         assert_eq!(parts("a:b::c", ":", 4), ["a", "b", "", "c"]);
         assert_eq!(parts(" a ", "", 1), [" a "]);

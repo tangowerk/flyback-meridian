@@ -92,6 +92,10 @@ fn scripts() {
         "cat /none; sort /none; hex /none | sort; cat /none | tr a b | grep b",
         "cat /a; cat /a | grep a; sort /a; tail -n 9999 /a; x=$(cat /a); while read x; do echo $x; done < /a | tail",
         "x=abcdefgh; for i in $(seq 14); do x=$x$x; done; echo $((${x%c*})) ${x##*a}; tr $x b < /dev/null; hex /$x; [ $x -eq 2 ]",
+        "x=aaaaaaaa; for i in $(seq 14); do x=$x$x; done; y=${x//a/$x}; y=${x//a*b/c}; echo ${x:1:100000} ${x^^} | wc",
+        "set -x; x=abcdefgh; for i in $(seq 14); do x=$x$x; done; echo $x | cat | wc",
+        "echo -e '\\0101' $(seq 40000) | wc; printf '%1000.1000f' $(seq 9999)",
+        "while :; do { echo a; } | true; done",
         "[ a $(for i in $(seq 4000); do echo -a a; done) ]",
         "trap 'echo x' EXIT; f() { local $(for i in $(seq 9000); do echo a$i; done); f; }; f",
     ]);

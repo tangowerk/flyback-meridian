@@ -69,6 +69,8 @@ pub struct Port {
     pub open: bool,
     /// How the last command went, if it isn't 0.
     pub code: Option<i32>,
+    /// How a command ends that fails now, if that isn't 1.
+    pub failure: Option<i32>,
     /// Lines on the screen since somebody was asked whether to go on.
     pub shown: usize,
     /// Somebody has seen enough: everything ends.

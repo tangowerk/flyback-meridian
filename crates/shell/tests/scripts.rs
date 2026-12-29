@@ -239,7 +239,7 @@ fn what_is_done_at_the_end() {
         ("( trap 'echo end' EXIT; ( echo in ) ) | cat", "in\nend"),
         ("( set -e; trap 'echo end' EXIT; false; echo no ); echo $?", "end\n1"),
         ("trap 'echo end' EXIT", "trap: only in a script or in ( )"),
-        ("( trap 'x' USR1 )", "trap: USR1 isn't known, only EXIT and INT"),
+        ("( trap 'x' NONE )", "trap: NONE isn't known, only EXIT and INT"),
         ("( trap )", "trap: what and when? Use: trap 'rm x' EXIT"),
     ]);
 }
@@ -335,7 +335,7 @@ fn endless_ones_stop() {
 #[test]
 #[ignore]
 fn stack() {
-    for size in [256, 512, 768, 1024, 1536, 2048, 4096] {
+    for size in [1024, 1152, 1280, 1408, 1536, 1664, 1792, 1920, 2048, 3072, 4096] {
         let me = std::env::current_exe().unwrap();
         let ok = std::process::Command::new(me).args(["--ignored", "--exact", "deepest", "--test-threads", "1"]).env("RUST_MIN_STACK", (size * 1024).to_string()).output().unwrap().status.success();
         println!("{size} KB: {ok}");

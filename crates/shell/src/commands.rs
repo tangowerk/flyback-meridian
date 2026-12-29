@@ -35,7 +35,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("tr", "tr [-c] [-d] [-s] letters [letters]", "other letters for these"),
     ("tee", "tee [-a] file ...", "into files, and on through the pipe"),
     ("wc", "wc [-l] [-w] [-c] [file ...]", "count lines and words"),
-    ("echo", "echo text", "say something"),
+    ("echo", "echo [-n] [-e] text", "say something"),
     ("cp", "cp from ... to", "copy files and folders"),
     ("mv", "mv from ... to", "move or rename"),
     ("rm", "rm [-r] [-f] name ...", "remove; folders with -r"),
@@ -115,7 +115,7 @@ pub const GROUPS: &[(&str, &[&str])] = &[
 /// What others call it, and what it is called here.
 const FOREIGN: &[(&str, &str)] = &[
     ("dir catalog", "ls"),
-    ("less more type view", "cat"),
+    ("less more view", "cat"),
     ("copy", "cp"),
     ("move ren rename", "mv"),
     ("del erase delete", "rm"),
@@ -134,7 +134,6 @@ const FOREIGN: &[(&str, &str)] = &[
     ("netcat", "nc"),
     ("settings config", "set"),
     ("mode stty width", "columns"),
-    ("time", "date"),
     ("timezone", "zone"),
     ("cls", "clear"),
     ("man info", "help"),
@@ -142,6 +141,18 @@ const FOREIGN: &[(&str, &str)] = &[
 
 /// Why there is no such command, and what may have been meant.
 fn unknown(name: &str) -> String {
+    let missing = match name {
+        "[[" | "((" => "only [ ] and $(( )), as POSIX has them",
+        "alias" => "a function does the same: ll() { ls -l \"$@\"; }",
+        "chmod" | "chown" | "chgrp" | "umask" | "su" | "sudo" | "whoami" | "id" => "there is only one user here, who may do everything",
+        "bg" | "wait" | "nohup" | "nice" | "disown" => "one thing at a time, nothing goes on in the background",
+        "ln" | "readlink" | "mkfifo" | "mknod" => "the card has only files and folders",
+        "sh" | "bash" | "dash" => "the name of a script starts it; . name runs it as if it were typed here",
+        _ => "",
+    };
+    if !missing.is_empty() {
+        return format!("{name}: no such command, {missing}");
+    }
     if ["reboot", "restart", "shutdown", "poweroff", "halt"].iter().any(|n| path::same(n, name)) {
         return format!("{name}: no such command. Ctrl+Alt+Del restarts the device");
     }
@@ -248,7 +259,10 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             // A path alone does what choosing the thing would do.
             let found = ctx.look(&ctx.whole(&first.text)).await.ok().flatten().filter(|_| words.is_empty() && input.is_none());
             let command = match found.as_ref().map(|f| f.entry.kind) {
-                None => return Err(unknown(&first.text)),
+                None => {
+                    ctx.port.borrow_mut().failure = Some(127);
+                    return Err(unknown(&first.text));
+                }
                 Some(Kind::Folder) => "ls",
                 Some(Kind::Game | Kind::State) => "run",
                 Some(Kind::File | Kind::Value) => "cat",
@@ -373,9 +387,16 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             args.at_most(1)?;
             columns(ctx, args).await
         }
-        "echo" if args.words.first().is_some_and(|w| w.text == "-n" && !w.quoted) => Ok(tools::raw(args.texts()[1..].join(" "))),
         "echo" => {
-            let text = args.texts().join(" ");
+            let options: Vec<&str> = args.words.iter().take_while(|w| !w.quoted && w.text.strip_prefix('-').is_some_and(|o| !o.is_empty() && o.chars().all(|c| "neE".contains(c)))).map(|w| w.text.as_str()).collect();
+            let (n, options) = (options.len(), options.concat());
+            let mut text = args.texts()[n..].join(" ");
+            if options.contains('e') {
+                text = tools::unescape(&text);
+            }
+            if options.contains('n') {
+                return Ok(tools::raw(text));
+            }
             Ok(if text.contains('\n') { tools::raw(text + "\n") } else { say(text) })
         }
         "cp" | "mv" => copy(ctx, args, input).await,

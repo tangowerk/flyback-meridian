@@ -57,6 +57,7 @@ pub struct State {
     pub purse: Purse,
     pub vars: BTreeMap<String, Value>,
     exported: BTreeSet<String>,
+    readonly: BTreeSet<String>,
     functions: BTreeMap<String, Rc<Kept<Rc<Function>>>>,
     /// For the names, which every one of them has for itself.
     _names: Option<Rc<Held>>,
@@ -65,9 +66,14 @@ pub struct State {
     pub args: Args,
     pub status: i32,
     pub settings: &'static [&'static str],
-    /// `set -e`, `set -u`
+    /// `set -e`, `set -u`, `set -f`, `set -x`, `set -o pipefail`
     fails: bool,
     pub strict: bool,
+    pub plain: bool,
+    traced: bool,
+    all_count: bool,
+    /// Where `getopts` is: the word, and the letter in it.
+    getopts: (usize, usize),
     /// An error that ends the script.
     pub fatal: bool,
     /// Of each function that runs: names and what they were before.
@@ -93,6 +99,11 @@ impl State {
         self.seed >> 16 & 0x7FFF
     }
 
+    /// `$-`
+    pub fn flags(&self) -> String {
+        [('e', self.fails), ('u', self.strict), ('f', self.plain), ('x', self.traced)].iter().filter(|f| f.1).map(|f| f.0).collect()
+    }
+
     /// So many letters were handled.
     pub fn worked(&mut self, letters: usize) {
         self.steps += (letters / LETTERS) as u32;
@@ -107,13 +118,18 @@ impl State {
         if value.len() > MOST_TEXT {
             return Err(format!("{name}: too much text for a value"));
         }
+        self.may_change(name)?;
         let held = self.purse.keep(name.len() + value.len() + EACH).map_err(|why| format!("{name}: {why}"))?;
         Ok(self.vars.insert(name.into(), Kept::new(value, held)))
     }
 
+    pub fn may_change(&self, name: &str) -> Res<()> {
+        if self.readonly.contains(name) { Err(format!("{name}: is readonly")) } else { Ok(()) }
+    }
+
     /// The same once more, for what may change it.
     fn copy(&self) -> Res<Self> {
-        let names = self.vars.keys().chain(self.functions.keys()).chain(&self.exported);
+        let names = self.vars.keys().chain(self.functions.keys()).chain(&self.exported).chain(&self.readonly);
         let names = self.purse.take(names.map(|n| n.len() + EACH / 2).sum())?;
         // What the functions around it were before is theirs.
         Ok(Self { _names: Some(Rc::new(names)), traps: None, locals: vec![Vec::new(); self.locals.len().min(1)], ..self.clone() })
@@ -310,7 +326,12 @@ impl Env {
     }
 
     async fn report(&self, why: String) {
-        self.status(1);
+        self.status(self.port.borrow_mut().failure.take().unwrap_or(1));
+        self.complain(why).await;
+    }
+
+    /// Among the errors, but none.
+    async fn complain(&self, why: String) {
         let ctx = self.ctx();
         let line = text::line(Ink::Normal, text::short(why, LONGEST_ERROR));
         match (&self.errors, &self.sink) {
@@ -370,6 +391,26 @@ struct Running {
     end: Rc<Cell<Flow>>,
     /// It wanted to wait when it gave its last batch: whoever takes that and asks again at once must not make it go on in the same turn.
     waits: bool,
+    /// Where it goes if nobody has asked for anything before it is dropped.
+    late: Option<Late>,
+}
+
+type Late = Rc<RefCell<Vec<(Going, Pipe)>>>;
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if let (Some(late), Some(going)) = (self.late.take(), self.going.take()) {
+            late.borrow_mut().push((going, take(&mut self.pipe)));
+        }
+    }
+}
+
+/// `{ echo a > b; } | true`: nobody has read, but it was meant to be done. It ends where it says something that nobody hears.
+async fn catch_up(late: &Late) {
+    loop {
+        let Some((mut going, pipe)) = late.borrow_mut().pop() else { return };
+        poll_fn(|cx| if going.as_mut().poll(cx).is_ready() || !pipe.borrow().is_empty() { Poll::Ready(()) } else { Poll::Pending }).await;
+    }
 }
 
 impl Running {
@@ -377,12 +418,13 @@ impl Running {
     fn new(env: Env, make: impl FnOnce(Env) -> Going) -> Self {
         let pipe = Pipe::default();
         let env = Env { sink: Some(pipe.clone()), talks: false, ..env };
-        Self { going: Some(make(env)), pipe, end: Rc::new(Cell::new(Flow::Next)), waits: false }
+        Self { going: Some(make(env)), pipe, end: Rc::new(Cell::new(Flow::Next)), waits: false, late: None }
     }
 }
 
 impl Stream for Running {
     fn next(&mut self) -> Step<'_> {
+        self.late = None;
         Box::pin(poll_fn(|cx: &mut Context| {
             if let Some(batch) = self.pipe.borrow_mut().pop_front() {
                 return Poll::Ready(Ok(Some(batch)));
@@ -535,18 +577,31 @@ async fn pipeline(env: &Env, p: &Pipeline) -> Flow {
 async fn stages(env: &Env, p: &Pipeline) -> Res<Flow> {
     let mut input = None;
     let (last, before) = p.stages.split_last().ok_or("a command is missing")?;
+    let (mut states, late) = (Vec::new(), Late::default());
     for stage in before {
-        // How it went counts for nobody, and what it changes neither.
-        input = Some(open(&Env { asked: true, ..env.apart()? }, stage.clone(), input).await?);
+        // How it went counts for nobody but `set -o pipefail`, and what it changes neither.
+        let inner = Env { asked: true, ..env.apart()? };
+        inner.status(0);
+        states.push(inner.state.clone());
+        input = Some(open(&inner, stage.clone(), input, &late).await?);
     }
-    close(env, last.clone(), input).await
+    let flow = close(env, last.clone(), input).await;
+    if !late.borrow().is_empty() && flow == Ok(Flow::Next) {
+        catch_up(&late).await;
+    }
+    if env.state.borrow().all_count && env.state.borrow().status == 0 && let Some(code) = states.iter().rev().map(|s| s.borrow().status).find(|s| *s != 0) {
+        env.status(code);
+    }
+    flow
 }
 
 /// A stage in the middle, as a stream.
-async fn open(env: &Env, stage: Rc<Stage>, input: Option<Input>) -> Res<Input> {
+async fn open(env: &Env, stage: Rc<Stage>, input: Option<Input>, late: &Late) -> Res<Input> {
     if let Command::Simple { assigns, words: all } = &stage.command
         && assigns.is_empty()
         && stage.redirects.is_empty()
+        && !env.state.borrow().all_count
+        && !env.state.borrow().traced
     {
         env.port.borrow_mut().code = None;
         let (words, held) = words(env, all, commands::finds_files).await?;
@@ -557,7 +612,7 @@ async fn open(env: &Env, stage: Rc<Stage>, input: Option<Input>) -> Res<Input> {
     }
     let input = input.map(|i| env.with_input(Some(i)).input).unwrap_or(env.input.clone());
     let env = Env { input, ..env.clone() };
-    Ok(Box::new(Running::new(env, |env| {
+    let mut running = Running::new(env, |env| {
         Box::pin(async move {
             match close(&env, stage, None).await {
                 Ok(flow) => flow,
@@ -567,7 +622,9 @@ async fn open(env: &Env, stage: Rc<Stage>, input: Option<Input>) -> Res<Input> {
                 }
             }
         })
-    })))
+    });
+    running.late = Some(late.clone());
+    Ok(Box::new(running))
 }
 
 fn shared(env: &Env, command: &str) -> Option<Input> {
@@ -580,7 +637,8 @@ async fn stream(env: &Env, words: Vec<parse::Word>, input: Option<Input>, last: 
     let ctx = Ctx { screen, ..env.ctx() };
     let result = commands::stage(&ctx, words, input, last).await;
     if let Some(folder) = ctx.moved.take() {
-        env.state.borrow_mut().folder.clone_from(&folder);
+        let old = core::mem::replace(&mut env.state.borrow_mut().folder, folder.clone());
+        env.state.borrow_mut().set("OLDPWD", old)?;
         if !env.apart {
             ctx.out(Out::Folder(folder));
         }
@@ -629,6 +687,15 @@ async fn ways(env: &mut Env, all: &[Redirect]) -> Res<Ways> {
                     Errors::File(whole)
                 };
             }
+            Redirect::Both(word, append) => {
+                let old = ways.out.replace((one(env, word).await?, *append));
+                if let Some((old, append)) = old {
+                    store(env, Fixed::of([]), &old, append).await?;
+                }
+                env.errors = Errors::Out;
+            }
+            Redirect::NoErrors => env.errors = Errors::Null,
+            Redirect::NoOut => ways.out = Some((NULL.into(), false)),
             Redirect::ErrorToOut => env.errors = Errors::Out,
             Redirect::OutToError => match env.errors.clone() {
                 Errors::Screen | Errors::Elsewhere => env.sink = None,
@@ -855,6 +922,9 @@ async fn simple(env: &Env, stage: &Stage, input: Option<Input>, out: Option<(Str
     let Some(first) = words.first().map(|w| w.text.clone()) else {
         for (name, word) in assigns {
             let value = one(env, word).await?;
+            if env.state.borrow().traced {
+                env.complain(format!("+ {name}={}", parse::quote(&value, false))).await;
+            }
             assign(env, name, value).await?;
         }
         if let Some((file, append)) = out {
@@ -880,8 +950,29 @@ async fn simple(env: &Env, stage: &Stage, input: Option<Input>, out: Option<(Str
     result
 }
 
-async fn command(env: &Env, first: &str, words: Vec<parse::Word>, input: Option<Input>, out: Option<(String, bool)>) -> Res<Flow> {
-    let function = env.state.borrow().functions.get(first).cloned();
+async fn command(env: &Env, first: &str, mut words: Vec<parse::Word>, input: Option<Input>, out: Option<(String, bool)>) -> Res<Flow> {
+    if env.state.borrow().traced {
+        env.complain(format!("+ {}", words.iter().map(|w| parse::quote(&w.text, false)).collect::<Vec<_>>().join(" "))).await;
+    }
+    let mut first = first;
+    let mut function = env.state.borrow().functions.get(first).cloned();
+    let mut ends = false;
+    // These only stand in front of another one.
+    let name;
+    while function.is_none() && matches!(first, "command" | "exec" | "builtin") && words.get(1).is_some_and(|w| !w.text.starts_with('-')) {
+        ends |= first == "exec";
+        words.remove(0);
+        if !matches!(&*words[0].text, "command" | "exec" | "builtin") {
+            name = words[0].text.clone();
+            first = &name;
+            break;
+        }
+    }
+    let flow = Box::pin(known_command(env, first, function.take(), words, input, out)).await?;
+    Ok(if ends && flow == Flow::Next { Flow::Exit } else { flow })
+}
+
+async fn known_command(env: &Env, first: &str, function: Option<Rc<Kept<Rc<Function>>>>, mut words: Vec<parse::Word>, input: Option<Input>, mut out: Option<(String, bool)>) -> Res<Flow> {
     let purse = env.state.borrow().purse.clone();
     let args = |words: &[parse::Word]| words[1..].iter().map(|w| w.text.clone()).collect::<Vec<_>>();
     if let Some(f) = function {
@@ -889,7 +980,7 @@ async fn command(env: &Env, first: &str, words: Vec<parse::Word>, input: Option<
         let going = |env: Env| call(env, f, args);
         return through(env.with_input(input), out, going).await;
     }
-    if first == "eval" || first == "." {
+    if matches!(first, "eval" | "." | "source") {
         let list = if first == "eval" {
             let (list, size) = syntax::sized(&args(&words).join(" "), true)?;
             Kept::new(Rc::new(list), purse.take(size)?)
@@ -901,7 +992,7 @@ async fn command(env: &Env, first: &str, words: Vec<parse::Word>, input: Option<
         if list.it.is_empty() {
             env.status(0);
         }
-        let ends = first == ".";
+        let ends = first != "eval";
         let going = |env| -> Going {
             Box::pin(async move {
                 let flow = run(env, list.it.clone()).await;
@@ -910,8 +1001,35 @@ async fn command(env: &Env, first: &str, words: Vec<parse::Word>, input: Option<
         };
         return through(env.with_input(input), out, going).await;
     }
+    if first == "time" && words.len() > 1 {
+        let start = env.port.borrow().now;
+        words.remove(0);
+        let name = words[0].text.clone();
+        let flow = Box::pin(command(env, &name, words, input, out)).await?;
+        let time = env.port.borrow().now - start;
+        env.complain(format!("{}.{:02} seconds", time / 1_000_000, time / 10_000 % 100)).await;
+        return Ok(flow);
+    }
+    if let Some((said, status)) = Box::pin(tells(env, first, &words)).await? {
+        let said = Fixed::of(said.into_iter().map(|l| Thing::Row(text::line(Ink::Normal, l), None)));
+        match out {
+            Some((file, append)) => store(env, said, &file, append).await?,
+            None => env.deliver(said, "").await?,
+        }
+        env.status(status);
+        return Ok(Flow::Next);
+    }
+    if first == "cd" && let [_, word] = &mut words[..] && word.text == "-" && !word.quoted {
+        let old = env.state.borrow().vars.get("OLDPWD").map(|v| v.it.clone()).ok_or("cd: there is no folder from before")?;
+        let said = Fixed::row(text::line(Ink::Normal, old.clone()));
+        match out.take() {
+            Some((file, append)) => store(env, said, &file, append).await?,
+            None => env.deliver(said, "").await?,
+        }
+        *word = parse::Word { text: old, quoted: true };
+    }
     let (env, input) = if first == "read" { (&env.with_input(input), None) } else { (env, input) };
-    if let Some(flow) = quick(env, first, &words).await? {
+    if let Some(flow) = Box::pin(quick(env, first, &words)).await? {
         if let Some((file, append)) = out {
             store(env, Fixed::of([]), &file, append).await?;
         }
@@ -940,7 +1058,7 @@ async fn command(env: &Env, first: &str, words: Vec<parse::Word>, input: Option<
     env.port.borrow_mut().code = None;
     let input = input.or_else(|| shared(env, first));
     let screen = out.is_none() && env.sink.is_none() && !env.state.borrow().sure;
-    let said = stream(env, words, input, true, screen).await?;
+    let said = Box::pin(stream(env, words, input, true, screen)).await?;
     match out {
         Some((file, append)) => store(env, said, &file, append).await?,
         None => env.deliver(said, nothing).await?,
@@ -1107,6 +1225,125 @@ fn script(env: Env, path: String, args: Args) -> Going {
     })
 }
 
+/// What a name stands for: how it is told, and where it is.
+async fn meaning(env: &Env, name: &str) -> Res<Option<(&'static str, String)>> {
+    let same = || String::from(name);
+    if env.state.borrow().functions.contains_key(name) {
+        return Ok(Some(("a function", same())));
+    }
+    if syntax::is_reserved(name) {
+        return Ok(Some(("a word of the shell", same())));
+    }
+    if QUICK.iter().any(|q| q.0 == name) || matches!(name, ":" | "[" | ".") || commands::is_known(name) {
+        return Ok(Some(("a command", same())));
+    }
+    if env.state.borrow().settings.iter().any(|s| path::same(s, name)) {
+        return Ok(Some(("a setting", same())));
+    }
+    Ok(script_file(env, name).await?.map(|path| ("a script", path)))
+}
+
+/// Commands of the shell that say something, and how that went. `None`: it is none of them.
+async fn tells(env: &Env, first: &str, words: &[parse::Word]) -> Res<Option<(Vec<String>, i32)>> {
+    let args: Vec<&str> = words[1..].iter().map(|w| w.text.as_str()).collect();
+    let list = |what: &str, names: &BTreeSet<String>| {
+        let s = env.state.borrow();
+        names.iter().map(|n| s.vars.get(n).map_or_else(|| format!("{what} {n}"), |v| format!("{what} {n}={}", parse::quote(&v.it, false)))).collect::<Vec<_>>()
+    };
+    let (short, names) = match (first, &args[..]) {
+        ("export", [] | ["-p"]) => return Ok(Some((list("export", &env.state.borrow().exported), 0))),
+        ("readonly", [] | ["-p"]) => return Ok(Some((list("readonly", &env.state.borrow().readonly), 0))),
+        ("command", ["-v", names @ ..]) => (true, names),
+        ("which", names) => (true, names),
+        ("command", ["-V", names @ ..]) => (false, names),
+        ("type", names) => (false, names),
+        ("command", [option, ..]) => return Err(format!("command: there is no {option}, only -v and -V")),
+        _ => return Ok(None),
+    };
+    let (mut said, mut status) = (Vec::new(), 0);
+    for name in names {
+        match meaning(env, name).await? {
+            Some((_, whole)) if short => said.push(whole),
+            Some((what, whole)) if whole == *name => said.push(format!("{name} is {what}")),
+            Some((what, whole)) => said.push(format!("{name} is {what}: {whole}")),
+            None => {
+                status = if short { 1 } else { 127 };
+                if !short {
+                    env.complain(format!("{name}: not found")).await;
+                }
+            }
+        }
+    }
+    Ok(Some((said, status)))
+}
+
+/// One option of `$@`, or of the words behind the name. False: there are no more.
+fn getopts(env: &Env, args: &[&str]) -> Res<bool> {
+    let [known, name, own @ ..] = args else { return Err("getopts: which ones? Use: while getopts ab:c x; do".into()) };
+    if !syntax::is_name(name) {
+        return Err(format!("getopts: {name} can't be a name"));
+    }
+    let mut s = env.state.borrow_mut();
+    let given: Vec<String> = if own.is_empty() { s.args.list().to_vec() } else { own.iter().map(|o| String::from(*o)).collect() };
+    let mut at = s.vars.get("OPTIND").and_then(|v| v.it.parse().ok()).unwrap_or(1usize).max(1);
+    let mut letter = if s.getopts.0 == at { s.getopts.1 } else { 0 };
+    let (silent, known) = known.strip_prefix(':').map_or((false, *known), |k| (true, k));
+    let word: Vec<char> = given.get(at - 1).map_or(Vec::new(), |w| w.chars().collect());
+    if letter == 0 && (word.first() != Some(&'-') || word.len() < 2 || word == ['-', '-']) {
+        at += (word == ['-', '-']) as usize;
+        s.set(name, "?".into())?;
+        s.set("OPTIND", format!("{at}"))?;
+        s.getopts = (at, 0);
+        return Ok(false);
+    }
+    letter = letter.max(1);
+    let option = word.get(letter).copied().unwrap_or('?');
+    letter += 1;
+    let mut known = known.chars().skip_while(|k| *k != option || *k == ':');
+    let (mut found, mut value, mut error) = (option, None, None);
+    match (known.next(), known.next()) {
+        (Some(_), Some(':')) => {
+            let rest: String = word[letter.min(word.len())..].iter().collect();
+            letter = word.len();
+            value = if rest.is_empty() {
+                at += 1;
+                given.get(at - 1).cloned()
+            } else {
+                Some(rest)
+            };
+            if value.is_none() {
+                at -= 1;
+                (found, value) = if silent { (':', Some(option.into())) } else { ('?', None) };
+                error = Some(format!("-{option} what?"));
+            }
+        }
+        (Some(_), _) => (),
+        _ => {
+            (found, value) = ('?', silent.then(|| option.into()));
+            error = Some(format!("there is no -{option}"));
+        }
+    }
+    if letter >= word.len() {
+        (at, letter) = (at + 1, 0);
+    }
+    s.set(name, found.into())?;
+    match value {
+        Some(value) => s.set("OPTARG", value)?,
+        None => drop(s.vars.remove("OPTARG")),
+    }
+    s.set("OPTIND", format!("{at}"))?;
+    s.getopts = (at, letter);
+    match error.filter(|_| !silent) {
+        // The option counts all the same.
+        Some(why) => {
+            drop(s);
+            env.port.borrow_mut().failure = Some(0);
+            Err(why)
+        }
+        None => Ok(true),
+    }
+}
+
 /// Commands that change how it goes on, or only say yes or no. `None`: it is none of them.
 async fn quick(env: &Env, first: &str, words: &[parse::Word]) -> Res<Option<Flow>> {
     let args: Vec<&str> = words[1..].iter().map(|w| w.text.as_str()).collect();
@@ -1117,7 +1354,7 @@ async fn quick(env: &Env, first: &str, words: &[parse::Word]) -> Res<Option<Flow
     let mut status = 0;
     let mut flow = Flow::Next;
     match first {
-        ":" | "true" => (),
+        ":" | "true" | "wait" => (),
         "false" => status = 1,
         "test" | "[" => {
             let args = match (first, args.split_last()) {
@@ -1135,10 +1372,13 @@ async fn quick(env: &Env, first: &str, words: &[parse::Word]) -> Res<Option<Flow
         }
         "shift" => {
             let n = number(1)?.max(0) as usize;
-            env.state.borrow_mut().args.shift(n);
+            if n > env.state.borrow().args.list().len() { status = 1 } else { env.state.borrow_mut().args.shift(n) }
         }
-        "local" | "export" => {
-            for a in &args {
+        "exec" => return Err("exec: which command? { a; b; } > file: a file for several".into()),
+        "time" => return Err("time: of which command? date says what time it is".into()),
+        "getopts" => status = !getopts(env, &args)? as i32,
+        "local" | "export" | "readonly" => {
+            for a in args.iter().filter(|a| **a != "-p") {
                 let (name, new) = a.split_once('=').map_or((*a, None), |(n, v)| (n, Some(v)));
                 if !syntax::is_name(name) {
                     return Err(format!("{first}: {name} can't be a name"));
@@ -1154,36 +1394,55 @@ async fn quick(env: &Env, first: &str, words: &[parse::Word]) -> Res<Option<Flow
                     s.local(name);
                     s.set(name, new.unwrap_or_default().into())?;
                 } else {
-                    if s.exported.len() == MOST_LOCALS {
-                        return Err(format!("export: more than {MOST_LOCALS} names"));
+                    if s.exported.len().max(s.readonly.len()) == MOST_LOCALS {
+                        return Err(format!("{first}: more than {MOST_LOCALS} names"));
                     }
-                    s.exported.insert(name.into());
                     if let Some(new) = new {
                         s.set(name, new.into())?;
                     }
+                    if first == "export" { &mut s.exported } else { &mut s.readonly }.insert(name.into());
                 }
             }
         }
         "unset" => {
             let mut s = env.state.borrow_mut();
+            let (only, args) = match &args[..] {
+                [only @ ("-f" | "-v"), rest @ ..] => (*only, rest),
+                all => ("", all),
+            };
             for a in args {
-                if s.vars.remove(a).is_none() {
-                    s.functions.remove(a);
+                s.may_change(a)?;
+                if (only == "-f" || s.vars.remove(*a).is_none()) && only != "-v" {
+                    s.functions.remove(*a);
                 }
             }
         }
         "set" if args.first().is_some_and(|a| a.starts_with(['-', '+'])) => {
             let mut s = env.state.borrow_mut();
-            for (i, a) in args.iter().enumerate() {
-                if *a == "--" {
-                    s.args = Args::new(&s.purse, args[i + 1..].iter().map(|a| String::from(*a)).collect())?;
+            let mut i = 0;
+            while let Some(a) = args.get(i) {
+                let on = a.starts_with('-');
+                i += 1;
+                if *a == "--" || !a.starts_with(['-', '+']) {
+                    let from = if *a == "--" { i } else { i - 1 };
+                    s.args = Args::new(&s.purse, args[from..].iter().map(|a| String::from(*a)).collect())?;
                     break;
                 }
                 for c in a.chars().skip(1) {
-                    match c {
-                        'e' => s.fails = a.starts_with('-'),
-                        'u' => s.strict = a.starts_with('-'),
-                        _ => return Err(format!("set: there is no -{c}, only -e, -u and --")),
+                    let name = if c == 'o' {
+                        i += 1;
+                        *args.get(i - 1).ok_or("set: -o what? errexit, nounset, noglob, xtrace or pipefail")?
+                    } else {
+                        ""
+                    };
+                    match (c, name) {
+                        ('e', _) | (_, "errexit") => s.fails = on,
+                        ('u', _) | (_, "nounset") => s.strict = on,
+                        ('f', _) | (_, "noglob") => s.plain = on,
+                        ('x', _) | (_, "xtrace") => s.traced = on,
+                        (_, "pipefail") => s.all_count = on,
+                        ('o', _) => return Err(format!("set: -o {name} isn't known")),
+                        _ => return Err(format!("set: there is no -{c}, only -e, -u, -f, -x, -o and --")),
                     }
                 }
             }
@@ -1204,7 +1463,7 @@ async fn quick(env: &Env, first: &str, words: &[parse::Word]) -> Res<Option<Flow
                     "EXIT" | "0" => traps.exit.clone_from(&list),
                     "INT" | "2" => traps.stop.clone_from(&list),
                     // Never sent here.
-                    "HUP" | "1" | "QUIT" | "3" | "TERM" | "15" => (),
+                    "HUP" | "1" | "QUIT" | "3" | "TERM" | "15" | "PIPE" | "13" | "USR1" | "USR2" | "ALRM" => (),
                     _ => return Err(format!("trap: {when} isn't known, only EXIT and INT")),
                 }
             }
@@ -1215,10 +1474,10 @@ async fn quick(env: &Env, first: &str, words: &[parse::Word]) -> Res<Option<Flow
             poll_fn(|_| if env.port.borrow().now >= end { Poll::Ready(()) } else { Poll::Pending }).await;
         }
         "read" => {
-            let (mut names, mut args) = (Vec::new(), args.into_iter());
+            let (mut names, mut args, mut raw) = (Vec::new(), args.into_iter(), false);
             while let Some(a) = args.next() {
                 match a {
-                    "-r" => (),
+                    "-r" => raw = true,
                     "-p" => env.ctx().out(Out::Lines(vec![text::line(Ink::Normal, args.next().unwrap_or_default())])),
                     a if syntax::is_name(a) => names.push(a),
                     a => return Err(format!("read: {a} can't be a name")),
@@ -1227,13 +1486,33 @@ async fn quick(env: &Env, first: &str, words: &[parse::Word]) -> Res<Option<Flow
             if names.is_empty() {
                 names.push("REPLY");
             }
-            let line = match &env.input {
-                Some(source) => read_line(source).await?.map(|t| t.text()),
-                None => Some(env.ctx().ask_line().await),
-            };
-            status = line.is_none() as i32;
+            let mut line: Vec<(char, bool)> = Vec::new();
+            loop {
+                let next = match &env.input {
+                    Some(source) => read_line(source).await?.map(|t| t.text()),
+                    None => Some(env.ctx().ask_line().await),
+                };
+                let Some(next) = next else {
+                    status = line.is_empty() as i32;
+                    break;
+                };
+                let mut goes_on = false;
+                let mut rest = next.chars();
+                while let Some(c) = rest.next() {
+                    if c != '\\' || raw {
+                        line.push((c, false));
+                    } else if let Some(c) = rest.next() {
+                        line.push((c, true));
+                    } else {
+                        goes_on = true;
+                    }
+                }
+                if !goes_on || line.len() > MOST_TEXT {
+                    break;
+                }
+            }
             let at = env.state.borrow().vars.get("IFS").map_or(" \t\n".into(), |v| v.it.clone());
-            let parts = expand::parts(&line.unwrap_or_default(), &at, names.len());
+            let parts = expand::parts(&line, &at, names.len());
             for (name, part) in names.into_iter().zip(parts) {
                 assign(env, name, part).await?;
             }
@@ -1246,10 +1525,16 @@ async fn quick(env: &Env, first: &str, words: &[parse::Word]) -> Res<Option<Flow
 
 /// Names of these, for whoever finishes a word.
 pub const QUICK: &[(&str, &str, &str)] = &[
-    ("test", "test a = b, [ -e file ]", "says yes or no: -e -f -d -s, -z -n, = != -eq -ne -lt -le -gt -ge"),
-    ("read", "read [-p text] name ...", "takes a line, from the pipe or typed"),
+    ("test", "test a = b, [ -e file ]", "says yes or no: -e -f -d -s, -z -n, = != -eq -ne -lt -le -gt -ge, -nt -ot"),
+    ("read", "read [-r] [-p text] name ...", "takes a line, from the pipe or typed; -r: \\ is a letter like others"),
     ("sleep", "sleep seconds", "waits"),
-    ("set", "set -e, set -u, set -- a b", "ends at an error, at a name without value; new $1 $2"),
+    ("set", "set -e, -u, -x, -f, -o pipefail, set -- a b", "ends at an error, at a name without value; shows each line; no patterns; new $1 $2"),
+    ("command", "command name [word ...] | -v name", "the command, not a function of that name; -v: what a name is"),
+    ("type", "type name ...", "what a name is: a command, a function, a script"),
+    ("exec", "exec name [word ...]", "the last command of a script"),
+    ("time", "time name [word ...]", "how long a command takes"),
+    ("getopts", "while getopts ab:c x; do", "options of a script, one after the other: $x, $OPTARG, $OPTIND"),
+    ("readonly", "readonly name[=value]", "a value that stays as it is"),
     ("eval", "eval text", "runs a text as a line"),
     ("trap", "trap 'commands' EXIT INT", "at the end of a script, or when it is stopped"),
     ("local", "local name[=value]", "a value only of this function"),
