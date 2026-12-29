@@ -23,6 +23,7 @@ import tempfile
 import threading
 import time
 import traceback
+import types
 import zlib
 
 import keys
@@ -1442,6 +1443,136 @@ def viewer(qmp_path, wait, port):
         assert time.monotonic() < end, "Escape doesn't end it"
 
 
+def harddisk(folder, step, qmp_path, wait, port):
+    """An Amiga with a free ROM, whose program writes and reads its hard disk all the time and adds up what it finds. `step`: 0, and after a restart 1 and 2."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+
+    def value(name):
+        line = f"read|/amiga/cpu/{name}"
+        told = lambda: re.findall(rf"^WORLD {re.escape(line)} = (.*)$", wait.log().replace("\r", ""), re.M)
+        before, end = len(told()), time.monotonic() + 20
+        while time.monotonic() < end:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.sendto(b"LB-ASK " + line.encode(), ("127.0.0.1", port))
+            for _ in range(100):
+                if len(told()) > before:
+                    break
+                time.sleep(0.02)
+            if (now := told()[before:]) and (found := re.search(r"\$([0-9a-f]+)", now[-1])):
+                return int(found[1], 16)
+            before = len(told())
+        raise AssertionError(f"no {name}")
+
+    def until(round):
+        end = time.monotonic() + 240
+        while (now := value("d5")) < round:
+            assert value("d3") == 0, "the hard disk has failed"
+            assert time.monotonic() < end, f"round {now}, not {round}"
+            time.sleep(0.1)
+        return now
+
+    def right_at_the_end():
+        """The sum of all it has read is only right if it has met the disk of its time every time."""
+        until(folder.rounds)
+        assert (value("d3"), value("d4")) == (0, folder.sum)
+
+    def leave():
+        ends = wait.log().count("mode 480p60 after")
+        ask("end|", 'Ok("done")')
+        assert wait("mode 480p60 after", ends + 1), "it doesn't end"
+
+    ask("start|/games/amiga/hard/Work.hdf", 'Ok("done")')
+    assert wait("game in ", timeout=20), "no game"
+    ask("disks|", 'Ok("Some(Disks { count: 1, ')
+    if step == 0:
+        until(20)
+        press("m2", "@0.3", "o")
+        assert wait("S1: ") and wait("KB written"), "not saved"
+        press("b", "b")
+        now = until(45)
+        # Nothing goes on, and nothing gets lost.
+        ask("freeze|", 'Ok("done")')
+        held = value("d5")
+        time.sleep(1)
+        assert value("d5") == held >= now
+        ask("go on|", 'Ok("done")')
+        # Back to the state: the disk is that of round 20 again, or the sum will be wrong.
+        press("m3", "@0.3", "o")
+        end = time.monotonic() + 60
+        while value("d5") >= held:
+            assert time.monotonic() < end, "not loaded"
+        until(60)
+        # In the middle of its work: Ctrl+Alt+Del.
+        press("=4c+e0+e2")
+        assert wait("restart by Ctrl+Alt+Del"), "no restart"
+        assert wait("luneo-beam 0.", 2, timeout=30), "it doesn't restart"
+    elif step == 1:
+        assert wait("goes on"), "it begins anew"
+        assert value("d5") >= 55
+        right_at_the_end()
+        leave()
+        # The first state again, long after.
+        ask("start|/games/amiga/hard/Work.hdf", 'Ok("done")')
+        assert wait("game in ", 2, timeout=20), "no game"
+        assert value("d5") == folder.rounds
+        press("m3", "@0.3", "o")
+        end = time.monotonic() + 60
+        while value("d5") == folder.rounds:
+            assert time.monotonic() < end, "not loaded"
+        until(40)
+        # The power goes.
+    elif step == 2:
+        right_at_the_end()
+        leave()
+    else:
+        # Open behind another one, and in front again.
+        ask("reset|", 'Ok("done")')
+        assert wait("game in ", 2, timeout=20), "no reset"
+        # What it left on the disk makes another sum: only that nothing goes wrong.
+        until(10)
+        ask("start|/games/c64/Probe.prg", 'Ok("done")')
+        assert wait("game in 384x272", timeout=20), "no other game"
+        time.sleep(1)
+        ask("start|/games/amiga/hard/Work.hdf", 'Ok("done")')
+        until(20)
+        leave()
+        # Empty ones, by the shell.
+        press(*typed("mkdisk /new.adf Games; mkdisk /new.hdf 1M"), "=28")
+        end = time.monotonic() + 60
+        while not (answered("entry|/new.adf", "Ok", timeout=1) and answered("room|/", "Ok", timeout=1) and answered("entry|/new.hdf", 'Ok("Entry { name: \\"new.hdf\\", kind: Game, size: 1048576', timeout=1)):
+            assert time.monotonic() < end, "no empty disks"
+
+
+HARD_CARD = ROOT / "target/test-hard-card.img"
+
+
+def test_harddisk():
+    fill_states(HARD_CARD)
+    subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "harddisk"], cwd=ROOT, check=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = pathlib.Path(tmp)
+        made = subprocess.run([ROOT / "target/release/examples/harddisk", tmp], check=True, stdout=subprocess.PIPE, text=True).stdout.split()
+        folder = types.SimpleNamespace(sum=int(made[0], 16), rounds=int(made[1], 16))
+        image = lambda *words: subprocess.run([words[0], "-i", f"{HARD_CARD}@@1048576", *words[1:]], check=True)
+        image("mmd", "::games/amiga", "::games/amiga/hard", "::roms/amiga")
+        image("mcopy", tmp / "free.rom", "::roms/amiga/")
+        image("mcopy", tmp / "user.adf", "::games/amiga/hard/User.adf")
+        image("mcopy", tmp / "work.hdf", "::games/amiga/hard/Work.hdf")
+        extra = ("-drive", f"if=sd,format=raw,file={HARD_CARD}")
+        for step in range(4):
+            log = run(f"harddisk {step}", "systems", "ready", functools.partial(harddisk, folder, step), extra)
+            for bad in ("PANIC", "EXCEPTION", "crashed", "not written", "not loaded", "never came back", "took too long", "Failed", "can't be used"):
+                assert bad not in log, bad
+            check_card(HARD_CARD)
+            if step == 2:
+                image("mcopy", "-n", "-o", "::games/amiga/hard/Work.hdf", tmp / "now.hdf")
+                assert (tmp / "now.hdf").read_bytes() == (tmp / "after.hdf").read_bytes(), "something else is on the hard disk"
+        image("mcopy", "-n", "-o", "::new.adf", "::new.hdf", tmp)
+        assert (tmp / "new.adf").read_bytes().startswith(b"DOS\0") and b"\5Games" in (tmp / "new.adf").read_bytes() and (tmp / "new.hdf").read_bytes() == bytes(1 << 20)
+
+
 def test_viewer():
     make_card(VIEWER_CARD)
     with tempfile.TemporaryDirectory() as tmp:
@@ -2328,7 +2459,7 @@ KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,s
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "play", "states", "menu", "broken_card", "modes")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote")}
-NEEDS |= {name: {"systems"} for name in ("open", "crashes", "systems", "viewer", "ringlet", "mcp")}
+NEEDS |= {name: {"systems"} for name in ("harddisk", "open", "crashes", "systems", "viewer", "ringlet", "mcp")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]))
 for name, features in KERNELS.items():
@@ -2391,7 +2522,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_net, test_call, test_systems, test_viewer, test_ringlet, test_game_modes, test_crashes, test_open, test_shell, test_ssh, test_mcp, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_net, test_call, test_systems, test_harddisk, test_viewer, test_ringlet, test_game_modes, test_crashes, test_open, test_shell, test_ssh, test_mcp, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 # QEMU's timing suffers when more of them run than there are processors, so other checkouts wait for their turn.
 turn = open(pathlib.Path(tempfile.gettempdir()) / f"luneo-beam-qemu-{os.getuid()}.lock", "w")
