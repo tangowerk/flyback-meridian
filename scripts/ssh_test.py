@@ -355,6 +355,16 @@ def terminal(me):
     a.type("\x1b")
     a.until("opens it")
     assert me.says("cat /home/notes.txt").startswith("abcone\n")
+    # vi has the whole terminal, also a larger one than the screen has letters, and gives it back.
+    a.size(100, 40)
+    os.kill(a.pid, signal.SIGWINCH)
+    a.type("vi /home/notes.txt\r")
+    screen = a.until(r"^notes\.txt.*:q leave +1:1$")
+    lines = screen.split("\n")
+    assert len(lines) == 40 and lines[0].startswith("  1 abcone") and lines[38].strip() == "~", screen
+    a.type(":q\r")
+    screen = a.until(r"notes\.txt  5 lines +Enter opens it")
+    assert "vi /home/notes.txt" in screen and "opens it" in screen and "~" not in screen, screen
     # A smaller window.
     a.size(50, 10)
     os.kill(a.pid, signal.SIGWINCH)

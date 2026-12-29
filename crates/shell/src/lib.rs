@@ -752,8 +752,12 @@ impl Shell {
                 out => self.answers.publish(id, out, world),
             }
         }
-        if let Some(page) = &mut self.port.borrow_mut().page
-            && let Some(sight) = page.look(self.columns, self.rows)
+        let mut port = self.port.borrow_mut();
+        // Whoever works in a terminal has all of it; the screen then shows the part with the cursor.
+        let theirs = port.terminal;
+        if let Some(page) = &mut port.page
+            && let (columns, rows) = theirs.filter(|_| page.is_whole()).unwrap_or((self.columns, self.rows))
+            && let Some(sight) = page.look(columns, rows)
         {
             self.answers.page(id, sight, &page.path, page.is_vi());
         }

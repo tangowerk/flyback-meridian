@@ -100,7 +100,8 @@ fn anything(seed: u64) {
             }
             for page in t.blocks.iter().flat_map(|b| &b.parts).filter_map(|p| if let Part::Page(p) = p { Some(p) } else { None }) {
                 let width = |l: &[luneo_beam_home::Span]| l.iter().map(|s| s.text.chars().count()).sum::<usize>();
-                assert!(page.rows.len() <= 26 && page.rows.iter().all(|r| width(&r.line) <= 78 && r.marked.end <= 78));
+                let (rows, columns) = if page.whole { (30, 80) } else { (26, 78) };
+                assert!(page.rows.len() <= rows && page.rows.iter().all(|r| width(&r.line) <= columns && r.marked.end <= columns));
                 assert!(page.cursor.is_none_or(|(row, column)| row < page.rows.len() + page.status.len() && column < 80));
             }
         }

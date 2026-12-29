@@ -42,7 +42,7 @@ row, the wheel or a click on `<` and `>` changes its value, and the right button
 |---|---|
 | `ls -l` | with size and date |
 | `cat notes.txt` | shows a text |
-| `edit notes.txt` | writes one. Ctrl+S saves, Escape leaves. `vi` is there, too |
+| `edit notes.txt` | writes one. Ctrl+S saves, Escape leaves. `vi` is there, too, on the whole screen; `:q` gives it back |
 | `cp a.txt b.txt`, `mv a.txt texts` | copy, move or rename. Folders go along as a whole |
 | `mkdir texts`, `rm b.txt` | a new folder, and away with a file. `rm -r` for folders. It asks before, and nothing comes back |
 | `find / -name "*.sid"` | looks everywhere |

@@ -3,7 +3,7 @@
 use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
 use luneo_beam_home::{ACTIONS, Actions, Block, Cell, Cells, Icon, Ink, Item, Letters, Line, Page, Part, Picture, Place, Row, Span, Transcript};
 
-pub const NAMES: [&str; 10] = ["files", "guest", "actions", "states", "fresh", "machine", "editor", "long", "pc", "c64"];
+pub const NAMES: [&str; 11] = ["files", "guest", "actions", "states", "fresh", "machine", "editor", "vi", "long", "pc", "c64"];
 
 pub fn transcript(name: &str) -> Transcript {
     let mut t = Transcript { folder: "~".into(), version: 1, ..Transcript::default() };
@@ -88,9 +88,19 @@ pub fn transcript(name: &str) -> Transcript {
             let closed = Page { rows: written(&[&[(n, "milk")], &[(n, "bread")]], 1), status: vec![[vec![span(n, "list.txt"), span(d, "  2 lines  ")], keys(&[("Enter", " opens it")])].concat()], ..Page::default() };
             t.blocks = vec![
                 block("edit list.txt", vec![Part::Page(closed)]),
-                block("edit keep.sh", vec![Part::Page(Page { rows: open, numbers: 3, status: vec![status], cursor: Some((2, 9)), open: true })]),
+                block("edit keep.sh", vec![Part::Page(Page { rows: open, numbers: 3, status: vec![status], cursor: Some((2, 9)), open: true, ..Page::default() })]),
             ];
             t.focus = Some(Place { block: 1, part: 0, choice: 0 });
+        }
+        "vi" => {
+            t = transcript("editor");
+            t.focus = Some(Place { block: 1, part: 0, choice: 0 });
+            if let Part::Page(page) = &mut t.blocks[1].parts[0] {
+                page.rows.pop();
+                page.rows.resize(21, Row { line: vec![span(Ink::Dim, "~")], ..Row::default() });
+                page.status = vec![vec![span(Ink::Bright, "keep.sh"), span(Ink::Normal, "  changed"), span(Ink::Dim, "  insert    "), span(Ink::Normal, "Esc"), span(Ink::Dim, " commands   99:10")]];
+                page.whole = true;
+            }
         }
         "pc" => {
             t.blocks = vec![block("telnet bbs.example", vec![Part::Cells(Arc::new(pc()))])];

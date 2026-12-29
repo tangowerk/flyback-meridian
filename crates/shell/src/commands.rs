@@ -23,7 +23,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("pwd", "pwd", "where you are"),
     ("cat", "cat file ...", "show a text"),
     ("edit", "edit file", "write a text"),
-    ("vi", "vi file", "the same with the keys of vi"),
+    ("vi", "vi file", "the same with the keys of vi, on the whole screen"),
     ("hex", "hex file", "show the bytes of a file"),
     ("head", "head [lines] [file]", "only the first lines"),
     ("tail", "tail [lines] [file]", "only the last lines"),
