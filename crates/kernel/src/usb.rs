@@ -32,6 +32,10 @@ const PORT_SET: [u8; 2] = [0x23, 3];
 const PORT_CLEAR: [u8; 2] = [0x23, 1];
 
 // Features of a port, and their bits in its status
+/// About the part of a fast hub that speaks to slow devices (USB 2.0, 11.24.2): what is left of a request, and all of it.
+const CLEAR_TRANSLATOR_BUFFER: [u8; 2] = [0x23, 8];
+const RESET_TRANSLATOR: [u8; 2] = [0x23, 9];
+const ENABLE: u16 = 1;
 const RESET: u16 = 4;
 const POWER: u16 = 8;
 const CONNECTED: u32 = 1;
@@ -47,6 +51,10 @@ const PORTS: usize = 7;
 /// How often the hubs are asked what is plugged in.
 const LOOK_US: u64 = 200_000;
 const TRIES: u8 = 3;
+/// A device that didn't answer so often is asked again after this time, then after twice as long, and so on, five times.
+const AGAIN_US: u64 = 2_000_000;
+/// Whatever worked so long has all its attempts again.
+const STEADY_US: u64 = 60_000_000;
 /// What worked for so long gets all tries again.
 const PROVEN_US: u64 = 10_000_000;
 /// Interfaces of one device.
@@ -189,6 +197,20 @@ struct Port {
     since: u64,
     /// How often the device there couldn't be used, since it was plugged in.
     failed: u8,
+    /// It didn't answer, in contrast to one that nobody here knows how to use: worth another try, at this time.
+    again: Option<u64>,
+}
+
+impl Port {
+    fn fail(&mut self, silent: bool) {
+        self.failed = self.failed.saturating_add(1);
+        self.again = silent.then(|| time::micros() + (AGAIN_US << self.failed.saturating_sub(TRIES).min(4)));
+    }
+
+    /// Whether to leave the device there alone for now.
+    fn rests(&self) -> bool {
+        self.failed >= TRIES && self.again.is_none_or(|at| time::micros() < at)
+    }
 }
 
 struct Hub {
@@ -215,22 +237,27 @@ pub async fn run(keys: &Keys) {
     let mut attempt = 0u32;
     loop {
         attempt += 1;
-        let Err(e) = serve(keys).await;
+        let since = time::micros();
+        let Err(e) = serve(keys, attempt < TRIES as u32).await;
         println!("usb: attempt {attempt}: {e:?}");
         pcie::stop();
+        if time::micros() - since > STEADY_US {
+            attempt = 1;
+        }
         // A Pi without the controller, or one that broke: no reason to fill the log.
         time::pause(if attempt < TRIES as u32 { 2_000_000 } else { 60_000_000 }).await;
     }
 }
 
-async fn serve(keys: &Keys) -> Result<core::convert::Infallible, Error> {
+/// `anew`: whether silence of all devices is a reason to end, for another start of the controller.
+async fn serve(keys: &Keys, anew: bool) -> Result<core::convert::Infallible, Error> {
     let base = pcie::start().await.map_err(Error::Bridge)?;
     let mut usb = Xhci::start(base, Devices { keys, list: [const { None }; SLOTS] }).await?;
     let root = time::until(2_000_000, || usb.connected()).await.ok_or(Error::Timeout("hub"))?;
     let speed = usb.reset_port(root).await?;
     let places = core::array::from_fn(|_| (usb.place(), None));
     let mut tree = Tree { usb, root, hubs: [const { None }; HUBS], places };
-    let result = tree.watch(speed).await;
+    let result = tree.watch(speed, anew).await;
     // Whatever was held is let go; the next start finds the devices anew.
     for slot in 1..=SLOTS as u8 {
         tree.usb.listener.remove(slot);
@@ -239,13 +266,16 @@ async fn serve(keys: &Keys) -> Result<core::convert::Infallible, Error> {
 }
 
 impl Tree<'_> {
-    async fn watch(&mut self, speed: u32) -> Result<core::convert::Infallible, Error> {
+    async fn watch(&mut self, speed: u32, anew: bool) -> Result<core::convert::Infallible, Error> {
         if !matches!(self.attach(Path::ROOT, speed).await?, Child::Hub(0)) || speed != HIGH {
             return Err(Error::Unsupported("speed of the first hub", speed));
         }
         loop {
             self.usb.pause(LOOK_US).await;
             self.usb.check()?;
+            if anew && self.all_silent() {
+                return Err(Error::Timeout("any device"));
+            }
             for h in 0..HUBS {
                 for number in 1..=PORTS {
                     // Asked every time: a look at another port may have ended it.
@@ -267,6 +297,29 @@ impl Tree<'_> {
         }
     }
 
+    /// Devices are there, but none of them answers: it is rather the hub or the controller.
+    fn all_silent(&self) -> bool {
+        self.hubs[0].as_ref().is_some_and(|hub| {
+            hub.state.iter().all(|p| p.child.is_none()) && hub.state.iter().any(|p| p.failed >= TRIES && p.again.is_some())
+        })
+    }
+
+    /// After a slow device that didn't answer: the hub may still hold its request, and then takes no other.
+    async fn free_translator(&mut self, h: usize) -> Result<(), Error> {
+        let Some(hub) = self.hubs[h].as_mut().filter(|hub| hub.slot.speed == HIGH) else { return Ok(()) };
+        // One for all ports, as no hub is switched to several here.
+        const TRANSLATOR: u16 = 1;
+        if hub.state.iter().all(|p| p.child.is_none()) {
+            self.usb.try_control(&mut hub.slot, setup(RESET_TRANSLATOR, 0, TRANSLATOR, 0), &mut []).await?;
+        } else {
+            // Address 0, control endpoint, out and in.
+            for request in [0, 1 << 15] {
+                self.usb.try_control(&mut hub.slot, setup(CLEAR_TRANSLATOR_BUFFER, request, TRANSLATOR, 0), &mut []).await?;
+            }
+        }
+        Ok(())
+    }
+
     /// Follows what is plugged into one port of a hub. An error is one of the hub or the controller, not of a device.
     async fn look(&mut self, h: usize, number: usize) -> Result<(), Error> {
         let status = self.port_status(h, number).await?;
@@ -282,7 +335,10 @@ impl Tree<'_> {
             None => false,
         };
         if stopped {
-            port.failed = if time::micros() - port.since > PROVEN_US { 1 } else { port.failed + 1 };
+            if time::micros() - port.since > PROVEN_US {
+                port.failed = 0;
+            }
+            port.fail(true);
         }
         if gone {
             port.failed = 0;
@@ -290,9 +346,12 @@ impl Tree<'_> {
         if let Some(child) = port.child.take_if(|_| gone || stopped) {
             self.keep(h, number, port);
             self.remove(child).await?;
+            if !gone {
+                self.port(h, PORT_CLEAR, ENABLE, number).await?;
+            }
         }
         self.keep(h, number, port);
-        if status & CONNECTED == 0 || port.child.is_some() || port.failed >= TRIES {
+        if status & CONNECTED == 0 || port.child.is_some() || port.rests() {
             return Ok(());
         }
         self.usb.pause(100_000).await; // the plug may still be moving
@@ -322,8 +381,16 @@ impl Tree<'_> {
             Ok(child) => (port.child, port.since) = (Some(child), time::micros()),
             Err(e @ Error::Timeout("command")) => return Err(e), // the controller itself
             Err(e) => {
-                port.failed += 1;
-                println!("usb: hub {h} port {number}: {e:?}");
+                let silent = !matches!(e, Error::Unsupported(..)) || status & ENABLED == 0;
+                port.fail(silent);
+                if port.failed <= TRIES || port.failed.is_power_of_two() {
+                    println!("usb: hub {h} port {number}: {e:?}, {} times", port.failed);
+                }
+                // It would go on listening at address 0, where the next device is to be: none would understand a word.
+                self.port(h, PORT_CLEAR, ENABLE, number).await?;
+                if silent && speed != HIGH {
+                    self.free_translator(h).await?;
+                }
             }
         }
         self.keep(h, number, port);
