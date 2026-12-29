@@ -154,7 +154,7 @@ mod tests {
         assert_eq!(all("cat a/mi"), ["cat a/mirror.txt "]);
         assert_eq!(all("echo x > mi"), ["echo x > mirror.txt "]);
         assert_eq!(all("ls ~"), ["ls ~/"]);
-        assert_eq!(all("help mk"), ["help mkdir "]);
+        assert_eq!(all("help uni"), ["help uniq "]);
         assert_eq!(all("help wh"), ["help while "]);
         assert_eq!(all("for f in *; do pw"), ["for f in *; do pwd "]);
         assert_eq!(all("x=$(pw"), ["x=$(pwd "]);

@@ -9,7 +9,7 @@
 
 use std::{env, fs, io::{Read, Seek, SeekFrom, Write}, path::Path, task::Poll, time::Instant};
 
-use luneo_beam_emu::{Emulator, Game, Input, Pad, Roms, System, Told, Wish};
+use luneo_beam_emu::{Emulator, Game, Input, Pad, JOURNAL, Roms, System, Told, Wish};
 use luneo_beam_systems::has_ending;
 
 const ACROSS: usize = 6;
@@ -55,18 +55,27 @@ fn key(letter: char) -> (u8, bool) {
 /// What the kernel does with the card.
 fn answer(game: &Path, wish: &Wish) -> Told {
     let folder = game.parent().unwrap();
+    let place = |file: &str| if file == JOURNAL { game.with_extension("journal") } else { folder.join(file) };
     let done = || -> std::io::Result<Told> {
         Ok(match wish {
             Wish::Names => Told::Names(fs::read_dir(if folder == Path::new("") { Path::new(".") } else { folder })?.flatten().filter_map(|f| Some((f.file_name().into_string().ok()?, f.metadata().ok()?.len()))).collect()),
+            // Beside the image.
+            Wish::Journal => {
+                let journal = fs::File::options().read(true).write(true).create(true).truncate(false).open(game.with_extension("journal"))?;
+                if journal.metadata()?.len() == 0 {
+                    journal.set_len(8 << 20)?;
+                }
+                Told::Journal { size: journal.metadata()?.len(), whose: 1, seed: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |t| t.as_nanos() as u64) }
+            }
             Wish::Read { file, from, len } => {
                 let mut data = Vec::new();
-                let mut file = fs::File::open(folder.join(file))?;
+                let mut file = fs::File::open(place(file))?;
                 file.seek(SeekFrom::Start(*from))?;
                 file.take(*len as u64).read_to_end(&mut data)?;
                 Told::Read(data)
             }
             Wish::Write { file, from, data } => {
-                let mut file = fs::File::options().write(true).open(folder.join(file))?;
+                let mut file = fs::File::options().write(true).open(place(file))?;
                 file.seek(SeekFrom::Start(*from))?;
                 file.write_all(data)?;
                 Told::Written

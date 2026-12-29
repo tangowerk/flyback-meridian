@@ -17,6 +17,8 @@ use luneo_beam_usb::{Key, Look, Pad, Players, Typed};
 
 /// How long a restart by the keyboard waits for the game.
 const RESET_US: u64 = 1_500_000;
+/// The same with a hard disk that has still to be written.
+const HARD_US: u64 = 10_000_000;
 /// Drawn per turn of the main loop, as in status.rs.
 const LINES: usize = 32;
 /// How often what is shown is looked at again without a key: a second counts down.
@@ -243,7 +245,9 @@ pub struct Osd {
     scenes: KeptNames,
     locked: bool,
     /// Ctrl+Alt+Del: the restart comes when the game has its state on the card, but not later than this.
-    reset: Option<u64>,
+    reset: bool,
+    /// The game has to be over by then, because of a restart.
+    leaving: Option<u64>,
     /// To be done in the next turn.
     later: Option<Action>,
     /// Files for an app, and what the menu wants there next.
@@ -266,7 +270,7 @@ impl Osd {
         display.set_places(settings);
         let tv = scart::present() || !display.has_hardware();
         Self {
-            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: None, later: None, browse: Browse::default(), wish: None, for_shell: Vec::new(), dial: false, replaced: false, beam: Beam::default(),
+            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: false, leaving: None, later: None, browse: Browse::default(), wish: None, for_shell: Vec::new(), dial: false, replaced: false, beam: Beam::default(),
             #[cfg(feature = "test-keys")]
             test: Default::default(),
             #[cfg(feature = "test-keys")]
@@ -350,13 +354,11 @@ impl Osd {
             }
             None => {}
         }
-        if keys.reset.take() && self.reset.is_none() {
+        if keys.reset.take() && !self.reset {
             println!("restart by Ctrl+Alt+Del");
-            self.play.keep_changes(shelf);
-            self.play.end();
-            self.reset = Some(now + RESET_US);
+            self.reset = true;
         }
-        if self.reset.is_some_and(|end| self.play.is_over() || now > end) {
+        if self.reset && self.leave(shelf) {
             if let Some(settings) = self.menu.unsaved_now() {
                 let _ = card::save(&settings);
             }
@@ -502,7 +504,7 @@ impl Osd {
             }
             Action::Volume => audio.set_volume(if self.menu.muted { 0 } else { self.menu.settings.volume }),
             Action::Sound(tone) => audio.tone(tone),
-            Action::Restart => self.later = Some(action),
+            Action::Restart => self.reset = true,
             Action::ReadGames => shelf.read(),
             Action::Play(game) => {
                 self.menu.tell(format_args!("Loading ..."), time::micros());
@@ -527,7 +529,7 @@ impl Osd {
             Action::InsertDisk { drive, disk } => _ = self.play.insert(drive.into(), disk.map(usize::from)),
             Action::SetOption { option, value } => _ = self.play.set_option(option.into(), value.into()),
             Action::PreviousKernel => match card::previous().and_then(|()| restart::request_trial().map_err(card::Error::Restart)) {
-                Ok(()) => self.later = Some(Action::Restart),
+                Ok(()) => self.reset = true,
                 Err(e) => {
                     println!("no previous kernel: {e:?}");
                     self.menu.failed(time::micros());
@@ -556,6 +558,22 @@ impl Osd {
         if self.browse.poll(self.menu.is_open(), shelf) {
             self.refresh = 0;
         }
+    }
+
+    /// Before a restart or another kernel: the game in front ends, and what it has reached goes to the card. True: nothing is left to wait for.
+    pub fn leave(&mut self, shelf: &mut Shelf) -> bool {
+        let now = time::micros();
+        let end = *self.leaving.get_or_insert_with(|| {
+            self.play.keep_changes(shelf);
+            let wait = if self.play.has_own() { HARD_US } else { RESET_US };
+            self.play.end();
+            now + wait
+        });
+        let done = self.play.is_over() || now > end;
+        if done {
+            self.leaving = None;
+        }
+        done
     }
 
     /// What needs the card for itself.

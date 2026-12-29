@@ -38,6 +38,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("mv", "mv from ... to", "move or rename"),
     ("rm", "rm [-r] [-f] name ...", "remove; folders with -r"),
     ("mkdir", "mkdir [-p] folder ...", "make a folder"),
+    ("mkdisk", "mkdisk [-f] file [name|size]", "an empty disk: d64, adf, hdf"),
     ("find", "find [folder ...] [-name *.txt] [-type f|d] [-maxdepth n]", "look in all folders below"),
     ("du", "du [-s] [-k] [folder ...]", "how much is in folders"),
     ("df", "df [folder]", "how much room is left"),
@@ -72,6 +73,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
 /// What isn't a command: names, and what `help` says about them.
 pub const GRAMMAR: &[(&str, &[&str])] = &[
     ("vi", &["i a o: write, Esc: commands again. h j k l w b e 0 $ gg G: go.", "d c y with a way (dw, c$, yy), x p J r ~ u . and Ctrl+R; v V: mark. 3 in front: three times.", "/word n N: find. :w :q :q! :x :w name :%s/old/new/g :12. Words as they are, no patterns."]),
+    ("mkdisk", &["mkdisk save.adf Games: formatted, with that name. Without a name as out of the box: programs format it.", "mkdisk work.hdf 20M: a hard disk for the Amiga, 256k to 2000M. The Amiga formats it.", "On the hard disk, once: format drive dh0: name Work"]),
     ("dial", &["dial shows the list, OK calls. dial name calls at once, the beginning of a name is enough.", "dial add asks; or: dial add \"My BBS\" telnet -t petscii bbs.example 6400", "The list is the text /home/dial.txt, a line for each: My BBS: telnet bbs.example 6400"]),
     ("telnet", &["telnet bbs.example 6400: a terminal for BBS systems, 80x25 with the letters of a PC; -t petscii: a C64 with 40 columns.", "F9, Back on a remote: files (ZMODEM, YMODEM, XMODEM, Punter) and hang up. Enter ~ . hangs up at once.", "A file that is sent with ZMODEM comes by itself, into the folder one was in."]),
     ("ssh", &["ssh user@name: a terminal there; with a command only what it says, also through pipes. F9 and Enter ~ . as in telnet.", "ssh key shows the key of this device, for authorized_keys there. ssh hosts [forget name]: computers that are known.", "ssh pair lets a PC in here, ssh forget 1 never again, ssh off nobody."]),
@@ -298,6 +300,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         }
         "cp" | "mv" => copy(ctx, args, input).await,
         "rm" => rm(ctx, args, input).await,
+        "mkdisk" => return make_disk(ctx, args).await,
         "mkdir" => {
             let whole = args.options("p")?.contains('p');
             if args.words.is_empty() {
@@ -783,6 +786,66 @@ async fn copy_pieces(ctx: &Ctx, from: &str, to: &str, writer: &mut Writer, done:
     writer.finish().await.map_err(|f| says(to, &f))?;
     done.files += 1;
     Ok(())
+}
+
+/// Of the image of a hard disk: what an old file system needs, and what can be counted with 32 bits.
+const HARD: core::ops::RangeInclusive<u64> = 256 << 10..=2000 << 20;
+
+/// `20M`, `512k`, or bytes: in whole sectors.
+fn disk_size(text: &str) -> Option<u64> {
+    let (digits, unit) = match text.char_indices().last()? {
+        (i, 'k' | 'K') => (&text[..i], 1 << 10),
+        (i, 'm' | 'M') => (&text[..i], 1 << 20),
+        (i, 'g' | 'G') => (&text[..i], 1 << 30),
+        _ => (text, 1),
+    };
+    text::number(digits)?.checked_mul(unit).map(|n| n / 512 * 512).filter(|n| HARD.contains(n))
+}
+
+async fn make_disk(ctx: &Ctx, mut args: Args) -> Res<Input> {
+    let sure = args.options("f")?.contains('f') || ctx.sure;
+    args.at_most(2)?;
+    let Some(file) = args.words.first() else { return Err(format!("mkdisk: which name? {}", args.usage())) };
+    let (to, word) = (ctx.whole(&file.text), args.words.get(1).map(|w| w.text.clone()));
+    // The whole of it, or only its size: then it is full of zeros.
+    let (size, mut data) = if to.to_lowercase().ends_with(".hdf") {
+        let size = word.as_deref().and_then(disk_size).ok_or_else(|| format!("mkdisk: how large, 256k to 2000M? {}", args.usage()))?;
+        (size, Vec::new())
+    } else {
+        let (p, name) = (to.clone(), word);
+        let data = ctx.now(move |w| w.blank_disk(&p, name.as_deref())).await.ok_or_else(|| format!("mkdisk: d64, adf or hdf? {}", args.usage()))?;
+        (data.len() as u64, data)
+    };
+    let (to, over) = match may_replace(ctx, &to, false, &mut Done { all: sure, ..Done::default() }).await? {
+        May::Keep => return Ok(none()),
+        May::Make => (to, false),
+        May::Replace(old) => (old.path, true),
+    };
+    let p = to.clone();
+    let (free, _) = ctx.world(move |w| w.room(path::parent(&p))).await.map_err(|f| says(&to, &f))?;
+    if free < size {
+        return Err(format!("{}: needs {}, there is room for {}", path::shown(&to), text::size(size), text::size(free)));
+    }
+    let mut writer = Writer::on(ctx, &to, over).await;
+    let result = async {
+        let mut left = size;
+        while left > 0 {
+            let len = left.min(PIECE as u64) as usize;
+            let piece = if data.is_empty() { vec![0; len] } else { data.drain(..len).collect() };
+            writer.write(piece).await?;
+            left -= len as u64;
+            if left.is_multiple_of(TELL) {
+                ctx.status(format!("{} of {}", text::size(size - left), text::size(size)));
+            }
+        }
+        writer.finish().await
+    }
+    .await;
+    if result.is_err() {
+        writer.give_up().await;
+    }
+    result.map_err(|f| says(&to, &f))?;
+    Ok(if ctx.sure { none() } else { say(format!("{}, {}", path::name(&to), text::size(size))) })
 }
 
 async fn rm(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {

@@ -507,6 +507,11 @@ impl World for Turn<'_> {
         }
     }
 
+    fn blank_disk(&self, path: &str, name: Option<&str>) -> Option<Vec<u8>> {
+        let system = System::of_path(path).filter(|s| s.endings().iter().any(|e| e.disk && luneo_beam_emu::has_ending(path, e.name)))?;
+        luneo_beam_emu::blank_disk(system, name)
+    }
+
     fn start(&mut self, path: &str) -> Answer<()> {
         if let Some(answer) = self.started(path) {
             return answer;

@@ -147,6 +147,11 @@ pub trait World {
     fn replace(&mut self, from: &str, to: &str) -> Answer<()>;
     /// Free and all bytes of what `path` lies on.
     fn room(&mut self, path: &str) -> Answer<(u64, u64)>;
+    /// What an empty disk of the kind that the name's ending says has in it: formatted with a name, or as it comes out of the box. `None`: there is
+    /// no such kind.
+    fn blank_disk(&self, _path: &str, _name: Option<&str>) -> Option<Vec<u8>> {
+        None
+    }
 
     /// Starts a game or a state, or brings that game if it is open. The guest that is there stays open behind it. It fills the screen; the shell
     /// comes back when it is frozen or ends.

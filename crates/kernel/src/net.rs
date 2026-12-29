@@ -227,7 +227,13 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         let facts = Facts { mbit: eth.link().map(|l| l.mbit), address: interface.ipv4_addr() };
         front.poll(facts, &keys, sender.is_some(), &mut osd, &mut status, &mut display, &mut picture, &mut audio, &mut shelf);
         picture.menu_open = osd.is_open();
-        ota.poll(sockets.get_mut::<tcp::Socket>(tcp), PORT, &mut audio);
+        ota.poll(sockets.get_mut::<tcp::Socket>(tcp), PORT, &mut audio, || {
+            let done = osd.leave(&mut shelf);
+            if done {
+                shelf.sync();
+            }
+            done
+        });
         ssh.poll(&mut sockets, &mut front.remote, &osd.beam.door);
         ota.trial(interface.ipv4_addr().is_some(), &mut audio);
         asking.poll(sockets.get_mut::<udp::Socket>(date_socket));

@@ -14,7 +14,12 @@ pub enum Wish {
     Read { file: String, from: u64, len: usize },
     /// Into a file that is there, and not beyond its end.
     Write { file: String, from: u64, data: Vec<u8> },
+    /// A file for itself that nobody else sees, kept as long as its states: from then on it is called [`JOURNAL`].
+    Journal,
 }
+
+/// No file can have this name.
+pub const JOURNAL: &str = "*";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Told {
@@ -23,6 +28,9 @@ pub enum Told {
     /// Less than was asked for: the file ends there.
     Read(Vec<u8>),
     Written,
+    /// Its size; which file the guest was started with: another number as soon as somebody else has written it; and a number that nobody has
+    /// been told before.
+    Journal { size: u64, whose: u64, seed: u64 },
     /// In words for a person.
     Failed(String),
 }
