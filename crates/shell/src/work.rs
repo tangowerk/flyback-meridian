@@ -93,6 +93,8 @@ pub struct Port {
     pub complaints: usize,
     /// Scripts that run, the innermost last: they may want something to be done when they are stopped.
     pub scripts: Vec<crate::script::Env>,
+    /// What a command still has to say if it is stopped now.
+    pub farewell: Vec<String>,
     /// Lines into the network that are to be closed.
     pub hung: crate::net::Hung,
     /// The text that `edit` has open.

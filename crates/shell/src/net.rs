@@ -159,6 +159,10 @@ impl Stream for Tale {
             }
         }))
     }
+
+    fn is_talk(&self) -> bool {
+        true
+    }
 }
 
 struct Flags {
@@ -220,7 +224,7 @@ pub fn start(ctx: &Ctx, command: &'static str, args: Vec<String>, input: Option<
     let to = told.clone();
     let work = async move {
         let good = match command {
-            "ping" => ping(&ctx, &to, args).await,
+            "ping" => ping(&ctx, &to, args, last).await,
             "traceroute" => traceroute(&ctx, &to, args).await,
             "nslookup" => nslookup(&ctx, &to, args).await,
             "dig" => dig(&ctx, &to, args).await,
@@ -331,7 +335,17 @@ fn why(why: Why) -> String {
     }
 }
 
-async fn ping(ctx: &Ctx, told: &Told, args: Vec<String>) -> Res<bool> {
+/// What `ping` says at the end; `times`: the shortest, all together and the longest.
+fn summary(sent: usize, back: u64, times: (u64, u64, u64)) -> Vec<String> {
+    let mut all = vec![format!("{sent} sent, {back} came back, {} % lost", (sent as u64 - back) * 100 / sent as u64)];
+    if let Some(average) = times.1.checked_div(back) {
+        all.push(format!("shortest {}, average {}, longest {}", ms(times.0), ms(average), ms(times.2)));
+    }
+    all
+}
+
+/// `last`: nothing comes behind it in the pipe.
+async fn ping(ctx: &Ctx, told: &Told, args: Vec<String>, last: bool) -> Res<bool> {
     let mut flags = Flags::of("ping", args, "c:i:s:t:W:")?;
     let count = flags.number('c', 4, 0..=1_000_000)?;
     let every = flags.seconds('i')?.unwrap_or(SECOND).max(SECOND / 10);
@@ -372,12 +386,14 @@ async fn ping(ctx: &Ctx, told: &Told, args: Vec<String>) -> Res<bool> {
                 }
                 waits
             });
+            // The one that is on its way isn't lost.
+            if last && sent > open.len() {
+                ctx.port.borrow_mut().farewell = summary(sent - open.len(), back, times);
+            }
         }
     }
-    told.say(format!("{sent} sent, {back} came back, {} % lost", (sent as u64 - back) * 100 / sent as u64));
-    if let Some(average) = times.1.checked_div(back) {
-        told.say(format!("shortest {}, average {}, longest {}", ms(times.0), ms(average), ms(times.2)));
-    }
+    ctx.port.borrow_mut().farewell.clear();
+    summary(sent, back, times).into_iter().for_each(|words| told.say(words));
     Ok(back > 0)
 }
 
