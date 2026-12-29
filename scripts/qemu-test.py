@@ -51,7 +51,7 @@ record_ports = {}
 
 
 class QemuCrashed(Exception):
-    """QEMU itself, with a segmentation fault: a screenshot that meets a change of the mode can do that (framebuffer_update_display). No fault of the kernel."""
+    """QEMU itself, with a segmentation fault. No fault of the kernel."""
 
 
 def run(name, kernel, until, after=None, extra=(), network=True):
@@ -110,8 +110,9 @@ def screenshot(qmp_path, name="qemu"):
         s.connect(qmp_path)
         f = s.makefile("rw")
         f.readline()
-        for command in ({"execute": "qmp_capabilities"},
-                        {"execute": "screendump", "arguments": {"filename": str(path)}}):
+        # While the kernel runs, it may change the mode under the screenshot: QEMU then ends with a segmentation fault or never answers again.
+        for command in ({"execute": "qmp_capabilities"}, {"execute": "stop"},
+                        {"execute": "screendump", "arguments": {"filename": str(path)}}, {"execute": "cont"}):
             f.write(json.dumps(command) + "\n")
             f.flush()
             while "return" not in (answer := json.loads(f.readline())):
