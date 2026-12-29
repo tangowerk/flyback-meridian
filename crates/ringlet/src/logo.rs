@@ -49,7 +49,7 @@ pub fn draw(canvas: &mut Canvas, x: i32, y: i32, written: i32, time: i32) {
             last = Vec::from(ramp(colour, 26, 84, 256));
         }
         if let Some(ramp) = last.first_chunk() {
-            canvas.dot(px, py, 6, ramp);
+            canvas.line(at((i - 1).max(0)), (px, py), 6, ramp);
         }
     }
     if written >= LENGTH {

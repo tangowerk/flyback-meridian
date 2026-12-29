@@ -232,7 +232,10 @@ impl Sound {
             return;
         }
         // Loud places are bent, not cut.
-        let bend = |s: i32| if s.abs() > 18000 { s.signum() * (18000 + (s.abs() - 18000) / 3) } else { s }.clamp(-32000, 32000) as i16;
+        let bend = |s: i32| {
+            let s = s * 3 / 2;
+            if s.abs() > 18000 { s.signum() * (18000 + (s.abs() - 18000) / 3) } else { s }.clamp(-32000, 32000) as i16
+        };
         out.extend(mix.iter().map(|s| s.map(bend)));
         out.resize(begin + count, [0; 2]);
     }

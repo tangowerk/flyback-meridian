@@ -20,8 +20,8 @@ pub const CHARGE: i32 = 75;
 const TURN: i32 = 1500;
 /// Newest points of the tail that can't close a ring.
 pub const FRESH: usize = 20;
-const SHORT: i32 = 125;
-const LONG: i32 = 210;
+const SHORT: i32 = 150;
+const LONG: i32 = 260;
 /// Until something that comes in is there.
 pub const ARRIVE: i32 = 50;
 /// How long a closed ring glows.
@@ -29,7 +29,7 @@ pub const GLOW: i32 = 32;
 pub const LABEL: i32 = 70;
 const SPARKS: usize = 150;
 /// The first of the lives for points, then as many again each time.
-const LIFE: i32 = 6000;
+const LIFE: i32 = 3000;
 
 pub const MOTE: i32 = 0;
 pub const DART: i32 = 1;
@@ -115,11 +115,11 @@ impl Keep for World {
 
 /// How many of each kind a level has: motes, darts, thorns, hollows.
 pub fn crowd(level: i32) -> [i32; 4] {
-    [(4 + level).min(9), (level / 2).min(5), (1 + level / 2).min(6), if level < 3 { 0 } else { (level / 3).min(3) }]
+    [(4 + level).min(9), (level / 2).min(5), (level / 2 + level % 2).min(6), if level < 3 { 0 } else { (level / 3).min(3) }]
 }
 
 fn thorn_speed(level: i32) -> i32 {
-    (95 + 14 * level).min(270)
+    (98 + 11 * level).min(250)
 }
 
 /// Whether the ring goes around it.

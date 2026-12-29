@@ -15,7 +15,8 @@ const RED: u32 = 0xFF_3020;
 
 /// Of a level: its border and its ground.
 fn theme(level: i32) -> u32 {
-    hue([150, 190, 110, 215, 85, 170][(level - 1).rem_euclid(6) as usize])
+    // Pure blue is dark on a tube.
+    mix(hue([150, 190, 110, 215, 85, 170][(level - 1).rem_euclid(6) as usize]), WHITE, 45)
 }
 
 /// Stars that move against the spark, in two depths.
@@ -140,6 +141,7 @@ fn tail(c: &mut Canvas, points: &[Point], length: i32) {
     let count = points.len() as i32;
     let length = length.max(count).max(1);
     let mut line: Ramp = [0; 64];
+    let mut last = points.first().map_or((0, 0), |p| (p.x, p.y));
     for (i, p) in (0..count).rev().zip(points) {
         // `i`: how old it is.
         if i % 4 == 3 || i == count - 1 {
@@ -148,7 +150,8 @@ fn tail(c: &mut Canvas, points: &[Point], length: i32) {
             let colour = mix(TAIL[k], TAIL[k + 1], place - k as i32 * 256);
             line = ramp(colour, 22 - 12 * i / length, 86 - 36 * i / length, 256 - 90 * i / length);
         }
-        c.dot(p.x, p.y, 5, &line);
+        c.line(last, (p.x, p.y), 5, &line);
+        last = (p.x, p.y);
     }
 }
 
@@ -183,7 +186,8 @@ fn ring(c: &mut Canvas, ring: &Ring) {
         }
     }
     let edge = ramp(mix(colour, WHITE, 100), 26, 90, 256 * left / GLOW);
-    ring.points.iter().step_by(2).for_each(|p| c.dot(p.x, p.y, 5, &edge));
+    let ends = ring.points.iter().zip(ring.points.iter().cycle().skip(1));
+    ends.for_each(|(a, b)| c.line((a.x, a.y), (b.x, b.y), 5, &edge));
 }
 
 fn hero(c: &mut Canvas, n: &Plain, time: i32) {
@@ -223,7 +227,8 @@ fn field(c: &mut Canvas, w: &World, time: i32) {
         if t.age < 0 {
             continue;
         }
-        let there = (t.age * 256 / ARRIVE).min(256);
+        // At the end they step back behind the words.
+        let there = (t.age * 256 / ARRIVE).min(if n.phase == OVER { (256 - n.ticks * 4).max(110) } else { 256 });
         thing(c, t.kind, t.x, t.y, t.angle, there * there / 256);
         if t.age < ARRIVE {
             // A ring that closes says where it will be.
@@ -251,7 +256,7 @@ fn field(c: &mut Canvas, w: &World, time: i32) {
         };
         let half = text.len() as i32 * 8;
         let x = x.clamp(26 + half, WIDTH as i32 - 26 - half);
-        c.centred(&text, x, y.clamp(40, 188), size, part(colour, light), part(mix(colour, 0xFF_6020, 110), light));
+        c.sign(&text, x - half, y.clamp(40, 188), size, part(colour, light), part(mix(colour, 0xFF_6020, 110), light));
     }
 }
 
@@ -311,7 +316,7 @@ fn title(c: &mut Canvas, game: &Game) {
 }
 
 fn table(c: &mut Canvas, game: &Game, mark: Option<usize>) {
-    c.centred("BRIGHTEST NIGHTS", 160, 20, 2, 0xFF_F0A0, 0xFF_6020);
+    c.centred("BRIGHTEST NIGHTS", 160, 17, 2, 0xFF_F0A0, 0xFF_6020);
     for i in 0..crate::PLACES {
         let e = game.table.entry(i);
         // They come in one after the other.
@@ -319,7 +324,7 @@ fn table(c: &mut Canvas, game: &Game, mark: Option<usize>) {
         let mine = mark == Some(i);
         let colour = if mine { mix(WHITE, 0xFF_C040, 128 + 120 * sin(game.ticks * 1500) / ONE) } else { hue(118 + i as i32 * 14) };
         let (top, bottom) = (part(mix(colour, WHITE, 130), light), part(colour, light));
-        let y = 48 + i as i32 * 21;
+        let y = 42 + i as i32 * 19;
         c.text(&format!("{}", i + 1), 38, y, 2, top, bottom);
         c.text(e.text(), 74, y, 2, top, bottom);
         let score = format!("{}", e.score);
@@ -332,12 +337,12 @@ fn enter_name(c: &mut Canvas, game: &Game) {
     let place = game.place.clamp(0, crate::PLACES as i32 - 1) as usize;
     table(c, game, Some(place));
     // The letter that is being chosen.
-    let y = 48 + place as i32 * 21;
+    let y = 42 + place as i32 * 19;
     let x = 74 + 16 * game.letter.clamp(0, 2);
     let light = 170 + 80 * sin(game.ticks * 1800) / ONE;
     c.fill(x, y + 17, 15, 3, part(WHITE, light));
     c.glow((x + 8) * PX, (y + 8) * PX, 20, part(0x40_80FF, light));
-    c.centred("UP AND DOWN: LETTER   OK: NEXT", 160, 218, 1, 0xC0_D0FF, 0x70_90E0);
+    c.centred("UP AND DOWN: LETTER   OK: NEXT", 160, 204, 1, 0xC0_D0FF, 0x70_90E0);
 }
 
 /// All of it.

@@ -86,6 +86,8 @@ pub fn samples(system: System) -> Vec<(&'static str, Vec<u8>)> {
             use amiga::Kind::*;
             [("probe.adf", Plain), ("heavy.adf", Heavy), ("writes.adf", Writes)].map(|(name, kind)| (name, amiga::disk(kind))).into()
         },
+        // Without a file.
+        System::Ringlet => vec![("", Vec::new())],
         System::Probe => vec![("one.prb", b"PRB1\x40\x80\xc0\0".to_vec()), ("other.prb", b"PRB1\x20\x10\x80\0".to_vec())],
     }
 }

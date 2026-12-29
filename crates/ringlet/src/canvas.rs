@@ -136,6 +136,13 @@ impl Canvas {
         });
     }
 
+    /// From one such place to the next, without the first: no gaps, however far it is.
+    pub fn line(&mut self, from: (i32, i32), to: (i32, i32), reach: i32, ramp: &Ramp) {
+        let (x, y) = (to.0 - from.0, to.1 - from.1);
+        let steps = (x.abs().max(y.abs()) / PX + 1).min(64);
+        (1..=steps).for_each(|i| self.dot(from.0 + x * i / steps, from.1 + y * i / steps, reach, ramp));
+    }
+
     /// In whole pixels, cut at the edges.
     pub fn fill(&mut self, x: i32, y: i32, width: i32, height: i32, colour: u32) {
         let end = |v: i32, most: usize| v.clamp(0, most as i32) as usize;
@@ -145,8 +152,21 @@ impl Canvas {
         }
     }
 
+    /// Letters on top of everything, with a dark edge: they are read on bright things, too.
+    pub fn sign(&mut self, text: &str, x: i32, y: i32, size: i32, top: u32, bottom: u32) {
+        for (dx, dy) in [(-1, -1), (1, -1), (-1, 1), (1, 1), (-2, 0), (2, 0), (0, 0)] {
+            self.letters(text, x + dx, y + dy, size, |_, p| *p = 0);
+        }
+        self.text(text, x, y, size, top, bottom);
+    }
+
     /// `size`: 1 is 8 pixels wide and 16 high, 2 is 16 and 16 with smooth edges, 3 is 16 x 32. The colour goes from `top` to `bottom`.
     pub fn text(&mut self, text: &str, x: i32, y: i32, size: i32, top: u32, bottom: u32) {
+        self.letters(text, x, y, size, |down, p| *p = plus(*p, mix(top, bottom, down)));
+    }
+
+    /// `each` gets how far down in the letter a pixel is, of 256, and the pixel.
+    fn letters(&mut self, text: &str, x: i32, y: i32, size: i32, each: impl Fn(i32, &mut u32)) {
         let (wide, high) = [(1, 2), (2, 2), (2, 4)][(size.clamp(1, 3) - 1) as usize];
         for (i, c) in text.bytes().enumerate() {
             // Its 0 has a stroke, which looks like damage at this size.
@@ -155,7 +175,6 @@ impl Canvas {
             let set = |x: i32, y: i32| (0..8).contains(&x) && (0..8).contains(&y) && letter[y as usize] >> x & 1 != 0;
             let left = x + i as i32 * 8 * wide;
             for py in 0..8 * high {
-                let colour = mix(top, bottom, py * 256 / (8 * high));
                 let row = (y + py) as usize;
                 if row >= HEIGHT {
                     continue;
@@ -172,8 +191,7 @@ impl Canvas {
                     };
                     let at = left + px;
                     if on && (0..WIDTH as i32).contains(&at) {
-                        let p = &mut self.pixels[row * WIDTH + at as usize];
-                        *p = plus(*p, colour);
+                        each(py * 256 / (8 * high), &mut self.pixels[row * WIDTH + at as usize]);
                     }
                 }
             }

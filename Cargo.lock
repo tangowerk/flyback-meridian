@@ -489,6 +489,7 @@ dependencies = [
  "badline-core",
  "luneo-beam-a500",
  "luneo-beam-home",
+ "luneo-beam-ringlet",
  "luneo-beam-systems",
  "lz4_flex 0.14.2",
 ]
@@ -501,6 +502,7 @@ dependencies = [
  "luneo-beam-a500",
  "luneo-beam-emu",
  "luneo-beam-home",
+ "luneo-beam-proto",
 ]
 
 [[package]]
