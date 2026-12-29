@@ -147,6 +147,10 @@ impl Pull {
             self.front = now.front;
             return 0;
         }
+        // It stays pulled as far as it was: with the new signal comes a new still, and then the picture goes down to there again.
+        if display.is_changing() {
+            return 0;
+        }
         if now.front != self.front && now.front != Front::Changes {
             let leaving = self.leaving.get_or_insert(Leaving { since: start, page: None, whole: false });
             leaving.page.get_or_insert(display.presented());

@@ -121,7 +121,10 @@ impl Status {
             }
         }
         line("Running", format_args!("{}d {:02}:{:02}:{:02}", up / 86_400, up / 3600 % 24, up / 60 % 60, up % 60));
-        if let Ok([_, t1000]) = mailbox::property(mailbox::TEMPERATURE, [0, 0]) {
+        // Not behind a change of the mode, which takes the firmware long.
+        if !mailbox::is_busy()
+            && let Ok([_, t1000]) = mailbox::property(mailbox::TEMPERATURE, [0, 0])
+        {
             line("Chip", format_args!("{} C", t1000 / 1000));
         }
     }

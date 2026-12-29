@@ -113,7 +113,8 @@ extern "C" fn main(tree: usize) -> ! {
     let chosen = settings.start.and_then(Mode::from_name);
     match chosen.map_or_else(|| card::start_mode(start.origin == restart::Origin::Trial), |mode| Ok(Some(mode))) {
         Ok(Some(mode)) if mode != MODE => {
-            let done = display.set_mode(mode);
+            display.set_mode(mode);
+            let done = display.finish();
             pattern::draw(&mut display.fb, 0);
             println!("start mode {mode}{} after {} ms", if done { "" } else { " failed" }, (time::micros() - before) / 1000);
         }

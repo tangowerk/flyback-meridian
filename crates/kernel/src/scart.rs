@@ -6,7 +6,9 @@
 //! fractional divider.
 
 use crate::fb::Framebuffer;
-use crate::{PERIPHERALS, clock, display, println, time, uart};
+#[cfg(feature = "test-keys")]
+use crate::time;
+use crate::{PERIPHERALS, clock, display, println, uart};
 use core::ptr::{read_volatile, write_volatile};
 use luneo_beam_proto::{Signal, split};
 
@@ -59,21 +61,29 @@ pub fn present() -> bool {
     display::port().is_some() && read(DPI + 4) == DPI_ID
 }
 
-/// Shows page 0 of `fb`, which must have the mode's size. HDMI goes dark. False: the signal isn't what it should be, and
-/// the TV set gets none.
-pub fn start(fb: &Framebuffer, hdmi_valve: usize, t: &Signal) -> bool {
-    let h = t.h.map(u32::from);
-    let interlaced = t.interlaced as u32;
-
+/// Takes the signal from the pins and stops it, and HDMI's. A frame later `take_over` may follow.
+pub fn dark(hdmi_valve: usize) {
     for pin in PINS.filter(|&pin| is_dpi(pin)) {
         function(pin, INPUT);
     }
     halt();
     write(hdmi_valve + 4, read(hdmi_valve + 4) & !RUNNING);
-    time::sleep(20_000); // the frame under way
+    uart::ask_connected();
+}
+
+/// Takes the compositor from HDMI, and stops the clock: `run` once that stands.
+pub fn take_over(hdmi_valve: usize) {
     write(hdmi_valve, read(hdmi_valve) & !1);
     write(HDMI_1, read(HDMI_1) | NO_CHANNEL);
     write(HDMI_0, read(HDMI_0) & !HDMI_0_CHANNEL_0);
+    clock::stop(clock::DPI);
+}
+
+/// Makes the signal for page 0 of `fb`, which must have the mode's size. It has to be measured before `pins` lets it out: a wrong clock could harm a
+/// TV set. False: there is no such clock.
+pub fn run(fb: &Framebuffer, t: &Signal) -> bool {
+    let h = t.h.map(u32::from);
+    let interlaced = t.interlaced as u32;
     if !t.fast {
         clock::start(clock::DPI, clock::Source::Crystal, t.divider as u32);
     } else if !split(t.divider).is_some_and(|by| clock::start_fast(clock::DPI, by)) {
@@ -108,13 +118,11 @@ pub fn start(fb: &Framebuffer, hdmi_valve: usize, t: &Signal) -> bool {
     write(PIXEL_VALVE, control | 1);
     write(CHANNEL, 1 << 31 | h[0] << 16 | lines);
     write(VERTICAL_CONTROL, vertical | RUNNING);
-    if !is_right(t) {
-        halt();
-        return false;
-    }
+    true
+}
 
-    // An adapter on the UART would drive a pin against us; without it and with the HAT nothing holds the pin high.
-    let uart = uart::connected();
+/// Lets the signal out. With an adapter on the UART it would drive a pin against us; without it and with the HAT nothing holds the pin high.
+pub fn pins(uart: bool) {
     if uart {
         println!("something is on the UART: green only has its lower 4 bits");
     } else {
@@ -123,10 +131,15 @@ pub fn start(fb: &Framebuffer, hdmi_valve: usize, t: &Signal) -> bool {
     for pin in PINS.filter(|p| !uart || !UART_PINS.contains(p)) {
         function(pin, DPI_FUNCTION);
     }
-    true
 }
 
-/// Measures the fields before a TV set gets them: a wrong clock could harm it.
+/// Of the picture's address in our list.
+pub fn pointer(word: usize) -> usize {
+    LIST_MEMORY + (LIST_AT as usize + word) * 4
+}
+
+/// Measures whether the fields are those of this signal: the check in `luneo-beam-signal` has to tell the modes apart.
+#[cfg(feature = "test-keys")]
 fn is_right(t: &Signal) -> bool {
     const ENABLE: usize = PIXEL_VALVE + 0x24;
     const EVENTS: usize = PIXEL_VALVE + 0x28;
@@ -178,21 +191,33 @@ pub fn lower_field() -> bool {
 
 /// Gives the compositor back to HDMI, which needs a new mode from the firmware then. False: nothing to do.
 pub fn stop() -> bool {
-    if !present() || read(VERTICAL_CONTROL) & RUNNING == 0 {
+    if !present() || read(VERTICAL_CONTROL) & RUNNING == 0 && read(HDMI_1) & NO_CHANNEL != NO_CHANNEL {
         return false;
     }
+    give_back();
+    // For the start of a kernel: the one before may have left another clock.
+    uart::init();
+    true
+}
+
+/// The same, whatever runs.
+pub fn give_back() {
     for pin in PINS {
         function(pin, INPUT);
     }
-    uart::init();
+    uart::start();
     halt();
     write(CHANNEL, 0);
     write(BACKGROUND, read(BACKGROUND) & !INTERLACED);
     write(HDMI_1, read(HDMI_1) & !NO_CHANNEL);
-    true
 }
 
-fn halt() {
+/// Whether a pixel valve makes a signal.
+pub fn runs(valve: usize) -> bool {
+    read(valve + 4) & RUNNING != 0
+}
+
+pub fn halt() {
     write(VERTICAL_CONTROL, read(VERTICAL_CONTROL) & !RUNNING);
     write(PIXEL_VALVE, 0);
     write(DPI, 0);

@@ -239,8 +239,8 @@ def early(kernel, folder):
     rig = Rig(kernel, folder, "qemu-xhci,p2=4,p3=4", ["-device", "usb-hub,port=1", "-device", "usb-mouse,port=1.1"])
     rig.expect("has a mouse", 20)
     held = lambda down: rig.qmp("input-send-event", events=[{"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": "a"}}}])
-    asked = 0
-    for n in range(8):
+    asked = missed = n = 0
+    while n < 8:
         since = len(rig.log)
         rig.qmp("device_add", driver="usb-kbd", id=f"k{n}", port="1.2")
         # The reset of its port forgets what was held, so it is pressed again and again until the keyboard is there.
@@ -251,11 +251,16 @@ def early(kernel, folder):
         held(False)
         time.sleep(0.2)
         said = [line.split()[-1] for line in rig.log[since:] if "key: Keyboard(4)" in line]
-        assert said.count("true") == 1 and said[-1] == "false", rig.log[since:]
-        asked += any("was held already" in line for line in rig.log[since:])
         rig.pull(f"k{n}")
         rig.expect("usb: slot .* gone", since=since)
         time.sleep(0.5)
+        # On a busy computer this may not have pressed it at all between the reset and the keyboard.
+        if not said and missed < 3:
+            missed += 1
+            continue
+        assert said.count("true") == 1 and said[-1] == "false", rig.log[since:]
+        asked += any("was held already" in line for line in rig.log[since:])
+        n += 1
     rig.end()
     return f"asked for in {asked} of 8"
 

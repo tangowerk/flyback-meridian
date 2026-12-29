@@ -50,6 +50,17 @@ pub fn start_fast(control: usize, (first, second): (u16, u16)) -> bool {
     true
 }
 
+/// Stops a clock at the end of its period: `stands` tells when it does.
+pub fn stop(control: usize) {
+    // SAFETY: a register of the clock manager.
+    unsafe { write_volatile(control as *mut u32, PASSWORD | read_volatile(control as *const u32) & 0xF) };
+}
+
+pub fn stands(control: usize) -> bool {
+    // SAFETY: as above.
+    unsafe { read_volatile(control as *const u32) & BUSY == 0 }
+}
+
 /// Runs a clock at the source's rate / `divider`, at least 2: with 1 nothing comes out.
 pub fn start(control: usize, source: Source, divider: u32) {
     assert!(control != DPI || divider < 16, "the divider of this clock only has 4 bits");

@@ -51,7 +51,7 @@ record_ports = {}
 
 
 class QemuCrashed(Exception):
-    """QEMU itself, with a segmentation fault: a screenshot that meets a change of the mode can do that (framebuffer_update_display). No fault of the kernel."""
+    """QEMU itself, with a segmentation fault. No fault of the kernel."""
 
 
 def run(name, kernel, until, after=None, extra=(), network=True):
@@ -110,8 +110,9 @@ def screenshot(qmp_path, name="qemu"):
         s.connect(qmp_path)
         f = s.makefile("rw")
         f.readline()
-        for command in ({"execute": "qmp_capabilities"},
-                        {"execute": "screendump", "arguments": {"filename": str(path)}}):
+        # While the kernel runs, it may change the mode under the screenshot: QEMU then ends with a segmentation fault or never answers again.
+        for command in ({"execute": "qmp_capabilities"}, {"execute": "stop"},
+                        {"execute": "screendump", "arguments": {"filename": str(path)}}, {"execute": "cont"}):
             f.write(json.dumps(command) + "\n")
             f.flush()
             while "return" not in (answer := json.loads(f.readline())):
@@ -2360,7 +2361,8 @@ def harddisk(folder, step, qmp_path, wait, port):
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.sendto(b"LB-ASK start|/games/amiga/Heard.scp", ("127.0.0.1", port))
         time.sleep(0.05)
-        end, n = time.monotonic() + 60, 0
+        # 4 s on a quick computer. The folder grows with every file, so a slow one needs longer and longer for each.
+        end, n = time.monotonic() + 180, 0
         while not wait("game in ", begun + 1, timeout=0.01):
             assert "can't be read" not in wait.log() and time.monotonic() < end, "a disk isn't loaded beside others"
             ask(f"write|/small{n}.txt|0|x", 'Ok("done")')
@@ -2873,6 +2875,45 @@ def pull(qmp_path, wait, port):
     press("=44")
     assert wait("mode 480i60 after", 3), "the shell's key does nothing"
     seen(lambda now, _: now == at, "the shell is pulled")
+    # The mode changes while the shell is pulled half down: it stays there, with a new still behind it, also in the middle of another change.
+    corner()
+    grip()
+    move(240, 1)
+    press("~0,0", "@0.3")
+    seen(lambda now, _: len(now) == 1 and now[0] > 200, "the shell isn't pulled")
+    stills = lambda: wait.log().count("pull: Program(1) is behind")
+
+    def change(*names):
+        ends, before = wait.log().count(f"\nmode {names[-1]} after"), stills()
+        for name in names:
+            ask(f"mode|{name}", 'Ok("asked")')
+        assert wait(f"\nmode {names[-1]} after", ends + 1), f"no {names[-1]}"
+        return before
+
+    for names in (("288p50",), ("576i50",), ("240p60",), ("576i50", "288p50", "240p60", "576i50", "480i60")):
+        before = change(*names)
+        # By the height of each: half of it, as before.
+        seen(lambda now, height: len(now) == 1 and 0.4 < now[0] / height < 0.7, f"{names}: it isn't where it was")
+        assert stills() > before, f"{names}: the old still"
+    # While it is dragged: the mouse lets go of it.
+    corner()
+    move(240, 0)
+    change("576i50", "480i60")
+    press("~0,-40,1", "~0,0", "@0.3")
+    seen(lambda now, height: len(now) == 1 and now[0] / height > 0.3, "it is gone")
+    # Over HDMI there is nothing to be pulled, and nothing of it is left afterwards.
+    change("480p60")
+    seen(lambda now, height: len(now) == 1 and now[0] < 60 and height == 480, "pulled over HDMI")
+    change("480i60")
+    seen(lambda now, _: now == at, "the shell isn't at the top")
+    # From one to the other while it is pulled.
+    corner()
+    grip()
+    move(240, 1)
+    press("~0,0", "@0.3", *["=2b+e2"] * 5, "@1")
+    ask("guest|", 'Ok("Some')
+    press("=44")
+    seen(lambda now, _: now == at, "the shell doesn't come back")
     # Two programs: behind the second one is the first, and behind that then the shell, as the second one was pulled away.
     ask("start|/apps/weather", 'Ok("done")')
     assert wait("game in ", 2)
@@ -3909,6 +3950,66 @@ def test_hostile():
     check_card(HOSTILE_CARD)
 
 
+def switching(qmp_path, wait, port):
+    """The mode changes while music plays and while a game runs, also in the middle of another change: nothing else stands still."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    names = ("240p60", "576i50", "720p50", "240p60-256", "480i60", "288p50", "480p60")
+
+    def change(what):
+        turns(wait, ask)
+        for name in names:
+            before = wait.log().count(f"\nmode {name} after")
+            ask(f"mode|{name}", 'Ok("asked")')
+            assert wait(f"\nmode {name} after", before + 1), f"no {name}"
+        longest, said = turns(wait, ask)
+        print(f"SWITCHING {what}: {said}", flush=True)
+        # The made-up firmware takes 60 ms for an answer. Here a processor may be away for a while, too, but not each time.
+        assert longest < MOST_TURN, f"{what}: the main loop waited"
+        # Before the last one is there the next one comes.
+        ends = len(re.findall(r"^mode \S+ after", wait.log(), re.M))
+        for name in names * 2:
+            ask(f"mode|{name}", 'Ok("asked")')
+        end = time.monotonic() + 10
+        while True:
+            time.sleep(0.3)
+            screenshot(qmp_path, "qemu-switching")
+            size = (ROOT / "target/qemu-switching.ppm").read_bytes().split(maxsplit=3)[1:3]
+            last = re.findall(r"^mode (\S+) after", wait.log(), re.M)[-1]
+            if size == [b"720", b"480"] and last == names[-1]:
+                break
+            assert time.monotonic() < end, f"{what}: it ends with {size} and {last}"
+        print(f"SWITCHING {what}: {len(re.findall(r'^mode .* after', wait.log(), re.M)) - ends} of {2 * len(names)} were seen", flush=True)
+
+    change("the start screen with its music")
+    ask("start|/good.prb", 'Ok("done")')
+    frame = lambda: int(re.findall(r"frame: (\d+)", re.findall(r"WORLD guest\|.*", wait.log())[-1])[0])
+    ask("guest|", 'Ok("Some')
+    first, begin = frame(), time.monotonic()
+    change("a game")
+    ask("guest|", 'Ok("Some')
+    pictures, seconds = frame() - first, time.monotonic() - begin
+    print(f"SWITCHING {pictures} pictures of the game in {seconds:.1f} s", flush=True)
+    assert pictures > 25 * seconds, "the game stood still"
+    # To the shell and back faster than the mode can follow.
+    for _ in range(9):
+        press("=2b+e2")
+    ask("guest|", 'Ok("Some')
+    ask("end|", 'Ok("done")')
+    ask("list|/", 'Ok("')
+
+
+def test_switching():
+    make_card(SWITCH_CARD)
+    with tempfile.TemporaryDirectory() as tmp:
+        (path := pathlib.Path(tmp, "good.prb")).write_bytes(b"PRB1\x20\x80\xc0\0")
+        subprocess.run(["mcopy", "-i", f"{SWITCH_CARD}@@1048576", path, "::"], check=True)
+    log = run("switching", "systems", "ready", switching, ("-drive", f"if=sd,format=raw,file={SWITCH_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1
+
+
+SWITCH_CARD = ROOT / "target/test-switch-card.img"
 OPEN_CARD = ROOT / "target/test-open-card.img"
 BEHIND = 8
 
@@ -4638,7 +4739,7 @@ KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,s
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "saved_cut", "menu", "broken_card", "modes", "nas", "net")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote")}
-NEEDS |= {name: {"systems"} for name in ("harddisk", "open", "crashes", "hostile", "systems", "viewer", "ringlet", "player", "apps", "mcp", "record")}
+NEEDS |= {name: {"systems"} for name in ("harddisk", "open", "crashes", "hostile", "switching", "systems", "pull", "viewer", "ringlet", "player", "apps", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 NEEDS |= {"installs": {"card", "short-trial"}}
 NEEDS |= {name: {"sticks"} for name in ("sticks", "stick_disk", "housed")}
@@ -4703,7 +4804,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_saved_cut, test_world, test_faults, test_sticks, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_ringlet, test_pull, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_saved_cut, test_world, test_faults, test_sticks, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_ringlet, test_pull, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):
