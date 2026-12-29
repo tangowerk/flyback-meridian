@@ -996,7 +996,30 @@ impl Board {
 
 #[cfg(test)]
 mod tests {
+    use crate::blitter::Phase;
     use crate::{Amiga, Config};
+
+    /// Programs that don't wait for the blitter change what it does in the middle: it comes to an end all the same.
+    #[test]
+    fn a_running_blitter_gets_other_orders() {
+        let mut amiga = Amiga::new(Config::default(), &[0; 0x40000]);
+        let board = &mut amiga.board;
+        board.set(0x096, 0x8240);
+        for first in 0..64u16 {
+            for then in 0..64u16 {
+                for after in 0..24 {
+                    for (reg, value) in [(0x040, (first & 15) << 8), (0x042, first >> 4 & 1 | first >> 2 & 8), (0x058, 2 << 6 | 2)] {
+                        board.set(reg, value);
+                    }
+                    (0..after).for_each(|_| board.tick());
+                    board.set(0x040, (then & 15) << 8);
+                    board.set(0x042, then >> 4 & 1 | then >> 2 & 8);
+                    (0..600).for_each(|_| board.tick());
+                    assert!(board.blitter.phase == Phase::Off && !board.blitter.busy, "{first:x} {then:x} {after}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn buttons_pull_their_lines_down() {

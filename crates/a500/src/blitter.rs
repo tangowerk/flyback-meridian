@@ -13,6 +13,7 @@ const SHIFT_A: u16 = 32;
 const SHIFT_B: u16 = 64;
 const LOGIC: u16 = 128;
 const AGAIN: u16 = 256;
+/// Also behind the last step: whoever changes the channels of a running blitter may have gone past it.
 const END: u16 = 512;
 /// It takes the bus and does nothing with it.
 const BUS: u16 = 1024;
@@ -255,7 +256,7 @@ impl Board {
         let (con0, con1) = (self.blitter.con[0], self.blitter.con[1]);
         let (used, fills) = ((con0 >> 8 & 15) as usize, con1 & 0x18 != 0);
         let program = if fills && used & 3 == 1 { &FILL[used >> 2] } else { &COPY[used] };
-        let what = program[self.blitter.step];
+        let what = program.get(self.blitter.step).copied().unwrap_or(END);
         let writes = what & WRITE_D != 0;
         let locked = self.blitter.locked;
         if !self.blitter_gets(what, (writes && !locked) || what & (READ_A | READ_B | READ_C) != 0, (writes && locked) || what & FREE_BUS != 0) {
@@ -317,7 +318,7 @@ impl Board {
             }
         }
         if what & END != 0 {
-            b.phase = Phase::Off;
+            (b.phase, b.busy) = (Phase::Off, false);
             self.copper_after_blit();
         }
     }
@@ -325,7 +326,7 @@ impl Board {
     #[inline(never)]
     fn line_step(&mut self) {
         let con0 = self.blitter.con[0];
-        let what = LINE[(con0 >> 9 & 3) as usize][self.blitter.step];
+        let what = LINE[(con0 >> 9 & 3) as usize].get(self.blitter.step).copied().unwrap_or(END);
         if !self.blitter_gets(what, what & (WRITE_D | READ_B | READ_C | BUS) != 0, what & FREE_BUS != 0) {
             return;
         }
@@ -364,7 +365,7 @@ impl Board {
             b.pt[3] = b.pt[2];
         }
         if what & END != 0 {
-            b.phase = Phase::Off;
+            (b.phase, b.busy) = (Phase::Off, false);
             self.copper_after_blit();
         }
     }
