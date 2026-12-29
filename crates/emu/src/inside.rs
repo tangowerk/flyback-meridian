@@ -69,25 +69,35 @@ pub(crate) trait Files {
     fn room(&mut self) -> Answer<(u64, u64)>;
 }
 
-/// A number in a chip.
+/// A number in a chip, or words to be read.
 pub(crate) struct Value<C: 'static> {
     name: &'static str,
     most: u16,
     /// An address, as people write it.
     hex: bool,
-    get: fn(&C) -> u32,
+    get: Get<C>,
     /// `None`: only to look at.
     set: Option<fn(&mut C, u16)>,
 }
 
+enum Get<C: 'static> {
+    Number(fn(&C) -> u32),
+    Words(fn(&C) -> String),
+}
+
 impl<C> Value<C> {
     pub const fn new(name: &'static str, most: u16, get: fn(&C) -> u32, set: fn(&mut C, u16)) -> Self {
-        Self { name, most, hex: false, get, set: Some(set) }
+        Self { name, most, hex: false, get: Get::Number(get), set: Some(set) }
     }
 
     /// Only to look at.
     pub const fn fixed(name: &'static str, get: fn(&C) -> u32) -> Self {
-        Self { name, most: u16::MAX, hex: false, get, set: None }
+        Self { name, most: u16::MAX, hex: false, get: Get::Number(get), set: None }
+    }
+
+    /// Only to look at.
+    pub const fn words(name: &'static str, get: fn(&C) -> String) -> Self {
+        Self { name, most: 0, hex: false, get: Get::Words(get), set: None }
     }
 
     pub const fn hex(self) -> Self {
@@ -95,8 +105,11 @@ impl<C> Value<C> {
     }
 
     fn text(&self, chips: &C) -> String {
-        let v = (self.get)(chips);
-        if self.hex { format!("${v:04x}") } else { v.to_string() }
+        match self.get {
+            Get::Number(get) if self.hex => format!("${:04x}", get(chips)),
+            Get::Number(get) => get(chips).to_string(),
+            Get::Words(get) => get(chips),
+        }
     }
 
     fn entry(&self, chips: &C) -> Entry {

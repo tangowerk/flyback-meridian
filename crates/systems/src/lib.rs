@@ -217,10 +217,15 @@ systems! {
         folder: "player",
         app: true,
         alone: false,
-        options: &[],
-        endings: &[Ending { name: "XM", disk: false, whole: true }, Ending { name: "MOD", disk: false, whole: true }],
+        options: &[
+            // Of SID files.
+            Choice { name: "sid-chip", values: &["file", "6581", "8580"], standard: 0 },
+            // They don't know how long they are.
+            Choice { name: "sid-minutes", values: &["1", "2", "3", "5", "10", "endless"], standard: 2 },
+        ],
+        endings: &[Ending { name: "XM", disk: false, whole: true }, Ending { name: "MOD", disk: false, whole: true }, Ending { name: "SID", disk: false, whole: true }],
         roms: &[],
-        state_kb: 32,
+        state_kb: 80,
         // It has one of the modes that are in the list anyway.
         pictures: &[],
     };
