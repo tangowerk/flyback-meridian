@@ -114,6 +114,11 @@ impl Wire {
         self.ctx.now(move |w| w.net().answer(id, reply.clone())).await;
     }
 
+    pub async fn resize(&self, size: (u16, u16)) {
+        let id = self.held.0;
+        self.ctx.now(move |w| w.net().resize(id, size)).await;
+    }
+
     async fn finish(&self) {
         let id = self.held.0;
         self.ctx.now(move |w| w.net().finish(id)).await;

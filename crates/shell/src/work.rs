@@ -59,6 +59,8 @@ pub struct Port {
     pub now: u64,
     /// A game is in front.
     pub asleep: bool,
+    /// Letters in a line and lines of the terminal that shows the shell, too, if somebody has come in from elsewhere.
+    pub terminal: Option<(usize, usize)>,
     /// The command that started one still comes to its end.
     pub leaving: bool,
     /// The last line goes on with the next words.

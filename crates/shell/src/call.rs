@@ -103,8 +103,20 @@ struct Target {
     port: u16,
     kind: Kind,
     size: (u16, u16),
+    /// Somebody wants exactly so many columns.
+    exact: bool,
     /// What is typed is shown here, not by the other side.
     echo: bool,
+}
+
+impl Target {
+    /// The size of the screen. A program of a Unix fits itself into any: then all of it is seen in a PC's terminal, too, with the line
+    /// that has the keys below it. What others send is made for 25 lines.
+    fn fitting(&self, ctx: &Ctx) -> (u16, u16) {
+        let Some((columns, rows)) = ctx.port.borrow().terminal.filter(|_| self.kind == Kind::Xterm) else { return self.size };
+        let least = |n: usize, most: u16, least: u16| most.min(u16::try_from(n).unwrap_or(most).max(least));
+        (if self.exact { self.size.0 } else { least(columns, self.size.0, 20) }, least(rows.saturating_sub(1), self.size.1, 5))
+    }
 }
 
 /// Takes the options that both have out of the words, up to the name.
@@ -152,7 +164,7 @@ impl Words {
         }
         let kind = self.kind.unwrap_or(kind);
         let columns = self.columns.unwrap_or(if kind == Kind::Petscii { 40 } else { 80 });
-        Ok(Target { name, port: self.port.unwrap_or(port), kind, size: (columns, 25), echo: self.echo })
+        Ok(Target { name, port: self.port.unwrap_or(port), kind, size: (columns, 25), exact: self.columns.is_some(), echo: self.echo })
     }
 }
 
@@ -215,7 +227,7 @@ pub async fn telnet(ctx: &Ctx, words: Vec<String>, last: bool, dialled: bool) ->
             pause().await;
         }
     };
-    let telnet = Telnet::new(Terminal::new(target.kind, 1, 1).name(), target.size);
+    let telnet = Telnet::new(Terminal::new(target.kind, 1, 1).name(), target.fitting(ctx));
     Line::new(ctx, wire, target, Some(telnet)).run().await
 }
 
@@ -245,7 +257,7 @@ pub async fn ssh(ctx: &Ctx, words: Vec<String>, input: Option<Input>, last: bool
     let to = SocketAddrV4::new(net::find(ctx, &target.name).await.map_err(fault)?, target.port);
     ctx.status(format!("Calling {to}. Ctrl+C ends it."));
     let term = Terminal::new(target.kind, 1, 1).name().into();
-    let way = Way::Ssh { to, host: target.name.clone(), user: user.clone(), command: command.clone(), term, size: target.size };
+    let way = Way::Ssh { to, host: target.name.clone(), user: user.clone(), command: command.clone(), term, size: target.fitting(ctx) };
     let wire = Wire::open(ctx, way).await.map_err(fault)?;
     let early = meet(ctx, &wire, &format!("{user}@{}", target.name)).await.map_err(fault)?;
     if command.is_none() {
@@ -342,7 +354,8 @@ struct Line {
 
 impl Line {
     fn new(ctx: &Ctx, wire: Wire, target: Target, telnet: Option<Telnet>) -> Self {
-        let terminal = Terminal::new(target.kind, target.size.0.into(), target.size.1.into());
+        let size = target.fitting(ctx);
+        let terminal = Terminal::new(target.kind, size.0.into(), size.1.into());
         Self { ctx: ctx.clone(), wire, target, terminal, telnet, ear: Ear::default(), out: VecDeque::new(), changed: true, drawn: 0, note: String::new() }
     }
 
@@ -451,8 +464,24 @@ impl Line {
         done.map(|words| say(&self.ctx, words))
     }
 
+    /// Somebody may have come in with a smaller terminal, or made theirs larger.
+    async fn fit(&mut self) {
+        let size = self.target.fitting(&self.ctx);
+        let s = self.terminal.screen();
+        if (s.columns(), s.rows()) == (size.0.into(), size.1.into()) {
+            return;
+        }
+        self.terminal.resize(size.0.into(), size.1.into());
+        self.changed = true;
+        match &mut self.telnet {
+            Some(t) => t.resize(size),
+            None => self.wire.resize(size).await,
+        }
+    }
+
     async fn talk(&mut self) -> Res<&'static str> {
         loop {
+            self.fit().await;
             while let Some((key, held)) = self.call(|c| c.keys.pop_front()).flatten() {
                 if !self.note.is_empty() {
                     (self.note, self.changed) = (String::new(), true);

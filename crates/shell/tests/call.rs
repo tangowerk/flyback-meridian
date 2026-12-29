@@ -17,6 +17,7 @@ struct There {
     then: VecDeque<Stage>,
     replies: Vec<Reply>,
     open: bool,
+    size: Option<(u16, u16)>,
 }
 
 #[derive(Clone)]
@@ -78,7 +79,9 @@ impl Net for Net1 {
         t.stage = t.then.pop_front().unwrap();
     }
 
-    fn resize(&mut self, _: LineId, _: (u16, u16)) {}
+    fn resize(&mut self, _: LineId, size: (u16, u16)) {
+        self.0.borrow_mut().size = Some(size);
+    }
 
     fn close(&mut self, _: LineId) {
         assert!(std::mem::take(&mut self.0.borrow_mut().open), "closed twice");
@@ -88,7 +91,7 @@ impl Net for Net1 {
 const TO: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(198, 51, 100, 7), 23);
 
 fn desk() -> (Desk, Net1) {
-    let net = Net1(Rc::new(RefCell::new(There { way: None, says: VecDeque::new(), heard: vec![], stage: Stage::Open(Some(TO)), then: VecDeque::new(), replies: vec![], open: false })));
+    let net = Net1(Rc::new(RefCell::new(There { way: None, says: VecDeque::new(), heard: vec![], stage: Stage::Open(Some(TO)), then: VecDeque::new(), replies: vec![], open: false, size: None })));
     let mut world = Fake::new();
     world.net = Box::new(net.clone());
     (Desk::new(world, "/home", 80), net)
@@ -341,6 +344,32 @@ fn files_by_the_menu() {
         d.shell.text("\n~.");
         is_over(&mut d, &net);
     }
+}
+
+#[test]
+fn it_fits_into_the_terminal_of_a_pc() {
+    let (mut d, net) = desk();
+    let size = |d: &Desk| (screen(d).columns, screen(d).rows);
+    d.shell.set_terminal(Some((70, 24)));
+    d.shell.text("ssh me@198.51.100.7\n");
+    turns(&mut d, 200);
+    let Some(Way::Ssh { size: told, .. }) = net.0.borrow().way.clone() else { panic!() };
+    assert_eq!((told, size(&d)), ((70, 23), (70, 23)));
+    // It grows, and whoever had it leaves.
+    for (terminal, wants) in [(Some((200, 60)), (80, 25)), (Some((10, 3)), (20, 5)), (None, (80, 25))] {
+        d.shell.set_terminal(terminal);
+        turns(&mut d, 200);
+        assert_eq!((size(&d), net.0.borrow().size), ((wants.0.into(), wants.1.into()), Some(wants)));
+    }
+    d.shell.text("~.");
+    is_over(&mut d, &net);
+    // What a BBS sends is made for 25 lines.
+    d.shell.set_terminal(Some((70, 24)));
+    d.shell.text("telnet 198.51.100.7\n");
+    turns(&mut d, 200);
+    assert_eq!(size(&d), (80, 25));
+    d.shell.text("~.");
+    is_over(&mut d, &net);
 }
 
 #[test]

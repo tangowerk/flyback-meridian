@@ -272,6 +272,11 @@ impl Shell {
         self.apart = apart;
     }
 
+    /// Letters in a line and lines of the terminal of somebody elsewhere who sees the same.
+    pub fn set_terminal(&mut self, size: Option<(usize, usize)>) {
+        self.port.borrow_mut().terminal = size;
+    }
+
     /// Runs a line for somebody elsewhere, after those that wait. `hear` tells what it says; one at a time. False: not now.
     pub fn exec(&mut self, line: &str) -> bool {
         let elsewhere = |w: &Waiting| w.elsewhere;
