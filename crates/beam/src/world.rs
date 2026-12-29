@@ -77,11 +77,25 @@ pub type Answer<T> = Poll<Result<T, Fault>>;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Guest {
     pub title: String,
-    /// Name of its folder: `/c64`.
+    /// Name of its folder: `/c64`, that of its system. In `/open` it has one of its own.
     pub folder: String,
     pub frozen: bool,
     /// Changes with every new picture.
     pub frame: u32,
+}
+
+/// A game or an app that is open. Only the one in front may run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Open {
+    pub id: u32,
+    pub title: String,
+    /// `/open/Galaga`
+    pub folder: String,
+    /// It is the `guest`.
+    pub front: bool,
+    /// False: it had to make room, and is loaded again when it is brought.
+    pub whole: bool,
+    pub picture: Option<Arc<Picture>>,
 }
 
 /// Something with a value between two others, for a slider.
@@ -112,7 +126,8 @@ pub trait World {
     /// Free and all bytes of what `path` lies on.
     fn room(&mut self, path: &str) -> Answer<(u64, u64)>;
 
-    /// Starts a game or a state, instead of the guest that is there. It fills the screen; the shell comes back when it is frozen or ends.
+    /// Starts a game or a state, or brings that game if it is open. The guest that is there stays open behind it. It fills the screen; the shell
+    /// comes back when it is frozen or ends.
     fn start(&mut self, path: &str) -> Answer<()>;
     fn guest(&self) -> Option<Guest>;
     /// Why the guest that isn't there any more crashed, once; `None` if somebody ended it.
@@ -127,7 +142,13 @@ pub trait World {
     fn disks(&self) -> Option<(usize, usize)>;
     /// Changes it, as a person would do it at the drive.
     fn insert_disk(&mut self, disk: usize) -> Result<(), Fault>;
-    /// Ends it; its state is kept for the next time.
+    /// All that are open: the guest first, then the one used last.
+    fn opened(&self) -> Vec<Open>;
+    /// To the front, where it goes on; the guest that is there stays open.
+    fn bring(&mut self, id: u32) -> Answer<()>;
+    /// Ends one that is open; its state is kept for the next time.
+    fn close(&mut self, id: u32) -> Result<(), Fault>;
+    /// Ends the guest in the same way.
     fn end(&mut self) -> Result<(), Fault>;
     /// The game that was played last, and its path: for the line of a fresh shell.
     fn last_game(&self) -> Option<(String, String)>;

@@ -14,6 +14,8 @@
  only itself along
 *F11 freezes a game, go
  lets it go on
+*Several games are open,
+ Alt+Tab shows them all
 *Six looks for HDMI
 *A menu for remote controls
 *Geometry of the tube, set

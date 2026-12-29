@@ -61,6 +61,11 @@ impl Typed {
         is_set(&self.held, usage)
     }
 
+    /// Either Alt.
+    pub fn is_alt(&self) -> bool {
+        self.is_held(0xE2) || self.is_held(0xE6)
+    }
+
     /// Ctrl, Alt and Del together, of either side and the keypad too.
     pub fn is_reset(&self) -> bool {
         [[0xE0, 0xE4], [0xE2, 0xE6], [0x4C, 0x63]].iter().all(|two| two.iter().any(|&k| self.is_held(k)))

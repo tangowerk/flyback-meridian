@@ -24,12 +24,16 @@ const NEAR: u64 = 20;
 /// While a game loads core 1 computes as many pictures as fit in this time.
 const FAST_US: u64 = 14_000;
 /// A game larger than this with all its disks isn't one.
-const LARGEST: usize = 32 << 20;
+const LARGEST: usize = 12 << 20;
+/// Games that are remembered as open, also those whose machine had to make room.
+const MOST_OPEN: usize = 24;
 /// How much of a game a power cut may cost.
 const KEEP_US: u64 = 60_000_000;
 
 /// The machine and all that core 1 needs for its work.
 struct Bench {
+    /// Its part of the memory.
+    room: usize,
     /// Core 1 leaves it as it is: after a crash it still belongs to the kernel.
     order: Order,
     machine: Option<Emulator>,
@@ -116,6 +120,15 @@ enum Keep {
 }
 
 impl Bench {
+    /// Of a crashed one: nothing that was its machine's is given back.
+    fn forget(self: Box<Self>, lent: bool) {
+        let Bench { order, machine, error, sound, picture, kept, now, .. } = *self;
+        core::mem::forget((machine, error, sound, kept, now));
+        // It only changes its place and size in `for_kernel`.
+        if lent { core::mem::forget(picture) } else { drop(picture) }
+        drop(order);
+    }
+
     fn work(&mut self) {
         let start = time::micros();
         (self.count, self.error) = (0, None);
@@ -193,11 +206,13 @@ unsafe impl Sync for Shared {}
 static SHARED: Shared = Shared(UnsafeCell::new(None));
 
 fn give(bench: Box<Bench>) {
+    let room = bench.room;
     // A piece of the memory test after the start, a few milliseconds.
     while cores::busy() {
         cores::check();
         core::hint::spin_loop();
     }
+    heap::choose(room);
     // SAFETY: see Shared.
     unsafe { *SHARED.0.get() = Some(bench) };
     cores::run_guest(|| {
@@ -221,18 +236,15 @@ fn take() -> Option<Box<Bench>> {
 
 /// What is left on the bench after a crash. The machine may be in the middle of anything: nothing of it is looked at or given back, its memory
 /// is wiped. The rest was the kernel's all along.
-fn clear_away(bench: Option<Box<Bench>>) {
+fn clear_away(room: usize, bench: Option<Box<Bench>>) {
     let lent = cores::was_lent();
+    // Core 1 may have finished a picture of another game that nobody has fetched yet: that one is whole.
     // SAFETY: see Shared; the other cores have been stopped.
-    for bench in [bench, unsafe { (*SHARED.0.get()).take() }].into_iter().flatten() {
-        let Bench { order, machine, error, sound, picture, kept, now, .. } = *bench;
-        core::mem::forget((machine, error, sound, kept, now));
-        // It only changes its place and size in `for_kernel`.
-        if lent { core::mem::forget(picture) } else { drop(picture) }
-        drop(order);
+    for bench in [bench, unsafe { (*SHARED.0.get()).take_if(|b| b.room == room) }].into_iter().flatten() {
+        bench.forget(lent);
     }
     // SAFETY: only the bench has something of it (`for_kernel` for all that leaves it), and the other cores have nothing to do.
-    unsafe { heap::wipe() };
+    unsafe { heap::wipe(room) };
 }
 
 /// What the game is loaded from.
@@ -256,6 +268,40 @@ enum Choice {
     /// In the list, as long as it isn't read again.
     Listed(GameId),
     File(String),
+    /// One that is open already.
+    Open(u32),
+}
+
+/// A game behind the one in front: it stands still between two pictures.
+struct Parked {
+    id: u32,
+    choice: Option<Choice>,
+    title: String,
+    system: System,
+    /// `None`: its machine had to make room, or was never whole; its state is on the card.
+    bench: Option<Box<Bench>>,
+    shown: Option<Arc<luneo_beam_home::Picture>>,
+    memory: Memory,
+    mode: Option<Mode>,
+    stored: Stored,
+    disks: usize,
+    disk: Option<usize>,
+    frame: u32,
+    swapped: bool,
+    period: u64,
+    /// Somebody has written into its machine since its state was kept.
+    altered: bool,
+}
+
+/// A game that is open, for whoever lists them.
+pub struct Opened<'a> {
+    pub id: u32,
+    pub title: &'a str,
+    pub system: System,
+    /// Sum of its file.
+    pub game: u64,
+    /// Not only on the card.
+    pub whole: bool,
 }
 
 /// The game that was played last.
@@ -287,6 +333,16 @@ struct Lasts {
     /// To be written.
     new: bool,
     no_folder: bool,
+}
+
+/// What there is of the game that is wanted.
+enum Found {
+    /// It isn't known yet, or its files are being read.
+    Nothing,
+    /// It is open, at this place.
+    Parked(usize),
+    /// Why it can't be started.
+    Not(String),
 }
 
 enum Stage {
@@ -345,13 +401,24 @@ enum Drawing {
 
 pub struct Play {
     stage: Stage,
+    /// Of the game in front, and the last one given away.
+    id: u32,
+    ids: u32,
+    /// The others that are open, the one used last at the end.
+    parked: Vec<Parked>,
+    /// The game in front stays open when another one comes.
+    parks: bool,
+    /// The parked one that crashed while somebody looked into it.
+    broken: Option<u32>,
+    /// Memory of the game in front.
+    room: usize,
     /// To be started next.
     wanted: Option<Choice>,
     /// The state for it, if not that where it stopped.
     from: Option<Slot>,
     game: Option<Choice>,
     title: String,
-    /// Of the running game, or the one before.
+    /// Of the game in front, or the one before.
     system: System,
     /// `None` while core 1 has it.
     bench: Option<Box<Bench>>,
@@ -507,7 +574,7 @@ fn saved(head: &Head, file: &[u8]) -> Saved {
 impl Play {
     pub fn new() -> Self {
         Self {
-            stage: Stage::Idle, wanted: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Vec::new(), size: (0, 0), fresh: false, drawing: Drawing::None,
+            stage: Stage::Idle, id: 0, ids: 0, parked: Vec::new(), parks: false, broken: None, room: 0, wanted: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Vec::new(), size: (0, 0), fresh: false, drawing: Drawing::None,
             pace: Pace { machine: 1, display: 1, locked: false, behind: 0, due: false, vsyncs: 0 }, before: None, hands: Hands::default(), failed: false, began: 0, stats: Stats::default(), memory: Memory::default(),
             mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), disks: 0, disk: None, insert: None, crash: None,
         }
@@ -524,11 +591,155 @@ impl Play {
     }
 
     fn choose(&mut self, choice: Choice, from: Option<Slot>) {
+        let runs = self.runs();
         if self.game.as_ref() != Some(&choice) {
             self.memory.new_disk = None;
         }
         (self.wanted, self.from, self.result) = (Some(choice), from, None);
-        self.end();
+        self.wind_up();
+        // One that is reset has nothing to stay open for, nor one that isn't whole yet.
+        self.parks = (runs || self.parks) && self.memory.new_disk.is_none();
+    }
+
+    /// All open games, the one in front first and then the one used last.
+    pub fn opened(&self) -> impl Iterator<Item = Opened<'_>> {
+        let front = self.runs().then_some(Opened { id: self.id, title: &self.title, system: self.system, game: self.memory.game, whole: true });
+        front.into_iter().chain(self.parked.iter().rev().map(|p| Opened { id: p.id, title: &p.title, system: p.system, game: p.memory.game, whole: p.bench.is_some() }))
+    }
+
+    /// The last picture of an open game.
+    pub fn picture_of(&self, id: u32) -> Option<Arc<luneo_beam_home::Picture>> {
+        if self.runs() && id == self.id { self.last_picture() } else { self.parked.iter().find(|p| p.id == id)?.shown.clone() }
+    }
+
+    /// Brings an open game to the front, where it goes on. `result` tells what became of it. False: there is none.
+    pub fn bring(&mut self, id: u32, from: Option<Slot>) -> bool {
+        if self.runs() && id == self.id {
+            self.go_on();
+            self.result = Some(Ok(()));
+            return true;
+        }
+        let there = self.parked.iter().any(|p| p.id == id);
+        if there {
+            self.choose(Choice::Open(id), from);
+        }
+        there
+    }
+
+    /// Ends an open game. What it has reached is on the card.
+    pub fn close(&mut self, id: u32, shelf: &mut Shelf) -> bool {
+        if self.runs() && id == self.id {
+            self.end();
+            return true;
+        }
+        let Some(at) = self.parked.iter().position(|p| p.id == id) else { return false };
+        self.keep_parked(at, shelf);
+        // Its machine goes back to its own memory, whoever does it.
+        self.parked.remove(at);
+        true
+    }
+
+    /// Before something is written into the machine of an open game.
+    pub fn alter(&mut self, id: u32) {
+        if let Some(p) = self.parked.iter_mut().find(|p| p.id == id) {
+            p.altered = true;
+        }
+    }
+
+    /// What was written into parked games goes to their states.
+    pub fn keep_changes(&mut self, shelf: &mut Shelf) {
+        (0..self.parked.len()).for_each(|at| self.keep_parked(at, shelf));
+    }
+
+    /// Core 1 must have nothing to do, or be done soon.
+    fn keep_parked(&mut self, at: usize, shelf: &mut Shelf) {
+        let p = &mut self.parked[at];
+        if !core::mem::take(&mut p.altered) || cores::has_failed() {
+            return;
+        }
+        let Some(Bench { room, machine: Some(machine), picture, .. }) = p.bench.as_deref_mut() else { return };
+        // The next one that is given to core 1 chooses its own again.
+        while cores::busy() {
+            cores::check();
+            core::hint::spin_loop();
+        }
+        if cores::has_failed() {
+            return;
+        }
+        heap::choose(*room);
+        let head = p.memory.head(&p.title);
+        match cores::ask(true, || pack(&head, picture, machine.video().width, &machine.save_state())) {
+            Some(file) => p.memory.kept(Keep::Auto, file, shelf),
+            None => self.parked_crashed(at),
+        }
+    }
+
+    /// The one in front had nothing to do with it. Its place in the list stays, as if it had made room.
+    fn parked_crashed(&mut self, at: usize) {
+        let Some(why) = cores::take_failure() else { return };
+        let parked = &mut self.parked[at];
+        println!("game: {} crashed behind the others: {why}", parked.title);
+        if let Some(bench) = parked.bench.take() {
+            clear_away(bench.room, Some(bench));
+        }
+    }
+
+    /// Memory for another game. The one that nobody has used for longest makes room; its state is on the card since it was left.
+    fn find_room(&mut self, shelf: &mut Shelf) -> usize {
+        loop {
+            let used = |room: usize| self.parked.iter().any(|p| p.bench.as_ref().is_some_and(|b| b.room == room));
+            if let Some(room) = (0..heap::guests()).find(|r| !used(*r)) {
+                return room;
+            }
+            if let Some(at) = self.parked.iter().position(|p| p.bench.is_some()) {
+                self.keep_parked(at, shelf);
+                println!("{} makes room, its state is on the card", self.parked[at].title);
+                self.parked[at].bench = None;
+            }
+        }
+    }
+
+    /// The game in front stays as it is, behind the others.
+    fn park(&mut self) {
+        let shown = self.shown();
+        let Some(bench) = self.bench.take() else { return };
+        println!("{} stays open, {} KB; {} others", self.title, heap::guest_used(self.room) >> 10, self.parked.len());
+        self.parked.push(Parked {
+            id: self.id, choice: self.game.take(), title: core::mem::take(&mut self.title), system: self.system, bench: Some(bench), shown, memory: core::mem::take(&mut self.memory), mode: self.mode, stored: self.stored,
+            disks: self.disks, disk: self.disk, frame: self.frame, swapped: self.hands.swapped, period: self.pace.machine, altered: false,
+        });
+        if self.parked.len() > MOST_OPEN {
+            self.parked.remove(0);
+        }
+    }
+
+    /// The parked game at this place goes on in front.
+    fn unpark(&mut self, at: usize, shelf: &mut Shelf, keys: &Keys, display: &mut Display, picture: &mut Picture, audio: &mut Audio) -> Option<Event> {
+        let p = self.parked.remove(at);
+        println!("{} goes on, {} us", p.title, time::micros() - self.began);
+        self.room = p.bench.as_ref().map_or(0, |b| b.room);
+        (self.id, self.game, self.title, self.system, self.bench) = (p.id, p.choice, p.title, p.system, p.bench);
+        (self.memory, self.mode, self.stored) = (p.memory, p.mode, p.stored);
+        (self.disks, self.disk, self.insert) = (p.disks, p.disk, None);
+        self.hands.swapped = p.swapped;
+        // Others count by it whether there is a new picture.
+        self.frame = self.frame.max(p.frame) + 1;
+        (self.pace.machine, self.pace.display) = (p.period, 0);
+        if let Some(shown) = p.shown {
+            self.size = (shown.width, shown.height);
+            self.picture = shown.pixels.clone();
+        }
+        self.take_tv(keys, display, picture, audio);
+        (self.fresh, self.failed, self.stats) = (!self.picture.is_empty(), false, Stats::default());
+        (self.frozen, self.asked, self.stage) = (false, false, Stage::Running);
+        (self.memory.last, self.memory.paused, self.memory.since) = (false, false, time::micros());
+        let from = self.from.take();
+        self.result = Some(if from.is_none_or(|slot| self.go_back(slot, shelf)) { Ok(()) } else { Err("the state can't be read".to_string()) });
+        match &self.game {
+            Some(Choice::File(path)) => self.note_last(path.clone()),
+            _ => self.last.finder = Some(Finder { folders: vec![format!("/games/{}", self.system.folder())], stored: self.stored }),
+        }
+        Some(Event::Started(true))
     }
 
     /// Once after a start: `Ok` when the game runs.
@@ -585,7 +796,13 @@ impl Play {
         }
     }
 
+    /// The game in front, and not those behind it.
     pub fn end(&mut self) {
+        self.parks = false;
+        self.wind_up();
+    }
+
+    fn wind_up(&mut self) {
         if !matches!(self.stage, Stage::Idle) {
             self.stage = Stage::Ending;
         }
@@ -639,8 +856,15 @@ impl Play {
     }
 
     pub fn last_picture(&self) -> Option<Arc<luneo_beam_home::Picture>> {
+        if !self.runs() {
+            return None;
+        }
+        self.shown()
+    }
+
+    fn shown(&self) -> Option<Arc<luneo_beam_home::Picture>> {
         let (width, height) = self.size;
-        if !self.runs() || self.picture.len() != width * height {
+        if self.picture.len() != width * height || self.picture.is_empty() {
             return None;
         }
         let mut copy = self.copy.borrow_mut();
@@ -651,9 +875,9 @@ impl Play {
     }
 
     /// Looks into the machine, or changes something there, between two pictures.
-    pub fn inside<T>(&mut self, ask: impl FnOnce(&mut dyn Inside) -> Answer<T>) -> Answer<T> {
-        if !self.runs() {
-            return Poll::Ready(Err(Fault::NoGuest));
+    pub fn inside<T>(&mut self, id: u32, ask: impl FnOnce(&mut dyn Inside) -> Answer<T>) -> Answer<T> {
+        if !self.runs() || id != self.id {
+            return self.inside_parked(id, ask);
         }
         // Core 1 may have it, or an answer of core 1 in it isn't looked at yet.
         if self.bench.is_none() {
@@ -669,9 +893,33 @@ impl Play {
         }
     }
 
+    fn inside_parked<T>(&mut self, id: u32, ask: impl FnOnce(&mut dyn Inside) -> Answer<T>) -> Answer<T> {
+        let Some(parked) = self.parked.iter_mut().find(|p| p.id == id) else { return Poll::Ready(Err(Fault::NoGuest)) };
+        let Some(bench) = parked.bench.as_mut() else { return Poll::Ready(Err(Fault::Other(format!("{} is on the card: open it first", parked.title)))) };
+        // The one in front computes its picture, or crashed.
+        if cores::has_failed() {
+            return Poll::Ready(Err(Fault::NoGuest));
+        }
+        if cores::busy() {
+            self.asked = true;
+            return Poll::Pending;
+        }
+        let room = bench.room;
+        let Some(machine) = bench.machine.as_mut() else { return Poll::Ready(Err(Fault::NoGuest)) };
+        heap::choose(room);
+        match cores::ask(true, || ask(machine.inside())) {
+            Some(answer) => answer,
+            None => {
+                self.broken = Some(id);
+                Poll::Ready(Err(Fault::NoGuest))
+            }
+        }
+    }
+
     /// Something of the machine at once, if core 0 has it. The machine computes on core 1 also for this: here a crash would take all along.
     fn ask<T>(&mut self, keep: bool, ask: impl FnOnce(&mut Emulator) -> T) -> Option<T> {
         let machine = self.bench.as_mut()?.machine.as_mut()?;
+        heap::choose(self.room);
         cores::ask(keep, || ask(machine))
     }
 
@@ -682,8 +930,9 @@ impl Play {
 
     /// Core 0 has stopped it. Its picture and the TV set are given back as at every end, only without a last state.
     fn crashed(&mut self, why: String, audio: &mut Audio) -> Event {
-        let used = heap::guest_used();
-        clear_away(self.bench.take());
+        let used = heap::guest_used(self.room);
+        clear_away(self.room, self.bench.take());
+        self.parks = false;
         println!("game: {} crashed: {why}; {} KB of memory wiped, {} KB are the kernel's", self.title, used >> 10, heap::kernel_used() >> 10);
         audio.silence();
         (self.memory.keep, self.memory.restore, self.memory.loading, self.insert) = (None, None, None, None);
@@ -827,6 +1076,9 @@ impl Play {
         }
         self.change_disk();
         // Last, so that nothing below meets a machine that has just crashed.
+        if let Some(at) = self.broken.take().and_then(|id| self.parked.iter().position(|p| p.id == id)) {
+            self.parked_crashed(at);
+        }
         if let Some(why) = cores::take_failure() {
             return Some(self.crashed(why, audio));
         }
@@ -841,7 +1093,13 @@ impl Play {
                 match shelf.library().state() {
                     State::New => shelf.read(),
                     State::Reading => {}
-                    _ => return self.open_wanted(shelf).and_then(|why| self.fail(why, display, picture, audio)),
+                    _ => {
+                        return match self.open_wanted(shelf) {
+                            Found::Nothing => None,
+                            Found::Parked(at) => self.unpark(at, shelf, keys, display, picture, audio),
+                            Found::Not(why) => self.fail(why, display, picture, audio),
+                        };
+                    }
                 }
                 None
             }
@@ -873,8 +1131,9 @@ impl Play {
                     println!("{} bytes from the card, sum {:08x}, after {ms} ms", data.len(), sum(data));
                     #[cfg(not(feature = "test-keys"))]
                     println!("{} bytes from the card after {ms} ms", data.len());
+                    self.room = self.find_room(shelf);
                     give(Box::new(Bench {
-                        order: Order::Load(Box::new(Start { system, name, disks, first, roms, state, changes })), machine: None, now: Now::default(), input: Input::default(), rate: SAMPLE_RATE, error: None, sound: Vec::new(),
+                        room: self.room, order: Order::Load(Box::new(Start { system, name, disks, first, roms, state, changes })), machine: None, now: Now::default(), input: Input::default(), rate: SAMPLE_RATE, error: None, sound: Vec::new(),
                         picture: Vec::new(), video: None, count: 0, took: 0, kept: None, resumed: false, changed: false,
                     }));
                     self.stage = Stage::Building;
@@ -958,10 +1217,15 @@ impl Play {
                 if self.last_state(shelf) {
                     return None;
                 }
-                (self.bench, self.drawing, self.stage) = (None, Drawing::None, Stage::Idle);
-                if heap::guest_used() != 0 {
-                    println!("{} bytes of the game's memory never came back", heap::guest_used());
+                if core::mem::take(&mut self.parks) {
+                    self.park();
+                } else {
+                    self.bench = None;
+                    if heap::guest_used(self.room) != 0 {
+                        println!("{} bytes of the game's memory never came back", heap::guest_used(self.room));
+                    }
                 }
+                (self.drawing, self.stage) = (Drawing::None, Stage::Idle);
                 // The next one takes over the TV set.
                 if self.wanted.is_some() { None } else { self.leave(display, picture, audio) }
             }
@@ -1017,7 +1281,7 @@ impl Play {
 
     /// The state for the next start, before the machine goes. True: core 1 makes it.
     fn last_state(&mut self, shelf: &mut Shelf) -> bool {
-        let Some(mut bench) = self.bench.take() else { return false };
+        let Some(mut bench) = self.bench.take_if(|b| b.machine.is_some()) else { return false };
         let Some(machine) = &bench.machine else { return false };
         // Nobody wants to go on from there.
         let starting = bench.now.starting;
@@ -1034,6 +1298,7 @@ impl Play {
                 }
                 self.memory.reset = Some(changes.filter(|_| !new_disk));
                 if starting {
+                    self.bench = Some(bench);
                     return false;
                 }
                 // Whoever didn't mean it can go back.
@@ -1043,6 +1308,7 @@ impl Play {
         }
         let done = core::mem::replace(&mut self.memory.last, true);
         if done || starting && self.memory.new_disk.is_none() {
+            self.bench = Some(bench);
             return false;
         }
         bench.order = Order::Keep(Keep::Auto, self.memory.head(&self.title));
@@ -1066,15 +1332,44 @@ impl Play {
         Some(Event::Ended)
     }
 
-    /// The next stage for what is wanted, once it is found. `Some`: why it can't be started.
-    fn open_wanted(&mut self, shelf: &mut Shelf) -> Option<String> {
-        let found = match self.wanted.as_ref()? {
+    /// The next stage for what is wanted, once it is found.
+    fn open_wanted(&mut self, shelf: &mut Shelf) -> Found {
+        self.began = time::micros();
+        // One whose machine had to make room starts like any other, and goes on from its state.
+        if let Some(Choice::Open(id)) = self.wanted {
+            let Some(at) = self.parked.iter().position(|p| p.id == id) else {
+                self.wanted = None;
+                return Found::Not("it isn't open any more".to_string());
+            };
+            if self.parked[at].bench.is_some() {
+                self.wanted = None;
+                return Found::Parked(at);
+            }
+            self.wanted = self.parked[at].choice.clone();
+        }
+        let Some(wanted) = &self.wanted else { return Found::Nothing };
+        let found = match wanted {
+            Choice::Open(_) => return Found::Nothing,
             Choice::Listed(id) => self.listed(*id, shelf),
             Choice::File(path) => match shelf.tree(User::Play, |t| t.find(path)) {
-                Poll::Pending => return None,
+                Poll::Pending => return Found::Nothing,
                 Poll::Ready(found) => found.map_err(|why| format!("{path}: {why}")).and_then(|found| self.stored_file(path, found, shelf)),
             },
         };
+        // The same file again: that one is open. After a reset it isn't, it was in front.
+        if let Ok((.., stored)) = &found
+            && let Some(at) = self.parked.iter().position(|p| p.stored == *stored)
+        {
+            if self.parked[at].bench.is_some() {
+                self.wanted = None;
+                return Found::Parked(at);
+            }
+            // Loaded again it is still the same one for whoever knows its number.
+            self.id = self.parked.remove(at).id;
+        } else {
+            self.ids += 1;
+            self.id = self.ids;
+        }
         self.game = self.wanted.take();
         match found.and_then(|(title, system, name, stored)| {
             self.title = title;
@@ -1082,9 +1377,9 @@ impl Play {
         }) {
             Ok(files) => {
                 (self.stored, self.stage, self.began) = (files.stored, Stage::Files(files), time::micros());
-                None
+                Found::Nothing
             }
-            Err(why) => Some(why),
+            Err(why) => Found::Not(why),
         }
     }
 
