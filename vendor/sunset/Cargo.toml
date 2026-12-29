@@ -11,11 +11,6 @@ rust-version = "1.95"
 
 [workspace]
 members = [
-    "demo/picow",
-    "demo/std",
-    "demo/sftp/std",
-    "fuzz",
-    "stdasync",
     # workspace.dependencies paths are automatic
 ]
 
@@ -24,9 +19,6 @@ members = [
 # members inheriting with `workspace = true` cannot turn defaults off themselves.
 sunset = { path = ".", version = "0.6", default-features = false }
 sunset-sshwire-derive = { version = "0.3", path = "sshwire-derive" }
-sunset-async = { path = "async", version = "0.6" }
-sunset-demo-common = { path = "demo/common" }
-sunset-sftp = { version = "0.2", path = "sftp" }
 
 portable-atomic = "1"
 arbitrary = { version = "1.4", features = ["derive"] }
