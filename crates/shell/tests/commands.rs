@@ -43,6 +43,8 @@ fn folders() {
     assert_eq!(d.run("mkdir c64"), "/games/c64: exists already");
     d.world.room = 1 << 30;
     assert_eq!(d.run("df"), "1.0G free of 30G");
+    (d.world.room, d.world.room_is_noted) = (1 << 30, true);
+    assert_eq!(d.run("df"), "about 1.0G free of 30G");
 }
 
 #[test]

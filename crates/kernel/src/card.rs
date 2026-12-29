@@ -283,6 +283,8 @@ pub enum User {
     /// The C64's letters for the shell.
     Letters,
     Tidy,
+    /// Counts what is free. Everybody else goes first.
+    Count,
     /// The menu, for the files of an app.
     Menu,
     /// The server for SSH.
@@ -341,6 +343,8 @@ pub struct Shelf {
     states: u32,
     /// What `tree` is changing is the room for the first one of `saves`.
     reserves: bool,
+    /// Somebody has got an answer that wasn't counted.
+    counts: bool,
     /// The last one for a part of a file, and the last of them that failed.
     tickets: (u32, u32),
 }
@@ -378,7 +382,7 @@ impl Shelf {
             // SAFETY: the caller calls once.
             library: unsafe { LIBRARY.get() },
             files: None, wanted: Cell::new(false), began: 0, longest: 0, saves: VecDeque::new(), rooms: Vec::new(),
-            tree: None, tree_of: 0, spent: 0, most: 0, careful: false, user: (User::Shell, 0), faults: 0, changed: None, old: false, states: 0, reserves: false, tickets: (0, 0),
+            tree: None, tree_of: 0, spent: 0, most: 0, careful: false, user: (User::Shell, 0), faults: 0, changed: None, old: false, states: 0, reserves: false, counts: false, tickets: (0, 0),
         }
     }
 
@@ -664,12 +668,19 @@ impl Shelf {
         None
     }
 
+    /// How much room is left, at once if that is noted on the card. Then it is counted while nobody needs the card, for the next one who asks.
+    pub fn free(&mut self, user: User) -> Answer<luneo_beam_home::Room> {
+        let room = ready!(self.tree(user, |t| t.room_noted()))?;
+        self.counts |= room.about;
+        Poll::Ready(Ok(room))
+    }
+
     /// Asks for something in the card's folders, for a piece of time. The same has to be asked again until there is an answer.
     pub fn tree<T>(&mut self, user: User, mut ask: impl FnMut(&mut Tree) -> luneo_beam_files::Answer<T, sd::Error>) -> Answer<T> {
         let now = time::micros();
         // One at a time has the card.
         let others = user != self.user.0;
-        if !self.saves.is_empty() || others && now < self.user.1 + LEFT_US && self.tree.as_ref().is_some_and(|t| t.is_in_use()) {
+        if !self.saves.is_empty() || others && self.user.0 != User::Count && now < self.user.1 + LEFT_US && self.tree.as_ref().is_some_and(|t| t.is_in_use()) {
             return Poll::Pending;
         }
         // Whoever has begun to change something is only late, if a turn took long. Half of it would be clusters that nobody has.
@@ -763,6 +774,18 @@ impl Shelf {
 
     /// Notes on the card how much is free, and reads the games again if some are new.
     fn settle(&mut self) {
+        if self.counts && self.changed.is_none() && (self.user.0 == User::Count || !self.tree.as_ref().is_some_and(|t| t.is_in_use())) {
+            let start = time::micros();
+            if let Poll::Ready(done) = self.tree(User::Count, |t| t.room()) {
+                self.counts = false;
+                match done {
+                    Ok(room) => println!("card: {} KB free of {} KB", room.free >> 10, room.all >> 10),
+                    Err(why) => println!("card: not counted: {why}"),
+                }
+                // It may not be what is noted.
+                self.changed = Some(start);
+            }
+        }
         if self.changed.is_none_or(|at| time::micros() < at + SETTLED_US) || self.library.state() == State::Reading {
             return;
         }

@@ -1029,7 +1029,7 @@ def world(again, qmp_path, wait, port):
         time.sleep(3)
         ask("freeze|", 'Ok("done")')
     ask("read|/c64/disk/new.seq", 'Ok("4 \\"text')
-    ask("room|/c64/disk", 'Ok("(')
+    ask("room|/c64/disk", 'Ok("Room { free: ')
     ask("start|/games/c64/Probe.prg", 'Ok("done")')
     assert wait("goes on"), "didn't go on"
     ask("start|/games/c64/Disk.d64", 'Ok("done")')
@@ -1038,7 +1038,7 @@ def world(again, qmp_path, wait, port):
     ask("remove|/home/grüße.txt", 'Ok("done")')
     ask("remove|/home", 'Ok("done")')
     ask("list|/", 'Ok("apps:Folder:0 | c64:Folder:0 | games:Folder:0 | open:Folder:0 | roms:Folder:0 | saves:Folder:0 | ')
-    ask("room|/", 'Ok("(')
+    ask("room|/", 'Ok("Room { free: ')
     # What follows from the changes, and the note which game was the last.
     quiet(answered)
 

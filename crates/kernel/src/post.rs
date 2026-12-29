@@ -173,10 +173,10 @@ fn line(n: usize, last: bool, facts: Facts, keys: &Keys, display: &Display, shel
             let port = if mode.is_scart() { "SCART" } else { "HDMI" };
             ("Picture", format!("{}, {port}, {}x{}{lines}, {}.{:02} Hz", standard(mode, mhz), mode.width(), mode.height(), mhz / 1000, mhz % 1000 / 10), true)
         }
-        4 => match shelf.tree(User::Shell, |t| t.room()) {
+        4 => match shelf.free(User::Shell) {
             Poll::Pending if !last => return None,
             Poll::Pending => ("Storage", "SD card, still being read".to_string(), true),
-            Poll::Ready(Ok((free, all))) => ("Storage", format!("SD card, {}, {} free", bytes(all), bytes(free)), true),
+            Poll::Ready(Ok(room)) => ("Storage", format!("SD card, {}, {} free", bytes(room.all), bytes(room.free)), true),
             Poll::Ready(Err(why)) => ("Storage", format!("SD card: {why}"), false),
         },
         5 => match (keys.device(), keys.device_name()) {
