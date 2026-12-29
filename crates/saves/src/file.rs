@@ -50,10 +50,41 @@ impl Head {
 }
 
 fn sum(data: &[u8]) -> u64 {
+    sum_on(data.len() as u64, data)
+}
+
+/// The sum of more, which begins with the length of all. Every piece but the last one is a multiple of 8 long.
+fn sum_on(before: u64, data: &[u8]) -> u64 {
     let step = |h: u64, v: u64| (h ^ v).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(29);
     let (words, rest) = data.as_chunks::<8>();
-    let h = words.iter().fold(data.len() as u64, |h, w| step(h, u64::from_le_bytes(*w)));
+    let h = words.iter().fold(before, |h, w| step(h, u64::from_le_bytes(*w)));
     rest.iter().fold(h, |h, b| step(h, *b as u64))
+}
+
+/// Whether a state is whole, while it is read: all of a large one at once would take too long.
+#[derive(Clone, Copy, Debug)]
+pub struct Check {
+    sum: u64,
+    want: u64,
+    left: usize,
+}
+
+impl Check {
+    /// From the first block.
+    pub fn new(data: &[u8]) -> Option<Self> {
+        let Head { state, .. } = head(data)?;
+        Some(Self { sum: state as u64, want: u64::from_le_bytes(number(data, 40)), left: state })
+    }
+
+    /// The next whole blocks behind the first `HEAD`. What is behind the state doesn't count.
+    pub fn add(&mut self, blocks: &[u8]) {
+        let state = &blocks[..blocks.len().min(self.left)];
+        (self.sum, self.left) = (sum_on(self.sum, state), self.left - state.len());
+    }
+
+    pub fn is_whole(&self) -> bool {
+        self.left == 0 && self.sum == self.want
+    }
 }
 
 fn number<const N: usize>(data: &[u8], at: usize) -> [u8; N] {

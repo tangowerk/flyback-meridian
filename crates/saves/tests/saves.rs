@@ -65,6 +65,26 @@ fn damage_is_found() {
     }
 }
 
+/// What the kernel does, which reads a large one over many turns.
+fn is_whole(file: &[u8], piece: usize) -> bool {
+    let mut check = Check::new(file).unwrap();
+    file[HEAD * BLOCK..].chunks(piece).for_each(|p| check.add(p));
+    check.is_whole()
+}
+
+#[test]
+fn damage_is_found_in_pieces() {
+    for file in [a_file(1).0, a_file(5000).0, a_file(70_000).0, pack(&a_head(0), &[], 384, &vec![7; 300_000])] {
+        for piece in [BLOCK, 3 * BLOCK, 16 << 10, 1 << 20] {
+            assert!(is_whole(&file, piece));
+            let mut bad = file.clone();
+            bad[HEAD * BLOCK] ^= 1;
+            assert!(!is_whole(&bad, piece) && unpack(&bad).is_none());
+        }
+        assert!(file.len() == (HEAD + 1) * BLOCK || !is_whole(&file[..file.len() - BLOCK], BLOCK), "too short");
+    }
+}
+
 #[test]
 fn long_titles_are_cut_between_letters() {
     let long = Head { title: "ü".repeat(100), ..a_head(0) };
