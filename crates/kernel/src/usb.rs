@@ -12,7 +12,7 @@ use crate::{osd::Keys, pcie, println, sticks::Sticks, time};
 use alloc::string::String;
 use core::fmt;
 use luneo_beam_storage::{Buffer, End, Line, MOST_FAST, Plugged, Service, Way};
-use luneo_beam_usb::{Decoder, Interface, Kind, Message, Path, Protocol, Reader, STORAGE, bulk, has_interface, interfaces, is_boot_keyboard, milliamperes};
+use luneo_beam_usb::{BOOT_MOUSE, Decoder, Interface, Kind, Message, Moved, Path, Protocol, Reader, STORAGE, bulk, has_interface, interfaces, is_boot_keyboard, is_mouse, milliamperes};
 
 const DEVICE: u8 = 1;
 const CONFIGURATION: u8 = 2;
@@ -102,7 +102,7 @@ struct Device {
     /// Of a device with keys: what it calls itself.
     name: String,
     /// The key sources by the endpoint they send from.
-    keys: [Option<(usize, Protocol, Decoder)>; INTERFACES],
+    keys: [Option<(usize, Decoder)>; INTERFACES],
     controllers: [Option<Controller>; 2],
     stick: Option<Stick>,
     /// Reports without a key: mostly the mouse moving.
@@ -145,7 +145,7 @@ impl Devices<'_> {
             stick.line.drive.end();
             self.sticks.attend(&mut stick.line.drive, slot);
         }
-        for (_, _, mut decoder) in device.keys.into_iter().flatten() {
+        for (_, mut decoder) in device.keys.into_iter().flatten() {
             decoder.release(|key, down| self.keys.push(key, down));
         }
         for player in device.controllers.into_iter().flatten().filter_map(|c| c.player) {
@@ -174,17 +174,16 @@ impl Listener for Devices<'_> {
                 return;
             }
         };
-        for (_, protocol, decoder) in device.keys.iter_mut().flatten().filter(|k| k.0 == index) {
-            // As of the keys: report 1 of a remote or a receiver.
-            if let (Protocol::Mouse, &[1, _, x, y, ref rest @ ..]) = (*protocol, data) {
-                keys.move_mouse(x as i8, y as i8, rest.first().map_or(0, |w| *w as i8));
-            }
+        for (_, decoder) in device.keys.iter_mut().flatten().filter(|k| k.0 == index) {
             let mut changes = 0;
-            let known = decoder.report(*protocol, data, |key, down| {
+            let known = decoder.report(data, |key, down| {
                 changes += 1;
                 keys.push(key, down);
             });
-            if !known && !data.is_empty() {
+            if let Some(m) = known.filter(|m| *m != Moved::default()) {
+                keys.move_mouse(m.x, m.y, m.wheel);
+            }
+            if known.is_none() && !data.is_empty() {
                 device.unknown += 1;
                 // Some never stop sending, and the log has room for more useful things.
                 if device.unknown <= 8 {
@@ -719,7 +718,7 @@ impl Tree<'_> {
         usb.open(slot, place, &endpoints[..count]).await?;
         usb.control(slot, setup(SET_CONFIGURATION, start[5] as u16, 0, 0), &mut []).await?;
 
-        let mut device = Device { slot: slot.id, id, name: String::new(), keys: [None; INTERFACES], controllers: [const { None }; 2], stick: None, others: 0, unknown: 0, stopped: false };
+        let mut device = Device { slot: slot.id, id, name: String::new(), keys: [const { None }; INTERFACES], controllers: [const { None }; 2], stick: None, others: 0, unknown: 0, stopped: false };
         let mut asked = [(0, 0); INTERFACES];
         for (i, this) in found.into_iter().flatten().enumerate() {
             let Interface { number, kind, input, output } = this;
@@ -743,7 +742,12 @@ impl Tree<'_> {
                 asked[i].1 = reader.transfer_len(input.max_packet);
                 *free = Some(Controller { index, reader, player: None, logged: 0 });
             } else if let Kind::Hid { protocol, .. } = kind {
-                device.keys[i] = Some((index, protocol, Decoder::default()));
+                let decoder = Decoder::new(protocol, &buffer[..described]);
+                asked[i].1 = decoder.transfer_len(input.max_packet);
+                if decoder.is_mouse() {
+                    println!("usb: slot {}: interface {number} has a mouse", slot.id);
+                }
+                device.keys[i] = Some((index, decoder));
             }
         }
         if device.keys.iter().any(Option::is_some) {
@@ -792,11 +796,11 @@ impl Tree<'_> {
     }
 
     /// Reads the report descriptor of an interface into `buffer`, as far as it is of use, and returns its length. A keyboard
-    /// with reports of its own kind is told to use the simple ones.
+    /// with reports of its own kind is told to use the simple ones, and so is a mouse that doesn't say what its reports are like.
     async fn describe(&mut self, slot: &mut Slot, this: &Interface, buffer: &mut [u8; BUFFER]) -> Result<usize, Error> {
         let Kind::Hid { protocol, boot, descriptor } = this.kind else { return Ok(0) };
         let mut len = (descriptor as usize).min(BUFFER);
-        if protocol == Protocol::Mouse || len == 0 && !boot {
+        if len == 0 && !boot {
             return Ok(0);
         }
         if len > 0 {
@@ -806,11 +810,21 @@ impl Tree<'_> {
                 len = 0;
             }
         }
-        if protocol == Protocol::Other {
+        if protocol != Protocol::Keyboard {
             println!("usb: slot {}: interface {} reports {}", slot.id, this.number, Hex(&buffer[..len]));
-        } else if boot && !is_boot_keyboard(&buffer[..len]) {
+        }
+        let is_simple = match protocol {
+            Protocol::Keyboard => is_boot_keyboard(&buffer[..len]),
+            Protocol::Mouse => is_mouse(&buffer[..len]),
+            Protocol::Other => true,
+        };
+        if boot && !is_simple {
             let done = self.usb.try_control(slot, setup(HID_SET_PROTOCOL, 0, this.number as u16, 0), &mut []).await?;
             println!("usb: slot {}: interface {} {} simple reports", slot.id, this.number, if done { "changed to" } else { "refuses" });
+            if done && protocol == Protocol::Mouse {
+                len = BOOT_MOUSE.len();
+                buffer[..len].copy_from_slice(BOOT_MOUSE);
+            }
         }
         Ok(len)
     }

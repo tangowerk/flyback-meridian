@@ -122,7 +122,7 @@ impl Keys {
         self.waiting.set(waiting);
     }
 
-    pub fn move_mouse(&self, x: i8, y: i8, wheel: i8) {
+    pub fn move_mouse(&self, x: i16, y: i16, wheel: i16) {
         self.person_moves(x, y, wheel);
         change(&self.mouse, |m| *m = Mouse { x: m.x.saturating_add(x.into()), y: m.y.saturating_add(y.into()), wheel: m.wheel.saturating_add(wheel.into()) });
     }
@@ -752,9 +752,9 @@ pub fn test_key(keys: &Keys, data: &[u8]) -> bool {
         held.iter().for_each(|&k| keys.push(Key::Keyboard(k), false));
         return true;
     }
-    // A mouse: how far, and its buttons
-    if let Some(&[x, y, buttons]) = data.strip_prefix(b"LB-KEY~") {
-        keys.move_mouse(x as i8, y as i8, 0);
+    // A mouse: how far, its buttons, and perhaps its wheel
+    if let Some(&[x, y, buttons, ref wheel @ ..]) = data.strip_prefix(b"LB-KEY~") {
+        keys.move_mouse((x as i8).into(), (y as i8).into(), wheel.first().map_or(0, |w| (*w as i8).into()));
         let held = keys.clicks.get().0;
         (0..3).filter(|n| (held ^ buttons) >> n & 1 != 0).for_each(|n| keys.push(Key::Button(n), buttons >> n & 1 != 0));
         return true;

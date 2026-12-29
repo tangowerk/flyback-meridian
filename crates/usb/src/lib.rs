@@ -5,6 +5,7 @@
 extern crate alloc;
 
 mod bulk;
+mod described;
 mod name;
 mod hid;
 mod keys;
@@ -15,6 +16,7 @@ mod typed;
 mod xbox;
 
 pub use bulk::{Bulk, STORAGE, bulk, milliamperes};
+pub use described::{BOOT_MOUSE, Moved, is_mouse};
 pub use name::{full_name, text};
 pub use hid::is_boot_keyboard;
 pub use keys::{Decoder, Key, PadKey};
