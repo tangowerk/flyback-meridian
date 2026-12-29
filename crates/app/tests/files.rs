@@ -1,0 +1,136 @@
+//! Files that are whole, damaged, cut off, and made by somebody who means it.
+
+use luneo_beam_app::{App, BLOCK, CONTRACT, Error, LEAST_HEAP, MOST, Parts, Plan, ROOM, contract, write};
+
+const PICTURE: [u8; 4 * 2 * 3] = [7; 24];
+
+fn parts() -> Parts<'static> {
+    Parts {
+        name: "RINGLET", title: "Ringlet", version: "0.1.0", picture: &PICTURE, picture_size: (4, 2), licence: "GPL-3.0-only\n", code: &[1; 400], constants: &[2; 300],
+        data: &[3; 50], zeros: 1000, entry: 16,
+    }
+}
+
+/// The sum fits again: only damage is found by it.
+fn mend(file: &mut [u8]) {
+    let step = |h: u64, v: u64| (h ^ v).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(29);
+    let part = |h: u64, data: &[u8]| {
+        let (words, rest) = data.as_chunks::<8>();
+        let h = words.iter().fold(step(h, data.len() as u64), |h, w| step(h, u64::from_le_bytes(*w)));
+        rest.iter().fold(h, |h, b| step(h, *b as u64))
+    };
+    let sum = part(part(0, &file[..48]), &file[56..]);
+    file[48..56].copy_from_slice(&sum.to_le_bytes());
+}
+
+/// What the loader relies on, whatever was in the file.
+fn is_safe(app: &App) {
+    let (p, plan) = (&app.parts, app.plan);
+    assert!(p.code.len() <= plan.code * BLOCK && p.constants.len() <= plan.constants * BLOCK);
+    assert_eq!(plan.data, (plan.code + plan.constants) * BLOCK);
+    assert!(plan.data + p.data.len() + p.zeros <= plan.heap && plan.heap + LEAST_HEAP <= ROOM && plan.heap.is_multiple_of(16));
+    assert!(p.entry.is_multiple_of(4) && p.entry + 4 <= p.code.len());
+    assert!((1..=8).contains(&p.name.len()) && p.name.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()), "{:?}", p.name);
+    assert!(!p.title.chars().chain(p.version.chars()).any(char::is_control));
+    assert_eq!(p.picture.len(), p.picture_size.0 as usize * p.picture_size.1 as usize * 3);
+}
+
+#[test]
+fn what_is_written_is_read() {
+    let file = write(&parts()).unwrap();
+    let app = App::read(&file).unwrap();
+    assert_eq!(app.parts, parts());
+    assert_eq!(app.plan, Plan { code: 1, constants: 1, data: 2 * BLOCK, heap: 2 * BLOCK + 1056 });
+    is_safe(&app);
+    let bare = Parts { picture: &[], picture_size: (0, 0), licence: "", constants: &[], data: &[], zeros: 0, ..parts() };
+    is_safe(&App::read(&write(&bare).unwrap()).unwrap());
+}
+
+#[test]
+fn any_damage_is_found() {
+    let file = write(&parts()).unwrap();
+    for len in 0..file.len() {
+        assert!(App::read(&file[..len]).is_err(), "cut off at {len}");
+    }
+    for at in 0..file.len() {
+        for bit in 0..8 {
+            let mut file = file.clone();
+            file[at] ^= 1 << bit;
+            assert!(App::read(&file).is_err(), "bit {bit} of byte {at}");
+        }
+    }
+    let longer = [&file[..], &[0]].concat();
+    assert_eq!(App::read(&longer), Err(Error::Damaged));
+}
+
+#[test]
+fn numbers_of_somebody_who_means_it() {
+    let good = write(&parts()).unwrap();
+    let evil = [0, 1, 2, 3, 4, 15, 255, 256, 257, 399, 400, 401, 0xFFFF, 0x1_0000, 0x2_0004, 0x0100_0100, 0x07F0_0000, 0x0800_0000, 0x7FFF_FFFF, 0x8000_0000, u32::MAX - 15, u32::MAX];
+    let mut let_through = 0;
+    // Two fields of the head at a time, with a sum that fits.
+    for a in (12..128).step_by(4).filter(|a| !(48..56).contains(a)) {
+        for b in (12..128).step_by(4).filter(|b| !(48..56).contains(b)) {
+            for x in evil {
+                for y in evil {
+                    let mut file = good.clone();
+                    file[a..a + 4].copy_from_slice(&x.to_le_bytes());
+                    file[b..b + 4].copy_from_slice(&y.to_le_bytes());
+                    mend(&mut file);
+                    if let Ok(app) = App::read(&file) {
+                        is_safe(&app);
+                        let_through += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(let_through > 0, "the sum was never right");
+}
+
+#[test]
+fn names_of_somebody_who_means_it() {
+    let good = write(&parts()).unwrap();
+    let with = |at: usize, bytes: &[u8]| {
+        let mut file = good.clone();
+        file[at..at + bytes.len()].copy_from_slice(bytes);
+        mend(&mut file);
+        App::read(&file).map(|app| is_safe(&app))
+    };
+    // Paths, small letters, nothing at all, something behind the end, no text.
+    for name in [b"../../AB", b"A/B\0\0\0\0\0", b"ringlet\0", b"\0\0\0\0\0\0\0\0", b"AB\0CD\0\0\0", b"\xFF\xFE\0\0\0\0\0\0", b"A B\0\0\0\0\0"] {
+        assert_eq!(with(128, name), Err(Error::Damaged), "{name:?}");
+    }
+    for title in [&b"\x1b[2J"[..], b"a\nb\0\0\0\0", b" a\0\0\0\0\0", b"\0"] {
+        assert_eq!(with(136, title), Err(Error::Damaged), "{title:?}");
+    }
+    assert_eq!(with(128, b"EIGHT888"), Ok(()));
+}
+
+#[test]
+fn another_contract_is_said_before_anything_else() {
+    // Of a later one nothing but the first twelve bytes is known.
+    let mut file = write(&parts()).unwrap()[..12].to_vec();
+    file[8] = CONTRACT as u8 + 1;
+    assert_eq!((contract(&file), App::read(&file)), (Some(CONTRACT + 1), Err(Error::Contract(CONTRACT + 1))));
+    assert_eq!(App::read(&file).unwrap_err().to_string(), "the app needs a newer Beam");
+    file[8] = 0;
+    assert_eq!(App::read(&file).unwrap_err().to_string(), "the app is too old for this Beam");
+    assert_eq!(App::read(b"PRG").unwrap_err().to_string(), "not an app");
+}
+
+#[test]
+fn what_doesnt_fit() {
+    assert_eq!(write(&Parts { zeros: ROOM, ..parts() }), Err(Error::TooLarge));
+    let most = ROOM - LEAST_HEAP - 2 * BLOCK - 64;
+    assert!(write(&Parts { zeros: most, ..parts() }).is_ok());
+    assert_eq!(write(&Parts { zeros: most + 64, ..parts() }), Err(Error::TooLarge));
+    assert_eq!(write(&Parts { code: &vec![0; MOST], ..parts() }), Err(Error::TooLarge));
+    for (entry, good) in [(0, true), (396, true), (400, false), (2, false), (usize::MAX, false)] {
+        assert_eq!(write(&Parts { entry, ..parts() }).is_ok(), good, "{entry}");
+    }
+    assert!(Plan::new(usize::MAX, 1, 1, 1).is_none() && Plan::new(1, 1, usize::MAX, usize::MAX).is_none());
+    for bad in [Parts { name: "TOOLONGNAME", ..parts() }, Parts { version: "0123456789abcdefg", ..parts() }, Parts { picture_size: (4, 3), ..parts() }, Parts { title: "", ..parts() }] {
+        assert_eq!(write(&bad), Err(Error::Damaged));
+    }
+}
