@@ -5,7 +5,8 @@ SECTIONS
     . = 0x80000;
     __image_start = .;
     /* Guests may read up to __constants_end and run up to __text_end, nothing behind it (mmu.rs): pages of their own. */
-    .text : { KEEP(*(.text.boot)) *(.text .text.*) }
+    /* The vectors jump to code of the start, and such a jump goes no further than 1 MB. */
+    .text : { KEEP(*(.text.boot)) *(.text.vectors) *(.text .text.*) }
     __text_end = ALIGN(4K);
     .rodata : ALIGN(4K) { *(.rodata .rodata.*) }
     __constants_end = ALIGN(4K);
