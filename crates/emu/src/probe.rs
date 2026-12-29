@@ -3,7 +3,7 @@
 //! Its games are `PRB1` and four bytes: the first colour, red, green, blue, and what goes wrong as soon as F7 is held (`Trouble`). A sprite goes where the first
 //! pad or the mouse says, the bar at the bottom shows the second one, a tone sounds while a button or a key is held. `SELECT` switches between 240
 //! and 224 lines, as the machines after the C64 can do while a game runs. Another disk in the first of its two drives brings another colour, an
-//! empty one is black. The left shoulder reads the last file of its folder, `NORTH` asks for another mode. A part of its memory is
+//! empty one is black. Writing the value `card/files` makes it read the last file of its folder, `video/wide` asks for another mode. A part of its memory is
 //! computed by all processors there are.
 
 use alloc::{boxed::Box, vec, vec::Vec};
@@ -108,6 +108,7 @@ pub struct Chips {
     /// Of the folder on the card: how many there are, and the size of the last one as it was read.
     files: u16,
     bytes: u16,
+    look: bool,
     wide: bool,
     /// Buttons of the mouse.
     mouse: u8,
@@ -189,10 +190,9 @@ impl Machine for Probe {
         (c.x, c.y) = (c.x.saturating_add_signed(m.x).min(WIDTH as u16 - SPRITE), c.y.saturating_add_signed(m.y).min(200));
         c.mouse = m.left as u8 | (m.right as u8) << 1 | (m.middle as u8) << 2;
         c.small ^= first.has(Pad::SELECT) && !Pad(c.pads[0]).has(Pad::SELECT);
-        if first.has(Pad::L) && !Pad(c.pads[0]).has(Pad::L) {
+        if core::mem::take(&mut c.look) {
             self.wish = Some(Wish::Names);
         }
-        c.wide ^= first.has(Pad::NORTH) && !Pad(c.pads[0]).has(Pad::NORTH);
         c.pads = [first.0, second.0];
         c.key = (0..=u8::MAX).find(|k| input.keys.has(*k)).unwrap_or(0);
         self.memory[c.frames as usize % (MEMORY / 2)] = c.key ^ first.0 as u8;
@@ -316,7 +316,7 @@ impl Values for Probe {
     type Chips = Chips;
     const FOLDERS: &'static [(&'static str, &'static [Value<Chips>])] = &[(
         "card",
-        &[Value::fixed("bytes", |c| c.bytes.into()), Value::fixed("files", |c| c.files.into())],
+        &[Value::fixed("bytes", |c| c.bytes.into()), Value::new("files", 1, |c| c.files.into(), |c, _| c.look = true)],
     ), (
         "video",
         &[
@@ -324,6 +324,7 @@ impl Values for Probe {
             Value::fixed("mouse", |c| c.mouse.into()),
             Value::new("red", 255, |c| c.colour[0].into(), |c, v| c.colour[0] = v as u8),
             Value::new("small", 1, |c| c.small.into(), |c, v| c.small = v != 0),
+            Value::new("wide", 1, |c| c.wide.into(), |c, v| c.wide = v != 0),
             Value::new("x", WIDTH as u16 - SPRITE, |c| c.x.into(), |c, v| c.x = v),
         ],
     )];

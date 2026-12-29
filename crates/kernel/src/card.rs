@@ -277,6 +277,8 @@ pub enum User {
     Remote,
     /// `sftp`.
     Files,
+    /// A game or an app, for itself.
+    Guest,
 }
 
 static LIBRARY: Global<Library> = Global::new(Library::new());

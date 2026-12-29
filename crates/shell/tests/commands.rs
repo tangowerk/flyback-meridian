@@ -2,7 +2,7 @@
 mod common;
 
 use common::{Desk, Fake};
-use luneo_beam_home::{Kind, Part};
+use luneo_beam_home::{Choice, Disks, Kind, Part};
 use luneo_beam_shell::Button;
 
 fn desk() -> Desk {
@@ -548,12 +548,33 @@ fn the_disk_of_a_game_can_be_changed() {
     assert!(d.run("disk 2").contains("no game is running"));
     let mut d = guest();
     assert!(d.run("disk").contains("nothing to change"));
-    d.world.disks = Some((0, 3));
+    d.world.disks = Some(Disks { count: 3, drives: vec![Some(0)] });
     assert_eq!(d.run("disk"), "Disk 1 of 3");
     assert_eq!(d.run("disk 3"), "Disk 3 of 3 is in the drive");
-    assert_eq!(d.world.disks, Some((2, 3)));
+    assert_eq!(d.world.disks.as_ref().unwrap().drives, [Some(2)]);
     for bad in ["disk 4", "disk 0", "disk x"] {
         assert!(d.run(bad).contains("a number from 1 to 3"), "{bad}");
     }
     assert_eq!(d.run("disk"), "Disk 3 of 3");
+    d.world.disks = Some(Disks { count: 3, drives: vec![Some(0), None] });
+    assert_eq!(d.run("disk"), "Drive 1: Disk 1 of 3\nDrive 2: Empty");
+    assert_eq!(d.run("disk 2 2"), "Disk 2 of 3 is in drive 2");
+    assert_eq!(d.run("disk none"), "Nothing is in drive 1");
+    assert_eq!(d.world.disks.as_ref().unwrap().drives, [None, Some(1)]);
+    assert!(d.run("disk 1 3").contains("a drive from 1 to 2"));
+}
+
+#[test]
+fn a_game_has_settings_of_its_own() {
+    let mut d = desk();
+    assert!(d.run("option").contains("no game is running") && d.run("reset").contains("no game is running"));
+    let mut d = guest();
+    assert!(d.run("option").contains("nothing to set"));
+    d.world.options = vec![Choice { name: "chips", values: &["ocs", "ecs"], now: 0 }, Choice { name: "memory", values: &["512k", "1m", "2m"], now: 1 }];
+    assert_eq!(d.run("option"), "chips ocs (ecs)\nmemory 1m (512k, 2m)");
+    assert_eq!(d.run("option CHIPS ecs"), "chips ecs from the next reset on");
+    assert_eq!(d.run("option chips"), "chips ecs (ocs)");
+    assert!(d.run("option chips aga").contains("ocs or ecs") && d.run("option speed").contains("there is no speed"));
+    d.run("reset");
+    assert_eq!(d.world.resets, 1);
 }

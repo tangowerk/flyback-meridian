@@ -61,6 +61,7 @@ pub(crate) enum Request {
     Find(String),
     Read(String, u64, usize),
     Write(String, u64, Rc<[u8]>),
+    Patch(String, u64, Rc<[u8]>),
     MakeFolder(String),
     Remove(String),
     Rename(String, String),
@@ -146,6 +147,11 @@ impl<D: Device + 'static> Files<D> {
     /// behind `data`.
     pub fn write(&mut self, path: &str, from: u64, data: &[u8]) -> Answer<(), D::Error> {
         self.change(|r| matches!(r, Request::Write(p, f, d) if p == path && *f == from && **d == *data), || Request::Write(path.into(), from, data.into()))
+    }
+
+    /// Into a file that is there, whose length stays: a hard disk. Block by block in its place: a power cut leaves some old, some new.
+    pub fn patch(&mut self, path: &str, from: u64, data: &[u8]) -> Answer<(), D::Error> {
+        self.change(|r| matches!(r, Request::Patch(p, f, d) if p == path && *f == from && **d == *data), || Request::Patch(path.into(), from, data.into()))
     }
 
     pub fn make_folder(&mut self, path: &str) -> Answer<(), D::Error> {
