@@ -107,7 +107,7 @@ impl State {
         if value.len() > MOST_TEXT {
             return Err(format!("{name}: too much text for a value"));
         }
-        let held = self.purse.take(name.len() + value.len() + EACH).map_err(|why| format!("{name}: {why}"))?;
+        let held = self.purse.keep(name.len() + value.len() + EACH).map_err(|why| format!("{name}: {why}"))?;
         Ok(self.vars.insert(name.into(), Kept::new(value, held)))
     }
 
@@ -198,8 +198,7 @@ pub async fn line(ctx: Ctx, state: Rc<RefCell<State>>, line: String) -> Res<()> 
             line = format!("{line}\n{}", ctx.ask_line().await);
         }
     }
-    let (list, size) = syntax::sized(&line, true)?;
-    let _held = state.borrow().purse.take(size)?;
+    let list = syntax::parse(&line, true)?;
     let talks = matches!(&list[..], [c] if c.rest.is_empty() && c.first.stages.iter().all(|s| matches!(s.command, Command::Simple { .. })));
     {
         let mut s = state.borrow_mut();
@@ -219,9 +218,7 @@ const MOST_SHOWN: usize = 200;
 
 /// A line from elsewhere: it changes nothing for the prompt, asks nobody, and its words go back as text. The screen shows them, too.
 pub async fn elsewhere(ctx: Ctx, state: Rc<RefCell<State>>, line: String) -> Res<()> {
-    let (list, size) = syntax::sized(&line, true)?;
-    let list = Rc::new(list);
-    let _held = state.borrow().purse.take(size)?;
+    let list = Rc::new(syntax::parse(&line, true)?);
     let state = Rc::new(RefCell::new(State { folder: ctx.folder.clone(), sure: true, fatal: false, steps: 0, status: 0, locals: Vec::new(), ..state.borrow().copy()? }));
     let env = Env { port: ctx.port.clone(), columns: ctx.columns, state: state.clone(), sink: None, input: None, errors: Errors::Elsewhere, elsewhere: true, apart: true, talks: false, asked: false, depth: 0 };
     let mut running = Running::new(env, |env| run(env, list));
@@ -781,7 +778,7 @@ async fn inside(env: &Env, command: &Command) -> Res<Flow> {
         }
         Command::Function(name, function) => {
             let mut s = env.state.borrow_mut();
-            let held = s.purse.take(function.size + name.len() + EACH)?;
+            let held = s.purse.keep(function.size + name.len() + EACH)?;
             s.functions.insert(name.clone(), Kept::new(function.clone(), held));
             drop(s);
             env.status(0);

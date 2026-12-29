@@ -108,7 +108,6 @@ pub fn waits(text: &str) -> Option<String> {
     p.list().err().and(p.waits)
 }
 
-#[cfg(test)]
 pub fn parse(text: &str, typed: bool) -> Result<List, String> {
     sized(text, typed).map(|(list, _)| list)
 }

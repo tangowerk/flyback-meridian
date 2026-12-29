@@ -6,6 +6,8 @@ use core::cell::Cell;
 
 /// Bytes, by and large.
 const MOST: usize = 4 << 20;
+/// Of these what values and functions may have: there is always enough left to forget one.
+const MOST_KEPT: usize = MOST / 8 * 7;
 /// Bytes of one value, and of the words of one command.
 pub const MOST_TEXT: usize = 256 << 10;
 /// What a name or a word needs beside its letters.
@@ -27,13 +29,22 @@ impl Purse {
         held.more(bytes)?;
         Ok(held)
     }
+
+    /// For what stays after its line.
+    pub fn keep(&self, bytes: usize) -> Res<Held> {
+        if self.0.get() + bytes > MOST_KEPT { Err(full()) } else { self.take(bytes) }
+    }
+}
+
+fn full() -> String {
+    format!("too much text: all values together have {}", text::size(MOST_KEPT as u64))
 }
 
 impl Held {
     pub fn more(&mut self, bytes: usize) -> Res<()> {
         let all = self.purse.0.get() + bytes;
         if all > MOST {
-            return Err(format!("too much text: all values together have {}", text::size(MOST as u64)));
+            return Err(full());
         }
         self.purse.0.set(all);
         self.bytes += bytes;
