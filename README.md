@@ -157,7 +157,7 @@ or picture takes the place of the one before, and begins at its beginning. The o
 - **Music**: `run song.xm`, `run song.mod` or `run song.sid`; the other songs of the folder follow. Left and right change the song, up and down show the list, space pauses, Page up and Page down
   go back and forth in the song, Tab changes the view (waves, notes, names), 1 to 0 mute a channel, Escape ends it.
   A SID file often has several tunes: left and right go through them first, and C changes the sound chip (as the file says, 6581, 8580). It doesn't say how long it is, so
-  each tune plays for three minutes or until it is silent (`option sid-minutes`),
+  each tune plays for three minutes (`option sid-minutes`) or until it is silent, or only a soft, steady tone is left,
   or as long as `Songlengths.md5` of the High Voltage SID Collection says, if that is in `/music` or `/music/DOCUMENTS`. The view, the volume, the chip and whether a song is repeated stay
   as they were set, for all songs.
 - **Pictures**: `run photo.jpg` (JPEG, PNG, GIF, BMP and the Amiga's IFF); the arrows go through the folder. Enter starts a slide show, up goes nearer, F changes how it fits, I tells the

@@ -343,6 +343,18 @@ fn a_sid_file_alone_goes_on() {
     assert!(t.number("song/tune") == 2 && t.number("song/seconds") < 7);
 }
 
+/// Its samples never stop: with an 8580 that is hardly heard, and over; with a 6581 it is loud and goes on. Music isn't cut short.
+#[test]
+fn a_soft_tone_is_an_end() {
+    for (chip, tune, seconds, then) in [("2", 2, 20, 3), ("1", 2, 20, 2), ("2", 1, 60, 1), ("1", 1, 60, 1)] {
+        let mut t = Table::new(vec![("a.sid", songs::sid(songs::SAMPLES))], 0);
+        t.write("sound/chip", chip);
+        t.write("song/tune", &tune.to_string());
+        t.pictures(seconds * 50);
+        assert_eq!(t.number("song/tune"), then, "chip {chip}, tune {tune}");
+    }
+}
+
 #[test]
 fn chips_and_voices() {
     let one = |values: &[(&str, &str)]| {

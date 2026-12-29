@@ -23,6 +23,11 @@ pub const FADE: u64 = 3;
 const SILENCE: (u64, u64) = (3, 8);
 /// Softer than this is silence.
 const QUIET: f32 = 0.002;
+/// What is left of a tune that is over may be a tone, as some never stop their samples: hardly heard with an 8580. So many seconds of it end
+/// the tune, too, if it is softer than this part of the loudest so far, and each second as the one before but for this part. Soft music changes.
+const DRONE: u32 = 10;
+const FAINT: f32 = 0.1;
+const STEADY: f32 = 0.03;
 /// As loud as the other songs.
 const LOUDNESS: f32 = 1.1 / Tune::LOUDNESS;
 
@@ -68,6 +73,34 @@ pub fn read(data: &[u8]) -> Result<(Song, Arc<SidTune>), &'static str> {
         chips,
     ]);
     Ok((song, Arc::new(tune)))
+}
+
+/// Whether only a soft tone is left, second by second. It isn't kept in a state: after one it listens anew.
+#[derive(Clone, Default)]
+struct Drone {
+    /// Of this second: samples, their sum and the loudest one.
+    count: u32,
+    sum: f32,
+    peak: f32,
+    /// Of the second before, and of all.
+    mean: f32,
+    loudest: f32,
+    seconds: u32,
+}
+
+impl Drone {
+    fn hear(&mut self, sample: f32, rate: u32) {
+        self.count += 1;
+        self.sum += sample;
+        self.peak = self.peak.max(sample);
+        if self.count >= rate {
+            let mean = self.sum / self.count as f32;
+            self.loudest = self.loudest.max(self.peak);
+            let same = self.peak < self.loudest * FAINT && (mean - self.mean).abs() <= self.mean * STEADY;
+            self.seconds = if same { self.seconds + 1 } else { 0 };
+            (self.count, self.sum, self.peak, self.mean) = (0, 0.0, 0.0, mean);
+        }
+    }
 }
 
 /// What the processor sees.
@@ -214,6 +247,7 @@ pub struct Sid {
     /// Samples without a sound, and whether there was one.
     quiet: u32,
     heard: bool,
+    drone: Drone,
     /// 0: the chip that the file asks for; 6581, 8580.
     pub model: u8,
     pub muted: u32,
@@ -226,7 +260,7 @@ impl Sid {
     pub fn new(tune: Arc<SidTune>, rate: u32) -> Self {
         let board = Board { ram: Box::new([0; 0x1_0000]), chips: Vec::new(), cias: [CiaModel::Old; 2].map(Cia::new), video: [0; 64], now: 0, line: 0, cycle: 0, ntsc: tune.ntsc_only(), home: false };
         let song = (tune.start_song.clamp(1, tune.songs) - 1) as usize;
-        let mut sid = Self { tune, cpu: Cpu::new(), board, song, ready: false, due: false, phase: 0, rate, quiet: 0, heard: false, model: 0, muted: 0, width: 50, limit: 0 };
+        let mut sid = Self { tune, cpu: Cpu::new(), board, song, ready: false, due: false, phase: 0, rate, quiet: 0, heard: false, drone: Drone::default(), model: 0, muted: 0, width: 50, limit: 0 };
         sid.start(song);
         sid
     }
@@ -238,6 +272,7 @@ impl Sid {
         }
         let (tune, clock) = (self.tune.clone(), self.clock());
         (self.song, self.ready, self.due, self.quiet, self.heard, self.phase) = (song, false, false, 0, false, 0);
+        self.drone = Drone::default();
         let ntsc = self.board.ntsc;
         let ram = &mut self.board.ram;
         ram.fill(0);
@@ -362,7 +397,7 @@ impl Sid {
     }
 
     fn is_silent(&self) -> bool {
-        self.quiet as u64 >= if self.heard { SILENCE.0 } else { SILENCE.1 } * self.rate as u64
+        self.quiet as u64 >= if self.heard { SILENCE.0 } else { SILENCE.1 } * self.rate as u64 || self.drone.seconds >= DRONE
     }
 
     /// As [`Tune::play`], but the end is looked for only at the start of `out`.
@@ -400,6 +435,7 @@ impl Sid {
             let sounds = s > QUIET;
             self.heard |= sounds;
             self.quiet = if sounds { 0 } else { self.quiet.saturating_add(1) };
+            self.drone.hear(s, self.rate);
         }
         let scopes = self.board.chips.iter_mut().flat_map(|c| &mut c.sid.scope.voices);
         match waves {
@@ -468,11 +504,12 @@ impl Sid {
         let rate = self.rate;
         let is = state::load(from, MachineKind::C64, |s| self.fields(s)).is_ok() && self.song < self.tune.songs as usize && self.rate > 0;
         self.set_rate(rate);
+        self.drone = Drone::default();
         is
     }
 
     fn fields(&mut self, s: &mut Snap) {
-        let Self { tune: _, cpu, board, song, ready, due, phase, rate, quiet, heard, model, muted, width, limit } = self;
+        let Self { tune: _, cpu, board, song, ready, due, phase, rate, quiet, heard, drone: _, model, muted, width, limit } = self;
         let Board { ram, chips, cias, video, now, line, cycle, ntsc: _, home } = board;
         cpu.field(s);
         s.bytes(ram.as_mut_slice());
