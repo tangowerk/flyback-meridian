@@ -50,7 +50,7 @@ pub struct Kind {
     pub levels: [u16; 3],
 }
 
-/// 3.5 inches, 80 tracks. Its motor is hardly there in the recording: raised by 9 dB against the steps, the disks lowered by 9.
+/// 3.5 inches, 80 tracks. Its motor is hardly there in the recording: raised by 16 dB against the steps, the disks lowered by 11.
 pub static AMIGA: Kind = Kind {
     steps: &AMIGA_STEPS,
     places: 0,
