@@ -79,6 +79,13 @@ impl Device for Medium {
         either!(self, m => m.begin(block, at))
     }
 
+    fn is_free(&self) -> bool {
+        match self {
+            Medium::Card(m) => m.is_free(),
+            Medium::Stick(m) => m.is_free(),
+        }
+    }
+
     fn stored(&self) -> Result<bool, Trouble> {
         either!(self, m => m.stored())
     }

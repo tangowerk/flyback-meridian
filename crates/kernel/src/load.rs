@@ -4,7 +4,7 @@
 //! the UART has the device in hand anyway, so there is no further check.
 
 use crate::restart::FROM_RAM;
-use crate::{audio, cores, eth, mmu, pcie, println, restart, time, uart, v3d};
+use crate::{audio, cores, eth, mmu, pcie, println, restart, sd, time, uart, v3d};
 use core::arch::{asm, global_asm};
 use core::ptr::addr_of;
 
@@ -133,6 +133,7 @@ pub fn start(address: usize, len: usize, tree: usize) -> ! {
     uart::flush();
     uart::drain();
     eth::stop();
+    sd::stop();
     pcie::stop();
     audio::stop();
     v3d::stop();

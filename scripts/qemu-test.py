@@ -398,18 +398,18 @@ def card_file(name):
     return subprocess.run(["mtype", "-i", CARD_FILES, f"::{name}"], check=True, stdout=subprocess.PIPE).stdout
 
 
-def check_card(card=CARD, cut=False):
-    """`cut`: the power went while something was written. Then clusters may be left that nobody has."""
+def check_card(card=CARD, cut=False, behind=False):
+    """`cut`: the power went while something was written. Then clusters may be left that nobody has. `behind`: and the second table may be older."""
     with tempfile.NamedTemporaryFile() as f:
         f.write(card.read_bytes()[1 << 20:])
         f.flush()
-        check_files(f.name, cut)
+        check_files(f.name, cut, behind)
 
 
-def check_files(path, cut=False):
+def check_files(path, cut=False, behind=False):
     r = subprocess.run(["fsck.fat", "-n", path], stdout=subprocess.PIPE, text=True)
     # embedded-sdmmc 0.10 counts one freed cluster too few when it empties a file: only a hint, nothing is lost.
-    hint = ("Free cluster summary wrong", "  Auto-correcting.", "Leaving filesystem unchanged.")
+    hint = ("Free cluster summary wrong", "  Auto-correcting.", "Leaving filesystem unchanged.") + (("FATs differ but appear to be intact.", "  Using first FAT.") if behind else ())
     rest = [line for line in r.stdout.splitlines()[1:-1] if line and not line.startswith(hint) and not (cut and re.fullmatch(r"Reclaimed \d+ unused clusters? \(\d+ bytes\)\.", line))]
     assert not rest, r.stdout
 
@@ -1103,6 +1103,7 @@ def test_grow():
 
 
 WORLD_CARD = ROOT / "target/test-world-card.img"
+FAULTS_CARD = ROOT / "target/test-faults-card.img"
 
 
 def asker(wait, port):
@@ -1120,6 +1121,19 @@ def asker(wait, port):
         assert answered(line, want, 60), f"{line}: not {want}"
 
     return answered, ask
+
+
+def poured(kb, mb):
+    """The sum of what `pour` writes, as `drink` tells it (measure.rs)."""
+    most, total = (1 << 64) - 1, 0
+    piece = bytes((i * 2_654_435_761 & 0xFFFFFFFF) >> 24 for i in range(kb << 10))
+    words = struct.unpack(f"<{len(piece) // 8}Q", piece)
+    for block in range(mb << 11):
+        at = block % (kb * 2) * 64
+        for word in (block, *words[at + 1:at + 64]):
+            total = (total ^ word) * 0x9E3779B97F4A7C15 & most
+            total = (total << 29 | total >> 35) & most
+    return f"{total:016x}"
 
 
 def quiet(answered):
@@ -1231,6 +1245,34 @@ def test_world():
         rest = log.replace("not written yet: Card(Interrupted)", "")
         assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in rest and "not noted" not in log
         check_card(WORLD_CARD)
+
+
+def faults(qmp_path, wait, port):
+    """Faults of the card's line, while it writes and while it reads: the first one makes it slower, and all of it is as it should be."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
+    ask("folder|/home", 'Ok("done")')
+    ask("pour|/home/a.bin|64|2", 'Ok("2048 KB')
+    ask("drink|/home/a.bin|64|2", 'Ok("2048 KB')
+    for steps in (3, 40, 90):
+        ask(f"stumble|{steps}", 'Ok("done")')
+        ask("pour|/home/b.bin|64|2", 'Ok("2048 KB')
+        ask(f"stumble|{steps + 1}", 'Ok("done")')
+        ask("drink|/home/b.bin|64|2", 'Ok("2048 KB')
+    assert "at 50 MHz, from now on 25 MHz" in wait.log(), "the card was never fast, or no fault was seen"
+    sums = re.findall(r"WORLD drink\|/home/.* sum (\w+)", wait.log())
+    assert sums == [poured(64, 2)] * 4, f"not what was written: {sums}, not {poured(64, 2)}"
+    ask("remove|/home/a.bin", 'Ok("done")')
+    ask("remove|/home/b.bin", 'Ok("done")')
+    quiet(answered)
+
+
+def test_faults():
+    fill_states(FAULTS_CARD)
+    log = run("faults", "keys", "ready", faults, ("-drive", f"if=sd,format=raw,file={FAULTS_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log
+    # What a fault interrupts is written anew: the rest is as after a power cut.
+    check_card(FAULTS_CARD, cut=True, behind=True)
 
 
 def command(qmp_path, name, **arguments):
@@ -3534,7 +3576,7 @@ test_key("test")
 os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
 KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe", "sticks": "test-keys,qemu-card,probe,usb-sim"}
 # What single tests need, if it isn't all: building takes longer than most of them.
-NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "play", "states", "menu", "broken_card", "modes")}
+NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "menu", "broken_card", "modes")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote")}
 NEEDS |= {name: {"systems"} for name in ("harddisk", "open", "crashes", "hostile", "systems", "viewer", "ringlet", "player", "apps", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
@@ -3600,7 +3642,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_sticks, test_net, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_viewer, test_ringlet, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_faults, test_sticks, test_net, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_viewer, test_ringlet, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):

@@ -840,6 +840,7 @@ pub struct Test {
     line: Option<String>,
     longest: u64,
     turns: u32,
+    bench: crate::measure::Bench,
 }
 
 #[cfg(feature = "test-keys")]
@@ -850,6 +851,7 @@ impl Test {
         if let Some(line) = new {
             // A packet may come twice.
             (self.line, self.longest, self.turns) = (Some(line), 0, 0);
+            self.bench = Default::default();
         }
         let Some(line) = &self.line else { return };
         let begin = time::micros();
@@ -892,6 +894,12 @@ impl Test {
                 let [all, net, game, shell] = PARTS.each_ref().map(|n| n.swap(0, core::sync::atomic::Ordering::Relaxed));
                 Poll::Ready(Ok(format!("{all} us, net {net}, game {game}, shell {shell}, sound away {}, gaps {}", w.audio.away(), w.audio.gaps())))
             }
+            // `card|` what it is; `card|START|BLOCKS|COMMANDS`, behind it `far` or `self`, see `Card::measure`.
+            "card" => Poll::Ready(crate::sd::Card::started().and_then(|card| if path.is_empty() { Ok(card.about()) } else {
+                let (each, count) = (from as usize, b.parse().unwrap_or(1));
+                let (us, sum) = card.measure(path.parse().unwrap_or(0), each, count, parts.next().unwrap_or(""))?;
+                Ok(format!("{us} us, {} KB/s, {} us each, sum {sum:016x}", each as u64 * count as u64 * 512_000 / us.max(1), us / count.max(1) as u64))
+            }).map_err(|e| Fault::Other(format!("{e}")))),
             "room" => w.room(path).map_ok(|r| format!("{r:?}")),
             "start" => w.start(path).map(small),
             "guest" => Poll::Ready(Ok(format!("{:?} {:?}", w.guest(), w.guest_picture().map(|p| (p.width, p.height))))),
@@ -920,6 +928,12 @@ impl Test {
                 w.door().hosts_changed = true;
                 Poll::Ready(Ok(format!("{} left", w.door().hosts.len())))
             }
+            // The card's line has a fault, so many steps from now.
+            "stumble" => {
+                crate::sd::STUMBLE.store(path.parse().unwrap_or(1), core::sync::atomic::Ordering::Relaxed);
+                Poll::Ready(Ok("done".to_string()))
+            }
+            "raw" | "drink" | "pour" | "hop" | "dab" => self.bench.poll(verb, path, from, b.parse().unwrap_or(1), w.shelf),
             _ => net(w.net(), verb, path, a, b),
         };
         (self.longest, self.turns) = (self.longest.max(time::micros() - begin), self.turns + 1);
