@@ -14,7 +14,7 @@ use crate::{
 use alloc::{format, string::String, vec, vec::Vec};
 use luneo_beam_home::{Choice, Disks, Entry, Fault, Ink, Kind, Line, Open, Setting, Zone};
 
-/// Name, how it is typed, what it does (short: the list has to fit into 40 columns).
+/// Name, how it is typed, what it does in a few words.
 pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("ls", "ls [-l] [-a] [folder ...]", "what is in a folder"),
     ("cd", "cd [folder]", "go to a folder"),
@@ -63,11 +63,11 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("date", "date [+%Y-%m-%d]", "what time it is"),
     ("zone", "zone [cet|uk|utc|+5:30]", "the time zone of the clock; cet and uk have summer time"),
     ("seq", "seq [first [step]] last", "numbers, one a line"),
-    ("printf", "printf text ...", "text in columns: %s %5d %x"),
+    ("printf", "printf \"%s %5d %x\\n\" text number ...", "text in columns"),
     ("basename", "basename path [ending]", "the last name of a path"),
     ("dirname", "dirname path", "a path without the last name"),
     ("clear", "clear", "empty the screen"),
-    ("help", "help [command]", "this list"),
+    ("help", "help [command|all]", "what there is, and how it is used"),
 ];
 
 /// What isn't a command: names, and what `help` says about them.
@@ -77,7 +77,7 @@ pub const GRAMMAR: &[(&str, &[&str])] = &[
     ("telnet", &["telnet bbs.example 6400: a terminal for BBS systems, 80x25 with the letters of a PC; -t petscii: a C64 with 40 columns.", "F9, Back on a remote: files (ZMODEM, YMODEM, XMODEM, Punter) and hang up. Enter ~ . hangs up at once.", "A file that is sent with ZMODEM comes by itself, into the folder one was in."]),
     ("ssh", &["ssh user@name: a terminal there; with a command only what it says, also through pipes. F9 and Enter ~ . as in telnet.", "ssh key shows the key of this device, for authorized_keys there. ssh hosts [forget name]: computers that are known.", "ssh pair lets a PC in here, ssh forget 1 never again, ssh off nobody."]),
     ("script", &["A script is a text whose name ends in .sh, with commands as they are typed here.", "Its name starts it, here or from /programs. $1 $2 are the words behind it.", "help if, for, while, case, fn, values; also: test read sleep set local export"]),
-    ("apps", &["run song.xm: the music player, with all songs of the folder. XM and MOD, best in /music", "run photo.jpg: the same with pictures, best in /pictures", "ls /apps: those that need no file, run starts them", "Without typing: Apps in the menu"]),
+    ("apps", &["run song.xm: the music player, with all songs of the folder. XM, MOD and SID, best in /music", "run photo.jpg: the same with pictures, best in /pictures", "ls /apps: those that need no file, run starts them", "Without typing: Apps in the menu"]),
     ("if then elif else fi", &["if [ -e notes.txt ]; then cat notes.txt; else echo none; fi", "a && b: b only if a went well; a || b: only if not"]),
     ("for do done in", &["for f in *.d64; do echo \"$f\"; done", "for n in $(seq 10); do echo $n; done"]),
     ("while until", &["while [ $n -lt 10 ]; do n=$((n + 1)); done", "ls | while read name; do echo \"$name\"; done"]),
@@ -86,6 +86,50 @@ pub const GRAMMAR: &[(&str, &[&str])] = &[
     ("<<", &["cat <<END > notes.txt: the lines that follow, up to END. $x counts in them, not with <<'END'."]),
     ("values", &["x=5  $x  ${x:-3}  ${#x}  ${x%.d64}  ${x##*/}", "$((x * 2 + 1))  $(ls | wc -l)  $1 $# $@ $?", "\"$x\" stays one word"]),
 ];
+
+/// The commands by what they are for, and what `help` explains besides.
+pub const GROUPS: &[(&str, &[&str])] = &[
+    ("files", &["ls", "cd", "pwd", "cat", "edit", "vi", "cp", "mv", "rm", "mkdir", "find", "du", "df"]),
+    ("games", &["run", "freeze", "go", "stop", "open", "reset", "disk", "option", "apps"]),
+    ("network", &["ssh", "telnet", "dial", "receive", "ping", "traceroute", "nslookup", "dig", "nc"]),
+    ("device", &["set", "date", "zone", "history", "clear", "help"]),
+    ("texts", &["echo", "grep", "head", "tail", "from", "sort", "uniq", "cut", "tr", "wc", "tee", "hex", "printf", "seq", "basename", "dirname"]),
+    ("scripts", &["script", "values", "if", "for", "while", "case", "fn"]),
+];
+
+/// What others call it, and what it is called here.
+const FOREIGN: &[(&str, &str)] = &[
+    ("dir catalog", "ls"),
+    ("less more type view", "cat"),
+    ("copy", "cp"),
+    ("move ren rename", "mv"),
+    ("del erase delete", "rm"),
+    ("md", "mkdir"),
+    ("nano emacs pico touch", "edit"),
+    ("vim", "vi"),
+    ("play load start launch", "run"),
+    ("pause", "freeze"),
+    ("fg", "go"),
+    ("kill", "stop"),
+    ("ps top jobs", "open"),
+    ("tracert", "traceroute"),
+    ("host", "nslookup"),
+    ("netcat", "nc"),
+    ("settings config", "set"),
+    ("time", "date"),
+    ("timezone", "zone"),
+    ("cls", "clear"),
+    ("man info", "help"),
+];
+
+/// Why there is no such command, and what may have been meant.
+fn unknown(name: &str) -> String {
+    if ["reboot", "restart", "shutdown", "poweroff", "halt"].iter().any(|n| path::same(n, name)) {
+        return format!("{name}: no such command. Ctrl+Alt+Del restarts the device");
+    }
+    let known = FOREIGN.iter().find(|f| f.0.split(' ').any(|n| path::same(n, name))).and_then(|f| COMMANDS.iter().find(|c| c.0 == f.1));
+    known.map_or_else(|| format!("{name}: no such command. help shows them all"), |(here, _, what)| format!("{name}: no such command. Here it is {here}: {what}"))
+}
 
 /// Where games and files for apps are looked for that are not in the folder one is in.
 const GAMES: [&str; 3] = ["/games", "/music", "/pictures"];
@@ -104,7 +148,9 @@ impl Args {
     fn options(&mut self, known: &str) -> Res<String> {
         let is_option = |w: &Word| !w.quoted && w.text.len() > 1 && w.text.starts_with('-') && text::number(&w.text[1..]).is_none();
         let options: String = self.words.extract_if(.., |w| is_option(w)).map(|w| w.text[1..].into()).collect::<Vec<String>>().concat();
+        // One of the long ones: they came together, each without its first `-`.
         match options.chars().find(|c| !known.contains(*c)) {
+            Some('-') => Err(format!("{}: there are only options with one letter. {}", self.command, self.usage())),
             Some(c) => Err(format!("{}: there is no -{c}. {}", self.command, self.usage())),
             None => Ok(options),
         }
@@ -116,6 +162,11 @@ impl Args {
 
     fn usage(&self) -> String {
         usage(self.command)
+    }
+
+    /// All words as one name, also without quotes, for whoever takes only one.
+    fn name(&self) -> Option<String> {
+        (!self.words.is_empty()).then(|| self.texts().join(" "))
     }
 
     fn at_most(&self, n: usize) -> Res<()> {
@@ -178,7 +229,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             // A path alone does what choosing the thing would do.
             let found = ctx.look(&ctx.whole(&first.text)).await.ok().flatten().filter(|_| words.is_empty() && input.is_none());
             let command = match found.as_ref().map(|f| f.entry.kind) {
-                None => return Err(format!("{}: no such command. help shows them all", first.text)),
+                None => return Err(unknown(&first.text)),
                 Some(Kind::Folder) => "ls",
                 Some(Kind::Game | Kind::State) => "run",
                 Some(Kind::File | Kind::Value) => "cat",
@@ -187,6 +238,9 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             command
         }
     };
+    if !matches!(command, "echo" | "printf") && let [w] = &words[..] && !w.quoted && w.text == "--help" {
+        return help(ctx, Some(command)).await;
+    }
     if crate::net::COMMANDS.contains(&command) {
         return Ok(crate::net::start(ctx, command, words.into_iter().map(|w| w.text).collect(), input, last));
     }
@@ -277,7 +331,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         }
         "find" => find(ctx, args).await,
         "du" => {
-            let options = args.options("sk")?;
+            let options = args.options("skh")?;
             let starts = starts(ctx, &args.words).await?;
             Ok(Fixed::of(filters::du(ctx, starts, !options.contains('s'), options.contains('k')).await?))
         }
@@ -320,6 +374,8 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             Ok(none())
         }
         "df" => {
+            // It is always like that.
+            args.options("h")?;
             args.at_most(1)?;
             let path = ctx.whole(args.words.first().map_or("", |w| &w.text));
             let p = path.clone();
@@ -394,19 +450,17 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             })))
         }
         "go" => {
-            args.at_most(1)?;
-            go(ctx, args.words.first().map(|w| w.text.clone())).await
+            go(ctx, args.name()).await
         }
         "stop" => {
-            args.at_most(1)?;
-            let title = match args.words.first() {
+            let title = match args.name() {
                 None => {
                     let title = ctx.now(|w| w.guest()).await.ok_or("stop: nothing is running")?.title;
                     ctx.now(|w| w.end()).await.map_err(|f| format!("{title}: {f}"))?;
                     title
                 }
-                Some(w) => {
-                    let Open { id, title, .. } = opened(ctx, "stop", &w.text).await?;
+                Some(name) => {
+                    let Open { id, title, .. } = opened(ctx, "stop", &name).await?;
                     ctx.now(move |w| w.close(id)).await.map_err(|f| format!("{title}: {f}"))?;
                     title
                 }
@@ -449,7 +503,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         }
         "date" => {
             args.at_most(1)?;
-            let pattern = args.texts().first().map(|p| p.strip_prefix('+').map(String::from).ok_or_else(|| args.usage())).transpose()?;
+            let pattern = args.texts().first().map(|p| p.strip_prefix('+').map(String::from).ok_or_else(|| format!("date: {}", args.usage()))).transpose()?;
             match ctx.now(|w| (w.now(), w.zone())).await {
                 (0, _) => Err("date: the clock isn't set. The router tells the time, if it knows it".into()),
                 (now, zone) => Ok(say(tools::date(pattern.as_deref().unwrap_or("%F %H:%M %Z"), now, zone)?)),
@@ -460,7 +514,10 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             ctx.out(Out::Clear);
             Ok(none())
         }
-        _ => help(args),
+        _ => {
+            args.at_most(1)?;
+            help(ctx, args.texts().first().copied()).await
+        }
     }
 }
 
@@ -486,11 +543,19 @@ async fn zone(ctx: &Ctx, args: &Args) -> Res<Input> {
 /// The files of the words, with patterns in the last part of a path filled in.
 async fn files(ctx: &Ctx, words: &[Word]) -> Res<Vec<Found>> {
     let mut all = Vec::new();
-    for w in words {
+    for (i, w) in words.iter().enumerate() {
         let whole = ctx.whole(&w.text);
         let (folder, pattern) = (path::parent(&whole), path::name(&whole));
         if w.quoted || !path::is_pattern(pattern) {
-            all.push(ctx.find(&whole).await?);
+            match ctx.find(&whole).await {
+                Ok(found) => all.push(found),
+                Err(why) => {
+                    // Perhaps they are one name.
+                    let name = words[i..].iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
+                    let is_one = i + 1 < words.len() && ctx.look(&ctx.whole(&name)).await.is_ok_and(|f| f.is_some());
+                    return Err(if is_one { format!("{why}. With spaces it needs quotes: \"{name}\"") } else { why });
+                }
+            }
             continue;
         }
         let before = all.len();
@@ -533,7 +598,9 @@ async fn piped(command: &str, input: Option<Input>) -> Res<Vec<Found>> {
 }
 
 async fn ls(ctx: &Ctx, mut args: Args) -> Res<Input> {
-    let options = args.options("l1a")?;
+    // One a line is what a pipe gets anyway, and sizes are always for people.
+    args.words.retain(|w| w.quoted || w.text != "-1");
+    let options = args.options("lah")?;
     let (long, hidden) = (options.contains('l'), options.contains('a'));
     if args.words.is_empty() {
         args.words.push(Word { text: ".".into(), quoted: false });
@@ -619,8 +686,7 @@ async fn find(ctx: &Ctx, mut args: Args) -> Res<Input> {
 
 async fn cd(ctx: &Ctx, mut args: Args) -> Res<Input> {
     args.options("")?;
-    args.at_most(1)?;
-    let target = ctx.whole(args.words.first().map_or("~", |w| &w.text));
+    let target = ctx.whole(args.name().as_deref().unwrap_or("~"));
     // Every part, so that the prompt has the names as they are written on the card.
     let mut real = String::from("/");
     for part in target.split('/').filter(|p| !p.is_empty()) {
@@ -897,20 +963,19 @@ async fn beginning(ctx: &Ctx, mut folders: Vec<String>, start: &str, deep: bool)
 
 async fn start(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
     args.options("")?;
-    args.at_most(1)?;
     let is_game = |k: Kind| matches!(k, Kind::Game | Kind::State);
-    let found = match args.words.first() {
+    let found = match args.name() {
         None => piped("run", input).await?.into_iter().find(|f| is_game(f.entry.kind)).ok_or_else(|| format!("run: what? {}", args.usage()))?,
-        Some(w) => {
-            let whole = ctx.whole(&w.text);
+        Some(name) => {
+            let whole = ctx.whole(&name);
             match ctx.look(&whole).await? {
                 // The folder of a machine may have the name of its app.
-                Some(f) if is_game(f.entry.kind) || w.text.contains('/') => f,
+                Some(f) if is_game(f.entry.kind) || name.contains('/') => f,
                 other => {
                     // The start of a name is enough if only one has it: here, or else an app or anywhere below the games, songs and pictures.
                     let start = path::name(&whole);
                     let mut games = beginning(ctx, vec![path::parent(&whole).into()], start, false).await?;
-                    if games.is_empty() && !w.text.contains('/') {
+                    if games.is_empty() && !name.contains('/') {
                         games = beginning(ctx, vec![APPS.into()], start, false).await.unwrap_or_default();
                         if !games.iter().any(|g| path::same(&g.entry.name, start)) {
                             games.extend(beginning(ctx, GAMES.map(String::from).into(), start, true).await?);
@@ -919,9 +984,10 @@ async fn start(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
                         }
                     }
                     match games.len() {
+                        0 if other.is_none() && !name.contains('/') => return Err(format!("run: no game, app, song or picture begins with {name}")),
                         0 => other.ok_or_else(|| says(&whole, &Fault::NotFound))?,
                         1 => games.remove(0),
-                        n => return Err(format!("{}: {n} names start like this", w.text)),
+                        n => return Err(format!("{name}: {n} names start like this")),
                     }
                 }
             }
@@ -1038,31 +1104,65 @@ pub async fn assign(ctx: &Ctx, name: &str, value: &str) -> Res<()> {
     ctx.write(&found.path, 0, value.into()).await
 }
 
-fn help(args: Args) -> Res<Input> {
-    args.at_most(1)?;
+/// `name`: a command, a group of them, a setting or something about the language.
+async fn help(ctx: &Ctx, name: Option<&str>) -> Res<Input> {
     let row = |line: Line| Thing::Row(line, None);
-    if let Some(w) = args.words.first() {
-        if let Some((_, lines)) = GRAMMAR.iter().find(|g| g.0.split(' ').any(|n| path::same(n, &w.text))) {
-            return Ok(Fixed::of(lines.iter().map(|l| row(text::line(Ink::Normal, *l)))));
-        }
-        let known = COMMANDS.iter().chain(QUICK).find(|c| path::same(c.0, &w.text));
-        let (_, usage, what) = known.ok_or_else(|| format!("{}: no such command. help shows them all", w.text))?;
-        return Ok(Fixed::of([row(text::line(Ink::Bright, *usage)), row(text::line(Ink::Normal, *what))]));
+    let list = |all: Vec<&(&'static str, &'static str, &'static str)>| {
+        let width = all.iter().map(|c| c.0.len()).max().unwrap_or(0) + 1;
+        Fixed::of(all.into_iter().map(|(name, _, what)| row(vec![text::span(Ink::Bright, format!("{name:width$}")), text::span(Ink::Normal, *what)])).collect::<Vec<_>>())
+    };
+    let Some(name) = name else { return Ok(Fixed::of(overview(ctx.columns).into_iter().map(row))) };
+    if path::same(name, "all") {
+        return Ok(list(COMMANDS.iter().collect()));
     }
-    let commands = COMMANDS.iter().map(|(name, _, what)| row(vec![text::span(Ink::Bright, format!("{name:9}")), text::span(Ink::Normal, *what)]));
+    let known = COMMANDS.iter().chain(QUICK).find(|c| path::same(c.0, name));
+    let grammar = GRAMMAR.iter().find(|g| g.0.split(' ').any(|n| path::same(n, name)));
+    if known.is_some() || grammar.is_some() {
+        let usage = known.map(|(_, usage, what)| [text::line(Ink::Bright, *usage), text::line(Ink::Normal, *what)]);
+        let more = grammar.map_or(&[][..], |g| g.1).iter().map(|l| text::line(Ink::Normal, *l));
+        return Ok(Fixed::of(usage.into_iter().flatten().chain(more).map(row)));
+    }
+    if let Some((_, names)) = GROUPS.iter().find(|g| path::same(g.0, name)) {
+        let commands = names.iter().filter_map(|n| COMMANDS.iter().find(|c| c.0 == *n)).collect::<Vec<_>>();
+        // The language has only pages.
+        return Ok(if commands.is_empty() { say(format!("help and one of these: {}", names.join(", "))) } else { list(commands) });
+    }
+    let typed = String::from(name);
+    let setting = ctx.now(move |w| setting_name(w.settings(), &typed).and_then(|n| Some((n, w.setting(n)?)))).await;
+    let Some((name, Setting { min, max, .. })) = setting else { return Err(unknown(name)) };
+    Ok(say_all([format!("{name} [{min} to {max}]"), format!("a setting. {name} alone shows a slider; {name} {max} and {name} = {max} are the same")]))
+}
+
+/// All names on one page, and what else is good to know.
+fn overview(columns: usize) -> Vec<Line> {
+    const WIDTH: usize = 9;
+    let mut all = Vec::new();
+    for (group, names) in GROUPS {
+        let mut line = vec![text::span(Ink::Dim, format!("{group:WIDTH$}"))];
+        let mut at = WIDTH;
+        for name in *names {
+            if at + name.len() > columns && at > WIDTH {
+                all.push(core::mem::replace(&mut line, vec![text::span(Ink::Dim, " ".repeat(WIDTH))]));
+                at = WIDTH;
+            }
+            line.push(text::span(Ink::Bright, format!("{name} ")));
+            at += name.len() + 1;
+        }
+        all.push(line);
+    }
+    all.push(vec![]);
     let more = [
+        ("help ls", "tells more about ls; help files: a line for each; help all"),
         ("a | b", "b works on what a says"),
         ("a > file", "into a file, >> behind it"),
         ("a = 40", "changes a setting; /c64/video/border = 2 a value"),
         ("x=5", "remembers it, $x is its value"),
-        ("script", "help script: if, for, functions"),
-        ("apps", "help apps: music, pictures"),
         ("Tab", "finishes a word; on an empty line it goes up to the answers"),
         ("Up", "lines from before; Shift+Up: answers"),
         ("Ctrl+C", "stops a command"),
     ];
-    let more = more.iter().map(|(key, what)| row(vec![text::span(Ink::Bright, format!("{key:9}")), text::span(Ink::Dim, *what)]));
-    Ok(Fixed::of(commands.chain([row(vec![])]).chain(more)))
+    all.extend(more.iter().map(|(key, what)| vec![text::span(Ink::Bright, format!("{key:WIDTH$}")), text::span(Ink::Normal, *what)]));
+    all
 }
 
 /// The line that does what choosing a thing means.
@@ -1079,4 +1179,21 @@ pub fn line_for(folder: &str, target: &Target) -> Option<String> {
         },
     };
     Some(format!("{command} {}", parse::quote(&path::typed(folder, path), false)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every command is in one group, and nothing else but what `help` explains.
+    #[test]
+    fn groups() {
+        let named = |n: &str| GROUPS.iter().flat_map(|g| g.1).filter(|m| **m == n).count();
+        for (name, ..) in COMMANDS {
+            assert_eq!(named(name), 1, "{name}");
+        }
+        for name in GROUPS.iter().flat_map(|g| g.1) {
+            assert!(COMMANDS.iter().any(|c| c.0 == *name) || GRAMMAR.iter().any(|g| g.0.split(' ').any(|n| n == *name)), "{name}");
+        }
+    }
 }
