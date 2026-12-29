@@ -18,8 +18,8 @@ const REST_US: u64 = 1_000_000;
 /// One that is written waits longer: storing it takes time, and the next piece may only be slow.
 const WRITTEN_US: u64 = 5_000_000;
 /// Names of a folder in one answer, in bytes, and altogether.
-const NAMES: usize = 64 << 10;
-const MOST_NAMES: usize = 200_000;
+const NAMES: usize = 32 << 10;
+const MOST_NAMES: usize = 70_000;
 /// So many names are put in order in one turn.
 const SORTS: usize = 1000;
 /// Somebody else has it open for a moment: a server that looks at new files, or a program for backups.

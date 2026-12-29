@@ -211,7 +211,7 @@ def refusals(nas, tmp):
         assert words in (said := c.fails("ready")), said
         # It isn't tried again and again.
         c.fails("ls", "/")
-        assert c.ms < 50 and "Refused" in c.says("state")
+        assert c.ms < 50 and ("Failed" if share == "NOTHING" else "Refused") in c.says("state")
         c.close()
     c = Client(nas.port, "LOCKED", user, PASSWORD)
     (nas.folder / "locked/x").write_text("text")

@@ -176,7 +176,8 @@ async fn join(core: &Core, n: &Negotiated, guid: &msg::Id, mut about: About) -> 
     let a = core.say_one(msg::tree(&format!("\\\\{}\\{}", goal.server, goal.share))).await?;
     match a.status {
         0 => {}
-        0xC000_00CC => return Err(refused(format!("the server has no share {}", goal.share))),
+        // Perhaps not yet: its disk may still have to start.
+        0xC000_00CC => return Err(format!("the server has no share {}", goal.share).as_str().into()),
         0xC000_0022 if goal.who.is_none() => return Err(refused(format!("{} isn't for guests: it wants a user and a password (-u USER)", goal.share))),
         0xC000_0022 => return Err(refused(format!("this user may not use {}, or the server wants something that isn't known here", goal.share))),
         s => return Err(status(s).to_string().as_str().into()),
