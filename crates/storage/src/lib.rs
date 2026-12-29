@@ -16,6 +16,7 @@ mod drive;
 mod extents;
 mod fat;
 pub mod format;
+pub mod home;
 mod line;
 mod look;
 mod names;

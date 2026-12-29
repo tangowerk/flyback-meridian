@@ -13,6 +13,7 @@ use luneo_beam_menu::{FILE_LEN, PART, Settings};
 use luneo_beam_proto as proto;
 use luneo_beam_saves::{BLOCK, Check, HEAD, Room, Run, head};
 use embedded_sdmmc::{Block, BlockDevice, BlockIdx, Mode, TimeSource, Timestamp, VolumeIdx, VolumeManager};
+use luneo_beam_storage::home::{self, Home, Mark, Moved};
 use luneo_beam_update::{MAX_CONFIG, Update, config};
 
 const CONFIG: &str = "CONFIG.TXT";
@@ -262,6 +263,9 @@ pub fn build() -> Result<u64, Error> {
     with_card(|root| Ok(config::build(Config::read(root, CONFIG)?.text())))
 }
 
+#[path = "card/home.rs"]
+mod at_home;
+
 /// Reading for games goes on for this long in a turn of the main loop, and then for the block that has begun (0.3 ms): the
 /// sound has 4 ms.
 const PIECE_US: u64 = 1000;
@@ -302,6 +306,8 @@ pub enum User {
     States,
     /// Looks for games on sticks.
     Lists,
+    /// Looks for Beam's home, and writes states there.
+    Home,
     /// The questions of a test. Not the shell's: they would drop what that is just writing.
     #[cfg(feature = "test-keys")]
     Test,
@@ -360,6 +366,37 @@ pub struct Shelf {
     counts: bool,
     /// The last one for a part of a file, and the last of them that failed.
     tickets: (u32, u32),
+    /// Where games, states and the like are.
+    home: Home,
+    /// Numbers of hard disks that were copied there.
+    moved: Moved,
+    /// Mounts whose mark was read, and what is read of the next one.
+    looked: Vec<u32>,
+    look: Option<Look>,
+    /// Files there that are as long as they are to be, by the mount; and the one that is made so long, with where it ends.
+    long: Vec<(u32, String, usize)>,
+    making: Option<(String, Step, u64)>,
+    /// Folders of states that are made there: how many of a path are there.
+    folders: u8,
+}
+
+/// A stick that may be the home.
+struct Look {
+    mount: u32,
+    name: String,
+    mark: Option<Mark>,
+    /// Of `Moved::FILE`.
+    data: Vec<u8>,
+}
+
+/// How far something is that is written to a home on a stick. A state is written beside the old one, which makes way when all of it is stored.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Write,
+    Folders,
+    Store,
+    Replace,
+    Last,
 }
 
 /// The games on sticks, for the list, and what else is there for apps.
@@ -412,6 +449,8 @@ struct Save {
     part: Option<Part>,
     /// Blocks its file is to have, so that a longer one finds its place, too.
     room: usize,
+    /// Only on a stick.
+    step: Step,
 }
 
 /// States that are read, a piece in every turn: a guest may have large ones.
@@ -458,7 +497,7 @@ impl Reading {
     fn read_on(&mut self, path: &str, shelf: &mut Shelf) -> Poll<Option<bool>> {
         let mut piece = [0; 16 << 10];
         let n = piece.len().min(self.len - self.data.len());
-        let got = match ready!(shelf.tree(User::States, |t| t.read(path, self.data.len() as u64, &mut piece[..n]))) {
+        let got = match ready!(shelf.at(User::States, path, |t, path| t.read(path, self.data.len() as u64, &mut piece[..n]))) {
             Ok(got) => got,
             Err(Fault::NotFound | Fault::NotAFolder | Fault::IsAFolder) => 0,
             Err(why) => {
@@ -510,6 +549,7 @@ impl Shelf {
             library: unsafe { LIBRARY.get() },
             files: None, wanted: Cell::new(false), began: 0, longest: 0, saves: VecDeque::new(), rooms: Vec::new(),
             tree: None, tree_of: 0, spent: 0, most: 0, careful: false, user: (User::Shell, 0), faults: 0, changed: None, old: false, states: 0, reserves: false, counts: false, tickets: (0, 0),
+            home: Home::Unknown, moved: Moved::default(), looked: Vec::new(), look: None, long: Vec::new(), making: None, folders: 0,
         }
     }
 
@@ -527,14 +567,14 @@ impl Shelf {
         // Only the newest counts, unless the older one has begun.
         self.saves.retain(|s| s.name != name || s.at > 0 || s.stream.is_some() || s.part.is_some());
         let room = room.max(data.len() / BLOCK);
-        self.saves.push_back(Save { folder, name, data, at: 0, stream: None, tries: 0, began: time::micros(), asked, part: None, room });
+        self.saves.push_back(Save { folder, name, data, at: 0, stream: None, tries: 0, began: time::micros(), asked, part: None, room, step: Step::Write });
     }
 
     /// Writes whole blocks into a file beside the states, from block `first` on. What it returns is for `is_written`.
     pub fn write_part(&mut self, folder: &'static str, name: &str, blocks: usize, first: usize, data: Vec<u8>) -> u32 {
         self.tickets.0 = self.tickets.0.wrapping_add(1).max(1);
         let part = Some(Part { first, ticket: self.tickets.0 });
-        self.saves.push_back(Save { folder, name: name.into(), data: Arc::new(data), at: 0, stream: None, tries: 0, began: time::micros(), asked: None, part, room: blocks });
+        self.saves.push_back(Save { folder, name: name.into(), data: Arc::new(data), at: 0, stream: None, tries: 0, began: time::micros(), asked: None, part, room: blocks, step: Step::Write });
         self.tickets.0
     }
 
@@ -547,6 +587,14 @@ impl Shelf {
         let known = ready!(self.room(folder, name, blocks))?;
         if known < first {
             return Poll::Ready(Err(Fault::NoCard));
+        }
+        if self.home.is_disk() {
+            // In the order in which it was asked for.
+            if self.is_writing() {
+                return Poll::Pending;
+            }
+            let got = ready!(self.at(User::Home, &room_path(folder, name), |t, p| t.read(p, (first * BLOCK) as u64, data)))?;
+            return Poll::Ready(if got < BLOCK { Err(Fault::NoCard) } else { Ok(got / BLOCK) });
         }
         // What is being changed there has the card.
         if !self.saves.is_empty() || self.tree.as_ref().is_some_and(|t| t.is_changing()) || self.is_spent() {
@@ -592,6 +640,10 @@ impl Shelf {
 
     /// Waits until all states are written, for a second at most.
     fn finish(&mut self) {
+        // A stick needs turns of the main loop: whoever ends something waits for `is_writing` before.
+        if self.home.is_disk() {
+            return;
+        }
         let end = time::micros() + 1_000_000;
         while !self.saves.is_empty() && time::micros() < end {
             self.write();
@@ -632,6 +684,9 @@ impl Shelf {
 
     /// Finds or makes room for a file, a piece in every turn: how many blocks it has. The same has to be asked again until there is an answer.
     pub fn room(&mut self, folder: &'static str, name: &str, blocks: usize) -> Answer<usize> {
+        if self.home.is_disk() {
+            return self.room_at_home(folder, name, blocks);
+        }
         if let Some(room) = self.known(name, blocks) {
             return Poll::Ready(Ok(room.blocks()));
         }
@@ -652,6 +707,11 @@ impl Shelf {
 
     /// The next piece of the first state. `Some`: it is there, or never will be.
     fn write(&mut self) -> Option<(Option<u8>, Result<(), Error>)> {
+        match self.home {
+            Home::Here(..) | Home::Gone(_) => return self.write_at_home(),
+            Home::Wanted(_) => return None,
+            Home::Unknown | Home::Card | Home::Missed(..) => {}
+        }
         // What is being deleted may be the file of this state.
         let end = time::micros() + PIECE_US;
         while let Some(tree) = self.tree.as_mut().filter(|t| t.is_changing() && !self.reserves) {
@@ -720,6 +780,7 @@ impl Shelf {
         if self.careful {
             self.most = self.most.max(spent);
         }
+        self.poll_home();
         // One at a time has the card.
         if !self.saves.is_empty() {
             let now = time::micros();
@@ -728,9 +789,14 @@ impl Shelf {
             let (asked, result) = written?;
             return Some((asked?, result));
         }
-        if self.wanted.take() {
+        if self.home.is_known() && self.wanted.take() {
             (self.began, self.longest) = (time::micros(), 0);
-            self.library.read();
+            if self.home.is_disk() {
+                self.library.read_elsewhere();
+                self.lists = Lists::default();
+            } else {
+                self.library.read();
+            }
             // Whoever asks may have put another card in.
             self.files = None;
         }
@@ -834,6 +900,7 @@ impl Shelf {
 
     /// Like `tree` for a path, which may also be one on a stick or in the network: `ask` gets the path that it has there.
     pub fn at<T>(&mut self, user: User, path: &str, mut ask: impl FnMut(&mut At, &str) -> luneo_beam_files::Answer<T, Trouble>) -> Answer<T> {
+        let path = &*ready!(self.resolve(path))?;
         if let Some((name, rest)) = nas::split(path) {
             return self.nets.at(user as u32, name, rest, &mut ask);
         }
@@ -896,6 +963,7 @@ impl Shelf {
 
     /// Whether everything that was written there is stored for good. On the card it is when it is written.
     pub fn settled(&mut self, user: User, path: &str) -> Answer<()> {
+        let path = &*ready!(self.resolve(path))?;
         if nas::split(path).is_some_and(|(name, _)| !name.is_empty()) {
             return self.at(user, path, |t, p| t.settle(p));
         }
@@ -915,7 +983,10 @@ impl Shelf {
             return self.nets.number(name).unwrap_or(u32::MAX);
         }
         let find = |(name, _): (&str, &str)| self.sticks.find(name).map(|i| self.sticks.mounts.borrow()[i].mount);
-        sticks::split(path).map_or(0, |parts| find(parts).unwrap_or(u32::MAX))
+        match self.resolve(path) {
+            Poll::Ready(Ok(path)) => sticks::split(&path).map_or(0, |parts| find(parts).unwrap_or(u32::MAX)),
+            _ => u32::MAX,
+        }
     }
 
     /// 0 for the card, else what a stick or share is known by at any time.
@@ -924,12 +995,24 @@ impl Shelf {
             return self.nets.identity(name).unwrap_or(u64::MAX);
         }
         let find = |(name, _): (&str, &str)| self.sticks.find(name).map(|i| self.sticks.mounts.borrow()[i].identity);
-        sticks::split(path).map_or(0, |parts| find(parts).unwrap_or(u64::MAX))
+        match self.resolve(path) {
+            Poll::Ready(Ok(path)) => sticks::split(&path).map_or(0, |parts| find(parts).unwrap_or(u64::MAX)),
+            _ => u64::MAX,
+        }
     }
 
-    /// Where the folders of a volume begin: "" for the card, "/usb/NAME" for a stick, "/net/NAME".
+    /// The number of the image of a hard disk at this path. A copy in the home has that of the original, and so its states and its journal.
+    pub fn whose(&self, found: &luneo_beam_files::Found, path: &str) -> u64 {
+        let number = crate::play::whose(found, self.identity(path));
+        if self.home.mount() == Some(self.volume(path)) { self.moved.number(number) } else { number }
+    }
+
+    /// Where the folders of a volume begin: "" for the home, "/usb/NAME" for a stick, "/net/NAME".
     pub fn root(&self, volume: u32) -> Option<String> {
         if volume == 0 {
+            return Some(if self.home.is_disk() { alloc::format!("/{}", home::CARD) } else { String::new() });
+        }
+        if self.home.mount() == Some(volume) {
             return Some(String::new());
         }
         self.sticks.mounts.borrow().iter().find(|m| m.mount == volume).map(|m| alloc::format!("/{}/{}", sticks::USB, m.name)).or_else(|| self.nets.root(volume))
@@ -938,7 +1021,7 @@ impl Shelf {
     /// Folders with this name in the root of a stick or share, as paths.
     pub fn homes(&self, home: &str) -> Vec<String> {
         let has = |h: &&(u32, Vec<String>)| h.1.iter().any(|n| n.eq_ignore_ascii_case(home));
-        self.lists.homes.iter().filter(has).filter_map(|h| Some(alloc::format!("{}/{home}", self.root(h.0)?))).collect()
+        self.lists.homes.iter().filter(|h| self.home.mount() != Some(h.0)).filter(has).filter_map(|h| Some(alloc::format!("{}/{home}", self.root(h.0)?))).collect()
     }
 
     /// Goes on with what somebody has begun on a stick and doesn't ask for any more, and with the games there.
@@ -965,13 +1048,15 @@ impl Shelf {
         let is_there = |mount: u32| there.iter().any(|t| t.0 == mount);
         if self.lists.old.is_some_and(|at| now > at + SETTLED_US) || !self.lists.done.iter().all(|m| is_there(*m)) || self.lists.now.as_ref().is_some_and(|s| !is_there(s.mount)) {
             self.library.drop_sticks();
+            self.library.more = self.home.mount().is_some();
             self.lists = Lists::default();
         }
         if self.lists.now.is_none() {
             let up: Vec<u32> = self.nets.numbers(true).map(|n| n.0).collect();
             let can = |t: &(u32, String)| !self.lists.done.contains(&t.0) && (nas::split(&t.1).is_none() || up.contains(&t.0));
             let Some((mount, root)) = there.into_iter().find(can) else { return };
-            let label = root.rsplit('/').next().unwrap_or_default().into();
+            // Those of the home are simply there, as the card's are else.
+            let label = if self.home.mount() == Some(mount) { String::new() } else { root.rsplit('/').next().unwrap_or_default().into() };
             let todo = vec![Dir { path: "/games".into(), label, games: None }, Dir { path: "/".into(), ..Dir::default() }];
             self.lists.now = Some(Scan { mount, root, todo, found: Vec::new().into_iter(), at: Dir::default(), games: 0, began: now });
         }
@@ -983,6 +1068,7 @@ impl Shelf {
                 Poll::Ready(true) => {
                     println!("{}: {} files of games found in {} ms", scan.root, scan.games, (time::micros() - scan.began) / 1000);
                     self.lists.done.push(scan.mount);
+                    self.library.more &= self.home.mount().is_some_and(|m| m != scan.mount);
                     return;
                 }
             }
@@ -1007,7 +1093,7 @@ impl Shelf {
             } else if is_folder {
                 let (system, label) = match games {
                     None => (System::ALL.iter().copied().find(|s| s.folder().eq_ignore_ascii_case(name)), label.clone()),
-                    Some((system, _)) => (Some(*system), alloc::format!("{label}/{name}")),
+                    Some((system, _)) => (Some(*system), if label.is_empty() { name.clone() } else { alloc::format!("{label}/{name}") }),
                 };
                 // Longer or more than anybody has: a damaged stick. One that is in itself is known already.
                 if let Some(system) = system.filter(|_| next.len() < 500 && scan.todo.len() < 1000)
@@ -1031,6 +1117,15 @@ impl Shelf {
 
     /// Call after `tree` has changed something at this path: others remember some of it.
     pub fn changed(&mut self, path: &str) {
+        let Poll::Ready(Ok(path)) = self.resolve(path) else { return };
+        let path = &*path;
+        if let Some((name, rest)) = sticks::split(path)
+            && self.home.is_on(name)
+            && rest.split('/').next().is_some_and(|f| f.eq_ignore_ascii_case("saves"))
+        {
+            self.long.clear();
+            self.states = self.states.wrapping_add(1);
+        }
         if let Some((_, rest)) = nas::outside(path) {
             if !rest.contains('/') || rest.split('/').next().is_some_and(|f| f.eq_ignore_ascii_case("games")) {
                 self.lists.old = Some(time::micros());

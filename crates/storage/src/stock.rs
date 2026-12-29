@@ -198,6 +198,12 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
         core::mem::take(&mut self.log.borrow_mut())
     }
 
+    /// Something for the log and for whoever sits in front of it.
+    pub fn tell(&self, text: String) {
+        self.say(text.clone());
+        self.notice(text);
+    }
+
     pub fn take_notice(&self) -> Option<String> {
         let notices = &mut *self.notices.borrow_mut();
         if notices.is_empty() { None } else { Some(notices.remove(0)) }

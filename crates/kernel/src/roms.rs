@@ -27,13 +27,14 @@ impl Finder {
             return Poll::Ready(Ok(()));
         }
         let Some(loads) = &mut self.loads else {
-            let list = match shelf.tree(user, |t| t.list(&self.folder)) {
+            let volume = shelf.volume(&self.folder);
+            let list = match shelf.at(user, &self.folder, |t, p| t.list(p)) {
                 Poll::Pending => return Poll::Pending,
                 Poll::Ready(Err(Fault::NotFound)) => Vec::new(),
                 Poll::Ready(Err(why)) => return Poll::Ready(Err(format!("{}: {why}", self.folder))),
                 Poll::Ready(Ok(list)) => list,
             };
-            let files = list.into_iter().filter(|f| f.entry.kind != Kind::Folder).map(|f| (Stored::new(f.cluster, f.size()), f.entry)).map(|(stored, e)| (e.name, e.size as usize, stored));
+            let files = list.into_iter().filter(|f| f.entry.kind != Kind::Folder).map(|f| (Stored::new(f.cluster, f.size()).on(volume), f.entry)).map(|(stored, e)| (e.name, e.size as usize, stored));
             let mut chosen: Vec<_> = self.search.choose(files).into_iter().map(|(name, stored)| (name, Load::new(stored))).collect();
             chosen.reverse();
             self.loads = Some(chosen);

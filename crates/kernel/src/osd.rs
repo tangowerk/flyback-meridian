@@ -608,6 +608,9 @@ impl Osd {
             }
             Action::Eject(number) => {
                 let name = shelf.sticks.media().into_iter().find(|m| m.number == number).and_then(|m| m.volumes.into_iter().map(|v| v.name).find(|n| !n.is_empty()));
+                if self.play.has_any() && name.as_ref().is_some_and(|n| shelf.home().is_on(n)) {
+                    return self.menu.tell(format_args!("Beam's home: end the open games first"), time::micros());
+                }
                 if name.is_some() {
                     self.menu.tell(format_args!("Storing everything ..."), time::micros());
                 }
@@ -662,7 +665,7 @@ impl Osd {
             now + wait
         });
         // Sticks get a little longer: one that stores 120 KB at a time may be slow.
-        let done = self.play.is_done() && shelf.sticks.is_quiet() || now > end + if shelf.sticks.is_quiet() { 0 } else { STICKS_US };
+        let done = self.play.is_done() && shelf.sticks.is_quiet() && !(shelf.home().is_disk() && shelf.is_writing()) || now > end + if shelf.sticks.is_quiet() { 0 } else { STICKS_US };
         if done {
             println!("usb: {}", if shelf.sticks.is_quiet() { "everything stored" } else { "NOT everything stored" });
             self.leaving = None;

@@ -852,6 +852,83 @@ fn sticks() {
 }
 
 #[test]
+fn moves_home() {
+    let mut d = desk();
+    let yes = |d: &mut common::Desk| {
+        d.push(Button::Right);
+        d.push(Button::Ok);
+        d.last()
+    };
+    let is_card = "Games and states are on the card.\nhome /usb/NAME copies them to a disk and uses that from then on. It asks before.";
+    assert_eq!((d.run("home"), d.run("home card")), (is_card.into(), is_card.into()));
+    assert_eq!(d.run("home T7"), "home: there is no disk T7. usb shows what is plugged in");
+    d.world.plug("T7");
+    d.world.put("/games/amiga", Kind::Folder, b"");
+    d.world.put("/games/amiga/Work.hdf", Kind::File, &[7; 70_000]);
+    d.world.put("/saves", Kind::Folder, b"");
+    d.world.put("/saves/C64", Kind::Folder, b"");
+    d.world.put("/saves/C64/1.A0", Kind::File, b"a state");
+    d.world.put("/config.txt", Kind::File, b"kernel");
+    let before = d.world.nodes.keys().cloned().collect::<Vec<_>>();
+    let said = d.run("home /usb/t7");
+    assert!(said.contains("from the card to /usb/T7") && said.contains("No game can be played meanwhile") && said.contains("Nothing is deleted"), "{said}");
+    d.push(Button::Ok);
+    assert!(!d.world.held && d.world.homes.is_empty() && d.world.nodes.keys().cloned().collect::<Vec<_>>() == before, "not wanted, but done");
+    // The copy is another one than the original: the card stays the home.
+    d.world.garbles = true;
+    d.run("home T7");
+    let said = yes(&mut d);
+    assert!(said.contains("the copy isn't the same") && d.world.homes.is_empty() && !d.world.held, "{said}");
+    d.world.garbles = false;
+    // Something else is there already.
+    d.world.put("/usb/T7/games/list.txt", Kind::File, b"another");
+    let said = d.run("home T7");
+    assert!(said.contains("/usb/T7/games/list.txt is there already and is another one"), "{said}");
+    let same = d.world.data("/games/list.txt").replace('3', "4");
+    d.world.put("/usb/T7/games/list.txt", Kind::File, same.as_bytes());
+    d.run("home T7");
+    let said = yes(&mut d);
+    assert!(said.contains("is another one") && d.world.data("/usb/T7/games/list.txt") == same && d.world.homes.is_empty(), "{said}");
+    d.world.nodes.remove("/usb/t7/games/list.txt");
+    // What was copied before stays, the rest is added.
+    d.run("home T7");
+    let said = yes(&mut d);
+    assert!(said.contains("and the same.") && said.ends_with("Beam restarts, and its home is /usb/T7."), "{said}");
+    assert_eq!(d.world.homes, [Some("T7".into())]);
+    for path in before.iter().filter(|p| ["/games", "/saves", "/home"].iter().any(|f| p.starts_with(f))) {
+        assert_eq!(d.world.data(path), d.world.data(&format!("/usb/t7{path}")), "{path}");
+    }
+    assert!(!d.world.has("/usb/T7/config.txt") && d.world.nodes.keys().all(|k| !k.contains(".new")));
+    assert_eq!(d.world.data("/usb/T7/saves/moved.txt"), "new old /games/amiga/Work.hdf\n");
+    // One that has a mark is taken as it is.
+    d.world.put("/usb/T7/beam-home.txt", Kind::File, b"id: 1");
+    d.world.put("/games/new.d64", Kind::Game, b"new");
+    let said = d.run("home T7");
+    assert!(said.contains("was Beam's home before") && said.contains("nothing is copied"), "{said}");
+    yes(&mut d);
+    assert!(d.world.homes.len() == 2 && !d.world.has("/usb/T7/games/new.d64"));
+    // While a game is open, and without room.
+    d.world.plug("Small");
+    d.world.room = 1 << 20;
+    assert!(d.run("home small").contains("has only 1.0M free"), "{}", d.last());
+    d.run("run galaga");
+    d.world.freeze();
+    d.settle();
+    assert_eq!(d.run("home T7"), "home: games or apps are open: end them first");
+    d.run("stop");
+    d.world.put("/home/bad.sh", Kind::File, b"home T7");
+    assert!(d.run("/home/bad.sh").contains("only a person can do that"), "{}", d.last());
+    // Back, and how it stands.
+    d.world.home = luneo_beam_home::Where::Disk("T7".into());
+    assert!(d.run("home").contains("Those of the card are in /card"));
+    d.run("home card");
+    yes(&mut d);
+    assert_eq!(d.world.homes.last(), Some(&None));
+    d.world.home = luneo_beam_home::Where::Missed("T7".into(), false);
+    assert!(d.run("home").contains("This time it is the card, and what you save stays there."));
+}
+
+#[test]
 fn formats() {
     let mut d = desk();
     assert_eq!(d.run("format"), "Nothing is plugged in that could be formatted.");

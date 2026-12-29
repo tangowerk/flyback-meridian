@@ -37,7 +37,7 @@ row, the wheel or a click on `<` and `>` changes its value, and the right button
 
 ## Files
 
-`/games`, `/music`, `/pictures`, `/roms` and `/saves` are folders on the SD card, `/home` is yours.
+`/games`, `/music`, `/pictures`, `/roms` and `/saves` are folders on the SD card, or on the USB disk that is Beam's home; `/home` is yours.
 
 | | |
 |---|---|
@@ -50,6 +50,7 @@ row, the wheel or a click on `<` and `>` changes its value, and the right button
 | `df`, `du /saves` | how much room is left, and what takes it |
 | `usb`, `eject HOLIDAY` | what is plugged in; store everything on a stick, so that it can be pulled out |
 | `format 1 fat32 HOLIDAY` | erases a whole USB disk and makes it new; `format` alone shows which ones there are. It asks twice |
+| `home /usb/T7` | copies games, states and the like to a USB disk and uses that from then on; `home card` goes back, `home` tells how it is |
 | `mount //nas/music -u kim` | a share of a NAS or PC as the folder `/net/music`; `mount -k music` keeps it for the next start, `umount music` ends it |
 | `grow` | gives the files the whole card; it says what it does and asks first |
 

@@ -65,6 +65,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("format", "format [disk [fat32|exfat] [name]]", "erase a USB disk and make it new"),
     ("mount", "mount [//server/share [name] [-u user]] [-k name]", "storage in the network as /net/name; -k keeps it for the next start"),
     ("umount", "umount [name]", "store everything there and end it"),
+    ("home", "home [/usb/NAME|card]", "keep games and states on a USB disk"),
     ("grow", "grow", "give the files the whole card"),
     ("run", "run name", "start a game, an app, a song, a picture or a state"),
     ("freeze", "freeze", "stop the running game or app for a while"),
@@ -110,6 +111,7 @@ pub const GRAMMAR: &[(&str, &[&str])] = &[
     ("dial", &["dial shows the list, OK calls. dial name calls at once, the beginning of a name is enough.", "dial add asks; or: dial add \"My BBS\" telnet -t petscii bbs.example 6400", "The list is the text /home/dial.txt, a line for each: My BBS: telnet bbs.example 6400"]),
     ("format", &["format alone shows the disks and sticks, each with a number. format 1, or by its name: format HOLIDAY.", "It shows what is on it and asks twice; the second time its name has to be typed. Then ALL of it is gone.", "fat32: read by everything, files up to 4 GB. exfat: larger files, PCs and newer TV sets. The table is MBR.", "What has a game open can't be formatted, nor the card that Beam starts from."]),
     ("columns", &["columns alone says how many there are now. columns 40 is letters 2, columns 80 is letters 1.", "80 need a picture that is about 500 dots wide or more. Those with 256 or 320 always have 40.", "Very narrow ones have fewer. A terminal that came in over SSH has its own size."]),
+    ("home", &["home /usb/NAME copies games, roms, saves, music, pictures, home and programs from the card to that disk, compares every file, and restarts Beam. From then on these folders are those of the disk; what was on the card stays there, as /card.", "Kernel, settings and keys stay on the card, which Beam starts from.", "With its start Beam looks for that disk for 8 seconds, and what it takes then it keeps until the next start. Without the disk it is the card, and what you save then stays on the card: nothing is ever mixed.", "A disk that was the home before is taken as it is. home card goes back to the card, home alone tells how it is."]),
     ("grow", &["A card from the image has one small partition. grow makes one of the whole card behind it and copies all files there.", "They are compared before the new one counts: if the power goes, all files are still there.", "It asks first, and restarts for it. A fresh card does it by itself."]),
     ("telnet", &["telnet bbs.example 6400: a terminal for BBS systems, 80x25 with the letters of a PC; -t petscii: a C64 with 40 columns.", "F9, Back on a remote: files (ZMODEM, YMODEM, XMODEM, Punter) and hang up. Enter ~ . hangs up at once.", "A file that is sent with ZMODEM comes by itself, into the folder one was in."]),
     ("ssh", &["ssh user@name: a terminal there; with a command only what it says, also through pipes. F9 and Enter ~ . as in telnet.", "ssh key shows the key of this device, for authorized_keys there. ssh hosts [forget name]: computers that are known.", "ssh pair lets a PC in here, ssh forget 1 never again, ssh off nobody."]),
@@ -129,7 +131,7 @@ const ABOUT: &str = "Beam, the system of luneo-beam.\nCopyright (C) 2026 tangowe
 
 /// The commands by what they are for, and what `help` explains besides.
 pub const GROUPS: &[(&str, &[&str])] = &[
-    ("files", &["ls", "cd", "pwd", "cat", "edit", "vi", "cp", "mv", "rm", "mkdir", "touch", "mkdisk", "find", "du", "df", "usb", "eject", "format", "mount", "umount", "grow"]),
+    ("files", &["ls", "cd", "pwd", "cat", "edit", "vi", "cp", "mv", "rm", "mkdir", "touch", "mkdisk", "find", "du", "df", "usb", "eject", "format", "home", "mount", "umount", "grow"]),
     ("games", &["run", "freeze", "go", "stop", "open", "reset", "disk", "option", "apps"]),
     ("network", &["ssh", "telnet", "dial", "receive", "allow", "ping", "traceroute", "nslookup", "dig", "nc"]),
     ("device", &["set", "columns", "date", "zone", "intro", "about", "history", "clear", "help"]),
@@ -610,6 +612,10 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         "umount" => {
             args.options("")?;
             Ok(say(crate::share::umount(ctx, args.name()).await?))
+        }
+        "home" => {
+            args.at_most(1)?;
+            crate::home::home(ctx, args.name()).await
         }
         "grow" => {
             args.at_most(0)?;
@@ -1117,14 +1123,14 @@ async fn machine(ctx: &Ctx, path: &str) -> Option<String> {
 
 /// Files and bytes that were copied.
 #[derive(Default)]
-struct Done {
-    files: usize,
-    bytes: u64,
-    told: u64,
+pub(crate) struct Done {
+    pub files: usize,
+    pub bytes: u64,
+    pub told: u64,
     /// Replaces whatever is there.
-    all: bool,
+    pub all: bool,
     /// Reads what was written before the original goes.
-    check: bool,
+    pub check: bool,
 }
 
 const PIECE: usize = 16 * 1024;
@@ -1279,7 +1285,7 @@ async fn copy_value(ctx: &Ctx, from: &str, to: &str, done: &mut Done) -> Res<()>
 }
 
 /// `over`: a file that is there makes way.
-async fn copy_file(ctx: &Ctx, from: &str, to: &str, over: bool, done: &mut Done) -> Res<()> {
+pub(crate) async fn copy_file(ctx: &Ctx, from: &str, to: &str, over: bool, done: &mut Done) -> Res<()> {
     let mut writer = Writer::on(ctx, to, over).await;
     let result = copy_pieces(ctx, from, to, &mut writer, done).await;
     if result.is_err() {
@@ -1313,7 +1319,7 @@ async fn copy_pieces(ctx: &Ctx, from: &str, to: &str, writer: &mut Writer, done:
 }
 
 /// Whether both are the same. `to`: what it will be called.
-async fn check(ctx: &Ctx, from: &str, copy: &str, to: &str) -> Res<()> {
+pub(crate) async fn check(ctx: &Ctx, from: &str, copy: &str, to: &str) -> Res<()> {
     // Else it may come from memory.
     ctx.settle(copy).await?;
     let (mut at, len) = (0, piece(from, copy));

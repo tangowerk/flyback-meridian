@@ -191,6 +191,19 @@ pub struct Media {
     pub volumes: Vec<Volume>,
 }
 
+/// Where Beam's games, states and the like are. The names are those of folders in `/usb`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Where {
+    Card,
+    /// It was chosen and may still come.
+    Looks(String),
+    /// It wasn't there when Beam started: this time it is the card. True: it is there now.
+    Missed(String, bool),
+    Disk(String),
+    /// It was pulled out: nothing can be saved.
+    Gone(String),
+}
+
 /// What a disk is to be made into.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Format {
@@ -298,6 +311,21 @@ pub trait World {
     }
     /// Stores what was written there, and takes the folder away. It is gone also after a fault.
     fn unmount(&mut self, _name: &str) -> Answer<()> {
+        Poll::Ready(Err(Fault::NotFound))
+    }
+    fn home(&self) -> Where {
+        Where::Card
+    }
+    /// Nothing may be started until it is switched off again. Ready as soon as what was saved before is there; an error if something is open.
+    fn hold(&mut self, _on: bool) -> Answer<()> {
+        Poll::Ready(Ok(()))
+    }
+    /// After `from` was copied to another disk: a line for `/saves/moved.txt` there, if it needs one to be known again.
+    fn copied(&mut self, _from: &str, _to: &str) -> Answer<Option<String>> {
+        Poll::Ready(Ok(None))
+    }
+    /// From the next start on the home is this volume in `/usb` as it is, or the card. The system restarts for that.
+    fn set_home(&mut self, _disk: Option<&str>) -> Answer<()> {
         Poll::Ready(Err(Fault::NotFound))
     }
     /// What `grow` would bring, or why there is nothing to be done.
