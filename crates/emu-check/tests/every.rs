@@ -280,6 +280,29 @@ fn what_a_game_writes_is_kept_where_there_is_a_disk() {
     }
 }
 
+/// A track of its own, on the disk, in a state and after switching off, also with a disk that turns at once.
+#[test]
+fn the_amiga_writes_to_a_disk() {
+    let (_, data) = samples(System::Amiga).into_iter().find(|(name, _)| *name == "writes.adf").unwrap();
+    let start = |changes: Option<&[u8]>| Emulator::load(System::Amiga, "writes.adf", &data, &roms(), RATE, changes).unwrap();
+    for fast in [false, true] {
+        let mut e = start(None);
+        if fast {
+            assert_eq!(e.inside().write("drive/fast", 0, b"1"), Poll::Ready(Ok(())));
+        }
+        assert_eq!(e.save_changes(), None);
+        play(&mut e, 0..150);
+        let changes = e.save_changes().expect("it has written");
+        assert_eq!(e.save_changes(), None, "only once");
+        // One track of 11 sectors, not a raw one.
+        assert!((200..5000).contains(&changes.len()), "{} bytes", changes.len());
+        let mut again = start(Some(&changes));
+        let state = again.save_state();
+        assert_eq!(Emulator::changes_in(System::Amiga, &state), Some(&changes[..]));
+        assert_eq!(Emulator::changes_in(System::Amiga, &e.save_state()), Some(&changes[..]));
+    }
+}
+
 /// Every job on a thread of its own, and the later ones first.
 struct Threads;
 

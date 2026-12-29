@@ -122,7 +122,7 @@ pub struct Board {
 
     pub(crate) intreq: u16,
     pub(crate) intena: u16,
-    irq_at: [u64; 15],
+    pub(crate) irq_at: [u64; 15],
     /// The level goes to the processor through a chain.
     chain: u32,
     chained: u8,
@@ -131,7 +131,7 @@ pub struct Board {
     pub(crate) voices: [Voice; 4],
     pub mixer: Mixer,
     pub(crate) serial: Serial,
-    pub(crate) disk: Controller,
+    pub disk: Controller,
     pub drives: [Drive; 2],
     pub cias: [Cia; 2],
     line_at: u64,
@@ -233,7 +233,9 @@ impl Board {
         self.copper = Copper::default();
         self.voices = Default::default();
         self.serial = Serial::default();
+        let fast = self.disk.fast;
         self.disk = Controller::default();
+        self.disk.fast = fast;
         for reg in (0x100..=0x106).step_by(2) {
             self.show(reg, 0);
         }

@@ -3,11 +3,15 @@
 //! The first pad is in port 2, where games look for it, the mouse in port 1. The second pad takes port 1 as soon as it is used, until
 //! the mouse moves.
 
+mod disk;
 mod keys;
 mod values;
 
+use core::mem::take;
+
 use alloc::{boxed::Box, format, sync::Arc, vec, vec::Vec};
 
+use luneo_beam_a500::floppy::Written;
 use luneo_beam_a500::denise::{HEIGHT, PARTS, WIDTH};
 use luneo_beam_a500::{Amiga as Core, Config, DISK_SIZE};
 
@@ -15,7 +19,7 @@ use crate::input::Keys;
 use crate::state::{self, Reader};
 use crate::{Alone, Crew, Error, Game, Input, Inside, Job, Machine, Pad, Progress, Roms, System, Video, sum};
 
-const STATE: &[u8; 4] = b"LBA1";
+const STATE: &[u8; 4] = b"LBA2";
 /// Colour clocks a second.
 const CLOCK: u32 = 3_546_895;
 const LINE: u32 = 227;
@@ -34,6 +38,10 @@ pub struct Amiga {
     id: u64,
     disks: Arc<[Disk]>,
     inside: usize,
+    /// What was written to the disks that aren't in the drive.
+    away: Vec<Written>,
+    /// Something may have been written that nobody has fetched with `save_changes`.
+    altered: bool,
     /// Pictures until the disk is in the drive.
     empty: u32,
     /// Pictures since it was switched on, up to `START`, which is also set when it reads from a disk.
@@ -55,7 +63,7 @@ fn switches(pad: Pad) -> u16 {
 }
 
 impl Amiga {
-    pub fn load(game: &Game, roms: &Roms) -> Result<Self, Error> {
+    pub fn load(game: &Game, roms: &Roms, changes: Option<&[u8]>) -> Result<Self, Error> {
         let disks = game.disks.iter().map(|data| {
             // Some have a few tracks more than the usual 80.
             let whole = data.len().is_multiple_of(DISK_SIZE / 80) && (80..=84).contains(&(data.len() / (DISK_SIZE / 80)));
@@ -65,12 +73,20 @@ impl Amiga {
         // The caller has checked that it is there.
         let mut core = Core::new(Config::default(), roms.get(&System::Amiga.roms()[0]).unwrap_or_default());
         let first = disks.get(game.first).ok_or(Error::Game("no disk".into()))?;
-        core.board.drives[0].insert(Some(first.0.clone()));
+        let mut away = match changes {
+            Some(changes) => disk::unpack(&disks, changes).ok_or(Error::Changes)?,
+            None => vec![Written::new(); disks.len()],
+        };
+        let drive = &mut core.board.drives[0];
+        drive.insert(None);
+        drive.holds(Some(first.0.clone()), take(&mut away[game.first]));
         Ok(Self {
             core,
             id: sum(game.data()),
             inside: game.first,
             disks,
+            away,
+            altered: false,
             empty: 0,
             started: 0,
             held: Keys::default(),
@@ -117,9 +133,31 @@ impl Amiga {
         board.second = [if self.second { second.has(Pad::EAST) } else { m.right }, first.has(Pad::EAST)];
     }
 
-    fn disk_in(&self) -> Option<Arc<[u8]>> {
-        self.disks.get(self.inside).filter(|_| self.empty == 0).map(|d| d.0.clone())
+    /// The disk is in the drive now, if it is time.
+    fn put_in(&mut self) {
+        let drive = &mut self.core.board.drives[0];
+        if self.empty == 0 {
+            drive.holds(Some(self.disks[self.inside].0.clone()), take(&mut self.away[self.inside]));
+        } else {
+            drive.holds(None, Written::new());
+        }
     }
+
+    /// Of all disks.
+    fn changes(&mut self) -> Vec<u8> {
+        let mut all: Vec<&Written> = self.away.iter().collect();
+        if self.empty == 0 {
+            all[self.inside] = self.core.board.drives[0].written();
+        }
+        disk::pack(&self.disks, &all)
+    }
+}
+
+/// See [`crate::Emulator::changes_in`].
+pub fn changes_in(state: &[u8]) -> Option<&[u8]> {
+    let mut r = Reader(state::peek(state, STATE)?);
+    let size = r.number().ok()? as usize;
+    r.take(size).ok()
 }
 
 impl Machine for Amiga {
@@ -136,13 +174,12 @@ impl Machine for Amiga {
         if self.empty > 0 {
             self.empty -= 1;
             if self.empty == 0 {
-                let disk = self.disk_in();
-                self.core.board.drives[0].insert(disk);
+                self.put_in();
             }
         }
         self.core.run_picture();
         if self.started < START {
-            self.started = if self.core.board.reads_disk() { START } else { self.started + 1 };
+            self.started = if self.core.board.used_disk() { START } else { self.started + 1 };
         }
         sound.append(&mut self.core.board.mixer.out);
         // A copy of the machine may still show the picture before.
@@ -171,6 +208,9 @@ impl Machine for Amiga {
 
     fn save_state(&mut self) -> Vec<u8> {
         let mut out = state::begin(STATE, self.id);
+        let changes = self.changes();
+        out.extend((changes.len() as u32).to_le_bytes());
+        out.extend(changes);
         out.push(self.inside as u8);
         out.extend(self.disks[self.inside].1.to_le_bytes());
         out.extend([self.caps as u8, self.second as u8, self.counters[0], self.counters[1]]);
@@ -182,6 +222,8 @@ impl Machine for Amiga {
 
     fn load_state(&mut self, state: &[u8]) -> Result<(), Error> {
         let mut r = Reader(state::open(state, STATE, self.id)?);
+        let size = r.number()? as usize;
+        let away = disk::unpack(&self.disks, r.take(size)?).ok_or(Error::State)?;
         let inside = r.byte()? as usize;
         let disk = r.take(8)?;
         // By its sum: there may be more disks now, or in another order.
@@ -198,9 +240,18 @@ impl Machine for Amiga {
         self.core = self.core.restored(r.0).ok_or(Error::State)?;
         (self.inside, self.caps, self.second, self.counters) = (inside, caps, second, counters);
         (self.empty, self.started, self.way, self.held) = (empty, started, way, held);
-        let disk = self.disk_in();
-        self.core.board.drives[0].holds(disk);
+        (self.away, self.altered) = (away, true);
+        self.put_in();
         Ok(())
+    }
+
+    fn has_disk(&self) -> bool {
+        true
+    }
+
+    fn save_changes(&mut self) -> Option<Vec<u8>> {
+        let wrote = take(&mut self.core.board.drives[0].wrote);
+        (take(&mut self.altered) || wrote).then(|| self.changes())
     }
 
     fn disk(&self) -> Option<usize> {
@@ -211,8 +262,12 @@ impl Machine for Amiga {
         if disk >= self.disks.len() {
             return false;
         }
+        let drive = &mut self.core.board.drives[0];
+        if self.empty == 0 {
+            self.away[self.inside] = drive.written().clone();
+        }
+        drive.insert(None);
         (self.inside, self.empty) = (disk, EMPTY);
-        self.core.board.drives[0].insert(None);
         true
     }
 

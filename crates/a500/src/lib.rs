@@ -13,7 +13,7 @@ mod cia;
 mod copper;
 pub mod cpu;
 pub mod denise;
-mod floppy;
+pub mod floppy;
 mod keyboard;
 pub mod paula;
 mod planes;

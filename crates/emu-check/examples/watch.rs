@@ -1,9 +1,11 @@
 //! Plays a game without a window and lays its pictures side by side: `watch ROM 'DISK[|DISK...]' SECONDS OUT.ppm [PLAN]`.
 //!
+//! `restart` switches off and on again with what was written to the disks; `fast`: an Amiga's disks don't take their time.
+//!
 //! PLAN: `12:fire,14.5:click,20:disk2,25:key28,30:right`: from this second on for a fifth of one, `right*3` for three seconds. Without a
 //! plan fire and the mouse button are pressed in turn, every two seconds.
 
-use std::{env, fs, path::Path, time::Instant};
+use std::{env, fs, path::Path, task::Poll, time::Instant};
 
 use luneo_beam_emu::{Emulator, Game, Input, Pad, Roms, System};
 
@@ -34,7 +36,8 @@ fn main() {
     }
     let data: Vec<Vec<u8>> = names.iter().map(|n| fs::read(n).unwrap()).collect();
     let data: Vec<&[u8]> = data.iter().map(|d| &d[..]).collect();
-    let mut e = Emulator::load_game(system, &Game { name: names[0], disks: &data, first: 0 }, &roms, 48_000, None).unwrap();
+    let start = |changes: Option<&[u8]>| Emulator::load_game(system, &Game { name: names[0], disks: &data, first: 0 }, &roms, 48_000, changes).unwrap();
+    let mut e = start(None);
     let plan: Vec<(u32, u32, String)> = match plan.first() {
         Some(plan) => plan.split(',').map(|step| {
             let (at, what) = step.split_once(':').expect("SECOND:WHAT");
@@ -55,6 +58,18 @@ fn main() {
         for (from, to, what) in &plan {
             match what.strip_prefix("disk") {
                 Some(n) if i == *from => assert!(e.insert(n.parse::<usize>().unwrap() - 1), "no disk {n}"),
+                None if what == "restart" => {
+                    if i == *from {
+                        let changes = e.save_changes();
+                        println!("{} bytes were written", changes.as_ref().map_or(0, Vec::len));
+                        e = start(changes.as_deref());
+                    }
+                }
+                None if what == "fast" => {
+                    if i == *from {
+                        assert_eq!(e.inside().write("drive/fast", 0, b"1"), Poll::Ready(Ok(())));
+                    }
+                }
                 None if (*from..*to).contains(&i) => hold(&mut input, what),
                 _ => {}
             }

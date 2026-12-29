@@ -30,8 +30,12 @@ static CPU: [Value<Core>; 18] = [
     Value::fixed("sr", |c: &Core| c.cpu.sr().into()).hex(),
 ];
 
-static DRIVE: [Value<Core>; 2] =
-    [Value::fixed("motor", |c| c.board.drives[0].motor.into()), Value::fixed("track", |c| c.board.drives[0].track() as u32)];
+static DRIVE: [Value<Core>; 3] = [
+    // Doesn't wait for the disk to turn. Some programs notice.
+    Value::new("fast", 1, |c| c.board.disk.fast.into(), |c, v| c.board.disk.fast = v != 0),
+    Value::fixed("motor", |c| c.board.drives[0].motor.into()),
+    Value::fixed("track", |c| c.board.drives[0].track() as u32),
+];
 
 static SOUND: [Value<Core>; 1] = [Value::new("filter", 1, |c| c.board.mixer.filter.into(), |c, v| c.board.mixer.filter = v != 0)];
 

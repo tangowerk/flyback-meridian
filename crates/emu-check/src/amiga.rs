@@ -1,11 +1,11 @@
-//! A boot ROM and two disks of our own, since Commodore's Kickstart isn't free. The ROM reads the first track of the disk as a
+//! A boot ROM and three disks of our own, since Commodore's Kickstart isn't free. The ROM reads the first track of the disk as a
 //! Kickstart does, starts what is on it, and can do nothing else. The program shows whatever the ports and the keyboard say.
 //!
 //! There is no assembler for the 68000 where this is built, so the instructions are written as their words, with their names beside.
 
 use alloc::{vec, vec::Vec};
 
-use luneo_beam_a500::DISK_SIZE;
+use luneo_beam_a500::{DISK_SIZE, floppy::TRACK};
 
 const ROM_SIZE: usize = 0x4_0000;
 const ROM: u32 = 0xFC_0000;
@@ -198,8 +198,18 @@ pub fn rom() -> Vec<u8> {
     rom
 }
 
-/// A disk that starts by itself. `heavy`: all chips have as much to do as there is time for.
-pub fn disk(heavy: bool) -> Vec<u8> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Plain,
+    /// All chips have as much to do as there is time for.
+    Heavy,
+    /// Writes the first track, which the ROM has read, to the other side of the disk.
+    Writes,
+}
+
+/// A disk that starts by itself.
+pub fn disk(kind: Kind) -> Vec<u8> {
+    let heavy = kind == Kind::Heavy;
     let mut c = Code::new(SECTORS + HEAD as u32);
     let planes = if heavy { 6 } else { 5 };
     c.lea(0, PLANES);
@@ -221,6 +231,30 @@ pub fn disk(heavy: bool) -> Vec<u8> {
         c.set(voice + 8, 40);
     }
     c.set(0x096, if heavy { 0x83EF } else { 0x83A3 });
+    if kind == Kind::Writes {
+        // Motor on, the other side.
+        [0x7B, 0x73].into_iter().for_each(|v| c.byte(DRIVE, v));
+        c.mark("ready");
+        c.test(PORT_A, 5);
+        c.branch(BNE, "ready");
+        c.w(&[0x2B7C]); // move.l #RAW,DSKPT(a5)
+        c.at(RAW);
+        c.w(&[0x020]);
+        c.set(0x09E, 0x0400);
+        c.set(0x096, 0x8010);
+        c.set(0x09C, 0x0002);
+        // Once around.
+        [0x4000, 0xC000 | (TRACK / 2) as u16, 0xC000 | (TRACK / 2) as u16].into_iter().for_each(|v| c.set(0x024, v));
+        c.mark("writes");
+        c.w(&[0x082D, 1, 0x01F]); // btst #1,INTREQR+1(a5)
+        c.branch(BEQ, "writes");
+        // The last words are still on their way.
+        c.w(&[0x3E3C, 3000]); // move.w #3000,d7
+        c.mark("slowly");
+        c.repeat(7, "slowly");
+        c.set(0x024, 0x4000);
+        [0xFF, 0xF7, 0xFF].into_iter().for_each(|v| c.byte(DRIVE, v));
+    }
     c.w(&[0x7800, 0x7A00]); // moveq #0,d4 ; moveq #0,d5
 
     c.mark("picture");
