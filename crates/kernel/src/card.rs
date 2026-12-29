@@ -624,7 +624,11 @@ impl Shelf {
 
     /// Call in every turn of the main loop. `Some`: a state that a person saved is written, or not.
     pub fn poll(&mut self) -> Option<(u8, Result<(), Error>)> {
-        self.most = self.most.max(core::mem::take(&mut self.spent));
+        // Before a game has sound turns may be longer.
+        let spent = core::mem::take(&mut self.spent);
+        if self.careful {
+            self.most = self.most.max(spent);
+        }
         // One at a time has the card.
         if !self.saves.is_empty() {
             let now = time::micros();
