@@ -25,6 +25,8 @@ const NEAR: u64 = 20;
 const FAST_US: u64 = 14_000;
 /// A game larger than this with all its disks isn't one.
 const LARGEST: usize = 12 << 20;
+/// The same for disks as a drive hears them, some 12 MB for every turn. Only what the machine makes of them goes into its own memory.
+const LARGEST_HEARD: usize = 48 << 20;
 /// Games that are remembered as open, also those whose machine had to make room.
 const MOST_OPEN: usize = 24;
 /// Of the journal of a hard disk: 8 MB, a state gets back what was written since then as long as that is less than half of it.
@@ -1868,8 +1870,11 @@ impl Play {
         }
         let first = set.iter().position(|d| *d == stored).unwrap_or(0);
         let loads = set.iter().rev().map(|d| Load::new(*d)).collect();
-        if set.iter().map(|d| d.size as usize).sum::<usize>() > LARGEST {
-            return Err("the file is too large".to_string());
+        let size: usize = set.iter().map(|d| d.size as usize).sum();
+        // Whoever else needs memory meanwhile gets some, too.
+        let most = if emu::has_ending(&name, "scp") { LARGEST_HEARD.min(heap::kernel_free().saturating_sub(LARGEST)) } else { LARGEST };
+        if size > most {
+            return Err(format!("{} MB are too much, at most {} MB: all disks of a game count", size.div_ceil(1 << 20), most >> 20));
         }
         Ok(Box::new(Files { system, name, stored, finder, loads, data: Vec::new(), disks: Vec::new(), first, ..Files::nothing() }))
     }

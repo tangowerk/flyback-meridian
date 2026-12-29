@@ -146,6 +146,11 @@ pub fn guest_used(guest: usize) -> usize {
     PARTS.guests[guest].with(|heap| heap.used()).unwrap_or(0)
 }
 
+/// Bytes that the kernel may still take.
+pub fn kernel_free() -> usize {
+    KERNEL.len() - kernel_used()
+}
+
 /// Bytes that the kernel has.
 pub fn kernel_used() -> usize {
     PARTS.kernel.with(|heap| heap.used()).unwrap_or(0)
