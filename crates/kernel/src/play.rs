@@ -2153,7 +2153,7 @@ impl Play {
                 }
                 let (resumed, changed) = (bench.resumed, bench.changed);
                 if let Some(version) = &bench.version {
-                    println!("{} comes from a file, {version}", self.title);
+                    println!("{} comes from a file, {version}", self.system.about().title);
                 }
                 let video = bench.video?;
                 self.memory.disk = bench.now.has_disk;
