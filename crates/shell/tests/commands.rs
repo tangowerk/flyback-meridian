@@ -483,7 +483,7 @@ fn lines_from_before() {
 fn the_rest() {
     let mut d = desk();
     assert_eq!(d.run("date"), "2026-12-28 00:00 UTC");
-    for command in ["ls", "cd", "pwd", "cat", "hex", "head", "tail", "from", "grep", "sort", "wc", "echo", "cp", "mv", "rm", "mkdir", "df", "run", "go", "stop", "set", "date", "clear", "help", "find", "du", "uniq", "cut", "tr", "tee", "history"] {
+    for command in ["ls", "cd", "pwd", "cat", "hex", "head", "tail", "from", "grep", "sort", "wc", "echo", "cp", "mv", "rm", "mkdir", "mkdisk", "df", "run", "go", "stop", "set", "date", "clear", "help", "find", "du", "uniq", "cut", "tr", "tee", "history"] {
         assert!(d.run("help").contains(&format!("\n{command} ")) || command == "ls", "{command}");
         assert!(d.run(&format!("help {command}")).starts_with(command));
     }
@@ -497,6 +497,37 @@ fn the_rest() {
     d.shell.text("yes\n");
     d.settle();
     assert_eq!(d.last(), "yes");
+}
+
+#[test]
+fn empty_disks() {
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    assert_eq!(d.run("mkdisk a.d64 Mine"), "a.d64, 39k");
+    assert!(d.world.data("/home/a.d64").starts_with("Mine\0") && d.world.data("/home/a.d64").len() == 40_004);
+    // It is asked first, and the old one stays.
+    d.run("mkdisk a.d64");
+    assert!(d.shell.is_busy());
+    d.shell.text("k");
+    d.settle();
+    assert!(d.world.data("/home/a.d64").starts_with("Mine"));
+    assert_eq!(d.run("mkdisk -f a.d64"), "a.d64, 39k");
+    assert!(d.world.data("/home/a.d64").starts_with("raw"));
+    d.world.room = 3 << 20;
+    for (line, says) in [("mkdisk Work.HDF 2M", "Work.HDF, 2.0M"), ("mkdisk b.hdf 300000", "b.hdf, 292k"), ("mkdisk c.hdf 4M", "~/c.hdf: needs 4.0M, there is room for 731k")] {
+        assert_eq!(d.run(line), says);
+    }
+    assert!(d.world.data("/home/Work.HDF") == "\0".repeat(2 << 20) && d.world.data("/home/b.hdf").len() == 585 * 512);
+    for line in ["mkdisk c.hdf", "mkdisk c.hdf 200k", "mkdisk c.hdf 3000M", "mkdisk c.hdf Work", "mkdisk c.txt", "mkdisk", "mkdisk c.hdf 1M x"] {
+        assert!(d.run(line).starts_with("mkdisk: "), "{line}");
+    }
+    // Ctrl+C takes away what there is of it.
+    d.world.room = 3 << 20;
+    d.shell.text("mkdisk c.hdf 2M\n");
+    (0..60).for_each(|_| d.turn());
+    assert!(d.shell.is_busy() && d.world.has("/home/c.hdf"));
+    [(0xE0, true), (6, true), (6, false), (0xE0, false)].into_iter().for_each(|(key, down)| d.shell.key(key, down));
+    assert_eq!(d.run("ls saves"), "empty");
+    assert!(!d.world.has("/home/c.hdf"));
 }
 
 #[test]

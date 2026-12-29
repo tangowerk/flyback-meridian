@@ -299,6 +299,10 @@ impl World for Fake {
         Poll::Ready(self.folder(path).map(|()| (self.room as u64, 30 << 30)))
     }
 
+    fn blank_disk(&self, path: &str, name: Option<&str>) -> Option<Vec<u8>> {
+        path.to_lowercase().ends_with(".d64").then(|| [name.unwrap_or("raw").as_bytes(), &[0; 40_000]].concat())
+    }
+
     fn start(&mut self, path: &str) -> Answer<()> {
         slowly!(self, "start {path}");
         let node = self.node(path)?.clone();
