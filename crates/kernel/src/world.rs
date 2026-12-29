@@ -1161,6 +1161,8 @@ impl Test {
                 w.door().hosts_changed = true;
                 Poll::Ready(Ok(format!("{} left", w.door().hosts.len())))
             }
+            // `on`: something changes on the card before every piece that is loaded. The answer is how often it was until now.
+            "restless" => Poll::Ready(Ok(crate::card::RESTLESS.swap((path == "on").into(), core::sync::atomic::Ordering::Relaxed).saturating_sub(1).to_string())),
             // The card's line has a fault, so many steps from now.
             "stumble" => {
                 crate::sd::STUMBLE.store(path.parse().unwrap_or(1), core::sync::atomic::Ordering::Relaxed);

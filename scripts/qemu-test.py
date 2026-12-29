@@ -2296,6 +2296,23 @@ def harddisk(folder, step, qmp_path, wait, port):
             n += 1
         assert n > 1, "nobody has written"
         leave()
+        # Something changes before every single piece, as when somebody uploads a thousand small files. Nobody has fetched the answer to the start
+        # above: with the same letters this one would get it, and nothing begin.
+        def blocks():
+            ask("counts|", 'Ok("[')
+            return int(re.findall(r"WORLD counts\| = Ok\(\"\[\d+, (\d+)", wait.log())[-1])
+
+        ask("restless|on", 'Ok("0")')
+        begun, before, now = wait.log().count("game in "), blocks(), time.monotonic()
+        ask("start|/games/amiga/HEARD.scp", 'Ok("done")')
+        assert wait("game in ", begun + 1, timeout=60), "a disk isn't loaded beside changes without a pause"
+        read, now = blocks() - before, time.monotonic() - now
+        ask("restless|off", 'Ok("')
+        changes = int(re.findall(r'WORLD restless\|off = Ok\("(\d+)', wait.log())[-1])
+        print(f"harddisk: {changes} changes while a disk of 28672 blocks was loaded, {read} blocks read, {now:.1f} s")
+        # However many there were: every block once, its part of the table, and what was read ahead for nothing.
+        assert changes > 100 and 28672 <= read < 3 * 28672, f"{changes} changes, {read} blocks"
+        leave()
         quiet(answered)
     if step > 1:
         # Only step 1 ends with a power cut: here nothing may be lost.

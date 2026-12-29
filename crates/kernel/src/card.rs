@@ -3,10 +3,11 @@
 //! into config.txt, in one write of a single sector. Until then every other start brings the old one back.
 
 use crate::{date, global::Global, nas::{self, At, Nets}, println, restart, sd::{self, Card, Stream}, sticks::{self, Medium, Sticks, Trouble}, time};
-use alloc::{collections::VecDeque, string::String, sync::Arc, vec, vec::Vec};
+use alloc::{collections::VecDeque, rc::Rc, string::String, sync::Arc, vec, vec::Vec};
 use core::cell::Cell;
 use core::task::{Poll, ready};
 use luneo_beam_emu::{System, answer::MOST_STATE};
+use luneo_beam_files::LOST;
 use luneo_beam_games::{Files, Library, Load, State, Stored};
 use luneo_beam_home::{Answer, Fault, Kind};
 use luneo_beam_menu::{FILE_LEN, PART, Settings};
@@ -379,6 +380,8 @@ pub struct Shelf {
     /// Where files are for which there is room, as of which start of the card.
     rooms: Vec<(String, u32, Room)>,
     tree: Option<Tree>,
+    /// Of the file that loads from the card: the block that was read last, or 0, or `LOST`. And of which start of the card that is.
+    place: (Rc<Cell<u32>>, u32),
     /// The start of the card that it knows of.
     tree_of: u32,
     /// How long `tree` and those who read and write past it had the card in this turn, and the longest of all turns since `longest_turn`.
@@ -582,7 +585,7 @@ impl Shelf {
             // SAFETY: the caller calls once.
             library: unsafe { LIBRARY.get() },
             files: None, wanted: Cell::new(false), began: 0, longest: 0, saves: VecDeque::new(), lost: None, rooms: Vec::new(),
-            tree: None, tree_of: 0, spent: 0, most: 0, careful: false, user: (User::Shell, 0), faults: 0, changed: None, old: false, states: 0, reserves: false, counts: false, tickets: (0, 0),
+            tree: None, place: Default::default(), tree_of: 0, spent: 0, most: 0, careful: false, user: (User::Shell, 0), faults: 0, changed: None, old: false, states: 0, reserves: false, counts: false, tickets: (0, 0),
             home: Home::Unknown, moved: Moved::default(), looked: Vec::new(), look: None, long: Vec::new(), making: None, folders: 0,
         }
     }
@@ -916,7 +919,7 @@ impl Shelf {
                 let Ok(card) = Card::started().map(Medium::Card) else { return Poll::Ready(Err(Fault::NoCard)) };
                 match &mut self.tree {
                     Some(tree) => tree.renew(card),
-                    None => self.tree = Some(Tree::new(card)),
+                    None => self.tree.insert(Tree::new(card)).watch(self.place.0.clone()),
                 }
                 self.tree_of = sd::starts();
             }
@@ -1178,8 +1181,13 @@ impl Shelf {
             return;
         }
         self.changed = Some(time::micros());
-        // It remembers a part of the tables.
-        self.files = None;
+        if let Some(files) = &mut self.files {
+            files.others_wrote();
+        }
+        // It is gone now, and whoever looks for it from its beginning finds that out.
+        if self.place.0.get() == LOST {
+            self.place.0.set(0);
+        }
         let folder = path.trim_start_matches('/').split('/').next().unwrap_or("");
         if folder.eq_ignore_ascii_case("saves") {
             self.rooms.clear();
@@ -1262,12 +1270,31 @@ impl Shelf {
         if !self.saves.is_empty() {
             return Ok(false);
         }
-        let start = time::micros();
-        let files = self.files()?;
-        let mut done = Ok(false);
-        while matches!(done, Ok(false)) && time::micros() < start + PIECE_US {
-            done = load.step(files, buffer).map_err(of_card);
+        #[cfg(feature = "test-keys")]
+        if RESTLESS.load(core::sync::atomic::Ordering::Relaxed) > 0 {
+            RESTLESS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            self.changed("/restless");
         }
+        let start = time::micros();
+        // Until the change that takes the place away is done, some of it still looks as before: no place is good for longer than now.
+        let is_lost = self.place.0.get() == LOST && load.got() > 0;
+        let is_there = ![0, LOST].contains(&self.place.0.get()) && self.place.1 == sd::starts();
+        let files = self.files()?;
+        if !is_there {
+            files.lose_place();
+        }
+        // At least one, however long the beginning took.
+        let done = loop {
+            let done = load.step(files, buffer).map_err(of_card);
+            if !matches!(done, Ok(false)) || time::micros() >= start + PIECE_US {
+                break done;
+            }
+        };
+        let last = if done.is_ok() { files.last_block() } else { 0 };
+        if !is_lost {
+            self.place.0.set(last);
+        }
+        self.place.1 = sd::starts();
         self.forget_after(done)
     }
 
@@ -1311,6 +1338,10 @@ impl Shelf {
         done
     }
 }
+
+/// For tests, if it isn't 0: something else on the card changes before every piece that is loaded, and this grows.
+#[cfg(feature = "test-keys")]
+pub static RESTLESS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 pub type GamesError = luneo_beam_games::Error<Trouble>;
 

@@ -746,6 +746,54 @@ fn a_large_file_is_read_everywhere() {
     }
 }
 
+/// Somebody else reads a file block by block and goes on from the last one: whatever happens elsewhere, that is still good, and as soon as it
+/// isn't, it is said.
+#[test]
+fn a_place_is_lost_in_time() {
+    use luneo_beam_files::LOST;
+    for kinds in [KINDS[0], KINDS[1], KINDS[4]] {
+        let image = Image::new("place", kinds);
+        let (card, f, place) = (&image.card, &mut image.files(), Rc::new(Cell::new(0)));
+        f.watch(place.clone());
+        let (data, len) = (Random(5).data(300_000), 300_000);
+        let mut ends: Vec<fn(&mut Files<Card>) -> luneo_beam_files::Answer<(), std::io::Error>> = vec![];
+        ends.push(|f| f.remove("/big"));
+        ends.push(|f| f.write("/big", 0, b"new"));
+        ends.push(|f| f.write("/big", 5000, b"shorter"));
+        ends.push(|f| f.replace("/other", "/big"));
+        for (i, end) in ends.into_iter().enumerate() {
+            for path in ["/before", "/big", "/other", "/after"] {
+                wait(card, || f.write(path, 0, &data)).unwrap();
+            }
+            let blocks: Vec<u32> = wait(card, || f.reserve("/big", len)).unwrap().iter().flat_map(|r| r.0..r.0 + r.1).collect();
+            let block = blocks[400];
+            place.set(block);
+            // All that leaves it where it is.
+            wait(card, || f.remove("/before")).unwrap();
+            wait(card, || f.write("/after", 100, b"shorter")).unwrap();
+            wait(card, || f.write("/big", len, &data)).unwrap();
+            wait(card, || f.write("/big", 500 * 512, b"shorter behind it")).unwrap();
+            wait(card, || f.patch("/big", 0, b"x")).unwrap();
+            wait(card, || f.rename("/big", "/moved")).unwrap();
+            wait(card, || f.rename("/moved", "/big")).unwrap();
+            for n in 0..20 {
+                wait(card, || f.write(&format!("/small{n}"), 0, b"x")).unwrap();
+            }
+            assert_eq!(place.get(), block, "{kinds:?} {i}");
+            if i % 2 == 1 {
+                f.renew(card.clone());
+            }
+            // It is said before the block gets something else, and before the table on the card says so.
+            card.writes.take();
+            while end(f).is_pending() {
+                let changed = card.writes.borrow().iter().any(|(b, _)| *b == block);
+                assert!(!changed || place.get() == LOST, "{kinds:?} {i}");
+            }
+            assert_eq!(place.get(), LOST, "{kinds:?} {i}");
+        }
+    }
+}
+
 /// A file gets room without contents. Whenever the power goes, it is a whole file, others never change, and it can be asked for again.
 #[test]
 fn a_file_gets_room() {
