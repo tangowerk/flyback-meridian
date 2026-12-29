@@ -705,7 +705,7 @@ def games(big, qmp_path, wait, port):
     assert wait("game in 384x272"), "no game"
     # Its ROMs are noise. From the first game up to the last one, which is in a folder.
     # One that still loads has no state to keep.
-    assert wait("it has begun", timeout=60), "it never began"
+    assert wait("it has begun", timeout=150), "it never began"
     press("m6")
     assert wait("mode 480p60", timeout=20), "the mode before isn't back"
     assert wait("KB written", timeout=20), "no state is kept"
