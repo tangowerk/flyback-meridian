@@ -11,6 +11,7 @@ use core::cell::UnsafeCell;
 use core::ptr::addr_of;
 
 use crate::heap;
+use luneo_beam_app::{BASE, Plan, ROOM};
 
 const BLOCK: usize = 2 << 20;
 /// Everything from here to 4 GiB is peripherals (GENET, PCIe, GIC, the BCM2835 block).
@@ -68,6 +69,21 @@ struct Rooms {
 // SAFETY: only core 0 writes them, before the others use them.
 unsafe impl Sync for Rooms {}
 
+/// The maps for apps from files: these have an address of their own for the room, `BASE`, and see neither the program of the kernel nor its constants.
+#[repr(C, align(4096))]
+struct Apps {
+    /// Of the first GiB, for all of them: what they are told and their stacks.
+    low: UnsafeCell<[u64; 512]>,
+    /// Of the GiB from `BASE` on: made anew for each app that is loaded.
+    room: UnsafeCell<[[u64; 512]; heap::APPS]>,
+    level1: UnsafeCell<[[u64; 512]; heap::APPS]>,
+}
+// SAFETY: core 0 writes them before the others use them, then core 1 those of a room that nobody is in.
+unsafe impl Sync for Apps {}
+
+static APPS: Apps = Apps { low: UnsafeCell::new([0; 512]), room: UnsafeCell::new([[0; 512]; heap::APPS]), level1: UnsafeCell::new([[0; 512]; heap::APPS]) };
+const _: () = assert!(BASE.is_multiple_of(1 << 30) && BASE >> 30 < 64 && BASE >> 30 != PCIE >> 30 && ROOM <= 1 << 30 && luneo_beam_app::BLOCK == BLOCK);
+
 static ROOMS: Rooms = Rooms { level3: UnsafeCell::new([[0; 512]; FINE]), level2: UnsafeCell::new([[0; 512]; heap::GUESTS]), level1: UnsafeCell::new([[0; 512]; heap::GUESTS]) };
 
 unsafe extern "C" {
@@ -109,6 +125,7 @@ pub fn name(address: usize) -> &'static str {
         a if a < end => "the kernel's data",
         a if heap::GUEST.contains(&a) => "a guest's room",
         a if heap::KERNEL.contains(&a) => "the kernel's memory",
+        a if (BASE..BASE + ROOM).contains(&a) => "its data",
         a if heap::TRAY.contains(&a) => "what it was told",
         a if heap::PICTURES.contains(&a) => "a guest's picture",
         a if (DEVICES..1 << 32).contains(&a) || (PCIE..PCIE + (1 << 30)).contains(&a) => "a device",
@@ -164,14 +181,81 @@ pub fn make_rooms() {
             set(level1, i, unsafe { kernel.add(i * 512) } as u64 | TABLE);
         }
     }
+    make_apps(kernel);
     // SAFETY: barriers: the tables are there before anybody gets to know of them.
     unsafe { asm!("dsb ish", "isb", options(nostack)) };
+}
+
+/// The part of the maps for apps that stays, their rooms still shut.
+fn make_apps(kernel: *mut u64) {
+    let (low, rooms, level1) = (APPS.low.get() as *mut u64, APPS.room.get() as *mut u64, APPS.level1.get() as *mut u64);
+    // SAFETY: tables of ours that no core uses yet, and all indices are inside.
+    unsafe {
+        for i in 0..512 {
+            let (address, before) = (i * BLOCK, kernel.add(i).read_volatile());
+            let rights = match address {
+                // A guard. All else is the kernel's, as it was.
+                _ if before & VALID == 0 => 0,
+                a if (1..4).any(|core| guest_stack(core).contains(&a)) => FOR_ALL | NEVER_EXECUTE,
+                a if heap::TRAY.contains(&a) => FOR_ALL | READ_ONLY | NEVER_EXECUTE,
+                _ => 0,
+            };
+            low.add(i).write_volatile(before | rights);
+        }
+        for app in 0..heap::APPS {
+            let level1 = level1.add(app * 512);
+            level1.write_volatile(low as u64 | TABLE);
+            (1..4).for_each(|i| level1.add(i).write_volatile(kernel.add(i * 512) as u64 | TABLE));
+            level1.add(BASE >> 30).write_volatile(rooms.add(app * 512) as u64 | TABLE);
+        }
+    }
+}
+
+/// Gives an app the rights to its room, which begins `at` in RAM: code that can't be written to, constants, and all the rest without execution.
+///
+/// # Safety
+/// `guest` is a room for apps, and no core is there.
+pub unsafe fn open_app(guest: usize, at: usize, plan: &Plan) {
+    let table = |i: usize| {
+        assert!(i < 512);
+        // SAFETY: inside the array.
+        unsafe { (APPS.room.get() as *mut [u64; 512]).add((guest - heap::GUESTS).min(heap::APPS - 1)).cast::<u64>().add(i) }
+    };
+    // Everything of the one before is forgotten first.
+    // SAFETY: nobody uses this map.
+    (0..512).for_each(|i| unsafe { table(i).write_volatile(0) });
+    // SAFETY: only makes the cores forget, by the number that `enter` gives this map.
+    unsafe { asm!("dsb ishst", "tlbi aside1is, {}", "dsb ish", "isb", in(reg) (guest as u64 + 1) << 48, options(nostack)) };
+    for i in 0..ROOM / BLOCK {
+        let rights = match i {
+            i if i < plan.code => READ_ONLY | NOT_BY_KERNEL,
+            i if i < plan.code + plan.constants => READ_ONLY | NEVER_EXECUTE,
+            _ => NEVER_EXECUTE,
+        };
+        // SAFETY: as above.
+        unsafe { table(i).write_volatile((at + i * BLOCK) as u64 | INNER_SHAREABLE | NOT_GLOBAL | ACCESSED | CACHED << 2 | VALID | FOR_ALL | rights) };
+    }
+    // SAFETY: barriers.
+    unsafe { asm!("dsb ish", "isb", options(nostack)) };
+}
+
+/// What was written there can be executed.
+pub fn make_code(address: usize, len: usize) {
+    // SAFETY: cache maintenance doesn't change what the program sees.
+    unsafe {
+        for line in (address & !(LINE - 1)..address + len).step_by(LINE) {
+            asm!("dc cvau, {}", in(reg) line, options(nostack));
+        }
+        asm!("dsb ish", "ic ialluis", "dsb ish", "isb", options(nostack));
+    }
 }
 
 /// This core uses the map of this room from here on, or the kernel's. Both have the kernel's program and stacks at the same place.
 pub fn enter(room: Option<usize>) {
     let table = match room {
-        // SAFETY: inside the array.
+        // SAFETY: inside the arrays.
+        Some(room) if heap::is_app(room) => unsafe { (APPS.level1.get() as *const u64).add((room - heap::GUESTS) * 512) as u64 | (room as u64 + 1) << 48 },
+        // SAFETY: as above.
         Some(room) => unsafe { (ROOMS.level1.get() as *const u64).add(room * 512) as u64 | (room as u64 + 1) << 48 },
         None => TABLES.level1.get() as u64,
     };

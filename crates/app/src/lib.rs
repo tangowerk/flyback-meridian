@@ -1,0 +1,226 @@
+//! An app or emulator as one file: program, name, picture, version and licence. Anybody may bring one, and it starts without a question: nothing
+//! in it is believed. What `App::read` lets through fits into a room and says where each part of it goes; what the program does there is
+//! no business of this crate, it only ever has its room.
+//!
+//! The program is linked to [`BASE`], an address that only the memory map of a guest has. So nothing in it needs to be changed when it is loaded,
+//! and a file has no list of places to write to.
+//!
+//! ```text
+//! 0    magic, contract, sizes, entry, sum (little endian, see `HEAD`)
+//! 128  name 8, title 40, version 16, padded with zeros
+//! 192  picture, licence, code, constants, data, one after the other, to the end of the file
+//! ```
+
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+pub mod elf;
+
+use alloc::vec::Vec;
+use core::fmt;
+use core::ops::Range;
+
+/// Grows with every change of what kernel and guests say to each other. An app only starts with the kernel it was made for.
+pub const CONTRACT: u32 = 1;
+/// Where the program finds itself: behind all memory and devices that there are.
+pub const BASE: usize = 0x2_0000_0000;
+/// What each app has, with everything in it.
+pub const ROOM: usize = 128 << 20;
+/// Rights are given to pieces of this size: code, constants and data each begin with a new one.
+pub const BLOCK: usize = 2 << 20;
+/// At least so much is left for what it asks for while it runs.
+pub const LEAST_HEAP: usize = 1 << 20;
+/// Its two pictures are at the end of the room: it draws one while the other is shown.
+pub const PICTURE: usize = 2 << 20;
+pub const PICTURES: usize = ROOM - 2 * PICTURE;
+pub const ENDING: &str = "app";
+/// No file is larger: whoever reads one needs to know before.
+pub const MOST: usize = 32 << 20;
+/// Pixels of a picture's side.
+pub const MOST_SIDE: usize = 256;
+pub const MOST_LICENCE: usize = 256 << 10;
+
+const MAGIC: &[u8; 8] = b"BEAMAPP\n";
+const NAMES: usize = 128;
+const HEAD: usize = 192;
+const SUM: Range<usize> = 48..56;
+
+/// Parts of a file that `write` puts together.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Parts<'a> {
+    /// Of the folder with its states: capital letters and digits, 8 at most.
+    pub name: &'a str,
+    pub title: &'a str,
+    pub version: &'a str,
+    /// Red, green, blue, line by line. Without one the size is 0.
+    pub picture: &'a [u8],
+    pub picture_size: (u16, u16),
+    pub licence: &'a str,
+    pub code: &'a [u8],
+    pub constants: &'a [u8],
+    pub data: &'a [u8],
+    /// Bytes behind the data that are zero at the start.
+    pub zeros: usize,
+    /// Where in the code it begins.
+    pub entry: usize,
+}
+
+/// A file that can be loaded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct App<'a> {
+    pub parts: Parts<'a>,
+    pub plan: Plan,
+}
+
+/// Where its parts go, from the beginning of the room. Code may only be read and executed, constants only be read, the rest never be executed.
+#[derive(Clone, Debug, Copy, PartialEq, Eq)]
+pub struct Plan {
+    /// Blocks of code, then of constants; all others are its own to write to.
+    pub code: usize,
+    pub constants: usize,
+    /// Beginning of the data, and the first byte behind its zeros.
+    pub data: usize,
+    pub heap: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    NoApp,
+    /// The contract it was made for.
+    Contract(u32),
+    Damaged,
+    TooLarge,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Error::NoApp => f.write_str("not an app"),
+            Error::Contract(n) if *n > CONTRACT => f.write_str("the app needs a newer Beam"),
+            Error::Contract(_) => f.write_str("the app is too old for this Beam"),
+            Error::Damaged => f.write_str("the app's file is damaged"),
+            Error::TooLarge => f.write_str("the app is too large"),
+        }
+    }
+}
+
+impl core::error::Error for Error {}
+
+impl Plan {
+    /// `None`: it doesn't fit.
+    pub fn new(code: usize, constants: usize, data: usize, zeros: usize) -> Option<Self> {
+        let blocks = |bytes: usize| bytes.div_ceil(BLOCK);
+        let (code, constants) = (blocks(code), blocks(constants));
+        let start = code.checked_add(constants)?.checked_mul(BLOCK)?;
+        let heap = start.checked_add(data)?.checked_add(zeros)?.checked_next_multiple_of(16)?;
+        (heap.checked_add(LEAST_HEAP)? <= PICTURES).then_some(Self { code, constants, data: start, heap })
+    }
+}
+
+fn number(file: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(file.get(at..at + 4)?.try_into().ok()?))
+}
+
+/// Text in a field with zeros behind it.
+fn text(field: &[u8]) -> Option<&str> {
+    let len = field.iter().position(|b| *b == 0).unwrap_or(field.len());
+    let (text, rest) = field.split_at(len);
+    let text = core::str::from_utf8(text).ok()?;
+    (rest.iter().all(|b| *b == 0) && is_line(text)).then_some(text)
+}
+
+/// It ends up on the screen, in the log and in lists.
+fn is_line(text: &str) -> bool {
+    !text.is_empty() && text.trim() == text && !text.chars().any(char::is_control)
+}
+
+/// It is the name of a folder.
+fn is_name(name: &str) -> bool {
+    (1..=8).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+}
+
+/// Finds damage, not people who mean it: they can calculate it, too.
+fn sum(file: &[u8]) -> u64 {
+    let step = |h: u64, v: u64| (h ^ v).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(29);
+    let part = |h: u64, data: &[u8]| {
+        let (words, rest) = data.as_chunks::<8>();
+        let h = words.iter().fold(step(h, data.len() as u64), |h, w| step(h, u64::from_le_bytes(*w)));
+        rest.iter().fold(h, |h, b| step(h, *b as u64))
+    };
+    part(part(0, &file[..SUM.start]), &file[SUM.end..])
+}
+
+/// Whether the beginning of a file is that of an app, and which contract it was made for. That much holds for all contracts.
+pub fn contract(file: &[u8]) -> Option<u32> {
+    file.starts_with(MAGIC).then(|| number(file, 8)).flatten()
+}
+
+impl<'a> App<'a> {
+    /// All that is needed to load it, or why not.
+    pub fn read(file: &'a [u8]) -> Result<Self, Error> {
+        match contract(file) {
+            None => return Err(Error::NoApp),
+            Some(CONTRACT) => {}
+            Some(other) => return Err(Error::Contract(other)),
+        }
+        if file.len() > MOST {
+            return Err(Error::TooLarge);
+        }
+        if file.len() < HEAD || file[SUM] != sum(file).to_le_bytes() {
+            return Err(Error::Damaged);
+        }
+        Self::parts(file).ok_or(Error::Damaged)?
+    }
+
+    fn parts(file: &'a [u8]) -> Option<Result<Self, Error>> {
+        let (head, mut rest) = file.split_at_checked(HEAD)?;
+        let size = |at| number(head, at).map(|n| n as usize);
+        let [entry, code, constants, data, zeros, licence, side] = [size(12)?, size(16)?, size(20)?, size(24)?, size(28)?, size(32)?, size(36)?];
+        let (width, height) = (side & 0xFFFF, side >> 16);
+        if head[40..SUM.start].iter().chain(&head[SUM.end..NAMES]).any(|b| *b != 0) || width.max(height) > MOST_SIDE || (width == 0) != (height == 0) || licence > MOST_LICENCE {
+            return None;
+        }
+        let names = &head[NAMES..];
+        let (name, title, version) = (text(&names[..8])?, text(&names[8..48])?, text(&names[48..])?);
+        let mut take = |n: usize| rest.split_off(..n);
+        let parts = Parts {
+            name, title, version, picture: take(width * height * 3)?, picture_size: (width as u16, height as u16), licence: core::str::from_utf8(take(licence)?).ok()?,
+            code: take(code)?, constants: take(constants)?, data: take(data)?, zeros, entry,
+        };
+        if !is_name(name) || !rest.is_empty() || !entry.is_multiple_of(4) || entry.checked_add(4)? > code {
+            return None;
+        }
+        Some(Plan::new(code, constants, data, zeros).map(|plan| Self { parts, plan }).ok_or(Error::TooLarge))
+    }
+}
+
+/// The file of an app. What comes out can be read again, or there is an error.
+pub fn write(parts: &Parts) -> Result<Vec<u8>, Error> {
+    let small = |n: usize| u32::try_from(n).map_err(|_| Error::TooLarge);
+    let mut file = Vec::from(*MAGIC);
+    let (width, height) = parts.picture_size;
+    if parts.picture.len() != width as usize * height as usize * 3 {
+        return Err(Error::Damaged);
+    }
+    for n in [CONTRACT, small(parts.entry)?, small(parts.code.len())?, small(parts.constants.len())?, small(parts.data.len())?, small(parts.zeros)?, small(parts.licence.len())?, width as u32 | (height as u32) << 16] {
+        file.extend(n.to_le_bytes());
+    }
+    file.resize(NAMES, 0);
+    for (text, end) in [(parts.name, 8), (parts.title, 48), (parts.version, 64)] {
+        file.extend(text.as_bytes());
+        // Longer than its field.
+        if file.len() > NAMES + end {
+            return Err(Error::Damaged);
+        }
+        file.resize(NAMES + end, 0);
+    }
+    for part in [parts.picture, parts.licence.as_bytes(), parts.code, parts.constants, parts.data] {
+        file.extend(part);
+    }
+    let sum = sum(&file);
+    file[SUM].copy_from_slice(&sum.to_le_bytes());
+    App::read(&file)?;
+    Ok(file)
+}
