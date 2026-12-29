@@ -22,8 +22,11 @@ pub struct Fake {
     /// Others that are open, the one used last at the end.
     pub parked: Vec<(u32, String)>,
     ids: u32,
+    most: u32,
     /// Why the guest went, if it wasn't ended.
     pub crash: Option<String>,
+    /// Somebody else has another one started, and it is still loading.
+    pub loading: bool,
     pub on_screen: bool,
     pub values: BTreeMap<&'static str, Setting>,
     pub last: Option<(String, String)>,
@@ -64,6 +67,12 @@ pub fn picture(ink: u32) -> Arc<Picture> {
 }
 
 impl Fake {
+    /// With a key, not from the shell.
+    pub fn bring_now(&mut self, title: &str) {
+        let id = self.parked.iter().find(|p| p.1 == title).unwrap().0;
+        while self.bring(id).is_pending() {}
+    }
+
     fn park(&mut self) {
         if let Some(guest) = self.guest.take() {
             self.parked.push((self.ids, guest.title));
@@ -77,6 +86,7 @@ impl Fake {
             guest: None,
             parked: vec![],
             ids: 0,
+            most: 0,
             crash: None,
             on_screen: false,
             values: values.map(|(n, min, max, value)| (n, Setting { value, min, max })).into(),
@@ -88,6 +98,7 @@ impl Fake {
             waits: None,
             alone: false,
             others: 0,
+            loading: false,
             random: 7,
             receives: false,
             net: Box::new(NoNet),
@@ -299,6 +310,10 @@ impl World for Fake {
         Poll::Ready(self.folder(path).map(|()| (self.room as u64, 30 << 30)))
     }
 
+    fn blank_disk(&self, path: &str, name: Option<&str>) -> Option<Vec<u8>> {
+        path.to_lowercase().ends_with(".d64").then(|| [name.unwrap_or("raw").as_bytes(), &[0; 40_000]].concat())
+    }
+
     fn start(&mut self, path: &str) -> Answer<()> {
         slowly!(self, "start {path}");
         let node = self.node(path)?.clone();
@@ -308,9 +323,10 @@ impl World for Fake {
         let title = node.name.rsplit_once('.').map_or(node.name.as_str(), |n| n.0).to_string();
         self.last = Some((title.clone(), path.into()));
         self.park();
-        self.parked.retain(|p| p.1 != title);
-        self.ids += 1;
-        self.guest = Some(Guest { title, folder: "/c64".into(), frozen: false, frame: 1 });
+        // One that is open keeps its number.
+        self.ids = self.parked.iter().position(|p| p.1 == title).map_or(self.most + 1, |at| self.parked.remove(at).0);
+        self.most = self.most.max(self.ids);
+        self.guest = Some(Guest { id: self.ids, title, folder: "/c64".into(), frozen: false, frame: 1 });
         self.on_screen = true;
         for folder in ["/c64", "/c64/video", "/c64/disk", "/c64/states"] {
             self.put(folder, Kind::Folder, b"");
@@ -325,8 +341,8 @@ impl World for Fake {
     }
 
     fn opened(&self) -> Vec<Open> {
-        let one = |id, title: &str, front| Open { id, title: title.into(), folder: format!("/open/{title}"), front, whole: true, picture: Some(picture(title.len() as u32)) };
-        let front = self.guest.iter().map(|g| one(self.ids, &g.title, true));
+        let one = |id, title: &str, front| Open { id, title: title.into(), what: "C64", folder: format!("/open/{title}"), front, whole: true, picture: Some(picture(title.len() as u32)) };
+        let front = self.guest.iter().filter(|_| !self.loading).map(|g| one(self.ids, &g.title, true));
         front.chain(self.parked.iter().rev().map(|(id, title)| one(*id, title, false))).collect()
     }
 
@@ -336,7 +352,7 @@ impl World for Fake {
         let (id, title) = self.parked.remove(at);
         self.park();
         self.ids = id;
-        self.guest = Some(Guest { title, folder: "/c64".into(), frozen: false, frame: 1 });
+        self.guest = Some(Guest { id, title, folder: "/c64".into(), frozen: false, frame: 1 });
         self.on_screen = true;
         Poll::Ready(Ok(()))
     }
@@ -351,7 +367,11 @@ impl World for Fake {
     }
 
     fn guest(&self) -> Option<Guest> {
-        self.guest.clone()
+        self.guest.clone().filter(|_| !self.loading)
+    }
+
+    fn is_changing(&self) -> bool {
+        self.loading
     }
 
     fn crash(&mut self) -> Option<String> {

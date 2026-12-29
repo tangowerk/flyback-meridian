@@ -9,7 +9,6 @@ const FAST: u32 = 10;
 const BACK: usize = 1 << 15;
 const LONG: usize = 15;
 
-#[derive(Clone)]
 struct Codes {
     /// By the next bits: symbol and length; 0: a longer one, or none.
     fast: Vec<u16>,
@@ -86,7 +85,7 @@ impl Source<'_> {
 }
 
 /// Bits, the lowest first.
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct Bits {
     held: u64,
     count: u32,
@@ -153,7 +152,6 @@ enum At {
     End,
 }
 
-#[derive(Clone)]
 pub struct Inflate {
     bits: Bits,
     at: At,

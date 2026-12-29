@@ -15,7 +15,7 @@ use core::ptr::{NonNull, null_mut};
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering::{Acquire, Relaxed, Release}};
 use core::task::Poll;
 use linked_list_allocator::Heap;
-use luneo_beam_emu::{Error, Wish};
+use luneo_beam_emu::{Error, MOST, Wish};
 use luneo_beam_home::{Entry, Fault};
 
 /// Free RAM on every Pi 4, also one with 1 GiB: behind the graphics chip's, before the firmware's.
@@ -26,6 +26,13 @@ pub const GUESTS: usize = 8;
 pub const SIZE: usize = (GUEST.end - GUEST.start) / GUESTS;
 /// What the guest is told for one piece of work. post.rs tests the RAM behind it.
 pub const TRAY: Range<usize> = 0x1400_0000..0x1600_0000;
+/// Two pictures for each guest, beside its room and as open to it: it draws one while the kernel shows the other. Whole blocks of the memory
+/// map, which never changes for them.
+pub const PICTURES: Range<usize> = 0x1600_0000..0x1800_0000;
+const PICTURE: usize = 2 << 20;
+/// Pixels of the largest one: as `Machine::video` says.
+pub const LARGEST_PICTURE: (usize, usize) = (768, 576);
+const _: () = assert!(PICTURES.end - PICTURES.start == GUESTS * 2 * PICTURE && LARGEST_PICTURE.0 * LARGEST_PICTURE.1 * 4 <= PICTURE);
 
 struct Part {
     /// The core that is at it, or FREE.
@@ -90,6 +97,27 @@ impl Room {
 /// Where a room begins.
 pub fn start(guest: usize) -> usize {
     GUEST.start + guest.min(GUESTS - 1) * SIZE
+}
+
+/// Where a guest has its two pictures.
+pub fn pictures(guest: usize) -> Range<usize> {
+    let start = PICTURES.start + guest.min(GUESTS - 1) * 2 * PICTURE;
+    start..start + 2 * PICTURE
+}
+
+/// Guest: one of its pictures, 0 or 1, to draw it. `None`: not so large.
+pub fn canvas(side: usize, pixels: usize) -> Option<&'static mut [u32]> {
+    let guest = (cores::room()? - GUEST.start) / SIZE;
+    let start = pictures(guest).start + (side & 1) * PICTURE;
+    // SAFETY: RAM for this, always mapped here; the kernel shows the other one, and only core 1 draws.
+    (pixels * 4 <= PICTURE).then(|| unsafe { core::slice::from_raw_parts_mut(start as *mut u32, pixels) })
+}
+
+/// Kernel: the picture that a guest has drawn. If it scribbles there later it is an ugly picture and nothing else: every number is a colour.
+pub fn drawn(guest: usize, side: usize, pixels: usize) -> &'static [u32] {
+    assert!(pixels * 4 <= PICTURE);
+    // SAFETY: see above.
+    unsafe { core::slice::from_raw_parts((pictures(guest).start + (side & 1) * PICTURE) as *const u32, pixels) }
 }
 
 struct Kernel(Part);
@@ -191,6 +219,7 @@ pub unsafe fn scrub(guest: usize) {
     // SAFETY: nobody is there, see above.
     unsafe {
         core::ptr::write_bytes(start(guest) as *mut u8, 0, SIZE);
+        core::ptr::write_bytes(pictures(guest).start as *mut u8, 0, pictures(guest).len());
         wipe(guest);
     }
 }
@@ -353,8 +382,16 @@ impl Own for Wish {
     fn own(&self) -> Self {
         match self {
             Wish::Names => Wish::Names,
-            Wish::Read { file, from, len } => Wish::Read { file: file.own(), from: *from, len: *len },
-            Wish::Write { file, from, data } => Wish::Write { file: file.own(), from: *from, data: check(data).to_vec() },
+            Wish::Journal => Wish::Journal,
+            Wish::Read { file, from, len } => {
+                // Core 0 makes room for it.
+                assert!(*len <= MOST, "it wants to read {len} bytes at once");
+                Wish::Read { file: file.own(), from: *from, len: *len }
+            }
+            Wish::Write { file, from, data } => {
+                assert!(data.len() <= MOST, "it wants to write {} bytes at once", data.len());
+                Wish::Write { file: file.own(), from: *from, data: check(data).to_vec() }
+            }
         }
     }
 }

@@ -9,7 +9,6 @@ use crate::{DAMAGED, Fault, le16};
 const STEP: usize = 100_000;
 const GROUND: [u8; 3] = [0x50; 3];
 
-#[derive(Clone)]
 pub struct Gif {
     pub size: (usize, usize),
     palette: Vec<[u8; 3]>,

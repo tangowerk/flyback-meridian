@@ -8,7 +8,9 @@
 //! the mouse moves.
 
 mod disk;
+pub mod blank;
 mod hard;
+mod journal;
 mod keys;
 mod values;
 
@@ -96,6 +98,10 @@ pub struct Amiga {
     counters: [u8; 2],
     pixels: Arc<Vec<u32>>,
     hard: Option<Box<hard::Image>>,
+    /// Just switched on, without its hard disk: for one that can't go on with a state.
+    fresh: Option<Arc<Amiga>>,
+    /// That was so.
+    anew: Option<Progress>,
     /// The number of the picture that runs, and whether it isn't complete.
     now: u32,
     halfway: bool,
@@ -148,7 +154,9 @@ impl Amiga {
             way: [0; 2],
             counters: [0; 2],
             pixels: Arc::new(vec![0; WIDTH * HEIGHT]),
-            hard,
+            hard: None,
+            fresh: None,
+            anew: None,
             now: 0,
             halfway: false,
             rate: 0,
@@ -156,6 +164,10 @@ impl Amiga {
         for drive in 0..amiga.drives() {
             amiga.slots[drive].disk = Some(game.first + drive).filter(|d| *d < amiga.disks.len());
             amiga.put_in(drive);
+        }
+        if hard.is_some() {
+            amiga.fresh = Some(Arc::new(amiga.clone()));
+            amiga.hard = hard;
         }
         Ok(amiga)
     }
@@ -227,6 +239,20 @@ impl Amiga {
         out.extend(disk.map_or(0, |d| self.disks[d].1).to_le_bytes());
     }
 
+    /// Switched off and on. What was written to the disks stays.
+    fn begin_anew(&mut self) {
+        let Some(fresh) = self.fresh.clone() else { return };
+        (0..2).for_each(|drive| self.take_out(drive));
+        let mut new = Amiga::clone(&fresh);
+        (0..2).for_each(|drive| new.take_out(drive));
+        new.slots = fresh.slots;
+        (new.away, new.altered, new.hard, new.fresh) = (take(&mut self.away), true, self.hard.take(), Some(fresh));
+        new.anew = Some(Progress::Failed("The hard disk has changed too much since then: started from the beginning".into()));
+        new.set_sound_rate(self.rate);
+        *self = new;
+        (0..2).for_each(|drive| self.put_in(drive));
+    }
+
     /// The beginning of the hard disk is here: the machine can be switched on.
     fn begin(&mut self) {
         let Some(image) = &self.hard else { return };
@@ -238,8 +264,16 @@ impl Amiga {
 
     /// One picture, or what of it can be done. False: it isn't complete, the hard disk is needed.
     fn run(&mut self, input: &Input) -> bool {
+        if let Some(image) = &mut self.hard {
+            if !image.is_settled() {
+                return false;
+            }
+            if image.is_lost() {
+                self.begin_anew();
+            }
+        }
         if let Some(image) = &self.hard && self.core.board.hard.as_ref().is_some_and(|h| h.sectors == 0) {
-            if !image.ready() {
+            if !image.is_ready() {
                 return false;
             }
             self.begin();
@@ -341,7 +375,7 @@ impl Machine for Amiga {
         match self.hard.as_ref().and_then(|image| image.broken.as_ref()) {
             Some(failed) => failed,
             None if self.started < START => &Progress::Starting,
-            None => &Progress::Running,
+            None => self.anew.as_ref().unwrap_or(&Progress::Running),
         }
     }
 
@@ -408,7 +442,7 @@ impl Machine for Amiga {
         (self.hard, self.now, self.halfway) = (image, now, halfway);
         (self.slots, self.caps, self.second, self.counters) = (slots, caps, second, counters);
         (self.started, self.way, self.held) = (started, way, held);
-        (self.away, self.altered) = (away, true);
+        (self.away, self.altered, self.anew) = (away, true, None);
         (0..2).for_each(|drive| self.put_in(drive));
         Ok(())
     }

@@ -7,6 +7,10 @@
 *C64 and Amiga 500 games
  from the card, for keys,
  mouse and gamepad
+*Apps: music, pictures and
+ Ringlet, a game of light
+*An AI on a PC can see and
+ control Beam over MCP
 *Nine places to save a game
  and one step of undo
 *SSH and SFTP from a PC,

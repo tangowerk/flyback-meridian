@@ -494,6 +494,42 @@ fn a_list_to_dial() {
     assert_eq!(text(&d), "# mine\nBad: rm -r /home\nnonsense\n");
 }
 
+/// Whoever is busy is called again, if somebody wants that, and only from the list.
+#[test]
+fn until_somebody_picks_up() {
+    let (mut d, net) = desk();
+    let busy = Stage::Failed(Fault::Other("refused".into()));
+    net.stage(busy.clone());
+    d.world.put("/home/dial.txt", Kind::File, b"Hub: telnet 198.51.100.7");
+    let said = d.run("telnet 198.51.100.7");
+    assert!(said.contains("refused") && !said.contains("again"), "{said}");
+    let asked = d.run("dial hub");
+    assert!(asked.contains("Call again until somebody picks up?"), "{asked}");
+    assert_eq!(d.focus().as_deref(), Some("Call again"));
+    d.press(0x4f);
+    d.press(0x28);
+    d.settle();
+    assert!(d.last().contains("refused") && !net.0.borrow().open, "{}", d.last());
+    d.run("dial hub");
+    net.0.borrow_mut().way = None;
+    d.press(0x28);
+    for _ in 0..100_000 {
+        d.turn();
+        if net.0.borrow().way.is_some() && !net.0.borrow().open {
+            // It rang once more, for nothing. The next time somebody is there.
+            net.stage(Stage::Open(Some(TO)));
+        }
+        if d.shell.is_calling() {
+            break;
+        }
+    }
+    net.say(b"Welcome");
+    turns(&mut d, 100);
+    assert!(d.shell.is_calling() && net.0.borrow().open, "{}", d.last());
+    d.shell.text("~.");
+    is_over(&mut d, &net);
+}
+
 /// Stopped at any moment nothing stays open.
 #[test]
 fn stopped() {

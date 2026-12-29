@@ -1,10 +1,11 @@
 //! The menu itself: what each key does on each page, and what that looks like.
 
+use crate::files::{Folder, ItemId};
 use crate::games::List;
 use crate::view::{ACCENT, DIM, LETTER, LIGHT, LINE, MARKED, PANEL, Text, View, WHITE};
 use crate::{Button, Image, Settings, States, Tone, states};
 use alloc::string::String;
-use luneo_beam_games::{Choice, Drives, GameId, Library, State};
+use luneo_beam_games::{Choice, Drives, GameId, Library, State, System};
 use luneo_beam_gpu::{Control, Effect};
 use luneo_beam_proto::{Mode, Place, Remote, SceneNames, Shape};
 
@@ -51,6 +52,16 @@ pub enum Action {
     Play(GameId),
     /// Read the list of games from the card, from the beginning.
     ReadGames,
+    /// An app without a file.
+    OpenApp(System),
+    /// `Facts::files` for this app, in the folder where it was last.
+    Files(System),
+    /// Into the folder that is this item, or with the file to its app.
+    OpenItem(usize),
+    /// One folder up.
+    FolderUp,
+    /// The same folder again.
+    ReadFolder,
     /// The running game from the beginning, with its disk as the game left it, or as it is in its image.
     ResetGame { new_disk: bool },
     /// 1 to 8.
@@ -74,6 +85,7 @@ pub enum Action {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Running<'a> {
     pub title: &'a str,
+    pub system: System,
     /// The first player has control port 1; most games want 2.
     pub swapped: bool,
     /// It has a disk that it can write to.
@@ -101,6 +113,8 @@ pub struct Facts<'a> {
     pub scenes: SceneNames<'a>,
     pub locked: bool,
     pub games: &'a Library,
+    /// What `Action::Files` asked for.
+    pub files: &'a Folder,
     pub game: Option<Running<'a>>,
 }
 
@@ -118,6 +132,9 @@ enum Page {
     Main,
     /// Opened over the picture, without the main page before it.
     Games { alone: bool },
+    Apps,
+    /// Files for one of them.
+    Files(System),
     /// Of the running game.
     Game,
     /// Its saved states.
@@ -174,11 +191,12 @@ enum Entry {
     Details,
     System,
     Effects,
+    Apps,
     Dial,
 }
 
-/// The digits are the places in the list, from 0; the last one has none, but is one step up from the first.
-const MAIN: [(Entry, &str); 11] = [
+/// The digits are the places in the list, from 0; the last two have none, but are a step or two up from the first.
+const MAIN: [(Entry, &str); 12] = [
     (Entry::Games, "Games"),
     (Entry::Mode, "Mode"),
     (Entry::Position, "Geometry"),
@@ -189,10 +207,14 @@ const MAIN: [(Entry, &str); 11] = [
     (Entry::Details, "Diagnostics"),
     (Entry::System, "System"),
     (Entry::Effects, "Effects"),
+    (Entry::Apps, "Apps"),
     (Entry::Dial, "Call a BBS"),
 ];
 /// The last two only if there is something to choose.
 const GAME: [&str; 11] = ["Continue", "Save state", "Load state", "Joystick", "Reset", "End game", "Other game", "Main menu", "To the shell", "Disk", "Settings"];
+const JOYSTICK: usize = 3;
+const RESETS: usize = 4;
+const OTHER: usize = 6;
 const DISK: usize = 9;
 const OPTIONS: usize = 10;
 /// As many rows as fit on the screen; a longer list moves.
@@ -209,7 +231,8 @@ pub struct Menu {
     /// The marked row, and that of the main page.
     row: usize,
     main_row: usize,
-    games: List,
+    games: List<GameId>,
+    files: List<ItemId>,
     /// The key that is being handled repeats.
     repeated: bool,
     image: usize,
@@ -242,15 +265,43 @@ struct Lag {
     count: i32,
 }
 
-/// Only a disk can be as new.
+/// The running app, if it isn't a game of some machine.
+fn app(facts: &Facts) -> Option<System> {
+    facts.game.map(|g| g.system).filter(|s| s.about().app)
+}
+
+/// All apps, as they are listed.
+fn apps() -> impl Iterator<Item = System> {
+    System::ALL.iter().copied().filter(|s| s.about().app)
+}
+
+/// Only a disk can be as new. What an app keeps isn't one.
 fn reset_rows(facts: &Facts) -> usize {
-    RESET.len() - !facts.game.is_some_and(|g| g.disk) as usize
+    RESET.len() - (app(facts).is_some() || !facts.game.is_some_and(|g| g.disk)) as usize
 }
 
 /// Which of `GAME` are there.
 fn game_rows(facts: &Facts) -> impl Iterator<Item = usize> + use<> {
     let (disk, options) = (facts.game.is_some_and(|g| g.drives.is_some()), facts.game.is_some_and(|g| !g.options.is_empty()));
-    (0..GAME.len()).filter(move |i| (*i != DISK || disk) && (*i != OPTIONS || options))
+    let app = app(facts);
+    // Nobody goes back in a song or a picture by its state: it is chosen again.
+    let plain = app.is_some_and(System::is_for_files);
+    (0..GAME.len()).filter(move |i| match *i {
+        1 | 2 | RESETS => !plain,
+        JOYSTICK => app.is_none(),
+        DISK => disk,
+        OPTIONS => options,
+        _ => true,
+    })
+}
+
+fn game_name(row: usize, facts: &Facts) -> &'static str {
+    match (row, app(facts)) {
+        (5, Some(_)) => "End app",
+        (OTHER, Some(app)) if app.is_for_files() => "Other file",
+        (OTHER, Some(_)) => "Other app",
+        _ => GAME[row],
+    }
 }
 
 /// All disks, and of more than one drive one may be empty.
@@ -266,7 +317,7 @@ fn modes(facts: &Facts) -> impl Iterator<Item = (&'static str, Mode)> + use<> {
 impl Menu {
     pub fn new(settings: Settings) -> Self {
         Self {
-            settings, muted: false, page: Page::Closed, row: 0, main_row: 0, games: List::default(), repeated: false, image: 0, tone: None, note: None, message: Text::new(), sign: None, held: None,
+            settings, muted: false, page: Page::Closed, row: 0, main_row: 0, games: List::default(), files: List::default(), repeated: false, image: 0, tone: None, note: None, message: Text::new(), sign: None, held: None,
             last_key: 0, changed: None, lag: Lag::default(), told: None, shaped: 0, scene: (0, 0), told_sender: false,
         }
     }
@@ -367,7 +418,7 @@ impl Menu {
         self.note.take_if(|(_, until)| now >= *until);
         let sender = facts.game.is_some() && facts.sender;
         if sender && !self.told_sender {
-            self.tell(format_args!("The PC sends: End game shows it"), now);
+            self.tell(format_args!("The PC sends: {} shows it", game_name(5, facts)), now);
         }
         self.told_sender = sender;
         if let Page::Position { size: true, .. } = self.page {
@@ -383,7 +434,12 @@ impl Menu {
         match self.page {
             Page::Trial { until, .. } if now >= until => self.leave_trial(facts),
             Page::Position { trial: Some(Trial { until, .. }), .. } if now >= until => self.leave_size(now),
-            Page::Main | Page::Games { .. } | Page::Game | Page::States { .. } | Page::Reset | Page::Disks { .. } | Page::Options | Page::Mode | Page::System | Page::Sure { .. } if now >= self.last_key + IDLE_US => {
+            // It ended or makes way for another one, and not by this menu: somebody at a PC did it.
+            Page::Game | Page::States { .. } | Page::Reset | Page::Options | Page::Disks { .. } if facts.game.is_none() => {
+                self.page = Page::Closed;
+                None
+            }
+            Page::Main | Page::Games { .. } | Page::Apps | Page::Files(_) | Page::Game | Page::States { .. } | Page::Reset | Page::Disks { .. } | Page::Options | Page::Mode | Page::System | Page::Sure { .. } if now >= self.last_key + IDLE_US => {
                 self.page = Page::Closed;
                 None
             }
@@ -407,6 +463,20 @@ impl Menu {
     fn games_page(&mut self, alone: bool, facts: &Facts) -> Option<Action> {
         self.page = Page::Games { alone };
         matches!(facts.games.state(), State::New | State::Failed).then_some(Action::ReadGames)
+    }
+
+    fn apps_page(&mut self, facts: &Facts) {
+        self.open(Page::Apps, apps().position(|a| app(facts) == Some(a)).unwrap_or(0));
+    }
+
+    fn files_page(&mut self, app: System) -> Option<Action> {
+        self.page = Page::Files(app);
+        Some(Action::Files(app))
+    }
+
+    /// Back on the page of the game, where this row is.
+    fn game_page(&mut self, row: usize, facts: &Facts) {
+        self.open(Page::Game, game_rows(facts).position(|r| r == row).unwrap_or(0));
     }
 
     /// Also those that games use by themselves, each with a geometry of its own.
@@ -479,7 +549,7 @@ impl Menu {
                 self.open(Page::Details, 0);
                 return action;
             }
-            Button::Letter(_) if !matches!(self.page, Page::Games { .. }) => return None,
+            Button::Letter(_) if !matches!(self.page, Page::Games { .. } | Page::Files(_)) => return None,
             _ => {}
         }
         match self.page {
@@ -508,7 +578,7 @@ impl Menu {
             },
             Page::Games { alone } => match button {
                 Button::Ok => {
-                    let game = facts.games.game(self.games.marked(facts.games)?)?;
+                    let game = facts.games.get(self.games.marked(facts.games)?)?;
                     self.page = Page::Closed;
                     Some(Action::Play(game.id))
                 }
@@ -526,6 +596,42 @@ impl Menu {
                     None
                 }
             },
+            Page::Apps => match self.choose(button, apps().count())? {
+                Pick::Row(row) => {
+                    let app = apps().nth(row)?;
+                    if app.is_for_files() {
+                        return self.files_page(app);
+                    }
+                    self.page = Page::Closed;
+                    Some(Action::OpenApp(app))
+                }
+                Pick::Back => {
+                    self.main();
+                    None
+                }
+                Pick::Side(_) => None,
+            },
+            Page::Files(app) => {
+                let size = (facts.mode.width(), facts.mode.height());
+                let i = match button {
+                    Button::Ok => self.files.marked(facts.files)?,
+                    Button::Digit(0) => return Some(Action::ReadFolder),
+                    Button::Digit(n) => self.files.choose(n as usize - 1, size, facts.files)?,
+                    Button::Back if !facts.files.is_top() => return Some(Action::FolderUp),
+                    Button::Back => {
+                        self.open(Page::Apps, apps().position(|a| a == app).unwrap_or(0));
+                        return None;
+                    }
+                    _ => {
+                        self.files.key(button, self.repeated, size, facts.files);
+                        return None;
+                    }
+                };
+                if !facts.files.item(i)?.is_folder {
+                    self.page = Page::Closed;
+                }
+                Some(Action::OpenItem(i))
+            }
             Page::Game | Page::States { .. } | Page::Reset | Page::Options if facts.game.is_none() => {
                 self.main();
                 None
@@ -536,6 +642,8 @@ impl Menu {
             }
             Page::Game => match self.choose(button, game_rows(facts).count()).map(|pick| match pick {
                 Pick::Row(row) => Pick::Row(game_rows(facts).nth(row).unwrap_or(0)),
+                // Only this one has two sides.
+                Pick::Side(_) if game_rows(facts).nth(self.row) == Some(JOYSTICK) => Pick::Row(JOYSTICK),
                 other => other,
             })? {
                 Pick::Row(row @ (1 | 2)) => {
@@ -543,8 +651,8 @@ impl Menu {
                     self.open(Page::States { save }, facts.game.map_or(0, |g| states::first_row(g.states, save)));
                     None
                 }
-                Pick::Row(3) | Pick::Side(_) if self.row == 3 => Some(Action::SwapPorts),
-                Pick::Row(4) => {
+                Pick::Row(JOYSTICK) => Some(Action::SwapPorts),
+                Pick::Row(RESETS) => {
                     self.open(Page::Reset, 0);
                     None
                 }
@@ -558,7 +666,14 @@ impl Menu {
                     self.open(Page::Options, 0);
                     None
                 }
-                Pick::Row(6) => self.games_page(true, facts),
+                Pick::Row(OTHER) => match app(facts) {
+                    None => self.games_page(true, facts),
+                    Some(app) if app.is_for_files() => self.files_page(app),
+                    Some(_) => {
+                        self.apps_page(facts);
+                        None
+                    }
+                },
                 Pick::Row(7) => {
                     self.main_row = 0;
                     self.main();
@@ -576,7 +691,7 @@ impl Menu {
             },
             Page::States { save } => match self.choose(button, states::rows(save))? {
                 Pick::Back => {
-                    self.open(Page::Game, if save { 1 } else { 2 });
+                    self.game_page(if save { 1 } else { 2 }, facts);
                     None
                 }
                 Pick::Side(_) => None,
@@ -597,7 +712,7 @@ impl Menu {
                 }
                 Pick::Side(_) => None,
                 _ => {
-                    self.open(Page::Game, 4);
+                    self.game_page(RESETS, facts);
                     None
                 }
             },
@@ -613,7 +728,7 @@ impl Menu {
                         None
                     }
                     Pick::Back => {
-                        self.open(Page::Game, game_rows(facts).position(|r| r == DISK).unwrap_or(0));
+                        self.game_page(DISK, facts);
                         None
                     }
                 }
@@ -632,7 +747,7 @@ impl Menu {
                         Some(Action::SetOption { option: self.row as u8, value: ((now + step) % choice.values.len()) as u8 })
                     }
                     Pick::Back => {
-                        self.open(Page::Game, game_rows(facts).position(|r| r == OPTIONS).unwrap_or(0));
+                        self.game_page(OPTIONS, facts);
                         None
                     }
                     _ => None,
@@ -824,6 +939,7 @@ impl Menu {
             Entry::Details => self.page = Page::Details,
             Entry::System => self.open(Page::System, 0),
             Entry::Effects => self.open(Page::Effects, 0),
+            Entry::Apps => self.apps_page(facts),
             Entry::Dial => {
                 self.page = Page::Closed;
                 return Some(Action::Dial);
@@ -956,17 +1072,28 @@ impl Menu {
                 }
             }
             Page::Games { .. } => self.games.view(&mut v, facts.games),
+            Page::Apps => {
+                let mut p = Panel::new(&mut v, "APPS", apps().count(), "OK open      Back");
+                for (i, app) in apps().enumerate() {
+                    let y = p.row(i, i == self.row, app.about().title);
+                    if app.is_for_files() {
+                        // Its files come first.
+                        p.faint(y, format_args!("..."));
+                    }
+                }
+            }
+            Page::Files(_) => self.files.view(&mut v, facts.files),
             Page::Game => {
                 let title = facts.game.map_or("", |g| g.title);
                 let mut short = Text::<21>::new();
                 let _ = core::fmt::write(&mut short, format_args!("{title}"));
                 let short = short.bytes().utf8_chunks().next().map_or("", |c| c.valid());
                 let first = (self.row + 1).saturating_sub(LONGEST);
-                let mut p = Panel::new(&mut v, short, game_rows(facts).count().min(LONGEST), "OK select  Back game");
+                let mut p = Panel::new(&mut v, short, game_rows(facts).count().min(LONGEST), if app(facts).is_some() { "OK select  Back app" } else { "OK select  Back game" });
                 for (i, which) in game_rows(facts).enumerate().skip(first).take(LONGEST) {
-                    let y = p.row(i - first, i == self.row, GAME[which]);
+                    let y = p.row(i - first, i == self.row, game_name(which, facts));
                     match which {
-                        3 => p.value(y, format_args!("Port {}", if facts.game.is_some_and(|g| g.swapped) { 1 } else { 2 })),
+                        JOYSTICK => p.value(y, format_args!("Port {}", if facts.game.is_some_and(|g| g.swapped) { 1 } else { 2 })),
                         5 if facts.sender => p.value(y, format_args!("to the PC")),
                         DISK => {
                             if let Some(d) = facts.game.and_then(|g| g.drives) {
@@ -1407,6 +1534,7 @@ impl<'a> Panel<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::files::Item;
     use crate::games::tests::library;
 
     const S: u64 = 1_000_000;
@@ -1416,7 +1544,8 @@ mod tests {
             let names: Vec<_> = (0..90).map(|i| format!("Game {i:02}, a title longer than any screen is wide, and then some.prg")).collect();
             library(names.iter().map(String::as_str).chain(["Boxes (Disk 1 of 2).d64", "Boxes (Disk 2 of 2).d64"]))
         });
-        Facts { games: *GAMES, mode: Mode::from_name(mode).unwrap(), tv: true, sender: false, status: "480i60", details: "Mode\t480i60\nUp\t1 s", scenes: SceneNames::new(["", "", "Games", "", "", "", "", "", ""]), locked: false, game: None }
+        static FILES: Folder = Folder::new();
+        Facts { games: *GAMES, files: &FILES, mode: Mode::from_name(mode).unwrap(), tv: true, sender: false, status: "480i60", details: "Mode\t480i60\nUp\t1 s", scenes: SceneNames::new(["", "", "Games", "", "", "", "", "", ""]), locked: false, game: None }
     }
 
     #[test]
@@ -1597,6 +1726,71 @@ mod tests {
         assert_eq!((press(&mut m, S, &f, &[Main, Up, Down, Ok]), m.page), (None, Page::Games { alone: false }));
     }
 
+    fn folder(path: &str, names: &[&str], marked: &str) -> Folder {
+        let mut folder = Folder::new();
+        folder.read(System::Player, path.into());
+        folder.fill(names.iter().map(|n| Item { name: n.trim_end_matches('/').into(), is_folder: n.ends_with('/') }).collect(), marked);
+        folder
+    }
+
+    #[test]
+    fn apps_and_their_files_need_only_arrows() {
+        let (mut m, mut f) = (menu(), facts("480i60"));
+        assert_eq!((press(&mut m, S, &f, &[Main, Up, Up, Ok]), m.page), (None, Page::Apps));
+        assert_eq!((press(&mut m, S, &f, &[Ok]), m.is_open()), (Some(Action::OpenApp(System::Ringlet)), false));
+        assert_eq!((press(&mut m, S, &f, &[Main, Up, Up, Ok, Down, Ok]), m.is_open()), (Some(Action::Files(System::Player)), true));
+        // Nothing there yet.
+        assert_eq!((press(&mut m, S, &f, &[Ok, Down, Digit(2)]), m.is_open()), (None, true));
+        let names: Vec<String> = (0..40).map(|i| format!("Lied {i:02}.xm")).collect();
+        let all: Vec<&str> = ["alt/", "Neu/", "Ärger.mod"].into_iter().chain(names.iter().map(String::as_str)).collect();
+        let music = folder("/music", &all, "Neu");
+        f.files = &music;
+        assert_eq!((press(&mut m, S, &f, &[Ok]), m.is_open()), (Some(Action::OpenItem(1)), true));
+        assert_eq!((press(&mut m, S, &f, &[Back]), m.page), (Some(Action::FolderUp), Page::Files(System::Player)));
+        assert_eq!((press(&mut m, S, &f, &[Digit(0)]), press(&mut m, S, &f, &[Digit(1)])), (Some(Action::ReadFolder), Some(Action::OpenItem(0))));
+        // A letter goes on from the mark, and an umlaut is one of the plain letters.
+        assert_eq!((press(&mut m, S, &f, &[Letter(b'A'), Ok]), m.is_open()), (Some(Action::OpenItem(2)), false));
+        press(&mut m, S, &f, &[Main, Up, Up, Ok, Digit(2)]);
+        assert_eq!(press(&mut m, S, &f, &[Letter(b'l'), PageDown, PageDown, PageDown, PageDown, Ok]), Some(Action::OpenItem(42)));
+        // The digit is the row on the screen, wherever the list is.
+        press(&mut m, S, &f, &[Main, Up, Up, Ok, Digit(2)]);
+        assert!(matches!(press(&mut m, S, &f, &[Digit(1)]), Some(Action::OpenItem(20..40))));
+        // Another folder begins where it says, and the first one is under the apps.
+        let top = folder("/", &["games/", "music/"], "music");
+        f.files = &top;
+        press(&mut m, S, &f, &[Main, Up, Up, Ok, Digit(2)]);
+        assert_eq!(press(&mut m, S, &f, &[Ok]), Some(Action::OpenItem(1)));
+        assert_eq!((press(&mut m, S, &f, &[Back]), m.page, m.row), (None, Page::Apps, 1));
+        press(&mut m, S, &f, &[Back]);
+        assert_eq!(MAIN[m.row].1, "Apps");
+    }
+
+    #[test]
+    fn the_page_of_an_app_has_only_what_it_needs() {
+        let (states, mut f) = (States::default(), facts("480i60"));
+        let names = |f: &Facts| game_rows(f).map(|r| game_name(r, f)).collect::<Vec<_>>();
+        let run = |system| Some(Running { title: "It", system, swapped: false, disk: true, drives: None, options: &[], states: &states, now: 0 });
+        f.game = run(System::Player);
+        assert_eq!(names(&f), ["Continue", "End app", "Other file", "Main menu", "To the shell"]);
+        for (keys, action) in [(&[Main, Digit(2)][..], Some(Action::EndGame)), (&[Main, Digit(3)], Some(Action::Files(System::Player))), (&[Main, Down, Down, Down, Right], None), (&[Main, Digit(5)], Some(Action::ToShell))] {
+            assert_eq!(press(&mut menu(), S, &f, keys), action, "{keys:?}");
+        }
+        f.game = run(System::Ringlet);
+        assert_eq!(names(&f), ["Continue", "Save state", "Load state", "Reset", "End app", "Other app", "Main menu", "To the shell"]);
+        let mut m = menu();
+        assert_eq!((press(&mut m, S, &f, &[Main, Digit(4), Back]), m.page, m.row), (None, Page::Game, 3));
+        // Its table of the best isn't a disk that somebody puts in.
+        assert_eq!((press(&mut m, S, &f, &[Ok, Digit(3)]), press(&mut m, S, &f, &[Digit(2)])), (None, Some(Action::ResetGame { new_disk: false })));
+        assert_eq!((press(&mut m, S, &f, &[Main, Digit(6)]), m.page, m.row), (None, Page::Apps, 0));
+        press(&mut m, S, &f, &[Back, Back, Main]);
+        assert_eq!((m.tick(S, &f), m.page), (None, Page::Game));
+        // Ended from a PC.
+        f.game = None;
+        assert_eq!((m.tick(S, &f), m.page), (None, Page::Closed));
+        f.game = run(System::C64);
+        assert_eq!(names(&f)[3..7], ["Joystick", "Reset", "End game", "Other game"]);
+    }
+
     #[test]
     fn lag_counts_to_the_nearest_beat() {
         let (mut m, f) = (menu(), facts("480i60"));
@@ -1728,7 +1922,7 @@ mod tests {
         let (mut m, mut f) = (menu(), facts("480i60"));
         let states = States::default();
         let drives = Drives { disks: 3, count: 2, inside: [Some(0), Some(1), None, None] };
-        f.game = Some(Running { title: "Boxes", swapped: false, disk: true, drives: Some(drives), options: &SET, states: &states, now: 0 });
+        f.game = Some(Running { title: "Boxes", system: System::C64, swapped: false, disk: true, drives: Some(drives), options: &SET, states: &states, now: 0 });
         let put = |drive, disk| Some(Action::InsertDisk { drive, disk });
         let set = |option, value| Some(Action::SetOption { option, value });
         for (keys, action, open) in [
@@ -1749,7 +1943,7 @@ mod tests {
         let (mut m, mut f) = (menu(), facts("480i60"));
         let mut states = States::default();
         states[2] = Some(crate::Saved { number: 3, time: 5, picture: None });
-        f.game = Some(Running { title: "Bärenmühle and a very long name", swapped: false, disk: true, drives: None, options: &[], states: &states, now: 0 });
+        f.game = Some(Running { title: "Bärenmühle and a very long name", system: System::C64, swapped: false, disk: true, drives: None, options: &[], states: &states, now: 0 });
         // The keys belong to the game, but for the menu's.
         assert_eq!(press(&mut m, S, &f, &[Ok, Down, Digit(3), Back]), None);
         assert!(!m.is_open());
@@ -1825,12 +2019,15 @@ mod tests {
         let states: States = core::array::from_fn(|i| {
             (i % 3 != 1).then(|| crate::Saved { number: i as u32, time: i as u64 * 9_000_000, picture: (i % 2 == 0).then(|| alloc::sync::Arc::new([0xABCDEF; _])) })
         });
+        let long = "Größenwahn ".repeat(20);
+        let files = [folder("/", &[&long, "a/", ".", "b.", "", "c.jpeg", "日本.gif"], ""), folder(&long, &[], "")];
         for i in 0..30_000 {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             let r = (seed >> 8) as usize;
             let mut f = facts(Mode::PRESETS[r % 13].0);
             f.tv = !r.is_multiple_of(7);
-            f.game = (i / 100 % 2 == 1).then_some(Running { title: "Größenwahn, Größenwahn!", swapped: i % 200 > 150, disk: i % 3 == 0, drives: (i % 5 == 0).then(|| Drives { count: 1 + i as usize % 3, ..one_drive(i as usize % 14, 14) }), options: if i % 4 == 0 { &SET } else { &[] }, states: &states, now: now / S });
+            f.files = &files[r % 2];
+            f.game = (i / 100 % 2 == 1).then_some(Running { title: "Größenwahn, Größenwahn!", system: System::ALL[i as usize / 200 % System::ALL.len()], swapped: i % 200 > 150, disk: i % 3 == 0, drives: (i % 5 == 0).then(|| Drives { count: 1 + i as usize % 3, ..one_drive(i as usize % 14, 14) }), options: if i % 4 == 0 { &SET } else { &[] }, states: &states, now: now / S });
             now += (r % 3_000_000) as u64;
             m.key(all[r / 13 % all.len()], !r.is_multiple_of(5), now, &f);
             m.tick(now, &f);

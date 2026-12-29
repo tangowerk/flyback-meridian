@@ -1,8 +1,8 @@
 //! Identity map of the first 4 GiB in 2 MiB blocks, caches on, and of the window to PCIe. Without it all memory counts as device memory:
 //! slow, and unaligned access faults.
 //!
-//! And one map more for each guest's room (heap.rs), for the cores that work there: the same addresses, but at EL0 only the room and the
-//! stacks can be written, and nothing be read but these, the tray and the program with its constants. All of them are made once and never
+//! And one map more for each guest's room (heap.rs), for the cores that work there: the same addresses, but at EL0 only the room, its two
+//! pictures and the stacks can be written, and nothing be read but these, the tray and the program with its constants. All of them are made once and never
 //! change, and each has a number of its own (ASID): to change from one to another is a register, nothing has to be thrown out of the TLBs.
 //! For that every entry of every map is of this map only (NOT_GLOBAL).
 
@@ -110,6 +110,7 @@ pub fn name(address: usize) -> &'static str {
         a if heap::GUEST.contains(&a) => "a guest's room",
         a if heap::KERNEL.contains(&a) => "the kernel's memory",
         a if heap::TRAY.contains(&a) => "what it was told",
+        a if heap::PICTURES.contains(&a) => "a guest's picture",
         a if (DEVICES..1 << 32).contains(&a) || (PCIE..PCIE + (1 << 30)).contains(&a) => "a device",
         a if a < DEVICES => "the kernel's",
         _ => "nowhere",
@@ -144,7 +145,7 @@ pub fn make_rooms() {
     for room in 0..heap::GUESTS {
         // SAFETY: inside the arrays.
         let (level1, level2) = unsafe { ((ROOMS.level1.get() as *mut u64).add(room * 512), (ROOMS.level2.get() as *mut u64).add(room * 512)) };
-        let own = heap::start(room)..heap::start(room) + heap::SIZE;
+        let (own, pictures) = (heap::start(room)..heap::start(room) + heap::SIZE, heap::pictures(room));
         for i in 0..512 {
             let address = i * BLOCK;
             // SAFETY: the kernel's own entry for it.
@@ -153,7 +154,7 @@ pub fn make_rooms() {
                 a if a < constants => (level3 as usize + i * PAGE) as u64 | TABLE,
                 // A guard.
                 _ if before & VALID == 0 => before,
-                a if own.contains(&a) || (1..4).any(|core| guest_stack(core).contains(&a)) => before | FOR_ALL | NEVER_EXECUTE,
+                a if own.contains(&a) || pictures.contains(&a) || (1..4).any(|core| guest_stack(core).contains(&a)) => before | FOR_ALL | NEVER_EXECUTE,
                 a if heap::TRAY.contains(&a) => before | FOR_ALL | READ_ONLY | NEVER_EXECUTE,
                 // Cores that were stopped with this map may be sent there.
                 crate::cores::PARKING_BLOCK => before,

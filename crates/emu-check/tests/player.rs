@@ -2,6 +2,8 @@
 
 use luneo_beam_emu::{Emulator, Input, MOST, Progress, Roms, System, Told, Wish};
 use luneo_beam_emu_check::songs;
+use badline_core::c64::{C64, Roms as CoreRoms, psid::SidTune, sid::SidModel};
+use badline_core::cpu::Bus;
 use std::task::Poll;
 
 const RIGHT: u8 = 0x4F;
@@ -47,7 +49,7 @@ impl Table {
                         None => Told::Failed("no such file".into()),
                     }
                 }
-                Wish::Write { .. } => panic!("it never writes"),
+                Wish::Write { .. } | Wish::Journal => panic!("it never writes"),
             };
             self.e.told(&told);
         }
@@ -85,6 +87,7 @@ impl Table {
 /// eight.mod, heavy.xm, probe.mod, probe.xm.
 fn folder() -> Vec<(&'static str, Vec<u8>)> {
     let mut all = songs::all();
+    all.retain(|(n, _)| !n.ends_with(".sid") && *n != "early.mod");
     all.sort_by_key(|(n, _)| *n);
     all
 }
@@ -213,4 +216,178 @@ fn escape_ends_it_but_not_its_state() {
     again.pictures(1);
     assert_eq!(*again.e.progress(), Progress::Running);
     assert!((1..3).contains(&again.number("song/seconds")));
+}
+
+/// The same tune in the whole C64 of badline, which has its own way to start a SID file: mono, 48 kHz.
+fn in_a_c64(file: &[u8], song: u16, seconds: usize) -> Vec<f32> {
+    // What the interrupts of such music need of the KERNAL.
+    let mut kernal = vec![0x60; 0x2000];
+    for (at, code) in [
+        (0xFF48, &[0x48, 0x8A, 0x48, 0x98, 0x48, 0x6C, 0x14, 0x03][..]),
+        (0xFE43, &[0x6C, 0x18, 0x03]),
+        (0xEA81, &[0x68, 0xA8, 0x68, 0xAA, 0x68, 0x40]),
+        (0xFFFA, &[0x43, 0xFE, 0, 0, 0x48, 0xFF]),
+    ] {
+        kernal[at - 0xE000..][..code.len()].copy_from_slice(code);
+    }
+    let mut m = C64::new(CoreRoms::new(&[0; 0x2000], &kernal, &[0; 0x1000]).unwrap());
+    let tune = SidTune::parse(file).unwrap();
+    m.set_sid_model(if tune.flags >> 4 & 3 == 2 { SidModel::Mos8580 } else { SidModel::Mos6581 });
+    m.set_audio_rate(48_000);
+    // As after the start, with the picture on.
+    m.bus.write(0xD011, 0x1B);
+    m.bus.write(0xD418, 15);
+    // The first timer as the KERNAL leaves it.
+    for (at, value) in [(0xDC04, 0x25), (0xDC05, 0x40), (0xDC0D, 0x81), (0xDC0E, 0x11)] {
+        m.bus.write(at, value);
+    }
+    m.start_sid_tune(&tune, song).unwrap();
+    m.run_cycles(seconds as u64 * 985_249);
+    m.take_audio_stereo().0
+}
+
+/// How like each other two pieces are, 1: but for the volume the same. The second one may begin up to `late` samples later or earlier.
+fn likeness(one: &[f32], other: &[f32], late: usize) -> (f64, isize) {
+    let part = &one[late..one.len() - late];
+    let power = |s: &[f32]| s.iter().map(|s| *s as f64 * *s as f64).sum::<f64>();
+    (0..=2 * late)
+        .map(|from| {
+            let there = &other[from..from + part.len()];
+            let both: f64 = part.iter().zip(there).map(|(a, b)| *a as f64 * *b as f64).sum();
+            (both / (power(part) * power(there)).sqrt().max(1e-9), from as isize - late as isize)
+        })
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .unwrap()
+}
+
+#[test]
+fn a_sid_file_sounds_as_in_a_whole_c64() {
+    let new = songs::Head { flags: 0b10_01_00, ..songs::PSID };
+    // The tune, and for how many seconds it can be compared: noise and samples begin elsewhere, and are soon at another place.
+    for (head, song, seconds) in [(songs::PSID, 1, 6), (songs::PSID, 2, 3), (songs::PSID, 3, 6), (new, 1, 6), (songs::RSID, 1, 6), (songs::SAMPLES, 1, 1), (songs::TWO, 1, 6)] {
+        let file = songs::sid(head);
+        let mut t = Table::new(vec![("a.sid", file.clone())], 0);
+        t.write("song/tune", &song.to_string());
+        t.pictures(seconds * 50 + 5);
+        let ours: Vec<f32> = t.sound.iter().map(|s| (s[0] as f32 + s[1] as f32) / 65536.0).collect();
+        let whole = in_a_c64(&file, song, seconds + 1);
+        for part in (0..seconds).map(|s| s * 48_000..(s + 1) * 48_000) {
+            let (like, late) = likeness(&ours[part.clone()], &whole[part.clone()], 100);
+            println!("{} {song} {part:?}: {like} {late}", head.title);
+            assert!(like > 0.9 && late.abs() < 8, "{} {song} {part:?}: {like} {late}", head.title);
+        }
+    }
+}
+
+/// Loud and silent pictures: whether there was a sound in the last second.
+fn sounds(t: &Table) -> bool {
+    t.sound[t.sound.len() - 48_000..].iter().any(|s| s[0].abs() > 200)
+}
+
+#[test]
+fn the_tunes_of_a_sid_file() {
+    let files = vec![("a.sid", songs::sid(songs::PSID)), ("b.sid", songs::sid(songs::TWO)), ("c.mod", folder().remove(0).1)];
+    let mut t = Table::new(files, 0);
+    t.pictures(100);
+    let at = |t: &mut Table| (t.name(), t.number("song/tune"));
+    assert_eq!((at(&mut t), t.text("song/title"), t.text("song/author")), (("a.sid".into(), 1), "Three Voices".into(), "luneo-beam".into()));
+    assert!(sounds(&t));
+    // Its time is up: softer first, then the next tune, which ends by itself some seconds later, and the third one.
+    t.write("song/length", "6");
+    t.pictures(195);
+    assert_eq!(at(&mut t).1, 1);
+    let loud = |s: &[[i16; 2]]| s.iter().map(|s| s[0].unsigned_abs()).max().unwrap();
+    assert!(loud(&t.sound[t.sound.len() - 4000..]) < loud(&t.sound[48_000..96_000]) / 4);
+    t.pictures(10);
+    assert_eq!(at(&mut t).1, 2);
+    t.write("song/length", "0");
+    t.pictures(400);
+    assert_eq!((at(&mut t).1, t.number("song/seconds") < 4), (3, true));
+    // Then the next file, by its time or by hand, and back.
+    t.press(RIGHT);
+    t.pictures(10);
+    assert_eq!((at(&mut t), t.number("song/channels")), (("b.sid".into(), 1), 6));
+    t.press(RIGHT);
+    assert_eq!(at(&mut t).1, 2);
+    t.press(LEFT);
+    t.press(LEFT);
+    t.pictures(10);
+    assert_eq!(at(&mut t).0, "a.sid");
+    t.write("song/tune", "3");
+    t.write("song/length", "1");
+    t.pictures(80);
+    assert_eq!(at(&mut t).0, "b.sid");
+    // Endless.
+    t.write("song/length", "0");
+    t.pictures(100);
+    assert_eq!(at(&mut t), ("b.sid".into(), 1));
+}
+
+#[test]
+fn a_sid_file_alone_goes_on() {
+    let mut t = Table::new(vec![("a.sid", songs::sid(songs::PSID))], 0);
+    t.write("song/length", "2");
+    t.write("song/tune", "3");
+    t.pictures(200);
+    assert!(sounds(&t) && t.number("song/seconds") >= 3);
+    // The short one comes again.
+    t.write("song/tune", "2");
+    t.write("song/again", "1");
+    t.pictures(400);
+    assert!(t.number("song/tune") == 2 && t.number("song/seconds") < 7);
+}
+
+#[test]
+fn chips_and_voices() {
+    let one = |values: &[(&str, &str)]| {
+        let mut t = Table::new(vec![("a.sid", songs::sid(songs::PSID))], 0);
+        values.iter().for_each(|(path, value)| t.write(path, value));
+        t.pictures(60);
+        t.sound
+    };
+    let file = one(&[]);
+    assert!(file == one(&[("sound/chip", "1")]) && file != one(&[("sound/chip", "2")]));
+    let mutes = [("mute/01", "1"), ("mute/02", "1"), ("mute/03", "1")];
+    let loud = |sound: &[[i16; 2]]| sound[24_000..].iter().map(|s| s[0].unsigned_abs()).max().unwrap();
+    assert!(loud(&one(&mutes)) < 100 && loud(&one(&mutes[..2])) > 500, "{} {}", loud(&one(&mutes)), loud(&one(&mutes[..2])));
+}
+
+/// One from before there were SID files: the same without what is set for them.
+#[test]
+fn an_old_state_is_taken() {
+    let mut t = Table::new(folder(), 0);
+    t.pictures(100);
+    let new = t.e.save_state();
+    let mut old = new.clone();
+    // Behind the head and the name of the file: its sum.
+    let at = 20 + 2 + "eight.mod".len() + 8;
+    old.drain(at..at + 3);
+    old[3] = b'1';
+    let sum = luneo_beam_emu::sum(&old[20..]).to_le_bytes();
+    old[12..20].copy_from_slice(&sum);
+    let mut again = Table::new(folder(), 0);
+    again.e.load_state(&old).unwrap();
+    assert!(again.e.save_state() == new);
+}
+
+/// Started with a song, left in a SID file further on in the folder, on after the power was off.
+#[test]
+fn a_state_of_another_file() {
+    let files = || vec![("a.xm", songs::all().into_iter().find(|(n, _)| *n == "probe.xm").unwrap().1), ("b.sid", songs::sid(songs::PSID))];
+    let mut t = Table::new(files(), 0);
+    t.pictures(20);
+    t.press(RIGHT);
+    t.pictures(20);
+    t.write("song/tune", "3");
+    t.write("sound/chip", "1");
+    t.pictures(100);
+    let state = t.e.save_state();
+    t.sound.clear();
+    t.pictures(50);
+    let mut again = Table::new(files(), 0);
+    again.e.load_state(&state).unwrap();
+    again.pictures(20);
+    assert_eq!((again.name(), again.number("song/tune"), again.text("song/title")), ("b.sid".into(), 3, "Three Voices".into()));
+    again.pictures(50);
+    assert!(sounds(&again));
 }

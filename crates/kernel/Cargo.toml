@@ -143,12 +143,16 @@ opt-level = "s"
 [profile.release.package.embedded-sdmmc]
 opt-level = "s"
 
+# "z" takes three times as long for a picture and saves 5 KB.
 [profile.release.package.luneo-beam-ringlet]
-opt-level = "z"
+opt-level = "s"
 
 [profile.release.package.luneo-beam-pictures]
 opt-level = "s"
 
 # Around the machines; what is quick is in crates of its own.
 [profile.release.package.luneo-beam-emu]
+opt-level = "s"
+
+[profile.release.package.luneo-beam-systems]
 opt-level = "s"

@@ -17,9 +17,11 @@ impl Roms {
         let sum = sum(data);
         let all = || System::ALL.iter().flat_map(|s| s.roms()).filter(|r| r.size == data.len());
         let known = all().any(|r| r.sum == sum);
+        // For tests on a whole device: a free one in the place of a ROM that has to be the original.
+        let free = |file: &str| cfg!(feature = "probe") && file == "free.rom";
         let mut new: Option<Arc<[u8]>> = None;
         // Two systems may have the same ROM.
-        for rom in all().filter(|r| if known { r.sum == sum } else { r.changed && r.is_file(file) }) {
+        for rom in all().filter(|r| if known { r.sum == sum } else { r.changed && r.is_file(file) || free(file) }) {
             if self.get(rom).is_none() {
                 self.0.push((rom, new.get_or_insert_with(|| Arc::from(data)).clone()));
             }

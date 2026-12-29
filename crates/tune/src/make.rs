@@ -151,4 +151,18 @@ impl Sheet {
         self.voices.iter().for_each(|v| f.extend(v.wave.iter().map(|s| (s >> 8) as u8)));
         f
     }
+
+    /// As the first Soundtrackers wrote it: 15 sounds, and the starts of the loops in bytes. For four channels.
+    pub fn early(&self) -> Vec<u8> {
+        let mut f = self.module();
+        f.drain(1080..1084);
+        for i in 0..self.voices.len().min(15) {
+            let at = 20 + 30 * i + 26;
+            let start = u16::from_be_bytes([f[at], f[at + 1]]) * 2;
+            f[at..at + 2].copy_from_slice(&start.to_be_bytes());
+        }
+        f[951] = 120;
+        f.drain(20 + 15 * 30..20 + 31 * 30);
+        f
+    }
 }

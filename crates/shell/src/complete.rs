@@ -47,6 +47,11 @@ impl Spot {
         matches!(self.command.as_str(), "" | "help" | "set") && !self.text.contains('/')
     }
 
+    /// Apps, songs and pictures may be meant from any folder.
+    pub fn wants_apps(&self) -> bool {
+        self.command == "run" && !self.text.contains('/')
+    }
+
     /// The folder whose entries could be meant.
     pub fn folder(&self, here: &str) -> String {
         let dir = self.text.rfind('/').map_or("", |i| &self.text[..=i]);
@@ -149,7 +154,7 @@ mod tests {
         assert_eq!(all("cat a/mi"), ["cat a/mirror.txt "]);
         assert_eq!(all("echo x > mi"), ["echo x > mirror.txt "]);
         assert_eq!(all("ls ~"), ["ls ~/"]);
-        assert_eq!(all("help mk"), ["help mkdir "]);
+        assert_eq!(all("help uni"), ["help uniq "]);
         assert_eq!(all("help wh"), ["help while "]);
         assert_eq!(all("for f in *; do pw"), ["for f in *; do pwd "]);
         assert_eq!(all("x=$(pw"), ["x=$(pwd "]);

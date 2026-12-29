@@ -434,6 +434,7 @@ fn try_map() {
         (mine, true, true), (mine + heap::SIZE - 8, true, true), (stack.start, true, true), (stack.end - 8, true, true), (text, true, false), (heap::TRAY.start, true, false),
         (heap::TRAY.end - 8, true, false), (mine + heap::SIZE, false, false), (heap::start(heap::GUESTS - 1), false, false), (stack.start - 8, false, false), (data, false, false),
         (addr_of!(LAST_WORDS) as usize, false, false), (heap::KERNEL.start, false, false), (heap::KERNEL.end - 8, false, false), (slot(1), false, false), (PARKING, false, false),
+        (heap::pictures(0).start, true, true), (heap::pictures(0).end - 8, true, true), (heap::pictures(1).start, false, false),
         (mmu::SHARED, false, false), (crate::load::STAGING, false, false), (crate::PERIPHERALS, false, false), (0x4000_0000, false, false), (mmu::PCIE, false, false),
     ];
     mmu::enter(Some(0));

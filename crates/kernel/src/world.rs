@@ -27,7 +27,7 @@ pub struct Beam {
     /// How that goes, or would go.
     pub reception: String,
     /// The game or state that is being started.
-    starting: Option<String>,
+    starting: Option<(User, String)>,
     pub door: Door,
     /// Connections of the shell to others.
     pub lines: Lines,
@@ -200,10 +200,27 @@ impl States {
 }
 
 impl Turn<'_> {
+    /// What became of the start this user has begun with `what`. While somebody else's isn't over nobody gets another one.
+    fn started(&mut self, what: &str) -> Option<Answer<()>> {
+        let (user, begun) = self.beam.starting.as_ref()?;
+        let mine = *user == self.user;
+        if mine && begun != what {
+            return None;
+        }
+        let Some(result) = self.play.result() else {
+            return Some(if mine { Poll::Pending } else { Poll::Ready(Err(Fault::Other("something else is just being started".to_string()))) });
+        };
+        if !mine {
+            return None;
+        }
+        self.beam.starting = None;
+        Some(Poll::Ready(result.map_err(Fault::Other)))
+    }
+
     fn place<'p>(&mut self, path: &'p str) -> Place<'p> {
         // Whoever asks for something else doesn't wait for the start any more.
         if self.user == User::Shell {
-            self.beam.starting = None;
+            self.beam.starting.take_if(|s| s.0 == User::Shell);
         }
         let path = path.trim_matches('/');
         let (first, rest) = path.split_once('/').unwrap_or((path, ""));
@@ -513,14 +530,14 @@ impl World for Turn<'_> {
         }
     }
 
+    fn blank_disk(&self, path: &str, name: Option<&str>) -> Option<Vec<u8>> {
+        let system = System::of_path(path).filter(|s| s.endings().iter().any(|e| e.disk && luneo_beam_emu::has_ending(path, e.name)))?;
+        luneo_beam_emu::blank_disk(system, name)
+    }
+
     fn start(&mut self, path: &str) -> Answer<()> {
-        if self.beam.starting.as_deref() == Some(path) {
-            let result = match self.play.result() {
-                None => return Poll::Pending,
-                Some(result) => result,
-            };
-            self.beam.starting = None;
-            return Poll::Ready(result.map_err(Fault::Other));
+        if let Some(answer) = self.started(path) {
+            return answer;
         }
         match self.place(path) {
             Place::Card => {
@@ -549,35 +566,33 @@ impl World for Turn<'_> {
             }
             _ => return Poll::Ready(Err(Fault::NoGuest)),
         }
-        self.beam.starting = Some(path.to_string());
+        self.beam.starting = Some((self.user, path.to_string()));
         Poll::Pending
     }
 
     fn guest(&self) -> Option<Guest> {
         let (title, frozen, frame) = self.play.guest()?;
-        Some(Guest { title: title.to_string(), folder: format!("/{}", self.play.system()?.folder()), frozen, frame })
+        Some(Guest { id: self.play.opened().next()?.id, title: title.to_string(), folder: format!("/{}", self.play.system()?.folder()), frozen, frame })
     }
 
     fn opened(&self) -> Vec<Open> {
         let names = self.names();
         let front = self.play.guest().is_some();
         let one = |(i, o): (usize, crate::play::Opened)| Open {
-            id: o.id, title: o.title.to_string(), folder: format!("/{OPEN}/{}", names.get(i).map_or("", |n| &n.1)), front: front && i == 0, whole: o.whole, picture: self.play.picture_of(o.id),
+            id: o.id, title: o.title.to_string(), what: o.system.about().title, folder: format!("/{OPEN}/{}", names.get(i).map_or("", |n| &n.1)), front: front && i == 0, whole: o.whole, picture: self.play.picture_of(o.id),
         };
         self.play.opened().enumerate().map(one).collect()
     }
 
     fn bring(&mut self, id: u32) -> Answer<()> {
         let key = format!("open {id}");
-        if self.beam.starting.as_ref() == Some(&key) {
-            let Some(result) = self.play.result() else { return Poll::Pending };
-            self.beam.starting = None;
-            return Poll::Ready(result.map_err(Fault::Other));
+        if let Some(answer) = self.started(&key) {
+            return answer;
         }
         if !self.play.bring(id, None) {
             return Poll::Ready(Err(Fault::NoGuest));
         }
-        self.beam.starting = Some(key);
+        self.beam.starting = Some((self.user, key));
         Poll::Pending
     }
 
@@ -590,7 +605,11 @@ impl World for Turn<'_> {
     }
 
     fn guest_picture(&self) -> Option<Arc<Picture>> {
-        self.play.last_picture()
+        self.play.shown()
+    }
+
+    fn is_changing(&self) -> bool {
+        self.play.is_changing()
     }
 
     fn go_on(&mut self) -> Result<(), Fault> {

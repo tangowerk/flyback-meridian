@@ -2,33 +2,39 @@
 //!
 //! | key | pad | |
 //! |---|---|---|
-//! | left, right | the same | the song before, the next one |
+//! | left, right | the same | the song before, the next one; of a SID file with several tunes first these |
 //! | up, down | the same | the list of songs; Enter plays the one that is chosen there |
 //! | Enter, space | below, Start | pause |
-//! | Page up, Page down, comma, full stop | shoulders | back and forward in the song, a pattern at a time |
+//! | Page up, Page down, comma, full stop | shoulders | back and forward in the song, a pattern at a time; in a SID file a tune |
 //! | Home | | from the start |
 //! | Tab, V | Select, above | another picture |
 //! | 1 to 0 | | a channel on and off; M: all of them on |
 //! | R | left | this song again and again |
+//! | C | | the sound chip of a SID file: the one it asks for, 6581, 8580 |
 //! | Backspace | right | the list goes away |
 //! | Escape | | the end |
 //!
 //! While a song plays the next one is read already, in pieces, and undone in pieces: it begins with the very next sample. What is on the
 //! screen is in picture.rs.
 
+mod music;
 mod picture;
+mod sid;
 mod values;
 
 use alloc::{boxed::Box, format, string::String, sync::Arc, vec, vec::Vec};
 
-use luneo_beam_tune::{BARS, Bar, Keep, Kept, Player as Tune, Reader, Song, Spectrum, Waves};
+use luneo_beam_tune::{BARS, Bar, Keep, Kept, Player as Tune, Reader, Spectrum, Waves};
 
 use crate::inside::Inside;
 use crate::state;
-use crate::{Error, Game, Input, MOST, Machine, Pad, Progress, Told, Video, Wish, sum};
+use crate::{Error, Game, Input, MOST, Machine, Pad, Progress, System, Told, Video, Wish, sum};
+use music::{Music, Raw, Source};
 use picture::{Fonts, Scene};
 
-const STATE: &[u8; 4] = b"PLY1";
+const STATE: &[u8; 4] = b"PLY2";
+/// Of the time before SID files: without what is set for them.
+const OLD_STATE: &[u8; 4] = b"PLY1";
 /// 288p50: 125 beats a minute, the speed of most songs, are 50 ticks a second.
 const MODE: &str = "288p50";
 pub const WIDTH: usize = 720;
@@ -42,6 +48,9 @@ const ROOM: u64 = 16 << 20;
 const LARGEST: u64 = 12 << 20;
 /// What identifies a song: a sum of its beginning.
 const HEAD: usize = 1 << 16;
+
+/// Seconds that a tune of a SID file plays, by the option.
+const LENGTHS: [u16; 6] = [60, 120, 180, 300, 600, 0];
 
 /// Pictures that the list stays without a key, and a message.
 const LIST: u16 = 300;
@@ -66,17 +75,18 @@ mod button {
     pub const AGAIN: u32 = 1 << 11;
     pub const ALL: u32 = 1 << 12;
     pub const END: u32 = 1 << 13;
+    pub const CHIP: u32 = 1 << 14;
     /// And nine more for the other channels.
     pub const MUTE: u32 = 1 << 16;
     pub const REPEATED: u32 = UP | DOWN | BACK | FORTH;
 }
 
 /// By the keys' usages.
-const KEYS: [(u8, u32); 21] = {
+const KEYS: [(u8, u32); 22] = {
     use button::*;
     [
         (0x50, LEFT), (0x4F, RIGHT), (0x52, UP), (0x51, DOWN), (0x28, OK), (0x58, OK), (0x2C, PAUSE), (0x2A, CLOSE), (0x2B, VIEW), (0x19, VIEW), (0x4B, BACK), (0x36, BACK),
-        (0x4E, FORTH), (0x37, FORTH), (0x4A, START), (0x15, AGAIN), (0x10, ALL), (0x29, END), (0x1E, MUTE), (0x1F, MUTE << 1), (0x20, MUTE << 2),
+        (0x4E, FORTH), (0x37, FORTH), (0x4A, START), (0x15, AGAIN), (0x10, ALL), (0x29, END), (0x06, CHIP), (0x1E, MUTE), (0x1F, MUTE << 1), (0x20, MUTE << 2),
     ]
 };
 const PADS: [(Pad, u32); 12] = {
@@ -101,7 +111,7 @@ struct Record {
     name: String,
     /// Of its file.
     mark: u64,
-    song: Arc<Song>,
+    source: Source,
 }
 
 /// A song on its way from the card.
@@ -111,7 +121,7 @@ struct Load {
     /// All of it is here.
     whole: bool,
     /// Its samples still have to be undone.
-    song: Option<Box<Song>>,
+    song: Option<Box<Raw>>,
     mark: u64,
 }
 
@@ -143,6 +153,9 @@ struct Desk {
     volume: u8,
     /// Which picture.
     view: u8,
+    /// For SID files: the chip as in `sid::Sid::model`, and seconds until the next one, 0: endless.
+    chip: u8,
+    length: u16,
     /// Pictures that the list still stays, and the song chosen in it.
     list: u16,
     chosen: usize,
@@ -168,12 +181,12 @@ pub struct Player {
     id: u64,
     desk: Desk,
     record: Record,
-    tune: Tune,
+    tune: Music,
     rate: u32,
     waves: Waves,
     spectrum: Box<Spectrum>,
     /// The song before, on its way out, how loud it still is, and how much of that goes with every sample.
-    leaving: Option<(Tune, f32, f32)>,
+    leaving: Option<(Music, f32, f32)>,
     /// The songs of the folder; `None`: nobody has told yet.
     names: Option<Vec<(String, u64)>>,
     /// Those that can't be played.
@@ -197,15 +210,17 @@ fn mark(data: &[u8]) -> u64 {
 impl Player {
     pub fn load(game: &Game) -> Result<Self, Error> {
         let data = game.data();
-        let mut song = Song::read(data.into()).map_err(|why| Error::Game(why.into()))?;
+        let mut song = Raw::read(data.into()).map_err(|why| Error::Game(why.into()))?;
         while !song.unpack(usize::MAX) {}
-        let song = Arc::new(song);
+        let source = song.ready();
         let name = game.name.rsplit('/').next().unwrap_or_default().into();
         let desk = Desk {
             paused: false,
             again: false,
             volume: 100,
             view: 0,
+            chip: game.option(System::Player, 0) as u8,
+            length: LENGTHS[game.option(System::Player, 1)],
             list: 0,
             chosen: 0,
             held: 0,
@@ -221,8 +236,8 @@ impl Player {
         let mut player = Self {
             id: sum(data),
             desk,
-            tune: Tune::new(song.clone(), RATE),
-            record: Record { name, mark: mark(data), song },
+            tune: Music::new(&source, RATE),
+            record: Record { name, mark: mark(data), source },
             rate: RATE,
             waves: Waves::default(),
             spectrum: Box::new(Spectrum::new()),
@@ -304,6 +319,9 @@ impl Player {
     }
 
     fn step(&mut self, back: bool) {
+        if self.wanted.is_none() && self.tune.sid().is_some() && self.seek(back) {
+            return;
+        }
         // Pressed several times it counts from the one that is wanted.
         let from = self.wanted.map_or(self.playing(), |w| w.0);
         match self.beside(from, back) {
@@ -312,17 +330,19 @@ impl Player {
         }
     }
 
-    /// Patterns back or forward.
-    fn seek(&mut self, back: bool) {
-        let ((order, row), last) = (self.tune.now(), self.record.song.orders.len() - 1);
+    /// Patterns back or forward, or tunes. False: there are no more.
+    fn seek(&mut self, back: bool) -> bool {
+        let ((order, row), last) = (self.tune.now(), self.record.source.song.orders.len() - 1);
         let to = match back {
             // From the middle of one to its start.
             true if row >= 8 => order,
+            true if order == 0 && self.tune.sid().is_some() => return false,
             true => order.saturating_sub(1),
-            false if order >= last => return,
+            false if order >= last => return false,
             false => order + 1,
         };
         self.tune.seek(to);
+        true
     }
 
     fn press(&mut self, input: &Input) {
@@ -378,9 +398,10 @@ impl Player {
             self.desk.view = (self.desk.view + 1) % picture::VIEWS;
         }
         self.desk.again ^= has(AGAIN);
-        self.tune.muted ^= new >> 16;
-        if has(ALL) {
-            self.tune.muted = 0;
+        self.tune.mute(if has(ALL) { 0 } else { self.tune.muted() ^ new >> 16 });
+        if has(CHIP) && self.tune.sid().is_some() {
+            self.desk.chip = (self.desk.chip + 1) % 3;
+            self.say(["The chip that the file asks for", "Chip 6581", "Chip 8580"][self.desk.chip as usize].into());
         }
         self.over |= has(END);
     }
@@ -401,7 +422,7 @@ impl Player {
         };
         let (name, size) = self.songs().get(i)?;
         // Two large ones have no room side by side: then the next one comes only when this one is over.
-        (self.wanted.is_some() || size + self.record.song.size() as u64 <= ROOM).then(|| name.clone())
+        (self.wanted.is_some() || size + self.record.source.song.size() as u64 <= ROOM).then(|| name.clone())
     }
 
     /// One step towards the next song, never more than a picture has time for.
@@ -425,7 +446,7 @@ impl Player {
         self.ready = None;
         let Some(load) = &mut self.load else {
             let size = self.songs().iter().find(|(n, _)| *n == name).map_or(0, |s| s.1);
-            if size + self.record.song.size() as u64 > ROOM {
+            if size + self.record.source.song.size() as u64 > ROOM {
                 self.quieten();
             }
             self.load = Some(Load { name, data: Vec::with_capacity(size.min(LARGEST) as usize), whole: false, song: None, mark: 0 });
@@ -433,11 +454,11 @@ impl Player {
         };
         if let Some(song) = &mut load.song {
             if song.unpack(MOST) {
-                self.ready = self.load.take().and_then(|l| Some(Record { name: l.name, mark: l.mark, song: Arc::new(*l.song?) }));
+                self.ready = self.load.take().and_then(|l| Some(Record { name: l.name, mark: l.mark, source: l.song?.ready() }));
             }
         } else if load.whole {
             load.mark = mark(&load.data);
-            match Song::read(core::mem::take(&mut load.data)) {
+            match Raw::read(core::mem::take(&mut load.data)) {
                 Ok(song) => load.song = Some(Box::new(song)),
                 Err(why) => self.fail(why),
             }
@@ -458,16 +479,16 @@ impl Player {
     /// Makes room.
     fn quieten(&mut self) {
         self.leaving = None;
-        self.record.song = Arc::new(Song::silence());
-        self.tune = Tune::new(self.record.song.clone(), self.hz());
+        self.record.source = Source::silence();
+        self.tune = Music::new(&self.record.source, self.hz());
     }
 
     /// The song that is ready plays from now on. `fade`: seconds until the old one is gone.
     fn change(&mut self, fade: f32) {
         let Some(record) = self.ready.take() else { return };
-        let new = Tune::new(record.song.clone(), self.hz());
+        let new = Music::new(&record.source, self.hz());
         let mut old = core::mem::replace(&mut self.tune, new);
-        old.held = true;
+        old.hold();
         self.leaving = Some((old, 1.0, 1.0 / (fade * self.hz() as f32)));
         self.record = record;
         self.wanted = None;
@@ -477,12 +498,10 @@ impl Player {
     /// Where the state was made, now that its song is there.
     fn go_on(&mut self) {
         let (Some(record), Some(resume)) = (self.ready.take(), self.resume.take()) else { return };
-        let mut tune = Tune::new(record.song.clone(), RATE);
-        let mut reader = Reader::new(&resume.tune);
-        tune.keep(&mut reader);
-        if record.mark != resume.mark || reader.ended || !reader.left.is_empty() {
+        let mut tune = Music::new(&record.source, RATE);
+        if record.mark != resume.mark || !tune.load(&resume.tune, RATE) {
             // Somebody has changed the file: from its start.
-            tune = Tune::new(record.song.clone(), RATE);
+            tune = Music::new(&record.source, RATE);
         }
         tune.set_rate(self.hz());
         (self.tune, self.record) = (tune, record);
@@ -490,7 +509,7 @@ impl Player {
 
     /// Goes on by so many samples; without a list time only passes.
     fn listen(&mut self, count: usize, mut sound: Option<&mut Vec<[i16; 2]>>) {
-        self.waves.begin(self.record.song.channels);
+        self.waves.begin(self.record.source.song.channels);
         let stopped = self.resume.is_some() || self.desk.paused && (self.desk.open == 0.0 || sound.is_none());
         if stopped {
             if let Some(sound) = sound {
@@ -502,6 +521,14 @@ impl Player {
         let mut mixed = vec![[0.0; 2]; if sound.is_some() { count } else { 0 }];
         let mut done = 0;
         let mut to_end = !self.desk.again;
+        let tunes = self.record.source.song.orders.len();
+        if let Music::Sid(sid) = &mut self.tune {
+            (sid.model, sid.limit) = (self.desk.chip, self.desk.length);
+        }
+        if let Some(sid) = self.tune.sid() {
+            // Where nothing follows it goes on, as it has no end of its own.
+            to_end &= sid.song() + 1 < tunes || self.wanted.is_none() && self.beside(self.playing(), false).is_some();
+        }
         while done < count {
             done += match sound {
                 Some(_) => self.tune.play(&mut mixed[done..], Some(&mut self.waves), to_end),
@@ -509,11 +536,15 @@ impl Player {
             };
             if done < count {
                 // It is over.
+                if self.wanted.is_none() && self.tune.sid().is_some_and(|s| s.song() + 1 < tunes) {
+                    self.seek(false);
+                    continue;
+                }
                 to_end = false;
                 if self.ready.is_some() && self.wanted.is_none() {
                     self.leaving = None;
                     self.change(0.3);
-                    self.waves.begin(self.record.song.channels);
+                    self.waves.begin(self.record.source.song.channels);
                 } else if self.wanted.is_none() {
                     // It isn't here yet: so long the old one goes on. Or there is none.
                     self.wanted = self.beside(self.playing(), false).map(|i| (i, false));
@@ -572,7 +603,11 @@ impl Player {
     }
 
     /// Everything behind the names. The song that is meant has to be there.
-    fn keep(desk: &mut Desk, spectrum: &mut Spectrum, to: &mut dyn Keep) {
+    fn keep(desk: &mut Desk, spectrum: &mut Spectrum, old: bool, to: &mut dyn Keep) {
+        if !old {
+            desk.chip.keep(to);
+            desk.length.keep(to);
+        }
         desk.keep(to);
         spectrum.keep(to);
     }
@@ -580,7 +615,7 @@ impl Player {
 
 impl Kept for Desk {
     fn keep(&mut self, to: &mut dyn Keep) {
-        let Self { paused, again, volume, view, list, chosen, held, since, open, limit, rest, pictures, idle, lamps, bars } = self;
+        let Self { paused, again, volume, view, chip: _, length: _, list, chosen, held, since, open, limit, rest, pictures, idle, lamps, bars } = self;
         [paused, again].into_iter().for_each(|b| b.keep(to));
         [volume, view].into_iter().for_each(|b| b.keep(to));
         [list, since].into_iter().for_each(|n| n.keep(to));
@@ -636,33 +671,34 @@ impl Machine for Player {
         let (name, mark) = self.resume.as_ref().map_or((&self.record.name, self.record.mark), |r| (&r.name, r.mark));
         name.as_bytes().to_vec().keep(&mut out);
         { mark }.keep(&mut out);
-        Self::keep(&mut self.desk, &mut self.spectrum, &mut out);
+        Self::keep(&mut self.desk, &mut self.spectrum, false, &mut out);
         match &self.resume {
             Some(resume) => out.extend(&resume.tune),
             None => {
-                let mut tune = self.tune.clone();
-                tune.set_rate(RATE);
-                tune.keep(&mut out);
+                out.extend(self.tune.save(RATE));
             }
         }
         state::finish(out)
     }
 
     fn load_state(&mut self, state: &[u8]) -> Result<(), Error> {
-        let mut reader = Reader::new(state::open(state, STATE, self.id)?);
+        let (old, inside) = match state::open(state, STATE, self.id) {
+            Ok(inside) => (false, inside),
+            Err(_) => (true, state::open(state, OLD_STATE, self.id)?),
+        };
+        let mut reader = Reader::new(inside);
         let (mut name, mut mark) = (Vec::<u8>::new(), 0u64);
         name.keep(&mut reader);
         mark.keep(&mut reader);
         let name = String::from_utf8(name).map_err(|_| Error::State)?;
         // Only at the end, so that a bad one changes nothing.
         let mut new = self.twin();
-        Self::keep(&mut new.desk, &mut new.spectrum, &mut reader);
-        (new.wanted, new.resume, new.leaving, new.over) = (None, None, None, false);
+        Self::keep(&mut new.desk, &mut new.spectrum, old, &mut reader);
+        (new.wanted, new.resume, new.leaving, new.message, new.over) = (None, None, None, None, false);
         if mark == self.record.mark {
             new.record.name = name;
-            new.tune = Tune::new(self.record.song.clone(), RATE);
-            new.tune.keep(&mut reader);
-            if !reader.left.is_empty() {
+            new.tune = Music::new(&self.record.source, RATE);
+            if !new.tune.load(reader.left, RATE) {
                 return Err(Error::State);
             }
             new.tune.set_rate(self.hz());
@@ -684,6 +720,10 @@ impl Machine for Player {
 
     fn screen(&self) -> Option<&'static str> {
         Some(MODE)
+    }
+
+    fn file(&self) -> Option<&str> {
+        Some(self.resume.as_ref().map_or(&self.record.name, |r| &r.name))
     }
 
     fn wants(&mut self) -> Option<Wish> {

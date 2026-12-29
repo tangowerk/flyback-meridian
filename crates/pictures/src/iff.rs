@@ -17,7 +17,6 @@ mod mode {
     pub const LACE: usize = 4;
 }
 
-#[derive(Clone)]
 pub struct Iff {
     pub size: (usize, usize),
     pub pixel: (u8, u8),
@@ -73,14 +72,14 @@ impl Iff {
             return Err(DAMAGED);
         }
         // From the times of 4 bits a colour; the lower ones were left empty.
-        if iff.palette.iter().flatten().all(|c| c & 15 == 0) {
-            iff.palette.iter_mut().flatten().for_each(|c| *c |= *c >> 4);
+        if iff.palette.iter().all(|c| (c[0] | c[1] | c[2]) & 15 == 0) {
+            iff.palette.iter_mut().for_each(|c| *c = c.map(|c| c | c >> 4));
         }
         iff.ham = amiga & mode::HAM != 0 && matches!(iff.planes, 6 | 8);
         if !iff.ham && iff.planes == 6 && (amiga & mode::HALF != 0 || iff.palette.len() <= 32) {
             iff.palette.resize(32, [0; 3]);
             iff.palette.extend_from_within(..);
-            iff.palette[32..].iter_mut().flatten().for_each(|c| *c >>= 1);
+            iff.palette[32..].iter_mut().for_each(|c| *c = c.map(|c| c >> 1));
         }
         let narrow = if amiga & mode::HIRES == 0 { 1 } else if amiga & mode::SUPER != 0 { 4 } else { 2 };
         iff.pixel = if amiga & mode::LACE != 0 { (2, narrow) } else { (1, narrow) };

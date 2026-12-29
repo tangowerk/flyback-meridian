@@ -11,7 +11,7 @@ use luneo_beam_home::{Answer, Fault};
 use luneo_beam_menu::{FILE_LEN, PART, Settings};
 use luneo_beam_proto as proto;
 use luneo_beam_saves::{BLOCK, HEAD, Room, head, reserve, unpack};
-use embedded_sdmmc::{Mode, TimeSource, Timestamp, VolumeIdx, VolumeManager};
+use embedded_sdmmc::{Block, BlockDevice, BlockIdx, Mode, TimeSource, Timestamp, VolumeIdx, VolumeManager};
 use luneo_beam_update::{MAX_CONFIG, Update, config};
 
 const CONFIG: &str = "CONFIG.TXT";
@@ -275,12 +275,16 @@ pub enum User {
     /// The C64's letters for the shell.
     Letters,
     Tidy,
+    /// The menu, for the files of an app.
+    Menu,
     /// The server for SSH.
     Remote,
     /// `sftp`.
     Files,
     /// A game or an app, for itself.
     Guest,
+    /// The settings of the games.
+    Notes,
 }
 
 static LIBRARY: Global<Library> = Global::new(Library::new());
@@ -312,6 +316,8 @@ pub struct Shelf {
     old: bool,
     /// Grows whenever there are other states than before.
     states: u32,
+    /// The last one for a part of a file, and the last of them that failed.
+    tickets: (u32, u32),
 }
 
 /// A saved state for the card, or its room.
@@ -327,6 +333,15 @@ struct Save {
     began: u64,
     /// Number of the state if a person waits for it.
     asked: Option<u8>,
+    part: Option<Part>,
+}
+
+/// Blocks in the middle of a file that has room for `blocks`, instead of a state.
+#[derive(Clone, Copy)]
+struct Part {
+    first: usize,
+    blocks: usize,
+    ticket: u32,
 }
 
 impl Shelf {
@@ -337,7 +352,7 @@ impl Shelf {
             // SAFETY: the caller calls once.
             library: unsafe { LIBRARY.get() },
             files: None, wanted: Cell::new(false), began: 0, longest: 0, saves: VecDeque::new(), rooms: Vec::new(),
-            tree: None, tree_of: (0, 0), others: 0, user: (User::Shell, 0), faults: 0, changed: None, old: false, states: 0,
+            tree: None, tree_of: (0, 0), others: 0, user: (User::Shell, 0), faults: 0, changed: None, old: false, states: 0, tickets: (0, 0),
         }
     }
 
@@ -353,8 +368,46 @@ impl Shelf {
     /// Writes a state while everything goes on; `poll` tells when it is there.
     pub fn save(&mut self, folder: &'static str, name: String, data: Vec<u8>, asked: Option<u8>) {
         // Only the newest counts, unless the older one has begun.
-        self.saves.retain(|s| s.name != name || s.at > 0 || s.stream.is_some());
-        self.saves.push_back(Save { folder, name, data, at: 0, stream: None, tries: 0, began: time::micros(), asked });
+        self.saves.retain(|s| s.name != name || s.at > 0 || s.stream.is_some() || s.part.is_some());
+        self.saves.push_back(Save { folder, name, data, at: 0, stream: None, tries: 0, began: time::micros(), asked, part: None });
+    }
+
+    /// Writes whole blocks into a file beside the states, from block `first` on. What it returns is for `is_written`.
+    pub fn write_part(&mut self, folder: &'static str, name: &str, blocks: usize, first: usize, data: Vec<u8>) -> u32 {
+        self.tickets.0 = self.tickets.0.wrapping_add(1).max(1);
+        let part = Some(Part { first, blocks, ticket: self.tickets.0 });
+        self.saves.push_back(Save { folder, name: name.into(), data, at: 0, stream: None, tries: 0, began: time::micros(), asked: None, part });
+        self.tickets.0
+    }
+
+    pub fn is_written(&self, ticket: u32) -> Poll<bool> {
+        if self.saves.iter().any(|s| s.part.is_some_and(|p| p.ticket == ticket)) { Poll::Pending } else { Poll::Ready(self.tickets.1 != ticket) }
+    }
+
+    /// Reads the same, for a piece of time: how many blocks there were for `data`.
+    pub fn read_part(&mut self, folder: &'static str, name: &str, blocks: usize, first: usize, data: &mut [u8]) -> Answer<usize> {
+        if !self.saves.is_empty() || self.is_changing() {
+            return Poll::Pending;
+        }
+        let end = time::micros() + PIECE_US;
+        let mut read = || -> Result<usize, Error> {
+            let mut done = 0;
+            for piece in data.chunks_exact_mut(BLOCK) {
+                let run = self.room(folder, name, blocks)?.at(first + done).ok_or(Error::Verify)?;
+                let mut block = [Block::new()];
+                Card::started().and_then(|c| c.read(&mut block, BlockIdx(run.start))).map_err(Error::Card)?;
+                piece.copy_from_slice(&block[0].contents);
+                done += 1;
+                if time::micros() > end {
+                    break;
+                }
+            }
+            Ok(done)
+        };
+        Poll::Ready(read().map_err(|e| {
+            println!("{name}: {e:?}");
+            Fault::NoCard
+        }))
     }
 
     /// Waits until all states are written, for a second at most: before a restart, or for reading them.
@@ -414,7 +467,8 @@ impl Shelf {
         let blocks = save.data.len() / BLOCK;
         let mut step = || {
             if save.stream.is_none() {
-                let run = self.room(save.folder, &save.name, blocks)?.at(save.at).ok_or(Error::Verify)?;
+                let (first, all) = save.part.map_or((0, blocks), |p| (p.first, p.blocks));
+                let run = self.room(save.folder, &save.name, all)?.at(first + save.at).ok_or(Error::Verify)?;
                 let count = (run.count as usize).min(blocks - save.at).min(0xFFFF);
                 save.stream = Some((Stream::new(run.start, count as u32), count));
             }
@@ -430,6 +484,7 @@ impl Shelf {
                 self.saves.push_front(save);
                 return None;
             }
+            Ok(true) if save.part.is_some() => Ok(()),
             Ok(true) => {
                 self.states = self.states.wrapping_add(1);
                 println!("{}: {} KB written in {} ms", save.name, save.data.len() >> 10, (time::micros() - save.began) / 1000);
@@ -444,6 +499,9 @@ impl Shelf {
             }
             Err(e) => {
                 println!("{} not written: {e:?}", save.name);
+                if let Some(part) = save.part {
+                    self.tickets.1 = part.ticket;
+                }
                 Err(e)
             }
         };

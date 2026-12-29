@@ -2,7 +2,15 @@
 
 use alloc::{vec, vec::Vec};
 
-#[derive(Clone)]
+/// Clearing many megabytes takes longer than a picture of the screen: that is done in pieces of so many bytes, before anything else.
+const PIECE: usize = 1 << 20;
+
+/// Makes `some` longer, with room for `all` from the start. True: it is that long.
+pub fn grow<T: Clone + Default>(some: &mut Vec<T>, all: usize) -> bool {
+    some.resize(all.min(some.len() + PIECE / size_of::<T>()), T::default());
+    some.len() == all
+}
+
 pub struct Sink {
     /// Of the lines that come.
     size: (usize, usize),
@@ -13,6 +21,8 @@ pub struct Sink {
     sums: Vec<[u32; 3]>,
     line: Vec<[u8; 3]>,
     pub pixels: Vec<[u8; 3]>,
+    /// So many pixels there will be, see `grow`.
+    all: usize,
     /// Something was written.
     pub any: bool,
 }
@@ -21,7 +31,12 @@ impl Sink {
     pub fn new(size: (usize, usize), by: usize, turn: u8) -> Self {
         let out = (size.0.div_ceil(by), size.1.div_ceil(by));
         let line = if by > 1 { out.0 } else { 0 };
-        Self { size, by, turn, sums: vec![[0; 3]; line], line: vec![[0; 3]; line], pixels: vec![[0; 3]; out.0 * out.1], any: false }
+        Self { size, by, turn, sums: vec![[0; 3]; line], line: vec![[0; 3]; line], pixels: Vec::with_capacity(out.0 * out.1), all: out.0 * out.1, any: false }
+    }
+
+    /// Clears some of the memory for the pixels. True: all of it is there.
+    pub fn grow(&mut self) -> bool {
+        grow(&mut self.pixels, self.all)
     }
 
     /// Of what is in `pixels`.

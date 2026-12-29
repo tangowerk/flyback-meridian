@@ -1,9 +1,9 @@
 //! Writes the pages of the menu as pictures: render DIR [MODE]
 
 use luneo_beam_gpu::{demo, plain};
-use luneo_beam_menu::{Button, Facts, Menu, Running, Saved, Settings, States};
+use luneo_beam_menu::{Button, Facts, Folder, Item, Menu, Running, Saved, Settings, States};
 use luneo_beam_proto::{Mode, SceneNames};
-use luneo_beam_games::{Drives, Library};
+use luneo_beam_games::{Drives, Library, System};
 use std::{io::Write, sync::Mutex};
 
 fn main() {
@@ -24,7 +24,14 @@ fn main() {
         "The Extraordinarily Long Journey of the Lighthouse Keeper and the Seven Seas (1987)(Example Software) (Disk 1 of 2).d64",
         "The Extraordinarily Long Journey of the Lighthouse Keeper and the Seven Seas (1987)(Example Software) (Disk 2 of 2).d64"];
     games.fill(made.iter().map(String::as_str).chain(more));
-    let facts = Facts { games: &games, mode, tv: true, sender: true, status: "576i50 50.00 Hz, 50/s, 0 lost", details, scenes: SceneNames::new(["Games", "", "", "", "", "", "", "", ""]), locked: false, game: None };
+    let mut files = Folder::new();
+    files.read(System::Player, "/music".into());
+    let folders = ["Old", "Trackers"].map(|name| Item { name: name.into(), is_folder: true });
+    files.fill(folders.into_iter().chain(made.iter().map(|n| Item { name: n.replace('_', " ").replace(".prg", ".xm").replace(".crt", ".mod").replace(".d64", ".xm"), is_folder: false })).collect(), "Trackers");
+    let mut empty = Folder::new();
+    empty.read(System::Viewer, "/".into());
+    empty.fill(Vec::new(), "");
+    let facts = Facts { games: &games, files: &files, mode, tv: true, sender: true, status: "576i50 50.00 Hz, 50/s, 0 lost", details, scenes: SceneNames::new(["Games", "", "", "", "", "", "", "", ""]), locked: false, game: None };
     // Pictures of nothing, and times.
     let now = 1_798_471_502;
     let states: States = std::array::from_fn(|i| {
@@ -41,7 +48,7 @@ fn main() {
         ("shape", &[Main, Digit(3), Right, Right, Right, Down, Down, Down, Down, Right, Right, Right, Right, Right, Right, Right, Right]), ("scene", &[Digit(1)]), ("card", &[Main, Digit(4)]), ("bars", &[Main, Digit(4), Ok]), ("grid", &[Main, Digit(4), Digit(3)]), ("greys", &[Main, Digit(4), Digit(4)]),
         ("lines", &[Main, Digit(4), Digit(5)]), ("motion", &[Main, Digit(4), Left, Left]), ("size", &[Main, Digit(2), Ok, Left, Down]), ("edges", &[Main, Digit(4), Left]), ("sound", &[Main, Digit(5), Digit(4)]), ("lag", &[Main, Digit(6), Ok]),
         ("details", &[Home]), ("effects", &[Main, Digit(9), Right, Down]), ("system", &[Main, Digit(8)]), ("sure", &[Main, Digit(8), Digit(3)]), ("volume", &[VolumeDown, VolumeDown]), ("status", &[Status]),
-        ("games", &[Ok, Down, Down]), ("games-long", &[Ok, Letter(b'T')]), ("games-end", &[Ok, Up]), ("games-play", &[Ok, Letter(b'M'), Ok]), ("game", &[Main, Down]), ("game-save", &[Main, Digit(2)]), ("game-load", &[Main, Digit(3)]), ("game-disk", &[Main, Up]), ("game-disks", &[Main, Up, Ok]), ("game-reset", &[Main, Digit(5), Down]), ("games-none", &[Ok]), ("games-new", &[Ok]), ("games-failed", &[Ok]),
+        ("games", &[Ok, Down, Down]), ("games-long", &[Ok, Letter(b'T')]), ("games-end", &[Ok, Up]), ("games-play", &[Ok, Letter(b'M'), Ok]), ("apps", &[Main, Up, Up, Ok, Down]), ("files", &[Main, Up, Up, Ok, Digit(2), Down, Down]), ("files-none", &[Main, Up, Up, Ok, Digit(3)]), ("game", &[Main, Down]), ("game-app", &[Main, Down]), ("game-save", &[Main, Digit(2)]), ("game-load", &[Main, Digit(3)]), ("game-disk", &[Main, Up]), ("game-disks", &[Main, Up, Ok]), ("game-reset", &[Main, Digit(5), Down]), ("games-none", &[Ok]), ("games-new", &[Ok]), ("games-failed", &[Ok]),
     ];
     for (name, buttons) in pages {
         let mut other = OTHER.lock().unwrap();
@@ -52,7 +59,8 @@ fn main() {
             _ => {}
         }
         let games: &Library = if matches!(*name, "games-none" | "games-new" | "games-failed") { &other } else { &games };
-        let facts = Facts { games, game: (name.starts_with("game") && !name.starts_with("games")).then_some(Running { title: "Lighthouse Keeper", swapped: false, disk: true, drives: name.contains("disk").then_some(Drives { disks: 3, count: 1, inside: [Some(0), None, None, None] }), options: &[], states: &states, now }), ..facts };
+        let files = if *name == "files-none" { &empty } else { &files };
+        let facts = Facts { games, files, game: (name.starts_with("game") && !name.starts_with("games")).then_some(Running { title: "Lighthouse Keeper", system: if *name == "game-app" { System::Player } else { System::C64 }, swapped: false, disk: true, drives: name.contains("disk").then_some(Drives { disks: 3, count: 1, inside: [Some(0), None, None, None] }), options: &[], states: &states, now }), ..facts };
         let mut menu = Menu::new(Settings::default());
         for &b in *buttons {
             menu.key(b, true, 1_000_000, &facts);

@@ -1,8 +1,8 @@
 //! Every command, in a world that answers late.
 mod common;
 
-use common::{Desk, Fake};
-use luneo_beam_home::{Choice, Disks, Kind, Part};
+use common::{Desk, Fake, flat};
+use luneo_beam_home::{Choice, Disks, Kind, Part, World};
 use luneo_beam_shell::Button;
 
 fn desk() -> Desk {
@@ -270,24 +270,98 @@ fn removes() {
 fn games_are_found_from_anywhere() {
     let mut d = Desk::new(Fake::new(), "/", 80);
     assert_eq!(d.run("run nothing"), "/nothing: not found");
-    assert_eq!(d.run("run g"), "g: 2 games start like this");
+    assert_eq!(d.run("run g"), "g: 2 names start like this");
     assert_eq!(d.run("run galaga"), "(Galaga: running)");
     // An app without a file, also if there is a folder of its name.
     let mut d = desk();
     d.world.put("/apps", Kind::Folder, b"");
     d.world.put("/apps/ringlet", Kind::Game, b"");
     d.world.put("/ringlet", Kind::Folder, b"");
-    assert_eq!(d.run("run home"), "~: isn't a game or a state");
+    assert_eq!(d.run("run home"), "~: isn't a game, a song, a picture or a state");
     assert_eq!(d.run("run ringlet"), "(ringlet: running)");
+}
+
+/// Title, whether there is a picture, and what is said below it.
+fn cards(d: &Desk) -> Vec<(String, bool, String)> {
+    let parts = d.shell.transcript().blocks.iter().flat_map(|b| &b.parts);
+    parts.filter_map(|p| if let Part::Guest { title, still, lines } = p { Some((title.clone(), still.is_some(), lines.iter().map(flat).collect::<Vec<_>>().join(" / "))) } else { None }).collect()
+}
+
+#[test]
+fn cards_of_games_that_somebody_else_starts() {
+    let mut d = Desk::new(Fake::new(), "/games/c64", 80);
+    let card = |title: &str, still, words: &str| (title.to_string(), still, words.to_string());
+    d.run("run galaga");
+    // Over SSH: for a while nobody is in front, and that is no end.
+    for (game, before) in [("Krakout", "Galaga"), ("Hessian", "Krakout")] {
+        d.world.loading = true;
+        d.settle();
+        assert!(!cards(&d).iter().any(|c| c.2.starts_with("ended")), "{:?}", cards(&d));
+        let file = if game == "Hessian" { "Hessian.crt" } else { "Krakout.d64" };
+        while d.world.start(&format!("/games/c64/{file}")).is_pending() {}
+        d.world.loading = false;
+        d.settle();
+        assert!(cards(&d).contains(&card(before, true, "is open. Enter goes there")) || before == "Krakout", "{:?}", cards(&d));
+    }
+    d.world.freeze();
+    d.settle();
+    assert_eq!(cards(&d)[0], card("Galaga", true, "is open. Enter goes there"));
+    assert_eq!(cards(&d).last(), Some(&card("Hessian", false, "frozen / Enter goes on")));
+    // There, and not from the beginning.
+    let id = d.world.opened().iter().find(|o| o.title == "Galaga").unwrap().id;
+    d.press(0x52);
+    while d.focus().as_deref() != Some("Galaga") {
+        d.press(0x52);
+    }
+    d.press(0x28);
+    d.settle();
+    assert_eq!(d.world.guest().map(|g| (g.id, g.frozen)), Some((id, false)));
+    // One that ends behind the one in front, and the one in front.
+    d.world.freeze();
+    d.settle();
+    d.world.bring_now("Hessian");
+    d.settle();
+    d.world.close(id).unwrap();
+    d.world.freeze();
+    d.settle();
+    assert_eq!(cards(&d)[0], card("Galaga", true, "ended. Enter starts it again"));
+    d.run("stop");
+    assert!(cards(&d).iter().all(|c| c.1), "{:?}", cards(&d));
+}
+
+#[test]
+fn songs_and_pictures_are_found_from_anywhere() {
+    let mut d = desk();
+    for (path, kind) in [("/apps", Kind::Folder), ("/apps/ringlet", Kind::Game), ("/music", Kind::Folder), ("/music/Amber Waltz.xm", Kind::Game), ("/music/old", Kind::Folder), ("/music/old/bells.mod", Kind::Game), ("/music/notes.txt", Kind::File), ("/pictures", Kind::Folder), ("/pictures/lake.jpg", Kind::Game)] {
+        d.world.put(path, kind, b"");
+    }
+    for (typed, line) in [("run ring", "run ringlet "), ("run amb", "run \"Amber Waltz.xm\" "), ("run la", "run lake.jpg "), ("run not", "run not"), ("ls lak", "ls lak")] {
+        d.shell.text(typed);
+        d.press(0x2b);
+        d.settle();
+        assert_eq!(d.shell.transcript().typing, line, "{typed}");
+        d.press(0x29);
+        d.settle();
+    }
+    assert_eq!(d.run("run lake"), "(lake: running)");
+    d.world.freeze();
+    // Deeper ones, too, and a whole name counts more than the start of others.
+    assert_eq!(d.run("run bells"), "(bells: running)");
+    d.world.freeze();
+    d.world.put("/music/Galaga theme.xm", Kind::Game, b"");
+    assert_eq!(d.run("run galaga"), "(Galaga: running)");
+    d.world.freeze();
+    assert!(d.run("open").contains("Galaga (C64, in front)"), "{}", d.last());
+    assert!(d.run("help apps").contains("/music"));
 }
 
 #[test]
 fn games() {
     let mut d = Desk::new(Fake::new(), "/games/c64", 80);
-    assert_eq!(d.run("go"), "go: no game is frozen");
-    assert_eq!(d.run("stop"), "stop: no game is running");
-    assert_eq!(d.run("run g"), "g: 2 games start like this");
-    assert_eq!(d.run("run ../list.txt"), "/games/list.txt: isn't a game or a state");
+    assert_eq!(d.run("go"), "go: nothing is frozen");
+    assert_eq!(d.run("stop"), "stop: nothing is running");
+    assert_eq!(d.run("run g"), "g: 2 names start like this");
+    assert_eq!(d.run("run ../list.txt"), "/games/list.txt: isn't a game, a song, a picture or a state");
     assert_eq!(d.run("run gia"), "(Giana Sisters: running)");
     assert!(d.world.on_screen);
     d.world.freeze();
@@ -483,7 +557,7 @@ fn lines_from_before() {
 fn the_rest() {
     let mut d = desk();
     assert_eq!(d.run("date"), "2026-12-28 00:00 UTC");
-    for command in ["ls", "cd", "pwd", "cat", "hex", "head", "tail", "from", "grep", "sort", "wc", "echo", "cp", "mv", "rm", "mkdir", "df", "run", "go", "stop", "set", "date", "clear", "help", "find", "du", "uniq", "cut", "tr", "tee", "history"] {
+    for command in ["ls", "cd", "pwd", "cat", "hex", "head", "tail", "from", "grep", "sort", "wc", "echo", "cp", "mv", "rm", "mkdir", "mkdisk", "df", "run", "go", "stop", "set", "date", "clear", "help", "find", "du", "uniq", "cut", "tr", "tee", "history"] {
         assert!(d.run("help").contains(&format!("\n{command} ")) || command == "ls", "{command}");
         assert!(d.run(&format!("help {command}")).starts_with(command));
     }
@@ -497,6 +571,37 @@ fn the_rest() {
     d.shell.text("yes\n");
     d.settle();
     assert_eq!(d.last(), "yes");
+}
+
+#[test]
+fn empty_disks() {
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    assert_eq!(d.run("mkdisk a.d64 Mine"), "a.d64, 39k");
+    assert!(d.world.data("/home/a.d64").starts_with("Mine\0") && d.world.data("/home/a.d64").len() == 40_004);
+    // It is asked first, and the old one stays.
+    d.run("mkdisk a.d64");
+    assert!(d.shell.is_busy());
+    d.shell.text("k");
+    d.settle();
+    assert!(d.world.data("/home/a.d64").starts_with("Mine"));
+    assert_eq!(d.run("mkdisk -f a.d64"), "a.d64, 39k");
+    assert!(d.world.data("/home/a.d64").starts_with("raw"));
+    d.world.room = 3 << 20;
+    for (line, says) in [("mkdisk Work.HDF 2M", "Work.HDF, 2.0M"), ("mkdisk b.hdf 300000", "b.hdf, 292k"), ("mkdisk c.hdf 4M", "~/c.hdf: needs 4.0M, there is room for 731k")] {
+        assert_eq!(d.run(line), says);
+    }
+    assert!(d.world.data("/home/Work.HDF") == "\0".repeat(2 << 20) && d.world.data("/home/b.hdf").len() == 585 * 512);
+    for line in ["mkdisk c.hdf", "mkdisk c.hdf 200k", "mkdisk c.hdf 3000M", "mkdisk c.hdf Work", "mkdisk c.txt", "mkdisk", "mkdisk c.hdf 1M x"] {
+        assert!(d.run(line).starts_with("mkdisk: "), "{line}");
+    }
+    // Ctrl+C takes away what there is of it.
+    d.world.room = 3 << 20;
+    d.shell.text("mkdisk c.hdf 2M\n");
+    (0..60).for_each(|_| d.turn());
+    assert!(d.shell.is_busy() && d.world.has("/home/c.hdf"));
+    [(0xE0, true), (6, true), (6, false), (0xE0, false)].into_iter().for_each(|(key, down)| d.shell.key(key, down));
+    assert_eq!(d.run("ls saves"), "empty");
+    assert!(!d.world.has("/home/c.hdf"));
 }
 
 #[test]
@@ -558,7 +663,7 @@ fn long_answers() {
 #[test]
 fn the_disk_of_a_game_can_be_changed() {
     let mut d = desk();
-    assert!(d.run("disk 2").contains("no game is running"));
+    assert!(d.run("disk 2").contains("nothing is running"));
     let mut d = guest();
     assert!(d.run("disk").contains("nothing to change"));
     d.world.disks = Some(Disks { count: 3, drives: vec![Some(0)] });
@@ -580,7 +685,7 @@ fn the_disk_of_a_game_can_be_changed() {
 #[test]
 fn a_game_has_settings_of_its_own() {
     let mut d = desk();
-    assert!(d.run("option").contains("no game is running") && d.run("reset").contains("no game is running"));
+    assert!(d.run("option").contains("nothing is running") && d.run("reset").contains("nothing is running"));
     let mut d = guest();
     assert!(d.run("option").contains("nothing to set"));
     d.world.options = vec![Choice { name: "chips", values: &["ocs", "ecs"], now: 0 }, Choice { name: "memory", values: &["512k", "1m", "2m"], now: 1 }];

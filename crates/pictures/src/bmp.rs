@@ -8,7 +8,6 @@ use crate::{DAMAGED, Fault, le16, le32, png::some};
 /// Pixels of a step.
 const STEP: usize = 200_000;
 
-#[derive(Clone)]
 pub struct Bmp {
     pub size: (usize, usize),
     bits: usize,

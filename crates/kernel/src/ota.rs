@@ -67,10 +67,10 @@ impl Ota {
         restart::restart();
     }
 
-    /// `port`: where to listen.
-    pub fn poll(&mut self, socket: &mut tcp::Socket, port: u16, audio: &mut Audio) {
+    /// `port`: where to listen. `leave`: ends what runs here, true when that is done.
+    pub fn poll(&mut self, socket: &mut tcp::Socket, port: u16, audio: &mut Audio, mut leave: impl FnMut() -> bool) {
         if let State::Starting { kernel, at } = self.state {
-            if time::micros() > at {
+            if time::micros() > at && leave() {
                 println!("starting the update");
                 match kernel {
                     Some(len) => load::start(load::STAGING + HEADER, len, self.boot.tree),

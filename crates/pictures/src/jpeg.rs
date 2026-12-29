@@ -9,7 +9,7 @@ use core::array::from_fn;
 use core::mem::take;
 use core::num::Wrapping;
 
-use crate::sink::Sink;
+use crate::sink::{Sink, grow};
 use crate::{DAMAGED, Fault, be16};
 
 /// Work of a step, in codes and blocks.
@@ -25,7 +25,6 @@ const NOT: u8 = 64;
 
 const FAST: u32 = 9;
 
-#[derive(Clone)]
 struct Codes {
     /// By the next bits: length and symbol; 0: a longer one, or none.
     fast: [u16; 1 << FAST],
@@ -36,10 +35,12 @@ struct Codes {
 }
 
 impl Codes {
-    const NONE: Self = Self { fast: [0; 1 << FAST], ends: [0; 17], offsets: [0; 17], symbols: [0; 256] };
+    fn none() -> Self {
+        Self { fast: [0; 1 << FAST], ends: [0; 17], offsets: [0; 17], symbols: [0; 256] }
+    }
 
     fn set(&mut self, counts: &[u8], symbols: &[u8]) -> Result<(), Fault> {
-        *self = Self::NONE;
+        *self = Self::none();
         self.symbols.get_mut(..symbols.len()).ok_or(DAMAGED)?.copy_from_slice(symbols);
         let (mut code, mut place) = (0u32, 0usize);
         for (len, &count) in (1..=16u32).zip(counts) {
@@ -62,7 +63,7 @@ impl Codes {
 }
 
 /// The highest first.
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct Bits {
     at: usize,
     held: u64,
@@ -157,7 +158,7 @@ impl Bits {
 }
 
 /// One of the colours.
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct Part {
     id: u8,
     /// Blocks in a unit.
@@ -198,7 +199,7 @@ impl Part {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct Scan {
     parts: Vec<usize>,
     from: usize,
@@ -224,7 +225,6 @@ enum At {
     Out(usize),
 }
 
-#[derive(Clone)]
 pub struct Jpeg {
     pub size: (usize, usize),
     pub turn: u8,
@@ -251,8 +251,9 @@ pub struct Jpeg {
 
 impl Jpeg {
     pub fn open(data: &[u8]) -> Result<Self, Fault> {
+        let none = || (0..4).map(|_| Codes::none()).collect();
         let mut j = Self {
-            size: (0, 0), turn: 1, damaged: false, at: At::Markers, parts: Vec::new(), quant: [[1; 64]; 4], dc: vec![Codes::NONE; 4], ac: vec![Codes::NONE; 4], restart: 0, adobe: None,
+            size: (0, 0), turn: 1, damaged: false, at: At::Markers, parts: Vec::new(), quant: [[1; 64]; 4], dc: none(), ac: none(), restart: 0, adobe: None,
             progressive: false, keep: false, most: (1, 1), units: (0, 0), side: 8, scan: Scan::default(), bits: Bits { at: 2, ..Bits::default() }, wide: Default::default(), line: Vec::new(),
         };
         if !j.markers(data)? {
@@ -394,8 +395,8 @@ impl Jpeg {
             p.places = ZIGZAG.iter().map(|&z| if (z as usize & 7) < p.side && (z as usize >> 3) < p.side { (z >> 3) * p.side as u8 + (z & 7) } else { NOT }).collect();
             p.pixels = vec![0; units.0 * p.h * p.side * p.v * p.side];
             if keep {
-                p.kept = vec![0; p.blocks.0 * p.blocks.1 * side * side];
-                p.there = vec![0; if side > 1 { p.blocks.0 * p.blocks.1 } else { 0 }];
+                p.kept = Vec::with_capacity(p.blocks.0 * p.blocks.1 * side * side);
+                p.there = Vec::with_capacity(if side > 1 { p.blocks.0 * p.blocks.1 } else { 0 });
             }
             p.weigh(&self.quant);
         }
@@ -403,6 +404,23 @@ impl Jpeg {
         self.wide = from_fn(|_| vec![0; width]);
         self.line = vec![[0; 3]; width];
         self.first();
+    }
+
+    /// Clears some of the memory for the cosines. True: all of it is there.
+    pub fn grow(&mut self) -> bool {
+        let (keep, area) = (self.keep, self.side * self.side);
+        self.parts.iter_mut().all(|p| {
+            let blocks = p.blocks.0 * p.blocks.1;
+            // One piece each time: `all` ends at the first one that isn't complete.
+            !keep || p.kept.len() == blocks * area && (area == 1 || p.there.len() == blocks) || {
+                if p.kept.len() < blocks * area {
+                    grow(&mut p.kept, blocks * area);
+                } else {
+                    grow(&mut p.there, blocks);
+                }
+                false
+            }
+        })
     }
 
     /// Before a scan.
@@ -443,7 +461,7 @@ impl Jpeg {
                 while work > 0 && row < self.units.1 {
                     self.unkeep(row);
                     self.out(row, sink);
-                    work -= (self.units.0 * self.parts.len() * (4 + self.side * self.side)) as i32;
+                    work -= (self.units.0 * self.most.0 * self.most.1 * (4 + 2 * self.side * self.side)) as i32;
                     row += 1;
                 }
                 self.at = At::Out(row);
@@ -483,7 +501,7 @@ impl Jpeg {
             self.scan.left -= 1;
             if !self.keep && self.scan.at.is_multiple_of(self.units.0) {
                 self.out(self.scan.at / self.units.0 - 1, sink);
-                work -= (self.units.0 * self.parts.len() * self.side * self.side) as i32 / 2;
+                work -= (self.units.0 * self.most.0 * self.most.1 * self.side * self.side) as i32;
             }
         }
         false

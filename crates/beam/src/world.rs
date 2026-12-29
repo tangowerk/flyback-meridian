@@ -82,6 +82,8 @@ pub struct Guest {
     pub frozen: bool,
     /// Changes with every new picture.
     pub frame: u32,
+    /// The one it has in `opened`.
+    pub id: u32,
 }
 
 /// A game or an app that is open. Only the one in front may run.
@@ -89,6 +91,8 @@ pub struct Guest {
 pub struct Open {
     pub id: u32,
     pub title: String,
+    /// Its system or app: `C64`, `Music player`.
+    pub what: &'static str,
     /// `/open/Galaga`
     pub folder: String,
     /// It is the `guest`.
@@ -143,6 +147,11 @@ pub trait World {
     fn replace(&mut self, from: &str, to: &str) -> Answer<()>;
     /// Free and all bytes of what `path` lies on.
     fn room(&mut self, path: &str) -> Answer<(u64, u64)>;
+    /// What an empty disk of the kind that the name's ending says has in it: formatted with a name, or as it comes out of the box. `None`: there is
+    /// no such kind.
+    fn blank_disk(&self, _path: &str, _name: Option<&str>) -> Option<Vec<u8>> {
+        None
+    }
 
     /// Starts a game or a state, or brings that game if it is open. The guest that is there stays open behind it. It fills the screen; the shell
     /// comes back when it is frozen or ends.
@@ -150,7 +159,11 @@ pub trait World {
     fn guest(&self) -> Option<Guest>;
     /// Why the guest that isn't there any more crashed, once; `None` if somebody ended it.
     fn crash(&mut self) -> Option<String>;
-    /// The guest's last picture.
+    /// One guest makes way for another, or ends: who is there in the end isn't known yet.
+    fn is_changing(&self) -> bool {
+        false
+    }
+    /// The guest's last picture, also when it has just ended.
     fn guest_picture(&self) -> Option<Arc<Picture>>;
     /// Stops the guest between two pictures and gives the screen back, until `go_on`.
     fn freeze(&mut self) -> Result<(), Fault>;

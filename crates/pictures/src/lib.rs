@@ -67,7 +67,6 @@ const SCREEN: (usize, usize) = (720, 576);
 const LARGEST: usize = 65_535;
 const MOST_PIXELS: usize = 500_000_000;
 
-#[derive(Clone)]
 enum Kind {
     Jpeg(Box<jpeg::Jpeg>),
     Png(png::Png),
@@ -146,15 +145,22 @@ fn enough(head: &Head) -> usize {
 }
 
 /// Reads one file.
-#[derive(Clone)]
 pub struct Decoder {
     data: Arc<Vec<u8>>,
     kind: Kind,
     sink: Sink,
     head: Head,
     damaged: bool,
+    /// The memory is there.
+    ready: bool,
     done: bool,
+    /// So many of `SQUARES` aren't it.
+    tried: usize,
+    square: Option<usize>,
 }
+
+/// Screens of old machines are often passed on with every pixel as a square of so many.
+const SQUARES: [usize; 6] = [8, 6, 5, 4, 3, 2];
 
 impl Decoder {
     /// `room`: bytes that it may take besides the file.
@@ -182,7 +188,7 @@ impl Decoder {
             left = by / shrink;
         }
         let turn = kind.turn();
-        Ok(Self { sink: Sink::new(size, left, turn), head: turned(head, turn), kind, data, damaged: false, done: false })
+        Ok(Self { sink: Sink::new(size, left, turn), head: turned(head, turn), kind, data, damaged: false, ready: false, done: false, tried: 0, square: None })
     }
 
     pub fn head(&self) -> &Head {
@@ -191,13 +197,28 @@ impl Decoder {
 
     /// Some of the work, always the same. True: it is done.
     pub fn step(&mut self) -> bool {
+        if !self.ready {
+            self.ready = self.sink.grow() && if let Kind::Jpeg(j) = &mut self.kind { j.grow() } else { true };
+            return false;
+        }
         if !self.done {
             match self.kind.step(&self.data, &mut self.sink) {
                 Ok(done) => self.done = done,
                 Err(_) => (self.done, self.damaged) = (true, true),
             }
+            return self.done && !self.is_whole();
         }
-        self.done
+        let Some(&by) = SQUARES.get(self.tried) else { return true };
+        self.tried += 1;
+        if squares(&self.sink.pixels, self.sink.turned(), by) {
+            self.square = Some(by);
+        }
+        self.square.is_some() || self.tried == SQUARES.len()
+    }
+
+    /// Pixel for pixel what the file has, and not too much for a screen of an old machine.
+    fn is_whole(&self) -> bool {
+        self.sink.any && self.head.exact && self.sink.turned() == (self.head.width, self.head.height) && self.sink.pixels.len() <= 1440 * 1152
     }
 
     /// Once it is done.
@@ -206,28 +227,31 @@ impl Decoder {
         if !self.sink.any {
             return Err(DAMAGED);
         }
-        let (width, height) = self.sink.turned();
+        let (whole, (width, height)) = (self.is_whole(), self.sink.turned());
         let mut picture = Picture { head: self.head, width, height, pixels: self.sink.pixels, art: false, damaged };
-        if self.head.exact && (width, height) == (self.head.width, self.head.height) {
-            picture.shrink();
+        if whole {
+            if let Some(by) = self.square {
+                picture.shrink(by);
+            }
             picture.art = picture.is_art();
         }
         Ok(picture)
     }
 }
 
+/// Whether every pixel is a square of `by`.
+fn squares(pixels: &[[u8; 3]], (w, h): (usize, usize), by: usize) -> bool {
+    w.is_multiple_of(by) && h.is_multiple_of(by) && w / by >= 128 && h / by >= 96
+        && pixels.chunks_exact(w * by).all(|rows| {
+            let first = &rows[..w];
+            first.chunks_exact(by).all(|p| p.iter().all(|q| *q == p[0])) && rows.chunks_exact(w).all(|row| row == first)
+        })
+}
+
 impl Picture {
-    /// Screens of old machines are often passed on with every pixel as a square of some: one is enough.
-    fn shrink(&mut self) {
+    /// One pixel of each square is enough.
+    fn shrink(&mut self, by: usize) {
         let (w, h) = (self.width, self.height);
-        let same = |by: usize| {
-            w.is_multiple_of(by) && h.is_multiple_of(by) && w / by >= 128 && h / by >= 96
-                && self.pixels.chunks_exact(w * by).all(|rows| {
-                    let first = &rows[..w];
-                    first.chunks_exact(by).all(|p| p.iter().all(|q| *q == p[0])) && rows.chunks_exact(w).all(|row| row == first)
-                })
-        };
-        let Some(by) = [8, 6, 5, 4, 3, 2].into_iter().find(|by| same(*by)) else { return };
         // One colour alone says nothing.
         if self.pixels.iter().all(|p| *p == self.pixels[0]) {
             return;

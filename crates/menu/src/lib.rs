@@ -6,6 +6,7 @@
 extern crate alloc;
 
 mod button;
+mod files;
 mod games;
 mod image;
 mod menu;
@@ -15,6 +16,7 @@ mod tone;
 mod view;
 
 pub use button::Button;
+pub use files::{Folder, Item};
 pub use image::Image;
 pub use menu::{Action, Facts, Menu, Running, Sign};
 pub use settings::{FILE_LEN, PART, Settings, made_for};
