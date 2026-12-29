@@ -15,6 +15,8 @@ pub const CLOCK_RATE: u32 = 0x0003_0002;
 /// Of the chip, in 1/1000 degrees Celsius.
 pub const TEMPERATURE: u32 = 0x0003_0006;
 pub const MAX_CLOCK_RATE: u32 = 0x0003_0004;
+/// Bits: too little voltage, slowed down, since when the chip is hot; those from 16 on say that it was so once.
+pub const THROTTLED: u32 = 0x0003_0046;
 pub const SET_CLOCK_RATE: u32 = 0x0003_8002;
 pub const SET_GPIO: u32 = 0x0003_8041;
 pub const SET_REBOOT_FLAGS: u32 = 0x0003_8064;

@@ -5,6 +5,7 @@
 extern crate alloc;
 
 mod audio;
+mod bench;
 mod browse;
 mod card;
 mod clock;

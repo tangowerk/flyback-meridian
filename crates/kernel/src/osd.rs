@@ -644,6 +644,7 @@ impl Osd {
             save(&settings);
         }
         if now > self.heard + QUIET_US
+            && !cfg!(feature = "bench")
             && !shelf.is_changing()
             && let Some(settings) = self.menu.unsaved(now)
         {
@@ -653,6 +654,12 @@ impl Osd {
         self.browse = browse;
         #[cfg(feature = "test-keys")]
         {
+            #[cfg(feature = "bench")]
+            {
+                let menu = &mut self.menu;
+                let line = crate::bench::poll(keys.asked.take(), &mut |effect| menu.change(now, |s| s.effect = effect), &mut self.gpu, shelf.sticks);
+                keys.asked.set(line);
+            }
             let mut test = core::mem::take(&mut self.test);
             test.poll(keys.asked.take(), &mut self.world(crate::card::User::Test, shelf, audio));
             self.test = test;

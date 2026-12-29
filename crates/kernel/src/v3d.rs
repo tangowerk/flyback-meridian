@@ -3,7 +3,7 @@
 //! Its MMU stays off, so it sees RAM where the CPU does. Nothing here waits for a picture: `poll` says when it is there.
 //! Registers: Linux `drivers/gpu/drm/v3d/v3d_regs.h`; power as in its `bcm2835-power.c`.
 
-use crate::{PERIPHERALS, mailbox, mmu, println, time};
+use crate::{PERIPHERALS, bench::{Part, note, timed}, mailbox, mmu, println, time};
 use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, Ordering};
 use luneo_beam_gpu::{Effect, Job, Look, Patch, tiles};
@@ -138,12 +138,12 @@ impl Gpu {
             load(&job);
             self.loaded = Some((look.effect, screen, job));
         }
-        upload(&job, picture, line);
+        timed(Part::Upload, || upload(&job, picture, line));
         let (address, pitch) = page;
         job.target(address, pitch).into_iter().chain(job.controls(look.values(picture, screen))).for_each(patch);
         self.target = (address, pitch * screen.1);
         // Nothing may go from the cache over the new picture.
-        mmu::clean_invalidate(address, pitch * screen.1);
+        timed(Part::CleanBefore, || mmu::clean_invalidate(address, pitch * screen.1));
 
         let ([first, last, ..], [lists, size, state]) = (job.commands(), job.tiles());
         write(INTERRUPT_CLEAR, !0);
@@ -168,15 +168,17 @@ impl Gpu {
                 write(RENDER_FIRST, first);
                 write(RENDER_LAST, last);
                 self.step = Step::Rendering;
+                note(Part::Binned, time::micros() - self.started);
             }
             (Step::Rendering, _) if status & RENDERED != 0 => {
                 self.step = Step::Idle;
                 self.took = time::micros() - self.started;
+                note(Part::Rendered, self.took);
                 if !clean_caches() {
                     return self.fail();
                 }
                 // What the CPU read ahead meanwhile is old.
-                mmu::clean_invalidate(self.target.0, self.target.1);
+                timed(Part::CleanAfter, || mmu::clean_invalidate(self.target.0, self.target.1));
             }
             (Step::Idle, _) => {}
             _ if time::micros() > self.started + PATIENCE_US => return self.fail(),
@@ -296,5 +298,5 @@ fn upload(job: &Job, (width, height): (usize, usize), mut line: impl FnMut(usize
         }
     }
     // Columns lie behind each other: only those with a part of the picture.
-    mmu::clean(job.texture(), index((width + 2 * BORDER).next_multiple_of(32) - 1, HEIGHT - 1) * 4 + 4);
+    timed(Part::CleanTexture, || mmu::clean(job.texture(), index((width + 2 * BORDER).next_multiple_of(32) - 1, HEIGHT - 1) * 4 + 4));
 }

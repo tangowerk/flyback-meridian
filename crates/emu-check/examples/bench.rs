@@ -1,0 +1,20 @@
+//! ROMs, games and songs of our own that need the most time, as files for scripts/bench.py: bench FOLDER
+use luneo_beam_emu_check::{DOS, KERNAL, amiga, songs};
+
+fn main() {
+    let folder = std::path::PathBuf::from(std::env::args().nth(1).expect("a folder"));
+    let write = |name: &str, data: &[u8]| {
+        let file = folder.join(name);
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("made");
+        std::fs::write(file, data).expect("written");
+    };
+    let letters: Vec<u8> = (0..0x1000u32).map(|i| ((i / 8 + 1).wrapping_mul(0x9e37_79b1) >> (i % 8 * 3)) as u8).collect();
+    for (name, data) in [("basic.rom", &[0; 0x2000][..]), ("kernal.rom", KERNAL), ("chargen.rom", &letters), ("dos1541.rom", DOS)] {
+        write(&format!("roms/c64/{name}"), data);
+    }
+    write("roms/amiga/free.rom", &amiga::rom());
+    write("games/c64/heavy.prg", include_bytes!("../c64/heavy.prg"));
+    write("games/amiga/heavy.adf", &amiga::disk(amiga::Kind::Heavy));
+    let (_, song) = songs::all().pop().expect("songs");
+    write("music/heavy.xm", &song);
+}

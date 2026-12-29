@@ -5,6 +5,7 @@
 
 use crate::v3d::{Gpu, Progress as Drawn};
 use crate::{audio::Audio, card::{self, Reading, Shelf, User}, cores, date, display::Display, heap, osd::Keys, picture::Picture, println, roms, sweep::{self, Sweep}, time};
+use crate::bench::{Part, timed};
 use alloc::{boxed::Box, format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::any::Any;
 use core::cell::{Cell, RefCell, UnsafeCell};
@@ -2253,7 +2254,7 @@ impl Play {
                 }
                 self.remember(paused);
                 if self.before.is_some() {
-                    self.draw(paused, look, gpu, display, picture);
+                    timed(Part::Draw, || self.draw(paused, look, gpu, display, picture));
                 }
                 self.remember_last(shelf);
                 self.write_notes(shelf);
@@ -2396,6 +2397,10 @@ impl Play {
 
     /// The best mode for its pictures, or that of its choice.
     fn mode_for(&self, video: Video, tv: bool) -> Option<Mode> {
+        #[cfg(feature = "bench")]
+        if let Some(mode) = crate::bench::mode() {
+            return Some(mode);
+        }
         match tv {
             true => self.screen.and_then(Mode::from_name).filter(|m| m.is_scart()).or_else(|| made_for(video.width, video.height, self.pace.machine)),
             false => [Mode::Hdmi720p50, Mode::Hdmi720p60].into_iter().min_by_key(|m| m.period_ns().abs_diff(self.pace.machine)),
@@ -2726,6 +2731,8 @@ impl Play {
         s.took += bench.took;
         s.fetched += bench.fetched;
         s.longest = s.longest.max(bench.took);
+        #[cfg(feature = "bench")]
+        crate::bench::guest(bench.took, bench.fetched);
         bench.count = 0;
         if self.stats.pictures == 500 || self.stats.pictures == 3000 {
             let Stats { pictures, took, fetched, longest, late } = core::mem::take(&mut self.stats);
@@ -2776,23 +2783,24 @@ impl Play {
         let Drawing::Lines(page, first, _) = self.drawing else { return };
         let last = (first + LINES).min(size.1);
         let width = self.size.0;
+        let picture_line = Fitted::new(self.size, size);
         for y in first..last {
             let out = display.fb.line(page, y);
             let pixels = self.picture.pixels();
             let from = |y: usize| &pixels[y * width..][..width];
-            if mode.is_scart() {
-                fit(pixels, self.size, size, y, out);
+            timed(Part::Lines, || if mode.is_scart() {
+                picture_line.line(pixels, y, out);
             } else if self.size == size {
                 out.copy_from_slice(from(y));
             } else {
                 plain(self.size, size, y, out, &mut [0; 1024], |y, line| line.copy_from_slice(from(y)));
-            }
+            });
             // The SCART output only has the upper 6 bits per colour.
             if mode.is_scart() {
-                dither(out, y, mode.timing().interlaced);
+                timed(Part::Dither, || dither(out, y, mode.timing().interlaced));
             }
         }
-        display.fb.show_lines(page, first, last - first);
+        timed(Part::Show, || display.fb.show_lines(page, first, last - first));
         self.drawing = if last < size.1 { Drawing::Lines(page, last, mode) } else { Drawing::None };
         if last == size.1 {
             show(page, display, picture);
@@ -3002,6 +3010,21 @@ impl Fit {
     fn whole(&self, y: usize) -> Option<usize> {
         let y = y.checked_sub(self.before)? / self.times;
         (y < self.seen).then_some(self.first + y)
+    }
+}
+
+pub struct Fitted {
+    from: (usize, usize),
+    to: (usize, usize),
+}
+
+impl Fitted {
+    pub fn new(from: (usize, usize), to: (usize, usize)) -> Self {
+        Self { from, to }
+    }
+
+    pub fn line(&self, pixels: &[u32], y: usize, out: &mut [u32]) {
+        fit(pixels, self.from, self.to, y, out);
     }
 }
 
