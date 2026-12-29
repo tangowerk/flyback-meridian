@@ -679,7 +679,7 @@ def games(big, qmp_path, wait, port):
         while True:
             screenshot(qmp_path, "qemu-games")
             title, rows, foot = page_text("qemu-games")
-            if title.endswith(want) and "Reading" not in foot[2]:
+            if title.endswith(want) and foot[2] and "Reading" not in foot[2]:
                 print("--- games\n" + "\n".join([title, *rows, *foot]))
                 return title, rows, foot
             if time.monotonic() > end:
@@ -1554,6 +1554,97 @@ def test_player():
         check_card(PLAYER_CARD)
 
 
+APPS_CARD = ROOT / "target/test-apps-card.img"
+
+
+def silent_song(name):
+    """A MOD with one empty pattern and no samples."""
+    return name.encode().ljust(20, b"\0") + bytes(31 * 30) + bytes([1, 127]) + bytes(128) + b"M.K." + bytes(1024)
+
+
+def plain_picture(red, green, blue):
+    """A BMP of 64 by 48."""
+    data = bytes([blue, green, red]) * (64 * 48)
+    return b"BM" + struct.pack("<IIIIiiHHIIIIII", 54 + len(data), 0, 54, 40, 64, 48, 1, 24, 0, len(data), 0, 0, 0, 0) + data
+
+
+def apps(qmp_path, wait, port):
+    """Everything with the arrows, OK, Back and the menu key: an app without a file, songs and pictures folder by folder, all while others are open."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    answered, ask = asker(wait, port)
+
+    def comes(title):
+        end = time.monotonic() + 20
+        while not answered("guest|", f'Ok("Some(Guest {{ title: \\"{title}\\", folder: ', 1):
+            assert time.monotonic() < end, f"never {title}"
+
+    def page(want):
+        end = time.monotonic() + 15
+        while True:
+            screenshot(qmp_path, "qemu-apps")
+            title, rows, foot = page_text("qemu-apps")
+            # The last line is drawn last.
+            if title.endswith(want) and foot[2]:
+                return title, rows, foot
+            assert time.monotonic() < end, f"no {want}: {title!r} {rows} {foot}"
+            time.sleep(0.1)
+
+    # Apps is the last but one; the music player the second of them.
+    press("m", "@0.3", "uu", "o", "@0.3", "d", "o")
+    assert wait("folder /music: 4 for "), "the songs aren't read"
+    title, rows, foot = page("1/4")
+    assert title.startswith("Music player") and [r.split()[0] for r in rows[:4]] == ["Old", "Amber", "Birch", "Cedar"], (title, rows)
+    # Up to the first folder, where the mark is on the one that was left, and what is the device's own isn't shown.
+    press("b")
+    assert wait("folder /: "), "not one up"
+    _, rows, foot = page("1/2")
+    assert foot[0] == "music" and [r.split()[0] for r in rows[:2]] == ["music", "pictures"], (rows, foot)
+    press("o", "@0.5", "o")
+    assert wait("folder /music/Old: 1 for "), "not into the folder"
+    press("@0.3", "o")
+    comes("Deep")
+    # While it is frozen under the menu: another one, and that takes its place.
+    press("m", "@0.4", "uuu", "o")
+    assert wait("folder /music/Old: 1 for ", 2), "not where the song is"
+    press("@0.3", "b")
+    assert wait("folder /music: 4 for ", 3), "not one up"
+    press("@0.3", "d", "o")
+    comes("Amber")
+    assert wait("Deep makes way"), "two players"
+    # An app without a file beside it, by the main menu. Of the apps the one in front is marked.
+    press("m", "@0.4", "uu", "o", "@0.3", "uu", "o", "@0.3", "u", "o")
+    comes("Ringlet")
+    ask("opened|", 'Ok("3 /open/Ringlet front picture | 2 /open/Amber picture")')
+    # The song that is on goes on, at its place; the page of the player knows where it is.
+    press("m", "@0.4", "uuu", "o", "@0.3", "d", "o")
+    assert wait("folder /music: 4 for ", 4), "not where the song is"
+    press("@0.3", "o")
+    comes("Amber")
+    assert wait("Amber goes on"), "from the beginning"
+    # Pictures.
+    press("m", "@0.4", "uu", "o", "@0.3", "uu", "o", "@0.3", "d", "o")
+    assert wait("folder /pictures: 2 for "), "the pictures aren't read"
+    press("@0.3", "d", "o")
+    comes("sea")
+    ask("opened|", 'Ok("4 /open/sea front picture | 2 /open/Amber picture | 3 /open/Ringlet picture")')
+    ask("end|", 'Ok("done")')
+
+
+def test_apps():
+    make_card(APPS_CARD)
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, data in {"music/Amber.mod": silent_song("a"), "music/Birch.mod": silent_song("b"), "music/Cedar.mod": silent_song("c"), "music/notes.txt": b"no song", "music/Old/Deep.mod": silent_song("d"),
+                           "music/.hidden/x.mod": silent_song("x"), "pictures/lake.bmp": plain_picture(32, 64, 160), "pictures/sea.bmp": plain_picture(32, 128, 160), "pictures/song.mod": silent_song("e")}.items():
+            path = pathlib.Path(tmp, name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        subprocess.run(["mcopy", "-s", "-i", f"{APPS_CARD}@@1048576", f"{tmp}/music", f"{tmp}/pictures", "::"], check=True)
+    log = run("apps", "systems", "ready", apps, ("-drive", f"if=sd,format=raw,file={APPS_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log and "crashed" not in log and "never came back" not in log
+    check_card(APPS_CARD)
+
+
 MCP_CARD = ROOT / "target/test-mcp-card.img"
 
 
@@ -1638,6 +1729,16 @@ def mcp(me, other, qmp_path, wait, port):
     assert value("red") == 0x50
     assert "not found" in ai.call("insert_disk", fails=True, disk=3)
     assert "nothing that is open" in ai.call("open", fails=True, name="three")
+    # The shell at the TV set has a card of a game that somebody else sent to the back: with its last picture, and it is open.
+    ai.call("open", name="shell")
+    ai.call("type", text="clear; run one\n")
+    assert wait("One goes on"), "not started at the TV set"
+    ai.call("run", command="run '/games/probe/Two (Disk 1 of 2).prb'")
+    ai.call("open", name="shell")
+    ai.call("wait", **{"for": "still"}, still_ms=500)
+    ai.call("screenshot")
+    shown = ai.picture[2]
+    assert sum(shown[i:i + 3] == b"\x40\x80\xc0" for i in range(0, len(shown), 3)) > 1000, "its card is empty"
     # Pictures without an end, for the longest turn in the log.
     count, begin = 0, time.monotonic()
     while time.monotonic() < begin + 5:
@@ -1752,6 +1853,8 @@ def crashes(qmp_path, wait, port):
         slow = kind == 10 and wait("crash10 crashed: ", 1, 20) and wait("crash10 crashed: it doesn't answer any more", 1, 0.5)
         assert slow or wait(f"crash{kind} crashed: {why}", 1, 20), f"crash {kind} not seen"
         ask("guest|", 'Ok("None ')
+        # Its last picture stays in the shell, up to a limit. Without it nothing may be left, see `kept`. The first key only ends the start screen.
+        press("=2c", "@0.2", ENTER, *typed("clear"), ENTER, "@0.3")
         # Everybody else is still there.
         ask("list|/", 'Ok("')
         ask("start|/good.prb", 'Ok("done")')
@@ -2384,8 +2487,7 @@ KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,s
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "play", "states", "menu", "broken_card", "modes")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote")}
-NEEDS |= {name: {"systems"} for name in ("open", "crashes", "systems", "viewer", "ringlet", "mcp")}
-NEEDS |= {name: {"systems"} for name in ("open", "crashes", "systems", "ringlet", "player", "mcp")}
+NEEDS |= {name: {"systems"} for name in ("open", "crashes", "systems", "viewer", "ringlet", "player", "apps", "mcp")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]))
 for name, features in KERNELS.items():
@@ -2448,7 +2550,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_net, test_call, test_systems, test_viewer, test_ringlet, test_player, test_game_modes, test_crashes, test_open, test_shell, test_ssh, test_mcp, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_net, test_call, test_systems, test_viewer, test_ringlet, test_player, test_apps, test_game_modes, test_crashes, test_open, test_shell, test_ssh, test_mcp, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 # QEMU's timing suffers when more of them run than there are processors, so other checkouts wait for their turn.
 turn = open(pathlib.Path(tempfile.gettempdir()) / f"luneo-beam-qemu-{os.getuid()}.lock", "w")

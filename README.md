@@ -63,7 +63,7 @@ Ctrl+Alt+Del restarts the device from anywhere, as on an old PC: a game keeps it
 
 It is a language, too, written as POSIX has it: `for f in *.d64; do echo "$f"; done`, `if`, `while`, `case`, functions, `$( )`, `$(( ))`, `test`, `read`. A text whose name ends
 in `.sh` is a program: its name starts it, from the same folder or from `/programs`. `volume=40` changes a setting, `$volume` is its value. One thing runs at a time: a script
-that starts a game goes on when the game is frozen or ends. Not there: `&`, here documents, `eval`, `trap`. `help script` tells more.
+that starts a game goes on when the game is frozen or ends. Not there: `&`. `help script` tells more.
 
 - `ls`, `cd`, `cat`, `cp`, `mv`, `rm`, `mkdir` and the like work on the card. What the Raspberry Pi starts from can't be changed there.
 - `edit name` writes a text (UTF-8, up to 256 KB) in a frame below the line. Ctrl+S saves, and nothing else does; Ctrl+F finds, Ctrl+Z and Ctrl+Y go back and
@@ -102,7 +102,7 @@ passwords work, too. The other side needs an ed25519 key of its own.
 `telnet name port` calls a BBS: 80x25 with the letters and colours of a PC, `-t petscii` a C64 with 40 columns, `-t amiga` an Amiga. If the C64's character set is in `roms/c64`, its own letters are used. F9 (Back on a remote) sends and receives
 files with ZMODEM, YMODEM, XMODEM or Punter, and hangs up; a file sent with ZMODEM comes by itself. Enter `~` `.` hangs up at once.
 
-`dial` is the list of those one calls again: `dial add` asks for a name and an address, OK on an entry calls it, `dial name` does so without the list. It is a text on the card, `/home/dial.txt`, with lines like
+`dial` is the list of those one calls again: `dial add` asks for a name and an address, OK on an entry calls it, `dial name` does so without the list. If nobody picks up it calls again until somebody does, if you want. It is a text on the card, `/home/dial.txt`, with lines like
 `My BBS: telnet -t petscii bbs.example 6400`.
 
 ### Games
@@ -140,7 +140,11 @@ If `receive` says that the PC or this device needs an update, luneo and luneo-be
 
 ### Apps
 
-They are open like games: Alt+Tab goes through all of them, the menu keeps their states, and one that is left goes on where it was.
+*Apps* in the menu starts them with a remote or a controller: for music and pictures it goes through the folders of the card, `music` and `pictures` first. In the shell `run`
+finds what is in these two and in `apps` from any folder, and Tab finishes the name.
+
+They are open like games: Alt+Tab goes through all of them, and one that is left goes on where it was. There is one music player and one picture viewer: another song
+or picture takes the place of the one before, and begins at its beginning. The one that is on already just goes on.
 
 - **Music**: `run song.xm`, `run song.mod` or `run song.sid`; the other songs of the folder follow. Left and right change the song, up and down show the list, space pauses, Page up and Page down
   go back and forth in the song, Tab changes the view (waves, notes, names), 1 to 0 mute a channel, Escape ends it.

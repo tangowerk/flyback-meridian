@@ -17,6 +17,8 @@ pub struct About {
     pub app: bool,
     /// It also starts without a file, by its name: `/apps/FOLDER`.
     pub alone: bool,
+    /// Of an app with files: the folder of the card where people have them, `/HOME`, looked into first.
+    pub home: &'static str,
     /// The files it can load. Never put in another order.
     pub endings: &'static [Ending],
     pub roms: &'static [Rom],
@@ -135,6 +137,7 @@ systems! {
         folder: "c64",
         app: false,
         alone: false,
+        home: "",
         options: &[],
         endings: &[Ending { name: "D64", disk: true, whole: true }, Ending { name: "PRG", disk: false, whole: true }, Ending { name: "CRT", disk: false, whole: true }],
         // Usual names first (as the archives and VICE have them), then short ones that a card without long names can hold.
@@ -167,6 +170,7 @@ systems! {
         folder: "amiga",
         app: false,
         alone: false,
+        home: "",
         options: &[
             // OCS with 1 MB of chip memory has the newer Agnus, as the last A500s had it: the older one doesn't know so much.
             Choice { name: "chips", values: &["ocs", "ecs"], standard: 0 },
@@ -205,6 +209,7 @@ systems! {
         folder: "ringlet",
         app: true,
         alone: true,
+        home: "",
         options: &[],
         endings: &[],
         roms: &[],
@@ -217,6 +222,7 @@ systems! {
         folder: "player",
         app: true,
         alone: false,
+        home: "music",
         options: &[
             // Of SID files.
             Choice { name: "sid-chip", values: &["file", "6581", "8580"], standard: 0 },
@@ -236,6 +242,7 @@ systems! {
         folder: "viewer",
         app: true,
         alone: false,
+        home: "pictures",
         options: &[],
         endings: &[
             Ending { name: "JPG", disk: false, whole: true }, Ending { name: "JPEG", disk: false, whole: true }, Ending { name: "PNG", disk: false, whole: true }, Ending { name: "GIF", disk: false, whole: true },
@@ -246,7 +253,7 @@ systems! {
         pictures: &[],
     };
     #[cfg(feature = "probe")]
-    Probe: About { name: "PROBE", title: "Probe", folder: "probe", app: false, alone: false, options: &[
+    Probe: About { name: "PROBE", title: "Probe", folder: "probe", app: false, alone: false, home: "", options: &[
             Choice { name: "tone", values: &["low", "high"], standard: 0 },
         ], endings: &[Ending { name: "PRB", disk: true, whole: true }], roms: &[], state_kb: 16,
         pictures: &[Picture { name: "PROBE", width: 256, height: 240, clock: 1_789_773, ticks: 29_781 }] };
@@ -272,6 +279,11 @@ impl System {
     /// What holds as long as nobody has said anything.
     pub fn standard(self) -> impl Iterator<Item = usize> {
         self.options().iter().map(|o| o.standard)
+    }
+
+    /// An app that shows or plays files. One of each is enough: another file goes to the one that is open.
+    pub const fn is_for_files(self) -> bool {
+        self.about().app && !self.about().alone
     }
 
     /// The app of this name that starts without a file.
@@ -329,6 +341,7 @@ mod tests {
             assert!(System::ALL[..i].iter().all(|o| o.folder() != s.folder()));
             assert!((s.about().alone || !s.endings().is_empty()) && s.endings().iter().all(|e| e.name.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())));
             assert!(!s.about().alone || s.about().app);
+            assert_eq!(s.is_for_files(), !s.about().home.is_empty());
             for o in s.options() {
                 assert!(o.values.len() > 1 && o.standard < o.values.len(), "{}", o.name);
                 let words = o.values.iter().chain([&o.name]);

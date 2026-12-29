@@ -82,6 +82,8 @@ pub struct Guest {
     pub frozen: bool,
     /// Changes with every new picture.
     pub frame: u32,
+    /// The one it has in `opened`.
+    pub id: u32,
 }
 
 /// A game or an app that is open. Only the one in front may run.
@@ -89,6 +91,8 @@ pub struct Guest {
 pub struct Open {
     pub id: u32,
     pub title: String,
+    /// Its system or app: `C64`, `Music player`.
+    pub what: &'static str,
     /// `/open/Galaga`
     pub folder: String,
     /// It is the `guest`.
@@ -150,7 +154,11 @@ pub trait World {
     fn guest(&self) -> Option<Guest>;
     /// Why the guest that isn't there any more crashed, once; `None` if somebody ended it.
     fn crash(&mut self) -> Option<String>;
-    /// The guest's last picture.
+    /// One guest makes way for another, or ends: who is there in the end isn't known yet.
+    fn is_changing(&self) -> bool {
+        false
+    }
+    /// The guest's last picture, also when it has just ended.
     fn guest_picture(&self) -> Option<Arc<Picture>>;
     /// Stops the guest between two pictures and gives the screen back, until `go_on`.
     fn freeze(&mut self) -> Result<(), Fault>;

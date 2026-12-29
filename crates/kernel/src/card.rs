@@ -275,6 +275,8 @@ pub enum User {
     /// The C64's letters for the shell.
     Letters,
     Tidy,
+    /// The menu, for the files of an app.
+    Menu,
     /// The server for SSH.
     Remote,
     /// `sftp`.

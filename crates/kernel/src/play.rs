@@ -75,6 +75,8 @@ struct Now {
     screen: Option<&'static str>,
     /// It has ended itself.
     over: bool,
+    /// The file it is at.
+    file: Option<String>,
 }
 
 enum Order {
@@ -211,6 +213,9 @@ impl Bench {
         self.now.drives = Drives { disks: self.now.drives.disks, count: machine.drives().min(DRIVES), inside: core::array::from_fn(|i| machine.disk(i)) };
         self.now.has_disk = machine.has_disk();
         (self.now.screen, self.now.over) = (machine.screen(), *progress == Progress::Over);
+        if self.now.file.as_deref() != machine.file() {
+            self.now.file = machine.file().map(|name| heap::for_kernel(|| name.to_string()));
+        }
     }
 }
 
@@ -444,6 +449,8 @@ pub struct Play {
     parked: Vec<Parked>,
     /// The game in front stays open when another one comes.
     parks: bool,
+    /// Somebody has chosen it by its file, not one that is open: an app begins there then, wherever it was the last time.
+    anew: bool,
     /// Without a state on the card: nobody shall wait.
     quick: bool,
     /// The parked one that crashed while somebody looked into it.
@@ -629,7 +636,7 @@ fn saved(head: &Head, file: &[u8]) -> Saved {
 impl Play {
     pub fn new() -> Self {
         Self {
-            stage: Stage::Idle, id: 0, ids: 0, parked: Vec::new(), parks: false, quick: false, broken: None, room: 0, wanted: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Vec::new(), size: (0, 0), fresh: false, drawing: Drawing::None,
+            stage: Stage::Idle, id: 0, ids: 0, parked: Vec::new(), parks: false, anew: false, quick: false, broken: None, room: 0, wanted: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Vec::new(), size: (0, 0), fresh: false, drawing: Drawing::None,
             pace: Pace { machine: 1, display: 1, locked: false, behind: 0, due: false, vsyncs: 0 }, before: None, hands: Hands::default(), failed: false, began: 0, stats: Stats::default(), memory: Memory::default(),
             mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), crash: None,
         }
@@ -651,6 +658,7 @@ impl Play {
         if self.game.as_ref() != Some(&choice) {
             self.memory.new_disk = None;
         }
+        self.anew = from.is_none() && !matches!(choice, Choice::Open(_));
         (self.wanted, self.from, self.result, self.quick, self.began) = (Some(choice), from, None, false, time::micros());
         self.wind_up();
         // One that is reset has nothing to stay open for, nor one that isn't whole yet.
@@ -683,7 +691,7 @@ impl Play {
 
     /// The last picture of an open game.
     pub fn picture_of(&self, id: u32) -> Option<Arc<luneo_beam_home::Picture>> {
-        if self.runs() && id == self.id { self.last_picture() } else { self.parked.iter().find(|p| p.id == id)?.shown.clone() }
+        if self.runs() && id == self.id { self.shown() } else { self.parked.iter().find(|p| p.id == id)?.shown.clone() }
     }
 
     /// Brings an open game to the front, where it goes on. `result` tells what became of it. False: there is none.
@@ -906,6 +914,18 @@ impl Play {
         self.before.map(|_| self.title.as_str())
     }
 
+    /// Of the same one.
+    pub fn system_shown(&self) -> System {
+        self.system
+    }
+
+    /// The path of the file that this app is at, if it is open.
+    pub fn file_of(&self, app: System) -> Option<String> {
+        let bench = if self.runs() && self.system == app { (&self.bench, &self.game) } else { self.parked.iter().find(|p| p.system == app).map(|p| (&p.bench, &p.choice))? };
+        let Some(Choice::File(path)) = bench.1 else { return None };
+        Some(at_file(path, bench.0.as_ref().and_then(|b| b.now.file.as_deref())))
+    }
+
     fn runs(&self) -> bool {
         matches!(self.stage, Stage::Running)
     }
@@ -935,14 +955,13 @@ impl Play {
         self.runs().then_some(self.memory.game)
     }
 
-    pub fn last_picture(&self) -> Option<Arc<luneo_beam_home::Picture>> {
-        if !self.runs() {
-            return None;
-        }
-        self.shown()
+    /// Between two games, or after the last one.
+    pub fn is_changing(&self) -> bool {
+        self.wanted.is_some() || !matches!(self.stage, Stage::Idle | Stage::Running)
     }
 
-    fn shown(&self) -> Option<Arc<luneo_beam_home::Picture>> {
+    /// The last picture there was, also of one that has ended.
+    pub fn shown(&self) -> Option<Arc<luneo_beam_home::Picture>> {
         let (width, height) = self.size;
         if self.picture.len() != width * height || self.picture.is_empty() {
             return None;
@@ -1315,7 +1334,7 @@ impl Play {
                             }
                         }
                         (None, Some(changes)) => (None, changes),
-                        (None, None) => (state, None),
+                        (None, None) => (state.filter(|_| !(self.anew && system.is_for_files())), None),
                     };
                     let ms = (time::micros() - self.began) / 1000;
                     #[cfg(feature = "test-keys")]
@@ -1347,6 +1366,11 @@ impl Play {
                 self.take_tv(keys, display, picture, audio);
                 (self.fresh, self.failed, self.stats) = (false, false, Stats::default());
                 (self.frozen, self.result) = (false, Some(Ok(())));
+                // One player is enough: the one before makes way, now that this one runs. What it was at stays on the card.
+                while let Some(at) = self.parked.iter().position(|p| p.system.is_for_files() && p.system == self.system) {
+                    self.keep_parked(at, shelf);
+                    println!("{} makes way", self.parked.remove(at).title);
+                }
                 match &self.game {
                     Some(Choice::File(path)) => self.note_last(path.clone()),
                     Some(Choice::App(system)) => self.note_last(format!("/apps/{}", system.folder())),
@@ -1583,10 +1607,14 @@ impl Play {
                 Poll::Ready(found) => found.map_err(|why| format!("{path}: {why}")).and_then(|found| self.stored_file(path, found, shelf)),
             },
         };
-        // The same file again: that one is open. After a reset it isn't, it was in front.
-        if let Ok((.., stored)) = &found
-            && let Some(at) = self.parked.iter().position(|p| p.stored == *stored)
-        {
+        let app = found.as_ref().ok().map(|f| f.1).filter(|s| s.is_for_files() && self.anew);
+        // The same file again: that one is open. After a reset it isn't, it was in front. An app may have gone on to another file.
+        let is_it = |p: &Parked| match (app, wanted, &p.choice) {
+            (Some(app), Choice::File(path), Some(Choice::File(first))) => p.system == app && path.eq_ignore_ascii_case(&at_file(first, p.bench.as_ref().and_then(|b| b.now.file.as_deref()))),
+            (Some(_), ..) => false,
+            _ => found.as_ref().is_ok_and(|(.., stored)| p.stored == *stored),
+        };
+        if let Some(at) = self.parked.iter().position(is_it) {
             if self.parked[at].bench.is_some() {
                 self.wanted = None;
                 return Found::Parked(at);
@@ -1762,6 +1790,12 @@ impl Last {
         let (title, path, game) = (lines.next()?, lines.next()?, lines.next()?);
         Some(Self { title: title.to_string(), path: path.to_string(), game: u64::from_str_radix(game, 16).ok()? }).filter(|l| l.path.starts_with('/'))
     }
+}
+
+/// The path of `file` in the folder of the one that an app was started with.
+fn at_file(path: &str, file: Option<&str>) -> String {
+    let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+    file.map_or_else(|| path.to_string(), |name| format!("{folder}/{name}"))
 }
 
 /// Beside the states of the game.

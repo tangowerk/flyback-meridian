@@ -25,6 +25,9 @@ const MOST_KEYS: usize = 1000;
 const BLOCK: usize = 32 << 10;
 /// How long somebody may take to pick up.
 const RING: u64 = 30 * SECOND;
+/// Between two calls of somebody who is busy.
+const BETWEEN: u64 = 10 * SECOND;
+const AGAIN: &[&str] = &["Call again", "Not now"];
 const MENU: &[&str] = &["Hang up", "Files", "Go on"];
 const FILES: &[&str] = &["Receive", "Send", "Go on"];
 const YES: &[&str] = &["Yes", "No"];
@@ -177,7 +180,14 @@ fn say(ctx: &Ctx, words: impl Into<String>) {
     ctx.out(Out::Lines(vec![text::line(Ink::Normal, words)]));
 }
 
-pub async fn telnet(ctx: &Ctx, words: Vec<String>, last: bool) -> Res<()> {
+async fn ring(ctx: &Ctx, to: SocketAddrV4) -> Res<Wire> {
+    let wire = Wire::open(ctx, Way::Tcp(to)).await?;
+    let until = ctx.port.borrow().now + RING;
+    if wire.is_open(until).await? { Ok(wire) } else { Err("no answer".into()) }
+}
+
+/// `dialled`: from the list. Whoever is busy then may be called again until somebody picks up.
+pub async fn telnet(ctx: &Ctx, words: Vec<String>, last: bool, dialled: bool) -> Res<()> {
     let mut words = Words::of("telnet", words)?;
     let mut target = words.target(23, Kind::Ansi)?;
     if let Some(port) = words.words.pop_front() {
@@ -189,12 +199,22 @@ pub async fn telnet(ctx: &Ctx, words: Vec<String>, last: bool) -> Res<()> {
     needs_person(ctx, "telnet", last)?;
     let fault = |why: String| if why.starts_with(&target.name) { format!("telnet: {why}") } else { format!("telnet: {}: {why}", target.name) };
     let to = SocketAddrV4::new(net::find(ctx, &target.name).await.map_err(fault)?, target.port);
-    ctx.status(format!("Calling {to}. Ctrl+C ends it."));
-    let wire = Wire::open(ctx, Way::Tcp(to)).await.map_err(fault)?;
-    let until = ctx.port.borrow().now + RING;
-    if !wire.is_open(until).await.map_err(fault)? {
-        return Err(fault("no answer".into()));
-    }
+    let mut calls = 0;
+    let wire = loop {
+        calls += 1;
+        ctx.status(if calls == 1 { format!("Calling {to}. Ctrl+C ends it.") } else { format!("Calling {to}, {calls} times now. Ctrl+C ends it.") });
+        let why = match ring(ctx, to).await {
+            Ok(wire) => break wire,
+            Err(why) => fault(why),
+        };
+        if !dialled || ctx.sure || calls == 1 && ctx.ask(format!("{why}. Call again until somebody picks up?"), AGAIN).await != 0 {
+            return Err(why);
+        }
+        let next = ctx.port.borrow().now + BETWEEN;
+        while ctx.port.borrow().now < next {
+            pause().await;
+        }
+    };
     let telnet = Telnet::new(Terminal::new(target.kind, 1, 1).name(), target.size);
     Line::new(ctx, wire, target, Some(telnet)).run().await
 }

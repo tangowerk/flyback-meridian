@@ -41,14 +41,14 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("find", "find [folder ...] [-name *.txt] [-type f|d] [-maxdepth n]", "look in all folders below"),
     ("du", "du [-s] [-k] [folder ...]", "how much is in folders"),
     ("df", "df [folder]", "how much room is left"),
-    ("run", "run game", "start a game or a state"),
-    ("freeze", "freeze", "stop the running game for a while"),
+    ("run", "run name", "start a game, an app, a song, a picture or a state"),
+    ("freeze", "freeze", "stop the running game or app for a while"),
     ("disk", "disk [number|none [drive]]", "change the disk of a game that has several"),
-    ("option", "option [name [value]]", "settings of the running game alone"),
-    ("reset", "reset", "the running game from the beginning"),
-    ("open", "open", "all games that are open"),
-    ("go", "go [name]", "go on with a frozen game, or another open one"),
-    ("stop", "stop [name]", "end a game, keep its state"),
+    ("option", "option [name [value]]", "settings of the running game or app alone"),
+    ("reset", "reset", "the running game or app from the beginning"),
+    ("open", "open", "all games and apps that are open"),
+    ("go", "go [name]", "go on with what is frozen, or with another open one"),
+    ("stop", "stop [name]", "end a game or an app, keep its state"),
     ("receive", "receive", "show the picture of a PC in the network"),
     ("ping", "ping [-c n] [-i s] [-s n] [-t n] [-W s] name", "whether a computer answers"),
     ("traceroute", "traceroute [-n] [-m n] [-q n] [-w s] name", "the way to a computer"),
@@ -76,6 +76,7 @@ pub const GRAMMAR: &[(&str, &[&str])] = &[
     ("telnet", &["telnet bbs.example 6400: a terminal for BBS systems, 80x25 with the letters of a PC; -t petscii: a C64 with 40 columns.", "F9, Back on a remote: files (ZMODEM, YMODEM, XMODEM, Punter) and hang up. Enter ~ . hangs up at once.", "A file that is sent with ZMODEM comes by itself, into the folder one was in."]),
     ("ssh", &["ssh user@name: a terminal there; with a command only what it says, also through pipes. F9 and Enter ~ . as in telnet.", "ssh key shows the key of this device, for authorized_keys there. ssh hosts [forget name]: computers that are known.", "ssh pair lets a PC in here, ssh forget 1 never again, ssh off nobody."]),
     ("script", &["A script is a text whose name ends in .sh, with commands as they are typed here.", "Its name starts it, here or from /programs. $1 $2 are the words behind it.", "help if, for, while, case, fn, values; also: test read sleep set local export"]),
+    ("apps", &["run song.xm: the music player, with all songs of the folder. XM and MOD, best in /music", "run photo.jpg: the same with pictures, best in /pictures", "ls /apps: those that need no file, run starts them", "Without typing: Apps in the menu"]),
     ("if then elif else fi", &["if [ -e notes.txt ]; then cat notes.txt; else echo none; fi", "a && b: b only if a went well; a || b: only if not"]),
     ("for do done in", &["for f in *.d64; do echo \"$f\"; done", "for n in $(seq 10); do echo $n; done"]),
     ("while until", &["while [ $n -lt 10 ]; do n=$((n + 1)); done", "ls | while read name; do echo \"$name\"; done"]),
@@ -85,9 +86,11 @@ pub const GRAMMAR: &[(&str, &[&str])] = &[
     ("values", &["x=5  $x  ${x:-3}  ${#x}  ${x%.d64}  ${x##*/}", "$((x * 2 + 1))  $(ls | wc -l)  $1 $# $@ $?", "\"$x\" stays one word"]),
 ];
 
-/// Where games are looked for that are not in the folder one is in.
-const GAMES: &str = "/games";
+/// Where games and files for apps are looked for that are not in the folder one is in.
+const GAMES: [&str; 3] = ["/games", "/music", "/pictures"];
 const APPS: &str = "/apps";
+/// Their entries are offered for `run`, too.
+pub const OFFERED: [&str; 3] = [APPS, GAMES[1], GAMES[2]];
 const ERASE: &[&str] = &["Remove", "Keep"];
 
 struct Args {
@@ -326,11 +329,11 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         "freeze" => {
             args.at_most(0)?;
             let frozen = ctx.now(|w| w.freeze()).await;
-            frozen.map(|()| none()).map_err(|_| "freeze: no game is running".into())
+            frozen.map(|()| none()).map_err(|_| "freeze: nothing is running".into())
         }
         "disk" => {
             args.at_most(2)?;
-            let guest = ctx.now(|w| w.guest()).await.ok_or("disk: no game is running")?;
+            let guest = ctx.now(|w| w.guest()).await.ok_or("disk: nothing is running")?;
             let Disks { count, drives } = ctx.now(|w| w.disks()).await.ok_or_else(|| format!("disk: {} has nothing to change", guest.title))?;
             let name = |i: usize| if drives.len() > 1 { format!("drive {}", i + 1) } else { "the drive".into() };
             let Some(number) = args.words.first().map(|w| w.text.clone()) else {
@@ -349,7 +352,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         }
         "option" => {
             args.at_most(2)?;
-            let guest = ctx.now(|w| w.guest()).await.ok_or("option: no game is running")?;
+            let guest = ctx.now(|w| w.guest()).await.ok_or("option: nothing is running")?;
             let options = ctx.now(|w| w.options()).await;
             if options.is_empty() {
                 return Ok(say(format!("{} has nothing to set", guest.title)));
@@ -368,11 +371,11 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         }
         "reset" => {
             args.at_most(0)?;
-            ctx.now(|w| w.reset()).await.map_err(|_| "reset: no game is running")?;
+            ctx.now(|w| w.reset()).await.map_err(|_| "reset: nothing is running")?;
             Ok(none())
         }
         "dial" => crate::dial::dial(ctx, args.words.into_iter().map(|w| w.text).collect(), last).await,
-        "telnet" => crate::call::telnet(ctx, args.words.into_iter().map(|w| w.text).collect(), last).await.map(|()| none()),
+        "telnet" => crate::call::telnet(ctx, args.words.into_iter().map(|w| w.text).collect(), last, false).await.map(|()| none()),
         "ssh" => match crate::call::ssh(ctx, args.words.iter().map(|w| w.text.clone()).collect(), input, last).await? {
             Some(input) => Ok(input),
             None => crate::ssh::ssh(ctx, &args.texts()).await,
@@ -381,12 +384,12 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             args.at_most(0)?;
             let open = ctx.now(|w| w.opened()).await;
             if open.is_empty() {
-                return Ok(say("Nothing is open. run starts a game."));
+                return Ok(say("Nothing is open. run starts a game or an app."));
             }
             Ok(Fixed::of(open.into_iter().map(|o| {
                 let entry = Entry { name: path::name(&o.folder).into(), kind: Kind::Folder, size: 0, time: 0, picture: o.picture };
-                let note = if o.front { "in front" } else if o.whole { "" } else { "on the card" };
-                Thing::Entry(Found { note: Some(note.into()), ..Found::new(o.folder, entry) })
+                let note = format!("{}{}", o.what, if o.front { ", in front" } else if o.whole { "" } else { ", on the card" });
+                Thing::Entry(Found { note: Some(note), ..Found::new(o.folder, entry) })
             })))
         }
         "go" => {
@@ -397,7 +400,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             args.at_most(1)?;
             let title = match args.words.first() {
                 None => {
-                    let title = ctx.now(|w| w.guest()).await.ok_or("stop: no game is running")?.title;
+                    let title = ctx.now(|w| w.guest()).await.ok_or("stop: nothing is running")?.title;
                     ctx.now(|w| w.end()).await.map_err(|f| format!("{title}: {f}"))?;
                     title
                 }
@@ -844,13 +847,18 @@ async fn remove_tree(ctx: &Ctx, f: &Found) -> Res<usize> {
     Ok(n)
 }
 
-/// Games and states in a folder whose names begin like this; with `deep` in its folders, too. A whole name counts alone.
-async fn beginning(ctx: &Ctx, folder: String, start: &str, deep: bool) -> Res<Vec<Found>> {
-    let (mut folders, mut games) = (Vec::from([folder]), Vec::new());
+/// Games and states in these folders whose names begin like this; with `deep` in their folders, too, whether they are there or not.
+/// A whole name counts alone.
+async fn beginning(ctx: &Ctx, mut folders: Vec<String>, start: &str, deep: bool) -> Res<Vec<Found>> {
+    let mut games = Vec::new();
     let mut looked = 0;
     while let Some(folder) = folders.pop().filter(|_| looked < 1000) {
         looked += 1;
-        for e in ctx.list(&folder).await? {
+        let entries = match ctx.list(&folder).await {
+            Err(_) if deep => continue,
+            entries => entries?,
+        };
+        for e in entries {
             match e.kind {
                 Kind::Folder if deep => folders.push(path::join(&folder, &e.name)),
                 Kind::Game | Kind::State if path::behind(&e.name, start).is_some() => games.push(Found::new(path::join(&folder, &e.name), e)),
@@ -870,20 +878,20 @@ async fn start(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
     args.at_most(1)?;
     let is_game = |k: Kind| matches!(k, Kind::Game | Kind::State);
     let found = match args.words.first() {
-        None => piped("run", input).await?.into_iter().find(|f| is_game(f.entry.kind)).ok_or_else(|| format!("run: which game? {}", args.usage()))?,
+        None => piped("run", input).await?.into_iter().find(|f| is_game(f.entry.kind)).ok_or_else(|| format!("run: what? {}", args.usage()))?,
         Some(w) => {
             let whole = ctx.whole(&w.text);
             match ctx.look(&whole).await? {
                 // The folder of a machine may have the name of its app.
                 Some(f) if is_game(f.entry.kind) || w.text.contains('/') => f,
                 other => {
-                    // The start of a name is enough if only one game has it: here, or else anywhere below the games.
+                    // The start of a name is enough if only one has it: here, or else an app or anywhere below the games, songs and pictures.
                     let start = path::name(&whole);
-                    let mut games = beginning(ctx, path::parent(&whole).into(), start, false).await?;
+                    let mut games = beginning(ctx, vec![path::parent(&whole).into()], start, false).await?;
                     if games.is_empty() && !w.text.contains('/') {
-                        games = beginning(ctx, APPS.into(), start, false).await.unwrap_or_default();
+                        games = beginning(ctx, vec![APPS.into()], start, false).await.unwrap_or_default();
                         if !games.iter().any(|g| path::same(&g.entry.name, start)) {
-                            games.extend(beginning(ctx, GAMES.into(), start, true).await.unwrap_or_default());
+                            games.extend(beginning(ctx, GAMES.map(String::from).into(), start, true).await?);
                         } else {
                             games.retain(|g| path::same(&g.entry.name, start));
                         }
@@ -891,14 +899,14 @@ async fn start(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
                     match games.len() {
                         0 => other.ok_or_else(|| says(&whole, &Fault::NotFound))?,
                         1 => games.remove(0),
-                        n => return Err(format!("{}: {n} games start like this", w.text)),
+                        n => return Err(format!("{}: {n} names start like this", w.text)),
                     }
                 }
             }
         }
     };
     if !is_game(found.entry.kind) {
-        return Err(format!("{}: isn't a game or a state", path::shown(&found.path)));
+        return Err(format!("{}: isn't a game, a song, a picture or a state", path::shown(&found.path)));
     }
     let old = ctx.now(|w| w.guest_picture()).await;
     let p = found.path.clone();
@@ -908,8 +916,8 @@ async fn start(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
         ctx.port.borrow_mut().leaving = false;
     }
     started.map_err(|f| says(&found.path, &f))?;
-    let title = ctx.now(|w| w.guest()).await.map_or(found.entry.name, |g| g.title);
-    ctx.out(Out::Started { title, path: Some(found.path), old });
+    let (id, title) = ctx.now(|w| w.guest()).await.map_or((None, found.entry.name), |g| (Some(g.id), g.title));
+    ctx.out(Out::Started { id, title, path: Some(found.path), old });
     Ok(none())
 }
 
@@ -928,7 +936,7 @@ async fn opened(ctx: &Ctx, command: &str, typed: &str) -> Res<Open> {
     match open.len() {
         0 => Err(format!("{command}: {typed} isn't open")),
         1 => Ok(open.remove(0)),
-        n => Err(format!("{typed}: {n} open games start like this")),
+        n => Err(format!("{typed}: {n} open ones start like this")),
     }
 }
 
@@ -941,12 +949,12 @@ async fn go(ctx: &Ctx, name: Option<String>) -> Res<Input> {
     let old = ctx.now(|w| w.guest_picture()).await;
     ctx.port.borrow_mut().leaving = true;
     let gone = match wanted.filter(|o| !o.front) {
-        None => ctx.now(|w| w.go_on()).await.map_err(|_| String::from("go: no game is frozen")),
+        None => ctx.now(|w| w.go_on()).await.map_err(|_| String::from("go: nothing is frozen")),
         Some(open) => {
             let id = open.id;
             let gone = ctx.world(move |w| w.bring(id)).await.map_err(|f| format!("{}: {f}", open.title));
             if gone.is_ok() {
-                ctx.out(Out::Started { title: open.title, path: None, old });
+                ctx.out(Out::Started { id: Some(id), title: open.title, path: None, old });
             }
             gone
         }
@@ -1026,6 +1034,7 @@ fn help(args: Args) -> Res<Input> {
         ("a = 40", "changes a setting; /c64/video/border = 2 a value"),
         ("x=5", "remembers it, $x is its value"),
         ("script", "help script: if, for, functions"),
+        ("apps", "help apps: music, pictures"),
         ("Tab", "finishes a word; on an empty line it goes up to the answers"),
         ("Up", "lines from before; Shift+Up: answers"),
         ("Ctrl+C", "stops a command"),

@@ -69,7 +69,7 @@ fn from_one_game_to_the_other() {
 #[test]
 fn several_games_by_name() {
     let mut d = Desk::new(Fake::new(), "/games/c64", 80);
-    assert_eq!(d.run("open"), "Nothing is open. run starts a game.");
+    assert_eq!(d.run("open"), "Nothing is open. run starts a game or an app.");
     for game in ["galaga", "giana", "krakout"] {
         d.run(&format!("run {game}"));
         d.world.freeze();
@@ -78,7 +78,7 @@ fn several_games_by_name() {
     let open = d.run("open");
     assert!(open.find("Krakout") < open.find("Giana") && open.find("Giana") < open.find("Galaga"), "{open}");
     assert_eq!(d.run("go tetris"), "go: tetris isn't open");
-    assert_eq!(d.run("go g"), "g: 2 open games start like this");
+    assert_eq!(d.run("go g"), "g: 2 open ones start like this");
     d.run("go gal");
     assert_eq!(d.world.guest.as_ref().unwrap().title, "Galaga");
     assert!(d.world.on_screen);

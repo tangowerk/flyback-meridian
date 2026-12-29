@@ -560,6 +560,10 @@ impl Machine for Viewer {
         Some(MODES[self.set.screen as usize])
     }
 
+    fn file(&self) -> Option<&str> {
+        Some(&self.set.name)
+    }
+
     fn wants(&mut self) -> Option<Wish> {
         self.folder.wants()
     }

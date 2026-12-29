@@ -47,6 +47,11 @@ impl Spot {
         matches!(self.command.as_str(), "" | "help" | "set") && !self.text.contains('/')
     }
 
+    /// Apps, songs and pictures may be meant from any folder.
+    pub fn wants_apps(&self) -> bool {
+        self.command == "run" && !self.text.contains('/')
+    }
+
     /// The folder whose entries could be meant.
     pub fn folder(&self, here: &str) -> String {
         let dir = self.text.rfind('/').map_or("", |i| &self.text[..=i]);
