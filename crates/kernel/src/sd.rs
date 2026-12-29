@@ -163,13 +163,11 @@ struct Run {
     count: u32,
     /// When somebody took something from it.
     used: u32,
-    /// Its last block was taken: whoever reads on needs it no more.
-    over: bool,
     /// It goes on where another one ended: then the next one is read before anybody wants it.
     follows: bool,
 }
 
-static AHEAD: Global<Ahead> = Global::new(Ahead { runs: [const { Run { start: 0, count: 0, used: 0, over: false, follows: false } }; RUNS], clock: 0, single: false });
+static AHEAD: Global<Ahead> = Global::new(Ahead { runs: [const { Run { start: 0, count: 0, used: 0, follows: false } }; RUNS], clock: 0, single: false });
 
 /// For each run, and one more for what is written.
 static AREAS: Global<[Area; RUNS + 1]> = Global::new([const { Area([0; LONG * 512]) }; RUNS + 1]);
@@ -268,7 +266,7 @@ fn go_on() -> Result<bool, Error> {
             REFUSED.store(0, Relaxed);
         }
         let ahead = ahead();
-        ahead.runs[f.area] = Run { start: f.start, count: f.feed.count, used: ahead.clock, over: false, follows: f.follows };
+        ahead.runs[f.area] = Run { start: f.start, count: f.feed.count, used: ahead.clock, follows: f.follows };
     }
     done
 }
@@ -527,7 +525,6 @@ impl Card {
         ahead.clock += 1;
         let run = &mut ahead.runs[at];
         run.used = ahead.clock;
-        run.over |= index + 1 == run.start + run.count;
         let from = (index - run.start) as usize * 512;
         to.contents.copy_from_slice(&area(at)[from..][..512]);
         let (end, count) = (run.start + run.count, (run.count as usize * 4).clamp(RUN, most));
@@ -677,10 +674,11 @@ fn event(index: u32, bits: u32, us: u64) -> Result<(), Error> {
     Ok(())
 }
 
-/// The run that makes room next: one that is empty, or is done, or that nobody has used for the longest time.
+/// The run that makes room next: one that is empty, or that nobody has used for the longest time. Not one whose last block was taken: a block of
+/// the table is one of those at once, and is needed again for each block of the file.
 fn oldest() -> usize {
     let runs = &ahead().runs;
-    (0..RUNS).min_by_key(|i| (runs[*i].count > 0, !runs[*i].over, runs[*i].used)).unwrap_or(0)
+    (0..RUNS).min_by_key(|i| (runs[*i].count > 0, runs[*i].used)).unwrap_or(0)
 }
 
 /// What is written to these blocks isn't what was read there before.
