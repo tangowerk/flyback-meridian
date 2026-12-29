@@ -30,6 +30,7 @@ import types
 import zlib
 
 import keys
+import smb_test
 import ssh_test
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -1458,6 +1459,25 @@ def test_sticks():
     check_card(STICKS_CARD)
 
 
+def sayer(port):
+    """A function that types a line, and gives what it says."""
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+
+    def says(line):
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            server.settimeout(20)
+            press(*typed(f"{line} | nc 10.0.2.2 {server.getsockname()[1]}"), ENTER)
+            there, _ = server.accept()
+            with there:
+                there.settimeout(20)
+                said = b""
+                while some := there.recv(4096):
+                    said += some
+                return said.decode()
+
+    return says
+
+
 def net(qmp_path, wait, port):
     """Lines of the shell to others: this computer is 10.0.2.2 in there."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
@@ -1503,18 +1523,7 @@ def net(qmp_path, wait, port):
     assert wait("post: over"), "the start was never told to its end"
     time.sleep(0.5)
 
-    def says(line):
-        with socket.create_server(("127.0.0.1", 0)) as server:
-            server.settimeout(20)
-            press(*typed(f"{line} | nc 10.0.2.2 {server.getsockname()[1]}"), ENTER)
-            there, _ = server.accept()
-            with there:
-                there.settimeout(20)
-                said = b""
-                while some := there.recv(4096):
-                    said += some
-                return said.decode()
-
+    says = sayer(port)
     said = says("ping -c 2 -i 0.2 10.0.2.2")
     assert "2: 56 bytes from 10.0.2.2, ttl " in said and "2 sent, 2 came back, 0 % lost" in said, said
     said = says("seq 9000")
@@ -1642,6 +1651,101 @@ def test_net():
         for again in (False, True):
             log = run("net ssh again" if again else "net ssh", "keys", "ready", functools.partial(net_ssh, again, folder, server), ("-drive", f"if=sd,format=raw,file={NET_CARD}"))
             assert "PANIC" not in log and "EXCEPTION" not in log
+
+
+NAS_CARD = ROOT / "target/test-nas-card.img"
+
+
+def nas(again, server, big, qmp_path, wait, port):
+    """Storage of this computer in /net: files, games, a server that goes away in the middle. `again`: what was kept is back after a start."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
+    there = server.folder / "files"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    if again:
+        # Nobody has pressed a key.
+        assert wait("/net/Work: SMB 3.1.1, signed", 1, 40), "it doesn't come back"
+        ask("read|/net/work/small.txt|0", 'Ok("small')
+        assert wait("/net/Work: 1 files of games found", 1, 40), "its games aren't in the list"
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
+    time.sleep(0.5)
+    says = sayer(port)
+
+    def until(line, want):
+        end = time.monotonic() + 60
+        while not answered(line, want, 1):
+            assert time.monotonic() < end, f"{line}: never {want}"
+
+    if again:
+        said = says("mount")
+        assert f"//10.0.2.2:{server.port}/FILES as {server.user}, kept: SMB 3.1.1, signed" in said, said
+        assert says("umount work") == "Work is gone\n"
+        assert wait("ssh: who has storage for us is on the card"), "not forgotten"
+        ask("list|/net", 'Ok("")')
+        return
+    ask("read|/ssh/mounts|0", 'Err(Other("nobody gets to read this key"))')
+    assert says(f"mount //10.0.2.2:{server.port}/OPEN Public") == "/net/Public is there\n"
+    said = says("mount //10.0.2.2:1/x")
+    # Nothing goes into a pipe but good news.
+    assert said == "", said
+    press(*typed(f"mount //10.0.2.2:{server.port}/FILES Work -k -u {server.user}"), ENTER, "@1", *typed("geheim7"), ENTER)
+    until("entry|/net/work/big.bin", f'Ok("Entry {{ name: \\"big.bin\\", kind: File, size: {len(big)}')
+    assert "geheim7" not in wait.log()
+    assert wait("ssh: who has storage for us is on the card"), "not kept"
+    ask("read|/ssh/mounts|0", 'Err(Other("nobody gets to read this key"))')
+    ask("list|/net", 'Ok("Public:Folder:0 | Work:Folder:0")')
+    ask("remove|/net/Work", "Err(ReadOnly)")
+    ask("room|/net/work", 'Ok("Room { free: ')
+    said = says("df")
+    assert "  /net/Public" in said and "  /net/Work" in said, said
+    # To the card, within the network, and back; also into folders.
+    assert says("cp /net/work/big.bin /big.bin") == "1 file\n"
+    assert says("cp /big.bin /net/public/back.bin") == "1 file\n"
+    assert (server.folder / "open/back.bin").read_bytes() == big
+    assert says("mkdir -p /net/public/a/b; cp -r /net/work/games /net/public/a/b; find /net/public/a -type f").endswith("Net Game.prg\n")
+    assert says("mv /net/public/back.bin /net/public/a/other.bin; ls /net/public/a") != ""
+    assert not (server.folder / "open/back.bin").exists() and (server.folder / "open/a/other.bin").read_bytes() == big
+    says("echo hello > /net/work/new.txt; echo you >> /net/work/new.txt; rm -r /net/public/a")
+    assert (there / "new.txt").read_text() == "hello\nyou\n" and list((server.folder / "open").iterdir()) == []
+    # Games: from its path, and from the list.
+    assert wait("/net/Work: 1 files of games found", 1, 40), "its games aren't in the list"
+    ask("start|/net/WORK/games/c64/Net Game.prg", 'Ok("done")')
+    assert wait("play /net/WORK/games/c64/Net Game.prg")
+    press("=44", "@1", *typed("stop"), ENTER, "@1")
+    # The server goes in the middle of a copy.
+    press(*typed("cp /big.bin /net/work/half.bin; cp /big.bin /net/work/half.bin; echo so weit > /home/after.txt"), ENTER)
+    end = time.monotonic() + 30
+    while not list(there.glob("half.bin*")):
+        assert time.monotonic() < end, "nothing comes"
+        time.sleep(0.002)
+    server.stop()
+    whole = [p for p in there.glob("half.bin") if p.read_bytes() != big]
+    assert not whole, "half a file looks whole"
+    until("entry|/home/after.txt", 'Ok("Entry')
+    assert wait("/net/Work: the connection is gone"), "nobody noticed"
+    server.start()
+    time.sleep(4)
+    until("read|/net/work/small.txt|0", 'Ok("small')
+    assert says("umount public") == "Public is gone\n"
+    quiet(answered)
+
+
+def test_nas():
+    if not smb_test.there_is_samba():
+        return print("no smbd here: storage in the network isn't tested")
+    make_card(NAS_CARD)
+    big = random.Random(5).randbytes(6 << 20)
+    with tempfile.TemporaryDirectory(dir=ROOT / "target") as folder, smb_test.Samba(folder, password="geheim7") as server:
+        there = server.folder / "files"
+        (there / "games/c64").mkdir(parents=True)
+        shutil.copy(ROOT / "crates/emu-check/c64/probe.prg", there / "games/c64/Net Game.prg")
+        (there / "big.bin").write_bytes(big)
+        (there / "small.txt").write_text("small")
+        for again in (False, True):
+            log = run("nas again" if again else "nas", "keys", "ready", functools.partial(nas, again, server, big), ("-drive", f"if=sd,format=raw,file={NAS_CARD}"))
+            assert "PANIC" not in log and "EXCEPTION" not in log
+    check_card(NAS_CARD)
 
 
 SYSTEMS_CARD = ROOT / "target/test-systems-card.img"
@@ -3642,7 +3746,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_faults, test_sticks, test_net, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_viewer, test_ringlet, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_world, test_faults, test_sticks, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_viewer, test_ringlet, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):

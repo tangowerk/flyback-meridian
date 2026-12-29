@@ -20,6 +20,7 @@ and emulators, and nothing underneath. It is made for one person, one screen and
 - **Games on the SD card** in a list on the TV set, disks of one game together. A C64 (the core of [badline](https://github.com/tangowerk/badline)) and an Amiga 500 play them on the Pi
   itself, on a CRT at their own 50.12 and 49.92 Hz. No sound over HDMI yet.
 - **USB sticks**, several at once: each volume is a folder in `/usb`, for the shell, the games, the apps and `sftp`.
+- **Storage in the network**: a share of a NAS, of Samba or of Windows is a folder in `/net`, for reading and writing.
 - **Apps of its own**: a music player (XM, MOD, SID), a picture viewer that chooses the mode of the TV set for each picture, and Ringlet, a game made for the tube. Bare
   metal, too.
 - **A game that crashes takes only itself along.** Every game and app runs in a room of its own, guarded by the processor: it can't touch the system, a device or another game.
@@ -180,6 +181,25 @@ written last: the files that were there before stay whole.
 - A volume whose file system has errors, or that is write protected, can only be read.
 - All USB sockets of a Pi 4 together deliver 1.2 A. `usb` and the log tell when the devices may need more: then take a hub with a power supply.
 
+### Storage in the network
+
+`mount //nas/music` makes the share `music` of the computer `nas` the folder `/net/music`: NAS, Samba and Windows, with SMB 2.1 to 3.1.1. The first version of SMB isn't safe and isn't
+spoken. The server is a name or an address, `//nas:4450/music` has another port.
+
+- `mount //nas/music -u kim` asks for the password of `kim`; without `-u` it goes there as a guest. `mount //nas/music songs` calls the folder `/net/songs`.
+- `mount` alone lists what is there and how it stands, `umount music` stores what was written and ends it.
+- `ls`, `cp`, `mv`, `rm`, `find`, `df`, `run` and `sftp` work there as on a USB stick, and games in `games/c64` and `games/amiga` of a share are in the list, too.
+- A file that is copied there is called `NAME.new~` until all of it has arrived. If the connection is lost in the middle, the command says so, and nothing half done has the real name. The
+  next one who wants something there makes a new connection by itself.
+- `mount -k music` has it come back after each start, until `umount music`. The start doesn't wait for it.
+
+**How safe that is.** With a password everything is signed: nobody on the way can change it, and a server that doesn't know the password is refused. It is encrypted only if the server
+demands it (Samba: `server smb encrypt = required`); else whoever listens in the network can read the files, and try passwords against what they heard of the login: a long one is what helps. As a guest there are neither signatures nor
+encryption. With `mount -k` what opens the server lies in `/ssh/mounts` on the SD card: not the password itself, but a hash that does the same there. No command, app, `sftp` or `beam-mcp` gets to
+read it, but it isn't encrypted: **whoever takes the card out has it.** So give Beam a user of its own that may do nothing else on the server.
+
+Not there: Kerberos and Windows domains, AES-256, links between servers (DFS). States and settings of games are always on the SD card.
+
 ### Apps
 
 *Apps* in the menu starts them with a remote or a controller: for music and pictures it goes through the folders of the card, `music` and `pictures` first. In the shell `run`
@@ -231,6 +251,7 @@ or later and dtc.
 cargo test                  # on the host
 scripts/build.sh            # target/kernel8.img
 scripts/qemu-test.py        # boots it in QEMU: network, pictures, modes, menu, updates (no video signal there)
+scripts/smb_test.py         # storage in the network, with a Samba of its own that only this computer can reach
 scripts/emu-qemu-test.py    # the emulators on the Pi's processor in QEMU: the same picture, sound and memory as the originals
 scripts/sdcard.sh           # target/luneo-beam.img; START=576i50 for SCART
 scripts/ota.sh run ADDRESS  # starts a new kernel on a running receiver until the next restart; install: for good
@@ -250,6 +271,7 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/grow` | gives the files the whole card, with the first start or when somebody wants it |
 | `crates/shell`, `crates/remote` | the shell, and the same one over SSH with `sftp` |
 | `crates/net` | connections of the shell to others: TCP, UDP, echoes, SSH |
+| `crates/smb` | storage in the network: a client for SMB, and a made-up server that does everything wrong |
 | `crates/usb`, `crates/update` | key reports, signed updates |
 | `crates/tool` | `beam-update` |
 | `crates/emu` | the emulators behind one interface; how to add one is in its `lib.rs` |

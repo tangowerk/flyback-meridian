@@ -2632,7 +2632,7 @@ impl Asking {
     fn poll(&mut self, folder: &str, system: System, memory: &Memory, shelf: &mut Shelf) -> Poll<Told> {
         if let Some(own) = &memory.own {
             if shelf.volume(&own.path) != own.volume {
-                return Poll::Ready(Told::Failed("the stick with its hard disk was pulled out".to_string()));
+                return Poll::Ready(Told::Failed("the storage with its hard disk isn't there any more".to_string()));
             }
             if let Some(told) = self.journal(memory.folder, own, shelf) {
                 return told;

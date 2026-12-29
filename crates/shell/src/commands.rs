@@ -8,6 +8,7 @@ use crate::{
     script::QUICK,
     path,
     safe::Writer,
+    share::NET,
     streams::{self, By, Files, Fixed, From, Grep, Head, Hex, Input, Sort, Tail},
     text, tools,
     walk::{Listed, MOST_FILES, TOO_MANY, Walk, Way, few},
@@ -46,6 +47,8 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("df", "df [folder]", "how much room is left"),
     ("usb", "usb", "what is plugged in"),
     ("eject", "eject [name]", "store everything on a USB stick, so that it can be pulled out"),
+    ("mount", "mount [//server/share [name] [-u user]] [-k name]", "storage in the network as /net/name; -k keeps it for the next start"),
+    ("umount", "umount [name]", "store everything there and end it"),
     ("grow", "grow", "give the files the whole card"),
     ("run", "run name", "start a game, an app, a song, a picture or a state"),
     ("freeze", "freeze", "stop the running game or app for a while"),
@@ -102,7 +105,7 @@ const ABOUT: &str = "Beam, the system of luneo-beam.\nCopyright (C) 2026 tangowe
 
 /// The commands by what they are for, and what `help` explains besides.
 pub const GROUPS: &[(&str, &[&str])] = &[
-    ("files", &["ls", "cd", "pwd", "cat", "edit", "vi", "cp", "mv", "rm", "mkdir", "mkdisk", "find", "du", "df", "usb", "eject", "grow"]),
+    ("files", &["ls", "cd", "pwd", "cat", "edit", "vi", "cp", "mv", "rm", "mkdir", "mkdisk", "find", "du", "df", "usb", "eject", "mount", "umount", "grow"]),
     ("games", &["run", "freeze", "go", "stop", "open", "reset", "disk", "option", "apps"]),
     ("network", &["ssh", "telnet", "dial", "receive", "ping", "traceroute", "nslookup", "dig", "nc"]),
     ("device", &["set", "date", "zone", "intro", "about", "history", "clear", "help"]),
@@ -118,8 +121,10 @@ const FOREIGN: &[(&str, &str)] = &[
     ("move ren rename", "mv"),
     ("del erase delete", "rm"),
     ("md", "mkdir"),
-    ("umount unmount sync", "eject"),
-    ("lsusb lsblk mount", "usb"),
+    ("unmount", "umount"),
+    ("sync", "eject"),
+    ("lsusb lsblk", "usb"),
+    ("smbclient cifs samba smb nas net", "mount"),
     ("nano emacs pico touch", "edit"),
     ("vim", "vi"),
     ("play load start launch", "run"),
@@ -397,13 +402,12 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             // It is always like that.
             args.options("h")?;
             args.at_most(1)?;
-            let sticks = if args.words.is_empty() { sticks(ctx).await } else { Vec::new() };
-            if sticks.is_empty() {
+            let others = if args.words.is_empty() { others(ctx).await } else { Vec::new() };
+            if others.is_empty() {
                 return Ok(say(room(ctx, ctx.whole(args.words.first().map_or("", |w| &w.text))).await?));
             }
             let mut all = vec![format!("{}  /", room(ctx, "/".into()).await?)];
-            for name in sticks {
-                let path = path::join(STICKS, &name);
+            for path in others {
                 // One that doesn't answer says nothing about the others.
                 all.push(match room(ctx, path.clone()).await {
                     Ok(room) => format!("{room}  {}", path::shown(&path)),
@@ -417,6 +421,11 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             usb(ctx).await
         }
         "eject" => eject(ctx, args.name()).await,
+        "mount" => Ok(say_all(crate::share::mount(ctx, args.words).await?)),
+        "umount" => {
+            args.options("")?;
+            Ok(say(crate::share::umount(ctx, args.name()).await?))
+        }
         "grow" => {
             args.at_most(0)?;
             grow(ctx).await
@@ -747,6 +756,12 @@ async fn cd(ctx: &Ctx, mut args: Args) -> Res<Input> {
 /// The folder with the sticks.
 const STICKS: &str = "/usb";
 
+/// The folders of all storage besides the card: on sticks, and in the network.
+async fn others(ctx: &Ctx) -> Vec<String> {
+    let nets = crate::share::all(ctx).await.into_iter().map(|m| path::join(NET, &m.name));
+    sticks(ctx).await.iter().map(|name| path::join(STICKS, name)).chain(nets).collect()
+}
+
 /// The names of volumes on sticks.
 async fn sticks(ctx: &Ctx) -> Vec<String> {
     ctx.now(|w| w.volumes()).await.into_iter().map(|v| v.name).filter(|n| !n.is_empty()).collect()
@@ -797,10 +812,12 @@ async fn eject(ctx: &Ctx, name: Option<String>) -> Res<Input> {
     Ok(say(format!("{} can be pulled out", names.join(" and "))))
 }
 
-/// The stick or machine that a path belongs to, `None`: the card. Nothing can be renamed from one to the other.
+/// The stick, the share or machine that a path belongs to, `None`: the card. Nothing can be renamed from one to the other.
 async fn place(ctx: &Ctx, path: &str) -> Option<String> {
-    if let Some(rest) = path::inside(path, STICKS) {
-        return Some(path::join(STICKS, rest.split('/').next().unwrap_or("")).to_lowercase());
+    for all in [STICKS, NET] {
+        if let Some(rest) = path::inside(path, all) {
+            return Some(path::join(all, rest.split('/').next().unwrap_or("")).to_lowercase());
+        }
     }
     machine(ctx, path).await
 }
@@ -825,6 +842,12 @@ struct Done {
 const PIECE: usize = 16 * 1024;
 /// Of files that are copied: each piece costs some blocks more for the tables and the folder, and larger ones don't fit into the cache.
 const LARGE: usize = 64 * 1024;
+/// To a share or from there: each piece is a way there and back, however long.
+const FAR: usize = 512 * 1024;
+
+fn piece(from: &str, to: &str) -> usize {
+    if [from, to].iter().any(|path| path::inside(path, NET).is_some()) { FAR } else { LARGE }
+}
 /// So many bytes until it tells how far it is.
 const TELL: u64 = 256 * 1024;
 
@@ -980,7 +1003,7 @@ async fn copy_file(ctx: &Ctx, from: &str, to: &str, over: bool, done: &mut Done)
 async fn copy_pieces(ctx: &Ctx, from: &str, to: &str, writer: &mut Writer, done: &mut Done) -> Res<()> {
     let mut at = 0;
     loop {
-        let data = ctx.read(from, at, LARGE).await?;
+        let data = ctx.read(from, at, piece(from, to)).await?;
         let len = data.len() as u64;
         if len == 0 {
             break;
@@ -1005,9 +1028,9 @@ async fn copy_pieces(ctx: &Ctx, from: &str, to: &str, writer: &mut Writer, done:
 async fn check(ctx: &Ctx, from: &str, copy: &str, to: &str) -> Res<()> {
     // Else it may come from memory.
     ctx.settle(copy).await?;
-    let mut at = 0;
+    let (mut at, len) = (0, piece(from, copy));
     loop {
-        let (a, b) = (ctx.read(from, at, LARGE).await?, ctx.read(copy, at, LARGE).await?);
+        let (a, b) = (ctx.read(from, at, len).await?, ctx.read(copy, at, len).await?);
         if a != b {
             return Err(format!("{}: the copy isn't the same, nothing was moved", path::shown(to)));
         }
@@ -1187,7 +1210,7 @@ async fn start(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
                 // The folder of a machine may have the name of its app.
                 Some(f) if is_game(f.entry.kind) || name.contains('/') => f,
                 other => {
-                    // The start of a name is enough if only one has it: here, or else an app or anywhere below the games, songs and pictures, on the card before the sticks.
+                    // The start of a name is enough if only one has it: here, or else an app or anywhere below the games, songs and pictures, on the card before the sticks and shares.
                     let start = path::name(&whole);
                     let mut games = beginning(ctx, vec![path::parent(&whole).into()], start, false).await?;
                     if games.is_empty() && !name.contains('/') {
@@ -1195,8 +1218,8 @@ async fn start(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
                         if !games.iter().any(|g| path::same(&g.entry.name, start)) {
                             games.extend(beginning(ctx, GAMES.map(String::from).into(), start, true).await?);
                             if games.is_empty() {
-                                let on = |stick: &String| GAMES.map(|folder| path::join(STICKS, &format!("{stick}{folder}")));
-                                games = beginning(ctx, sticks(ctx).await.iter().flat_map(on).collect(), start, true).await?;
+                                let on = |other: &String| GAMES.map(|folder| format!("{other}{folder}"));
+                                games = beginning(ctx, others(ctx).await.iter().flat_map(on).collect(), start, true).await?;
                             }
                         } else {
                             games.retain(|g| path::same(&g.entry.name, start));

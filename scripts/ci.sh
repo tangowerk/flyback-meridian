@@ -9,8 +9,8 @@ export CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}
 
 deps=(base-devel git rustup)
 case "${1:-}" in
-    test) deps+=(mtools dosfstools python openssh) ;;
-    qemu) deps+=(qemu-system-aarch64 python openssh dtc mtools dosfstools ffmpeg) ;;
+    test) deps+=(mtools dosfstools python openssh samba) ;;
+    qemu) deps+=(qemu-system-aarch64 python openssh dtc mtools dosfstools ffmpeg samba) ;;
     image) deps+=(mtools dosfstools python zip) ;;
     *) sed -n '2,5p' "$0"; exit 2 ;;
 esac
@@ -25,6 +25,7 @@ test)
     cargo test --manifest-path vendor/sunset/chacha/Cargo.toml --target-dir target/vendor
     scripts/licenses.py target/licenses.txt
     scripts/ssh_test.py
+    scripts/smb_test.py
     ;;
 qemu)
     scripts/qemu-test.py

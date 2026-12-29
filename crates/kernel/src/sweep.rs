@@ -56,8 +56,8 @@ impl Sweep {
             println!("{name}: its hard disk is gone, {}", done.map_or_else(|why| why.to_string(), |_| "removed".to_string()));
         } else if let Some((number, note)) = &self.image {
             let Some((stored, image)) = read(note) else { return self.next() };
-            // One on a stick may only not be plugged in.
-            if crate::sticks::split(image).is_some() {
+            // One on a stick may only not be plugged in, and a server may be off.
+            if crate::nas::outside(image).is_some() {
                 return self.next();
             }
             let (folder, name) = image.rsplit_once('/').unwrap_or_default();

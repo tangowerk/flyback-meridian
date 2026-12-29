@@ -179,6 +179,32 @@ pub struct Volume {
     pub why: String,
 }
 
+/// Storage of another computer in the network that is to have a folder in `/net`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Mount {
+    /// Its folder in `/net`.
+    pub name: String,
+    pub server: String,
+    /// `None`: where such servers usually listen.
+    pub port: Option<u16>,
+    pub share: String,
+    /// With the password. `None`: as a guest.
+    pub user: Option<(String, String)>,
+}
+
+/// One that has its folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mounted {
+    pub name: String,
+    /// `//server/share`
+    pub from: String,
+    pub user: Option<String>,
+    /// It comes back after the next start.
+    pub kept: bool,
+    /// How it stands, for a person: `SMB 3.1.1, signed`, or what is wrong.
+    pub state: String,
+}
+
 /// A device at a USB socket.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Device {
@@ -220,6 +246,22 @@ pub trait World {
     }
     /// Writes what is still to be written and ends the use of a volume and all others on the same device: their names.
     fn eject(&mut self, _name: &str) -> Answer<Vec<String>> {
+        Poll::Ready(Err(Fault::NotFound))
+    }
+    /// Storage in the network.
+    fn mounts(&self) -> Vec<Mounted> {
+        Vec::new()
+    }
+    /// Ready when it can be used. It is given up if nobody asks any more before that.
+    fn mount(&mut self, _mount: &Mount) -> Answer<()> {
+        Poll::Ready(Err(Fault::Other("there is no network here".into())))
+    }
+    /// Has it come back after each start, or not any more. For that its password is on the card, in a form that opens this server.
+    fn keep_mount(&mut self, _name: &str, _keep: bool) -> Result<(), Fault> {
+        Err(Fault::NotFound)
+    }
+    /// Stores what was written there, and takes the folder away. It is gone also after a fault.
+    fn unmount(&mut self, _name: &str) -> Answer<()> {
         Poll::Ready(Err(Fault::NotFound))
     }
     /// What `grow` would bring, or why there is nothing to be done.
