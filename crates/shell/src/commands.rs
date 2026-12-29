@@ -47,6 +47,11 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("go", "go", "go on with a frozen game"),
     ("stop", "stop", "end a game, keep its state"),
     ("receive", "receive", "show the picture of a PC in the network"),
+    ("ping", "ping [-c n] [-i s] [-s n] [-t n] [-W s] name", "whether a computer answers"),
+    ("traceroute", "traceroute [-n] [-m n] [-q n] [-w s] name", "the way to a computer"),
+    ("nslookup", "nslookup name|address [server]", "the address of a name"),
+    ("dig", "dig [@server] name [kind] [+short] | -x address", "all that is known of a name"),
+    ("nc", "nc [-u] [-w s] name port | -l port | -z name 1-99", "talk to a port, or listen at one"),
     ("ssh", "ssh [pair|on|off|forget number]", "let PCs in over the network"),
     ("set", "set [name [value]]", "volume and the like"),
     ("history", "history", "the lines from before"),
@@ -113,13 +118,13 @@ impl Args {
     }
 }
 
-fn usage(command: &str) -> String {
+pub fn usage(command: &str) -> String {
     let known = COMMANDS.iter().find(|c| c.0 == command);
     known.map_or(String::new(), |c| format!("Use: {}", c.1))
 }
 
 /// These work on what comes in if no file is named.
-pub const FILTERS: &[&str] = &["cat", "hex", "head", "tail", "from", "grep", "sort", "uniq", "cut", "tr", "tee", "wc"];
+pub const FILTERS: &[&str] = &["cat", "hex", "head", "tail", "from", "grep", "sort", "uniq", "cut", "tr", "tee", "wc", "nc"];
 
 pub fn is_known(command: &str) -> bool {
     COMMANDS.iter().any(|c| path::same(c.0, command))
@@ -165,6 +170,9 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             command
         }
     };
+    if crate::net::COMMANDS.contains(&command) {
+        return Ok(crate::net::start(ctx, command, words.into_iter().map(|w| w.text).collect(), input, last));
+    }
     let mut args = Args { command, words };
     match command {
         "ls" => ls(ctx, args).await,
