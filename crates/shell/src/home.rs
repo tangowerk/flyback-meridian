@@ -2,6 +2,7 @@
 
 use crate::{
     commands::{Done, check, copy_file, none, say, say_all},
+    history,
     path,
     streams::Input,
     text,
@@ -128,6 +129,8 @@ async fn copy(ctx: &Ctx, root: &str, of_card: bool) -> Res<bool> {
                 }
                 let to = path::join(&target, &e.name);
                 let there = old.iter().find(|o| o.name.eq_ignore_ascii_case(&e.name));
+                // Every line that is typed makes it longer, also the one that has brought us here: a copy of before is always another one.
+                let there = there.filter(|o| o.kind == Kind::Folder || !from.eq_ignore_ascii_case(history::FILE));
                 if there.is_some_and(|o| o.kind == Kind::Folder || o.size != e.size) {
                     return Err(differ(&to));
                 }

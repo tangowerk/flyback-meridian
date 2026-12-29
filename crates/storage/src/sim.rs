@@ -58,6 +58,10 @@ pub struct Unit<M> {
     pub block: u32,
     /// What it says of its size, if that isn't the truth.
     pub claims: Option<u64>,
+    /// It says that its cache is stored, and stores it only when it is told to stop.
+    pub lies: bool,
+    /// Until it is told to start.
+    pub stopped: bool,
     /// Blocks that can't be read.
     pub bad: Vec<u64>,
     /// What was written, but isn't on the medium for good: in the order it came.
@@ -86,7 +90,7 @@ pub struct Device<M> {
 
 impl<M: Medium> Unit<M> {
     pub fn new(medium: Option<M>) -> Self {
-        Self { medium, kind: 0, removable: true, protected: false, block: 512, claims: None, bad: Vec::new(), cache: Vec::new(), newest: BTreeMap::new(), sense: (0, 0, 0), attention: Some((6, 0x29, 0)), synced: 0 }
+        Self { medium, kind: 0, removable: true, protected: false, block: 512, claims: None, lies: false, stopped: false, bad: Vec::new(), cache: Vec::new(), newest: BTreeMap::new(), sense: (0, 0, 0), attention: Some((6, 0x29, 0)), synced: 0 }
     }
 
     fn read(&self, at: u64, to: &mut Block) {
@@ -154,7 +158,13 @@ impl<M: Medium> Unit<M> {
         let medium = self.medium.as_ref().ok_or(EMPTY)?;
         let blocks = medium.blocks();
         match c[0] {
-            0x00 | 0x1B => Ok(Vec::new()),
+            0x1B => {
+                self.stopped = c[4] & 1 == 0;
+                self.sync();
+                Ok(Vec::new())
+            }
+            _ if self.stopped => Err((2, 4, 2)),
+            0x00 => Ok(Vec::new()),
             0x1A => Ok(vec![3, 0, if self.protected { 0x80 } else { 0 }, 0]),
             0x25 => {
                 let last = self.claims.unwrap_or(blocks).wrapping_sub(1);
@@ -170,7 +180,9 @@ impl<M: Medium> Unit<M> {
             }
             0x35 if no_sync => Err(ILLEGAL),
             0x35 => {
-                self.sync();
+                if !self.lies {
+                    self.sync();
+                }
                 Ok(Vec::new())
             }
             0x28 | 0x2A | 0x88 | 0x8A => {

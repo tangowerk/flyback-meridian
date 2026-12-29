@@ -397,7 +397,7 @@ impl Osd {
             self.reset = true;
         }
         self.reset |= core::mem::take(&mut self.beam.restart);
-        if self.reset && self.leave(shelf) {
+        if self.reset && self.leave(shelf, true) {
             if let Some(settings) = self.menu.unsaved_now() {
                 let _ = card::save(&settings);
             }
@@ -657,7 +657,8 @@ impl Osd {
     }
 
     /// Before a restart or another kernel: the game in front ends, and what it has reached goes to the card. True: nothing is left to wait for.
-    pub fn leave(&mut self, shelf: &mut Shelf) -> bool {
+    /// `cut`: the sticks lose their power for a moment, as with every restart.
+    pub fn leave(&mut self, shelf: &mut Shelf, cut: bool) -> bool {
         let now = time::micros();
         let end = *self.leaving.get_or_insert_with(|| {
             let wait = if self.play.has_own() { HARD_US } else { RESET_US };
@@ -665,7 +666,8 @@ impl Osd {
             now + wait
         });
         // Sticks get a little longer: one that stores 120 KB at a time may be slow.
-        let done = self.play.is_done() && shelf.sticks.is_quiet() && !(shelf.home().is_disk() && shelf.is_writing()) || now > end + if shelf.sticks.is_quiet() { 0 } else { STICKS_US };
+        let quiet = self.play.is_done() && shelf.sticks.is_quiet() && !(shelf.home().is_disk() && shelf.is_writing());
+        let done = quiet && (!cut || shelf.sticks.park()) || now > end + if shelf.sticks.is_quiet() && !cut { 0 } else { STICKS_US };
         if done {
             println!("usb: {}", if shelf.sticks.is_quiet() { "everything stored" } else { "NOT everything stored" });
             self.leaving = None;

@@ -218,6 +218,8 @@ fn grep_and_sed() {
         "grep -r inside . ; grep -rl inside sub; grep -rn in sub",
         "grep -w foo mixed.txt; grep -x inside sub/inner.txt; grep -x insid sub/inner.txt; echo $?; grep -o 'a[np]' fruit.txt; grep -on '[0-9]*' numbers.txt",
         "grep -e red -e brown fruit.txt; grep -E 'red|brown' fruit.txt; grep 'red\\|brown' fruit.txt; grep -m1 red fruit.txt; printf 'a\\nb\\n' | grep -v a",
+        "grep hello mixed.txt; echo $?; grep Hello mixed.txt; grep -i hello mixed.txt; grep -iE 'WORLD|TAB' mixed.txt; grep -iF 'FOO.' mixed.txt; grep -i '[F]oo' mixed.txt; grep '[A-Z]' mixed.txt; grep -vi E fruit.txt; grep -ow FOO mixed.txt; grep -iow FOO mixed.txt",
+        "printf 'Hello\\nhello\\n' > h; grep -c hello h; grep -ci hello h; grep -x HELLO h; grep -ix HELLO h; sed 's/hello/x/' h; sed 's/hello/x/i' h 2>/dev/null; sed '/Hello/d' h; awk '/hello/' h; case Hello in hello) echo same ;; *) echo other ;; esac; ls | grep FRUIT; ls | grep -i FRUIT",
         "grep -A1 banana fruit.txt; echo; grep -B1 date fruit.txt; echo; grep -C1 cherry fruit.txt; echo; grep -n -A1 -e apple -e date fruit.txt",
         "grep '' fruit.txt | wc -l | tr -d ' '; grep -c '' mixed.txt; grep '[[:digit:]]\\{2\\}' numbers.txt; grep '[^0-9]' numbers.txt; echo $?",
         "sed s/a/A/ fruit.txt; sed s/a/A/g fruit.txt; sed s/a/A/2 fruit.txt; sed 's/a/A/2g' fruit.txt; sed 's/[0-9]*$//' numbers.txt",
