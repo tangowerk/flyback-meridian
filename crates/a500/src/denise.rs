@@ -4,6 +4,7 @@
 use alloc::{boxed::Box, vec::Vec};
 
 use crate::board::{Board, CLOCKS, LINES};
+use crate::state::kept;
 
 /// What is drawn of a line and of a picture: all that a television may show.
 pub const WIDTH: usize = 720;
@@ -61,7 +62,7 @@ impl Look {
     }
 
     #[inline(always)]
-    fn get(&self, reg: usize) -> u16 {
+    pub(crate) fn get(&self, reg: usize) -> u16 {
         self.regs[reg >> 1]
     }
 }
@@ -85,6 +86,10 @@ pub struct Log {
 }
 
 impl Log {
+    pub(crate) fn fits(&self) -> bool {
+        self.lines < LINES && self.starts[..=self.lines].is_sorted() && self.starts[self.lines] as usize <= self.events.len()
+    }
+
     pub fn new() -> Self {
         Self {
             events: Vec::with_capacity(CLOCKS * LINES),
@@ -126,8 +131,8 @@ impl Log {
         painter.sharp = self.sharp;
         let first = TOP + part * PART;
         painter.line(self.row(first - 1), None, None);
-        for (y, out) in out.chunks_exact_mut(WIDTH).enumerate().take(PART) {
-            painter.line(self.row(first + y), Some(out.try_into().unwrap()), None);
+        for (y, out) in out.as_chunks_mut::<WIDTH>().0.iter_mut().enumerate().take(PART) {
+            painter.line(self.row(first + y), Some(out), None);
         }
     }
 }
@@ -163,7 +168,7 @@ const NOTHING: u8 = 255;
 
 fn rgb(c: u16) -> u32 {
     let c = c as u32;
-    (c & 0xF00) * 0x1100 | (c & 0xF0) * 0x110 | (c & 0xF) * 0x11
+    ((c & 0xF00) * 0x1100) | ((c & 0xF0) * 0x110) | ((c & 0xF) * 0x11)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -289,9 +294,7 @@ impl Painter {
             Mode::Super
         } else if con0 & 0x8800 == 0x800 {
             Mode::Ham
-        } else if con0 & 0x400 != 0 {
-            Mode::Mapped
-        } else if back == NOTHING || self.ecs && con2 & 0x200 != 0 {
+        } else if con0 & 0x400 != 0 || back == NOTHING || self.ecs && con2 & 0x200 != 0 {
             Mode::Mapped
         } else {
             Mode::Plain
@@ -722,9 +725,8 @@ impl Collisions {
         if self.wanted > 0 {
             self.wanted -= 1;
             self.run(log, log.lines + 1);
-        } else {
-            self.painter = None;
         }
+        self.painter = None;
         self.line = 0;
     }
 }
@@ -736,3 +738,9 @@ impl Board {
         self.collisions.run(&self.log, self.log.lines);
     }
 }
+
+kept!(Event { h reg value });
+kept!(Look { regs armed high });
+kept!(Log { events starts lines first before ecs long laced; sharp });
+// The painter only lives within a picture.
+kept!(Collisions { line data wanted; painter });

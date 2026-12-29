@@ -26,7 +26,7 @@ fn tone(c: &mut Core, voice: u8, value: u16) {
 static CPU: [Value<Core>; 6] = [
     Value::new("a", 255, |c| c.cpu.a.into(), |c, v| c.cpu.a = v as u8),
     Value::new("flags", 255, |c| c.cpu.p.into(), |c, v| c.cpu.p = v as u8),
-    Value::new("pc", u16::MAX, |c: &Core| c.cpu.pc, |c, v| c.cpu.set_pc(v)).hex(),
+    Value::new("pc", u16::MAX, |c: &Core| c.cpu.pc.into(), |c, v| c.cpu.set_pc(v)).hex(),
     Value::new("sp", 255, |c| c.cpu.s.into(), |c, v| c.cpu.s = v as u8),
     Value::new("x", 255, |c| c.cpu.x.into(), |c, v| c.cpu.x = v as u8),
     Value::new("y", 255, |c| c.cpu.y.into(), |c, v| c.cpu.y = v as u8),
@@ -38,9 +38,9 @@ static VIDEO: [Value<Core>; 9] = [
     Value::new("background2", 15, |c| (c.bus.vic.regs[0x23] & 15).into(), |c, v| video(c, 0x23, v)),
     Value::new("background3", 15, |c| (c.bus.vic.regs[0x24] & 15).into(), |c, v| video(c, 0x24, v)),
     Value::new("border", 15, |c| (c.bus.vic.regs[0x20] & 15).into(), |c, v| video(c, 0x20, v)),
-    Value::fixed("line", |c| c.bus.vic.line),
+    Value::fixed("line", |c| c.bus.vic.line.into()),
     // Where the letters of the screen are in memory.
-    Value::fixed("screen", |c: &Core| c.bus.vic_bank() | (c.bus.vic.regs[0x18] as u16 >> 4) << 10).hex(),
+    Value::fixed("screen", |c: &Core| c.bus.vic_bank() as u32 | (c.bus.vic.regs[0x18] as u32 >> 4) << 10).hex(),
     Value::new("sprites", 255, |c| c.bus.vic.regs[0x15].into(), |c, v| video(c, 0x15, v)),
     Value::new("sprites_behind", 255, |c| c.bus.vic.regs[0x1B].into(), |c, v| video(c, 0x1B, v)),
 ];
@@ -49,14 +49,14 @@ static SOUND: [Value<Core>; 9] = [
     Value::new("control1", 255, |c| c.bus.sid.voices[0].ctrl.into(), |c, v| sound(c, 4, v as u8)),
     Value::new("control2", 255, |c| c.bus.sid.voices[1].ctrl.into(), |c, v| sound(c, 11, v as u8)),
     Value::new("control3", 255, |c| c.bus.sid.voices[2].ctrl.into(), |c, v| sound(c, 18, v as u8)),
-    Value::new("filter", 2047, |c| c.bus.sid.fc, |c, v| {
+    Value::new("filter", 2047, |c| c.bus.sid.fc.into(), |c, v| {
         sound(c, 21, v as u8 & 7);
         sound(c, 22, (v >> 3) as u8);
     }),
     Value::new("resonance", 15, |c| (c.bus.sid.res_filt >> 4).into(), |c, v| sound(c, 23, c.bus.sid.res_filt & 15 | (v as u8) << 4)),
-    Value::new("tone1", u16::MAX, |c| c.bus.sid.voices[0].freq, |c, v| tone(c, 0, v)),
-    Value::new("tone2", u16::MAX, |c| c.bus.sid.voices[1].freq, |c, v| tone(c, 1, v)),
-    Value::new("tone3", u16::MAX, |c| c.bus.sid.voices[2].freq, |c, v| tone(c, 2, v)),
+    Value::new("tone1", u16::MAX, |c| c.bus.sid.voices[0].freq.into(), |c, v| tone(c, 0, v)),
+    Value::new("tone2", u16::MAX, |c| c.bus.sid.voices[1].freq.into(), |c, v| tone(c, 1, v)),
+    Value::new("tone3", u16::MAX, |c| c.bus.sid.voices[2].freq.into(), |c, v| tone(c, 2, v)),
     Value::new("volume", 15, |c| (c.bus.sid.mode_vol & 15).into(), |c, v| sound(c, 24, c.bus.sid.mode_vol & 0xF0 | v as u8)),
 ];
 

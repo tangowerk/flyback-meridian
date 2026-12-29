@@ -1,6 +1,7 @@
 //! The copper: it moves words into registers and waits for the beam. It takes every second cycle at most, the even ones.
 
 use crate::board::{Board, CLOCKS, NEVER, Taken};
+use crate::state::{Keep, Keeper, kept};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum State {
@@ -224,5 +225,28 @@ impl Board {
             (v, h) = (v + 1, 0);
         }
         (self.copper.state, self.copper.at) = (State::Off, NEVER);
+    }
+}
+
+kept!(Copper { at state lists pc ins skips may_blit });
+
+impl Keep for State {
+    fn keep(&mut self, k: &mut Keeper) {
+        use State::*;
+        const PLAIN: [State; 9] = [Off, First, Second, Wait1, Wait2, Skip1, Skip2, ForBlitter, Restart];
+        let mut code = match *self {
+            Wakes(b) => [9, b as u8],
+            Jump1(n) => [10, n],
+            Jump2(n) => [11, n],
+            plain => [PLAIN.iter().position(|s| *s == plain).unwrap_or(0) as u8, 0],
+        };
+        code.keep(k);
+        k.refuse_if(code[0] > 11 || code[1] > 1);
+        *self = match code[0] {
+            9 => Wakes(code[1] != 0),
+            10 => Jump1(code[1] & 1),
+            11 => Jump2(code[1] & 1),
+            n => PLAIN.get(n as usize).copied().unwrap_or_default(),
+        };
     }
 }

@@ -1,6 +1,8 @@
 //! The 68000. Every access to the bus and every pause comes in its order and with its length, as the chips of the machine take the
 //! bus from it in between. Checked against the vectors that `scripts/m68000-tests.sh` fetches.
 
+use crate::state::kept;
+
 /// What the processor is connected to. It has no clock of its own: an access takes four clocks and whatever the bus lets it wait.
 pub trait Bus {
     /// A word, `at` is even. For a byte, too: the processor picks its half.
@@ -1523,3 +1525,6 @@ fn signed_division(a: i32, b: i16) -> u32 {
     let signs = if b >= 0 { if a >= 0 { 108 } else { 112 } } else { 110 };
     clocks + signs + 2 * zeros
 }
+
+kept!(Bad { at write code });
+kept!(Cpu { d a other_sp pc ird irc flags trace supervisor mask level level_before stopped halted bad report });

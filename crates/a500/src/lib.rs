@@ -17,6 +17,7 @@ mod floppy;
 mod keyboard;
 pub mod paula;
 mod planes;
+mod state;
 
 pub use board::{Board, Config};
 pub use floppy::DISK_SIZE;

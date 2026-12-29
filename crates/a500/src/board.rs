@@ -12,6 +12,7 @@ use crate::floppy::{Controller, Drive};
 use crate::keyboard::Keyboard;
 use crate::paula::{Mixer, Serial, Voice};
 use crate::planes::Fetch;
+use crate::state::{Keep, Keeper};
 
 pub const CLOCKS: usize = 227;
 /// Of a long picture; a short one has one less.
@@ -66,10 +67,10 @@ pub mod slot {
 
 /// A write to a register that takes effect later.
 #[derive(Clone, Copy, Debug, Default)]
-struct Change {
-    at: u64,
-    reg: u16,
-    value: u16,
+pub(crate) struct Change {
+    pub(crate) at: u64,
+    pub(crate) reg: u16,
+    pub(crate) value: u16,
 }
 
 /// The same register for Denise, which is quicker than Agnus.
@@ -890,6 +891,16 @@ impl Board {
         }
     }
 
+    /// What was last written to a register of Denise.
+    pub fn shows(&self, reg: u16) -> u16 {
+        self.look.get(reg.into())
+    }
+
+    /// Writes to a register from outside, at once.
+    pub fn set(&mut self, reg: u16, value: u16) {
+        if (0x180..0x1C0).contains(&reg) { self.show(reg, value) } else { self.write_register(reg, value) }
+    }
+
     pub fn poke(&mut self, at: u32, value: u16) {
         if let Some(i) = self.memory_at(at) {
             self.memory[i] = value;
@@ -955,3 +966,19 @@ impl Bus for Board {
     }
 }
 
+impl Board {
+    /// All that changes while it runs; one that is forgotten doesn't compile.
+    pub(crate) fn keep_chips(&mut self, k: &mut Keeper) {
+        let Self { memory, overlay, floating, now, h, v, long, laced, pictures, due, changes, waiting, slots, fixed, fixed_for, taken, taken_before, cpu_waits, dmacon, con0, fetch, plane_pt, plane_mod, sprite_pt, sprite_from, sprite_to, sprite_on, copper, blitter, intreq, intena, irq_at, chain, chained, adkcon, voices, mixer, serial, disk, drives, cias, line_at, keyboard, joy, fire, second, potgo, pots, pot_waits, look, log, collisions, config: _, chip_mask: _, rom: _, shown: _ } = self;
+        memory.keep(k); overlay.keep(k); floating.keep(k); now.keep(k); h.keep(k); v.keep(k); long.keep(k); laced.keep(k); pictures.keep(k); due.keep(k); changes.keep(k); waiting.keep(k); slots.keep(k); fixed.keep(k); fixed_for.keep(k); taken.keep(k); taken_before.keep(k); cpu_waits.keep(k); dmacon.keep(k); con0.keep(k); fetch.keep(k); plane_pt.keep(k); plane_mod.keep(k); sprite_pt.keep(k); sprite_from.keep(k); sprite_to.keep(k); sprite_on.keep(k); copper.keep(k); blitter.keep(k); intreq.keep(k); intena.keep(k); irq_at.keep(k); chain.keep(k); chained.keep(k); adkcon.keep(k); voices.keep(k); mixer.keep(k); serial.keep(k); disk.keep(k); drives.keep(k); cias.keep(k); line_at.keep(k); keyboard.keep(k); joy.keep(k); fire.keep(k); second.keep(k); potgo.keep(k); pots.keep(k); pot_waits.keep(k); look.keep(k); log.keep(k); collisions.keep(k);
+    }
+
+    /// Numbers that are used without another look.
+    pub(crate) fn lists_fit(&self) -> bool {
+        self.waiting <= self.changes.len() && self.disk.fits() && self.keyboard.fits() && self.fetch.fits() && self.log.fits() && self.drives.iter().all(Drive::fits)
+    }
+
+    pub(crate) fn memory_size(&self) -> usize {
+        2 * self.memory.len()
+    }
+}

@@ -3,6 +3,7 @@
 use alloc::vec::Vec;
 
 use crate::board::{Board, NEVER, Taken, set, slot};
+use crate::state::{kept, kept_kinds};
 
 /// Colour clocks per second of a machine for PAL.
 pub const CLOCK: u64 = 3_546_895;
@@ -103,7 +104,12 @@ impl Default for Mixer {
 
 impl Mixer {
     pub fn set_rate(&mut self, now: u64, rate: u32) {
-        self.step = (CLOCK << 16).checked_div(rate as u64).unwrap_or(0);
+        let step = (CLOCK << 16).checked_div(rate as u64).unwrap_or(0);
+        if step == self.step {
+            // To begin anew would click.
+            return;
+        }
+        self.step = step;
         (self.done, self.end, self.area) = (now << 16, (now << 16) + self.step, [0; 2]);
         self.out.clear();
         if rate > 0 {
@@ -383,3 +389,8 @@ impl Board {
         (self.intreq >> 11 & 1) << 14 | (self.serial.next.is_none() as u16) << 13 | (!self.serial.busy as u16) << 12 | 1 << 11
     }
 }
+
+kept_kinds!(State { Idle First Second High Low });
+kept!(Voice { at state start pt length left period volume volume_now data buffer wants again granted tells });
+kept!(Mixer { step levels area done end filter first second held; out });
+kept!(Serial { at period next busy dma; sent });

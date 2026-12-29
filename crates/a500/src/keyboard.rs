@@ -1,6 +1,7 @@
 //! The keyboard: a small computer of its own that sends a key when the machine has confirmed the one before.
 
 use crate::board::{Board, NEVER};
+use crate::state::kept;
 
 const US: u64 = 4;
 const MS: u64 = crate::paula::CLOCK / 1000;
@@ -22,6 +23,10 @@ impl Default for Keyboard {
 }
 
 impl Keyboard {
+    pub(crate) fn fits(&self) -> bool {
+        self.count <= self.queue.len()
+    }
+
     pub fn restart(&mut self, now: u64) {
         *self = Self { at: now + 300 * MS, ..Self::default() };
     }
@@ -77,3 +82,5 @@ impl Board {
         }
     }
 }
+
+kept!(Keyboard { at queue count stage waits });

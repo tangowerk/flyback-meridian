@@ -1,6 +1,7 @@
 //! The blitter: what a word takes is a little program of steps, one per cycle in which the bus is free for it.
 
 use crate::board::{Board, Taken};
+use crate::state::{kept, kept_kinds};
 
 /// What happens in a step.
 const FREE_BUS: u16 = 1;
@@ -172,7 +173,7 @@ impl Blitter {
         if self.con[0] & 0x800 != 0 {
             self.pt[0] = self.pt[0].wrapping_add_signed(self.modulo[if minus { 1 } else { 0 }] as i32);
         }
-        self.con[1] = con & !0x40 | ((self.pt[0] as i16) < 0) as u16 * 0x40;
+        self.con[1] = con & !0x40 | (((self.pt[0] as i16) < 0) as u16) << 6;
     }
 }
 
@@ -368,6 +369,9 @@ impl Board {
         }
     }
 }
+
+kept_kinds!(Phase { Off First Second Runs });
+kept!(Blitter { phase from busy zero told con masks pt modulo size left x y step new old shifted c d locked pen });
 
 #[cfg(test)]
 mod tests {

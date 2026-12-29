@@ -4,6 +4,7 @@
 use alloc::{sync::Arc, vec::Vec};
 
 use crate::board::{Board, NEVER, Taken, slot};
+use crate::state::{kept, kept_kinds};
 
 pub const DISK_SIZE: usize = 80 * 2 * 11 * 512;
 const TRACK: usize = 12_668;
@@ -113,7 +114,17 @@ pub(crate) fn encode(disk: &[u8], track: usize, out: &mut Vec<u8>) {
     out.resize(TRACK, 0xAA);
 }
 
+impl Controller {
+    pub(crate) fn fits(&self) -> bool {
+        self.held <= self.fifo.len() && self.bits < 8
+    }
+}
+
 impl Drive {
+    pub(crate) fn fits(&self) -> bool {
+        self.cylinder <= 83 && self.side <= 1 && self.offset < TRACK
+    }
+
     pub fn new(connected: bool) -> Self {
         Self {
             connected,
@@ -135,6 +146,11 @@ impl Drive {
         self.disk = disk;
         self.changed = true;
         self.track_is = usize::MAX;
+    }
+
+    /// The disk that is in it all along, as after a state was loaded.
+    pub fn holds(&mut self, disk: Option<Arc<[u8]>>) {
+        (self.disk, self.track_is) = (disk, usize::MAX);
     }
 
     /// Where the head is.
@@ -172,6 +188,11 @@ impl Drive {
 }
 
 impl Board {
+    /// The program waits for something from a disk.
+    pub fn reads_disk(&self) -> bool {
+        self.disk.state != State::Off
+    }
+
     /// The lines /RDY, /TK0, /WPRO and /CHNG.
     pub(crate) fn drives_say(&self) -> u8 {
         let mut lines = 0x3C;
@@ -297,6 +318,10 @@ impl Board {
         status
     }
 }
+
+kept_kinds!(State { Off Waits Reads });
+kept!(Controller { at pt sync length state shift bits fifo held byte synced lines });
+kept!(Drive { connected cylinder side motor since selected changed stepped offset; disk track track_is });
 
 #[cfg(test)]
 mod tests {

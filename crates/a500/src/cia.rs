@@ -22,6 +22,8 @@ mod after {
 }
 use after::*;
 
+use crate::state::kept;
+
 #[derive(Clone, Debug)]
 pub struct Cia {
     /// When it has something to do next, in cycles of the chips.
@@ -376,6 +378,8 @@ impl Cia {
         }
     }
 }
+
+kept!(Cia { at done asleep soon feed counter latch control icr mask seen pulls serial port out tod tod_before tod_since tod_latch tod_stopped alarm alarmed tod_late bits clock waiting });
 
 #[cfg(test)]
 mod tests {

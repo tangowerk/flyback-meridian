@@ -2,6 +2,7 @@
 //! set and clear while a line goes by. The table of a line is worked out in advance and again when one of these registers is written.
 
 use crate::board::{Board, CLOCKS, slot};
+use crate::state::kept;
 
 const START: u16 = 1;
 const STOP: u16 = 2;
@@ -77,6 +78,10 @@ impl Default for Fetch {
 }
 
 impl Fetch {
+    pub(crate) fn fits(&self) -> bool {
+        self.count <= self.signals.len()
+    }
+
     fn signal(&mut self, h: usize, what: u16, con0: u16) {
         if h >= CLOCKS {
             return;
@@ -325,3 +330,7 @@ impl Board {
         self.plan_again();
     }
 }
+
+kept!(Signal { h what con0 });
+kept!(State { window dma may started runs ends last count con0 });
+kept!(Fetch { planes begins changed start stop top bottom window signals count touched first after });

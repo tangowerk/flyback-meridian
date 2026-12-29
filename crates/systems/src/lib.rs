@@ -115,6 +115,28 @@ systems! {
         state_kb: 256,
         pictures: &[Picture { name: "C64", width: 384, height: 272, clock: 985_248, ticks: 63 * 312 }],
     };
+    Amiga: About {
+        name: "Amiga",
+        folder: "amiga",
+        endings: &[Ending { name: "ADF", disk: true }],
+        roms: &[Rom {
+            name: "Kickstart 1.3",
+            files: &[
+                "kickstart v1.3 rev 34.5 (1987)(commodore)(a500-a1000-a2000-cdtv)[!].rom",
+                "kickstart v1.3 rev 34.5 (1987)(commodore)(a500-a1000-a2000-cdtv).rom",
+                "kickstart v1.3 rev 34.5 (1987)(commodore)(a500-a1000-a2000).rom",
+                "kick34005.a500",
+                "kick13.rom",
+                "kick.rom",
+            ],
+            size: 0x4_0000,
+            only: &[],
+        }],
+        // Its memory of 1 MB, if it doesn't pack at all.
+        state_kb: 1088,
+        // All that a TV set shows, in high resolution; the lines of an interlaced picture come one half after the other.
+        pictures: &[Picture { name: "AMIGA", width: 720, height: 285, clock: 3_546_895, ticks: 227 * 313 }],
+    };
     #[cfg(feature = "probe")]
     Probe: About { name: "PROBE", folder: "probe", endings: &[Ending { name: "PRB", disk: true }], roms: &[], state_kb: 16,
         pictures: &[Picture { name: "PROBE", width: 256, height: 240, clock: 1_789_773, ticks: 29_781 }] };
