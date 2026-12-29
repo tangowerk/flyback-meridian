@@ -149,7 +149,7 @@ impl Front {
         }
         self.shown = shown;
         let has_bar = self.shell.is_bar_here();
-        osd.show_bar(has_bar, Some(&self.shell.transcript().bar).filter(|_| has_bar && !free), now);
+        osd.show_bar(has_bar, (has_bar && !free).then_some(&self.shell.transcript().bar), now);
         let scene = match () {
             _ if picture.playing => Scene::Game,
             _ if shown => Scene::Shell,

@@ -94,7 +94,9 @@ struct List {
     far: bool,
 }
 
+// Not inline: that would be 5 KB more.
 impl List {
+    #[inline(never)]
     fn push(&mut self, name: String, note: &str, does: Does) -> &mut Entry {
         let kind = match does {
             Does::Nothing => Kind::Dim,
@@ -105,6 +107,7 @@ impl List {
         self.entries.last_mut().unwrap_or_else(|| unreachable!())
     }
 
+    #[inline(never)]
     fn rule(&mut self) {
         // None at the ends, and never two.
         if self.entries.last().is_some_and(|e| e.kind != Kind::Rule) {
@@ -112,6 +115,7 @@ impl List {
         }
     }
 
+    #[inline(never)]
     fn caption(&mut self, name: &str) {
         let mut name: String = name.into();
         if name.chars().count() > NAME {
@@ -120,20 +124,24 @@ impl List {
         self.push(name, "", Does::Nothing);
     }
 
+    #[inline(never)]
     fn line(&mut self, name: &str, line: String) -> &mut Entry {
         let does = if self.busy { Does::Nothing } else { Does::Line(line) };
         self.push(name.into(), "", does)
     }
 
+    #[inline(never)]
     fn wish(&mut self, name: &str, wish: Wish) -> &mut Entry {
         let does = if self.far { Does::Nothing } else { Does::Wish(wish) };
         self.push(name.into(), "", does)
     }
 
+    #[inline(never)]
     fn sheet(&mut self, name: &str, sheet: Sheet) -> &mut Entry {
         self.wish(name, Wish::Show(sheet))
     }
 
+    #[inline(never)]
     fn key(&mut self, name: &str, note: &str, key: Key) {
         self.push(name.into(), note, Does::Key(key));
     }

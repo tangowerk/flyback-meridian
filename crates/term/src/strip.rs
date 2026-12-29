@@ -26,6 +26,7 @@ pub struct Strip {
     first: usize,
 }
 
+#[inline(never)]
 fn cut(text: &str, width: usize) -> Vec<u8> {
     let mut text: Vec<u8> = text.chars().map(font::index).collect();
     if text.len() > width {
@@ -47,6 +48,7 @@ struct Row {
 }
 
 /// Room is made in this order: the titles come closer, a program's name is cut off, the clock goes, and then the first titles.
+#[inline(never)]
 fn arrange(bar: &Bar, columns: usize) -> Row {
     let long: Vec<usize> = bar.titles.iter().map(|t| t.chars().count()).collect();
     let clock = if bar.clock.is_empty() { 0 } else { bar.clock.chars().count() };
@@ -62,6 +64,7 @@ fn arrange(bar: &Bar, columns: usize) -> Row {
         let titles: Vec<_> = titles.collect();
         (titles, at.saturating_sub(gap))
     };
+    let place: &dyn Fn(usize, &[usize], usize) -> (Vec<(usize, usize)>, usize) = &place;
     for with_clock in [true, false] {
         let room = columns.saturating_sub(if with_clock && clock > 0 { clock + 1 } else { 0 });
         for gap in [3, 2, 1] {
@@ -123,10 +126,12 @@ impl Strip {
         self.keys.is_empty()
     }
 
+    #[inline(never)]
     fn fill(&mut self, (x, y, width, height): Rect, colour: u32) {
         self.frame.elements.push(Element { x, y, width, height, colour, kind: Kind::Fill });
     }
 
+    #[inline(never)]
     fn write(&mut self, x: i32, y: i32, text: &[u8], colour: u32) {
         if text.is_empty() {
             return;
@@ -171,6 +176,7 @@ impl Strip {
         }
     }
 
+    #[inline(never)]
     fn hang(&mut self, open: &Hanging, x: i32) {
         let g = self.g;
         let px = |columns: usize| (columns * g.cell) as i32;
