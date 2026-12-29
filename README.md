@@ -61,6 +61,9 @@ retro games. The emulators on the Pi itself are a C64 and an Amiga 500; more are
 Ten seconds after power on, or at the first key, the device tells what it found in itself, and then there is a shell; any key gets there at once. `help` shows what it can do on one page, `help ls` tells more about `ls`, `help all` has a line for each command. [docs/shell.md](docs/shell.md) is a page for the first evening with it, with scripts to copy. What it answers stays alive: go up with Tab or the arrows of a remote
 or a controller, open a folder, start a game, move a slider. Things go through pipes as things: `ls /games/c64 | grep gal` still shows a game that can be started.
 
+Any USB mouse works in the shell and in the menu: left does what Enter does, right (without a mouse F2, or OK held for half a second) shows what else can be done with a game, a folder or a file, and middle puts its name into the line.
+In the picture viewer the wheel goes to the next picture, in the music player through the list.
+
 Ctrl+Alt+Del restarts the device from anywhere, as on an old PC: a game keeps its state, a text that isn't saved is lost.
 
 It is a language, too, written as POSIX has it: `for f in *.d64; do echo "$f"; done`, `if`, `while`, `case`, functions, `$( )`, `$(( ))`, `test`, `read`. A text whose name ends

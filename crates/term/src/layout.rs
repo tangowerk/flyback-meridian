@@ -1,10 +1,10 @@
 //! Puts the parts of a transcript on the screen. The same code measures: with nothing in sight it only counts lines.
 
 use crate::frame::{Bar, Element, Frame, Grid, Kind, Spot, is_whole};
-use crate::{Faces, GROUND, Geometry, colour, font, icons};
+use crate::{Faces, GROUND, Geometry, HOVER, colour, font, icons};
 use alloc::{string::String, sync::Arc, vec::Vec};
 use core::ops::Range;
-use luneo_beam_home::{Block, Cells, Icon, Ink, Item, Letters, Line, Page, Part, Picture, Place, Transcript, grid_columns, item_width};
+use luneo_beam_home::{ACTIONS, Actions, Block, Cells, Icon, Ink, Item, Letters, Line, Page, Part, Picture, Place, Transcript, grid_columns, item_width, tile_width};
 
 /// The guest's picture and a number that changes with it.
 pub type Live<'a> = Option<(&'a Arc<Picture>, u32)>;
@@ -26,6 +26,12 @@ pub struct Pen<'a> {
     /// Lines that are drawn: none when measuring.
     pub sight: Range<i32>,
     pub focus: Option<Place>,
+    /// The row of buttons below a thing.
+    pub actions: Option<&'a Actions>,
+    /// What the pointer is on.
+    pub hover: Option<Place>,
+    /// Drawing on the ground of a question.
+    pub asks: bool,
     /// Where the focus is.
     pub found: Option<Range<i32>>,
 }
@@ -157,11 +163,23 @@ impl Pen<'_> {
         if self.sees(y, height) {
             self.frame.spots.push(Spot { x, y, width, height, place, bar, grid: None });
         }
-        let focused = self.focus == Some(place);
+        // Of a row of buttons and its thing both are to be seen, if there is room.
+        let focused = self.focus == Some(place) || self.actions.is_some_and(|a| a.of == place);
         if focused {
-            self.found = Some(y..y + height);
+            let both = self.found.take().map(|f| f.start.min(y)..f.end.max(y + height)).filter(|f| f.end - f.start <= self.g.view() as i32);
+            self.found = Some(both.unwrap_or(y..y + height));
+        } else if self.hover == Some(place) {
+            self.fill(x, y, width, height, if self.asks { GROUND } else { HOVER });
         }
         focused
+    }
+
+    /// The row of buttons, if it belongs below this thing. Returns its height.
+    fn row_below(&mut self, thing: impl FnOnce(Place) -> bool, y: i32) -> i32 {
+        match self.actions {
+            Some(a) if thing(a.of) => self.buttons(Place { part: ACTIONS, choice: 0, ..a.of }, &a.names, y),
+            _ => 0,
+        }
     }
 
     /// The ground and the frame of what has the focus.
@@ -230,6 +248,10 @@ impl Pen<'_> {
                 Part::Page(page) => self.page(place, page, at),
                 Part::Cells(cells) => self.cells(place, cells, at),
             };
+            // In a grid it is below its row.
+            if !matches!(p, Part::Items { .. }) {
+                at += self.row_below(|of| (of.block, of.part) == (n, part), at);
+            }
         }
         if block.busy {
             if self.sees(at, self.pitch()) {
@@ -245,8 +267,12 @@ impl Pen<'_> {
         // The space between two isn't part of either.
         let width = item_width(items, self.g.columns);
         let room = width.saturating_sub(2).max(1);
+        let mut below = 0;
         for (i, item) in items.iter().enumerate() {
-            let (x, y) = (self.left() + self.px(i % columns * width), y + (i / columns) as i32 * self.pitch());
+            if i > 0 && i % columns == 0 {
+                below += self.row_below(|of| is_in(of, place, i - columns..i), y + (i / columns) as i32 * self.pitch() + below);
+            }
+            let (x, y) = (self.left() + self.px(i % columns * width), y + (i / columns) as i32 * self.pitch() + below);
             let above = (self.pitch() - self.dots(font::DOTS)) / 2;
             let focused = self.spot(x - self.g.icon() as i32, y - above, self.px(room) + 2 * self.g.icon() as i32, self.pitch(), Place { choice: i, ..place }, None);
             if !self.sees(y, self.pitch()) {
@@ -266,14 +292,16 @@ impl Pen<'_> {
             cut(&mut text, room);
             self.write(x, y, &text);
         }
-        items.len().div_ceil(columns) as i32 * self.pitch()
+        let height = items.len().div_ceil(columns) as i32 * self.pitch() + below;
+        let last = items.len().saturating_sub(1) / columns * columns;
+        height + self.row_below(|of| is_in(of, place, last..items.len()), y + height)
     }
 
     fn tiles(&mut self, place: Place, items: &[Item], y: i32) -> i32 {
         let columns = grid_columns(items, true, self.g.columns);
         let pictures = items.iter().any(|i| i.picture.is_some());
         // As in `grid_columns`; one column stays free between two.
-        let width = if pictures { 19 } else { 13 }.min(self.g.columns.max(4));
+        let width = tile_width(items, self.g.columns).min(self.g.columns.max(4));
         let (outer, inner) = (width - 1, width - 3 + !pictures as usize);
         let picture = self.px(width - 3);
         let above = self.dots(3);
@@ -332,6 +360,7 @@ impl Pen<'_> {
                 self.write(start(self, note.len()), y, &note);
             }
             at += height + self.dots(2);
+            at += self.row_below(|of| is_in(of, place, row * columns..row * columns + items.len()), at);
         }
         at + self.dots(2) - y
     }
@@ -421,20 +450,23 @@ impl Pen<'_> {
         self.focus_box(x, at, self.px(columns), height);
         let text: Vec<Letter> = question.iter().flat_map(|span| letters(&span.text, span.ink)).collect();
         self.write(x + self.px(2), at + self.dots(8), &text);
+        self.asks = true;
         let mut column = asked + 4;
         for (choice, name) in names.iter().enumerate() {
             self.button(x + self.px(column), at + self.dots(5), name, Place { choice, ..place });
             column += self.button_width(name) + 2;
         }
+        self.asks = false;
         Some(height + self.dots(6))
     }
 
     fn guest(&mut self, place: Place, title: &str, still: Option<&Arc<Picture>>, lines: &[Line], y: i32) -> i32 {
         let columns = self.g.columns;
         let (wide, beside) = match (columns >= FROM_WIDE, still) {
-            (true, None) => (40, true),
-            (true, Some(_)) => (20, true),
-            (false, still) if columns >= 30 => (columns * if still.is_some() { 8 } else { 11 } / 20, true),
+            // A third of the lines there are, frame included.
+            (true, None) => (24, true),
+            (true, Some(_)) => (16, true),
+            (false, still) if columns >= 30 => (columns * if still.is_some() { 3 } else { 4 } / 10, true),
             _ => (columns, false),
         };
         // Lower than the screen, with a line above and below.
@@ -645,8 +677,15 @@ impl Pen<'_> {
         if self.sees(at.1, self.pitch()) {
             self.frame.cursor = Some((at.0, at.1, text.get(cursor).map_or(font::SPACE, |l| l.0)));
         }
+        let above = (self.pitch() - self.dots(font::DOTS)) / 2;
+        self.frame.line = Some((Grid { x: self.left(), y: y - above, cell: self.g.cell as i32, pitch: self.pitch(), first: 0, rows }, before, columns));
         rows as i32 * self.pitch()
     }
+}
+
+/// Whether a thing is one of these of a part.
+fn is_in(of: Place, part: Place, choices: Range<usize>) -> bool {
+    (of.block, of.part) == (part.block, part.part) && choices.contains(&of.choice)
 }
 
 fn prompt(folder: &str) -> impl Iterator<Item = Letter> + '_ {

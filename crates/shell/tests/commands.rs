@@ -86,6 +86,7 @@ fn bytes() {
     assert_eq!(d.run("cat /c64/memory"), "This isn't a text.\n<Show its bytes>");
     d.shell.button(Button::Up, true);
     d.shell.button(Button::Ok, true);
+    d.shell.button(Button::Ok, false);
     d.settle();
     assert!(d.last().starts_with("0000  00 00"));
 }

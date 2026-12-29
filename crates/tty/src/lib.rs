@@ -58,6 +58,31 @@ pub struct Held {
     pub alt: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MouseButton {
+    Left,
+    Middle,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MouseAct {
+    Down(MouseButton),
+    Up(MouseButton),
+    /// To another cell, perhaps with a button held.
+    Move(Option<MouseButton>),
+    Wheel { up: bool },
+}
+
+/// What a mouse did on the cell in this row and column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Mouse {
+    pub row: usize,
+    pub column: usize,
+    pub act: MouseAct,
+    pub held: Held,
+}
+
 enum Speech {
     Ansi(Box<ansi::Ansi>),
     Petscii(petscii::Petscii),
@@ -149,6 +174,19 @@ impl Terminal {
         match &self.speech {
             Speech::Ansi(a) => a.key(key, held),
             Speech::Petscii(_) => petscii::key(key, held),
+        }
+    }
+
+    /// The other side wants to know what the mouse does.
+    pub fn wants_mouse(&self) -> bool {
+        matches!(&self.speech, Speech::Ansi(a) if a.wants_mouse())
+    }
+
+    /// What it says to the other side, if that wants to know. The wheel is good for something in most programs that fill the screen.
+    pub fn mouse(&self, mouse: Mouse) -> Vec<u8> {
+        match &self.speech {
+            Speech::Ansi(a) => a.mouse(mouse, (self.screen.columns(), self.screen.rows())),
+            Speech::Petscii(_) => Vec::new(),
         }
     }
 

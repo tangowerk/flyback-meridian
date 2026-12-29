@@ -108,6 +108,7 @@ fn letting_in() {
     (0..100).for_each(|_| d.turn());
     assert!(d.last().contains("me@pc wants to come in. Its key is SHA256:pc."), "{}", d.last());
     d.shell.button(Button::Ok, true);
+    d.shell.button(Button::Ok, false);
     (0..100).for_each(|_| d.turn());
     assert_eq!(d.world.door.answer, Some(true));
     d.world.door.known.push(who);

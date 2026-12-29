@@ -2,7 +2,7 @@
 //! are shown by it, too: `Rows`.
 
 use crate::Button;
-use crate::view::{ACCENT, DIM, LETTER, LIGHT, LINE, MARKED, PANEL, Text, View, WHITE, scale};
+use crate::view::{ACCENT, DIM, HOVER, LETTER, LIGHT, LINE, MARKED, PANEL, Spot, Text, View, WHITE, scale};
 use alloc::borrow::Cow;
 use luneo_beam_games::{GameId, Library, State, System};
 
@@ -145,6 +145,9 @@ impl<Id: Copy> List<Id> {
         v.text_right(x + width - 12, y + 7, LIGHT, format_args!("{}/{}", place + 1, games.len()));
         for (i, row) in (top..top + rows).map_while(|i| Some((i, games.row(i)?))) {
             let (y, marked) = (y + 24 + (i - top) as i32 * ROW, i == place);
+            if v.spot(x + 6, y, width - 18, ROW, Spot::Row(i - top)) && !marked {
+                v.fill(x + 6, y, width - 18, ROW, HOVER);
+            }
             if marked {
                 v.fill(x + 6, y, width - 18, ROW, MARKED);
                 v.fill(x + 6, y, 3, ROW, ACCENT);

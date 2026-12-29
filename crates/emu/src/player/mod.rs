@@ -14,6 +14,8 @@
 //! | Backspace | right | the list goes away |
 //! | Escape | | the end |
 //!
+//! Of a mouse the left button is Enter, the right one Backspace, and the wheel goes through the list (as keys, from the kernel).
+//!
 //! While a song plays the next one is read already, in pieces, and undone in pieces: it begins with the very next sample. What is on the
 //! screen is in picture.rs.
 
@@ -106,7 +108,7 @@ fn held(input: &Input) -> u32 {
     let pads = PADS.iter().filter(|(pad, _)| input.pads.iter().any(|p| p.has(*pad))).map(|(_, b)| b);
     // The digits lie side by side, 4 to 0 are the rest of them.
     let digits = (3..10u8).filter(|i| input.keys.has(0x1E + i)).fold(0, |all, i| all | button::MUTE << i);
-    keys.chain(pads).fold(digits, |all, b| all | b)
+    keys.chain(pads).chain(input.mouse.right.then_some(&button::CLOSE)).fold(digits, |all, b| all | b)
 }
 
 /// A song that is ready to be played.

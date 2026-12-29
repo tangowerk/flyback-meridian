@@ -122,9 +122,19 @@ impl Keys {
         self.waiting.set(waiting);
     }
 
-    pub fn move_mouse(&self, x: i8, y: i8, wheel: i8) {
+    pub fn move_mouse(&self, x: i16, y: i16, wheel: i16) {
         self.person_moves(x, y, wheel);
         change(&self.mouse, |m| *m = Mouse { x: m.x.saturating_add(x.into()), y: m.y.saturating_add(y.into()), wheel: m.wheel.saturating_add(wheel.into()) });
+    }
+
+    /// Of the mouse only the wheel.
+    fn wheel(&self) -> i32 {
+        change(&self.mouse, |m| core::mem::take(&mut m.wheel))
+    }
+
+    /// A key for the app in front, pressed and let go.
+    fn tap(&self, usage: u8) {
+        change(&self.typed, |typed| [true, false].into_iter().for_each(|down| typed.push(usage, down)));
     }
 
     pub fn mouse(&self) -> Mouse {
@@ -264,6 +274,8 @@ pub struct Osd {
     /// Files for an app, and what the menu wants there next.
     browse: Browse,
     wish: Option<Wish>,
+    /// Notches of the wheel that an app hasn't got yet, and when it gets the next one.
+    notches: (i32, u64),
     /// What a remote or a controller has for the shell.
     for_shell: Vec<(Button, bool)>,
     /// The shell has to show whom one can call.
@@ -281,7 +293,7 @@ impl Osd {
         display.set_places(settings);
         let tv = scart::present() || !display.has_hardware();
         Self {
-            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: false, leaving: None, later: None, browse: Browse::default(), wish: None, for_shell: Vec::new(), dial: false, replaced: false, beam: Beam::default(),
+            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: false, leaving: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Vec::new(), dial: false, replaced: false, beam: Beam::default(),
             #[cfg(feature = "test-keys")]
             test: Default::default(),
             places: false,
@@ -392,6 +404,9 @@ impl Osd {
         }
         self.act_later(audio, shelf);
         self.browse(shelf);
+        // Otherwise it is the game's, or the shell's.
+        let mouse = if self.menu.is_open() { keys.mouse() } else { Mouse::default() };
+        self.wheel(keys, now);
         self.play(keys, sender, display, picture, audio, shelf);
         let (title, swapped) = (Name::new(self.play.title().unwrap_or("")), self.play.swapped());
         // A copy, as a key may change them; the pictures in it are shared.
@@ -421,6 +436,17 @@ impl Osd {
             game,
         };
         let was_open = self.menu.is_open();
+        let size = (facts.mode.width(), facts.mode.height());
+        if (mouse.x, mouse.y) != (0, 0) {
+            self.menu.point((mouse.x, mouse.y), size, now);
+            self.refresh = 0;
+        }
+        if mouse.wheel != 0 {
+            let action = self.menu.wheel(mouse.wheel, size, now, &facts);
+            self.refresh = 0;
+            self.act(action, display, picture, audio, shelf);
+            facts.mode = display.mode();
+        }
         for (button, down) in keys.take().into_iter().flatten() {
             if button == Button::Receive {
                 if down && !self.menu.is_open() {
@@ -453,11 +479,14 @@ impl Osd {
                 continue;
             }
             use Button::*;
-            if keys.shell.get() && !self.menu.is_open() && matches!(button, Up | Down | Left | Right | Ok | Back | PageUp | PageDown) {
+            if keys.shell.get() && !self.menu.is_open() && matches!(button, Up | Down | Left | Right | Ok | Click | Back | PageUp | PageDown | Context | Middle) {
                 self.for_shell.push((button, down));
                 continue;
             }
-            let action = self.menu.key(button, down, now, &facts);
+            let action = match button {
+                Click if down => self.menu.click((facts.mode.width(), facts.mode.height()), now, &facts),
+                _ => self.menu.key(button, down, now, &facts),
+            };
             self.refresh = 0;
             self.act(action, display, picture, audio, shelf);
             facts.mode = display.mode();
@@ -615,6 +644,27 @@ impl Osd {
         self.menu.tell(format_args!("State {n} can't be loaded"), time::micros());
     }
 
+    /// A machine's mouse has no wheel: for our own apps with a list it is keys.
+    fn wheel(&mut self, keys: &Keys, now: u64) {
+        /// Pressed and let go, an app has to see both in its pictures.
+        const PACE_US: u64 = 50_000;
+        const MOST: i32 = 8;
+        let (up, down) = match self.play.system_shown() {
+            luneo_beam_games::System::Viewer => (0x4B, 0x4E),
+            luneo_beam_games::System::Player => (0x52, 0x51),
+            _ => return self.notches = (0, 0),
+        };
+        if !keys.game.get() || self.menu.is_open() {
+            return self.notches = (0, 0);
+        }
+        let (steps, next) = &mut self.notches;
+        *steps = (*steps + keys.wheel()).clamp(-MOST, MOST);
+        if *steps != 0 && now >= *next {
+            keys.tap(if *steps > 0 { up } else { down });
+            (*steps, *next) = (*steps - steps.signum(), now + PACE_US);
+        }
+    }
+
     fn play(&mut self, keys: &Keys, sender: bool, display: &mut Display, picture: &mut Picture, audio: &mut Audio, shelf: &mut Shelf) {
         let (paused, look) = (self.menu.is_open(), self.menu.settings.look());
         // What has become of a change that was begun some turns ago.
@@ -759,9 +809,9 @@ pub fn test_key(keys: &Keys, data: &[u8]) -> bool {
         held.iter().for_each(|&k| keys.push(Key::Keyboard(k), false));
         return true;
     }
-    // A mouse: how far, and its buttons
-    if let Some(&[x, y, buttons]) = data.strip_prefix(b"LB-KEY~") {
-        keys.move_mouse(x as i8, y as i8, 0);
+    // A mouse: how far, its buttons, and perhaps its wheel
+    if let Some(&[x, y, buttons, ref wheel @ ..]) = data.strip_prefix(b"LB-KEY~") {
+        keys.move_mouse((x as i8).into(), (y as i8).into(), wheel.first().map_or(0, |w| (*w as i8).into()));
         let held = keys.clicks.get().0;
         (0..3).filter(|n| (held ^ buttons) >> n & 1 != 0).for_each(|n| keys.push(Key::Button(n), buttons >> n & 1 != 0));
         return true;

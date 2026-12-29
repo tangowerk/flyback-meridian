@@ -161,6 +161,10 @@ impl<'a> Recorder<'a> {
         let i = if earlier(&self.due[0], &self.due[1]) { 0 } else { 1 };
         let (true, Some(shape), Some(vsync)) = (self.has_room(), self.shape, self.due[i]) else { return };
         self.due[i] = None;
+        if screen.shape() != shape {
+            // It waited until its mode was gone. The next vsync tells of the new one.
+            return self.drop_one();
+        }
         let field = match (shape.interlaced, i) {
             (false, _) => Field::All,
             (true, 0) => Field::Upper,
@@ -282,6 +286,7 @@ mod tests {
         fn line(&mut self, y: usize, out: &mut [u32]) {
             assert!(!self.gone, "looks at a page that somebody draws on");
             self.now.set(self.now.get() + self.line_us);
+            assert_eq!(out.len(), self.shape.width as usize, "the line of another mode");
             out.iter_mut().enumerate().for_each(|(x, p)| *p = pixel(self.taken, x, y) | 0xAB00_0000);
         }
     }
@@ -469,5 +474,29 @@ mod tests {
         let (pictures, ..) = play(recorder.ring());
         assert_eq!(pictures.len() as u32, end.shown - end.dropped);
         assert!(pictures.last().unwrap().1 == whole(1, tv.shape));
+    }
+
+    /// The main loop turns many times between two vsyncs: a new mode is there before the first vsync of it.
+    #[test]
+    fn a_picture_that_waits_ends_with_its_mode() {
+        let (mut memory, mut before) = (vec![0; 64 << 20], vec![0; MOST_PIXELS]);
+        let mut recorder = Recorder::new(&mut memory, &mut before);
+        let mut tv = Tv { shape: shape(720, 480, false), shown: 1, taken: 0, gone: false, now: Cell::new(0), line_us: 0 };
+        let clock = || 0;
+        let vsync = |seq: u32| Vsync { seq, time_us: 0, at: seq as u64, lower: false, changes: seq };
+        recorder.vsync(vsync(1), &tv);
+        (tv.shape, tv.shown) = (shape(256, 240, false), 2);
+        for _ in 0..3 {
+            recorder.turn(&mut tv, &clock);
+        }
+        recorder.vsync(vsync(2), &tv);
+        for _ in 0..200 {
+            recorder.turn(&mut tv, &clock);
+        }
+        let end = recorder.end(0, 0);
+        assert_eq!((end.shown, end.dropped), (2, 1));
+        let (pictures, _, _) = play(recorder.ring());
+        assert_eq!(pictures.len(), 1);
+        assert!(pictures[0].1 == whole(2, tv.shape));
     }
 }

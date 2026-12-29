@@ -50,7 +50,7 @@ impl Keys {
         self.touched(|h, now| h.press(down, now));
     }
 
-    pub fn person_moves(&self, x: i8, y: i8, wheel: i8) {
+    pub fn person_moves(&self, x: i16, y: i16, wheel: i16) {
         let way = x.unsigned_abs() as u32 + y.unsigned_abs() as u32 + 9 * wheel.unsigned_abs() as u32;
         self.touched(|h, now| h.mouse(way, now));
     }
@@ -88,7 +88,7 @@ impl Keys {
                 change(&self.hand.hands, |h| h.far.button(button, down));
                 self.push(Key::Button(button), down);
             }
-            Step::Mouse(x, y, wheel) => self.move_mouse(x, y, wheel),
+            Step::Mouse(x, y, wheel) => self.move_mouse(x.into(), y.into(), wheel.into()),
             Step::Pad(player, held) => {
                 let player = player as usize % PLAYERS;
                 change(&self.hand.hands, |h| h.far.pads[player] = held);

@@ -20,6 +20,20 @@ run gal             # start the only game whose name begins like that
 - `letters 2` makes the letters large enough for the sofa, `keyboard 2` is for a US keyboard. `volume` alone shows a slider. `set` lists all settings. `set drive-sound off`, `soft`, `normal` or `loud`: how loud disk drives are in all games.
 - `zone cet` or `zone uk` sets the clock to where you live, summer time included.
 
+## With a mouse, or without
+
+Any USB mouse will do. What lights up under the pointer does something.
+
+| mouse | without one | |
+|---|---|---|
+| left button | Enter, OK | on with a game, open a folder or a text, press a button; in the line it puts the cursor there |
+| right button | F2, or OK held for half a second | what else can be done with this thing, as a row below it: for a game *States*, *Reset*, *End*; for a file *Run* or *Open*, *Take name*, *Delete*. Again, or Escape: away with the row |
+| middle button | F2, *Take name* | puts the name into the line, with quotes if it needs them |
+| wheel | Page up and down | back through the answers |
+
+Nothing is deleted or reset without a question. In a call (`ssh`, `telnet`) the mouse belongs to the program at the other end if that wants one. In the menu a click chooses a
+row, the wheel or a click on `<` and `>` changes its value, and the right button goes back.
+
 ## Files
 
 `/games`, `/music`, `/pictures`, `/roms` and `/saves` are folders on the SD card, `/home` is yours.

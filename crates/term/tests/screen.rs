@@ -1,6 +1,6 @@
 //! What a page needs: everything can be hit, and drawing only the lines that changed gives the same as drawing all.
 
-use luneo_beam_home::{Block, Cell, Cells, Icon, Ink, Item, Letters, Page, Part, Picture, Place, Row, Span, Transcript, grid_columns};
+use luneo_beam_home::{ACTIONS, Actions, Block, Cell, Cells, Icon, Ink, Item, Letters, Page, Part, Picture, Place, Row, Span, Transcript, grid_columns};
 use luneo_beam_proto::Mode;
 use luneo_beam_term::{Faces, GROUND, Screen, sample};
 use std::{collections::HashSet, sync::{Arc, LazyLock}};
@@ -105,16 +105,24 @@ fn changed_lines_are_enough() {
                 4 => t.hint = dice.text(20),
                 5 | 6 => {
                     let all = places(&t);
+                    t.actions = None;
                     t.focus = (!all.is_empty() && dice.roll(3) > 0).then(|| all[dice.roll(all.len())]);
                 }
                 7 => t.back = dice.roll(60),
+                11 if t.focus.is_some_and(|f| f.part != ACTIONS) => {
+                    let of = t.focus.unwrap();
+                    t.actions = Some(Actions { of, names: (0..1 + dice.roll(5)).map(|_| dice.text(12)).collect() });
+                    t.focus = Some(Place { block: of.block, part: ACTIONS, choice: 0 });
+                }
                 8 => screen.pointer = (dice.roll(4) > 0).then(|| (dice.roll(w + 20) as i32 - 10, dice.roll(h + 20) as i32 - 10)),
                 9 => live = Arc::new(sample::picture(dice.roll(4))),
-                10 if t.blocks.len() > 6 => t.blocks.truncate(dice.roll(7)),
+                10 if t.blocks.len() > 6 => (t.focus, t.actions, _) = (None, None, t.blocks.truncate(dice.roll(7))),
                 _ => {}
             }
             t.version += 1;
             now += dice.roll(300_000) as u64;
+            let all = places(&t);
+            screen.hover = (!all.is_empty() && dice.roll(2) > 0).then(|| all[dice.roll(all.len())]);
             for _ in 0..1 + dice.roll(3) {
                 screen.show(&t, Some((&live, i)), now);
                 let (keys, page) = &mut pages[dice.roll(3)];
@@ -166,7 +174,7 @@ fn every_choice_can_be_hit() {
                 let mut t = page;
                 // Each in its turn has the focus, so each has to come in sight, whole if it can.
                 for place in places(&t) {
-                    t.focus = Some(place);
+                    (t.focus, t.actions) = (Some(place), None);
                     t.version += 1;
                     let mut screen = Screen::new(mode, large, faces());
                     screen.show(&t, None, 0);
@@ -190,6 +198,73 @@ fn every_choice_can_be_hit() {
             }
         }
     }
+}
+
+#[test]
+fn buttons_are_below_their_thing() {
+    let mut dice = Dice(5);
+    let mut version = 0;
+    for name in MODES {
+        let mode = Mode::from_name(name).unwrap();
+        let mut screen = Screen::new(mode, false, faces());
+        screen.smooth = false;
+        let all = |screen: &Screen, place: Place| (0..mode.height() as i32).flat_map(|y| (0..mode.width() as i32).step_by(3).map(move |x| (x, y))).filter(|&(x, y)| screen.hit(x, y).is_some_and(|h| h.place == place)).map(|p| p.1).collect::<Vec<_>>();
+        for page in ["files", "guest", "states"].map(sample::transcript).into_iter().chain((0..5).map(|_| Transcript { blocks: vec![dice.block(), dice.block()], ..Transcript::default() })) {
+            for of in places(&page).into_iter().step_by(3) {
+                if matches!(page.blocks[of.block].parts[of.part], Part::Cells(_) | Part::Page(_)) {
+                    continue;
+                }
+                for choice in 0..2 {
+                    let focus = Place { block: of.block, part: ACTIONS, choice };
+                    let t = Transcript { version: { version += 1; version }, actions: Some(Actions { of, names: vec!["Open".into(), "End".into()] }), focus: Some(focus), ..page.clone() };
+                    screen.show(&t, None, 0);
+                    let (thing, button) = (all(&screen, of), all(&screen, focus));
+                    assert!(!button.is_empty() && thing.last() < button.first(), "{name}: {of:?}");
+                    assert!(button[0] - thing.last().unwrap_or(&button[0]) < 3 * screen.geometry().pitch as i32, "{name}: {of:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_line_can_be_hit() {
+    let mode = Mode::from_name("576i50").unwrap();
+    let mut screen = Screen::new(mode, true, faces());
+    let mut t = Transcript { folder: "~/x".into(), typing: "a".repeat(60), blocks: sample::transcript("long").blocks, ..Transcript::default() };
+    screen.show(&t, None, 0);
+    let g = *screen.geometry();
+    let bottom = (g.height - g.top - g.pitch / 2) as i32;
+    let at = |screen: &Screen, column: usize, y: i32| screen.letter((g.left + column * g.cell + 3) as i32, y);
+    // "~/x " and 36 letters, then 24.
+    let above = bottom - g.pitch as i32;
+    assert_eq!([at(&screen, 0, above), at(&screen, 4, above), at(&screen, 5, above), at(&screen, 39, above)], [Some(0), Some(0), Some(1), Some(35)]);
+    assert_eq!([at(&screen, 0, bottom), at(&screen, 3, bottom), at(&screen, 0, above - g.pitch as i32)], [Some(36), Some(39), None]);
+    assert_eq!(screen.letter(0, bottom), Some(36));
+    // While the end isn't in sight it isn't either.
+    t = Transcript { back: 30, version: 1, ..t };
+    screen.smooth = false;
+    screen.show(&t, None, 0);
+    assert!((0..g.height as i32).all(|y| screen.letter(100, y).is_none()));
+}
+
+#[test]
+fn what_is_under_the_pointer_is_marked() {
+    let mode = Mode::from_name("576i50").unwrap();
+    let mut screen = Screen::new(mode, false, faces());
+    let t = sample::transcript("files");
+    screen.show(&t, None, 0);
+    let page = |s: &Screen| (0..576).map(|y| draw(s, 720, y)).collect::<Vec<_>>();
+    let before = page(&screen);
+    for place in places(&t) {
+        screen.hover = Some(place);
+        screen.show(&t, None, 0);
+        // What has the focus is marked enough.
+        assert_eq!(page(&screen) == before, t.focus == Some(place), "{place:?}");
+    }
+    screen.hover = None;
+    screen.show(&t, None, 0);
+    assert!(page(&screen) == before);
 }
 
 #[test]

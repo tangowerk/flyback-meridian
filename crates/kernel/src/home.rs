@@ -29,6 +29,8 @@ pub struct Home {
     seq: Option<u32>,
     /// Tip of the mouse pointer, in pixels.
     pub pointer: Option<(i32, i32)>,
+    /// What is under it, if a click does something with it.
+    pub hover: Option<Place>,
     /// Lines drawn since `take_lines`.
     lines: usize,
 }
@@ -39,7 +41,7 @@ impl Home {
     }
 
     fn with(mode: Mode, large: bool, faces: Arc<Faces>) -> Self {
-        Self { screen: Screen::new(mode, large, faces.clone()), faces, mode, large, keys: Default::default(), drawing: None, seq: None, pointer: None, lines: 0 }
+        Self { screen: Screen::new(mode, large, faces.clone()), faces, mode, large, keys: Default::default(), drawing: None, seq: None, pointer: None, hover: None, lines: 0 }
     }
 
     pub fn faces(&self) -> &Arc<Faces> {
@@ -75,6 +77,11 @@ impl Home {
         self.screen.hit(x, y)
     }
 
+    /// See `Screen::letter`.
+    pub fn letter(&self, x: i32, y: i32) -> Option<usize> {
+        self.screen.letter(x, y)
+    }
+
     pub fn slide(&self, place: Place, x: i32) -> Option<i32> {
         self.screen.slide(place, x)
     }
@@ -90,7 +97,7 @@ impl Home {
     }
 
     fn start(&mut self, mode: Mode, large: bool) {
-        *self = Self { pointer: self.pointer, lines: self.lines, ..Self::with(mode, large, self.faces.clone()) };
+        *self = Self { pointer: self.pointer, hover: self.hover, lines: self.lines, ..Self::with(mode, large, self.faces.clone()) };
     }
 
     /// Drawn since the last call.
@@ -114,7 +121,7 @@ impl Home {
                 }
                 let Some(page) = display.free_page() else { return false };
                 self.seq = Some(display.count());
-                self.screen.pointer = self.pointer;
+                (self.screen.pointer, self.screen.hover) = (self.pointer, self.hover);
                 self.screen.show(t, live, now);
                 // Without a compositor (QEMU) the menu is drawn into the page: it needs new ones all the time.
                 if !display.has_hardware() && display.overlay().is_some() {
