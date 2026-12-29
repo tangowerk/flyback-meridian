@@ -8,7 +8,7 @@ pub struct Writer {
     ctx: Ctx,
     /// Where it is to be in the end.
     to: String,
-    /// Where it is written: beside an old one, or there at once.
+    /// Where it is written: beside an old one or its own place in the network, or there at once.
     path: String,
     at: u64,
     begun: bool,
@@ -20,7 +20,9 @@ impl Writer {
         let p = String::from(to);
         // A guest's disk takes a file in one piece, or leaves it as it was.
         let guests = ctx.now(move |w| w.guest().is_some_and(|g| path::inside(&p, &g.folder).is_some())).await;
-        let path = if over && !guests { beside(ctx, to) } else { to.into() };
+        // What is lost on its way there stays, and mustn't look whole.
+        let far = path::inside(to, crate::share::NET).is_some();
+        let path = if (over || far) && !guests { beside(ctx, to) } else { to.into() };
         if !(over && guests) {
             ctx.port.borrow_mut().unfinished.push(path.clone());
         }

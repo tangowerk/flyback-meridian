@@ -43,6 +43,8 @@ fn anything(seed: u64) {
         "edit ~/notes.txt", "edit ~/new.sh", "edit /games/list.txt", "edit /c64/disk/scores.seq", "edit /games", "edit ~/new.sh; echo left",
         "vi ~/notes.txt", "vi ~/new.sh", "vi /games/list.txt", "vi ~/vi.txt; echo left", "dw", "3ddp", "ci(x", ":%s/a/b/g", ":w ~/copy", "/a", "vjd", "u.",
         "cat <<E", "E", "cat <<E | tr a-z A-Z", "eval 'echo $x'", "( trap 'echo bye' EXIT; sleep 1 )", "find / | tee ~/all | head 3", "du /", "history", "ping 192.0.2.1", "nc -l 80", "dig a.example mx", "echo a | nc -u 192.0.2.1 7", "find ~ -name '*.txt' | cut -c 1-3 | uniq",
+        "grep -rn a ~", "ls -l | sed 's/a/b/g;$d'", "cat ~/notes.txt | awk '{ n[$1]++ } END { for (k in n) print k, n[k] }'", "awk 'BEGIN { while (1) x++ }'", "find ~ -type f | xargs wc -l", "find ~ -name 'x*' -exec cat {} +",
+        "diff ~/notes.txt ~/x", "sort -u -k 2 ~/notes.txt | paste - ~/notes.txt | tac | rev | nl | fold -w 20", "columns 40", "columns",
     ];
     const BUTTONS: [Button; 8] = [Button::Up, Button::Down, Button::Left, Button::Right, Button::Ok, Button::Back, Button::PageUp, Button::PageDown];
     let mut random = seed;
@@ -100,7 +102,8 @@ fn anything(seed: u64) {
             }
             for page in t.blocks.iter().flat_map(|b| &b.parts).filter_map(|p| if let Part::Page(p) = p { Some(p) } else { None }) {
                 let width = |l: &[luneo_beam_home::Span]| l.iter().map(|s| s.text.chars().count()).sum::<usize>();
-                assert!(page.rows.len() <= 26 && page.rows.iter().all(|r| width(&r.line) <= 78 && r.marked.end <= 78));
+                let (rows, columns) = if page.whole { (30, 80) } else { (26, 78) };
+                assert!(page.rows.len() <= rows && page.rows.iter().all(|r| width(&r.line) <= columns && r.marked.end <= columns));
                 assert!(page.cursor.is_none_or(|(row, column)| row < page.rows.len() + page.status.len() && column < 80));
             }
         }

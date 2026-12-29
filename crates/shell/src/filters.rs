@@ -9,6 +9,7 @@ use crate::{
     work::{Ctx, Found, Res, Thing, pause, says},
 };
 use alloc::{boxed::Box, collections::VecDeque, format, string::String, vec, vec::Vec};
+use core::cmp::Ordering;
 use luneo_beam_home::{Entry, Fault, Ink, Kind};
 
 /// The next lines or entries.
@@ -421,13 +422,23 @@ impl Stream for Tee {
 #[derive(Default)]
 pub struct Wanted {
     pub names: Vec<String>,
+    pub paths: Vec<String>,
     pub folder: Option<bool>,
     pub deepest: Option<usize>,
+    /// More, less or as many of these units, rounded up.
+    pub size: Option<(Ordering, u64, u64)>,
+    /// So many days old, and what time it is.
+    pub days: Option<(Ordering, u64, u64)>,
+    pub newer: Option<u64>,
 }
 
 impl Wanted {
     fn fits(&self, f: &Found) -> bool {
         self.folder.is_none_or(|folder| folder == f.is_folder()) && self.names.iter().all(|n| path::fits(n, path::name(&f.path)))
+            && self.paths.iter().all(|p| path::fits(p, &f.entry.name))
+            && self.size.is_none_or(|(order, n, unit)| !f.is_folder() && f.entry.size.div_ceil(unit).cmp(&n) == order)
+            && self.days.is_none_or(|(order, n, now)| (now.saturating_sub(f.entry.time) / 86_400).cmp(&n) == order)
+            && self.newer.is_none_or(|time| f.entry.time > time)
     }
 }
 

@@ -48,6 +48,11 @@ pub trait Device: BlockDevice {
         Ok(true)
     }
 
+    /// Whether it takes a block now. False: it reads something that nobody has to wait for; ask again. `begin` would wait in place.
+    fn is_free(&self) -> bool {
+        true
+    }
+
     /// Whatever was handed over before must be on the medium for good before anything that is handed over later. For devices that have a cache
     /// or put blocks together; doesn't wait.
     fn barrier(&self) {}

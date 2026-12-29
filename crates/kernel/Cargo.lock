@@ -590,6 +590,7 @@ dependencies = [
  "luneo-beam-remote",
  "luneo-beam-saves",
  "luneo-beam-shell",
+ "luneo-beam-smb",
  "luneo-beam-storage",
  "luneo-beam-term",
  "luneo-beam-update",
@@ -663,6 +664,19 @@ version = "0.1.0"
 dependencies = [
  "luneo-beam-home",
  "luneo-beam-tty",
+]
+
+[[package]]
+name = "luneo-beam-smb"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "ctr",
+ "getrandom",
+ "ghash",
+ "hmac",
+ "luneo-beam-home",
+ "sha2",
 ]
 
 [[package]]
@@ -1050,11 +1064,9 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 [[package]]
 name = "sunset"
 version = "0.6.0"
-source = "git+https://github.com/mkj/sunset?rev=bf8dd1f#bf8dd1f0691a7ad489532121f7dec6150a1313ef"
 dependencies = [
  "aes",
  "ascii",
- "chacha20",
  "cipher",
  "ctr",
  "digest",
@@ -1070,15 +1082,22 @@ dependencies = [
  "snafu",
  "ssh-key",
  "subtle",
+ "sunset-chacha",
  "sunset-sshwire-derive",
  "x25519-dalek",
  "zeroize",
 ]
 
 [[package]]
+name = "sunset-chacha"
+version = "0.1.0"
+dependencies = [
+ "zeroize",
+]
+
+[[package]]
 name = "sunset-sshwire-derive"
 version = "0.3.0"
-source = "git+https://github.com/mkj/sunset?rev=bf8dd1f#bf8dd1f0691a7ad489532121f7dec6150a1313ef"
 dependencies = [
  "virtue",
 ]

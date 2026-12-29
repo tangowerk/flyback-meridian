@@ -37,7 +37,7 @@ fn folders() {
     assert_eq!(d.run("ls *.x"), "*.x: nothing fits");
     assert_eq!(d.run("ls list.txt"), "list.txt (27)");
     assert!(d.run("ls -l").contains("list.txt  27  2026-12-27 22:00"));
-    assert_eq!(d.run("ls -x"), "ls: there is no -x. Use: ls [-l] [-a] [folder ...]");
+    assert_eq!(d.run("ls -x"), "ls: there is no -x. Use: ls [-l] [-a] [-t] [-S] [-r] [-d] [folder ...]");
     assert_eq!(d.run("mkdir \"Neue Töne\""), "");
     assert!(d.world.has("/games/Neue Töne"));
     assert_eq!(d.run("mkdir c64"), "/games/c64: exists already");
@@ -65,7 +65,7 @@ fn texts() {
     assert_eq!(d.run("wc notes.txt"), "5 lines  6 words  30 bytes");
     assert_eq!(d.run("echo hello  'a | b'"), "hello a | b");
     assert_eq!(d.run("cat ."), "~: is a folder");
-    assert_eq!(d.run("cat"), "cat: which file? Use: cat file ...");
+    assert_eq!(d.run("cat"), "cat: which file? Use: cat [-n] file ...");
     assert_eq!(d.run("wc notes.txt \"Ein Brief.txt\" | grep line"), "5 lines  7 words  46 bytes");
     assert_eq!(d.run("notes.txt"), "one\ntwo words\nthree\nfour\nfünf");
 }
@@ -468,7 +468,7 @@ fn through_all_folders() {
     d.world.freeze();
     d.settle();
     assert_eq!(d.run("find none"), "/games/none: not found");
-    assert!(d.run("find -size 3").starts_with("find: there is no -size. Use: find"));
+    assert!(d.run("find -perm 3").starts_with("find: there is no -perm. Use: find"));
     assert!(d.run("find -name").starts_with("find: -name what?"));
 
     let mut d = Desk::new(Fake::new(), "/games", 80);
@@ -601,7 +601,7 @@ fn the_rest() {
 fn a_stranger_is_helped() {
     let mut d = Desk::new(Fake::new(), "/games", 40);
     let all = d.run("help");
-    assert!(all.lines().count() < 30 && all.starts_with("files    ls cd pwd cat edit vi cp mv rm\n         mkdir mkdisk find"), "{all}");
+    assert!(all.lines().count() < 30 && all.starts_with("files    ls cd pwd cat edit vi cp mv rm\n         mkdir touch mkdisk find"), "{all}");
     for (line, said) in [
         ("dir", "dir: no such command. Here it is ls: what is in a folder"),
         ("reboot", "reboot: no such command. Ctrl+Alt+Del restarts the device"),
@@ -609,7 +609,7 @@ fn a_stranger_is_helped() {
         ("pwd --help", "pwd\nwhere you are"),
         ("ping --help | tail 1", "whether a computer answers"),
         ("echo --help", "--help"),
-        ("ls --all", "ls: there are only options with one letter. Use: ls [-l] [-a] [folder ...]"),
+        ("ls --all", "ls: there are only options with one letter. Use: ls [-l] [-a] [-t] [-S] [-r] [-d] [folder ...]"),
         ("help volume", "volume [0 to 100]\na setting. volume alone shows a slider; volume 100 and volume = 100 are the same"),
         ("help scripts", "help and one of these: script, values, if, for, while, case, fn"),
         ("run nothing at all", "run: no game, app, song or picture begins with nothing at all"),
@@ -620,7 +620,7 @@ fn a_stranger_is_helped() {
         assert_eq!(d.run(line), said, "{line}");
         d.run("cd /games");
     }
-    assert_eq!((d.run("ls -1h list.txt"), d.run("ls list.txt")), ("ls: there is no -1. Use: ls [-l] [-a] [folder ...]".into(), "list.txt (27)".into()));
+    assert_eq!((d.run("ls -xh list.txt"), d.run("ls list.txt")), ("ls: there is no -x. Use: ls [-l] [-a] [-t] [-S] [-r] [-d] [folder ...]".into(), "list.txt (27)".into()));
     assert!(d.run("help vi").starts_with("vi file\n") && d.run("help games").contains("\nstop "));
     d.run("run giana sis");
     assert!(d.world.guest.is_some());
@@ -696,7 +696,7 @@ fn empty_disks() {
 #[test]
 fn stopping() {
     let mut d = Desk::new(Fake::new(), "/home", 80);
-    d.world.put("/home/big", Kind::File, &[b'x'; 1_000_000]);
+    d.world.put("/home/big", Kind::File, &[b'x'; 4_000_000]);
     let ctrl_c = |d: &mut Desk| {
         d.shell.key(0xE0, true);
         d.shell.key(6, true);
@@ -849,4 +849,68 @@ fn sticks() {
     assert_eq!(d.run("eject /usb/other/"), "OTHER can be pulled out");
     assert_eq!(d.shell.folder(), "/");
     assert_eq!(d.run("eject"), "HOLIDAY can be pulled out");
+}
+
+#[test]
+fn storage_in_the_network() {
+    let mut d = desk();
+    assert_eq!(d.run("mount"), "Nothing is mounted. mount //server/share [name] [-u user]");
+    assert_eq!(d.run("umount"), "umount: nothing is mounted");
+    for (line, says) in [
+        ("mount nas", "where?"), ("mount //nas", "where?"), ("mount //nas/", "where?"), ("mount //nas:x/a", "where?"), ("mount //n s/a", "where?"), ("mount //nas/a/b", "only a whole share: //nas/a"), ("mount //nas/a b/c", "can't be called"),
+        ("mount //nas/a b c", "too many words"), ("mount //nas/a -u", "which user?"), ("mount //nas/a -x", "there is no -x"), ("mount -k music", "music: isn't mounted"), ("umount music", "umount: nothing is mounted"), ("mount -k", "what?"),
+    ] {
+        let said = d.run(line);
+        assert!(said.contains(says) || line == "umount music" && said == "music: isn't mounted", "{line}: {said}");
+    }
+    assert!(d.world.opened.is_empty());
+    let card = d.run("df");
+    // As a guest, and written as others do it.
+    assert_eq!(d.run("mount \"smb://192.0.2.9:4450/Public Files\" pub"), "/net/pub is there");
+    let m = d.world.opened.pop().unwrap();
+    assert_eq!((m.server.as_str(), m.port, m.share.as_str(), m.user), ("192.0.2.9", Some(4450), "Public Files", None));
+    assert!(d.run("mount //nas/x PUB").contains("/net/PUB is there already"));
+    // The password is typed, and nowhere to be seen.
+    for (word, says) in [("wrong7", "mount: nas: wrong user or password"), ("right", "/net/music is there")] {
+        d.run("mount //nas/music -u kim");
+        assert!(d.last().ends_with("Password of kim for nas:"), "{}", d.last());
+        d.shell.text(word);
+        assert!(!common::whole(d.shell.transcript(), 80).contains(word));
+        d.shell.text("\n");
+        d.settle();
+        assert!(d.last().ends_with(says), "{}", d.last());
+        assert_eq!(d.world.opened.pop().unwrap().user, Some(("kim".into(), word.into())));
+    }
+    assert_eq!(d.run("mount"), "/net/pub  //192.0.2.9/Public Files as a guest: SMB 3.1.1, signed\n/net/music  //nas/music as kim: SMB 3.1.1, signed");
+    assert!(d.run("mount -k music").contains("Whoever takes the card out"));
+    assert!(!d.run("mount -k /net/pub").contains("card"));
+    assert!(d.run("mount").contains("as kim, kept:"));
+    assert_eq!(d.run("df"), format!("{card}  /\n{card}  /net/pub\n{card}  /net/music"));
+    // Files that are on their way have another name, also new ones.
+    let long: Vec<u8> = (0..1_500_000u32).map(|i| (i * 7 / 5) as u8).collect();
+    d.world.put("/games/long.bin", Kind::File, &long);
+    d.shell.run("cp /games/long.bin /net/music");
+    let mut seen = false;
+    for _ in 0..200 {
+        d.turn();
+        seen |= d.world.has("/net/music/long.bin.new~");
+        assert!(!d.world.has("/net/music/long.bin") || d.world.nodes["/net/music/long.bin"].data == long);
+    }
+    d.settle();
+    assert!(seen && d.world.nodes["/net/music/long.bin"].data == long && !d.world.has("/net/music/long.bin.new~"));
+    assert_eq!(d.run("mv /net/music/long.bin /net/pub/other.bin"), "");
+    assert!(d.world.has("/net/pub/other.bin") && !d.world.has("/net/music/long.bin"));
+    d.world.put("/net/music/games", Kind::Folder, b"");
+    d.world.put("/net/music/games/Quite alone.d64", Kind::Game, b"");
+    d.run("run quite");
+    assert_eq!(d.world.guest().unwrap().title, "Quite alone");
+    d.world.freeze();
+    d.settle();
+    d.world.plug("HOLIDAY");
+    assert_eq!(d.run("umount holiday"), "HOLIDAY is a stick: eject HOLIDAY".replace("HOLIDAY", "holiday"));
+    d.run("cd /net/music/games");
+    assert_eq!(d.run("umount"), "umount: which one? pub, music");
+    assert_eq!(d.run("umount /net/MUSIC/"), "music is gone");
+    assert_eq!(d.shell.folder(), "/");
+    assert_eq!(d.run("umount"), "pub is gone");
 }

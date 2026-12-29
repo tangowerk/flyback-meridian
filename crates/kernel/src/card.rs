@@ -2,7 +2,7 @@
 //! the firmware reads instead of config.txt after a restart with a flag. Only a kernel that works then puts itself
 //! into config.txt, in one write of a single sector. Until then every other start brings the old one back.
 
-use crate::{date, global::Global, println, restart, sd::{self, Card, Stream}, sticks::{self, Medium, Sticks, Trouble}, time};
+use crate::{date, global::Global, nas::{self, At, Nets}, println, restart, sd::{self, Card, Stream}, sticks::{self, Medium, Sticks, Trouble}, time};
 use alloc::{collections::VecDeque, string::String, sync::Arc, vec, vec::Vec};
 use core::cell::Cell;
 use core::task::{Poll, ready};
@@ -265,6 +265,8 @@ pub fn build() -> Result<u64, Error> {
 /// Reading for games goes on for this long in a turn of the main loop, and then for the block that has begun (0.3 ms): the
 /// sound has 4 ms.
 const PIECE_US: u64 = 1000;
+/// For what is on a stick.
+const STICK_US: u64 = 250;
 
 /// The card counts as gone after this many faults in a row.
 const TRIES: u32 = 3;
@@ -319,6 +321,8 @@ fn room_path(folder: &str, name: &str) -> String {
 /// The games on the card, and the card for reading them, a piece in every turn of the main loop.
 pub struct Shelf {
     pub sticks: &'static Sticks,
+    /// What is in the network.
+    pub nets: Nets,
     /// Who had each of them last, by the number of its mount.
     stick_users: Vec<(u32, User, u64)>,
     lists: Lists,
@@ -382,7 +386,8 @@ struct Dir {
 
 struct Scan {
     mount: u32,
-    name: String,
+    /// Where its folders begin.
+    root: String,
     todo: Vec<Dir>,
     /// What is still to be looked at in the folder that was read last, and that folder.
     found: vec::IntoIter<luneo_beam_files::Found>,
@@ -500,7 +505,7 @@ impl Shelf {
     /// Once.
     pub unsafe fn new(sticks: &'static Sticks) -> Self {
         Self {
-            sticks, stick_users: Vec::new(), lists: Lists::default(),
+            sticks, nets: Nets::default(), stick_users: Vec::new(), lists: Lists::default(),
             // SAFETY: the caller calls once.
             library: unsafe { LIBRARY.get() },
             files: None, wanted: Cell::new(false), began: 0, longest: 0, saves: VecDeque::new(), rooms: Vec::new(),
@@ -776,7 +781,7 @@ impl Shelf {
                     self.user.1 = time::micros();
                     break;
                 }
-                if time::micros() >= end {
+                if sd::take_waits() || time::micros() >= end {
                     break;
                 }
             }
@@ -806,8 +811,9 @@ impl Shelf {
             }
             let Some(tree) = &mut self.tree else { return Poll::Pending };
             tree.set_time(date::now(), date::zone());
+            sd::take_waits();
             let done = match ask(tree) {
-                Poll::Pending if time::micros() < now + budget => continue,
+                Poll::Pending if !sd::take_waits() && time::micros() < now + budget => continue,
                 Poll::Pending => return Poll::Pending,
                 Poll::Ready(Ok(done)) => Ok(done),
                 Poll::Ready(Err(luneo_beam_files::Error::Fault(why))) => Err(why),
@@ -826,21 +832,25 @@ impl Shelf {
         }
     }
 
-    /// Like `tree` for a path, which may also be one on a stick: `ask` gets the path that it has there.
-    pub fn at<T>(&mut self, user: User, path: &str, mut ask: impl FnMut(&mut Tree, &str) -> luneo_beam_files::Answer<T, Trouble>) -> Answer<T> {
-        let Some((name, rest)) = sticks::split(path) else { return self.tree(user, |t| ask(t, path)) };
+    /// Like `tree` for a path, which may also be one on a stick or in the network: `ask` gets the path that it has there.
+    pub fn at<T>(&mut self, user: User, path: &str, mut ask: impl FnMut(&mut At, &str) -> luneo_beam_files::Answer<T, Trouble>) -> Answer<T> {
+        if let Some((name, rest)) = nas::split(path) {
+            return self.nets.at(user as u32, name, rest, &mut ask);
+        }
+        let Some((name, rest)) = sticks::split(path) else { return self.tree(user, |t| ask(&mut At::Disk(t), path)) };
         let rest = alloc::format!("/{rest}");
         let Some(i) = self.sticks.find(name) else {
             let was = !name.is_empty() && self.sticks.was_there(name);
             return Poll::Ready(Err(if was { Fault::Other("this stick isn't there any more".into()) } else { Fault::NotFound }));
         };
-        self.stick(user, i, &mut |t| ask(t, &rest))
+        self.stick(user, i, &mut |t| ask(&mut At::Disk(t), &rest))
     }
 
     /// Asks for something on a stick, which never keeps the turn waiting: what isn't there yet comes in a later one.
     fn stick<T>(&mut self, user: User, i: usize, ask: &mut dyn FnMut(&mut Tree) -> luneo_beam_files::Answer<T, Trouble>) -> Answer<T> {
         let now = time::micros();
-        let end = now + self.budget();
+        // The next command goes to the device in another turn: it shouldn't wait for long.
+        let end = now + self.budget().min(STICK_US);
         let mounts = &mut *self.sticks.mounts.borrow_mut();
         let Some(mount) = mounts.get_mut(i) else { return Poll::Ready(Err(Fault::NotFound)) };
         let users = &mut self.stick_users;
@@ -886,9 +896,12 @@ impl Shelf {
 
     /// Whether everything that was written there is stored for good. On the card it is when it is written.
     pub fn settled(&mut self, user: User, path: &str) -> Answer<()> {
+        if nas::split(path).is_some_and(|(name, _)| !name.is_empty()) {
+            return self.at(user, path, |t, p| t.settle(p));
+        }
         let Some((name, _)) = sticks::split(path).filter(|(name, _)| !name.is_empty()) else { return Poll::Ready(Ok(())) };
         // The folder knows of all of it.
-        ready!(self.at(user, path, |t, _| t.settle()))?;
+        ready!(self.at(user, path, |t, p| t.settle(p)))?;
         match self.sticks.is_stored(name) {
             Ok(true) => Poll::Ready(Ok(())),
             Ok(false) => Poll::Pending,
@@ -896,27 +909,33 @@ impl Shelf {
         }
     }
 
-    /// Of a path: 0 for the card, else the number that its stick has as long as it is plugged in.
+    /// Of a path: 0 for the card, else the number that its stick or share has as long as it is there.
     pub fn volume(&self, path: &str) -> u32 {
+        if let Some((name, _)) = nas::split(path) {
+            return self.nets.number(name).unwrap_or(u32::MAX);
+        }
         let find = |(name, _): (&str, &str)| self.sticks.find(name).map(|i| self.sticks.mounts.borrow()[i].mount);
         sticks::split(path).map_or(0, |parts| find(parts).unwrap_or(u32::MAX))
     }
 
-    /// 0 for the card, else what a stick is known by at any time.
+    /// 0 for the card, else what a stick or share is known by at any time.
     pub fn identity(&self, path: &str) -> u64 {
+        if let Some((name, _)) = nas::split(path) {
+            return self.nets.identity(name).unwrap_or(u64::MAX);
+        }
         let find = |(name, _): (&str, &str)| self.sticks.find(name).map(|i| self.sticks.mounts.borrow()[i].identity);
         sticks::split(path).map_or(0, |parts| find(parts).unwrap_or(u64::MAX))
     }
 
-    /// Where the folders of a volume begin: "" for the card, "/usb/NAME" for a stick.
+    /// Where the folders of a volume begin: "" for the card, "/usb/NAME" for a stick, "/net/NAME".
     pub fn root(&self, volume: u32) -> Option<String> {
         if volume == 0 {
             return Some(String::new());
         }
-        self.sticks.mounts.borrow().iter().find(|m| m.mount == volume).map(|m| alloc::format!("/{}/{}", sticks::USB, m.name))
+        self.sticks.mounts.borrow().iter().find(|m| m.mount == volume).map(|m| alloc::format!("/{}/{}", sticks::USB, m.name)).or_else(|| self.nets.root(volume))
     }
 
-    /// Folders with this name in the root of a stick, as paths.
+    /// Folders with this name in the root of a stick or share, as paths.
     pub fn homes(&self, home: &str) -> Vec<String> {
         let has = |h: &&(u32, Vec<String>)| h.1.iter().any(|n| n.eq_ignore_ascii_case(home));
         self.lists.homes.iter().filter(has).filter_map(|h| Some(alloc::format!("{}/{home}", self.root(h.0)?))).collect()
@@ -940,16 +959,21 @@ impl Shelf {
             self.lists.done.clear();
             return;
         }
-        let there: Vec<(u32, String)> = self.sticks.mounts.borrow().iter().map(|m| (m.mount, m.name.clone())).collect();
+        let mut there: Vec<(u32, String)> = self.sticks.mounts.borrow().iter().map(|m| (m.mount, alloc::format!("/{}/{}", sticks::USB, m.name))).collect();
+        // One that sleeps still has its games, but isn't woken for them.
+        there.extend(self.nets.numbers(false));
         let is_there = |mount: u32| there.iter().any(|t| t.0 == mount);
         if self.lists.old.is_some_and(|at| now > at + SETTLED_US) || !self.lists.done.iter().all(|m| is_there(*m)) || self.lists.now.as_ref().is_some_and(|s| !is_there(s.mount)) {
             self.library.drop_sticks();
             self.lists = Lists::default();
         }
         if self.lists.now.is_none() {
-            let Some((mount, name)) = there.into_iter().find(|t| !self.lists.done.contains(&t.0)) else { return };
-            let todo = vec![Dir { path: "/games".into(), label: name.clone(), games: None }, Dir { path: "/".into(), ..Dir::default() }];
-            self.lists.now = Some(Scan { mount, name, todo, found: Vec::new().into_iter(), at: Dir::default(), games: 0, began: now });
+            let up: Vec<u32> = self.nets.numbers(true).map(|n| n.0).collect();
+            let can = |t: &(u32, String)| !self.lists.done.contains(&t.0) && (nas::split(&t.1).is_none() || up.contains(&t.0));
+            let Some((mount, root)) = there.into_iter().find(can) else { return };
+            let label = root.rsplit('/').next().unwrap_or_default().into();
+            let todo = vec![Dir { path: "/games".into(), label, games: None }, Dir { path: "/".into(), ..Dir::default() }];
+            self.lists.now = Some(Scan { mount, root, todo, found: Vec::new().into_iter(), at: Dir::default(), games: 0, began: now });
         }
         let Some(mut scan) = self.lists.now.take() else { return };
         while time::micros() < now + PIECE_US {
@@ -957,7 +981,7 @@ impl Shelf {
                 Poll::Pending => break,
                 Poll::Ready(false) => {}
                 Poll::Ready(true) => {
-                    println!("/usb/{}: {} files of games found in {} ms", scan.name, scan.games, (time::micros() - scan.began) / 1000);
+                    println!("{}: {} files of games found in {} ms", scan.root, scan.games, (time::micros() - scan.began) / 1000);
                     self.lists.done.push(scan.mount);
                     return;
                 }
@@ -998,7 +1022,7 @@ impl Shelf {
             return Poll::Ready(false);
         }
         let Some(Dir { path, .. }) = scan.todo.last() else { return Poll::Ready(true) };
-        let full = alloc::format!("/{}/{}{path}", sticks::USB, scan.name);
+        let full = alloc::format!("{}{path}", scan.root);
         let list = ready!(self.at(User::Lists, &full, |t, p| t.list(p))).unwrap_or_default();
         scan.at = scan.todo.pop().unwrap_or_default();
         scan.found = list.into_iter();
@@ -1007,7 +1031,7 @@ impl Shelf {
 
     /// Call after `tree` has changed something at this path: others remember some of it.
     pub fn changed(&mut self, path: &str) {
-        if let Some((_, rest)) = sticks::split(path) {
+        if let Some((_, rest)) = nas::outside(path) {
             if !rest.contains('/') || rest.split('/').next().is_some_and(|f| f.eq_ignore_ascii_case("games")) {
                 self.lists.old = Some(time::micros());
             }
@@ -1115,6 +1139,17 @@ impl Shelf {
             return Ok(true);
         }
         let n = rest.len().min(LARGE);
+        if self.nets.root(stored.volume).is_some() {
+            return match self.nets.contents(User::Play as u32, stored.volume, stored.cluster, got, &mut rest[..n]) {
+                Poll::Pending => Ok(false),
+                Poll::Ready(Ok(0)) => Err(GamesError::Damaged),
+                Poll::Ready(Ok(n)) => Ok(load.add(n)),
+                Poll::Ready(Err(why)) => {
+                    println!("{why}");
+                    Err(GamesError::Card(Trouble::Stick(luneo_beam_storage::Error::Read)))
+                }
+            };
+        }
         let there = self.sticks.mounts.borrow().iter().position(|m| m.mount == stored.volume);
         let i = there.ok_or(GamesError::Card(Trouble::Stick(luneo_beam_storage::Error::Gone)))?;
         match self.stick(User::Play, i, &mut |t| t.contents(stored.cluster, stored.size, got, &mut rest[..n])) {

@@ -1,0 +1,16 @@
+[package]
+name = "sunset-chacha"
+version = "0.1.0"
+edition = "2024"
+repository = "https://github.com/mkj/sunset"
+license = "0BSD"
+description = "ChaCha20 for Sunset, four blocks at a time in portable code that compilers turn into SIMD"
+
+[lib]
+bench = false
+
+[dependencies]
+zeroize = { version = "1", default-features = false }
+
+[dev-dependencies]
+chacha20 = "0.10"

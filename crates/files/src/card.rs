@@ -11,7 +11,7 @@ pub(crate) const BLOCK: usize = 512;
 pub(crate) type Data = [u8; BLOCK];
 
 /// Blocks of the table that are remembered.
-const TABLES: usize = 64;
+const TABLES: usize = 256;
 /// While clusters are given back: no more than these wait to be written.
 const WAITING: usize = 32;
 /// The end of a chain, for both kinds of table.
@@ -215,6 +215,9 @@ impl<D: Device> Core<D> {
         self.check(block)?;
         let mut out = Block::new();
         out.contents = *data;
+        while !self.device.is_free() {
+            pause().await;
+        }
         if counts {
             self.device.barrier();
         }
@@ -257,6 +260,9 @@ impl<D: Device> Core<D> {
                 continue;
             }
             self.check_all(at, count)?;
+            while !self.device.is_free() {
+                pause().await;
+            }
             self.device.begin_many(data, from, count, BlockIdx(at)).map_err(Error::Card)?;
             pause().await;
             while !self.device.stored().map_err(Error::Card)? {
@@ -487,8 +493,12 @@ impl<D: Device> Core<D> {
             }
             self.set(shape, cluster, 0).await?;
             self.more_now.set(self.more_now.get() + 1);
-            if self.tables.borrow().values().filter(|t| t.changed).count() >= WAITING {
-                self.flush(shape).await?;
+            // Whenever it goes on in another block of the table: looking through all of them each time takes longer than the rest.
+            if value / shape.per_table() != cluster / shape.per_table() {
+                if self.tables.borrow().values().filter(|t| t.changed).count() >= WAITING {
+                    self.flush(shape).await?;
+                }
+                pause().await;
             }
             cluster = value;
         }

@@ -69,12 +69,14 @@ pub struct Page {
     pub cursor: Option<(usize, usize)>,
     /// The keys go there. Otherwise it can be opened again.
     pub open: bool,
+    /// It has the whole screen while it is open and has the focus.
+    pub whole: bool,
 }
 
 impl Page {
-    /// Letters in a row on a screen of so many columns: a frame is around them.
-    pub fn width(columns: usize, numbers: usize) -> usize {
-        columns.saturating_sub(2 + if numbers > 0 { numbers + 1 } else { 0 }).max(1)
+    /// Letters in a row on a screen of so many columns: a frame is around them, unless it has the whole screen.
+    pub fn width(columns: usize, numbers: usize, whole: bool) -> usize {
+        columns.saturating_sub(if whole { 0 } else { 2 } + if numbers > 0 { numbers + 1 } else { 0 }).max(1)
     }
 }
 
@@ -154,6 +156,17 @@ pub struct Transcript {
     pub starting: bool,
     /// Grows with every change, so that nobody draws the same again.
     pub version: u32,
+}
+
+impl Transcript {
+    /// The text that has the whole screen just now.
+    pub fn whole_page(&self) -> Option<(Place, &Page)> {
+        let place = self.focus?;
+        match self.blocks.get(place.block)?.parts.get(place.part)? {
+            Part::Page(page) if page.open && page.whole => Some((place, page)),
+            _ => None,
+        }
+    }
 }
 
 /// Letters of an item's name and note in a grid without pictures, with the space behind it.

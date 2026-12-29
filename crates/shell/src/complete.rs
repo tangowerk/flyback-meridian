@@ -16,6 +16,7 @@ const WORDS: &[(&str, &[&str])] = &[
     ("allow", &["weather", "radio"]),
     ("zone", &["cet", "uk", "utc"]),
     ("disk", &["none"]),
+    ("columns", &["40", "80"]),
     ("telnet ping traceroute nslookup dig nc", &[]),
     ("date history seq sleep tr pwd clear open freeze reset option receive usb", &[]),
 ];
@@ -85,9 +86,14 @@ impl Spot {
         matches!(self.command.as_str(), "go" | "stop") && !self.text.contains('/')
     }
 
-    /// The name of a stick, without its folder.
-    fn wants_stick(&self) -> bool {
-        self.command == "eject" && !self.text.contains('/')
+    /// The name of a stick or of storage in the network, without its folder: that folder.
+    fn wants_storage(&self) -> Option<&'static str> {
+        match self.command.as_str() {
+            _ if self.text.contains('/') => None,
+            "eject" => Some("/usb"),
+            "umount" => Some(crate::share::NET),
+            _ => None,
+        }
     }
 
     /// Names that are in no folder: settings of the guest and their values, and who is in the list of `dial`.
@@ -107,8 +113,8 @@ impl Spot {
         if self.wants_open() {
             return "/open".into();
         }
-        if self.wants_stick() {
-            return "/usb".into();
+        if let Some(folder) = self.wants_storage() {
+            return folder.into();
         }
         let dir = self.text.rfind('/').map_or("", |i| &self.text[..=i]);
         path::whole(here, dir)
@@ -151,13 +157,13 @@ impl Spot {
         }
         let (dir, start) = self.text.split_at(self.text.rfind('/').map_or(0, |i| i + 1));
         let fits = |e: &&Entry| match self.command.as_str() {
-            "cd" | "mkdir" | "eject" => e.kind == Kind::Folder,
+            "cd" | "mkdir" | "eject" | "umount" => e.kind == Kind::Folder,
             "run" => matches!(e.kind, Kind::Folder | Kind::Game | Kind::State) || is_script(&e.name),
             _ => true,
         };
         let fitting = entries.iter().filter(fits).filter(|e| path::behind(&e.name, start).is_some() && (start.starts_with('.') || !path::is_hidden(&e.name)));
         all.extend(fitting.take(most).map(|e| {
-            let open = e.kind == Kind::Folder && !self.wants_open() && !self.wants_stick();
+            let open = e.kind == Kind::Folder && !self.wants_open() && self.wants_storage().is_none();
             Candidate { text: format!("{dir}{}{}", e.name, if open { "/" } else { "" }), open }
         }));
         all

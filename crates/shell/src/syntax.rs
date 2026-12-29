@@ -53,6 +53,12 @@ pub enum Redirect {
     Here(Word),
     Out(Word, bool),
     Error(Word, bool),
+    /// `&>`: words and errors.
+    Both(Word, bool),
+    /// `2>&-`
+    NoErrors,
+    /// `>&-`
+    NoOut,
     /// `2>&1`
     ErrorToOut,
     /// `>&2`
@@ -77,6 +83,12 @@ pub enum How {
     /// `-`, `=`, `?`, `+`; true: also if it is empty.
     Else(char, bool, Word),
     Cut { end: bool, longest: bool, pattern: Word },
+    /// As bash has them. `/`: the first place, all, only at the start (`#`) or the end (`%`).
+    Swap { place: char, pattern: Word, with: Word },
+    /// `:from:length`
+    Part { from: Word, len: Option<Word> },
+    /// `^` and `,`: large or small letters; true: all of them, not only the first.
+    Letters { large: bool, all: bool },
 }
 
 const DEEPEST: usize = 40;
@@ -139,6 +151,11 @@ pub fn sized(text: &str, typed: bool) -> Result<(List, usize), String> {
 /// Whether `text` is a name for a value.
 pub fn is_name(text: &str) -> bool {
     text.starts_with(|c: char| c.is_alphabetic() || c == '_') && text.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// Whether it belongs to the language.
+pub fn is_reserved(word: &str) -> bool {
+    RESERVED.contains(&word) || ["if", "while", "until", "for", "case", "in", "{", "!", "fn"].contains(&word)
 }
 
 /// The word if nothing in it is special.
@@ -480,12 +497,29 @@ impl Parser {
     }
 
     fn redirect(&mut self) -> Result<Option<Redirect>, String> {
-        let error = self.peek() == Some('2') && self.ahead(1) == Some('>');
-        let out = self.peek() == Some('1') && self.ahead(1) == Some('>');
-        self.at += (error || out) as usize;
+        let number = self.peek().filter(|c| c.is_ascii_digit() && matches!(self.ahead(1), Some('<' | '>')));
+        self.at += number.is_some() as usize;
+        let error = number == Some('2');
+        if self.eat("&>") {
+            let append = self.eat(">");
+            self.blanks();
+            return Ok(Some(Redirect::Both(self.file("&>")?, append)));
+        }
+        if number.is_some_and(|n| n != if self.peek() == Some('<') { '0' } else if error { '2' } else { '1' }) {
+            return Err(self.says("there are only <, > and 2>, no other numbers"));
+        }
         if self.eat("<") {
+            if self.eat("<<") {
+                self.blanks();
+                let mut word = self.file("<<<")?;
+                push(&mut word, '\n', true);
+                return Ok(Some(Redirect::Here(word)));
+            }
             if self.eat("<") {
                 return self.here().map(Some);
+            }
+            if self.peek() == Some('>') || self.peek() == Some('&') {
+                return Err(self.says("only < file is known"));
             }
             self.blanks();
             return Ok(Some(Redirect::In(self.file("<")?)));
@@ -494,13 +528,21 @@ impl Parser {
             return Ok(None);
         }
         if self.eat("&") {
-            return match (error, self.word_is("1"), self.word_is("2")) {
-                (true, true, _) => Ok(Some(Redirect::ErrorToOut)),
-                (false, _, true) => Ok(Some(Redirect::OutToError)),
+            let to = self.plain();
+            self.at += to.chars().count();
+            return match (error, to.as_str()) {
+                (true, "1") => Ok(Some(Redirect::ErrorToOut)),
+                (false, "2") => Ok(Some(Redirect::OutToError)),
+                (true, "-") => Ok(Some(Redirect::NoErrors)),
+                (false, "-") => Ok(Some(Redirect::NoOut)),
                 _ => Err(self.says("only 2>&1 and >&2 are known")),
             };
         }
+        // `>|`: nothing is protected from >, so it is the same.
         let append = self.eat(">");
+        if !append {
+            self.eat("|");
+        }
         self.blanks();
         let file = self.file(">")?;
         Ok(Some(if error { Redirect::Error(file, append) } else { Redirect::Out(file, append) }))
@@ -640,6 +682,26 @@ impl Parser {
                 '"' => {
                     self.at += 1;
                     self.quoted(&mut word)?;
+                }
+                '$' if self.ahead(1) == Some('\'') => {
+                    self.at += 2;
+                    let mut text = String::new();
+                    loop {
+                        let c = self.peek().ok_or_else(|| self.says("a ' isn't closed"))?;
+                        self.at += 1;
+                        match c {
+                            '\'' => break,
+                            '\\' => {
+                                let mut rest = self.chars[self.at..].iter().copied().peekable();
+                                let left = rest.len();
+                                crate::tools::escape(&mut rest, &mut text);
+                                self.at += left - rest.len();
+                            }
+                            c => text.push(c),
+                        }
+                    }
+                    word.push(Piece::Text { text, quoted: true });
+                    self.thing()?;
                 }
                 '$' => self.dollar(&mut word, false)?,
                 '`' => self.old_run(&mut word, false)?,
@@ -805,13 +867,28 @@ impl Parser {
             let longest = !empty && matches!(sign, '%' | '#') && self.peek() == Some(sign);
             self.at += longest as usize;
             self.deeper()?;
-            let rest = self.until(|c| c == '}')?;
-            self.depth -= 1;
             how = match sign {
-                '-' | '=' | '?' | '+' => How::Else(sign, empty, rest),
-                '%' | '#' if !empty => How::Cut { end: sign == '%', longest, pattern: rest },
+                '-' | '=' | '?' | '+' => How::Else(sign, empty, self.until(|c| c == '}')?),
+                '%' | '#' if !empty => How::Cut { end: sign == '%', longest, pattern: self.until(|c| c == '}')? },
+                '/' if !empty => {
+                    let place = self.peek().filter(|c| "/#%".contains(*c)).unwrap_or(' ');
+                    self.at += (place != ' ') as usize;
+                    let pattern = self.until(|c| c == '/' || c == '}')?;
+                    let with = if self.eat("/") { self.until(|c| c == '}')? } else { Vec::new() };
+                    How::Swap { place, pattern, with }
+                }
+                '^' | ',' if !empty => {
+                    let all = self.eat(if sign == '^' { "^" } else { "," });
+                    How::Letters { large: sign == '^', all }
+                }
+                _ if empty => {
+                    self.at -= 1;
+                    let from = self.until(|c| c == ':' || c == '}')?;
+                    How::Part { from, len: if self.eat(":") { Some(self.until(|c| c == '}')?) } else { None } }
+                }
                 _ => return Err(self.says(&format!("${{{name}{sign}: isn't known"))),
             };
+            self.depth -= 1;
         }
         if !self.eat("}") {
             return Err(self.says("${: } is missing"));
