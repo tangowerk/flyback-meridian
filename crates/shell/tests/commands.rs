@@ -37,7 +37,7 @@ fn folders() {
     assert_eq!(d.run("ls *.x"), "*.x: nothing fits");
     assert_eq!(d.run("ls list.txt"), "list.txt (27)");
     assert!(d.run("ls -l").contains("list.txt  27  2026-12-27 22:00"));
-    assert_eq!(d.run("ls -x"), "ls: there is no -x. Use: ls [-l] [-a] [folder ...]");
+    assert_eq!(d.run("ls -x"), "ls: there is no -x. Use: ls [-l] [-a] [-t] [-S] [-r] [-d] [folder ...]");
     assert_eq!(d.run("mkdir \"Neue Töne\""), "");
     assert!(d.world.has("/games/Neue Töne"));
     assert_eq!(d.run("mkdir c64"), "/games/c64: exists already");
@@ -65,7 +65,7 @@ fn texts() {
     assert_eq!(d.run("wc notes.txt"), "5 lines  6 words  30 bytes");
     assert_eq!(d.run("echo hello  'a | b'"), "hello a | b");
     assert_eq!(d.run("cat ."), "~: is a folder");
-    assert_eq!(d.run("cat"), "cat: which file? Use: cat file ...");
+    assert_eq!(d.run("cat"), "cat: which file? Use: cat [-n] file ...");
     assert_eq!(d.run("wc notes.txt \"Ein Brief.txt\" | grep line"), "5 lines  7 words  46 bytes");
     assert_eq!(d.run("notes.txt"), "one\ntwo words\nthree\nfour\nfünf");
 }
@@ -468,7 +468,7 @@ fn through_all_folders() {
     d.world.freeze();
     d.settle();
     assert_eq!(d.run("find none"), "/games/none: not found");
-    assert!(d.run("find -size 3").starts_with("find: there is no -size. Use: find"));
+    assert!(d.run("find -perm 3").starts_with("find: there is no -perm. Use: find"));
     assert!(d.run("find -name").starts_with("find: -name what?"));
 
     let mut d = Desk::new(Fake::new(), "/games", 80);
@@ -601,7 +601,7 @@ fn the_rest() {
 fn a_stranger_is_helped() {
     let mut d = Desk::new(Fake::new(), "/games", 40);
     let all = d.run("help");
-    assert!(all.lines().count() < 30 && all.starts_with("files    ls cd pwd cat edit vi cp mv rm\n         mkdir mkdisk find"), "{all}");
+    assert!(all.lines().count() < 30 && all.starts_with("files    ls cd pwd cat edit vi cp mv rm\n         mkdir touch mkdisk find"), "{all}");
     for (line, said) in [
         ("dir", "dir: no such command. Here it is ls: what is in a folder"),
         ("reboot", "reboot: no such command. Ctrl+Alt+Del restarts the device"),
@@ -609,7 +609,7 @@ fn a_stranger_is_helped() {
         ("pwd --help", "pwd\nwhere you are"),
         ("ping --help | tail 1", "whether a computer answers"),
         ("echo --help", "--help"),
-        ("ls --all", "ls: there are only options with one letter. Use: ls [-l] [-a] [folder ...]"),
+        ("ls --all", "ls: there are only options with one letter. Use: ls [-l] [-a] [-t] [-S] [-r] [-d] [folder ...]"),
         ("help volume", "volume [0 to 100]\na setting. volume alone shows a slider; volume 100 and volume = 100 are the same"),
         ("help scripts", "help and one of these: script, values, if, for, while, case, fn"),
         ("run nothing at all", "run: no game, app, song or picture begins with nothing at all"),
@@ -620,7 +620,7 @@ fn a_stranger_is_helped() {
         assert_eq!(d.run(line), said, "{line}");
         d.run("cd /games");
     }
-    assert_eq!((d.run("ls -1h list.txt"), d.run("ls list.txt")), ("ls: there is no -1. Use: ls [-l] [-a] [folder ...]".into(), "list.txt (27)".into()));
+    assert_eq!((d.run("ls -xh list.txt"), d.run("ls list.txt")), ("ls: there is no -x. Use: ls [-l] [-a] [-t] [-S] [-r] [-d] [folder ...]".into(), "list.txt (27)".into()));
     assert!(d.run("help vi").starts_with("vi file\n") && d.run("help games").contains("\nstop "));
     d.run("run giana sis");
     assert!(d.world.guest.is_some());

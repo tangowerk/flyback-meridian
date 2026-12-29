@@ -6,6 +6,7 @@ extern crate alloc;
 
 mod actions;
 mod answers;
+mod awk;
 mod calc;
 mod call;
 mod commands;
@@ -14,13 +15,19 @@ mod dial;
 mod edit;
 mod expand;
 mod filters;
+mod format;
+mod grep;
 mod history;
 mod keys;
+mod more;
 mod net;
 mod page;
 mod parse;
 mod path;
 mod purse;
+mod regex;
+mod sed;
+mod texts;
 mod safe;
 mod script;
 mod share;
@@ -305,6 +312,11 @@ impl Shell {
     /// Letters in a line and lines of the terminal of somebody elsewhere who sees the same.
     pub fn set_terminal(&mut self, size: Option<(usize, usize)>) {
         self.port.borrow_mut().terminal = size;
+    }
+
+    /// Letters in a line of the device's own screen; the `columns` of `turn` are fewer if a terminal is smaller.
+    pub fn set_screen(&mut self, columns: usize) {
+        self.port.borrow_mut().screen = columns;
     }
 
     /// Runs a line for somebody elsewhere, after those that wait. `hear` tells what it says; one at a time. False: not now.
@@ -752,8 +764,12 @@ impl Shell {
                 out => self.answers.publish(id, out, world),
             }
         }
-        if let Some(page) = &mut self.port.borrow_mut().page
-            && let Some(sight) = page.look(self.columns, self.rows)
+        let mut port = self.port.borrow_mut();
+        // Whoever works in a terminal has all of it; the screen then shows the part with the cursor.
+        let theirs = port.terminal;
+        if let Some(page) = &mut port.page
+            && let (columns, rows) = theirs.filter(|_| page.is_whole()).unwrap_or((self.columns, self.rows))
+            && let Some(sight) = page.look(columns, rows)
         {
             self.answers.page(id, sight, &page.path, page.is_vi());
         }

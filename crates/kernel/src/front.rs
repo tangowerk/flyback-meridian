@@ -123,6 +123,7 @@ impl Front {
             self.remote.files(&mut osd.world(User::Files, shelf, audio));
             self.remote.log.drain(..).for_each(|l| println!("{l}"));
         }
+        self.shell.set_screen(columns);
         let (columns, rows) = self.remote.size().map_or((columns, rows), |s| (columns.min(s.0), rows.min(s.1)));
         self.shell.set_rows(rows);
         let mut world = osd.world(User::Shell, shelf, audio);

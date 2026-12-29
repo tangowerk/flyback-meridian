@@ -119,6 +119,13 @@ impl Screen {
             return self.laid_out();
         }
 
+        if let Some((place, page)) = t.whole_page() {
+            pen.sight = 0..height;
+            pen.whole_page(place, page);
+            (self.scrolling, self.last) = (false, None);
+            return self.laid_out();
+        }
+
         // From the end up to what is in sight: a long transcript costs no more than a short one.
         let typing = pen.typing(t, 0);
         let mut end = typing;

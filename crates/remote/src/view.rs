@@ -238,6 +238,13 @@ fn typing(t: &Transcript, columns: usize) -> Laid {
 
 /// What is in sight.
 fn lay_out(t: &Transcript, columns: usize, height: usize, grid: usize) -> (Vec<Row>, Option<(usize, usize)>) {
+    if let Some((_, page)) = t.whole_page() {
+        let mut l = Laid { rows: Vec::new(), focus: None, cursor: None };
+        l.page(page, columns);
+        // Made for another size until the shell has heard of this one: the part with the cursor.
+        let first = l.cursor.map_or(0, |c| (c.0 + 1).saturating_sub(height));
+        return (l.rows.into_iter().skip(first).take(height).collect(), l.cursor.map(|c| (c.0 - first, c.1)));
+    }
     let last = typing(t, columns);
     // From the end: only what may be in sight.
     let mut laid = vec![last];

@@ -87,7 +87,7 @@ impl Clicks {
     }
 
     /// For the next picture: the way, and the buttons as bits.
-    pub fn next(&mut self) -> (Way, u8) {
+    pub fn picture(&mut self) -> (Way, u8) {
         let (mut taken, mut changed) = (0, 0u8);
         let mut way = Way::NONE;
         for (before, button, _) in &mut self.waiting {
@@ -148,7 +148,7 @@ mod tests {
     }
 
     fn pictures(c: &mut Clicks) -> Vec<(i32, i32, u8)> {
-        let mut all: Vec<_> = (0..30).map(|_| c.next()).map(|(w, b)| (w.x, w.y, b)).collect();
+        let mut all: Vec<_> = (0..30).map(|_| c.picture()).map(|(w, b)| (w.x, w.y, b)).collect();
         while all.len() > 1 && all.last() == Some(&(0, 0, all[all.len() - 2].2)) {
             all.pop();
         }

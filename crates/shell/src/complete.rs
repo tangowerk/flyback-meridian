@@ -16,6 +16,7 @@ const WORDS: &[(&str, &[&str])] = &[
     ("allow", &["weather", "radio"]),
     ("zone", &["cet", "uk", "utc"]),
     ("disk", &["none"]),
+    ("columns", &["40", "80"]),
     ("telnet ping traceroute nslookup dig nc", &[]),
     ("date history seq sleep tr pwd clear open freeze reset option receive usb", &[]),
 ];

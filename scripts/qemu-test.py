@@ -3385,6 +3385,13 @@ def shell(again, qmp_path, wait, port):
     look("marked")
     press(ESCAPE)
     time.sleep(0.5)
+    # vi has the whole screen, and gives it back.
+    line("printf 'one\\ntwo\\n' > /home/vi.txt")
+    line("vi /home/vi.txt", 1)
+    look("vi")
+    press(*typed("ihallo "), ESCAPE, *typed(":wq"), ENTER)
+    time.sleep(1.5)
+    look("after-vi")
     line("volume 40")
     line("fn twice(n) { echo $((n * 2)); }")
     line("for n in 3 4; do twice $n; done > /home/zahlen.txt")
@@ -3460,7 +3467,7 @@ def test_shell():
     assert row.startswith(before) and row.endswith(after) and 3 <= len(row) - len(before + after) <= 10, marked
     text = subprocess.run(["mtype", "-i", f"{SHELL_CARD}@@1048576", "::home/neu.sh"], check=True, stdout=subprocess.PIPE, text=True).stdout
     assert text == "if test 1\n  echo Hallo\n  fi", text
-    for name, said in (("zahlen.txt", "6\n8\n"), ("ende.txt", "3000 6 8\n"), ("danach.txt", "zurueck\n"), ("klick.txt", "123\n"), ("zone.txt", "Central Europe")):
+    for name, said in (("vi.txt", "hallo one\ntwo\n"), ("zahlen.txt", "6\n8\n"), ("ende.txt", "3000 6 8\n"), ("danach.txt", "zurueck\n"), ("klick.txt", "123\n"), ("zone.txt", "Central Europe")):
         text = subprocess.run(["mtype", "-i", f"{SHELL_CARD}@@1048576", f"::home/{name}"], check=True, stdout=subprocess.PIPE, text=True).stdout
         # The time stands behind the zone, if the network tells it.
         assert text == said or name == "zone.txt" and text.startswith(said), (name, text)

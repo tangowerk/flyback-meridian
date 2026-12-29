@@ -202,7 +202,8 @@ impl Lines {
     }
 }
 
-fn is_binary(bytes: &[u8]) -> bool {
+/// Whether these are the first bytes of something that isn't a text.
+pub fn is_binary(bytes: &[u8]) -> bool {
     let start = &bytes[..bytes.len().min(512)];
     let odd = start.iter().filter(|b| **b < 32 && !matches!(b, b'\t' | b'\n' | b'\r' | 0x0C | 0x1B)).count();
     start.contains(&0) || odd * 8 > start.len()
@@ -343,49 +344,6 @@ impl Stream for Hex {
     }
 }
 
-pub struct Grep {
-    input: Lines,
-    needle: Vec<char>,
-    without: bool,
-    /// Hears if there was nothing.
-    none: Option<Ctx>,
-}
-
-impl Grep {
-    pub fn on(input: Input, pattern: &str, without: bool, none: Option<Ctx>) -> Input {
-        Box::new(Self { input: Lines::on(input), needle: pattern.chars().map(path::low).collect(), without, none })
-    }
-}
-
-impl Stream for Grep {
-    fn next(&mut self) -> Step<'_> {
-        Box::pin(async {
-            while let Some(some) = things(&mut self.input).await? {
-                let hits = some.into_iter().filter_map(|t| {
-                    let line = match &t {
-                        Thing::Row(line, _) => line.clone(),
-                        t => text::line(Ink::Normal, t.text()),
-                    };
-                    match (text::mark(&line, &self.needle), t, self.without) {
-                        (Some(marked), Thing::Row(_, at), false) => Some(Thing::Row(marked, at)),
-                        (Some(_), t, false) | (None, t, true) => Some(t),
-                        _ => None,
-                    }
-                });
-                let hits: Vec<Thing> = hits.collect();
-                if !hits.is_empty() {
-                    self.none = None;
-                    return Ok(Some(Batch::Things(hits)));
-                }
-            }
-            if let Some(ctx) = self.none.take() {
-                ctx.code(1);
-            }
-            Ok(None)
-        })
-    }
-}
-
 /// From a line (the first one is 1) or an address on.
 pub struct From {
     input: Lines,
@@ -445,6 +403,63 @@ impl Stream for Head {
     }
 }
 
+/// One after the other.
+pub struct Chain(VecDeque<Input>);
+
+impl Chain {
+    pub fn on(all: Vec<Input>) -> Input {
+        Box::new(Self(all.into()))
+    }
+}
+
+impl Stream for Chain {
+    fn next(&mut self) -> Step<'_> {
+        Box::pin(async {
+            while let Some(first) = self.0.front_mut() {
+                let batch = first.next().await?;
+                if batch.is_some() {
+                    return Ok(batch);
+                }
+                self.0.pop_front();
+            }
+            Ok(None)
+        })
+    }
+}
+
+/// Only some of the bytes.
+pub struct Bytes {
+    input: Input,
+    skip: u64,
+    left: u64,
+}
+
+impl Bytes {
+    pub fn on(input: Input, skip: u64, left: u64) -> Input {
+        Box::new(Self { input, skip, left })
+    }
+}
+
+impl Stream for Bytes {
+    fn next(&mut self) -> Step<'_> {
+        Box::pin(async {
+            while self.left > 0 {
+                let Some(batch) = self.input.next().await? else { break };
+                let mut bytes = batch.bytes();
+                let skipped = self.skip.min(bytes.len() as u64);
+                bytes.drain(..skipped as usize);
+                self.skip -= skipped;
+                bytes.truncate(usize::try_from(self.left).unwrap_or(usize::MAX));
+                self.left -= bytes.len() as u64;
+                if !bytes.is_empty() {
+                    return Ok(Some(Batch::Bytes(bytes)));
+                }
+            }
+            Ok(None)
+        })
+    }
+}
+
 pub struct Tail {
     input: Lines,
     n: usize,
@@ -495,31 +510,58 @@ pub struct Sort {
     input: Lines,
     by: By,
     reverse: bool,
+    /// Of several with the same key only the first.
+    only: bool,
+    /// What stands between the fields, and from which to which the key is.
+    fields: Option<Fields>,
     sorted: Option<VecDeque<Keyed>>,
+}
+
+/// `-t`, `-k 2,3`
+#[derive(Clone, Copy)]
+pub struct Fields {
+    pub by: Option<char>,
+    pub from: usize,
+    pub to: usize,
+}
+
+impl Fields {
+    fn of(&self, line: &str) -> String {
+        let Some(by) = self.by else { return line.split_whitespace().skip(self.from - 1).take(self.to - self.from + 1).collect::<Vec<_>>().join(" ") };
+        line.split(by).skip(self.from - 1).take(self.to - self.from + 1).collect::<Vec<_>>().join(by.encode_utf8(&mut [0; 4]))
+    }
 }
 
 type Keyed = ((u64, String), Thing);
 
 impl Sort {
-    pub fn on(input: Input, by: By, reverse: bool) -> Input {
-        Box::new(Self { input: Lines::on(input), by, reverse, sorted: None })
+    pub fn on(input: Input, by: By, reverse: bool, only: bool, fields: Option<Fields>) -> Input {
+        Box::new(Self { input: Lines::on(input), by, reverse, only, fields, sorted: None })
     }
 
     fn key(&self, thing: &Thing) -> (u64, String) {
         let number = match (thing, self.by) {
-            // Half of all numbers are less than 0.
             (t, By::Number) => {
                 let text = t.text();
-                let digits = text.trim_start();
-                let end = digits.char_indices().find(|(i, c)| !(c.is_ascii_digit() || *i == 0 && *c == '-')).map_or(digits.len(), |(i, _)| i);
-                (digits[..end].parse::<i64>().unwrap_or(0) as u64) ^ 1 << 63
+                let n = crate::format::number(&self.fields.map_or(text.clone(), |f| f.of(&text))).0;
+                // In the order of the numbers: those less than 0 are the other way round.
+                let bits = (n + 0.0).to_bits();
+                if n < 0.0 { !bits } else { bits | 1 << 63 }
             }
             (Thing::Entry(f), By::Size) => f.entry.size,
             // The newest first.
             (Thing::Entry(f), By::Time) => u64::MAX - f.entry.time,
             _ => 0,
         };
-        (number, thing.text().chars().map(path::low).collect())
+        let text = thing.text();
+        let low = |text: &str| text.chars().map(path::low).collect::<String>();
+        (number, match self.fields {
+            None if self.only && self.by == By::Number => String::new(),
+            None => low(&text),
+            Some(f) if self.by != By::Number => low(&f.of(&text)) + if self.only { "" } else { "\0" } + &if self.only { String::new() } else { low(&text) },
+            Some(_) if self.only => String::new(),
+            Some(_) => low(&text),
+        })
     }
 
     /// In small steps: runs that are sorted, then two of them into one until there is only one.
@@ -564,7 +606,18 @@ impl Sort {
             runs = next;
             pause().await;
         }
-        Ok(runs.pop_front().unwrap_or_default())
+        let mut all = runs.pop_front().unwrap_or_default();
+        if self.only {
+            let mut last: Option<(u64, String)> = None;
+            all.retain(|(key, _)| {
+                let new = last.as_ref() != Some(key);
+                if new {
+                    last = Some(key.clone());
+                }
+                new
+            });
+        }
+        Ok(all)
     }
 }
 

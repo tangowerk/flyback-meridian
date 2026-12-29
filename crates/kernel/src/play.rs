@@ -3004,7 +3004,7 @@ impl Hands {
     /// For the next picture.
     fn input(&mut self) -> Input {
         // Slow near the middle, to hit something, and fast at the end.
-        let (way, clicked) = self.clicks.next();
+        let (way, clicked) = self.clicks.picture();
         self.mouse = (self.mouse.0.saturating_add(way.x.saturating_mul(256)), self.mouse.1.saturating_add(way.y.saturating_mul(256)));
         let speed = |v: i16| (v as i64 * v.unsigned_abs() as i64 * STICK >> 30) as i32;
         for stick in self.tilt {

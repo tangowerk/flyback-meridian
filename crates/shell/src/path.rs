@@ -92,27 +92,10 @@ pub fn is_pattern(name: &str) -> bool {
     name.contains(['*', '?'])
 }
 
-/// `*`: anything, `?`: one letter.
+/// `*`: anything, `?`: one letter, `[a-c]`: one of these.
 pub fn fits(pattern: &str, name: &str) -> bool {
-    let (p, n): (Vec<char>, Vec<char>) = (pattern.chars().map(low).collect(), name.chars().map(low).collect());
-    let (mut i, mut k, mut star) = (0, 0, None);
-    while k < n.len() {
-        match p.get(i) {
-            Some('*') => {
-                star = Some((i, k));
-                i += 1;
-            }
-            Some(&c) if c == '?' || c == n[k] => (i, k) = (i + 1, k + 1),
-            _ => match star {
-                Some((s, from)) => {
-                    star = Some((s, from + 1));
-                    (i, k) = (s + 1, from + 1);
-                }
-                None => return false,
-            },
-        }
-    }
-    p[i..].iter().all(|c| *c == '*')
+    let pattern: Vec<_> = pattern.chars().map(|c| (c, false)).collect();
+    crate::expand::matches(&pattern, &name.chars().collect::<Vec<_>>(), true)
 }
 
 #[cfg(test)]
@@ -133,7 +116,7 @@ mod tests {
 
     #[test]
     fn patterns() {
-        assert!(fits("*.D64", "a.b.d64") && fits("?a*", "xa") && fits("*", "") && fits("Ü*", "über"));
+        assert!(fits("*.D64", "a.b.d64") && fits("?a*", "xa") && fits("*", "") && fits("Ü*", "über") && fits("x[1-3]", "X2"));
         assert!(!fits("*.d64", "a.d64x") && !fits("a?", "a"));
     }
 }
