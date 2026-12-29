@@ -299,7 +299,7 @@ impl Player {
 
     /// The song that plays had to make room for another one, which isn't there yet.
     fn is_gone(&self) -> bool {
-        self.record.source.song.size() == 0
+        self.record.source.sid.is_none() && self.record.source.song.size() == 0
     }
 
     fn is_broken(&self, i: usize) -> bool {
