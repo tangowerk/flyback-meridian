@@ -3,7 +3,7 @@
 
 use luneo_beam_files::{Answer as Ask, Error as Trouble, Files, Found};
 use luneo_beam_home::Kind;
-use luneo_beam_storage::{Answer, Broken, Data, Disk, End, Error, Job, Line, Look, Outcome, Part, STATUS, Service, Stage, Transfer, Volume, Way, What, Why, sim::{Device, Medium, Unit}};
+use luneo_beam_storage::{Answer, Broken, Data, Disk, End, Error, Job, Line, Look, Outcome, Part, STATUS, Service, Stage, Transfer, Volume, Way, pages, What, Why, sim::{Device, Medium, Unit}};
 use std::collections::VecDeque;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -186,9 +186,11 @@ impl Rig {
         let data = match (len, command[12]) {
             (0, _) => Data::None,
             (_, 0) => Data::Out(self.queue[1].data.clone(), len),
-            _ => Data::In(self.queue[1].data.clone(), len),
+            _ => Data::In(pages(len), len),
         };
-        assert!(len == 0 || self.queue[1].len == len && self.queue[1].way == if command[12] == 0 { Way::Out } else { Way::In });
+        // Nothing is asked for before the device has the command.
+        assert!(self.queue.iter().all(|t| t.way == Way::Out) && self.queue.len() == 1 + matches!(data, Data::Out(..)) as usize);
+        assert!(self.queue.get(1).is_none_or(|t| t.len == len));
         let Answer::Outcome(Outcome { data, got, status }) = self.device.run(Job::Exchange { command, data, us: 0 }) else { panic!() };
         match status {
             Err(Broken { stage: Stage::Command, why: Why::Stall }) => return self.back(Way::Out, End::Stall(0)),
@@ -198,6 +200,9 @@ impl Rig {
                 return;
             }
             _ => self.back(Way::Out, End::Moved(31)),
+        }
+        while let Some(transfer) = self.line.next(self.now) {
+            self.queue.push_back(transfer);
         }
         if matches!(status, Err(Broken { why: Why::Timeout, .. })) {
             return;
