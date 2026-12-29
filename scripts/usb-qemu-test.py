@@ -120,6 +120,17 @@ class Rig:
     def pull(self, name):
         self.qmp("device_del", id=name)
 
+    def forget(self, node):
+        """Close an image. QEMU lets go of it a moment after the device has gone."""
+        end = time.monotonic() + 10
+        while True:
+            try:
+                return self.qmp("blockdev-del", **{"node-name": node})
+            except AssertionError as e:
+                if "is in use" not in str(e) or time.monotonic() > end:
+                    raise
+            time.sleep(0.1)
+
     def end(self):
         assert self.qemu.poll() is None, "it ended by itself:\n" + "\n".join(self.log[-40:])
         self.qemu.kill()
@@ -311,7 +322,7 @@ def exfat(kernel, folder):
         code, out = run(ROOT / "target/release/examples/image", image, "sums")
         found = {line.rsplit(" ", 3)[0]: line.rsplit(" ", 1)[1] for line in out.decode().splitlines()}
         assert code == 0 and all(found[name] == value for name, value in sums.items()), out.decode()
-        rig.qmp("blockdev-del", **{"node-name": node})
+        rig.forget(node)
     rig.end()
     return f"read {said.split(', ')[-1]}"
 
@@ -368,7 +379,7 @@ def formatted(kernel, folder):
             code, out = run("fsck.exfat", "-n", part)
             assert code == 0 and b": clean." in out and b"files 1" in out, out.decode()
         os.remove(part)
-        rig.qmp("blockdev-del", **{"node-name": node})
+        rig.forget(node)
         os.remove(image)
     rig.end()
     return ", ".join(said)
@@ -393,7 +404,7 @@ def pulled(kernel, folder):
         rig.expect("usb: slot .* gone", since=since)
         for _ in range(50):
             try:
-                rig.qmp("blockdev-del", **{"node-name": node})
+                rig.forget(node)
                 break
             except AssertionError:
                 time.sleep(0.1)
