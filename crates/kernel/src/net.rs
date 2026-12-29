@@ -179,6 +179,11 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         beam.lines.login = front.remote.login();
         beam.lines.poll(&mut interface, &mut sockets, &mut beam.door);
         audio.poll();
+        #[cfg(feature = "test-keys")]
+        if let Some(mode) = crate::world::MODE.0.take().filter(|m| m.is_scart() || !display.has_hardware()) {
+            picture.hold(mode, &mut display);
+        }
+        display.poll();
         let vsync = display.vsync();
         if let Some(vsync) = vsync {
             let page = picture.page(vsync.page);
@@ -250,7 +255,8 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         picture.menu_open = osd.is_open();
         part(3, before);
         ota.poll(sockets.get_mut::<tcp::Socket>(tcp), PORT, &mut audio, || {
-            let done = osd.leave(&mut shelf);
+            // The next kernel begins with whole ones.
+            let done = !display.is_changing() && osd.leave(&mut shelf);
             if done {
                 shelf.sync();
             }

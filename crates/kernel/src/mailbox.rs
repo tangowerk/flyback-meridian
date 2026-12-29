@@ -1,7 +1,9 @@
 //! Property calls to the VideoCore firmware.
 
+use crate::global::Global;
 use crate::{PERIPHERALS, mmu, time};
 use core::ptr::{read_volatile, write_volatile};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 
 pub const BOARD_REVISION: u32 = 0x0001_0002;
 pub const MAC_ADDRESS: u32 = 0x0001_0003;
@@ -44,13 +46,19 @@ pub enum Error {
 #[repr(C, align(64))]
 pub struct Message(pub [u32; 48]);
 
-/// Calls one tag; the answer replaces the arguments.
-pub fn property<const N: usize>(tag: u32, args: [u32; N]) -> Result<[u32; N], Error> {
+/// A message with one tag.
+pub fn message<const N: usize>(tag: u32, args: [u32; N]) -> Message {
     let mut m = Message([0; 48]);
     m.0[0] = (6 + N as u32) * 4;
     m.0[2] = tag;
     m.0[3] = N as u32 * 4;
     m.0[5..5 + N].copy_from_slice(&args);
+    m
+}
+
+/// Calls one tag; the answer replaces the arguments.
+pub fn property<const N: usize>(tag: u32, args: [u32; N]) -> Result<[u32; N], Error> {
+    let mut m = message(tag, args);
     call(&mut m)?;
     if m.0[4] & DONE == 0 {
         return Err(Error::NoAnswer);
@@ -77,13 +85,80 @@ pub fn call(m: &mut Message) -> Result<(), Error> {
             while read_volatile(STATUS) & EMPTY != 0 {
                 timeout(deadline)?;
             }
-            if read_volatile(READ) == request {
+            let value = read_volatile(READ);
+            if value == request {
                 break;
             }
+            note(value);
         }
         mmu::clean_invalidate(address, len);
         if read_volatile(&m.0[1]) == DONE { Ok(()) } else { Err(Error::Refused) }
     }
+}
+
+/// The message whose answer nobody waits for, see `send`: the firmware's while it is on its way.
+static SENT: Global<Message> = Global::new(Message([0; 48]));
+/// What it was sent as, 0: there is none.
+static REQUEST: AtomicU32 = AtomicU32::new(0);
+static ARRIVED: AtomicBool = AtomicBool::new(false);
+static SINCE: AtomicU64 = AtomicU64::new(0);
+/// The firmware takes its time for a mode; QEMU doesn't, and is made to, so that everybody meets a change under way there, too.
+const SLOW_US: u64 = if cfg!(feature = "qemu-card") { 60_000 } else { 0 };
+
+/// Something from the mailbox that isn't for the one who reads it.
+fn note(value: u32) {
+    if value == REQUEST.load(Relaxed) {
+        ARRIVED.store(true, Relaxed);
+    }
+}
+
+/// Sends a whole message, whose answer `answer` has in a later turn: for what takes the firmware long. One at a time.
+pub fn send(m: Message) {
+    assert!(!is_busy());
+    // SAFETY: nobody else has a reference, and the firmware is done with the one before.
+    let sent = unsafe { SENT.get() };
+    *sent = m;
+    let address = &raw const *sent as usize;
+    let request = address as u32 | BUS | PROPERTY_CHANNEL;
+    mmu::clean_invalidate(address, size_of::<Message>());
+    ARRIVED.store(false, Relaxed);
+    REQUEST.store(request, Relaxed);
+    SINCE.store(time::micros(), Relaxed);
+    // SAFETY: mailbox registers; the message is static, and nobody touches it until the answer. The mailbox is never full for long.
+    unsafe {
+        while read_volatile(STATUS) & FULL != 0 {}
+        write_volatile(WRITE, request);
+    }
+}
+
+/// Whether the firmware is at a message from `send`: others have to wait behind it.
+pub fn is_busy() -> bool {
+    REQUEST.load(Relaxed) != 0
+}
+
+/// The answer to `send`, once.
+pub fn answer() -> Option<Result<&'static [u32; 48], Error>> {
+    if !is_busy() {
+        return None;
+    }
+    // SAFETY: mailbox registers.
+    while !ARRIVED.load(Relaxed) && unsafe { read_volatile(STATUS) } & EMPTY == 0 {
+        // SAFETY: as above.
+        note(unsafe { read_volatile(READ) });
+    }
+    let since = SINCE.load(Relaxed);
+    if !ARRIVED.load(Relaxed) {
+        // It may still write to the message: nothing is ever sent again.
+        return (time::micros() > since + 1_000_000).then_some(Err(Error::Timeout));
+    }
+    if time::micros() < since + SLOW_US {
+        return None;
+    }
+    // SAFETY: the firmware is done with it, and the next `send` comes after whoever reads this.
+    let sent = unsafe { SENT.get() };
+    mmu::clean_invalidate(&raw const *sent as usize, size_of::<Message>());
+    REQUEST.store(0, Relaxed);
+    Some(if sent.0[1] == DONE { Ok(&sent.0) } else { Err(Error::Refused) })
 }
 
 fn timeout(deadline: u64) -> Result<(), Error> {

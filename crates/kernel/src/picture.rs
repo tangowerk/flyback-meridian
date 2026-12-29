@@ -3,7 +3,7 @@
 use crate::audio::Audio;
 use crate::display::Display;
 use crate::fb::PAGES;
-use crate::{global::Global, println, time};
+use crate::{global::Global, time};
 use luneo_beam_menu::Settings;
 use luneo_beam_proto::{Assembler, BlockInfo, Encoding, Error, MAX_BLOCK, Mode, Packet, PixelFormat, dither, lz4};
 
@@ -114,51 +114,44 @@ impl Picture {
         if page.ready_us == 0 && self.held.is_none() { height as u16 } else { page.missing }
     }
 
-    /// Shows a mode, whatever the sender wants, until `release`. False: the mode is still the old one.
-    pub fn hold(&mut self, mode: Mode, display: &mut Display, audio: &mut Audio) -> bool {
-        self.set_mode(mode, display, audio);
-        let done = display.mode() == mode;
-        if done {
-            self.held = (self.asked != Some(mode)).then_some(mode);
-        }
-        done
+    /// Shows a mode, whatever the sender wants, until `release`.
+    pub fn hold(&mut self, mode: Mode, display: &mut Display) {
+        self.set_mode(mode, display);
+        self.held = (self.asked != Some(mode)).then_some(mode);
+    }
+
+    /// The firmware didn't do the last mode: the one before is back, whoever has set it.
+    pub fn fell_back(&mut self, display: &Display) {
+        self.held = (self.asked != Some(display.mode())).then_some(display.mode());
     }
 
     /// The sender's mode again.
-    pub fn release(&mut self, display: &mut Display, audio: &mut Audio) {
+    pub fn release(&mut self, display: &mut Display) {
         if let (Some(_), Some(mode)) = (self.held.take(), self.asked) {
-            self.set_mode(mode, display, audio);
+            self.set_mode(mode, display);
         }
     }
 
-    /// Moves or stretches the picture. True if the signal started anew, with nothing on the screen.
-    pub fn place(&mut self, places: Settings, display: &mut Display, audio: &mut Audio) -> bool {
+    /// Moves or stretches the picture. True if the signal starts anew, with nothing on the screen.
+    pub fn place(&mut self, places: Settings, display: &mut Display) -> bool {
         if display.set_places(places) {
             return false;
         }
-        self.start_mode(display.mode(), display, audio);
+        self.start_mode(display.mode(), display);
         true
     }
 
-    fn set_mode(&mut self, mode: Mode, display: &mut Display, audio: &mut Audio) {
-        if mode == display.mode() {
+    fn set_mode(&mut self, mode: Mode, display: &mut Display) {
+        if mode == display.mode() || display.move_picture(mode) {
             return;
         }
-        if display.move_picture(mode) {
-            return;
-        }
-        self.start_mode(mode, display, audio);
+        self.start_mode(mode, display);
     }
 
-    fn start_mode(&mut self, mode: Mode, display: &mut Display, audio: &mut Audio) {
-        audio.silence();
-        let start = time::micros();
-        let done = display.set_mode(mode);
-        println!("mode {mode}{} after {} ms", if done { "" } else { " failed" }, (time::micros() - start) / 1000);
-        if done {
-            self.current = None;
-            self.pages = [EMPTY; PAGES];
-        }
+    fn start_mode(&mut self, mode: Mode, display: &mut Display) {
+        display.set_mode(mode);
+        self.current = None;
+        self.pages = [EMPTY; PAGES];
     }
 
     /// Returns the sender's session if the packet was used. With `only`, other sessions are ignored.
@@ -169,7 +162,7 @@ impl Picture {
                 self.asked = Some(m.mode);
                 if !self.playing && (self.held.is_none() || !self.menu_open) {
                     self.held = None;
-                    self.set_mode(m.mode, display, audio);
+                    self.set_mode(m.mode, display);
                 }
                 return Some(m.session);
             }

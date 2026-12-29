@@ -244,6 +244,8 @@ pub struct Osd {
     private: [Private; 2],
     /// The mode before the one on trial.
     before: Option<Mode>,
+    /// The picture was moved or stretched, and the signal starts anew for it.
+    places: bool,
     /// When somebody last sent sound.
     heard: u64,
     #[cfg(feature = "test-keys")]
@@ -282,6 +284,7 @@ impl Osd {
             menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: false, leaving: None, later: None, browse: Browse::default(), wish: None, for_shell: Vec::new(), dial: false, replaced: false, beam: Beam::default(),
             #[cfg(feature = "test-keys")]
             test: Default::default(),
+            places: false,
             #[cfg(feature = "test-keys")]
             watch: scart::Watch::new(),
         }
@@ -466,7 +469,7 @@ impl Osd {
         self.act(action, display, picture, audio, shelf);
         facts.mode = display.mode();
         if was_open && !self.menu.is_open() && sender && !picture.playing {
-            picture.release(display, audio);
+            picture.release(display);
             facts.mode = display.mode();
         }
         // The game still stands: once it goes on, writing takes longer than its sound can wait.
@@ -503,26 +506,20 @@ impl Osd {
         let Some(action) = action else { return };
         match action {
             Action::Try(mode) => {
-                let before = display.mode();
-                if picture.hold(mode, display, audio) {
-                    self.before = Some(before);
-                } else {
-                    self.menu.failed(time::micros());
-                }
+                self.before = Some(display.mode());
+                picture.hold(mode, display);
                 self.gone();
             }
             Action::Revert => {
                 if let Some(mode) = self.before.take() {
-                    picture.hold(mode, display, audio);
+                    picture.hold(mode, display);
                     self.gone();
                 }
             }
             Action::Place => {
-                if picture.place(self.menu.settings, display, audio) {
+                if picture.place(self.menu.settings, display) {
                     self.gone();
-                    if display.refused() {
-                        self.menu.failed(time::micros());
-                    }
+                    self.places = true;
                 }
             }
             Action::Volume => audio.set_volume(if self.menu.muted { 0 } else { self.menu.settings.volume }),
@@ -620,6 +617,19 @@ impl Osd {
 
     fn play(&mut self, keys: &Keys, sender: bool, display: &mut Display, picture: &mut Picture, audio: &mut Audio, shelf: &mut Shelf) {
         let (paused, look) = (self.menu.is_open(), self.menu.settings.look());
+        // What has become of a change that was begun some turns ago.
+        if display.take_failed() {
+            self.before = None;
+            picture.fell_back(display);
+            self.menu.failed(time::micros());
+            self.gone();
+        }
+        if !display.is_changing() {
+            let refused = display.take_refused();
+            if core::mem::take(&mut self.places) && refused {
+                self.menu.failed(time::micros());
+            }
+        }
         let mode = display.mode();
         self.play.drive_sound = self.menu.settings.drive_sound;
         let event = self.play.poll(paused, self.tv, look, keys, &mut self.gpu, shelf, display, picture, audio);
@@ -632,7 +642,7 @@ impl Osd {
             Some(Event::Started(true)) => self.menu.tell(format_args!("Goes on where you stopped"), time::micros()),
             Some(Event::Started(false)) => self.menu.hush(),
             Some(Event::NotLoaded(n)) => self.not_loaded(n),
-            Some(Event::Ended) if sender => picture.release(display, audio),
+            Some(Event::Ended) if sender => picture.release(display),
             _ => {}
         }
         if let Some(told) = self.play.take_told() {

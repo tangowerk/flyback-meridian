@@ -1830,10 +1830,8 @@ impl Play {
         self.before.get_or_insert(display.mode());
         picture.playing = true;
         audio.music(false);
-        if let Some(mode) = self.mode.filter(|m| *m != display.mode())
-            && !picture.hold(mode, display, audio)
-        {
-            println!("no {mode} for the game");
+        if let Some(mode) = self.mode.filter(|m| *m != display.mode()) {
+            picture.hold(mode, display);
         }
         keys.forget_typed();
         self.hands = Hands { swapped: self.hands.swapped, ..Hands::default() };
@@ -1891,7 +1889,7 @@ impl Play {
                                 self.wanted = None;
                                 self.unpark(at, shelf, keys, display, picture, audio)
                             }
-                            Found::Not(why) => self.fail(why, display, picture, audio),
+                            Found::Not(why) => self.fail(why, display, picture),
                         };
                     }
                 }
@@ -1903,7 +1901,7 @@ impl Play {
                     let state = match self.look_back(shelf) {
                         Poll::Pending => return None,
                         Poll::Ready(Ok(state)) => state,
-                        Poll::Ready(Err(why)) => return self.fail(why, display, picture, audio),
+                        Poll::Ready(Err(why)) => return self.fail(why, display, picture),
                     };
                     if !cores::is_free() {
                         return None;
@@ -1931,13 +1929,13 @@ impl Play {
                     }), cores::PATIENCE_US);
                     None
                 }
-                Err(why) => self.fail(why, display, picture, audio),
+                Err(why) => self.fail(why, display, picture),
             },
             Stage::Building => {
                 let bench = self.bench.as_mut()?;
                 if let Some(e) = bench.error.take() {
                     self.bench = None;
-                    return self.fail(e.to_string(), display, picture, audio);
+                    return self.fail(e.to_string(), display, picture);
                 }
                 let (resumed, changed) = (bench.resumed, bench.changed);
                 let video = bench.video?;
@@ -1990,15 +1988,13 @@ impl Play {
                         println!("{} wants {mode}", self.title);
                         self.screens = self.screens.max(now) + SCREEN_US;
                         self.drawing = Drawing::None;
-                        if !picture.hold(mode, display, audio) {
-                            println!("no {mode} for the game");
-                        }
+                        picture.hold(mode, display);
                         (self.pace.vsyncs, self.pace.due, self.pace.display, self.fresh) = (display.count(), true, 0, true);
                     }
                 }
                 if self.frozen && event.is_none() && self.before.is_some() && !matches!(self.drawing, Drawing::Chip(..)) {
                     self.drawing = Drawing::None;
-                    return self.leave(display, picture, audio);
+                    return self.leave(display, picture);
                 }
                 if !self.frozen && self.before.is_none() {
                     self.take_tv(keys, display, picture, audio);
@@ -2086,7 +2082,7 @@ impl Play {
                 }
                 (self.drawing, self.stage, self.ending, self.left) = (Drawing::None, Stage::Idle, None, None);
                 // The next one takes over the TV set.
-                if self.wanted.is_some() { None } else { self.leave(display, picture, audio) }
+                if self.wanted.is_some() { None } else { self.leave(display, picture) }
             }
         }
     }
@@ -2289,19 +2285,19 @@ impl Play {
         true
     }
 
-    fn fail(&mut self, why: String, display: &mut Display, picture: &mut Picture, audio: &mut Audio) -> Option<Event> {
+    fn fail(&mut self, why: String, display: &mut Display, picture: &mut Picture) -> Option<Event> {
         println!("game not started: {why}");
         (self.result, self.from) = (Some(Err(why.clone())), None);
         self.stage = Stage::Idle;
-        self.leave(display, picture, audio);
+        self.leave(display, picture);
         Some(Event::Failed(why))
     }
 
     /// Gives the TV set back.
-    fn leave(&mut self, display: &mut Display, picture: &mut Picture, audio: &mut Audio) -> Option<Event> {
+    fn leave(&mut self, display: &mut Display, picture: &mut Picture) -> Option<Event> {
         let before = self.before.take()?;
         picture.playing = false;
-        picture.hold(before, display, audio);
+        picture.hold(before, display);
         Some(Event::Ended)
     }
 
