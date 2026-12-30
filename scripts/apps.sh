@@ -9,11 +9,13 @@ align=,-strict-align
 rustc --target $target -C target-feature=-strict-align --print cfg >/dev/null 2>&1 || align=
 export CARGO_TARGET_AARCH64_UNKNOWN_NONE_RUSTFLAGS="-C target-cpu=cortex-a72 -C target-feature=-aes,-sha2$align --remap-path-prefix=$HOME=/home/user"
 mkdir -p target/apps
+# Of two files of an app Beam takes the one with the higher number: the time, as beam-update has it for a kernel.
+build=$(date +%s)
 app() {
     name=$1 version=$2
     shift 2
     cargo build --quiet --release --locked --manifest-path crates/apps/Cargo.toml --target-dir target --target $target --bin "$name" "$@"
-    cargo run --quiet --release -p luneo-beam-emu-check --example app -- "$name" "$version" "target/$target/release/$name" "target/apps/$name.app"
+    cargo run --quiet --release -p luneo-beam-emu-check --example app -- "$name" "$version" "$build" "target/$target/release/$name" "target/apps/$name.app"
 }
 if [ "${1-}" = probe ]; then
     app probe 1 --features probe
