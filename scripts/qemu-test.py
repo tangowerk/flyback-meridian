@@ -1479,7 +1479,8 @@ def test_saved_cut():
         names = {n.lower().rsplit("/", 1)[-1].partition(".")[2]: n for n in listed}
         if "s1" not in names:
             return b"", "s1.new" in names
-        return subprocess.run(["mtype", "-i", f"{card}@@1M", names["s1"]], stdout=subprocess.PIPE, check=True).stdout, "s1.new" in names
+        # One that can't be read to its end isn't whole: whoever asks finds that out.
+        return subprocess.run(["mtype", "-i", f"{card}@@1M", names["s1"]], stdout=subprocess.PIPE).stdout, "s1.new" in names
 
     def saved(name, again, drive):
         log = run(name, "keys", "ready", functools.partial(saves, again, None, 0), ("-drive", drive))
@@ -3435,10 +3436,15 @@ def harddisk(folder, step, qmp_path, wait, port):
             assert time.monotonic() < end, "no empty disks"
         quiet(answered)
         # A disk is read while others write, which throws away what is known of its place: far into it all of the way is gone again.
-        begun = wait.log().count("game in ")
+        begun, played = wait.log().count("game in "), wait.log().count("play /games/amiga/Heard.scp")
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.sendto(b"LB-ASK start|/games/amiga/Heard.scp", ("127.0.0.1", port))
-        time.sleep(0.05)
+            # The next question takes the place of this one, which has to have begun by then. A busy computer may need more than a moment, or lose it.
+            for _ in range(5):
+                s.sendto(b"LB-ASK start|/games/amiga/Heard.scp", ("127.0.0.1", port))
+                if wait("play /games/amiga/Heard.scp", played + 1, timeout=5):
+                    break
+            else:
+                raise AssertionError("the disk isn't started")
         # 4 s on a quick computer. The folder grows with every file, so a slow one needs longer and longer for each.
         end, n = time.monotonic() + 180, 0
         while not wait("game in ", begun + 1, timeout=0.01):
