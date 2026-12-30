@@ -2161,6 +2161,7 @@ def sticks(all, big, qmp_path, wait, port):
 
 
 STICKS_CARD = ROOT / "target/test-sticks-card.img"
+POST_CARD = ROOT / "target/test-post-card.img"
 
 
 def told(log, name):
@@ -2186,7 +2187,7 @@ def start_told(qmp_path, wait, port):
 
 
 def test_post():
-    fill_states(STICKS_CARD)
+    fill_states(POST_CARD)
     with tempfile.TemporaryDirectory() as tmp:
         all = Sticks(pathlib.Path(tmp))
         all.make(0, "HOLIDAY")
@@ -2194,7 +2195,7 @@ def test_post():
         all.make(2, "NONE", table=False)
         with all.files[2].open("r+b") as f:
             f.write(b"\xeb\x52\x90NTFS    " + bytes(53))
-        log = run("post", "sticks", "ready", start_told, ("-drive", f"if=sd,format=raw,file={STICKS_CARD}", *all.extra(), *all.there(0)))
+        log = run("post", "sticks", "ready", start_told, ("-drive", f"if=sd,format=raw,file={POST_CARD}", *all.extra(), *all.there(0)))
     assert "PANIC" not in log and "EXCEPTION" not in log
     names = re.findall(r"^post: (\w+)", log, re.M)
     assert names == ["CPU", "Memory", "Display", "Storage", "Storage", "Storage", "HID", "HID", "Network", "Clock", "Storage", "over"], names
