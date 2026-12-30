@@ -298,7 +298,12 @@ const FEW: Order = &order([B::A, B::B, B::X, B::Y, B::LEFT_SHOULDER, B::RIGHT_SH
 const FOUR: Order = &order([B::A, B::B, B::BACK, B::START]);
 /// As Android numbers them.
 const ANDROID: Order = &order([
-    B::A, B::B, B::NONE, B::X, B::Y, B::NONE, B::LEFT_SHOULDER, B::RIGHT_SHOULDER, B::LEFT_TRIGGER, B::RIGHT_TRIGGER, B::BACK, B::START,
+    B::A, B::B, B::GUIDE, B::X, B::Y, B::NONE, B::LEFT_SHOULDER, B::RIGHT_SHOULDER, B::LEFT_TRIGGER, B::RIGHT_TRIGGER, B::BACK, B::START,
+    B::GUIDE, B::LEFT_STICK, B::RIGHT_STICK,
+]);
+/// The same by the letters on them, where those are Nintendo's: A is the right one, X the upper one.
+const LETTERS: Order = &order([
+    B::B, B::A, B::GUIDE, B::Y, B::X, B::NONE, B::LEFT_SHOULDER, B::RIGHT_SHOULDER, B::LEFT_TRIGGER, B::RIGHT_TRIGGER, B::BACK, B::START,
     B::GUIDE, B::LEFT_STICK, B::RIGHT_STICK,
 ]);
 /// Many without a name and in the shape of old consoles' controllers.
@@ -313,8 +318,14 @@ const TOP_FIRST_TRIGGERS_FIRST: Order = &order([
 const TOP_FIRST_FEW: Order = &order([B::Y, B::B, B::A, B::X, B::LEFT_SHOULDER, B::RIGHT_SHOULDER, B::BACK, B::START]);
 const RIGHT_FIRST_FEW: Order = &order([B::B, B::A, B::Y, B::X, B::LEFT_SHOULDER, B::RIGHT_SHOULDER, B::BACK, B::START]);
 
+/// 8BitDo, whose controllers name 15 buttons, also those that they don't have (with their switch at D or A, or held B while switched on).
+const EIGHT_BIT_DO: u16 = 0x2DC8;
+/// Of these the letters are where Xbox has them; on all others where Nintendo has them.
+const LIKE_XBOX: [u16; 16] =
+    [0x2101, 0x2869, 0x3011, 0x3012, 0x3013, 0x3015, 0x3016, 0x3017, 0x3019, 0x301D, 0x3100, 0x5006, 0x5101, 0x5107, 0x6012, 0x6728];
+
 /// Those that can't be told by their descriptor: vendor and product.
-const KNOWN: [(u16, u16, Order); 16] = [
+const KNOWN: [(u16, u16, Order); 25] = [
     (0x0079, 0x0006, TOP_FIRST),
     (0x0079, 0x0011, TOP_FIRST),
     (0x0079, 0x0126, TOP_FIRST),
@@ -331,6 +342,15 @@ const KNOWN: [(u16, u16, Order); 16] = [
     (0x0CA3, 0x0025, TOP_FIRST),
     (0x1C59, 0x0026, TOP_FIRST_FEW),
     (0x0583, 0x2060, RIGHT_FIRST_FEW),
+    (0x0CA3, 0x0027, TOP_FIRST),
+    (0x0CA3, 0x0028, TOP_FIRST),
+    (0x11FF, 0x3331, TOP_FIRST),
+    (0x2563, 0x0578, TOP_FIRST),
+    (0x2563, 0x057A, TOP_FIRST),
+    (0x0078, 0x0006, TOP_FIRST_TRIGGERS_FIRST),
+    (0x0B43, 0x0003, TOP_FIRST_TRIGGERS_FIRST),
+    (0x11FF, 0x3341, TOP_FIRST_TRIGGERS_FIRST),
+    (0x1D79, 0x0301, TOP_FIRST_TRIGGERS_FIRST),
 ];
 
 /// A controller with its report descriptor read, and its state: a report may have only a part of it.
@@ -356,14 +376,14 @@ pub(crate) struct Hid {
 }
 
 impl Hid {
-    /// None if it isn't a gamepad or joystick. If there are several in one, the first counts.
-    pub fn new(descriptor: &[u8], vendor: u16, product: u16) -> Option<Self> {
+    /// None if it isn't a gamepad or joystick. `number`: which one from 0, if there are several.
+    pub fn new(descriptor: &[u8], vendor: u16, product: u16, number: usize) -> Option<Self> {
         let mut pad = Self {
             axes: Default::default(), hat: Field::default(), cross: Default::default(), buttons: Default::default(),
             array: Array::default(), order: COMMON, right: None, triggers: None, ids: false, len: 0, values: [0; 8], held: 0, listed: 0,
             arrows: Buttons::NONE, pushed: Buttons::NONE,
         };
-        pad.read(descriptor);
+        pad.read(descriptor, number);
         let has = |at: usize| pad.axes[at].size > 0;
         let count = pad.buttons.iter().filter(|b| b.size > 0).count();
         if count == 0 && pad.array.count == 0 {
@@ -373,6 +393,7 @@ impl Hid {
         let named = |number: usize| pad.buttons[number - 1].size > 0;
         let order = match count {
             _ if let Some(known) = known => known.2,
+            11.. if vendor == EIGHT_BIT_DO => if LIKE_XBOX.contains(&product) { ANDROID } else { LETTERS },
             // It leaves out the two that a controller doesn't have.
             6.. if named(1) && named(4) && named(5) && !named(3) && !named(6) => ANDROID,
             0 | 9.. => COMMON,
@@ -403,14 +424,15 @@ impl Hid {
     }
 
     /// Finds the fields.
-    fn read(&mut self, descriptor: &[u8]) {
-        // How deep in collections, and since where in a controller.
-        let (mut level, mut inside, mut found) = (0u32, None, false);
+    fn read(&mut self, descriptor: &[u8], number: usize) {
+        // How deep in collections, since where in the controller, and how many of them there were.
+        let (mut level, mut inside, mut found) = (0u32, None, 0);
         (self.ids, self.len) = walk(descriptor, |main| match main {
             Main::Collection { usage, application } => {
                 level += 1;
-                if application && matches!(usage, Some(JOYSTICK | GAMEPAD | MULTI_AXIS)) && !found {
-                    (inside, found) = (Some(level), true);
+                if application && inside.is_none() && matches!(usage, Some(JOYSTICK | GAMEPAD | MULTI_AXIS)) {
+                    inside = (found == number).then_some(level);
+                    found += 1;
                 }
             }
             Main::End => {
@@ -560,7 +582,7 @@ mod tests {
     ];
 
     fn pad(descriptor: &[u8]) -> Hid {
-        Hid::new(descriptor, 0, 0).expect("a controller")
+        Hid::new(descriptor, 0, 0, 0).expect("a controller")
     }
 
     #[test]
@@ -597,7 +619,7 @@ mod tests {
         assert_eq!((state.buttons, state.left.x), (B::A | B::BACK, -32768));
         assert_eq!(state.left.directions(B::NONE), B::LEFT);
         // The same descriptor from one that is known for another order.
-        let mut p = Hid::new(JOY, 0x1C59, 0x26).unwrap();
+        let mut p = Hid::new(JOY, 0x1C59, 0x26, 0).unwrap();
         assert_eq!(p.report(&[127, 127, 1]).unwrap().buttons, B::Y);
     }
 
@@ -675,8 +697,8 @@ mod tests {
     #[test]
     fn others_are_no_controllers() {
         let mouse = [0x05, 1, 0x09, 2, 0xA1, 1, 0x05, 9, 0x19, 1, 0x29, 3, 0x25, 1, 0x75, 1, 0x95, 3, 0x81, 2, 0xC0];
-        assert!(Hid::new(&mouse, 0, 0).is_none());
-        assert!(Hid::new(&[], 0, 0).is_none());
+        assert!(Hid::new(&mouse, 0, 0, 0).is_none());
+        assert!(Hid::new(&[], 0, 0, 0).is_none());
         // After a mouse in the same descriptor, and before a second controller
         let mut both = mouse.to_vec();
         both.splice(6..6, [0x85, 7]);
@@ -744,14 +766,14 @@ mod tests {
             }
             descriptor.truncate(noise.next() as usize % (descriptor.len() * 4));
             is_boot_keyboard(&descriptor);
-            if let Some(mut p) = Hid::new(&descriptor, 0, 0) {
+            if let Some(mut p) = Hid::new(&descriptor, 0, 0, 0) {
                 controllers += 1;
                 feed(&mut p, &mut noise);
             }
         }
         assert!(controllers > 1000, "{controllers}");
         for len in 0..PAD.len() {
-            Hid::new(&PAD[..len], 0, 0);
+            Hid::new(&PAD[..len], 0, 0, 0);
         }
     }
 }

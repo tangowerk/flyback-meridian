@@ -10,6 +10,7 @@ mod events;
 mod name;
 mod hid;
 mod keys;
+mod nintendo;
 mod pad;
 mod path;
 mod reader;
@@ -22,7 +23,7 @@ pub use name::{full_name, text};
 pub use events::{Clicks, Events, Way};
 pub use hid::is_boot_keyboard;
 pub use keys::{Decoder, Key, PadKey};
-pub use pad::{Buttons, Look, PLAYERS, Pad, Players, Stick};
+pub use pad::{Buttons, Look, PLAYERS, Pad, Players, Stick, Who};
 pub use path::Path;
 pub use reader::Reader;
 pub use typed::Typed;
@@ -48,6 +49,13 @@ pub struct Interface {
     pub input: Endpoint,
     /// Where it takes messages, if it does.
     pub output: Option<Endpoint>,
+}
+
+impl Interface {
+    /// Whether anything is ever sent there. `id`: vendor and product.
+    pub fn takes_messages(&self, id: (u16, u16)) -> bool {
+        self.output.is_some() && (!matches!(self.kind, Kind::Hid { .. }) || nintendo::is_known(id))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
