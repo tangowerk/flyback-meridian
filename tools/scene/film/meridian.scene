@@ -1,14 +1,15 @@
 # Meridian comes home: the first moving minute, from the open sea to the port. Metres; x east, y up, z south. Cues: the music's cues.json.
+# @pad and @lighthouse: counted from there.
 # An original piece: the place, the ship and these shots are our own.
 
 # In from the open sea at dusk, low over the waves; the lighthouse on its headland ahead. Nobody else is there yet.
 shot land+0
-eye land+0      -120  9 3500
-eye land+3.2     -80 16 3080
-eye land+6.1     -20 34 2720
-to  land+0      -420 70 2060
-to  land+3.2    -480 74 2020
-to  land+6.1    -560 72 1980
+eye land+0      @lighthouse  330 -35 900
+eye land+3.2    @lighthouse  270 -28 620
+eye land+6.1    @lighthouse  190 -12 390
+to  land+0      @lighthouse   20 22   0
+to  land+3.2    @lighthouse    0 24   0
+to  land+6.1    @lighthouse  -20 24 -40
 angle land+0    46
 angle land+6.1  40
 exposure land+0 0.44
@@ -33,29 +34,29 @@ angle city+0    46
 
 # A turn around the lighthouse, against the light.
 shot approach+0
-eye approach+0    -300 60 1840
-eye approach+3.1  -280 57 1822
-to  approach+0    -690 96 2110
-to  approach+3.1  -500 88 2010
-ship approach+0   -800 126 2270
-ship approach+1.6 -610 114 2270
-ship approach+3.1 -460 102 2090
-roll approach+0   24
-roll approach+3.1 16
-angle approach+0  44
+eye approach+0    @lighthouse  175 -30 -125
+eye approach+3.1  @lighthouse  190 -32 -110
+to  approach+0    @lighthouse  -40  30   30
+to  approach+3.1  @lighthouse   60  26   10
+ship approach+0   @lighthouse -170  66  -20
+ship approach+1.6 @lighthouse  -70  52  150
+ship approach+3.1 @lighthouse  110  36   60
+roll approach+0   26
+roll approach+3.1 18
+angle approach+0  46
 exposure approach+0 0.40
 
 # Across the bay towards the cliff, the low sun on the hull.
 shot landing+0
-eye landing+0     1540 40 1600
-eye landing+5.1   1640 58 1540
-to  landing+0     1290 58 1480
-to  landing+2.4   1600 74 1360
-to  landing+5.1   1930 88 1190
-ship landing+0    1190 58 1500
-ship landing+1.8  1480 68 1400
-ship landing+3.5  1740 82 1280
-ship landing+5.1  1920 91 1200
+eye landing+0     @pad -400 -26 330
+eye landing+5.1   @pad -300  -6 290
+to  landing+0     @pad -650   0 230
+to  landing+2.4   @pad -340  14 130
+to  landing+5.1   @pad   -6  26   4
+ship landing+0    @pad -760   0 240
+ship landing+1.8  @pad -470   9 160
+ship landing+3.5  @pad -210  22  70
+ship landing+5.1  @pad  -40  32  16
 roll landing+0    -10
 roll landing+3.5  8
 roll landing+5.1  0
@@ -63,23 +64,23 @@ angle landing+0   46
 
 # Over the edge of the cliff and down: from the pad, the sun over the bay behind it.
 shot last_curve+0
-eye last_curve+0    2150 61.4 1110
-eye last_curve+5.7  2143 61.2 1114
-eye last_curve+12   2154 63.0 1104
-to  last_curve+0    2020 88 1170
-to  last_curve+3    2084 78 1142
-to  last_curve+5.7  2090 67 1140
-to  last_curve+12   2088 69 1140
-ship last_curve+0   1975 95 1190
-ship last_curve+2.2 2062 85 1152
-ship last_curve+4   2089 72 1140
-ship last_curve+5.7 2090 65.3 1140
-heading last_curve+0   62
+eye last_curve+0    @pad  53 2.4 -30
+eye last_curve+5.7  @pad  47 2.2 -27
+eye last_curve+12   @pad  58 3.8 -34
+to  last_curve+0    @pad -70 30  32
+to  last_curve+3    @pad  -6 18   2
+to  last_curve+5.7  @pad   0  7   0
+to  last_curve+12   @pad  -2  9   0
+ship last_curve+0   @pad -115 36 52
+ship last_curve+2.2 @pad  -28 25 12
+ship last_curve+4   @pad   -1 13  0
+ship last_curve+5.7 @pad    0  6  0
+heading last_curve+0   64
 heading last_curve+5.7 38
 engine last_curve+0   12
 engine last_curve+5.7 6
 engine last_curve+7.5 0
-angle last_curve+0  48
+angle last_curve+0  50
 exposure last_curve+0 0.40
 shown last_curve+10.5 1
 shown last_curve+12   0

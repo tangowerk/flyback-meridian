@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Makes the film's scene file of a text: tools/scene/film/script.py TEXT CUES.json OUT
+"""Makes the film's scene file of a text: tools/scene/film/script.py TEXT CUES.json PLACES.json OUT
 
   shot CUE+SECONDS            a hard cut; everything below belongs to it, until the next one
   eye CUE+SECONDS X Y Z       a key of a track, at a cue of the music and some seconds (+ or -) or at plain seconds
+  eye CUE+SECONDS @pad X Y Z  the same, counted from a place of places.json: the land may still move it
 Tracks: eye, to (what it looks at), ship: metres; angle (upper to lower edge), tilt, roll, heading (by the compass, without it the way it flies): degrees; the others as in `Mood` of crates/scene/src/film/stage.rs. # begins a comment.
 """
 import json
@@ -27,7 +28,8 @@ def names(cues):
 
 
 def main():
-    text, cues, out = sys.argv[1:]
+    text, cues, places, out = sys.argv[1:]
+    places = json.loads(pathlib.Path(places).read_text())
     known, tracks = names(json.loads(pathlib.Path(cues).read_text())), dict(t.split(":") for t in TRACKS.split())
     order, shots = list(tracks), []
 
@@ -44,7 +46,14 @@ def main():
         if words[0] == "shot":
             shots.append((when(words[1], n), {}))
         elif words[0] in tracks and shots:
+            place = [0, 0, 0]
+            if words[2].startswith("@"):
+                place = places.get(words.pop(2)[1:])
+                if not place or words[0] not in ("eye", "to", "ship"):
+                    sys.exit(f"line {n}: no such place, or not a track of places")
             values = [float(v) for v in words[2:]]
+            if any(place):
+                values = [v + p for v, p in zip(values, place)]
             if len(values) != int(tracks[words[0]]):
                 sys.exit(f"line {n}: {words[0]} has {tracks[words[0]]} values")
             shots[-1][1].setdefault(words[0], []).append((when(words[1], n), *values))
