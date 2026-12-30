@@ -272,7 +272,7 @@ An app that wants to use the network asks once at the TV set, and the answer is 
 The app never gets a connection of its own: Beam makes it, only to addresses outside of the home network, and only while the app is the one that is on.
 
 A game's picture is begun as late as possible: just early enough to be drawn before the TV set wants it, so what is pressed until then is already in it. How long pictures take is learned from the
-last few minutes; one that comes too late is seen one picture later, and the next ones begin early again for a while.
+last few minutes; one that comes too late is seen one picture later, and the next ones begin early again for a while. [docs/lag.md](docs/lag.md) has the numbers, and how to measure them.
 
 *Settings* → `run-ahead`, or `option run-ahead 1` in the shell, makes a game of the C64, the Amiga or the NES answer sooner: the picture shown is the one that will be there one or two
 pictures later if nothing changes. Most games of that time show what a button does only after two pictures or more, and so much of it can be taken away; with more than that, figures jump. The sound, states and
