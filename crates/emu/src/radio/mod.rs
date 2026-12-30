@@ -374,7 +374,7 @@ impl Radio {
             }
             let Some(url) = search.next() else { return self.show_found() };
             match Url::parse(&url) {
-                Ok(url) => self.caller.get(QUESTION, url, "", 256 << 10),
+                Ok(url) => self.caller.get(QUESTION, url, "", 256 << 10, true),
                 Err(why) => return self.give_up(why.to_string()),
             }
             self.times.push(now);

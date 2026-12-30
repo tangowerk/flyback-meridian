@@ -47,7 +47,7 @@ fn explain(address: &str, errors: &str) -> String {
         format!("\nThis PC isn't paired: somebody types `ssh pair` at the device, then `ssh {address}` here in a terminal, and says yes at the device.")
     } else if errors.contains("Host key verification failed") {
         format!("\nThis PC doesn't know the device yet, or it is another one: call `ssh {address}` in a terminal and compare the fingerprint with the one `ssh` shows on the device.")
-    } else if ["Connection refused", "Connection closed", "Connection reset", "timed out"].iter().any(|e| errors.contains(e)) {
+    } else if ["Connection refused", "Connection closed", "Connection reset", "Broken pipe", "timed out"].iter().any(|e| errors.contains(e)) {
         "\nIs the device on? It answers nobody after `ssh off`, and as long as no PC is paired: `ssh pair` there.".to_string()
     } else {
         String::new()
@@ -238,7 +238,10 @@ mod tests {
     #[test]
     fn says_what_helps() {
         assert!(explain("beam", "me@beam: Permission denied (publickey).").contains("ssh pair"));
-        assert!(explain("beam", "Connection refused").contains("Is the device on?"));
+        // The last one if it is refused just when `ssh` begins to talk.
+        for words in ["Connection refused", "Connection closed by 192.0.2.1 port 22", "banner exchange: Connection to 192.0.2.1 port 22: Broken pipe"] {
+            assert!(explain("beam", words).contains("`ssh pair` there"), "{words}");
+        }
     }
 
     #[test]

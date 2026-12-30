@@ -127,6 +127,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
     // Servers for names.
     let mut names = Vec::new();
     let mut parts = crate::world::Parts::default();
+    let mut https = crate::https::Https::default();
     loop {
         parts.turn();
         let turn = time::micros();
@@ -327,6 +328,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         osd.clock = ota.clock();
         parts.done("recording and clock");
         asking.poll(sockets.get_mut::<udp::Socket>(date_socket));
+        https.turn(&mut osd.beam.lines, &mut shelf);
         let beam = &mut osd.beam;
         beam.lines.poll(&mut interface, &mut sockets, &mut beam.door);
         shelf.nets.poll(&mut interface, &mut sockets, &names, &mut beam.door, shelf.careful, date::now());
@@ -482,6 +484,7 @@ fn write_report(
     line(&mut r, "Loop", format_args!("{}.{} ms", last.longest / 1000, last.longest % 1000 / 100));
     match keys.device() {
         Some((vendor, product)) => line(&mut r, "Remote", format_args!("{vendor:04x}:{product:04x}")),
+        None if keys.radio() == Some(true) => line(&mut r, "Remote", format_args!("by radio")),
         None => line(&mut r, "Remote", format_args!("none")),
     }
     status.write_system(|name, value| osd::line(&mut r, name, value));

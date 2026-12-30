@@ -38,15 +38,41 @@ pub fn fill(out: &mut [u8]) -> bool {
     true
 }
 
-/// False: it gives nothing.
+#[cfg(feature = "qemu-card")]
+pub fn some(out: &mut [u8]) -> usize {
+    fill(out);
+    out.len()
+}
+
+/// What it has right now, in whole words, without waiting for it: how many bytes.
 #[cfg(not(feature = "qemu-card"))]
-pub fn fill(out: &mut [u8]) -> bool {
+pub fn some(out: &mut [u8]) -> usize {
+    begin();
+    let mut n = 0;
+    for word in out.as_chunks_mut::<4>().0 {
+        if read(BITS) <= 16 || read(COUNT) & 0xFF == 0 {
+            break;
+        }
+        *word = read(DATA).to_le_bytes();
+        n += 4;
+    }
+    n
+}
+
+#[cfg(not(feature = "qemu-card"))]
+fn begin() {
     if read(CONTROL) & ENABLE == 0 {
         // The first bits are thrown away.
         write(WARM_UP, 0x4_0000);
         write(COUNT, 2 << 8);
         write(CONTROL, 3 << 13 | ENABLE);
     }
+}
+
+/// False: it gives nothing.
+#[cfg(not(feature = "qemu-card"))]
+pub fn fill(out: &mut [u8]) -> bool {
+    begin();
     let end = time::micros() + PATIENCE_US;
     for chunk in out.chunks_mut(4) {
         while read(BITS) <= 16 || read(COUNT) & 0xFF == 0 {

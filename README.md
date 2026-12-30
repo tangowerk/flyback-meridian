@@ -10,6 +10,10 @@ It plays the games of a C64, an Amiga 500, a NES, a Neo Geo and a DOS PC, has a 
 
 It is for people who still have a CRT TV set, or like a small computer that does one thing at a time: only what is in front runs, and it gets the whole machine. A display with HDMI works as well.
 
+![A ship with its legs out comes down over a field at the sea, in front of a low sun](docs/pictures/film.png)
+
+*Meridian comes home*, the film that comes with Beam. The graphics chip draws every picture of it while you see it.
+
 | The shell, with its menu bar | Ringlet, a game made for the tube |
 |---|---|
 | ![The shell: a folder with games, a pipe, a slider for the volume, and the menu Apps open above it](docs/pictures/shell.png) | ![Ringlet: a line of light closes a ring around glowing motes](docs/pictures/ringlet.png) |
@@ -64,7 +68,7 @@ scp game.nes ADDRESS:/games/nes/
 | [Games](docs/games.md) | C64, Amiga 500, NES, Neo Geo and a PC with a 486, from files or out of a .zip. On a CRT each has the signal of its machine, 50.12 Hz for the C64. States, going back, and pictures ahead for a quicker answer |
 | [Shell](docs/shell.md) | commands, pipes and scripts as [POSIX](docs/posix.md) has them, an editor and `vi`. What it answers stays alive: open a folder, start a game, move a slider |
 | [Menu bar and screen](docs/screen.md) | for a mouse, a keyboard, a controller or a remote. Place and shape of the picture, test images, effects over HDMI |
-| [Apps](docs/programs.md) | music (XM, MOD, SID), web radio, pictures, clock and weather, Ringlet, and *Meridian comes home*, a film that the graphics chip draws while you see it |
+| [Apps](docs/programs.md) | music (XM, MOD, SID), web radio, pictures, clock and weather, Ringlet, and the film from above |
 | [Storage](docs/storage.md) | USB disks and sticks with FAT and exFAT, shares of a NAS or PC as folders, a start without an SD card |
 | [Network](docs/network.md) | SSH and SFTP from a PC and to others, BBS systems with the letters of a C64, an Amiga or a PC |
 | [Controllers](docs/controller.md) | two players, each button as you like it, autofire; some without a cable |
@@ -79,10 +83,12 @@ Every game and app runs in a room of its own, guarded by the processor. One that
 
 **Early: version 0.1.** It runs daily with one Raspberry Pi 4, one Pi2SCART HAT and one TV set; two more Raspberry Pis are only for tests. What to know before you begin:
 
-- No Wi-Fi, and no https yet: the radio only has stations with plain HTTP, `curl` and `wget` likewise.
+- No Wi-Fi.
+- https works, for `curl`, `wget`, the weather, the radio and other apps. But its cryptography is a pre-release that nobody has audited: don't put passwords through it that matter. [More about it](docs/https.md#what-it-doesnt-promise).
 - HDMI had far less testing than SCART. Its effects and its sound were measured, but hardly seen and heard on a real display.
 - Shares were only tried with Samba, not yet with a NAS or with Windows.
-- Without a cable there are only the newer Xbox controllers, with Bluetooth. Of those by cable or with a receiver few were tried with a real one: [the list](docs/controller.md#which-ones-work).
+- By Bluetooth an Xbox controller and Apple's keyboard, which is paired with a code, were tried. Others should work, too, also those with Low Energy, and mice; no real one was tried yet.
+- Of the controllers by cable or with a receiver few were tried with a real one: [the list](docs/controller.md#which-ones-work).
 - Neo Geo cartridges with encrypted chips don't run. The PC has no joystick: a controller presses keys there.
 - The programs for the PC (`beam-update`, `beam-mcp`, `beam-record`) are for Linux only.
 - Anybody in your network can read the device's log, and send a picture while it receives. [Use it at home](docs/network.md#safety).

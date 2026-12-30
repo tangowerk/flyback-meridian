@@ -465,6 +465,8 @@ pub enum User {
     Broom,
     /// Writes one that an update brings.
     Update,
+    /// Reads the helper for https.
+    Https,
     /// The questions of a test. Not the shell's: they would drop what that is just writing.
     #[cfg(feature = "test-keys")]
     Test,

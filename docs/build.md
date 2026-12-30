@@ -43,7 +43,7 @@ QEMU has no video signal, no graphics chip, and not the way to the Pi's USB sock
 | `crates/smb` | storage in the network: a client for SMB, and a made-up server that does everything wrong |
 | `crates/usb`, `crates/usb-check` | devices and their reports; the USB driver against the devices that QEMU has, without the rest of the kernel |
 | `crates/update` | signed updates |
-| `crates/bluetooth` | controllers without a cable |
+| `crates/bluetooth` | controllers, keyboards and mice without a cable |
 | `crates/tty`, `crates/web` | a terminal for SSH, Telnet and BBS systems; what the apps need to understand of the web |
 | `crates/signal`, `crates/gpu` | a change of the video mode in short steps; the effects over HDMI (`tools/shaders` compiles their programs on a PC, the chip needs no driver but ours) |
 | `crates/saves` | states of games: what is in such a file, and where on the card it lies |
@@ -51,6 +51,7 @@ QEMU has no video signal, no graphics chip, and not the way to the Pi's USB sock
 | `crates/tool` | `beam-update` |
 | `crates/emu` | the emulators behind one interface; how to add one is in its `lib.rs` |
 | `crates/app`, `crates/apps` | an app as one file: what is in it and whether it can be loaded, and the programs themselves (`scripts/apps.sh`); a workspace of its own |
+| `crates/tls`, `crates/https`, `crates/secure` | https: TLS as a machine for bytes, the helper that it runs in, and what the kernel and that one say to each other; [https.md](https.md) |
 | `crates/a500` | the Amiga 500: 68000, chips and drives on one bus, clock by clock |
 | `crates/zip` | .zip, .gz and .tar, read and written in small steps, and the deflate of PNG |
 | `crates/nes` | the NES: processor, picture, sound and cartridges, cycle by cycle; `scripts/fetch-nes-tests.sh` gets the public test programs |

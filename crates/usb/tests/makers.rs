@@ -2,7 +2,7 @@
 
 use luneo_beam_usb::{Buttons as B, Kind, Pad, Protocol, Reader, Stick};
 
-const HID: Kind = Kind::Hid { protocol: Protocol::Other, boot: false, descriptor: 0 };
+const HID: Kind = Kind::Hid { protocol: Protocol::Other, boot: false, descriptor: 0, country: 0 };
 
 /// DualShock 4 (without its reports that nobody asks for)
 const DUALSHOCK: &[u8] = &[

@@ -28,7 +28,7 @@ const PRODUCT: u16 = 0x2A50;
 /// Bytes in a message: what fits into one packet of the radio.
 const LENGTH: u16 = 247;
 /// A description of reports: an Xbox controller's has about 300 bytes.
-const MOST: usize = 2048;
+pub(crate) const MOST: usize = 2048;
 /// Attributes that are looked at in one device, so that none can keep us busy.
 const MOST_ROUNDS: usize = 64;
 /// The specification allows 30 s; then the link is dead.
@@ -42,11 +42,13 @@ pub enum Use {
 }
 
 /// How to understand a device, and how to speak to it.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Input {
     pub name: String,
     pub vendor: u16,
     pub product: u16,
+    /// Which form a keyboard has, as with USB; 0: it doesn't say.
+    pub country: u8,
     /// As with USB.
     pub description: Vec<u8>,
     /// Handle, number of the report, and what for.

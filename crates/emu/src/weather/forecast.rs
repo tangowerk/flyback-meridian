@@ -21,7 +21,7 @@ impl Place {
     /// Where the question for the weather goes. Two digits are a kilometre: nobody has to know more.
     pub fn question(&self) -> Result<Url, &'static str> {
         Url::parse(&format!(
-            "http://api.open-meteo.com/v1/forecast?latitude={:.2}&longitude={:.2}&current=temperature_2m,apparent_temperature,relative_humidity_2m,is_day,weather_code,wind_speed_10m,wind_direction_10m\
+            "https://api.open-meteo.com/v1/forecast?latitude={:.2}&longitude={:.2}&current=temperature_2m,apparent_temperature,relative_humidity_2m,is_day,weather_code,wind_speed_10m,wind_direction_10m\
              &hourly=temperature_2m,precipitation_probability,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset\
              &timezone=auto&timeformat=unixtime&forecast_days=7&forecast_hours=48",
             self.latitude, self.longitude
@@ -47,7 +47,7 @@ impl Place {
 }
 
 pub fn search(name: &str) -> Result<Url, &'static str> {
-    Url::parse(&format!("http://geocoding-api.open-meteo.com/v1/search?name={}&count=7&language=en&format=json", encode(name.trim())))
+    Url::parse(&format!("https://geocoding-api.open-meteo.com/v1/search?name={}&count=7&language=en&format=json", encode(name.trim())))
 }
 
 /// The places in an answer, the largest first. `None`: it is damaged.

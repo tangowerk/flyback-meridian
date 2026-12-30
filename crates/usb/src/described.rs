@@ -1,6 +1,7 @@
-//! Mice, and the keys for media beside them, that describe their reports themselves: of any width, with or without ids.
+//! Mice, the keys for media beside them, and keyboards by radio, that describe their reports themselves: of any width, with or without ids.
 
 use crate::hid::{BUTTON, CONSTANT, DESKTOP, Field, Main, RELATIVE, Usages, VARIABLE, walk};
+use alloc::vec::Vec;
 
 const POINTER: u32 = DESKTOP | 1;
 const MOUSE: u32 = DESKTOP | 2;
@@ -10,6 +11,8 @@ const WHEEL: u32 = DESKTOP | 0x38;
 /// Power down, sleep, wake up.
 const SYSTEM: core::ops::RangeInclusive<u32> = DESKTOP | 0x81..=DESKTOP | 0x88;
 const CONSUMER: u32 = 0x0C << 16;
+const KEYBOARD: u32 = 7 << 16;
+const LETTER_A: u32 = KEYBOARD | 4;
 
 /// The simplest reports of a mouse, which every one that boots a PC can send: the example in appendix B.2 of the specification, and the wheel
 /// that most have behind it.
@@ -60,6 +63,42 @@ impl List {
     }
 }
 
+/// Keys that are down: a bit for each.
+pub(crate) type Down = [u32; 8];
+/// Fields for keys in one description. Few have more than three.
+const MOST_TYPED: usize = 8;
+
+/// Fields for keys that belong together: a bit for each, or a list of what is down.
+#[derive(Clone, Debug)]
+struct Typed {
+    first: Field,
+    count: u16,
+    usages: Usages,
+    is_list: bool,
+}
+
+impl Typed {
+    /// `None`: another report, or too short, or more are down than it can say.
+    fn read(&self, id: u8, data: &[u8]) -> Option<Down> {
+        let mut down = Down::default();
+        for n in 0..self.count {
+            let field = Field { bit: self.first.bit.checked_add(n.checked_mul(self.first.size.into())?)?, ..self.first };
+            let value = field.read(id, data)?;
+            let usage = match self.is_list {
+                _ if value == 0 => None,
+                false => self.usages.get(n.into()),
+                true => u32::try_from(value as i64 - self.first.min as i64).ok().and_then(|place| self.usages.listed(place)),
+            };
+            match usage.and_then(|u| u.checked_sub(KEYBOARD)) {
+                Some(1..=3) if self.is_list => return None,
+                Some(usage @ 4..=0xE7) => down[usage as usize / 32] |= 1 << (usage % 32),
+                _ => {}
+            }
+        }
+        Some(down)
+    }
+}
+
 /// The fields of the reports of one interface.
 #[derive(Clone, Debug)]
 pub(crate) struct Reports {
@@ -71,6 +110,7 @@ pub(crate) struct Reports {
     media: [(Field, u16); BITS],
     system: [Field; 8],
     system_list: List,
+    typed: Vec<Typed>,
 }
 
 /// What a report says; `None`: nothing about this.
@@ -85,12 +125,12 @@ pub(crate) struct Said {
 }
 
 impl Reports {
-    /// An empty descriptor: as `REMOTE`.
-    pub fn new(descriptor: &[u8]) -> Self {
+    /// An empty descriptor: as `REMOTE`. `types`: its keys count, too. By cable they come in the simple reports.
+    pub fn new(descriptor: &[u8], types: bool) -> Self {
         let descriptor = if descriptor.is_empty() { REMOTE } else { descriptor };
         let mut r = Self {
             ids: false, len: 0, way: Default::default(), buttons: Default::default(), listed: List::default(), media: [Default::default(); BITS],
-            system: Default::default(), system_list: List::default(),
+            system: Default::default(), system_list: List::default(), typed: Vec::new(),
         };
         let (mut level, mut mouse) = (0u32, None);
         let mut media = 0;
@@ -106,6 +146,11 @@ impl Reports {
                 level = level.saturating_sub(1);
             }
             Main::Input { flags, .. } if flags & CONSTANT != 0 => {}
+            Main::Input { global, usages, start, flags } if usages.get(0).is_some_and(|u| u & 0xFFFF_0000 == KEYBOARD) => {
+                if let Some(first) = global.field(start, 0).filter(|_| types && r.typed.len() < MOST_TYPED) {
+                    r.typed.push(Typed { first, count: global.count.min(256) as u16, usages: *usages, is_list: flags & VARIABLE == 0 });
+                }
+            }
             Main::Input { global, usages, start, flags } if flags & VARIABLE == 0 => {
                 let (Some(first), Some(usage)) = (global.field(start, 0), usages.get(0)) else { return };
                 let list = List { first, count: global.count.min(LISTED as u32) as u8, usages: *usages };
@@ -150,6 +195,30 @@ impl Reports {
         self.way[0].size > 0 && self.way[1].size > 0
     }
 
+    /// Whether one can write with it.
+    pub fn is_keyboard(&self) -> bool {
+        self.typed.iter().any(|t| t.usages.has(LETTER_A))
+    }
+
+    /// Whether anything in it is of use.
+    pub fn is_of_use(&self) -> bool {
+        self.is_mouse() || !self.typed.is_empty() || self.listed.count > 0 || self.system_list.count > 0 || self.media[0].0.size > 0 || self.system.iter().any(|s| s.size > 0)
+    }
+
+    /// Changes in `down`, a set for each group of fields, what this report is about. False: nothing.
+    pub fn typed(&self, data: &[u8], down: &mut Vec<Down>) -> bool {
+        let Some((id, data)) = (if self.ids { data.split_first().map(|(&id, rest)| (id, rest)) } else { Some((0, data)) }) else { return false };
+        down.resize(self.typed.len(), Down::default());
+        let mut known = false;
+        for (typed, down) in self.typed.iter().zip(down).filter(|(t, _)| t.first.id == id) {
+            known = true;
+            if let Some(new) = typed.read(id, data) {
+                *down = new;
+            }
+        }
+        known
+    }
+
     /// Bytes of the longest report.
     pub fn len(&self) -> usize {
         self.len
@@ -192,5 +261,5 @@ impl Reports {
 
 /// Whether a descriptor is that of something that moves a pointer.
 pub fn is_mouse(descriptor: &[u8]) -> bool {
-    !descriptor.is_empty() && Reports::new(descriptor).is_mouse()
+    !descriptor.is_empty() && Reports::new(descriptor, false).is_mouse()
 }

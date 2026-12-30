@@ -36,7 +36,7 @@ impl Outside {
                     self.notes = text;
                     Told::Written
                 }
-                Wish::Call { host, .. } => {
+                Wish::Secure { host, .. } => {
                     assert!(host.ends_with(".open-meteo.com"));
                     Told::Call(7)
                 }
