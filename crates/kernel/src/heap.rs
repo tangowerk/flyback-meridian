@@ -23,10 +23,13 @@ pub const GUEST: Range<usize> = 0x2800_0000..0x3800_0000;
 /// So many can be open, and what each of them has.
 pub const GUESTS: usize = 8;
 pub const SIZE: usize = (GUEST.end - GUEST.start) / GUESTS;
-/// Apps from files have larger rooms, behind what a recording takes, as many as there is RAM for. They are numbered behind the others, and what
+/// Apps from files have larger rooms where there is RAM for them, behind what a recording takes, as many as there is RAM for. They are numbered behind the others, and what
 /// is in them is only the app's business: program, heap, and the pictures at the end (`luneo_beam_app`).
 const APP: usize = 0x6000_0000;
 pub const APPS: usize = 8;
+/// All of both kinds.
+pub const ROOMS: usize = GUESTS + APPS;
+const _: () = assert!(SIZE == app::SMALL_ROOM);
 /// What the guest is told for one piece of work. post.rs tests the RAM behind it.
 pub const TRAY: Range<usize> = 0x1400_0000..0x1800_0000;
 /// Two pictures for each guest, beside its room and as open to it: it draws one while the kernel shows the other. Whole blocks of the memory
@@ -107,13 +110,31 @@ pub fn start(guest: usize) -> usize {
     if is_app(guest) { APP + (guest - GUESTS).min(APPS - 1) * app::ROOM } else { GUEST.start + guest * SIZE }
 }
 
-/// Whether this room is for an app from a file.
+/// Whether this is one of the large rooms, which are only for apps from files.
 pub fn is_app(guest: usize) -> bool {
     guest >= GUESTS
 }
 
-/// The rooms for apps from files. None on a Pi with 1 GB.
-pub fn apps() -> Range<usize> {
+/// Whether an app from a file is in there.
+pub fn has_file(guest: usize) -> bool {
+    is_app(guest) || FROM_FILE[guest].load(Relaxed)
+}
+
+pub fn size(guest: usize) -> usize {
+    if is_app(guest) { app::ROOM } else { SIZE }
+}
+
+/// The rooms for apps from files: the large ones, or on a Pi with 1 GB those that the others have, for apps that say that this is enough.
+pub fn for_files() -> Range<usize> {
+    match large() {
+        _ if cfg!(feature = "unguarded") => 0..0,
+        none if none.is_empty() => 0..guests(),
+        large => large,
+    }
+}
+
+/// None on a Pi with 1 GB.
+pub fn large() -> Range<usize> {
     let there = if cfg!(feature = "unguarded") { 0 } else { crate::post::size().min(APP + APPS * app::ROOM).saturating_sub(APP) / app::ROOM };
     GUESTS..GUESTS + there
 }
@@ -152,8 +173,10 @@ static KERNELS: Kernel = Kernel(Part::new(luneo_beam_heap::Heap::empty()));
 /// Rooms that are whole: the firmware may leave less.
 static THERE: AtomicUsize = AtomicUsize::new(0);
 static LOADED: [AtomicBool; APPS] = [const { AtomicBool::new(false) }; APPS];
+/// Which of the small rooms have an app from a file.
+static FROM_FILE: [AtomicBool; GUESTS] = [const { AtomicBool::new(false) }; GUESTS];
 /// Bytes that a guest has, by its own word, after its last work.
-static USED: [AtomicUsize; GUESTS + APPS] = [const { AtomicUsize::new(0) }; GUESTS + APPS];
+static USED: [AtomicUsize; ROOMS] = [const { AtomicUsize::new(0) }; ROOMS];
 /// Core 1 puts something on the tray, and how much there is.
 static FILLING: AtomicBool = AtomicBool::new(false);
 static FILLED: AtomicUsize = AtomicUsize::new(0);
@@ -223,7 +246,7 @@ pub fn guest_used(guest: usize) -> usize {
 }
 
 pub fn note_used(guest: usize, bytes: usize) {
-    USED[guest].store(bytes.min(if is_app(guest) { app::ROOM } else { SIZE }), Relaxed);
+    USED[guest].store(bytes.min(size(guest)), Relaxed);
 }
 
 /// Guest: bytes that it has.
@@ -274,6 +297,7 @@ unsafe fn make(guest: usize, code: bool) {
 
 unsafe fn empty(guest: usize, code: bool) {
     let at = start(guest);
+    FROM_FILE[guest].store(false, Relaxed);
     let (part, calls, root) = (Part::new(Heap::empty()), cores::Calls::new(), AtomicPtr::new(null_mut()));
     // SAFETY: nobody is there, see above.
     unsafe {
@@ -306,23 +330,25 @@ pub fn zone() -> Option<Zone> {
     code.then(|| unsafe { Zone::new((room + SIZE - CODE) as *mut u32, CODE / 4) })
 }
 
-/// Puts an app from a file into its room, where nothing is left of the one before. Takes some 50 ms.
+/// Puts an app from a file into its room, where nothing is left of the one before. Takes some 50 ms, in a small one less.
 ///
 /// # Safety
-/// As `wipe`; a room for apps that there is.
+/// As `wipe`; one of `for_files`.
 pub unsafe fn load(guest: usize, app: &App) {
     let (at, plan) = (start(guest), app.plan);
-    LOADED[guest - GUESTS].store(true, Relaxed);
-    // SAFETY: RAM for this, see above; the slice is gone before the app comes.
-    let room = unsafe { core::slice::from_raw_parts_mut(at as *mut u8, app::ROOM) };
+    if is_app(guest) { &LOADED[guest - GUESTS] } else { &FROM_FILE[guest] }.store(true, Relaxed);
+    // SAFETY: RAM for this, see above; the slices are gone before the app comes.
+    let (room, pictures) = unsafe { (core::slice::from_raw_parts_mut(at as *mut u8, size(guest)), pictures(guest)) };
     room.fill(0);
+    // SAFETY: as above. In a large room that was done with it.
+    unsafe { core::ptr::write_bytes(pictures.start as *mut u8, 0, pictures.len()) };
     let parts = &app.parts;
     for (from, part) in [(0, parts.code), (plan.code * app::BLOCK, parts.constants), (plan.data, parts.data)] {
         room[from..from + part.len()].copy_from_slice(part);
     }
     crate::mmu::make_code(at, parts.code.len());
     // SAFETY: nobody is there.
-    unsafe { crate::mmu::open_app(guest, at, &plan) };
+    unsafe { crate::mmu::open_app(guest, &plan) };
 }
 
 fn on_tray(layout: Layout) -> *mut u8 {

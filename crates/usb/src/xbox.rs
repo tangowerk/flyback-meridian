@@ -72,6 +72,9 @@ const SYSTEM: u8 = 0x20;
 const FRAGMENT: u8 = 0x80;
 const PART: u8 = 7;
 
+/// The controller of the Xbox Series.
+const SERIES: u16 = 0x0B12;
+
 /// Kind, flags, and what follows the length.
 type Start = (u8, u8, &'static [u8]);
 
@@ -153,7 +156,9 @@ impl XboxOne {
                     // 10 bits
                     let trigger = |low, high| (u16::from_le_bytes([low, high]) / 4).min(255) as u8;
                     let guide = self.pad.buttons & Buttons::GUIDE;
-                    self.pad = Pad::new(buttons | guide, left, right, [trigger(l0, l1), trigger(r0, r1)]);
+                    // Where the Series has it (xpad.c); no other one sends so much.
+                    let share = payload.len().checked_sub(18).filter(|at| self.product == SERIES && *at >= 14).is_some_and(|at| payload[at] & 1 != 0);
+                    self.pad = Pad::new(buttons | guide | Buttons::SHARE.when(share), left, right, [trigger(l0, l1), trigger(r0, r1)]);
                     new = Some(self.pad);
                 }
                 _ => {}
@@ -228,6 +233,17 @@ mod tests {
 
     /// A: 0x10, down: 0x02; the left trigger all the way, the left stick up.
     const HELD: [u8; 18] = [0x20, 0, 9, 14, 0x10, 0x02, 0xFF, 0x03, 0, 0, 0, 0, 0xFF, 0x7F, 0, 0, 0, 0];
+
+    #[test]
+    fn a_series_has_one_button_more() {
+        let mut long = [0; 4 + 44];
+        long[..18].copy_from_slice(&HELD);
+        long[3] = 44;
+        long[4 + 44 - 18] = 1;
+        assert!(XboxOne::new(0x045E, SERIES).report(&long).unwrap().buttons.has(B::SHARE));
+        assert!(!XboxOne::new(0x045E, 0x02DD).report(&long).unwrap().buttons.has(B::SHARE));
+        assert!(!XboxOne::new(0x045E, SERIES).report(&HELD).unwrap().buttons.has(B::SHARE));
+    }
 
     #[test]
     fn starts_an_xbox_one() {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes the licenses of all that is in the kernel to a file: licenses.py FILE. Fails if a crate has none that fits the GPL, or brings no text."""
+"""Writes the licenses of all that is in the kernel to a file: licenses.py FILE [NOTICE], or of what is in the programs for a PC: licenses.py --pc FILE. Fails if a crate has none that fits the GPL, or brings no text."""
 import json
 import pathlib
 import re
@@ -36,6 +36,22 @@ def packages():
     return sorted((p for p in data["packages"] if p["id"] in used and p["license"] != "GPL-3.0-only"), key=lambda p: (p["name"], p["version"]))
 
 
+def packages_pc():
+    """All crates in the programs for a PC (scripts/pc-tools.sh) that aren't ours: without what only tests and builds need."""
+    run = subprocess.run(["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", "x86_64-unknown-linux-musl",
+                          "--manifest-path", ROOT / "Cargo.toml"], check=True, stdout=subprocess.PIPE)
+    data = json.loads(run.stdout)
+    by_id = {p["id"]: p for p in data["packages"]}
+    nodes = {n["id"]: n["deps"] for n in data["resolve"]["nodes"]}
+    left = [i for i, p in by_id.items() if p["name"] in ("luneo-beam-tool", "luneo-beam-mcp", "luneo-beam-video")]
+    used = set()
+    while left:
+        if (one := left.pop()) not in used:
+            used.add(one)
+            left += [d["pkg"] for d in nodes[one] if any(k["kind"] is None for k in d["dep_kinds"])]
+    return sorted((by_id[i] for i in used if by_id[i]["license"] != "GPL-3.0-only"), key=lambda p: (p["name"], p["version"]))
+
+
 def texts(package):
     """The license files; of several to choose from only the MIT one."""
     folder = pathlib.Path(package["manifest_path"]).parent
@@ -57,17 +73,23 @@ def texts(package):
 
 
 def main():
+    pc = sys.argv[1] == "--pc"
     rust = {"name": "core, alloc, compiler_builtins", "version": "of the Rust compiler", "license": "MIT OR Apache-2.0", "repository": "https://github.com/rust-lang/rust"}
-    parts = {MIT.format("The Rust Project Contributors"): [rust]}
-    for package in packages():
+    # The one for a PC has its own library and all that is in it: that text comes with Rust, and pc-tools.sh puts it beside.
+    parts = {} if pc else {MIT.format("The Rust Project Contributors"): [rust]}
+    for package in packages_pc() if pc else packages():
         parts.setdefault(texts(package), []).append(package)
     out = ["luneo-beam is free software under the GNU General Public License, version 3: gpl-3.0.txt.", "It comes without any warranty.",
-           "Its source, for every release: https://github.com/tangowerk/luneo-beam", "", (ROOT / "docs/third-party.md").read_text().strip()]
+           "Its source, for every release: https://github.com/tangowerk/luneo-beam", ""]
+    out += ["This is about beam-update, beam-mcp and beam-record. For Rust's own library see licenses-rust-library.html."] if pc else [(ROOT / "docs/third-party.md").read_text().strip()]
     for text, those in parts.items():
         out += ["", RULE, *(f"{p['name']} {p['version']} ({p['license']}){' ' + p['repository'] if p['repository'] else ''}" for p in those), RULE, "", text]
-    # Not a crate, but a part of the kernel (docs/third-party.md).
-    out += ["", RULE, "SeaBIOS 1.17.0 (LGPL-3.0-only) https://www.seabios.org", RULE, "", (ROOT / "crates/pc/bios/COPYING.LESSER").read_text().strip("\n")]
-    pathlib.Path(sys.argv[1]).write_text("\n".join(out) + "\n")
+    # Not crates, but parts of the kernel (docs/third-party.md), and of a static program for Linux.
+    out += ["", RULE, "musl (MIT) https://musl.libc.org", RULE, "", (ROOT / "tools/pc/musl-COPYRIGHT.txt").read_text().strip("\n")] if pc else ["", RULE, "SeaBIOS 1.17.0 (LGPL-3.0-only) https://www.seabios.org", RULE, "", (ROOT / "crates/pc/bios/COPYING.LESSER").read_text().strip("\n")]
+    # The film's data has a part by somebody else, and that one's text comes with it (scripts/film-data.sh).
+    if not pc and len(sys.argv) > 2:
+        out += ["", RULE, "In the music of apps/meridian.app", RULE, "", pathlib.Path(sys.argv[2]).read_text().strip()]
+    pathlib.Path(sys.argv[2 if pc else 1]).write_text("\n".join(out) + "\n")
     print(f"{sum(map(len, parts.values()))} crates, {len(parts)} texts")
 
 

@@ -532,6 +532,7 @@ systems! {
         options: &[
             // Which country the board is from: language, warnings, colour of the blood.
             Choice { name: "board", values: &["europe", "usa", "japan", "universe"], standard: 0 },
+            RUN_AHEAD,
         ],
         // A game is a .zip with a file for each chip.
         endings: &[Ending { name: "ZIP", disk: false, whole: false }],
@@ -618,7 +619,7 @@ impl System {
 
     /// Whether the kernel has its program. All others are only files, which images of cards and updates have to bring.
     pub const fn is_built_in(self) -> bool {
-        !matches!(self, System::NeoGeo | System::Meridian)
+        !matches!(self, System::NeoGeo | System::Pc | System::Radio | System::Weather | System::Meridian)
     }
 
     /// One that isn't built in and too large to come with every card and update: whoever wants it gets it as a package of its own.
@@ -654,7 +655,7 @@ impl System {
         System::ALL.iter().copied().find(|s| s.can_load(name) && !is_zip(name))
     }
 
-    /// The system for the file at this path: that of its folder below `games`, on the card, a stick or a share, if it can load it. A file in a
+    /// The system for the file at this path: that of its folder below `games`, on the card (also as `/card`), a stick or a share, if it can load it. A file in a
     /// .zip has the path `FILE.zip/NAME`.
     pub fn of_path(path: &str) -> Option<System> {
         if let Some(name) = app_of(path) {
@@ -662,7 +663,7 @@ impl System {
         }
         let path = path.trim_start_matches('/');
         let (first, rest) = path.split_once('/').unwrap_or((path, ""));
-        let there = if ["usb", "net"].iter().any(|p| first.eq_ignore_ascii_case(p)) { rest.split_once('/').map_or("", |(_, there)| there) } else { path };
+        let there = if ["usb", "net"].iter().any(|p| first.eq_ignore_ascii_case(p)) { rest.split_once('/').map_or("", |(_, there)| there) } else if first.eq_ignore_ascii_case("card") { rest } else { path };
         let mut parts = there.split('/');
         let folder = parts.next().filter(|p| p.eq_ignore_ascii_case("games")).and(parts.next());
         System::ALL.iter().copied().find(|s| s.can_load(path) && folder.is_some_and(|f| f.eq_ignore_ascii_case(s.folder()))).or_else(|| System::of_file(path))
@@ -719,7 +720,7 @@ mod tests {
             assert_eq!(s.drive_sound().is_some(), s.endings().iter().any(|e| e.disk), "{}", s.name());
             assert!(s.drive_sound().is_none_or(|i| s.options()[i] == DRIVE_SOUND));
             assert!(DRIVE_SOUND.values[1..] == DRIVE_SOUNDS && (0..4).all(|i| drive_sound(0, i) == i && drive_sound(i + 1, 2) == i));
-            assert_eq!(s.run_ahead().is_some(), matches!(s.folder(), "c64" | "amiga" | "nes" | "probe"), "{}", s.name());
+            assert_eq!(s.run_ahead().is_some(), matches!(s.folder(), "c64" | "amiga" | "nes" | "neogeo" | "probe"), "{}", s.name());
             // Its value for all games is in the file of the buttons.
             assert!(s.run_ahead().is_none() || !s.about().functions.is_empty());
             assert!(FOR_ALL.iter().all(|c| c.values[0] == "as set" && c.standard == 0));
@@ -750,7 +751,7 @@ mod tests {
         ] {
             assert_eq!(in_zip(path), want, "{path}");
         }
-        for path in ["/games/neogeo/a.zip", "/usb/STICK/games/neogeo/a.zip", "/net/nas/Games/NeoGeo/more/a.ZIP"] {
+        for path in ["/games/neogeo/a.zip", "/card/games/neogeo/a.zip", "/usb/STICK/games/neogeo/a.zip", "/net/nas/Games/NeoGeo/more/a.ZIP"] {
             assert_eq!(System::of_path(path), Some(System::NeoGeo), "{path}");
         }
         assert_eq!(["/usb/STICK/games/nes/a.zip", "/usb/games/neogeo/a.zip", "/usb", "/neogeo/a.zip"].map(System::of_path), [None; 4]);

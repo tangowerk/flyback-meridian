@@ -23,7 +23,7 @@ use crate::{
 };
 use alloc::{boxed::Box, collections::VecDeque, format, string::String, vec, vec::Vec};
 use core::{future::Future, iter::Peekable, pin::Pin};
-use luneo_beam_home::{Choice, Disks, Entry, Fault, Ink, Kind, Open, Setting, Where, Zone};
+use luneo_beam_home::{Choice, Disks, Entry, Fault, Ink, Kind, Open, Setting, Where, Wish, Zone};
 
 /// What the GPL wants a program with a prompt to say (section 5d), and where the names of all are.
 const ABOUT: &str = "Beam, the system of luneo-beam.\nCopyright (C) 2026 tangowerk\n\nFree software: you may use it, pass it on and change it under the GNU General Public License, version 3. There is no warranty, as far as the law allows.\n\nSource: github.com/tangowerk/luneo-beam\n\nIt has work of others in it, among them badline, font8x8 by Daniel Hepper, the drive sounds of VICE (Kajtar Zsolt) and WinUAE (James Bagg, Toni Wilen), smoltcp, sunset and many more crates of Rust. All of them with their licenses are in /licenses.txt, the GPL is in /gpl-3.0.txt. A card without these files: they are beside every release there.";
@@ -730,6 +730,14 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
                 return Err(format!("intro: {} has the screen. freeze stops it for a while", guest.title));
             }
             ctx.now(|w| w.intro()).await;
+            Ok(none())
+        }
+        "pads" => {
+            args.at_most(0)?;
+            if let Some(guest) = ctx.now(|w| w.guest()).await.filter(|g| !g.frozen) {
+                return Err(format!("pads: {} has the screen. freeze stops it for a while", guest.title));
+            }
+            ctx.now(|w| w.wish(Wish::Pads)).await;
             Ok(none())
         }
         "receive" => {
@@ -2172,7 +2180,19 @@ pub fn setting_name(all: &'static [&'static str], typed: &str) -> Option<&'stati
     all.iter().copied().find(|s| path::same(s, typed))
 }
 
+/// With the first letter of a button or the arrows and Enter: they are where they are on both.
+async fn ask_keyboard(ctx: &Ctx) -> Res<Input> {
+    ctx.port.borrow_mut().optional = true;
+    let which = ctx.ask("Which keyboard do you have?".into(), &["German", "US"]).await;
+    ctx.port.borrow_mut().optional = false;
+    ctx.now(move |w| w.set("keyboard", 1 + which as i32)).await.map_err(|f| format!("keyboard: {f}"))?;
+    Ok(say(if which == 0 { "A German one. keyboard 2 makes it a US one." } else { "A US one. keyboard 1 makes it a German one." }))
+}
+
 async fn setting(ctx: &Ctx, name: &'static str, words: &[Word]) -> Res<Input> {
+    if name == "keyboard" && matches!(words, [one] if one.text == "ask") {
+        return ask_keyboard(ctx).await;
+    }
     let (now, outputs) = ctx.now(move |w| (w.setting(name), w.outputs())).await;
     let now: Setting = now.ok_or_else(|| match outputs {
         (true, false) => format!("{name}: only for a display over HDMI, and this picture is for a CRT"),

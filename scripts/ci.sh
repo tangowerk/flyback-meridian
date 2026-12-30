@@ -2,7 +2,7 @@
 # CI inside an Arch Linux container, as root:
 #   scripts/ci.sh test         tests on the host
 #   scripts/ci.sh qemu         the kernel in QEMU's Raspberry Pi 4, the emulators on its processor
-#   scripts/ci.sh image DIR    the SD card image, the kernel and the apps of a release, with their sums, into DIR
+#   scripts/ci.sh image DIR    the SD card image, the kernel, the apps, the film's package and the programs for a PC of a release, with their sums, into DIR
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}
@@ -17,15 +17,18 @@ esac
 pacman -Syu --noconfirm --needed "${deps[@]}" >/dev/null
 # The version that the kernel's profile was made with: with any other the kernel is right, but slower (crates/kernel/profile).
 rust=$(sed -n '1s/^rustc \([0-9.]*\) .*/\1/p' crates/kernel/profile/made-by.txt)
-rustup toolchain install "$rust" --profile minimal --component llvm-tools --target aarch64-unknown-none >/dev/null
+rustup toolchain install "$rust" --profile minimal --component llvm-tools,clippy --target aarch64-unknown-none,aarch64-unknown-linux-musl >/dev/null
 rustup default "$rust" >/dev/null
 
 case "$1" in
 test)
     cargo build --release --workspace --locked
     cargo test --release --workspace --locked
+    # Code that only ARM compiles, which clippy on a PC never sees.
+    cargo clippy --locked --target aarch64-unknown-linux-musl --tests -p luneo-beam-jit -p luneo-beam-pc486 -p luneo-beam-emu-check -p luneo-beam-memory -- -D warnings
     cargo test --manifest-path vendor/sunset/chacha/Cargo.toml --target-dir target/vendor
     scripts/licenses.py target/licenses.txt
+    scripts/licenses.py --pc target/licenses-pc.txt
     scripts/ssh_test.py
     scripts/smb_test.py
     ;;
@@ -37,12 +40,16 @@ qemu)
 image)
     out=$(realpath -m "${2:?output directory}")
     mkdir -p "$out"
+    # Or it fails: a release has the film. LUNEO_BEAM_FILM: a folder with its data, to try this before that is published.
+    scripts/film-data.sh ${LUNEO_BEAM_FILM:+"$LUNEO_BEAM_FILM"}
     # The own tune, never a song from the builder's home.
     LUNEO_BEAM_SONG= scripts/sdcard.sh
-    cp target/kernel8.img target/licenses.txt "$out/"
+    cp target/kernel8.img target/licenses.txt target/showcase.zip "$out/"
     # Built for the image just now.
     for app in $(cargo run --quiet --release --package luneo-beam-tool --bin beam-update -- apps); do cp "target/apps/$app.app" "$out/"; done
     (cd target && zip -q -9 "$out/luneo-beam.img.zip" luneo-beam.img)
-    (cd "$out" && sha256sum luneo-beam.img.zip kernel8.img licenses.txt ./*.app > sha256sums.txt && cat sha256sums.txt)
+    rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl >/dev/null
+    scripts/pc-tools.sh "$out"
+    (cd "$out" && sha256sum -- * > sha256sums.txt && cat sha256sums.txt)
     ;;
 esac

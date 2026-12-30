@@ -1,6 +1,6 @@
 //! Files that are whole, damaged, cut off, and made by somebody who means it.
 
-use luneo_beam_app::{App, BLOCK, CONTRACT, Error, HEAD, Head, KNOWN, LEAST_HEAP, MADE, MOST, NEEDS_OWN, OWN_BLOCK, Parts, PICTURES, Plan, ROOM, contract, write};
+use luneo_beam_app::{App, BLOCK, Behind, CONTRACT, Error, HEAD, Head, KNOWN, LEAST_HEAP, MADE, MOST, NEEDS_OWN, OWN_BLOCK, Parts, PICTURES, Plan, ROOM, SMALL, SMALL_ROOM, contract, write};
 
 const PICTURE: [u8; 4 * 2 * 3] = [7; 24];
 
@@ -33,6 +33,9 @@ fn is_safe(app: &App) {
     assert!((1..=8).contains(&p.name.len()) && p.name.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()), "{:?}", p.name);
     assert!(!p.title.chars().chain(p.version.chars()).any(char::is_control));
     assert_eq!(p.picture.len(), p.picture_size.0 as usize * p.picture_size.1 as usize * 3);
+    if p.needs & SMALL != 0 {
+        assert!(plan.heap + LEAST_HEAP <= plan.small_end() && plan.small_end() + plan.made * BLOCK == SMALL_ROOM);
+    }
 }
 
 #[test]
@@ -170,7 +173,7 @@ fn data_of_its_own() {
 fn the_head_alone() {
     let file = write(&parts()).unwrap();
     let head = Head::read(&file[..HEAD]).unwrap();
-    assert_eq!(head, Head { name: "RINGLET", title: "Ringlet", version: "0.1.0", build: 1_767_000_000, size: file.len(), own: 0 });
+    assert_eq!(head, Head { name: "RINGLET", title: "Ringlet", version: "0.1.0", build: 1_767_000_000, size: file.len(), own: 0, small: false });
     assert_eq!(Head::read(&file), Ok(head));
     (0..HEAD).for_each(|n| assert!(Head::read(&file[..n]).is_err(), "cut off at {n}"));
     // Files from before the number have zeros there.
@@ -222,5 +225,29 @@ fn memory_for_code_of_its_own() {
         file[at] = byte;
         mend(&mut file);
         assert_eq!(App::read(&file), Err(Error::Damaged), "{at}");
+    }
+}
+
+/// Each block of RAM is seen once, or a guest could reach another one's.
+#[test]
+fn a_small_room() {
+    for makes_code in [false, true] {
+        let app = Parts { needs: SMALL, makes_code, ..parts() };
+        let file = write(&app).unwrap();
+        assert!(Head::read(&file).unwrap().small);
+        let plan = App::read(&file).unwrap().plan;
+        let seen: Vec<_> = (0..512).filter_map(|i| plan.behind(i, true).map(|b| (i, b))).collect();
+        let (room, pictures): (Vec<_>, Vec<_>) = seen.iter().partition(|(_, b)| matches!(b, Behind::Room(_)));
+        assert_eq!(room.iter().map(|(_, b)| *b).collect::<Vec<_>>(), (0..SMALL_ROOM / BLOCK).map(Behind::Room).collect::<Vec<_>>());
+        assert_eq!(pictures, [(PICTURES / BLOCK, Behind::Pictures(0)), (PICTURES / BLOCK + 1, Behind::Pictures(1))]);
+        // Its heap goes on without a gap, and the code that it makes is where it is in a large one.
+        assert!((0..plan.small_end() / BLOCK).all(|i| plan.behind(i, true) == Some(Behind::Room(i))));
+        assert!(plan.made().all(|i| matches!(plan.behind(i, true), Some(Behind::Room(n)) if n >= plan.small_end() / BLOCK)));
+        assert_eq!((0..512).filter_map(|i| plan.behind(i, false)).collect::<Vec<_>>(), (0..ROOM / BLOCK).map(Behind::Room).collect::<Vec<_>>());
+        // It has to keep its word.
+        let most = plan.small_end() - LEAST_HEAP - 2 * BLOCK - 64;
+        assert!(write(&Parts { zeros: most, ..app }).is_ok());
+        assert_eq!(write(&Parts { zeros: most + 64, ..app }), Err(Error::TooLarge));
+        assert!(write(&Parts { zeros: most + 64, needs: 0, ..app }).is_ok());
     }
 }

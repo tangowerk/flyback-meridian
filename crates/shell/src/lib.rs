@@ -131,6 +131,7 @@ enum Past {
 }
 
 const MOST_WAITING: usize = 8;
+const ASK_KEYBOARD: &str = "keyboard ask";
 /// How a line went that somebody ended, as elsewhere with Ctrl+C.
 const STOPPED: i32 = 130;
 /// A long press, in microseconds.
@@ -356,6 +357,9 @@ impl Shell {
             (port.heard, port.complaints) = (Heard::default(), 0);
         }
         self.touched();
+        if self.port.borrow().optional {
+            self.stop();
+        }
         self.waiting.push_back(Waiting { line: line.trim().into(), origin: None, lead: false, elsewhere: true });
         true
     }
@@ -394,6 +398,11 @@ impl Shell {
 
     pub fn begin(&mut self) {
         self.answers.starting(false);
+    }
+
+    /// Asks which keyboard it is, as the line `keyboard ask` would, but not as one of the lines from before. Whoever does something else instead isn't held up.
+    pub fn ask_keyboard(&mut self) {
+        self.waiting.push_back(Waiting { line: ASK_KEYBOARD.into(), origin: None, lead: false, elsewhere: false });
     }
 
     /// Letters from elsewhere. A line end runs the line.
@@ -794,6 +803,7 @@ impl Shell {
         port.faults.clear();
         port.failure = None;
         port.answer = None;
+        port.optional = false;
         (port.code, port.line) = (None, None);
         (port.reading, port.leaving, port.open) = (false, false, false);
         (port.page, port.pager, port.call, port.secret, port.enough) = (None, None, None, false, None);

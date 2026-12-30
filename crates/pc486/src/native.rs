@@ -94,6 +94,11 @@ impl<B: Bus> Native<B> {
         self.empty();
     }
 
+    /// No way out knows another block any more.
+    pub fn forget_ways(&mut self) {
+        self.zone.clear_data();
+    }
+
     /// A new block, whose first instruction this is.
     pub fn add(&mut self, first: &Op<B>) {
         self.heads.push(Head { plain: first.run.get(), entry: 0, chained: 0, flat: 0, left: self.hot });

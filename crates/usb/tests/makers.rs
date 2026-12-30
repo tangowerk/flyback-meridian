@@ -231,6 +231,9 @@ fn an_xbox_controller_by_radio() {
     for (low, high, button) in [(1, 0, B::A), (2, 0, B::B), (8, 0, B::X), (16, 0, B::Y), (64, 0, B::LEFT_SHOULDER), (128, 0, B::RIGHT_SHOULDER), (0, 16, B::GUIDE), (0, 32, B::LEFT_STICK), (0, 64, B::RIGHT_STICK)] {
         assert_eq!(r.report(&real(low, high)).unwrap().buttons, button);
     }
+    let mut share = real(1, 0);
+    share[16] = 1;
+    assert_eq!(r.report(&share).unwrap().buttons, B::A | B::SHARE);
     // The left stick up and left, the right trigger, the cross to the right.
     let pad = r.report(&[1, 0, 0, 0, 0, 0, 0x80, 0, 0x80, 0, 0, 0xFF, 3, 3, 0, 0, 0]).unwrap();
     assert!(pad.left.x < -32000 && pad.left.y < -32000 && pad.buttons.has(B::RIGHT) && !pad.buttons.has(B::LEFT_TRIGGER), "{pad:?}");

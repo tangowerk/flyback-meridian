@@ -176,6 +176,7 @@ const SAME: &[(&str, &str)] = &[
     ("chdir", "cd"),
     ("more view", "less"),
     ("copy", "cp"),
+    ("pad controller controllers gamepad joystick joypad jstest evtest", "pads"),
     ("move ren rename", "mv"),
     ("del erase delete", "rm"),
     ("md", "mkdir"),
@@ -408,7 +409,8 @@ const DEVICE: &[Command] = &[
         .more(&["set alone shows all settings, declare the values of the shell. +e is the opposite of -e.", "In a script set $x is the same as set -- $x, unless it begins with the name of a setting."]),
     row("bluetooth", "bluetooth [on|off|pair|remove n]", "controllers without a cable").words("on off pair remove")
         .examples("bluetooth pair\nbluetooth remove 1")
-        .more(&["pair looks for a controller: hold its pairing button until its light blinks fast, then say which one is yours.", "From then on it comes back by itself when it is switched on, as long as bluetooth is on.", "The radio's chip wants its maker's file on the card: /firmware/BCM4345C0.hcd.", "While it is on, the log on the pins 8 and 10 goes on as before."]),
+        .more(&["pair looks for a controller: hold its pairing button until its light blinks fast, then say which one is yours. pads shows what it sends.", "From then on it comes back by itself when it is switched on, as long as bluetooth is on.", "The radio's chip wants its maker's file /firmware/BCM4345C0.hcd. The image for a card has it, updates don't bring it.", "While it is on, the log on the pins 8 and 10 goes on as before."]),
+    row("pads", "pads", "what the controllers send, live: to try one").how(NO_FILES),
     row("columns", "columns [40|80]", "large letters or small ones: so many in a line").words("40 80").examples("columns\ncolumns 40")
         .more(&["columns alone says how many there are now. columns 40 is letters 2, columns 80 is letters 1.", "80 need a picture that is about 500 dots wide or more. Those with 256 or 320 always have 40.", "Very narrow ones have fewer. A terminal that came in over SSH has its own size."]),
     row("free", "free [-b|-k|-m]", "how much memory there is").how(NO_FILES)
@@ -615,7 +617,7 @@ const SCRIPTS: &[Command] = &[
 /// What isn't a command: names, and what `help` says about them.
 pub const PAGES: &[(&str, &[&str])] = &[
     ("script", &["A script is a text whose name ends in .sh, with commands as they are typed here.", "Its name starts it: here, and from /home/bin or another folder in $PATH anywhere. $1 $2 are the words behind it.", "A text without that ending is one if it begins with #!/bin/sh. ./name means the one here.", "help if, for, while, case, fn, values; also: test read sleep set local export"]),
-    ("apps", &["run song.xm: the music player, with all songs of the folder. XM, MOD and SID, best in /music", "run photo.jpg: the same with pictures, best in /pictures", "ls /apps: those that need no file. Their names start them, as ringlet does", "A file there, like ringlet.app, is a newer one: it counts instead of the one that is built in. rm takes it away again.", "Without typing: F2, Apps"]),
+    ("apps", &["run song.xm: the music player, with all songs of the folder. XM, MOD and SID, best in /music", "run photo.jpg: the same with pictures, best in /pictures", "ls /apps: those that need no file. Their names start them, as ringlet does", "pc.app there is the PC: without its file it doesn't run. ringlet.app would be a newer Ringlet than the built-in one, until rm takes it away.", "Without typing: F2, Apps"]),
     ("if then elif else fi", &["if [ -e notes.txt ]; then cat notes.txt; else echo none; fi", "a && b: b only if a went well; a || b: only if not"]),
     ("for do done in", &["for f in *.d64; do echo \"$f\"; done", "for n in $(seq 10); do echo $n; done"]),
     ("while until", &["while [ $n -lt 10 ]; do n=$((n + 1)); done", "ls | while read name; do echo \"$name\"; done"]),

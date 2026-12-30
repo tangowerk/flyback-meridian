@@ -69,7 +69,7 @@ static LAST_WORDS: [LastWords; CORES] = [const { LastWords(UnsafeCell::new(Text:
 unsafe extern "C" {
     static second_start: u8;
     fn second_again() -> !;
-    fn enter_guest(told: *const u8, len: usize, hands: usize, work: Guest, stack: usize, who: usize) -> Left;
+    fn enter_guest(told: *const u8, len: usize, hands: usize, work: Guest, stack: usize, who: usize, end: usize) -> Left;
     static parking_start: u8;
     static parking_end: u8;
 }
@@ -359,7 +359,7 @@ static VISITED: AtomicUsize = AtomicUsize::new(0);
 /// Where this is in RAM if all of it lies in that room. An app from a file has other addresses for it.
 pub fn visited(address: usize, len: usize) -> Option<usize> {
     let room = VISITED.load(Ordering::Relaxed);
-    let (start, base, size) = if heap::is_app(room) { (heap::start(room), BASE, ROOM) } else { (heap::start(room), heap::start(room), heap::SIZE) };
+    let (start, base, size) = if heap::has_file(room) { (heap::start(room), BASE, heap::size(room)) } else { (heap::start(room), heap::start(room), heap::SIZE) };
     let from = address.checked_sub(base)?;
     (from.checked_add(len)? <= size).then_some(start + from)
 }
@@ -370,8 +370,10 @@ pub fn room_of_now() -> usize {
 }
 
 /// Where in an app's program its way in is, for each room; `heap::load` has put it there.
-static ENTRIES: [AtomicUsize; heap::APPS] = [const { AtomicUsize::new(0) }; heap::APPS];
-/// Where in its room that begins which the graphics chip may see, for an app that draws with it; else 0.
+static ENTRIES: [AtomicUsize; heap::ROOMS] = [const { AtomicUsize::new(0) }; heap::ROOMS];
+/// In a small room: where its heap has to end. 0: at the usual place.
+static END: [AtomicUsize; heap::ROOMS] = [const { AtomicUsize::new(0) }; heap::ROOMS];
+/// Where in its room that begins which the graphics chip may see, for an app that draws with it; else 0. Only in the large rooms.
 static SEEN_BY_CHIP: [AtomicUsize; heap::APPS] = [const { AtomicUsize::new(0) }; heap::APPS];
 
 /// On core 1: this app has the room from here on.
@@ -379,9 +381,12 @@ static SEEN_BY_CHIP: [AtomicUsize; heap::APPS] = [const { AtomicUsize::new(0) };
 /// # Safety
 /// As `heap::load`.
 pub unsafe fn move_in(room: usize, app: &App) {
-    ENTRIES[room - heap::GUESTS].store(BASE + app.parts.entry, Ordering::Relaxed);
-    let seen = if app.parts.needs & luneo_beam_app::CHIP != 0 { app.plan.data } else { 0 };
-    SEEN_BY_CHIP[room - heap::GUESTS].store(seen, Ordering::Relaxed);
+    ENTRIES[room].store(BASE + app.parts.entry, Ordering::Relaxed);
+    END[room].store(if heap::is_app(room) { 0 } else { BASE + app.plan.small_end() }, Ordering::Relaxed);
+    if heap::is_app(room) {
+        let seen = if app.parts.needs & luneo_beam_app::CHIP != 0 { app.plan.data } else { 0 };
+        SEEN_BY_CHIP[room - heap::GUESTS].store(seen, Ordering::Relaxed);
+    }
     // SAFETY: the caller's word.
     unsafe { heap::load(room, app) };
 }
@@ -418,7 +423,7 @@ pub fn visit<W: Work, K>(room: usize, crew: bool, tell: impl FnOnce() -> &'stati
     let helping = 2..2 + if crew { helpers() } else { 0 };
     let hands = 1 + helping.len();
     let asked = [told.as_ptr() as usize, told.len(), hands];
-    let left = if heap::is_app(room) {
+    let left = if heap::has_file(room) {
         helping.clone().for_each(|core| give(core, help_app));
         enter(room, way_in(room), asked)
     } else {
@@ -489,7 +494,7 @@ fn help_app() {
 
 /// Of an app from a file.
 fn way_in(room: usize) -> Guest {
-    let entry = ENTRIES[room - heap::GUESTS].load(Ordering::Relaxed);
+    let entry = ENTRIES[room].load(Ordering::Relaxed);
     // SAFETY: a number for `enter`, which lets nobody but the guest go there: in the kernel's map there is nothing.
     unsafe { core::mem::transmute::<usize, Guest>(entry) }
 }
@@ -516,7 +521,7 @@ fn enter(room: usize, work: Guest, [told, len, hands]: [usize; 3]) -> Left {
     if GUARDED {
         mmu::enter(Some(room));
         // SAFETY: from here on `work` can't do anything to the kernel. It returns at most once, or this core is stopped and begins anew.
-        let left = unsafe { enter_guest(told as *const u8, len, hands, work, mmu::guest_stack(me).end, who) };
+        let left = unsafe { enter_guest(told as *const u8, len, hands, work, mmu::guest_stack(me).end, who, END[room].load(Ordering::Relaxed)) };
         mmu::enter(None);
         return left;
     }

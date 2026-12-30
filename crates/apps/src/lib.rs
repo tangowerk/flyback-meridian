@@ -7,6 +7,9 @@
 //! With a picture come cores 2 and 3, as many as x2 says, in the same way but without a question: x0 is 0, and x1 their number. They help until
 //! the answer is there, and leave with `svc #0`, too.
 //!
+//! x3 says where the heap has to end if the room is a small one (`luneo_beam_app::SMALL_ROOM`), else it is 0. Only an app whose head says that it
+//! can live there gets one: `luneo_beam_app::SMALL`.
+//!
 //! `svc #2` lets the graphics chip draw and comes back: only for an app that says so (`About::draws`), and only while it makes a picture. The kernel's
 //! `chip.rs` says how.
 
@@ -20,6 +23,7 @@ use core::cell::UnsafeCell;
 use core::fmt::Write;
 use core::ops::Range;
 use core::panic::PanicInfo;
+use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use linked_list_allocator::LockedHeap;
 use luneo_beam_app::{BASE, MADE, PICTURE, PICTURES};
 use luneo_beam_emu::desk::{Desk, Host};
@@ -32,9 +36,9 @@ pub use luneo_beam_emu::{Core, Known, System};
 macro_rules! app {
     ($system:expr, $core:expr) => {
         #[unsafe(no_mangle)]
-        extern "C" fn answer(told: *const u8, len: usize, hands: usize) -> $crate::Answer {
+        extern "C" fn answer(told: *const u8, len: usize, hands: usize, end: usize) -> $crate::Answer {
             // SAFETY: only `_start` calls this, with what the kernel says.
-            unsafe { $crate::answer(told, len, hands, $system, |system| (system == $system).then_some($core)) }
+            unsafe { $crate::answer([told as usize, len, hands, end], $system, |system| (system == $system).then_some($core)) }
         }
     };
 }
@@ -62,7 +66,8 @@ unsafe extern "C" {
 
 /// # Safety
 /// Once for each question, which is at `told`; and by each processor that helps with it, without one.
-pub unsafe fn answer(told: *const u8, len: usize, hands: usize, system: System, known: Known) -> Answer {
+pub unsafe fn answer([told, len, hands, end]: [usize; 4], system: System, known: Known) -> Answer {
+    let told = told as *const u8;
     if told.is_null() {
         CALLS.help(len);
         return Answer { at: told, len: 0 };
@@ -72,8 +77,10 @@ pub unsafe fn answer(told: *const u8, len: usize, hands: usize, system: System, 
     let mine = unsafe { &mut *MINE.0.get() };
     let (desk, out) = mine.get_or_insert_with(|| {
         let start = &raw const __heap as usize;
-        // SAFETY: from there to the pictures nothing else is in the room (link.ld).
-        unsafe { HEAP.lock().init(start as *mut u8, BASE + PICTURES - if system.about().makes_code { MADE } else { 0 } - start) };
+        SMALL.store(end != 0, Relaxed);
+        let end = if end != 0 { end } else { BASE + PICTURES - if system.about().makes_code { MADE } else { 0 } };
+        // SAFETY: from there to the pictures nothing else is in the room (link.ld), and the kernel's word for the end of a small one.
+        unsafe { HEAP.lock().init(start as *mut u8, end - start) };
         (Desk::new(known), Vec::new())
     });
     /// Usual answers go without asking for memory.
@@ -89,6 +96,13 @@ pub unsafe fn answer(told: *const u8, len: usize, hands: usize, system: System, 
     // The kernel waits until they have gone.
     CALLS.end();
     Answer { at: out.as_ptr(), len: out.len() }
+}
+
+static SMALL: AtomicBool = AtomicBool::new(false);
+
+/// Whether this is a Pi with little memory: there are 32 MB for everything. For the `$core` of `app!`.
+pub fn is_small() -> bool {
+    SMALL.load(Relaxed)
 }
 
 /// What this processor and those that help tell each other.
@@ -142,6 +156,9 @@ impl Chip for Graphics {
     }
 }
 
+/// Bytes for marks to go back to, if the machine leaves so many.
+const MARKS: usize = 32 << 20;
+
 struct Here {
     makes_code: bool,
     helpers: Helpers,
@@ -167,6 +184,11 @@ impl Host for Here {
 
     fn free(&self) -> usize {
         HEAP.lock().free()
+    }
+
+    /// A large room is four times one in the kernel.
+    fn for_marks(&self) -> usize {
+        if is_small() { luneo_beam_emu::desk::RING } else { MARKS }
     }
 
     fn crew(&self) -> &dyn Crew {

@@ -713,7 +713,7 @@ impl World for Fake {
     }
 
     fn settings(&self) -> &'static [&'static str] {
-        &["volume", "brightness", "scanlines", "drive-sound"]
+        &["volume", "keyboard", "brightness", "scanlines", "drive-sound"]
     }
 
     fn outputs(&self) -> (bool, bool) {

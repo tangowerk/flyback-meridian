@@ -140,6 +140,50 @@ fn goes_the_same_way() {
     }
 }
 
+/// Looking at pictures of later changes nothing: not what is heard, nor what is shown or kept.
+#[test]
+fn looks_ahead_and_comes_back() {
+    let (board, game) = (board(), cartridge(plain));
+    let [mut one, mut other] = [(); 2].map(|_| start(None));
+    [&mut one, &mut other].into_iter().for_each(|e| run(e, 40, Some(&board), &game));
+    let mut sounds = [Vec::new(), Vec::new()];
+    for i in 0..60 {
+        let mut input = Input::default();
+        input.pads[0] = Pad(1 << (i / 5 % 12));
+        for (e, sound) in [&mut one, &mut other].into_iter().zip(&mut sounds) {
+            e.set_sound_rate(48_000);
+            e.run_frame(&input, sound);
+        }
+        let mut mark = Vec::new();
+        assert!(other.mark(&mut mark));
+        (0..1 + i % 2).for_each(|_| other.run_ahead(&input, &luneo_beam_emu::Alone));
+        other.back_to(&mark).unwrap();
+        let mut again = Vec::new();
+        assert!(other.mark(&mut again) && again == mark, "{i}: another mark");
+    }
+    assert!(sounds[0] == sounds[1] && one.save_state() == other.save_state());
+    // Cut off, it is an error.
+    let mut mark = Vec::new();
+    other.mark(&mut mark);
+    for size in [0, 3, 40, mark.len() - 1] {
+        assert!(other.clone().back_to(&mark[..size]).is_err(), "{size}");
+    }
+}
+
+/// What somebody has kept in between is of later: after going back it is to be kept once more.
+#[test]
+fn batteries_go_back() {
+    let (mut e, mut mark) = (start(None), Vec::new());
+    run(&mut e, 40, Some(&board()), &cartridge(plain));
+    assert!(e.mark(&mut mark) && e.save_changes().is_some() && e.save_changes().is_none());
+    e.back_to(&mark).unwrap();
+    assert!(e.save_changes().is_some() && e.save_changes().is_none());
+    mark.clear();
+    e.mark(&mut mark);
+    e.back_to(&mark).unwrap();
+    assert!(e.save_changes().is_none(), "nothing was written since");
+}
+
 #[test]
 fn says_what_is_wrong() {
     let (board, game) = (board(), cartridge(plain));
@@ -174,7 +218,10 @@ fn says_what_is_wrong() {
     e.load_state(&state).unwrap();
     run(&mut e, 40, Some(&board), &game);
     assert_eq!(*e.progress(), Progress::Running);
-    // Without its own program there is only this.
-    let why = Emulator::load(System::NeoGeo, "a.zip", &[], &Roms::default(), 48_000, None).err().expect("not built in");
-    assert!(why.to_string().contains("/apps/neogeo.app"));
+}
+
+/// What the kernel links, and what cards and updates bring instead, are the same list.
+#[test]
+fn the_kernel_has_what_nobody_brings() {
+    System::ALL.iter().for_each(|s| assert_eq!(luneo_beam_emu::built_in(*s).is_some(), s.is_built_in(), "{s:?}"));
 }

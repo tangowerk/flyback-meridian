@@ -109,6 +109,19 @@ pub(crate) struct Descriptor {
     pub at: u32,
 }
 
+/// What came of a descriptor that was all right: programs load the same few again and again. True for as long as the same is in the table and
+/// all that was asked is the same, so nobody has to throw it away.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Loaded {
+    descriptor: (u32, u32),
+    /// Privilege, whether it was for the stack, and that there is anything at all.
+    how: u8,
+    segment: Segment,
+}
+
+/// A power of 2.
+pub(crate) const LOADED: usize = 32;
+
 impl Descriptor {
     pub fn base(&self) -> u32 {
         self.low >> 16 | (self.high & 0xFF) << 16 | self.high & 0xFF00_0000
@@ -226,6 +239,31 @@ impl<B: Bus> Cpu<B> {
             self.set_segment(i, s);
             return Some(());
         }
+        let code = selector & !3;
+        let how = 0x80 | self.cpl << 1 | (i == SS) as u8;
+        let place = (selector >> 3) as usize & (LOADED - 1);
+        let (base, limit) = self.table(selector);
+        // Zero is no number of a descriptor, and nothing is remembered of it.
+        if (selector | 7) as u32 <= limit
+            && let Some(descriptor) = self.quick_pair(base.wrapping_add((selector & !7) as u32))
+        {
+            let known = &self.loaded[place];
+            if (known.descriptor, known.how, known.segment.selector) == (descriptor, how, selector) {
+                self.count += cost::SEGMENT;
+                self.set_segment(i, known.segment);
+                return Some(());
+            }
+        }
+        self.load_descriptor(i, selector)?;
+        if code != 0
+            && let Some(descriptor) = self.quick_pair(base.wrapping_add((selector & !7) as u32))
+        {
+            self.loaded[place] = Loaded { descriptor, how, segment: self.seg[i] };
+        }
+        Some(())
+    }
+
+    fn load_descriptor(&mut self, i: usize, selector: u16) -> Done {
         let code = selector & !3;
         if i == SS {
             self.count += cost::SEGMENT;

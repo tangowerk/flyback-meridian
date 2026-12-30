@@ -233,7 +233,16 @@ impl<B: Bus> Cpu<B> {
         let bytes = 1u32 << size;
         let watched = self.tlb[PLAIN + user / 2 + (linear >> 12 & 0xFF) as usize];
         if linear.wrapping_add(bytes - 1) & !PAGE == watched.page {
-            self.write_plain(linear.wrapping_add(watched.to), size, value);
+            let at = linear.wrapping_add(watched.to);
+            if self.blocks.is_surely_plain(at, bytes) && !self.watching {
+                let _ = match size {
+                    0 => put::<0>(&mut self.mem, at as usize, value),
+                    1 => put::<1>(&mut self.mem, at as usize, value),
+                    _ => put::<2>(&mut self.mem, at as usize, value),
+                };
+            } else {
+                self.write_plain(at, size, value);
+            }
             return Some(());
         }
         if linear & PAGE > 0x1000 - bytes {
@@ -287,8 +296,10 @@ impl<B: Bus> Cpu<B> {
         }
     }
 
-    /// Somebody else than the processor has written there (a disk's DMA): `at` in [`Cpu::mem`].
+    /// Somebody else than the processor has written there (a disk's DMA): `at` in [`Cpu::mem`]. Before that, [`Cpu::wake`].
     pub fn changed(&mut self, at: u32, bytes: u32) {
+        self.wake();
+        self.touched = true;
         self.blocks.written(&self.mem, at, bytes);
     }
 
@@ -324,6 +335,13 @@ impl<B: Bus> Cpu<B> {
             Some(at) => get::<S>(&self.mem, at),
             None => self.slow_load(linear, S, 0),
         }
+    }
+
+    /// Eight bytes, if that is easy.
+    #[inline(always)]
+    pub(crate) fn quick_pair(&self, linear: u32) -> Option<(u32, u32)> {
+        let at = self.known(linear, 8, 0)?;
+        Some((get::<2>(&self.mem, at)?, get::<2>(&self.mem, at + 4)?))
     }
 
     pub(crate) fn system_store<const S: u8>(&mut self, linear: u32, value: u32) -> Done {
@@ -374,6 +392,6 @@ impl<B: Bus> Cpu<B> {
         if i == SS {
             self.stack = if s.big() { !0 } else { 0xFFFF };
         }
-        self.see_flat();
+        self.see_flat_one(i);
     }
 }
