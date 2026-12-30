@@ -119,6 +119,8 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
     let mut names = Vec::new();
     loop {
         let turn = time::micros();
+        #[cfg(feature = "bench")]
+        crate::bench::sample();
         longest = longest.max(turn - last_turn);
         #[cfg(feature = "test-keys")]
         crate::world::PARTS[0].fetch_max(turn - last_turn, core::sync::atomic::Ordering::Relaxed);

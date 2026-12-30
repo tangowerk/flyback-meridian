@@ -2735,7 +2735,7 @@ impl Play {
         s.fetched += bench.fetched;
         s.longest = s.longest.max(bench.took);
         #[cfg(feature = "bench")]
-        crate::bench::guest(bench.took, bench.fetched);
+        crate::bench::guest(bench.room, bench.took, bench.fetched);
         bench.count = 0;
         if self.stats.pictures == 500 || self.stats.pictures == 3000 {
             let Stats { pictures, took, fetched, longest, late } = core::mem::take(&mut self.stats);

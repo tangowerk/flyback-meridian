@@ -63,7 +63,10 @@ use core::arch::{asm, global_asm};
 use core::panic::PanicInfo;
 use luneo_beam_proto::Mode;
 
-global_asm!(include_str!("boot.s"));
+#[cfg(not(feature = "bench"))]
+global_asm!(".set samples, 0", include_str!("boot.s"));
+#[cfg(feature = "bench")]
+global_asm!(".set samples, 1", include_str!("boot.s"));
 
 /// Peripherals as the ARM cores see them ("low peripheral" mode, the firmware's default).
 const PERIPHERALS: usize = 0xFE00_0000;
