@@ -456,7 +456,7 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/net` | connections of the shell to others: TCP, UDP, echoes, SSH |
 | `crates/smb` | storage in the network: a client for SMB, and a made-up server that does everything wrong |
 | `crates/usb`, `crates/update` | key reports, signed updates |
-| `crates/bluetooth` | controllers without a cable |
+| `crates/bluetooth` | controllers, keyboards and mice without a cable |
 | `crates/tty`, `crates/web` | a terminal for SSH, Telnet and BBS systems; what the apps need to understand of the web |
 | `crates/signal`, `crates/gpu` | a change of the video mode in short steps; the effects over HDMI |
 | `crates/saves` | states of games: what is in such a file, and where on the card it lies |
