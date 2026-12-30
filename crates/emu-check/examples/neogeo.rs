@@ -1,4 +1,5 @@
 //! Plays a game for the Neo Geo as the app does: its .zip is read in pieces from its folder.
+//! `make FOLDER` writes a board and cartridges of our own instead.
 //! `cargo run --release -p luneo-beam-emu-check --example neogeo BOARD.zip GAME.zip SECONDS OUT.ppm`: BOARD.zip has the board's own chips.
 
 use std::io::{Read, Seek, SeekFrom};
@@ -7,6 +8,15 @@ use luneo_beam_emu::{Core, Emulator, Game, Input, Pad, Progress, Roms, System, T
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [make, folder] = &args[..] && make == "make" {
+        use luneo_beam_emu_check::neogeo::{board, cartridge, plain};
+        let folder = std::path::Path::new(folder);
+        std::fs::write(folder.join("board.zip"), board()).unwrap();
+        std::fs::write(folder.join("game.zip"), cartridge(plain)).unwrap();
+        // Sprites as if they were encrypted.
+        std::fs::write(folder.join("locked.zip"), cartridge(|i| (i.wrapping_mul(0x9E37_79B9) >> 13) as u8)).unwrap();
+        return;
+    }
     let [board, game, seconds, out] = &args[..] else { panic!("BOARD.zip GAME.zip SECONDS OUT.ppm") };
     let path = std::path::Path::new(game);
     let name = path.file_name().unwrap().to_str().unwrap();

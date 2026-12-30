@@ -8,6 +8,7 @@
 extern crate alloc;
 
 pub mod amiga;
+pub mod neogeo;
 pub mod songs;
 
 mod cipher;
