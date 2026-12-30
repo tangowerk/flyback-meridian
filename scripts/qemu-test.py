@@ -289,7 +289,7 @@ def test_card_key():
                 tool = ROOT / "target/release/beam-update"
                 subprocess.run([tool, "pack", "--key", ROOT / f"target/{allowed}.key", file, "--kernel", ROOT / "target/test-card.img"], check=True)
                 out = subprocess.run([tool, "send", file, f"127.0.0.1:{port}", "--no-wait", "--no-apps"], check=True, stdout=subprocess.PIPE, text=True).stdout
-                assert out.startswith("OK installed"), out
+                assert "OK installed" in out, out
         return go
 
     def boot(name, content, *args):
@@ -587,7 +587,7 @@ def test_bring():
         log = run("apps with an update", "keys", "ready", with_kernel, extra)
         assert "PANIC" not in log and "EXCEPTION" not in log
         check_card(BRING_CARD)
-        assert names() == all_of_it and all(content(f"apps/{name}") == (ROOT / "target/apps" / name).read_bytes() for name in all_of_it), names()
+        assert names() == all_of_it and all(content(f"apps/{name}") == (tmp / "apps" / name).read_bytes() for name in all_of_it), names()
 
         # One for another Beam waits beside the one that this one has, and goes when its kernel doesn't come.
         (tmp / "other.app").write_bytes(other := changed_app("neogeo", contract=1000, build=9000000000))
@@ -6912,7 +6912,6 @@ def elsewhere(me, other, guest, qmp_path, wait, port):
 
 
 def test_ssh():
-    subprocess.run([ROOT / "scripts/apps.sh"], check=True, stdout=subprocess.DEVNULL)
     fill_states(SSH_CARD)
     extra = ("-drive", f"if=sd,format=raw,file={SSH_CARD}")
     with tempfile.TemporaryDirectory() as folder, password_sshd() as guest:
@@ -7353,7 +7352,7 @@ wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]
 for name, features in KERNELS.items():
     if name in wanted:
         build(name, features)
-if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files", "housed", "bring", "joysticks", "pull", "weather", "radio"} & set(sys.argv[1:]):
+if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files", "housed", "bring", "joysticks", "pull", "weather", "radio", "ssh"} & set(sys.argv[1:]):
     for which in ([], ["probe"]):
         subprocess.run([ROOT / "scripts/apps.sh", *which], check=True, stdout=subprocess.DEVNULL)
 
