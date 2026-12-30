@@ -3,8 +3,8 @@
 mod common;
 
 use common::*;
-use luneo_beam_files::{Files, Found};
-use luneo_beam_home::{Fault, Kind, Room, Zone};
+use luneo_beam_files::{Files, Found, Moving};
+use luneo_beam_home::{Fault, Kind, Room, Zone, places};
 use luneo_beam_menu::Settings;
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -1193,7 +1193,7 @@ fn exchanged(kinds: Kinds, most: usize, seed: u32) {
 /// The settings with the power cut after every block, also with one of them half old and half new: there are always the ones before or the new ones.
 #[test]
 fn settings_are_the_old_or_the_new_ones() {
-    const NAMES: [&str; 2] = ["/BEAM-A.CFG", "/BEAM-B.CFG"];
+    const NAMES: [&str; 2] = places::OLD_SETTINGS;
     // As the kernel finds them after a start.
     fn found(image: &Image) -> Option<Settings> {
         let tree = look(&image.card).unwrap().0;
@@ -1265,4 +1265,237 @@ fn settings_are_the_old_or_the_new_ones() {
         assert_eq!(wait(&image.card, || files.tidy()), Ok(()));
         assert_eq!(image.fsck(), Vec::<String>::new());
     }
+}
+
+/// Beam's own files where an older kernel looks for them, as it sees them.
+fn old_view(tree: &Tree) -> Vec<Option<Vec<u8>>> {
+    places::before(false).iter().map(|b| tree.get(b.old).cloned().flatten()).collect()
+}
+
+fn new_view(tree: &Tree) -> Vec<Option<Vec<u8>>> {
+    places::before(false).iter().map(|b| tree.get(b.now).cloned().flatten()).collect()
+}
+
+/// One start of a kernel that knows the new place, until nothing is left to be done. `counts`: it is no trial.
+struct Boot(Files<Card>, Moving);
+
+impl Boot {
+    fn new(image: &Image, counts: bool) -> Self {
+        let mut boot = Self(image.files(), Moving::new(false));
+        if counts {
+            boot.1.counts();
+        }
+        boot.rest(image);
+        assert!(boot.1.is_ready());
+        boot
+    }
+
+    fn rest(&mut self, image: &Image) {
+        while !self.1.is_idle() {
+            let files = &mut self.0;
+            assert!(self.1.poll(|ask| Poll::Ready(wait(&image.card, || ask.put(files)))));
+        }
+    }
+
+    /// As the server for SSH does it: beside the old one, and then in its place. `None`: removed.
+    fn set(&mut self, image: &Image, path: &str, data: Option<&[u8]>) {
+        let (files, new) = (&mut self.0, format!("{path}.new"));
+        match data {
+            Some(data) => {
+                assert_eq!(wait(&image.card, || files.write(&new, 0, data)), Ok(()));
+                assert_eq!(wait(&image.card, || files.replace(&new, path)), Ok(()));
+            }
+            None => assert_eq!(wait(&image.card, || files.remove(path)), Ok(())),
+        }
+        assert!(places::is_followed(path));
+        self.1.changed();
+        self.rest(image);
+    }
+}
+
+fn put(image: &Image, path: &str, data: &[u8]) {
+    let files = &mut image.files();
+    let _ = wait(&image.card, || files.make_folder(path.rsplit_once('/').unwrap().0));
+    assert_eq!(wait(&image.card, || files.write(path, 0, data)), Ok(()));
+}
+
+/// The card as an older kernel left it.
+fn with_old_files(name: &str, kinds: Kinds) -> Image {
+    let image = Image::new(name, kinds);
+    for (i, b) in places::before(false).iter().enumerate() {
+        // Paired is nothing yet.
+        if b.now != places::PAIRED {
+            put(&image, b.old, &vec![i as u8 + 65; [65, 5000, 3][i % 3]]);
+        }
+    }
+    for (old, _) in places::TEXTS {
+        put(&image, old, old.as_bytes());
+    }
+    put(&image, "/games/x.d64", b"not ours");
+    image
+}
+
+/// Does `act`, then all of it once more block by block on a copy, with `check` after each block.
+fn cut(image: &Image, act: impl FnOnce(), mut check: impl FnMut(&Image, &str)) {
+    let slow = image.copy("slow");
+    image.card.writes.take();
+    act();
+    let writes = image.card.writes.take();
+    for (i, (block, data)) in writes.iter().enumerate() {
+        slow.card.file.write_all_at(data, (block - START) as u64 * 512).unwrap();
+        check(&slow, &format!("{:?}, {} of {} blocks", image.kinds, i + 1, writes.len()));
+    }
+}
+
+/// Wherever the power goes while Beam's own files move, an older kernel finds its own as they were, and the next start brings all of them.
+#[test]
+fn own_files_move() {
+    for kinds in [KINDS[0], KINDS[2], KINDS[4]] {
+        for trial in [true, false] {
+            let image = with_old_files("moves", kinds);
+            let before = old_view(&look(&image.card).unwrap().0);
+            let mut n = 0;
+            cut(&image, || drop(Boot::new(&image, !trial)), |slow, what| {
+                let now = look(&slow.card).unwrap().0;
+                assert!(old_view(&now) == before, "{what}: an older kernel misses something");
+                assert!(now["/games/x.d64"].as_deref() == Some(b"not ours"));
+                for (old, new) in places::TEXTS {
+                    assert!([old, new].iter().any(|p| now.get(*p).is_some_and(|t| t.as_deref() == Some(old.as_bytes()))), "{what}: {old}");
+                }
+                n += 1;
+                if n % 5 == 0 {
+                    let next = slow.copy("next");
+                    Boot::new(&next, true);
+                    let then = look(&next.card).unwrap().0;
+                    assert!(new_view(&then) == before && old_view(&then) == before, "{what}: the next start");
+                    assert!(places::TEXTS.iter().all(|t| !then.contains_key(t.0) && then.contains_key(t.1)), "{what}");
+                }
+            });
+            let now = look(&image.card).unwrap().0;
+            assert!(new_view(&now) == before && now.keys().all(|k| !k.ends_with(".new")));
+            // On trial nothing says that the new place counts.
+            assert_eq!(now.contains_key(places::TEXTS[0].0), trial);
+            let mut files = image.files();
+            assert!(wait(&image.card, || files.room()).is_ok());
+            assert_eq!(wait(&image.card, || files.tidy()), Ok(()));
+            assert_eq!(image.fsck(), Vec::<String>::new());
+            // Another start has nothing to do.
+            image.card.writes.take();
+            Boot::new(&image, !trial);
+            assert!(image.card.writes.take().is_empty());
+        }
+    }
+}
+
+/// As long as the new kernel is on trial the older one has the last word, afterwards never again.
+#[test]
+fn who_counts() {
+    let image = with_old_files("counts", KINDS[1]);
+    let of = |path: &str| look(&image.card).unwrap().0.get(path).cloned().flatten();
+    let mut trial = Boot::new(&image, false);
+    // Paired on trial, and somebody thrown out: both have it.
+    trial.set(&image, places::PAIRED, Some(b"pad"));
+    trial.set(&image, places::KNOWN, Some(b"only one"));
+    trial.set(&image, places::HOME, None);
+    assert!(of("/ssh/bluetooth").unwrap() == b"pad" && of("/ssh/authorized_keys").unwrap() == b"only one" && of("/beam-home.txt").is_none());
+    // The trial fails, and the older kernel lives on for a while.
+    put(&image, "/ssh/authorized_keys", b"another one");
+    put(&image, "/beam-home.txt", b"another disk");
+    let mut files = image.files();
+    assert_eq!(wait(&image.card, || files.remove("/ssh/bluetooth")), Ok(()));
+    let mut next = Boot::new(&image, false);
+    let same = |what: &str| {
+        let now = look(&image.card).unwrap().0;
+        assert!(new_view(&now) == old_view(&now), "{what}");
+    };
+    same("the older one counts");
+    assert!(of(places::KNOWN).unwrap() == b"another one" && of(places::PAIRED).is_none());
+    // This one passes.
+    next.1.counts();
+    next.rest(&image);
+    assert!(of(places::MOVED).unwrap().ends_with(b"state: moved\n"));
+    // Now somebody starts the older one again, which lets somebody in and pairs something.
+    put(&image, "/ssh/authorized_keys", b"thrown out");
+    put(&image, "/ssh/bluetooth", b"other pad");
+    Boot::new(&image, true);
+    same("the new one counts");
+    assert!(of(places::KNOWN).unwrap() == b"another one" && of(places::PAIRED).is_none());
+    // Nothing new comes to the old place. On another card, the one of an image, nothing ever does.
+    let mut last = Boot::new(&image, true);
+    last.set(&image, places::PAIRED, Some(b"pad"));
+    assert!(of("/ssh/bluetooth").is_none());
+    // The copies go, and with them the old settings.
+    put(&image, "/ssh/mounts.new", b"left over");
+    let kept = new_view(&look(&image.card).unwrap().0);
+    let first = image.copy("first");
+    for path in places::OLD_SETTINGS {
+        let mut files = first.files();
+        assert_eq!(wait(&first.card, || files.keep(path, &[b'x'; 1536])), Ok(()));
+    }
+    let mut boot = Boot::new(&first, true);
+    let mut n = 0;
+    cut(&first, || { boot.1.drops(); boot.rest(&first) }, |slow, what| {
+        let now = look(&slow.card).unwrap().0;
+        assert!(new_view(&now) == kept, "{what}");
+        n += 1;
+        if n % 4 == 0 {
+            let next = slow.copy("next");
+            let mut boot = Boot::new(&next, true);
+            boot.1.drops();
+            boot.rest(&next);
+            let now = look(&next.card).unwrap().0;
+            assert!(new_view(&now) == kept && now.keys().all(|k| k.starts_with("/system") || k.starts_with("/games")), "{what}: {:?}", now.keys());
+        }
+    });
+}
+
+/// What is taken back is gone in the old place, too, wherever the power goes, at the latest with the next start.
+#[test]
+fn taken_back_is_taken_back() {
+    for path in [places::KNOWN, places::HOME] {
+        let image = with_old_files("back", KINDS[3]);
+        let mut boot = Boot::new(&image, true);
+        let old = places::before(false).into_iter().find(|b| b.now == path).unwrap().old;
+        let before = look(&image.card).unwrap().0[path].clone();
+        let less = (path == places::KNOWN).then_some(&b"one less"[..]);
+        cut(&image, || boot.set(&image, path, less), |slow, what| {
+            let next = slow.copy("next");
+            Boot::new(&next, true);
+            let now = look(&next.card).unwrap().0;
+            let at = |path: &str| now.get(path).cloned().flatten();
+            assert!(at(path) == at(old) && (at(path) == before || at(path).as_deref() == less), "{path}, {what}");
+        });
+        let now = look(&image.card).unwrap().0;
+        assert!(now.get(old).cloned().flatten().as_deref() == less);
+    }
+}
+
+#[test]
+fn without_room_or_a_card_nothing_is_lost() {
+    let image = with_old_files("full", KINDS[4]);
+    let before = old_view(&look(&image.card).unwrap().0);
+    let (mut files, len) = (image.files(), 32 << 10);
+    let mut at = 0;
+    while wait(&image.card, || files.write("/large", at, &vec![1; len])).is_ok() {
+        at += len as u64;
+    }
+    let mut boot = Boot::new(&image, true);
+    assert!(!boot.1.take_log().is_empty());
+    let here = |n: usize| look(&image.card).unwrap().0.get(places::before(false)[n].now).is_some_and(|d| *d == before[n]);
+    assert!(old_view(&look(&image.card).unwrap().0) == before && !here(1));
+    // What isn't here because of that doesn't count as taken back.
+    boot.1.changed();
+    boot.rest(&image);
+    assert!(old_view(&look(&image.card).unwrap().0) == before);
+    assert_eq!(wait(&image.card, || boot.0.remove("/large")), Ok(()));
+    // The card comes and goes: begun again each time, and it ends.
+    let (mut files, mut moving, mut calls) = (image.files(), Moving::new(false), 0);
+    moving.counts();
+    while !moving.is_idle() {
+        calls += 1;
+        let gone = calls % 41 == 0 && calls < 400;
+        assert_eq!(moving.poll(|ask| if gone { Poll::Ready(Err(Fault::NoCard)) } else { Poll::Ready(wait(&image.card, || ask.put(&mut files))) }), !gone);
+    }
+    let now = look(&image.card).unwrap().0;
+    assert!(new_view(&now) == before && old_view(&now) == before);
 }
