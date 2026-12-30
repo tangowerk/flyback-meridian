@@ -171,9 +171,10 @@ eye landing+0     @pad -705  -9 318
 eye landing+1.8   @pad -440  10 226
 eye landing+3.5   @pad -236  27 158
 eye landing+5.1   @pad -150  42 112
-to  landing+0     @pad -748   1 238
-to  landing+1.8   @pad -462   9 157
-to  landing+3.5   @pad -200  28  68
+# High enough that the light on the mole stays below the picture.
+to  landing+0     @pad -748   6 238
+to  landing+1.8   @pad -462  15 157
+to  landing+3.5   @pad -200  30  68
 to  landing+5.1   @pad  -44  41  16
 ship landing+0    @pad -760   0 240
 ship landing+1.8  @pad -470   9 160
