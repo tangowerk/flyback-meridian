@@ -174,6 +174,9 @@ dependencies = [
 [[package]]
 name = "luneo-beam-systems"
 version = "0.1.0"
+dependencies = [
+ "luneo-beam-app",
+]
 
 [[package]]
 name = "luneo-beam-term"

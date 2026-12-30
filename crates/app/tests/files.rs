@@ -173,7 +173,7 @@ fn data_of_its_own() {
 fn the_head_alone() {
     let file = write(&parts()).unwrap();
     let head = Head::read(&file[..HEAD]).unwrap();
-    assert_eq!(head, Head { name: "RINGLET", title: "Ringlet", version: "0.1.0", build: 1_767_000_000, size: file.len(), own: 0, small: false });
+    assert_eq!(head, Head { name: "RINGLET", title: "Ringlet", version: "0.1.0", build: 1_767_000_000, size: file.len(), own: 0, small: false, about: (192 + 4 * 2 * 3 + 13, 0) });
     assert_eq!(Head::read(&file), Ok(head));
     (0..HEAD).for_each(|n| assert!(Head::read(&file[..n]).is_err(), "cut off at {n}"));
     // Files from before the number have zeros there.

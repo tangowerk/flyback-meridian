@@ -6,6 +6,9 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[dependencies]
+luneo-beam-app = { path = "../app" }
+
 [features]
 # A made-up system for tests (crates/emu/src/probe.rs), never in a kernel for people.
 probe = []

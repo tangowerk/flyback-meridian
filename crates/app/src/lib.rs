@@ -21,6 +21,7 @@
 extern crate alloc;
 
 pub mod about;
+pub mod trust;
 pub mod choice;
 pub mod elf;
 
@@ -147,6 +148,8 @@ pub struct Head<'a> {
     pub own: u64,
     /// See `SMALL`.
     pub small: bool,
+    /// Where it says something about itself, and how many bytes: none if it is one that Beam knows.
+    pub about: (usize, usize),
 }
 
 /// Where its parts go, from the beginning of the room. Code may only be read and executed, constants only be read, the rest never be executed.
@@ -180,6 +183,12 @@ pub enum Error {
     TooLarge,
     /// It has the name of another one.
     Other,
+    /// It isn't Beam's and doesn't say what it is.
+    Silent,
+    /// It isn't Beam's, but called like one that is.
+    Taken,
+    /// Beam knows no more by others.
+    Many,
     /// This Pi has only small rooms, and it isn't `SMALL`.
     Room,
 }
@@ -194,6 +203,9 @@ impl fmt::Display for Error {
             Error::Damaged => f.write_str("the app's file is damaged"),
             Error::TooLarge => f.write_str("the app is too large"),
             Error::Other => f.write_str("the file has another app"),
+            Error::Silent => f.write_str("the app says nothing about itself"),
+            Error::Taken => f.write_str("the name of the app is one of Beam's"),
+            Error::Many => f.write_str("there are too many apps"),
             Error::Room => f.write_str("the app needs a Pi with 2 GB or more"),
         }
     }
@@ -324,9 +336,10 @@ impl<'a> Head<'a> {
         if (own > 0) != (needs & NEEDS_OWN != 0) || own > MOST_OWN || (number(head, ABOUT_LEN.start)? > 0) != (needs & ABOUT != 0) {
             return None;
         }
+        let about = (HEAD + picture + self::size(head, 32)?, self::size(head, ABOUT_LEN.start)?);
         let names = &head[NAMES..];
         let name = text(&names[..8]).filter(|n| is_name(n))?;
-        Some(Self { name, title: text(&names[8..48])?, version: text(&names[48..])?, build: u64::from_le_bytes(head[BUILD].try_into().ok()?), size, own, small: needs & SMALL != 0 })
+        Some(Self { name, title: text(&names[8..48])?, version: text(&names[48..])?, build: u64::from_le_bytes(head[BUILD].try_into().ok()?), size, own, small: needs & SMALL != 0, about })
     }
 }
 

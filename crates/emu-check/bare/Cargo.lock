@@ -128,6 +128,10 @@ name = "luneo-beam-a500"
 version = "0.1.0"
 
 [[package]]
+name = "luneo-beam-app"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-emu"
 version = "0.1.0"
 dependencies = [
@@ -262,6 +266,9 @@ dependencies = [
 [[package]]
 name = "luneo-beam-systems"
 version = "0.1.0"
+dependencies = [
+ "luneo-beam-app",
+]
 
 [[package]]
 name = "luneo-beam-term"

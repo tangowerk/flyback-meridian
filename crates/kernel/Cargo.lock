@@ -648,6 +648,7 @@ dependencies = [
  "luneo-beam-update",
  "luneo-beam-usb",
  "luneo-beam-zip",
+ "sha2",
  "smoltcp",
 ]
 
@@ -818,6 +819,9 @@ dependencies = [
 [[package]]
 name = "luneo-beam-systems"
 version = "0.1.0"
+dependencies = [
+ "luneo-beam-app",
+]
 
 [[package]]
 name = "luneo-beam-term"

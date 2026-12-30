@@ -99,7 +99,7 @@ pub use inside::Inside;
 pub use wish::{Calling, DATA, JOURNAL, MOST, NOISE, PIECE, Told, Wish};
 pub use lace::Field;
 pub use luneo_beam_pc486::Zone;
-pub use luneo_beam_systems::{Choice, Rom, System, buttons};
+pub use luneo_beam_systems::{Choice, Rom, System, buttons, others};
 pub use rom::{Roms, Search};
 
 /// What a picture is like: `Machine::video`.
@@ -391,7 +391,8 @@ pub fn built_in(system: System) -> Option<Core> {
         System::Viewer => Core::VIEWER,
         #[cfg(feature = "probe")]
         System::Probe => Core::PROBE,
-        System::NeoGeo | System::Pc | System::Radio | System::Weather | System::Meridian => return None,
+        // Only files: `System::is_built_in` says the same, a test compares them.
+        _ => return None,
     })
 }
 
