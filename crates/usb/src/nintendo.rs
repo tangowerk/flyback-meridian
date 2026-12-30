@@ -73,7 +73,7 @@ impl Switch {
                 }
                 use Buttons as B;
                 let buttons = B::pick(right, [B::X, B::Y, B::A, B::B, B::NONE, B::NONE, B::RIGHT_SHOULDER, B::RIGHT_TRIGGER])
-                    | B::pick(middle, [B::BACK, B::START, B::RIGHT_STICK, B::LEFT_STICK, B::GUIDE, B::NONE, B::NONE, B::NONE])
+                    | B::pick(middle, [B::BACK, B::START, B::RIGHT_STICK, B::LEFT_STICK, B::GUIDE, B::SHARE, B::NONE, B::NONE])
                     | B::pick(left, [B::DOWN, B::UP, B::RIGHT, B::LEFT, B::NONE, B::NONE, B::LEFT_SHOULDER, B::LEFT_TRIGGER]);
                 let sticks = if self.has_sticks { [stick([a, b, c]), stick([d, e, f])] } else { Default::default() };
                 let triggers = [B::LEFT_TRIGGER, B::RIGHT_TRIGGER].map(|t| if buttons.has(t) { 255 } else { 0 });

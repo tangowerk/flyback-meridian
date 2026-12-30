@@ -50,16 +50,30 @@ Not at all: the PlayStation 3's controller, the Xbox 360's receiver, and other r
 
 ## Without a cable
 
-By Bluetooth, for now those that speak its newer kind (Low Energy): the Xbox controllers since 2021 with their current firmware. **Not tried with a real one yet.**
+By Bluetooth, for now those that speak its newer kind (Low Energy): the Xbox controllers since 2021 with their current firmware. Tried with one of the Xbox Series X|S: all buttons and sticks, also in a game, and it comes back by itself after a restart or after it was switched off.
 Those of the PlayStation, of the Switch and most of 8BitDo speak the older kind and don't work yet; keyboards neither.
 
-1. The radio's chip wants a file of its maker. It isn't in Beam's images: put `BCM4345C0.hcd` from
-   [Raspberry Pi's collection](https://github.com/RPi-Distro/bluez-firmware/tree/pios/trixie/debian/firmware/broadcom) into the folder `/firmware` of the card. It is for the chip on the Raspberry Pi, and only for that.
+1. The radio's chip wants a file of its maker. Beam's image has it, updates don't bring it. If your card doesn't have `/firmware/BCM4345C0.hcd`: put it there, from
+   [Raspberry Pi's collection](https://github.com/RPi-Distro/bluez-firmware/tree/pios/trixie/debian/firmware/broadcom). It is for the chip on the Raspberry Pi, and only for that.
 2. `bluetooth pair`, and hold the small button of the controller until its light blinks fast. Beam shows what calls; choose yours.
-3. From then on it comes back by itself when it is switched on. `bluetooth` shows those that are paired, `bluetooth remove 1` ends it for the first.
+3. From then on it comes back by itself when it is switched on. `bluetooth` shows those that are paired, `bluetooth remove 1` ends it for the first. `pads` shows how good the radio is, see [below](#trying-one).
 
 `bluetooth off` switches the radio off, as it is from the start. The pairings are on the card in `/ssh/bluetooth`, which the shell doesn't show: whoever has that file could pretend to be the controller.
 A controller that was paired with something else in between has to be paired again.
+
+## Trying one
+
+*Controllers...* in the menu *Beam*, or `pads` in the shell, shows live what they send, also while a game stands still behind it. One has the whole page, two are side by side.
+
+- A button is lit as long as it is held, with the number of times it was pressed since the page was opened: press one 20 times, and it says 20 if none was lost and none counted twice. `#18` is a button that Beam has no name for.
+- The sticks are dots in their circles, with their way in percent. The marks around the left one are the directions that games get from it, from the inner circle on. In the inner circle of the right one nothing happens.
+- The triggers are bars; from the white line on they are pressed.
+- `119/s`: reports in the last second. `gap 12 ms`: the longest time without one while a stick was moving, in the last 5 seconds; from 30 ms on it is orange. Move a stick in circles for it: many controllers only send when something changes,
+  and `quiet` or `still` is just a calm hand.
+- `gone 3 s`: it isn't there any more. When it comes back the presses go on, and the page says how long it was away.
+
+Buttons do nothing else there. **B held for a second** goes back, also Guide, or Start and Select together; on a keyboard Escape or Enter at once.
+A receiver looks like a controller by cable to Beam, so for most of them it says `USB`.
 
 ## Choosing
 

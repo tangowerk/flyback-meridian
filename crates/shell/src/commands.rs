@@ -5,7 +5,7 @@ use crate::{
     filters::{self, Cut, Find, Tee, Test, Tr, Uniq, Wanted},
     awk::Source,
     grep::{Grep, How, MOST_AROUND},
-    history, marks, more,
+    bytes, history, info, less, marks, more,
     pack::{self, Does, How as GzipHow, Make, Take},
     parse::{self, Word},
     path,
@@ -15,7 +15,7 @@ use crate::{
     share::NET,
     streams::{self, By, Bytes, Chain, Fields, LastBytes, Lines, Order, Files, Fixed, Follow, From, Head, Hex, Input, Sort, Tail},
     table,
-    text, tools,
+    sums, text, tools,
     hdimage::Wanted as HardDisk,
     unzip::Wanted as Unzip,
     walk::{Listed, MOST_FILES, TOO_MANY, Walk, Way, few},
@@ -24,7 +24,7 @@ use crate::{
 };
 use alloc::{boxed::Box, collections::VecDeque, format, string::String, vec, vec::Vec};
 use core::{future::Future, iter::Peekable, pin::Pin};
-use luneo_beam_home::{Choice, Disks, Entry, Fault, Ink, Kind, Open, Setting, Where, Zone};
+use luneo_beam_home::{Choice, Disks, Entry, Fault, Ink, Kind, Open, Setting, Where, Wish, Zone};
 
 /// What the GPL wants a program with a prompt to say (section 5d), and where the names of all are.
 const ABOUT: &str = "Beam, the system of luneo-beam.\nCopyright (C) 2026 tangowerk\n\nFree software: you may use it, pass it on and change it under the GNU General Public License, version 3. There is no warranty, as far as the law allows.\n\nSource: github.com/tangowerk/luneo-beam\n\nIt has work of others in it, among them badline, font8x8 by Daniel Hepper, the drive sounds of VICE (Kajtar Zsolt) and WinUAE (James Bagg, Toni Wilen), smoltcp, sunset and many more crates of Rust. All of them with their licenses are in /licenses.txt, the GPL is in /gpl-3.0.txt. A card without these files: they are beside every release there.";
@@ -191,6 +191,89 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             let pipe = args.words.iter().any(|w| !w.quoted && w.text == "-");
             let input = if pipe { Chain::on(each(ctx, &args, input, usize::MAX).await?) } else { read_from(ctx, &args, input).await? };
             Ok(if numbered { more::numbered(input, false) } else { input })
+        }
+        "less" => {
+            let name = match &args.words[..] {
+                [] => "the pipe".into(),
+                [one] => one.text.clone(),
+                [one, more @ ..] => format!("{} and {} more", one.text, more.len()),
+            };
+            let input = read_from(ctx, &args, input).await?;
+            page_by_page(ctx, name, input, less::How { numbers: args.has('N'), chop: args.has('S'), fold: args.has('i') }).await
+        }
+        "man" => {
+            if let Some(word) = args.value('k') {
+                return crate::help::about(word, ctx.columns);
+            }
+            // `man 1 ls`
+            args.at_most(2)?;
+            let name = args.texts().last().map(|n| String::from(*n)).ok_or_else(|| format!("man: which command? {}", args.usage()))?;
+            let input = crate::help::help(ctx, Some(&name)).await?;
+            page_by_page(ctx, format!("man {name}"), input, less::How::default()).await
+        }
+        "tree" => {
+            let deepest = args.value('L').map_or(Some(usize::MAX), |n| n.parse().ok()).filter(|n| *n > 0).ok_or("tree: -L how deep?")?;
+            Ok(info::tree(ctx, starts(ctx, &args.words).await?, info::Tree { all: args.has('a'), folders: args.has('d'), deepest }))
+        }
+        "stat" | "file" => {
+            if args.words.is_empty() {
+                return Err(format!("{command}: which file? {}", args.usage()));
+            }
+            let all = starts(ctx, &args.words).await?;
+            if command == "stat" { info::stat(ctx, all, args.value('c')).await } else { info::file(ctx, all, args.has('b')).await }
+        }
+        "free" => {
+            args.at_most(0)?;
+            Ok(info::free(ctx, args.letters().chars().rfind(|c| "bkm".contains(*c))).await)
+        }
+        "uptime" => {
+            args.at_most(0)?;
+            info::uptime(ctx, args.has('p'), args.has('s')).await
+        }
+        "uname" => {
+            args.at_most(0)?;
+            Ok(info::uname(ctx, &args.flags).await)
+        }
+        "hostname" => {
+            args.at_most(0)?;
+            info::hostname(ctx, args.has('I')).await
+        }
+        "cal" => {
+            args.at_most(2)?;
+            info::cal(ctx, &args.texts(), args.has('s'), args.has('y')).await
+        }
+        "md5sum" | "sha256sum" => {
+            if args.words.is_empty() && input.is_none() {
+                return Err(format!("{command}: which file? {}", args.usage()));
+            }
+            Ok(sums::sums(ctx, command == "md5sum", args.has('c'), args.words, input))
+        }
+        "base64" => {
+            let width = args.value('w').map_or(Some(76), |n| n.parse().ok()).ok_or("base64: -w how many letters?")?;
+            let input = read_from(ctx, &args, input).await?;
+            Ok(if args.has('d') { sums::decode(input, args.has('i')) } else { sums::encode(input, width) })
+        }
+        "strings" => bytes::strings(read_from(ctx, &args, input).await?, &args.flags),
+        "xxd" => bytes::xxd(read_from(ctx, &args, input).await?, &args.flags),
+        "od" => bytes::od(read_from(ctx, &args, input).await?, &args.flags),
+        "yes" => Ok(bytes::yes(&args.texts())),
+        "join" => {
+            let mut both = each(ctx, &args, input, 2).await?.into_iter();
+            let (Some(a), Some(b)) = (both.next(), both.next()) else { return Err(format!("join: which two files? {}", args.usage())) };
+            bytes::join(a, b, &args.flags)
+        }
+        "split" => {
+            args.at_most(2)?;
+            let name = if args.words.len() == 2 { args.words.pop() } else { None }.map_or("x".into(), |w| w.text);
+            args.words.retain(|w| w.quoted || w.text != "-");
+            let input = read_from(ctx, &args, input).await?;
+            bytes::split(ctx, input, &name, &args.flags).await.map(|()| none())
+        }
+        "bc" => {
+            if args.words.is_empty() && input.is_none() && is_seen(ctx) {
+                return crate::bc::talk(ctx, args.has('l')).await.map(|()| none());
+            }
+            Ok(crate::bc::bc(read_from(ctx, &args, input).await?, args.has('l')))
         }
         "edit" | "vi" => {
             args.at_most(1)?;
@@ -662,6 +745,14 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             ctx.now(|w| w.intro()).await;
             Ok(none())
         }
+        "pads" => {
+            args.at_most(0)?;
+            if let Some(guest) = ctx.now(|w| w.guest()).await.filter(|g| !g.frozen) {
+                return Err(format!("pads: {} has the screen. freeze stops it for a while", guest.title));
+            }
+            ctx.now(|w| w.wish(Wish::Pads)).await;
+            Ok(none())
+        }
         "receive" => {
             args.at_most(0)?;
             ctx.port.borrow_mut().receiver = true;
@@ -724,6 +815,16 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             crate::help::help(ctx, args.texts().first().copied()).await
         }
     }
+}
+
+/// Somebody is in front of a screen that has what the command says.
+fn is_seen(ctx: &Ctx) -> bool {
+    ctx.screen && !ctx.elsewhere
+}
+
+/// Nobody can turn pages in a file or a pipe: all of it goes there.
+async fn page_by_page(ctx: &Ctx, name: String, input: Input, how: less::How) -> Res<Input> {
+    if is_seen(ctx) { less::less(ctx, name, input, how).await.map(|()| none()) } else { Ok(input) }
 }
 
 /// Shows the zone, or sets it.
@@ -939,7 +1040,7 @@ async fn ls(ctx: &Ctx, mut args: Args) -> Res<Input> {
 }
 
 /// Files and folders that `find` and `du` begin with, named as they were typed; nothing typed: the folder one is in.
-async fn starts(ctx: &Ctx, words: &[Word]) -> Res<Vec<Found>> {
+pub async fn starts(ctx: &Ctx, words: &[Word]) -> Res<Vec<Found>> {
     let mut all = Vec::new();
     for (w, found) in every(ctx, words).await? {
         let named = w.quoted || !path::is_pattern(path::name(&w.text));
@@ -2145,7 +2246,19 @@ pub fn setting_name(all: &'static [&'static str], typed: &str) -> Option<&'stati
     all.iter().copied().find(|s| path::same(s, typed))
 }
 
+/// With the first letter of a button or the arrows and Enter: they are where they are on both.
+async fn ask_keyboard(ctx: &Ctx) -> Res<Input> {
+    ctx.port.borrow_mut().optional = true;
+    let which = ctx.ask("Which keyboard do you have?".into(), &["German", "US"]).await;
+    ctx.port.borrow_mut().optional = false;
+    ctx.now(move |w| w.set("keyboard", 1 + which as i32)).await.map_err(|f| format!("keyboard: {f}"))?;
+    Ok(say(if which == 0 { "A German one. keyboard 2 makes it a US one." } else { "A US one. keyboard 1 makes it a German one." }))
+}
+
 async fn setting(ctx: &Ctx, name: &'static str, words: &[Word]) -> Res<Input> {
+    if name == "keyboard" && matches!(words, [one] if one.text == "ask") {
+        return ask_keyboard(ctx).await;
+    }
     let (now, outputs) = ctx.now(move |w| (w.setting(name), w.outputs())).await;
     let now: Setting = now.ok_or_else(|| match outputs {
         (true, false) => format!("{name}: only for a display over HDMI, and this picture is for a CRT"),

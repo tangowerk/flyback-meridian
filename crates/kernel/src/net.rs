@@ -145,7 +145,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                         let only = sender.map(|(_, session, _)| session);
                         picture.count(data.len());
                         #[cfg(feature = "test-keys")]
-                        if osd::test_key(keys, data) {
+                        if osd::test_key(keys, data) || bluetooth.pretend(data, keys, &mut osd.beam.door.air) {
                             continue;
                         }
                         if !osd.beam.receiving {
@@ -191,9 +191,6 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                             continue;
                         }
                         let sound = matches!(packet, Ok(Packet::Audio(_)));
-                        if sound {
-                            osd.sound();
-                        }
                         if let Some(session) = picture.packet(packet, only, &mut display, &mut audio) {
                             if only.is_none()
                                 && let (IpAddress::Ipv4(ip), Some(own)) = (from.endpoint.addr, interface.ipv4_addr())
@@ -300,7 +297,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         part(2, before);
         parts.done("game and menu");
         let before = time::micros();
-        let facts = Facts { mbit: eth.link().map(|l| l.mbit), address: interface.ipv4_addr(), zone: osd.zone() };
+        let facts = Facts { mbit: eth.link().map(|l| l.mbit), address: interface.ipv4_addr(), zone: osd.zone(), is_new: osd.is_new() };
         front.poll(facts, keys, sender.is_some(), &mut osd, &mut status, &mut display, &mut picture, &mut audio, &mut shelf);
         picture.menu_open = osd.is_used();
         part(3, before);
@@ -345,6 +342,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                     a.clear();
                     let _ = a.push(IpCidr::Ipv4(lease.address));
                 });
+                osd.beam.door.name.clone_from(&name);
                 osd.beam.door.address = Some(format!("{}", lease.address.address()));
                 names = lease.dns_servers.to_vec();
                 osd.beam.lines.set_link(Some(Link {

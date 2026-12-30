@@ -8,8 +8,10 @@ mod actions;
 mod answers;
 mod awk;
 mod bar;
+mod bc;
 mod bluetooth;
 mod bootdisk;
+mod bytes;
 mod calc;
 mod call;
 mod commands;
@@ -26,7 +28,9 @@ mod grep;
 mod hdimage;
 mod help;
 mod history;
+mod info;
 mod keys;
+mod less;
 mod marks;
 mod more;
 mod net;
@@ -45,6 +49,7 @@ mod share;
 mod sheet;
 mod ssh;
 mod streams;
+mod sums;
 mod syntax;
 mod table;
 mod text;
@@ -129,6 +134,7 @@ enum Past {
 }
 
 const MOST_WAITING: usize = 8;
+const ASK_KEYBOARD: &str = "keyboard ask";
 /// How a line went that somebody ended, as elsewhere with Ctrl+C.
 const STOPPED: i32 = 130;
 /// A long press, in microseconds.
@@ -259,7 +265,9 @@ impl Shell {
 
     /// A command is at work, or waits for an answer. A text that is only open doesn't count, nor waiting for a picture.
     pub fn is_busy(&self) -> bool {
-        self.job.is_some() && !self.port.borrow().receiver && self.port.borrow().page.as_ref().is_none_or(|p| !p.is_idle()) || self.tidy.is_some() || !self.waiting.is_empty()
+        let port = self.port.borrow();
+        let waits = port.receiver || port.page.as_ref().is_some_and(page::Page::is_idle) || port.pager.as_ref().is_some_and(less::Pager::is_idle);
+        self.job.is_some() && !waits || self.tidy.is_some() || !self.waiting.is_empty()
     }
 
     /// Lines of text on the screen: below the bar, and on all of it.
@@ -352,6 +360,9 @@ impl Shell {
             (port.heard, port.complaints) = (Heard::default(), 0);
         }
         self.touched();
+        if self.port.borrow().optional {
+            self.stop();
+        }
         self.waiting.push_back(Waiting { line: line.trim().into(), origin: None, lead: false, elsewhere: true });
         true
     }
@@ -390,6 +401,11 @@ impl Shell {
 
     pub fn begin(&mut self) {
         self.answers.starting(false);
+    }
+
+    /// Asks which keyboard it is, as the line `keyboard ask` would, but not as one of the lines from before. Whoever does something else instead isn't held up.
+    pub fn ask_keyboard(&mut self) {
+        self.waiting.push_back(Waiting { line: ASK_KEYBOARD.into(), origin: None, lead: false, elsewhere: false });
     }
 
     /// Letters from elsewhere. A line end runs the line.
@@ -545,7 +561,9 @@ impl Shell {
         if self.is_writing() {
             let held = self.held_keys();
             let mut port = self.port.borrow_mut();
-            if let Some(page) = &mut port.page {
+            if let Some(pager) = &mut port.pager {
+                pager.wheel(lines);
+            } else if let Some(page) = &mut port.page {
                 page.wheel(lines);
             } else if let Some(call) = port.call.as_mut().filter(|_| !self.answers.is_question()) {
                 for _ in 0..lines.unsigned_abs().div_ceil(NOTCH).min(10) {
@@ -747,6 +765,12 @@ impl Shell {
         let mut port = self.port.borrow_mut();
         // Whoever works in a terminal has all of it; the screen then shows the part with the cursor.
         let theirs = port.terminal;
+        if let Some(pager) = &mut port.pager {
+            let (columns, rows) = theirs.unwrap_or((self.columns, self.rows.1));
+            if let Some(sight) = pager.look(columns, rows) {
+                self.answers.page(id, sight);
+            }
+        }
         if let Some(page) = &mut port.page
             && let (columns, rows) = theirs.filter(|_| page.is_whole()).unwrap_or((self.columns, if page.is_whole() { self.rows.1 } else { self.rows.0 }))
             && let Some(sight) = page.look(columns, rows)
@@ -782,9 +806,10 @@ impl Shell {
         port.faults.clear();
         port.failure = None;
         port.answer = None;
+        port.optional = false;
         (port.code, port.line) = (None, None);
         (port.reading, port.leaving, port.open) = (false, false, false);
-        (port.page, port.call, port.secret, port.enough) = (None, None, false, None);
+        (port.page, port.pager, port.call, port.secret, port.enough) = (None, None, None, false, None);
         port.scripts.clear();
         port.farewell.clear();
         if core::mem::take(&mut port.pairing) {
@@ -895,7 +920,12 @@ impl Shell {
 
     /// A text or a terminal is open and has the keys, or a question about it.
     pub fn is_writing(&self) -> bool {
-        self.port.borrow().page.is_some() || self.is_calling()
+        self.is_paging() || self.port.borrow().page.is_some() || self.is_calling()
+    }
+
+    /// The same for one that is only looked at.
+    fn is_paging(&self) -> bool {
+        self.port.borrow().pager.is_some()
     }
 
     /// The same for the terminal of another computer. It wants a line now and then, too: then the line has them.
@@ -931,7 +961,9 @@ impl Shell {
         } else {
             let mut port = self.port.borrow_mut();
             let port = &mut *port;
-            if let Some(page) = &mut port.page {
+            if let Some(pager) = &mut port.pager {
+                pager.key(key);
+            } else if let Some(page) = &mut port.page {
                 page.key(key, self.keyboard.is_shift(), self.keyboard.is_ctrl(), &mut port.clipboard);
             } else if let Some(call) = &mut port.call {
                 call.key(key, held);
@@ -951,6 +983,11 @@ impl Shell {
         match (self.answers.question(), place) {
             (Some(q), Some(p)) if (q.block, q.part) == (p.block, p.part) && self.answers.choose(p) => self.ok(p),
             (Some(_), _) => (),
+            (None, place) if self.is_paging() => {
+                if let Some(pager) = self.port.borrow_mut().pager.as_mut().filter(|_| place.is_none() || place != self.answers.transcript.focus) {
+                    pager.leave();
+                }
+            }
             (None, place) => {
                 if let Some(page) = self.port.borrow_mut().page.as_mut().filter(|_| place.is_none() || place != self.answers.transcript.focus) {
                     page.leave();
@@ -1124,6 +1161,7 @@ impl Shell {
             }
             Button::Back => Key::Escape,
             Button::Ok if self.answers.is_question() || self.is_calling() => Key::Enter,
+            Button::Ok if self.is_paging() => Key::Char(' '),
             // No new line by a remote.
             Button::Ok => return,
         };

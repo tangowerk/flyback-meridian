@@ -7,7 +7,7 @@ luneo-beam turns a Raspberry Pi 4 into a screen in the network for a CRT TV set:
 15 kHz RGB over SCART, with exactly the pixels and the refresh rate of the machine they come from. It also drives HDMI displays.
 
 What runs on it is **Beam**, an operating system of its own, written in Rust from the first instruction on: one kernel with its own drivers, network, files, shell
-and emulators, and nothing underneath. It is made for one person, one screen and one thing at a time: only what is in front runs.
+and emulators, and nothing underneath. It plays the games of a C64, an Amiga 500, a NES, a Neo Geo and a DOS PC by itself, without a PC beside it. It is made for one person, one screen and one thing at a time: only what is in front runs.
 
 - **The TV set is the clock.** The receiver reports every vertical sync and the sender draws on it: no tearing, no drift, no frames
   dropped to make up for a rate that doesn't fit.
@@ -15,30 +15,31 @@ and emulators, and nothing underneath. It is made for one person, one screen and
   could harm a TV set is refused, and each one is measured before it gets to the pins.
 - **Sound** from the Pi's jack, in the display's clock, and with a picture over HDMI from the display as well, if it says that it has speakers.
 - **A menu bar on the TV set**, for a mouse, a keyboard, a controller or a wireless remote in the Pi: modes on trial, position, size, shape of the picture, test images and tones.
-- **Effects** over HDMI, drawn by the Pi's graphics chip: tube, monitor, scanlines, soft, each with controls. For the emulators to come; today the
-  menu shows them with a demo picture. The shaders are compiled on a PC (`tools/shaders`), the chip needs no driver but ours.
-- **Games on the SD card** in a list on the TV set, disks of one game together. A C64 (the core of [badline](https://github.com/tangowerk/badline)), an Amiga 500 and a NES play them on the Pi
-  itself, on a CRT at their own 50.12 and 49.92 Hz.
+- **Effects** over HDMI, drawn by the Pi's graphics chip: tube, monitor, scanlines, soft, each with controls. The shaders are
+  compiled on a PC (`tools/shaders`), the chip needs no driver but ours.
+- **Games on the SD card** in a list on the TV set, disks of one game together. A C64 (the core of [badline](https://github.com/tangowerk/badline)), an Amiga 500, a NES, a Neo Geo and a PC
+  with a 486 play them on the Pi itself. On a CRT each has a signal of its own, with 50.12 Hz for the C64 and 49.92 Hz for the Amiga.
 - **USB sticks**, several at once: each volume is a folder in `/usb`, for the shell, the games, the apps and `sftp`.
 - **Storage in the network**: a share of a NAS, of Samba or of Windows is a folder in `/net`, for reading and writing.
-- **Apps of its own**: a music player (XM, MOD, SID), a picture viewer that chooses the mode of the TV set for each picture, and Ringlet, a game made for the tube. Bare
-  metal, too.
+- **Apps of its own**: a music player (XM, MOD, SID), web radio, a picture viewer that chooses the mode of the TV set for each picture, clock and weather, and Ringlet, a game
+  made for the tube. Bare metal, too.
 - **A game that crashes takes only itself along.** Every game and app runs in a room of its own, guarded by the processor: it can't touch the system, a device or another game.
   The shell says why it ended, and everything else goes on.
 - **Updates over the network**, signed. A new kernel starts on trial; if it doesn't work, the old one comes back.
 
-**Status: early (0.1).** It runs daily with one Raspberry Pi 4, one Pi2SCART HAT and one TV set. The sender for pictures from a PC is
+**Status: early (0.1).** It runs daily with one Raspberry Pi 4, one Pi2SCART HAT and one TV set; two more Raspberry Pis are only for tests. The sender for pictures from a PC is
 [luneo](https://github.com/tangowerk/luneo), a desktop for Arch Linux, for which the TV set is one more monitor and a screen for
-retro games. The emulators on the Pi itself are a C64, an Amiga 500 and a NES; more are the plan.
+retro games.
 
 ## What you need
 
-- A Raspberry Pi 4 Model B and an SD card. Other models don't work.
+- A Raspberry Pi 4 Model B with 2 GB or more, and an SD card. Other models don't work. With 1 GB (never tried) there is no Neo Geo.
+- For the C64, the Amiga, the Neo Geo and the PC their system ROMs or a DOS, which are not included ([Games](#games)). A NES needs nothing.
 - For a CRT: a [Pi2SCART](https://arcadeforge.net) HAT and a TV set that takes RGB over SCART. Other HATs with the same wiring (vga666, RGB666 on GPIO 2-21)
   are untested.
-- Gigabit ethernet with DHCP. There is no Wi-Fi.
-- As a remote, a keyboard or a wireless remote with a USB receiver. One was tested (1915:1025). Game controllers by cable work the menu, too: Xbox, PlayStation 4 and 5,
-  Switch Pro, 8BitDo and those that follow the USB HID standard (only an Xbox Series controller was tested, see [docs/controller.md](docs/controller.md)). Guide, or Start
+- Gigabit ethernet with DHCP. There is no Wi-Fi. Games can also be put on the card in a PC, without any network.
+- A USB keyboard, at least to let a PC in and for DOS games. For all else a wireless remote with a USB receiver will do, too. One was tested (1915:1025). Game controllers by cable work the menu, too: Xbox, PlayStation 4 and 5,
+  Switch Pro, 8BitDo and those that follow the USB HID standard (two were tested, see [docs/controller.md](docs/controller.md), also for those without a cable). Guide, or Start
   and Back together, is the menu key.
 - Two controllers are two players, whichever kinds they are.
 
@@ -52,8 +53,17 @@ retro games. The emulators on the Pi itself are a C64, an Amiga 500 and a NES; m
    If it is to be nothing but a screen for a PC, add a line `# receive`: then pictures from the network are shown without anybody asking for them.
    How fast the processor runs is in the menu under System, Processor: 1800 MHz are normal for a Pi 4 B from revision 1.4 on, and overclocked on older ones.
    Beam writes that line itself and tries it for a minute first; whoever sets the clock or the voltage by hand is left alone.
-3. Put the card in, connect the network, switch on. The start screen stays until a key is pressed; then the device tells how it is, with its address, and then there is a shell.
-4. In luneo, enter it in `~/.config/luneo/luneo.toml`; it appears as a monitor:
+3. Put the card in, connect the network, switch on. The first start takes a little longer: the files get the whole card, a page tells how far that is, and the device restarts once by itself.
+   Then the start screen stays until a key is pressed; the device tells how it is, with its address, and then there is a shell. With a keyboard plugged in it asks once which one that is, German or US;
+   `keyboard 1` and `keyboard 2` change it later. Whoever has only a remote or a controller, or comes over the network, isn't asked.
+4. Put a game on it, best after this first start: before it the card has room for 18 MB only. Either switch off and copy it to the card in a PC, or over the network, once the PC is let in ([From a PC](#from-a-pc)):
+
+   ```sh
+   scp game.nes ADDRESS:/games/nes/
+   ```
+
+   Then choose *Games* in the menu *Apps* (F2 opens the menu bar), or type `run game`. If something is missing, a ROM for example, it says which file has to be where.
+5. For pictures from a PC: in luneo, enter the device in `~/.config/luneo/luneo.toml`; it appears as a monitor. It needs a luneo newer than 0.9.0. On the device F10 switches receiving on.
 
    ```toml
    [[beam]]
@@ -64,7 +74,7 @@ retro games. The emulators on the Pi itself are a C64, an Amiga 500 and a NES; m
 
 ### The shell
 
-Ten seconds after power on, or at the first key, the device tells what it found in itself, and then there is a shell; any key gets there at once. `help` shows what it can do on one page, `help ls` tells more about `ls`, `help all` has a line for each command. [docs/shell.md](docs/shell.md) is a page for the first evening with it, with scripts to copy. What it answers stays alive: go up with Tab or the arrows of a remote
+At the first key the device tells what it found in itself, and then there is a shell; another key gets there at once. `help` shows what it can do on one page, `help ls` tells more about `ls`, `help all` has a line for each command. [docs/shell.md](docs/shell.md) is a page for the first evening with it, with scripts to copy. What it answers stays alive: go up with Tab or the arrows of a remote
 or a controller, open a folder, start a game, move a slider. Things go through pipes as things: `ls /games/c64 | grep -i gal` still shows a game that can be started.
 
 At the top is a menu bar: click on it, or press F2. The same menus come over a game when they are called. Any USB mouse works: left does what Enter does, right (without a mouse OK held for half a second) opens the menu for the game, folder or file
@@ -83,7 +93,7 @@ It is a language, too, written as POSIX has it: `for f in *.d64; do echo "$f"; d
 in `.sh` is a program: its name starts it, from the same folder, and from `/home/bin` or another folder in `$PATH` anywhere. The name of an app starts it as well. `volume=40` changes a setting, `$volume` is its value. One thing runs at a time: a script
 that starts a game goes on when the game is frozen or ends. Not there: `&`. `help script` tells more.
 
-- `ls`, `cd`, `cat`, `cp`, `mv`, `rm`, `mkdir` and the like work on the card. What the Raspberry Pi starts from can't be changed there.
+- `ls`, `cd`, `cat`, `less`, `cp`, `mv`, `rm`, `mkdir` and the like work on the card, and `man cp` tells how. What the Raspberry Pi starts from can't be changed there.
 - `mkdisk save.adf Games` makes an empty disk with that name, for the C64 (`.d64`) or the Amiga (`.adf`); without a name it isn't formatted yet. `mkdisk work.hdf 20M` makes
   a hard disk for the Amiga.
 - `hdimage game.zip` makes a hard disk for the PC from a DOS game in a .zip or a folder, which starts by itself. DOS comes from the image of a hard disk of yours in `/roms/pc`.
@@ -134,7 +144,7 @@ files with ZMODEM, YMODEM, XMODEM or Punter, and hangs up; a file sent with ZMOD
 
 ### Games
 
-Copy them to the SD card in a PC, into `games/c64` (D64, PRG, CRT; folders in it are fine), `games/amiga` (ADF, also extended ones, SCP, IPF, HDF) or `games/nes` (NES). System ROMs belong into `roms/c64` (`basic.rom`, `kernal.rom`, `chargen.rom`, and `dos1541.rom` for disks) and `roms/amiga` (Kickstart 1.3, for example as `kick13.rom`); none are included, and a NES needs none. They are known by their contents, so any name will do; changed ones for the C64 need these names. What is missing or wrong is said when a game starts. *Games* in the
+Copy them to the card, with `scp` or in a PC, into `games/c64` (D64, PRG, CRT; folders in it are fine), `games/amiga` (ADF, also extended ones, SCP, IPF, HDF), `games/nes` (NES), `games/neogeo` or `games/pc` (both below). In each of these folders a `README.txt` says what it takes. System ROMs belong into `roms/c64` (`basic.rom`, `kernal.rom`, `chargen.rom`, and `dos1541.rom` for disks) and `roms/amiga` (Kickstart 1.3, for example as `kick13.rom`); none are included, and a NES needs none. They are known by their contents, so any name will do; changed ones for the C64 need these names. What is missing or wrong is said when a game starts. *Games* in the
 menu shows the list, `run name` in the shell starts one without it. It holds up to 32768 files in 1024 folders and says so if something was left out.
 A game may stay in its .zip: it starts from there, with the states and settings it has as a file, and several disks in one .zip, or each in its own, are one game. Which system it is for is seen by what is in it.
 What a game writes to such a disk is kept with its states, the .zip never changes. If several games are in one, `ls NAME.zip/` lists them and `run NAME.zip/GAME` starts one. Images of hard disks have to be taken out of it, because they are written while the machine runs: `unzip NAME.zip`.
@@ -143,7 +153,7 @@ While a game runs, the arrows with the right control key, the keypad, a remote's
 controller stop it and open its menu in the bar, as a mouse does that is pushed on at the upper edge: save and load a state,
 joystick port, fast forward, ten seconds back, disks, reset, end. For systems with a mouse any USB mouse will do, a remote's pointer, or a controller's right stick with the triggers as buttons (right trigger: left button).
 
-*Controller* in the menu of a game chooses what each button of a controller does, for this game or for all of its system, with autofire: [docs/controller.md](docs/controller.md).
+*Controller* in the menu of a game chooses what each button of a controller does, for this game or for all of its system, with autofire: [docs/controller.md](docs/controller.md). *Controllers* in the menu *Beam*, or `pads`, shows live what they send, to try one.
 
 Every system has a signal of its own over SCART, with exactly its lines, pixels and pictures a second. It is chosen by itself and stands in the menu's list of
 modes under the system's name: *Geometry* moves and stretches it, in the game or without one, and leaves all other modes as they are.
@@ -158,6 +168,10 @@ The NES has two controllers: the lower and the right button of yours are B and A
 left of it for B, Enter for Start and Tab for Select. It is made cycle by cycle and knows 78 kinds of cartridges; another one is named when the game starts. A game with `(Europe)` in its name gets a
 PAL console with 50 pictures a second. *Settings*: `region`, `palette` (`neutral`, `warm`), `overscan` (hides the edges that a TV set of the time didn't show), `sprite-limit` (`off`: nothing flickers any more
 because of more than eight figures in a line), `sound` (`famicom` has deeper basses) and `zapper` (`on`: the light gun in the place of the second controller, moved with the mouse, its left button shoots). What a cartridge keeps with a battery is kept with the game's states.
+
+The PC has a 486, 16 MB, VGA, a Sound Blaster 16 and one hard disk, the image of which (`.img`) is the game: it goes into `games/pc`. `hdimage game.zip` makes one from a DOS game. For that the
+image of a hard disk with DOS has to be in `roms/pc`, 32 to 500 MB with FAT16: DOS isn't included, [FreeDOS](https://www.freedos.org) is free. *Settings*: `speed` (`286`, `386`, `486`, `full`) for games
+that are as fast as the processor, and `refresh`. It has no joystick: a controller presses the keys that most games use.
 
 The Neo Geo is an app of its own, `apps/neogeo.app` on the card: the image has it, and updates bring it. Put the board's BIOS as `roms/neogeo/neogeo.zip` (the set that MAME uses; it isn't included, and a message says what is missing)
 on the card, and the games into `games/neogeo`, each in its .zip with one file for each chip. It needs a Pi with 2 GB or more. The whole cartridge is unpacked at the start, a large one takes some seconds. The buttons of the
@@ -288,18 +302,19 @@ The app never gets a connection of its own: Beam makes it, only to addresses out
 A game's picture is begun as late as possible: just early enough to be drawn before the TV set wants it, so what is pressed until then is already in it. How long pictures take is learned from the
 last few minutes; one that comes too late is seen one picture later, and the next ones begin early again for a while. [docs/lag.md](docs/lag.md) has the numbers, and how to measure them.
 
-*Settings* → `run-ahead`, or `option run-ahead 1` in the shell, makes a game of the C64, the Amiga or the NES answer sooner: the picture shown is the one that will be there one or two
+*Settings* → `run-ahead`, or `option run-ahead 1` in the shell, makes a game of the C64, the Amiga, the NES or the Neo Geo answer sooner: the picture shown is the one that will be there one or two
 pictures later if nothing changes. Most games of that time show what a button does only after two pictures or more, and so much of it can be taken away; with more than that, figures jump. The sound, states and
 disks are those of the game itself, which doesn't notice. It is off until somebody wants it, for this game or, one row below, for all games of the system, and it holds at once. It is work: if a
 game leaves no time for it, the screen says so, and it stays off until the next start. While a PC records there is none.
 
 Alt+Page Up held, or select with the left trigger of a controller, goes back in the game: twice as fast as it went on, after a moment four times, and it goes on from
-where the keys are let go. The C64 remembers minutes, an Amiga about a minute; a PC, and an Amiga with a hard disk, can't go back. Alt+Page Down held, or select with the right trigger, goes
+where the keys are let go. The C64 remembers minutes, an Amiga and a Neo Geo about a minute; a PC, and an Amiga with a hard disk, can't go back. Alt+Page Down held, or select with the right trigger, goes
 forward faster than time; Alt+End, or select with the left shoulder button, keeps it so until the next time. Remotes with rewind and fast forward keys do the same.
 
-An app can also come as a file of its own (so far Ringlet, the music player, the picture viewer and the Neo Geo, which only comes this way): `scp ringlet.app ADDRESS:/apps/` brings a newer version, which counts from its next start on, instead of the one that is built in; its
+The PC, the Neo Geo, the radio and the weather are files of their own in `apps` on the card: `pc.app`, `neogeo.app`, `radio.app`, `weather.app`. The image has them, updates bring them, and without its file such an app
+says which one is missing. Ringlet, the music player and the picture viewer can come as files, too: `scp ringlet.app ADDRESS:/apps/` brings a newer version, which counts from its next start on, instead of the one that is built in; its
 states and settings stay. `rm /apps/ringlet.app` goes back. One that is made for another version of Beam is left alone, and
-`ls /apps` says so. If Beam's home is a USB disk, `apps` there counts as well: of two files of an app the one that was made later runs. Whatever an app does, it only has its own memory. This needs a Pi with 2 GB or more; with 1 GB the ones that are built in run.
+`ls /apps` says so. If Beam's home is a USB disk, `apps` there counts as well: of two files of an app the one that was made later runs. Whatever an app does, it only has its own memory. A Pi with 1 GB only runs those that need little memory: all of these but the Neo Geo, the player and the viewer, of which the built-in ones run. `ls /apps` says so.
 
 They are open like games: Alt+Tab goes through all of them, and one that is left goes on where it was. There is one music player and one picture viewer: another song
 or picture takes the place of the one before, and begins at its beginning. The one that is on already just goes on.
@@ -320,27 +335,43 @@ or picture takes the place of the one before, and begins at its beginning. The o
   `klassik schweiz`: each has to be in the name, in a genre, or say where the station is, and a country can be set for all searches. [radio-browser.info](https://www.radio-browser.info/)
   gets these words and your address, in up to 8 short questions. Or write an address by hand, or `run list.m3u` (or `.pls`) from the card. *Keep this station* puts the one that plays into the list, which is `/saves/RADIO/RADIO.TXT`, an M3U.
   OK switches a station on and off, left and right change the volume. The bar shows the seconds that wait against a line that stalls; if that isn't enough it says how many gaps there were.
-- **Meridian comes home**: `run meridian`. A film of three minutes, drawn by the graphics chip while you see it, with thanks to the makers of Frontier: Elite II. It isn't on the card: `showcase.zip` beside
-  the release has `meridian.app` (38 MB), which goes into `apps` on the card or on the disk with Beam's home. It needs a Pi with 2 GB or more; any key ends it.
+- **Meridian comes home**: `run meridian`. A film of three minutes, drawn by the graphics chip while you see it, with thanks to the makers of Frontier: Elite II. The image has it. Updates don't bring it, as it is
+  too large for them: for a card that is there already `showcase.zip` beside the release has `meridian.app` (38 MB), which goes into `apps` on the card or on the disk with Beam's home. It needs a Pi with 2 GB or more; any key ends it.
 - **Ringlet**: `run ringlet`. Draw rings of light around the motes and darts, stay away from the thorns, never ring the violet squares. Eight directions and one button to dash; a remote's
   arrows and OK will do. Much in one ring is worth far more than one by one.
 
 ### Updates
 
 ```sh
-beam-update send luneo-beam.update neogeo.app.update ADDRESS   # from the release
-beam-update log ADDRESS                                        # what the receiver has to say, also after a crash
+beam-update send luneo-beam.update *.app.update ADDRESS   # from the release
+beam-update log ADDRESS                                   # what the receiver has to say, also after a crash
 ```
 
 The apps that aren't in the kernel have files of their own, and belong to it: one that was made for another version of Beam doesn't run. They are written beside the old ones, which make way when
-the new kernel has proved itself; if that goes back, so do they. A card without room for one gets the kernel alone. `ls /apps` says whatever is missing or doesn't fit. A receiver from before this
-gets them after the kernel; with an old `beam-update`, or by hand, `scp neogeo.app ADDRESS:/apps/` does the same.
+the new kernel has proved itself; if that goes back, so do they. If the card has no room for one that it doesn't have yet, or the file isn't there to be sent,
+the kernel isn't sent either, so nothing is lost; with `--no-apps` it goes alone. `ls /apps` says whatever is missing or doesn't fit. A receiver from before this gets them after the kernel; by hand, `scp pc.app ADDRESS:/apps/` does the same.
 
 An app may have much data in its file, more than fits onto the card's partition or into an update. Such a file goes into `apps` on the disk with Beam's home, by `scp` or by carrying the
 disk over; it is still one file, and only its program is loaded at the start.
 
-`beam-update` is built with `cargo build --release -p luneo-beam-tool`. The receiver only takes updates signed with the key in `update.pub` on its card.
-In the image that is the project's. For kernels of your own put your own there (`beam-update keygen my.key update.pub`); an empty file refuses all updates.
+`beam-update` runs on a PC with Linux. Each release has it in `beam-tools-x86_64-linux.tar.gz` (`aarch64` for ARM), together with `beam-mcp` and `beam-record`. The three need nothing installed to start:
+
+```sh
+tar xzf beam-tools-x86_64-linux.tar.gz
+beam-tools-x86_64-linux/beam-update status ADDRESS      # or copy them to a folder of your PATH, ~/.local/bin for example
+```
+
+Whoever has [Rust](https://rustup.rs) builds them from this repository: `cargo build --release -p luneo-beam-tool -p luneo-beam-mcp -p luneo-beam-video`, then they are in `target/release`. For Windows and
+macOS there are none yet. There `scp` still brings games and apps; a new version of Beam goes onto the card as `kernel8.img` in a PC, and the release has that file, too. PC and device
+have to be in the same network, and nothing has to be paired. The new version starts on trial: once it has an address from the network it stays, else the old one is back after about a minute.
+`beam-update status ADDRESS` says `card` or `confirmed` when all is well, and `trial` meanwhile. Games, states and settings stay as they are.
+
+The receiver only takes updates signed with the key in `update.pub` on its card. In the image that is the project's; an empty file refuses all updates. For kernels of your own:
+
+1. `beam-update keygen ~/my.key update.pub` makes a key. Keep `~/my.key` to yourself, outside of the repository.
+2. Switch off, copy `update.pub` to the card in a PC, over the one that is there. Over the network that isn't possible: whoever is let in shall not be able to change it. From now on the
+   project's updates are refused (`wrong signature`), until its [update.pub](boot/update.pub) is back.
+3. `LUNEO_BEAM_UPDATE_KEY=~/my.key scripts/ota.sh run ADDRESS` builds a kernel and starts it until the next restart, `install` instead of `run` for good.
 
 ### Safety
 
@@ -354,7 +385,7 @@ that is pushed on at the upper edge. A game stands still as long.
 
 | Menu | |
 |---|---|
-| *Beam* | help, sound with test tones, USB disks, diagnostics, a lag test, the start mode, the output, restart |
+| *Beam* | help, sound with test tones, USB disks, what the controllers send, diagnostics, a lag test, the start mode, the output, restart |
 | *File* | what can be done with the thing that has the focus, and with the folder |
 | *Edit* | the keys of the editor, or of the line |
 | *View* | 40 or 80 columns, mode, geometry, shape, effects, test images |
@@ -395,7 +426,9 @@ scripts/apps.sh             # target/apps: apps that are files of their own; "sh
 scripts/qemu-test.py        # boots it in QEMU: network, pictures, modes, menu, updates (no video signal there)
 scripts/smb_test.py         # storage in the network, with a Samba of its own that only this computer can reach
 scripts/emu-qemu-test.py    # the emulators on the Pi's processor in QEMU: the same picture, sound and memory as the originals
+scripts/film-data.sh        # fetches the data of the film (37 MB); without it the image has no film
 scripts/sdcard.sh           # target/luneo-beam.img; START=480i60 fixes mode and output
+scripts/pc-tools.sh DIR     # beam-update, beam-mcp and beam-record as static programs for any Linux
 scripts/ota.sh run ADDRESS  # starts a new kernel on a running receiver until the next restart; install: for good, with the apps
 cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-256   # a moving test picture
 ```
@@ -405,7 +438,7 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/kernel` | the receiver: ethernet, video, sound, USB, SD card; a workspace of its own |
 | `crates/proto` | the [protocol](docs/protocol.md), for the receiver and for senders |
 | `crates/menu`, `crates/intro` | menu, test images and start screen, plain computation |
-| `crates/beam`, `crates/term` | the own system, in the making: what its parts know of each other, and its screen, plain computation |
+| `crates/beam`, `crates/term` | the own system: what its parts know of each other, and its screen, plain computation |
 | `crates/systems` | the one list of systems: names, folders, files, ROMs |
 | `crates/games` | the list of games, folders and files on the SD card |
 | `crates/files` | all files and folders on the card with long names, for reading and changing |
@@ -416,12 +449,19 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/net` | connections of the shell to others: TCP, UDP, echoes, SSH |
 | `crates/smb` | storage in the network: a client for SMB, and a made-up server that does everything wrong |
 | `crates/usb`, `crates/update` | key reports, signed updates |
+| `crates/bluetooth` | controllers without a cable |
+| `crates/tty`, `crates/web` | a terminal for SSH, Telnet and BBS systems; what the apps need to understand of the web |
+| `crates/signal`, `crates/gpu` | a change of the video mode in short steps; the effects over HDMI |
+| `crates/saves` | states of games: what is in such a file, and where on the card it lies |
+| `crates/memory` | copying and comparing memory, fast on the Pi's processor |
 | `crates/tool` | `beam-update` |
 | `crates/emu` | the emulators behind one interface; how to add one is in its `lib.rs` |
 | `crates/app`, `crates/apps` | an app as one file: what is in it and whether it can be loaded, and the programs themselves (`scripts/apps.sh`); a workspace of its own |
 | `crates/a500` | the Amiga 500: 68000, chips and drives on one bus, clock by clock |
 | `crates/zip` | .zip, .gz and .tar, read and written in small steps, and the deflate of PNG |
 | `crates/nes` | the NES: processor, picture, sound and cartridges, cycle by cycle; `scripts/fetch-nes-tests.sh` gets the public test programs |
+| `crates/pc`, `crates/pc486`, `crates/opl3` | the PC: its board, its processor, and the FM sound of its sound card |
+| `crates/jit`, `crates/crew` | what translators of processors have in common, and how several of the Pi's processors share the work of one machine |
 | `crates/neogeo` | the board of the Neo Geo: which chip of a cartridge is what, picture, clock, memory card |
 | `crates/z80`, `crates/ym2610` | its sound: a Z80 that passes the public test vectors (`scripts/fetch-z80-tests.sh`), and the YM2610 with FM, squares, noise and samples |
 | `crates/scene` | the film's scenes: what the graphics chip needs to draw them; `tools/scene` makes its data, `scripts/showcase.sh` the package |
@@ -433,4 +473,4 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 
 ## License
 
-GPL-3.0-only. What is from others, and under which license, is in [docs/third-party.md](docs/third-party.md); all texts are in `licenses.txt` on the card and beside every release, and `about` in the shell says where. The Raspberry Pi's boot firmware on the card has its own license (`LICENCE.broadcom`): only for use with a Raspberry Pi.
+GPL-3.0-only. What is from others, and under which license, is in [docs/third-party.md](docs/third-party.md); all texts are in `licenses.txt` on the card and beside every release, and `about` in the shell says where. Two things on the card aren't free software and have licenses of their own: the Raspberry Pi's boot firmware (`LICENCE.broadcom`), only for use with a Raspberry Pi, and the program of its Bluetooth chip (`firmware/LICENSE.cypress`), only for use with chips of that maker.

@@ -8,7 +8,7 @@ struct Controller {
     asked: u8,
     served: u8,
     masked: u8,
-    /// The lines as they are: only a rising one asks.
+    /// The lines as they are: only a rising one asks, and only for as long as it is up.
     lines: u8,
     vector: u8,
     /// Which of its four words of setting up comes next; 0: none.
@@ -27,7 +27,13 @@ impl Controller {
         if up && self.lines & bit == 0 {
             self.asked |= bit;
         }
-        if up { self.lines |= bit } else { self.lines &= !bit }
+        if up {
+            self.lines |= bit;
+        } else {
+            // Nobody took it, and it is over: whoever reads a device with its line masked must not be interrupted for that afterwards.
+            self.lines &= !bit;
+            self.asked &= !bit;
+        }
     }
 
     /// The line that would interrupt now.
@@ -126,9 +132,6 @@ impl Interrupts {
     fn cascade(&mut self) {
         let up = self.both[1].next().is_some();
         self.both[0].line(2, up);
-        if !up {
-            self.both[0].asked &= !4;
-        }
     }
 
     pub fn wanted(&self) -> bool {
@@ -212,5 +215,25 @@ mod tests {
         assert!(!i.wanted());
         i.write(0xA1, 0);
         assert_eq!(i.acknowledge(), 0x74);
+    }
+
+    /// There are drivers that ask the keyboard for something with its line masked, and take an interrupt with nothing behind it for a broken one.
+    #[test]
+    fn what_is_over_does_not_interrupt() {
+        let mut i = set_up();
+        i.write(0x21, 2);
+        i.write(0xA1, 0x10);
+        for line in [1, 12] {
+            i.line(line, true);
+            i.line(line, false);
+        }
+        i.write(0x21, 0);
+        i.write(0xA1, 0);
+        assert!(!i.wanted());
+        // Still up when it is no longer masked: that is one.
+        i.write(0x21, 2);
+        i.line(1, true);
+        i.write(0x21, 0);
+        assert_eq!(i.acknowledge(), 9);
     }
 }

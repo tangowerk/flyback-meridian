@@ -4,7 +4,7 @@ use crate::files::{Folder, ItemId};
 use crate::games::List;
 use crate::buttons::{self as pads, SCOPE};
 use crate::view::{ACCENT, DIM, HOVER, LETTER, LIGHT, LINE, MARKED, PANEL, Spot, Text, View, WHITE, scale};
-use crate::{Button, Image, Pace, SOUND_OUTS, Settings, SoundOut, States, Tone, laced, states};
+use crate::{Button, Image, Pace, SOUND_OUTS, Settings, SoundOut, States, Tone, laced, states, watch};
 use alloc::{string::String, vec::Vec};
 use luneo_beam_games::buttons::{BUTTONS, Bind, Does, Layout};
 use luneo_beam_games::{Choice, DRIVE_SOUND, DRIVE_SOUNDS, Drives, FOR_ALL, GameId, Library, State, System};
@@ -13,6 +13,7 @@ use luneo_beam_home::{Pass, Sheet};
 use luneo_beam_proto::{Mode, Place, Remote, SceneNames, Shape};
 use luneo_beam_signal::adapter::Found;
 use luneo_beam_signal::output::{Chosen, Output};
+use luneo_beam_usb::{PLAYERS, Seat};
 
 /// A mode or size on trial goes back after this long without OK: nobody may see it.
 const TRIAL_US: u64 = 15_000_000;
@@ -191,6 +192,8 @@ pub struct Facts<'a> {
     /// What `Action::Files` asked for.
     pub files: &'a Folder,
     pub usb: &'a [Usb],
+    /// The controllers. What they send is only there once `Menu::watches` says that somebody looks.
+    pub pads: &'a [Option<Seat>; PLAYERS],
     /// `None`: this board has no choice.
     pub clock: Option<Clock>,
     pub game: Option<Running<'a>>,
@@ -241,6 +244,8 @@ enum Page {
     Images,
     Sound,
     Lag,
+    /// What the controllers send.
+    Pads,
     Details,
     Effects,
     System,
@@ -398,10 +403,15 @@ impl Menu {
     /// Whether every frame looks different.
     pub fn moves(&self) -> bool {
         match self.page {
-            Page::Lag => true,
+            Page::Lag | Page::Pads => true,
             Page::Images => Image::ALL[self.image].0.moves(),
             _ => false,
         }
+    }
+
+    /// Whether somebody looks at what the controllers send: until then nothing is counted, and what is pressed on them isn't meant for the menu.
+    pub fn watches(&self) -> bool {
+        self.page == Page::Pads
     }
 
     /// For the next report to the sender. While the image for the shape is on the screen the sender's picture can't be
@@ -437,10 +447,20 @@ impl Menu {
 
     /// The settings to write, once, when somebody is done changing them.
     pub fn unsaved(&mut self, now: u64) -> Option<Settings> {
-        let busy = matches!(self.page, Page::Position { .. } | Page::Shape { .. } | Page::Trial { .. } | Page::Effects);
-        self.changed.take_if(|at| !busy && now >= *at + SAVE_US)?;
+        let done = self.is_unsaved();
+        self.changed.take_if(|at| done && now >= at.saturating_add(SAVE_US))?;
         self.settings.number = self.settings.number.wrapping_add(1);
         Some(self.settings)
+    }
+
+    /// Whether there are any. What somebody still tries doesn't count.
+    pub fn is_unsaved(&self) -> bool {
+        self.changed.is_some() && !matches!(self.page, Page::Position { .. } | Page::Shape { .. } | Page::Trial { .. } | Page::Effects)
+    }
+
+    /// The last ones didn't get on the card. The next ones go into the same file: the other one is whole.
+    pub fn not_saved(&mut self) {
+        self.settings.number = self.settings.number.wrapping_sub(1);
     }
 
     /// The same at once: the device is about to restart.
@@ -518,7 +538,7 @@ impl Menu {
     /// Up is positive. On a value it changes that, elsewhere it moves the mark.
     pub fn wheel(&mut self, steps: i32, size: (usize, usize), now: u64, facts: &Facts) -> Option<Action> {
         // There the arrows don't move a mark.
-        if matches!(self.page, Page::Closed | Page::Trial { .. } | Page::Position { .. } | Page::Lag | Page::Details) {
+        if matches!(self.page, Page::Closed | Page::Trial { .. } | Page::Position { .. } | Page::Lag | Page::Pads | Page::Details) {
             return None;
         }
         let button = match self.view(size, now, 0, facts).under {
@@ -594,6 +614,10 @@ impl Menu {
             }
             Page::Games | Page::Network | Page::Files(_) | Page::States { .. } | Page::Reset | Page::Disks { .. } | Page::Options | Page::Buttons { .. } | Page::Button { .. } | Page::Key { .. } | Page::Mode | Page::System | Page::Sure { .. } | Page::Clock | Page::Faster { .. } | Page::Output | Page::Other { .. } | Page::Usb | Page::Stick { .. } if now >= self.last_key + IDLE_US => {
                 self.page = Page::Closed;
+                None
+            }
+            Page::Pads if facts.pads.iter().flatten().any(|s| s.gauge.leaving(now) == Some(100)) => {
+                self.back();
                 None
             }
             Page::Lag if (now - self.lag.start) / BEAT_US > self.lag.beats => {
@@ -1041,7 +1065,7 @@ impl Menu {
                 }
                 None
             }
-            Page::Details => {
+            Page::Details | Page::Pads => {
                 if matches!(button, Button::Back | Button::Ok) {
                     self.back();
                 }
@@ -1172,6 +1196,13 @@ impl Menu {
         }
     }
 
+    /// What the controllers send, for somebody who didn't come from the bar.
+    pub fn show_pads(&mut self, now: u64) -> Option<Action> {
+        let action = self.stop(now);
+        (self.last_key, self.from_bar, self.returns, self.page) = (now, false, false, Page::Pads);
+        action
+    }
+
     /// The page that somebody chose in the bar.
     pub fn open_sheet(&mut self, sheet: Sheet, now: u64, facts: &Facts) -> Option<Action> {
         let action = self.stop(now);
@@ -1196,6 +1227,7 @@ impl Menu {
             Sheet::Usb => self.open(Page::Usb, 0),
             Sheet::System => self.open(Page::System, 0),
             Sheet::Details => self.page = Page::Details,
+            Sheet::Pads => self.page = Page::Pads,
             Sheet::Lag => {
                 self.lag = Lag { start: now, ..Lag::default() };
                 self.page = Page::Lag;
@@ -1344,7 +1376,7 @@ impl Menu {
             v.pointer = Some((x / across as i32, y / down as i32));
         }
         // Where there is no list a click anywhere is OK.
-        if matches!(self.page, Page::Images | Page::Lag | Page::Details) {
+        if matches!(self.page, Page::Images | Page::Lag | Page::Pads | Page::Details) {
             let (w, h) = v.size();
             v.spot(0, 0, w, h + 1, Spot::Key(Button::Ok));
         }
@@ -1547,6 +1579,7 @@ impl Menu {
                 }
             }
             Page::Lag => self.lag.view(&mut v, time),
+            Page::Pads => watch::view(&mut v, facts.pads, time),
             Page::Details => {
                 let (w, h) = v.size();
                 let (width, lines) = ((w - 24).min(272), facts.details.lines().count() as i32);
@@ -2015,8 +2048,9 @@ mod tests {
             library(names.iter().map(String::as_str).chain(["Boxes (Disk 1 of 2).d64", "Boxes (Disk 2 of 2).d64"]))
         });
         static FILES: Folder = Folder::new();
+        static NO_PADS: [Option<Seat>; PLAYERS] = [const { None }; PLAYERS];
         static PASSES: Passes = Passes { apps: Vec::new(), given: Vec::new(), asks: None };
-        Facts { passes: &PASSES, games: *GAMES, files: &FILES, usb: &[], clock: None, mode: Mode::from_name(mode).unwrap(), output: None, sender: false, status: "480i60", details: "Mode\t480i60\nUp\t1 s", scenes: SceneNames::new(["", "", "Games", "", "", "", "", "", ""]), locked: false, game: None }
+        Facts { passes: &PASSES, games: *GAMES, files: &FILES, usb: &[], pads: &NO_PADS, clock: None, mode: Mode::from_name(mode).unwrap(), output: None, sender: false, status: "480i60", details: "Mode\t480i60\nUp\t1 s", scenes: SceneNames::new(["", "", "Games", "", "", "", "", "", ""]), locked: false, game: None }
     }
 
     #[test]
@@ -2062,7 +2096,7 @@ mod tests {
             let f = facts(mode);
             let lit = |picture: &[u32]| picture.iter().filter(|p| **p == 0xFFE0_2020).count();
             for name in ["pc", "somebody@a-very-long-name.example"] {
-                let sheets = [Sheet::Games, Sheet::Network, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Usb, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart];
+                let sheets = [Sheet::Games, Sheet::Network, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Usb, Sheet::Pads, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart];
                 for (sheet, keys) in [None].into_iter().chain(sheets.map(Some)).flat_map(|s| [(s, &[][..]), (s, &[Down, Down][..])]) {
                     let mut m = menu();
                     if let Some(sheet) = sheet {
@@ -2198,6 +2232,56 @@ mod tests {
 
     fn at(x: i8, y: i8) -> Place {
         Place { x, y, ..Place::default() }
+    }
+
+    /// It is left with B held for a second, or at once by a key, to where one came from; and everything fits, however much there is.
+    #[test]
+    fn controllers_live() {
+        use luneo_beam_usb::{Buttons, Link, Pad, Seats, Stick};
+        let mut seats = Seats::NONE;
+        let long = "A Controller with a name as long as makers like them, and longer";
+        for count in 0..=2 {
+            if count > 0 {
+                seats.plug(count - 1, (0xFFFF, 0xFFFF), 0);
+                seats.name(count - 1, Link::Bluetooth, long);
+            }
+            seats.look(false, |_| Pad::default());
+            seats.look(true, |_| Pad::default());
+            let edge = Stick { x: i16::MIN, y: i16::MIN };
+            for i in 0..2000 {
+                let buttons = if i % 2 == 0 { Buttons(!0 >> 14 & !Buttons::B.0 & !Buttons::START.0 & !Buttons::GUIDE.0) } else { Buttons::NONE };
+                (0..count).for_each(|player| seats.report(player, Pad { unknown: !0, ..Pad::new(buttons, edge, edge, [255; 2]) }, S + i));
+            }
+            for (name, mode) in Mode::PRESETS {
+                let f = Facts { pads: seats.all(), ..facts(name) };
+                let mut m = menu();
+                open(&mut m, S, &f, Sheet::Pads, &[]);
+                assert!(m.watches() && m.moves());
+                let (width, height) = (mode.width(), mode.height());
+                let v = m.view((width, height), S + 2000, 0, &f);
+                assert!(v.has_all_in_it(), "{count} in {name}");
+                // Nothing at the edge: it would be beside the page.
+                let page = drawn(&m, (width, height), &f).0;
+                assert!((0..height).all(|y| page[y * width] == 0 && page[y * width + width - 1] == 0) && page[..width].iter().chain(&page[(height - 1) * width..]).all(|p| *p == 0), "{count} in {name}");
+            }
+        }
+        let f = Facts { pads: seats.all(), ..facts("480i60") };
+        for (key, from_bar) in [(Back, true), (Ok, true), (Back, false)] {
+            let mut m = menu();
+            if from_bar { open(&mut m, S, &f, Sheet::Pads, &[]) } else { m.show_pads(S) };
+            m.tick(S + 3600 * S, &f);
+            assert!(m.watches());
+            press(&mut m, S, &f, &[key]);
+            assert_eq!((m.is_open(), m.take_return()), (false, from_bar));
+        }
+        let mut m = menu();
+        open(&mut m, S, &f, Sheet::Pads, &[]);
+        seats.report(1, Pad { buttons: Buttons::B, ..Pad::default() }, 2 * S);
+        let f = Facts { pads: seats.all(), ..facts("480i60") };
+        m.tick(3 * S - 10_001, &f);
+        assert!(m.watches());
+        m.tick(3 * S, &f);
+        assert!(!m.is_open() && m.is_returning());
     }
 
     #[test]
@@ -2412,7 +2496,7 @@ mod tests {
     #[test]
     fn back_leads_to_where_one_came_from() {
         let f = facts("480i60");
-        for sheet in [Sheet::Games, Sheet::Files("player"), Sheet::Network, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Usb, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart] {
+        for sheet in [Sheet::Games, Sheet::Files("player"), Sheet::Network, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Usb, Sheet::Pads, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart] {
             for (button, returns) in [(Back, true), (Main, false)] {
                 let mut m = menu();
                 open(&mut m, S, &f, sheet, &[]);

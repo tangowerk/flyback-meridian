@@ -5,6 +5,9 @@ use core::f32::consts::PI;
 
 use luneo_beam_neogeo::SOUND;
 
+use crate::Error;
+use crate::state::Reader;
+
 /// Samples that make one, and places between two of them.
 const TAPS: usize = 24;
 const PLACES: usize = 64;
@@ -42,6 +45,25 @@ impl Rate {
             let sum: f32 = (0..TAPS).map(one).sum();
             taps.iter_mut().enumerate().for_each(|(i, t)| *t = libm::roundf(one(i) / sum * 16384.0) as i16);
         }
+    }
+
+    /// Where it is, for a mark: with what waits in `from`.
+    pub fn mark(&self, from: &[[i16; 2]], out: &mut Vec<u8>) {
+        // Never more than `TAPS` behind a picture.
+        let from = &from[..from.len().min(u8::MAX as usize)];
+        out.push(from.len() as u8);
+        from.iter().flatten().for_each(|s| out.extend(s.to_le_bytes()));
+        out.extend(self.at.to_le_bytes());
+        self.still.iter().for_each(|s| out.extend(s.to_le_bytes()));
+    }
+
+    pub fn back_to(&mut self, r: &mut Reader, from: &mut Vec<[i16; 2]>) -> Result<(), Error> {
+        let count = r.byte()? as usize;
+        from.clear();
+        from.extend(r.take(4 * count)?.as_chunks::<4>().0.iter().map(|[a, b, c, d]| [i16::from_le_bytes([*a, *b]), i16::from_le_bytes([*c, *d])]));
+        self.at = r.number()?;
+        self.still = [r.number()? as i32, r.number()? as i32];
+        Ok(())
     }
 
     /// Takes from `from` what is used up.

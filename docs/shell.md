@@ -19,8 +19,8 @@ run gal             # start the only game whose name begins like that
 - **Long output** runs through without a question. Page up or the mouse's wheel goes back in it: the last 2000 lines of a command are kept, and 6000 of all together. `| head`, `| tail` and `| grep` pick from more.
 - Large and small letters are the same to it in names of files and commands. A name with spaces needs quotes: `run "Giana Sisters"`. Tab puts them there.
 - `columns 40` makes the letters large enough for the sofa, `columns 80` small again, `columns` says how many there are (the same as the setting `letters`, 2 and 1). Pictures that are only 256 or 320 wide always have 40.
-- `keyboard 2` is for a US keyboard. `volume` alone shows a slider. `set` lists all settings. `set drive-sound off`, `soft`, `normal` or `loud`: how loud disk drives are in all games. `set sound-out both`, `jack` or `hdmi`: where the sound goes, and `set effect 1`: how games look, 0 is without any effect; both only on a device whose picture goes over HDMI.
-- `bluetooth pair` pairs a controller without a cable, see [controller.md](controller.md#without-a-cable).
+- `keyboard 2` is for a US keyboard, `keyboard 1` for a German one; `keyboard ask` asks as it did at the first start. `volume` alone shows a slider. `set` lists all settings. `set drive-sound off`, `soft`, `normal` or `loud`: how loud disk drives are in all games. `set sound-out both`, `jack` or `hdmi`: where the sound goes, and `set effect 1`: how games look, 0 is without any effect; both only on a device whose picture goes over HDMI.
+- `bluetooth pair` pairs a controller without a cable, see [controller.md](controller.md#without-a-cable). `pads` shows live what the controllers send.
 - `zone cet` or `zone uk` sets the clock to where you live, summer time included.
 
 ## With a mouse, or without
@@ -57,6 +57,7 @@ row, the wheel or a click on `<` and `>` changes its value, and the right button
 |---|---|
 | `ls -l` | with size, date and time, saved states of games, too (`ls -l /c64/states`) |
 | `cat notes.txt` | shows a text |
+| `less notes.txt`, `ls -l \| less` | page by page, on the whole screen: Space goes on, `b` back, `/word` finds, `n` the next one, `q` ends it. The wheel works, too. `man cp` shows the help of a command like that |
 | `edit notes.txt` | writes one. Ctrl+S saves, Escape leaves. `vi` is there, too, on the whole screen; `:q` gives it back |
 | `cp a.txt b.txt`, `mv a.txt texts` | copy, move or rename. Folders go along as a whole |
 | `mkdir texts`, `rm b.txt` | a new folder, and away with a file. `rm -r` for folders. It asks before, and nothing comes back |
@@ -66,6 +67,8 @@ row, the wheel or a click on `<` and `>` changes its value, and the right button
 | `tar czf saves.tgz /saves`, `tar xf saves.tgz -C /home`, `tar tf saves.tgz` | the same with a .tar, which other systems like: makes it, takes it apart, lists it; `z` packs it with gzip. It works through a pipe, too: `ssh kim@pc cat a.tgz \| tar xz`. Links and names that a card can't have are left out, and told |
 | `gzip notes.txt`, `gunzip notes.txt.gz`, `zcat notes.txt.gz` | packs one file, unpacks it, shows it |
 | `find / -name "*.sid"` | looks everywhere |
+| `tree /home`, `stat a.txt`, `file a.bin` | a folder with all that is in it; size and time of a file; what is in a file |
+| `md5sum *.d64 > list.md5`, `md5sum -c list.md5` | whether files are still the same. `sha256sum` is the safer one |
 | `df`, `du /saves` | how much room is left, and what takes it |
 | `usb`, `eject HOLIDAY` | what is plugged in; store everything on a stick, so that it can be pulled out |
 | `format 1 fat32 HOLIDAY` | erases a whole USB disk and makes it new; `format` alone shows which ones there are. It asks twice |
@@ -85,6 +88,9 @@ awk -F, '{ n += $3 } END { print n }' table.csv          # add up the third colu
 find / -name "*.txt" -mtime -7 | xargs grep -l disk      # texts of this week that have a word
 diff old.txt new.txt                                     # what has changed
 ```
+
+And some that others have, too: `watch ls /usb` shows again and again what a command says, `free` the memory, `uptime` since when it is on, `cal` a calendar,
+`echo '2^100' | bc` calculates with numbers of any length (`bc` alone does it line by line), `xxd` and `od` show bytes, `base64` makes letters of them.
 
 What the device starts from can't be changed or removed here.
 

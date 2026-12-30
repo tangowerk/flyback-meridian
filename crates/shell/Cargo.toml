@@ -13,6 +13,7 @@ luneo-beam-sftp = { path = "../sftp" }
 luneo-beam-tty = { path = "../tty" }
 luneo-beam-web = { path = "../web" }
 luneo-beam-zip = { path = "../zip" }
+sha2 = { version = "0.11", default-features = false }
 
 [dev-dependencies]
 luneo-beam-pc = { path = "../pc" }

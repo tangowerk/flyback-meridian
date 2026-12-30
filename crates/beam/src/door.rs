@@ -57,6 +57,8 @@ pub struct Door {
     pub ready: bool,
     /// Switched off by a person.
     pub off: bool,
+    /// What it is called in the network.
+    pub name: String,
     /// Where to call.
     pub address: Option<String>,
     /// What a computer sees of this device when it comes for the first time.

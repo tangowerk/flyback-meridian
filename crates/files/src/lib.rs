@@ -132,6 +132,8 @@ pub(crate) enum Request {
     Contents(u32, u64, u64, usize),
     Write(String, u64, Rc<[u8]>),
     Patch(String, u64, Rc<[u8]>),
+    /// All of the file.
+    Keep(String, Rc<[u8]>),
     /// A path and bytes.
     Reserve(String, u64),
     MakeFolder(String),
@@ -261,6 +263,15 @@ impl<D: Device + 'static> Files<D> {
     /// Into a file that is there, whose length stays: a hard disk. Block by block in its place: a power cut leaves some old, some new.
     pub fn patch(&mut self, path: &str, from: u64, data: &[u8]) -> Answer<(), D::Error> {
         self.change(|r| matches!(r, Request::Patch(p, f, d) if p == path && *f == from && **d == *data), || Request::Patch(path.into(), from, data.into()))
+    }
+
+    /// A file of the system's own in the root, which the others here can't change, and that is always as long: block by block in its place, so
+    /// that no table and no folder changes. One that isn't there or is shorter is made anew. Read again afterwards.
+    pub fn keep(&mut self, path: &str, data: &[u8]) -> Answer<(), D::Error> {
+        *self.core.mine.borrow_mut() = Some(path.trim_start_matches('/').into());
+        let done = self.change(|r| matches!(r, Request::Keep(p, d) if p == path && **d == *data), || Request::Keep(path.into(), data.into()));
+        *self.core.mine.borrow_mut() = None;
+        done
     }
 
     /// Where the first `size` bytes of a file lie, for whoever writes them past this. Makes the file and its folders, or makes it longer, if it has

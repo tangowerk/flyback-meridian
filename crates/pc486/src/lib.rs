@@ -153,6 +153,8 @@ pub struct Cpu<B: Bus> {
     pub fpu_error: bool,
     pub(crate) blocks: Blocks<B>,
     tlb: [Entry; memory::ENTRIES],
+    /// Descriptors that were loaded a moment ago.
+    loaded: [segments::Loaded; segments::LOADED],
     /// Every write is noted, to find out whether a program only waits.
     watching: bool,
     patience: waiting::Patience,
@@ -208,6 +210,7 @@ impl<B: Bus> Cpu<B> {
             fpu: Default::default(),
             fpu_error: false,
             blocks: Blocks::new(pages),
+            loaded: Default::default(),
             watching: false,
             touched: false,
             patience: Default::default(),
@@ -220,6 +223,7 @@ impl<B: Bus> Cpu<B> {
 
     /// The line or the keyboard's reset: memory stays.
     pub fn reset(&mut self) {
+        self.wake_for_good();
         self.r = [0; 16];
         // A 486 DX2.
         self.r[2] = 0x432;
@@ -249,13 +253,29 @@ impl<B: Bus> Cpu<B> {
 
     /// In real mode segments change all the time, and code doesn't look at more than their base then.
     pub(crate) fn see_flat(&mut self) {
-        // CS is only read, all others may be written, too.
-        let all = |i: usize, s: &Segment| s.base == 0 && s.limit == !0 && s.readable == !0 - 2 && if i == CS { s.is_code() } else { s.writable == s.readable };
-        let bits = |segments: &[Segment]| segments.iter().enumerate().map(|(i, s)| (all(i, s) as u32) << i).sum();
-        let flat = if self.protected() { bits(&self.seg) } else { 0 };
-        if core::mem::replace(&mut self.flat, flat) != flat {
-            self.blocks.new_stamp();
+        self.flat = if self.protected() { (0..6).map(|i| (self.is_flat(i) as u32) << i).sum() } else { 0 };
+        self.see_mode();
+    }
+
+    /// Only this one has changed.
+    #[inline(always)]
+    pub(crate) fn see_flat_one(&mut self, i: usize) {
+        if self.protected() {
+            self.flat = self.flat & !(1 << i) | (self.is_flat(i) as u32) << i;
         }
+        self.see_mode();
+    }
+
+    #[inline(always)]
+    fn is_flat(&self, i: usize) -> bool {
+        let s = &self.seg[i];
+        // CS is only read, all others may be written, too.
+        s.base == 0 && s.limit == !0 && s.readable == !0 - 2 && if i == CS { s.is_code() } else { s.writable == s.readable }
+    }
+
+    #[inline(always)]
+    fn see_mode(&mut self) {
+        self.blocks.set_mode(self.flat | (self.seg[CS].big() as u32) << 6);
     }
 
     /// Only where addresses are what they are on the bus.
@@ -293,6 +313,9 @@ impl<B: Bus> Cpu<B> {
     pub fn run(&mut self, until: u64) {
         (self.until, self.away) = (until, false);
         self.see_planes();
+        if self.naps() || self.sleeps() {
+            return;
+        }
         self.wait();
         while self.turn::<false>() {}
     }
@@ -324,9 +347,10 @@ impl<B: Bus> Cpu<B> {
     /// All but the memory and the bus, between two calls of [`Cpu::run`]. What is only remembered to be quicker is forgotten here, in the one
     /// that is kept as well: so both do the same from now on.
     pub fn keep_state(&mut self, k: &mut Keeper) {
+        self.wake_for_good();
         let Self {
             seg, r, eip, flags, stack, user, cpl, mem: _, count, until, chain: _, planes: _, flat: _, intr, shadow, halted, shut_down, away, fault, back, switched, quiet, cr0, cr2, cr3, dr, tr, gdt, idt, ldt, task,
-            task_is_wide, a20, fpu, fpu_error, blocks: _, tlb: _, watching: _, touched: _, patience: _, bus: _,
+            task_is_wide, a20, fpu, fpu_error, blocks: _, tlb: _, loaded: _, watching: _, touched: _, patience: _, bus: _,
         } = self;
         k.refuse_if(fault.is_some());
         (seg, r, eip, flags, stack).keep_all(k);
@@ -346,7 +370,8 @@ impl<B: Bus> Cpu<B> {
 
     /// From block to block, until something has to be looked at.
     fn go<const ONE: bool>(&mut self) {
-        let single = self.shadow || self.flags.trap() || self.near_end();
+        // An interrupt comes between two blocks: only if one waits already, the next instruction has to be alone.
+        let single = self.shadow && self.intr || self.flags.trap() || self.near_end();
         self.shadow = false;
         let trap = self.flags.trap();
         let Some(mut at) = self.find(single) else { return self.no_code() };

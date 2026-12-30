@@ -41,6 +41,11 @@ impl Mouth {
         self.say(text).await;
         self.0.borrow_mut().push('\n');
     }
+
+    /// What was said since the last time.
+    pub fn take(&self) -> String {
+        take(&mut *self.0.borrow_mut())
+    }
 }
 
 struct Made {
@@ -72,7 +77,7 @@ impl Stream for Made {
                     }
                 }
             }
-            let said = take(&mut *self.mouth.0.borrow_mut());
+            let said = self.mouth.take();
             if !said.is_empty() {
                 self.open = !said.ends_with('\n');
                 return Poll::Ready(Ok(Some(Batch::Bytes(said.into_bytes()))));

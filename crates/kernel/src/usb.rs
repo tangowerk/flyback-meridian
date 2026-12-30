@@ -13,7 +13,7 @@ use crate::global::Global;
 use alloc::{boxed::Box, string::String};
 use core::{fmt, future::Future, pin::Pin, task::{Context, Waker}};
 use luneo_beam_storage::{Buffer, End, Line, MOST_FAST, Plugged, Service, Way};
-use luneo_beam_usb::{BOOT_MOUSE, Buttons, Decoder, Interface, Kind, Message, Moved, Path, Protocol, Reader, STORAGE, Who, bulk, has_interface, interfaces, is_boot_keyboard, is_mouse, milliamperes};
+use luneo_beam_usb::{BOOT_MOUSE, Buttons, Decoder, Interface, Kind, Link, Message, Moved, Path, Protocol, Reader, STORAGE, Who, bulk, has_interface, interfaces, is_boot_keyboard, is_mouse, milliamperes};
 
 const DEVICE: u8 = 1;
 const CONFIGURATION: u8 = 2;
@@ -107,8 +107,10 @@ struct Device {
     slot: u8,
     /// Vendor and product
     id: (u16, u16),
-    /// Of a device with keys: what it calls itself.
+    /// What it calls itself, once somebody asked.
     name: String,
+    /// One of its interfaces is a keyboard.
+    types: bool,
     /// The key sources by the endpoint they send from.
     keys: [Option<(usize, Decoder)>; INTERFACES],
     controllers: [Option<Controller>; 2],
@@ -138,6 +140,7 @@ impl Devices<'_> {
             // Many adapters say that they have two with only one plugged in: the others get their place with their first button.
             if controller.who.number == 0 {
                 controller.player = self.keys.plug_pad(controller.who);
+                name_pad(self.keys, controller.player, &device.name);
             }
             println!("usb: slot {}: controller, player {:?}", device.slot, controller.player);
         }
@@ -181,7 +184,16 @@ impl Devices<'_> {
 
     /// The diagnostics name the first device with keys.
     fn name(&self) {
-        self.keys.set_device(self.list.iter().flatten().find(|d| d.keys.iter().any(Option::is_some)).map(|d| (d.id, d.name.as_str())));
+        let types = self.list.iter().flatten().any(|d| d.types);
+        self.keys.set_device(self.list.iter().flatten().find(|d| d.keys.iter().any(Option::is_some)).map(|d| (d.id, d.name.as_str())), types);
+    }
+}
+
+fn name_pad(keys: &Keys, player: Option<usize>, name: &str) {
+    if let Some(player) = player {
+        // Few say that they are only the receiver of one, and nothing else tells.
+        let link = if ["receiver", "dongle", "2.4g"].iter().any(|w| name.to_ascii_lowercase().contains(w)) { Link::Receiver } else { Link::Usb };
+        keys.name_pad(player, link, name);
     }
 }
 
@@ -227,6 +239,7 @@ impl Listener for Devices<'_> {
             // A place may have become free, for whoever wants to play: most of them send all the time.
             if controller.player.is_none() && state.buttons != Buttons::NONE {
                 controller.player = keys.plug_pad(controller.who);
+                name_pad(keys, controller.player, &device.name);
                 if let Some(player) = controller.player {
                     println!("usb: slot {slot}: controller, player {player}");
                 }
@@ -829,7 +842,7 @@ impl Tree<'_> {
         usb.open(slot, place, &endpoints[..count]).await?;
         usb.control(slot, setup(SET_CONFIGURATION, start[5] as u16, 0, 0), &mut []).await?;
 
-        let mut device = Device { slot: slot.id, id, name: called, keys: [const { None }; INTERFACES], controllers: [const { None }; 2], stick: None, others: 0, unknown: 0, stopped: false };
+        let mut device = Device { slot: slot.id, id, name: called, types: false, keys: [const { None }; INTERFACES], controllers: [const { None }; 2], stick: None, others: 0, unknown: 0, stopped: false };
         let mut asked = [(0, 0); INTERFACES];
         // Interfaces and endpoints of keyboards with simple reports.
         let mut keyboards = [None; INTERFACES];
@@ -870,7 +883,9 @@ impl Tree<'_> {
                 keyboards[i] = (protocol == Protocol::Keyboard).then_some((number, index, is_simple));
             }
         }
-        let has_keys = device.keys.iter().any(Option::is_some);
+        // Those that were asked before they were set up have said it.
+        let to_name = about[4] != OWN_CLASS && (device.keys.iter().any(Option::is_some) || device.controllers.iter().any(Option::is_some));
+        device.types = keyboards.iter().any(Option::is_some);
         let speed = match slot.speed {
             FULL => "12 Mbit/s",
             HIGH => "480 Mbit/s",
@@ -906,11 +921,13 @@ impl Tree<'_> {
         }
         if storage.is_none() {
             // Nobody has to wait for a name.
-            if has_keys {
+            if to_name {
                 plugged.name = self.name(slot, about[14], about[15]).await?;
                 println!("usb: slot {}: calls itself {:?}", slot.id, plugged.name);
+                let keys = self.usb.listener.keys;
                 if let Some(device) = self.usb.listener.get(slot.id) {
                     device.name = plugged.name.clone();
+                    device.controllers.iter().flatten().for_each(|c| name_pad(keys, c.player, &device.name));
                 }
                 self.usb.listener.name();
             }

@@ -100,6 +100,8 @@ pub struct Port {
     pub receiver: bool,
     /// `ssh pair` is at work: with it ends that anybody may ask.
     pub pairing: bool,
+    /// A question is open that nobody has to answer: a line from elsewhere ends it.
+    pub optional: bool,
     /// `home` copies: with it ends that no game may start.
     pub holding: bool,
     /// What the line from elsewhere said, until it is fetched.
@@ -116,6 +118,8 @@ pub struct Port {
     pub clipboard: String,
     /// The text that `edit` has open.
     pub page: Option<crate::page::Page>,
+    /// The text that is only looked at, on the whole screen.
+    pub pager: Option<crate::less::Pager>,
     /// The terminal of another computer that has the screen.
     pub call: Option<crate::call::Call>,
 }

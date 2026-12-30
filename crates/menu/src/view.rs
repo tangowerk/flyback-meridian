@@ -58,6 +58,8 @@ impl<const N: usize> fmt::Write for Text<N> {
 #[derive(Clone, Copy)]
 enum Kind {
     Fill { width: i32, height: i32 },
+    /// Around the item's place, so far to each side.
+    Ring { across: i32, down: i32 },
     /// Place in the view's text.
     Letters { start: usize, len: usize },
 }
@@ -91,7 +93,7 @@ impl Cover {
     }
 }
 
-const ITEMS: usize = 128;
+const ITEMS: usize = 224;
 /// Of them for the sign.
 const SIGN: usize = 3;
 
@@ -150,6 +152,7 @@ impl View {
     pub(crate) fn is_free(&self, place: Rect, ground: bool) -> bool {
         let of = |i: &Item| match i.kind {
             Kind::Fill { width, height } => (i.x, i.y, width, height),
+            Kind::Ring { across, down } => (i.x - across, i.y - down, 2 * across + 1, 2 * down + 1),
             Kind::Letters { len, .. } => (i.x, i.y, len as i32 * LETTER, LETTER),
         };
         let picture = self.picture.as_ref().map(|(x, y, _)| (*x, *y, THUMB.0 as i32, THUMB.1 as i32));
@@ -185,6 +188,12 @@ impl View {
         Some(Cover { across: left..right, lines: top..bottom, under: Vec::with_capacity((right - left) * (bottom - top)) })
     }
 
+    /// Nothing was left out because there was no room for it, also not a sign and the pointer.
+    #[cfg(test)]
+    pub(crate) fn has_all_in_it(&self) -> bool {
+        self.count + 20 + SIGN < ITEMS && self.text.len < 1500
+    }
+
     fn push(&mut self, item: Item) {
         if let Some(place) = self.items.get_mut(self.count) {
             *place = item;
@@ -194,6 +203,18 @@ impl View {
 
     pub fn fill(&mut self, x: i32, y: i32, width: i32, height: i32, colour: u32) {
         self.push(Item { x, y, colour, kind: Kind::Fill { width, height } });
+    }
+
+    /// The line of a circle around this place, so far to each side: see `round`.
+    pub fn ring(&mut self, (x, y): (i32, i32), (across, down): (i32, i32), colour: u32) {
+        self.push(Item { x, y, colour, kind: Kind::Ring { across, down } });
+    }
+
+    /// How far to the side a circle goes that goes so far up: large pixels aren't square, the screen is 4:3 or 16:9.
+    pub fn round(&self, down: i32) -> i32 {
+        let (w, h) = self.size();
+        let (across, high) = if self.size.0 * 9 == self.size.1 * 16 { (16, 9) } else { (4, 3) };
+        (down * w * high + h * across / 2) / (h * across)
     }
 
     /// Returns where the text ends.
@@ -284,6 +305,15 @@ impl View {
                     let (from, to) = (end(item.x), end(item.x + width));
                     for p in &mut line[from..to.max(from)] {
                         *p = over(item.colour, *p);
+                    }
+                }
+                Kind::Ring { across, down } if (-down..=down).contains(&row) => {
+                    // In the ellipse, but not in the one a pixel smaller.
+                    let is_in = |x: i32, across: i32, down: i32| across > 0 && down > 0 && x * x * down * down + row * row * across * across <= across * across * down * down;
+                    for x in (-across..=across).filter(|x| is_in(*x, across, down) && !is_in(*x, across - 1, down - 1)) {
+                        if let Ok(x) = usize::try_from(item.x + x) && let Some(p) = line.get_mut(x * scale..(x + 1) * scale) {
+                            p.fill(item.colour);
+                        }
                     }
                 }
                 Kind::Letters { start, len } if (0..LETTER).contains(&row) => {

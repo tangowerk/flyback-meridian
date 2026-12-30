@@ -3,7 +3,7 @@
 use luneo_beam_pc486::keep::Keeper;
 use luneo_beam_pc486::{Bus, Cpu, Map, PE, PG};
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Board {
     out: Vec<u32>,
     asked: usize,
@@ -222,6 +222,8 @@ fn compare(rounds: impl Iterator<Item = u64>) -> usize {
             other.intr = one.intr;
             one.run(until);
             other.run(until);
+            one.wake();
+            other.wake();
             assert_eq!((one.count, one.eip, one.r, one.eflags(), one.halted), (other.count, other.eip, other.r, other.eflags(), other.halted), "{round}: {code:x?}");
             assert!(one.mem == other.mem, "{round}");
             if one.halted || one.shut_down {
@@ -246,6 +248,61 @@ fn waiting_is_only_counted() {
     cpu.changed(0x6000, 1);
     cpu.run(cpu.count + 100);
     assert!(cpu.halted);
+}
+
+/// The same with a round that is longer than what is looked at in one go, and longer than most calls: the processor sleeps then. Beside it one
+/// that never may, because somebody writes into its memory all the time.
+#[test]
+fn a_long_way_round_is_only_counted() {
+    // L: MOV CX,300; M: INC WORD [5000h]; PUSH CX; POP AX; DEC WORD [5000h]; LOOP M; CMP BYTE [6000h],0; JE L; INC BX; MOV BYTE [6000h],0; JMP L.
+    let code = [
+        0xB9, 0x2C, 1, 0xFF, 0x06, 0, 0x50, 0x51, 0x58, 0xFF, 0x0E, 0, 0x50, 0xE2, 0xF4, 0x80, 0x3E, 0, 0x60, 0, 0x74, 0xEA, 0x43, 0xC6, 0x06, 0, 0x60, 0, 0xEB, 0xE2,
+    ];
+    // Nobody could run so many.
+    let mut cpu = machine(&code);
+    (0..1000).for_each(|n| cpu.run(1_000_000_000 * (n + 1)));
+    assert!(cpu.count >= 1_000_000_000_000 && cpu.count < 1_000_000_000_006, "{}", cpu.count);
+
+    // This one counts its rounds in memory, INC WORD [5002h] before the CMP: it does something, though all registers are the same again.
+    let mut counts = code.to_vec();
+    counts.splice(15..15, [0xFF, 0x06, 2, 0x50]);
+    (counts[25], counts[33]) = (counts[25] - 4, counts[33] - 4);
+    assert!(sleeps(&code) > 3000 && sleeps(&counts) == 0);
+}
+
+/// How often it was asleep.
+fn sleeps(code: &[u8]) -> u32 {
+    let (mut one, mut other) = (machine(code), machine(code));
+    // The interrupt: INC DX; IRET. A key: MOV BYTE [6000h],1 from outside.
+    for cpu in [&mut one, &mut other] {
+        (0..256).for_each(|n| cpu.mem[4 * n..][..4].copy_from_slice(&[0, 0x30, 0, 0]));
+        cpu.mem[0x3000..0x3002].copy_from_slice(&[0x42, 0xCF]);
+        cpu.set_eflags(0x202);
+    }
+    let mut slept = 0;
+    for n in 1..6000u64 {
+        for cpu in [&mut one, &mut other] {
+            cpu.intr = n % 97 == 0;
+            if n % 331 == 0 {
+                cpu.wake();
+                cpu.mem[0x6000] = 1;
+                cpu.changed(0x6000, 1);
+            }
+            cpu.run(n * 1237 + n % 7);
+        }
+        other.changed(0x7000, 1);
+        assert_eq!(one.count, other.count, "{n}");
+        slept += (one.r != other.r) as u32;
+        if n % 13 == 0 {
+            // Whoever looks wakes it, but only the copy.
+            let mut seen = one.clone();
+            seen.wake();
+            assert_eq!((seen.count, seen.eip, seen.r, seen.eflags()), (other.count, other.eip, other.r, other.eflags()), "{n}");
+            assert!(seen.mem == other.mem, "{n}");
+        }
+    }
+    assert_eq!(one.r[3], 18);
+    slept
 }
 
 /// Whoever asks a port until a bit changes gets there at the same time, whether each question is asked or not.
@@ -274,4 +331,27 @@ fn exceptions_without_end_take_time() {
     cpu.mem[13 * 4..][..4].copy_from_slice(&[0xFF, 0xFF, 0, 0]);
     cpu.run(5000);
     assert!(cpu.count >= 5000 && cpu.count < 5100, "{}", cpu.count);
+}
+
+/// A program says that it has nothing to do, as graphical systems on top of DOS do all the time: then nothing runs for a while, but no interrupt waits
+/// for that, and any other function of the same interrupt is nothing special.
+#[test]
+fn naps_when_there_is_nothing_to_do() {
+    // STI; loop: MOV AX,1689h; INT 2Fh; INC BX; JMP loop. The handlers: IRET, and INC DX; IRET.
+    let rounds = |ax: u8, ask: bool| {
+        let mut cpu = machine(&[0xFB, 0xB8, ax, 0x16, 0xCD, 0x2F, 0x43, 0xEB, 0xF8]);
+        cpu.mem[0x2000 + 16 * 0x2F] = 0xCF;
+        cpu.mem[0x2200..][..2].copy_from_slice(&[0x42, 0xCF]);
+        cpu.r[2] = 0;
+        while cpu.count < 1_000_000 {
+            cpu.intr = ask && cpu.bus.asked < 100;
+            cpu.run(cpu.count + 5000);
+        }
+        (cpu.r[3], cpu.r[2])
+    };
+    let (idle, asked) = (rounds(0x89, false), rounds(0x89, true));
+    assert!((10..20).contains(&idle.0) && idle.1 == 0, "{idle:?}");
+    // Each request ended a nap.
+    assert!(asked.0 >= 100 && asked.1 == 100, "{asked:?}");
+    assert!(rounds(0x80, false).0 > 10_000);
 }

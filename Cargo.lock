@@ -583,6 +583,7 @@ version = "0.1.0"
 dependencies = [
  "embedded-sdmmc",
  "luneo-beam-home",
+ "luneo-beam-menu",
 ]
 
 [[package]]
@@ -778,6 +779,7 @@ dependencies = [
  "luneo-beam-web",
  "luneo-beam-zip",
  "miniz_oxide",
+ "sha2",
 ]
 
 [[package]]

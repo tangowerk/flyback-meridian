@@ -91,6 +91,10 @@ impl Rush {
         self.way != Way::On
     }
 
+    pub fn goes_fast(&self) -> bool {
+        self.way == Way::Fast
+    }
+
     pub fn goes_back(&self) -> bool {
         matches!(self.way, Way::Back(_))
     }

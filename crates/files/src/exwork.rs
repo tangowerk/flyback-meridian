@@ -106,6 +106,8 @@ impl<D: Device> Core<D> {
                 Done::Nothing
             }
             Request::Patch(path, from, data) => self.ex_patch(s, &path, from, &data).await?,
+            // The bootloader doesn't know exFAT: Beam is never started from there.
+            Request::Keep(..) => return Err(Fault::ReadOnly.into()),
             Request::Reserve(..) => return Err(Fault::Other("a file can't get its room in advance on exFAT".to_string()).into()),
             Request::MakeFolder(path) => self.ex_make_folder(s, &path).await?,
             Request::Remove(path) => self.ex_remove(s, &path).await?,

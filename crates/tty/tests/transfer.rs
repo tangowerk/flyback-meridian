@@ -3,7 +3,7 @@ use luneo_beam_tty::transfer::{Call, Ear, File, News, PROGRAM, Protocol, SEQUENT
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Condvar, Mutex, PoisonError, mpsc::{RecvTimeoutError, channel}};
 use std::time::{Duration, Instant};
 
 struct Dice(u64);
@@ -312,15 +312,33 @@ fn lrzsz() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// How the program of 1985 behaves, on a clock that runs 20 times faster: a word counts when it is quiet after it, and what isn't
-/// expected is thrown away.
-struct Original {
-    to: Sender<Vec<u8>>,
-    from: Receiver<Vec<u8>>,
-    waiting: VecDeque<u8>,
+/// What is between `side` and the other program, with a clock of its own: it goes on only when both have nothing to do but wait, however long the
+/// computer takes for the rest.
+#[derive(Default)]
+struct Between {
+    to_other: VecDeque<u8>,
+    from_other: Vec<u8>,
+    now: u64,
+    /// The other one waits for a byte, at most until then.
+    waits: Option<u64>,
+    is_over: bool,
 }
 
-const FASTER: u64 = 20;
+#[derive(Default)]
+struct Line {
+    between: Mutex<Between>,
+    changed: Condvar,
+}
+
+/// How the program of 1985 behaves: a word counts when it is quiet after it, and what isn't expected is thrown away.
+struct Original(Arc<Line>);
+
+impl Drop for Original {
+    fn drop(&mut self) {
+        self.0.between.lock().unwrap_or_else(PoisonError::into_inner).is_over = true;
+        self.0.changed.notify_all();
+    }
+}
 
 fn sums(bytes: &[u8]) -> [u8; 4] {
     let (mut add, mut turn) = (0u16, 0u16);
@@ -333,14 +351,19 @@ fn sums(bytes: &[u8]) -> [u8; 4] {
 
 impl Original {
     fn get(&mut self, ms: u64) -> Option<u8> {
-        if self.waiting.is_empty() {
-            self.waiting.extend(self.from.recv_timeout(Duration::from_micros(ms * 1000 / FASTER)).ok()?);
+        let mut between = self.0.between.lock().unwrap();
+        let until = between.now + ms;
+        while between.to_other.is_empty() && between.now < until {
+            between.waits = Some(until);
+            self.0.changed.notify_all();
+            between = self.0.changed.wait(between).unwrap();
         }
-        self.waiting.pop_front()
+        between.waits = None;
+        between.to_other.pop_front()
     }
 
     fn say(&self, bytes: &[u8]) {
-        let _ = self.to.send(bytes.to_vec());
+        self.0.between.lock().unwrap().from_other.extend(bytes);
     }
 
     fn accept(&mut self, words: &[&str]) -> Option<String> {
@@ -419,24 +442,38 @@ impl Original {
 
 /// `side` against the other program in a thread of its own.
 fn against<T: Send + 'static>(side: &mut Side, other: impl FnOnce(Original) -> T + Send + 'static) -> T {
-    let (to, from_other) = channel();
-    let (to_other, from) = channel();
-    let other = std::thread::spawn(move || other(Original { to, from, waiting: VecDeque::new() }));
-    let start = Instant::now();
-    while !side.transfer.is_over() && start.elapsed().as_secs() < 30 {
-        let now = start.elapsed().as_micros() as u64 * FASTER / 1000;
-        match from_other.recv_timeout(Duration::from_millis(1)) {
-            Ok(bytes) => drop(side.transfer.feed(&bytes, now)),
-            Err(_) => side.transfer.turn(now),
+    let line = Arc::new(Line::default());
+    let thread = std::thread::spawn({
+        let original = Original(line.clone());
+        move || other(original)
+    });
+    let mut between = line.between.lock().unwrap();
+    while !side.transfer.is_over() && between.now < 600_000 {
+        // It has read all there was, and has said what it has to say to that.
+        between = line.changed.wait_while(between, |b| !b.is_over && (b.waits.is_none() || !b.to_other.is_empty() || b.waits <= Some(b.now))).unwrap();
+        let (heard, now) = (core::mem::take(&mut between.from_other), between.now);
+        if heard.is_empty() {
+            side.transfer.turn(now);
+        } else {
+            side.transfer.feed(&heard, now);
         }
         side.work(now);
         let out = side.transfer.out();
-        if !out.is_empty() {
-            let _ = to_other.send(out);
-        }
         side.work(now);
+        if heard.is_empty() && out.is_empty() {
+            between.now += 1;
+        }
+        between.to_other.extend(out);
+        line.changed.notify_all();
     }
-    other.join().unwrap()
+    // Nobody answers any more.
+    while !between.is_over {
+        between = line.changed.wait_while(between, |b| !b.is_over && (b.waits.is_none() || !b.to_other.is_empty() || b.waits <= Some(b.now))).unwrap();
+        between.now += 1;
+        line.changed.notify_all();
+    }
+    drop(between);
+    thread.join().unwrap()
 }
 
 #[test]

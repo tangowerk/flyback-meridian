@@ -12,22 +12,23 @@ export CARGO_TARGET_AARCH64_UNKNOWN_NONE_RUSTFLAGS="-C target-cpu=cortex-a72 -C 
 mkdir -p target/apps
 # Of two files of an app Beam takes the one with the higher number: the time, as beam-update has it for a kernel.
 build=$(date +%s)
-# Folder of the system, version: raise it with every change that people get to see.
-list='ringlet 1.0
+# Folder of the system, version: raise it with every change that people get to see. "small": a Pi with 1 GB has enough memory for it, too.
+list='ringlet 1.0 small
 player 1.0
 viewer 1.0
 neogeo 1.0
-pc 1.0
+pc 1.1 small
+radio 1.0 small
+weather 1.0 small
 meridian 1.0'
 app() {
-    name=$1 version=$2
-    shift 2
+    name=$1 version=$2 needs=$3
+    shift 3
     cargo build --quiet --release --locked --manifest-path crates/apps/Cargo.toml --target-dir target --target $target --bin "$name" "$@"
-    cargo run --quiet --release -p luneo-beam-emu-check --example app -- "$name" "$version" "$build" "target/$target/release/$name" "target/apps/$name.app" ${LUNEO_BEAM_DATA:+$(ls "$LUNEO_BEAM_DATA/$name.bin" 2>/dev/null)} ${needs-}
+    cargo run --quiet --release -p luneo-beam-emu-check --example app -- "$name" "$version" "$build" "target/$target/release/$name" "target/apps/$name.app" ${LUNEO_BEAM_DATA:+$(ls "$LUNEO_BEAM_DATA/$name.bin" 2>/dev/null)} $needs
 }
 if [ "${1-}" = probe ]; then
-    needs=${2-}
-    app probe 1 --features probe
+    app probe 1 "${2-small}" --features probe
     exit
 fi
 # With names of apps: only these.
@@ -36,11 +37,11 @@ if [ "${1-}" = shipped ]; then
     only=$(cargo run --quiet --release --package luneo-beam-tool --bin beam-update -- apps)
     echo "$only"
 fi
-while read -r name version; do
+while read -r name version needs; do
     if [ -z "$only" ]; then
-        app "$name" "$version" < /dev/null
+        app "$name" "$version" "$needs" < /dev/null
     elif echo "$only" | grep -qx "$name"; then
-        app "$name" "$version" < /dev/null >&2
+        app "$name" "$version" "$needs" < /dev/null >&2
         only=$(echo "$only" | grep -vx "$name" || echo none)
     fi
 done <<APPS
