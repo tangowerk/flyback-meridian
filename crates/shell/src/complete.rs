@@ -92,7 +92,7 @@ impl Spot {
     fn wants_storage(&self) -> Option<&'static str> {
         match self.command.as_str() {
             _ if self.text.contains('/') => None,
-            "eject" | "home" => Some("/usb"),
+            "eject" | "home" | "bootdisk" => Some("/usb"),
             "format" if self.before == 0 => Some("/usb"),
             "umount" => Some(crate::share::NET),
             _ => None,
@@ -160,7 +160,7 @@ impl Spot {
         }
         let (dir, start) = self.text.split_at(self.text.rfind('/').map_or(0, |i| i + 1));
         let fits = |e: &&Entry| match self.command.as_str() {
-            "cd" | "mkdir" | "eject" | "umount" | "format" | "home" => e.kind == Kind::Folder,
+            "cd" | "mkdir" | "eject" | "umount" | "format" | "home" | "bootdisk" => e.kind == Kind::Folder,
             "run" => matches!(e.kind, Kind::Folder | Kind::Game | Kind::State) || is_script(&e.name),
             _ => true,
         };

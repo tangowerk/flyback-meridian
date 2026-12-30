@@ -71,7 +71,7 @@ static FROM: AtomicU8 = AtomicU8::new(0);
 pub fn start(display: &mut Display, start: &restart::Start) {
     FROM.store(start.partition.map_or(0, |p| p.min(100) as u8 + 1), Relaxed);
     // A kernel on trial, or one from the network, may not be the one that the card would start with.
-    if start.origin != Origin::Card {
+    if start.origin != Origin::Card || start.usb {
         return;
     }
     let card = match Card::started() {
@@ -157,6 +157,9 @@ fn page(display: &mut Display, percent: Option<i32>, text: &str) {
 }
 
 fn shared() -> Result<Shared, Error<sd::Error>> {
+    if crate::seat::is_usb() {
+        return Err(Error::Stays(Reason::NoCard));
+    }
     if FROM.load(Relaxed) == 0 {
         return Err(Error::Stays(Reason::OldLoader));
     }
