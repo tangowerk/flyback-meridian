@@ -1,7 +1,7 @@
 #!/bin/sh
 # Makes the package of the showcase, "Meridian comes home": scripts/showcase.sh DATA NOTICE [OUT.zip]
 # DATA: what tools/scene/film/app.py has made of the film. NOTICE: the licence of the Fluid SoundFont, whose choir is in its music. Neither is in this
-# repository, so this isn't for CI: the package is made here and goes beside a release by hand. The app only runs with a Beam of the same contract
+# repository, so this isn't for CI: the package is made here, and scripts/publish.sh checks it and puts it beside a release. The app only runs with a Beam of the same contract
 # (crates/app), so a new one is needed whenever that changes.
 set -eu
 data=$(realpath "$1") notice=$(realpath "$2") out=$(realpath -m "${3:-target/showcase.zip}")
