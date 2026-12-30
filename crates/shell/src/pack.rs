@@ -375,7 +375,7 @@ async fn collect(ctx: &Ctx, make: &Make, mut format: Format, names: &RefCell<Vec
 }
 
 /// Nobody may be there to take the words, but the work is to be done.
-async fn at_once(mut work: Input) -> Res<Input> {
+pub async fn at_once(mut work: Input) -> Res<Input> {
     let mut last = None;
     while let Some(batch) = work.next().await? {
         last = Some(batch);

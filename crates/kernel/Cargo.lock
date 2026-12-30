@@ -773,6 +773,7 @@ dependencies = [
  "luneo-beam-files",
  "luneo-beam-home",
  "luneo-beam-tty",
+ "luneo-beam-web",
  "luneo-beam-zip",
 ]
 

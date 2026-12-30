@@ -25,6 +25,7 @@ This page says what is there, what isn't, and why. `crates/shell/tests/posix.rs`
 
 Options are the usual ones, not all: `help sort` tells which.
 
+- `curl` and `wget` know http, not https, and the options that scripts use most; `curl` ends with the codes it has elsewhere.
 - `gzip` `gunzip` `zcat` `zip` `unzip` are there, too. `tar` reads what GNU, POSIX and old systems write, but no files with holes. It asks before it replaces something (`-U` doesn't, `-k` keeps
   what is there), except in scripts, and `zip` always makes a new file.
 

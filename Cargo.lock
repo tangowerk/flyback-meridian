@@ -770,6 +770,7 @@ dependencies = [
  "luneo-beam-home",
  "luneo-beam-pc",
  "luneo-beam-tty",
+ "luneo-beam-web",
  "luneo-beam-zip",
  "miniz_oxide",
 ]

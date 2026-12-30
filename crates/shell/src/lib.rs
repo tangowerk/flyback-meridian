@@ -19,6 +19,7 @@ mod disks;
 mod home;
 mod edit;
 mod expand;
+mod fetch;
 mod filters;
 mod format;
 mod grep;
