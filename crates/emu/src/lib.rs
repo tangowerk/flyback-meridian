@@ -116,6 +116,9 @@ pub enum Error {
     Changes,
     /// The state belongs to another game or is damaged.
     State,
+    /// The state is one of this game, but what is in it was arranged in another way then.
+    OlderState,
+    NewerState,
 }
 
 impl fmt::Display for Error {
@@ -129,6 +132,8 @@ impl fmt::Display for Error {
             Error::Game(why) => f.write_str(why),
             Error::Changes => f.write_str("the changes on disk don't fit the game"),
             Error::State => f.write_str("the state doesn't fit the game"),
+            Error::OlderState => f.write_str("saved by an older version of Beam"),
+            Error::NewerState => f.write_str("saved by a newer version of Beam"),
         }
     }
 }

@@ -850,6 +850,8 @@ pub struct Play {
     on_display: bool,
     /// For a person.
     told: Option<String>,
+    /// It was given a state to go on from.
+    has_past: bool,
     /// Modes that the guest has wanted, as a time: see `SCREEN_US`.
     screens: u64,
     stored: Stored,
@@ -1061,7 +1063,7 @@ impl Play {
             stage: Stage::Idle, id: 0, ids: 0, parked: Vec::new(), parks: false, anew: false, quick: false, sinks: false, room: 0, wanted: None, beside: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Shot::None, size: (0, 0), fit: Fit::default(), fresh: false, drawing: Drawing::None,
             pace: Pace { machine: 1, display: 1, locked: false, behind: 0, due: false, vsyncs: 0 }, before: None, hands: Hands::default(), layouts: Vec::new(), turbo: None, failed: false, began: 0, loads: false, stats: Stats::default(), memory: Memory::default(),
             mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), notes_folder: NotesFolder::Unknown, noted: 0, crash: None, ending: None,
-            granted: false, questions: Vec::new(), spent: 0, paused: false, given: 0, silent: false, left: None, slow: Slow::default(), on_display: false, told: None, screens: 0, from_file: None, back: None, reading: None, calls: Calls::default(),
+            granted: false, questions: Vec::new(), spent: 0, paused: false, given: 0, silent: false, left: None, slow: Slow::default(), on_display: false, told: None, has_past: false, screens: 0, from_file: None, back: None, reading: None, calls: Calls::default(),
         }
     }
 
@@ -2237,6 +2239,7 @@ impl Play {
                     #[cfg(not(feature = "test-keys"))]
                     println!("{} bytes from the card after {ms} ms", data.len());
                     self.room = room;
+                    self.has_past = state.is_some();
                     let options = self.memory.options.clone();
                     self.give(Box::new(Bench {
                         room, version: None, order: Order::Load(Box::new(Start { system, name, disks, first, options, roms, changes, program }), state), whole: false, now: Now::default(), input: Input::default(), rate: SAMPLE_RATE, drive_sound: 0, error: None, sound: Vec::new(),
@@ -2282,6 +2285,10 @@ impl Play {
                 println!("game in {} of {}x{}, {} ms after its choice{}", display.mode(), video.width, video.height, (time::micros() - self.began) / 1000, if resumed { ", goes on" } else if changed { ", with changes on its disk" } else { "" });
                 let at = display.place();
                 println!("place {} {:+} {:+}", display.mode_name().unwrap_or("game"), at.x, at.y);
+                if self.has_past && !resumed {
+                    // It is whole and of this game, or it wouldn't have been given.
+                    self.told = Some("Begins anew: the state was saved by another version of Beam".to_string());
+                }
                 Some(Event::Started(resumed))
             }
             Stage::Running => {
@@ -2819,6 +2826,7 @@ impl Play {
         if let Some(n) = self.memory.loading.take() {
             if let Some(e) = bench.error.take() {
                 println!("state {n} not loaded: {e}");
+                self.told = matches!(e, emu::Error::OlderState | emu::Error::NewerState).then(|| format!("State {n}: {e}"));
                 return Some(Event::NotLoaded(n));
             }
             self.asking = None;

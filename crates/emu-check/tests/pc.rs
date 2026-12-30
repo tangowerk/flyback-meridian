@@ -122,6 +122,13 @@ fn what_is_no_disk_is_told() {
     run(&mut e, &mut card, 0..30);
     assert!(matches!(e.progress(), Progress::Failed(why) if why.contains("too small")), "{:?}", e.progress());
     assert_eq!(start().load_state(b"nonsense"), Err(Error::State));
+    // The fourth letter is the version.
+    let state = start().save_state();
+    for (by, why) in [(-1, Error::OlderState), (1, Error::NewerState)] {
+        let mut other = state.clone();
+        other[3] = other[3].wrapping_add_signed(by);
+        assert_eq!(start().load_state(&other), Err(why));
+    }
 }
 
 /// The later jobs first, each on a thread of its own.
