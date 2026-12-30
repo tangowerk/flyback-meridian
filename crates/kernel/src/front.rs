@@ -248,7 +248,11 @@ impl Front {
             osd.over.shift(-up);
             self.tip = self.tip.map(|(x, y)| (x, (y - up).max(0)));
         }
-        if self.on_bar && !self.pull.settles() {
+        // Not before the picture is there: until then the bar is somewhere else.
+        if self.on_bar && !self.pull.is_there() {
+            self.on_bar = false;
+        }
+        if self.on_bar && self.pull.is_placed() {
             self.on_bar = false;
             let lines = (self.pull.at(), self.pull.at() + self.pull.room().bar - 1);
             match free {
@@ -366,8 +370,9 @@ impl Front {
         let mine = is_mine(self, osd);
         self.hand_over(mine, keys);
         // The buttons are the game's only within its picture.
-        let is_beside = osd.over.pointer(now).is_some_and(|(_, y)| y < self.pull.at()) || osd.over.hit().is_some();
-        keys.set_beside(self.over && self.pull.is_there() && (is_beside && osd.over.is_seen(now) || self.pull.way.has_mouse() || self.pull.settles()));
+        let y = osd.over.pointer(now).map(|(_, y)| y);
+        let is_beside = y.is_some_and(|y| y < self.pull.at()) || osd.over.hit().is_some();
+        keys.set_beside(self.over && self.pull.is_there() && (is_beside && osd.over.is_seen(now) || self.pull.way.has_mouse() || self.pull.swallows(y)));
     }
 
     /// The picture stays there, or what is behind it comes.
@@ -450,7 +455,7 @@ impl Front {
         // What a test wants to know when something else happens than it wanted.
         #[cfg(feature = "test-keys")]
         if is_left && self.pull.is_there() {
-println!("press: down {down}, over {}, pointer {tip:?} on {spot:?}, picture at {}, settles {}", self.over, self.pull.at(), self.pull.settles());
+            println!("press: down {down}, over {}, pointer {tip:?} on {spot:?}, picture at {}, settles {}", self.over, self.pull.at(), self.pull.swallows(tip.map(|(_, y)| y)));
         }
         if self.pull.way.has_mouse() {
             if is_left && !down {
@@ -466,7 +471,7 @@ println!("press: down {down}, over {}, pointer {tip:?} on {spot:?}, picture at {
             _ => 0,
         };
         if down {
-            self.lost = if self.pull.settles() { self.lost | bit } else { self.lost & !bit };
+            self.lost = if self.pull.swallows(tip.map(|(_, y)| y)) { self.lost | bit } else { self.lost & !bit };
         }
         if self.lost & bit != 0 {
             if !down {
