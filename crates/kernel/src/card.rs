@@ -5,11 +5,13 @@
 use crate::{date, global::Global, nas::{self, At, Nets}, println, restart, seat, sd::{self, Card, Stream}, sticks::{self, Medium, Sticks, Trouble}, time};
 use alloc::{collections::VecDeque, rc::Rc, string::String, sync::Arc, vec, vec::Vec};
 use core::cell::Cell;
+use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use core::task::{Poll, ready};
 use luneo_beam_emu::{System, answer::MOST_STATE};
 use luneo_beam_files::LOST;
 use luneo_beam_games::{Files, Library, Load, State, Stored};
-use luneo_beam_home::{Answer, Fault, Kind};
+use luneo_beam_files::wait;
+use luneo_beam_home::{Answer, Fault, Kind, places};
 use luneo_beam_menu::{FILE_LEN, Settings};
 use luneo_beam_proto as proto;
 use luneo_beam_saves::{BLOCK, Check, HEAD, Room, Run, head};
@@ -20,8 +22,8 @@ use luneo_beam_update::{MAX_CONFIG, Update, config};
 
 const CONFIG: &str = if cfg!(feature = "seat-test") { "SEATTEST.TXT" } else { "CONFIG.TXT" };
 const TRIAL: &str = "TRYBOOT.TXT";
-/// Written in turn, so that one is whole when the power goes.
-const SETTINGS: [&str; 2] = ["BEAM-A.CFG", "BEAM-B.CFG"];
+/// Those in the old place are newer than the ones in the new: they are to be written there.
+static SETTINGS_ARE_OLD: AtomicBool = AtomicBool::new(false);
 /// The public key that updates have to be signed with. The owner of the card may put another one there.
 const KEY: &str = "UPDATE.PUB";
 /// A new kernel until all of it is on the card.
@@ -167,16 +169,18 @@ pub fn install(update: &Update) -> Result<(), Error> {
         Ok((other, start, trial, len))
     })?;
     write_kernel(config::KERNELS[other], update.kernel)?;
-    with_card(|root| {
-        replace(root, TRIAL, &trial[..len])?;
+    with_card(|root| replace(root, TRIAL, &trial[..len]))?;
+    if start.is_none() {
+        return Ok(());
+    }
+    with_files(|files| {
+        let (mut settings, has_old) = read_settings(files)?;
         // The newer word counts, and the one in our own file would win.
-        match read_settings(root) {
-            Some(mut settings) if start.is_some() && settings.start.is_some() => {
-                (settings.start, settings.number) = (None, settings.number.wrapping_add(1));
-                write_settings(root, &settings)
-            }
-            _ => Ok(()),
+        if settings.start.take().is_none() {
+            return Ok(());
         }
+        settings.number = settings.number.wrapping_add(1);
+        write_settings(files, &settings, has_old)
     })
 }
 
@@ -245,42 +249,86 @@ pub fn update_key() -> Result<Option<[u8; 32]>, ()> {
     }
 }
 
+/// The same for Beam's own files, with the writer that everything else on the card has: the other one takes a card's name for a folder with that name.
+fn with_files<T>(f: impl FnOnce(&mut Tree) -> Result<T, luneo_beam_files::Error<Trouble>>) -> Result<T, Error> {
+    let mut files = Tree::new(Card::new().map(Medium::Card).map_err(Error::Card)?);
+    files.set_time(date::now(), date::zone());
+    let done = f(&mut files);
+    seat::store().map_err(Error::Card)?;
+    done.map_err(|why| match why {
+        luneo_beam_files::Error::Fault(why) => Error::Fault(why),
+        luneo_beam_files::Error::Card(Trouble::Card(why)) => Error::Card(why),
+        luneo_beam_files::Error::Card(Trouble::Stick(_)) => Error::Verify,
+    })
+}
+
 /// What was set with the remote. New are they only on a card that was read and has none.
 pub fn settings() -> Settings {
-    let read = with_card(|root| {
-        let is_new = SETTINGS.iter().all(|name| matches!(root.open_file_in_dir(*name, Mode::ReadOnly), Err(embedded_sdmmc::Error::NotFound)));
-        Ok(read_settings(root).unwrap_or_else(|| {
-            let mut settings = Settings::default();
-            settings.is_new = is_new;
-            settings
-        }))
-    });
-    read.unwrap_or_default()
+    with_files(read_settings).map(|(settings, _)| settings).unwrap_or_else(|why| {
+        println!("settings not read: {why:?}");
+        Settings::default()
+    })
 }
 
 /// All at once, 40 ms and more: only when the system ends. Else there is `Shelf::save_settings`.
 pub fn save(settings: &Settings) -> Result<(), Error> {
-    with_card(|root| write_settings(root, settings))
+    with_files(|files| {
+        let (_, has_old) = read_settings(files)?;
+        write_settings(files, settings, has_old)
+    })
 }
 
-fn read_settings(root: &Directory) -> Option<Settings> {
-    let mut data = [[0; FILE_LEN]; 2];
-    let mut lens = [0; 2];
-    for ((name, data), len) in SETTINGS.iter().zip(&mut data).zip(&mut lens) {
-        // Those of older kernels are shorter.
-        *len = root.open_file_in_dir(*name, Mode::ReadOnly).and_then(|file| file.read(data)).unwrap_or(0);
+pub fn settings_are_old() -> bool {
+    SETTINGS_ARE_OLD.load(Relaxed)
+}
+
+fn settings_are_here() {
+    SETTINGS_ARE_OLD.store(false, Relaxed);
+}
+
+/// The newest ones, in `/system` or where an older kernel has written them, and whether there are any in the old place.
+fn read_settings(files: &mut Tree) -> Result<(Settings, bool), luneo_beam_files::Error<Trouble>> {
+    let mut read = |paths: [&str; 2]| {
+        let (mut data, mut lens) = ([[0; FILE_LEN]; 2], [None; 2]);
+        for ((path, data), len) in paths.iter().zip(&mut data).zip(&mut lens) {
+            // Those of older kernels are shorter.
+            *len = match wait(|| files.read(path, 0, data)) {
+                Err(luneo_beam_files::Error::Fault(Fault::NotFound)) => None,
+                // The other one is whole.
+                Err(luneo_beam_files::Error::Fault(_)) => Some(0),
+                done => Some(done?),
+            };
+        }
+        let [a, b] = lens.map(|len| len.unwrap_or(0));
+        Ok::<_, luneo_beam_files::Error<Trouble>>((Settings::newer([&data[0][..a], &data[1][..b]]), lens != [None; 2]))
+    };
+    let ((new, has_new), (old, has_old)) = (read(places::SETTINGS)?, read(places::OLD_SETTINGS)?);
+    let is_old = Settings::is_newer(old.as_ref(), new.as_ref());
+    SETTINGS_ARE_OLD.store(is_old, Relaxed);
+    let settings = if is_old { old } else { new };
+    let settings = settings.unwrap_or_else(|| {
+        let mut settings = Settings::default();
+        settings.is_new = !has_new && !has_old;
+        settings
+    });
+    Ok((settings, has_old))
+}
+
+/// Also where an older kernel looks for them, as long as there are any, or no other place.
+fn write_settings(files: &mut Tree, settings: &Settings, has_old: bool) -> Result<(), luneo_beam_files::Error<Trouble>> {
+    let (file, data) = (settings.file(), settings.write());
+    let has_system = match wait(|| files.find(places::SYSTEM)) {
+        Err(luneo_beam_files::Error::Fault(Fault::NotFound)) => false,
+        done => done.map(|_| true)?,
+    };
+    if has_system {
+        wait(|| files.keep(places::SETTINGS[file], &data))?;
     }
-    Settings::newer([&data[0][..lens[0]], &data[1][..lens[1]]])
-}
-
-fn write_settings(root: &Directory, settings: &Settings) -> Result<(), Error> {
-    let (name, data) = (SETTINGS[settings.file()], settings.write());
-    let file = root.open_file_in_dir(name, Mode::ReadWriteCreateOrAppend)?;
-    // Always as long: once the file is there, only this one sector and the time in its entry change.
-    file.seek_from_start(0)?;
-    file.write(&data)?;
-    file.close()?;
-    verify(root, name, &data)
+    if has_old || !has_system {
+        wait(|| files.keep(places::OLD_SETTINGS[file], &data))?;
+    }
+    wait(|| files.settle())?;
+    if files.is_untidy() { wait(|| files.tidy()) } else { Ok(()) }
 }
 
 /// Makes the kernel on trial the one that always starts. Returns its build.
@@ -354,6 +402,9 @@ pub mod apps;
 pub mod bring;
 #[path = "card/home.rs"]
 mod at_home;
+#[path = "card/system.rs"]
+mod system;
+pub use system::Written;
 
 /// Reading for games goes on for this long in a turn of the main loop, and then for the block that has begun (0.3 ms): the
 /// sound has 4 ms.
@@ -395,6 +446,8 @@ pub enum User {
     Notes,
     /// Those of the system.
     Settings,
+    /// Beam's own files come to their folder.
+    System,
     /// The states of the game that starts, or goes back to one of them.
     States,
     /// The firmware of the Bluetooth chip.
@@ -489,6 +542,8 @@ pub struct Shelf {
     folders: u8,
     /// The apps that are files.
     pub apps: apps::Apps,
+    /// Beam's own files.
+    system: system::System,
 }
 
 /// A stick that may be the home.
@@ -662,7 +717,7 @@ impl Shelf {
             library: unsafe { LIBRARY.get() },
             files: None, wanted: Cell::new(false), began: 0, longest: 0, saves: VecDeque::new(), lost: None, rooms: Vec::new(),
             tree: None, place: Default::default(), tree_of: 0, tree_on: 0, spent: 0, most: 0, careful: false, user: (User::Shell, 0), faults: 0, changed: None, old: false, states: 0, reserves: false, counts: false, tickets: (0, 0),
-            home: Home::Unknown, start: time::micros(), moved: Moved::default(), looked: Vec::new(), unseated: false, look: None, long: Vec::new(), making: None, folders: 0, apps: Default::default(),
+            home: Home::Unknown, start: time::micros(), moved: Moved::default(), looked: Vec::new(), unseated: false, look: None, long: Vec::new(), making: None, folders: 0, apps: Default::default(), system: Default::default(),
         }
     }
 
@@ -911,6 +966,7 @@ impl Shelf {
         if self.careful {
             self.most = self.most.max(spent);
         }
+        self.poll_system();
         self.poll_home();
         // One at a time has the card.
         if !self.saves.is_empty() {
@@ -1005,26 +1061,6 @@ impl Shelf {
         let answer = self.ask_tree(self.budget(), &mut ask);
         self.spent += time::micros() - now;
         answer
-    }
-
-    /// The settings of the system. The same has to be asked again until there is an answer, with `written` as it was left.
-    pub fn save_settings(&mut self, settings: &Settings, written: &mut bool) -> Answer<()> {
-        if !*written {
-            let (name, data) = (["/", SETTINGS[settings.file()]].concat(), settings.write());
-            let done = ready!(self.tree(User::Settings, |t| t.keep(&name, &data)));
-            // A new file: how much is free is to be noted.
-            if self.tree.as_ref().is_some_and(|t| t.is_untidy()) {
-                self.changed.get_or_insert(time::micros());
-            }
-            done?;
-            *written = true;
-        }
-        // A disk that Beam was started from has them only in its memory until then.
-        match seat::is_stored() {
-            Ok(true) => Poll::Ready(Ok(())),
-            Ok(false) => Poll::Pending,
-            Err(_) => Poll::Ready(Err(Fault::NoCard)),
-        }
     }
 
     fn ask_tree<T>(&mut self, budget: u64, ask: &mut dyn FnMut(&mut Tree) -> luneo_beam_files::Answer<T, Trouble>) -> Answer<T> {
@@ -1322,6 +1358,9 @@ impl Shelf {
             return;
         }
         self.changed = Some(time::micros());
+        if places::is_followed(path) {
+            self.system_changed();
+        }
         if let Some(files) = &mut self.files {
             files.others_wrote();
         }

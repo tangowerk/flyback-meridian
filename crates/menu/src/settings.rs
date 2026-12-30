@@ -246,6 +246,11 @@ impl Settings {
         self.number as usize % 2
     }
 
+    /// Whether the first ones were written after the second ones.
+    pub fn is_newer(a: Option<&Self>, b: Option<&Self>) -> bool {
+        a.is_some_and(|a| b.is_none_or(|b| a.number.wrapping_sub(b.number) as i32 > 0))
+    }
+
     /// The newer one of what is in the two files.
     pub fn newer(files: [&[u8]; 2]) -> Option<Self> {
         let newer = |most: usize| match files.map(|data| Self::read(&data[..data.len().min(most)])) {

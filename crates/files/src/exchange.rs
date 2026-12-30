@@ -63,7 +63,8 @@ pub fn exchange<D: Device + 'static>(
     Ok((there.cluster, there.entry.size) == (new.cluster, new.entry.size))
 }
 
-fn wait<T, E>(mut ask: impl FnMut() -> Answer<T, E>) -> Result<T, Error<E>> {
+/// Asks until there is an answer.
+pub fn wait<T, E>(mut ask: impl FnMut() -> Answer<T, E>) -> Result<T, Error<E>> {
     loop {
         if let Poll::Ready(done) = ask() {
             return done;

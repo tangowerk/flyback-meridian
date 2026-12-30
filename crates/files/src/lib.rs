@@ -17,6 +17,7 @@ pub mod exfat;
 mod exwork;
 mod folder;
 pub mod image;
+mod moving;
 mod name;
 mod work;
 
@@ -26,8 +27,9 @@ pub use name::is_name;
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 use core::cell::Cell;
 use card::Core;
-pub use exchange::exchange;
+pub use exchange::{exchange, wait};
 use core::pin::Pin;
+pub use moving::{Ask, Moving};
 use core::task::{Context, Poll, Waker};
 use embedded_sdmmc::{Block, BlockDevice, BlockIdx};
 use luneo_beam_home::{Entry, Fault, Room, Zone};
@@ -297,6 +299,14 @@ impl<D: Device + 'static> Files<D> {
     /// A file, or an empty folder.
     pub fn remove(&mut self, path: &str) -> Answer<(), D::Error> {
         self.change(|r| matches!(r, Request::Remove(p) if p == path), || Request::Remove(path.into()))
+    }
+
+    /// The same, also for a name in the root that belongs to the system.
+    pub fn remove_own(&mut self, path: &str) -> Answer<(), D::Error> {
+        *self.core.mine.borrow_mut() = Some(path.trim_start_matches('/').into());
+        let done = self.remove(path);
+        *self.core.mine.borrow_mut() = None;
+        done
     }
 
     /// Within one folder or to another one.

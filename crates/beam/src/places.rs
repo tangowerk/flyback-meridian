@@ -1,0 +1,145 @@
+//! Where Beam keeps what it needs itself: one folder of the card. Whoever adds a file adds it here, and what is said here goes for everybody: who may
+//! see and change it, and where an older kernel looks for it.
+//!
+//! What the firmware starts from and what an update needs stays in the root: `config.txt`, `tryboot.txt`, the kernels, `update.pub`, `overlays`. The mark
+//! of a disk that is a home stays in the root of that disk (`beam-home.txt`), as whoever looks for it doesn't know yet what that disk is.
+//!
+//! Until 2026-12 all of it lay in the root and in `/ssh`. `luneo_beam_files::Moving` brings it here at the first start and keeps the old places
+//! as a copy for older kernels, see there.
+
+pub const SYSTEM: &str = "/system";
+/// For what has to do with SSH and nothing else.
+pub const SSH: &str = "/system/ssh";
+/// What the radio's chip needs of its maker. The only folder here in which everybody may change something.
+pub const FIRMWARE: &str = "/system/firmware";
+pub const LICENSES: &str = "/system/licenses";
+/// All that are to be there.
+pub const FOLDERS: [&str; 4] = [SYSTEM, SSH, FIRMWARE, LICENSES];
+
+/// The secret half of this device's key.
+pub const HOST: &str = "/system/ssh/host";
+/// The same of the key that this device shows others.
+pub const LOGIN: &str = "/system/ssh/login";
+/// Who may come in.
+pub const KNOWN: &str = "/system/ssh/authorized_keys";
+/// Other computers.
+pub const HOSTS: &str = "/system/ssh/known_hosts";
+/// Storage in the network, with what opens it.
+pub const SHARES: &str = "/system/mounts";
+/// What apps may do: `weather yes`.
+pub const PERMISSIONS: &str = "/system/permissions";
+/// Paired devices, with their keys.
+pub const PAIRED: &str = "/system/bluetooth";
+/// Which disk is the home. Without it the card is.
+pub const HOME: &str = "/system/home.txt";
+pub const RADIO: &str = "/system/firmware/BCM4345C0.hcd";
+/// The settings, written in turn, so that one is whole when the power goes. The newer one counts, by the number in it.
+pub const SETTINGS: [&str; 2] = ["/system/BEAM-A.CFG", "/system/BEAM-B.CFG"];
+/// Says how far the move is.
+pub const MOVED: &str = "/system/moved.txt";
+
+/// Nobody gets to read these, also while the new one is written: only the server for SSH.
+const SECRETS: [&str; 4] = [HOST, LOGIN, SHARES, PAIRED];
+
+/// Where the same was before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Before {
+    pub old: &'static str,
+    pub now: &'static str,
+    /// Whether it is this device's own, and may be taken back: then the old one always says the same as the new one, or is gone. The others come with
+    /// the image and only have to be there.
+    pub is_own: bool,
+}
+
+const fn own(old: &'static str, now: &'static str) -> Before {
+    Before { old, now, is_own: true }
+}
+
+const fn shipped(old: &'static str, now: &'static str) -> Before {
+    Before { old, now, is_own: false }
+}
+
+/// The note of the home was `/beam-home.txt` on a card. On a disk that Beam is started from that is the disk's own mark, and it was `/beam-start.txt`.
+pub const OLD_HOME: [&str; 2] = ["/beam-home.txt", "/beam-start.txt"];
+/// The folders in which only these were.
+pub const OLD_FOLDERS: [&str; 2] = ["/ssh", "/firmware"];
+/// In the root, with the same names.
+pub const OLD_SETTINGS: [&str; 2] = ["/BEAM-A.CFG", "/BEAM-B.CFG"];
+/// No kernel reads these: they move, without a copy.
+pub const TEXTS: [(&str, &str); 3] = [("/gpl-3.0.txt", "/system/licenses/gpl-3.0.txt"), ("/licenses.txt", "/system/licenses/licenses.txt"), ("/LICENCE.broadcom", "/system/licenses/LICENCE.broadcom")];
+
+/// What moved, the smallest first. `usb`: Beam was started from a USB disk.
+pub fn before(usb: bool) -> [Before; 10] {
+    [
+        own("/ssh/host", HOST),
+        own("/ssh/login", LOGIN),
+        own("/ssh/authorized_keys", KNOWN),
+        own("/ssh/known_hosts", HOSTS),
+        own("/ssh/mounts", SHARES),
+        own("/ssh/apps", PERMISSIONS),
+        own("/ssh/bluetooth", PAIRED),
+        own(OLD_HOME[usb as usize], HOME),
+        shipped("/firmware/LICENSE.cypress", "/system/firmware/LICENSE.cypress"),
+        shipped("/firmware/BCM4345C0.hcd", RADIO),
+    ]
+}
+
+/// Whether `MOVED` says that these places count, and not the old ones.
+pub fn has_moved(note: &str) -> bool {
+    note.lines().any(|l| matches!(l.trim(), "state: moved" | "state: alone"))
+}
+
+/// The names in a path, as a FAT writer has them: dots and spaces at the end don't count.
+fn names(path: &str) -> impl Iterator<Item = &str> {
+    path.split('/').map(|p| p.trim_end_matches(['.', ' '])).filter(|p| !p.is_empty())
+}
+
+fn is_in(path: &str, folder: &str) -> bool {
+    let mut path = names(path);
+    names(folder).all(|f| path.next().is_some_and(|p| p.eq_ignore_ascii_case(f)))
+}
+
+/// Whether it belongs to Beam itself, here or in the old place: others may look, but let nobody in by writing there.
+pub fn is_ours(path: &str) -> bool {
+    (is_in(path, SYSTEM) || is_in(path, OLD_FOLDERS[0])) && !(is_in(path, FIRMWARE) && names(path).count() > names(FIRMWARE).count())
+}
+
+/// Whether nobody gets to read it. By the name alone, wherever in our folders that is, and also by the short one that a FAT card has for a longer one.
+pub fn is_secret(path: &str) -> bool {
+    let Some(name) = names(path).last() else { return false };
+    let name = name.rsplit_once('.').filter(|(_, ending)| ending.eq_ignore_ascii_case("new")).map_or(name, |(name, _)| name);
+    is_ours(path) && (name.contains('~') || SECRETS.iter().filter_map(|s| names(s).last()).any(|s| s.eq_ignore_ascii_case(name)))
+}
+
+/// Whether a change there may have to be copied to the old place. What is still being written has another name.
+pub fn is_followed(path: &str) -> bool {
+    before(false).iter().any(|b| b.is_own && is_in(path, b.now))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn who_may_do_what() {
+        for (path, ours, secret) in [
+            ("/", false, false), ("/config.txt", false, false), ("/home/system/host", false, false), ("/systems/host", false, false), ("/sshx", false, false),
+            ("/system", true, false), ("/SYSTEM/", true, false), ("//system. /ssh", true, false), (KNOWN, true, false), (HOME, true, false), (SETTINGS[1], true, false),
+            (HOST, true, true), ("/System/SSH/Login.", true, true), ("/system/mounts.new", true, true), ("/system/bluetooth.NEW", true, true), ("/system/ssh/host.new", true, true),
+            ("/ssh/host", true, true), ("/ssh/mounts", true, true), ("/ssh/apps", true, false), ("/ssh./bluetooth", true, true), ("/system/BLUETO~1", true, true), ("/ssh/blueto~2.new", true, true),
+            // Whoever got the file from the chip's maker puts it there.
+            (FIRMWARE, true, false), (RADIO, false, false), ("/system/firmware/x", false, false), ("/system/firmwares", true, false),
+        ] {
+            assert_eq!((is_ours(path), is_secret(path)), (ours, secret), "{path}");
+        }
+        assert!(is_followed(PAIRED) && is_followed("/SYSTEM/home.txt") && !is_followed("/system/bluetooth.new") && !is_followed(RADIO) && !is_followed("/ssh/host"));
+    }
+
+    #[test]
+    fn everything_has_a_folder() {
+        for usb in [false, true] {
+            assert!(before(usb).iter().all(|b| FOLDERS.iter().any(|f| b.now.rsplit_once('/').unwrap().0 == *f)));
+        }
+        assert!(TEXTS.iter().all(|t| is_in(t.1, LICENSES)));
+    }
+}

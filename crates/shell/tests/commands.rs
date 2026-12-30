@@ -5,7 +5,7 @@ mod pack;
 
 use common::{Desk, Fake, flat};
 use pack::zip;
-use luneo_beam_home::{Format, Choice, Disks, Growth, Kind, Part, Setting, Stands, Where, World};
+use luneo_beam_home::{Format, Choice, Disks, Growth, Kind, Part, Setting, Stands, Where, World, places};
 use luneo_beam_shell::Button;
 
 fn desk() -> Desk {
@@ -773,7 +773,7 @@ fn a_stranger_is_helped() {
 #[test]
 fn whose_work_it_is() {
     let said = desk().run("about");
-    for words in ["General Public License, version 3", "no warranty", "github.com/tangowerk/luneo-beam", "/licenses.txt"] {
+    for words in ["General Public License, version 3", "no warranty", "github.com/tangowerk/luneo-beam", "/system/licenses"] {
         assert!(said.replace('\n', " ").contains(words), "{words}: {said}");
     }
 }
@@ -1020,7 +1020,7 @@ fn a_disk_to_start_from() {
     d.world.exfat.push("T7".into());
     let said = d.run("bootdisk /usb/T7");
     assert!(said.contains("can't start from exFAT, only from FAT32. /usb/T7 stays as it is") && said.contains("small stick"), "{said}");
-    let system = ["update.pub", "BEAM-A.CFG", "BEAM-B.CFG", "bcm2711-rpi-4-b.dtb", "fixup4.dat", "kernelb.img", "start4.elf", "licenses.txt", "LICENCE.broadcom"];
+    let system = ["update.pub", "bcm2711-rpi-4-b.dtb", "fixup4.dat", "kernelb.img", "start4.elf"];
     for name in system {
         d.world.put(&format!("/{name}"), Kind::File, name.repeat(9000).as_bytes());
     }
@@ -1032,9 +1032,21 @@ fn a_disk_to_start_from() {
     d.world.put("/apps", Kind::Folder, b"");
     d.world.put("/apps/radio", Kind::Folder, b"");
     d.world.put("/apps/radio/list.txt", Kind::File, b"stations");
-    d.world.put("/ssh", Kind::Folder, b"");
-    d.world.put("/ssh/host", Kind::File, b"secret");
+    for folder in places::FOLDERS {
+        d.world.put(folder, Kind::Folder, b"");
+    }
+    let ours = [places::SETTINGS[0], places::SETTINGS[1], places::RADIO, "/system/licenses/licenses.txt"];
+    let private = [places::HOST, places::KNOWN, places::SHARES, places::PERMISSIONS, places::PAIRED];
+    for path in ours.iter().chain(&private) {
+        d.world.put(path, Kind::File, path.as_bytes());
+    }
     d.world.put("/usb/SYS/mine.txt", Kind::File, b"mine");
+    // An older kernel may come back, which looks for all that elsewhere.
+    for note in ["", "state: copied\n"] {
+        d.world.put(places::MOVED, Kind::File, note.as_bytes());
+        assert!(d.run("bootdisk SYS").contains("only on trial yet"));
+    }
+    d.world.put(places::MOVED, Kind::File, b"state: moved\n");
     let start = d.world.nodes.remove("/start4.elf").unwrap();
     assert!(d.run("bootdisk SYS").contains("start4.elf isn't there"));
     d.world.nodes.insert("/start4.elf".into(), start);
@@ -1051,18 +1063,18 @@ fn a_disk_to_start_from() {
     d.world.garbles = false;
     // Beside an exFAT home.
     d.world.home = Where::Disk("T7".into());
-    d.world.put("/beam-home.txt", Kind::File, b"id: 7");
+    d.world.put(places::HOME, Kind::File, b"id: 7");
     let said = d.run("bootdisk SYS");
     assert!(said.contains("Beam's home stays the disk T7"), "{said}");
     let said = yes(&mut d);
     assert!(said.contains("The system is on /usb/SYS") && said.contains("take the card out"), "{said}");
     assert_eq!(d.world.fitted.len(), system.len() + 1);
     assert_eq!(d.world.fitted[system.len() - 1..], ["config.txt", "start4.elf"]);
-    for name in system.iter().chain(&["config.txt", "apps/radio/list.txt"]) {
+    for name in system.iter().chain(&["config.txt", "apps/radio/list.txt"]).copied().chain(ours.map(|p| &p[1..])).chain([&places::MOVED[1..]]) {
         assert_eq!(d.world.data(&format!("/usb/SYS/{name}")), d.world.data(&format!("/{name}")), "{name}");
     }
-    assert_eq!((d.world.data("/usb/SYS/beam-start.txt"), d.world.data("/usb/SYS/mine.txt")), ("id: 7".into(), "mine".into()));
-    for name in ["kernel8.img", "tryboot.txt", "ssh", "beam-home.txt"] {
+    assert_eq!((d.world.data("/usb/SYS/system/home.txt"), d.world.data("/usb/SYS/mine.txt")), ("id: 7".into(), "mine".into()));
+    for name in ["kernel8.img", "tryboot.txt", "beam-home.txt"].into_iter().chain(private.map(|p| &p[1..])) {
         assert!(!d.world.has(&format!("/usb/SYS/{name}")), "{name}");
     }
     assert!(d.world.nodes.keys().all(|k| !k.contains(".new")));
