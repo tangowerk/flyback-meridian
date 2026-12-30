@@ -1,6 +1,7 @@
 //! `home`: games, states and the like move to a USB disk. Copies, compares, and only then tells the system; the card keeps everything.
 
 use crate::{
+    bootdisk::{MOST_CONFIG, kernel},
     commands::{Done, check, copy_file, none, say, say_all},
     history,
     path,
@@ -13,10 +14,20 @@ use luneo_beam_home::{Ink, Kind, Volume, Where};
 
 /// What moves, the states last: they change most, and a copy that was broken off is gone on with.
 const FOLDERS: [&str; 7] = ["/games", "/roms", "/music", "/pictures", "/home", "/programs", "/saves"];
+/// Whether a path is in one of them.
+pub fn moves(path: &str) -> bool {
+    let first = path.trim_start_matches('/').split('/').next().unwrap_or("");
+    FOLDERS.iter().any(|f| f[1..].eq_ignore_ascii_case(first))
+}
+
 /// On a disk that is or was a home.
 pub const MARK: &str = "beam-home.txt";
 /// Numbers of the hard disks that were copied, see `World::copied`.
 const MOVED: &str = "saves/moved.txt";
+/// The same before somebody else copies a home, a PC for example: number and path of each. See `note`.
+const DISKS: &str = "saves/disks.txt";
+/// More is no list of ours.
+const MOST_DISKS: u64 = 64 << 10;
 /// More is a damaged card.
 const DEEP: usize = 40;
 
@@ -34,13 +45,20 @@ fn said(at: &Where) -> Vec<String> {
 
 pub async fn home(ctx: &Ctx, word: Option<String>) -> Res<Input> {
     let at = ctx.now(|w| w.home()).await;
+    let from_usb = ctx.now(|w| w.is_from_usb()).await;
     let Some(word) = word else {
         let mut lines = said(&at);
-        if ctx.now(|w| w.is_from_usb()).await {
-            lines.push("Beam was started from a USB disk: that is what \"the card\" means here. A card that is in isn't touched.".into());
+        match &at {
+            Where::Card if from_usb => lines[0] = "Beam was started from a USB disk, and games and states are on it, too. A card that is in isn't touched.".into(),
+            _ if from_usb => lines.push("Beam was started from a USB disk: that is what \"the card\" means here. A card that is in isn't touched.".into()),
+            Where::Disk(name) => lines.extend(system(ctx, name).await?),
+            _ => {}
         }
         return Ok(say_all(lines));
     };
+    if word.eq_ignore_ascii_case("note") {
+        return note(ctx, &at).await;
+    }
     if ctx.sure {
         return Err("home: only a person can do that, not a script".into());
     }
@@ -61,12 +79,99 @@ pub async fn home(ctx: &Ctx, word: Option<String>) -> Res<Input> {
         if ctx.ask(question, &["Not now", "Take it"]).await != 1 {
             return Ok(none());
         }
+        found_again(ctx, &root).await?;
     } else if !copy(ctx, &root, matches!(at, Where::Card | Where::Missed(..))).await? {
         return Ok(none());
     }
     let n = name.clone();
     ctx.world(move |w| w.set_home(Some(&n))).await.map_err(|f| format!("home: {f}"))?;
     Ok(say(format!("Beam restarts, and its home is /usb/{name}.")))
+}
+
+/// Whether Beam could be started from its home, too, and with what.
+async fn system(ctx: &Ctx, name: &str) -> Res<Option<String>> {
+    let root = path::join("/usb", name);
+    let config = path::join(&root, "config.txt");
+    if ctx.look(&path::join(&root, "start4.elf")).await?.is_none() || ctx.look(&config).await?.is_none() {
+        return Ok(None);
+    }
+    let (theirs, ours) = (ctx.read(&config, 0, MOST_CONFIG).await?, ctx.read("/config.txt", 0, MOST_CONFIG).await?);
+    let (theirs, ours) = (String::from_utf8_lossy(&theirs).into_owned(), String::from_utf8_lossy(&ours).into_owned());
+    let (Some(a), Some(b)) = (kernel(&theirs), kernel(&ours)) else { return Ok(None) };
+    let (a, b) = (path::join(&root, a), path::join("/", b));
+    let (Some(old), Some(new)) = (ctx.look(&a).await?, ctx.look(&b).await?) else { return Ok(None) };
+    let same = old.entry.size == new.entry.size && check(ctx, &a, &b, &b).await.is_ok();
+    let which = if same { "the same as on the card" } else { "ANOTHER VERSION than on the card" };
+    Ok(Some(format!("The system is on it, too, {which}: without the card Beam starts from that. An update only goes to what Beam was started from, now the card.")))
+}
+
+/// Images of hard disks are known by where they lie. Before a PC copies the home: which is which.
+async fn note(ctx: &Ctx, at: &Where) -> Res<Input> {
+    if !matches!(at, Where::Card | Where::Disk(_)) {
+        return Err(format!("home: {}", said(at).join(" ")));
+    }
+    let (mut lines, mut count) = (String::new(), 0);
+    let mut todo = Vec::from([(String::from("/games"), 1)]);
+    while let Some((folder, depth)) = todo.pop() {
+        if depth > DEEP || ctx.look(&folder).await?.is_none() {
+            continue;
+        }
+        for e in ctx.list(&folder).await? {
+            let file = path::join(&folder, &e.name);
+            if e.kind == Kind::Folder {
+                todo.push((file, depth + 1));
+                continue;
+            }
+            let f = file.clone();
+            if let Some(line) = ctx.world(move |w| w.copied(&f, &f)).await.map_err(|e| crate::work::says(&file, &e))? {
+                lines += &line;
+                count += 1;
+            }
+        }
+    }
+    if lines.len() as u64 > MOST_DISKS {
+        return Err("home: too many hard disks".into());
+    }
+    let to = path::join("/", DISKS);
+    if ctx.look("/saves").await?.is_none() {
+        ctx.make_folder("/saves").await.map_err(|e| crate::work::says("/saves", &e))?;
+    }
+    if ctx.look(&to).await?.is_some() {
+        ctx.remove(&to).await?;
+    }
+    if count > 0 {
+        ctx.write(&to, 0, lines.into_bytes()).await?;
+        ctx.settle(&to).await?;
+    }
+    let place = if let Where::Disk(name) = at { path::join("/usb", name) } else { "/".into() };
+    Ok(say(format!("{} of {place} noted: a copy that a PC makes of all files finds their states again.", text::count(count, "hard disk"))))
+}
+
+/// The other half: this home was copied since `note`, and its hard disks have other places now.
+async fn found_again(ctx: &Ctx, root: &str) -> Res<()> {
+    let (list, moved) = (path::join(root, DISKS), path::join(root, MOVED));
+    let Some(there) = ctx.look(&list).await? else { return Ok(()) };
+    let old = ctx.read(&list, 0, there.entry.size.min(MOST_DISKS) as usize).await?;
+    let mut lines = String::new();
+    for line in String::from_utf8_lossy(&old).lines() {
+        let mut words = line.splitn(3, ' ');
+        let (Some(_), Some(number), Some(name)) = (words.next(), words.next(), words.next()) else { continue };
+        let file = path::join(root, name.trim_start_matches('/'));
+        if ctx.look(&file).await?.is_none() {
+            continue;
+        }
+        let f = file.clone();
+        let now = ctx.world(move |w| w.copied(&f, &f)).await.map_err(|e| crate::work::says(&file, &e))?;
+        if let Some((now, _)) = now.as_deref().and_then(|n| n.split_once(' ')) {
+            lines += &format!("{now} {number} {name}\n");
+        }
+    }
+    if !lines.is_empty() {
+        let end = ctx.look(&moved).await?.map_or(0, |f| f.entry.size);
+        ctx.write(&moved, end, lines.into_bytes()).await?;
+        ctx.settle(root).await?;
+    }
+    ctx.remove(&list).await
 }
 
 /// One that can be written to. `who` asks for it.
