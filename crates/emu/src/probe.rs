@@ -122,6 +122,8 @@ mod trouble {
     pub const HELPER_DRAWS: u8 = 65;
     /// Nothing bad at all: each picture has one colour, and never that of the one before.
     pub const COLOURS: u8 = 66;
+    /// It asks for random numbers twice, and says how often it got some and how many bytes were others than before, instead of what is on the card.
+    pub const RANDOM: u8 = 67;
     pub const KEY: u8 = 0x40;
 
     #[cfg(target_os = "none")]
@@ -526,6 +528,7 @@ impl Probe {
                 self.chips.colour = [0; 3];
                 self.chips.colour[self.chips.frames as usize % 3] = 0xFF;
             }
+            trouble::RANDOM if self.own.is_none() => (self.own, self.wish, self.chips.files) = (Some((0, 0)), Some(Wish::Noise), 0),
             trouble::DATA if self.own.is_none() => {
                 self.own = Some((0, trouble::micros()));
                 self.wish = Some(Wish::Read { file: crate::DATA.into(), from: 0, len: crate::MOST });
@@ -728,6 +731,15 @@ impl Machine for Probe {
             if right == crate::MOST as u64 {
                 self.wish = Some(Wish::Read { file: crate::DATA.into(), from: *done, len: crate::MOST });
             }
+        }
+        if self.hurts() == trouble::RANDOM
+            && let Told::Noise(noise) = answer
+        {
+            let last = &mut self.memory[..noise.len()];
+            self.chips.bytes = last.iter().zip(noise).filter(|(a, b)| a != b).count() as u16;
+            last.copy_from_slice(noise);
+            self.chips.files += 1;
+            self.wish = (self.chips.files < 2).then_some(Wish::Noise);
         }
         if self.hurts() != 0 {
             return;

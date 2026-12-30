@@ -577,7 +577,7 @@ def test_bring():
             subprocess.run(["mcopy", "-D", "o", "-i", card, tmp / "file", f"::{name}"], check=True)
 
         # Those that no kernel has, and the one that is there.
-        all_of_it = {f"{name}.app" for name in ("neogeo", "pc", "radio", "weather", "ringlet")}
+        all_of_it = {f"{name}.app" for name in ("https", "neogeo", "pc", "radio", "weather", "ringlet")}
         subprocess.run(["mmd", "-i", card, "::apps"], check=True)
         put("apps/ringlet.app", changed_app("ringlet", build=100))
         shutil.copytree(ROOT / "target/apps", tmp / "apps")
@@ -5839,7 +5839,7 @@ def app_files(_, wait, port):
     for _, path, why in bad_apps((ROOT / "target/apps/ringlet.app").read_bytes()).values():
         ask(f"start|{path}", f'Err(Other("{why}' if why else 'Ok("done")')
         ask("list|/", 'Ok("')
-    ask("remarks|/apps", 'Ok("radio.app is damaged: copy it again | weather.app has another app in it")')
+    ask("remarks|/apps", 'Ok("radio.app is damaged: copy it again | weather.app has another app in it | https.app is missing: ')
     ask("remarks|/", 'Ok("")')
     # Four rooms for files in 2 GB: the fifth one takes that of the one that was used longest ago.
     for n in range(1, 5):
@@ -5875,6 +5875,12 @@ def app_files(_, wait, port):
     ask("start|/own.prb", 'Ok("done")')
     press("=40", "@0.1", "=40")
     until_said("read|/probe/card/bytes", 'Ok("4 \\"5120')
+    # Random numbers, twice: others the second time.
+    ask("start|/noise.prb", 'Ok("done")')
+    press("=40", "@0.1", "=40")
+    until_said("read|/probe/card/files", 'Ok("1 \\"2')
+    ask("read|/probe/card/bytes", 'Ok("2 ')
+    assert int(re.findall(r"WORLD read\|/probe/card/bytes = Ok\(\"2 \\\"(\d+)", wait.log())[-1]) >= 28, "the same random numbers"
     # So does the PC, which translates its programs. It has 16 MB here, and a state brings all of it back.
     ask("start|/games/pc/Heavy.img", 'Ok("done")')
     assert wait("IBM PC 486 comes from a file"), "not the file"
@@ -5982,7 +5988,7 @@ def other_beams(_, wait, port):
     answered, ask = asker(wait, port)
     assert wait("ringlet.app is for a newer Beam: update Beam. The built-in one runs"), "nobody says so after the start"
     ask("remarks|/apps", 'Ok("radio.app is no app | ringlet.app is for a newer Beam: update Beam. The built-in one runs | viewer.app is no app. The built-in one runs'
-        ' | weather.app is for an older Beam: copy the one of this Beam into /apps | neogeo.app, pc.app are missing: update Beam again, or copy them into /apps")')
+        ' | weather.app is for an older Beam: copy the one of this Beam into /apps | https.app, neogeo.app, pc.app are missing: update Beam again, or copy them into /apps")')
     for path in ("/apps/ringlet", "/apps/ringlet.app"):
         ask(f"start|{path}", 'Ok("done")')
     # Those that aren't built in say why they don't run.
@@ -6009,8 +6015,8 @@ def without_files(_, wait, port):
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     answered, ask = asker(wait, port)
     # Others need one, and say so.
-    assert wait("apps: neogeo.app, pc.app, radio.app, weather.app are missing: update Beam again, or copy them into /apps"), "nobody says so after the start"
-    ask("remarks|/apps", 'Ok("neogeo.app, pc.app, radio.app, weather.app are missing: ')
+    assert wait("apps: https.app, neogeo.app, pc.app, radio.app, weather.app are missing: update Beam again, or copy them into /apps"), "nobody says so after the start"
+    ask("remarks|/apps", 'Ok("https.app, neogeo.app, pc.app, radio.app, weather.app are missing: ')
     for path, name in (("/games/pc/Heavy.img", "pc"), ("/apps/radio", "radio"), ("/apps/weather", "weather"), ("/games/neogeo/none.zip", "neogeo")):
         ask(f"start|{path}", f'Err(Other("{name}.app is missing: update Beam again, or copy it into /apps')
     ask("start|/apps/ringlet", 'Ok("done")')
@@ -6126,7 +6132,7 @@ def test_app_files():
         for name in ("a.png", "a.mod", "strange.app"):
             (path := pathlib.Path(tmp, name)).write_bytes(bytes(2000))
             subprocess.run(["mcopy", "-i", card, path, "::"], check=True)
-        games = {f"p{n}": (20 + n, 0) for n in range(1, 5)} | {f"crash{kind}": (64, kind) for kind in APP_CRASHES} | {"made": (64, 56), "own": (64, 57)}
+        games = {f"p{n}": (20 + n, 0) for n in range(1, 5)} | {f"crash{kind}": (64, kind) for kind in APP_CRASHES} | {"made": (64, 56), "own": (64, 57), "noise": (64, 67)}
         for name, (red, kind) in games.items():
             (path := pathlib.Path(tmp, f"{name}.prb")).write_bytes(b"PRB1" + bytes([red, 0x80, 0xc0, kind]))
             subprocess.run(["mcopy", "-i", card, path, "::"], check=True)

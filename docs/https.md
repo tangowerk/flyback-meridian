@@ -8,7 +8,8 @@ What Beam's https can do, who does it, and what it doesn't promise.
 - A helper does TLS: `/apps/https.app`, about 0.7 MB (`crates/https`, `crates/tls`). It is no app and nobody starts it. The first line with https loads it, and it stays in memory until the next start.
 - The helper is locked in like a game: it sees its own 16 MB and nothing else, no card, no network, no screen. It gets a question as bytes and gives an answer as bytes (`crates/secure`), and the
   kernel believes neither lengths nor numbers in it. If it crashes, or thinks for too long, the open https lines end with a message, and the next one loads it anew.
-- It runs on the Pi's fourth processor. Games that use that one as well go first; see `cores.rs` for how the two share it.
+- It runs on the Pi's fourth processor, which some games use as well. Whoever comes first has it: a picture that finds it taken is made by the others, and a question to the helper that waits for more than
+  30 ms gets it before the next picture.
 
 The file comes with the card image, with updates and with `scripts/apps.sh`. Without it all else works, and whoever wants https reads `https.app is missing: update Beam again, or copy it into /apps`.
 
@@ -40,6 +41,21 @@ The file comes with the card image, with updates and with `scripts/apps.sh`. Wit
 | Calls of an app | 20 in a minute, ports 80 to 90, 443 and from 1024 on, never to devices at home |
 
 Each line has one connection. A second one to the same server is quicker, as the helper remembers the session (16 servers, until the next start); it isn't used by several questions at a time, and there is no HTTP/2.
+
+## Beside a game
+
+Measured on 2026-12-30 on a Raspberry Pi 4 with 2 GB at 1500 MHz with `scripts/apps.sh https-test` and `scripts/bench.py ADDRESS --build --https c64:own:1 amiga:own:2 pc:own`: games of our own that need the most time, the
+C64 with one picture ahead and the Amiga with two. In none of these was a picture late or had the sound a gap.
+
+| Beside it | C64, a picture | Amiga | PC | longest turn of core 0 |
+|---|---|---|---|---|
+| nothing | 12.7 ms | 10.7 ms | 5.9 ms | 0.3 ms |
+| a page of 100 MB with http, 4.3 MB/s | 12.7 | 10.7 | 5.9 | 1.0 |
+| the same with https, 4.3 MB/s | 12.8 | 10.8 | 6.0 | 0.5 |
+| four of them, 17 MB/s together | 13.1 | 11.3 | 6.1 | 1.0 |
+| 100 greetings in a second, each with a new server, four at a time | 12.8 | 11.0 | not measured | 0.3 |
+
+One greeting after the other, with the page and the end of the line, takes 20 to 23 ms, with a server that is known 15 to 18 ms.
 
 ## For apps
 

@@ -1300,9 +1300,18 @@ impl Fetch {
         let way = if host.is_empty() { Way::Tcp(to) } else { Way::Tls { to, host: host.to_string() } };
         let mut new = Self { lines: Vec::new(), page: page.to_string(), again: again * lines, over: 0, way, begin: time::micros(), open: 0 };
         for _ in 0..lines {
-            new.lines.push((net.open(new.way.clone())?, false, 0, 0, None));
+            new.lines.push((net.open(Self::way(&new.way, new.lines.len()))?, false, 0, 0, None));
         }
         Ok(new)
+    }
+
+    /// A `#` in the name becomes one of 100 numbers: then the helper has forgotten the server when it comes again, and nothing is taken from the greeting before.
+    fn way(way: &luneo_beam_home::Way, n: usize) -> luneo_beam_home::Way {
+        use luneo_beam_home::Way;
+        match way {
+            Way::Tls { to, host } => Way::Tls { to: *to, host: host.replace('#', &(n % 100).to_string()) },
+            way => way.clone(),
+        }
     }
 
     fn end(&self, net: &mut dyn Net) {
@@ -1332,7 +1341,7 @@ impl Fetch {
             if end.is_some() {
                 net.close(*line);
                 self.over += 1;
-                if self.again > 0 && end.as_deref() == Some("ended") && let Ok(new) = net.open(self.way.clone()) {
+                if self.again > 0 && end.as_deref() == Some("ended") && let Ok(new) = net.open(Self::way(&self.way, self.over)) {
                     self.again -= 1;
                     (*line, *said, *end) = (new, false, None);
                 }

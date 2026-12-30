@@ -191,8 +191,9 @@ def lag(pi, part, times=40):
             "begun": f"{int(steady[1]) / 1000:.1f}", "missed": steady[0], "gaps": steady[2]}
 
 
-# What happens in the network while a game runs: a page without TLS, the same with TLS, and one line after the other, each with a greeting.
-LOADS = {"": None, "+ http": "load|{plain}||100000000|1", "+ https": "load|{tls}|a.example|100000000|1", "+ 4 https": "load|{tls}|a.example|100000000|4", "+ greetings": "load|{tls}|a.example|100|1|100000", "+ 4 greetings": "load|{tls}|a.example|100|4|100000"}
+# What happens in the network while a game runs: a page without TLS, the same with TLS, and one line after the other, each with a greeting: to a server that is known (again), and to a new one each time.
+LOADS = {"": None, "+ http": "load|{plain}||100000000|1", "+ https": "load|{tls}|a.example|100000000|1", "+ 4 https": "load|{tls}|a.example|100000000|4", "+ again": "load|{tls}|a.example|100|4|100000", "+ greetings": "load|{tls}|n#.w.example|100|1|100000",
+         "+ 4 greetings": "load|{tls}|n#.w.example|100|4|100000"}
 
 
 def servers(address):
@@ -205,9 +206,12 @@ def servers(address):
 
 def beside(pi, part, there):
     """How a game gets on beside each of LOADS: rows for the table."""
-    game, mode = (part.split(":") + ["own"])[:2]
+    game, *more = part.split(":")
+    mode, ahead = more + ["own", "0"][len(more):]
     pi.ask(f"bench|mode|{mode}")
     pi.ask(f"start|{GAMES[game]}", 60)
+    if ahead != "0":
+        pi.ask(f"option|run-ahead|{int(ahead) + 1}")
     # Pictures begin later and later at first, until they are just ready in time.
     time.sleep(35)
     for name, load in LOADS.items():
@@ -247,7 +251,7 @@ def main():
     parser.add_argument("--soak", type=int, default=0, metavar="MINUTES", help="only play the first part that long, and say how warm the chip gets")
     parser.add_argument("--places", action="store_true", help="also where core 1 is while it computes: the functions, and target/places-PART.txt for llvm-objdump")
     parser.add_argument("--lag", action="store_true", help="how long a button takes to be seen, in ms")
-    parser.add_argument("--https", action="store_true", help="how games get on beside lines with TLS, which the Pi opens to this computer; wants `scripts/apps.sh https-test` before --build")
+    parser.add_argument("--https", action="store_true", help="how games get on beside lines with TLS, which the Pi opens to this computer; PARTS are GAME:MODE[:PICTURES AHEAD]; wants `scripts/apps.sh https-test` before --build")
     parser.add_argument("parts", nargs="*")
     args = parser.parse_args()
     if args.build:
