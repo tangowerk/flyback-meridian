@@ -197,7 +197,7 @@ fn how(name: Name) -> (Mix, bool, bool, bool) {
         Name::Puff | Name::Letter => (Mix::Over, false, false, false),
         Name::Sky | Name::Planet | Name::Water => (Mix::Solid, true, name == Name::Water, false),
         Name::Leaves | Name::Cast | Name::Still => (Mix::Solid, true, true, false),
-        Name::Down | Name::Up | Name::Streak | Name::Last => (Mix::Solid, false, false, false),
+        Name::Down | Name::Up | Name::Streak | Name::Last | Name::Veiled => (Mix::Solid, false, false, false),
         _ => (Mix::Solid, true, true, true),
     }
 }
@@ -345,7 +345,7 @@ impl Stage<'_> {
         }
         k.reads(Texture::Scene, main);
         k.reads(Texture::Bloom, up[0]);
-        out.push((k.pass(page, false, false, false, [Item::full(Name::Last)].iter().chain(shot.words)), page));
+        out.push((k.pass(page, false, false, false, [Item::full(if shot.mood.veil[0] > 0.0 { Name::Veiled } else { Name::Last })].iter().chain(shot.words)), page));
         (!k.w.full).then_some(out)
     }
 
@@ -456,7 +456,7 @@ mod tests {
         };
         let indexed = Count::Indexed { indices: 0x2D00_0000, corners: 6144, base: 0, instances: 1 };
         // Every program that a scene can have.
-        let items: Vec<Item> = Name::ALL.iter().filter(|n| !matches!(n, Name::Puff | Name::Cast | Name::Still | Name::Down | Name::Up | Name::Streak | Name::Last | Name::Letter))
+        let items: Vec<Item> = Name::ALL.iter().filter(|n| !matches!(n, Name::Puff | Name::Cast | Name::Still | Name::Down | Name::Up | Name::Streak | Name::Last | Name::Veiled | Name::Letter))
             .map(|&name| Item { corners: 0x2E00_0000, instances: 0x2F00_0000, count: indexed, in_mirror: true, ..Item::full(name) }).collect();
         let cast = [Item { count: indexed, ..Item::full(Name::Cast) }];
         let smoke = [Item { count: Count::Plain { corners: 6, instances: 300 }, ..Item::full(Name::Puff) }];
