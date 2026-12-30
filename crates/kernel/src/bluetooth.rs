@@ -84,6 +84,7 @@ impl Bluetooth {
         if air.known && !core::mem::replace(&mut self.knows, true) {
             self.desk.borrow_mut().bonds = air.paired.iter().filter_map(|p| Bond::read(&p.line)).collect();
             self.strange = air.paired.iter().filter(|p| Bond::read(&p.line).is_none()).cloned().collect();
+            println!("bluetooth: {} paired", air.paired.len());
             self.show(keys, air);
         }
         if let Some(seek) = air.seek.take() {
