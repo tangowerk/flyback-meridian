@@ -137,7 +137,7 @@ fn moment(land: Land, (to_sun, sun, sky): Light, view: usize, seconds: f32, look
         shadows: [0.0, 0.004, 0.012], shown: 1.0, six_bits: false,
     };
     let ship = Place::along(v3(sx, sy, sz), to - eye, 0.12);
-    Moment { camera: Camera::looking(eye, to, 0.75, 0.5), seconds, mood, land, ship: Some(ship) }
+    Moment { camera: Camera::looking(eye, to, 0.75, 0.5), seconds, mood, land, ship: Some(ship), legs: 0.0 }
 }
 
 /// A line of a field lies a quarter of the distance between two of them above or below the middle of its pixels: how far the picture is moved for it, of its height.

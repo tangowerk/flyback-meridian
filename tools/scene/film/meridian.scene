@@ -71,17 +71,20 @@ angle landing+0   46
 
 # Over the edge of the cliff and down: from the pad, the sun over the bay behind it.
 shot last_curve+0
-eye last_curve+0    @pad  53 2.4 -30
-eye last_curve+5.7  @pad  47 2.2 -27
-eye last_curve+12   @pad  58 3.8 -34
+eye last_curve+0    @pad  45 2.4 -25
+eye last_curve+5.7  @pad  36 2.1 -21
+eye last_curve+12   @pad  42 3.4 -26
 to  last_curve+0    @pad -70 30  32
 to  last_curve+3    @pad  -6 18   2
-to  last_curve+5.7  @pad   0  7   0
-to  last_curve+12   @pad  -2  9   0
+to  last_curve+5.7  @pad   0  4   0
+to  last_curve+12   @pad  -2  5   0
 ship last_curve+0   @pad -115 36 52
 ship last_curve+2.2 @pad  -28 25 12
-ship last_curve+4   @pad   -1 13  0
-ship last_curve+5.7 @pad    0  6  0
+ship last_curve+4   @pad   -1 10  0
+# Its soles are 2.93 m below its axis.
+ship last_curve+5.7 @pad    0 2.93 0
+legs last_curve+0.6 0
+legs last_curve+3.6 1
 heading last_curve+0   64
 heading last_curve+5.7 38
 engine last_curve+0   12

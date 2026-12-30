@@ -1,6 +1,6 @@
 //! The film as a kernel uses it: it gets the data file and a room in memory, says where everything goes, and writes what the chip has to do for a picture.
 
-use super::data::{Data, SIDE};
+use super::data::{Data, Kind, Part, SIDE};
 use super::ground::{self, Ground};
 use super::pass::Commands;
 use super::program::{Name, Texture};
@@ -68,6 +68,9 @@ pub struct Task {
 /// What the CPU wrote and the chip has to see: from where in the room, how many bytes.
 pub type Written = [(usize, usize); 2];
 
+/// From so many metres on the ship is its simple version.
+const FAR: f32 = 260.0;
+
 /// What a moment of the film looks like.
 #[derive(Clone, Copy, Debug)]
 pub struct Moment {
@@ -76,6 +79,8 @@ pub struct Moment {
     pub mood: Mood,
     pub land: Land,
     pub ship: Option<Place>,
+    /// From 0, inside behind their doors, to 1, all out.
+    pub legs: f32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -179,10 +184,14 @@ impl Film {
         let mut items = Vec::with_capacity(seen.items.len() + 8);
         let mut casts = Vec::new();
         let ship = moment.ship.filter(|_| [Texture::ShipColour, Texture::ShipBump, Texture::ShipStuff, Texture::ShipGlow].into_iter().all(has));
-        for part in self.data.ship.iter().filter(|_| ship.is_some()) {
+        // From far away nobody sees what turns.
+        let has_far = self.data.ship.iter().any(|p| p.kind == Kind::Far);
+        let far = has_far && moment.legs == 0.0 && ship.is_some_and(|s| (s.at - moment.camera.place.at).length() > FAR);
+        let shown = |p: &&Part| ship.is_some() && (p.kind == Kind::Far) == far && (p.kind != Kind::Leg || moment.legs > 0.5);
+        for part in self.data.ship.iter().filter(shown) {
             let [corners, indices] = [part.corners, part.indices].map(|at| self.file + at as u32);
             let count = Count::Indexed { indices, corners: part.count as u32, base: 0, instances: 1 };
-            let item = Item { corners, count, place: ship.unwrap_or(Place::HOME), in_mirror: true, ..Item::full(Name::Ship) };
+            let item = Item { corners, count, place: ship.map_or(Place::HOME, |s| part.place(&s, moment.legs)), in_mirror: true, ..Item::full(Name::Ship) };
             items.push(item);
             casts.push(Item { name: Name::Cast, ..item });
         }
@@ -211,7 +220,7 @@ impl Film {
         let tasks = passes.into_iter().map(|(commands, _)| Task {
             commands, lists: [lists, LISTS as u32], more: [lists + LISTS as u32, MORE as u32], state: self.room + self.plan.tiles as u32,
         }).collect();
-        let ship_triangles: usize = if ship.is_some() { self.data.ship.iter().map(|p| p.count / 3).sum() } else { 0 };
+        let ship_triangles: usize = self.data.ship.iter().filter(shown).map(|p| p.count / 3).sum();
         let counts = Counts { squares: seen.items.len(), made: seen.made, missing: seen.missing, triangles: seen.items.len() * ground::INDICES / 3 + ship_triangles + things.triangles, things };
         // Squares are written rarely and lie anywhere among the slots.
         let squares = if seen.made > 0 { (self.plan.squares, SQUARES * ground::SLOT) } else { (0, 0) };
@@ -255,7 +264,7 @@ mod tests {
         for i in 0..4 {
             let ship = Place::at(v3(2535.0, 335.0, 4240.0));
             let camera = Camera::looking(v3(2600.0 + i as f32 * 40.0, 330.0, 4300.0), v3(-900.0, 260.0, 0.0), 0.75, 0.5);
-            let (tasks, written, counts) = film.write(&file, &mut room, &Moment { camera, seconds: i as f32, mood, land: Land::default(), ship: Some(ship) }, page).expect("a picture");
+            let (tasks, written, counts) = film.write(&file, &mut room, &Moment { camera, seconds: i as f32, mood, land: Land::default(), ship: Some(ship), legs: 0.0 }, page).expect("a picture");
             assert_eq!(tasks.len(), 13);
             assert!(counts.missing == 0 && counts.squares > 5 && counts.triangles - counts.things.triangles < 150_000, "{counts:?}");
             assert!(written.iter().all(|(from, len)| from + len <= room.len()) && (i == 0 || counts.made < 20), "{counts:?}");

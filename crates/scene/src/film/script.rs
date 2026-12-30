@@ -25,7 +25,7 @@ macro_rules! tracks {
 
 tracks! {
     Eye "eye" 3 To "to" 3 Angle "angle" 1 Tilt "tilt" 1 Ship "ship" 3 Roll "roll" 1 Engine "engine" 1 Air "air" 1 Cloud "cloud" 1 Exposure "exposure" 1 Contrast "contrast" 1
-    Saturation "saturation" 1 Bloom "bloom" 1 Tint "tint" 3 Streaks "streaks" 1 Shown "shown" 1 Heading "heading" 1
+    Saturation "saturation" 1 Bloom "bloom" 1 Tint "tint" 3 Streaks "streaks" 1 Shown "shown" 1 Heading "heading" 1 Legs "legs" 1
 }
 
 /// Time and values.
@@ -147,7 +147,7 @@ impl Script {
         if let Some(tint) = find(Track::Tint) {
             mood.tint = tint.at(seconds);
         }
-        Moment { camera, seconds, mood, land: *land, ship }
+        Moment { camera, seconds, mood, land: *land, ship, legs: get(Track::Legs, 0.0).clamp(0.0, 1.0) }
     }
 }
 

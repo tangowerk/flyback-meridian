@@ -3,6 +3,7 @@
 
 use super::program::Texture;
 use super::things::Things;
+use crate::math::{Place, V3, v3};
 use alloc::vec::Vec;
 use core::ops::Range;
 
@@ -26,9 +27,23 @@ pub const SIDE: usize = 2048;
 pub const CORNER: usize = 24;
 const PARTS: usize = 16;
 
-/// Of a mesh: where its corners and its indices are in the file, and how many indices.
+/// What a part of the ship does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Body,
+    Door,
+    Leg,
+    Engine,
+    /// All of it from far away.
+    Far,
+}
+
+/// Of a mesh: where its corners and its indices are in the file, and how many indices.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Part {
+    pub kind: Kind,
+    /// Around which point and axis it turns, and by how many degrees while it flies and when it stands.
+    turn: [f32; 8],
     pub corners: usize,
     pub indices: usize,
     pub count: usize,
@@ -79,6 +94,24 @@ fn fits(state: &[u8; 24], before: usize, after: usize) -> bool {
     let smaller = if levels == 0 { 0 } else { layer / 4 };
     let side = width.max(height);
     (1..=4096).contains(&width) && (1..=4096).contains(&height) && base == 0 && levels <= side.ilog2() as usize && smaller <= before + PAGE && stride * (layers - 1) + layer <= after
+}
+
+impl Part {
+    /// Where it is in the world: `legs` from 0, flying, to 1, all out. The doors open first.
+    pub fn place(&self, ship: &Place, legs: f32) -> Place {
+        let [px, py, pz, ax, ay, az, flying, landed] = self.turn;
+        let (pivot, axis) = (v3(px, py, pz), v3(ax, ay, az));
+        if axis.length() < 0.5 {
+            return *ship;
+        }
+        let k = (legs * 2.0 - if self.kind == Kind::Leg { 1.0 } else { 0.0 }).clamp(0.0, 1.0);
+        let k = k * k * (3.0 - 2.0 * k);
+        let (axis, angle) = (axis.unit(), (flying + (landed - flying) * k).to_radians());
+        let (s, c) = (libm::sinf(angle), libm::cosf(angle));
+        let turned = |v: V3| v * c + axis.cross(v) * s + axis * (axis.dot(v) * (1.0 - c));
+        let [x, y, z] = [v3(1.0, 0.0, 0.0), V3::UP, v3(0.0, 0.0, 1.0)].map(|v| ship.turn(turned(v)));
+        Place { x, y, z, at: ship.point(pivot - turned(pivot)) }
+    }
 }
 
 impl Data {
@@ -140,20 +173,28 @@ impl Data {
     }
 }
 
+/// Bytes about each part before the corners.
+const ABOUT: usize = 44;
+
 fn parts(content: &[u8], first: usize) -> Option<Vec<Part>> {
     let count = word(content, 0)? as usize;
     if count > PARTS {
         return None;
     }
-    let mut at = (4 + count * 8).next_multiple_of(64);
+    let mut at = (4 + count * ABOUT).next_multiple_of(64);
     let mut out = Vec::new();
     for i in 0..count {
-        let [corners, indices] = [4, 8].map(|o| word(content, i * 8 + o));
+        let [corners, indices, kind] = [4, 8, 12].map(|o| word(content, i * ABOUT + o));
+        let kind = *[Kind::Body, Kind::Door, Kind::Leg, Kind::Engine, Kind::Far].get(kind? as usize)?;
+        let mut turn = [0.0; 8];
+        for (j, to) in turn.iter_mut().enumerate() {
+            *to = Some(f32::from_bits(word(content, i * ABOUT + 16 + j * 4)?)).filter(|v| v.abs() <= 1000.0)?;
+        }
         let (corners, count) = (corners? as usize, indices? as usize);
         if corners > 65536 || count > 1 << 20 || !count.is_multiple_of(3) {
             return None;
         }
-        let part = Part { corners: first + at, indices: first + at + (corners * CORNER).next_multiple_of(64), count };
+        let part = Part { kind, turn, corners: first + at, indices: first + at + (corners * CORNER).next_multiple_of(64), count };
         let own = content.get(part.indices - first..part.indices - first + count * 2)?;
         // An index behind the last corner would show the chip something else's memory.
         if own.as_chunks::<2>().0.iter().any(|c| usize::from(u16::from_le_bytes(*c)) >= corners) {
@@ -176,7 +217,9 @@ mod tests {
             state |= value << start;
         }
         let mut ship = vec![0; 64];
-        ship[..12].copy_from_slice(&[1u32, 3, 3].map(u32::to_le_bytes).concat());
+        ship[..16].copy_from_slice(&[1u32, 3, 3, 2].map(u32::to_le_bytes).concat());
+        // A leg: a quarter turn around x through (0, 1, 0) while it flies.
+        ship[16..48].copy_from_slice(&[0.0f32, 1.0, 0.0, 1.0, 0.0, 0.0, 90.0, 0.0].map(f32::to_le_bytes).concat());
         ship.resize(64 + 128, 7);
         ship.extend([0u16, 1, 2].map(u16::to_le_bytes).concat());
         let mut out = MAGIC.to_vec();
@@ -192,6 +235,19 @@ mod tests {
         out.resize(PAGE, 0);
         out.extend(body);
         out
+    }
+
+    #[test]
+    fn legs_turn_around_their_axis() {
+        let leg = Data::read(&file()).unwrap().ship[0];
+        let ship = Place::at(v3(10.0, 20.0, 30.0));
+        let foot = v3(0.0, -2.0, 0.0);
+        let near = |a: V3, b: V3| (a - b).length() < 1e-3;
+        assert!(near(leg.place(&ship, 1.0).point(foot), v3(10.0, 18.0, 30.0)));
+        // Three metres below the axis: folded they are three metres before it. While the doors open it hasn't moved.
+        for legs in [0.0, 0.5] {
+            assert!(near(leg.place(&ship, legs).point(foot), v3(10.0, 21.0, 27.0)), "{:?}", leg.place(&ship, legs).point(foot));
+        }
     }
 
     #[test]

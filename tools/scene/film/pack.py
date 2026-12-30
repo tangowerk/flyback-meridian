@@ -69,7 +69,10 @@ def heights(file):
     return array.array("h", (max(-32768, min(32767, round(v * 8))) for v in values)).tobytes()
 
 
-def ship(file):
+KINDS = ["body", "door", "leg", "engine", "far"]
+
+
+def pieces(file):
     """In parts of at most 65,535 corners, because indices of 16 bits are what the chip reads fastest."""
     data = pathlib.Path(file).read_bytes()
     corners, count = struct.unpack_from("<2I", data)
@@ -86,10 +89,25 @@ def ship(file):
                 own.append(c)
             used.append(known[c])
     parts.append((own, used))
+    return [(b"".join(data[8 + c * 24:32 + c * 24] for c in own), len(own), used) for own, used in parts]
+
+
+def ship(path):
+    """A folder with ship.json, or a single .mesh. Each part: corners, indices, kind, pivot, axis, degrees while flying and when landed (11 words)."""
+    path = pathlib.Path(path)
+    if path.is_dir():
+        about = json.loads((path / "ship.json").read_text())
+        parts = about["parts"] + [p | {"kind": "far"} for p in about["far"]]
+    else:
+        about, parts = {}, [{"file": path, "kind": "body"}]
+    all_ = [(p, *piece) for p in parts for piece in pieces(path / p["file"] if path.is_dir() else path)]
     fill = lambda b: b + bytes(-len(b) % 64)
-    out = fill(struct.pack("<I", len(parts)) + b"".join(struct.pack("<2I", len(o), len(u)) for o, u in parts))
-    for own, used in parts:
-        out += fill(b"".join(data[8 + c * 24:32 + c * 24] for c in own)) + fill(struct.pack(f"<{len(used)}H", *used))
+    out = struct.pack("<I", len(all_))
+    for p, _, corners, used in all_:
+        out += struct.pack("<3I8f", corners, len(used), KINDS.index(p["kind"]), *p.get("pivot", [0] * 3), *p.get("axis", [0] * 3), p.get("degrees_in", 0), p.get("degrees_out", 0))
+    out = fill(out)
+    for _, corners, _, used in all_:
+        out += fill(corners) + fill(struct.pack(f"<{len(used)}H", *used))
     return out
 
 
