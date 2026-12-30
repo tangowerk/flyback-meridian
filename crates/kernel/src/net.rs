@@ -192,9 +192,6 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                             continue;
                         }
                         let sound = matches!(packet, Ok(Packet::Audio(_)));
-                        if sound {
-                            osd.sound();
-                        }
                         if let Some(session) = picture.packet(packet, only, &mut display, &mut audio) {
                             if only.is_none()
                                 && let (IpAddress::Ipv4(ip), Some(own)) = (from.endpoint.addr, interface.ipv4_addr())

@@ -6,6 +6,8 @@ use crate::{println, time};
 /// What happens to one picture, in microseconds since the start.
 #[derive(Clone, Copy, Default)]
 struct Way {
+    /// Its number.
+    frame: u32,
     /// Core 1 gets what is held.
     given: u64,
     /// Core 0 has the picture.
@@ -21,7 +23,8 @@ pub struct Lag {
     began: Option<(u32, u64, Option<(u32, u64)>)>,
     /// The number of the picture that is being drawn.
     frame: u32,
-    way: Way,
+    /// Of the last pictures: the next one may be begun and even be ready while one is drawn.
+    ways: [Way; 4],
     corner: u32,
 }
 
@@ -32,30 +35,38 @@ impl Lag {
         }
     }
 
+    fn way(&mut self, frame: u32) -> &mut Way {
+        &mut self.ways[frame as usize % 4]
+    }
+
     /// Core 1 begins the picture behind this one.
     pub fn given(&mut self, frame: u32) {
-        self.way.given = time::micros();
+        let (frame, given) = (frame.wrapping_add(1), time::micros());
+        *self.way(frame) = Way { frame, given, ..Way::default() };
         if let Some((_, _, first @ None)) = &mut self.began {
-            *first = Some((frame.wrapping_add(1), self.way.given));
+            *first = Some((frame, given));
         }
     }
 
-    pub fn came(&mut self) {
-        self.way.came = time::micros();
+    pub fn came(&mut self, frame: u32) {
+        self.way(frame).came = time::micros();
     }
 
     pub fn draws(&mut self, frame: u32) {
-        (self.frame, self.way.drawn) = (frame, time::micros());
+        self.frame = frame;
+        self.way(frame).drawn = time::micros();
     }
 
     /// It is on the TV set from the next vsync on, which comes in `left` microseconds.
     pub fn shown(&mut self, pixels: &[u32], vsync: u32, left: u64) {
         let corner = pixels.first().copied().unwrap_or_default();
-        if core::mem::replace(&mut self.corner, corner) != corner && let Some((at, since, Some((first, begun)))) = self.began.take() {
-            let (now, way) = (time::micros(), self.way);
+        let (now, frame, way) = (time::micros(), self.frame, *self.way(self.frame));
+        // One from before the button changes for another reason.
+        let knows = |began: &mut (_, _, Option<(u32, u64)>)| began.2.is_some_and(|(first, _)| frame.wrapping_sub(first) as i32 >= 0) && way.frame == frame;
+        if core::mem::replace(&mut self.corner, corner) != corner && let Some((at, since, Some((first, begun)))) = self.began.take_if(knows) {
             println!(
                 "lag: {} vsyncs, {} pictures, {} us until it was drawn: {} until the machine got it, {} for the program, {} for the picture, {} until it was drawn, {} to draw it; {left} until the vsync",
-                vsync.wrapping_add(1).wrapping_sub(at), self.frame.wrapping_sub(first), now - since, begun - since, way.given - begun, way.came - way.given, way.drawn - way.came, now - way.drawn
+                vsync.wrapping_add(1).wrapping_sub(at), frame.wrapping_sub(first), now - since, begun - since, way.given - begun, way.came - way.given, way.drawn - way.came, now - way.drawn
             );
         }
     }

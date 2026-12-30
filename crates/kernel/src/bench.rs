@@ -102,7 +102,7 @@ mod on {
 
     pub fn guest(room: usize, took: u64, fetched: u64) {
         // An app's room has no such place.
-        if !crate::heap::is_app(room) {
+        if !crate::heap::has_file(room) {
             GUEST[4].fetch_add(crate::heap::Room::at(crate::heap::start(room)).shared.swap(0, Relaxed) * 1_000_000 / per_second(), Relaxed);
         }
         GUEST[0].fetch_add(1, Relaxed);

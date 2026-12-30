@@ -1,10 +1,10 @@
 //! The apps that are files, for the `Shelf`: what there is on the card and in Beam's home, and which file of an app counts (crates/app, choice.rs).
 
 use super::{SETTLED_US, Shelf, User};
-use crate::{println, sd, sticks, time};
+use crate::{heap, println, sd, sticks, time};
 use alloc::{format, string::{String, ToString}, vec::Vec};
 use core::task::{Poll, ready};
-use luneo_beam_app::{ENDING, Error, HEAD, HELPERS, choice::{Choice, Chore, File, Parts, Place, Step, left_out}};
+use luneo_beam_app::{ENDING, Error, HEAD, HELPERS, choice::{Choice, Chore, File, Parts, Place, Step, left_out, missing}};
 use luneo_beam_emu::System;
 use luneo_beam_home::{Answer, Entry, Kind};
 use luneo_beam_storage::home::Home;
@@ -109,6 +109,9 @@ impl Shelf {
         if self.apps.known && self.apps.stays && let Some(chore) = self.apps.choice.chore(self.apps.first) {
             return self.do_chore(chore);
         }
+        // A test can change it.
+        let only_small = heap::large().is_empty();
+        self.apps.choice.only_small = only_small;
         // Whoever copies a file changes something again and again.
         if self.apps.known || !self.apps.asked && self.apps.told && time::micros() < self.apps.changed + SETTLED_US {
             return;
@@ -118,11 +121,12 @@ impl Shelf {
             match next {
                 Some(next) => self.apps.step = next,
                 None => {
-                    self.apps.choice = core::mem::take(&mut self.apps.new);
+                    self.apps.choice = Choice { only_small, ..core::mem::take(&mut self.apps.new) };
                     self.apps.entries = core::mem::take(&mut self.apps.new_entries);
                     (self.apps.known, self.apps.asked, self.apps.step) = (true, false, Reads::Folder(Place::Card));
                     if !core::mem::replace(&mut self.apps.told, true) {
                         self.remarks().into_iter().for_each(|r| self.sticks.tell(r));
+                        self.missing().inspect(|r| println!("apps: {r}"));
                     }
                 }
             }
@@ -214,7 +218,7 @@ impl Shelf {
         }
         self.apps.asked = false;
         let file = self.apps.choice.of(app);
-        Poll::Ready(Ok(file.and_then(|f| Some(AppFile { path: format!("{}/{}", self.apps_folder(f.place)?, f.name), fits: f.fits, parts: f.parts }))))
+        Poll::Ready(Ok(file.and_then(|f| Some(AppFile { path: format!("{}/{}", self.apps_folder(f.place)?, f.name), fits: self.apps.choice.fits(f), parts: f.parts }))))
     }
 
     /// For each app that has a file the one that counts, as it is called in `FOLDER`.
@@ -232,7 +236,19 @@ impl Shelf {
     /// What people should know of the app's files.
     pub fn remark(&self, app: &str) -> Option<String> {
         name(app)?;
-        self.apps.choice.remark(app, system(app).is_some_and(|s| s.is_built_in()))
+        let system = system(app);
+        if system.is_some_and(|s| s.is_extra()) && self.apps.choice.of(app).is_none() {
+            return Some(format!("{app}.{ENDING} is missing: it is in a .zip beside the release. Copy it into /apps"));
+        }
+        self.apps.choice.remark(app, system.is_some_and(|s| s.is_built_in()))
+    }
+
+    /// The apps that run only from a file and have none.
+    pub fn missing(&self) -> Option<String> {
+        let there = self.apps.choice.apps();
+        let mut all: Vec<&str> = System::ALL.iter().filter(|s| !s.is_built_in() && !s.is_extra()).map(|s| s.folder()).chain(HELPERS).filter(|a| !there.iter().any(|t| t == a)).collect();
+        all.sort();
+        (!all.is_empty()).then(|| missing(&all))
     }
 
     pub fn remarks(&self) -> Vec<String> {

@@ -17,13 +17,15 @@ esac
 pacman -Syu --noconfirm --needed "${deps[@]}" >/dev/null
 # The version that the kernel's profile was made with: with any other the kernel is right, but slower (crates/kernel/profile).
 rust=$(sed -n '1s/^rustc \([0-9.]*\) .*/\1/p' crates/kernel/profile/made-by.txt)
-rustup toolchain install "$rust" --profile minimal --component llvm-tools --target aarch64-unknown-none >/dev/null
+rustup toolchain install "$rust" --profile minimal --component llvm-tools,clippy --target aarch64-unknown-none,aarch64-unknown-linux-musl >/dev/null
 rustup default "$rust" >/dev/null
 
 case "$1" in
 test)
     cargo build --release --workspace --locked
     cargo test --release --workspace --locked
+    # Code that only ARM compiles, which clippy on a PC never sees.
+    cargo clippy --locked --target aarch64-unknown-linux-musl --tests -p luneo-beam-jit -p luneo-beam-pc486 -p luneo-beam-emu-check -p luneo-beam-memory -- -D warnings
     cargo test --manifest-path vendor/sunset/chacha/Cargo.toml --target-dir target/vendor
     scripts/licenses.py target/licenses.txt
     scripts/licenses.py --pc target/licenses-pc.txt

@@ -50,8 +50,7 @@ Not at all: the PlayStation 3's controller, the Xbox 360's receiver, and other r
 
 ## Without a cable
 
-By Bluetooth, for now those that speak its newer kind (Low Energy): the Xbox controllers since 2021 with their current firmware. One of them (045e:0b13) was paired
-with a Raspberry Pi and connected, encrypted. **Games weren't tried with it yet.**
+By Bluetooth, for now those that speak its newer kind (Low Energy): the Xbox controllers since 2021 with their current firmware. Tried with one of the Xbox Series X|S: all buttons and sticks, also in a game, and it comes back by itself after a restart or after it was switched off.
 Those of the PlayStation, of the Switch and most of 8BitDo speak the older kind and don't work yet; keyboards neither.
 
 1. The radio's chip wants a file of its maker. Beam's image has it, updates don't bring it. If your card doesn't have `/firmware/BCM4345C0.hcd`: put it there, from

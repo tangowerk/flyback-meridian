@@ -365,8 +365,11 @@ impl Core {
     pub const PLAYER: Core = Core { load: |game, _, _| Ok(Box::new(player::Player::load(game)?)), changes_in: |_| None, blank: |_| None };
     pub const VIEWER: Core = Core { load: |game, _, _| Ok(Box::new(viewer::Viewer::load(game)?)), changes_in: |_| None, blank: |_| None };
     pub const NEOGEO: Core = Core { load: |game, _, changes| Ok(Box::new(neogeo::NeoGeo::load(game, changes)?)), changes_in: neogeo::changes_in, blank: |_| None };
-    /// As an app from a file: with more memory.
+    /// As an app from a file: with more memory, if there is a large room for it.
     pub const PC: Core = Core { load: |game, _, _| Ok(Box::new(pc::Pc::load(game, pc::MEMORY_OF_APP)?)), changes_in: |_| None, blank: |_| None };
+    pub const PC_SMALL: Core = Core { load: |game, _, _| Ok(Box::new(pc::Pc::load(game, pc::MEMORY)?)), changes_in: |_| None, blank: |_| None };
+    pub const RADIO: Core = Core { load: |game, _, _| Ok(Box::new(radio::Radio::load(game)?)), changes_in: |_| None, blank: |_| None };
+    pub const WEATHER: Core = Core { load: |_, _, _| Ok(Box::new(weather::Weather::load())), changes_in: |_| None, blank: |_| None };
     pub const MERIDIAN: Core = Core { load: |_, _, _| Ok(Box::new(meridian::Meridian::load())), changes_in: |_| None, blank: |_| None };
     #[cfg(feature = "probe")]
     pub const PROBE: Core = Core { load: |game, _, _| Ok(Box::new(probe::Probe::load(game)?)), changes_in: |_| None, blank: |_| None };
@@ -375,35 +378,37 @@ impl Core {
 /// The systems that a guest knows. An app from a file only has its own, and the linker leaves the others out of it.
 pub type Known = fn(System) -> Option<Core>;
 
-/// All of them.
-pub fn all(system: System) -> Option<Core> {
-    Some(core(system))
-}
-
-fn core(system: System) -> Core {
-    match system {
+/// Those that the kernel has itself, see `System::is_built_in`: whatever isn't here isn't linked into it.
+pub fn built_in(system: System) -> Option<Core> {
+    Some(match system {
         System::C64 => Core { load: |game, roms, changes| Ok(Box::new(c64::C64::load(game, roms, changes)?)), changes_in: c64::changes_in, blank: c64::blank_disk },
         System::Amiga => Core { load: |game, roms, changes| Ok(Box::new(amiga::Amiga::load(game, roms, changes)?)), changes_in: amiga::changes_in, blank: |name| Some(amiga::blank::blank_disk(name)) },
-        System::Pc => Core { load: |game, _, _| Ok(Box::new(pc::Pc::load(game, pc::MEMORY)?)), changes_in: |_| None, blank: |_| None },
         System::Nes => Core { load: |game, _, changes| Ok(Box::new(nes::Nes::load(game, changes)?)), changes_in: nes::changes_in, blank: |_| None },
-        // Never in here: it needs more room than a guest of the kernel has.
-        System::NeoGeo => Core { load: |_, _, _| Err(Error::Game("it needs /apps/neogeo.app, and a Pi with 2 GB or more".into())), changes_in: |_| None, blank: |_| None },
         System::Ringlet => Core::RINGLET,
-        // Never in here: it needs its data, and the graphics chip.
-        System::Meridian => Core { load: |_, _, _| Err(Error::Game("it needs its app, /apps/meridian.app".into())), changes_in: |_| None, blank: |_| None },
         System::Player => Core::PLAYER,
         System::Viewer => Core::VIEWER,
-        System::Weather => Core { load: |_, _, _| Ok(Box::new(weather::Weather::load())), changes_in: |_| None, blank: |_| None },
-        System::Radio => Core { load: |game, _, _| Ok(Box::new(radio::Radio::load(game)?)), changes_in: |_| None, blank: |_| None },
         #[cfg(feature = "probe")]
         System::Probe => Core::PROBE,
+        System::NeoGeo | System::Pc | System::Radio | System::Weather | System::Meridian => return None,
+    })
+}
+
+/// The others, too, for tests on the PC: as in a small room.
+pub fn all(system: System) -> Option<Core> {
+    match system {
+        // They need more room, or the graphics chip.
+        System::NeoGeo | System::Meridian => None,
+        System::Pc => Some(Core::PC_SMALL),
+        System::Radio => Some(Core::RADIO),
+        System::Weather => Some(Core::WEATHER),
+        system => built_in(system),
     }
 }
 
 /// The image of an empty disk for this system, a file with the first ending that is a disk: formatted, with this name (what the system doesn't
 /// know in it is left out), or unformatted. `None`: there are none.
 pub fn blank_disk(system: System, name: Option<&str>) -> Option<Vec<u8>> {
-    (core(system).blank)(name)
+    (built_in(system)?.blank)(name)
 }
 
 /// A running game. A copy costs little (0.2 ms on the Pi): for read-ahead and rewind.

@@ -31,12 +31,14 @@ use core::ops::Range;
 /// so that apps that don't use it notice nothing, gets a bit in `KNOWN` instead.
 pub const CONTRACT: u32 = 2;
 /// What an app may need beyond that and this Beam has, one bit each. With one that isn't here it needs a newer Beam.
-pub const KNOWN: u32 = NEEDS_OWN | CHIP | HELPER | NOISE | SECURE;
+pub const KNOWN: u32 = NEEDS_OWN | CHIP | SMALL | HELPER | NOISE | SECURE;
 /// Bit of `Parts::needs`: it reads data of its own from its file.
 pub const NEEDS_OWN: u32 = 1;
-/// The same: it draws with the graphics chip itself: `svc #2` (kernel, chip.rs).
+/// The same: it draws with the graphics chip itself: `svc #2` (kernel, chip.rs). Only in a large room.
 /// No state is made of it while it runs, only when the menu opens and at its end.
 pub const CHIP: u32 = 1 << 1;
+/// The same: it also runs in a room of `SMALL_ROOM`, the only ones that a Pi with 1 GB has, and heeds how large its room is.
+pub const SMALL: u32 = 1 << 2;
 /// The same: it isn't an app, but a helper of the kernel (`HELPERS`), and nobody can start it.
 pub const HELPER: u32 = 1 << 4;
 /// The same: it asks for random numbers (`Wish::Noise`).
@@ -55,6 +57,9 @@ pub const HELPER_ASKED: usize = HELPER_ROOM - 3 * BLOCK;
 pub const BASE: usize = 0x2_0000_0000;
 /// What each app has, with everything in it.
 pub const ROOM: usize = 128 << 20;
+/// What one with `SMALL` has where memory is short. It sees the same addresses, but nothing between its heap and the code that it makes, and its
+/// pictures are beside the room.
+pub const SMALL_ROOM: usize = 32 << 20;
 /// Rights are given to pieces of this size: code, constants and data each begin with a new one.
 pub const BLOCK: usize = 2 << 20;
 /// At least so much is left for what it asks for while it runs.
@@ -131,6 +136,8 @@ pub struct Head<'a> {
     pub size: usize,
     /// Bytes of its own data.
     pub own: u64,
+    /// See `SMALL`.
+    pub small: bool,
 }
 
 /// Where its parts go, from the beginning of the room. Code may only be read and executed, constants only be read, the rest never be executed.
@@ -146,6 +153,13 @@ pub struct Plan {
     pub made: usize,
 }
 
+/// A block of RAM: of the app's room, or of its pictures if these are beside it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Behind {
+    Room(usize),
+    Pictures(usize),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     NoApp,
@@ -157,6 +171,8 @@ pub enum Error {
     TooLarge,
     /// It has the name of another one.
     Other,
+    /// This Pi has only small rooms, and it isn't `SMALL`.
+    Room,
 }
 
 impl fmt::Display for Error {
@@ -169,6 +185,7 @@ impl fmt::Display for Error {
             Error::Damaged => f.write_str("the app's file is damaged"),
             Error::TooLarge => f.write_str("the app is too large"),
             Error::Other => f.write_str("the file has another app"),
+            Error::Room => f.write_str("the app needs a Pi with 2 GB or more"),
         }
     }
 }
@@ -189,6 +206,24 @@ impl Plan {
     /// Whether it has room as a helper.
     pub fn fits_helper(&self) -> bool {
         self.made == 0 && self.heap + LEAST_HEAP <= HELPER_HEAP - BASE
+    }
+
+    /// Which block of RAM is to be seen at the block `i` of its addresses. `small`: in a room of `SMALL_ROOM`.
+    pub fn behind(&self, i: usize, small: bool) -> Option<Behind> {
+        const AT: usize = PICTURES / BLOCK;
+        // A small room ends with the code that is made.
+        let end = SMALL_ROOM / BLOCK - self.made;
+        match i {
+            _ if !small => (i < ROOM / BLOCK).then_some(Behind::Room(i)),
+            _ if i < end => Some(Behind::Room(i)),
+            _ if self.made().contains(&i) => Some(Behind::Room(end + i - self.made().start)),
+            _ => (AT..ROOM / BLOCK).contains(&i).then(|| Behind::Pictures(i - AT)),
+        }
+    }
+
+    /// Where the heap of one in a small room ends, from the beginning of the room.
+    pub fn small_end(&self) -> usize {
+        SMALL_ROOM - self.made * BLOCK
     }
 
     /// The blocks that it may write to and run.
@@ -276,12 +311,13 @@ impl<'a> Head<'a> {
         // Behind it: code, constants, data, licence.
         let size = [16, 20, 24, 32].into_iter().try_fold(HEAD + picture, |all, at| all.checked_add(size(head, at)?))?;
         let own = u64::from_le_bytes(head[OWN].try_into().ok()?);
-        if (own > 0) != (number(head, NEEDS)? & NEEDS_OWN != 0) || own > MOST_OWN {
+        let needs = number(head, NEEDS)?;
+        if (own > 0) != (needs & NEEDS_OWN != 0) || own > MOST_OWN {
             return None;
         }
         let names = &head[NAMES..];
         let name = text(&names[..8]).filter(|n| is_name(n))?;
-        Some(Self { name, title: text(&names[8..48])?, version: text(&names[48..])?, build: u64::from_le_bytes(head[BUILD].try_into().ok()?), size, own })
+        Some(Self { name, title: text(&names[8..48])?, version: text(&names[48..])?, build: u64::from_le_bytes(head[BUILD].try_into().ok()?), size, own, small: needs & SMALL != 0 })
     }
 }
 
@@ -319,7 +355,8 @@ impl<'a> App<'a> {
         if !rest.is_empty() || !entry.is_multiple_of(4) || entry.checked_add(4)? > code {
             return None;
         }
-        Some(Plan::new(code, constants, data, zeros, parts.makes_code).map(|plan| Self { parts, plan }).ok_or(Error::TooLarge))
+        let fits = |plan: &Plan| parts.needs & SMALL == 0 || plan.heap + LEAST_HEAP <= plan.small_end();
+        Some(Plan::new(code, constants, data, zeros, parts.makes_code).filter(fits).map(|plan| Self { parts, plan }).ok_or(Error::TooLarge))
     }
 }
 
