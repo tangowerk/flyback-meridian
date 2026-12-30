@@ -1296,7 +1296,14 @@ def asker(wait, port):
         before = wait.log().count(answer)
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.sendto(b"LB-ASK " + line.encode(), ("127.0.0.1", port))
-        return wait(answer, before + 1, timeout)
+        if not wait(answer, before + 1, timeout):
+            return False
+        # The rest of the line may still be on its way, and whoever asked reads it in the log.
+        end = time.monotonic() + 10
+        while "\n" not in wait.log().rsplit(answer, 1)[1]:
+            assert time.monotonic() < end, f"half an answer: {answer}"
+            time.sleep(0.02)
+        return True
 
     def ask(line, want):
         # On a busy computer the card alone may take ten times as long as usual.
