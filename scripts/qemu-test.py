@@ -10,6 +10,7 @@ import fcntl
 import functools
 import getpass
 import hashlib
+import http.server
 import itertools
 import json
 import os
@@ -2713,7 +2714,7 @@ def sshd(folder):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    pathlib.Path(folder, "config").write_text(f"ListenAddress 127.0.0.1:{port}\nHostKey {folder}/host\nAuthorizedKeysFile {folder}/known\nStrictModes no\nUsePAM no\nPidFile none\n")
+    pathlib.Path(folder, "config").write_text(f"ListenAddress 127.0.0.1:{port}\nHostKey {folder}/host\nAuthorizedKeysFile {folder}/known\nStrictModes no\nUsePAM no\nPidFile none\nSubsystem sftp internal-sftp\n")
     server = subprocess.Popen([shutil.which("sshd", path="/usr/sbin:/usr/bin"), "-D", "-e", "-f", f"{folder}/config"], stderr=open(f"{folder}/log", "w"))
     try:
         end = time.monotonic() + 5
@@ -6495,6 +6496,7 @@ def call(folder, server, guest, qmp_path, wait, port):
         while some := there.recv(4096):
             said += some
     assert said == b"".join(b"%d\n" % i for i in range(1, 5001)), (len(said), said[-40:])
+    carried(folder, server, me, press)
     if not guest:
         return
     # With a password, a wrong one first.
@@ -6506,6 +6508,37 @@ def call(folder, server, guest, qmp_path, wait, port):
         assert time.monotonic() < end, "not in with a password"
         time.sleep(0.1)
     assert said.read_text() == "guest\n", said.read_text()
+
+
+def carried(folder, server, me, press):
+    """Files over SSH and http, there and back: every byte of them."""
+    at = pathlib.Path(folder)
+    data = random.Random(3).randbytes(1_500_000)
+    (at / "tree/sub").mkdir(parents=True)
+    (at / "tree/sub/noise").write_bytes(data)
+    (at / "tree/words").write_text("words\n" * 1000)
+    subprocess.run(["tar", "-czf", at / "tree.tgz", "-C", at, "tree"], check=True)
+
+    def comes_back(name, line, seconds=60):
+        press(*typed(f"clear; {line}"), ENTER)
+        end = time.monotonic() + seconds
+        # The last one tells that all others are there.
+        while not (at / name / "over").exists():
+            assert time.monotonic() < end, f"{line}: {[str(p) for p in (at / name).rglob('*')]}"
+            time.sleep(0.2)
+        assert (at / name / "tree/sub/noise").read_bytes() == data and (at / name / "tree/words").read_text() == "words\n" * 1000, line
+
+    for name in ("scp", "pipe", "web"):
+        (at / name).mkdir()
+    scp = f"scp -P {server}"
+    comes_back("scp", f"mkdir /home/a; cd /home/a; {scp} -r {me}:{folder}/tree . && {scp} -r tree {me}:{folder}/scp && echo 1 > over && {scp} over {me}:{folder}/scp")
+    comes_back("pipe", f"mkdir /home/b; cd /home/b; ssh -p {server} {me} cat {folder}/tree.tgz | tar xz && {scp} -r tree {me}:{folder}/pipe && {scp} ../a/over {me}:{folder}/pipe")
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=folder)
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as web:
+        threading.Thread(target=web.serve_forever, daemon=True).start()
+        url = f"http://10.0.2.2:{web.server_port}/tree.tgz"
+        comes_back("web", f"mkdir /home/c; cd /home/c; wget {url} && tar xf tree.tgz && {scp} -r tree {me}:{folder}/web && curl -so two {url} && cmp two tree.tgz && {scp} ../a/over {me}:{folder}/web")
+        web.shutdown()
 
 
 def log_of(folder, words, seconds=20):

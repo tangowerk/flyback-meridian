@@ -91,6 +91,10 @@ impl Host {
                 }
                 self.asked.push(command);
             }
+            Event::Serv(ServEvent::SessionSubsystem(r)) => {
+                self.asked.push(format!("subsystem {}", r.command().unwrap()));
+                r.succeed().unwrap();
+            }
             Event::None => quiet = true,
             _ => (),
         }
@@ -256,4 +260,24 @@ fn what_goes_wrong_is_said() {
     let line = b.lines.open(Way::Ssh { to: SocketAddrV4::new(THERE, 81), host: "none".into(), user: "me".into(), command: None, term: "x".into(), size: (80, 25) }).unwrap();
     b.turns(10);
     assert_eq!(b.lines.stage(line), Stage::Failed(Fault::Other("refused".into())));
+}
+
+/// `scp`: the same way in, then bytes both ways, no terminal.
+#[test]
+fn files_of_others() {
+    let mut b = Both::new();
+    let mut host = Host::new(&mut b, "x");
+    let line = b.lines.open(Way::Files { to: SocketAddrV4::new(THERE, 22), host: "pc".into(), user: "me".into() }).unwrap();
+    assert!(matches!(stage(&mut b, &mut host, line), Stage::Asks(Ask::Host { changed: false, .. })));
+    b.lines.answer(line, Reply::Yes);
+    assert_eq!(stage(&mut b, &mut host, line), Stage::Asks(Ask::Password));
+    b.lines.answer(line, Reply::Word("x".into()));
+    assert_eq!(stage(&mut b, &mut host, line), OPEN);
+    // There is no window whose size could change.
+    b.lines.resize(line, (40, 25));
+    assert_eq!(b.lines.send(line, b"packet"), 6);
+    b.lines.finish(line);
+    assert_eq!(hear(&mut b, &mut host, line, 100).0, b"PACKET");
+    assert_eq!(b.lines.stage(line), Stage::Ended(Some(0)));
+    assert!(host.asked.contains(&"subsystem sftp".to_string()) && !host.asked.iter().any(|a| a.contains("40x25") || a.contains("now")), "{:?}", host.asked);
 }

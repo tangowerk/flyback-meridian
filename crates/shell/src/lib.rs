@@ -39,6 +39,7 @@ mod regex;
 mod sed;
 mod texts;
 mod safe;
+mod scp;
 mod script;
 mod share;
 mod sheet;

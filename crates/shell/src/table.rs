@@ -372,6 +372,10 @@ const NETWORK: &[Command] = &[
         .options("-p port  if it isn't 22\n-l user  the same as user@\n-t kind  letters and keys: ansi, petscii, amiga or xterm\n-c columns  20 to 132\n-e  shows what is typed, if the other side doesn't")
         .examples("ssh kim@pc\nssh kim@pc df -h")
         .more(&["A terminal there; with a command only what it says, also through pipes. F9 and Enter ~ . as in telnet.", "ssh key shows the key of this device, for authorized_keys there. ssh hosts: computers that are known, ssh hosts remove name.", "ssh pair lets a PC in here, ssh remove 1 never again, ssh off nobody."]),
+    row("scp", "scp [-r] [-P port] [-q] from ... to", "copies files to another computer and back").how(FINDS)
+        .options("-r  folders with all that is in them\n-P port  if it isn't 22\n-q  says nothing")
+        .examples("scp kim@pc:music/song.mod /home\nscp -r /home/pictures kim@pc:")
+        .more(&["name:path is there, name: alone the home there; * and ? work there, too. Keys and known computers are those of ssh."]),
     row("telnet", "telnet [-t ansi|petscii|amiga|xterm] [-c columns] [-e] name [port]", "call a BBS or another computer").how(FRONT | NO_FILES)
         .options(CALLS)
         .examples("telnet bbs.example 6400\ntelnet -t petscii bbs.example")

@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 luneo-beam-files = { path = "../files" }
 luneo-beam-home = { path = "../beam" }
+luneo-beam-sftp = { path = "../sftp" }
 luneo-beam-tty = { path = "../tty" }
 luneo-beam-web = { path = "../web" }
 luneo-beam-zip = { path = "../zip" }

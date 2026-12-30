@@ -418,6 +418,11 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         "gzip" | "gunzip" | "zcat" => return gzip(ctx, args, input).await,
         "tar" => return tar(ctx, args, input).await,
         "zip" => return zip(ctx, args).await,
+        "scp" => {
+            let words: Vec<_> = args.words.iter().map(|w| w.text.clone()).collect();
+            let local = if crate::scp::is_from_here(&words)? { files(ctx, &args.words[..words.len() - 1]).await? } else { Vec::new() };
+            return crate::scp::scp(ctx, args.flags, words, local).await;
+        }
         "curl" | "wget" => return crate::fetch::start(ctx, command, args.flags, args.words.into_iter().map(|w| w.text).collect(), input).await,
         "hdimage" => return hard_disk(ctx, args).await,
         "mkdir" => {

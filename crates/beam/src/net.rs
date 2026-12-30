@@ -39,6 +39,8 @@ pub enum Way {
     /// ICMP echo.
     Echo,
     Ssh { to: SocketAddrV4, host: String, user: String, command: Option<String>, term: String, size: (u16, u16) },
+    /// The files there, by SFTP, over SSH.
+    Files { to: SocketAddrV4, host: String, user: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
