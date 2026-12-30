@@ -240,11 +240,11 @@ mod tests {
     fn a_button_is_seen_soon() {
         // As on a Pi 4: name, periods, a picture and up to so much more now and then, drawing, the program's own pictures, vsyncs, ms.
         for (name, machine, display, takes, more, draws, own, vsyncs, ms) in [
-            ("C64", PAL, PAL, 6500, 1500, 1000, 2, 3.55, 61.0),
-            ("Amiga", PAL, PAL, 3500, 1500, 1000, 2, 3.4, 58.0),
-            ("NES", NTSC, NTSC, 3500, 1000, 1000, 1, 2.45, 32.5),
-            ("C64, one ahead", PAL, PAL, 13_000, 1500, 1000, 1, 2.9, 47.5),
-            ("C64 at 60 Hz", PAL, 16_666_667, 6500, 1500, 1000, 2, 4.4, 65.5),
+            ("C64", PAL, PAL, 6500, 1500, 1000, 2, 3.6, 62.0),
+            ("Amiga", PAL, PAL, 3500, 1500, 1000, 2, 3.45, 59.0),
+            ("NES", NTSC, NTSC, 3500, 1000, 1000, 1, 2.5, 33.5),
+            ("C64, one ahead", PAL, PAL, 13_000, 1500, 1000, 1, 2.95, 48.5),
+            ("C64 at 60 Hz", PAL, 16_666_667, 6500, 1500, 1000, 2, 4.45, 66.5),
         ] {
             let seen = play(machine, display, |n| takes + (n as u64 * 7919 % 97) * more / 96, draws, own, 120);
             assert!(seen.vsyncs <= vsyncs && seen.ms <= ms, "{name}: {:.2} vsyncs, {:.1} ms", seen.vsyncs, seen.ms);

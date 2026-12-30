@@ -6,8 +6,9 @@
 /// Pictures are looked at in groups of this size. The longest one of the last groups counts, together some three minutes.
 const GROUP: u32 = 1024;
 const GROUPS: usize = 8;
-/// Left over at the end, in microseconds: what the next picture may take longer than all of them.
-const RESERVE: u32 = 1500;
+/// Left over at the end, in microseconds: what the next picture may take longer than all of them, or the main loop with something else. On a Pi one turn
+/// in 30000 pictures took 2.7 ms.
+const RESERVE: u32 = 2500;
 /// So much more after each one that came too late, at most so much, and a part of it is taken back after so many good ones.
 const MORE: u32 = 2000;
 const MOST_MORE: u32 = 6000;
@@ -86,7 +87,7 @@ mod tests {
     #[test]
     fn a_button_is_seen_sooner() {
         // What a C64 takes on a Pi, with the drawing, and an Amiga: so many vsyncs. Before there was this they were four.
-        for (took, vsyncs) in [(8500, 3.5), (4500, 3.3), (15_000, 3.83)] {
+        for (took, vsyncs) in [(8500, 3.55), (4500, 3.35), (15_000, 3.88)] {
             let mut late = Late::default();
             assert_eq!(lag(&late), 4.0);
             assert_eq!(show(&mut late, |i| took - i * 37 % 1500, 1500), 0);
