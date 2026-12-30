@@ -18,6 +18,10 @@ fn main() {
     let mut disk = include_bytes!("../pc/heavy.bin").to_vec();
     disk.resize(1 << 20, 0);
     write("games/pc/heavy.img", &disk);
+    // What games of 32 bits do most, in protected mode.
+    let mut disk = include_bytes!("../../pc/tests/heavy.bin").to_vec();
+    disk.resize(1 << 20, 0);
+    write("games/pc/heavy32.img", &disk);
     let (_, song) = songs::all().pop().expect("songs");
     write("music/heavy.xm", &song);
 }

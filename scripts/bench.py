@@ -23,7 +23,7 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 IMAGE, STICK = ROOT / "target/bench.img", ROOT / "target/bench-stick.bin"
 TOOL = ROOT / "target/release/beam-update"
-GAMES = {"c64": "/games/c64/heavy.prg", "amiga": "/games/amiga/heavy.adf", "ringlet": "/apps/ringlet", "player": "/music/heavy.xm", "pc": "/games/pc/heavy.img"}
+GAMES = {"c64": "/games/c64/heavy.prg", "amiga": "/games/amiga/heavy.adf", "ringlet": "/apps/ringlet", "player": "/music/heavy.xm", "pc": "/games/pc/heavy.img", "pc32": "/games/pc/heavy32.img"}
 SECONDS = 5
 
 

@@ -341,6 +341,16 @@ enum Job {
     Follow,
 }
 
+/// Where a block goes on.
+#[derive(Clone, Copy, PartialEq)]
+enum Way {
+    /// In the same page of `mem`: by a jump that `native::go_on` puts there. It stays right whatever happens to pages and addresses.
+    Near,
+    /// Always to the same address, as long as the block begins at the same one.
+    Fixed,
+    Any,
+}
+
 pub(crate) struct Made {
     /// In words: where the code begins when it is called for the block, and when another block goes on to it.
     pub entry: usize,
@@ -364,6 +374,9 @@ pub(crate) struct Places {
     pub jumps: usize,
     /// Only for this block: a [`WAY`] for each of two ways out.
     pub exits: usize,
+    /// Where its code will be, and what it is made of in `Cpu::mem`.
+    pub here: usize,
+    pub place: u32,
 }
 
 /// A power of 2.
@@ -566,13 +579,14 @@ impl Translator {
         &mut self.a
     }
 
-    /// `ops`: with the one behind the last. `plain`: what the first one's function is. `at`: where it will be.
-    pub fn block<B: Bus>(&mut self, ops: &[Op<B>], plain: Run<B>, pairs: &mut Vec<Pair<B>>, number: u32, at: usize, places: Places) -> Made {
+    /// `ops`: with the one behind the last. `plain`: what the first one's function is.
+    pub fn block<B: Bus>(&mut self, ops: &[Op<B>], plain: Run<B>, pairs: &mut Vec<Pair<B>>, number: u32, places: Places) -> Made {
         self.a.clear();
         self.cold.clear();
         self.seeks.clear();
         self.exits = places.exits;
         self.at = places;
+        let at = places.here;
         self.flat = places.flat;
         self.state = State::Held;
         let insns: Vec<Insn> = ops.iter().map(look).collect();
@@ -580,10 +594,15 @@ impl Translator {
         // The end of a block without a jump isn't an instruction.
         let counted = count + (insns[count].what != End) as usize;
         let chained = self.a.len();
-        self.a.mov_num(W, Reg(1), number as u64);
-        self.a.str(2, Reg(1), CPU, field!(blocks) + offset_of!(Blocks<B>, current));
+        // Whether it is time to stop is looked at here, once for all who come. The first instruction becomes a jump when the block is given up.
+        let stop = self.a.label();
         self.a.ldr(3, Reg(2), CPU, field!(count));
+        self.a.ldr(3, Reg(3), CPU, field!(chain));
+        self.a.cmp(X, Reg(2), Reg(3));
+        self.a.b_if(Cond::Hs, stop);
+        self.a.mov_num(W, Reg(1), number as u64);
         self.a.add_num(X, Reg(2), Reg(2), counted as u32);
+        self.a.str(2, Reg(1), CPU, field!(blocks) + offset_of!(Blocks<B>, current));
         self.a.str(3, Reg(2), CPU, field!(count));
         let entry = self.a.len();
         for k in 0..=count {
@@ -593,6 +612,8 @@ impl Translator {
             }
         }
         self.cold_ones(ops, plain, pairs, at);
+        self.a.place(stop);
+        self.a.b_far(at, places.gone);
         Made { entry, chained }
     }
 
@@ -1548,11 +1569,11 @@ impl Translator {
                 };
                 count(self);
                 self.eip::<B>(o, V::Num(0));
-                self.leave::<B>(false);
+                self.leave::<B>(self.way(o.next as u32));
                 self.a.place(taken);
-                self.target(o, k, size);
+                let way = self.target(o, k, size);
                 count(self);
-                self.leave::<B>(false);
+                self.leave::<B>(way);
                 return false;
             }
             Cli => {
@@ -1565,7 +1586,7 @@ impl Translator {
                 self.a.bfi(W, Reg(1), ZR, INTERRUPTS, 1);
                 self.a.str(2, Reg(1), CPU, kept);
                 self.eip::<B>(o, V::Num(0));
-                self.leave::<B>(false);
+                self.leave::<B>(self.way(o.next as u32));
                 return false;
             }
             Once(what) => {
@@ -1600,7 +1621,7 @@ impl Translator {
                     self.set_reg(0, size, VALUE);
                 }
                 self.eip::<B>(o, V::Num(0));
-                self.leave::<B>(false);
+                self.leave::<B>(self.way(o.next as u32));
                 return false;
             }
             ShiftDouble(left) => self.shift_double::<B>(o, left, needed),
@@ -1703,7 +1724,7 @@ impl Translator {
                 let (state, taken) = (self.state, self.a.label());
                 self.jump_when::<B>(c, taken);
                 self.eip::<B>(o, V::Num(0));
-                self.leave::<B>(false);
+                self.leave::<B>(self.way(o.next as u32));
                 self.a.place(taken);
                 self.state = state;
                 self.jump(o, k, size);
@@ -1715,29 +1736,26 @@ impl Translator {
             }
             End => {
                 self.eip::<B>(o, V::Num(0));
-                self.leave::<B>(false);
+                self.leave::<B>(self.way(o.next as u32));
                 return false;
             }
             JumpRm => {
                 let v = self.read(o, k, i, size, VALUE);
                 self.a.mov(W, AT, v);
                 self.in_bounds::<B>(k);
-                self.leave::<B>(true);
+                self.leave::<B>(Way::Any);
                 return false;
             }
             Call | CallRm => {
                 // Where to, which outlives the store on the stack.
-                if i.what == Call {
-                    let imm = self.number(o, false, Reg(7));
-                    self.eip::<B>(o, imm);
-                    if size != 2 {
-                        self.a.and_ones(AT, AT, 0, bits(size));
-                    }
+                let way = if i.what == Call {
+                    self.target(o, k, size)
                 } else {
                     let v = self.read(o, k, i, size, VALUE);
                     self.a.mov(W, AT, v);
-                }
-                self.in_bounds::<B>(k);
+                    self.in_bounds::<B>(k);
+                    Way::Any
+                };
                 self.a.mov(W, TO, AT);
                 self.eip::<B>(o, V::Num(0));
                 self.a.mov(W, VALUE, AT);
@@ -1745,7 +1763,7 @@ impl Translator {
                 self.store::<B>(k, SS as u8, AT, size, false);
                 self.set_sp::<B>(AT);
                 self.a.mov(W, AT, TO);
-                self.leave::<B>(i.what == CallRm);
+                self.leave::<B>(way);
                 return false;
             }
             Ret => {
@@ -1763,7 +1781,7 @@ impl Translator {
                     }
                 }
                 self.set_sp::<B>(Reg(9));
-                self.leave::<B>(true);
+                self.leave::<B>(Way::Any);
                 return false;
             }
             Far { call } => {
@@ -1806,7 +1824,7 @@ impl Translator {
                 }
                 self.set_segment::<B>(CS, FB);
                 self.a.mov(W, AT, FA);
-                self.leave::<B>(i.memory);
+                self.leave::<B>(if i.memory { Way::Any } else { Way::Fixed });
                 return false;
             }
             RetFar => {
@@ -1829,7 +1847,7 @@ impl Translator {
                 self.a.add_num(W, Reg(9), Reg(9), 2 << size);
                 self.set_sp::<B>(Reg(9));
                 self.a.mov(W, AT, FA);
-                self.leave::<B>(true);
+                self.leave::<B>(Way::Any);
                 return false;
             }
             Other => {
@@ -1861,18 +1879,25 @@ impl Translator {
     }
 
     fn jump<B: Bus>(&mut self, o: &Op<B>, k: usize, size: u8) {
-        self.target(o, k, size);
-        self.leave::<B>(false);
+        let way = self.target(o, k, size);
+        self.leave::<B>(way);
     }
 
     /// AT: where the jump goes.
-    fn target<B: Bus>(&mut self, o: &Op<B>, k: usize, size: u8) {
+    fn target<B: Bus>(&mut self, o: &Op<B>, k: usize, size: u8) -> Way {
         let by = self.number(o, false, Reg(7));
         self.eip::<B>(o, by);
-        if size != 2 {
+        let way = if let V::Num(n) = by { self.way(n.wrapping_add(o.next as u32)) } else { Way::Fixed };
+        if size != 2 && way == Way::Near {
+            // Around the end of 64 KB it isn't near.
+            let (cold, _) = self.cold(k, 0, Job::Fail);
+            self.a.lsr_num(W, Reg(1), AT, 16);
+            self.a.cbnz(W, Reg(1), cold);
+        } else if size != 2 {
             self.a.and_ones(AT, AT, 0, 16);
         }
         self.in_bounds::<B>(k);
+        way
     }
 
     /// AT is in the code's segment, or the interpreter does it.
@@ -1886,53 +1911,62 @@ impl Translator {
         self.a.b_if(Cond::Hi, cold);
     }
 
-    /// The block is over, and AT is the new EIP: to the code of the next one if it was here the last time and nobody has to look around, as
-    /// `Cpu::follow` does it. `far`: it isn't always the same one.
-    fn leave<B: Bus>(&mut self, far: bool) {
+    /// The block is over, and AT is the new EIP: to the code of the next one if it was here the last time. That one looks whether somebody
+    /// has to look around, as `Cpu::follow` does it.
+    fn leave<B: Bus>(&mut self, way: Way) {
         let x = |n| Reg(n);
         let (cs, out) = (field!(seg) + CS * size_of::<Segment>(), self.a.label());
         self.hold();
         self.a.str(2, AT, CPU, field!(eip));
         let flat = self.is_flat(CS as u8);
-        if flat {
-            self.a.mov(W, x(4), AT);
-        } else {
-            self.a.ldr(2, x(4), CPU, cs + offset_of!(Segment, base));
-            self.a.add(W, x(4), x(4), AT);
-        }
-        if far {
-            self.a.eor_by(W, x(3), x(4), x(4), Shift::Lsr(11));
-            self.a.and_ones(x(3), x(3), 0, JUMPS.trailing_zeros() as u8);
-            self.a.mov_num(X, x(9), self.at.jumps as u64);
-            self.a.add_by(X, x(9), x(9), x(3), Shift::Lsl(4));
-        } else {
-            self.a.mov_num(X, x(9), self.exits as u64);
-            self.exits += 8 * WAY;
-        }
-        self.a.ldr(3, x(1), CPU, field!(chain));
-        self.a.ldr(3, x(2), CPU, field!(count));
-        self.a.cmp(X, x(2), x(1));
-        self.a.b_if(Cond::Hs, out);
         if !flat {
             self.a.ldr(2, x(3), CPU, cs + offset_of!(Segment, limit));
             self.a.add_num(X, x(5), AT, crate::blocks::NEAR_END);
             self.a.cmp(X, x(5), x(3));
             self.a.b_if(Cond::Hi, out);
         }
-        self.a.ldr(2, x(6), CPU, field!(blocks) + offset_of!(Blocks<B>, stamp));
-        self.a.ldp(W, x(7), x(8), x(9), 0);
-        self.a.cmp(W, x(7), x(4));
-        self.a.b_if(Cond::Ne, out);
-        self.a.cmp(W, x(8), x(6));
-        self.a.b_if(Cond::Ne, out);
-        self.a.ldr(3, x(16), x(9), 8);
-        self.a.ldr(3, x(16), x(16), 0);
-        self.a.br(x(16));
-        // The rest is the same for all of them.
-        self.a.place(out);
-        let (cold, _) = self.cold(0, 0, Job::Follow);
-        self.a.b(cold);
+        if way == Way::Near {
+            let jump = self.a.label();
+            self.a.adr(x(9), jump);
+            self.a.place(jump);
+            // Until `native::go_on` knows better.
+            self.a.b_far(self.at.here, self.at.gone);
+        } else {
+            if flat {
+                self.a.mov(W, x(4), AT);
+            } else {
+                self.a.ldr(2, x(4), CPU, cs + offset_of!(Segment, base));
+                self.a.add(W, x(4), x(4), AT);
+            }
+            if way == Way::Any {
+                self.a.eor_by(W, x(3), x(4), x(4), Shift::Lsr(11));
+                self.a.and_ones(x(3), x(3), 0, JUMPS.trailing_zeros() as u8);
+                self.a.mov_num(X, x(9), self.at.jumps as u64);
+                self.a.add_by(X, x(9), x(9), x(3), Shift::Lsl(4));
+            } else {
+                self.a.mov_num(X, x(9), self.exits as u64);
+                self.exits += 8 * WAY;
+            }
+            self.a.ldr(2, x(6), CPU, field!(blocks) + offset_of!(Blocks<B>, stamp));
+            self.a.ldp(X, x(7), x(16), x(9), 0);
+            self.a.add_by(X, x(4), x(4), x(6), Shift::Lsl(32));
+            self.a.cmp(X, x(7), x(4));
+            self.a.b_if(Cond::Ne, out);
+            self.a.br(x(16));
+        }
+        if way != Way::Near || !flat {
+            // The rest is the same for all of them.
+            self.a.place(out);
+            let (cold, _) = self.cold(0, 0, Job::Follow);
+            self.a.b(cold);
+        }
     }
+
+    /// Of a way out to so many bytes behind the block's beginning. In the same page it is the same place in `mem` for whoever comes here.
+    fn way(&self, to: u32) -> Way {
+        if self.at.place.wrapping_add(to) >> 12 == self.at.place >> 12 { Way::Near } else { Way::Fixed }
+    }
+
 
     /// Carry and overflow of a product in register 8.
     fn product<B: Bus>(&mut self, size: u8) {

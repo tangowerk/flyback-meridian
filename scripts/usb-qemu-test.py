@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The kernel's USB driver (crates/kernel/src/xhci.rs, usb.rs) with everything above it up to the files, against the USB controller and the
-sticks, hubs and keyboards that QEMU has. QEMU's Raspberry Pi has no USB, so this is a small kernel of its own (crates/usb-check).
+sticks, hubs and keyboards that QEMU has, and made-up controllers (usb_pads.py). QEMU's Raspberry Pi has no USB, so this is a small kernel of its own (crates/usb-check).
 
 Arguments: names of single tests, -v shows everything that is said. QEMU shows nothing of caches, cables and real speeds.
 """
@@ -15,6 +15,8 @@ import sys
 import tempfile
 import threading
 import time
+
+import usb_pads
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TARGET = "aarch64-unknown-none"
@@ -421,12 +423,165 @@ def pulled(kernel, folder):
     rig.end()
 
 
-TESTS = [superspeed, high, hub, mouse, early, several, exfat, formatted, pulled]
+# As in crates/usb/src/pad.rs
+A, B, X, Y = 1 << 4, 1 << 5, 1 << 6, 1 << 7
+GUIDE = 1 << 14
+# Three bytes that never change, two axes, ten buttons
+LIKE_SNES = bytes.fromhex("0501 0904 a101 a102 14 7508 9503 8101 26ff00 9502 0930 0931 8102 7504 9501 8101 2501 950a 0509 1901 290a 7501 8102 950a 8101 c0c0")
+# The same twice, under the ids 1 and 2
+TWIN = b"".join(bytes.fromhex(f"0501 0904 a101 85{n} 0930 0931 1500 26ff00 7508 9502 8102 0509 1901 290c 2501 7501 950c 8102 9504 8101 c0") for n in ("01", "02"))
+SNES_REST = [1, 128, 128, 127, 127, 0, 0, 0]
+
+
+class Pads(Rig):
+    """Made-up controllers can be plugged in at the ports 1 to 4."""
+
+    def __init__(self, kernel, folder):
+        super().__init__(kernel, folder, "qemu-xhci,p2=4,p3=4", [])
+        self.count = 0
+
+    def put(self, pad, port, players=(0,)):
+        """Plugs it in; who is to be told as whose."""
+        self.count += 1
+        pad.node, pad.name = f"line{self.count}", f"pad{self.count}"
+        since = len(self.log)
+        self.qmp("chardev-add", id=pad.node, backend={"type": "socket", "data": {"addr": {"type": "unix", "data": {"path": pad.path}}, "server": False}})
+        self.qmp("device_add", driver="usb-redir", id=pad.name, chardev=pad.node, port=str(port))
+        for player in players:
+            wanted = "None" if player is None else rf"Some\({player}\)"
+            self.expect(rf"controller, player {wanted}$", 20, since)
+            since = self.at
+        return pad
+
+    def take(self, pad):
+        since = len(self.log)
+        self.qmp("device_del", id=pad.name)
+        self.expect("usb: slot .* gone", 20, since)
+        pad.close()
+
+    def holds(self, player, buttons, act):
+        since = len(self.log)
+        act()
+        self.expect(rf"player {player} holds {buttons:#x}$", 10, since)
+
+    def never(self, pattern, seconds=0.5, since=0):
+        time.sleep(seconds)
+        assert not (found := [line for line in self.log[since:] if re.search(pattern, line)]), found
+
+
+def xbox(low=0, guide=None):
+    """What an Xbox One controller sends."""
+    return [7, 0x20, 1, 2, guide, 0x5B] if guide is not None else [0x20, 0, 1, 14, low, *[0] * 13]
+
+
+def two(kernel, folder):
+    """Two controllers of different makers, each one's buttons for its player. Who is pulled out and put back has the old place, a third one has to wait."""
+    rig = Pads(kernel, folder)
+    new_xbox = lambda: usb_pads.Device(folder, "x", (0x045E, 0x0B12), usb_pads.XBOX_ONE)
+    new_switch = lambda: usb_pads.Switch(folder, "s")
+    first, second = rig.put(new_xbox(), 1), rig.put(new_switch(), 2, [1])
+    first.wait(lambda d: len(d.told) >= 3)
+    # Greeted step by step, then the light of the second player.
+    second.wait(lambda d: d.started and d.told[-1][10:] == b"\x30\x02")
+
+    def both(first, second):
+        rig.holds(0, A, lambda: first.say(*xbox(0x10)))
+        rig.holds(1, A | X, lambda: second.state(right=5))
+        rig.holds(1, GUIDE, lambda: second.state(middle=0x10))
+        rig.holds(1, 0, second.state)
+        rig.holds(0, A | GUIDE, lambda: first.say(*xbox(guide=1)))
+        rig.holds(0, A, lambda: first.say(*xbox(guide=0)))
+        rig.holds(0, 0, lambda: first.say(*xbox()))
+
+    both(first, second)
+    rig.take(first)
+    rig.holds(1, A, lambda: second.state(right=4))
+    # Another one takes the place that is free; the first one waits then until that one goes and a button is pressed.
+    third = rig.put(usb_pads.Device(folder, "n", (0x0079, 0x0011), report=LIKE_SNES, packet=8), 3)
+    first = rig.put(new_xbox(), 1, [None])
+    since = len(rig.log)
+    first.say(*xbox(0x10))
+    rig.never("holds", since=since)
+    first.say(*xbox())
+    rig.holds(0, B, lambda: third.say(*SNES_REST[:5], 0x20, 0, 0))
+    rig.take(third)
+    first.say(*xbox())
+    rig.holds(0, Y, lambda: first.say(*xbox(0x80)))
+    first.say(*xbox())
+    second.state()
+    # Both out, and back in the other order and in other sockets.
+    rig.take(first)
+    rig.take(second)
+    second = rig.put(new_switch(), 4, [1])
+    first = rig.put(new_xbox(), 3)
+    second.wait(lambda d: d.started)
+    both(first, second)
+    rig.end()
+
+
+def alike(kernel, folder):
+    """Two of a kind are told apart by their sockets; and two in one plug."""
+    rig = Pads(kernel, folder)
+    new = lambda: usb_pads.Device(folder, "n", (0x081F, 0xE401), report=LIKE_SNES, packet=8)
+    pads = [rig.put(new(), 1), rig.put(new(), 2, [1])]
+    [rig.take(pad) for pad in pads]
+    second, first = rig.put(new(), 2, [1]), rig.put(new(), 1)
+    rig.holds(0, A, lambda: first.say(*SNES_REST[:5], 0x40, 0, 0))
+    rig.holds(1, X, lambda: second.say(*SNES_REST[:5], 0x80, 0, 0))
+    rig.take(first)
+    rig.take(second)
+    # The second of these counts when it is used: nobody can tell whether there is one.
+    twin = rig.put(usb_pads.Device(folder, "t", (0x0810, 0x0001), report=TWIN, packet=8), 1, [0, None])
+    twin.say(2, 127, 127, 0, 0)
+    twin.say(1, 127, 127, 0, 0)
+    rig.never("controller, player 1$")
+    rig.holds(1, A, lambda: twin.say(2, 127, 127, 4, 0))
+    rig.holds(0, B, lambda: twin.say(1, 127, 127, 2, 0))
+    rig.end()
+
+
+def broken(kernel, folder):
+    """Controllers that say nonsense, or nothing. One beside them plays on."""
+    rig = Pads(kernel, folder)
+    good = rig.put(usb_pads.Device(folder, "g", (0x045E, 0x028E), usb_pads.XBOX_360, packet=32), 1)
+    good.wait(lambda d: d.told[-1:] == [bytes([1, 3, 6])])
+    plays = lambda: [rig.holds(0, held, lambda held=held: good.say(0, 20, 0, 0x10 if held else 0, *[0] * 16)) for held in (A, 0)]
+    plays()
+    # It is spoken to again and again, and that costs nobody anything.
+    deaf = rig.put(usb_pads.Switch(folder, "d", is_deaf=True), 2, [1])
+    deaf.wait(lambda d: len(d.told) >= 12)
+    plays()
+    # Reports of all lengths, also longer than the packets that it announced
+    for length in [0, 1, 2, 5, 11, 12, 13, 63, 64]:
+        deaf.say(*([0x30] + [0xFF] * 63)[:length])
+    plays()
+    rig.take(deaf)
+    # Cut in the middle of an item, longer than it is, endless numbers, and none at all
+    huge = bytes.fromhex("0501 0905 a101 0509 1901 2aff7f 27ffffff7f 77ffffffff 97ffffffff 8102 c0")
+    for i, (report, size) in enumerate([(LIKE_SNES[:25], None), (LIKE_SNES, 900), (LIKE_SNES[:40], 71), (huge, None), (b"", None), (b"\xff" * 64, None)]):
+        since = len(rig.log)
+        bad = rig.put(usb_pads.Device(folder, f"b{i}", (0x0079, 0x0011), report=report, size=size, packet=8), 3, [])
+        rig.expect("usb: slot .*interface 0", 20, since)
+        time.sleep(0.7)
+        if bad.listening:
+            for length in [0, 1, 3, 7, 8]:
+                bad.say(*[0xFF] * length)
+        plays()
+        rig.take(bad)
+    rig.end()
+
+
+# These need a QEMU that was built with usbredir.
+PADS = [two, alike, broken]
+TESTS = [superspeed, high, hub, mouse, early, several, exfat, formatted, pulled, *PADS]
 
 
 def main():
     names = [a for a in sys.argv[1:] if a != "-v"]
     wanted = [t for t in TESTS if not names or t.__name__ in names]
+    if any(t in PADS for t in wanted) and run("qemu-system-aarch64", "-device", "usb-redir,help")[0]:
+        print("NOT TESTED: " + ", ".join(t.__name__ for t in PADS) + " (this QEMU has no usb-redir)", flush=True)
+        wanted = [t for t in wanted if t not in PADS]
     kernel = build()
 
     def one(test):

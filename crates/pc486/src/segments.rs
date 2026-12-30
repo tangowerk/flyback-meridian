@@ -606,6 +606,7 @@ impl<B: Bus> Cpu<B> {
                 *v = self.peek::<2>(3 + i as u32)?;
             }
             self.flags.set(new & flags::ALL);
+            self.see_interrupts();
             for (i, selector) in [(SS, v[1]), (ES, v[2]), (DS, v[3]), (FS, v[4]), (GS, v[5]), (CS, selector as u32)] {
                 self.set_segment(i, Segment::virtual_8086(selector as u16));
             }
@@ -638,5 +639,6 @@ impl<B: Bus> Cpu<B> {
             may &= !IF;
         }
         self.flags.set(self.flags.get() & !may | new & may);
+        self.see_interrupts();
     }
 }
