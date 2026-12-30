@@ -63,6 +63,9 @@ row, the wheel or a click on `<` and `>` changes its value, and the right button
 | `mkdir texts`, `rm b.txt` | a new folder, and away with a file. `rm -r` for folders. It asks before, and nothing comes back |
 | `hdimage cave.zip`, `hdimage -r play -s 100M folder my.img` | makes a hard disk for the PC from a DOS game in a folder or .zip: with DOS from the image in `/roms/pc` (or `-d dos.img`, FAT16), and it starts the game by itself; if several programs could, it asks. `-r` names the program for that, `-s` the size. Without a name it is `/games/pc/cave.img`. Long names are shortened as DOS wants them, and it tells which |
 | `unzip a.zip`, `unzip -l a.zip` | takes all files out of a .zip, or lists them; `unzip a.zip disk.img -d games/pc` only this one, and to there. It asks before it replaces something |
+| `zip saves.zip /saves` | packs files and folders into a new .zip |
+| `tar czf saves.tgz /saves`, `tar xf saves.tgz -C /home`, `tar tf saves.tgz` | the same with a .tar, which other systems like: makes it, takes it apart, lists it; `z` packs it with gzip. It works through a pipe, too: `ssh kim@pc cat a.tgz \| tar xz`. Links and names that a card can't have are left out, and told |
+| `gzip notes.txt`, `gunzip notes.txt.gz`, `zcat notes.txt.gz` | packs one file, unpacks it, shows it |
 | `find / -name "*.sid"` | looks everywhere |
 | `tree /home`, `stat a.txt`, `file a.bin` | a folder with all that is in it; size and time of a file; what is in a file |
 | `md5sum *.d64 > list.md5`, `md5sum -c list.md5` | whether files are still the same. `sha256sum` is the safer one |
@@ -120,6 +123,9 @@ states are in `/c64/states`, and `run` starts one from there.
 - **From here to a computer**: `ssh user@name`. `ssh key` shows the key that has to be let in there.
 - **BBS systems**: `telnet name port`, with `-t petscii` as a C64 and `-t amiga` as an Amiga. F9 sends and gets files. `dial add` keeps an address, `dial` shows the list,
   `dial name` calls.
+- **Files from the web**: `wget http://nas/new.d64` keeps one, `curl -s http://nas/list.txt | head 5` shows one; `-o` says the name, `-L` goes on if the server leads elsewhere, `-d` sends a form. Both know
+  http and [https](https.md), and there is no switch to accept a wrong certificate. Whoever types an address may call devices at home, too; a server out there can't lead to them.
+- **Files over SSH**: `scp kim@pc:music/song.mod /home` gets one, `scp -r /home/pictures kim@pc:` brings a folder. Keys and known computers are those of `ssh`; `*` and `?` work there, too. A file is here only once all of it came.
 - **Is it there?** `ping name`, `nslookup name`, `traceroute name`.
 - **Apps in the network**: an app that wants to go there asks once, at the TV set, and Beam keeps the answer. `allow` shows who may, `allow weather yes`, `no` or `ask`
   changes it. Apps never reach the devices at home, only the world outside.

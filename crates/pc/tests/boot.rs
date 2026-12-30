@@ -148,30 +148,3 @@ fn a_state_goes_the_same_way() {
     other.start_again(&Config { sectors: SECTORS as u32, ..Config::default() });
     assert!(other.save(Vec::new()) == state && other.restore(&state));
 }
-
-/// The clock of the BIOS ticks on while the disk takes its time, and the program gets the same sectors in the end.
-#[test]
-fn goes_on_while_the_disk_is_busy() {
-    let mut m = switched_on();
-    let ticks = |m: &Machine| u32::from_le_bytes(m.pc.cpu.mem[0x46C..][..4].try_into().unwrap());
-    while m.pc.run() {}
-    for _ in 0..3 {
-        // Half a second.
-        let (from, asked) = (ticks(&m), m.pc.asked().cloned());
-        for _ in 0..30 {
-            assert!(m.pc.run_to(m.pc.cpu.count + 900_000, true));
-        }
-        assert!(ticks(&m) >= from + 8 && asked.is_some() && m.pc.asked() == asked.as_ref());
-        m.run(1);
-        for _ in 0..60 {
-            if !m.pc.run() {
-                break;
-            }
-        }
-        if m.pc.asked().is_none() {
-            break;
-        }
-    }
-    m.run(120);
-    assert_eq!(m.line(0), "Hello, 486");
-}

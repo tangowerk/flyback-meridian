@@ -11,9 +11,10 @@ ec() { openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:"${2:-P-256}" -o
 rsa() { openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:"$2" -out "$work/$1.pem"; }
 ca='basicConstraints=critical,CA:TRUE
 keyUsage=critical,keyCertSign,cRLSign'
+# 10.0.2.2 is this computer for a Beam in QEMU, where nobody knows a.example.
 leaf='basicConstraints=critical,CA:FALSE
 extendedKeyUsage=serverAuth
-subjectAltName=DNS:a.example,DNS:*.w.example,IP:192.0.2.7'
+subjectAltName=DNS:a.example,DNS:*.w.example,IP:192.0.2.7,IP:10.0.2.2'
 # NAME ISSUER EXTENSIONS [more options]: a certificate for $work/NAME.pem, from $work/ISSUER.*
 sign() {
     name=$1 issuer=$2 ext=$3

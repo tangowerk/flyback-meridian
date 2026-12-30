@@ -1,6 +1,6 @@
 [package]
 name = "luneo-beam-zip"
-description = "Reads .zip files from memory in small steps, and the deflate that PNG has, too"
+description = "Reads and writes .zip, .gz and .tar in small steps, and the deflate that PNG has, too"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

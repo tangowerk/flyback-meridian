@@ -1,6 +1,8 @@
 //! Files out of a .zip, in small steps of a few thousand bytes: of one that is in memory with `Unpack`, of a larger one that is read in pieces
 //! with `Stream`. `Look` reads only the list at its end.
 //!
+//! `gzip` and `tar` read and write what others have for the same, `deflate` packs.
+//!
 //! Nothing that such a file says is believed: sizes are looked at before there is memory for them, what comes out has to have exactly the size and the
 //! sum that were promised, no two files may share bytes, and a name can't lead out of its folder. What isn't understood is said: [`Fault`].
 #![no_std]
@@ -8,7 +10,11 @@
 
 extern crate alloc;
 
+pub mod deflate;
+pub mod gzip;
 pub mod inflate;
+pub mod tar;
+pub mod write;
 
 use alloc::{string::{String, ToString}, vec, vec::Vec};
 use core::{fmt, ops::Range};
@@ -221,6 +227,11 @@ impl Entries {
 
 /// Letters of the first PCs from 128 on: a name is in them if it doesn't say otherwise.
 const OLD: &str = "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u{A0}";
+
+/// Of systems whose names are only bytes.
+fn any_name(bytes: &[u8]) -> String {
+    core::str::from_utf8(bytes).map_or_else(|_| bytes.iter().map(|b| *b as char).collect(), String::from)
+}
 
 fn read_name(bytes: &[u8], is_utf8: bool) -> Result<String, Fault> {
     if bytes.len() > LONGEST {

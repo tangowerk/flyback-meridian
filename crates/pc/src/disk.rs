@@ -1,5 +1,5 @@
-//! A hard disk at the first IDE port. What is on it is not here: whoever runs the machine sees in [`Disk::asked`] what is wanted. Until
-//! [`Disk::answer`] the disk is busy; whether the processor goes on meanwhile, as in a real one, is up to them.
+//! A hard disk at the first IDE port. What is on it is not here: whoever runs the machine sees in [`Disk::asked`] what is wanted, and the
+//! processor stands still until [`Disk::answer`]. So the time that the card or a file needs is none for the machine.
 
 use alloc::vec::Vec;
 

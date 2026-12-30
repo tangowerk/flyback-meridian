@@ -244,9 +244,14 @@ impl Desk {
                 self.waits = self.wish.is_some();
             }
             if is_last {
+                if fast && self.count == 1 {
+                    // Nobody measures what isn't tried: one that took long once must not end it for good.
+                    self.ran.quiet_us -= self.ran.quiet_us.div_ceil(64);
+                }
                 break before;
             }
-            longer(&mut self.ran.quiet_us, since() - before);
+            // More than there is time for says no more than that.
+            longer(&mut self.ran.quiet_us, (since() - before).min(run.time));
         };
         if fast && self.count > 1 {
             let video = machine.video();

@@ -54,7 +54,8 @@ retro games.
    How fast the processor runs is in the menu under System, Processor: 1800 MHz are normal for a Pi 4 B from revision 1.4 on, and overclocked on older ones.
    Beam writes that line itself and tries it for a minute first; whoever sets the clock or the voltage by hand is left alone.
 3. Put the card in, connect the network, switch on. The first start takes a little longer: the files get the whole card, a page tells how far that is, and the device restarts once by itself.
-   Then the start screen stays until a key is pressed; the device tells how it is, with its address, and then there is a shell. With a keyboard plugged in it asks once which one that is, German or US;
+   Then the start screen stays until a key is pressed; the device tells how it is: processor, graphics chip, memory, all storage (`boot` is what it was started from, `home` where games and what you save are), keyboards, mice and controllers,
+   and its address. And then there is a shell. With a keyboard plugged in it asks once which one that is, German or US;
    `keyboard 1` and `keyboard 2` change it later. Whoever has only a remote or a controller, or comes over the network, isn't asked.
 4. Put a game on it, best after this first start: before it the card has room for 18 MB only. Either switch off and copy it to the card in a PC, or over the network, once the PC is let in ([From a PC](#from-a-pc)):
 
@@ -439,6 +440,7 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/proto` | the [protocol](docs/protocol.md), for the receiver and for senders |
 | `crates/menu`, `crates/intro` | menu, test images and start screen, plain computation |
 | `crates/beam`, `crates/term` | the own system: what its parts know of each other, and its screen, plain computation |
+| `crates/post` | the words and columns of what the device tells about itself after the start |
 | `crates/systems` | the one list of systems: names, folders, files, ROMs |
 | `crates/games` | the list of games, folders and files on the SD card |
 | `crates/files` | all files and folders on the card with long names, for reading and changing |
@@ -459,7 +461,7 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/app`, `crates/apps` | an app as one file: what is in it and whether it can be loaded, and the programs themselves (`scripts/apps.sh`); a workspace of its own |
 | `crates/tls`, `crates/https`, `crates/secure` | https: TLS as a machine for bytes, the helper that it runs in, and what the kernel and that one say to each other; [docs/https.md](docs/https.md) |
 | `crates/a500` | the Amiga 500: 68000, chips and drives on one bus, clock by clock |
-| `crates/zip` | files out of a .zip in small steps, and the deflate of PNG |
+| `crates/zip` | .zip, .gz and .tar, read and written in small steps, and the deflate of PNG |
 | `crates/nes` | the NES: processor, picture, sound and cartridges, cycle by cycle; `scripts/fetch-nes-tests.sh` gets the public test programs |
 | `crates/pc`, `crates/pc486`, `crates/opl3` | the PC: its board, its processor, and the FM sound of its sound card |
 | `crates/jit`, `crates/crew` | what translators of processors have in common, and how several of the Pi's processors share the work of one machine |

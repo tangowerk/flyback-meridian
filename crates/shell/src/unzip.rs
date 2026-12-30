@@ -54,7 +54,7 @@ fn wrong(path: &str, why: zip::Fault) -> String {
     format!("{}: {why}", path::shown(path))
 }
 
-fn is_meant(name: &str, by: &str) -> bool {
+pub fn is_meant(name: &str, by: &str) -> bool {
     let by = by.trim_matches('/');
     path::fits(by, name) || path::fits(by, path::name(name)) || name.split_at_checked(by.len()).is_some_and(|(folder, rest)| rest.starts_with('/') && path::same(folder, by))
 }
@@ -107,24 +107,29 @@ pub async fn unzip(ctx: &Ctx, file: &Found, wanted: Wanted) -> Res<Input> {
     Ok(if ctx.sure { none() } else { say(format!("{}, {}", text::count(done.files, "file"), text::size(done.bytes))) })
 }
 
-/// `made`: this folder is known to be there.
+/// Makes the folder, and all on the way to it. `made`: this one is known to be there.
+pub async fn way(ctx: &Ctx, folder: &str, made: &mut String) -> Res<()> {
+    if folder == made {
+        return Ok(());
+    }
+    for (i, _) in folder.match_indices('/').skip(1).chain([(folder.len(), "")]) {
+        let part = &folder[..i];
+        match ctx.look(part).await? {
+            Some(f) if f.is_folder() => (),
+            Some(_) => return Err(says(part, &Fault::NotAFolder)),
+            None => ctx.make_folder(part).await.map_err(|f| says(part, &f))?,
+        }
+    }
+    *made = folder.into();
+    Ok(())
+}
+
 async fn one(ctx: &Ctx, file: &Found, e: &Entry, to: &str, made: &mut String, several: bool, done: &mut Done) -> Res<()> {
     let to = path::join(to, &e.name);
     if path::same(&to, &file.path) {
         return Err(format!("{}: is the .zip itself", path::shown(&to)));
     }
-    let folder = path::parent(&to);
-    if folder != made {
-        for (i, _) in folder.match_indices('/').skip(1).chain([(folder.len(), "")]) {
-            let part = &folder[..i];
-            match ctx.look(part).await? {
-                Some(f) if f.is_folder() => (),
-                Some(_) => return Err(says(part, &Fault::NotAFolder)),
-                None => ctx.make_folder(part).await.map_err(|f| says(part, &f))?,
-            }
-        }
-        *made = folder.into();
-    }
+    way(ctx, path::parent(&to), made).await?;
     let (to, over) = match may_replace(ctx, &to, several, done).await? {
         May::Keep => return Ok(()),
         May::Make => (to, false),

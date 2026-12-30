@@ -9,7 +9,7 @@ use crate::{
 };
 use alloc::{boxed::Box, collections::{BTreeMap, VecDeque}, format, rc::Rc, string::{String, ToString}, vec, vec::Vec};
 use core::{cell::RefCell, future::{Future, poll_fn}, pin::Pin, task::Poll::{self, Pending, Ready}};
-use luneo_beam_home::{Ink, Ipv4Addr, dns::{self, Message}, LineId, Link, News, PACKET, Reply, SocketAddrV4, Stage, Way, Why};
+use luneo_beam_home::{Fault, Ink, Ipv4Addr, dns::{self, Message}, LineId, Link, News, PACKET, Reply, SocketAddrV4, Stage, Way, Why};
 
 pub const COMMANDS: &[&str] = &["ping", "traceroute", "nslookup", "dig", "nc"];
 pub const SECOND: u64 = 1_000_000;
@@ -98,10 +98,15 @@ impl Wire {
 
     /// Until somebody is there; false: that took too long.
     pub async fn is_open(&self, until: u64) -> Res<bool> {
+        self.opens(until).await.map_err(|why| why.to_string())
+    }
+
+    /// The same for whoever wants to know what kind of fault it was.
+    pub async fn opens(&self, until: u64) -> Result<bool, Fault> {
         let id = self.held.0;
         loop {
             match self.ctx.now(move |w| w.net().stage(id)).await {
-                Stage::Failed(why) => return Err(why.to_string()),
+                Stage::Failed(why) => return Err(why),
                 Stage::Opening | Stage::Asks(_) if self.ctx.port.borrow().now >= until => return Ok(false),
                 Stage::Opening | Stage::Asks(_) => (),
                 Stage::Open(_) | Stage::Ended(_) => return Ok(true),

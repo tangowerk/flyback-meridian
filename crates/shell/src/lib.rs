@@ -21,6 +21,7 @@ mod disks;
 mod home;
 mod edit;
 mod expand;
+mod fetch;
 mod filters;
 mod format;
 mod grep;
@@ -33,6 +34,7 @@ mod less;
 mod marks;
 mod more;
 mod net;
+mod pack;
 mod page;
 mod parse;
 mod path;
@@ -41,6 +43,7 @@ mod regex;
 mod sed;
 mod texts;
 mod safe;
+mod scp;
 mod script;
 mod share;
 mod sheet;
@@ -389,11 +392,17 @@ impl Shell {
         self.answers.starting(true);
     }
 
-    /// Something that was looked at in the start, and whether it is as it should be.
+    /// So many columns has the name of what is reported.
+    pub const REPORTED: usize = 9;
+
+    /// Something that was looked at in the start, and whether it is as it should be. More lines of it are below the first one, and without a name it
+    /// belongs to what came before.
     pub fn report(&mut self, name: &str, value: &str, good: bool) {
         let ink = if good { Ink::Normal } else { Ink::Bright };
         let value = if good { value.into() } else { format!("{value} !") };
-        self.answers.report(vec![text::span(Ink::Dim, format!("{name:<12}")), text::span(ink, value)]);
+        for (i, line) in value.lines().enumerate() {
+            self.answers.report(vec![text::span(Ink::Dim, format!("{:<1$}", if i == 0 { name } else { "" }, Self::REPORTED)), text::span(ink, line)]);
+        }
     }
 
     pub fn begin(&mut self) {
