@@ -176,7 +176,8 @@ fn it_goes_fast_and_back() {
     let mut slow = Desk::new(all);
     say(&mut slow, Ask::Load(start(System::Ringlet, None)));
     let picture = Ask::Picture { input: Input::default(), rate: RATE, drive_sound: 0, side: 0, told: None };
-    let (mut samples, mut wanted, mut last, mut most) = (0, 0.0, [0; 2], 0);
+    // 10 ms of it are given in advance, as long as it goes fast.
+    let (mut samples, mut wanted, mut last, mut most) = (0, RATE as f64 / 100.0, [0; 2], 0);
     for _ in 0..200 {
         let (report, _) = run(&mut desk, Run { fast: true, ..Run::default() });
         most = most.max(report.count);
@@ -195,6 +196,10 @@ fn it_goes_fast_and_back() {
     // As before at once.
     let (report, ran) = run(&mut desk, Run::default());
     assert_eq!((report.count, ran.can), (1, CanGoBack::Unknown));
+    let (video, more) = (report.video.unwrap(), run(&mut desk, Run::default()).0.sound.len());
+    let one = RATE as f64 * video.ticks as f64 / video.clock as f64;
+    samples += report.sound.len() + more;
+    assert!((samples as f64 - (wanted - RATE as f64 / 100.0 + 2.0 * one)).abs() < 4.0, "{samples} at the end");
 
     // Forward with marks, and back again.
     let mut seen = Vec::new();

@@ -68,6 +68,8 @@ pub struct Desk {
     ran: Ran,
     /// Pictures since the last mark.
     since: u32,
+    /// Samples that the sound is ahead, as long as it goes fast: pictures are done later in their time then.
+    ahead: usize,
     /// Of a sample, when only some of the pictures are heard, in ticks of the machine.
     samples: u64,
     /// The last sample that was heard, and whether the next one isn't its continuation.
@@ -78,7 +80,7 @@ pub struct Desk {
 impl Desk {
     /// Of a guest that knows these systems.
     pub fn new(known: Known) -> Self {
-        Self { known, machine: None, sound: Vec::new(), count: 0, wish: None, waits: false, content: false, ring: None, ran: Ran::default(), since: 0, samples: 0, heard: [0; 2], is_apart: false }
+        Self { known, machine: None, sound: Vec::new(), count: 0, wish: None, waits: false, content: false, ring: None, ran: Ran::default(), since: 0, ahead: 0, samples: 0, heard: [0; 2], is_apart: false }
     }
 
     /// `out` is empty, and has the answer then.
@@ -140,7 +142,7 @@ impl Desk {
                 }
                 self.machine = Some(machine);
                 // Nobody goes back into another machine.
-                (self.ring, self.ran, self.since, self.is_apart) = (None, Ran::default(), 0, false);
+                (self.ring, self.ran, self.since, self.ahead, self.is_apart) = (None, Ran::default(), 0, 0, false);
                 return Ok(resumed);
             }
             Ask::Restore(state) => {
@@ -227,6 +229,16 @@ impl Desk {
             self.samples = samples % video.clock.max(1) as u64;
             let last = self.sound.last().copied().unwrap_or_default();
             self.sound.resize((samples / video.clock.max(1) as u64).min(run.rate as u64) as usize, last);
+        }
+        // Given at once and taken back at once, so that sound and picture belong together again when it is over.
+        let ahead = if fast { run.rate as usize / 100 } else { 0 };
+        if ahead > self.ahead {
+            self.sound.resize(self.sound.len() + ahead - self.ahead, self.sound.last().copied().unwrap_or_default());
+            self.ahead = ahead;
+        } else {
+            let less = (self.ahead - ahead).min(self.sound.len() / 2);
+            self.sound.drain(..less);
+            self.ahead -= less;
         }
         self.content = !self.waits;
         self.join(if run.back > 0 { 0 } else if fast { 1 } else { 2 });
