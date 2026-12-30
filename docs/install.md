@@ -42,4 +42,4 @@ Another key gets past that at once. And then there is [a shell](shell.md).
 
 With a keyboard plugged in it asks once which one that is, German or US; `keyboard 1` and `keyboard 2` change it later. Whoever has only a remote or a controller, or comes over the network, isn't asked.
 
-Put games on the card after this first start: before it there is room for about 17 MB only.
+Put games on the card after this first start: before it there is room for about 16 MB only.
