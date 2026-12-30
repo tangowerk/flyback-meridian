@@ -139,8 +139,8 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                         // The display belongs to one sender until that one is silent.
                         let only = sender.map(|(_, session, _)| session);
                         picture.count(data.len());
-                        #[cfg(feature = "test-keys")]
-                        if let Some(part) = crate::scene::part(data) {
+                        #[cfg(feature = "film-test")]
+                        if let Some(part) = crate::trial::part(data) {
                             let _ = socket.send_slice(part, from);
                             continue;
                         }
@@ -268,13 +268,13 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         osd.poll(keys, &report, sender.is_some(), &mut display, &mut picture, &mut audio, &mut shelf);
         part(2, before);
         // The film, if one was asked for: as long as it plays, only the network and the keys get their turn, and any key ends it.
-        #[cfg(feature = "test-keys")]
+        #[cfg(feature = "film")]
         {
             keys.any.set(false);
             osd.play_film(&mut display, &mut audio, &mut || {
                 while let PollIngressSingleResult::PacketProcessed | PollIngressSingleResult::SocketStateChanged = interface.poll_ingress_single(now(), &mut eth, &mut sockets) {}
                 while let Ok((data, _)) = sockets.get_mut::<udp::Socket>(socket).recv() {
-                    if data.starts_with(b"LB-KEY") {
+                    if cfg!(feature = "test-keys") && data.starts_with(b"LB-KEY") {
                         keys.any.set(true);
                     }
                 }

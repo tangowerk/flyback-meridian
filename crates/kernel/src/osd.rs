@@ -84,7 +84,7 @@ pub struct Keys {
     #[cfg(feature = "test-keys")]
     asked: Cell<Option<alloc::string::String>>,
     /// A key went down, whichever.
-    #[cfg(feature = "test-keys")]
+    #[cfg(feature = "film")]
     pub any: Cell<bool>,
 }
 
@@ -98,14 +98,14 @@ impl Keys {
             pressed: Cell::new(0),
             #[cfg(feature = "test-keys")]
             asked: Cell::new(None),
-            #[cfg(feature = "test-keys")]
+            #[cfg(feature = "film")]
             any: Cell::new(false),
         }
     }
 
     pub fn push(&self, key: Key, down: bool) {
         self.person_presses(down);
-        #[cfg(feature = "test-keys")]
+        #[cfg(feature = "film")]
         if down {
             self.any.set(true);
         }
@@ -321,8 +321,10 @@ pub struct Osd {
     menu: Menu,
     play: Play,
     gpu: Gpu,
-    #[cfg(feature = "test-keys")]
+    #[cfg(feature = "film")]
     film: crate::film::Show,
+    #[cfg(feature = "film-test")]
+    stills: crate::film_test::Stills,
     /// The page being drawn.
     drawing: Option<Drawing>,
     /// The page on the screen, if any.
@@ -390,7 +392,7 @@ impl Osd {
         display.set_places(settings);
         let tv = scart::present() || !display.has_hardware();
         Self {
-            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), #[cfg(feature = "test-keys")] film: crate::film::Show::default(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: false, restart_at: None, clock: None, leaving: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, first: Vec::new(), bar: false, over: Over::new(display.mode()), used: false, pads_seen: false, pull: false, type_in: None, eject: None, replaced: false, beam: Beam::default(),
+            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), #[cfg(feature = "film")] film: Default::default(), #[cfg(feature = "film-test")] stills: Default::default(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: false, restart_at: None, clock: None, leaving: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, first: Vec::new(), bar: false, over: Over::new(display.mode()), used: false, pads_seen: false, pull: false, type_in: None, eject: None, replaced: false, beam: Beam::default(),
             #[cfg(feature = "test-keys")]
             test: Default::default(),
             places: false,
@@ -483,7 +485,7 @@ impl Osd {
     }
 
     /// Plays the film if one is loaded; see `film::Show::play`.
-    #[cfg(feature = "test-keys")]
+    #[cfg(feature = "film")]
     pub fn play_film(&mut self, display: &mut Display, audio: &mut Audio, stop: &mut dyn FnMut() -> bool) {
         self.film.play(&mut self.gpu, display, audio, stop);
     }
@@ -751,6 +753,8 @@ impl Osd {
         }
         self.draw(display, &facts);
         self.browse = browse;
+        #[cfg(feature = "film")]
+        self.film.poll(self.play.has_any(), shelf);
         #[cfg(feature = "test-keys")]
         {
             #[cfg(feature = "bench")]
@@ -761,10 +765,11 @@ impl Osd {
             }
             let mut test = core::mem::take(&mut self.test);
             let asked = keys.asked.take();
-            let drawn = asked.as_deref().is_some_and(|line| crate::scene::ask(line, &mut self.gpu, display));
-            let drawn = drawn || asked.as_deref().is_some_and(|line| self.film.ask(line));
-            self.film.poll(self.play.has_any(), shelf, &mut self.gpu);
-            test.poll(asked.filter(|_| !drawn), &mut self.world(crate::card::User::Test, shelf, audio));
+            #[cfg(feature = "film-test")]
+            let asked = asked.filter(|line| !crate::trial::ask(line, &mut self.gpu, display) && !self.stills.ask(line, &mut self.film));
+            #[cfg(feature = "film-test")]
+            self.stills.poll(self.play.has_any(), shelf, &mut self.gpu);
+            test.poll(asked, &mut self.world(crate::card::User::Test, shelf, audio));
             self.test = test;
         }
         #[cfg(feature = "test-keys")]

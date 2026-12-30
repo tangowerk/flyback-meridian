@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Asks a receiver whose kernel has the feature test-keys to draw scenes (crates/kernel/src/scene.rs):
+"""Asks a receiver whose kernel has the feature film-test to draw scenes (crates/kernel/src/trial.rs):
 
   tools/scene/pi.py ADDRESS [--name NAME] [--kernel KERNEL --key KEY] [--picture FILE.ppm] QUESTION...
 

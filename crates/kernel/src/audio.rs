@@ -207,7 +207,7 @@ impl Audio {
     }
 
     /// Samples that all have to be heard, each once: whoever takes its time from them must not lose or double one. The answer: the position of the first.
-    #[cfg(feature = "test-keys")]
+    #[cfg(feature = "film")]
     pub fn stream(&mut self, samples: &[Sample], lead: u16) -> u32 {
         let first = self.game;
         let mut bytes = [[0; 4]; 128];
@@ -223,7 +223,7 @@ impl Audio {
     }
 
     /// Silence without stopping anything, or what was before.
-    #[cfg(feature = "test-keys")]
+    #[cfg(feature = "film")]
     pub fn hush(&mut self, gain: Option<i32>) -> i32 {
         core::mem::replace(&mut self.gain_to, gain.unwrap_or(0))
     }
@@ -239,7 +239,7 @@ impl Audio {
     }
 
     /// How often the main loop came too late for the output, since the last call.
-    #[cfg(feature = "test-keys")]
+    #[cfg(any(feature = "test-keys", feature = "film"))]
     pub fn away(&mut self) -> u32 {
         core::mem::take(&mut self.away)
     }

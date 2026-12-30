@@ -46,10 +46,12 @@ mod restart;
 mod rng;
 mod roms;
 mod scart;
-#[cfg(feature = "test-keys")]
-mod scene;
-#[cfg(feature = "test-keys")]
+#[cfg(feature = "film")]
 mod film;
+#[cfg(feature = "film-test")]
+mod film_test;
+#[cfg(feature = "film-test")]
+mod trial;
 mod sd;
 mod seat;
 mod ssh;

@@ -1,7 +1,8 @@
-//! Tries what the graphics chip can do with `luneo-beam-scene`, for kernels with test-keys. Questions from the network, see `ask`; tools/scene/pi.py asks them
+//! Tries what the graphics chip can do with `luneo-beam-scene`, for kernels with film-test. Questions from the network, see `ask`; tools/scene/pi.py asks them
 //! and fetches the pictures. The whole kernel stands still meanwhile, a few seconds at most.
 
-use crate::v3d::{GPU_MEMORY, Gpu, Progress, Work, memory};
+use crate::film::Spread;
+use crate::v3d::{GPU_MEMORY, Gpu, Progress, Work, finish, memory};
 use crate::{display::Display, mailbox, mmu, println, restart, time};
 use alloc::{vec, vec::Vec};
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -22,18 +23,6 @@ pub fn part(data: &[u8]) -> Option<&'static [u8]> {
     // SAFETY: that memory is only for this, and nothing is drawn while the network has its turn.
     let all: &[u8] = if address == 0 { &[] } else { unsafe { core::slice::from_raw_parts(address as *const u8, len) } };
     Some(all.get(at..(at + 1024).min(all.len())).unwrap_or(&[]))
-}
-
-/// Shortest, sum, longest.
-#[derive(Clone, Copy)]
-pub struct Spread(pub u64, pub u64, pub u64);
-
-impl Spread {
-    pub const NONE: Self = Self(u64::MAX, 0, 0);
-
-    pub fn add(&mut self, us: u64) {
-        *self = Self(self.0.min(us), self.1 + us, self.2.max(us));
-    }
 }
 
 struct Stage {
@@ -151,17 +140,6 @@ fn hang(gpu: &mut Gpu) -> Option<&'static str> {
     let first = start as u32;
     gpu.begin(Work { bin: [first, first + 64], render: [first, first + 64], lists: [first + 0x10000, 0x10000], more: [0; 2], state: first + 0x2000 });
     Some(if finish(gpu) { "it didn't hang" } else { "the graphics chip gave up" })
-}
-
-/// Waits for the picture.
-pub fn finish(gpu: &mut Gpu) -> bool {
-    loop {
-        match gpu.poll() {
-            Progress::Busy => {}
-            Progress::Done => return true,
-            Progress::Failed => return false,
-        }
-    }
 }
 
 /// For `seconds`: a new picture for every vsync, always on a page that isn't on the screen.

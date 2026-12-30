@@ -149,19 +149,19 @@ impl Gpu {
     }
 
     /// Microseconds the last picture took.
-    #[cfg(feature = "test-keys")]
+    #[cfg(any(feature = "test-keys", feature = "film"))]
     pub fn took(&self) -> u64 {
         self.took
     }
 
     /// Of these, how many the binning took, and how many bytes the lists of tiles had to ask for.
-    #[cfg(feature = "test-keys")]
+    #[cfg(feature = "film-test")]
     pub fn binned(&self) -> (u64, u32) {
         (self.binned, self.work.map_or(0, |w| w.more[1] - self.more[1]))
     }
 
     /// Whether the chip is there; switches it on. The effect that was in its memory has to be loaded again: somebody else wants it.
-    #[cfg(feature = "test-keys")]
+    #[cfg(feature = "film")]
     pub fn take(&mut self) -> bool {
         self.loaded = None;
         self.step == Step::Idle && *self.works.get_or_insert_with(power)
@@ -257,6 +257,18 @@ impl Gpu {
         self.works = (self.failures >= TRIES).then_some(false);
         (self.failed, self.loaded, self.step) = (true, None, Step::Idle);
         Progress::Failed
+    }
+}
+
+/// Waits for the picture.
+#[cfg(feature = "film")]
+pub fn finish(gpu: &mut Gpu) -> bool {
+    loop {
+        match gpu.poll() {
+            Progress::Busy => {}
+            Progress::Done => return true,
+            Progress::Failed => return false,
+        }
     }
 }
 

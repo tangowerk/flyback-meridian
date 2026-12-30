@@ -44,7 +44,11 @@ luneo-beam-zip = { path = "../zip" }
 
 [features]
 # Takes key presses as packets from the network, for tests (scripts/keys.py).
-test-keys = ["dep:luneo-beam-scene", "dep:nanomp3-core"]
+test-keys = []
+# Plays films drawn by the graphics chip (film.rs). Nothing starts one yet but film-test.
+film = ["dep:luneo-beam-scene", "dep:nanomp3-core"]
+# Films, single pictures of them and trials of the graphics chip, asked for from the network: tools/scene/pi.py.
+film-test = ["film", "test-keys"]
 # The made-up system of crates/emu/src/probe.rs, to test with two systems.
 probe = ["luneo-beam-emu/probe"]
 # Shows made-up transcripts of the shell instead of everything else.

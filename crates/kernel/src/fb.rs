@@ -201,7 +201,7 @@ impl Framebuffer {
         self.pixels.copy_within(from..from + self.width, to);
     }
 
-    #[cfg(feature = "test-keys")]
+    #[cfg(feature = "film")]
     pub fn copy_line_within(&mut self, page: usize, from: usize, to: usize) {
         let (from, to) = (self.start(page, from), self.start(page, to));
         self.pixels.copy_within(from..from + self.width, to);
