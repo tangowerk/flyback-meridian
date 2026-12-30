@@ -6880,17 +6880,21 @@ def test_newest():
         end = time.monotonic() + 40
         while not good():
             assert time.monotonic() < end, what
-            time.sleep(0.05)
+            time.sleep(0.01)
 
     def cut_settings(before, blocks, qmp_path, wait, port):
         """The power goes when so many blocks of the newer file are written."""
         ends(begins(wait, port, *before), wait, port)
         ask = asker(wait, port)[1]
         n = int(re.search(r"^settings (\d+)\s*$", wait.log(), re.M)[1]) + 1
-        slowly(qmp_path)
-        ask("set|volume|5", 'Ok("done")')
-        half = [n] * blocks + [n - 2] * (3 - blocks)
-        soon(lambda: half in map(numbers, files("beam-a.cfg", "beam-b.cfg").values()), f"never {blocks} blocks")
+        # Looked for where it lies: whoever asks mtools is too slow for half a second on a busy computer. After the first cut a part of it is new.
+        with open(NEWEST_CARD, "rb", buffering=0) as image:
+            at = [m.start() // 512 * 512 for m in re.finditer(rb"\nnumber (?:%d|%d)\n" % (n - 2, n), image.read())]
+            assert len(at) == 3 and at[2] - at[0] == 1024, at
+            slowly(qmp_path)
+            ask("set|volume|5", 'Ok("done")')
+            half = [n] * blocks + [n - 2] * (3 - blocks)
+            soon(lambda: numbers(os.pread(image.fileno(), 1536, at[0])) == half, f"never {blocks} blocks")
 
     def cut_state(before, qmp_path, wait, port):
         """The power goes as soon as something of the newer state is written."""
