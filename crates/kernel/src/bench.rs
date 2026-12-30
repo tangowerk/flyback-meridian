@@ -38,12 +38,12 @@ pub use on::*;
 #[cfg(feature = "bench")]
 mod on {
     use super::Part;
-    use crate::{global::Global, mailbox, play, println, time, v3d::{Gpu, Progress}, world};
+    use crate::{global::Global, mailbox, println, time, v3d::{Gpu, Progress}, world};
     use alloc::{format, string::String, vec::Vec};
     use core::arch::asm;
     use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
-    use luneo_beam_gpu::{Effect, plain};
-    use luneo_beam_proto::{Mode, dither};
+    use luneo_beam_gpu::{Effect, Fit};
+    use luneo_beam_proto::{Mode, dither, dithers_alike};
 
     const NAMES: [&str; 10] = ["draw", "lines", "dither", "show", "upload", "clean texture", "clean before", "clean after", "binned", "rendered"];
     /// Ticks of the timer, and how often.
@@ -144,13 +144,20 @@ mod on {
                 let page = space(0, pitch * size.1);
                 let (mut lines, mut dithers, mut shows) = (0, 0, 0);
                 for _ in 0..times {
-                    let picture = play::Fitted::new((width, height), size);
+                    let picture = Fit::lines((width, height), size);
                     for y in 0..size.1 {
-                        let out = &mut page[y * pitch..][..size.0];
                         let a = ticks();
-                        picture.line(&from, y, out);
-                        let b = ticks();
-                        dither(out, y, interlaced);
+                        let (mut b, repeats) = (a, picture.repeats(y) && dithers_alike(y, y - 1, interlaced));
+                        if repeats {
+                            page.copy_within((y - 1) * pitch..(y - 1) * pitch + size.0, y * pitch);
+                            b = ticks();
+                        }
+                        let out = &mut page[y * pitch..][..size.0];
+                        if !repeats {
+                            picture.line(&from, y, out);
+                            b = ticks();
+                            dither(out, y, interlaced);
+                        }
                         let c = ticks();
                         crate::mmu::clean(out.as_ptr() as usize, size.0 * 4);
                         (lines, dithers, shows) = (lines + b - a, dithers + c - b, shows + ticks() - c);
@@ -161,8 +168,13 @@ mod on {
             let size = (1280, 720);
             let page = space(0, size.0 * 2 * size.1);
             let begin = ticks();
+            let fit = Fit::wide((width, height), size);
             for y in 0..size.1 {
-                plain((width, height), size, y, &mut page[y * size.0 * 2..][..size.0], &mut [0; 1024], |y, line| line.copy_from_slice(&from[y * width..][..width]));
+                if fit.repeats(y) {
+                    page.copy_within((y - 1) * size.0 * 2..(y - 1) * size.0 * 2 + size.0, y * size.0 * 2);
+                } else {
+                    fit.line(&from, y, &mut page[y * size.0 * 2..][..size.0]);
+                }
             }
             println!("ALONE plain {width}x{height} to 1280x720 | lines {}", us(ticks() - begin, 1));
             clear();

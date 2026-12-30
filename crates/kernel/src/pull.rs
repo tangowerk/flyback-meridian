@@ -1,10 +1,11 @@
 //! The picture in front is pulled down, and what is behind it stands there as a still: whose it is, how it gets there, and when what is behind
 //! comes to the front. How far down is a matter of `luneo_beam_menu::Pull`; the planes are display.rs's.
 
-use crate::{display::{Display, Pulled}, play, println, time};
+use crate::{display::{Display, Pulled}, println, time};
 use alloc::{boxed::Box, sync::Arc};
 use luneo_beam_home::Picture;
 use luneo_beam_menu::{Pull as Way, Room};
+use luneo_beam_gpu::Fit;
 use luneo_beam_proto::dither;
 use luneo_beam_term::{Geometry, Image, Screen, pointer};
 
@@ -220,12 +221,16 @@ impl Still {
     fn draw(&mut self, display: &mut Display) -> bool {
         let Some((source, next)) = &mut self.draws else { return true };
         let (start, mode, size) = (time::micros(), display.mode(), (display.fb.width, display.fb.height));
+        let fit = match source {
+            Source::Program(p) => Fit::lines((p.width, p.height), size),
+            Source::Shell(_) => Fit::default(),
+        };
         while *next < size.1 && time::micros() - start < TURN_US {
             for y in *next..(*next + LINES).min(size.1) {
                 let line = display.still_line(y);
                 match source {
                     Source::Shell(screen) => screen.draw(y, line),
-                    Source::Program(p) => play::fit(&p.pixels, (p.width, p.height), size, y, line),
+                    Source::Program(p) => fit.line(&p.pixels, y, line),
                 }
                 dither(line, y, mode.timing().interlaced);
             }

@@ -92,6 +92,12 @@ impl Framebuffer {
         }
     }
 
+    /// Line `y` is to be as the one before.
+    pub fn repeat_line(&mut self, page: usize, y: usize) {
+        let (from, to) = (self.start(page, y - 1), self.start(page, y));
+        self.pixels.copy_within(from..from + self.width, to);
+    }
+
     pub fn copy_line(&mut self, from: usize, to: usize, y: usize) {
         let (from, to) = (self.start(from, y), self.start(to, y));
         self.pixels.copy_within(from..from + self.width, to);

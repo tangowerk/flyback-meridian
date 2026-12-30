@@ -16,11 +16,11 @@ use luneo_beam_emu::ask::{self, Ask};
 use luneo_beam_emu::desk::{Desk, Host};
 use luneo_beam_emu::{self as emu, DRIVES, Drives, Input, JOURNAL, Roms, System, Told, Video, Wish};
 use luneo_beam_games::{GameId, Load, OneOf, Slow, State, Stored};
-use luneo_beam_gpu::{Look, plain};
+use luneo_beam_gpu::{Fit, Look};
 use luneo_beam_home::{Answer, Door, Fault, Kind, Net};
 use luneo_beam_menu::{Saved, States, made_for};
 use luneo_beam_net::Calls;
-use luneo_beam_proto::{Mode, SAMPLE_RATE, Sample, dither};
+use luneo_beam_proto::{Mode, SAMPLE_RATE, Sample, dither, dithers_alike};
 use luneo_beam_saves::{BLOCK, Head, OWN, Slot, head, pack, thumb, unpack};
 use luneo_beam_usb::{Buttons, Clicks};
 
@@ -795,6 +795,7 @@ pub struct Play {
     /// The last picture, not drawn yet if `fresh`.
     picture: Shot,
     size: (usize, usize),
+    fit: Fit,
     fresh: bool,
     drawing: Drawing,
     pace: Pace,
@@ -1036,7 +1037,7 @@ impl Play {
         Self {
             held: false,
             drive_sound: emu::DRIVE_SOUND_STANDARD,
-            stage: Stage::Idle, id: 0, ids: 0, parked: Vec::new(), parks: false, anew: false, quick: false, sinks: false, room: 0, wanted: None, beside: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Shot::None, size: (0, 0), fresh: false, drawing: Drawing::None,
+            stage: Stage::Idle, id: 0, ids: 0, parked: Vec::new(), parks: false, anew: false, quick: false, sinks: false, room: 0, wanted: None, beside: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Shot::None, size: (0, 0), fit: Fit::default(), fresh: false, drawing: Drawing::None,
             pace: Pace { machine: 1, display: 1, locked: false, behind: 0, due: false, vsyncs: 0 }, before: None, hands: Hands::default(), failed: false, began: 0, loads: false, stats: Stats::default(), memory: Memory::default(),
             mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), notes_folder: NotesFolder::Unknown, noted: 0, crash: None, ending: None,
             granted: false, questions: Vec::new(), spent: 0, paused: false, given: 0, silent: false, left: None, slow: Slow::default(), on_display: false, told: None, screens: 0, from_file: None, back: None, reading: None, calls: Calls::default(),
@@ -2782,22 +2783,20 @@ impl Play {
         }
         let Drawing::Lines(page, first, _) = self.drawing else { return };
         let last = (first + LINES).min(size.1);
-        let width = self.size.0;
-        let picture_line = Fitted::new(self.size, size);
+        if !self.fit.is_for(self.size, size, !mode.is_scart()) {
+            self.fit = if mode.is_scart() { Fit::lines(self.size, size) } else { Fit::wide(self.size, size) };
+        }
+        let (pixels, interlaced) = (self.picture.pixels(), mode.timing().interlaced);
         for y in first..last {
+            if y > first && self.fit.repeats(y) && (!mode.is_scart() || dithers_alike(y, y - 1, interlaced)) {
+                timed(Part::Lines, || display.fb.repeat_line(page, y));
+                continue;
+            }
             let out = display.fb.line(page, y);
-            let pixels = self.picture.pixels();
-            let from = |y: usize| &pixels[y * width..][..width];
-            timed(Part::Lines, || if mode.is_scart() {
-                picture_line.line(pixels, y, out);
-            } else if self.size == size {
-                out.copy_from_slice(from(y));
-            } else {
-                plain(self.size, size, y, out, &mut [0; 1024], |y, line| line.copy_from_slice(from(y)));
-            });
+            timed(Part::Lines, || self.fit.line(pixels, y, out));
             // The SCART output only has the upper 6 bits per colour.
             if mode.is_scart() {
-                timed(Part::Dither, || dither(out, y, mode.timing().interlaced));
+                timed(Part::Dither, || dither(out, y, interlaced));
             }
         }
         timed(Part::Show, || display.fb.show_lines(page, first, last - first));
@@ -2988,61 +2987,6 @@ fn sum(data: &[u8]) -> u32 {
 fn show(page: usize, display: &mut Display, picture: &mut Picture) {
     picture.forget(page);
     display.present(page);
-}
-
-/// A picture in a mode over SCART that has another size: lines stay whole, once or several times, in the middle; what is too much goes
-/// away at the border, on both sides.
-struct Fit {
-    /// Of the picture, the first that is seen.
-    first: usize,
-    seen: usize,
-    times: usize,
-    /// Black before it.
-    before: usize,
-}
-
-impl Fit {
-    fn new(from: usize, to: usize) -> Self {
-        let (times, seen) = ((to / from).max(1), from.min(to));
-        Self { first: (from - seen) / 2, seen, times, before: (to - seen * times) / 2 }
-    }
-
-    fn whole(&self, y: usize) -> Option<usize> {
-        let y = y.checked_sub(self.before)? / self.times;
-        (y < self.seen).then_some(self.first + y)
-    }
-}
-
-pub struct Fitted {
-    from: (usize, usize),
-    to: (usize, usize),
-}
-
-impl Fitted {
-    pub fn new(from: (usize, usize), to: (usize, usize)) -> Self {
-        Self { from, to }
-    }
-
-    pub fn line(&self, pixels: &[u32], y: usize, out: &mut [u32]) {
-        fit(pixels, self.from, self.to, y, out);
-    }
-}
-
-/// Line `y` of a picture that has another size than the mode, over SCART.
-pub fn fit(pixels: &[u32], (width, height): (usize, usize), size: (usize, usize), y: usize, out: &mut [u32]) {
-    let from = |y: usize| &pixels[y * width..][..width];
-    if (width, height) == size {
-        return out.copy_from_slice(from(y));
-    }
-    match Fit::new(height, size.1).whole(y) {
-        None => out.fill(0),
-        Some(y) => {
-            let line = &from(y)[Fit::new(width, size.0).first..];
-            // The width of a pixel is whatever the mode makes of it, so the picture may as well fill the line.
-            let seen = width.min(size.0);
-            out.iter_mut().enumerate().for_each(|(x, p)| *p = line[x * seen / size.0]);
-        }
-    }
 }
 
 /// Samples kept in reserve for the picture that takes longest, 10 ms; without a common pace a picture may stay for two vsyncs.
