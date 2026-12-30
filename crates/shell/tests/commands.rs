@@ -444,6 +444,35 @@ fn songs_and_pictures_are_found_from_anywhere() {
 }
 
 #[test]
+fn the_disks_of_a_game_are_one() {
+    let mut d = Desk::new(Fake::new(), "/", 80);
+    let run = |d: &mut Desk, name: &str| {
+        let said = d.run(&format!("run {name}"));
+        d.world.freeze();
+        d.world.started.pop().unwrap_or(said)
+    };
+    // The second one is found first.
+    for name in ["c64/Quiet Orbit (Disk 2 of 2).d64", "c64/Quiet Orbit (Disk 1 of 2).d64", "c64/Quiet Orbit II s1.d64", "c64/Quiet Orbit II s2.d64"] {
+        d.world.put(&format!("/games/{name}"), Kind::Game, b"x");
+    }
+    assert_eq!(run(&mut d, "quiet orbit"), "/games/c64/Quiet Orbit (Disk 1 of 2).d64");
+    assert_eq!(run(&mut d, "quiet orbit ii"), "/games/c64/Quiet Orbit II s1.d64");
+    // Whoever names one gets that one.
+    assert_eq!(run(&mut d, "'quiet orbit (disk 2'"), "/games/c64/Quiet Orbit (Disk 2 of 2).d64");
+    // Two games.
+    assert_eq!(run(&mut d, "quiet"), "run: quiet: 2 names start like this");
+    // The same in another folder is another one, and so is a file of another kind. Its first disk doesn't have to be there.
+    d.world.put("/games/c64/more", Kind::Folder, b"");
+    d.world.put("/games/c64/more/Far (Disk 3).d64", Kind::Game, b"x");
+    d.world.put("/games/c64/more/Far (Disk 2).zip", Kind::Game, b"x");
+    assert_eq!(run(&mut d, "fa"), "run: fa: 2 names start like this");
+    d.world.put("/games/c64/more/Far (Disk 5).d64", Kind::Game, b"x");
+    assert_eq!(run(&mut d, "fa"), "run: fa: 2 names start like this");
+    d.run("rm -f '/games/c64/more/Far (Disk 2).zip'");
+    assert_eq!(run(&mut d, "fa"), "/games/c64/more/Far (Disk 3).d64");
+}
+
+#[test]
 fn ls_l_is_sorted_by_what_it_shows() {
     let mut d = Desk::new(Fake::new(), "/", 80);
     d.run("mkdir /s; cd /s");
