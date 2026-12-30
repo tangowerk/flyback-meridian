@@ -1,40 +1,36 @@
 //! The self test with made-up devices as pictures, as they look on the display, and as text: render DIR
 
-use luneo_beam_post::{Link, Memory, Row, card_name, fit, functions, processor, section};
+use luneo_beam_post::{Link, Marks, Memory, Row, card_name, fit, functions, processor, section};
 use luneo_beam_proto::Mode;
 use luneo_beam_shell::{Layout, Shell};
 use luneo_beam_term::Screen;
 use std::{io::Write, path::Path, sync::Arc};
 
-fn disk(link: Link, name: &str, cells: [&str; 3], marks: &[&'static str]) -> Row {
-    Row { link, name: name.into(), cells: cells.map(String::from).into(), words: String::new(), marks: marks.into(), short: cells[0].into(), good: true }
-}
-
-fn hand(link: Link, name: &str, words: &str, short: &str) -> Row {
-    Row { link, name: name.into(), cells: vec![], words: words.into(), marks: vec![], short: short.into(), good: true }
-}
+const GB: u64 = 1_000_000_000;
 
 /// Devices of storage, and for hands.
 fn devices(which: &str) -> (Vec<Row>, Vec<Row>) {
+    let (boot, home, locked) = (Marks { boot: true, ..Marks::default() }, Marks { home: true, ..Marks::default() }, Marks { locked: true, ..Marks::default() });
     // SanDisk, by the number of the maker; the serial number is made up.
-    let card = card_name([0x0012_3456, 0x4780_0000, 0x5343_3634, 0x0003_5344]);
-    let bad = |row: Row, why: &str| Row { words: why.into(), good: false, short: format!("{} {why}", row.cells[1]).trim().into(), ..row };
-    let keyboard = functions(true, false, false);
+    let card = |marks| Row::disk(Link::Sd, card_name([0x0012_3456, 0x4780_0000, 0x5343_3634, 0x0003_5344]), 64 * GB, "FAT32", Some(51 * GB), marks);
+    let disk = |link, name: &str, tenths: u64, kind, free: u64, marks| Row::disk(link, name.into(), tenths * GB / 10, kind, Some(free * GB / 100), marks);
+    let hand = |link, name: &str, words: &str, short| Row::hand(link, name.into(), words.into(), short);
+    let (keyboard, pad) = (functions(true, false, false), "gamepad, player 1, XInput");
     match which {
-        "one" => (vec![disk(Link::Sd, &card, ["64 GB", "FAT32", "51 GB free"], &["boot", "home"])], vec![hand(Link::Usb(false), "Apple Magic Keyboard", &keyboard, "keyboard")]),
+        "one" => (vec![card(Marks { boot: true, home: true, locked: false })], vec![hand(Link::Usb2, "Apple Magic Keyboard", keyboard, "keyboard")]),
         "usual" => (
-            vec![disk(Link::Sd, &card, ["64 GB", "FAT32", "51 GB free"], &["boot"]), disk(Link::Usb3, "Samsung PSSD T7", ["2 TB", "exFAT", "1.2 TB free"], &["home"])],
-            vec![hand(Link::Receiver, "Logitech USB Receiver", &functions(true, true, false), "keyboard"), hand(Link::Usb(false), "8BitDo Ultimate 2C Wireless Controller", "gamepad, player 1, XInput", "player 1")],
+            vec![card(boot), disk(Link::Usb3, "Samsung PSSD T7", 20_000, "exFAT", 120_000, home)],
+            vec![hand(Link::Receiver, "Logitech USB Receiver", functions(true, true, false), "keyboard"), hand(Link::Usb2, "8BitDo Ultimate 2C Wireless Controller", pad, "player 1")],
         ),
-        "none" => (vec![bad(disk(Link::Sd, "", ["", "", ""], &[]), "no card")], vec![Row { good: false, ..hand(Link::None, "", "no keyboard", "") }]),
+        "none" => (vec![Row::refused(Link::Sd, String::new(), 0, "", "no card")], vec![Row::refused(Link::None, String::new(), 0, "", "no keyboard")]),
         _ => (
             vec![
-                disk(Link::Sd, &card, ["64 GB", "FAT32", "51 GB free"], &["boot"]), disk(Link::Usb3, "Samsung Portable SSD T7 Shield", ["2 TB", "exFAT", "1.2 TB free"], &["home"]), disk(Link::Usb2(true), "SanDisk Cruzer Blade", ["7.8 GB", "FAT32", "640 MB free"], &["read only"]),
-                bad(disk(Link::Usb2(false), "Kingston DataTraveler 3.0", ["16 GB", "NTFS", ""], &[]), "can't be read yet"),
+                card(boot), disk(Link::Usb3, "Samsung Portable SSD T7 Shield", 20_000, "exFAT", 120_000, home), disk(Link::Usb2, "SanDisk Cruzer Blade", 78, "FAT32", 64, locked),
+                Row::refused(Link::Usb2, "Kingston DataTraveler 3.0".into(), 16 * GB, "NTFS", "can't be read yet"),
             ],
             vec![
-                hand(Link::Usb(false), "Cherry GmbH CHERRY Corded Device", &keyboard, "keyboard"), hand(Link::Receiver, "Logitech USB Receiver", &functions(false, true, false), "mouse"),
-                hand(Link::Usb(true), "8BitDo Ultimate 2C Wireless Controller", "gamepad, player 1, XInput", "player 1"), hand(Link::Bluetooth, "Xbox Wireless Controller", "paired, not connected", "paired"),
+                hand(Link::Usb2, "Cherry GmbH CHERRY Corded Device", keyboard, "keyboard"), hand(Link::Receiver, "Logitech USB Receiver", functions(false, true, false), "mouse"),
+                hand(Link::Usb2, "8BitDo Ultimate 2C Wireless Controller", pad, "player 1"), hand(Link::Bluetooth, "Xbox Wireless Controller", "paired, not connected", "paired"),
             ],
         ),
     }
@@ -50,20 +46,20 @@ fn main() {
             let width = columns - Shell::REPORTED;
             let mut shell = Shell::new(Layout::German, "/");
             shell.wait();
-            let texts = |all: &[&str]| fit(&all.iter().map(|t| t.to_string()).collect::<Vec<_>>(), width);
-            shell.report("Beam", &texts(&["0.1.0 \"Mostly Harmless\"", "2026-12-30 14:05"]), true);
-            shell.report("CPU", &fit(&processor(1500, 47, None), width), true);
+            shell.report("Beam", &fit("0.1.0 \"Mostly Harmless\", 2026-12-30 14:05", width), true);
+            shell.report("CPU", &fit(&processor(1500, 47, ""), width), true);
             let memory = Memory { size: 4096, free: 3456, tested: 3456, errors: 0 };
-            shell.report("Memory", &fit(&memory.pieces(), width), memory.is_good());
-            shell.report("Display", &texts(&["SD PAL", "SCART", "720x576i", "50.00 Hz"]), true);
-            let (disks, hands) = devices(name);
-            for (name, all, after) in [("Storage", &disks, hands.len() + 3), ("HID", &hands, 3)] {
+            shell.report("Memory", &fit(&memory.text(), width), memory.is_good());
+            shell.report("Display", &fit("SD PAL, SCART, 720x576i, 50.00 Hz", width), true);
+            let (mut disks, mut hands) = devices(name);
+            let below = hands.len() + 3;
+            for (name, all, after) in [("Storage", &mut disks, below), ("HID", &mut hands, 3)] {
                 let used = shell.transcript().blocks[0].parts.iter().map(|p| if let luneo_beam_home::Part::Text(lines) = p { lines.len() } else { 0 }).sum::<usize>();
-                for (i, text) in section(all, width, rows.saturating_sub(used + after)).iter().enumerate() {
-                    shell.report(if i == 0 { name } else { "" }, text, all.get(i).is_none_or(|r| r.good));
+                for (i, (text, good)) in section(all, width, rows.saturating_sub(used + after)).iter().enumerate() {
+                    shell.report(if i == 0 { name } else { "" }, text, *good);
                 }
             }
-            shell.report("Network", &texts(&["192.0.2.17 (DHCP)", "1000 Mbit/s"]), true);
+            shell.report("Network", &fit("192.0.2.17 (DHCP), 1000 Mbit/s", width), true);
             shell.report("Clock", "2026-12-30 14:07 CET", true);
             if mode == "576i50" {
                 println!("--- {name}, {columns} columns, {rows} rows");

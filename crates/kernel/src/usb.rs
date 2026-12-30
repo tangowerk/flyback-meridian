@@ -906,8 +906,7 @@ impl Tree<'_> {
             keys: device.keys.iter().any(Option::is_some),
             pad: device.controllers.iter().flatten().next().map_or("", |c| c.reader.kind()),
         };
-        let hub = path.route >> if pcie::HAS_HUB { 4 } else { 0 } != 0;
-        let mut plugged = Plugged { slot: slot.id, name: device.name.clone(), storage: storage.is_some(), speed, hub, id, hands, milliamperes: power };
+        let mut plugged = Plugged { slot: slot.id, name: device.name.clone(), storage: storage.is_some(), speed, id, hands, milliamperes: power };
         if storage.is_some() {
             self.usb.listener.sticks.plug(plugged.clone());
         }

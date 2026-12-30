@@ -1,6 +1,7 @@
 //! Who made an SD card and what they call it: its CID register, whose serial number is nobody's business.
 
-use alloc::{format, string::{String, ToString}};
+use crate::add;
+use alloc::{format, string::String};
 
 /// Those that are surely known; nobody publishes the list.
 const MAKERS: [(u8, &str); 12] = [
@@ -9,15 +10,23 @@ const MAKERS: [(u8, &str); 12] = [
 
 /// From the register as the controller gives it: the lowest word first, without the last 8 bits.
 pub fn card_name(cid: [u32; 4]) -> String {
-    let cid = cid.iter().rev().fold(0u128, |all, part| all << 32 | *part as u128) << 8;
-    let maker = (cid >> 120) as u8;
-    let model: String = (0..5).rev().map(|i| (cid >> (64 + i * 8)) as u8 as char).filter(|c| matches!(c, ' '..='~')).collect();
-    let model = model.trim();
-    match MAKERS.iter().find(|m| m.0 == maker) {
-        Some((_, name)) => format!("{name} {model}").trim().to_string(),
-        None if model.is_empty() => format!("(maker {maker:#04x})"),
-        None => model.to_string(),
+    let maker = (cid[3] >> 16) as u8;
+    let [a, b, c, d] = cid[2].to_be_bytes();
+    let mut model = String::new();
+    for c in [a, b, c, d, cid[1].to_be_bytes()[0]] {
+        if matches!(c, b' '..=b'~') {
+            model.push(c as char);
+        }
     }
+    let model = model.trim_ascii();
+    for (number, name) in MAKERS {
+        if number == maker {
+            let mut name = String::from(name);
+            add(&mut name, " ", model);
+            return name;
+        }
+    }
+    if model.is_empty() { format!("(maker {maker:#04x})") } else { model.into() }
 }
 
 #[cfg(test)]

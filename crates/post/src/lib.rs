@@ -8,32 +8,88 @@ mod card;
 mod table;
 
 pub use card::card_name;
-pub use table::{Link, Row, section};
+pub use table::{Link, Marks, Row, section};
 
-use alloc::{format, string::{String, ToString}, vec, vec::Vec};
+use alloc::{format, string::String};
 
 /// Narrower than this a device has two lines, one for its name and one for all else.
 const WIDE: usize = 60;
 
-/// One line if that is possible, without commas if need be, else several that are parted between two pieces, or two words of one that is too long.
-pub fn fit(pieces: &[String], width: usize) -> String {
-    let line = pieces.join(", ");
-    if line.chars().count() <= width {
-        return line;
-    }
-    let tight = pieces.join(" ");
-    if tight.chars().count() <= width {
-        return tight;
-    }
-    let mut lines: Vec<String> = Vec::new();
-    for (i, piece) in pieces.iter().enumerate() {
-        let piece = if i + 1 < pieces.len() { format!("{piece},") } else { piece.clone() };
-        match lines.last_mut() {
-            Some(line) if line.chars().count() + 1 + piece.chars().count() <= width => *line += &format!(" {piece}"),
-            _ => lines.extend(table::wrap(&piece, width)),
+fn len(text: &str) -> usize {
+    text.chars().count()
+}
+
+/// With `between` before it if something is there already; nothing for nothing.
+fn add(all: &mut String, between: &str, text: &str) {
+    if !text.is_empty() {
+        if !all.is_empty() {
+            all.push_str(between);
         }
+        all.push_str(text);
     }
-    lines.join("\n")
+}
+
+/// A new line that begins with so many spaces.
+fn next(text: &mut String, indent: usize) {
+    text.push('\n');
+    for _ in 0..indent {
+        text.push(' ');
+    }
+}
+
+/// One line if that is possible, without commas if need be, else several that are parted at a comma, or between two words of what is too long.
+pub fn fit(text: &str, width: usize) -> String {
+    let mut all = String::new();
+    flow(&mut all, text, width, 0);
+    all
+}
+
+/// The same behind the spaces with which the last line of `all` begins, as all others do.
+fn flow(all: &mut String, text: &str, width: usize, indent: usize) {
+    let commas = text.bytes().filter(|b| *b == b',').count();
+    if indent + len(text) <= width {
+        return all.push_str(text);
+    }
+    if indent + len(text) - commas <= width {
+        return text.split(',').for_each(|part| all.push_str(part));
+    }
+    for part in text.split_inclusive(',') {
+        put(all, part.trim_ascii(), width, indent);
+    }
+}
+
+/// The columns of the last line.
+fn column(all: &str) -> usize {
+    all.chars().rev().take_while(|c| *c != '\n').count()
+}
+
+/// Something that belongs together, on the same line if there is room, else on the next one.
+fn put(all: &mut String, part: &str, width: usize, indent: usize) {
+    let at = column(all);
+    if at > indent {
+        if at + 1 + len(part) <= width {
+            all.push(' ');
+            return all.push_str(part);
+        }
+        next(all, indent);
+    }
+    if indent + len(part) <= width { all.push_str(part) } else { words(all, part, width, indent) }
+}
+
+/// Parted between any two words; one that is longer than a line is cut.
+fn words(all: &mut String, text: &str, width: usize, indent: usize) {
+    for word in text.split_ascii_whitespace() {
+        let mut at = column(all);
+        if at > indent {
+            if at + 1 + len(word) <= width {
+                all.push(' ');
+            } else {
+                next(all, indent);
+            }
+            at = column(all);
+        }
+        all.push_str(&table::cut(word, width.saturating_sub(at)));
+    }
 }
 
 /// As it stands on the package: 1000 to the next unit.
@@ -47,11 +103,11 @@ pub fn size(bytes: u64) -> String {
     if tenths < 100 && !tenths.is_multiple_of(10) { format!("{}.{} {name}", tenths / 10, tenths % 10) } else { format!("{} {name}", bytes.saturating_add(unit / 2) / unit) }
 }
 
-/// `fault`: what is wrong with its cores.
-pub fn processor(mhz: u32, celsius: u32, fault: Option<&str>) -> Vec<String> {
-    let mut pieces = vec!["4x Cortex-A72".to_string(), format!("{mhz} MHz"), format!("{celsius} \u{b0}C")];
-    pieces.extend(fault.map(String::from));
-    pieces
+/// `fault`: what is wrong with its cores, or empty.
+pub fn processor(mhz: u32, celsius: u32, fault: &str) -> String {
+    let mut text = format!("4x Cortex-A72, {mhz} MHz, {celsius} \u{b0}C");
+    add(&mut text, ", ", fault);
+    text
 }
 
 /// Megabytes that are free, tested and not left out, and words that were wrong.
@@ -68,27 +124,29 @@ impl Memory {
         self.errors == 0
     }
 
-    pub fn pieces(&self) -> Vec<String> {
+    pub fn text(&self) -> String {
         let Self { size, free, tested, errors } = *self;
-        vec![format!("{size} MB"), format!("{free} MB free"), match errors {
-            0 if tested == 0 => "not tested".to_string(),
+        let mut text = format!("{size} MB, {free} MB free, ");
+        text += &match errors {
+            0 if tested == 0 => "not tested".into(),
             0 if tested < free => format!("{tested} MB tested OK"),
-            0 => "test OK".to_string(),
+            0 => "test OK".into(),
             _ => format!("{errors} errors in {tested} MB"),
-        }]
+        };
+        text
     }
 }
 
 /// What the keyboard, mouse or remote is for people.
-pub fn functions(keyboard: bool, mouse: bool, us: bool) -> String {
-    let mut all = Vec::new();
-    if keyboard {
-        all.push(if us { "keyboard (US)" } else { "keyboard (German)" });
+pub fn functions(keyboard: bool, mouse: bool, us: bool) -> &'static str {
+    match (keyboard, mouse, us) {
+        (true, false, false) => "keyboard (German)",
+        (true, false, true) => "keyboard (US)",
+        (true, true, false) => "keyboard (German), mouse",
+        (true, true, true) => "keyboard (US), mouse",
+        (false, true, _) => "mouse",
+        (false, false, _) => "remote",
     }
-    if mouse {
-        all.push("mouse");
-    }
-    if all.is_empty() { "remote".into() } else { all.join(", ") }
 }
 
 #[cfg(test)]
@@ -108,8 +166,8 @@ mod tests {
 
     #[test]
     fn processors() {
-        assert_eq!(fit(&processor(1500, 47, None), 31), "4x Cortex-A72, 1500 MHz, 47 \u{b0}C");
-        let bad = processor(1500, 47, Some("core 1 doesn't answer"));
+        assert_eq!(fit(&processor(1500, 47, ""), 31), "4x Cortex-A72, 1500 MHz, 47 \u{b0}C");
+        let bad = processor(1500, 47, "core 1 doesn't answer");
         assert_eq!(fit(&bad, 71), "4x Cortex-A72, 1500 MHz, 47 \u{b0}C, core 1 doesn't answer");
         assert!(fit(&bad, 29).lines().all(|l| l.chars().count() <= 29));
     }
@@ -117,9 +175,9 @@ mod tests {
     #[test]
     fn memory() {
         let m = Memory { size: 4096, free: 3456, tested: 3456, errors: 0 };
-        let text = |m: Memory| m.pieces().join(", ");
+        let text = |m: Memory| m.text();
         assert_eq!(text(m), "4096 MB, 3456 MB free, test OK");
-        assert_eq!(fit(&m.pieces(), 31), text(m));
+        assert_eq!(fit(&m.text(), 31), text(m));
         assert_eq!(text(Memory { tested: 1200, ..m }), "4096 MB, 3456 MB free, 1200 MB tested OK");
         assert_eq!(text(Memory { tested: 0, ..m }), "4096 MB, 3456 MB free, not tested");
         let bad = Memory { errors: 12, ..m };
@@ -137,11 +195,11 @@ mod tests {
 
     #[test]
     fn gives_up_commas_first() {
-        let pieces = ["SD PAL", "SCART", "720x576i", "50.00 Hz"].map(String::from);
-        assert_eq!(fit(&pieces, 71), "SD PAL, SCART, 720x576i, 50.00 Hz");
-        assert_eq!(fit(&pieces, 31), "SD PAL SCART 720x576i 50.00 Hz");
-        assert_eq!(fit(&pieces, 25), "SD PAL, SCART, 720x576i,\n50.00 Hz");
-        assert_eq!(fit(&["192.168.100.100 (DHCP)", "1000 Mbit/s"].map(String::from), 31), "192.168.100.100 (DHCP),\n1000 Mbit/s");
-        assert_eq!(fit(&["one that is too long".into(), "two".into()], 12), "one that is\ntoo long,\ntwo");
+        let pieces = "SD PAL, SCART, 720x576i, 50.00 Hz";
+        assert_eq!(fit(pieces, 71), "SD PAL, SCART, 720x576i, 50.00 Hz");
+        assert_eq!(fit(pieces, 31), "SD PAL SCART 720x576i 50.00 Hz");
+        assert_eq!(fit(pieces, 25), "SD PAL, SCART, 720x576i,\n50.00 Hz");
+        assert_eq!(fit("198.51.100.100 (static), 1000 Mbit/s", 31), "198.51.100.100 (static),\n1000 Mbit/s");
+        assert_eq!(fit("one that is too long, two", 12), "one that is\ntoo long,\ntwo");
     }
 }

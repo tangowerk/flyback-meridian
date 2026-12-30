@@ -80,8 +80,6 @@ pub struct Plugged {
     pub name: String,
     pub storage: bool,
     pub speed: &'static str,
-    /// Behind one more hub than the Pi has itself.
-    pub hub: bool,
     /// Vendor and product.
     pub id: (u16, u16),
     pub hands: Hands,

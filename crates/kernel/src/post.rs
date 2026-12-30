@@ -3,16 +3,16 @@
 //! lines need to be read, and any key ends that, too.
 
 use crate::{card::{Shelf, User}, cores, date, display::Display, heap::{self, PICTURES}, mailbox, osd::Keys, println, record, sd, seat, status::Status, sticks::Sticks};
-use alloc::{collections::VecDeque, format, string::{String, ToString}, vec, vec::Vec};
+use alloc::{format, string::{String, ToString}, vec::Vec};
 use core::ops::Range;
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use core::task::Poll;
 use luneo_beam_games::State;
 use luneo_beam_home::{Paired, Zone};
-use luneo_beam_post::{self as words, Link, Memory, Row, fit, section};
+use luneo_beam_post::{self as words, Link, Marks, Memory, Row, fit, section};
 use luneo_beam_proto::Mode;
 use luneo_beam_shell::Shell;
-use luneo_beam_storage::home::Home;
+use luneo_beam_storage::{Plugged, home::Home};
 use smoltcp::wire::Ipv4Address;
 
 /// Between two lines, for the look.
@@ -132,13 +132,14 @@ pub struct About<'a> {
     pub rows: usize,
 }
 
-/// Name and parts of a line, and whether all is well.
-type Line = (&'static str, Vec<String>, bool);
+/// Name and text of a line, and whether all is well.
+type Line = (&'static str, String, bool);
 
 /// A device under its number, which it keeps as long as it is there.
 type Device = (u32, Row);
 /// The device that Beam was started from, storage without a medium by its slot, players, and other devices for hands.
 const START: u32 = 0;
+type Room = Result<u64, String>;
 const EMPTY: u32 = 1 << 31;
 const PLAYER: u32 = 1 << 30;
 const HAND: u32 = 1 << 29;
@@ -151,14 +152,14 @@ pub struct Post {
     since: u64,
     begun: bool,
     ended: bool,
-    /// Still to be shown: name, text, and whether all is well.
-    lines: VecDeque<(&'static str, String, bool)>,
+    /// Still to be shown, the last one first.
+    lines: Vec<Line>,
     /// Lines on the screen.
     used: usize,
     /// Devices that were told about.
     told: Vec<u32>,
     /// How much is free there, or why nobody knows.
-    rooms: Vec<(u32, Result<u64, String>)>,
+    rooms: Vec<(u32, Room)>,
     /// Since when something at USB isn't ready.
     unready: Option<u64>,
 }
@@ -210,17 +211,16 @@ impl Post {
         }
         let width = about.columns.saturating_sub(Shell::REPORTED);
         if !core::mem::replace(&mut self.begun, true) {
-            let mut pieces = vec![format!("{} \"{}\"", env!("CARGO_PKG_VERSION"), luneo_beam_intro::release())];
-            pieces.extend(status.build());
-            self.show(shell, "Beam", &fit(&pieces, width), true);
+            let build = status.build().map_or(String::new(), |b| format!(", {b}"));
+            self.show(shell, "Beam", &fit(&format!("{} \"{}\"{build}", env!("CARGO_PKG_VERSION"), luneo_beam_intro::release()), width), true);
             self.since = now;
         }
         loop {
-            let pause = if self.lines.front().is_some_and(|l| l.0.is_empty()) { DEVICE_US } else { LINE_US };
+            let pause = if self.lines.last().is_some_and(|l| l.0.is_empty()) { DEVICE_US } else { LINE_US };
             if !hurry && now < self.since + pause {
                 return;
             }
-            if let Some((name, text, good)) = self.lines.pop_front() {
+            if let Some((name, text, good)) = self.lines.pop() {
                 self.show(shell, name, &text, good);
                 self.since = now;
                 continue;
@@ -258,9 +258,9 @@ impl Post {
                     return;
                 }
                 n => {
-                    let Some((name, pieces, good)) = line(n, last, facts, display) else { return };
-                    println!("post: {name}: {}{}", pieces.join(", "), if good { "" } else { " (!)" });
-                    self.lines.push_back((name, fit(&pieces, if good { width } else { width.saturating_sub(2) }), good));
+                    let Some((name, text, good)) = line(n, last, facts, display) else { return };
+                    println!("post: {name}: {text}{}", if good { "" } else { " (!)" });
+                    self.lines.push((name, fit(&text, if good { width } else { width.saturating_sub(2) }), good));
                 }
             }
             self.next += 1;
@@ -274,27 +274,33 @@ impl Post {
 
     /// Those that nobody was told about yet, on `most` lines.
     fn list(&mut self, name: &'static str, devices: Vec<Device>, width: usize, most: usize) {
-        let told = &mut self.told;
-        let new: Vec<Row> = devices.into_iter().filter_map(|(number, row)| {
-            if told.contains(&number) {
-                return None;
+        let mut new = Vec::new();
+        for (number, row) in devices {
+            if !self.told.contains(&number) {
+                self.told.push(number);
+                println!("post: {name}: {}{}", row.log(), if row.good { "" } else { " (!)" });
+                new.push(row);
             }
-            told.push(number);
-            println!("post: {name}: {}{}", row.log(), if row.good { "" } else { " (!)" });
-            Some(row)
-        }).collect();
-        for (i, text) in section(&new, width, most).into_iter().enumerate() {
-            self.lines.push_back((if i == 0 { name } else { "" }, text, new[i].good));
+        }
+        let mut name = name;
+        for (text, good) in section(&mut new, width, most) {
+            self.lines.insert(0, (core::mem::take(&mut name), text, good));
         }
     }
 
-    /// How much is free on a device, once that is known.
-    fn free(&mut self, number: u32, mut ask: impl FnMut() -> luneo_beam_home::Answer<luneo_beam_home::Room>) -> Option<Result<u64, String>> {
+    /// How much is free on a device, once that is known. `path`: of a stick.
+    fn free(&mut self, number: u32, shelf: &mut Shelf, path: Option<&str>) -> Option<&Room> {
         // It is asked only once: two that take their time would never have an answer in the same turn.
-        if !self.rooms.iter().any(|r| r.0 == number) && let Poll::Ready(room) = ask() {
-            self.rooms.push((number, room.map(|r| r.free).map_err(|why| why.to_string())));
+        if !self.rooms.iter().any(|r| r.0 == number) {
+            let answer = match path {
+                Some(path) => shelf.at(User::Shell, path, |t, _| t.room()),
+                None => shelf.free(User::Shell),
+            };
+            if let Poll::Ready(room) = answer {
+                self.rooms.push((number, room.map(|r| r.free).map_err(|why| why.to_string())));
+            }
         }
-        self.rooms.iter().find(|r| r.0 == number).map(|r| r.1.clone())
+        self.rooms.iter().find(|r| r.0 == number).map(|r| &r.1)
     }
 
     /// All devices with something to keep files on, and whether everything about them is known.
@@ -306,100 +312,123 @@ impl Post {
             Home::Card | Home::Missed(..) => Some(START),
             _ => None,
         };
-        let link = |slot: u8| plugged.iter().find(|p| p.slot == slot).map_or(Link::Usb(false), |p| match p.speed {
-            "5 Gbit/s" => Link::Usb3,
-            "480 Mbit/s" => Link::Usb2(p.hub),
-            _ => Link::Usb(p.hub),
-        });
         // The SD card, or the disk in its place.
-        let free = self.free(START, || shelf.free(User::Shell));
-        let mut known = free.is_some();
         let (at, name, size) = match media.iter().find(|m| m.kept) {
-            Some(disk) => (link(disk.slot), disk.name.clone(), disk.bytes),
-            None if seat::is_usb() => (Link::Usb(false), String::new(), 0),
+            Some(disk) => (wire(&plugged, disk.slot), disk.name.clone(), disk.bytes),
+            None if seat::is_usb() => (Link::None, "USB disk".into(), 0),
             None if sd::cid() == [0; 4] => (Link::Sd, String::new(), 0),
             None => (Link::Sd, words::card_name(sd::cid()), sd::Card::size() * 512),
         };
-        let marks = ["boot"].into_iter().chain((home == Some(START)).then_some("home")).collect();
-        let mut rows = vec![(START, match free {
-            Some(Err(why)) => refused(at, name, size, "", &why),
-            free => disk(at, name, size, shelf.kind().into(), free, marks),
-        })];
-        for m in media.iter().filter(|m| !m.kept) {
-            let volume = m.volumes.iter().find(|v| !v.name.is_empty()).or(m.volumes.first());
-            let row = match volume {
-                Some(v) if !v.name.is_empty() => {
-                    let free = self.free(m.number, || shelf.at(User::Shell, &format!("/usb/{}", v.name), |t, _| t.room()));
+        let free = self.free(START, shelf, None);
+        let mut known = free.is_some();
+        let mut rows = Vec::new();
+        rows.push((START, match free {
+            Some(Err(why)) => Row::refused(at, name, size, "", why),
+            free => Row::disk(at, name, size, shelf.kind(), bytes(free), Marks { boot: true, home: home == Some(START), locked: false }),
+        }));
+        for m in media {
+            if m.kept {
+                continue;
+            }
+            let link = wire(&plugged, m.slot);
+            rows.push((m.number, match m.volumes.iter().find(|v| !v.name.is_empty()).or(m.volumes.first()) {
+                None => Row::refused(link, m.name, m.bytes, "", "can't be read"),
+                Some(v) if v.name.is_empty() => Row::refused(link, m.name, m.bytes, &v.kind, v.why.trim_start_matches(&*v.kind).trim_start_matches(": ")),
+                Some(v) => {
+                    let free = self.free(m.number, shelf, Some(&format!("/usb/{}", v.name)));
                     known &= free.is_some();
-                    let is_home = home.is_some_and(|h| sticks.mounts_of(m.number).contains(&h));
-                    let marks = is_home.then_some("home").into_iter().chain((!v.why.is_empty()).then_some("read only")).collect();
-                    let kind = if m.volumes.len() > 1 { format!("{} +{}", v.kind, m.volumes.len() - 1) } else { v.kind.clone() };
-                    disk(link(m.slot), m.name.clone(), m.bytes, kind, free, marks)
+                    let marks = Marks { boot: false, home: home.is_some_and(|h| sticks.mounts_of(m.number).contains(&h)), locked: !v.why.is_empty() };
+                    let more = if m.volumes.len() > 1 { format!("{} +{}", v.kind, m.volumes.len() - 1) } else { String::new() };
+                    Row::disk(link, m.name, m.bytes, if more.is_empty() { &v.kind } else { &more }, bytes(free), marks)
                 }
-                volume => {
-                    let (kind, why) = volume.map_or(("", "can't be read"), |v| (&v.kind, &v.why));
-                    refused(link(m.slot), m.name.clone(), m.bytes, kind, why.trim_start_matches(kind).trim_start_matches(": "))
-                }
-            };
-            rows.push((m.number, row));
+            }));
         }
-        // No reason to worry: a card reader is like that all the time.
-        rows.extend(empty(sticks).into_iter().map(|(slot, name)| (EMPTY | slot as u32, Row { words: "no medium yet".into(), short: "empty".into(), good: true, ..refused(link(slot), name, 0, "", "") })));
+        for (slot, name) in empty(sticks) {
+            // No reason to worry: a card reader is like that all the time.
+            let mut row = Row::refused(wire(&plugged, slot), name, 0, "", "no medium yet");
+            row.good = true;
+            rows.push((EMPTY | slot as u32, row));
+        }
         (rows, known)
     }
+}
+
+fn bytes(free: Option<&Room>) -> Option<u64> {
+    free?.as_ref().ok().copied()
+}
+
+/// How the device of a slot is connected.
+fn wire(plugged: &[Plugged], slot: u8) -> Link {
+    if plugged.iter().any(|p| p.slot == slot && p.speed == "5 Gbit/s") { Link::Usb3 } else { Link::Usb2 }
 }
 
 /// Storage at USB that has nothing to read so far, by its slot, with its name.
 fn empty(sticks: &Sticks) -> Vec<(u8, String)> {
     let media = sticks.all_media();
-    sticks.plugged().into_iter().filter(|p| p.storage && !media.iter().any(|m| m.slot == p.slot)).map(|p| (p.slot, p.name)).collect()
+    let mut all = Vec::new();
+    for p in sticks.plugged() {
+        if p.storage && !media.iter().any(|m| m.slot == p.slot) {
+            all.push((p.slot, p.name));
+        }
+    }
+    all
 }
 
-fn disk(link: Link, name: String, bytes: u64, kind: String, free: Option<Result<u64, String>>, marks: Vec<&'static str>) -> Row {
-    let size = if bytes > 0 { words::size(bytes) } else { String::new() };
-    let free = free.and_then(Result::ok).map_or(String::new(), |free| format!("{} free", words::size(free)));
-    Row { link, name, short: size.clone(), cells: vec![size, kind, free], words: String::new(), marks, good: true }
-}
-
-fn refused(link: Link, name: String, bytes: u64, kind: &str, why: &str) -> Row {
-    Row { words: why.into(), short: format!("{kind} {why}").trim().into(), good: false, ..disk(link, name, bytes, kind.into(), None, Vec::new()) }
+/// The same for what is held in hands.
+fn held(link: luneo_beam_usb::Link, name: &str, id: (u16, u16), words: String, short: &str) -> Row {
+    let link = match link {
+        luneo_beam_usb::Link::Bluetooth => Link::Bluetooth,
+        _ if luneo_beam_usb::link(name) == luneo_beam_usb::Link::Receiver => Link::Receiver,
+        _ => Link::Usb2,
+    };
+    Row::hand(link, if name.is_empty() { format!("{:04x}:{:04x}", id.0, id.1) } else { name.into() }, words, short)
 }
 
 /// Keyboards, mice and controllers.
 #[inline(never)]
 fn hands(about: &About, keys: &Keys, sticks: &Sticks) -> Vec<Device> {
+    let usb = luneo_beam_usb::Link::Usb;
     let plugged = sticks.plugged();
     let seats = keys.seats.borrow();
-    let row = |link, name: &str, words: String, short: &str| Row { link, name: name.into(), cells: Vec::new(), words, marks: Vec::new(), short: short.into(), good: true };
-    let link = |name: &str, hub| if luneo_beam_usb::link(name) == luneo_beam_usb::Link::Receiver { Link::Receiver } else { Link::Usb(hub) };
-    let title = |name: &str, id: (u16, u16)| if name.is_empty() { format!("{:04x}:{:04x}", id.0, id.1) } else { name.into() };
     let mut rows = Vec::new();
-    for p in plugged.iter().filter(|p| p.hands.keys) {
-        let words = words::functions(p.hands.keyboard, p.hands.mouse, about.us);
-        let short = if p.hands.keyboard { "keyboard" } else { &words };
-        rows.push((HAND | p.slot as u32, row(link(&p.name, p.hub), &title(&p.name, p.id), words.clone(), short)));
-    }
-    if !plugged.iter().any(|p| p.hands.keyboard || p.hands.keys && !p.hands.mouse) {
-        rows.push((HAND, Row { good: false, ..row(Link::None, "", "no keyboard".into(), "no keyboard") }));
-    }
-    for (player, seat) in seats.all().iter().enumerate().filter_map(|(i, s)| Some((i as u32 + 1, s.as_ref()?))) {
-        let device = plugged.iter().find(|p| p.id == seat.id && !p.hands.pad.is_empty() && seat.link != luneo_beam_usb::Link::Bluetooth);
-        let link = match seat.link {
-            luneo_beam_usb::Link::Bluetooth => Link::Bluetooth,
-            _ => link(&seat.name, device.is_some_and(|d| d.hub)),
-        };
-        let kind = device.map_or(String::new(), |d| format!(", {}", d.hands.pad));
-        rows.push((PLAYER | player, row(link, &title(&seat.name, seat.id), format!("gamepad, player {player}{kind}"), &format!("player {player}"))));
-    }
-    // More of them than can play.
-    for (i, p) in plugged.iter().enumerate().filter(|(_, p)| !p.hands.pad.is_empty()) {
-        let before = plugged[..i].iter().filter(|q| q.id == p.id && !q.hands.pad.is_empty()).count();
-        if seats.all().iter().flatten().filter(|s| s.id == p.id).count() <= before {
-            rows.push((PLAYER | (p.slot as u32) << 8, row(link(&p.name, p.hub), &title(&p.name, p.id), format!("gamepad, no player left, {}", p.hands.pad), "gamepad")));
+    let mut can_type = false;
+    for p in &plugged {
+        if p.hands.keys {
+            can_type |= p.hands.keyboard || !p.hands.mouse;
+            let words = words::functions(p.hands.keyboard, p.hands.mouse, about.us);
+            rows.push((HAND | p.slot as u32, held(usb, &p.name, p.id, words.into(), if p.hands.keyboard { "keyboard" } else { words })));
         }
     }
-    for (i, pad) in about.paired.iter().enumerate().filter(|(_, p)| !p.here) {
-        rows.push((PAIRED | i as u32, row(Link::Bluetooth, &pad.name, "paired, not connected".into(), "paired")));
+    if !can_type {
+        rows.push((HAND, Row::refused(Link::None, String::new(), 0, "", "no keyboard")));
+    }
+    // Those that play, and how many of the same kind.
+    let mut playing: Vec<(u16, u16)> = Vec::new();
+    for (i, seat) in seats.all().iter().enumerate() {
+        let Some(seat) = seat else { continue };
+        let mut words = format!("gamepad, player {}", i + 1);
+        if seat.link != luneo_beam_usb::Link::Bluetooth {
+            playing.push(seat.id);
+            if let Some(p) = plugged.iter().find(|p| p.id == seat.id && !p.hands.pad.is_empty()) {
+                words = words + ", " + p.hands.pad;
+            }
+        }
+        rows.push((PLAYER | i as u32, held(seat.link, &seat.name, seat.id, words, &format!("player {}", i + 1))));
+    }
+    for p in &plugged {
+        if p.hands.pad.is_empty() {
+            continue;
+        }
+        match playing.iter().position(|id| *id == p.id) {
+            Some(i) => _ = playing.swap_remove(i),
+            // More of them than can play.
+            None => rows.push((PLAYER | (p.slot as u32) << 8, held(usb, &p.name, p.id, format!("gamepad, no player left, {}", p.hands.pad), "gamepad"))),
+        }
+    }
+    for (i, pad) in about.paired.iter().enumerate() {
+        if !pad.here {
+            rows.push((PAIRED | i as u32, held(luneo_beam_usb::Link::Bluetooth, &pad.name, (0, 0), "paired, not connected".into(), "paired")));
+        }
     }
     rows
 }
@@ -407,15 +436,14 @@ fn hands(about: &About, keys: &Keys, sticks: &Sticks) -> Vec<Device> {
 /// `None`: not known yet. `last`: then say so.
 fn line(n: usize, last: bool, facts: Facts, display: &Display) -> Option<Line> {
     let get = |tag, id| mailbox::property(tag, [id, 0]).map_or(0, |[_, value]| value);
-    let one = |text: &str| vec![text.to_string()];
     Some(match n {
         0 => {
             let fault = match cores::works() {
-                true if cores::helpers() == 2 => None,
-                true => Some("cores 2 and 3 don't answer"),
-                false => Some("core 1 doesn't answer"),
+                true if cores::helpers() == 2 => "",
+                true => "cores 2 and 3 don't answer",
+                false => "core 1 doesn't answer",
             };
-            ("CPU", words::processor(get(mailbox::CLOCK_RATE, 3) / 1_000_000, get(mailbox::TEMPERATURE, 0) / 1000, fault), fault.is_none())
+            ("CPU", words::processor(get(mailbox::CLOCK_RATE, 3) / 1_000_000, get(mailbox::TEMPERATURE, 0) / 1000, fault), fault.is_empty())
         }
         1 => {
             let (done, errors, all) = (DONE.load(Relaxed), WRONG.load(Relaxed), free_len());
@@ -424,26 +452,26 @@ fn line(n: usize, last: bool, facts: Facts, display: &Display) -> Option<Line> {
                 return None;
             }
             let memory = Memory { size: size() >> 20, free: all >> 20, tested: (done - SKIPPED.load(Relaxed)) >> 20, errors };
-            ("Memory", memory.pieces(), memory.is_good())
+            ("Memory", memory.text(), memory.is_good())
         }
         2 => {
             let (mode, mhz) = (display.mode(), 1_000_000_000_000 / display.period_ns());
             let lines = if mode.timing().interlaced { "i" } else { "p" };
             let port = if mode.is_scart() { "SCART" } else { "HDMI" };
-            ("Display", vec![standard(mode, mhz).into(), port.into(), format!("{}x{}{lines}", mode.width(), mode.height()), format!("{}.{:02} Hz", mhz / 1000, mhz % 1000 / 10)], true)
+            ("Display", format!("{}, {port}, {}x{}{lines}, {}.{:02} Hz", standard(mode, mhz), mode.width(), mode.height(), mhz / 1000, mhz % 1000 / 10), true)
         }
         // Not the address, where a video shows it to everybody.
-        5 if facts.address.is_some() && record::taken().is_some() => ("Network", vec![format!("{} Mbit/s", facts.mbit.unwrap_or(0)), "DHCP".into()], true),
+        5 if facts.address.is_some() && record::taken().is_some() => ("Network", format!("{} Mbit/s, DHCP", facts.mbit.unwrap_or(0)), true),
         5 => match (facts.mbit, facts.address) {
             (None | Some(_), None) if !last => return None,
-            (None, _) => ("Network", one("no cable"), false),
-            (Some(mbit), None) => ("Network", vec![format!("{mbit} Mbit/s"), "DHCP gave no address yet".into()], true),
-            (Some(mbit), Some(address)) => ("Network", vec![format!("{address} (DHCP)"), format!("{mbit} Mbit/s")], true),
+            (None, _) => ("Network", "no cable".into(), false),
+            (Some(mbit), None) => ("Network", format!("{mbit} Mbit/s, DHCP gave no address yet"), true),
+            (Some(mbit), Some(address)) => ("Network", format!("{address} (DHCP), {mbit} Mbit/s"), true),
         },
         _ => match date::now() {
             0 if !last => return None,
-            0 => ("Clock", vec!["not set".into(), "the router doesn't tell".into()], true),
-            now => ("Clock", one(&format!("{} {}", crate::status::when(facts.zone.local(now)), facts.zone.name(now))), true),
+            0 => ("Clock", "not set, the router doesn't tell".into(), true),
+            now => ("Clock", format!("{} {}", crate::status::when(facts.zone.local(now)), facts.zone.name(now)), true),
         },
     })
 }

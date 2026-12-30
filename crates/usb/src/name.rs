@@ -24,8 +24,12 @@ pub fn full_name(maker: &str, product: &str) -> String {
 
 /// How a device at a socket is connected in the end. Few say that they are only the receiver of one, and nothing else tells.
 pub fn link(name: &str) -> Link {
-    let name = name.to_ascii_lowercase();
-    if ["receiver", "dongle", "2.4g"].iter().any(|w| name.contains(w)) { Link::Receiver } else { Link::Usb }
+    for word in ["receiver", "dongle", "2.4g"] {
+        if name.as_bytes().windows(word.len()).any(|part| part.eq_ignore_ascii_case(word.as_bytes())) {
+            return Link::Receiver;
+        }
+    }
+    Link::Usb
 }
 
 #[cfg(test)]

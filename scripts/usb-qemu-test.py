@@ -209,7 +209,7 @@ def hub(kernel, folder):
         before = rig.at
     assert read()[1].startswith(OLD_SUM)
     plugged = rig.ask("plugged")[1]
-    assert len(re.findall("hub: true", plugged)) == 2 and "keyboard: true" in plugged, plugged
+    assert "keyboard: true" in plugged and "storage: true" in plugged, plugged
     said = everything(rig, image, "SLOW", "12 Mbit/s")
     rig.end()
     return said
@@ -237,7 +237,7 @@ def mouse(kernel, folder):
     assert not [line for line in rig.log if "unknown report" in line], rig.log
     # What the self test after the start tells.
     plugged = rig.ask("plugged")[1]
-    assert re.findall(r"keyboard: (\w+), mouse: (\w+)", plugged) == [("true", "false"), ("false", "true")] and "hub: true" not in plugged, plugged
+    assert re.findall(r"keyboard: (\w+), mouse: (\w+)", plugged) == [("true", "false"), ("false", "true")], plugged
     rig.end()
 
 

@@ -1,6 +1,8 @@
 //! Several devices under one name: in columns if there is room, else each with its name on a line and all else on the next one.
+//!
+//! Loops over strings instead of chains of iterators, of which each is code of its own: the kernel's size is what this costs.
 
-use crate::WIDE;
+use crate::{WIDE, add, flow, len, size, words};
 use alloc::{format, string::String, vec::Vec};
 
 /// Of the first column, with the space behind it.
@@ -18,10 +20,8 @@ const LEAST_NAME: usize = 8;
 pub enum Link {
     Sd,
     Usb3,
-    /// With the speed of USB 2. True: behind a hub.
-    Usb2(bool),
-    /// Slower: keyboards and the like, which nobody buys for their speed.
-    Usb(bool),
+    /// The older lines of a socket, also for what is slower than they are.
+    Usb2,
     /// By radio to a receiver at a socket.
     Receiver,
     Bluetooth,
@@ -33,10 +33,7 @@ impl Link {
         match self {
             Self::Sd => "SD",
             Self::Usb3 => "USB 3",
-            Self::Usb2(false) => "USB 2",
-            Self::Usb2(true) => "USB 2 hub",
-            Self::Usb(false) => "USB",
-            Self::Usb(true) => "USB hub",
+            Self::Usb2 => "USB 2",
             Self::Receiver => "2.4 GHz",
             Self::Bluetooth => "Bluetooth",
             Self::None => "",
@@ -46,8 +43,6 @@ impl Link {
     /// For 40 columns.
     fn short(self) -> &'static str {
         match self {
-            Self::Usb2(_) => "USB 2",
-            Self::Usb(_) => "USB",
             Self::Receiver => "2.4G",
             Self::Bluetooth => "BT",
             other => other.text(),
@@ -55,29 +50,71 @@ impl Link {
     }
 }
 
+/// What Beam uses a device for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Marks {
+    pub boot: bool,
+    pub home: bool,
+    pub locked: bool,
+}
+
+impl Marks {
+    fn text(self, between: &str) -> String {
+        let mut text = String::new();
+        for (is, mark) in [(self.boot, "boot"), (self.home, "home"), (self.locked, "read only")] {
+            add(&mut text, between, if is { mark } else { "" });
+        }
+        text
+    }
+}
+
 /// One device.
 #[derive(Clone, Debug)]
 pub struct Row {
-    pub link: Link,
+    link: Link,
     /// Maker and product.
-    pub name: String,
+    name: String,
     /// One below the other with those of the other devices.
-    pub cells: Vec<String>,
+    cells: [String; 3],
     /// What it does, or why it doesn't.
-    pub words: String,
-    /// What Beam uses it for.
-    pub marks: Vec<&'static str>,
+    words: String,
+    marks: Marks,
     /// All there is room for beside its name if there are many. Of one that can't be used it takes the place of the name.
-    pub short: String,
+    short: String,
     pub good: bool,
 }
 
 impl Row {
+    /// `kind`: of the file system.
+    pub fn disk(link: Link, name: String, bytes: u64, kind: &str, free: Option<u64>, marks: Marks) -> Self {
+        let whole = if bytes > 0 { size(bytes) } else { String::new() };
+        let free = if let Some(free) = free { size(free) + " free" } else { String::new() };
+        Self { link, name, short: whole.clone(), cells: [whole, kind.into(), free], words: String::new(), marks, good: true }
+    }
+
+    /// Storage that can't be used.
+    pub fn refused(link: Link, name: String, bytes: u64, kind: &str, why: &str) -> Self {
+        let mut row = Self::disk(link, name, bytes, kind, None, Marks::default());
+        row.short = kind.into();
+        add(&mut row.short, " ", why);
+        row.words = why.into();
+        row.good = false;
+        row
+    }
+
+    /// For hands. `short`: the word that is kept if there are many.
+    pub fn hand(link: Link, name: String, words: String, short: &str) -> Self {
+        Self { link, name, cells: Default::default(), words, marks: Marks::default(), short: short.into(), good: true }
+    }
+
     /// For the log: whatever is known, always in the same order.
     pub fn log(&self) -> String {
-        let cells = self.cells.iter().map(String::as_str).chain([self.words.as_str()]).chain(self.marks.iter().copied());
-        let all: Vec<&str> = [self.link.text(), &self.name].into_iter().chain(cells).filter(|t| !t.is_empty()).collect();
-        all.join(" | ")
+        let mut line = String::from(self.link.text());
+        let [size, kind, free] = &self.cells;
+        for part in [&self.name, size, kind, free, &self.words, &self.marks.text(" | ")] {
+            add(&mut line, " | ", part);
+        }
+        line
     }
 
     /// The shell puts a mark behind what is wrong.
@@ -85,169 +122,213 @@ impl Row {
         if self.good { width } else { width.saturating_sub(2) }
     }
 
-    fn marks(&self) -> String {
-        self.marks.join(" ")
+    /// Behind the columns.
+    fn end(&self) -> String {
+        let mut end = self.words.clone();
+        add(&mut end, ", ", &self.marks.text(" "));
+        end
     }
-}
-
-fn len(text: &str) -> usize {
-    text.chars().count()
 }
 
 /// Cut off with an ellipsis if it is longer.
-fn cut(text: &str, width: usize) -> String {
+pub fn cut(text: &str, width: usize) -> String {
     if len(text) <= width {
         return text.into();
     }
-    let kept: String = text.chars().take(width.saturating_sub(1)).collect();
-    format!("{}\u{2026}", kept.trim_end())
+    let mut kept = String::new();
+    for c in text.chars().take(width.saturating_sub(1)) {
+        kept.push(c);
+    }
+    kept.truncate(kept.trim_ascii_end().len());
+    kept.push('\u{2026}');
+    kept
 }
 
-/// Lines that are parted between two words; a word that is longer than a line is cut.
-pub fn wrap(text: &str, width: usize) -> Vec<String> {
-    let mut lines: Vec<String> = Vec::new();
-    for word in text.split_whitespace() {
-        match lines.last_mut() {
-            Some(line) if len(line) + 1 + len(word) <= width => {
-                line.push(' ');
-                line.push_str(word);
-            }
-            _ => lines.push(cut(word, width)),
+/// Text and spaces up to a width.
+fn pad(line: &mut String, text: &str, width: usize, right: bool) {
+    let spaces = width.saturating_sub(len(text));
+    if !right {
+        line.push_str(text);
+    }
+    for _ in 0..spaces {
+        line.push(' ');
+    }
+    if right {
+        line.push_str(text);
+    }
+}
+
+fn lines(text: &str) -> usize {
+    1 + text.bytes().filter(|b| *b == b'\n').count()
+}
+
+/// The texts of all devices and whether all is well with each, no more lines than `most` together as far as possible: then the last one says how many are missing.
+pub fn section(rows: &mut [Row], width: usize, most: usize) -> Vec<(String, bool)> {
+    for row in &mut *rows {
+        // Of what has no name the words are all there is.
+        if row.name.is_empty() {
+            row.name = core::mem::take(&mut row.words);
+            row.short.clear();
         }
     }
-    lines
-}
-
-/// The texts of all devices, each with one or more lines, no more than `most` together as far as possible: then the last one says how many are missing.
-pub fn section(rows: &[Row], width: usize, most: usize) -> Vec<String> {
-    // Of what has no name the words are all there is.
-    let rows = &rows.iter().cloned().map(|r| if r.name.is_empty() { Row { name: r.words, words: String::new(), ..r } } else { r }).collect::<Vec<_>>()[..];
-    let lines = |texts: &[String]| texts.iter().map(|t| t.lines().count()).sum::<usize>();
-    let mut texts = if width >= WIDE { columns(rows, width) } else { pairs(rows, width) };
-    if lines(&texts) > most {
-        texts = rows.iter().map(|row| single(row, width)).collect();
-    }
-    // The narrowest modes have no room for anything as it should be.
-    for (text, row) in texts.iter_mut().zip(rows).filter(|(t, r)| t.lines().any(|l| len(l) > r.width(width))) {
-        *text = text.lines().map(|l| cut(l, row.width(width))).collect::<Vec<_>>().join("\n");
+    let mut texts = Vec::new();
+    for single in [false, true] {
+        texts.clear();
+        if width >= WIDE {
+            columns(rows, width, single, &mut texts);
+        } else {
+            for row in &*rows {
+                texts.push((if single { short(row, width) } else { pair(row, width) }, row.good));
+            }
+        }
+        let mut all = 0;
+        for (text, _) in &texts {
+            all += lines(text);
+        }
+        if all <= most {
+            break;
+        }
     }
     let most = most.max(LEAST);
     if texts.len() > most {
         texts.truncate(most - 1);
-        texts.push(format!("and {} more", rows.len() + 1 - most));
+        texts.push((format!("and {} more", rows.len() + 1 - most), true));
     }
     texts
 }
 
-fn link(text: &str, width: usize) -> String {
-    if text.is_empty() { String::new() } else { format!("{text:<width$}") }
-}
-
-fn columns(rows: &[Row], width: usize) -> Vec<String> {
-    // Those that can't be used say why, which is longer than any column.
-    let good = || rows.iter().filter(|r| r.good);
-    let count = rows.iter().map(|r| r.cells.len()).max().unwrap_or(0);
-    let widths: Vec<usize> = (0..count).map(|i| rows.iter().filter_map(|r| r.cells.get(i)).map(|c| len(c)).max().unwrap_or(0)).collect();
-    let end = |row: &Row| {
-        let marks = row.marks();
-        if row.words.is_empty() || marks.is_empty() { format!("{}{marks}", row.words) } else { format!("{}, {marks}", row.words) }
-    };
-    let cells: usize = widths.iter().filter(|w| **w > 0).map(|w| w + GAP).sum();
-    let ends = good().map(|r| len(&end(r))).max().filter(|w| *w > 0).map_or(0, |w| w + GAP);
-    let room = width.saturating_sub(LINK + cells + ends).max(LEAST_NAME);
-    let name = rows.iter().map(|r| len(&r.name)).max().unwrap_or(0).min(room);
-    rows.iter().map(|row| {
-        let mut line = format!("{}{:<name$}", link(row.link.text(), LINK), cut(&row.name, name));
-        for (cell, width) in row.cells.iter().zip(&widths).filter(|(c, w)| **w > 0 && (row.good || !c.is_empty())) {
-            // Numbers end below each other, words begin there.
-            let is_number = cell.starts_with(|c: char| c.is_ascii_digit());
-            line += &if is_number { format!("  {cell:>width$}") } else { format!("  {cell:<width$}") };
+/// `single`: a line for each, whatever is lost by that.
+fn columns(rows: &[Row], width: usize, single: bool, texts: &mut Vec<(String, bool)>) {
+    let (mut name, mut widths, mut ends) = (0, [0; 3], 0);
+    for row in rows {
+        name = name.max(len(&row.name));
+        for (width, cell) in widths.iter_mut().zip(&row.cells) {
+            *width = len(cell).max(*width);
         }
-        let end = end(row);
-        let width = row.width(width);
+        // Those that can't be used say why, which is longer than any column.
+        if row.good {
+            ends = ends.max(len(&row.end()));
+        }
+    }
+    let mut used = LINK;
+    for part in [widths[0], widths[1], widths[2], ends] {
+        used += if part > 0 { part + GAP } else { 0 };
+    }
+    let name = name.min(width.saturating_sub(used).max(LEAST_NAME));
+    for row in rows {
+        let mut line = String::new();
+        if row.link != Link::None {
+            pad(&mut line, row.link.text(), LINK, false);
+        }
+        pad(&mut line, &cut(&row.name, name), name, false);
+        for (cell, width) in row.cells.iter().zip(widths) {
+            if width > 0 && (row.good || !cell.is_empty()) {
+                // Numbers end below each other, words begin there.
+                line.push_str("  ");
+                pad(&mut line, cell, width, cell.as_bytes().first().is_some_and(u8::is_ascii_digit));
+            }
+        }
+        let (end, width) = (row.end(), row.width(width));
         if end.is_empty() || len(&line) + GAP + len(&end) <= width {
-            return format!("{line}  {end}").trim_end().into();
+            line.push_str("  ");
+            line.push_str(&end);
+        } else if !single {
+            line.truncate(line.trim_ascii_end().len());
+            crate::next(&mut line, LINK);
+            words(&mut line, &end, width, LINK);
         }
-        let rest = wrap(&end, width - LINK);
-        rest.into_iter().fold(line.trim_end().into(), |all: String, l| format!("{all}\n{:LINK$}{l}", ""))
-    }).collect()
+        line.truncate(line.trim_ascii_end().len());
+        texts.push((line, row.good));
+    }
 }
 
 /// Name, and what is as important as that, on the first line.
 fn headed(row: &Row, width: usize, end: &str) -> String {
-    let room = row.width(width).saturating_sub(SHORT_LINK + if end.is_empty() { 0 } else { len(end) + 1 });
-    let name = cut(&row.name, room);
-    let link = link(row.link.short(), SHORT_LINK);
-    if end.is_empty() { format!("{link}{name}") } else { format!("{link}{name:<room$} {end}") }
-}
-
-fn pairs(rows: &[Row], width: usize) -> Vec<String> {
-    rows.iter().map(|row| {
-        let head = headed(row, width, &row.marks());
-        let mut pieces: Vec<String> = row.cells.iter().filter(|c| !c.is_empty()).cloned().collect();
-        pieces.extend(row.words.split(", ").filter(|w| !w.is_empty()).map(String::from));
-        if pieces.is_empty() {
-            return head;
-        }
-        crate::fit(&pieces, row.width(width).saturating_sub(SHORT_LINK)).lines().fold(head, |all, l| format!("{all}\n{:SHORT_LINK$}{l}", ""))
-    }).collect()
-}
-
-fn single(row: &Row, width: usize) -> String {
-    if width >= WIDE {
-        return columns(core::slice::from_ref(row), width).swap_remove(0).lines().next().unwrap_or_default().into();
+    let mut line = String::new();
+    if row.link != Link::None {
+        pad(&mut line, row.link.short(), SHORT_LINK, false);
     }
+    let room = row.width(width).saturating_sub(len(&line) + if end.is_empty() { 0 } else { len(end) + 1 });
+    let name = cut(&row.name, room);
+    if end.is_empty() {
+        line.push_str(&name);
+    } else {
+        pad(&mut line, &name, room, false);
+        add(&mut line, " ", end);
+    }
+    // The narrowest modes have no room for anything as it should be.
+    cut(&line, row.width(width))
+}
+
+fn pair(row: &Row, width: usize) -> String {
+    let mut line = headed(row, width, &row.marks.text(" "));
+    let mut rest = String::new();
+    for part in [&row.cells[0], &row.cells[1], &row.cells[2], &row.words] {
+        add(&mut rest, ", ", part);
+    }
+    if !rest.is_empty() {
+        crate::next(&mut line, SHORT_LINK);
+        flow(&mut line, &rest, row.width(width), SHORT_LINK);
+    }
+    line
+}
+
+fn short(row: &Row, width: usize) -> String {
     if !row.good && !row.words.is_empty() {
         // Why is more important than who.
-        return format!("{}{}", link(row.link.short(), SHORT_LINK), row.short);
+        return headed(&Row { name: row.short.clone(), ..row.clone() }, width, "");
     }
-    let marks = row.marks();
-    let end = if row.short.is_empty() || marks.is_empty() { format!("{}{marks}", row.short) } else { format!("{} {marks}", row.short) };
+    let mut end = row.short.clone();
+    add(&mut end, " ", &row.marks.text(" "));
     headed(row, width, &end)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloc::{string::ToString, vec};
+    use alloc::vec;
 
-    fn disk(link: Link, name: &str, cells: [&str; 3], marks: &[&'static str]) -> Row {
-        Row { link, name: name.into(), cells: cells.map(String::from).into(), words: String::new(), marks: marks.into(), short: cells[0].into(), good: true }
-    }
+    const GB: u64 = 1_000_000_000;
+    const BOOT: Marks = Marks { boot: true, home: false, locked: false };
+    const HOME: Marks = Marks { boot: false, home: true, locked: false };
 
     fn refused(name: &str, kind: &str, why: &str) -> Row {
-        Row { words: why.into(), good: false, short: format!("{kind} {why}"), ..disk(Link::Usb2(false), name, ["16 GB", kind, ""], &[]) }
+        Row::refused(Link::Usb2, name.into(), 16 * GB, kind, why)
     }
 
     fn hand(link: Link, name: &str, words: &str, short: &str) -> Row {
-        Row { link, name: name.into(), cells: vec![], words: words.into(), marks: vec![], short: short.into(), good: true }
+        Row::hand(link, name.into(), words.into(), short)
     }
 
     fn disks() -> Vec<Row> {
         vec![
-            disk(Link::Sd, "SanDisk SC64G", ["64 GB", "FAT32", "51 GB free"], &["boot"]),
-            disk(Link::Usb3, "Samsung PSSD T7", ["2 TB", "exFAT", "1.2 TB free"], &["home"]),
+            Row::disk(Link::Sd, "SanDisk SC64G".into(), 64 * GB, "FAT32", Some(51 * GB), BOOT),
+            Row::disk(Link::Usb3, "Samsung PSSD T7".into(), 2000 * GB, "exFAT", Some(1200 * GB), HOME),
             refused("Kingston DataTraveler 3.0", "NTFS", "can't be read yet"),
         ]
     }
 
     fn hands() -> Vec<Row> {
         vec![
-            hand(Link::Usb(false), "Apple Magic Keyboard", "keyboard (German)", "keyboard"),
+            hand(Link::Usb2, "Apple Magic Keyboard", "keyboard (German)", "keyboard"),
             hand(Link::Receiver, "Logitech USB Receiver", "keyboard (German), mouse", "keyboard"),
             hand(Link::Bluetooth, "Xbox Wireless Controller", "paired, not connected", "paired"),
         ]
     }
 
+    fn texts(mut rows: Vec<Row>, width: usize, most: usize) -> Vec<String> {
+        section(&mut rows, width, most).into_iter().map(|t| t.0).collect()
+    }
+
     #[test]
     fn in_columns() {
-        assert_eq!(section(&disks(), 71, 20), [
+        assert_eq!(texts(disks(), 71, 20), [
             "SD        SanDisk SC64G              64 GB  FAT32   51 GB free  boot",
             "USB 3     Samsung PSSD T7             2 TB  exFAT  1.2 TB free  home",
             "USB 2     Kingston DataTraveler 3.0  16 GB  NTFS   can't be read yet",
         ]);
-        assert_eq!(section(&hands(), 71, 20), [
-            "USB       Apple Magic Keyboard      keyboard (German)",
+        assert_eq!(texts(hands(), 71, 20), [
+            "USB 2     Apple Magic Keyboard      keyboard (German)",
             "2.4 GHz   Logitech USB Receiver     keyboard (German), mouse",
             "Bluetooth Xbox Wireless Controller  paired, not connected",
         ]);
@@ -255,41 +336,41 @@ mod tests {
 
     #[test]
     fn in_pairs() {
-        assert_eq!(section(&disks(), 31, 20), [
+        assert_eq!(texts(disks(), 31, 20), [
             "SD     SanDisk SC64G       boot\n       64 GB, FAT32, 51 GB free",
             "USB 3  Samsung PSSD T7     home\n       2 TB, exFAT, 1.2 TB free",
             "USB 2  Kingston DataTraveler\u{2026}\n       16 GB, NTFS,\n       can't be read yet",
         ]);
-        assert_eq!(section(&hands(), 31, 20)[2], "BT     Xbox Wireless Controller\n       paired, not connected");
-        let pad = hand(Link::Usb(false), "Pad", "gamepad, player 1, XInput", "player 1");
-        assert_eq!(section(&[pad], 31, 20), ["USB    Pad\n       gamepad player 1 XInput"]);
+        assert_eq!(texts(hands(), 31, 20)[2], "BT     Xbox Wireless Controller\n       paired, not connected");
+        let pad = hand(Link::Usb2, "Pad", "gamepad, player 1, XInput", "player 1");
+        assert_eq!(texts(vec![pad], 31, 20), ["USB 2  Pad\n       gamepad player 1 XInput"]);
     }
 
     #[test]
     fn many_have_a_line_each() {
-        assert_eq!(section(&disks(), 31, 5), ["SD     SanDisk SC64G 64 GB boot", "USB 3  Samsung PSSD\u{2026}  2 TB home", "USB 2  NTFS can't be read yet"].map(|l| l.to_string()));
+        assert_eq!(texts(disks(), 31, 5), ["SD     SanDisk SC64G 64 GB boot", "USB 3  Samsung PSSD\u{2026}  2 TB home", "USB 2  NTFS can't be read yet"]);
         let many: Vec<Row> = disks().into_iter().cycle().take(9).collect();
-        let texts = section(&many, 31, 4);
-        assert_eq!((texts.len(), texts[3].as_str()), (4, "and 6 more"));
-        assert_eq!(section(&many, 71, 9).len(), 9);
-        assert_eq!(section(&many, 71, 0).len(), LEAST);
+        let few = texts(many.clone(), 31, 4);
+        assert_eq!((few.len(), few[3].as_str()), (4, "and 6 more"));
+        assert_eq!(texts(many.clone(), 71, 9).len(), 9);
+        assert_eq!(texts(many.clone(), 71, 0).len(), LEAST);
     }
 
     #[test]
     fn nothing_is_too_wide() {
         let mut rows = disks();
         rows.extend(hands());
-        rows.push(disk(Link::Usb2(true), "A maker with a very long name and a product with an even longer one", ["999 GB", "FAT32", "999 GB free"], &["boot", "home"]));
+        rows.push(Row::disk(Link::Usb2, "A maker with a very long name and a product with an even longer one".into(), 999 * GB, "FAT32", Some(999 * GB), Marks { boot: true, home: true, locked: true }));
         rows.push(refused("\u{e4}\u{f6}\u{fc} and more of these than there is room for", "", "nothing on it that is known here, and more words than anybody wants to read on a line"));
-        rows.push(Row { name: String::new(), link: Link::None, ..refused("", "", "a_word_that_is_so_long_that_no_line_has_room_for_it_wherever_it_may_begin_and_so_on") });
+        rows.push(Row { link: Link::None, ..refused("", "", "a_word_that_is_so_long_that_no_line_has_room_for_it_wherever_it_may_begin_and_so_on") });
         for width in 15..=100 {
             for most in [1, 5, 10, 40] {
-                for (text, row) in section(&rows, width, most).iter().zip(&rows) {
+                for (text, good) in section(&mut rows.clone(), width, most) {
                     for line in text.lines() {
                         assert!(len(line) <= width, "{width}: {line:?}");
                     }
                     let last = text.lines().last().unwrap();
-                    assert!(row.good || text.starts_with("and ") || len(last) + 2 <= width, "{width}: no room for the mark behind {last:?}");
+                    assert!(good || len(last) + 2 <= width, "{width}: no room for the mark behind {last:?}");
                 }
             }
         }
@@ -297,16 +378,15 @@ mod tests {
 
     #[test]
     fn without_a_name() {
-        let none = [Row { good: false, ..hand(Link::None, "", "no keyboard", "") }, Row { good: false, ..disk(Link::Sd, "", ["", "", ""], &[]) }];
-        let none = none.map(|r| if r.link == Link::Sd { Row { words: "no card".into(), ..r } } else { r });
-        assert_eq!(section(&none, 71, 9), ["no keyboard", "SD        no card"]);
-        assert_eq!(section(&none, 31, 9), ["no keyboard", "SD     no card"]);
+        let none = || vec![Row::refused(Link::None, String::new(), 0, "", "no keyboard"), Row::refused(Link::Sd, String::new(), 0, "", "no card")];
+        assert_eq!(texts(none(), 71, 9), ["no keyboard", "SD        no card"]);
+        assert_eq!(texts(none(), 31, 9), ["no keyboard", "SD     no card"]);
     }
 
     #[test]
     fn the_log_has_all() {
         assert_eq!(disks()[1].log(), "USB 3 | Samsung PSSD T7 | 2 TB | exFAT | 1.2 TB free | home");
         assert_eq!(disks()[2].log(), "USB 2 | Kingston DataTraveler 3.0 | 16 GB | NTFS | can't be read yet");
-        assert_eq!(Row { link: Link::None, ..hand(Link::None, "", "no keyboard", "") }.log(), "no keyboard");
+        assert_eq!(hand(Link::None, "", "no keyboard", "").log(), "no keyboard");
     }
 }
