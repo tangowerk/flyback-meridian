@@ -142,6 +142,9 @@ impl Chip for Graphics {
     }
 }
 
+/// Bytes for marks to go back to, if the machine leaves so many.
+const MARKS: usize = 32 << 20;
+
 struct Here {
     makes_code: bool,
     helpers: Helpers,
@@ -167,6 +170,11 @@ impl Host for Here {
 
     fn free(&self) -> usize {
         HEAP.lock().free()
+    }
+
+    /// A room for apps is four times as large as one in the kernel.
+    fn for_marks(&self) -> usize {
+        MARKS
     }
 
     fn crew(&self) -> &dyn Crew {
