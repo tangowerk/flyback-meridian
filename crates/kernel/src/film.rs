@@ -175,7 +175,7 @@ fn draw(file: usize, view: usize, count: usize, look: [usize; 5], (weave, reel):
     let land = film.land(NEAR);
     let Some(light) = film.light() else { return Some("the file has no light") };
     let moon = film.moon();
-    let script = Script::read(&data[film.data().scene.clone()]).filter(|_| view >= TIMES);
+    let script = Script::read(&data[film.data().scene.clone()]).filter(|_| view >= TIMES || reel);
     let (mut cpu, mut all, mut done, begin) = (Spread::NONE, Spread::NONE, 0u64, time::micros());
     let mut each: Vec<[u64; 2]> = Vec::new();
     while done < count as u64 && time::micros() < begin + LONGEST_US {

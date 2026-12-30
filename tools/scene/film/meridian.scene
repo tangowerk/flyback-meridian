@@ -241,8 +241,8 @@ cloud credits+4    0.35
 shot credits_2+0
 eye credits_2+0  @pad  70 15 58
 eye stars+0      @pad  56 19 74
-to  credits_2+0  @pad -62 13 -36
-to  stars+0      @pad -70 13 -40
+to  credits_2+0  @pad -78 13 -12
+to  stars+0      @pad -86 13 -14
 ship credits_2+0 @pad 0 2.93 0
 heading credits_2+0 38
 legs credits_2+0 1
