@@ -212,8 +212,8 @@ const SAMPLES: usize = 1152;
 const LATE: i64 = 1105;
 /// Frames before the first one that is heard: they take from the ones before them.
 const WARM: usize = 8;
-/// Samples that wait: 100 ms.
-const RESERVE: i32 = 4800;
+/// Samples that wait: 100 ms. The first ones wait as long: with less the buffer would take the later ones for a stream that begins anew.
+const RESERVE: u16 = 4800;
 
 /// The music, decoded a little ahead. It is the clock of the pictures, too.
 struct Music<'a> {
@@ -251,10 +251,10 @@ impl<'a> Music<'a> {
     }
 
     fn poll(&mut self, audio: &mut Audio) {
-        if self.known.is_none() || audio.reserve() < RESERVE {
+        if self.known.is_none() || audio.reserve() < i32::from(RESERVE) {
             let place = (self.frame * SAMPLES) as i64 - LATE;
             let samples = self.next();
-            let position = audio.stream(&samples, 2400);
+            let position = audio.stream(&samples, RESERVE);
             self.known.get_or_insert((position, place));
         }
     }
@@ -323,6 +323,8 @@ fn play(file: usize, (from, length, loud): (usize, usize, bool), gpu: &mut Gpu, 
     let mut waiting: VecDeque<(u32, usize)> = VecDeque::new();
     let mut drawing: Option<Drawing> = None;
     let mut failed = false;
+    // Time of the first and of the last picture, by the music and by the clock of the chip.
+    let mut times: Option<[(f64, u64); 2]> = None;
     while time::micros() < end {
         restart::watchdog();
         music.poll(audio);
@@ -387,6 +389,8 @@ fn play(file: usize, (from, length, loud): (usize, usize, bool), gpu: &mut Gpu, 
                 let seq = if last.wrapping_sub(sync.seq) as i32 > 0 { last.wrapping_add(1) } else { next };
                 let ahead = seq.wrapping_sub(sync.seq);
                 let Some(seconds) = music.seconds(audio, sync.time_us + u64::from(ahead) * u64::from(sync.period_ns) / 1000) else { continue };
+                let seen = (seconds, sync.time_us + u64::from(ahead) * u64::from(sync.period_ns) / 1000);
+                times.get_or_insert([seen; 2])[1] = seen;
                 let lower = interlaced && sync.lower_field ^ (ahead & 1 == 1);
                 let begin = time::micros();
                 let mut what = script.at(seconds as f32, &usual, &land);
@@ -415,6 +419,9 @@ fn play(file: usize, (from, length, loud): (usize, usize, bool), gpu: &mut Gpu, 
     println!("SCENE play {mode}: {pictures} pictures in {fields} fields, {old} fields without a new one, {late} pictures late");
     println!("SCENE play: us least/middle/most: cpu {}/{}/{} chip {}/{}/{}", cpu.0, cpu.1 / pictures.max(1), cpu.2, chip.0, chip.1 / pictures.max(1), chip.2);
     println!("SCENE play: music {}/{}/{} us for each of {} frames of 24 ms; gaps {}, away {}, missing {}", music.us.0, music.us.1 / music.frames.max(1), music.us.2, music.frames, audio.gaps(), audio.away(), audio.missing().wrapping_sub(missing));
+    if let Some([(a, at), (b, till)]) = times {
+        println!("SCENE play: from {a:.3} to {b:.3} s of the music, {:.1} ms more than the clock", (b - a) * 1000.0 - (till - at) as f64 / 1000.0);
+    }
     // One line for each second in which pictures took long.
     for second in slow.chunk_by(|a, b| a.0 / 50 == b.0 / 50) {
         let most = second.iter().map(|s| s.1).max().unwrap_or(0);

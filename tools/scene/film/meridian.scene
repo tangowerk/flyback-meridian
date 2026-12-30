@@ -3,8 +3,8 @@
 
 # In from the open sea at dusk, low over the waves; the lighthouse on its headland ahead. Nobody else is there yet.
 shot land+0
-eye land+0       250  9 3500
-eye land+3.2     120 16 3080
+eye land+0      -120  9 3500
+eye land+3.2     -80 16 3080
 eye land+6.1     -20 34 2720
 to  land+0      -420 70 2060
 to  land+3.2    -480 74 2020
