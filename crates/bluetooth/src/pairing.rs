@@ -1,14 +1,12 @@
-//! Two devices that have never met agree on keys (Security Manager, Core Specification, volume 3, part H): the way that needs nothing but AES
-//! ("LE legacy pairing, just works"). The chip then does all the encryption.
+//! Two devices that have never met agree on keys (Security Manager, Core Specification, volume 3, part H). The chip then does all the encryption.
 //!
-//! Whoever records the radio during these few seconds can compute the keys. For a game controller that will do; a keyboard should wait for the
-//! newer way.
+//! There are two ways. The old one ("LE legacy pairing") needs nothing but AES, and whoever records the radio during these few seconds can compute the keys,
+//! also with a code of six digits. For a game controller that will do. The newer one ("LE Secure Connections") is as good as SSH's; whatever isn't a
+//! controller gets it if it knows it. With both, what can type has to type a code that we show: then it is the device in front of us, and no other.
 
-use alloc::string::String;
+use crate::{attributes::Input, curve, desk::News, link::{PAIRING, Peer}, radio::{Error, Radio}, scan::LE_EVENT, secret::{self, Block, cipher}};
+use alloc::{string::String, vec::Vec};
 use core::fmt::Write;
-use crate::{attributes::Input, link::{PAIRING, Peer}, radio::{Error, Radio}};
-use aes::{Aes128Enc, cipher::{BlockCipherEncrypt, KeyInit}};
-use alloc::vec::Vec;
 
 const REQUEST: u8 = 1;
 const RESPONSE: u8 = 2;
@@ -19,19 +17,42 @@ const KEY: u8 = 6;
 const KEY_NAME: u8 = 7;
 const IDENTITY: u8 = 8;
 const ADDRESS: u8 = 9;
+const POINT: u8 = 0x0C;
+const PROOF: u8 = 0x0D;
+/// How far the person is with the code.
+const TYPED: u8 = 0x0E;
 
 const LE_ENCRYPT_LINK: u16 = 0x2019;
 const ENCRYPTED: u8 = 0x08;
 const KEY_CHANGED: u8 = 0x30;
+/// The chip makes a new secret and tells the point that belongs to it.
+const LE_OUR_POINT: u16 = 0x2025;
+const LE_SHARED: u16 = 0x2026;
+const OUR_POINT: u8 = 8;
+const SHARED: u8 = 9;
 
-/// We can neither show nor ask anything, keep the keys, and have them whole.
-const NO_SCREEN: u8 = 3;
+/// What a device has: a screen, keys, both, or nothing.
+const SHOWS: u8 = 0;
+const TYPES: u8 = 2;
+const SHOWS_AND_TYPES: u8 = 4;
+const NOTHING: u8 = 3;
+/// We keep the keys, want a code if it can be typed, and know the newer way.
 const KEEP: u8 = 1;
+const WITH_CODE: u8 = 1 << 2;
+const NEWER: u8 = 1 << 3;
+/// And have the keys whole.
 const WHOLE: u8 = 16;
 /// Which keys go over: the one for next time, and who somebody is behind changing addresses.
 const KEYS: u8 = 1 | 2;
 
 const PATIENCE_US: u64 = 5_000_000;
+/// For typing the code. The specification gives up after so long, too.
+const TYPING_US: u64 = 30_000_000;
+/// So long nobody else is attended to, while somebody types.
+const PIECE_US: u64 = 20_000;
+/// Of a code: 20 bits.
+const DIGITS: u32 = 1_000_000;
+
 pub(crate) const WRONG_CODE: &str = "the code wasn't the right one";
 
 /// A device that we know.
@@ -127,24 +148,13 @@ impl Bond {
     }
 }
 
-/// The specification's "e": AES with all bytes backwards. The chip has it, too, but its first firmware breaks down over it.
-fn cipher(mut key: [u8; 16], mut block: [u8; 16]) -> [u8; 16] {
-    key.reverse();
-    block.reverse();
-    let mut block = block.into();
-    Aes128Enc::new(&key.into()).encrypt_block(&mut block);
-    let mut out: [u8; 16] = block.into();
-    out.reverse();
-    out
-}
-
-fn mix(mut a: [u8; 16], b: [u8; 16]) -> [u8; 16] {
+fn mix(mut a: Block, b: Block) -> Block {
     a.iter_mut().zip(b).for_each(|(a, b)| *a ^= b);
     a
 }
 
-/// "c1" with a key of zeros: a promise of a random number that can't be changed afterwards.
-fn promise(random: [u8; 16], request: &[u8; 7], response: &[u8; 7], us: Peer, them: Peer) -> [u8; 16] {
+/// "c1": a promise of a random number that can't be changed afterwards. `code`: zeros, or what was typed.
+fn promise(code: Block, random: Block, request: &[u8; 7], response: &[u8; 7], us: Peer, them: Peer) -> Block {
     let mut first = [us.random as u8; 16];
     first[1] = them.random as u8;
     first[2..9].copy_from_slice(request);
@@ -152,24 +162,47 @@ fn promise(random: [u8; 16], request: &[u8; 7], response: &[u8; 7], us: Peer, th
     let mut second = [0; 16];
     second[..6].copy_from_slice(&them.address);
     second[6..12].copy_from_slice(&us.address);
-    cipher([0; 16], mix(cipher([0; 16], mix(random, first)), second))
+    cipher(code, mix(cipher(code, mix(random, first)), second))
 }
 
 /// Six digits to be typed there.
 pub(crate) fn code() -> Result<u32, Error> {
     let [a, b, c, d, ..] = random()?;
-    Ok(u32::from_le_bytes([a, b, c, d]) % 1_000_000)
+    Ok(u32::from_le_bytes([a, b, c, d]) % DIGITS)
 }
 
-fn random() -> Result<[u8; 16], Error> {
+fn random() -> Result<Block, Error> {
     let mut out = [0; 16];
     getrandom::fill(&mut out).map_err(|_| Error::Pairing("no random numbers"))?;
     Ok(out)
 }
 
+/// Shorter ones with zeros behind.
+fn block(from: &[u8]) -> Block {
+    let mut out = [0; 16];
+    out.iter_mut().zip(from).for_each(|(o, f)| *o = *f);
+    out
+}
+
+fn address(peer: Peer) -> secret::Address {
+    let [a, b, c, d, e, f] = peer.address;
+    [a, b, c, d, e, f, peer.random.into()]
+}
+
+/// One pairing.
+struct Meeting {
+    handle: u16,
+    us: Peer,
+    them: Peer,
+    request: [u8; 7],
+    response: [u8; 7],
+    /// What has to be typed there.
+    code: Option<u32>,
+}
+
 impl Radio {
     /// From here on everything on this link is encrypted. False: the device doesn't know the key any more.
-    pub async fn encrypt(&mut self, handle: u16, key: &[u8; 16], name: &[u8; 10]) -> Result<bool, Error> {
+    pub async fn encrypt(&mut self, handle: u16, key: &Block, name: &[u8; 10]) -> Result<bool, Error> {
         let mut with = Vec::from(handle.to_le_bytes());
         with.extend(name);
         with.extend(key);
@@ -181,75 +214,186 @@ impl Radio {
         Ok(is_on)
     }
 
-    /// The next message, which has to be of this kind: always 16 bytes, whatever is meant to be in it.
-    async fn next_key(&mut self, handle: u16, kind: u8, len: usize) -> Result<[u8; 16], Error> {
+    /// The next message, which has to be of this kind and length. `types`: a person has to type the code first.
+    async fn next(&mut self, m: &Meeting, kind: u8, len: usize, types: bool) -> Result<Vec<u8>, Error> {
+        let mut end = self.wire.now() + if types { TYPING_US } else { PATIENCE_US };
         loop {
-            let message = self.told(handle, PAIRING, PATIENCE_US).await.ok_or(Error::Pairing("it doesn't go on"))?;
+            let Some(mut message) = self.told(m.handle, PAIRING, if types { PIECE_US } else { PATIENCE_US }).await else {
+                if types && self.is_linked(m.handle) && self.wire.now() < end {
+                    if self.desk.borrow().wish.is_some() {
+                        self.give(m, FAILED, &[8]).await;
+                        return Err(Error::Pairing("given up"));
+                    }
+                    self.attend().await?;
+                    continue;
+                }
+                return Err(Error::Pairing(if types && self.is_linked(m.handle) { "nobody typed the code" } else { "it doesn't go on" }));
+            };
             match message[..] {
+                // Whoever types something wrong hears of it here.
+                [FAILED, 1 | 4 | 0x0B, ..] if m.code.is_some() => return Err(Error::Pairing(WRONG_CODE)),
                 [FAILED, ..] => return Err(Error::Pairing("it says no")),
                 // "Please pair": we are at it.
                 [0x0B, ..] => {}
+                [TYPED, ..] => end = end.max(self.wire.now() + PATIENCE_US),
                 [k, ref rest @ ..] if k == kind && rest.len() == len => {
-                    let mut key = [0; 16];
-                    key[..len].copy_from_slice(rest);
-                    return Ok(key);
+                    message.remove(0);
+                    return Ok(message);
                 }
                 _ => return Err(Error::Pairing("a message out of turn")),
             }
         }
     }
 
-    async fn give(&mut self, handle: u16, kind: u8, what: &[u8]) {
-        let mut message = Vec::from([kind]);
-        message.extend_from_slice(what);
-        self.tell(handle, PAIRING, &message).await;
+    async fn next_block(&mut self, m: &Meeting, kind: u8, types: bool) -> Result<Block, Error> {
+        Ok(block(&self.next(m, kind, 16, types).await?))
     }
 
-    /// `us`: our own address. The link is encrypted afterwards.
-    pub async fn pair(&mut self, handle: u16, us: Peer, them: Peer) -> Result<Bond, Error> {
-        let how = [NO_SCREEN, 0, KEEP, WHOLE, KEYS, KEYS];
-        let mut request = [REQUEST; 7];
-        request[1..].copy_from_slice(&how);
-        self.give(handle, REQUEST, &how).await;
-        let theirs = self.next_key(handle, RESPONSE, 6).await?;
-        let mut response = [RESPONSE; 7];
-        response[1..].copy_from_slice(&theirs[..6]);
-        let [_, _, _, longest, ours, its, ..] = theirs;
-        if longest < WHOLE || its & 1 == 0 {
+    async fn give(&mut self, m: &Meeting, kind: u8, what: &[u8]) {
+        let mut message = Vec::from([kind]);
+        message.extend_from_slice(what);
+        self.tell(m.handle, PAIRING, &message).await;
+    }
+
+    async fn broken(&mut self, m: &Meeting) -> Error {
+        self.give(m, FAILED, &[4]).await;
+        Error::Pairing(if m.code.is_some() { WRONG_CODE } else { "it broke its promise" })
+    }
+
+    /// `us`: our own address. `simply`: as controllers want it, without a code and the old way. The link is encrypted afterwards.
+    pub async fn pair(&mut self, handle: u16, us: Peer, them: Peer, simply: bool) -> Result<Bond, Error> {
+        let ours = if simply { None } else { self.our_point().await? };
+        let how = if simply { [NOTHING, 0, KEEP] } else { [SHOWS, 0, KEEP | WITH_CODE | if ours.is_some() { NEWER } else { 0 }] };
+        let mut m = Meeting { handle, us, them, request: [REQUEST, how[0], how[1], how[2], WHOLE, KEYS, KEYS], response: [RESPONSE; 7], code: None };
+        let request = m.request;
+        self.give(&m, REQUEST, &request[1..]).await;
+        let response = self.next(&m, RESPONSE, 6, false).await?;
+        m.response[1..].copy_from_slice(&response);
+        let [_, has, _, wants, longest, ..] = m.response;
+        if longest < WHOLE {
             return Err(Error::Pairing("it doesn't keep whole keys"));
         }
-
-        let random_of_ours = random()?;
-        let promised = promise(random_of_ours, &request, &response, us, them);
-        self.give(handle, CONFIRM, &promised).await;
-        let promised = self.next_key(handle, CONFIRM, 16).await?;
-        self.give(handle, RANDOM, &random_of_ours).await;
-        let random_of_its = self.next_key(handle, RANDOM, 16).await?;
-        if promise(random_of_its, &request, &response, us, them) != promised {
-            self.give(handle, FAILED, &[4]).await;
-            return Err(Error::Pairing("it broke its promise"));
+        if !simply && [TYPES, SHOWS_AND_TYPES].contains(&has) {
+            m.code = Some(code()?);
+            self.desk.borrow_mut().tell(News::Code(m.code));
         }
-        // "s1" with a key of zeros: the key for now.
-        let mut both = random_of_ours;
-        both[8..].copy_from_slice(&random_of_its[..8]);
-        let key = cipher([0; 16], both);
-        if !self.encrypt(handle, &key, &[0; 10]).await? {
+        let ours = ours.filter(|_| wants & NEWER != 0);
+        let agreed = match &ours {
+            Some(ours) => self.agree(&m, ours).await,
+            None => self.agree_simply(&m).await,
+        };
+        if m.code.is_some() {
+            self.desk.borrow_mut().tell(News::Code(None));
+        }
+        let mut bond = agreed?;
+        bond.with_code = m.code.is_some();
+        self.introduce(&m, &mut bond, ours.is_some()).await?;
+        Ok(bond)
+    }
+
+    /// The old way. The key that is kept comes from the device.
+    async fn agree_simply(&mut self, m: &Meeting) -> Result<Bond, Error> {
+        if m.response[6] & 1 == 0 {
+            return Err(Error::Pairing("it doesn't keep whole keys"));
+        }
+        let code = block(&m.code.unwrap_or(0).to_le_bytes());
+        let promise = |random| promise(code, random, &m.request, &m.response, m.us, m.them);
+        let ours = random()?;
+        self.give(m, CONFIRM, &promise(ours)).await;
+        let promised = self.next_block(m, CONFIRM, m.code.is_some()).await?;
+        self.give(m, RANDOM, &ours).await;
+        let its = self.next_block(m, RANDOM, false).await?;
+        if promise(its) != promised {
+            return Err(self.broken(m).await);
+        }
+        // "s1": the key for now.
+        let mut both = ours;
+        both[8..].copy_from_slice(&its[..8]);
+        if !self.encrypt(m.handle, &cipher(code, both), &[0; 10]).await? {
             return Err(Error::Pairing("no encryption"));
         }
-
-        // First it, then we. Some only count themselves as paired when they have ours (xpadneo, issue 449), although nobody needs them.
-        let mut bond = Bond { key: self.next_key(handle, KEY, 16).await?, ..Bond::new(them) };
-        bond.name.copy_from_slice(&self.next_key(handle, KEY_NAME, 10).await?[..10]);
-        if its & 2 != 0 {
-            bond.identity = self.next_key(handle, IDENTITY, 16).await?;
-            let [random, a, b, c, d, e, f, ..] = self.next_key(handle, ADDRESS, 7).await?;
-            bond.peer = Peer { random: random & 1 != 0, classic: false, address: [a, b, c, d, e, f] };
-        }
-        let [a, b, c, d, e, f] = us.address;
-        let own: [(u8, u8, &[u8]); 4] = [(1, KEY, &random()?), (1, KEY_NAME, &random()?[..10]), (2, IDENTITY, &random()?), (2, ADDRESS, &[us.random.into(), a, b, c, d, e, f])];
-        for (_, kind, key) in own.into_iter().filter(|(wanted, ..)| ours & wanted != 0) {
-            self.give(handle, kind, key).await;
-        }
+        let mut bond = Bond { key: self.next_block(m, KEY, false).await?, ..Bond::new(m.them) };
+        bond.name.copy_from_slice(&self.next(m, KEY_NAME, 10, false).await?);
         Ok(bond)
+    }
+
+    /// `None`: this chip can't.
+    async fn our_point(&mut self) -> Result<Option<Vec<u8>>, Error> {
+        self.computed(LE_OUR_POINT, &[], OUR_POINT, 64).await
+    }
+
+    /// What the chip computes takes a while.
+    async fn computed(&mut self, command: u16, with: &[u8], event: u8, len: usize) -> Result<Option<Vec<u8>>, Error> {
+        match self.command(command, with).await {
+            Err(Error::Refused(..)) => return Ok(None),
+            other => other?,
+        };
+        let is = |code, data: &[u8]| code == LE_EVENT && data.first() == Some(&event);
+        let mut answer = self.await_event(PATIENCE_US, &is).await.ok_or(Error::Silent(command))?;
+        if answer.get(1) != Some(&0) || answer.len() != 2 + len {
+            return Ok(None);
+        }
+        answer.drain(..2);
+        Ok(Some(answer))
+    }
+
+    /// The newer way. Nobody sends the key: both compute it.
+    async fn agree(&mut self, m: &Meeting, ours: &[u8]) -> Result<Bond, Error> {
+        self.give(m, POINT, ours).await;
+        let theirs = self.next(m, POINT, 64, false).await?;
+        let ((x, _), (its_x, its_y)) = (ours.split_at(32), theirs.split_at(32));
+        // Ours, sent back, is no device's.
+        if x == its_x || !curve::is_point(curve::number(its_x), curve::number(its_y)) {
+            return Err(Error::Pairing("it sent no good key"));
+        }
+        let shared = self.computed(LE_SHARED, &theirs, SHARED, 32).await?.ok_or(Error::Pairing("the chip computes no key"))?;
+        let mut randoms = [[0; 16]; 2];
+        // Bit after bit of the code, so that a wrong guess gives only one of them away. Without a code one round, in which only the device promises.
+        for at in 0..if m.code.is_some() { DIGITS.ilog2() + 1 } else { 1 } {
+            let bit = m.code.map_or(0, |code| 0x80 | (code >> at & 1) as u8);
+            randoms[0] = random()?;
+            if m.code.is_some() {
+                self.give(m, CONFIRM, &secret::promise(x, its_x, randoms[0], bit)).await;
+            }
+            let promised = self.next_block(m, CONFIRM, m.code.is_some() && at == 0).await?;
+            self.give(m, RANDOM, &randoms[0]).await;
+            randoms[1] = self.next_block(m, RANDOM, false).await?;
+            if secret::promise(its_x, x, randoms[1], bit) != promised {
+                return Err(self.broken(m).await);
+            }
+        }
+        let who = [address(m.us), address(m.them)];
+        let [proves, key] = secret::keys(&shared, randoms, who);
+        let code = block(&m.code.unwrap_or(0).to_le_bytes());
+        let how = |of: &[u8; 7]| [of[1], of[2], of[3]];
+        self.give(m, PROOF, &secret::proof(proves, randoms, code, how(&m.request), who)).await;
+        let proof = self.next_block(m, PROOF, false).await?;
+        if proof != secret::proof(proves, [randoms[1], randoms[0]], code, how(&m.response), [who[1], who[0]]) {
+            return Err(self.broken(m).await);
+        }
+        if !self.encrypt(m.handle, &key, &[0; 10]).await? {
+            return Err(Error::Pairing("no encryption"));
+        }
+        Ok(Bond { key, ..Bond::new(m.them) })
+    }
+
+    /// Who both are behind changing addresses: first it, then we. Some only count themselves as paired when they have our keys (xpadneo, issue 449), although nobody
+    /// needs them.
+    async fn introduce(&mut self, m: &Meeting, bond: &mut Bond, newer: bool) -> Result<(), Error> {
+        let [.., ours, its] = m.response;
+        if its & 2 != 0 {
+            bond.identity = self.next_block(m, IDENTITY, false).await?;
+            let its = self.next(m, ADDRESS, 7, false).await?;
+            bond.peer.random = its[0] & 1 != 0;
+            bond.peer.address.copy_from_slice(&its[1..]);
+        }
+        let us = address(m.us);
+        let own: [(u8, u8, &[u8]); 4] = [(1, KEY, &random()?), (1, KEY_NAME, &random()?[..10]), (2, IDENTITY, &random()?), (2, ADDRESS, &[us[6], us[0], us[1], us[2], us[3], us[4], us[5]])];
+        // The newer way has no key to send.
+        let ours = if newer { ours & !1 } else { ours };
+        for (_, kind, key) in own.into_iter().filter(|(wanted, ..)| ours & wanted != 0) {
+            self.give(m, kind, key).await;
+        }
+        Ok(())
     }
 }

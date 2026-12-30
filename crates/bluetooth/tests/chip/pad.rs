@@ -1,5 +1,6 @@
 //! A made-up controller with LE: what it calls out, how it pairs, and its table of attributes.
 
+use super::{points, typist};
 use aes::{Aes128Enc, cipher::{BlockCipherEncrypt, KeyInit}};
 
 pub const LE_NAME: &[u8] = b"Made-up Pad";
@@ -29,8 +30,33 @@ pub enum Trick {
     IsEmpty,
 }
 
+/// What it is, and how it pairs.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum Way {
+    #[default]
+    Pad,
+    /// A keyboard from before 4.2.
+    Old,
+    Newer,
+    /// A keyboard that says that it has no keys.
+    WantsNoCode,
+    /// A mouse that knows the newer way.
+    Mouse,
+}
+
 #[derive(Default)]
 pub struct Pad {
+    pub way: Way,
+    /// Sent ours back as its own.
+    pub mirrors: bool,
+    pub typed: Option<u32>,
+    /// What it heard while nobody had typed yet.
+    pub held: Option<Vec<u8>>,
+    /// How many rounds are over, and what it keeps from its proof for the end.
+    pub round: u32,
+    pub random_of_ours: [u8; 16],
+    pub central: [u8; 6],
+    pub new_key: Option<[u8; 16]>,
     pub address: [u8; 6],
     pub calls: bool,
     /// A random one under which it calls now.
@@ -67,22 +93,75 @@ pub fn encrypt(key: [u8; 16], mut block: [u8; 16]) -> [u8; 16] {
 /// Whether an address is a random one, and the address.
 type Who = (bool, [u8; 6]);
 
-pub fn promise((central_random, central): Who, (pad_random, pad): Who, random: &[u8], request: &[u8], response: &[u8]) -> Vec<u8> {
+pub fn promise(code: [u8; 16], (central_random, central): Who, (pad_random, pad): Who, random: &[u8], request: &[u8], response: &[u8]) -> Vec<u8> {
     let first = [&[central_random as u8, pad_random as u8], request, response].concat();
     let second = [&pad[..], &central, &[0; 4]].concat();
-    let one = encrypt([0; 16], std::array::from_fn(|i| random[i] ^ first[i]));
-    encrypt([0; 16], std::array::from_fn(|i| one[i] ^ second[i])).to_vec()
+    let one = encrypt(code, std::array::from_fn(|i| random[i] ^ first[i]));
+    encrypt(code, std::array::from_fn(|i| one[i] ^ second[i])).to_vec()
 }
 
+/// AES-CMAC with the highest byte first, as it is written down in RFC 4493.
+fn cmac(key: [u8; 16], message: &[u8]) -> [u8; 16] {
+    let aes = |block: [u8; 16]| -> [u8; 16] {
+        let mut b = block.into();
+        Aes128Enc::new(&key.into()).encrypt_block(&mut b);
+        b.into()
+    };
+    let twice = |k: [u8; 16]| {
+        let mut out: [u8; 16] = std::array::from_fn(|i| k[i] << 1 | k.get(i + 1).map_or(0, |n| n >> 7));
+        out[15] ^= if k[0] & 0x80 != 0 { 0x87 } else { 0 };
+        out
+    };
+    let one = twice(aes([0; 16]));
+    let mut message = message.to_vec();
+    let mask = if !message.is_empty() && message.len() % 16 == 0 {
+        one
+    } else {
+        message.push(0x80);
+        message.resize(message.len().next_multiple_of(16), 0);
+        twice(one)
+    };
+    let at = message.len() - 16;
+    message[at..].iter_mut().zip(mask).for_each(|(m, k)| *m ^= k);
+    message.chunks(16).fold([0; 16], |state, c| aes(std::array::from_fn(|i| state[i] ^ c[i])))
+}
+
+fn turned<const N: usize>(from: &[u8]) -> [u8; N] {
+    let mut out: [u8; N] = from.try_into().unwrap();
+    out.reverse();
+    out
+}
+
+/// The first halves of the points, highest byte first: of the chip and of the keyboard.
+fn halves() -> [[u8; 32]; 2] {
+    [turned(&points::OF_CHIP[..32]), turned(&points::OF_KEYBOARD[..32])]
+}
+
+const NEWER: [u8; 7] = [2, 2, 0, 1 | 4 | 8, 16, 2, 2];
 const RESPONSE: [u8; 7] = [2, 3, 0, 1, 16, 3, 3];
 const RANDOM: [u8; 16] = [9; 16];
 pub const IDENTITY: [u8; 16] = [3; 16];
 
 type Message = (u16, Vec<u8>);
 
+fn self_bit(code: Option<u32>, round: u32) -> u8 {
+    code.map_or(0, |c| 0x80 | (c >> round & 1) as u8)
+}
+
+fn code_of(code: Option<u32>) -> [u8; 16] {
+    let mut out = [0; 16];
+    out[..4].copy_from_slice(&code.unwrap_or(0).to_le_bytes());
+    out
+}
+
 impl Pad {
     pub fn call(&self) -> Vec<u8> {
-        let parts = [&[3, 0x19, 0xC4, 3, LE_NAME.len() as u8 + 1, 9], LE_NAME].concat();
+        let kind = match self.way {
+            Way::Pad => 0xC4,
+            Way::Mouse => 0xC2,
+            _ => 0xC1,
+        };
+        let parts = [&[3, 0x19, kind, 3, LE_NAME.len() as u8 + 1, 9], LE_NAME].concat();
         super::call_of(self.other.unwrap_or(self.address), 0, self.other.is_some(), &parts)
     }
 
@@ -105,24 +184,110 @@ impl Pad {
         }
     }
 
-    fn pairing(&mut self, central: [u8; 6], m: &[u8]) -> Vec<Vec<u8>> {
+    fn response(&self) -> [u8; 7] {
+        match self.way {
+            Way::Pad => RESPONSE,
+            Way::Old => [2, 2, 0, 1 | 4, 16, 3, 3],
+            Way::Newer => NEWER,
+            Way::WantsNoCode | Way::Mouse => [2, 3, 0, 1 | 8, 16, 2, 2],
+        }
+    }
+
+    /// Goes on with what it heard before the code was there.
+    pub fn enter(&mut self, code: u32) -> Vec<Message> {
+        self.typed = Some(code);
+        let held = self.held.take().expect("it was waiting");
+        let mut out = vec![vec![0x0E, 0], vec![0x0E, 4]];
+        out.extend(self.pairing([1; 6], &held));
+        out.into_iter().map(|m| (6, m)).collect()
+    }
+
+    fn newer(&mut self, m: &[u8]) -> Vec<Vec<u8>> {
+        let [ours, its] = halves();
+        let bit = |c: &Self| self_bit(c.typed, c.round);
         match m[0] {
-            1 if self.trick == Trick::Refuses => vec![vec![5, 5]],
-            1 => {
-                self.request = m.to_vec();
-                vec![RESPONSE.to_vec()]
+            0x0C => {
+                assert_eq!(m[1..], points::OF_CHIP);
+                self.round = 0;
+                let point = if self.mirrors { points::OF_CHIP } else { points::OF_KEYBOARD };
+                let mut out = vec![[&[0x0C][..], &point].concat()];
+                // Without a code only it promises, and at once.
+                if self.way != Way::Newer {
+                    out.push([&[3][..], &turned::<16>(&cmac(turned(&RANDOM), &[&its[..], &ours, &[0]].concat()))].concat());
+                }
+                out
             }
             3 => {
                 self.promised = m[1..].to_vec();
-                vec![[&[3][..], &promise((false, central), (false, self.address), &RANDOM, &self.request, &RESPONSE)].concat()]
+                vec![[&[3][..], &turned::<16>(&cmac(turned(&RANDOM), &[&its[..], &ours, &[bit(self)]].concat()))].concat()]
+            }
+            4 => {
+                self.random_of_ours = m[1..].try_into().unwrap();
+                if self.way == Way::Newer {
+                    let right = turned::<16>(&cmac(turned(&m[1..]), &[&ours[..], &its, &[bit(self)]].concat()));
+                    if right[..] != self.promised[..] {
+                        return vec![vec![5, 4]];
+                    }
+                }
+                self.round += 1;
+                let mut random = RANDOM;
+                random[3] ^= (self.trick == Trick::Lies) as u8;
+                vec![[&[4][..], &random].concat()]
+            }
+            0x0D => {
+                assert!(self.round == if self.way == Way::Newer { 20 } else { 1 });
+                let salt = [0x6C, 0x88, 0x83, 0x91, 0xAA, 0xF5, 0xA5, 0x38, 0x60, 0x37, 0x0B, 0xDB, 0x5A, 0x60, 0x83, 0xBE];
+                let t = cmac(salt, &turned::<32>(&points::SHARED));
+                let who = |a: [u8; 6]| [&[0][..], &turned::<6>(&a)].concat();
+                let (central, own) = (who(self.central), who(self.address));
+                let (n1, n2) = (turned::<16>(&self.random_of_ours), turned::<16>(&RANDOM));
+                let key = |n: u8| cmac(t, &[&[n][..], b"btle", &n1, &n2, &central, &own, &[1, 0]].concat());
+                let mut code = [0; 16];
+                code[12..].copy_from_slice(&self.typed.unwrap_or(0).to_be_bytes());
+                let how = |of: &[u8]| [of[3], of[2], of[1]];
+                let theirs = cmac(key(0), &[&n1[..], &n2, &code, &how(&self.request), &central, &own].concat());
+                assert_eq!(turned::<16>(&theirs)[..], m[1..], "the proof");
+                let its = cmac(key(0), &[&n2[..], &n1, &code, &how(&self.response()), &own, &central].concat());
+                self.new_key = Some(turned(&key(1)));
+                vec![[&[0x0D][..], &turned::<16>(&its)].concat()]
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn pairing(&mut self, central: [u8; 6], m: &[u8]) -> Vec<Vec<u8>> {
+        // It waits for the person.
+        if m[0] == 3 && [Way::Old, Way::Newer].contains(&self.way) && self.typed.is_none() {
+            (self.held, self.central) = (Some(m.to_vec()), central);
+            return vec![];
+        }
+        let central = if [Way::Old, Way::Newer].contains(&self.way) && self.typed.is_some() { self.central } else { central };
+        self.central = central;
+        if ![Way::Pad, Way::Old].contains(&self.way) && [0x0C, 3, 4, 0x0D].contains(&m[0]) {
+            return self.newer(m);
+        }
+        let (code, response) = (code_of(self.typed), self.response());
+        match m[0] {
+            1 if self.trick == Trick::Refuses => vec![vec![5, 5]],
+            1 => {
+                (self.request, self.typed) = (m.to_vec(), None);
+                vec![response.to_vec()]
+            }
+            3 => {
+                self.promised = m[1..].to_vec();
+                vec![[&[3][..], &promise(code, (false, central), (false, self.address), &RANDOM, &self.request, &response)].concat()]
             }
             4 if self.trick == Trick::Stops => vec![],
             4 => {
-                assert_eq!(promise((false, central), (false, self.address), &m[1..], &self.request, &RESPONSE), self.promised, "we keep ours");
+                if promise(code, (false, central), (false, self.address), &m[1..], &self.request, &response) != self.promised {
+                    // Only a wrong code can do that.
+                    assert_eq!(self.way, Way::Old);
+                    return vec![vec![5, 4]];
+                }
                 let mut both = [0; 16];
                 both[..8].copy_from_slice(&m[1..9]);
                 both[8..].copy_from_slice(&RANDOM[..8]);
-                self.first_key = encrypt([0; 16], both);
+                self.first_key = encrypt(code, both);
                 let mut random = RANDOM;
                 random[3] ^= (self.trick == Trick::Lies) as u8;
                 vec![[&[4][..], &random].concat()]
@@ -146,11 +311,20 @@ impl Pad {
             self.encrypted = self.bonded && key == KEY;
             return self.encrypted.then(Vec::new);
         }
-        assert!(name == [0; 10] && key == self.first_key);
-        self.encrypted = true;
+        assert!(name == [0; 10]);
+        if let Some(new) = self.new_key {
+            self.encrypted = key == new;
+            if self.bonded {
+                return self.encrypted.then(Vec::new);
+            }
+        } else {
+            assert!(key == self.first_key);
+            self.encrypted = true;
+        }
         let mut identity = vec![9, 0];
         identity.extend(self.address);
-        Some([[&[6][..], &KEY].concat(), [&[7][..], &KEY_NAME].concat(), [&[8][..], &IDENTITY].concat(), identity].map(|m| (6, m)).into())
+        let all = [[&[6][..], &KEY].concat(), [&[7][..], &KEY_NAME].concat(), [&[8][..], &IDENTITY].concat(), identity];
+        Some(all.into_iter().skip(if self.new_key.is_some() { 2 } else { 0 }).map(|m| (6, m)).collect())
     }
 
     /// Handle, type and value.
@@ -173,7 +347,7 @@ impl Pad {
                 (23, 0x2803, [&[2, 24, 0][..], &[0xAA; 16]].concat()),
                 (24, 0xAAAA, vec![1]),
                 (25, 0x2803, part(2, 26, 0x2A4B)),
-                (26, 0x2A4B, MAP.to_vec()),
+                (26, 0x2A4B, if self.way == Way::Pad { MAP.to_vec() } else { typist::MAP.to_vec() }),
                 (30, 0x2803, part(0x1A, 31, 0x2A4D)),
                 (31, 0x2A4D, vec![0; 16]),
                 (32, 0x2908, vec![1, 1]),

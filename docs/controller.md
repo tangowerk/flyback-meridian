@@ -51,8 +51,7 @@ Not at all: the PlayStation 3's controller, the Xbox 360's receiver, and other r
 ## Without a cable
 
 By Bluetooth: the Xbox controllers since 2021 with their current firmware (tried with one of the Xbox Series X|S: all buttons and sticks, also in a game, and it comes back by itself after a restart or after it was switched off), those of the PlayStation 4 and 5, of the Switch and most of 8BitDo
-(**not tried with real ones yet**), and keyboards and mice of the older kind of Bluetooth. Keyboards and mice that only speak the newer kind (Low Energy) don't work yet. Six devices can be
-connected at once. No lights, no rumble, no gyroscope.
+(**not tried with real ones yet**), and keyboards and mice of both kinds of Bluetooth (**not tried with real ones yet**, either). Six devices can be connected at once. No lights, no rumble, no gyroscope.
 
 1. The radio's chip wants a file of its maker. Beam's image has it, updates don't bring it. If your card doesn't have `/firmware/BCM4345C0.hcd`: put it there, from
    [Raspberry Pi's collection](https://github.com/RPi-Distro/bluez-firmware/tree/pios/trixie/debian/firmware/broadcom). It is for the chip on the Raspberry Pi, and only for that.

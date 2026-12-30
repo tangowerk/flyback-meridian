@@ -18,6 +18,7 @@ extern crate alloc;
 mod attributes;
 mod channels;
 mod classic;
+mod curve;
 mod desk;
 mod link;
 mod packet;
@@ -25,6 +26,7 @@ mod pairing;
 mod radio;
 mod scan;
 mod sdp;
+mod secret;
 mod serve;
 mod start;
 

@@ -3,10 +3,11 @@
 #![allow(dead_code)]
 
 pub mod pad;
+pub mod points;
 pub mod typist;
 
 use luneo_beam_bluetooth::Wire;
-use pad::Pad;
+use pad::{Pad, Way};
 use typist::{Quirk, Typist};
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 use std::task::{Context, Poll, Waker};
@@ -28,6 +29,8 @@ pub struct Chip {
     pub its: u32,
     pub address: [u8; 6],
     pub patched: bool,
+    /// Can't compute with points.
+    pub is_old: bool,
     taking: bool,
     pub got: Vec<(u16, Vec<u8>)>,
     /// Never answers this.
@@ -130,6 +133,13 @@ impl Chip {
     pub fn press(&mut self, pad: usize, report: &[u8]) {
         assert!(self.pads[pad].sends);
         self.deliver(pad, vec![(4, [&[0x1B, 31, 0], report].concat())]);
+    }
+
+    /// Somebody types a code on it. The device begins to tell how far they are.
+    pub fn enter_on(&mut self, pad: usize, code: u32) {
+        assert!(self.pads[pad].way != Way::Pad);
+        let said = self.pads[pad].enter(code);
+        self.deliver(pad, said);
     }
 
     pub fn lose(&mut self, pad: usize) {
@@ -339,6 +349,21 @@ impl Chip {
             0x200E => {
                 self.answer(command, 0, &[]);
                 self.say(&[&[4, 0x3E, 19, 1, 2][..], &[0; 17]].concat());
+                return true;
+            }
+            0x2025 if self.is_old => {
+                self.say(&[4, 0x0F, 4, 1, 1, low, high]);
+                return true;
+            }
+            0x2025 => {
+                self.say(&taken);
+                self.say(&[&[4, 0x3E, 66, 8, 0][..], &points::OF_CHIP].concat());
+                return true;
+            }
+            0x2026 => {
+                assert_eq!(with, points::OF_KEYBOARD);
+                self.say(&taken);
+                self.say(&[&[4, 0x3E, 34, 9, 0][..], &points::SHARED].concat());
                 return true;
             }
             0x2013 => {

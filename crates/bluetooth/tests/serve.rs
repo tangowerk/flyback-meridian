@@ -3,7 +3,7 @@
 mod chip;
 mod house;
 
-use chip::pad::{self, Pad, Trick};
+use chip::pad::{self, Pad, Trick, Way};
 use house::{House, OURS};
 use luneo_beam_bluetooth::{Bond, Error, Kind, News, Use, Wish};
 
@@ -172,7 +172,7 @@ fn nonsense_from_a_device_does_no_harm() {
 #[test]
 fn the_pad_computes_as_the_specification_does() {
     let r = [0xe0, 0x2e, 0x70, 0xc6, 0x4e, 0x27, 0x88, 0x63, 0x0e, 0x6f, 0xad, 0x56, 0x21, 0xd5, 0x83, 0x57];
-    let promised = pad::promise((true, [0xa6, 0xa5, 0xa4, 0xa3, 0xa2, 0xa1]), (false, [0xb6, 0xb5, 0xb4, 0xb3, 0xb2, 0xb1]), &r, &[1, 1, 0, 0, 0x10, 7, 7], &[2, 3, 0, 0, 8, 0, 5]);
+    let promised = pad::promise([0; 16], (true, [0xa6, 0xa5, 0xa4, 0xa3, 0xa2, 0xa1]), (false, [0xb6, 0xb5, 0xb4, 0xb3, 0xb2, 0xb1]), &r, &[1, 1, 0, 0, 0x10, 7, 7], &[2, 3, 0, 0, 8, 0, 5]);
     assert_eq!(promised, [0x86, 0x3b, 0xf1, 0xbe, 0xc5, 0x4d, 0xa7, 0xd2, 0xea, 0x88, 0x89, 0x87, 0xef, 0x3f, 0x1e, 0x1e]);
     let both = [0, 0xff, 0xee, 0xdd, 0xcc, 0xbb, 0xaa, 0x99, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11];
     assert_eq!(pad::encrypt([0; 16], both), [0x62, 0xa0, 0x6d, 0x79, 0xae, 0x16, 0x42, 0x5b, 0x9b, 0xf4, 0xb0, 0xe8, 0xf0, 0xe1, 0x1f, 0x9a]);
@@ -243,4 +243,114 @@ fn the_log_has_every_step_and_no_secrets() {
     }
     // The log of the system keeps the last 32 KB.
     assert!(h.log.len() < 150 && log.len() < 12 << 10, "{} lines, {} bytes", h.log.len(), log.len());
+}
+
+fn keyboard(way: Way) -> House {
+    House::with_pads(vec![Pad { address: PAD, calls: true, way, ..Pad::default() }])
+}
+
+fn code(news: News) -> u32 {
+    let News::Code(Some(code)) = news else { panic!("no code") };
+    code
+}
+
+/// As soon as it waits for that.
+fn enter(h: &mut House, code: u32) {
+    while h.line.0.borrow().pads[0].held.is_none() {
+        h.turn();
+    }
+    h.line.0.borrow_mut().enter_on(0, code);
+}
+
+#[test]
+fn a_keyboard_types_its_code() {
+    for (way, is_old) in [(Way::Old, false), (Way::Newer, false), (Way::Newer, true)] {
+        let mut h = keyboard(way);
+        h.line.0.borrow_mut().is_old = is_old;
+        let shown = code(h.pair());
+        assert!(shown < 1_000_000);
+        assert_eq!(h.desk.borrow().found[0].kind, Kind::Keyboard);
+        // Whoever has a chip that can't compute with points goes the old way.
+        if is_old {
+            h.line.0.borrow_mut().pads[0].way = Way::Old;
+            h.desk.borrow_mut().wish = Some(Wish::Look(0));
+            while !matches!(h.next(), News::NotPaired(_)) {}
+            let again = code(h.pair());
+            enter(&mut h, again);
+        } else {
+            assert!(h.news(150_000).is_none(), "the person takes their time");
+            enter(&mut h, shown);
+        }
+        assert!(matches!((h.next(), h.next()), (News::Code(None), News::Bonds)), "{way:?}");
+        assert!(matches!(h.next(), News::Opened { types: true, is_new: true, .. }), "{way:?}");
+        h.line.0.borrow_mut().press(0, &[0, 0, 4]);
+        assert!(matches!(h.next(), News::Report { number: 1, data, .. } if data == [0, 0, 4]));
+        let line = h.desk.borrow().bonds[0].write();
+        assert!(line.starts_with('P') && Bond::read(&line).unwrap() == h.desk.borrow().bonds[0]);
+
+        h.line.0.borrow_mut().lose(0);
+        assert!(matches!(h.next(), News::Closed { .. }));
+        assert!(matches!(h.next(), News::Opened { types: true, is_new: false, .. }), "{way:?} comes back");
+    }
+}
+
+#[test]
+fn a_keyboard_without_its_code() {
+    for way in [Way::Old, Way::Newer] {
+        let mut h = keyboard(way);
+        let shown = code(h.pair());
+        enter(&mut h, shown ^ 1);
+        assert!(matches!((h.next(), h.next()), (News::Code(None), News::NotPaired(Error::Pairing("the code wasn't the right one")))), "{way:?}");
+        code(h.pair());
+        assert!(matches!(h.news(400_000), Some(News::Code(None))));
+        assert!(matches!(h.next(), News::NotPaired(Error::Pairing("nobody typed the code"))));
+        code(h.pair());
+        h.desk.borrow_mut().wish = Some(Wish::Look(0));
+        assert!(matches!((h.next(), h.next()), (News::Code(None), News::NotPaired(Error::Pairing("given up")))));
+        assert!(h.desk.borrow().bonds.is_empty() && !h.line.0.borrow().pads[0].connected);
+    }
+    // One that wants none, one that lies in the end, and somebody who only sends back what we say.
+    let mut h = keyboard(Way::WantsNoCode);
+    assert!(matches!(h.pair(), News::NotPaired(Error::Pairing(why)) if why.contains("no code")));
+    let mut h = keyboard(Way::Newer);
+    h.line.0.borrow_mut().pads[0].trick = Trick::Lies;
+    let shown = code(h.pair());
+    enter(&mut h, shown);
+    assert!(matches!((h.next(), h.next()), (News::Code(None), News::NotPaired(_))));
+    let mut h = keyboard(Way::Newer);
+    h.line.0.borrow_mut().pads[0].mirrors = true;
+    code(h.pair());
+    assert!(matches!((h.next(), h.next()), (News::Code(None), News::NotPaired(Error::Pairing("it sent no good key")))));
+    assert!(h.desk.borrow().bonds.is_empty());
+}
+
+#[test]
+fn a_mouse_needs_no_code_and_may_not_type() {
+    let mut h = keyboard(Way::Mouse);
+    assert!(matches!(h.pair(), News::Bonds));
+    assert!(matches!(h.next(), News::Opened { types: false, .. }));
+    assert!(h.desk.borrow().bonds[0].write().starts_with('p'));
+}
+
+#[test]
+fn keys_that_come_early_are_not_lost() {
+    let mut h = keyboard(Way::Newer);
+    let shown = code(h.pair());
+    enter(&mut h, shown);
+    while !matches!(h.next(), News::Opened { .. }) {}
+    h.line.0.borrow_mut().lose(0);
+    assert!(matches!(h.next(), News::Closed { .. }));
+    // It still knows that we want its reports, and doesn't wait until we have asked for everything.
+    while !h.line.0.borrow().pads[0].encrypted || !h.line.0.borrow().pads[0].connected {
+        h.turn();
+    }
+    (0..20).for_each(|_| h.turn());
+    h.line.0.borrow_mut().pads[0].sends = true;
+    for key in 4..8 {
+        h.line.0.borrow_mut().press(0, &[0, 0, key]);
+    }
+    assert!(matches!(h.next(), News::Opened { .. }));
+    for key in 4..8 {
+        assert!(matches!(h.next(), News::Report { data, .. } if data == [0, 0, key]), "{key}");
+    }
 }

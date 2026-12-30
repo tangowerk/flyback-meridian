@@ -357,4 +357,4 @@ impl Radio {
     }
 }
 
-const NO_CODE: &str = "it wants no code, so nobody could tell whose keys these are";
+pub(crate) const NO_CODE: &str = "it wants no code, so nobody could tell whose keys these are";

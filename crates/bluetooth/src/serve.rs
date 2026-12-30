@@ -2,7 +2,7 @@
 
 use crate::attributes::Input;
 use crate::channels::INTERRUPT;
-use crate::classic::CALLED;
+use crate::classic::{CALLED, NO_CODE};
 use crate::desk::{Desk, Found, News, Wish};
 use crate::link::Peer;
 use crate::pairing::Bond;
@@ -101,7 +101,7 @@ impl Servant {
                     if let Some((peer, title, kind, page)) = found {
                         self.look = 0;
                         self.listen(Ears::Closed).await?;
-                        let result = if peer.classic { self.meet_classic(peer, page, title, kind == Kind::Keyboard).await } else { self.meet(peer, title).await };
+                        let result = if peer.classic { self.meet_classic(peer, page, title, kind == Kind::Keyboard).await } else { self.meet(peer, title, kind).await };
                         if let Err(why) = mild(result)? {
                             self.radio.desk.borrow_mut().tell(News::NotPaired(why));
                         }
@@ -302,9 +302,10 @@ impl Servant {
     }
 
     /// Pairs a new one.
-    async fn meet(&mut self, peer: Peer, title: String) -> Result<(), Error> {
+    async fn meet(&mut self, peer: Peer, title: String, kind: Kind) -> Result<(), Error> {
         let handle = self.radio.connect(peer, PATIENCE_US).await?.ok_or(Error::Pairing(ELSEWHERE))?;
-        let result = match self.radio.pair(handle, self.us, peer).await {
+        let result = match self.radio.pair(handle, self.us, peer, kind == Kind::Pad).await {
+            Ok(bond) if kind == Kind::Keyboard && !bond.with_code => Err(Error::Pairing(NO_CODE)),
             Ok(bond) => {
                 let bond = Bond { title, ..bond };
                 self.remember(bond.clone());
