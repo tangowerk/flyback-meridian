@@ -774,7 +774,7 @@ pub struct Desk {
 impl Desk {
     pub fn new(world: Fake, folder: &str, columns: usize) -> Self {
         // Nobody comes back for what was asked before.
-        let world = Fake { alone: true, waits: None, ..world };
+        let world = Fake { alone: true, waits: Default::default(), ..world };
         let mut desk = Self { shell: Shell::new(Layout::German, folder), world, columns, now: 0 };
         desk.settle();
         desk
