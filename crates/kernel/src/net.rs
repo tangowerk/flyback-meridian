@@ -261,7 +261,9 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
             osd.play_film(&mut display, &mut audio, &mut || {
                 while let PollIngressSingleResult::PacketProcessed | PollIngressSingleResult::SocketStateChanged = interface.poll_ingress_single(now(), &mut eth, &mut sockets) {}
                 while let Ok((data, _)) = sockets.get_mut::<udp::Socket>(socket).recv() {
-                    osd::test_key(&keys, data);
+                    if data.starts_with(b"LB-KEY") {
+                        keys.any.set(true);
+                    }
                 }
                 let _ = interface.poll_egress(now(), &mut eth, &mut sockets);
                 let _ = usb.as_mut().poll(&mut Context::from_waker(Waker::noop()));
