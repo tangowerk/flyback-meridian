@@ -822,6 +822,19 @@ fn a_setting_may_have_words() {
     assert_eq!(d.run("help drive-sound"), "drive-sound [off, soft, normal, loud]\na setting. drive-sound alone says what it is; drive-sound off and drive-sound = off are the same");
 }
 
+/// `drive-sound` stands for any setting that isn't there now.
+#[test]
+fn what_belongs_to_the_other_output_says_so() {
+    let mut d = desk();
+    d.world.values.remove("drive-sound");
+    assert_eq!(d.run("set drive-sound off"), "drive-sound: can't be set now");
+    d.world.is_crt = true;
+    for line in ["set drive-sound off", "drive-sound"] {
+        assert_eq!(d.run(line), "drive-sound: only for a display over HDMI, and this picture is for a CRT");
+    }
+    assert!(!d.run("set").contains("drive-sound"));
+}
+
 #[test]
 fn sticks() {
     let mut d = desk();

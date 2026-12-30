@@ -6,11 +6,10 @@
 //! fractional divider.
 
 use crate::fb::Framebuffer;
-#[cfg(feature = "test-keys")]
-use crate::time;
-use crate::{PERIPHERALS, clock, display, println, uart};
+use crate::{PERIPHERALS, clock, display, println, time, uart};
 use core::ptr::{read_volatile, write_volatile};
 use luneo_beam_proto::{Signal, split};
+use luneo_beam_signal::adapter;
 
 const HVS: usize = PERIPHERALS + 0x40_0000;
 /// The top bits choose the channel of HDMI 1.
@@ -59,6 +58,40 @@ fn write(address: usize, value: u32) {
 /// False in QEMU, where reading the block would be a fault.
 pub fn present() -> bool {
     display::port().is_some() && read(DPI + 4) == DPI_ID
+}
+
+/// Looks for an adapter on the pins, 1 ms. Before the log's first line and before anything makes a signal: takes the pins of both, also from a kernel
+/// that ran before, and gives back none. `uart::init` has to follow. Not in QEMU, whose pins know no pull.
+pub fn look() -> adapter::Found {
+    const PULLS: [usize; 2] = [GPIO + 0xE4, GPIO + 0xE8];
+    struct Inputs;
+    impl adapter::Pins for Inputs {
+        fn pull(&mut self, up: u32) {
+            for (i, register) in PULLS.into_iter().enumerate() {
+                let (mut mask, mut pulls) = (0, 0);
+                for bit in (0..16).filter(|bit| adapter::ALL >> (i * 16 + bit) & 1 == 1) {
+                    mask |= 0b11 << (bit * 2);
+                    pulls |= (if up >> (i * 16 + bit) & 1 == 1 { 0b01 } else { 0b10 }) << (bit * 2);
+                }
+                write(register, read(register) & !mask | pulls);
+            }
+            // A cable without a TV set takes 10 us to get there.
+            time::sleep(50);
+        }
+
+        fn levels(&mut self) -> u32 {
+            read(GPIO + 0x34)
+        }
+    }
+    let before = PULLS.map(read);
+    for pin in PINS {
+        function(pin, INPUT);
+    }
+    let found = adapter::look(&mut Inputs);
+    for (register, pulls) in PULLS.into_iter().zip(before) {
+        write(register, pulls);
+    }
+    found
 }
 
 /// Takes the signal from the pins and stops it, and HDMI's. A frame later `take_over` may follow.

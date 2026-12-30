@@ -6616,6 +6616,101 @@ def test_clock():
     assert file("tryboot.txt") == tried
 
 
+OUTPUT_CARD = ROOT / "target/test-output.sd"
+
+
+def test_output():
+    """One output from a start to the next: only its modes, for the menu, the shell, tests and senders, and another one after a restart."""
+    make_card(OUTPUT_CARD)
+    sd = ("-drive", f"if=sd,format=raw,file={OUTPUT_CARD}")
+    config = lambda: subprocess.run(["mtype", "-i", f"{OUTPUT_CARD}@@1048576", "::config.txt"], check=True, stdout=subprocess.PIPE).stdout
+    before = config()
+
+    def set_config(lines):
+        file = OUTPUT_CARD.with_suffix(".txt")
+        file.write_bytes(before + lines)
+        subprocess.run(["mcopy", "-o", "-i", f"{OUTPUT_CARD}@@1048576", file, "::config.txt"], check=True)
+
+    def crt(_, wait, port):
+        assert wait("address 10.0.2.15/24"), "no address from DHCP"
+        press = functools.partial(keys.press, "127.0.0.1", port=port)
+        _, ask = asker(wait, port)
+        press("=2c")
+        assert wait("post: over"), "the start was never told to its end"
+        ask("output|", 'Ok("CRT, fixed")')
+        ask("setting|effect", 'Ok("None of')
+        ask("setting|sound-out", 'Ok("None of')
+        ask("setting|volume", 'Ok("Some(')
+        # A sender hears which mode there is, and nothing changes here. One that wants the right mode gets it.
+        press("=43")
+        assert wait("receive: Waiting for a picture"), "F10 doesn't switch it on"
+        scart = bytes([4, 4, 1, 0]) + struct.pack("<8H", 720, 739, 801, 858, 240, 244, 247, 262)
+        hdmi = bytes(20)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.settimeout(2)
+            s.connect(("127.0.0.1", port))
+
+            def answers(mode, session):
+                s.send(b"LB\1\3" + bytes([session, 0, 0, 0]) + mode)
+                p = s.recv(2000)
+                assert len(p) == 76 and p[3] == 2 and p[4] == session, p
+                return p[44:64]
+
+            for _ in range(8):
+                assert answers(hdmi, 7)[0] == 4, "it says that it has a mode over HDMI"
+                time.sleep(0.1)
+            assert wait("wants 480p60, which is for the other output"), "nobody is told"
+            assert wait("receive: The PC wants to send 480p60, which is for HDMI."), "no word for a person"
+            assert "mode 480p60 after" not in wait.log() and "mode 480i60 after" not in wait.log()
+            end = time.monotonic() + 10
+            while answers(scart, 8) != scart:
+                assert time.monotonic() < end, "the right mode doesn't come"
+                time.sleep(0.05)
+        press("=43")
+        # The first one of the list is a mode for a CRT, and 1080 lines there are none.
+        press("m1", "@0.4", "2", "@0.4", "o")
+        assert wait("mode 288p50 after"), "no mode of its own"
+        ask("mode|720p50", 'Ok("asked")')
+        time.sleep(1)
+        assert "mode 720p50 after" not in wait.log()
+        # HDMI, with a restart.
+        press("m", "m8", "@0.4", "4", "@0.4", "3", "@0.4", "d", "@0.4", "o")
+        assert wait("luneo-beam 0", 2, timeout=40), "no restart"
+        assert wait("output HDMI, fixed", timeout=20), "still the other one"
+        assert wait("address 10.0.2.15/24", 2), "no address from DHCP"
+        ask("output|", 'Ok("HDMI, fixed")')
+
+    set_config(b"# start 720p50\n# output crt\n")
+    log = run("output", "keys", "ready", crt, sd)
+    assert "PANIC" not in log and "EXCEPTION" not in log
+    assert "output CRT, fixed" in log and "start mode 576i50 after" in log, "the line for the output doesn't go first"
+    after = config()
+    assert b"\n# output hdmi\n" in after and b"# start" not in after and b"# output crt" not in after and len(after) <= 512, after
+    check_card(OUTPUT_CARD)
+
+    def hdmi(_, wait, port):
+        assert wait("address 10.0.2.15/24"), "no address from DHCP"
+        press = functools.partial(keys.press, "127.0.0.1", port=port)
+        _, ask = asker(wait, port)
+        press("=2c")
+        assert wait("post: over"), "the start was never told to its end"
+        ask("setting|sound-out", 'Ok("Some(')
+        press("m1", "@0.4", "2", "@0.4", "o")
+        assert wait("mode 576p50 after"), "no mode of its own"
+        # A test may lift it.
+        ask("output|both", "Ok(")
+        ask("mode|576i50", 'Ok("asked")')
+        assert wait("mode 576i50 after"), "a test can't have the other one"
+        press("m1", "@0.3", "m")
+
+    log = run("output HDMI", "keys", "ready", hdmi, sd)
+    assert "PANIC" not in log and "EXCEPTION" not in log and "start mode" not in log
+    # Words that nobody knows are no line.
+    set_config(b"# output vga\n")
+    log = run("output unknown", "keys", "ready", None, sd)
+    assert "isn't known" in log and "PANIC" not in log
+
+
 def test_key(name):
     for file in (f"{name}.key", f"{name}.pub"):
         (ROOT / "target" / file).unlink(missing_ok=True)
@@ -6637,6 +6732,7 @@ NEEDS |= {name: {"keys"} for name in ("games", "remote")}
 NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "switching", "systems", "game_modes", "interlace", "pull", "buttons", "joysticks", "app_files", "viewer", "ringlet", "player", "apps", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 NEEDS |= {"installs": {"card", "short-trial"}, "clock": {"keys", "short-trial"}}
+NEEDS |= {"output": {"keys"}}
 NEEDS |= {"card_key": {"card"}}
 NEEDS |= {name: {"sticks"} for name in ("sticks", "stick_disk", "housed", "bootdisk", "one_disk")}
 NEEDS |= {"seat": {"sticks", "sticks-trial"}}
@@ -6708,7 +6804,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_clock, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_one_disk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_clock, test_output, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_one_disk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):

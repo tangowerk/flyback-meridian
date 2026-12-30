@@ -11,6 +11,8 @@ use luneo_beam_games::{Choice, DRIVE_SOUND, DRIVE_SOUNDS, Drives, FOR_ALL, GameI
 use luneo_beam_gpu::{Control, Effect};
 use luneo_beam_home::{Pass, Sheet};
 use luneo_beam_proto::{Mode, Place, Remote, SceneNames, Shape};
+use luneo_beam_signal::adapter::Found;
+use luneo_beam_signal::output::{Chosen, Output};
 
 /// A mode or size on trial goes back after this long without OK: nobody may see it.
 const TRIAL_US: u64 = 15_000_000;
@@ -56,6 +58,8 @@ pub enum Action {
     PreviousKernel,
     /// The processor at 1800 MHz from the next start on, or as usual: first on trial.
     Clock { fast: bool },
+    /// This output from the next start on, which is now; `None`: what is on the pins decides then.
+    Output(Option<Output>),
     Play(GameId),
     /// Read the list of games from the card, from the beginning.
     ReadGames,
@@ -172,8 +176,8 @@ fn title(folder: &str) -> &str {
 /// What the kernel knows.
 pub struct Facts<'a> {
     pub mode: Mode,
-    /// Modes over SCART are possible.
-    pub tv: bool,
+    /// The one output there is. `None`: both, as in QEMU, which has neither.
+    pub output: Option<Chosen>,
     pub sender: bool,
     /// One line about the picture.
     pub status: &'a str,
@@ -190,6 +194,12 @@ pub struct Facts<'a> {
     /// `None`: this board has no choice.
     pub clock: Option<Clock>,
     pub game: Option<Running<'a>>,
+}
+
+impl Facts<'_> {
+    fn has(&self, output: Output) -> bool {
+        self.output.is_none_or(|o| o.output == output)
+    }
 }
 
 /// Somebody sees the screen and has the keys from afar.
@@ -237,6 +247,9 @@ enum Page {
     /// How fast the processor is, and the question before that changes.
     Clock,
     Faster { fast: bool },
+    /// Which output there is after the next start, and the question before that changes.
+    Output,
+    Other { row: usize },
     /// What is plugged in, and one of them.
     Usb,
     Stick { number: u32 },
@@ -266,6 +279,8 @@ enum Note {
 /// As many rows as fit on the screen; a longer list moves.
 const LONGEST: usize = 10;
 const STICK: [&str; 3] = ["Eject", "Erase: new FAT32", "Erase: new exFAT"];
+/// The outputs to choose from, and in which row each is.
+const OUTPUTS: [(&str, Option<Output>); 3] = [("Automatic", None), ("CRT", Some(Output::Crt)), ("HDMI", Some(Output::Hdmi))];
 const CLOCKS: [&str; 2] = ["1500 MHz", "1800 MHz"];
 /// What one can say to an app that asks for the network. The first one is the one that OK alone says.
 const MAY: [(&str, Option<bool>); 3] = [("Not now", None), ("Yes, always", Some(true)), ("No, never", Some(false))];
@@ -350,8 +365,19 @@ fn disk_rows(drives: &Drives) -> usize {
 }
 
 fn modes(facts: &Facts) -> impl Iterator<Item = (&'static str, Mode)> + use<> {
-    let tv = facts.tv;
+    let tv = facts.has(Output::Crt);
     Mode::PRESETS.into_iter().filter(move |(_, m)| m.is_scart() == tv)
+}
+
+/// The start mode, the restart, the kernel before, and what this device has to choose.
+fn system_rows(facts: &Facts) -> usize {
+    3 + facts.output.is_some() as usize + facts.clock.is_some() as usize
+}
+
+/// What holds from the next start on.
+fn output_row(facts: &Facts) -> usize {
+    let fixed = facts.output.and_then(|o| o.fixed());
+    OUTPUTS.iter().position(|o| o.1 == fixed).unwrap_or(0)
 }
 
 impl Menu {
@@ -564,7 +590,7 @@ impl Menu {
                 self.page = Page::Closed;
                 None
             }
-            Page::Games | Page::Network | Page::Files(_) | Page::States { .. } | Page::Reset | Page::Disks { .. } | Page::Options | Page::Buttons { .. } | Page::Button { .. } | Page::Key { .. } | Page::Mode | Page::System | Page::Sure { .. } | Page::Clock | Page::Faster { .. } | Page::Usb | Page::Stick { .. } if now >= self.last_key + IDLE_US => {
+            Page::Games | Page::Network | Page::Files(_) | Page::States { .. } | Page::Reset | Page::Disks { .. } | Page::Options | Page::Buttons { .. } | Page::Button { .. } | Page::Key { .. } | Page::Mode | Page::System | Page::Sure { .. } | Page::Clock | Page::Faster { .. } | Page::Output | Page::Other { .. } | Page::Usb | Page::Stick { .. } if now >= self.last_key + IDLE_US => {
                 self.page = Page::Closed;
                 None
             }
@@ -609,7 +635,7 @@ impl Menu {
 
     /// Also those that games use by themselves, each with a geometry of its own.
     fn all_modes(&self, facts: &Facts) -> impl Iterator<Item = (&'static str, Mode)> + use<> {
-        let tv = facts.tv;
+        let tv = facts.has(Output::Crt);
         modes(facts).chain(self.settings.made().filter(move |_| tv))
     }
 
@@ -978,7 +1004,7 @@ impl Menu {
                 None
             }
             Page::Sound => {
-                let pick = self.choose(button, OUT_ROW + 1)?;
+                let pick = self.choose(button, OUT_ROW + facts.has(Output::Hdmi) as usize)?;
                 match (pick, self.row) {
                     (Pick::Back, _) => {
                         self.back();
@@ -1037,10 +1063,11 @@ impl Menu {
                 None
             }
             Page::System => {
-                let pick = self.choose(button, 3 + facts.clock.is_some() as usize)?;
+                let pick = self.choose(button, system_rows(facts))?;
                 match (pick, self.row) {
                     (Pick::Back, _) => self.back(),
-                    (Pick::Row(3), _) => self.open(Page::Clock, facts.clock.is_some_and(|c| c.fast) as usize),
+                    (Pick::Row(3), _) if facts.output.is_some() => self.open(Page::Output, output_row(facts)),
+                    (Pick::Row(3 | 4), _) => self.open(Page::Clock, facts.clock.is_some_and(|c| c.fast) as usize),
                     (Pick::Side(up), 0) => self.next_start(up, now, facts),
                     (Pick::Row(0), _) => self.next_start(true, now, facts),
                     (Pick::Row(row), _) => self.open(Page::Sure { restart: row == 1, alone: false }, 0),
@@ -1090,7 +1117,7 @@ impl Menu {
                 match pick {
                     Pick::Row(_) if clock.trial => self.tell(format_args!("On trial: it is decided in a minute"), now),
                     Pick::Row(row) if clock.fast != (row == 1) => self.open(Page::Faster { fast: row == 1 }, 0),
-                    Pick::Back => self.open(Page::System, 3),
+                    Pick::Back => self.open(Page::System, system_rows(facts) - 1),
                     _ => {}
                 }
                 None
@@ -1103,6 +1130,25 @@ impl Menu {
                 Pick::Side(_) => None,
                 _ => {
                     self.open(Page::Clock, !fast as usize);
+                    None
+                }
+            },
+            Page::Output => {
+                match self.choose(button, OUTPUTS.len())? {
+                    Pick::Row(row) if row != output_row(facts) => self.open(Page::Other { row }, 0),
+                    Pick::Back => self.open(Page::System, 3),
+                    _ => {}
+                }
+                None
+            }
+            Page::Other { row } => match self.choose(button, 2)? {
+                Pick::Row(1) => {
+                    self.page = Page::Closed;
+                    Some(Action::Output(OUTPUTS[row].1))
+                }
+                Pick::Side(_) => None,
+                _ => {
+                    self.open(Page::Output, row);
                     None
                 }
             },
@@ -1481,7 +1527,7 @@ impl Menu {
             Page::Shape { image } => self.shape_view(&mut v, image, facts),
             Page::Images => v.image = Some((Image::ALL[self.image].0, frame)),
             Page::Sound => {
-                let mut p = Panel::new(&mut v, "SOUND", OUT_ROW + 1, "OK play    Back");
+                let mut p = Panel::new(&mut v, "SOUND", OUT_ROW + facts.has(Output::Hdmi) as usize, "OK play    Back");
                 let y = p.row(0, self.row == 0, "Volume");
                 p.choice(0, y, format_args!("{} %", self.settings.volume));
                 for (i, (tone, name)) in TONES.iter().enumerate() {
@@ -1492,8 +1538,11 @@ impl Menu {
                 }
                 let y = p.row(DRIVES_ROW, self.row == DRIVES_ROW, "Disk drives");
                 p.choice(DRIVES_ROW, y, format_args!("{}", DRIVE_SOUNDS[self.settings.drive_sound]));
-                let y = p.row(OUT_ROW, self.row == OUT_ROW, "Goes to");
-                p.choice(OUT_ROW, y, format_args!("{}", SOUND_OUTS[self.settings.sound_out as usize]));
+                // A CRT has it from the jack, always.
+                if facts.has(Output::Hdmi) {
+                    let y = p.row(OUT_ROW, self.row == OUT_ROW, "Goes to");
+                    p.choice(OUT_ROW, y, format_args!("{}", SOUND_OUTS[self.settings.sound_out as usize]));
+                }
             }
             Page::Lag => self.lag.view(&mut v, time),
             Page::Details => {
@@ -1512,13 +1561,21 @@ impl Menu {
             }
             Page::Effects => self.effects_view(&mut v, facts),
             Page::System => {
-                let mut p = Panel::new(&mut v, "SYSTEM", 3 + facts.clock.is_some() as usize, "Left/right change  Back");
+                let mut p = Panel::new(&mut v, "SYSTEM", system_rows(facts), "Left/right change  Back");
                 let y = p.row(0, self.row == 0, "Start");
-                p.choice(0, y, format_args!("{}", self.settings.start.unwrap_or("as before")));
+                // One of the other output counts for nothing.
+                let start = self.settings.start.filter(|start| modes(facts).any(|(name, _)| name == *start));
+                p.choice(0, y, format_args!("{}", start.unwrap_or("as before")));
                 p.row(1, self.row == 1, "Restart");
                 p.row(2, self.row == 2, "Previous kernel");
+                let mut row = 3;
+                if facts.output.is_some() {
+                    let y = p.row(row, self.row == row, "Output");
+                    p.value(y, format_args!("{}", OUTPUTS[output_row(facts)].0));
+                    row += 1;
+                }
                 if let Some(clock) = facts.clock {
-                    let y = p.row(3, self.row == 3, "Processor");
+                    let y = p.row(row, self.row == row, "Processor");
                     p.value(y, format_args!("{}", CLOCKS[clock.fast as usize]));
                 }
             }
@@ -1570,6 +1627,34 @@ impl Menu {
                 let mut p = Panel::new(&mut v, if fast { "1800 MHZ?" } else { "1500 MHZ?" }, 2, "OK select    Back");
                 p.row(0, self.row == 0, "No");
                 p.row(1, self.row == 1, "Yes, restart now");
+            }
+            Page::Output => {
+                let mut p = Panel::wide(&mut v, "OUTPUT", OUTPUTS.len() + 1, "OK select    Back", 26);
+                for (i, (name, _)) in OUTPUTS.iter().enumerate() {
+                    let y = p.row(i, i == self.row, name);
+                    if i == output_row(facts) {
+                        p.dot(y);
+                    }
+                }
+                if let Some(now) = facts.output {
+                    let mut text = Text::<26>::new();
+                    let _ = core::fmt::write(&mut text, format_args!("Now {now}"));
+                    p.words(OUTPUTS.len(), text.bytes().utf8_chunks().next().map_or("", |c| c.valid()));
+                }
+            }
+            Page::Other { row } => {
+                let (title, words): (_, &[&str]) = match OUTPUTS[row].1 {
+                    None => ("AUTOMATIC?", &["CRT with an adapter,", "else HDMI"]),
+                    Some(Output::Crt) if facts.output.is_some_and(|o| o.found == Found::Nothing) => ("CRT?", &["No adapter was found!", "HDMI will be dark"]),
+                    Some(Output::Crt) => ("CRT?", &["HDMI will be dark"]),
+                    Some(Output::Hdmi) => ("HDMI?", &["The CRT will be dark"]),
+                };
+                let mut p = Panel::wide(&mut v, title, 2 + words.len(), "OK select    Back", 26);
+                p.row(0, self.row == 0, "No");
+                p.row(1, self.row == 1, "Yes, restart now");
+                for (i, words) in words.iter().enumerate() {
+                    p.words(2 + i, words);
+                }
             }
             Page::Sure { restart, .. } => {
                 let title = if restart { "RESTART?" } else { "PREVIOUS KERNEL?" };
@@ -1908,10 +1993,13 @@ impl<'a> Panel<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use luneo_beam_signal::output::Why;
     use crate::files::Item;
     use crate::games::tests::library;
 
     const S: u64 = 1_000_000;
+    const HDMI: Chosen = Chosen { output: Output::Hdmi, why: Why::Pins, found: Found::Nothing };
+    const CRT: Chosen = Chosen { output: Output::Crt, why: Why::Line, found: Found::Adapter { tv: true } };
 
     fn facts(mode: &str) -> Facts<'static> {
         static GAMES: std::sync::LazyLock<&Library> = std::sync::LazyLock::new(|| {
@@ -1920,7 +2008,7 @@ mod tests {
         });
         static FILES: Folder = Folder::new();
         static PASSES: Passes = Passes { apps: Vec::new(), given: Vec::new(), asks: None };
-        Facts { passes: &PASSES, games: *GAMES, files: &FILES, usb: &[], clock: None, mode: Mode::from_name(mode).unwrap(), tv: true, sender: false, status: "480i60", details: "Mode\t480i60\nUp\t1 s", scenes: SceneNames::new(["", "", "Games", "", "", "", "", "", ""]), locked: false, game: None }
+        Facts { passes: &PASSES, games: *GAMES, files: &FILES, usb: &[], clock: None, mode: Mode::from_name(mode).unwrap(), output: None, sender: false, status: "480i60", details: "Mode\t480i60\nUp\t1 s", scenes: SceneNames::new(["", "", "Games", "", "", "", "", "", ""]), locked: false, game: None }
     }
 
     #[test]
@@ -2203,6 +2291,45 @@ mod tests {
         assert_eq!(m.settings.start, Some("240p60-384"));
         press(&mut m, S, &f, &[Right]);
         assert_eq!(m.settings.start, Some("240p60"));
+    }
+
+    #[test]
+    fn each_output_has_its_own() {
+        for (output, start, other, rows) in [(CRT, "240p60", "720p60", OUT_ROW), (HDMI, "480p60", "576i50", OUT_ROW + 1)] {
+            let f = Facts { output: Some(output), ..facts(start) };
+            let mut m = menu();
+            assert!(m.all_modes(&f).all(|(_, mode)| Output::of(mode) == output.output) && m.all_modes(&f).count() > 1);
+            // The mode to start with goes round among them, also from one of the other output that an older card has.
+            m.settings.start = Mode::from_name(other).and_then(Mode::name);
+            open(&mut m, S, &f, Sheet::System, &[]);
+            for _ in 0..30 {
+                press(&mut m, S, &f, &[Right]);
+                assert_eq!(Output::of(Mode::from_name(m.settings.start.unwrap()).unwrap()), output.output);
+            }
+            // Where the sound goes is only a question with HDMI.
+            open(&mut m, S, &f, Sheet::Sound, &[Up]);
+            assert_eq!(m.row, rows - 1);
+        }
+    }
+
+    #[test]
+    fn the_output_changes_with_a_restart() {
+        let mut m = menu();
+        // QEMU has no choice.
+        open(&mut m, S, &facts("480i60"), Sheet::System, &[Digit(4)]);
+        assert_eq!(m.page, Page::System);
+        let f = Facts { output: Some(HDMI), clock: Some(Clock { over: true, fast: false, trial: false }), ..facts("480p60") };
+        // It is automatic, so that is no change.
+        assert_eq!((open(&mut m, S, &f, Sheet::System, &[Digit(4), Ok]), m.page, m.row), (None, Page::Output, 0));
+        assert_eq!((press(&mut m, S, &f, &[Down, Ok, Ok]), m.page, m.row), (None, Page::Output, 1));
+        assert_eq!((press(&mut m, S, &f, &[Ok, Down, Ok]), m.is_open()), (Some(Action::Output(Some(Output::Crt))), false));
+        assert_eq!(open(&mut m, S, &f, Sheet::System, &[Digit(4), Digit(3), Down, Ok]), Some(Action::Output(Some(Output::Hdmi))));
+        assert_eq!((open(&mut m, S, &f, Sheet::System, &[Digit(5)]), m.page), (None, Page::Clock));
+        press(&mut m, S, &f, &[Back]);
+        assert_eq!((m.page, m.row), (Page::System, 4));
+        let f = Facts { output: Some(CRT), ..facts("480i60") };
+        assert_eq!((open(&mut m, S, &f, Sheet::System, &[Digit(4)]), m.row), (None, 1));
+        assert_eq!(press(&mut m, S, &f, &[Digit(1), Down, Ok]), Some(Action::Output(None)));
     }
 
     #[test]
@@ -2588,7 +2715,7 @@ mod tests {
         assert_eq!(press(&mut m, S, &f, &[Right]), Some(Action::Place));
         assert_eq!((m.settings.place(made), m.settings.place(Mode::from_name("288p50").unwrap())), (at(1, 0), at(0, 0)));
         // Not over HDMI.
-        f.tv = false;
+        f.output = Some(HDMI);
         assert!(m.all_modes(&f).all(|(_, mode)| !mode.is_scart()));
     }
 
@@ -2667,7 +2794,7 @@ mod tests {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             let r = (seed >> 8) as usize;
             let mut f = facts(Mode::PRESETS[r % 13].0);
-            f.tv = !r.is_multiple_of(7);
+            f.output = if r.is_multiple_of(7) { Some(HDMI) } else { None };
             f.files = &files[r % 2];
             f.game = (i / 100 % 2 == 1).then_some(Running { system: System::ALL[i as usize / 200 % System::ALL.len()], frozen: i % 200 > 150, disk: i % 3 == 0, drives: (i % 5 == 0).then(|| Drives { count: 1 + i as usize % 3, ..one_drive(i as usize % 14, 14) }), options: if i % 4 == 0 { &SET } else { &[] }, for_all: [(i % 3 == 0).then_some(1), (i % 5 == 0).then_some(1)], layout: (i % 7 != 0).then(Layout::default), states: &states, now: now / S });
             now += (r % 3_000_000) as u64;

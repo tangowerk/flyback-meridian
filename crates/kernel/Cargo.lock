@@ -643,6 +643,7 @@ dependencies = [
  "luneo-beam-home",
  "luneo-beam-proto",
  "luneo-beam-saves",
+ "luneo-beam-signal",
  "luneo-beam-usb",
 ]
 

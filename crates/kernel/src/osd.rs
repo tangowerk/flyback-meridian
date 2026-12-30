@@ -6,7 +6,9 @@ use crate::over::Over;
 use crate::pull::Behind;
 use crate::play::{self, Event, FIRE, Play, by_place};
 use crate::world::{Beam, Turn};
-use crate::{audio::Audio, card::{self, Shelf}, date, display::Display, picture::Picture, println, restart, scart, time};
+use crate::{audio::Audio, card::{self, Shelf}, date, display::Display, picture::Picture, println, restart, time};
+#[cfg(feature = "test-keys")]
+use crate::scart;
 use crate::v3d::{Gpu, Progress};
 use alloc::{format, string::{String, ToString}, sync::Arc, vec::Vec};
 use core::cell::{Cell, RefCell};
@@ -18,6 +20,7 @@ use luneo_beam_gpu::{demo, plain};
 use luneo_beam_home::{Bar, Wish as Asked, Zone};
 use luneo_beam_menu::{Action, Clock, Button, Facts, Menu, Passes, Running, Settings, Sign, SoundOut, Text, Usb, View};
 use luneo_beam_proto::{Desk, KeptNames, Mode, Remote, dither};
+use luneo_beam_signal::output::{Chosen, Output};
 use luneo_beam_usb::{Events, Key, Look, Pad, Players, Typed, Way, Who};
 
 /// Until a restart by the shell, for its words to get to whoever is connected.
@@ -329,8 +332,8 @@ pub struct Osd {
     heard: u64,
     #[cfg(feature = "test-keys")]
     watch: scart::Watch,
-    /// Whether modes over SCART are possible. Asking the hardware takes too long for every turn.
-    tv: bool,
+    /// The display's.
+    output: Option<Chosen>,
     /// Names of the sender's scenes, and whether it is locked.
     scenes: KeptNames,
     locked: bool,
@@ -377,9 +380,8 @@ impl Osd {
     pub fn new(settings: Settings, audio: &mut Audio, display: &mut Display) -> Self {
         audio.set_volume(settings.volume);
         display.set_places(settings);
-        let tv = scart::present() || !display.has_hardware();
         Self {
-            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: false, restart_at: None, clock: None, leaving: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, first: Vec::new(), bar: false, over: Over::new(display.mode()), used: false, pads_seen: false, pull: false, type_in: None, eject: None, replaced: false, beam: Beam::default(),
+            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, heard: 0, output: display.output(), scenes: KeptNames::NONE, locked: false, reset: false, restart_at: None, clock: None, leaving: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, first: Vec::new(), bar: false, over: Over::new(display.mode()), used: false, pads_seen: false, pull: false, type_in: None, eject: None, replaced: false, beam: Beam::default(),
             #[cfg(feature = "test-keys")]
             test: Default::default(),
             places: false,
@@ -394,7 +396,7 @@ impl Osd {
 
     /// Files, the game and settings, for the shell: for this turn of the main loop.
     pub fn world<'a>(&'a mut self, user: crate::card::User, shelf: &'a mut Shelf, audio: &'a mut Audio) -> Turn<'a> {
-        Turn { beam: &mut self.beam, shelf, play: &mut self.play, menu: &mut self.menu, audio, user }
+        Turn { beam: &mut self.beam, shelf, play: &mut self.play, menu: &mut self.menu, output: self.output, audio, user }
     }
 
     /// Large letters, a US keyboard.
@@ -567,6 +569,8 @@ impl Osd {
             keys.clicks();
         }
         self.wheel(keys, now);
+        // Only a test changes it.
+        self.output = display.output();
         self.play(keys, sender, display, picture, audio, shelf);
         self.play.network(&mut self.beam.lines, &mut self.beam.door);
         let passes = Passes { apps: self.beam.door.apps.clone(), given: self.beam.door.passes.clone(), asks: self.beam.door.app_asks.clone() };
@@ -589,7 +593,7 @@ impl Osd {
         let browse = core::mem::take(&mut self.browse);
         let mut facts = Facts {
             mode: display.mode(),
-            tv: self.tv,
+            output: self.output,
             sender,
             status: text(report.status.bytes()),
             details: text(report.details.bytes()),
@@ -815,7 +819,7 @@ impl Osd {
             Action::SetOption { option, value } => _ = self.play.set_option(option.into(), value.into()),
             Action::SetForAll { which, value } => self.play.set_for_all(which.into(), value.into()),
             // What is on trial would become permanent under another name.
-            Action::PreviousKernel | Action::Clock { .. } if self.clock.is_some_and(|c| c.trial) => self.menu.tell(format_args!("On trial: it is decided in a minute"), time::micros()),
+            Action::PreviousKernel | Action::Clock { .. } | Action::Output(_) if self.clock.is_some_and(|c| c.trial) => self.menu.tell(format_args!("On trial: it is decided in a minute"), time::micros()),
             Action::Clock { fast } => {
                 let faster = fast.then(|| self.clock.is_some_and(|c| c.over) as usize);
                 match card::set_clock(faster).and_then(|()| restart::request_trial().map_err(card::Error::Restart)) {
@@ -826,6 +830,13 @@ impl Osd {
                     }
                 }
             }
+            Action::Output(output) => match card::set_output(output) {
+                Ok(()) => self.reset = true,
+                Err(e) => {
+                    println!("no other output: {e:?}");
+                    self.menu.failed(time::micros());
+                }
+            },
             Action::PreviousKernel => match card::previous().and_then(|()| restart::request_trial().map_err(card::Error::Restart)) {
                 Ok(()) => self.reset = true,
                 Err(e) => {
@@ -995,7 +1006,7 @@ impl Osd {
         }
         let mode = display.mode();
         self.play.drive_sound = self.menu.settings.drive_sound;
-        let event = self.play.poll(paused, self.tv, look, keys, &mut self.gpu, shelf, display, picture, audio);
+        let event = self.play.poll(paused, display.has(Output::Crt), look, keys, &mut self.gpu, shelf, display, picture, audio);
         if display.mode() != mode {
             self.gone();
         }

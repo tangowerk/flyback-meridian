@@ -8,6 +8,7 @@ use core::fmt::Write;
 use luneo_beam_home::Link;
 use luneo_beam_menu::Settings;
 use luneo_beam_proto::{Error, MAX_PACKET, PORT, Packet, VERSION, VSYNC_LEN, Vsync, hello};
+use luneo_beam_signal::output::Output;
 use smoltcp::iface::{Config, Interface, PollIngressSingleResult, PollResult, SocketSet};
 use smoltcp::socket::{dhcpv4, tcp, udp};
 use smoltcp::time::{Duration, Instant};
@@ -167,6 +168,26 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                             }
                             continue;
                         }
+                        // Of the other output: no picture comes of it, so the screen stays with whoever has it. The sender hears which mode there is,
+                        // as always, and that it isn't its own.
+                        if let Ok(Packet::SetMode(asked)) = &packet
+                            && !display.has(Output::of(asked.mode))
+                        {
+                            if only.is_none_or(|session| session == asked.session) {
+                                if status.refused(asked.mode) {
+                                    println!("a sender at {} wants {}, which is for the other output", from.endpoint, asked.mode);
+                                }
+                                let report = Vsync {
+                                    session: asked.session, seq: display.count(), time_us: time::micros(), period_ns: display.period_ns() as u32, shown_frame: 0,
+                                    missing_lines: 0, mode: display.mode(), lower_field: false, ready_us: 0, audio: None, remote: Some(osd.remote(display.mode())),
+                                };
+                                let mut packet = [0; VSYNC_LEN];
+                                if report.write(&mut packet).is_ok() {
+                                    let _ = socket.send_slice(&packet, from.endpoint);
+                                }
+                            }
+                            continue;
+                        }
                         let sound = matches!(packet, Ok(Packet::Audio(_)));
                         if sound {
                             osd.sound();
@@ -195,7 +216,11 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         audio.poll();
         parts.done("sound");
         #[cfg(feature = "test-keys")]
-        if let Some(mode) = crate::world::MODE.0.take().filter(|m| m.is_scart() || !display.has_hardware()) {
+        if crate::world::BOTH.swap(false, core::sync::atomic::Ordering::Relaxed) {
+            display.set_output(None);
+        }
+        #[cfg(feature = "test-keys")]
+        if let Some(mode) = crate::world::MODE.0.take().filter(|m| display.has(Output::of(*m))) {
             picture.hold(mode, &mut display);
         }
         display.poll();
@@ -425,6 +450,9 @@ fn write_report(
     match display.mode_name() {
         Some(name) => line(&mut r, "Mode", format_args!("{name}")),
         None => line(&mut r, "Mode", format_args!("{}x{}", mode.width(), mode.height())),
+    }
+    if let Some(output) = display.output() {
+        line(&mut r, "Output", format_args!("{output}"));
     }
     line(&mut r, "Rate", format_args!("{}.{:03} Hz", mhz / 1000, mhz % 1000));
     line(&mut r, "Lines", format_args!("{}.{:03} kHz", hz / 1000, hz % 1000));

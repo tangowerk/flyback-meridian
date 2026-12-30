@@ -2014,7 +2014,11 @@ fn setting_name(all: &'static [&'static str], typed: &str) -> Option<&'static st
 }
 
 async fn setting(ctx: &Ctx, name: &'static str, words: &[Word]) -> Res<Input> {
-    let now: Setting = ctx.now(move |w| w.setting(name)).await.ok_or_else(|| format!("{name}: can't be set now"))?;
+    let (now, outputs) = ctx.now(move |w| (w.setting(name), w.outputs())).await;
+    let now: Setting = now.ok_or_else(|| match outputs {
+        (true, false) => format!("{name}: only for a display over HDMI, and this picture is for a CRT"),
+        _ => format!("{name}: can't be set now"),
+    })?;
     let words: Vec<&str> = words.iter().map(|w| w.text.as_str()).skip_while(|w| *w == "=").collect();
     let value = match words[..] {
         [] => return Ok(Fixed::of([shown(name, now)])),
