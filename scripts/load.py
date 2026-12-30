@@ -52,7 +52,8 @@ if not a.no_load:
     data = len(kernel).to_bytes(4, "little") + zlib.crc32(kernel).to_bytes(4, "little") + kernel
     while data:
         data = data[os.write(fd, data[:4096]):]
-    answer = read(b"LOAD OK", 3)
+    # Longer than the kernel waits for the next byte.
+    answer = read(b"LOAD OK", 5)
     if b"LOAD OK" not in answer:
         sys.exit(f"loading failed: {answer!r}")
 log = open(a.log, "wb", buffering=0) if a.log else None

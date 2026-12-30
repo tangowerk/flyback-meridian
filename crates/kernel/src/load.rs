@@ -12,7 +12,9 @@ const MAGIC: &[u8; 8] = b"LB-LOAD\n";
 /// RAM that nothing else uses: far from this program, below the firmware's device tree and the GPU's memory.
 pub const STAGING: usize = 0x1000_0000;
 const MAX: usize = 16 << 20;
-const SILENCE_US: u64 = 500_000;
+/// Only once somebody has said MAGIC: a load that breaks off holds up the main loop for this long, well within the watchdog's 16 s. A sender on a busy
+/// computer has stood still for more than half a second.
+const SILENCE_US: u64 = 3_000_000;
 
 unsafe extern "C" {
     static __image_start: u8;

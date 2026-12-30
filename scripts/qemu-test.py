@@ -17,6 +17,7 @@ import os
 import pathlib
 import random
 import re
+import select
 import shutil
 import signal
 import socket
@@ -27,6 +28,7 @@ import tempfile
 import threading
 import time
 import traceback
+import tty
 import types
 import zipfile
 import zlib
@@ -361,8 +363,22 @@ def reload_after_fault():
     try:
         device = re.search(r"/dev/pts/\d+", qemu.stdout.readline())[0]
         time.sleep(1)
-        log = subprocess.run([ROOT / "scripts/load.py", "--device", device, "--seconds", "3", ROOT / "target/test-normal.img"],
-                             stdout=subprocess.PIPE, text=True, timeout=900).stdout
+        # One that breaks off: it is given up after a while.
+        with open(device, "r+b", buffering=0) as line:
+            tty.setraw(line)
+            line.write(b"LB-LOAD\n" + (1 << 20).to_bytes(4, "little") + bytes(100))
+            said, end = b"", time.monotonic() + 30
+            while b"LOAD FAILED" not in said:
+                assert time.monotonic() < end, f"a load that broke off doesn't end: {said!r}"
+                if select.select([line], [], [], 1)[0]:
+                    said += line.read(4096)
+        # And one whose sender has to wait for a processor in the middle.
+        sender = subprocess.Popen([ROOT / "scripts/load.py", "--device", device, "--seconds", "3", ROOT / "target/test-normal.img"], stdout=subprocess.PIPE, text=True)
+        time.sleep(3)
+        sender.send_signal(signal.SIGSTOP)
+        time.sleep(1.2)
+        sender.send_signal(signal.SIGCONT)
+        log = sender.communicate(timeout=900)[0]
     finally:
         qemu.kill()
         qemu.wait()
@@ -2172,6 +2188,12 @@ def sticks(all, big, qmp_path, wait, port):
     assert all.get(0, "late.txt") == b"late" * 100000
 
 
+def described(file, name):
+    """The description of a device's reports, from a test in crates/usb."""
+    source = (ROOT / "crates/usb" / file).read_text().split(f"{name}: &[u8] = &[")[1].split("];")[0]
+    return bytes(int(n, 0) for n in re.findall(r"0x[0-9A-F]+|\d+", re.sub("//.*", "", source)))
+
+
 STICKS_CARD = ROOT / "target/test-sticks-card.img"
 POST_CARD = ROOT / "target/test-post-card.img"
 
@@ -2196,6 +2218,42 @@ def start_told(qmp_path, wait, port):
     assert wait("post: over"), "the start was never told to its end"
     time.sleep(0.5)
     screenshot(qmp_path, "qemu-post")
+
+
+def with_radio(qmp_path, wait, port):
+    _, ask = asker(wait, port)
+    # Before that there is no network, and nobody hears the question.
+    assert wait("bluetooth: 0 paired"), "the pairings weren't looked for"
+    ask("set|bluetooth|1", 'Ok("done")')
+    assert wait(" saved in "), "the setting isn't on the card"
+
+
+def pair_on_card(card):
+    """A keyboard, a mouse, and a controller and a keyboard with Low Energy, and a line that nobody knows."""
+    key, low = "11" * 16, f"{'22' * 10} {'33' * 16}"
+    listed, both = described("src/keys.rs", "WITH_A_LIST").hex(), described("src/keys.rs", "WITH_BITS").hex()
+    lines = (f"ka10203040506 {key} 004c03210d {listed} Somebody's Keyboard", f"ca20203040506 {key} 00010002 {both} Somebody's Mouse",
+             f"pa30203040506 {key} {low} Xbox Wireless Controller", f"Ra40203040506 {key} {low} Somebody's other one", f"za50203040506 {key} {low} Somebody's future")
+    subprocess.run(["mmd", "-D", "s", "-i", f"{card}@@1048576", "::ssh"], check=False, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(["mcopy", "-o", "-i", f"{card}@@1048576", "-", "::ssh/bluetooth"], check=True, input="".join(line + "\n" for line in lines).encode())
+
+
+def radio_told(qmp_path, wait, port):
+    """The self test with devices by radio: only the mouse is here, and the keyboard comes while the rest is told."""
+    def opened(number, ids, how, name, description):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.sendto(b"LB-AIRo" + struct.pack("<B2HBB", number, *ids, how, len(name)) + name + description, ("127.0.0.1", port))
+
+    assert wait("bluetooth: 5 paired"), "the pairings weren't read"
+    opened(2, (1, 2), 0, b"Somebody's Mouse", described("src/keys.rs", "WITH_BITS"))
+    assert wait("bluetooth: mouse 0001:0002")
+    keys.press("127.0.0.1", "^", port=port)
+    keys.press("127.0.0.1", "=2c", port=port)
+    assert wait("post: HID: "), "no line for hands"
+    opened(1, (0x4C, 0x321), 2, b"Somebody's Keyboard", described("src/keys.rs", "WITH_A_LIST"))
+    assert wait("post: over"), "the start was never told to its end"
+    time.sleep(0.5)
+    screenshot(qmp_path, "qemu-post-radio")
 
 
 def test_post():
@@ -2223,6 +2281,20 @@ def test_post():
     assert bad == ["USB 3", "Made up Stick of nothing", "67 MB", "NTFS", "can't be read yet (!)"], bad
     assert late == ["USB 3", "Made up Stick of nothing", "67 MB", "FAT16"], late
     assert told(log, "HID")[0] == ["no keyboard (!)"] and told(log, "HID")[1][-1] == "gamepad, player 1", told(log, "HID")
+    fill_states(POST_CARD)
+    card = ("-drive", f"if=sd,format=raw,file={POST_CARD}")
+    run("radio on", "sticks", "ready", with_radio, card)
+    pair_on_card(POST_CARD)
+    # Whoever has no network has a keyboard by radio all the same.
+    log = run("radio without a network", "sticks", "bluetooth: 5 paired", None, card, network=False)
+    assert "bluetooth: 5 paired" in log and "PANIC" not in log and "EXCEPTION" not in log, "without a network nobody is known"
+    log = run("post by radio", "sticks", "ready", radio_told, card)
+    assert "PANIC" not in log and "EXCEPTION" not in log
+    rows = [row for row in told(log, "HID") if row[0] == "Bluetooth" or "no keyboard" in row[0]]
+    away = "paired, not connected"
+    assert rows == [["Bluetooth", "Keyboard 004c:0321", away], ["Bluetooth", "Mouse 0001:0002", "mouse"], ["Bluetooth", "Keyboard", away],
+                    ["Bluetooth", "Xbox Wireless Controller", away], ["Bluetooth", "Keyboard 004c:0321", "keyboard (German)"]], rows
+    assert "Somebody" not in log and "asks which keyboard" not in log, "a name, or a question"
 
 
 def test_sticks():
@@ -4017,7 +4089,8 @@ def neogeo(turn, qmp_path, wait, port):
         time.sleep(3)
         press("[e2+4e", "@2", "]4e+e2")
         assert wait("forward: "), "it doesn't go forward"
-        press("[e2+4b", "@2", "]4b+e2")
+        # Not longer: two seconds took nearly all that there was, on some computers all.
+        press("[e2+4b", "@1", "]4b+e2")
         assert wait("back: "), "it doesn't go back"
         gone, left = map(int, re.findall(r"back: (\d+) pictures in \d+ ms, (\d+) more in", wait.log())[-1])
         assert gone > 0 and left > 0, (gone, left)
@@ -4528,23 +4601,67 @@ def pads(qmp_path, wait, port):
             s.sendto(b"LB-AIR" + kind + data, ("127.0.0.1", port))
         time.sleep(0.05)
 
-    source = (ROOT / "crates/usb/tests/makers.rs").read_text().split("XBOX_BY_RADIO: &[u8] = &[")[1].split("];")[0]
-    description = bytes(int(n, 0) for n in re.findall(r"0x[0-9A-F]+|\d+", source))
-    report = lambda low=0, x=0x8000, y=0x8000: air(b"r", b"\1" + struct.pack("<4H2H4B", x, y, 0x8000, 0x8000, 0, 0, 0, low, 0, 0))
+    def opened(number, how, ids, name, description):
+        air(b"o", struct.pack("<B2HBB", number, *ids, how, len(name)) + name + description)
+
+    description = described("tests/makers.rs", "XBOX_BY_RADIO")
+    report = lambda low=0, x=0x8000, y=0x8000: air(b"r", b"\0\1" + struct.pack("<4H2H4B", x, y, 0x8000, 0x8000, 0, 0, 0, low, 0, 0))
     name = b"Xbox Wireless Controller"
-    connect = lambda: air(b"o", bytes([len(name)]) + name + description)
+    connect = lambda: opened(0, 0, (0x45E, 0xB13), name, description)
     connect()
     report(1)
     report(0, 0xC000)
     says("by radio", r'"Xbox Wireless Controller" Bluetooth, there, presses \[0, 0, 0, 0, 1, .*counts as 0x8, .*, watched')
-    air(b"c")
+    air(b"c", b"\0")
     says("radio gone", '"Xbox Wireless Controller" Bluetooth, gone, ')
     connect()
     report(1)
     says("radio back", r"Bluetooth, there, presses \[0, 0, 0, 0, 2, .*came back 1, watched")
     report(3)
     says("B by radio", "not watched")
-    air(b"c")
+    # A keyboard beside it, with a list behind an id. Another one has a bit for each key, a mouse, and wasn't paired with a code.
+    listed, bits = described("src/keys.rs", "WITH_A_LIST"), described("src/keys.rs", "WITH_BITS")
+    opened(1, 2, (0x4C, 0x321), b"Keyboard", listed)
+    opened(2, 0, (1, 2), b"Both", bits)
+    assert wait("bluetooth: keyboard 004c:0321") and wait("bluetooth: mouse 0001:0002"), "the kind wasn't seen"
+
+    def by_radio(number, words):
+        for word in words:
+            usage = int(word[1:3], 16)
+            down = bytes([1, 0, 0, usage, 0, 0, 0, 0, 0]) if number == 1 else bytes([1, 0]) + (1 << usage).to_bytes(13, "little")
+            air(b"r", bytes([number, 0]) + down)
+            air(b"r", bytes([number, 0, 1]) + bytes(len(down) - 1))
+
+    by_radio(2, [*typed("pads"), "=28"])
+    time.sleep(1)
+    says("typed without a code", "not watched")
+    by_radio(1, [*typed("pads"), "=28"])
+    says("typed", ", watched")
+    # All at the same time. A was still held.
+    report(0)
+    report(1)
+    air(b"r", b"\2\0\3" + struct.pack("<B2h", 0, 5, 5))
+    says("the controller goes on", r"Bluetooth, there, presses \[0, 0, 0, 0, 1, ")
+    by_radio(1, ["=29"])
+    says("Escape by radio", "not watched")
+    # An Apple keyboard, German: its key left of 1 calls itself the other one, and means <.
+    press(*typed("echo a>b"), "=28", "@0.3")
+    by_radio(1, [*typed("pads"), "=35", "=05", "=28"])
+    says("the key left of 1", ", watched")
+    by_radio(1, ["=29"])
+    says("and back", "not watched")
+    # It goes away with a key held, and that ends: else the next letters would have shift.
+    air(b"r", b"\1\0\1\2" + bytes(7))
+    air(b"c", b"\1")
+    press(*typed("pads"), "=28")
+    says("nothing is held", ", watched")
+    press("=29")
+    # What is typed, the names and codes are nobody's business.
+    air(b"k", struct.pack("<I", 123456))
+    air(b"k")
+    assert "123456" not in wait.log() and "Both" not in wait.log() and "it sends [01, 00, 00" not in wait.log()
+    air(b"c", b"\0")
+    air(b"c", b"\2")
 
 
 PADS_CARD = ROOT / "target/test-pads-card.img"

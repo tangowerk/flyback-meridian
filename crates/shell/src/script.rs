@@ -74,6 +74,8 @@ pub struct State {
     pub name: String,
     pub args: Args,
     pub status: i32,
+    /// How the last `$( )` ended since a command began. It only counts if there is no command around it.
+    inner: Option<i32>,
     pub settings: &'static [&'static str],
     /// `$LINENO`
     pub line: u32,
@@ -660,7 +662,8 @@ pub async fn capture(env: &Env, list: Rc<List>) -> Res<String> {
         }
         held.more(bytes.len() - before)?;
     }
-    env.status(state.borrow().status);
+    // `$?` stays what it was for all that stands behind it: `a=$(false) b=$?`.
+    env.state.borrow_mut().inner = Some(state.borrow().status);
     Ok(text::decode(&bytes).trim_end_matches('\n').into())
 }
 
@@ -1067,10 +1070,10 @@ async fn inside(env: &Env, command: &Command) -> Res<Flow> {
                     return Ok(run(env.clone(), then.clone()).await);
                 }
             }
-            env.status(0);
             if let Some(list) = or_else {
                 return Ok(run(env.clone(), list.clone()).await);
             }
+            env.status(0);
         }
         Command::For { name, words: all, body } => {
             let all = match all {
@@ -1080,7 +1083,10 @@ async fn inside(env: &Env, command: &Command) -> Res<Flow> {
                 }
                 None => env.state.borrow().args.clone(),
             };
-            env.status(0);
+            // The first turn still sees what was before.
+            if all.list().is_empty() {
+                env.status(0);
+            }
             for value in all.list() {
                 assign(env, name, value.clone()).await?;
                 if let Some(flow) = turn(run(env.clone(), body.clone()).await) {
@@ -1095,16 +1101,20 @@ async fn inside(env: &Env, command: &Command) -> Res<Flow> {
                 Ok(text.trim().is_empty() || expand::math(env, &text).await? != 0)
             };
             work(start).await?;
-            env.status(0);
+            let mut any = false;
             loop {
                 env.step().await;
                 if !work(when).await? {
                     break;
                 }
+                any = true;
                 if let Some(flow) = turn(run(env.clone(), body.clone()).await) {
                     return Ok(flow);
                 }
                 work(step).await?;
+            }
+            if !any {
+                env.status(0);
             }
         }
         Command::While { until, test: when, body } => {
@@ -1128,8 +1138,7 @@ async fn inside(env: &Env, command: &Command) -> Res<Flow> {
         }
         Command::Case { word, arms } => {
             let text: Vec<char> = one(env, word).await?.chars().collect();
-            env.status(0);
-            let mut goes_on = false;
+            let (mut goes_on, mut any) = (false, false);
             for (patterns, list, after) in arms {
                 for p in patterns {
                     goes_on = goes_on || matches(&letters(env, p).await?, &text, false);
@@ -1137,11 +1146,19 @@ async fn inside(env: &Env, command: &Command) -> Res<Flow> {
                 if !goes_on {
                     continue;
                 }
+                // The last one that ran counts, and one without commands is well.
+                any = !list.is_empty();
                 let flow = run(env.clone(), list.clone()).await;
-                if flow != Flow::Next || *after == After::End {
+                if flow != Flow::Next {
                     return Ok(flow);
                 }
+                if *after == After::End {
+                    break;
+                }
                 goes_on = *after == After::Through;
+            }
+            if !any {
+                env.status(0);
             }
         }
         Command::Math(word) => {
@@ -1251,8 +1268,7 @@ async fn simple(env: &Env, stage: &Stage, input: Option<Input>, out: Option<(Str
     if assigns.is_empty() && let Some(flow) = value(env, all).await? {
         return Ok(flow);
     }
-    // `$( )` in it may say otherwise.
-    env.status(if all.is_empty() { 0 } else { env.state.borrow().status });
+    env.state.borrow_mut().inner = None;
     let (words, _held) = words(env, all, commands::finds_files).await?;
     let Some(first) = words.first().map(|w| w.text.clone()) else {
         for a in assigns {
@@ -1265,6 +1281,9 @@ async fn simple(env: &Env, stage: &Stage, input: Option<Input>, out: Option<(Str
         if let Some((file, append)) = out {
             store(env, Fixed::of([]), &file, append).await?;
         }
+        // Not before: the values may ask how the command before it went.
+        let status = env.state.borrow_mut().inner.take().unwrap_or(0);
+        env.status(status);
         return Ok(Flow::Next);
     };
     if words.len() == 1 && first == "exec" && !env.state.borrow().functions.contains_key("exec") {
@@ -2521,6 +2540,9 @@ async fn quick(env: &Env, first: &str, flags: &[(char, String)], words: &[parse:
             let ctx = env.ctx();
             for a in &args {
                 let remove = async {
+                    if a.is_empty() {
+                        return Err(commands::NO_NAME.into());
+                    }
                     let f = ctx.find(&ctx.whole(a)).await?;
                     if !f.is_folder() {
                         return Err(says(&f.path, &Fault::NotAFolder));

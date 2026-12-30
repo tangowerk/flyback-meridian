@@ -13,6 +13,7 @@ count = []
 [dependencies]
 aes = "0.9"
 getrandom = "0.4"
+luneo-beam-usb = { path = "../usb" }
 
 [dev-dependencies]
 luneo-beam-bluetooth = { path = ".", features = ["count"] }

@@ -15,6 +15,7 @@ mod nintendo;
 mod pad;
 mod path;
 mod reader;
+mod swap;
 mod typed;
 mod xbox;
 
@@ -28,6 +29,7 @@ pub use keys::{Decoder, Key, PadKey};
 pub use pad::{Buttons, DEAD_ZONE, Look, PLAYERS, PULLED, Pad, Players, Stick, TILTED, Who};
 pub use path::Path;
 pub use reader::Reader;
+pub use swap::Swap;
 pub use typed::Typed;
 pub use xbox::Message;
 
@@ -68,6 +70,8 @@ pub enum Kind {
         boot: bool,
         /// Length of the report descriptor; 0 if it has none.
         descriptor: u16,
+        /// Which form a keyboard has, by its own word: 13 ISO, 33 US, 0 it doesn't say.
+        country: u8,
     },
     Xbox360,
     /// Also the Series.
@@ -118,8 +122,8 @@ pub fn interfaces(configuration: &[u8]) -> impl Iterator<Item = Interface> + '_ 
                         break false;
                     }
                     (HID_DESCRIPTOR, 9..) if d[6] == REPORT_DESCRIPTOR => {
-                        if let Some((_, Kind::Hid { descriptor, .. })) = &mut this {
-                            *descriptor = u16::from_le_bytes([d[7], d[8]]);
+                        if let Some((_, Kind::Hid { descriptor, country, .. })) = &mut this {
+                            (*descriptor, *country) = (u16::from_le_bytes([d[7], d[8]]), d[4]);
                         }
                     }
                     (ENDPOINT, 7..) if d[2] & 0xF != 0 && d[3] & 3 == INTERRUPT => {
@@ -154,7 +158,7 @@ fn kind(d: &[u8]) -> Option<Kind> {
                 2 => Protocol::Mouse,
                 _ => Protocol::Other,
             };
-            Some(Kind::Hid { protocol, boot: subclass == 1, descriptor: 0 })
+            Some(Kind::Hid { protocol, boot: subclass == 1, descriptor: 0, country: 0 })
         }
         (VENDOR, 0x5D, 1) => Some(Kind::Xbox360),
         // Its other interfaces look the same and are for sound.
@@ -219,7 +223,7 @@ mod tests {
     #[test]
     fn finds_keyboard_and_mouse() {
         let found: Vec<_> = interfaces(REMOTE).collect();
-        let hid = |protocol, descriptor| Kind::Hid { protocol, boot: true, descriptor };
+        let hid = |protocol, descriptor| Kind::Hid { protocol, boot: true, descriptor, country: 0 };
         let keyboard = Interface { number: 2, kind: hid(Protocol::Keyboard, 65), input: endpoint(1, 8, 10), output: None };
         let mouse = Interface { number: 3, kind: hid(Protocol::Mouse, 0), input: endpoint(2, 16, 4), output: Some(endpoint(2, 16, 4)) };
         assert_eq!(found, [keyboard, mouse]);
