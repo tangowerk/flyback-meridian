@@ -18,8 +18,8 @@ const DEEPEST: usize = 200;
 /// What it says then.
 pub const TOO_MANY: &str = "more than 10000 files at once";
 
-pub fn few(all: &[Found]) -> Res<()> {
-    if all.len() > MOST_FILES { Err(TOO_MANY.into()) } else { Ok(()) }
+pub fn few(files: usize) -> Res<()> {
+    if files > MOST_FILES { Err(TOO_MANY.into()) } else { Ok(()) }
 }
 
 fn not_too_many(n: usize) -> Res<()> {
@@ -102,6 +102,8 @@ impl Stream for Listed {
                     continue;
                 };
                 out.push(match self.long {
+                    // A folder by the words that were typed for it (`ls -d ../texts`).
+                    None if e.name.contains('/') || matches!(e.name.as_str(), "." | ".." | "~") => Thing::Entry(Found::new(path::whole(folder, &e.name), e)),
                     None => Thing::Entry(Found::new(path::join(folder, &e.name), e)),
                     // A line each, so that the columns stand below each other.
                     Some((longest, zone)) => {

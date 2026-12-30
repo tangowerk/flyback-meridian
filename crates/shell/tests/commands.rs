@@ -110,8 +110,10 @@ fn into_files() {
     // Bytes stay as they are.
     d.run("cat /games/c64/krakout.d64 > copy");
     assert_eq!(d.world.data("/home/copy").len(), 2011);
-    d.run("cat notes.txt nothing > new");
+    d.run("cat nothing > new");
     assert!(!d.world.has("/home/new"));
+    assert_eq!(d.run("cat notes.txt nothing > new; echo $?"), "cat: ~/nothing: not found\n1");
+    assert_eq!(d.world.data("/home/new"), d.world.data("/home/notes.txt"));
     d.run("grep xyz notes.txt > empty");
     assert_eq!(d.world.data("/home/empty"), "");
     assert_eq!(d.run("sort notes.txt > NOTES.txt"), "sort: ~/notes.txt: is being read by the same line");
@@ -209,7 +211,7 @@ fn a_fault_keeps_the_old_one() {
     d.world.room = 50_000;
     assert_eq!(d.run("cat big > notes.txt"), "cat: ~/notes.txt: the card is full");
     d.world.room = 1 << 30;
-    d.run("cat big nothing > notes.txt");
+    d.run("cat nothing nobody > notes.txt");
     d.shell.text("cat big big big > notes.txt\n");
     (0..30).for_each(|_| d.turn());
     d.shell.key(0xE0, true);
@@ -460,6 +462,40 @@ fn values() {
     assert_eq!(d.run("set nothing"), "set: nothing: no such setting. set shows them all");
 }
 
+/// One of several that isn't there is told, and the rest is done.
+#[test]
+fn some_are_missing() {
+    for (line, said) in [
+        ("cat fruit none a.txt; echo $?", "cat: ~/none: not found\napple\na\n1"),
+        ("cat none nobody; echo $?", "cat: ~/none: not found\ncat: ~/nobody: not found\n1"),
+        ("cat fruit texts; echo $?", "cat: ~/texts: is a folder\napple\n1"),
+        ("ls -d fruit none; echo $?", "ls: ~/none: not found\nfruit (6)\n2"),
+        ("grep apple fruit none; echo $?", "grep: ~/none: not found\nfruit:apple\n2"),
+        ("grep x fruit none; echo $?", "grep: ~/none: not found\n2"),
+        ("grep -q apple fruit none; echo $?", "grep: ~/none: not found\n0"),
+        ("awk '{ print $1 }' none fruit; echo $?", "awk: ~/none: not found\napple\n2"),
+        ("mkdir texts new; echo $?; ls -d new", "mkdir: ~/texts: exists already\n1\nnew"),
+        ("touch none/x new; echo $?; ls -d new", "touch: ~/none/x: not found\n1\nnew (0)"),
+        ("rmdir texts none new; echo $?", "rmdir: ~/none: not found\nrmdir: ~/new: not found\n1"),
+        ("rm -f fruit none; echo $?; ls -d fruit", "1 removed\n0\nls: ~/fruit: not found"),
+        ("rm -f fruit texts; echo $?", "rm: ~/texts: is a folder. rm -r removes it and all in it\n1 removed\n1"),
+        ("cp fruit none texts; echo $?; cat texts/fruit", "cp: ~/none: not found\n1 file\n1\napple"),
+        // The one that is left doesn't become the target.
+        ("mv fruit none new; echo $?; cat fruit", "mv: ~/none: not found\nmv: ~/new: not found\n1\napple"),
+        ("cp fruit a.txt texts; cp -f texts texts; echo $?", "2 files\ncp: ~/texts: can't go into itself\n1"),
+        ("ls none 2>/dev/null | wc -l; cat none | wc -l", "0\ncat: ~/none: not found\n0"),
+        ("ls -Q | wc -l", "ls: there is no -Q. Use: ls [-l] [-a] [-t] [-S] [-r] [-d] [folder ...]\n0"),
+        ("for f in none fruit; do cat $f; done; echo $?", "cat: ~/none: not found\napple\n0"),
+        ("if cat none; then echo a; else echo b; fi", "cat: ~/none: not found\nb"),
+    ] {
+        let mut w = Fake::new();
+        w.put("/home/fruit", Kind::File, b"apple\n");
+        w.put("/home/a.txt", Kind::File, b"a\n");
+        w.put("/home/texts", Kind::Folder, b"");
+        assert_eq!(Desk::new(w, "/home", 80).run(line), said, "{line}");
+    }
+}
+
 #[test]
 fn entries_stay_entries() {
     let mut d = Desk::new(Fake::new(), "/games", 80);
@@ -468,7 +504,8 @@ fn entries_stay_entries() {
     assert_eq!(d.run("ls c64 | sort size | tail 1"), "Giana Sisters.d64 (1.9k)");
     assert_eq!(d.run("ls c64 | from 5"), "Überfall.d64 (1.9k)");
     assert_eq!(d.run("ls c64 | wc"), "5 entries  9.8k");
-    assert_eq!(d.run("ls | rm"), "rm: /games/c64: is a folder. rm -r removes it and all in it");
+    assert_eq!(d.run("ls -d /games/c64 | rm"), "rm: /games/c64: is a folder. rm -r removes it and all in it");
+    assert_eq!(d.run("cd c64; ls -d . ../c64 | rm"), "rm: /games/c64: is a folder. rm -r removes it and all in it\nrm: /games/c64: is a folder. rm -r removes it and all in it");
     assert_eq!(d.run("echo a | rm"), "rm: takes files out of a pipe, not text");
 }
 
@@ -539,7 +576,7 @@ fn into_files_on_the_way() {
     assert_eq!(d.run("echo a | tee new NEW"), "tee: ~/NEW: is named twice");
     assert!(!d.world.has("/home/new"));
     d.world.broken = Some("/home/a".into());
-    assert_eq!(d.run("cat a | tee notes.txt"), "tee: ~/a: the card can't be read");
+    assert_eq!(d.run("cat a | tee notes.txt"), "cat: ~/a: the card can't be read");
     assert_eq!(d.run("echo a | tee"), "a");
     assert_eq!(d.world.data("/home/notes.txt"), old);
     assert!(!d.world.nodes.keys().any(|p| p.ends_with('~')));
@@ -652,7 +689,7 @@ fn a_stranger_is_helped() {
         ("cd /; dir -d /games", "/games"),
         ("shutdown", "shutdown: no such command. Here it is reboot: restart the device, as Ctrl+Alt+Del does"),
         ("man pwd", "pwd\nwhere you are\n-L -P  taken: there are no links"),
-        ("help dir | head 2", "dir is ls here:\nls [-l] [-a] [-t] [-S] [-r] [-d] [folder ...]"),
+        ("help dir | head 2", "dir is ls here:\nls [-l] [-a] [-t] [-S] [-r] [-d]"),
         ("clear --help", "clear\nempty the screen"),
         ("unset --help | head 1", "unset name ..."),
         ("sync", "sync: no such command. Here it is eject: store everything on a USB stick, so that it can be pulled out"),
@@ -669,6 +706,13 @@ fn a_stranger_is_helped() {
         d.run("cd /games");
     }
     assert_eq!((d.run("ls -xh list.txt"), d.run("ls list.txt")), ("ls: there is no -x. Use: ls [-l] [-a] [-t] [-S] [-r] [-d] [folder ...]".into(), "list.txt (27)".into()));
+    // All of it in large letters: only an example may be longer.
+    let names: Vec<String> = d.run("help all").lines().filter(|l| !l.starts_with(' ')).filter_map(|l| l.split(' ').next().map(String::from)).collect();
+    for name in names {
+        for line in d.run(&format!("help {name}")).lines().filter(|l| !l.starts_with("> ")) {
+            assert!(line.chars().count() <= 40 || !line.trim().contains(' '), "{name}: {line}");
+        }
+    }
     assert!(d.run("help vi").starts_with("vi file\n") && d.run("help games").contains("\nstop "));
     d.run("run giana sis");
     assert!(d.world.guest.is_some());

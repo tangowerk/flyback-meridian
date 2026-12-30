@@ -108,9 +108,13 @@ pub struct Files {
 
 impl Files {
     pub fn of(ctx: &Ctx, files: Vec<Found>) -> Res<Input> {
-        if let Some(f) = files.iter().find(|f| f.is_folder()) {
-            return Err(says(&f.path, &Fault::IsAFolder));
+        let (folders, files): (Vec<_>, Vec<_>) = files.into_iter().partition(Found::is_folder);
+        let mut wrong: Vec<_> = folders.iter().map(|f| says(&f.path, &Fault::IsAFolder)).collect();
+        if files.is_empty() && let Some(last) = wrong.pop() {
+            wrong.into_iter().for_each(|why| ctx.fault(why));
+            return Err(last);
         }
+        wrong.into_iter().for_each(|why| ctx.fault(why));
         let paths: VecDeque<String> = files.into_iter().map(|f| f.path).collect();
         ctx.port.borrow_mut().reads.extend(paths.iter().cloned());
         Ok(Box::new(Self { ctx: ctx.clone(), paths, from: 0 }))

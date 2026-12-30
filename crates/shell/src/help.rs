@@ -35,6 +35,22 @@ fn wrapped(text: &str, width: usize) -> Vec<String> {
     all
 }
 
+/// What goes on in a second line is a little to the right.
+fn hanging(ink: Ink, text: &str, columns: usize) -> impl Iterator<Item = Line> {
+    let lines = wrapped(text, columns.saturating_sub(INDENT).max(10)).into_iter().enumerate();
+    lines.map(move |(i, l)| text::line(ink, if i == 0 { l } else { format!("{:INDENT$}{l}", "") }))
+}
+
+/// `[-c n]` stays together.
+fn whole_brackets(usage: &str) -> String {
+    let mut depth = 0;
+    let inside = |c: char| {
+        depth += (c == '[') as i32 - (c == ']') as i32;
+        if c == ' ' && depth > 0 { '\u{A0}' } else { c }
+    };
+    usage.chars().map(inside).collect()
+}
+
 /// Names, and beside each what it is, which stays in its column.
 fn beside(rows: &[(&str, &str)], columns: usize) -> Vec<Line> {
     let len = |name: &str| name.chars().count();
@@ -60,9 +76,11 @@ fn list<'a>(all: impl Iterator<Item = &'a Command>, columns: usize) -> Vec<Line>
 
 /// How a command is used.
 fn page(c: &Command, columns: usize) -> Vec<Line> {
-    let mut all = vec![text::line(Ink::Bright, c.usage), text::line(Ink::Normal, c.what)];
+    let mut all: Vec<Line> = hanging(Ink::Bright, &whole_brackets(c.usage), columns).collect();
+    all.iter_mut().flatten().for_each(|s| s.text = s.text.replace('\u{A0}', " "));
+    all.extend(hanging(Ink::Normal, c.what, columns));
     all.extend(beside(&c.shown().collect::<Vec<_>>(), columns));
-    all.extend(c.more.iter().map(|l| text::line(Ink::Normal, *l)));
+    all.extend(c.more.iter().flat_map(|l| hanging(Ink::Normal, l, columns)));
     all.extend(c.examples.lines().map(|l| vec![text::span(Ink::Dim, "> "), text::span(Ink::Bright, l)]));
     all
 }
@@ -78,7 +96,7 @@ pub async fn help(ctx: &Ctx, name: Option<&str>) -> Res<Input> {
         return rows(page(known, ctx.columns));
     }
     if let Some((_, lines)) = PAGES.iter().find(|g| g.0.split(' ').any(|n| path::same(n, name))) {
-        return rows(lines.iter().map(|l| text::line(Ink::Normal, *l)).collect());
+        return rows(lines.iter().flat_map(|l| hanging(Ink::Normal, l, ctx.columns)).collect());
     }
     if let Some((_, commands)) = TABLE.iter().find(|g| path::same(g.0, name)) {
         return rows(list(commands.iter(), ctx.columns));

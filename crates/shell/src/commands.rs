@@ -305,7 +305,10 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
                 let (Some(a), Some(b)) = (both.next(), both.next()) else { return Err(format!("diff: which two files? {}", args.usage())) };
                 return Ok(more::diff(ctx, a, b, names));
             }
-            let named = files(ctx, &args.words).await?;
+            let mut named = Vec::new();
+            for w in &args.words {
+                named.extend(one(ctx, w).await?);
+            }
             let [a, b] = &named[..] else { return Err(format!("{command}: which two files? {}", args.usage())) };
             if let Some(f) = [a, b].iter().find(|f| f.is_folder()) {
                 return Err(says(&f.path, &Fault::IsAFolder));
@@ -335,9 +338,8 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             }
             for w in &args.words {
                 let whole = ctx.whole(&w.text);
-                if makes && ctx.look(&whole).await?.is_none() {
-                    ctx.write(&whole, 0, Vec::new()).await?;
-                }
+                let touch = async { if makes && ctx.look(&whole).await?.is_none() { ctx.write(&whole, 0, Vec::new()).await } else { Ok(()) } };
+                touch.await.unwrap_or_else(|why| ctx.fault(why));
             }
             Ok(none())
         }
@@ -418,16 +420,15 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             }
             for w in &args.words {
                 let path = ctx.whole(&w.text);
-                if whole {
-                    for (i, _) in path.match_indices('/').skip(1).chain([(path.len(), "")]) {
-                        match ctx.look(&path[..i]).await? {
-                            Some(f) if f.is_folder() => (),
-                            _ => ctx.make_folder(&path[..i]).await.map_err(|f| says(&path[..i], &f))?,
+                let make = async {
+                    for (i, _) in path.match_indices('/').skip(1).filter(|_| whole).chain([(path.len(), "")]) {
+                        if !whole || !ctx.look(&path[..i]).await?.is_some_and(|f| f.is_folder()) {
+                            ctx.make_folder(&path[..i]).await.map_err(|f| says(&path[..i], &f))?;
                         }
                     }
-                    continue;
-                }
-                ctx.make_folder(&path).await.map_err(|f| says(&path, &f))?;
+                    Ok(())
+                };
+                make.await.unwrap_or_else(|why: String| ctx.fault(why));
             }
             Ok(none())
         }
@@ -659,33 +660,54 @@ async fn zone(ctx: &Ctx, args: &Args) -> Res<Input> {
     Ok(none())
 }
 
-/// The files of the words, with patterns in the last part of a path filled in.
+/// The files of the words, with patterns in the last part of a path filled in. One that isn't there is told, and the others count; if there is none
+/// at all, that is an error.
 async fn files(ctx: &Ctx, words: &[Word]) -> Res<Vec<Found>> {
-    let mut all = Vec::new();
+    Ok(every(ctx, words).await?.into_iter().flat_map(|e| e.1).collect())
+}
+
+/// The same with the word that each belongs to.
+async fn every<'a>(ctx: &Ctx, words: &'a [Word]) -> Res<Vec<(&'a Word, Vec<Found>)>> {
+    let (mut all, mut n, mut wrong) = (Vec::new(), 0, None);
     for (i, w) in words.iter().enumerate() {
-        let whole = ctx.whole(&w.text);
-        let (folder, pattern) = (path::parent(&whole), path::name(&whole));
-        if w.quoted || !path::is_pattern(pattern) {
-            match ctx.find(&whole).await {
-                Ok(found) => all.push(found),
-                Err(why) => {
-                    // Perhaps they are one name.
-                    let name = words[i..].iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
-                    let is_one = i + 1 < words.len() && ctx.look(&ctx.whole(&name)).await.is_ok_and(|f| f.is_some());
-                    return Err(if is_one { format!("{why}. With spaces it needs quotes: \"{name}\"") } else { why });
+        match one(ctx, w).await {
+            Ok(some) => {
+                n += some.len();
+                few(n)?;
+                all.push((w, some));
+            }
+            Err(why) if why == TOO_MANY => return Err(why),
+            Err(why) => {
+                // Perhaps they are one name.
+                let name = words[i..].iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
+                if i + 1 < words.len() && ctx.look(&ctx.whole(&name)).await.is_ok_and(|f| f.is_some()) {
+                    return Err(format!("{why}. With spaces it needs quotes: \"{name}\""));
+                }
+                if let Some(before) = wrong.replace(why) {
+                    ctx.fault(before);
                 }
             }
-            continue;
-        }
-        let before = all.len();
-        let fitting = ctx.list(folder).await?.into_iter().filter(|e| path::fits(pattern, &e.name) && (pattern.starts_with('.') || !path::is_hidden(&e.name)));
-        all.extend(fitting.take(MOST_FILES + 1).map(|e| Found::new(path::join(folder, &e.name), e)));
-        few(&all)?;
-        if all.len() == before {
-            return Err(format!("{}: nothing fits", w.text));
         }
     }
-    Ok(all)
+    match wrong {
+        Some(why) if all.is_empty() => Err(why),
+        wrong => {
+            wrong.into_iter().for_each(|why| ctx.fault(why));
+            Ok(all)
+        }
+    }
+}
+
+/// The files of one word.
+async fn one(ctx: &Ctx, w: &Word) -> Res<Vec<Found>> {
+    let whole = ctx.whole(&w.text);
+    let (folder, pattern) = (path::parent(&whole), path::name(&whole));
+    if w.quoted || !path::is_pattern(pattern) {
+        return Ok(vec![ctx.find(&whole).await?]);
+    }
+    let fitting = ctx.list(folder).await?.into_iter().filter(|e| path::fits(pattern, &e.name) && (pattern.starts_with('.') || !path::is_hidden(&e.name)));
+    let all: Vec<_> = fitting.take(MOST_FILES + 1).map(|e| Found::new(path::join(folder, &e.name), e)).collect();
+    if all.is_empty() { Err(format!("{}: nothing fits", w.text)) } else { Ok(all) }
 }
 
 /// What a command works on: files that were named, or else what comes through the pipe.
@@ -706,7 +728,7 @@ async fn each(ctx: &Ctx, args: &Args, input: Option<Input>, most: usize) -> Res<
             all.push(input.take().ok_or_else(|| format!("{}: - is the pipe, and there is none", args.command))?);
             continue;
         }
-        for f in files(ctx, core::slice::from_ref(w)).await? {
+        for f in one(ctx, w).await? {
             all.push(Files::of(ctx, vec![f])?);
         }
     }
@@ -736,7 +758,7 @@ async fn piped(command: &str, input: Option<Input>) -> Res<Vec<Found>> {
                 _ => return Err(format!("{command}: takes files out of a pipe, not text")),
             }
         }
-        few(&all)?;
+        few(all.len())?;
     }
     Ok(all)
 }
@@ -761,15 +783,22 @@ async fn ls(ctx: &Ctx, mut args: Args) -> Res<Input> {
     };
     let mut all = Listed::default();
     let named_ls = |why| format!("ls: {why}");
-    for w in &args.words {
+    for (w, found) in every(ctx, &args.words).await? {
         // What fits a pattern is shown itself, a folder that was named is opened.
         let named = w.quoted || !path::is_pattern(path::name(&w.text));
         let mut some = Vec::new();
-        for f in files(ctx, core::slice::from_ref(w)).await? {
+        for f in found {
             // A .zip is a game; with a stroke behind it what is in it is meant.
             let opens = f.is_folder() || f.entry.kind == Kind::Game && w.text.to_ascii_lowercase().ends_with(".zip/");
             if named && opens && !options.contains('d') {
-                let mut inside = ctx.list(&f.path).await?;
+                let mut inside = match ctx.list(&f.path).await {
+                    Ok(inside) => inside,
+                    Err(why) if args.words.len() > 1 => {
+                        ctx.fault(why);
+                        continue;
+                    }
+                    Err(why) => return Err(why),
+                };
                 inside.retain(|e| hidden || !path::is_hidden(&e.name));
                 in_order(&mut inside);
                 all.add(&f.path, inside).map_err(named_ls)?;
@@ -780,7 +809,11 @@ async fn ls(ctx: &Ctx, mut args: Args) -> Res<Input> {
                 }
             } else {
                 // The folder itself, as it was typed.
-                some.push(if named && f.is_folder() { Entry { name: w.text.clone(), ..f.entry } } else { f.entry });
+                if named && f.is_folder() {
+                    all.add(&ctx.folder, vec![Entry { name: w.text.clone(), ..f.entry }]).map_err(named_ls)?;
+                } else {
+                    some.push(f.entry);
+                }
             }
         }
         // They are all in one folder.
@@ -800,14 +833,13 @@ async fn ls(ctx: &Ctx, mut args: Args) -> Res<Input> {
 /// Files and folders that `find` and `du` begin with, named as they were typed; nothing typed: the folder one is in.
 async fn starts(ctx: &Ctx, words: &[Word]) -> Res<Vec<Found>> {
     let mut all = Vec::new();
-    for w in words {
+    for (w, found) in every(ctx, words).await? {
         let named = w.quoted || !path::is_pattern(path::name(&w.text));
-        for mut f in files(ctx, core::slice::from_ref(w)).await? {
+        for mut f in found {
             let folder = w.text.rfind('/').map_or("", |i| &w.text[..=i]);
             f.entry.name = if named { w.text.clone() } else { format!("{folder}{}", f.entry.name) };
             all.push(f);
         }
-        few(&all)?;
     }
     if words.is_empty() {
         let mut here = ctx.find(&ctx.folder).await?;
@@ -1080,11 +1112,13 @@ async fn copy(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
     let whole = ctx.whole(&to.text);
     let target = ctx.look(&whole).await?;
     let folder = target.as_ref().filter(|t| t.is_folder()).map(|t| t.path.clone());
-    if folder.is_none() && (from.len() > 1 || to.text.ends_with('/')) {
+    // Also if some of them aren't there: the one that is left isn't meant to become the target.
+    if folder.is_none() && (from.len() > 1 || args.words.len() > 1 || to.text.ends_with('/')) {
         return Err(says(&whole, if target.is_some() { &Fault::NotAFolder } else { &Fault::NotFound }));
     }
     let mut done = Done { all: sure, ..Done::default() };
-    let several = from.len() > 1;
+    let (several, all) = (from.len() > 1, from.len());
+    let mut wrong = 0;
     let place_of_it = folder.clone().unwrap_or(whole.clone());
     for f in from {
         let mut to = folder.as_ref().map_or(whole.clone(), |t| path::join(t, path::name(&f.path)));
@@ -1092,10 +1126,10 @@ async fn copy(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
         // Another way to write its own name.
         if moves && !several && path::same(&f.path, &whole) && f.path != whole {
             to = whole.clone();
-        } else if same {
-            return Err(format!("{}: is the same file", path::shown(&f.path)));
-        } else if f.is_folder() && path::inside(&to, &f.path).is_some() {
-            return Err(format!("{}: can't go into itself", path::shown(&f.path)));
+        } else if same || f.is_folder() && path::inside(&to, &f.path).is_some() {
+            ctx.fault(format!("{}: {}", path::shown(&f.path), if same { "is the same file" } else { "can't go into itself" }));
+            wrong += 1;
+            continue;
         }
         let result = if moves { move_one(ctx, &f, &to, same, several, &mut done).await } else { copy_tree(ctx, &f, &to, several, &mut done).await.map(|_| ()) };
         if let Err(why) = result {
@@ -1104,6 +1138,9 @@ async fn copy(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
             }
             return Err(why);
         }
+    }
+    if wrong == all {
+        return Ok(none());
     }
     // Whoever reads that it is done may pull the stick out.
     ctx.settle(&place_of_it).await?;
@@ -1380,26 +1417,33 @@ async fn make_disk(ctx: &Ctx, args: Args) -> Res<Input> {
 
 async fn rm(ctx: &Ctx, args: Args, input: Option<Input>) -> Res<Input> {
     let (deep, forced) = (args.has('r') || args.has('R'), args.has('f'));
-    let mut all = Vec::new();
-    for w in &args.words {
-        match files(ctx, core::slice::from_ref(w)).await {
-            Ok(some) => all.extend(some),
-            // What isn't there needs no removing.
-            Err(why) if forced && why != TOO_MANY && (path::is_pattern(&w.text) || ctx.look(&ctx.whole(&w.text)).await?.is_none()) => (),
-            Err(why) => return Err(why),
+    let mut words = args.words.clone();
+    if forced {
+        // What isn't there needs no removing.
+        words.clear();
+        for w in &args.words {
+            match one(ctx, w).await {
+                Err(_) if path::is_pattern(&w.text) || ctx.look(&ctx.whole(&w.text)).await?.is_none() => (),
+                _ => words.push(w.clone()),
+            }
         }
-        few(&all)?;
     }
+    let mut all = files(ctx, &words).await?;
     all.extend(piped("rm", input).await?);
-    let Some(first) = all.first() else {
+    if all.is_empty() {
         return if forced { Ok(none()) } else { Err(format!("rm: what? {}", args.usage())) };
-    };
+    }
     if let Some(f) = all.iter().find(|f| f.path == "/") {
         return Err(says(&f.path, &Fault::ReadOnly));
     }
-    if let Some(f) = all.iter().find(|f| f.is_folder() && !deep) {
-        return Err(format!("{}: is a folder. rm -r removes it and all in it", path::shown(&f.path)));
-    }
+    all.retain(|f| {
+        let stays = f.is_folder() && !deep;
+        if stays {
+            ctx.fault(format!("{}: is a folder. rm -r removes it and all in it", path::shown(&f.path)));
+        }
+        !stays
+    });
+    let Some(first) = all.first() else { return Ok(none()) };
     if !forced && !ctx.sure {
         let question = match &all[..] {
             [f] if f.is_folder() => format!("Remove the folder {} and all in it?", first.entry.name),
@@ -1630,7 +1674,7 @@ async fn below(ctx: &Ctx, starts: Vec<Found>) -> Res<Vec<Found>> {
     let mut find = Find::on(ctx, starts, Wanted { test: Some(Test::Folder(false)), ..Wanted::default() });
     while let Some(streams::Batch::Things(things)) = find.next().await? {
         all.extend(things.into_iter().filter_map(|t| if let Thing::Entry(f) = t { Some(f) } else { None }));
-        few(&all)?;
+        few(all.len())?;
     }
     Ok(all)
 }
@@ -1660,7 +1704,7 @@ async fn grep(ctx: &Ctx, mut args: Args, input: Option<Input>, last: bool) -> Re
     // What a pattern has found may be a folder: there is no text in it.
     let pattern = args.words.len() > 1 || args.words.iter().any(|w| !w.quoted && path::is_pattern(&w.text));
     let mut named = if args.words.is_empty() { Vec::new() } else { starts(ctx, &args.words).await? };
-    let several = named.len() > 1;
+    let several = args.words.len() > 1 || named.len() > 1;
     if whole {
         named = below(ctx, named).await?;
     } else if pattern {
@@ -1756,7 +1800,16 @@ async fn awk(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
         } else if w.text == "-" && let Some(input) = input.take() {
             sources.push(Source::File("-".into(), input));
         } else {
-            for f in starts(ctx, core::slice::from_ref(w)).await? {
+            let found = match starts(ctx, core::slice::from_ref(w)).await {
+                Ok(found) => found,
+                Err(why) => {
+                    ctx.fault(why);
+                    // There was one, so it doesn't wait for the pipe.
+                    sources.push(Source::File(w.text.clone(), none()));
+                    continue;
+                }
+            };
+            for f in found {
                 sources.push(Source::File(f.entry.name.clone(), Files::of(ctx, vec![f])?));
             }
         }

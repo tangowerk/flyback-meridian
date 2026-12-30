@@ -777,6 +777,8 @@ impl Shell {
         let mut port = self.port.borrow_mut();
         port.out.clear();
         port.reads.clear();
+        port.faults.clear();
+        port.failure = None;
         port.answer = None;
         (port.code, port.line) = (None, None);
         (port.reading, port.leaving, port.open) = (false, false, false);

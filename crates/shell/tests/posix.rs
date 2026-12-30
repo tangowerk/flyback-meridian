@@ -249,6 +249,27 @@ fn grep_and_sed() {
     ]);
 }
 
+/// A file that isn't there among others, and with what a command ends.
+#[test]
+fn what_is_missing() {
+    same(&[
+        "cat fruit.txt none numbers.txt; echo $?; cat none sub; echo $?; cat sub numbers.txt; echo $?",
+        "ls none fruit.txt; echo $?; ls none; echo $?; ls none 2>/dev/null | wc -l; echo $?",
+        "grep apple none fruit.txt; echo $?; grep nothing none fruit.txt; echo $?; grep nothing fruit.txt; echo $?; grep -q apple none fruit.txt; echo $?; grep x none; echo $?; grep '[' fruit.txt; echo $?",
+        "rm none table.csv; echo $?; ls | sort; rm -f none; echo $?; rm sub numbers.txt; echo $?; ls | sort",
+        "cp none fruit.txt sub; echo $?; ls sub; cp fruit.txt none new; echo $?; ls | sort; mv none table.csv sub; echo $?; ls | sort; ls sub",
+        "mkdir sub a; echo $?; rmdir sub a none; echo $?; ls -d * | sort; touch none/x y; echo $?; ls y; mkdir -p a/b sub; echo $?",
+        "sort none; echo $?; sort none 2>/dev/null | cat; echo $?; cmp fruit.txt none; echo $?; diff fruit.txt none >/dev/null; echo $?; cmp fruit.txt numbers.txt >/dev/null; echo $?",
+        "find none sub -type f; echo $?; du none >/dev/null; echo $?; wc -l none >/dev/null; echo $?",
+        "sed -n 1p none fruit.txt; echo $?",
+        "head -n 1 none; echo $?; tail -n 1 none; echo $?; cut -c1 none; echo $?",
+        "nosuchcommand; echo $?; nosuchcommand | cat; echo $?; [ 1 -eq x ]; echo $?; expr a +; echo $?; expr 0; echo $?",
+        "echo none fruit.txt | xargs cat; echo $?; echo a | xargs nosuchcommand; echo $?; echo a | xargs false; echo $?",
+        "(eval 'if'); echo $?; if cat none; then echo a; else echo b; fi; cat none || echo c; ! cat none; echo $?",
+        "cat none fruit.txt | head -n 1; echo $?; set -e; cat fruit.txt none >/dev/null; echo never",
+    ]);
+}
+
 #[test]
 fn small_tools() {
     same(&[
