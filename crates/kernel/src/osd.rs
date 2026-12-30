@@ -676,7 +676,9 @@ impl Osd {
             }
             use Button::*;
             // Of a game's there are none, but those beside its picture.
-            let is_shells = picture.playing && matches!(button, Click | Context | Middle) || (keys.shell.get() || self.bar) && matches!(button, Up | Down | Left | Right | Ok | Click | Back | PageUp | PageDown | Context | Middle) || self.bar && matches!(button, Digit(_) | Letter(_));
+            // A page that has ended in this turn, by the key before, has the bar behind it: it comes in the shell's part of the turn.
+            let bar = self.bar || self.menu.is_returning();
+            let is_shells = picture.playing && matches!(button, Click | Context | Middle) || (keys.shell.get() || bar) && matches!(button, Up | Down | Left | Right | Ok | Click | Back | PageUp | PageDown | Context | Middle) || bar && matches!(button, Digit(_) | Letter(_));
             if is_shells && !self.menu.is_open() {
                 self.for_shell.push(Did::Button(button, down), !down);
                 continue;

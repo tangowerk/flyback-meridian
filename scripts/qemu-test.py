@@ -5958,8 +5958,31 @@ def slow_settings(qmp_path, wait, port):
     # Written 3 s after the last change, or once the page is left that shows it.
     meanwhile(["-", "@3.2"], "m11", "mode 240p60 after")
     meanwhile(["-", "@3.2"], "bb", "mode 480p60 after")
-    press("m9", "r", "@3.2", "l")
-    meanwhile(["b"], "bm11", "mode 240p60 after", 2)
+    command(qmp_path, "block_set_io_throttle", device="sd0", bps=0, bps_rd=0, bps_wr=0, iops=0, iops_rd=0, iops_wr=0)
+
+    # A turn that takes long gets several keys at once: however they are divided, each means the same.
+    trials, lost = wait.log().count("mode 240p60 after"), []
+    for cuts in range(32):
+        press("m9", "@0.3", "r", "@0.2")
+        keys_, groups = "lbbm11", [""]
+        for i, key in enumerate(keys_):
+            groups[-1] += key
+            if i < 5 and cuts >> i & 1:
+                groups.append("")
+        for group in groups:
+            command(qmp_path, "stop")
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                for key in group:
+                    s.sendto(b"LB-KEY" + key.encode(), ("127.0.0.1", port))
+            time.sleep(0.05)
+            command(qmp_path, "cont")
+            time.sleep(0.15)
+        if wait("mode 240p60 after", trials + 1, timeout=2):
+            trials += 1
+        else:
+            lost.append("|".join(groups))
+        press("b", "@0.5", "b", "b", "@0.3")
+    assert not lost, f"keys at once mean something else: {lost}"
 
 
 def test_slow_settings():
