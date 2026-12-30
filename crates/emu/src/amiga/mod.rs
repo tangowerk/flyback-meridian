@@ -25,7 +25,7 @@ use crate::hard;
 use crate::input::Keys;
 use crate::drives::{Doings, kinds};
 use crate::state::{self, Reader};
-use crate::{Alone, Crew, Error, Game, Input, Inside, Job, Machine, Pad, Progress, Roms, System, Told, Video, Wish, has_ending, sum};
+use crate::{Alone, Crew, Error, Game, Input, Inside, Job, Machine, Memory, Pad, Progress, Roms, System, Told, Video, Wish, has_ending, sum};
 
 const STATE: &[u8; 4] = b"LBA4";
 /// Those before it that are still taken: without anything about written disks, then without settings and a second drive, then with tracks that
@@ -515,12 +515,17 @@ impl Machine for Amiga {
         out.extend((0..32).map(|i| (0..8).fold(0u8, |b, bit| b | (self.held.has(i * 8 + bit) as u8) << bit)));
         let head = out.len();
         out.extend([0; 4]);
-        *out = self.core.save_behind(take(out));
+        *out = self.core.mark(take(out));
         let size = (out.len() - head - 4) as u32;
         out[head..head + 4].copy_from_slice(&size.to_le_bytes());
         out.extend(&marked.changes);
         self.marked = Some(marked);
         true
+    }
+
+    fn memory(&mut self) -> Option<Memory<'_>> {
+        let (words, touched) = self.core.memory();
+        Some(Memory { words, touched, page: luneo_beam_a500::board::PAGE })
     }
 
     fn back_to(&mut self, mark: &[u8]) -> Result<(), Error> {
@@ -536,15 +541,23 @@ impl Machine for Amiga {
         r.take(32)?.iter().enumerate().for_each(|(i, b)| (0..8).for_each(|bit| held.set((i * 8 + bit) as u8, b >> bit & 1 != 0)));
         let size = r.number()? as usize;
         let core = r.take(size)?;
+        let mut changed = true;
         let away = match self.marked.take().filter(|m| m.changes == r.0) {
-            Some(marked) => marked.written,
+            Some(marked) => {
+                // Nobody has to hear of it again.
+                changed = false;
+                marked.written
+            }
             None if self.disks.is_empty() => Vec::new(),
             None => disk::unpack(&self.disks, r.0).ok_or(Error::State)?,
         };
-        self.core = self.core.restored(core, NOW).ok_or(Error::State)?;
+        if !self.core.back_to(core) {
+            return Err(Error::State);
+        }
         self.marked = Some(Marked { disks: slots.map(|s| s.disk), written: away.clone(), changes: r.0.to_vec() });
         (self.slots, self.caps, self.second, self.counters) = (slots, caps, second, counters);
-        (self.started, self.way, self.held, self.away, self.altered, self.anew) = (started, way, held, away, true, None);
+        (self.started, self.way, self.held, self.away, self.altered, self.anew) = (started, way, held, away, self.altered | changed, None);
+        self.core.board.drives.iter_mut().for_each(|d| d.moved.clear());
         (0..2).for_each(|drive| self.put_in(drive));
         Ok(())
     }

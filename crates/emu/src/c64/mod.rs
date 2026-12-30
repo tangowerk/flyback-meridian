@@ -443,7 +443,8 @@ impl Machine for C64 {
         }
         let changes = self.marked.as_ref().map_or(&[][..], |m| &m.changes);
         let failed = if let Progress::Failed(why) = &self.progress { why.as_bytes() } else { &[] };
-        out.push(self.stage as u8);
+        // Where the head is is only for its noise: gone back it hasn't moved.
+        out.extend([self.stage as u8, self.head.place, self.head.coil]);
         out.extend([self.waited, self.outside].iter().flat_map(|n| n.to_le_bytes()));
         // What grows is at the end: the rest stays where it is.
         let head = out.len();
@@ -461,31 +462,33 @@ impl Machine for C64 {
 
     fn back_to(&mut self, mark: &[u8]) -> Result<(), Error> {
         let mut rest = Reader(mark);
-        let stage = Stage::of(rest.byte()?);
+        let (stage, place, coil) = (Stage::of(rest.byte()?), rest.byte()?, rest.byte()?);
         let (waited, outside) = (rest.number()?, rest.number()?);
         let mut part = || {
             let n = rest.number()?;
             rest.take(n as usize)
         };
         let (plain, typing, failed, changes) = (part()?, part()?.to_vec(), String::from_utf8_lossy(part()?).into_owned(), part()?);
-        let mut core = Core::from_plain(plain).ok().filter(goes_on).ok_or(Error::State)?;
+        let mut tracks = None;
         if let Game::Disks(now) = &mut self.game {
             let disk = self.core.disk_mut(8).filter(|d| self.marked.as_ref().is_some_and(|m| m.changes == changes && are_same(&m.tracks, &d.tracks)));
-            let tracks = match disk {
+            tracks = Some(match disk {
                 Some(disk) => core::mem::take(&mut disk.tracks),
                 None => {
-                    self.marked = None;
+                    (self.marked, self.loaded) = (None, true);
                     let mut disks = Disks { images: now.images.clone(), inside: now.inside, away: vec![None; now.images.len()] };
                     disk::apply_all(&mut disks, changes).ok_or(Error::State)?;
                     let tracks = disks.take(disks.inside).tracks;
                     *now = disks;
                     tracks
                 }
-            };
-            put_tracks(&mut core, tracks);
-            self.loaded = true;
+            });
         }
-        self.core = core;
+        self.core.back_to_plain(plain).map_err(|_| Error::State)?;
+        if let Some(tracks) = tracks {
+            put_tracks(&mut self.core, tracks);
+        }
+        self.head = Head { place, coil, moves: Vec::new() };
         (self.stage, self.waited, self.outside, self.typing) = (stage, waited, outside, typing);
         self.progress = stage.progress(failed);
         self.set_sound_rate(self.rate);

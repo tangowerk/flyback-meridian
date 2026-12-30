@@ -95,6 +95,15 @@ pub struct Video {
     pub ticks: u32,
 }
 
+/// See [`Machine::memory`].
+pub struct Memory<'a> {
+    pub words: &'a mut [u16],
+    /// For each page whether it was written since the one who looks set this to 0.
+    pub touched: &'a mut [u8],
+    /// Words in a page: a multiple of 64.
+    pub page: usize,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Progress {
     /// The system is starting or loading: it takes no input yet, and the caller may run it faster.
@@ -191,7 +200,13 @@ pub trait Machine: Send {
         true
     }
 
-    /// Goes back to a mark that this machine made. Its picture is only right after the next `run_frame`.
+    /// Large memory that isn't in the marks, if the machine knows which parts of it were written: only those are looked at then.
+    fn memory(&mut self) -> Option<Memory<'_>> {
+        None
+    }
+
+    /// Goes back to a mark that this machine made; its `memory` is put back after that. Its picture is only right after the next `run_frame`.
+    /// After an error it is no machine any more.
     fn back_to(&mut self, mark: &[u8]) -> Result<(), Error> {
         self.load_state(mark)
     }
@@ -356,6 +371,22 @@ pub struct Emulator {
     noise: drives::Mixer,
 }
 
+impl rewind::Marked for Emulator {
+    fn mark(&mut self, out: &mut Vec<u8>) -> bool {
+        self.machine.mark(out)
+    }
+
+    fn back_to(&mut self, mark: &[u8]) -> Result<(), Error> {
+        self.machine.back_to(mark)?;
+        self.noise.forget();
+        Ok(())
+    }
+
+    fn memory(&mut self) -> Option<Memory<'_>> {
+        self.machine.memory()
+    }
+}
+
 impl Clone for Emulator {
     fn clone(&self) -> Self {
         Self { system: self.system, machine: self.machine.copy(), noise: self.noise.clone() }
@@ -423,13 +454,6 @@ impl Emulator {
     /// See [`Machine::load_state`].
     pub fn load_state(&mut self, state: &[u8]) -> Result<(), Error> {
         self.machine.load_state(state)?;
-        self.noise.forget();
-        Ok(())
-    }
-
-    /// See [`Machine::back_to`].
-    pub fn back_to(&mut self, mark: &[u8]) -> Result<(), Error> {
-        self.machine.back_to(mark)?;
         self.noise.forget();
         Ok(())
     }

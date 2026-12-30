@@ -191,8 +191,8 @@ impl Desk {
         self.ran.back = 0;
         let Some(machine) = &mut self.machine else { return Ok(()) };
         machine.set_drive_sound(run.drive_sound);
-        if run.back > 0 && let Some((mark, gone)) = self.ring.as_mut().and_then(|ring| ring.back(run.back)) {
-            machine.back_to(mark)?;
+        if run.back > 0 && let Some(gone) = self.ring.as_mut().and_then(|ring| ring.back(run.back, machine)) {
+            let gone = gone?;
             (self.ran.back, self.ran.back_us, self.since) = (gone + self.since, since(), 0);
             self.ran.know(self.ring.as_ref());
             // What it had asked for was for the machine as it was.
@@ -280,7 +280,8 @@ impl Desk {
                 self.ran.can = CanGoBack::Never;
                 return;
             }
-            let size = host.free().saturating_sub(LEFT + 2 * first.len()).min(RING);
+            let memory = machine.memory().map_or(0, |m| size_of_val(m.words));
+            let size = host.free().saturating_sub(LEFT + 2 * first.len() + memory).min(RING);
             if size < RING_LEAST {
                 self.ran.can = CanGoBack::NoRoom;
                 return;
@@ -290,7 +291,7 @@ impl Desk {
             return;
         }
         let Some(ring) = &mut self.ring else { return };
-        ring.mark(self.since, |out| machine.mark(out));
+        ring.mark(self.since, machine);
         self.since = 0;
         self.ran.know(Some(ring));
         (self.ran.can, self.ran.mark_us) = (CanGoBack::Yes, (host.micros() - start) as u32);

@@ -1,6 +1,7 @@
 //! What every system has to do, whatever it is. A new one gets here with its line in `samples`.
 
 use luneo_beam_emu::{Choice, Crew, Emulator, Machine, Error, Game, Input, Job, Mouse, Pad, Progress, System, blank_disk, sum};
+use luneo_beam_emu::rewind::{Marked, Ring};
 use luneo_beam_emu_check::{roms, samples};
 use luneo_beam_home::{Answer, Fault, Kind};
 use luneo_beam_proto::Mode;
@@ -169,9 +170,19 @@ fn goes_on_from_a_state() {
     }
 }
 
-fn mark(e: &mut Emulator) -> Option<Vec<u8>> {
+fn mark(e: &mut Emulator) -> Option<(Vec<u8>, Vec<u16>)> {
     let mut mark = Vec::new();
-    e.mark(&mut mark).then_some(mark)
+    e.mark(&mut mark).then(|| (mark, e.memory().map_or(Vec::new(), |m| m.words.to_vec())))
+}
+
+/// As the ring does it, but without looking at what was written.
+fn back_to(e: &mut Emulator, (mark, words): &(Vec<u8>, Vec<u16>)) -> Result<(), Error> {
+    Marked::back_to(e, mark)?;
+    if let Some(memory) = e.memory() {
+        memory.words.copy_from_slice(words);
+        memory.touched.fill(1);
+    }
+    Ok(())
 }
 
 /// As a state, but quick, and only within the same machine.
@@ -190,20 +201,46 @@ fn goes_back_to_a_mark() {
         let state = e.save_state();
         let later = play(&mut e, 90..160);
         for (mark, from, to, want) in [(&second, 90, 160, later), (&first, 60, 90, after), (&second, 90, 160, later), (&first, 60, 90, after)] {
-            e.back_to(mark).unwrap();
+            back_to(&mut e, mark).unwrap();
             e.set_sound_rate(RATE);
             assert_eq!(play(&mut e, from..to), want, "{name}: from picture {from}");
         }
         // It is the machine of then, and nothing else. Ringlet remembers that somebody went back, for its scores.
         mark(&mut e);
         assert!(e.save_state() == state || name.starts_with("Ringlet"), "{name}: another state");
-        for size in [0, 1, 8, first.len() / 2] {
-            assert!(e.back_to(&first[..size]).is_err(), "{name}: cut off");
+        for size in [0, 1, 8, first.0.len() / 2] {
+            assert!(Marked::back_to(&mut e.clone(), &first.0[..size]).is_err(), "{name}: cut off");
         }
     }
     for system in ["C64", "Amiga", "Ringlet"] {
         assert!(able.iter().any(|name| name.starts_with(system)), "{able:?}");
     }
+}
+
+/// And with the ring, which only looks at the memory that the machine says it has written.
+#[test]
+fn goes_back_in_the_ring() {
+    let mut with_memory = 0;
+    for (name, mut e) in running() {
+        let (mut ring, mut all) = (Ring::new(32 << 20), Vec::new());
+        for i in 0..60 {
+            if !ring.mark(1, &mut e) {
+                break;
+            }
+            // In the ring now is what it is.
+            let words = mark(&mut e).unwrap().1;
+            with_memory += (!words.is_empty()) as u32;
+            all.push((words, play(&mut e, 2 * i..2 * i + 2)));
+        }
+        for (i, (words, after)) in all.iter().enumerate().rev().step_by(7) {
+            let gone = ring.back(if i + 1 == all.len() { 0 } else { 7 }, &mut e).unwrap().unwrap();
+            assert_eq!(gone, if i + 1 == all.len() { 0 } else { 7 }, "{name}");
+            assert!(mark(&mut e).unwrap().1 == *words, "{name}: the memory at mark {i}");
+            e.set_sound_rate(RATE);
+            assert_eq!(play(&mut e, 2 * i as u32..2 * i as u32 + 2), *after, "{name}: from mark {i}");
+        }
+    }
+    assert!(with_memory > 0);
 }
 
 #[test]
@@ -424,7 +461,7 @@ fn going_back_takes_back_what_was_written() {
         tried += marks.len();
         took_back += marks.windows(2).filter(|m| m[0].1 != m[1].1).count();
         for (mark, changes) in marks.iter().rev().chain(&marks) {
-            e.back_to(mark).unwrap();
+            back_to(&mut e, mark).unwrap();
             assert!(Emulator::changes_in(e.system(), &e.save_state()) == changes.as_deref(), "{name}");
         }
     }
@@ -541,7 +578,7 @@ fn disks_can_be_changed() {
                 assert!(e.insert(0, Some(0)), "{name}");
                 (0..70).for_each(|i| e.run_frame(&held(i), &mut Vec::new()));
                 assert!(mark(&mut e).unwrap() != there);
-                e.back_to(&there).unwrap();
+                back_to(&mut e, &there).unwrap();
                 e.set_sound_rate(RATE);
                 assert_eq!((e.disk(0), play(&mut e, 60..90)), (Some(1), after), "{name}: back to a mark before the disk was changed");
             }
