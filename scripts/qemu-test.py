@@ -4826,7 +4826,9 @@ def attempt(test):
 
 # QEMU's timing suffers when more of them run than there are processors, so other checkouts wait for their turn.
 # Not in TMPDIR, which may be another one for each of them.
-turn = open(pathlib.Path("/tmp") / f"luneo-beam-qemu-{os.getuid()}.lock", "w")
+# One that runs everything and one with a few tests get on beside each other.
+few = 0 < len(sys.argv[1:]) <= 4
+turn = open(pathlib.Path("/tmp") / f"luneo-beam-qemu-{os.getuid()}{'-few' if few else ''}.lock", "w")
 try:
     fcntl.flock(turn, fcntl.LOCK_EX | fcntl.LOCK_NB)
 except BlockingIOError:
