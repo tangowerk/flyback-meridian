@@ -1,0 +1,7 @@
+[package]
+name = "luneo-beam-bluetooth"
+description = "What the luneo-beam receiver says to the Pi's Bluetooth chip and to controllers without a cable, without the wire itself"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true

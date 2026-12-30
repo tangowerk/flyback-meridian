@@ -517,6 +517,10 @@ name = "luneo-beam-app"
 version = "0.1.0"
 
 [[package]]
+name = "luneo-beam-bluetooth"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-control"
 version = "0.1.0"
 

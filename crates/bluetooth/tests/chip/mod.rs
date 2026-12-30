@@ -1,0 +1,145 @@
+//! A made-up chip at the other end of the wire.
+
+use luneo_beam_bluetooth::Wire;
+use std::{cell::RefCell, collections::VecDeque, rc::Rc};
+use std::task::{Context, Poll, Waker};
+
+#[derive(Default)]
+pub struct Chip {
+    pub now: u64,
+    pub is_on: bool,
+    /// What each end speaks.
+    pub ours: u32,
+    pub its: u32,
+    pub address: [u8; 6],
+    pub patched: bool,
+    taking: bool,
+    pub got: Vec<(u16, Vec<u8>)>,
+    /// Never answers this.
+    pub deaf_to: Option<u16>,
+    /// Sent as soon as it scans.
+    pub around: Vec<Vec<u8>>,
+    bytes: Vec<u8>,
+    out: VecDeque<u8>,
+    /// Bytes that fit into our end per turn, both ways.
+    room: usize,
+    taken: usize,
+}
+
+impl Chip {
+    pub fn say(&mut self, bytes: &[u8]) {
+        // At another speed only nonsense arrives.
+        let garbled = self.ours != self.its;
+        self.out.extend(bytes.iter().map(|b| if garbled { b ^ 0xA5 } else { *b }));
+    }
+
+    fn answer(&mut self, command: u16, why: u8, with: &[u8]) {
+        let [low, high] = command.to_le_bytes();
+        self.say(&[&[4, 0x0E, with.len() as u8 + 4, 1, low, high, why], with].concat());
+    }
+
+    fn obey(&mut self, command: u16, with: &[u8]) {
+        self.got.push((command, with.to_vec()));
+        if self.deaf_to == Some(command) {
+            return;
+        }
+        match command {
+            0xFC2E => self.taking = true,
+            0xFC4E if self.taking => {
+                self.answer(command, 0, &[]);
+                (self.patched, self.taking, self.its) = (true, false, 115_200);
+                return;
+            }
+            0xFC18 => {
+                self.answer(command, 0, &[]);
+                self.its = u32::from_le_bytes(with[2..6].try_into().unwrap());
+                return;
+            }
+            0xFC01 => self.address = with.try_into().unwrap(),
+            0x1009 => return self.answer(command, 0, &self.address.clone()),
+            0x1001 => return self.answer(command, 0, &[9, if self.patched { 0x5A } else { 0 }, 1, 9, 0x31, 1, 0x19, 0x61]),
+            0x1002 => {
+                let mut known = [0; 64];
+                known[34] = 6;
+                return self.answer(command, 0, &known);
+            }
+            0x1005 => return self.answer(command, 0, &[0xFD, 3, 0x40, 8, 0, 1, 0]),
+            0x2002 => return self.answer(command, 0, &[0xFB, 0, 8]),
+            0x0401 => {
+                self.say(&[4, 0x0F, 4, 0, 1, 1, 4]);
+                for packet in std::mem::take(&mut self.around) {
+                    self.say(&packet);
+                }
+                return;
+            }
+            // Nothing to stop.
+            0x0402 => return self.answer(command, 0x0C, &[]),
+            _ => {}
+        }
+        self.answer(command, 0, &[]);
+    }
+
+    fn turn(&mut self) {
+        self.now += 100;
+        self.taken = 0;
+        self.room = 32;
+        while let [1, low, high, len, ..] = self.bytes[..]
+            && self.bytes.len() >= 4 + len as usize
+        {
+            let rest = self.bytes.split_off(4 + len as usize);
+            let all = std::mem::replace(&mut self.bytes, rest);
+            self.obey(u16::from_le_bytes([low, high]), &all[4..]);
+        }
+    }
+}
+
+/// Our end of the wire.
+#[derive(Clone, Default)]
+pub struct Line(pub Rc<RefCell<Chip>>);
+
+impl Wire for Line {
+    fn now(&self) -> u64 {
+        self.0.borrow().now
+    }
+    fn receive(&mut self) -> Option<u8> {
+        let mut chip = self.0.borrow_mut();
+        chip.taken += 1;
+        if chip.taken > 32 { None } else { chip.out.pop_front() }
+    }
+    fn send(&mut self, data: &[u8]) -> usize {
+        let mut chip = self.0.borrow_mut();
+        let n = data.len().min(chip.room);
+        chip.room -= n;
+        if chip.is_on && chip.ours == chip.its {
+            chip.bytes.extend(&data[..n]);
+        }
+        n
+    }
+    fn is_sent(&self) -> bool {
+        true
+    }
+    fn set_speed(&mut self, speed: u32) {
+        self.0.borrow_mut().ours = speed;
+    }
+    fn power(&mut self, on: bool) {
+        let mut chip = self.0.borrow_mut();
+        chip.is_on = on;
+        (chip.its, chip.patched, chip.taking) = (115_200, false, false);
+        if on {
+            // As a line does when it wakes up.
+            chip.say(&[0, 0xFF]);
+        }
+    }
+}
+
+/// Runs a flow as the main loop does. It has to end by itself.
+pub fn run<T>(line: &Line, flow: impl Future<Output = T>) -> T {
+    let mut flow = std::pin::pin!(flow);
+    for _ in 0..1_000_000 {
+        line.0.borrow_mut().turn();
+        if let Poll::Ready(done) = flow.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+            return done;
+        }
+    }
+    panic!("never ends");
+}
