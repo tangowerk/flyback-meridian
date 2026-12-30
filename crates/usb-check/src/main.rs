@@ -8,12 +8,13 @@ extern crate alloc;
 use alloc::{collections::VecDeque, format, string::String, vec, vec::Vec};
 use core::arch::{asm, global_asm};
 use core::fmt::Write;
-use core::pin::pin;
-use core::task::{Context, Poll, Waker};
+use core::task::Poll;
 use linked_list_allocator::LockedHeap;
 use luneo_beam_storage::format::{Kind, Plan};
 
 /// What the driver uses of the rest of the kernel.
+#[path = "../../kernel/src/global.rs"]
+mod global;
 mod osd;
 mod pcie;
 #[path = "../../kernel/src/time.rs"]
@@ -216,13 +217,12 @@ extern "C" fn main() -> ! {
         let start = &raw mut __stack;
         HEAP.lock().init(start, mmu::SHARED - start as usize);
     }
-    let (keys, sticks) = (osd::Keys, sticks::Sticks::default());
-    let mut usb = pin!(usb::run(&keys, &sticks));
+    let (_, sticks) = usb::host();
     let mut line = String::new();
     let mut tasks: VecDeque<Task> = VecDeque::new();
     println!("ready");
     loop {
-        let _ = usb.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+        usb::turn();
         sticks.poll(time::micros());
         sticks.take_log().iter().for_each(|l| println!("usb: {l}"));
         while let Some(n) = sticks.take_notice() {
@@ -249,7 +249,7 @@ extern "C" fn main() -> ! {
                 continue;
             }
             busy.push(volume);
-            match task.step(&sticks) {
+            match task.step(sticks) {
                 Poll::Pending => tasks.push_back(task),
                 Poll::Ready(done) => println!("= {} -> {done:?}", task.words.join("|")),
             }

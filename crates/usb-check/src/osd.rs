@@ -7,6 +7,12 @@ use luneo_beam_usb::{Key, Pad};
 pub struct Keys;
 
 impl Keys {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl Keys {
     pub fn push(&self, key: Key, down: bool) {
         println!("key: {key:?} {down}");
     }
