@@ -30,14 +30,18 @@ commands here. A script needs no `chmod`: its ending `.sh` or its first line is 
 
 | | |
 |---|---|
-| there | `awk` `basename` `bc` `cat` `cmp` `comm` `cp` `cut` `date` `df` `diff` `dirname` `du` `echo` `expr` `find` `fold` `grep` `head` `join` `less` `ls` `mkdir` `mktemp` `mv` `nl` `od` `paste` `printf` `pwd` `rm` `rmdir` `sed` `sleep` `sort` `split` `strings` `tail` `tee` `touch` `tr` `uniq` `vi` `wc` `xargs`; also `tac` `rev` `seq` `realpath` `egrep` `fgrep` `man` `tree` `stat` `file` `watch` `free` `uptime` `uname` `hostname` `cal` `md5sum` `sha256sum` `base64` `xxd` `yes` |
+| there | `awk` `basename` `bc` `cat` `cmp` `comm` `cp` `cut` `date` `df` `diff` `dirname` `du` `echo` `expr` `find` `fold` `grep` `head` `join` `less` `ls` `mkdir` `mktemp` `mv` `nl` `od` `paste` `printf` `pwd` `rm` `rmdir` `sed` `sleep` `sort` `split` `strings` `tail` `tar` `tee` `touch` `tr` `uniq` `vi` `wc` `xargs`; also `tac` `rev` `seq` `realpath` `egrep` `fgrep` `man` `tree` `stat` `file` `watch` `free` `uptime` `uname` `hostname` `cal` `md5sum` `sha256sum` `base64` `xxd` `yes` |
 | no users | `chmod` `chown` `chgrp` `umask` `id` `su`: everything belongs to whoever sits in front of it, and the card (FAT) couldn't remember more. In a script `chmod`, `chown`, `chgrp`, `umask`, `ulimit` and `sync` do nothing and are content; who types them is told why |
 | no processes | `ps` `kill` `nice` `nohup`; `$$` is always 1. Ctrl+C stops what runs |
 | no links | `ln`: FAT has none, so `readlink -f` only tells the whole name |
-| not built | `ed` `make` `patch` `tar` `at` `cron` |
+| not built | `ed` `make` `patch` `at` `cron` |
 
 Options are the usual ones, not all: `help sort` tells which.
 
+- `scp` knows `-r`, `-P` and `-q`; it asks before it replaces a file here, and doesn't go from one other computer to another.
+- `curl` and `wget` know http, not https, and the options that scripts use most; `curl` ends with the codes it has elsewhere.
+- `gzip` `gunzip` `zcat` `zip` `unzip` are there, too. `tar` reads what GNU, POSIX and old systems write, but no files with holes. It asks before it replaces something (`-U` doesn't, `-k` keeps
+  what is there), except in scripts, and `zip` always makes a new file.
 - `sed` has all commands but `w`, and `-n -e -f -E -i`, `-i.bak` too.
 - `awk` has the whole language but `system()`, `|` and `>` inside a program; put them behind it. `getline < file` works.
 - `find` has `-name -path -type -size -mtime -newer -empty -mindepth -maxdepth -prune -print`, `!`, `-o` and `( )`. `-exec` and `-delete` stand at the end.

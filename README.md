@@ -460,7 +460,7 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/emu` | the emulators behind one interface; how to add one is in its `lib.rs` |
 | `crates/app`, `crates/apps` | an app as one file: what is in it and whether it can be loaded, and the programs themselves (`scripts/apps.sh`); a workspace of its own |
 | `crates/a500` | the Amiga 500: 68000, chips and drives on one bus, clock by clock |
-| `crates/zip` | files out of a .zip in small steps, and the deflate of PNG |
+| `crates/zip` | .zip, .gz and .tar, read and written in small steps, and the deflate of PNG |
 | `crates/nes` | the NES: processor, picture, sound and cartridges, cycle by cycle; `scripts/fetch-nes-tests.sh` gets the public test programs |
 | `crates/pc`, `crates/pc486`, `crates/opl3` | the PC: its board, its processor, and the FM sound of its sound card |
 | `crates/jit`, `crates/crew` | what translators of processors have in common, and how several of the Pi's processors share the work of one machine |

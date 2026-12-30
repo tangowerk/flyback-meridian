@@ -348,6 +348,24 @@ pub async fn ssh(ctx: &Ctx, flags: table::Flags, words: Vec<Word>, input: Option
     })))
 }
 
+/// The files of another computer. `port`: if it isn't the usual one.
+pub async fn files(ctx: &Ctx, host: &str, port: Option<u16>, user: Option<String>) -> Res<(Wire, Vec<u8>)> {
+    let user = match user {
+        Some(user) => user,
+        None if ctx.sure => return Err(format!("scp: as who? user@{host}:...")),
+        None => {
+            say(ctx, format!("Which user at {host}?"));
+            ctx.ask_line().await
+        }
+    };
+    let fault = |why: String| if why.starts_with(host) { format!("scp: {why}") } else { format!("scp: {host}: {why}") };
+    let to = SocketAddrV4::new(net::find(ctx, host).await.map_err(fault)?, port.unwrap_or(22));
+    rings(ctx, to, 1);
+    let wire = Wire::open(ctx, Way::Files { to, host: host.into(), user: user.clone() }).await.map_err(fault)?;
+    let early = meet(ctx, &wire, &format!("{user}@{host}")).await.map_err(fault)?;
+    Ok((wire, early))
+}
+
 /// Until the other side has let us in: whether it is the right one, and passwords. What it said already.
 async fn meet(ctx: &Ctx, wire: &Wire, who: &str) -> Res<Vec<u8>> {
     let mut early = Vec::new();

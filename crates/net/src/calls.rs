@@ -2,7 +2,8 @@
 //! at all. What it says is not believed: names are looked up here, and nothing leads into the network at home.
 
 use alloc::{format, string::{String, ToString}, vec::Vec};
-use luneo_beam_home::{Calling, Door, Ipv4Addr, LineId, Link, Net, News, SocketAddrV4, Stage, Way, Why, dns::{self, Message}};
+use luneo_beam_home::{Calling, Door, Ipv4Addr, LineId, Net, News, SocketAddrV4, Stage, Way, Why, dns::{self, Message}};
+pub use luneo_beam_home::is_outside;
 
 /// At a time. The shell has some for itself.
 pub const MOST_CALLS: usize = 3;
@@ -55,27 +56,6 @@ enum Step {
     Asked { line: LineId, server: Ipv4Addr, id: u16, until: u64, tries: usize },
     Line(LineId),
     Failed(String),
-}
-
-/// Whether an app may call this address: only those that are somewhere out there. The devices at home trust whoever is in their network.
-pub fn is_outside(to: Ipv4Addr, link: Option<&Link>) -> bool {
-    let [a, b, c, _] = to.octets();
-    let special = match a {
-        0 | 10 | 127 | 224.. => true,
-        100 => (64..128).contains(&b),
-        169 => b == 254,
-        172 => (16..32).contains(&b),
-        192 => b == 168 || b == 0 && (c == 0 || c == 2) || b == 88 && c == 99,
-        198 => (18..20).contains(&b) || b == 51 && c == 100,
-        203 => b == 0 && c == 113,
-        _ => false,
-    };
-    // At home others may be in use, too.
-    let near = link.is_some_and(|l| {
-        let mask = u32::MAX.checked_shl(32 - (l.prefix as u32).min(32)).unwrap_or(0);
-        l.address.to_bits() & mask == to.to_bits() & mask || l.router == Some(to) || l.names.contains(&to)
-    });
-    !special && !near
 }
 
 /// The usual ones for pages and for radio. Mail, for one, is not a thing for apps.

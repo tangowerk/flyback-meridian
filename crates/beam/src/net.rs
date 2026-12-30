@@ -39,6 +39,8 @@ pub enum Way {
     /// ICMP echo.
     Echo,
     Ssh { to: SocketAddrV4, host: String, user: String, command: Option<String>, term: String, size: (u16, u16) },
+    /// The files there, by SFTP, over SSH.
+    Files { to: SocketAddrV4, host: String, user: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -124,6 +126,28 @@ pub trait Net {
     /// Forgets the line. After `finish`, or if the other side has ended, what was sent still gets there; else, and always with SSH, it
     /// breaks off at once.
     fn close(&mut self, line: LineId);
+}
+
+/// Whether this address is somewhere out there. The devices at home trust whoever is in their network: apps may not call them, and a server out
+/// there may not lead to them.
+pub fn is_outside(to: Ipv4Addr, link: Option<&Link>) -> bool {
+    let [a, b, c, _] = to.octets();
+    let special = match a {
+        0 | 10 | 127 | 224.. => true,
+        100 => (64..128).contains(&b),
+        169 => b == 254,
+        172 => (16..32).contains(&b),
+        192 => b == 168 || b == 0 && (c == 0 || c == 2) || b == 88 && c == 99,
+        198 => (18..20).contains(&b) || b == 51 && c == 100,
+        203 => b == 0 && c == 113,
+        _ => false,
+    };
+    // At home others may be in use, too.
+    let near = link.is_some_and(|l| {
+        let mask = u32::MAX.checked_shl(32 - (l.prefix as u32).min(32)).unwrap_or(0);
+        l.address.to_bits() & mask == to.to_bits() & mask || l.router == Some(to) || l.names.contains(&to)
+    });
+    !special && !near
 }
 
 /// A world without a network.
