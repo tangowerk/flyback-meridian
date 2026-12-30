@@ -683,7 +683,7 @@ mod tests {
             assert_eq!(s.drive_sound().is_some(), s.endings().iter().any(|e| e.disk), "{}", s.name());
             assert!(s.drive_sound().is_none_or(|i| s.options()[i] == DRIVE_SOUND));
             assert!(DRIVE_SOUND.values[1..] == DRIVE_SOUNDS && (0..4).all(|i| drive_sound(0, i) == i && drive_sound(i + 1, 2) == i));
-            assert_eq!(s.run_ahead().is_some(), matches!(s.folder(), "c64" | "amiga" | "nes" | "probe"), "{}", s.name());
+            assert_eq!(s.run_ahead().is_some(), matches!(s.folder(), "c64" | "amiga" | "nes" | "neogeo" | "probe"), "{}", s.name());
             // Its value for all games is in the file of the buttons.
             assert!(s.run_ahead().is_none() || !s.about().functions.is_empty());
             assert!(FOR_ALL.iter().all(|c| c.values[0] == "as set" && c.standard == 0));
