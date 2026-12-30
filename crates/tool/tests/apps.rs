@@ -9,9 +9,9 @@ use std::process::Command;
 use std::sync::mpsc;
 
 /// All that no kernel has.
-const SHIPPED: [&str; 4] = ["neogeo", "pc", "radio", "weather"];
+const SHIPPED: [&str; 5] = ["https", "neogeo", "pc", "radio", "weather"];
 /// These, and then the kernel.
-const ALL: [&str; 5] = ["neogeo", "pc", "radio", "weather", "kernel"];
+const ALL: [&str; 6] = ["https", "neogeo", "pc", "radio", "weather", "kernel"];
 
 fn made(name: &str, build: u64) -> Vec<u8> {
     write(&Parts { name, title: "Test", version: "1", build, picture: &[], picture_size: (0, 0), licence: "", about: "", code: &[0; 64], constants: &[], data: &[], zeros: 0, entry: 0, makes_code: false, needs: 0, own: 0 }).unwrap()
@@ -27,7 +27,7 @@ impl Desk {
         std::fs::create_dir_all(folder.join("apps")).unwrap();
         std::fs::write(folder.join("key"), "07".repeat(32)).unwrap();
         std::fs::write(folder.join("kernel"), [7; 1000]).unwrap();
-        for app in ["neogeo", "pc", "radio", "viewer", "weather"] {
+        for app in ["https", "neogeo", "pc", "radio", "viewer", "weather"] {
             std::fs::write(folder.join(format!("apps/{app}.app")), made(&app.to_uppercase(), 5)).unwrap();
         }
         Self(folder)
@@ -100,7 +100,7 @@ fn apps_come_before_the_kernel() {
     let (good, said) = desk.run(&format!("install --key key --kernel kernel --apps apps {address}"));
     assert!(good, "{said}");
     // Those that no kernel has, and one that is there.
-    assert_eq!(sent(&told), ["neogeo", "pc", "radio", "viewer", "weather", "kernel"], "{said}");
+    assert_eq!(sent(&told), ["https", "neogeo", "pc", "radio", "viewer", "weather", "kernel"], "{said}");
     let (good, said) = desk.run(&format!("install --key key --kernel kernel --no-apps {address}"));
     assert!(good && sent(&told) == ["kernel"], "{said}");
     // Until the next start only a kernel is wanted.
@@ -114,7 +114,7 @@ fn an_old_receiver_gets_them_after_it() {
     let (address, told) = receiver(1, "", false);
     let (good, said) = desk.run(&format!("install --key key --kernel kernel --apps apps {address}"));
     assert!(good, "{said}");
-    assert_eq!(sent(&told), ["kernel", "neogeo", "pc", "radio", "weather"], "{said}");
+    assert_eq!(sent(&told), ["kernel", "https", "neogeo", "pc", "radio", "weather"], "{said}");
     // Nobody waits for it: then that is said.
     let (address, told) = receiver(9, "", false);
     let (good, said) = desk.run(&format!("install --key key --kernel kernel --apps apps {address} --no-wait"));
@@ -155,12 +155,12 @@ fn a_kernel_without_its_apps_stays_here() {
     let (address, told) = receiver(0, " pc radio", true);
     let install = format!("install --key key --kernel kernel --apps apps {address}");
     let (good, said) = desk.run(&install);
-    assert!(!good && said.contains("neogeo is left out: receiver: ERROR no room for neogeo.app") && said.contains("would be missing: neogeo, weather."), "{said}");
+    assert!(!good && said.contains("neogeo is left out: receiver: ERROR no room for neogeo.app") && said.contains("would be missing: https, neogeo, weather."), "{said}");
     assert!(sent(&told).is_empty());
     let (good, said) = desk.run(&install.replace("--apps apps", "--no-apps"));
-    assert!(good && sent(&told) == ["kernel"] && said.contains("not on the card: neogeo, weather. They won't run"), "{said}");
+    assert!(good && sent(&told) == ["kernel"] && said.contains("not on the card: https, neogeo, weather. They won't run"), "{said}");
     // An older file of each is there: it still runs.
-    let (address, told) = receiver(0, " neogeo pc radio weather", true);
+    let (address, told) = receiver(0, " https neogeo pc radio weather", true);
     let (good, said) = desk.run(&format!("install --key key --kernel kernel --apps apps {address}"));
     assert!(good && sent(&told) == ["kernel"], "{said}");
     // Nothing goes along at all, or not all of them: that is known before anything is sent.
@@ -200,10 +200,10 @@ fn packages_of_a_release() {
     assert!(good && sent(&told) == ["neogeo"], "{said}");
     // The kernel alone would leave somebody without them.
     let (good, said) = desk.run(&format!("send beam.update {address} --no-wait"));
-    assert!(!good && said.contains("would be missing: neogeo, pc, radio, weather.") && sent(&told).is_empty(), "{said}");
+    assert!(!good && said.contains("would be missing: https, neogeo, pc, radio, weather.") && sent(&told).is_empty(), "{said}");
     let (good, said) = desk.run(&format!("send beam.update {address} --no-wait --no-apps"));
     assert!(good && sent(&told) == ["kernel"], "{said}");
-    let (address, told) = receiver(0, " neogeo pc radio weather", false);
+    let (address, told) = receiver(0, " https neogeo pc radio weather", false);
     let (good, said) = desk.run(&format!("send beam.update {address}"));
     assert!(good && sent(&told) == ["kernel"], "{said}");
     // An app alone, to one that doesn't know them.
