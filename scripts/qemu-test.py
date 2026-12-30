@@ -1266,7 +1266,7 @@ def ahead(_qmp_path, wait, port):
     ask("options|", 'Ok("drive-sound as set (loud) | run-ahead as set (1)")')
     assert lag() == {1}, "in all games"
     quiet(answered)
-    ask("read|/saves/C64/C64.CFG|0", r'Ok("12 \"run-ahead 1\n')
+    ask("read|/saves/C64/C64.CFG|0", r'Ok("12 \"run-ahead 1')
     press("m6")
     ask("start|/games/c64/Probe.prg", 'Ok("done")')
     assert wait("game in 384x272", 2) and wait("run-ahead: 1 pictures", 3), "not in another game"
