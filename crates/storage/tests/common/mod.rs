@@ -3,7 +3,7 @@
 
 use luneo_beam_files::{Answer as Ask, Error as Trouble, Files, Found};
 use luneo_beam_home::Kind;
-use luneo_beam_storage::{Answer, Broken, Data, Disk, End, Error, Job, Line, Look, Outcome, Part, STATUS, Service, Stage, Transfer, Volume, Way, pages, What, Why, sim::{Device, Medium, Unit}};
+use luneo_beam_storage::{Answer, Broken, Data, Disk, End, Error, Job, Line, Look, Outcome, Part, STATUS, Service, Stage, Transfer, Volume, Way, pages, share, What, Why, sim::{Device, Medium, Unit}};
 use std::collections::VecDeque;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -110,6 +110,8 @@ pub fn fsck(name: &str, data: &[u8]) -> String {
     text.lines().filter(|l| !l.trim().is_empty() && !l.trim().starts_with('/') && !fine.iter().any(|f| l.contains(f))).collect::<Vec<_>>().join("\n")
 }
 
+pub type Change = Box<dyn FnMut(&mut Device<Image>)>;
+
 pub struct Rig {
     pub line: Line,
     /// What the controller has.
@@ -119,6 +121,14 @@ pub struct Rig {
     pub device: Device<Image>,
     pub now: u64,
     pub jobs: u32,
+    /// Every command that writes blocks takes so long.
+    pub slow: u64,
+    ready: u64,
+    pub restarts: u32,
+    /// Done to the device when its port is reset.
+    pub while_away: Option<Change>,
+    /// How long a reset of the port takes.
+    pub away: u64,
     /// From this job on the device is gone.
     pub gone_at: Option<u32>,
     pub log: Vec<String>,
@@ -126,7 +136,7 @@ pub struct Rig {
 
 impl Rig {
     pub fn new(device: Device<Image>) -> Self {
-        Self { line: Line::default(), queue: VecDeque::new(), waiting: None, device, now: 0, jobs: 0, gone_at: None, log: Vec::new() }
+        Self { line: Line::default(), queue: VecDeque::new(), waiting: None, device, now: 0, jobs: 0, slow: 0, ready: 0, restarts: 0, while_away: None, away: 300_000, gone_at: None, log: Vec::new() }
     }
 
     pub fn of(image: &Image) -> Self {
@@ -138,6 +148,17 @@ impl Rig {
     }
 
     pub fn turn(&mut self) {
+        share([&mut self.line].into_iter(), self.now);
+        self.go_on();
+    }
+
+    /// A command that writes blocks is with the device.
+    pub fn is_writing(&self) -> bool {
+        self.queue.front().is_some_and(|t| t.way == Way::Out && t.len == 31 && matches!(t.data[0].0[15], 0x2A | 0x8A))
+    }
+
+    /// A turn of one among several, that have shared before.
+    pub fn go_on(&mut self) {
         self.now += 100;
         if self.is_gone() {
             self.line.drive.end();
@@ -151,7 +172,14 @@ impl Rig {
         }
         if let Some(service) = self.line.service() {
             self.serve(service);
+        } else if self.now < self.ready || self.device.hung && !self.queue.is_empty() {
+            self.now += 100_000;
         } else if self.queue.front().is_some_and(|t| t.way == Way::Out && t.len == 31) {
+            if self.slow > 0 && self.ready == 0 && self.is_writing() {
+                self.ready = self.now + self.slow;
+                return;
+            }
+            self.ready = 0;
             self.exchange();
         } else if self.queue.front().is_some_and(|t| t.way == Way::In && t.len == STATUS) {
             if let Some(status) = self.waiting.take() {
@@ -173,7 +201,7 @@ impl Rig {
     fn serve(&mut self, service: Service) {
         let stop = |rig: &mut Self, way| {
             while rig.queue.iter().any(|t| t.way == way) {
-                rig.back(way, End::Stopped);
+                rig.back(way, End::Stopped(0));
             }
         };
         let job = match service {
@@ -194,9 +222,15 @@ impl Rig {
             Service::Units => Job::Units,
             Service::Restart => {
                 // As the USB driver does it: a new line for the same device.
+                self.restarts += 1;
+                let kept = self.line.drive.keep(true, self.now + 10_000_000);
+                self.now += self.away;
+                if let Some(change) = &mut self.while_away {
+                    change(&mut self.device);
+                }
                 self.device.run(Job::Restart);
                 self.queue.clear();
-                self.line = Line::default();
+                self.line = kept.map_or_else(Line::default, Line::again);
                 return;
             }
         };
@@ -273,6 +307,7 @@ impl Rig {
             }
             self.turn();
         }
+        eprintln!("{:?} at {} s, {} restarts, hung {}", self.log, self.now / 1_000_000, self.restarts, self.device.hung);
         None
     }
 

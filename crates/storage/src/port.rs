@@ -119,6 +119,8 @@ pub(crate) struct Port {
     pub answer: RefCell<Option<Answer>>,
     /// Microseconds, of any clock.
     pub now: Cell<u64>,
+    /// How long the last command waited until it was its turn: not the device's fault.
+    pub waited: Cell<u64>,
 }
 
 impl Port {

@@ -113,6 +113,11 @@ impl Extents {
         taken
     }
 
+    /// Without the blocks of `other`.
+    pub fn remove(&mut self, other: &Self) {
+        other.all.iter().for_each(|(at, piece)| _ = self.take(*at, piece.count));
+    }
+
     /// Adds those of `newer`, which count.
     pub fn cover(&mut self, newer: Self) {
         newer.all.into_iter().for_each(|(at, piece)| self.insert(at, piece));
@@ -125,6 +130,11 @@ impl Extents {
             let (first, end) = (from.max(*at), to.min(at + piece.count as u64));
             (first < end).then(|| (first, &piece.bytes()[(first - at) as usize * BLOCK..(end - at) as usize * BLOCK]))
         })
+    }
+
+    /// Every one of them.
+    pub fn blocks(&self) -> impl Iterator<Item = (u64, &[u8; BLOCK])> {
+        self.all.iter().flat_map(|(at, piece)| (*at..).zip(piece.bytes().as_chunks().0))
     }
 
     /// For tests: every block with its first byte.

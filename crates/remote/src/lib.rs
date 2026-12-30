@@ -14,19 +14,20 @@ mod control;
 mod files;
 mod keys;
 mod line;
+mod queue;
 mod shares;
 mod store;
 mod terminal;
 mod view;
 
 use alloc::{format, string::{String, ToString}, vec::Vec};
-use files::Files;
 use line::{Line, Wants};
 use luneo_beam_home::{Door, Known, World};
 use luneo_beam_record::{Answer, Ask};
 use luneo_beam_shell::{Key, Shell};
 use store::Store;
 use terminal::Decoder;
+use queue::Queue;
 use view::View;
 
 pub use caller::{Caller, State};
@@ -40,10 +41,10 @@ pub const PORT: u16 = 22;
 pub const LINES: usize = 4;
 /// So long to come in.
 const LATE_US: u64 = 30_000_000;
-/// Requests for files in a row from one connection: going from one file to another costs the card a few writes, and they are slow.
-const ROW: usize = 16;
 /// Least time between two pictures of the transcript.
 const PICTURE_US: u64 = 25_000;
+/// So long the shell may wait for somebody's answer before a line that has to wait for that, too, is sent back.
+const ASKED_US: u64 = 1_000_000;
 
 /// A connection of the network, as it is right now.
 pub trait Wire {
@@ -81,17 +82,13 @@ pub struct Remote {
     terminal: Option<Terminal>,
     /// The connection whose line the shell runs.
     command: Option<usize>,
+    /// Since when the shell waits for an answer that only a person can give.
+    asked: Option<u64>,
     /// The connection that waits for a person's yes.
     asking: Option<usize>,
-    files: [Option<Files>; LINES],
-    /// Halves of files of those who are gone.
-    litter: Vec<String>,
+    files: Queue,
     /// The connection that has screen and keys: one at a time.
     control: Option<(usize, Control)>,
-    /// The one that asks the world: the others wait for its answer.
-    asks: usize,
-    /// How many answers in a row it got.
-    row: usize,
     /// Closed from here, and the network isn't done with it.
     closed: [bool; LINES],
     /// Somebody did something since the last `take_used`.
@@ -180,12 +177,6 @@ impl Remote {
         }
     }
 
-    fn no_files(&mut self, i: usize) {
-        if let Some(mut files) = self.files[i].take() {
-            self.litter.append(&mut files.litter());
-        }
-    }
-
     fn gone(&mut self, i: usize, why: &str) {
         if let Some(line) = self.lines[i].take() {
             // Single commands come and go: only what went wrong is worth a word.
@@ -195,7 +186,7 @@ impl Remote {
             }
         }
         self.leaving[i] = false;
-        self.no_files(i);
+        self.files.close(i);
     }
 
     /// Only what is on the card, in place of `poll` as long as nobody can come: the radio's devices are known without a network, too.
@@ -211,7 +202,7 @@ impl Remote {
         self.log.append(&mut self.store.log);
         self.ask(world.door());
         self.newcomers(world.door());
-        self.command(shell, world.door());
+        self.command(shell, world.door(), now);
         self.terminal(shell, columns, self.asking.is_some(), now);
         let here = self.terminal.as_ref().and_then(|t| self.lines[t.line].as_ref()).and_then(|l| l.who()).map(|w| w.name.clone());
         let door = world.door();
@@ -230,48 +221,12 @@ impl Remote {
     pub fn files(&mut self, world: &mut dyn World) {
         for i in 0..LINES {
             if self.lines[i].as_ref().is_some_and(|l| l.wants == Wants::Files && !l.is_ending() && !self.leaving[i]) {
-                self.files[i].get_or_insert_default();
+                self.files.open(i);
             } else {
-                self.no_files(i);
+                self.files.close(i);
             }
         }
-        // One question at a time.
-        if !self.files.iter().flatten().any(Files::is_asking) && let Some(path) = self.litter.last() {
-            if world.remove(path).is_ready() {
-                self.litter.pop();
-            }
-            return;
-        }
-        // Not one that doesn't take its answers.
-        let may_stay = self.row < ROW && self.lines[self.asks].as_ref().is_some_and(|l| l.room() > 0);
-        if !self.files[self.asks].as_ref().is_some_and(|f| f.is_asking() || may_stay && f.is_ready()) {
-            self.row = 0;
-            // The next one that copies, not one in four turns for each of them.
-            let next = (1..=LINES).map(|n| (self.asks + n) % LINES).find(|i| self.files[*i].is_some());
-            let Some(next) = next else { return };
-            self.asks = next;
-        }
-        let i = self.asks;
-        let (Some(line), Some(files)) = (&mut self.lines[i], &mut self.files[i]) else { return };
-        if line.who().is_none_or(|w| world.door().finds(&w.key).is_none()) {
-            self.row = ROW;
-            return;
-        }
-        if files.wants_more() {
-            files.feed(core::mem::take(&mut line.input));
-        }
-        if line.room() == 0 {
-            return;
-        }
-        match files.turn(world) {
-            Ok(Some(reply)) => {
-                self.row += 1;
-                line.say(&reply);
-            }
-            Ok(None) if line.heard_all && !files.is_asking() => line.end(0),
-            Ok(None) => (),
-            Err(()) => line.end(1),
-        }
+        self.files.turn(&mut self.lines, world);
     }
 
     /// Screen and keys for a program on a PC, once in every turn. `world` is one of its own again.
@@ -406,7 +361,13 @@ impl Remote {
         }
     }
 
-    fn command(&mut self, shell: &mut Shell, door: &Door) {
+    fn command(&mut self, shell: &mut Shell, door: &Door, now: u64) {
+        self.asked = shell.is_asking().then(|| self.asked.unwrap_or(now));
+        let is_stuck = self.asked.is_some_and(|since| now >= since + ASKED_US);
+        let refuse = |line: &mut Line| {
+            line.complain(b"The shell waits for an answer to a question, somebody has to give it first.\n");
+            line.end(1);
+        };
         if let Some(i) = self.command {
             match self.lines[i].as_mut().filter(|l| matches!(l.wants, Wants::Command(_)) && !self.leaving[i]) {
                 None => {
@@ -422,6 +383,12 @@ impl Remote {
                         return;
                     }
                     line.input.clear();
+                    if is_stuck && shell.is_exec_waiting() {
+                        refuse(line);
+                        shell.hang_up();
+                        self.command = None;
+                        return;
+                    }
                     // It waits in the shell until the PC has taken what there is.
                     if line.room() == 0 {
                         return;
@@ -447,6 +414,8 @@ impl Remote {
             if shell.is_writing() {
                 line.complain(b"A text is open in the shell, it has to be closed first.\n");
                 line.end(1);
+            } else if is_stuck {
+                refuse(line);
             }
         }
     }

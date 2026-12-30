@@ -12,7 +12,7 @@ use crate::{osd::Keys, pcie, println, sticks::Sticks, time};
 use crate::global::Global;
 use alloc::{boxed::Box, string::String};
 use core::{fmt, future::Future, pin::Pin, sync::atomic::{AtomicBool, Ordering::Relaxed}, task::{Context, Waker}};
-use luneo_beam_storage::{Buffer, End, Hands, Line, MOST_FAST, Plugged, Service, Way};
+use luneo_beam_storage::{Buffer, End, Hands, Line, MOST_FAST, Passport, Plugged, Service, Way, share};
 use luneo_beam_usb::{BOOT_MOUSE, Buttons, Decoder, Interface, Kind, Message, Moved, Path, Protocol, Reader, STORAGE, Swap, Who, bulk, has_interface, interfaces, is_boot_keyboard, is_mouse, link, milliamperes};
 
 const DEVICE: u8 = 1;
@@ -94,6 +94,7 @@ struct Stick {
     /// Of the endpoints in and out, as the controller numbers them.
     input: usize,
     output: usize,
+    passport: Passport,
     line: Line,
 }
 
@@ -157,9 +158,7 @@ impl Devices<'_> {
     fn remove(&mut self, slot: u8) {
         let Some(mut device) = self.list.iter_mut().find_map(|d| d.take_if(|d| d.slot == slot)) else { return };
         if let Some(stick) = &mut device.stick {
-            // Whoever uses its volumes hears of it at once.
-            stick.line.drive.end();
-            self.sticks.attend(&mut stick.line.drive, slot);
+            self.sticks.part_with(&mut stick.line.drive, slot, stick.passport.clone(), device.stopped, time::micros());
         }
         for (_, mut decoder) in device.keys.into_iter().flatten() {
             decoder.release(|key, down| self.keys.push_of(device.swap, key, down));
@@ -257,6 +256,7 @@ impl Listener for Devices<'_> {
     }
 
     fn transfer(&mut self) -> Option<Transfer> {
+        share(self.list.iter_mut().flatten().filter(|d| !d.stopped).filter_map(|d| d.stick.as_mut()).map(|s| &mut s.line), time::micros());
         self.list.iter_mut().flatten().filter(|d| !d.stopped).find_map(|d| {
             let stick = d.stick.as_mut()?;
             let next = stick.line.next(time::micros());
@@ -472,7 +472,7 @@ impl Tree<'_> {
             let Some(stick) = self.usb.listener.list[i].as_mut().and_then(|d| d.stick.as_mut()) else { continue };
             let Some(service) = stick.line.service() else { continue };
             let (mut slot, interface, ends) = (stick.slot, stick.interface as u16, [stick.output, stick.input]);
-            let (mut ok, mut last) = (true, None);
+            let (mut ok, mut last, begun) = (true, None, time::micros());
             let usb = &mut self.usb;
             match service {
                 Service::Units => {
@@ -497,6 +497,9 @@ impl Tree<'_> {
                         ok = ok && usb.try_control(&mut slot, setup(CLEAR_ENDPOINT, 0, address, 0), &mut []).await?;
                     }
                 }
+            }
+            if !ok {
+                println!("usb: slot {}: storage: {service:?} didn't work, {} ms", slot.id, (time::micros() - begun) / 1000);
             }
             let Some(device) = &mut self.usb.listener.list[i] else { continue };
             let Some(stick) = &mut device.stick else { continue };
@@ -916,11 +919,16 @@ impl Tree<'_> {
             device.name = self.name(slot, about[14], about[15]).await?;
             println!("usb: slot {}: storage {:?} at {speed}, up to {power} mA, serial number {}", slot.id, device.name, if about[16] > 0 { "yes" } else { "no" });
             let (input, output) = (storage.input.number as usize * 2 + 1, storage.output.number as usize * 2);
-            let line = Line::default();
+            let mut serial = [0; 255];
+            if about[16] > 0 && !self.usb.try_control(slot, setup(GET_DESCRIPTOR, (STRING as u16) << 8 | about[16] as u16, ENGLISH, 255), &mut serial).await? {
+                serial = [0; 255];
+            }
+            let passport = Passport { id: (id.0, id.1, word(12)), serial: luneo_beam_usb::text(&serial), socket: (root, path.route) };
+            let line = self.usb.listener.sticks.meet(&passport).map_or_else(Line::default, Line::again);
             if slot.speed >= SUPER {
                 line.drive.set_most(MOST_FAST);
             }
-            device.stick = Some(Stick { slot: *slot, interface: storage.number, input, output, line });
+            device.stick = Some(Stick { slot: *slot, interface: storage.number, input, output, passport, line });
         }
         let hands = Hands {
             keyboard: keyboards.iter().any(Option::is_some),

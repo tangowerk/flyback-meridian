@@ -2,6 +2,7 @@
 
 use crate::port::{Broken, Data, Job, Port, STATUS, Stage, Way, Why, pages};
 use alloc::rc::Rc;
+use core::cell::Cell;
 
 /// The longest answer of those that aren't blocks of the medium.
 const SHORT: usize = 36;
@@ -10,6 +11,8 @@ const ASK_US: u64 = 5_000_000;
 /// A stick may tidy up for seconds, a disk may have to start its motor.
 const READ_US: u64 = 15_000_000;
 const WRITE_US: u64 = 25_000_000;
+/// After this time without an answer a device is taken for one that hangs. If it doesn't, it gets twice as much the next time.
+const HANG_US: u64 = 8_000_000;
 
 /// What a device says about a command that it didn't do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,14 +70,39 @@ pub struct Inquiry {
     pub name: [u8; 24],
 }
 
+/// How long blocks may take, once for reading and once for writing: with the next command, and with those after one that worked.
+#[derive(Clone, Copy)]
+pub struct Patience {
+    next: u64,
+    usual: u64,
+}
+
+impl Default for Patience {
+    fn default() -> Self {
+        Self { next: HANG_US, usual: HANG_US }
+    }
+}
+
 /// The commands. One device has one, whatever number of units it has.
 pub struct Scsi {
     pub port: Rc<Port>,
+    patience: Rc<Cell<[Patience; 2]>>,
     tag: u32,
     /// Resets in a row that didn't help.
     resets: u32,
-    /// What was wrong with the last command that was lost: where it broke, or its status.
-    pub lost: Option<core::result::Result<([u8; STATUS], usize), Broken>>,
+    pub lost: Option<Lost>,
+}
+
+/// What was wrong with the last command that was lost.
+#[derive(Debug)]
+#[allow(dead_code)] // read by Debug
+pub struct Lost {
+    /// Where it broke, or its status.
+    how: core::result::Result<([u8; STATUS], usize), Broken>,
+    ms: u64,
+    /// Bytes of its data that went over the line, and how many it has.
+    got: usize,
+    of: usize,
 }
 
 /// The device's status byte, or that everything had to be reset.
@@ -96,8 +124,8 @@ fn block(lun: u8, tag: u32, command: &[u8], data: &Data) -> [u8; 31] {
 }
 
 impl Scsi {
-    pub fn new(port: Rc<Port>) -> Self {
-        Self { port, tag: 0, resets: 0, lost: None }
+    pub fn new(port: Rc<Port>, patience: Rc<Cell<[Patience; 2]>>) -> Self {
+        Self { port, patience, tag: 0, resets: 0, lost: None }
     }
 
     async fn reset(&mut self) -> Fault {
@@ -113,6 +141,8 @@ impl Scsi {
     async fn once(&mut self, lun: u8, command: &[u8], data: Data, us: u64) -> core::result::Result<Ended, (Fault, Data)> {
         self.tag = self.tag.wrapping_add(1);
         let (wanted, way) = (data.len(), if matches!(data, Data::Out(..)) { Way::Out } else { Way::In });
+        let begun = self.port.now.get();
+        self.port.waited.set(0);
         let job = Job::Exchange { command: block(lun, self.tag, command, &data), data, us };
         let Some(mut outcome) = self.port.exchange(job).await else { return Err((Fault::Dead, Data::None)) };
         let (data, got) = (core::mem::replace(&mut outcome.data, Data::None), outcome.got.min(wanted));
@@ -144,7 +174,12 @@ impl Scsi {
             let got = if matches!(command[0], 0x28 | 0x2A | 0x88 | 0x8A) { got.min(done) } else { got };
             return Ok(Ended { data, got, good: b[12] == 0 });
         }
-        self.lost = Some(status);
+        self.lost = Some(Lost { how: status, ms: ((self.port.now.get() - begun).saturating_sub(self.port.waited.get())) / 1000, got, of: wanted });
+        // A device that hangs in the middle of blocks still answers what is asked beside them. But some that are told to reset themselves then
+        // hang altogether, and not even the reset of their port helps any more: so that comes at once.
+        if us > ASK_US && matches!(status, Err(Broken { why: Why::Timeout, .. })) {
+            return Err((Fault::Dead, data));
+        }
         // Whatever it is, both sides no longer agree where they are.
         Err((self.reset().await, data))
     }
@@ -229,7 +264,18 @@ impl Scsi {
                 16
             }
         };
-        let (data, done) = self.run(lun, &command[..len], data, if writes { WRITE_US } else { READ_US }).await;
+        let (mut both, begun) = (self.patience.get(), self.port.now.get());
+        let patience = &mut both[writes as usize];
+        let us = patience.next.min(if writes { WRITE_US } else { READ_US });
+        let (data, done) = self.run(lun, &command[..len], data, us).await;
+        let took = (self.port.now.get() - begun).saturating_sub(self.port.waited.get());
+        if took >= us {
+            patience.next *= 2;
+        } else if done.is_ok() {
+            patience.usual = patience.usual.max(took * 2).min(WRITE_US);
+            patience.next = patience.usual;
+        }
+        self.patience.set(both);
         // Good, but not all of it: as if it were lost.
         (data, done.and_then(|got| if got == wanted { Ok(()) } else { Err(Fault::Lost) }))
     }

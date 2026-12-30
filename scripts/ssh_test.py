@@ -329,7 +329,43 @@ def check(me, other):
     commands(me)
     files(me, other)
     control(me, other)
+    questions(me)
     terminal(me)
+
+
+def questions(me):
+    """Nobody has to wait for an answer that somebody else, or nobody, has to give."""
+    for line, asks in (("read -p 'Name: ' x", "^Name:"), ("rm -i /home/notes.txt", "notes.*[?]"), ("less /home/notes.txt", "q end")):
+        a = Terminal(me)
+        a.until(r"^/$")
+        a.type(f"{line}\r")
+        a.until(asks)
+        os.kill(a.pid, signal.SIGKILL)
+        os.waitpid(a.pid, 0)
+        os.close(a.fd)
+        assert me.says("echo free") == "free\n"
+    a = Terminal(me)
+    a.until(r"^/$")
+    mcp = Mcp(me, ROOT / "target/debug/beam-mcp")
+    # Asked right away, or while the line waits behind the one that asks.
+    for line, wait in (("rm -i /home/notes.txt", True), ("sleep 1; read -p 'Name: ' x", False)):
+        a.type(f"clear; {line}\r")
+        if wait:
+            a.until("notes.*[?]")
+        else:
+            time.sleep(0.5)
+        begin = time.monotonic()
+        r = me.run("echo no")
+        assert (r.returncode, r.stdout) == (1, b"") and b"waits for an answer" in r.stderr, r
+        assert "waits for an answer" in mcp.call("run", command="echo no")
+        assert time.monotonic() - begin < 5
+        # The question is still theirs.
+        a.type("\x03")
+        a.until("stopped")
+        assert me.says("echo free") == "free\n"
+    mcp.close()
+    a.type("exit\r")
+    assert a.ends() == 0
 
 
 def control(me, other):

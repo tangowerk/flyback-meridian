@@ -73,6 +73,8 @@ const SUCCESS: u8 = 1;
 const STALL: u8 = 6;
 const SHORT_PACKET: u8 = 13;
 /// Of a transfer that a command has ended.
+/// One that doesn't say how far the transfer was.
+const STOPPED_ANYWHERE: u8 = 27;
 const STOPPED: core::ops::RangeInclusive<u8> = 26..=28;
 /// The endpoint is in no state for the command.
 const WRONG_STATE: u8 = 19;
@@ -285,6 +287,8 @@ struct Bulk {
     burst: u8,
     ring: Ring,
     moving: VecDeque<Moving>,
+    /// How far the oldest was when it was stopped.
+    stopped: usize,
 }
 
 /// A buffer that the controller may read or write at any moment.
@@ -535,9 +539,6 @@ impl<L: Listener> Xhci<L> {
 
     /// `entry`: the one that it is about. After a short packet there may be a second event for the same transfer, which nobody knows any more.
     fn moved(&mut self, slot: u8, index: usize, entry: usize, done: Done) {
-        if STOPPED.contains(&done.code) {
-            return;
-        }
         let Some(bulk) = self.bulks.iter_mut().find(|b| (b.slot, b.index) == (slot, index)) else { return };
         // Only the oldest can end. Some errors name no entry.
         let is_good = matches!(done.code, SUCCESS | SHORT_PACKET);
@@ -550,6 +551,11 @@ impl<L: Listener> Xhci<L> {
             let end = entries.get(i + 1).map_or(*len, |next| next.1);
             end.saturating_sub(done.missing).max(entries[i].1)
         });
+        if STOPPED.contains(&done.code) {
+            // It comes back with `renew`.
+            bulk.stopped = if done.code == STOPPED_ANYWHERE { 0 } else { moved };
+            return;
+        }
         let Some(Moving { data, len, .. }) = bulk.moving.pop_front() else { return };
         // Lines that the processor fetched on its own meanwhile are old.
         mmu::clean_invalidate(data.as_ptr() as usize, len);
@@ -774,7 +780,7 @@ impl<L: Listener> Xhci<L> {
             (add, last) = (add | 1 << index, last.max(index));
             let ring = Ring::new(ring);
             if let Some(burst) = bulk {
-                let bulk = Bulk { slot: device.id, index, max_packet, burst, ring, moving: VecDeque::new() };
+                let bulk = Bulk { slot: device.id, index, max_packet, burst, ring, moving: VecDeque::new(), stopped: 0 };
                 self.bulk_context(&bulk);
                 bulks.push(bulk);
                 continue;
@@ -818,6 +824,8 @@ impl<L: Listener> Xhci<L> {
     pub async fn renew(&mut self, device: &Slot, index: usize) -> Result<(), Error> {
         let Some(at) = self.bulks.iter().position(|b| (b.slot, b.index) == (device.id, index)) else { return Ok(()) };
         let target = (index as u32) << 16 | (device.id as u32) << 24;
+        self.bulks[at].stopped = 0;
+        let state = get(device.context + index * CONTEXT) & 7;
         // One of them fits to its state, or none is needed.
         for command in [STOP_ENDPOINT, RESET_ENDPOINT] {
             match self.command(0, command | target).await {
@@ -842,9 +850,13 @@ impl<L: Listener> Xhci<L> {
             self.bulks[at].moving = moving;
             return result.map(|_| ());
         }
+        let mut stopped = self.bulks[at].stopped;
+        if let Some(first) = moving.front() {
+            println!("usb: slot {}: endpoint {} {} stopped in state {state}, {} under way, the first had {stopped} of {} bytes", device.id, index / 2, if index % 2 == 1 { "in" } else { "out" }, moving.len(), first.len);
+        }
         for Moving { data, len, .. } in moving {
             mmu::clean_invalidate(data.as_ptr() as usize, len);
-            self.listener.moved(device.id, index, data, len, End::Stopped);
+            self.listener.moved(device.id, index, data, len, End::Stopped(core::mem::take(&mut stopped)));
         }
         Ok(())
     }

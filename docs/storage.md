@@ -29,7 +29,10 @@ or a GPT one, up to eight volumes at once. Each is a folder with its name in `/u
 plugged in, `df` how much room is left. Files are copied to it and from it like anywhere else. `mv` reads the copy again before it removes the original.
 
 **Before pulling one out: `eject`** (or `eject HOLIDAY`, if there are several; in the menu: *USB disks*). It says when everything is stored. Whoever pulls it out too early loses at most what was
-written last: the files that were there before stay whole.
+written last: the files that were there before stay whole. If something wasn't stored yet, Beam says so: put it back within ten seconds, and it goes on where it was. The same happens by itself with a stick that
+hangs for a moment. Nothing goes to another disk, or to one that was changed meanwhile.
+
+At most two disks are written at the same time, a third one takes turns with them: three old sticks at once were too much for a Pi 4, one after the other hung.
 
 - Games on a stick are in the list, with its name below them, if they are in the [folders for them](games.md#where-they-go); the apps show its folders `music` and `pictures`. A game whose stick is pulled out goes on as far as it
   can. States are on the SD card, not on the stick, unless the disk is Beam's home (below). The device's settings and keys are always on the card.

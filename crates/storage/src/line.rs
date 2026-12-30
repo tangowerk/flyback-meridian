@@ -6,8 +6,8 @@
 //! them: an answer is only given when nothing of the data is under way any more.
 
 use crate::port::{Answer, BLOCK, Broken, Buffer, Data, Job, Outcome, PAGE, STATUS, Stage, Way, Why, pages};
-use crate::Drive;
-use alloc::collections::VecDeque;
+use crate::{Drive, drive::Kept};
+use alloc::{collections::VecDeque, vec::Vec};
 
 /// One movement of data.
 pub struct Transfer {
@@ -24,8 +24,8 @@ pub enum End {
     /// The endpoint has stalled, after so many.
     Stall(usize),
     Failed,
-    /// It was taken back.
-    Stopped,
+    /// It was taken back, after so many.
+    Stopped(usize),
 }
 
 /// What can't be done by moving data. Meanwhile nothing else is wanted.
@@ -55,6 +55,50 @@ struct Exchange {
     end: Option<u64>,
 }
 
+/// So many devices write at the same time, at most. With three old sticks at once on a Pi 4 one of them hung within ten rounds, every time, one of
+/// them until its power was off; with two never. Most likely it is the supply that all sockets share, but that isn't proven.
+const WRITING: usize = 2;
+/// Whoever waits gets a turn after that at the latest: time is shared, not commands, or the slowest device would set the speed for all.
+const TURN_US: u64 = 200_000;
+/// Between two commands of a turn. Whoever has nothing to write for longer gives it back.
+const PAUSE_US: u64 = 5000;
+
+/// A turn of those that write blocks.
+#[derive(Default)]
+struct Turn {
+    /// The command that is under way writes blocks.
+    writes: bool,
+    /// Since when that waits, with nothing of it with the controller yet.
+    held: Option<u64>,
+    since: Option<u64>,
+    /// When it was last seen writing.
+    seen: u64,
+}
+
+/// Gives those that want to write their turn, whoever waits longest first. For the lines of all devices, before they are asked what is next.
+pub fn share<'a>(lines: impl Iterator<Item = &'a mut Line>, now: u64) {
+    let (mut writing, mut waiting) = (0, Vec::new());
+    for line in lines {
+        let (busy, turn) = (line.exchange.is_some() && line.turn.writes && line.turn.held.is_none(), &mut line.turn);
+        if busy {
+            turn.seen = now;
+        } else if turn.since.is_some_and(|since| now - since >= TURN_US || now - turn.seen >= PAUSE_US) {
+            turn.since = None;
+        }
+        writing += usize::from(turn.since.is_some());
+        match (turn.held, turn.since) {
+            (Some(_), Some(_)) => line.allow(now),
+            (Some(held), None) => waiting.push((held, line)),
+            _ => {}
+        }
+    }
+    waiting.sort_by_key(|w| w.0);
+    for (_, line) in waiting.into_iter().take(WRITING.saturating_sub(writing)) {
+        line.turn.since = Some(now);
+        line.allow(now);
+    }
+}
+
 #[derive(Default)]
 pub struct Line {
     pub drive: Drive,
@@ -63,6 +107,7 @@ pub struct Line {
     /// What is with the controller, or will be: in each direction the first one ends first.
     under_way: VecDeque<(Way, Stage)>,
     exchange: Option<Exchange>,
+    turn: Turn,
     service: Option<Service>,
     /// Somebody does it.
     is_served: bool,
@@ -71,8 +116,25 @@ pub struct Line {
 }
 
 impl Line {
+    /// For a device that is there again: see `Drive::keep`.
+    pub fn again(kept: Kept) -> Self {
+        Self { drive: Drive::again(kept), ..Self::default() }
+    }
+
+    fn allow(&mut self, now: u64) {
+        let waited = self.turn.held.take().map_or(0, |held| now - held);
+        self.turn.seen = now;
+        if let Some(exchange) = &mut self.exchange {
+            exchange.end = Some(now + exchange.us);
+        }
+        self.drive.has_waited(waited);
+    }
+
     /// What the controller is to do next; ask until there is nothing more, in every turn.
     pub fn next(&mut self, now: u64) -> Option<Transfer> {
+        if self.turn.held.is_some() {
+            return None;
+        }
         if self.service.is_none() {
             match &mut self.exchange {
                 Some(exchange) => {
@@ -88,7 +150,7 @@ impl Line {
                 }
             }
         }
-        if self.service.is_some() { None } else { self.out.pop_front() }
+        if self.service.is_some() || self.turn.held.is_some() { None } else { self.out.pop_front() }
     }
 
     fn begin(&mut self, job: Job, now: u64) {
@@ -100,6 +162,8 @@ impl Line {
                     self.service = Some(Service::Stop);
                     return;
                 }
+                self.turn.writes = matches!(command[15], 0x2A | 0x8A);
+                self.turn.held = self.turn.writes.then_some(now);
                 let mut page = self.command.take().unwrap_or_else(|| pages(command.len()));
                 if let Some(page) = page.first_mut() {
                     page.0[..command.len()].copy_from_slice(&command);
@@ -141,7 +205,7 @@ impl Line {
     pub fn moved(&mut self, way: Way, data: Buffer, len: usize, end: End) {
         let Some(at) = self.under_way.iter().position(|u| u.0 == way) else { return };
         let Some((_, stage)) = self.under_way.remove(at) else { return };
-        let n = if let End::Moved(n) | End::Stall(n) = end { n.min(len) } else { 0 };
+        let n = if let End::Moved(n) | End::Stall(n) | End::Stopped(n) = end { n.min(len) } else { 0 };
         if let Some(exchange) = &mut self.exchange {
             if stage == Stage::Status && matches!(end, End::Moved(1..)) && let Some(page) = data.first() {
                 let mut status = [0; STATUS];
@@ -153,7 +217,7 @@ impl Line {
                 End::Moved(_) => None,
                 End::Stall(_) => Some(Why::Stall),
                 End::Failed => Some(Why::Failed),
-                End::Stopped => Some(Why::Timeout),
+                End::Stopped(_) => Some(Why::Timeout),
             };
             if let Some(why) = why {
                 exchange.broken.get_or_insert(Broken { stage, why });
@@ -226,7 +290,7 @@ impl Line {
         // Those that never went anywhere.
         if self.service == Some(Service::Stop) {
             while let Some(Transfer { way, data, len }) = self.out.pop_front() {
-                self.moved(way, data, len, End::Stopped);
+                self.moved(way, data, len, End::Stopped(0));
             }
         }
         match self.service.take() {

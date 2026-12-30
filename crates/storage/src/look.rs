@@ -74,6 +74,7 @@ async fn read(disk: &Disk, at: u64) -> Result<Option<Block>, Error> {
         }
     }
     let mut block = [0; 512];
+    disk.mark(at);
     Ok(disk.read(at, &mut block)?.then_some(block))
 }
 
