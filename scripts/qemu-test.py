@@ -3979,7 +3979,8 @@ def neogeo(turn, qmp_path, wait, port):
         time.sleep(3)
         press("[e2+4e", "@2", "]4e+e2")
         assert wait("forward: "), "it doesn't go forward"
-        press("[e2+4b", "@2", "]4b+e2")
+        # Not longer: two seconds took nearly all that there was, on some computers all.
+        press("[e2+4b", "@1", "]4b+e2")
         assert wait("back: "), "it doesn't go back"
         gone, left = map(int, re.findall(r"back: (\d+) pictures in \d+ ms, (\d+) more in", wait.log())[-1])
         assert gone > 0 and left > 0, (gone, left)
