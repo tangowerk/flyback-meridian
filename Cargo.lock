@@ -823,6 +823,10 @@ name = "luneo-beam-web"
 version = "0.1.0"
 
 [[package]]
+name = "luneo-beam-ym2610"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-z80"
 version = "0.1.0"
 
