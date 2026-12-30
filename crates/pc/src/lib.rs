@@ -18,8 +18,10 @@ mod dma;
 mod draw;
 mod interrupts;
 mod keyboard;
+mod sound;
 mod timer;
 mod vga;
+mod voice;
 
 use alloc::vec::Vec;
 
@@ -29,7 +31,9 @@ use luneo_beam_pc486::keep::{Keep, Keeper};
 pub use board::Board;
 pub use clock::Date;
 pub use disk::{Asked, SECTOR};
+pub use sound::Event;
 pub use draw::{HEIGHT, WIDTH};
+pub use voice::Voice;
 
 static BIOS: &[u8] = include_bytes!("../bios/bios.bin");
 static VGA_BIOS: &[u8] = include_bytes!("../bios/vgabios.bin");
@@ -72,6 +76,7 @@ const ROMS: usize = 192 << 10;
 #[derive(Clone)]
 pub struct Pc {
     pub cpu: Cpu<Board>,
+    pub voice: Voice,
 }
 
 impl Pc {
@@ -93,7 +98,7 @@ impl Pc {
         mem[rom..rom + VGA_BIOS.len()].copy_from_slice(VGA_BIOS);
         mem[rom + ROMS - BIOS.len()..].copy_from_slice(BIOS);
         mem[TOP..TOP + BIOS.len()].copy_from_slice(BIOS);
-        Self { cpu: Cpu::new(Board::new(config, size), mem) }
+        Self { cpu: Cpu::new(Board::new(config, size), mem), voice: Voice::new() }
     }
 
     /// Off and on again, perhaps with another disk, in the same memory.
@@ -146,7 +151,7 @@ impl Pc {
             cpu.remap();
         }
         cpu.set_a20(cpu.bus.a20());
-        cpu.bus.advance(cpu.count, core::mem::take(&mut cpu.fpu_error));
+        cpu.bus.advance(&cpu.mem, cpu.count, core::mem::take(&mut cpu.fpu_error));
         cpu.intr = cpu.bus.interrupts.wanted();
     }
 
@@ -163,6 +168,7 @@ impl Pc {
     fn keep(&mut self, k: &mut Keeper) {
         self.cpu.keep_state(k);
         self.cpu.bus.keep(k);
+        self.voice.keep(k);
     }
 
     /// Goes on as the one that was saved, if this one is of the same kind. False: that isn't one, or a damaged one, and nothing has changed.
@@ -174,7 +180,7 @@ impl Pc {
         self.keep(&mut old);
         let mut k = Keeper::reader(state);
         self.keep(&mut k);
-        let fits = kind(&self.cpu.bus) == before && self.cpu.bus.vga.is_possible() && k.is_memory(end);
+        let fits = kind(&self.cpu.bus) == before && self.cpu.bus.vga.is_possible() && self.cpu.bus.sound.is_possible(self.rate()) && self.voice.is_possible() && k.is_memory(end);
         if fits {
             k.memory(&mut self.cpu.mem[..end]);
         } else {
@@ -192,6 +198,11 @@ impl Pc {
     pub fn answer(&mut self, data: Option<&[u8]>) {
         let now = self.cpu.bus.micros(self.cpu.count);
         self.cpu.bus.disk.answer(data, now);
+    }
+
+    /// What was to be heard since it was asked the last time, for a [`Voice`].
+    pub fn events(&mut self) -> &mut Vec<Event> {
+        &mut self.cpu.bus.sound.events.0
     }
 
     /// By its USB usage.

@@ -62,6 +62,9 @@ const DATA_LINE: u32 = 1 << 20;
 const EMMC2_CLOCK: u32 = 12;
 /// On the firmware's GPIO expander: 1.8 V instead of 3.3 V for the card's signals.
 const LOW_VOLTAGE: u32 = 128 + 4;
+/// The card's power, there too.
+const POWER: u32 = 128 + 6;
+const GET_GPIO: u32 = 0x0003_0041;
 
 #[derive(Debug)]
 #[allow(dead_code)] // read by Debug
@@ -229,6 +232,10 @@ struct Flight {
 #[cfg(feature = "test-keys")]
 pub static STUMBLE: AtomicU32 = AtomicU32::new(0);
 
+/// So many starts of the card go wrong, for tests.
+#[cfg(feature = "test-keys")]
+pub static REFUSE: AtomicU32 = AtomicU32::new(0);
+
 static FLIGHT: Global<Option<Flight>> = Global::new(None);
 
 fn flight() -> &'static mut Option<Flight> {
@@ -318,6 +325,13 @@ pub fn stop() {
     let _ = finish();
 }
 
+/// The last start of the card went wrong: there is none, or it can't be used.
+static MISSING: AtomicBool = AtomicBool::new(false);
+
+pub fn is_missing() -> bool {
+    MISSING.load(Relaxed)
+}
+
 /// Somebody has to wait. If the CPU copies, asking again is what makes it go on.
 fn waits() {
     WAITS.fetch_or(flight().is_some_and(|f| f.by_itself), Relaxed);
@@ -398,7 +412,39 @@ impl Card {
         Self::start()
     }
 
+    /// What no reset of the controller helps against may go away with the card's power: the second try begins with that, and is slower. Whoever asks
+    /// again after both went wrong gets one try each time, so that a card that comes later is found and a Pi without one isn't held up.
     fn start() -> Result<Self, Error> {
+        let begin = time::micros();
+        let was_missing = is_missing();
+        let mut done = Self::start_once(400_000);
+        if let Err(e) = &done
+            && !was_missing
+        {
+            tell(e);
+            power_cycle();
+            done = Self::start_once(200_000);
+            let ms = (time::micros() - begin) / 1000;
+            match &done {
+                Ok(_) => println!("card: started with the second try, after {ms} ms"),
+                Err(e) => println!("card: not started with two tries, {ms} ms: {e}"),
+            }
+        }
+        MISSING.store(done.is_err(), Relaxed);
+        if was_missing && done.is_ok() {
+            println!("card: it is there now");
+        }
+        done
+    }
+
+    /// `hz`: until the card has a number.
+    fn start_once(hz: u32) -> Result<Self, Error> {
+        #[cfg(feature = "test-keys")]
+        if REFUSE.load(Relaxed) > 0 {
+            REFUSE.fetch_sub(1, Relaxed);
+            STARTED.store(NOT, Relaxed);
+            return Err(Error::Command(0, 0xBAD));
+        }
         STARTED.store(NOT, Relaxed);
         STARTS.fetch_add(1, Relaxed);
         let _ = finish();
@@ -417,7 +463,7 @@ impl Card {
         write(HOST_CONTROL, 0x0F << 8 | BY_LIST); // 3.3 V, on
         write(SIGNAL_ENABLE, 0);
         write(INTERRUPT_ENABLE, !0);
-        clock(400_000)?;
+        clock(hz)?;
         time::sleep(2000);
 
         command(0, NONE, 0)?;
@@ -659,8 +705,8 @@ impl Card {
         let caps = [read(0x40), read(0x44), read(0xFC), read(CLOCK), read(HOST_CONTROL), read(0x3C)];
         let scr = self.short_data::<8>(51, true, 0);
         let modes = self.short_data::<64>(6, false, 0x00FF_FFFF);
-        let gpio = mailbox::property(0x0003_0041, [LOW_VOLTAGE, 0]);
-        let power = mailbox::property(0x0003_0041, [128 + 6, 0]);
+        let gpio = mailbox::property(GET_GPIO, [LOW_VOLTAGE, 0]);
+        let power = mailbox::property(GET_GPIO, [POWER, 0]);
         let base = mailbox::property(mailbox::CLOCK_RATE, [EMMC2_CLOCK, 0]);
         alloc::format!("blocks {} of {}, controller {caps:x?}, scr {scr:x?}, modes {modes:x?}, fast {}, offset {:#x}, low voltage {gpio:?}, power {power:?}, base {base:?}", self.blocks, Self::size(), FAST.load(Relaxed), OFFSET.load(Relaxed))
     }
@@ -702,9 +748,32 @@ fn size(csd: [u32; 4]) -> u64 {
     }
 }
 
+/// Without power for 20 ms, also none from the controller's lines. Boards before revision 1.4 have no switch: there nothing happens.
+fn power_cycle() {
+    // Never while the card stores something. The lines of a missing one are high.
+    let _ = wait(250_000, || read(PRESENT) & DATA_LINE != 0);
+    write(CLOCK, 1 << 24);
+    let _ = wait(10_000, || read(CLOCK) & 1 << 24 == 0);
+    let _ = mailbox::property(mailbox::SET_GPIO, [POWER, 0]);
+    time::sleep(20_000);
+    let _ = mailbox::property(mailbox::SET_GPIO, [POWER, 1]);
+    time::sleep(5000);
+}
+
+/// What may tell why the card doesn't start.
+fn tell(why: &Error) {
+    let line = |id: u32| mailbox::property(GET_GPIO, [id, 0]).map_or(9, |[_, level]| level);
+    let base = mailbox::property(mailbox::CLOCK_RATE, [EMMC2_CLOCK, 0]).map_or(0, |[_, hz]| hz);
+    if cfg!(feature = "qemu-card") {
+        println!("card: this kernel is built for QEMU, on a Pi it finds no card");
+    }
+    println!("card: {why}, lines {:#x}, clock {:#x} of {base}, control {:#x} {:#x}, power {}, low voltage {}", read(PRESENT), read(CLOCK), read(HOST_CONTROL), read(0x3C), line(POWER), line(LOW_VOLTAGE));
+}
+
 fn clock(hz: u32) -> Result<(), Error> {
     let base = match mailbox::property(mailbox::CLOCK_RATE, [EMMC2_CLOCK, 0]) {
-        Ok([_, base]) if base > 0 => base,
+        // It is 100 MHz. A lower one that isn't true would make the card's clock too fast.
+        Ok([_, base]) if base >= 50_000_000 => base,
         _ => 100_000_000,
     };
     let divider = base.div_ceil(2 * hz).min(1023);
