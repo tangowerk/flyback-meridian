@@ -245,9 +245,17 @@ pub fn update_key() -> Result<Option<[u8; 32]>, ()> {
     }
 }
 
-/// What was set with the remote; `None` if nothing was.
-pub fn settings() -> Option<Settings> {
-    with_card(|root| Ok(read_settings(root))).ok()?
+/// What was set with the remote. New are they only on a card that was read and has none.
+pub fn settings() -> Settings {
+    let read = with_card(|root| {
+        let is_new = SETTINGS.iter().all(|name| matches!(root.open_file_in_dir(*name, Mode::ReadOnly), Err(embedded_sdmmc::Error::NotFound)));
+        Ok(read_settings(root).unwrap_or_else(|| {
+            let mut settings = Settings::default();
+            settings.is_new = is_new;
+            settings
+        }))
+    });
+    read.unwrap_or_default()
 }
 
 pub fn save(settings: &Settings) -> Result<(), Error> {

@@ -1173,7 +1173,7 @@ impl World for Turn<'_> {
                 self.audio.set_volume(value as u8);
             }
             "letters" => self.menu.change(now, |s| s.large = value == 2),
-            "keyboard" => self.menu.change(now, |s| s.us = value == 2),
+            "keyboard" => self.menu.change(now, |s| (s.us, s.is_new) = (value == 2, false)),
             "drive-sound" => self.menu.change(now, |s| s.drive_sound = value as usize),
             "bluetooth" => self.menu.change(now, |s| s.bluetooth = value == 1),
             "sound-out" => self.menu.change(now, |s| s.sound_out = SoundOut::ALL[value as usize]),
@@ -1362,6 +1362,10 @@ impl Test {
             // `firmware|COMMAND`, those of vcgencmd.
             #[cfg(feature = "probe")]
             "firmware" => Poll::Ready(crate::mailbox::ask(path).map_err(|e| Fault::Other(format!("{e:?}")))),
+            "a keyboard" => {
+                crate::osd::MADE_UP.store(true, core::sync::atomic::Ordering::Relaxed);
+                Poll::Ready(Ok("done".to_string()))
+            }
             "one gigabyte" => {
                 crate::post::shrink();
                 Poll::Ready(Ok("done".to_string()))

@@ -91,6 +91,8 @@ pub struct Port {
     pub receiver: bool,
     /// `ssh pair` is at work: with it ends that anybody may ask.
     pub pairing: bool,
+    /// A question is open that nobody has to answer: a line from elsewhere ends it.
+    pub optional: bool,
     /// `home` copies: with it ends that no game may start.
     pub holding: bool,
     /// What the line from elsewhere said, until it is fetched.

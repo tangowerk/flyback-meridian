@@ -1,0 +1,28 @@
+The data of "Meridian comes home"
+A film of three minutes for luneo-beam, https://github.com/tangowerk/luneo-beam
+
+  meridian.bin         land, city, ship, sky, music and course of the film,
+                       packed as the app reads it
+  LICENSE-FluidR3.txt  licence of the SoundFont whose choir is in the music
+
+This is no program and nothing to install: luneo-beam.img has the film in it,
+and showcase.zip of the same release is for a card that is there already.
+Here is what scripts/sdcard.sh of the source needs to build the same image:
+scripts/film-data.sh fetches it and compares it with its checksums.
+
+How it was made: with tools/scene of the source, where README.md says what the
+parts are. film/air.py, towns.py, tones.py, words.py and script.py compute sky,
+towns, colours, letters and the course of the film, film/pack.py puts all parts
+together, film/app.py packs them in pieces. What drew the land, the city and
+the ship, and the notes of the music, aren't in the source.
+
+Copyright (C) 2026 tangowerk, GPL-3.0-only, without any warranty. By others:
+- the choir: Fluid (R3) General MIDI SoundFont, Frank Wen, MIT, see
+  LICENSE-FluidR3.txt
+- the other instruments: VSCO 2 Community Edition and VCSL, Versilian Studios,
+  CC0-1.0
+- grass, earth and rock near by: Grass004, Ground037, Ground054 and Rock030 of
+  ambientCG.com, CC0-1.0
+
+With thanks to the makers of Frontier: Elite II, 1993. Nothing in here is from
+that game.
