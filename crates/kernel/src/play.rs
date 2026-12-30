@@ -2391,6 +2391,9 @@ impl Play {
         shelf.careful = self.runs() && !self.frozen;
         crate::sd::be_careful(shelf.careful);
         // First, so that nothing below meets a machine that has just crashed.
+        if cores::has_failed() {
+            gpu.after_crash();
+        }
         if let Some(why) = cores::take_failure()
             && let Some(event) = self.guest_crashed(why, audio)
         {
@@ -2465,6 +2468,7 @@ impl Play {
                     self.room = room;
                     self.has_past = state.is_some();
                     let options = self.memory.options.clone();
+                    gpu.leaves(room);
                     self.give(Box::new(Bench {
                         room, version: None, order: Order::Load(Box::new(Start { system, name, disks, first, options, roms, changes, program }), state), whole: false, now: Now::default(), input: Input::default(), rate: SAMPLE_RATE, drive_sound: 0, error: None, sound: Vec::new(),
                         side: 0, video: None, count: 0, took: 0, fetched: 0, kept: None, later: Later::default(), resumed: false, changed: false, wish: None, told: None, content: false, ran: None,
@@ -2574,6 +2578,18 @@ impl Play {
                 if self.memory.is_content() && (paused || !self.pace.begins_within(0, time::micros()) && self.bench.as_ref().is_some_and(|b| b.told.is_some())) {
                     self.settle(shelf);
                 }
+                // One that draws with the graphics chip has to have it before its next picture.
+                if !paused
+                    && let Some((room, open)) = self.bench.as_ref().and_then(|b| Some((b.room, cores::seen_by_chip(b.room)?)))
+                    && !gpu.lend(room, open)
+                {
+                    if gpu.poll() == Drawn::Failed {
+                        println!("game: {} can't have the graphics chip", self.title);
+                        self.told = Some(format!("{} needs the graphics chip, which doesn't answer", self.title));
+                        self.end();
+                    }
+                    return event;
+                }
                 if !paused
                     && self.pace.due
                     // Nobody waits when it goes faster than time.
@@ -2668,6 +2684,7 @@ impl Play {
                 if !quick && self.last_state(shelf) {
                     return None;
                 }
+                gpu.leaves(self.room);
                 if core::mem::take(&mut self.parks) {
                     self.park(quick);
                 } else {
@@ -2838,8 +2855,11 @@ impl Play {
         m.paused = paused;
         let starting = self.bench.as_ref().is_some_and(|b| b.now.starting);
         if m.keep.is_none() && m.restore.is_none() && (opened || !paused && (time::micros() > m.since + KEEP_US || self.bench.as_mut().is_some_and(|b| core::mem::take(&mut b.later.again)))) {
-            // Nobody wants to go on from there.
-            if starting || self.rush.goes_back() && !opened {
+            // Nobody wants to go on from there. And one that draws with the graphics chip has no time to spare: a state would cost it a picture and its sound
+            // every minute. It gets one when the menu opens and at its end.
+            // (Core 1 has the bench most of the time.)
+            let draws = cores::seen_by_chip(self.room).is_some();
+            if starting || (self.rush.goes_back() || draws) && !opened {
                 m.since = time::micros();
             } else {
                 m.keep = Some(Keep::Auto);
@@ -3275,7 +3295,8 @@ impl Play {
             #[cfg(feature = "test-keys")]
             self.lag.draws(self.frame);
             let target = (display.fb.page_address(page), display.fb.pitch);
-            let chip = display.has_hardware() && !mode.is_scart() && {
+            // One that draws with the chip itself keeps it.
+            let chip = display.has_hardware() && !mode.is_scart() && cores::seen_by_chip(self.room).is_none() && {
                 timed(Part::CleanBefore, || display.fb.give_to_chip(page));
                 gpu.start(look, self.size, size, target, self.picture.pixels())
             };

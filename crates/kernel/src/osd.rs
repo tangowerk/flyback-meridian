@@ -760,7 +760,8 @@ impl Osd {
                 keys.asked.set(line);
             }
             let mut test = core::mem::take(&mut self.test);
-            test.poll(keys.asked.take(), &mut self.world(crate::card::User::Test, shelf, audio));
+            let asked = keys.asked.take();
+            test.poll(asked, &mut self.world(crate::card::User::Test, shelf, audio));
             self.test = test;
         }
         #[cfg(feature = "test-keys")]

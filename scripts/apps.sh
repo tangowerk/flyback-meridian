@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds the apps that are files of their own (crates/apps), each as target/apps/NAME.app: program, name, picture, version, licence.
-# With "probe": the one for tests, and nothing else. With "shipped": those that no kernel has, which cards, updates and releases bring; their names
+# With "probe": the one for tests, and nothing else, with "probe chip" one that may use the graphics chip. With "shipped": those that no kernel has, which cards, updates and releases bring; their names
 # are printed. In LUNEO_BEAM_DATA, a folder, NAME.bin is the data of an app that reads some of its own; it ends up in the same file.
 set -eu
 cd "$(dirname "$0")/.."
@@ -17,18 +17,21 @@ list='ringlet 1.0
 player 1.0
 viewer 1.0
 neogeo 1.0
-pc 1.0'
+pc 1.0
+meridian 1.0'
 app() {
     name=$1 version=$2
     shift 2
     cargo build --quiet --release --locked --manifest-path crates/apps/Cargo.toml --target-dir target --target $target --bin "$name" "$@"
-    cargo run --quiet --release -p luneo-beam-emu-check --example app -- "$name" "$version" "$build" "target/$target/release/$name" "target/apps/$name.app" ${LUNEO_BEAM_DATA:+$(ls "$LUNEO_BEAM_DATA/$name.bin" 2>/dev/null)}
+    cargo run --quiet --release -p luneo-beam-emu-check --example app -- "$name" "$version" "$build" "target/$target/release/$name" "target/apps/$name.app" ${LUNEO_BEAM_DATA:+$(ls "$LUNEO_BEAM_DATA/$name.bin" 2>/dev/null)} ${needs-}
 }
 if [ "${1-}" = probe ]; then
+    needs=${2-}
     app probe 1 --features probe
     exit
 fi
-only=
+# With names of apps: only these.
+only=$(printf '%s\n' "$@")
 if [ "${1-}" = shipped ]; then
     only=$(cargo run --quiet --release --package luneo-beam-tool --bin beam-update -- apps)
     echo "$only"

@@ -928,6 +928,11 @@ impl Shelf {
         None
     }
 
+    /// Whether it is built in, or there is a file with it.
+    pub fn has_app(&self, system: System) -> bool {
+        system.is_built_in() || self.apps.has(system.folder())
+    }
+
     /// How much room is left, at once if that is noted on the card. Then it is counted while nobody needs the card, for the next one who asks.
     pub fn free(&mut self, user: User) -> Answer<luneo_beam_home::Room> {
         let room = ready!(self.tree(user, |t| t.room_noted()))?;

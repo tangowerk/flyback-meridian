@@ -46,6 +46,8 @@ mod restart;
 mod rng;
 mod roms;
 mod scart;
+mod chip;
+mod chip_map;
 mod sd;
 mod seat;
 mod ssh;

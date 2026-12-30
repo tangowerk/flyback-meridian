@@ -59,6 +59,11 @@ impl Default for Apps {
 }
 
 impl Apps {
+    /// As far as is known.
+    pub(super) fn has(&self, app: &str) -> bool {
+        self.choice.of(app).is_some()
+    }
+
     pub(super) fn forget(&mut self) {
         (self.known, self.step, self.new) = (false, Reads::Folder(Place::Card), Choice::default());
         self.new_entries.clear();

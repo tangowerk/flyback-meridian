@@ -58,6 +58,7 @@ mod input;
 mod inside;
 pub mod lace;
 mod late;
+mod meridian;
 mod neogeo;
 mod nes;
 pub mod pace;
@@ -84,7 +85,7 @@ pub use luneo_beam_systems::{has_ending, in_zip, is_zip};
 
 pub use luneo_beam_systems::{DRIVE_SOUND, DRIVE_SOUND_STANDARD, DRIVE_SOUNDS, DRIVES, Drives, FOR_ALL, INTERLACE, RUN_AHEAD, drive_sound, OPTIONS, app_of};
 
-pub use crew::{Alone, Crew, Job};
+pub use crew::{Alone, Chip, Crew, DRAWS, Draw, Job};
 pub use input::{Input, Keys, Mouse, Pad};
 pub use inside::Inside;
 pub use lace::Field;
@@ -366,6 +367,7 @@ impl Core {
     pub const NEOGEO: Core = Core { load: |game, _, changes| Ok(Box::new(neogeo::NeoGeo::load(game, changes)?)), changes_in: neogeo::changes_in, blank: |_| None };
     /// As an app from a file: with more memory.
     pub const PC: Core = Core { load: |game, _, _| Ok(Box::new(pc::Pc::load(game, pc::MEMORY_OF_APP)?)), changes_in: |_| None, blank: |_| None };
+    pub const MERIDIAN: Core = Core { load: |_, _, _| Ok(Box::new(meridian::Meridian::load())), changes_in: |_| None, blank: |_| None };
     #[cfg(feature = "probe")]
     pub const PROBE: Core = Core { load: |game, _, _| Ok(Box::new(probe::Probe::load(game)?)), changes_in: |_| None, blank: |_| None };
 }
@@ -387,6 +389,8 @@ fn core(system: System) -> Core {
         // Never in here: it needs more room than a guest of the kernel has.
         System::NeoGeo => Core { load: |_, _, _| Err(Error::Game("it needs /apps/neogeo.app, and a Pi with 2 GB or more".into())), changes_in: |_| None, blank: |_| None },
         System::Ringlet => Core::RINGLET,
+        // Never in here: it needs its data, and the graphics chip.
+        System::Meridian => Core { load: |_, _, _| Err(Error::Game("it needs its app, /apps/meridian.app".into())), changes_in: |_| None, blank: |_| None },
         System::Player => Core::PLAYER,
         System::Viewer => Core::VIEWER,
         System::Weather => Core { load: |_, _, _| Ok(Box::new(weather::Weather::load())), changes_in: |_| None, blank: |_| None },
