@@ -491,7 +491,7 @@ impl Machine for C64 {
         self.head = Head { place, coil, moves: Vec::new() };
         (self.stage, self.waited, self.outside, self.typing) = (stage, waited, outside, typing);
         self.progress = stage.progress(failed);
-        self.set_sound_rate(self.rate);
+        self.rate = self.core.audio_rate();
         Ok(())
     }
 
@@ -542,7 +542,8 @@ impl Machine for C64 {
         }
         let disk = self.core.disk_mut(8)?;
         disk.dirty = false;
-        self.loaded = false;
+        // Whoever goes back from here to a disk of before has another one than was kept now.
+        (self.loaded, self.marked) = (false, None);
         Some(disk::all_changes(disks, disk))
     }
 }

@@ -3,16 +3,19 @@
 //! The display sets the pace. At every vsync core 1 gets what is held and computes the next picture, which is ready long
 //! before the vsync after it. The machine stays in its room, where core 0 never goes: it only gets copies of what comes out.
 
+#[cfg(feature = "test-keys")]
+mod lag;
 mod rewind;
 
 use crate::v3d::{Gpu, Progress as Drawn};
-use crate::{audio::Audio, card::{self, Reading, Shelf, User}, cores, date, display::Display, heap, osd::Keys, picture::Picture, println, roms, sweep::{self, Sweep}, time};
+use crate::{audio::Audio, card::{self, Reading, Shelf, User}, cores, date, display::Display, heap, osd::Keys, picture::Picture, println, record, roms, sweep::{self, Sweep}, time};
 use crate::bench::{Part, timed};
 use alloc::{boxed::Box, format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::any::Any;
 use core::cell::{Cell, RefCell, UnsafeCell};
 use core::task::{Poll, ready};
 use luneo_beam_app::{self as app, App};
+use luneo_beam_emu::ahead::{Ahead, Off};
 use luneo_beam_emu::answer::{Answer as Answered, Bytes, Facts, MOST_STATE, Report};
 use luneo_beam_emu::ask::{self, Ask, Ran, Run};
 use luneo_beam_emu::buttons::{self, BUTTONS, Bind, Held, Layer, Layout, Seen};
@@ -834,7 +837,12 @@ pub struct Play {
     before: Option<Mode>,
     hands: Hands,
     /// What the buttons do in all games of a system, as soon as one was started, with the lines that nobody understands.
-    layouts: Vec<(System, Layer, String)>,
+    layouts: Vec<Common>,
+    /// Pictures of later, if somebody wants them.
+    ahead: Ahead,
+    was_ahead: (u32, bool),
+    #[cfg(feature = "test-keys")]
+    lag: lag::Lag,
     /// Autofire was switched with Select: on which button, and what it is now.
     turbo: Option<(usize, Bind)>,
     failed: bool,
@@ -1081,7 +1089,7 @@ impl Play {
             held: false,
             drive_sound: emu::DRIVE_SOUND_STANDARD,
             stage: Stage::Idle, id: 0, ids: 0, parked: Vec::new(), parks: false, anew: false, quick: false, sinks: false, room: 0, wanted: None, beside: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Shot::None, size: (0, 0), fit: Fit::default(), fresh: false, drawing: Drawing::None,
-            pace: Pace { machine: 1, display: 1, locked: false, behind: 0, due: false, vsyncs: 0 }, rush: Rush::default(), before: None, hands: Hands::default(), layouts: Vec::new(), turbo: None, failed: false, began: 0, loads: false, stats: Stats::default(), memory: Memory::default(),
+            pace: Pace { machine: 1, display: 1, locked: false, behind: 0, due: false, vsyncs: 0 }, rush: Rush::default(), before: None, hands: Hands::default(), layouts: Vec::new(), ahead: Ahead::default(), was_ahead: (0, false), #[cfg(feature = "test-keys")] lag: Default::default(), turbo: None, failed: false, began: 0, loads: false, stats: Stats::default(), memory: Memory::default(),
             mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), notes_folder: NotesFolder::Unknown, noted: 0, crash: None, ending: None,
             granted: false, questions: Vec::new(), spent: 0, paused: false, given: 0, silent: false, left: None, slow: Slow::default(), on_display: false, told: None, has_past: false, screens: 0, from_file: None, back: None, reading: None, calls: Calls::default(),
         }
@@ -1426,6 +1434,7 @@ impl Play {
         let shown = self.keep_shown();
         let Some(bench) = self.bench.take() else { return };
         self.rush.forget();
+        self.ahead = Ahead::default();
         println!("{} stays open, {} KB; {} others", self.title, heap::guest_used(self.room) >> 10, self.parked.len());
         self.parked.push(Parked {
             id: self.id, choice: self.game.take(), title: core::mem::take(&mut self.title), system: self.system, bench: Some(bench), shown, memory: core::mem::take(&mut self.memory), mode: self.mode, stored: self.stored,
@@ -1612,6 +1621,7 @@ impl Play {
                 self.left = Some(time::micros());
             }
             self.rush.forget();
+            self.ahead = Ahead::default();
             (self.stage, self.back) = (Stage::Ending, None);
         }
     }
@@ -1817,6 +1827,10 @@ impl Play {
         let there = self.options().nth(i).is_some_and(|(c, _)| value < c.values.len());
         if there {
             self.memory.options[i] = value;
+            if self.system.run_ahead() == Some(i) {
+                // Tried anew, also if there was no time for it.
+                self.ahead = Ahead::default();
+            }
             self.note_settings();
         }
         there
@@ -1844,7 +1858,7 @@ impl Play {
     }
 
     fn buttons(&self) -> Layout {
-        let all = self.layouts.iter().find(|(s, ..)| *s == self.system).map_or(Layer::default(), |(_, layer, _)| *layer);
+        let all = self.common().map_or(Layer::default(), |c| c.buttons);
         Layout { all, game: self.memory.buttons }
     }
 
@@ -1873,13 +1887,47 @@ impl Play {
             return self.note_settings();
         }
         // It was made when the game was loaded.
-        let Some((_, layer, strange)) = self.layouts.iter_mut().find(|(s, ..)| *s == system) else { return };
-        *layer = layout.all;
-        *strange = without(strange, layer);
+        let Some(common) = self.layouts.iter_mut().find(|c| c.system == system) else { return };
+        common.buttons = layout.all;
+        common.strange = without(&common.strange, &layout.all);
+        self.note_common();
+    }
+
+    fn common(&self) -> Option<&Common> {
+        self.layouts.iter().find(|c| c.system == self.system)
+    }
+
+    fn note_common(&mut self) {
+        let Some(common) = self.common() else { return };
         let mut text = String::new();
-        _ = layer.write(system, &mut text);
-        text += strange;
-        self.note(layout_file(system), text);
+        if self.system.run_ahead().is_some() {
+            text += &format!("{} {}\n", emu::RUN_AHEAD.name, emu::RUN_AHEADS[common.ahead]);
+        }
+        _ = common.buttons.write(self.system, &mut text);
+        text += &common.strange;
+        self.note(layout_file(self.system), text);
+    }
+
+    /// How many pictures ahead is one shown in all games of the system in front that don't say something else? `None`: that can't be.
+    pub fn run_ahead(&self) -> Option<usize> {
+        self.system.run_ahead().filter(|_| self.runs()).and(self.common()).map(|c| c.ahead)
+    }
+
+    /// It holds at once.
+    pub fn set_run_ahead(&mut self, value: usize) {
+        let system = self.system;
+        if self.run_ahead().is_some() && let Some(common) = self.layouts.iter_mut().find(|c| c.system == system) {
+            common.ahead = value.min(emu::RUN_AHEADS.len() - 1);
+            self.ahead = Ahead::default();
+            self.note_common();
+        }
+    }
+
+    /// What is wanted for the next picture, and whether it isn't done only for a recording: that gets the pictures that belong to its sound.
+    fn pictures_ahead(&self) -> (u32, bool) {
+        let Some(i) = self.system.run_ahead() else { return (0, false) };
+        let wanted = self.ahead.wanted(emu::run_ahead(self.memory.options.get(i).copied().unwrap_or(0), self.common().map_or(0, |c| c.ahead)));
+        if record::taken().is_some() { (0, wanted > 0) } else { (wanted, false) }
     }
 
     /// Select and one of the buttons: its autofire on or off, as it was last.
@@ -2362,6 +2410,8 @@ impl Play {
                 // Then the keys belong to somebody else.
                 if !self.frozen {
                     self.hands.read(keys, paused);
+                    #[cfg(feature = "test-keys")]
+                    self.lag.pressed(self.hands.down[0], display.count());
                 }
                 let paused = paused || self.frozen;
                 let passed = self.pace.follow(display, paused, &mut self.stats);
@@ -2383,6 +2433,8 @@ impl Play {
                     let binds = self.buttons().now(self.system);
                     let (input, turbo, together) = self.hands.input(self.system, &binds);
                     (bench.input, bench.rate) = (input, self.pace.rate());
+                    #[cfg(feature = "test-keys")]
+                    self.lag.given(self.frame);
                     if self.hurries().is_some() && !bench.now.starting {
                         let mut run = self.rush.next(keys.take_rush(), together, self.pace.machine.min(self.pace.display), self.pace.hz());
                         if run.fast {
@@ -2393,6 +2445,17 @@ impl Play {
                             bench.input = Input::default();
                             self.calls.let_go();
                             (self.asking, bench.told) = (None, None);
+                        }
+                        if !self.rush.is_on() {
+                            let ahead = self.pictures_ahead();
+                            if core::mem::replace(&mut self.was_ahead, ahead) != ahead {
+                                println!("run-ahead: {} pictures{}", ahead.0, if ahead.1 { ", as somebody records" } else { "" });
+                            }
+                            run.ahead = ahead.0;
+                            if run.ahead > 0 && !self.on_display {
+                                // QEMU is always too slow for it. There only the pictures count.
+                                run.time = u32::MAX;
+                            }
                         }
                         bench.order = Order::Run(run);
                     }
@@ -2480,6 +2543,9 @@ impl Play {
         if self.rush.is_on() || self.loads || self.bench.as_ref().is_some_and(|b| b.now.starting) || !self.questions.is_empty() {
             return self.slow.pause();
         }
+        if passed.lost > 0 && self.pictures_ahead().0 > 0 {
+            self.ahead.is_late();
+        }
         if self.slow.passed(passed.all, passed.lost) {
             println!("game: {} is too slow", self.title);
             // QEMU says nothing about how fast a machine is, and is slow on a busy computer.
@@ -2509,9 +2575,14 @@ impl Play {
                     let system = files.system;
                     if !system.about().functions.is_empty() {
                         let Some(text) = self.read_notes(&layout_file(system), shelf) else { return Poll::Pending };
-                        let (layer, strange) = read_layer(system, &text, |_| false);
-                        self.layouts.retain(|(s, ..)| *s != system);
-                        self.layouts.push((system, layer, strange));
+                        let mut ahead = 0;
+                        let (buttons, strange) = read_layer(system, &text, |line| {
+                            let value = line.split_once(' ').filter(|(name, _)| system.run_ahead().is_some() && *name == emu::RUN_AHEAD.name);
+                            ahead = value.and_then(|(_, value)| emu::RUN_AHEADS.iter().position(|v| *v == value)).unwrap_or(ahead);
+                            value.is_some()
+                        });
+                        self.layouts.retain(|c| c.system != system);
+                        self.layouts.push(Common { system, buttons, ahead, strange });
                     }
                     Past::Options
                 }
@@ -2894,6 +2965,15 @@ impl Play {
         (self.fresh, self.frame) = (true, self.frame.wrapping_add(1));
         let (count, ran) = (core::mem::take(&mut bench.count), bench.ran.take());
         self.hands.went_on(count);
+        if let Some(ran) = ran.filter(|_| !self.rush.is_on() && self.was_ahead.0 > 0) && let Some(why) = self.ahead.done(&ran) {
+            let why = match why {
+                Off::NoTime => "this game leaves no time for it",
+                Off::NoRoom => "no memory left for it",
+                Off::Never => "this game can't go back",
+            };
+            println!("run-ahead: off, {why}; {} us for {} pictures, {} us without", ran.ahead_us, ran.ahead, ran.loud_us);
+            self.told = Some(format!("Run-ahead is off: {why}"));
+        }
         self.rush.done(count, bench.took, ran, &self.title, self.pace.hz());
         // How long one picture takes is said of those that are made one by one.
         if self.rush.is_on() {
@@ -2913,6 +2993,9 @@ impl Play {
             let ran = self.rush.ran();
             if ran.marks > 0 {
                 println!("rewind: {} marks, {} KB, {} pictures back, {} us for the last one", ran.marks, ran.bytes >> 10, ran.pictures, ran.mark_us);
+            }
+            if self.was_ahead.0 > 0 {
+                println!("run-ahead: {} pictures, {} us of it, {} us for one and {} us for the way back", ran.ahead, ran.ahead_us, ran.quiet_us, ran.back_us);
             }
             // Now and then from here on.
             self.stats.pictures = if pictures == 500 { 0 } else { 501 };
@@ -2940,6 +3023,8 @@ impl Play {
                     #[cfg(feature = "bench")]
                     crate::bench::look(&mut display.fb, page);
                     show(page, display, picture);
+                    #[cfg(feature = "test-keys")]
+                    self.lag.shown(self.picture.pixels(), display.count());
                 }
                 Drawn::Failed => self.drawing = Drawing::Lines(page, 0, mode),
             },
@@ -2953,6 +3038,8 @@ impl Play {
             }
             let Some(page) = display.free_page() else { return };
             self.fresh = false;
+            #[cfg(feature = "test-keys")]
+            self.lag.draws(self.frame);
             let target = (display.fb.page_address(page), display.fb.pitch);
             let chip = display.has_hardware() && !mode.is_scart() && {
                 timed(Part::CleanBefore, || display.fb.give_to_chip(page));
@@ -2982,6 +3069,8 @@ impl Play {
         self.drawing = if last < size.1 { Drawing::Lines(page, last, mode) } else { Drawing::None };
         if last == size.1 {
             show(page, display, picture);
+            #[cfg(feature = "test-keys")]
+            self.lag.shown(self.picture.pixels(), display.count());
         }
     }
 }
@@ -3188,6 +3277,14 @@ fn sum(data: &[u8]) -> u32 {
 fn show(page: usize, display: &mut Display, picture: &mut Picture) {
     picture.forget(page);
     display.present(page);
+}
+
+/// What is set for all games of a system: what the buttons do, how many pictures ahead is one shown, and the lines that nobody understands.
+struct Common {
+    system: System,
+    buttons: Layer,
+    ahead: usize,
+    strange: String,
 }
 
 /// Samples kept in reserve for the picture that takes longest, 10 ms; without a common pace a picture may stay for two vsyncs.

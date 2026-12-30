@@ -1,6 +1,6 @@
 //! What every system has to do, whatever it is. A new one gets here with its line in `samples`.
 
-use luneo_beam_emu::{Choice, Crew, Emulator, Machine, Error, Game, Input, Job, Mouse, Pad, Progress, System, blank_disk, sum};
+use luneo_beam_emu::{Alone, Choice, Crew, Emulator, Machine, Error, Game, Input, Job, Mouse, Pad, Progress, System, blank_disk, sum};
 use luneo_beam_emu::rewind::{Marked, Ring};
 use luneo_beam_emu_check::{roms, samples};
 use luneo_beam_home::{Answer, Fault, Kind};
@@ -241,6 +241,53 @@ fn goes_back_in_the_ring() {
         }
     }
     assert!(with_memory > 0);
+}
+
+/// Whoever looks at pictures of later hears the same as without, drives included, and has the same machine, state and disk after it.
+#[test]
+fn pictures_ahead_leave_nothing() {
+    let mut tried = 0;
+    for (name, mut e) in running().filter(|(_, e)| e.system().run_ahead().is_some()) {
+        for n in 1..=2 {
+            let (mut plain, mut ring, mut other) = (e.clone(), Ring::new(8 << 20), Ring::new(8 << 20));
+            [&mut e, &mut plain].into_iter().for_each(|e| e.set_drive_sound(3));
+            let mut future = Vec::new();
+            for i in 0..160 {
+                // Long enough the same to see that the picture is the right one.
+                let input = held(i / 8 * 8);
+                let (mut with, mut without) = (Vec::new(), Vec::new());
+                e.set_sound_rate(RATE);
+                e.run_frame(&input, &mut with);
+                assert!(ring.mark(1, &mut e), "{name}");
+                (0..n).for_each(|_| e.run_ahead(&input, &Alone));
+                let shown = picture(&e);
+                ring.back(0, &mut e).unwrap().unwrap_or_else(|e| panic!("{name}: {e}"));
+                plain.run_frame(&input, &mut without);
+                // Also to be written down does something to a machine: the drive of the C64 looks for its place on the disk again.
+                other.mark(1, &mut plain);
+                assert!(with == without, "{name}: the sound of picture {i}, {n} ahead");
+                if i >= n && (i - n) / 8 == i / 8 {
+                    assert!(future[i as usize - n as usize] == picture(&plain), "{name}: picture {i}, {n} ahead");
+                }
+                future.push(shown);
+                if i % 20 == 19 {
+                    // In a state there may be the last two pictures, which are of later here until there are new ones.
+                    let [with, without] = [&e, &plain].map(|e| {
+                        let mut next = e.clone();
+                        (0..2).for_each(|_| next.run_frame(&input, &mut Vec::new()));
+                        next.save_state()
+                    });
+                    assert!(with == without, "{name}: the state after {i}, {n} ahead");
+                    assert!(e.progress() == plain.progress());
+                }
+                if i % 50 == 49 {
+                    assert!(e.save_changes() == plain.save_changes(), "{name}: the disk after {i}, {n} ahead");
+                }
+            }
+        }
+        tried += 1;
+    }
+    assert!(tried > 8, "{tried}");
 }
 
 #[test]

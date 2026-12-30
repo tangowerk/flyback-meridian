@@ -44,6 +44,7 @@
 
 extern crate alloc;
 
+pub mod ahead;
 mod amiga;
 pub mod answer;
 pub mod ask;
@@ -77,7 +78,7 @@ use core::ops::{Deref, DerefMut};
 pub use hard::journal::note as journal_note;
 pub use luneo_beam_systems::has_ending;
 
-pub use luneo_beam_systems::{DRIVE_SOUND, DRIVE_SOUND_STANDARD, DRIVE_SOUNDS, DRIVES, Drives, drive_sound, OPTIONS, app_of};
+pub use luneo_beam_systems::{DRIVE_SOUND, DRIVE_SOUND_STANDARD, DRIVE_SOUNDS, DRIVES, Drives, RUN_AHEAD, RUN_AHEADS, drive_sound, run_ahead, OPTIONS, app_of};
 
 pub use crew::{Alone, Crew, Job};
 pub use input::{Input, Keys, Mouse, Pad};
@@ -379,9 +380,7 @@ impl rewind::Marked for Emulator {
     }
 
     fn back_to(&mut self, mark: &[u8]) -> Result<(), Error> {
-        self.machine.back_to(mark)?;
-        self.noise.forget();
-        Ok(())
+        self.machine.back_to(mark)
     }
 
     fn memory(&mut self) -> Option<Memory<'_>> {
@@ -445,6 +444,18 @@ impl Emulator {
         let before = sound.len();
         self.machine.run_frame_with(input, sound, crew);
         self.noise.add(&mut *self.machine, &mut sound[before..]);
+    }
+
+    /// A picture of what will be if nothing changes, only to be looked at: nobody hears it, nor its drives. Whoever wants one goes back to a mark of just
+    /// before when it is drawn, and all is as if it had never been.
+    pub fn run_ahead(&mut self, input: &Input, crew: &dyn Crew) {
+        self.machine.set_sound_rate(0);
+        self.machine.run_frame_with(input, &mut Vec::new(), crew);
+    }
+
+    /// It is somewhere else than its drives were heard.
+    pub fn went_back(&mut self) {
+        self.noise.forget();
     }
 
     /// See [`Machine::set_sound_rate`].
