@@ -512,7 +512,8 @@ fn disks_can_be_changed() {
             // One that is changed in some place is another disk.
             let mut last = all.last().expect("a game with this ending").1.clone();
             let n = last.len();
-            last[n - 1] ^= 1;
+            // An original has sums over everything, but may have more records.
+            if ending.name == "IPF" { last.extend(luneo_beam_emu_check::ipf::record(b"NOTE", &[1])) } else { last[n - 1] ^= 1 }
             let disks = [&all[0].1[..], &last];
             let start = |disks: &[&[u8]], first, changes| Emulator::load_game(system, &Game { name: &name, disks, first, options: &[] }, &roms(), RATE, changes).unwrap();
             let mut e = start(&disks, 0, None);
