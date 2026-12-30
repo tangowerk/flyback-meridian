@@ -87,6 +87,25 @@ impl Zone {
         Some(at)
     }
 
+    /// Whether a number of [`Zone::data`] is there, and not code.
+    pub fn is_data(&self, address: usize) -> bool {
+        self.holds(address) && address >= self.start as usize + (self.words - self.data) * 4
+    }
+
+    /// Code that was put there jumps from here to there from now on, whatever it did there before.
+    pub fn jump(&mut self, from: usize, to: usize) {
+        assert!(self.holds(from) && self.holds(to) && !self.is_data(from) && from.is_multiple_of(4) && to.is_multiple_of(4));
+        let by = (to as i64 - from as i64) / 4;
+        assert!((-(1 << 25)..1 << 25).contains(&by), "too far");
+        #[expect(unsafe_code, reason = "see above")]
+        // SAFETY: just looked at. A jump may take the place of any instruction while others run it only if that was one, too: here nobody
+        // else runs code of this zone.
+        unsafe {
+            (from as *mut u32).write_volatile(0x1400_0000 | by as u32 & 0x03FF_FFFF);
+        }
+        ready(from, 4);
+    }
+
     /// Changes a number of eight bytes there.
     pub fn set(&mut self, address: usize, value: u64) {
         assert!(self.holds(address) && self.holds(address + 7) && address.is_multiple_of(8));

@@ -131,6 +131,7 @@ impl<B: Bus> Cpu<B> {
         }
         self.eip = v[0];
         self.flags.set(v[1] | if matches!(why, Why::Call | Why::Interrupt) { NT } else { 0 });
+        self.see_interrupts();
         self.r[..8].copy_from_slice(&v[2..10]);
         let ldt = v[16] as u16;
         self.ldt = Segment { selector: ldt, ..Segment::default() };

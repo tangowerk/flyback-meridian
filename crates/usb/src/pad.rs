@@ -197,23 +197,46 @@ struct Player {
 /// How many can play at once.
 pub const PLAYERS: usize = 2;
 
-/// The controllers plugged in, each at its place until it is pulled out.
+/// By what a controller is known again: many don't have a number of their own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Who {
+    /// Vendor and product
+    pub id: (u16, u16),
+    /// Any number for the socket.
+    pub socket: u32,
+    /// Of several in one device.
+    pub number: u8,
+}
+
+/// Who pulls both out for longer than this, and then plays alone, wants to be the first player.
+const KEPT_US: u64 = 60_000_000;
+
+/// The controllers plugged in, each at its place until it is pulled out, and for a while longer.
 #[derive(Clone, Copy, Default)]
-pub struct Players([Option<Player>; PLAYERS]);
+pub struct Players {
+    here: [Option<Player>; PLAYERS],
+    /// Who is or was there; and when it was pulled out.
+    who: [Option<(Who, u64)>; PLAYERS],
+}
 
 impl Players {
-    pub const NONE: Self = Self([None; PLAYERS]);
+    pub const NONE: Self = Self { here: [None; PLAYERS], who: [None; PLAYERS] };
 
-    /// A place for a new controller: its number from 0. None if all are taken.
-    pub fn plug(&mut self) -> Option<usize> {
-        let free = self.0.iter().position(Option::is_none)?;
-        self.0[free] = Some(Player::default());
-        Some(free)
+    /// A place for a new controller: its number from 0. The one that it had, or the first that is free. None if all are taken.
+    pub fn plug(&mut self, who: Who, now: u64) -> Option<usize> {
+        let free = |at: &usize| self.here[*at].is_none();
+        let kept = |at: usize| self.who[at].filter(|(_, since)| now.saturating_sub(*since) < KEPT_US).map(|(who, _)| who);
+        let same = (0..PLAYERS).filter(free).find(|&at| kept(at) == Some(who));
+        // In another socket. One that is still to come back to its own may want this place, but nobody knows that.
+        let alike = (0..PLAYERS).filter(free).find(|&at| kept(at).is_some_and(|k| (k.id, k.number) == (who.id, who.number)));
+        let at = same.or(alike).or_else(|| (0..PLAYERS).find(free))?;
+        (self.here[at], self.who[at]) = (Some(Player::default()), Some((who, now)));
+        Some(at)
     }
 
     /// Takes in a new state. Calls `change` for what it means in the menu.
     pub fn update(&mut self, player: usize, pad: Pad, change: impl FnMut(Key, bool)) {
-        let Some(Some(p)) = self.0.get_mut(player) else { return };
+        let Some(Some(p)) = self.here.get_mut(player) else { return };
         p.pressed |= Buttons(pad.buttons.0 & !p.pad.buttons.0);
         p.pad = pad;
         p.stick = pad.left.arrow(p.stick);
@@ -223,19 +246,22 @@ impl Players {
 
     /// What is held on a controller, but for its sticks.
     pub fn held(&self, player: usize) -> Buttons {
-        self.0.get(player).copied().flatten().map_or(Buttons::NONE, |p| p.pad.buttons)
+        self.here.get(player).copied().flatten().map_or(Buttons::NONE, |p| p.pad.buttons)
     }
 
     /// Lets go of everything and frees the place.
-    pub fn unplug(&mut self, player: usize, change: impl FnMut(Key, bool)) {
-        if let Some(p) = self.0.get_mut(player).and_then(Option::take) {
+    pub fn unplug(&mut self, player: usize, now: u64, change: impl FnMut(Key, bool)) {
+        if let Some(p) = self.here.get_mut(player).and_then(Option::take) {
+            if let Some((_, since)) = &mut self.who[player] {
+                *since = now;
+            }
             changes(p.menu, 0, change);
         }
     }
 
     /// What a controller did since the last look; None: there is none.
     pub fn look(&mut self, player: usize) -> Option<Look> {
-        let p = self.0.get_mut(player)?.as_mut()?;
+        let p = self.here.get_mut(player)?.as_mut()?;
         let pressed = core::mem::take(&mut p.pressed);
         Some(Look { pad: Pad { buttons: p.pad.buttons | pressed, ..p.pad }, pressed })
     }
@@ -310,7 +336,7 @@ mod tests {
     #[test]
     fn moves_the_menu() {
         let mut p = Players::default();
-        assert_eq!(p.plug(), Some(0));
+        assert_eq!(p.plug(Who::default(), 0), Some(0));
         assert_eq!(feed(&mut p, holding(Buttons::UP)), [(PadKey::Up, true)]);
         assert_eq!(feed(&mut p, holding(Buttons::UP)), []);
         assert_eq!(feed(&mut p, holding(Buttons::LEFT)), [(PadKey::Up, false), (PadKey::Left, true)]);
@@ -323,14 +349,14 @@ mod tests {
         assert_eq!(feed(&mut p, holding(Buttons::START | Buttons::BACK)), [(PadKey::Main, true)]);
         assert_eq!(feed(&mut p, holding(Buttons::GUIDE)), []);
         let mut left = Vec::new();
-        p.unplug(0, |key, down| left.push((key, down)));
+        p.unplug(0, 0, |key, down| left.push((key, down)));
         assert_eq!(left, [(Key::Pad(PadKey::Main), false)]);
     }
 
     #[test]
     fn everything_else_does_nothing_in_the_menu() {
         let mut p = Players::default();
-        p.plug();
+        p.plug(Who::default(), 0);
         let others = Buttons::X | Buttons::Y | Buttons::LEFT_SHOULDER | Buttons::RIGHT_SHOULDER | Buttons::LEFT_TRIGGER
             | Buttons::RIGHT_TRIGGER | Buttons::START | Buttons::LEFT_STICK | Buttons::RIGHT_STICK;
         assert_eq!(feed(&mut p, Pad::new(others, Stick::default(), Stick { x: 32767, y: 0 }, [255; 2])), []);
@@ -340,7 +366,7 @@ mod tests {
     fn a_short_press_is_seen_once() {
         let mut p = Players::default();
         assert_eq!(p.look(0), None);
-        p.plug();
+        p.plug(Who::default(), 0);
         feed(&mut p, holding(Buttons::A));
         feed(&mut p, holding(Buttons::NONE));
         let look = p.look(0).unwrap();
@@ -355,11 +381,49 @@ mod tests {
     #[test]
     fn places_are_kept_and_freed() {
         let mut p = Players::default();
-        assert_eq!((p.plug(), p.plug(), p.plug()), (Some(0), Some(1), None));
-        p.unplug(0, |_, _| panic!("nothing was held"));
+        let who = |id, socket| Who { id: (1, id), socket, number: 0 };
+        assert_eq!([1, 2, 3].map(|n| p.plug(who(n, n as u32), 0)), [Some(0), Some(1), None]);
+        p.unplug(0, 0, |_, _| panic!("nothing was held"));
         assert!(p.look(0).is_none() && p.look(1).is_some());
-        assert_eq!(p.plug(), Some(0));
+        // The other one stays where it is, whoever comes.
+        assert_eq!(p.plug(who(3, 3), 1), Some(0));
         p.update(7, Pad::default(), |_, _| panic!("there is no player 7"));
         assert!(p.look(7).is_none());
+    }
+
+    #[test]
+    fn whoever_comes_back_has_its_old_place() {
+        let who = |id, socket| Who { id: (1, id), socket, number: 0 };
+        let both = |first, second, at| {
+            let mut p = Players::default();
+            assert_eq!([first, second].map(|w| p.plug(w, 0)), [Some(0), Some(1)]);
+            (0..PLAYERS).for_each(|n| p.unplug(n, at, |_, _| {}));
+            p
+        };
+        // In the other order, two of a kind in their sockets; and two kinds in other sockets.
+        let mut p = both(who(1, 1), who(1, 2), 10);
+        assert_eq!([who(1, 2), who(1, 1)].map(|w| p.plug(w, 20)), [Some(1), Some(0)]);
+        let mut p = both(who(1, 1), who(2, 2), 10);
+        assert_eq!([who(2, 1), who(1, 2)].map(|w| p.plug(w, 20)), [Some(1), Some(0)]);
+        // Another one is the first player, and so is one that comes back late.
+        let mut p = both(who(1, 1), who(2, 2), 10);
+        assert_eq!([who(3, 2), who(1, 1)].map(|w| p.plug(w, 20)), [Some(0), Some(1)]);
+        let mut p = both(who(1, 1), who(2, 2), 10);
+        assert_eq!(p.plug(who(2, 2), 10 + KEPT_US), Some(0));
+    }
+
+    #[test]
+    fn both_move_the_menu() {
+        let mut p = Players::default();
+        p.plug(Who::default(), 0);
+        p.plug(Who { socket: 1, ..Who::default() }, 0);
+        for (held, wanted) in [(Buttons::GUIDE, PadKey::Main), (Buttons::START | Buttons::BACK, PadKey::Main), (Buttons::BACK | Buttons::RIGHT_SHOULDER, PadKey::Next)] {
+            for player in 0..PLAYERS {
+                let mut keys = Vec::new();
+                p.update(player, holding(held), |key, down| keys.push((key, down)));
+                p.update(player, holding(Buttons::NONE), |key, down| keys.push((key, down)));
+                assert_eq!(keys, [(Key::Pad(wanted), true), (Key::Pad(wanted), false)]);
+            }
+        }
     }
 }

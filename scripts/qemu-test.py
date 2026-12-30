@@ -3485,12 +3485,24 @@ def joysticks(qmp_path, wait, port):
             sees(f"C64 {way} {usage}", "peek|/c64/memory|1536", port_2(1 << bit))
             press(f"_-{usage}")
     sees("C64 let go", "peek|/c64/memory|1536", port_2(0))
+    # Two controllers: the first one in port 2, where most games want it, until the ports are swapped.
+    both = lambda one, two: lambda text: (int(text[2:4], 16) & 31, int(text[:2], 16) & 31) == (31 ^ one, 31 ^ two)
+    press("^up", "^2:left+a")
+    sees("two controllers", "peek|/c64/memory|1536", both(4 | 16, 1))
+    swap = lambda: press("m", "@0.4", "J", "@0.2", "o", "@0.3", "m", "@0.5")
+    swap()
+    sees("the ports swapped", "peek|/c64/memory|1536", both(1, 4 | 16))
+    # It would stay so for the next game.
+    swap()
+    sees("and back", "peek|/c64/memory|1536", both(4 | 16, 1))
+    press("^", "^2:", "@0.3")
+    sees("both let go", "peek|/c64/memory|1536", both(0, 0))
 
     ask("start|/games/amiga/plain.adf", 'Ok("done")')
     # Its program writes what it sees of the mouse and the joystick into its picture.
-    def port_1(x, y):
+    def port_1(x, y, at=4):
         def good(text):
-            value = int(text[4:8], 16)
+            value = int(text[at:at + 4], 16)
             return (value >> 1 & 1, value >> 9 & 1, (value ^ value >> 1) & 1, (value >> 8 ^ value >> 9) & 1) == (x > 0, x < 0, y > 0, y < 0) and (value or not (x or y))
         return good
     line = f"peek|/amiga/memory|{0x30000 + 40 * 100}"
@@ -3505,6 +3517,12 @@ def joysticks(qmp_path, wait, port):
         sees(f"Amiga fire {usage}", line, lambda text: not int(text[8:12], 16) & 0x80)
         press(f"_-{usage}")
         sees("Amiga let go", line, lambda text: int(text[8:12], 16) & 0x80)
+    # The second controller has the mouse's port from its first button on, until the mouse moves: then the numbers are the mouse's way.
+    for way, at in (("up", (0, -1)), ("right", (1, 0))):
+        press(f"^2:{way}")
+        sees(f"the second controller {way}", line, lambda text: port_1(*at, 0)(text) and port_1(0, 0)(text))
+    press("^2:", "@0.3", "~40,0")
+    sees("the mouse again", line, lambda text: int(text[2:4], 16) >= 20)
 
     ask("start|/games/pc/Keys.img", 'Ok("done")')
     sees("PC started", f"peek|/pc/memory|{0x7C00}", lambda text: text.startswith("fbf4ebfd"), 90)

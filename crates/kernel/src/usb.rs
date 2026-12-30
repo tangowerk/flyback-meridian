@@ -13,7 +13,7 @@ use crate::global::Global;
 use alloc::{boxed::Box, string::String};
 use core::{fmt, future::Future, pin::Pin, task::{Context, Waker}};
 use luneo_beam_storage::{Buffer, End, Line, MOST_FAST, Plugged, Service, Way};
-use luneo_beam_usb::{BOOT_MOUSE, Decoder, Interface, Kind, Message, Moved, Path, Protocol, Reader, STORAGE, bulk, has_interface, interfaces, is_boot_keyboard, is_mouse, milliamperes};
+use luneo_beam_usb::{BOOT_MOUSE, Buttons, Decoder, Interface, Kind, Message, Moved, Path, Protocol, Reader, STORAGE, Who, bulk, has_interface, interfaces, is_boot_keyboard, is_mouse, milliamperes};
 
 const DEVICE: u8 = 1;
 const CONFIGURATION: u8 = 2;
@@ -78,6 +78,7 @@ struct Controller {
     /// Of the endpoint that it sends from.
     index: usize,
     reader: Reader,
+    who: Who,
     /// Its number, once there is a place for it.
     player: Option<usize>,
     /// Reports in the log so far.
@@ -132,7 +133,10 @@ impl Devices<'_> {
 
     fn add(&mut self, mut device: Device) {
         for controller in device.controllers.iter_mut().flatten() {
-            controller.player = self.keys.plug_pad();
+            // Many adapters say that they have two with only one plugged in: the others get their place with their first button.
+            if controller.who.number == 0 {
+                controller.player = self.keys.plug_pad(controller.who);
+            }
             println!("usb: slot {}: controller, player {:?}", device.slot, controller.player);
         }
         // There are as many places as slots.
@@ -218,8 +222,13 @@ impl Listener for Devices<'_> {
                 println!("usb: slot {slot}: controller sent {}{}", Hex(data), if state.is_some() { "" } else { ", not its state" });
             }
             let Some(state) = state else { continue };
-            // A place may have become free.
-            controller.player = controller.player.or_else(|| keys.plug_pad());
+            // A place may have become free, for whoever wants to play: most of them send all the time.
+            if controller.player.is_none() && state.buttons != Buttons::NONE {
+                controller.player = keys.plug_pad(controller.who);
+                if let Some(player) = controller.player {
+                    println!("usb: slot {slot}: controller, player {player}");
+                }
+            }
             if let Some(player) = controller.player {
                 keys.update_pad(player, state);
             }
@@ -227,7 +236,7 @@ impl Listener for Devices<'_> {
     }
 
     fn message(&mut self, slot: u8) -> Option<Message> {
-        self.get(slot)?.controllers.iter_mut().flatten().find_map(|c| c.reader.message(c.player))
+        self.get(slot)?.controllers.iter_mut().flatten().find_map(|c| c.reader.message(c.player, time::micros()))
     }
 
     fn transfer(&mut self) -> Option<Transfer> {
@@ -772,8 +781,8 @@ impl Tree<'_> {
         let mut endpoints = [Endpoint { index: 0, max_packet: 0, interval: 0, bulk: None }; PIPES];
         let mut count = 0;
         for (this, out) in interfaces(all).zip(&mut found) {
-            // Only controllers get messages.
-            let output = this.output.filter(|_| !matches!(this.kind, Kind::Hid { .. })).map(|e| (e.number as usize * 2, e));
+            // Only some controllers get messages.
+            let output = this.output.filter(|_| this.takes_messages(id)).map(|e| (e.number as usize * 2, e));
             for (index, e) in [Some((this.input.number as usize * 2 + 1, this.input)), output].into_iter().flatten() {
                 if count == PIPES || endpoints[..count].iter().any(|e| e.index == index) {
                     return Err(Error::Unsupported("endpoints, too many or one twice", index as u32));
@@ -820,15 +829,21 @@ impl Tree<'_> {
             if kind == Kind::XboxOne && sound {
                 self.usb.try_control(slot, setup(SET_INTERFACE, 0, 1, 0), &mut []).await?;
             }
-            let reader = match kind {
-                Kind::Hid { protocol: Protocol::Keyboard | Protocol::Mouse, .. } => None,
-                _ => Reader::new(kind, &buffer[..described], id),
-            };
-            let free = device.controllers.iter_mut().find(|c| c.is_none());
             asked[i] = (index, input.max_packet as usize);
-            if let (Some(reader), Some(free)) = (reader, free) {
+            let mut readers = (0..).map_while(|number| match kind {
+                Kind::Hid { protocol: Protocol::Keyboard | Protocol::Mouse, .. } => None,
+                _ => Reader::new(kind, &buffer[..described], id, number),
+            });
+            let had = device.controllers.iter().flatten().count();
+            for (free, reader) in device.controllers.iter_mut().filter(|c| c.is_none()).zip(&mut readers) {
                 asked[i].1 = reader.transfer_len(input.max_packet);
-                *free = Some(Controller { index, reader, player: None, logged: 0 });
+                *free = Some(Controller { index, reader, who: Who { id, socket: (root as u32) << 24 | path.route, number: 0 }, player: None, logged: 0 });
+            }
+            for (number, controller) in device.controllers.iter_mut().flatten().enumerate() {
+                controller.who.number = number as u8;
+            }
+            if device.controllers.iter().flatten().count() > had {
+                // Nothing else is read from it.
             } else if let Kind::Hid { protocol, .. } = kind {
                 let decoder = Decoder::new(protocol, &buffer[..described]);
                 asked[i].1 = decoder.transfer_len(input.max_packet);

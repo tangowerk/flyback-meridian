@@ -1,6 +1,7 @@
 //! One reader for all controllers.
 
 use crate::hid::Hid;
+use crate::nintendo::{self, Switch};
 use crate::xbox::{Message, Xbox360, XboxOne};
 use crate::{Kind, MAX_TRANSFER, Pad};
 
@@ -13,6 +14,7 @@ pub struct Reader(Make);
 enum Make {
     Xbox360(Xbox360),
     XboxOne(XboxOne),
+    Switch(Switch),
     Hid(Hid),
 }
 
@@ -22,12 +24,14 @@ pub(crate) fn whole_packets(len: usize, packet: usize) -> usize {
 }
 
 impl Reader {
-    /// None if it isn't a controller. `descriptor`: the report descriptor of a HID device.
-    pub fn new(kind: Kind, descriptor: &[u8], (vendor, product): (u16, u16)) -> Option<Self> {
+    /// None if it isn't a controller. `descriptor`: the report descriptor of a HID device. `number`: from 0, as an adapter for two describes both.
+    pub fn new(kind: Kind, descriptor: &[u8], (vendor, product): (u16, u16), number: usize) -> Option<Self> {
         Some(Self(match kind {
+            Kind::Hid { .. } if nintendo::is_known((vendor, product)) => Make::Switch((number == 0).then_some(Switch::new(product))?),
+            Kind::Hid { .. } => Make::Hid(Hid::new(descriptor, vendor, product, number)?),
+            _ if number > 0 => return None,
             Kind::Xbox360 => Make::Xbox360(Xbox360::default()),
             Kind::XboxOne => Make::XboxOne(XboxOne::new(vendor, product)),
-            Kind::Hid { .. } => Make::Hid(Hid::new(descriptor, vendor, product)?),
         }))
     }
 
@@ -42,15 +46,17 @@ impl Reader {
         match &mut self.0 {
             Make::Xbox360(pad) => pad.report(data),
             Make::XboxOne(pad) => pad.report(data),
+            Make::Switch(pad) => pad.report(data),
             Make::Hid(pad) => pad.report(data),
         }
     }
 
-    /// What to send next, one at a time. `player`: its number, if it has one.
-    pub fn message(&mut self, player: Option<usize>) -> Option<Message> {
+    /// What to send next, one at a time. `player`: its number, if it has one; `now`: in microseconds.
+    pub fn message(&mut self, player: Option<usize>, now: u64) -> Option<Message> {
         match &mut self.0 {
             Make::Xbox360(pad) => pad.message(player),
             Make::XboxOne(pad) => pad.message(),
+            Make::Switch(pad) => pad.message(player, now),
             Make::Hid(_) => None,
         }
     }
@@ -65,25 +71,26 @@ mod tests {
         // 8 buttons with 8 bits each and an id: 9 bytes
         let descriptor = [0x05, 1, 0x09, 5, 0xA1, 1, 0x85, 1, 0x05, 9, 0x19, 1, 0x29, 8, 0x25, 1, 0x75, 8, 0x95, 8, 0x81, 2, 0xC0];
         let kind = Kind::Hid { protocol: crate::Protocol::Other, boot: false, descriptor: 0 };
-        let reader = Reader::new(kind, &descriptor, (0, 0)).unwrap();
+        let reader = Reader::new(kind, &descriptor, (0, 0), 0).unwrap();
         assert_eq!([8, 64, 1000, 0].map(|packet| reader.transfer_len(packet)), [16, 64, 1000, 9]);
-        assert_eq!(Reader::new(Kind::Xbox360, &[], (0, 0)).unwrap().transfer_len(32), 32);
+        assert_eq!(Reader::new(Kind::Xbox360, &[], (0, 0), 0).unwrap().transfer_len(32), 32);
     }
 
     #[test]
     fn no_report_is_too_strange() {
         let mut value = 1u32;
-        for kind in [Kind::Xbox360, Kind::XboxOne] {
-            let mut reader = Reader::new(kind, &[], (0x045E, 0x02EA)).unwrap();
+        let hid = Kind::Hid { protocol: crate::Protocol::Other, boot: false, descriptor: 0 };
+        for (kind, id) in [(Kind::Xbox360, (0, 0)), (Kind::XboxOne, (0x045E, 0x02EA)), (hid, (0x057E, 0x2009))] {
+            let mut reader = Reader::new(kind, &[], id, 0).unwrap();
             for round in 0..50_000 {
                 let mut data = [0; 64];
                 for b in &mut data {
                     value = value.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
                     *b = (value >> 24) as u8;
                 }
-                data[0] = [0, 2, 7, 0x20][round % 4];
+                data[0] = [0, 2, 7, 0x20, 0x21, 0x30, 0x81][round % 7];
                 reader.report(&data[..round % 65]);
-                reader.message(Some(round % 2));
+                reader.message(Some(round % 2), round as u64 * 50_000);
             }
         }
     }
