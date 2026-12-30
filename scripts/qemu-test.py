@@ -2557,6 +2557,10 @@ def test_bootdisk():
         (tmp / "games/c64").mkdir(parents=True)
         shutil.copy(ROOT / "crates/emu-check/c64/probe.prg", tmp / "games/c64/Probe.prg")
         subprocess.run(["mcopy", "-s", "-o", "-i", f"{card}@@1048576", *(tmp / n for n in ("kernel8.img", "games", *firmware)), "::"], check=True)
+        # Nothing here has a radio: for the shell the lines are what is paired.
+        paired = b"p010203040506 00 11 22 Some Pad\nr060504030201 00 11 22 Another\n"
+        subprocess.run(["mmd", "-i", f"{card}@@1048576", "::ssh"], check=True)
+        subprocess.run(["mcopy", "-o", "-i", f"{card}@@1048576", "-", "::ssh/bluetooth"], check=True, input=paired)
         all = Sticks(tmp)
         all.make_exfat(0, "T7")
         all.make(1, "SYS")
@@ -2591,6 +2595,9 @@ def test_bootdisk():
             assert wait("Beam's home is /usb/T7", timeout=30), "no home"
             answered, _ = asker(wait, port)
             line(port, "bootdisk SYS")
+            # The pairings come along: the second question.
+            time.sleep(3)
+            keys.press("127.0.0.1", "=4f", "@0.2", "=28", port=port)
             by(answered, "entry|/usb/SYS/start4.elf", "Ok(")
             by(answered, "settle|/usb/SYS/start4.elf", "Ok(")
             quiet(answered)
@@ -2614,6 +2621,7 @@ def test_bootdisk():
             all.check(1)
         for name, data in firmware.items():
             assert all.get(1, name) == data, name
+        assert all.get(1, "system/bluetooth") == paired
         assert all.get(1, "config.txt") == (ROOT / "boot/config.txt").read_bytes() and all.get(1, "kernel8.img") == (tmp / "kernel8.img").read_bytes()
 
 
