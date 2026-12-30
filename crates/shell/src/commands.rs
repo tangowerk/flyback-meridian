@@ -44,6 +44,9 @@ pub fn unknown(name: &str) -> String {
     known.map_or_else(|| format!("{name}: no such command. help shows them all"), |c| format!("{name}: no such command. Here it is {}: {}", c.name, c.what))
 }
 
+/// `"$x"` with nothing in it. As a path it would be the folder one is in, and `rm -r "$x"` would empty that.
+pub const NO_NAME: &str = "\"\": not found";
+
 /// Where games and files for apps are looked for that are not in the folder one is in.
 const GAMES: [&str; 3] = ["/games", "/music", "/pictures"];
 const APPS: &str = "/apps";
@@ -131,6 +134,11 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
     let first = words.remove(0);
     let row = match table::find(&first.text).filter(|c| !c.is_shell()) {
         Some(row) => row,
+        // As a path it would be the folder one is in: `"$x"` with nothing in it.
+        None if first.text.is_empty() => {
+            ctx.port.borrow_mut().failure = Some(127);
+            return Err(NO_NAME.into());
+        }
         None => {
             let name = first.text.clone();
             if let Some(name) = ctx.now(move |w| setting_name(w.settings(), &name)).await {
@@ -471,7 +479,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             }
             for w in &args.words {
                 let whole = ctx.whole(&w.text);
-                let touch = async { if makes && ctx.look(&whole).await?.is_none() { ctx.write(&whole, 0, Vec::new()).await } else { Ok(()) } };
+                let touch = async { if w.text.is_empty() && makes { Err(NO_NAME.into()) } else if makes && ctx.look(&whole).await?.is_none() { ctx.write(&whole, 0, Vec::new()).await } else { Ok(()) } };
                 touch.await.unwrap_or_else(|why| ctx.fault(why));
             }
             Ok(none())
@@ -578,6 +586,9 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             for w in &args.words {
                 let path = ctx.whole(&w.text);
                 let make = async {
+                    if w.text.is_empty() {
+                        return Err(NO_NAME.into());
+                    }
                     for (i, _) in path.match_indices('/').skip(1).filter(|_| whole).chain([(path.len(), "")]) {
                         if !whole || !ctx.look(&path[..i]).await?.is_some_and(|f| f.is_folder()) {
                             ctx.make_folder(&path[..i]).await.map_err(|f| says(&path[..i], &f))?;
@@ -886,6 +897,9 @@ async fn every<'a>(ctx: &Ctx, words: &'a [Word]) -> Res<Vec<(&'a Word, Vec<Found
 
 /// The files of one word.
 async fn one(ctx: &Ctx, w: &Word) -> Res<Vec<Found>> {
+    if w.text.is_empty() {
+        return Err(NO_NAME.into());
+    }
     let whole = ctx.whole(&w.text);
     let (folder, pattern) = (path::parent(&whole), path::name(&whole));
     if w.quoted || !path::is_pattern(pattern) {
@@ -1376,6 +1390,9 @@ async fn copy(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
     let answers = input.take_if(|_| how == Some('i') && args.words.len() > 1).map(Answers::on);
     let over = if how == Some('n') { Over::Keeps } else if args.has('u') { Over::Newer } else { Over::Asks };
     let Some(to) = args.words.pop() else { return Err(format!("{}: what and where to? {}", args.command, args.usage())) };
+    if to.text.is_empty() {
+        return Err(NO_NAME.into());
+    }
     let mut from = files(ctx, &args.words).await?;
     from.extend(piped(args.command, input).await?);
     if from.is_empty() {
@@ -1757,7 +1774,7 @@ async fn rm(ctx: &Ctx, args: Args, input: Option<Input>) -> Res<Input> {
         words.clear();
         for w in &args.words {
             match one(ctx, w).await {
-                Err(_) if path::is_pattern(&w.text) || ctx.look(&ctx.whole(&w.text)).await?.is_none() => (),
+                Err(_) if w.text.is_empty() || path::is_pattern(&w.text) || ctx.look(&ctx.whole(&w.text)).await?.is_none() => (),
                 _ => words.push(w.clone()),
             }
         }

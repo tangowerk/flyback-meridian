@@ -1,4 +1,7 @@
 //! Bluetooth for controllers and keyboards: what is said to the chip (HCI over a serial line, "H4"), how it is started, and what is around.
+//! Devices speak one of two languages: the newer Low Energy (link.rs, pairing.rs, attributes.rs) or the older one, here called classic (classic.rs, channels.rs,
+//! sdp.rs).
+//!
 //! Without the wire and without a clock of its own, so that it runs on the PC, too. Nothing here waits: whatever takes time is `async` and is
 //! polled once per turn of the main loop.
 //!
@@ -13,19 +16,25 @@
 extern crate alloc;
 
 mod attributes;
+mod channels;
+mod classic;
+mod curve;
 mod desk;
 mod link;
 mod packet;
 mod pairing;
 mod radio;
 mod scan;
+mod sdp;
+mod secret;
 mod serve;
 mod start;
+mod typed;
 
 pub use attributes::{Input, Use};
 pub use desk::{Desk, Found, News, Wish};
 pub use link::Peer;
-pub use pairing::Bond;
+pub use pairing::{Bond, Proof};
 pub use packet::{Packet, Packets};
 pub use radio::{Error, Radio, Wire};
 pub use scan::Kind;

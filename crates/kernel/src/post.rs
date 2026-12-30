@@ -8,7 +8,7 @@ use core::ops::Range;
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use core::task::Poll;
 use luneo_beam_games::State;
-use luneo_beam_home::{Paired, Zone};
+use luneo_beam_home::{Paired, What, Zone};
 use luneo_beam_post::{self as words, Link, Marks, Memory, Row, fit, section};
 use luneo_beam_proto::Mode;
 use luneo_beam_shell::Shell;
@@ -125,7 +125,7 @@ pub struct Facts {
 pub struct About<'a> {
     /// The keyboard's layout: US, else German.
     pub us: bool,
-    /// Controllers that the radio waits for. Empty as long as it is off.
+    /// What the radio waits for. Empty as long as it is off.
     pub paired: &'a [Paired],
     /// Of the screen.
     pub columns: usize,
@@ -144,6 +144,8 @@ const EMPTY: u32 = 1 << 31;
 const PLAYER: u32 = 1 << 30;
 const HAND: u32 = 1 << 29;
 const PAIRED: u32 = 1 << 28;
+/// Beside `HAND`: by radio.
+const HERE: u32 = 1 << 27;
 
 #[derive(Default)]
 pub struct Post {
@@ -420,6 +422,13 @@ fn hands(about: &About, keys: &Keys, sticks: &Sticks) -> Vec<Device> {
             rows.push((HAND | p.slot as u32, held(usb, &p.name, p.id, words.into(), if p.hands.keyboard { "keyboard" } else { words })));
         }
     }
+    for (i, p) in about.paired.iter().enumerate() {
+        if let What::Hand { keyboard, mouse, id } = p.what {
+            can_type |= keyboard;
+            // Under another number once it is here: then it is told about, even if that is late.
+            rows.push((if p.here { HAND | HERE } else { PAIRED } | i as u32, words::by_radio(keyboard, mouse, id, p.here, about.us)));
+        }
+    }
     if !can_type {
         rows.push((HAND, Row::refused(Link::None, String::new(), 0, "", "no keyboard")));
     }
@@ -447,8 +456,8 @@ fn hands(about: &About, keys: &Keys, sticks: &Sticks) -> Vec<Device> {
         }
     }
     for (i, pad) in about.paired.iter().enumerate() {
-        if !pad.here {
-            rows.push((PAIRED | i as u32, held(luneo_beam_usb::Link::Bluetooth, &pad.name, (0, 0), "paired, not connected".into(), "paired")));
+        if !pad.here && pad.what == What::Pad {
+            rows.push((PAIRED | i as u32, held(luneo_beam_usb::Link::Bluetooth, &pad.name, (0, 0), words::AWAY.into(), "paired")));
         }
     }
     rows

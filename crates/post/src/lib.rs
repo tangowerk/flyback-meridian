@@ -157,6 +157,22 @@ pub fn functions(keyboard: bool, mouse: bool, us: bool) -> &'static str {
     }
 }
 
+/// Of one by radio that isn't here.
+pub const AWAY: &str = "paired, not connected";
+
+/// A keyboard or mouse by radio, with maker and product if they are known. Never what it calls itself: many have the name of their owner in it, and everybody sees this.
+pub fn by_radio(keyboard: bool, mouse: bool, (vendor, product): (u16, u16), here: bool, us: bool) -> Row {
+    let mut name = String::from(if keyboard { "Keyboard" } else { "Mouse" });
+    if vendor != 0 {
+        name += &format!(" {vendor:04x}:{product:04x}");
+    }
+    let (words, short) = match here {
+        true => (functions(keyboard, mouse, us), if keyboard { "keyboard" } else { "mouse" }),
+        false => (AWAY, "paired"),
+    };
+    Row::hand(Link::Bluetooth, name, words.into(), short)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -206,6 +222,21 @@ mod tests {
         assert_eq!(functions(true, false, true), "keyboard (US)");
         assert_eq!(functions(false, true, false), "mouse");
         assert_eq!(functions(false, false, false), "remote");
+    }
+
+    #[test]
+    fn keyboards_by_radio() {
+        assert_eq!(by_radio(true, false, (0x4C, 0x321), true, false).log(), "Bluetooth | Keyboard 004c:0321 | keyboard (German)");
+        assert_eq!(by_radio(true, true, (0x4C, 0x321), true, true).log(), "Bluetooth | Keyboard 004c:0321 | keyboard (US), mouse");
+        assert_eq!(by_radio(true, false, (0x4C, 0x321), false, false).log(), "Bluetooth | Keyboard 004c:0321 | paired, not connected");
+        assert_eq!(by_radio(true, false, (0, 0), false, false).log(), "Bluetooth | Keyboard | paired, not connected");
+        assert_eq!(by_radio(false, true, (1, 2), true, false).log(), "Bluetooth | Mouse 0001:0002 | mouse");
+        // On a television in 40 columns, and with others.
+        for (width, most) in [(71, 9), (31, 9), (31, 3), (71, 3)] {
+            let mut rows = [(); 3].map(|()| by_radio(true, false, (0x4C, 0x321), false, false));
+            let all = section(&mut rows, width, most);
+            assert!(all.len() == 3 && all.iter().all(|(text, good)| *good && text.contains("Keyboard") && text.lines().all(|l| len(l) <= width)), "{all:?}");
+        }
     }
 
     #[test]

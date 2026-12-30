@@ -16,8 +16,9 @@ def pem(kind, der):
     return f"-----BEGIN {kind}-----\n{base64.encodebytes(der).decode()}-----END {kind}-----\n"
 
 
-def context():
-    """It shows a chain by the name it is asked for: `expired.w.example` gets expired.der, all without a chain of their own get good.der, which is for a.example and *.w.example."""
+def context(usual="good"):
+    """It shows a chain by the name it is asked for: `expired.w.example` gets expired.der, all without a chain of their own get `usual`. good.der is for a.example, *.w.example
+    and 10.0.2.2, which is this computer for a Beam in QEMU."""
     def one(name):
         chain, data = (CHAINS / f"{name}.der").read_bytes(), pem("PRIVATE KEY", (CHAINS / "leaf.key").read_bytes())
         while chain:
@@ -33,10 +34,10 @@ def context():
     contexts = {name: one(name) for name in ("good", "expired", "stranger")}
 
     def choose(sock, name, _):
-        sock.context = contexts.get((name or "").split(".")[0], contexts["good"])
+        sock.context = contexts.get((name or "").split(".")[0], contexts[usual])
 
-    contexts["good"].sni_callback = choose
-    return contexts["good"]
+    contexts[usual].sni_callback = choose
+    return contexts[usual]
 
 
 # It begins anew after 64 KB.

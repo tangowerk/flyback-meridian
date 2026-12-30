@@ -198,6 +198,12 @@ impl Remote {
         self.no_files(i);
     }
 
+    /// Only what is on the card, in place of `poll` as long as nobody can come: the radio's devices are known without a network, too.
+    pub fn keep(&mut self, world: &mut dyn World, now: u64) {
+        self.store.poll(world, now);
+        self.log.append(&mut self.store.log);
+    }
+
     /// With the shell and the world, once in every turn. `world` is one of its own: what it is asked must not get in the way of what the
     /// shell asks. `columns`: of the screen here.
     pub fn poll(&mut self, shell: &mut Shell, world: &mut dyn World, columns: usize, now: u64) {

@@ -55,6 +55,8 @@ pub struct Front {
     on_bar: bool,
     /// Buttons of the mouse that went down when they couldn't hit anything: left, right, middle.
     lost: u8,
+    /// Left and right, as long as they are held since they went down here. One that has closed a page is let go over the menu that comes back.
+    held: u8,
     pace: Pace,
     push: Push,
     /// Something else than the shell has the screen, a program or a sender: then only the bar is here for keys.
@@ -74,7 +76,7 @@ impl Front {
         let mut shell = Shell::new(Layout::German, "/");
         shell.wait();
         Self {
-            shell, post: Post::default(), auto: Autoexec::new(origin), hurry: false, home: Home::new(display.mode(), false), letters: OwnLetters::default(), awake: false, started: false, intro: false, receiving: osd.beam.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None, marks: None, pressed: None, tip: None, size: (0, 0), along: Along::default(), on_bar: false, lost: 0, pace: Pace::default(), push: Push::default(), over: false, afar: false,
+            shell, post: Post::default(), auto: Autoexec::new(origin), hurry: false, home: Home::new(display.mode(), false), letters: OwnLetters::default(), awake: false, started: false, intro: false, receiving: osd.beam.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None, marks: None, pressed: None, tip: None, size: (0, 0), along: Along::default(), on_bar: false, lost: 0, held: 0, pace: Pace::default(), push: Push::default(), over: false, afar: false,
             pull: Pull::new(),
             there: None,
             remote: Remote::default(), longest: 0, logged: time::micros(),
@@ -148,14 +150,17 @@ impl Front {
             self.large = letters;
             self.home.set_large(letters);
         }
+        keys.us.set(keyboard);
         self.shell.set_layout(if keyboard { Layout::Us } else { Layout::German });
         let (columns, rows) = (self.home.columns(), self.home.rows());
         if facts.address.is_some() {
             // Not earlier: nobody can come, and the start has better things to do.
             self.remote.poll(&mut self.shell, &mut osd.world(User::Remote, shelf, audio), columns, now);
             self.remote.files(&mut osd.world(User::Files, shelf, audio));
-            self.remote.log.drain(..).for_each(|l| println!("{l}"));
+        } else if osd.bluetooth() || osd.beam.door.air.changed {
+            self.remote.keep(&mut osd.world(User::Remote, shelf, audio), now);
         }
+        self.remote.log.drain(..).for_each(|l| println!("{l}"));
         self.shell.set_screen(columns);
         let (columns, rows) = self.remote.size().map_or((columns, rows), |s| (columns.min(s.0), (rows.0.min(s.1), rows.1.min(s.1))));
         self.shell.set_rows(rows.0, rows.1);
@@ -537,6 +542,13 @@ impl Front {
     }
 
     fn button(&mut self, button: Button, down: bool, osd: &mut Osd, now: u64) {
+        let bit = match button {
+            Button::Ok | Button::Click => 1,
+            Button::Context => 2,
+            _ => 0,
+        };
+        let began_here = bit == 0 || down || self.held & bit != 0;
+        self.held = if down { self.held | bit } else { self.held & !bit };
         if self.pulls(Some(button), down, osd, now) {
             return;
         }
@@ -560,6 +572,9 @@ impl Front {
             return;
         }
         let was_open = self.shell.is_bar_here() || self.shell.waits_for_page();
+        if !began_here && self.shell.bar_covers() {
+            return;
+        }
         if (was_open || spot.flatten().is_some()) && self.bar(button, down, spot) {
             return;
         }
