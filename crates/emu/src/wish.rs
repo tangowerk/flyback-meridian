@@ -56,6 +56,9 @@ impl Wish {
     }
 }
 
+/// What lies behind the program in the file of an app: only to read, from its first byte on.
+pub const DATA: &str = "?";
+
 /// No file can have this name.
 pub const JOURNAL: &str = "*";
 

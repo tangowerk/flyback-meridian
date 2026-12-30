@@ -395,6 +395,25 @@ systems! {
         functions: &[],
         layout: &[],
     };
+    // A film that the graphics chip draws, crates/scene. Its data is in its file.
+    Meridian: About {
+        name: "MERIDIAN",
+        title: "Meridian comes home",
+        folder: "meridian",
+        app: true,
+        alone: true,
+        makes_code: false,
+        home: "",
+        shared: &[],
+        options: &[],
+        endings: &[],
+        roms: &[],
+        state_kb: 1,
+        zip_kb: 0,
+        pictures: &[],
+        functions: &[],
+        layout: &[],
+    };
     Player: About {
         name: "PLAYER",
         title: "Music player",
