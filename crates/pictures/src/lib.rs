@@ -11,7 +11,6 @@ extern crate alloc;
 mod bmp;
 mod gif;
 mod iff;
-mod inflate;
 mod jpeg;
 mod png;
 mod screen;
