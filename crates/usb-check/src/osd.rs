@@ -26,7 +26,7 @@ impl Keys {
         println!("mouse: {x} {y} {wheel}");
     }
 
-    pub fn set_device(&self, device: Option<((u16, u16), &str)>) {
+    pub fn set_device(&self, device: Option<((u16, u16), &str)>, _types: bool) {
         println!("keys from: {device:?}");
     }
 

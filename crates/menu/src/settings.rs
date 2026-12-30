@@ -73,6 +73,8 @@ pub struct Settings {
     /// The shell with 40 letters in a line instead of 80, and a US keyboard instead of a German one.
     pub large: bool,
     pub us: bool,
+    /// Nobody has said yet which of the two it is, on a card where nothing was ever set: whoever types there first is asked.
+    pub is_new: bool,
     pub zone: Zone,
     /// How loud disk drives are, one of `DRIVE_SOUNDS`, in all games that don't say something else.
     pub drive_sound: usize,
@@ -101,7 +103,7 @@ impl Default for Settings {
             // Some are a preset, which is there already.
             *mode = made_for(p.width.into(), p.height.into(), p.ticks as u64 * 1_000_000_000 / p.clock as u64).filter(|m| m.name().is_none());
         }
-        Self { number: 0, volume: 100, start: None, large: false, us: false, zone: Zone::Utc, drive_sound: DRIVE_SOUND_STANDARD, sound_out: SoundOut::Both, bluetooth: false, effect: Effect::Off, looks, places: [None; PRESETS], shapes: [None; PRESETS], made, made_places: [None; MADE] }
+        Self { number: 0, volume: 100, start: None, large: false, us: false, is_new: false, zone: Zone::Utc, drive_sound: DRIVE_SOUND_STANDARD, sound_out: SoundOut::Both, bluetooth: false, effect: Effect::Off, looks, places: [None; PRESETS], shapes: [None; PRESETS], made, made_places: [None; MADE] }
     }
 }
 
@@ -231,6 +233,9 @@ impl Settings {
         if self.bluetooth {
             let _ = writeln!(t, "bluetooth on");
         }
+        if self.is_new {
+            let _ = writeln!(t, "keyboard new");
+        }
         pictures().zip(self.made_places).for_each(|(p, place)| write_place(&mut t, p.name, place));
         close(t, &mut out[2 * PART..]);
         out
@@ -258,6 +263,7 @@ impl Settings {
                 Some(("zone", zone)) => s.zone = Zone::parse(zone).unwrap_or_default(),
                 Some(("drive-sound", word)) => s.drive_sound = DRIVE_SOUNDS.iter().position(|w| *w == word).unwrap_or(DRIVE_SOUND_STANDARD),
                 Some(("bluetooth", word)) => s.bluetooth = word == "on",
+                Some(("keyboard", word)) => s.is_new = word == "new",
                 Some(("sound-out", word)) => s.sound_out = SOUND_OUTS.iter().position(|w| *w == word).map_or(SoundOut::Both, |i| SoundOut::ALL[i]),
                 _ => _ = s.read_place(line),
             });
@@ -389,7 +395,7 @@ mod tests {
 
     #[test]
     fn come_back_as_written() {
-        let mut s = Settings { number: 4_000_000_000, volume: 35, start: Some("240p60-384"), large: true, us: true, zone: Zone::Fixed(-570), drive_sound: 1, sound_out: SoundOut::Hdmi, bluetooth: true, ..Default::default() };
+        let mut s = Settings { number: 4_000_000_000, volume: 35, start: Some("240p60-384"), large: true, us: true, zone: Zone::Fixed(-570), drive_sound: 1, sound_out: SoundOut::Hdmi, bluetooth: true, is_new: true, ..Default::default() };
         for effect in Effect::ALL.into_iter().skip(1) {
             s.set_look(Look { effect, controls: [100; 6] });
         }
