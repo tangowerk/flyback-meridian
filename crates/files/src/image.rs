@@ -72,27 +72,32 @@ pub struct Node<T> {
 /// What is to be on it. Number 0 is the root folder, and what is added first lies first: DOS wants that of its own files.
 pub struct Tree<T> {
     pub nodes: Vec<Node<T>>,
+    /// All of them with their folders, in order: hundreds of similar ones are looked for until one is free.
+    names: Vec<(usize, Short)>,
 }
 
 impl<T> Default for Tree<T> {
     fn default() -> Self {
         let head = Head { name: [b' '; 11], attributes: FOLDER, time: [0; 2] };
-        Self { nodes: vec![Node { head, size: 0, what: None, folder: 0, first: 0, inside: 0 }] }
+        Self { nodes: vec![Node { head, size: 0, what: None, folder: 0, first: 0, inside: 0 }], names: Vec::new() }
     }
 }
 
 impl<T> Tree<T> {
     /// With the name that it has already.
     pub fn add(&mut self, folder: usize, head: Head, size: u32, what: Option<T>) -> usize {
+        if let Err(at) = self.names.binary_search(&(folder, head.name)) {
+            self.names.insert(at, (folder, head.name));
+        }
         self.nodes[folder].inside += 1;
         self.nodes.push(Node { head, size, what, folder, first: 0, inside: 0 });
         self.nodes.len() - 1
     }
 
-    /// The name that DOS gives to something with this one in that folder. Looks at all that is there.
+    /// The name that DOS gives to something with this one in that folder.
     pub fn name(&self, folder: usize, name: &str) -> Result<Short, Fault> {
         let mut new = New::of(&name.to_ascii_uppercase())?;
-        let taken = |short: &Short| self.nodes[1..].iter().any(|n| n.folder == folder && n.head.name == *short);
+        let taken = |short: &Short| self.names.binary_search(&(folder, *short)).is_ok();
         let short = new.short(taken);
         if !taken(&short) {
             return Ok(short);

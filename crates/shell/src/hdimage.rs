@@ -31,8 +31,8 @@ const CHOICES: usize = 6;
 const HELPERS: [&str; 9] = ["DOS4GW", "CWSDPMI", "DOSBOX", "SETUP", "SETSND", "SOUND", "INSTALL", "HELP", "README"];
 /// Those that do, whatever the game is called.
 const STARTERS: [&str; 5] = ["RUN", "START", "PLAY", "GO.", "GAME."];
-/// Files that get their names in one turn: each looks at all others.
-const NAMES: usize = 16;
+/// Files that get their names in one turn.
+const NAMES: usize = 8;
 /// AUTOEXEC.BAT and CONFIG.SYS aren't larger.
 const TEXT: u32 = 32 << 10;
 

@@ -9,4 +9,5 @@ Then, on Beam:
 
 makes /games/pc/game.img with everything that is on this disk and the game,
 which starts by itself after the AUTOEXEC.BAT that is there. So keep the disk
-small, with drivers for sound and mouse, and without a menu at its end.
+small, with drivers for sound and mouse, and without a menu at its end. Some
+games want expanded memory (EMS): a driver for it belongs there, too.
