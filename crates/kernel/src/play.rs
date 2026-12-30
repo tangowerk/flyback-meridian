@@ -1726,9 +1726,10 @@ impl Play {
         &mut self.rush
     }
 
-    /// Whether it goes on faster than time without a key. `None`: it can't. Songs and pictures have keys of their own for it.
+    /// Whether it goes on faster than time without a key. `None`: it can't. Songs and pictures have keys of their own for it, and one that draws with
+    /// the graphics chip has no time to spare.
     pub fn hurries(&self) -> Option<bool> {
-        (!self.system.is_for_files()).then(|| self.rush.is_kept())
+        (!self.system.is_for_files() && !self.system.about().draws).then(|| self.rush.is_kept())
     }
 
     /// Something that a person should know, once.
