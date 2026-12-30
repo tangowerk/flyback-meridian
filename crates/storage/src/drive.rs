@@ -15,6 +15,8 @@ const UNITS: u8 = 8;
 const LOOK_US: u64 = 1_500_000;
 /// So long a disk may take to start.
 const START_US: u64 = 20_000_000;
+/// Commands that take longer are worth a line in the log.
+const SLOW_MS: u64 = 1000;
 /// More aren't believed: 2^48 blocks.
 const LARGEST: u64 = 1 << 48;
 
@@ -296,7 +298,7 @@ impl Flow {
     }
 
     async fn order(&mut self, unit: &Unit, i: usize, disk: &Disk, order: Order) -> Result<(), Over> {
-        let lun = unit.lun;
+        let (lun, begun) = (unit.lun, self.port.now.get());
         let (what, done) = match order {
             Order::Read { at, count, data } => {
                 let (data, done) = self.scsi.blocks(lun, at, Data::In(data, count as usize * BLOCK)).await;
@@ -328,12 +330,21 @@ impl Flow {
                 (String::from("stopping"), done)
             }
         };
-        let Err(fault) = survives(done)? else { return Ok(()) };
-        self.doubt();
+        let ms = (self.port.now.get() - begun) / 1000;
+        let Err(fault) = done else {
+            if ms >= SLOW_MS {
+                self.say(format!("unit {i}: {what} took {ms} ms"));
+            }
+            return Ok(());
+        };
         match self.scsi.lost.take() {
-            Some(lost) => self.say(format!("unit {i}: {what}: {fault:?}, {lost:x?}")),
+            Some(lost) => self.say(format!("unit {i}: {what}: {fault:?}, {lost:?}")),
             None => self.say(format!("unit {i}: {what}: {fault:x?}")),
         }
+        if fault == Fault::Dead {
+            return Err(Over);
+        }
+        self.doubt();
         if let Fault::Refused(sense) = fault {
             if self.look_out(i, sense) {
                 return Ok(());

@@ -24,8 +24,8 @@ pub enum End {
     /// The endpoint has stalled, after so many.
     Stall(usize),
     Failed,
-    /// It was taken back.
-    Stopped,
+    /// It was taken back, after so many.
+    Stopped(usize),
 }
 
 /// What can't be done by moving data. Meanwhile nothing else is wanted.
@@ -141,7 +141,7 @@ impl Line {
     pub fn moved(&mut self, way: Way, data: Buffer, len: usize, end: End) {
         let Some(at) = self.under_way.iter().position(|u| u.0 == way) else { return };
         let Some((_, stage)) = self.under_way.remove(at) else { return };
-        let n = if let End::Moved(n) | End::Stall(n) = end { n.min(len) } else { 0 };
+        let n = if let End::Moved(n) | End::Stall(n) | End::Stopped(n) = end { n.min(len) } else { 0 };
         if let Some(exchange) = &mut self.exchange {
             if stage == Stage::Status && matches!(end, End::Moved(1..)) && let Some(page) = data.first() {
                 let mut status = [0; STATUS];
@@ -153,7 +153,7 @@ impl Line {
                 End::Moved(_) => None,
                 End::Stall(_) => Some(Why::Stall),
                 End::Failed => Some(Why::Failed),
-                End::Stopped => Some(Why::Timeout),
+                End::Stopped(_) => Some(Why::Timeout),
             };
             if let Some(why) = why {
                 exchange.broken.get_or_insert(Broken { stage, why });
@@ -226,7 +226,7 @@ impl Line {
         // Those that never went anywhere.
         if self.service == Some(Service::Stop) {
             while let Some(Transfer { way, data, len }) = self.out.pop_front() {
-                self.moved(way, data, len, End::Stopped);
+                self.moved(way, data, len, End::Stopped(0));
             }
         }
         match self.service.take() {

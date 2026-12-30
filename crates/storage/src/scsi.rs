@@ -73,8 +73,19 @@ pub struct Scsi {
     tag: u32,
     /// Resets in a row that didn't help.
     resets: u32,
-    /// What was wrong with the last command that was lost: where it broke, or its status.
-    pub lost: Option<core::result::Result<([u8; STATUS], usize), Broken>>,
+    pub lost: Option<Lost>,
+}
+
+/// What was wrong with the last command that was lost.
+#[derive(Debug)]
+#[allow(dead_code)] // read by Debug
+pub struct Lost {
+    /// Where it broke, or its status.
+    how: core::result::Result<([u8; STATUS], usize), Broken>,
+    ms: u64,
+    /// Bytes of its data that went over the line, and how many it has.
+    got: usize,
+    of: usize,
 }
 
 /// The device's status byte, or that everything had to be reset.
@@ -113,6 +124,7 @@ impl Scsi {
     async fn once(&mut self, lun: u8, command: &[u8], data: Data, us: u64) -> core::result::Result<Ended, (Fault, Data)> {
         self.tag = self.tag.wrapping_add(1);
         let (wanted, way) = (data.len(), if matches!(data, Data::Out(..)) { Way::Out } else { Way::In });
+        let begun = self.port.now.get();
         let job = Job::Exchange { command: block(lun, self.tag, command, &data), data, us };
         let Some(mut outcome) = self.port.exchange(job).await else { return Err((Fault::Dead, Data::None)) };
         let (data, got) = (core::mem::replace(&mut outcome.data, Data::None), outcome.got.min(wanted));
@@ -144,7 +156,7 @@ impl Scsi {
             let got = if matches!(command[0], 0x28 | 0x2A | 0x88 | 0x8A) { got.min(done) } else { got };
             return Ok(Ended { data, got, good: b[12] == 0 });
         }
-        self.lost = Some(status);
+        self.lost = Some(Lost { how: status, ms: (self.port.now.get() - begun) / 1000, got, of: wanted });
         // Whatever it is, both sides no longer agree where they are.
         Err((self.reset().await, data))
     }

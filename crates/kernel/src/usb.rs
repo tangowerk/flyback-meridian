@@ -453,7 +453,7 @@ impl Tree<'_> {
             let Some(stick) = self.usb.listener.list[i].as_mut().and_then(|d| d.stick.as_mut()) else { continue };
             let Some(service) = stick.line.service() else { continue };
             let (mut slot, interface, ends) = (stick.slot, stick.interface as u16, [stick.output, stick.input]);
-            let (mut ok, mut last) = (true, None);
+            let (mut ok, mut last, begun) = (true, None, time::micros());
             let usb = &mut self.usb;
             match service {
                 Service::Units => {
@@ -478,6 +478,9 @@ impl Tree<'_> {
                         ok = ok && usb.try_control(&mut slot, setup(CLEAR_ENDPOINT, 0, address, 0), &mut []).await?;
                     }
                 }
+            }
+            if !ok {
+                println!("usb: slot {}: storage: {service:?} didn't work, {} ms", slot.id, (time::micros() - begun) / 1000);
             }
             let Some(device) = &mut self.usb.listener.list[i] else { continue };
             let Some(stick) = &mut device.stick else { continue };

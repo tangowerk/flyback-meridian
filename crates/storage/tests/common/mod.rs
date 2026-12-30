@@ -173,7 +173,7 @@ impl Rig {
     fn serve(&mut self, service: Service) {
         let stop = |rig: &mut Self, way| {
             while rig.queue.iter().any(|t| t.way == way) {
-                rig.back(way, End::Stopped);
+                rig.back(way, End::Stopped(0));
             }
         };
         let job = match service {
