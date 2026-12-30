@@ -2,7 +2,7 @@
 //! card (scripts/ota.sh sends one).
 
 use crate::restart::{self, Origin, Start};
-use crate::{audio::Audio, card, load, log, println, time};
+use crate::{audio::Audio, card, load, log, println, sd, time};
 use core::fmt::Write;
 use luneo_beam_update::{Action, HEADER, LOG_REQUEST, MAX_PACKAGE, Update, VerifyingKey};
 use smoltcp::socket::tcp;
@@ -181,13 +181,23 @@ impl Ota {
     }
 
     fn check(&mut self, len: usize) -> Result<&'static str, &'static str> {
-        let key = card::update_key().map_err(|()| "update.pub on the card is no key")?.unwrap_or(*KEY);
+        let key = card::update_key().map_err(|()| "update.pub on the card is no key, or can't be read")?;
+        // Then an update that is signed for the card's key is refused, and people have to know why.
+        let is_blind = key.is_none() && sd::is_missing();
+        let key = key.unwrap_or(*KEY);
         let key = VerifyingKey::from_bytes(&key).map_err(|_| "this receiver has no valid key")?;
         let update = Update::open(load::staging(len), &key).map_err(|e| match e {
+            luneo_beam_update::Error::Signature if is_blind => {
+                "wrong signature: the card can't be read, nor the key on it, so only the key in this kernel counts. Switch the Pi off and on"
+            }
             luneo_beam_update::Error::Signature => "wrong signature",
             _ => "not a package this receiver knows",
         })?;
         println!("update: build {}, {} bytes, {:?}", update.build, update.kernel.len(), update.action);
+        // It would run without its card, and take no update from anybody.
+        if luneo_beam_update::is_for_qemu(update.kernel) && !cfg!(feature = "qemu-card") && self.boot.bootloader.is_some() {
+            return Err("this kernel is built for QEMU: on a Pi it finds no card");
+        }
         match update.action {
             Action::Run => {
                 self.state = State::Starting { kernel: Some(update.kernel.len()), at: time::micros() + GOODBYE_US };

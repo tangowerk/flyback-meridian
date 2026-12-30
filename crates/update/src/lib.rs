@@ -42,6 +42,11 @@ pub fn build(package: &[u8]) -> Option<u64> {
     package[8..16].try_into().ok().map(u64::from_le_bytes)
 }
 
+/// Whether a kernel looks for the card where QEMU has it (feature `qemu-card`): boot.s puts a mark behind its first instruction.
+pub fn is_for_qemu(kernel: &[u8]) -> bool {
+    kernel.get(4..8) == Some(b"QEMU")
+}
+
 pub const LOG_REQUEST: u32 = u32::MAX;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

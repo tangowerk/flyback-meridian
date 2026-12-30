@@ -388,6 +388,14 @@ def updates(_, wait, port):
     assert before.rstrip().endswith("starting the update") and "started from Ram" in now, log
 
 
+def for_qemu(_, wait, port):
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    assert "built for QEMU" in update(port, "run", ROOT / "target/test.key", "card"), "taken on what looks like a Pi"
+    r = subprocess.run([ROOT / "target/release/beam-update", "run", "--key", ROOT / "target/test.key", "--kernel", ROOT / "target/test-card.img", "192.0.2.1"],
+                       capture_output=True, text=True, timeout=10)
+    assert "built for QEMU" in r.stderr, "sent to a Pi"
+
+
 CARD = ROOT / "target/test-sdcard.img"
 CARD_FILES = f"{CARD}@@1048576"
 SD = ("-drive", f"if=sd,format=raw,file={CARD}")
@@ -5153,6 +5161,7 @@ def test_ssh():
 
 
 BROKEN_CARD = ROOT / "target/test-broken-card.img"
+LATE_CARD = ROOT / "target/test-late-card.img"
 
 
 def test_broken_card():
@@ -5194,6 +5203,29 @@ def test_broken_card():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
+def test_late_card():
+    """A card that doesn't start any more: why an update is refused is said, and once it starts it is taken, with the key on it."""
+    make_card(LATE_CARD)
+    subprocess.run(["mcopy", "-i", f"{LATE_CARD}@@1048576", ROOT / "target/other.pub", "::update.pub"], check=True)
+
+    def late(_, wait, port):
+        assert wait("address 10.0.2.15/24"), "no address from DHCP"
+        _, ask = asker(wait, port)
+        ask("write|/a.txt|0|here", 'Ok("done")')
+        ask("refuse|1000", 'Ok("Err(')
+        assert wait("card: not started with two tries"), "not tried again"
+        ask("read|/a.txt|0|9", "Err(NoCard)")
+        assert "the card can't be read, nor the key on it" in update(port, "run", ROOT / "target/other.key", "keys"), "not told why"
+        assert wait("update refused: wrong signature: the card can't be read"), "not in the log"
+        ask("refuse|0", "Ok(")
+        assert wait("card: it is there now"), "not taken when it is there"
+        ask("read|/a.txt|0|9", "Ok(")
+        assert "wrong signature\n" in update(port, "run", ROOT / "target/test.key", "keys"), "the key on the card doesn't count"
+
+    log = run("card that comes later", "keys", "ready", late, ("-drive", f"if=sd,format=raw,file={LATE_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log
+
+
 def test_menu():
     make_card(MENU_CARD)
     log = run("menu", "keys", "ready", menu, ("-drive", f"if=sd,format=raw,file={MENU_CARD}"))
@@ -5219,11 +5251,12 @@ test_key("test")
 os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
 KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe", "sticks": "test-keys,qemu-card,probe,usb-sim", "sticks-trial": "test-keys,qemu-card,usb-sim,short-trial"}
 # What single tests need, if it isn't all: building takes longer than most of them.
-NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "saved_cut", "menu", "broken_card", "modes", "nas", "net")}
+NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "saved_cut", "menu", "broken_card", "late_card", "modes", "nas", "net")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote")}
 NEEDS |= {name: {"systems"} for name in ("harddisk", "open", "crashes", "hostile", "switching", "systems", "game_modes", "pull", "buttons", "joysticks", "app_files", "viewer", "ringlet", "player", "apps", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 NEEDS |= {"installs": {"card", "short-trial"}}
+NEEDS |= {"card_key": {"card"}}
 NEEDS |= {name: {"sticks"} for name in ("sticks", "stick_disk", "housed", "bootdisk")}
 NEEDS |= {"seat": {"sticks", "sticks-trial"}}
 wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]))
@@ -5243,6 +5276,10 @@ def test_updates():
     assert log.count("cores 2 and 3 help") == 2, "the other cores don't help"
     assert log.count("address 10.0.2.15/24") == 2 and "PANIC" not in log and "EXCEPTION" not in log, "no restart"
     assert "started from Ram" in log
+    # Without a card nobody knows its name: not the one that all others have.
+    assert re.search(r"^called beam-[0-9a-f]{6}\s*$", log, re.M), "takes another one's name"
+    # With a bootloader it is a Pi for the kernel.
+    run("kernel for QEMU", "normal", "ready", for_qemu, device_tree(0, 1700000000))
 
 
 def test_pictures():
@@ -5290,7 +5327,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_ringlet, test_pull, test_buttons, test_joysticks, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_ringlet, test_pull, test_buttons, test_joysticks, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):

@@ -288,9 +288,9 @@ pub fn receive(trial: bool) -> bool {
     with_card(|root| Ok(config::receive(Config::read(root, if trial { TRIAL } else { CONFIG })?.text()))).unwrap_or(false)
 }
 
-/// The name in the network that config.txt gives, if it does.
-pub fn name(trial: bool) -> Option<String> {
-    with_card(|root| Ok(config::name(Config::read(root, if trial { TRIAL } else { CONFIG })?.text()).map(String::from))).ok().flatten()
+/// The name in the network that config.txt gives, if it does. `Err`: nobody can read it.
+pub fn name(trial: bool) -> Result<Option<String>, Error> {
+    with_card(|root| Ok(config::name(Config::read(root, if trial { TRIAL } else { CONFIG })?.text()).map(String::from)))
 }
 
 /// The build that always starts.
