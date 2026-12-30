@@ -143,7 +143,7 @@ While a game runs, the arrows with the right control key, the keypad, a remote's
 controller stop it and open its menu in the bar, as a mouse does that is pushed on at the upper edge: save and load a state,
 joystick port, fast forward, ten seconds back, disks, reset, end. For systems with a mouse any USB mouse will do, a remote's pointer, or a controller's right stick with the triggers as buttons (right trigger: left button).
 
-*Controller* in the menu of a game chooses what each button of a controller does, for this game or for all of its system, with autofire: [docs/controller.md](docs/controller.md).
+*Controller* in the menu of a game chooses what each button of a controller does, for this game or for all of its system, with autofire: [docs/controller.md](docs/controller.md). *Controllers* in the menu *Beam*, or `pads`, shows live what they send, to try one.
 
 Every system has a signal of its own over SCART, with exactly its lines, pixels and pictures a second. It is chosen by itself and stands in the menu's list of
 modes under the system's name: *Geometry* moves and stretches it, in the game or without one, and leaves all other modes as they are.
@@ -288,13 +288,13 @@ The app never gets a connection of its own: Beam makes it, only to addresses out
 A game's picture is begun as late as possible: just early enough to be drawn before the TV set wants it, so what is pressed until then is already in it. How long pictures take is learned from the
 last few minutes; one that comes too late is seen one picture later, and the next ones begin early again for a while. [docs/lag.md](docs/lag.md) has the numbers, and how to measure them.
 
-*Settings* → `run-ahead`, or `option run-ahead 1` in the shell, makes a game of the C64, the Amiga or the NES answer sooner: the picture shown is the one that will be there one or two
+*Settings* → `run-ahead`, or `option run-ahead 1` in the shell, makes a game of the C64, the Amiga, the NES or the Neo Geo answer sooner: the picture shown is the one that will be there one or two
 pictures later if nothing changes. Most games of that time show what a button does only after two pictures or more, and so much of it can be taken away; with more than that, figures jump. The sound, states and
 disks are those of the game itself, which doesn't notice. It is off until somebody wants it, for this game or, one row below, for all games of the system, and it holds at once. It is work: if a
 game leaves no time for it, the screen says so, and it stays off until the next start. While a PC records there is none.
 
 Alt+Page Up held, or select with the left trigger of a controller, goes back in the game: twice as fast as it went on, after a moment four times, and it goes on from
-where the keys are let go. The C64 remembers minutes, an Amiga about a minute; a PC, and an Amiga with a hard disk, can't go back. Alt+Page Down held, or select with the right trigger, goes
+where the keys are let go. The C64 remembers minutes, an Amiga and a Neo Geo about a minute; a PC, and an Amiga with a hard disk, can't go back. Alt+Page Down held, or select with the right trigger, goes
 forward faster than time; Alt+End, or select with the left shoulder button, keeps it so until the next time. Remotes with rewind and fast forward keys do the same.
 
 The PC, the Neo Geo, the radio and the weather are files of their own in `apps` on the card: `pc.app`, `neogeo.app`, `radio.app`, `weather.app`. The image has them, updates bring them, and without its file such an app
@@ -355,7 +355,7 @@ that is pushed on at the upper edge. A game stands still as long.
 
 | Menu | |
 |---|---|
-| *Beam* | help, sound with test tones, USB disks, diagnostics, a lag test, the start mode, the output, restart |
+| *Beam* | help, sound with test tones, USB disks, what the controllers send, diagnostics, a lag test, the start mode, the output, restart |
 | *File* | what can be done with the thing that has the focus, and with the folder |
 | *Edit* | the keys of the editor, or of the line |
 | *View* | 40 or 80 columns, mode, geometry, shape, effects, test images |

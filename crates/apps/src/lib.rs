@@ -156,6 +156,9 @@ impl Chip for Graphics {
     }
 }
 
+/// Bytes for marks to go back to, if the machine leaves so many.
+const MARKS: usize = 32 << 20;
+
 struct Here {
     makes_code: bool,
     helpers: Helpers,
@@ -181,6 +184,11 @@ impl Host for Here {
 
     fn free(&self) -> usize {
         HEAP.lock().free()
+    }
+
+    /// A large room is four times one in the kernel.
+    fn for_marks(&self) -> usize {
+        if is_small() { luneo_beam_emu::desk::RING } else { MARKS }
     }
 
     fn crew(&self) -> &dyn Crew {

@@ -18,6 +18,8 @@ pub enum Sheet {
     Effects,
     Sound,
     Usb,
+    /// What the controllers send.
+    Pads,
     System,
     Details,
     Lag,
@@ -35,6 +37,8 @@ pub enum Sheet {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Wish {
     Show(Sheet),
+    /// The page of `Sheet::Pads`, and the shell after it instead of the bar.
+    Pads,
     /// The first player's joystick into the other port.
     SwapPorts,
     /// The program in front goes on, if it is frozen.

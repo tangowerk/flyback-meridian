@@ -21,7 +21,7 @@ fn main() {
         e.run_frame(&Input::default(), &mut sound);
     }
     for every in [1, 2, 4] {
-        let (mut ring, mut first) = (Ring::new(64 << 20), Vec::new());
+        let (mut ring, mut first) = (Ring::new(64 << 20).unwrap(), Vec::new());
         let [mut run, mut mark, mut back] = [0; 3];
         let timed = |sum: &mut u128, work: &mut dyn FnMut()| {
             let start = Instant::now();

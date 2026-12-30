@@ -168,7 +168,8 @@ pub(crate) struct Blocks<B: Bus> {
     epoch: u32,
     /// The block that runs.
     pub current: Cell<u32>,
-    /// Another one whenever addresses mean something else, or all code is gone. Never 0.
+    /// What has to be the same for one block to go on to another as it did before: a number that is another one whenever addresses mean
+    /// something else, or all code is gone, and below it the state of the segments ([`Blocks::set_mode`]). Never 0.
     pub stamp: u32,
     /// Blocks that have lost their code so far.
     pub lost: u32,
@@ -178,13 +179,19 @@ pub(crate) struct Blocks<B: Bus> {
 /// Nothing decoded: that is done again when it is needed.
 impl<B: Bus> Clone for Blocks<B> {
     fn clone(&self) -> Self {
-        Self::new(self.pages.len())
+        let mut new = Self::new(self.pages.len());
+        // The segments are the same.
+        new.set_mode(self.stamp & ((1 << MODES) - 1));
+        new
     }
 }
 
+/// Bits of a stamp that tell of segments: which are flat, and whether code is of 32 bits.
+const MODES: u32 = 7;
+
 impl<B: Bus> Blocks<B> {
     pub fn new(pages: usize) -> Self {
-        Self { ops: Vec::with_capacity(OPS), blocks: Vec::with_capacity(BLOCKS), hash: vec![NONE; HASH], killed: vec![(DEAD, NONE); HASH], parts: vec![NONE; pages * (0x1000 / BORDER as usize)], pages: vec![0; pages], code: vec![0; pages << 6], places: vec![Place { linear: 0, kind: NONE, epoch: 0, block: 0 }; PLACES], epoch: 0, current: Cell::new(NONE), stamp: 1, lost: 0, native: None }
+        Self { ops: Vec::with_capacity(OPS), blocks: Vec::with_capacity(BLOCKS), hash: vec![NONE; HASH], killed: vec![(DEAD, NONE); HASH], parts: vec![NONE; pages * (0x1000 / BORDER as usize)], pages: vec![0; pages], code: vec![0; pages << 6], places: vec![Place { linear: 0, kind: NONE, epoch: 0, block: 0 }; PLACES], epoch: 0, current: Cell::new(NONE), stamp: 1 << MODES, lost: 0, native: None }
     }
 
     pub fn clear(&mut self) {
@@ -219,7 +226,20 @@ impl<B: Bus> Blocks<B> {
     }
 
     pub fn new_stamp(&mut self) {
-        self.stamp = self.stamp.wrapping_add(1).max(1);
+        self.stamp = self.stamp.wrapping_add(1 << MODES);
+        if self.stamp >> MODES == 0 {
+            // All numbers were there once.
+            self.stamp |= 1 << MODES;
+            if let Some(native) = &mut self.native {
+                native.forget_ways();
+            }
+        }
+    }
+
+    /// Programs change between a few of these all the time, and what was known of one is still true when it comes back.
+    pub fn set_mode(&mut self, mode: u32) {
+        debug_assert!(mode < 1 << MODES);
+        self.stamp = self.stamp >> MODES << MODES | mode;
     }
 
     pub fn use_native(&mut self, zone: Zone) {
@@ -337,6 +357,12 @@ impl<B: Bus> Blocks<B> {
 
     pub fn page_has_code(&self, page: u32) -> bool {
         self.pages.get(page as usize).is_some_and(|p| *p != 0)
+    }
+
+    /// Nothing was decoded from these bytes, up to 8. False if that isn't easy to tell.
+    #[inline(always)]
+    pub fn is_surely_plain(&self, at: u32, bytes: u32) -> bool {
+        (at & 63) + bytes <= 64 && self.code.get(at as usize >> 6).is_some_and(|w| w >> (at & 63) & ((1 << bytes) - 1) == 0)
     }
 
     /// Whether something was decoded from one of these bytes, 8 at most.
@@ -612,7 +638,7 @@ impl<B: Bus> Cpu<B> {
     #[inline(never)]
     pub(crate) fn find(&mut self, single: bool) -> Option<u32> {
         self.back = 0;
-        let cs = self.seg[CS];
+        let cs = &self.seg[CS];
         if self.eip > cs.limit {
             return self.gp(0);
         }
@@ -622,9 +648,10 @@ impl<B: Bus> Cpu<B> {
         if !single && (was.linear, was.kind, was.epoch) == (linear, kind, self.blocks.epoch) && self.blocks.blocks[was.block as usize].key != DEAD {
             return Some(was.block);
         }
+        let limit = cs.limit;
         let at = self.find_block(cs.big(), linear, single)?;
         // Over the end of the segment, or around it. The block may have been made for another one.
-        if single && self.eip as u64 + self.blocks.blocks[at as usize].len as u64 - 1 > cs.limit as u64 {
+        if single && self.eip as u64 + self.blocks.blocks[at as usize].len as u64 - 1 > limit as u64 {
             return self.gp(0);
         }
         if !single {

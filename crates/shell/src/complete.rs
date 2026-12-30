@@ -21,7 +21,7 @@ const WORDS: &[(&str, &[&str])] = &[
     ("load", &["1", "2", "3", "4", "5", "6", "7", "8", "last", "before"]),
     ("columns", &["40", "80"]),
     ("telnet ping traceroute nslookup dig nc", &[]),
-    ("date history seq sleep tr pwd clear open freeze reset option receive usb", &[]),
+    ("date history seq sleep tr pwd clear open freeze reset option receive usb pads", &[]),
 ];
 
 /// So many lines are offered one after the other.
