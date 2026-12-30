@@ -1,5 +1,6 @@
 #!/bin/sh
 # Builds target/luneo-beam.img, an SD card image: firmware, config.txt, the kernel, the apps that aren't in it, the licenses and folders for games, music and pictures on one FAT32 partition.
+# The film is in it if scripts/film-data.sh has fetched its data before, and then its package for other cards is made, too: target/showcase.zip.
 # HDMI=1 uses the HDMI port away from USB-C (default 0, next to it). START=480i60 or another mode: what the receiver shows after
 # power on, which fixes its output, too. Without it an adapter for a CRT means 576i50, and none 480p60 over HDMI.
 # Needs curl, python, mtools, dosfstools and sfdisk; no root.
@@ -7,6 +8,9 @@ set -eu
 cd "$(dirname "$0")/.."
 version=1.20260915 # tag of github.com/raspberrypi/firmware, files checked against boot/firmware.sha256
 firmware=target/firmware/$version
+# A commit of github.com/RPi-Distro/bluez-firmware: what the Bluetooth chip needs from its maker, and the licence of that. Checked against boot/bluetooth.sha256.
+radio_version=924fde7d1f0613d796e4512ac44ac33e4b91c4e3
+radio=target/firmware/bluetooth-$radio_version
 image=target/luneo-beam.img
 sectors=131072 # 64 MiB
 start=2048
@@ -25,6 +29,21 @@ case ${START:=} in
 esac
 scripts/build.sh
 apps=$(scripts/apps.sh shipped)
+if (cd target/film 2>/dev/null && sha256sum --quiet --status -c ../../tools/scene/film/data.sha256 2>/dev/null); then
+    notice=target/film/LICENSE-FluidR3.txt
+    scripts/showcase.sh target/film/meridian.bin $notice
+    apps="$apps meridian"
+else
+    notice=
+    rm -f target/showcase.zip
+    echo "without the film: scripts/film-data.sh fetches its data"
+fi
+mkdir -p "$radio"
+while read -r _ file; do
+    [ -f "$radio/$file" ] ||
+        curl -fsSL -o "$radio/$file" "https://raw.githubusercontent.com/RPi-Distro/bluez-firmware/$radio_version/debian/firmware/broadcom/$file"
+done < boot/bluetooth.sha256
+(cd "$radio" && sha256sum --quiet -c ../../../boot/bluetooth.sha256)
 mkdir -p "$firmware"
 while read -r _ file; do
     [ -f "$firmware/$file" ] ||
@@ -40,11 +59,12 @@ printf 'luneo-beam: fresh card, may grow' | dd of="$image" bs=1 seek=256 conv=no
 mkfs.fat -F 32 -s 1 -n LUNEO-BEAM --offset $start "$image" $(((sectors - start) / 2)) > /dev/null
 mcopy -i "$image@@$((start * 512))" "$firmware"/* $config "${LUNEO_BEAM_UPDATE_PUB:-boot/update.pub}" target/kernel8.img ::
 mcopy -s -i "$image@@$((start * 512))" boot/card/* ::
-mmd -i "$image@@$((start * 512))" ::/apps
+mmd -i "$image@@$((start * 512))" ::/apps ::/firmware
+mcopy -i "$image@@$((start * 512))" "$radio"/* ::/firmware/
 for app in $apps; do
     mcopy -i "$image@@$((start * 512))" "target/apps/$app.app" ::/apps/
 done
-scripts/licenses.py target/licenses.txt
+scripts/licenses.py target/licenses.txt $notice
 mcopy -i "$image@@$((start * 512))" LICENSE ::/gpl-3.0.txt
 mcopy -i "$image@@$((start * 512))" target/licenses.txt ::
 mdir -/ -b -i "$image@@$((start * 512))" ::
