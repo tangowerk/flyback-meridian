@@ -16,7 +16,7 @@ use core::fmt::Write;
 use luneo_beam_games::buttons::{BUTTONS, Does};
 use luneo_beam_gpu::{demo, plain};
 use luneo_beam_home::{Bar, Wish as Asked, Zone};
-use luneo_beam_menu::{Action, Clock, Button, Facts, Menu, Passes, Running, Settings, Sign, Text, Usb, View};
+use luneo_beam_menu::{Action, Clock, Button, Facts, Menu, Passes, Running, Settings, Sign, SoundOut, Text, Usb, View};
 use luneo_beam_proto::{Desk, KeptNames, Mode, Remote, dither};
 use luneo_beam_usb::{Events, Key, Look, Pad, Players, Typed, Way, Who};
 
@@ -514,6 +514,11 @@ impl Osd {
         self.menu.remote(time::micros(), mode)
     }
 
+    /// Where it is to come out.
+    pub fn sound_out(&self) -> SoundOut {
+        self.menu.settings.sound_out
+    }
+
     pub fn sound(&mut self) {
         self.heard = time::micros();
     }
@@ -565,7 +570,7 @@ impl Osd {
         let options = if opens { self.play.options().collect::<Vec<_>>() } else { Vec::new() };
         let system = self.play.system_shown();
         let frozen = self.play.title().is_none();
-        let game = (!frozen || self.play.guest().is_some()).then(|| Running { system, frozen, drives: self.play.drives(), options: &options, ahead: self.play.run_ahead(), layout: self.play.layout().filter(|_| opens), disk, states: &states, now: date::now() });
+        let game = (!frozen || self.play.guest().is_some()).then(|| Running { system, frozen, drives: self.play.drives(), options: &options, for_all: self.play.for_all(), layout: self.play.layout().filter(|_| opens), disk, states: &states, now: date::now() });
         #[cfg(feature = "test-keys")]
         if display.has_hardware() {
             self.watch.poll(display.period_ns() * 2 / 1000, display.count());
@@ -799,7 +804,7 @@ impl Osd {
             Action::ResetButtons { all } => self.play.reset_buttons(all),
             Action::SetMachine(machine) => self.play.set_machine(machine.into()),
             Action::SetOption { option, value } => _ = self.play.set_option(option.into(), value.into()),
-            Action::RunAhead(value) => self.play.set_run_ahead(value.into()),
+            Action::SetForAll { which, value } => self.play.set_for_all(which.into(), value.into()),
             // What is on trial would become permanent under another name.
             Action::PreviousKernel | Action::Clock { .. } if self.clock.is_some_and(|c| c.trial) => self.menu.tell(format_args!("On trial: it is decided in a minute"), time::micros()),
             Action::Clock { fast } => {

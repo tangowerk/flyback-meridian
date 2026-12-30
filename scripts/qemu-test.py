@@ -2574,6 +2574,11 @@ def systems(again, qmp_path, wait, port):
     assert wait("drives: loud", loud + 1), "its own word isn't heard"
     ask("set|drive-sound|1", 'Ok("done")')
     ask("set|drive-sound|4", "Err(Other")
+    # Where all of it goes; here there is no HDMI, nor a jack.
+    for value in (2, 0):
+        ask(f"set|sound-out|{value}", 'Ok("done")')
+        ask("setting|sound-out", f'Ok("Some(Setting {{ value: {value}, min: 0, max: 2')
+    ask("set|sound-out|3", "Err(Other")
     ask("options|", 'Ok("tone high | drive-sound loud | run-ahead as set (off)")')
     ask("set|drive-sound|0", 'Ok("done")')
     assert "drives: soft" not in wait.log(), "its own word doesn't hold"
@@ -4579,8 +4584,14 @@ def interlace(qmp_path, wait, port):
         return dict(zip(("fields", "wrong", "twice", "again", "left_out", "no_mark"), fields))
 
     def right(least=150):
-        # The first ones may still be of what was before.
-        time.sleep(1)
+        # The first ones may still be of what was before: a picture that a busy computer has nothing newer for stays for some fields.
+        end = time.monotonic() + 20
+        while True:
+            time.sleep(1)
+            ask("fields|", "Ok(")
+            said = wait.log().rsplit("WORLD fields| = ", 1)[1].split("\n", 1)[0]
+            if " 0 twice" in said or time.monotonic() > end:
+                break
         now = seen(least)
         assert now["wrong"] == now["twice"] == now["no_mark"] == 0, now
         # A busy computer is late now and then.
@@ -4656,13 +4667,21 @@ def interlace(qmp_path, wait, port):
     until("both fields again", (720, 570), both)
     right()
     # Nobody wants it: at once.
-    ask("option|interlace|1", 'Ok("done")')
+    ask("option|interlace|2", 'Ok("done")')
     assert wait("Laced makes whole pictures now", 2, timeout=30), "the option does nothing"
     until("one after the other", (720, 285))
     ask("options|", 'Ok("chips ocs | chip-memory 512k | slow-memory 512k | floppy normal | drives 1 | drive-sound as set (loud) | run-ahead as set (off) | interlace off")')
     ask("option|interlace|0", 'Ok("done")')
     assert wait("Laced makes two fields of a picture now", 3, timeout=30), "not back"
     until("both fields a third time", (720, 570), both)
+    # The same for all games in the menu: the last row before "Reset to apply".
+    for n, (word, said) in enumerate((("off", "Laced makes whole pictures now"), ("auto", "Laced makes two fields of a picture now"))):
+        press("m", "@0.3", "SS", "o", "@0.3", "uuo", "@0.3")
+        screenshot(qmp_path, "qemu-interlace-all")
+        press("m")
+        assert wait(said, 3 + n, timeout=30), f"{word} for all games does nothing"
+        ask("options|", f'Ok("chips ocs | chip-memory 512k | slow-memory 512k | floppy normal | drives 1 | drive-sound as set (loud) | run-ahead as set (off) | interlace as set ({word})")')
+        until(word, *((720, 570), both) if n else ((720, 285),))
     # A mode that somebody has chosen stays: one with fields shows them, any other one only the upper ones while it stands.
     ask("mode|576i50", 'Ok("asked")')
     until("the standard's", (720, 576), [(line + 2, what) for line, what in both])
@@ -4671,7 +4690,7 @@ def interlace(qmp_path, wait, port):
     ask("mode|288p50", 'Ok("asked")')
     until("without fields", (720, 288))
     press("m", "@2")
-    assert sum(counts()) == 5, "somebody's mode was changed"
+    assert sum(counts()) == 7, "somebody's mode was changed"
     # A screen without fields and without an effect has both at once.
     ask("mode|720p50", 'Ok("asked")')
     end = time.monotonic() + 60
@@ -4690,7 +4709,7 @@ def interlace(qmp_path, wait, port):
     until("the shell", (720, 480))
     ask("go on|", 'Ok("done")')
     until("on with two fields", (720, 570), both)
-    assert sum(counts()) == 5, "it began with whole pictures"
+    assert sum(counts()) == 7, "it began with whole pictures"
     right()
     ask("end|", 'Ok("done")')
     until("the end", (720, 480))

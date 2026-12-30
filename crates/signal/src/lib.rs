@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 mod measure;
+pub mod sound;
 
 use core::task::Poll;
 use luneo_beam_proto::{Mode, Signal};
