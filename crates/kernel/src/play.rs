@@ -5,6 +5,7 @@
 
 #[cfg(feature = "test-keys")]
 mod lag;
+mod later;
 mod rewind;
 
 use crate::v3d::{Gpu, Progress as Drawn};
@@ -29,6 +30,7 @@ use luneo_beam_net::Calls;
 use luneo_beam_proto::{Mode, SAMPLE_RATE, Sample, dither, dithers_alike};
 use luneo_beam_saves::{BLOCK, Head, OWN, Slot, head, pack, thumb, unpack};
 use luneo_beam_usb::Clicks;
+use later::Later;
 pub use rewind::{BACK, FORWARD, KEEP, Say};
 use rewind::Rush;
 
@@ -104,6 +106,7 @@ struct Bench {
     fetched: u64,
     /// A state as a file.
     kept: Option<(Keep, Arc<Vec<u8>>)>,
+    later: Later,
     /// Whether the game goes on from a state.
     resumed: bool,
     /// Whether its disk isn't as in the image.
@@ -143,7 +146,8 @@ enum Order {
     Run(Run),
     /// Only the answer to its wish and the next one, without a picture.
     Serve,
-    Keep(Keep, Head),
+    /// Whether it may become a file later, when the game goes on.
+    Keep(Keep, Head, bool),
     /// The file of a state of this game.
     Restore(Arc<Vec<u8>>),
 }
@@ -286,13 +290,16 @@ impl Bench {
             Order::Keep(..) => tell(&Ask::Keep(1 - self.side)),
             Order::Restore(file) => tell(&Ask::Restore(&unpacked(file).unwrap_or_default())),
         };
+        let mut later = core::mem::take(&mut self.later);
         let done = cores::visit::<BuiltIn, _>(self.room, matches!(self.order, Order::Picture | Order::Run(_)), task, |mut answer| {
             let begin = time::micros();
             let report = Report::get(&mut answer)?;
             let file = match &self.order {
-                Order::Keep(_, head) => {
+                Order::Keep(_, head, may_wait) => {
                     let (width, height) = report.video.map_or((0, 0), |v| (v.width, v.height));
-                    Some(pack(head, heap::drawn(self.room, 1 - self.side, width * height), width, answer.slice(MOST_STATE)?))
+                    let (picture, state) = (heap::drawn(self.room, 1 - self.side, width * height), answer.slice(MOST_STATE)?);
+                    // Without a file it comes later.
+                    (!may_wait || !later.begin(head, picture, width, state)).then(|| pack(head, picture, width, state))
                 }
                 _ => None,
             };
@@ -302,7 +309,14 @@ impl Bench {
         let (begin, report, file, ran) = done;
         self.ran = ran;
         self.fetch(report, file);
+        if let Some(file) = later.after(&self.order, self.kept.is_none()) {
+            self.kept = Some((Keep::Auto, file));
+        }
         self.took = time::micros() - start;
+        if matches!(self.order, Order::Keep(..)) {
+            later.waited = self.took;
+        }
+        self.later = later;
         self.fetched = time::micros() - begin;
     }
 
@@ -312,7 +326,7 @@ impl Bench {
         heap::note_used(self.room, used);
         self.video = video;
         match &self.order {
-            Order::Keep(keep, _) => {
+            Order::Keep(keep, ..) => {
                 self.kept = file.map(|file| (*keep, Arc::new(file)));
                 return;
             }
@@ -1470,7 +1484,9 @@ impl Play {
     fn park(&mut self, altered: bool) {
         let last = self.last.known.clone().filter(|l| self.last.finder.is_none() && l.game == self.memory.game);
         let shown = self.keep_shown();
-        let Some(bench) = self.bench.take() else { return };
+        let Some(mut bench) = self.bench.take() else { return };
+        // Without more pictures its last state would never become a file: another one is made as a whole.
+        let altered = bench.later.stop() || altered;
         self.rush.forget();
         (self.ahead, self.was_ahead) = (Ahead::default(), (0, false));
         println!("{} stays open, {} KB; {} others", self.title, heap::guest_used(self.room) >> 10, self.parked.len());
@@ -1722,6 +1738,20 @@ impl Play {
     /// Stops the running game between two pictures and gives the TV set back, until `go_on`.
     pub fn freeze(&mut self) {
         self.frozen = self.runs();
+    }
+
+    /// The state that is made by itself, now: `slow` never becomes a file before `on`. Otherwise only whether there is one that isn't a file yet.
+    /// `None`: core 1 is busy.
+    #[cfg(feature = "test-keys")]
+    pub fn keep_now(&mut self, how: &str) -> Option<bool> {
+        let later = &mut self.bench.as_mut()?.later;
+        if let "" | "slow" | "on" = how {
+            later.stands = how == "slow";
+        }
+        if let "" | "slow" = how {
+            self.memory.keep = Some(Keep::Auto);
+        }
+        Some(later.is_packing())
     }
 
     /// False: nothing runs.
@@ -2377,7 +2407,7 @@ impl Play {
                     let options = self.memory.options.clone();
                     self.give(Box::new(Bench {
                         room, version: None, order: Order::Load(Box::new(Start { system, name, disks, first, options, roms, changes, program }), state), whole: false, now: Now::default(), input: Input::default(), rate: SAMPLE_RATE, drive_sound: 0, error: None, sound: Vec::new(),
-                        side: 0, video: None, count: 0, took: 0, fetched: 0, kept: None, resumed: false, changed: false, wish: None, told: None, content: false, ran: None,
+                        side: 0, video: None, count: 0, took: 0, fetched: 0, kept: None, later: Later::default(), resumed: false, changed: false, wish: None, told: None, content: false, ran: None,
                     }), cores::PATIENCE_US);
                     None
                 }
@@ -2746,7 +2776,8 @@ impl Play {
                 if keep == Keep::Auto {
                     m.since = time::micros();
                 }
-                Order::Keep(keep, m.head(&self.title))
+                // Standing still nobody waits for a picture.
+                Order::Keep(keep, m.head(&self.title), keep == Keep::Auto && !paused)
             }
             None => m.restore.take().map_or(Order::Picture, |(n, state)| {
                 m.loading = Some(n);
@@ -2807,7 +2838,7 @@ impl Play {
             self.bench = Some(bench);
             return false;
         }
-        bench.order = Order::Keep(Keep::Auto, self.memory.head(&self.title));
+        bench.order = Order::Keep(Keep::Auto, self.memory.head(&self.title), false);
         self.give(bench, LAST_US);
         true
     }
@@ -3030,7 +3061,7 @@ impl Play {
     fn answers(&mut self, audio: &mut Audio, shelf: &mut Shelf) -> Option<Event> {
         let bench = self.bench.as_mut()?;
         if let Some((keep, file)) = bench.kept.take() {
-            println!("state {keep:?}: {} KB in {} us", file.len() >> 10, bench.took);
+            println!("state {keep:?}: {} KB in {} us, beside a picture {} at most", file.len() >> 10, bench.later.waited, bench.later.longest);
             self.memory.kept(keep, file, shelf);
         }
         if let Some(n) = self.memory.loading.take() {

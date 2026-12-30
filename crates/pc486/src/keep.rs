@@ -8,6 +8,12 @@ use crate::segments::Segment;
 /// Of a report with all that a guest says of itself.
 const FRONT: usize = 16 << 10;
 
+/// Looks at a cache line at a time, without asking about every word.
+fn is_empty(page: &[u8]) -> bool {
+    let (lines, rest) = page.as_chunks::<64>();
+    lines.iter().all(|line| line.as_chunks::<8>().0.iter().fold(0, |all, word| all | u64::from_le_bytes(*word)) == 0) && rest.iter().all(|b| *b == 0)
+}
+
 enum Way<'a> {
     Out(Vec<u8>),
     In(&'a [u8]),
@@ -62,12 +68,15 @@ impl<'a> Keeper<'a> {
     /// Plain memory in whole pages of 4 KB; most of it is often empty. A writer's `Vec` grows only once: there may be no room for more.
     /// It keeps a little for whoever puts something in front.
     pub fn memory(&mut self, memory: &mut [u8]) {
-        let is_empty = |page: &[u8]| page.as_chunks::<16>().0.iter().all(|b| u128::from_le_bytes(*b) == 0);
+        // Which pages have anything in them: found once, as reading all of a large memory takes most of the time.
+        let mut used = Vec::new();
         if let Way::Out(out) = &mut self.way {
-            out.reserve_exact(FRONT + memory.len().div_ceil(8 << 12) + memory.chunks(0x1000).filter(|p| !is_empty(p)).count() * 0x1000);
+            used.extend(memory.chunks(8 << 12).map(|pages| pages.chunks(0x1000).enumerate().fold(0, |all, (i, p)| all | (!is_empty(p) as u8) << i)));
+            out.reserve_exact(FRONT + used.len() + used.iter().map(|u| u.count_ones() as usize).sum::<usize>() * 0x1000);
         }
+        let mut used = used.into_iter();
         for pages in memory.chunks_mut(8 << 12) {
-            let mut used = [pages.chunks(0x1000).enumerate().fold(0, |all, (i, p)| all | (!is_empty(p) as u8) << i)];
+            let mut used = [used.next().unwrap_or(0)];
             self.bytes(&mut used);
             for (i, page) in pages.chunks_mut(0x1000).enumerate() {
                 if used[0] & 1 << i != 0 {

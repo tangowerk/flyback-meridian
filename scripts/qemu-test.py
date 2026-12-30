@@ -2649,6 +2649,78 @@ def test_systems():
         log = run("systems again" if again else "systems", "systems", "ready", functools.partial(systems, again), extra)
         assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log and "not noted" not in log
         check_card(SYSTEMS_CARD)
+    for again in (False, True):
+        log = run("states beside pictures" + " again" * again, "systems", "ready", functools.partial(beside_pictures, again), extra)
+        assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log
+        check_card(SYSTEMS_CARD)
+
+
+def beside_pictures(again, _, wait, port):
+    """A state that isn't a file yet, while a person saves, changes the disk, resets, loads or ends the game, and while the power goes."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
+    two = "start|/games/probe/Two (Disk 1 of 2).prb"
+
+    def until_said(line, want):
+        end = time.monotonic() + 30
+        while not answered(line, want, timeout=1):
+            assert time.monotonic() < end, f"{line}: never {want}"
+
+    def red(value):
+        until_said("read|/probe/video/red", f'Ok("2 \\"{value}')
+
+    def begin(value):
+        """A state with this in it that stays a copy. What comes behind isn't in it."""
+        ask(f"write|/probe/video/red|0|{value}", 'Ok("done")')
+        ask("keep|slow", "Ok(")
+        until_said("keep|?", 'Ok("true')
+        ask(f"write|/probe/video/red|0|{value + 1}", 'Ok("done")')
+        red(value + 1)
+
+    files = lambda: wait.log().count("state Auto: ")
+    ask(two, 'Ok("done")')
+    assert wait("it has begun"), "no game"
+    if not again:
+        # Others have left it a state.
+        ask("reset|", 'Ok("done")')
+        red(16)
+        before = files()
+        begin(32)
+        # One by hand has what is there now, and the other one still waits.
+        ask("opened|", "Ok(")
+        number = re.search(r"(\d+) /open/Two", wait.log().rsplit("WORLD opened|", 1)[1])[1]
+        ask(f"save|{number}|5", 'Ok("done")')
+        # Nor does another disk change it.
+        ask("insert|1", 'Ok("done")')
+        red(80)
+        ask("keep|?", 'Ok("true')
+        assert files() == before, "it became a file"
+        ask("keep|on", "Ok(")
+        assert wait("state Auto: ", before + 1), "it never becomes a file"
+        quiet(answered)
+        # The power goes before the next one is a file: the one before is whole.
+        begin(40)
+        assert files() == before + 1, "another file"
+        return
+    red(32)
+    ask("disks|", 'Ok("Some(Disks { count: 2, drives: [Some(0), None] })")')
+    # Whoever loads another one goes on from there.
+    begin(42)
+    ask("start|/probe/states/5", 'Ok("done")')
+    red(33)
+    # After a reset it is gone with its machine.
+    begin(44)
+    ask("reset|", 'Ok("done")')
+    red(16)
+    until_said("keep|?", 'Ok("false')
+    # The end makes one of what is there then.
+    begin(46)
+    ask("end|", 'Ok("done")')
+    quiet(answered)
+    ask(two, 'Ok("done")')
+    red(47)
+    ask("freeze|", 'Ok("done")')
+    quiet(answered)
 
 
 VIEWER_CARD = ROOT / "target/test-viewer-card.img"
@@ -4774,6 +4846,20 @@ def app_files(_, wait, port):
     ask("end|", 'Ok("done")')
     ask("start|/games/pc/Heavy.img", 'Ok("done")')
     ask(f"read|/pc/memory|{10 << 20}", 'Ok("64 \\"still there')
+    # While it goes on it only waits for a copy, which becomes a file beside many pictures.
+    for mb in 11, 12, 13:
+        ask(f"write|/pc/memory|{mb << 20}|{mb} MB and more. |{1 << 16}", 'Ok("done")')
+    states = wait.log().count("state Auto: ")
+    ask("keep|", 'Ok("false')
+    assert wait("state Auto: ", states + 1, 60), "never a file"
+    quiet(answered)
+    ask(f"write|/pc/memory|{10 << 20}|too late..", 'Ok("done")')
+    ask("end|", 'Ok("done")')
+    ask("start|/games/pc/Heavy.img", 'Ok("done")')
+    # The end has made one more.
+    ask(f"read|/pc/memory|{10 << 20}", 'Ok("64 \\"too late..')
+    for mb in 11, 12, 13:
+        ask(f"read|/pc/memory|{(mb << 20) + 0xFFFF0}", f'Ok("64 \\"{mb} MB and more. ')
     quiet(answered)
 
 
