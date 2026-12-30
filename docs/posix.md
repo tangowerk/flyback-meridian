@@ -61,7 +61,7 @@ Options are the usual ones, not all: `help sort` tells which.
 - `read -d ''` takes a line in a loop behind `find -print0`, where a name is a line, and a text that is only for it as a whole.
 - What runs with `>` has its own `exec`: `{ exec > a; } > b` leads nobody else into `a`.
 - `rm`, `cp` and `mv` ask at the prompt before something is lost. In a script they don't, but with `-i`.
-- `wc` alone at the prompt says a sentence (`5 lines  6 words  30 bytes`); in a pipe, a script or with an option it has the usual numbers.
+- `wc` alone at the prompt says a sentence (`5 lines  6 words  30 bytes`); in front of a pipe, in a script or with an option it has the usual numbers.
 - `ls` shows folders first, and what is in several of them as one list, without their names; `ls -R` has the names.
 - `\x41` and `\101` make letters, not bytes.
 - `trap` is for scripts and `( )`. There are no signals but the end, Ctrl+C and `ERR`, which is a command that failed.
