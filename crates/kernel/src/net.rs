@@ -194,6 +194,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
             picture.hold(mode, &mut display);
         }
         display.poll();
+        audio.follow_display(&display, osd.sound_out());
         let vsync = display.vsync();
         if let Some(vsync) = vsync {
             let page = picture.page(vsync.page);

@@ -2560,6 +2560,11 @@ def systems(again, qmp_path, wait, port):
     assert wait("drives: loud", loud + 1), "its own word isn't heard"
     ask("set|drive-sound|1", 'Ok("done")')
     ask("set|drive-sound|4", "Err(Other")
+    # Where all of it goes; here there is no HDMI, nor a jack.
+    for value in (2, 0):
+        ask(f"set|sound-out|{value}", 'Ok("done")')
+        ask("setting|sound-out", f'Ok("Some(Setting {{ value: {value}, min: 0, max: 2')
+    ask("set|sound-out|3", "Err(Other")
     ask("options|", 'Ok("tone high | drive-sound loud | run-ahead as set (off)")')
     ask("set|drive-sound|0", 'Ok("done")')
     assert "drives: soft" not in wait.log(), "its own word doesn't hold"

@@ -16,7 +16,7 @@ use core::fmt::Write;
 use luneo_beam_games::buttons::{BUTTONS, Does};
 use luneo_beam_gpu::{demo, plain};
 use luneo_beam_home::{Bar, Wish as Asked, Zone};
-use luneo_beam_menu::{Action, Clock, Button, Facts, Menu, Passes, Running, Settings, Sign, Text, Usb, View};
+use luneo_beam_menu::{Action, Clock, Button, Facts, Menu, Passes, Running, Settings, Sign, SoundOut, Text, Usb, View};
 use luneo_beam_proto::{Desk, KeptNames, Mode, Remote, dither};
 use luneo_beam_usb::{Events, Key, Look, Pad, Players, Typed, Way, Who};
 
@@ -512,6 +512,11 @@ impl Osd {
     /// What the sender should know of the menu.
     pub fn remote(&mut self, mode: Mode) -> Remote {
         self.menu.remote(time::micros(), mode)
+    }
+
+    /// Where it is to come out.
+    pub fn sound_out(&self) -> SoundOut {
+        self.menu.settings.sound_out
     }
 
     pub fn sound(&mut self) {

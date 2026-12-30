@@ -13,7 +13,7 @@ and emulators, and nothing underneath. It is made for one person, one screen and
   dropped to make up for a rate that doesn't fit.
 - **Real modes**: 240p, 288p, 480i and 576i, with 256, 320, 384 or 720 pixels a line, and free timings for everything else (arcade boards). A signal that
   could harm a TV set is refused, and each one is measured before it gets to the pins.
-- **Sound** from the Pi's jack, in the display's clock.
+- **Sound** from the Pi's jack, in the display's clock, and with a picture over HDMI from the display as well, if it says that it has speakers.
 - **A menu bar on the TV set**, for a mouse, a keyboard, a controller or a wireless remote in the Pi: modes on trial, position, size, shape of the picture, test images and tones.
 - **Effects** over HDMI, drawn by the Pi's graphics chip: tube, monitor, scanlines, soft, each with controls. For the emulators to come; today the
   menu shows them with a demo picture. The shaders are compiled on a PC (`tools/shaders`), the chip needs no driver but ours.
@@ -162,6 +162,10 @@ and is kept beside the game's states. For the music player and the pictures it i
 The disk drives of the C64 and the Amiga can be heard: motor, steps of the head, the rattle at the first track. `set drive-sound off`, `soft`, `normal` or `loud` (as long as nothing is said) is for all
 games, as is *Disk drives* on the menu's page *Sound*. A game may differ: `option drive-sound loud`, and `option drive-sound as set` to follow the others again. Both hold at once, without a reset.
 The sounds are recordings of real drives, that of the Amiga the one that WinUAE has. What is loaded faster than it was, as a C64's first program is, stays silent.
+
+With a picture over HDMI the sound comes out of the display and of the jack at the same time. `set sound-out jack` or `hdmi` (or *Goes to* on the page *Sound*) leaves one of them, `both` is as usual. With
+`hdmi` the jack is only silent while the sound really goes there: over SCART, or with a display that takes none, it comes out of the jack as before. A display that says nothing about itself gets sound only
+with `hdmi`.
 
 A hard disk for the Amiga is an image of a single partition (HDF). `mkdisk work.hdf 20M` makes an empty one; put it into a folder with the disks (ADF) to start from: the first of them is in the drive as
 long as nothing is on the hard disk, up to eight can be changed with `disk`. Under Workbench 1.3 `format drive dh0: name Work` in the CLI makes it ready. Unlike a disk the image itself is written. A state brings back the hard

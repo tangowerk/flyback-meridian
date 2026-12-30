@@ -20,6 +20,7 @@ mod gic;
 mod global;
 mod grow;
 mod heap;
+mod hdmi;
 mod heat;
 mod home;
 mod led;

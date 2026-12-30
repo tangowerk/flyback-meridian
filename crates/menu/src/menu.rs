@@ -4,7 +4,7 @@ use crate::files::{Folder, ItemId};
 use crate::games::List;
 use crate::buttons::{self as pads, SCOPE};
 use crate::view::{ACCENT, DIM, HOVER, LETTER, LIGHT, LINE, MARKED, PANEL, Spot, Text, View, WHITE, scale};
-use crate::{Button, Image, Pace, Settings, States, Tone, laced, states};
+use crate::{Button, Image, Pace, SOUND_OUTS, Settings, SoundOut, States, Tone, laced, states};
 use alloc::{string::String, vec::Vec};
 use luneo_beam_games::buttons::{BUTTONS, Bind, Does, Layout};
 use luneo_beam_games::{Choice, DRIVE_SOUND, DRIVE_SOUNDS, Drives, FOR_ALL, GameId, Library, State, System};
@@ -266,6 +266,7 @@ const TONES: [(Tone, &str); 4] =
 
 /// Of the sound page.
 const DRIVES_ROW: usize = 1 + TONES.len();
+const OUT_ROW: usize = DRIVES_ROW + 1;
 
 pub struct Menu {
     pub settings: Settings,
@@ -961,7 +962,7 @@ impl Menu {
                 None
             }
             Page::Sound => {
-                let pick = self.choose(button, 2 + TONES.len())?;
+                let pick = self.choose(button, OUT_ROW + 1)?;
                 match (pick, self.row) {
                     (Pick::Back, _) => {
                         self.back();
@@ -972,6 +973,11 @@ impl Menu {
                     (Pick::Row(_) | Pick::Side(_), DRIVES_ROW) => {
                         let step = if button == Button::Left { DRIVE_SOUNDS.len() - 1 } else { 1 };
                         self.change(now, |s| s.drive_sound = (s.drive_sound + step) % DRIVE_SOUNDS.len());
+                        None
+                    }
+                    (Pick::Row(_) | Pick::Side(_), OUT_ROW) => {
+                        let step = if button == Button::Left { SOUND_OUTS.len() - 1 } else { 1 };
+                        self.change(now, |s| s.sound_out = SoundOut::ALL[(s.sound_out as usize + step) % SOUND_OUTS.len()]);
                         None
                     }
                     (Pick::Row(row), _) if row > 0 => {
@@ -1451,7 +1457,7 @@ impl Menu {
             Page::Shape { image } => self.shape_view(&mut v, image, facts),
             Page::Images => v.image = Some((Image::ALL[self.image].0, frame)),
             Page::Sound => {
-                let mut p = Panel::new(&mut v, "SOUND", 2 + TONES.len(), "OK play    Back");
+                let mut p = Panel::new(&mut v, "SOUND", OUT_ROW + 1, "OK play    Back");
                 let y = p.row(0, self.row == 0, "Volume");
                 p.choice(0, y, format_args!("{} %", self.settings.volume));
                 for (i, (tone, name)) in TONES.iter().enumerate() {
@@ -1462,6 +1468,8 @@ impl Menu {
                 }
                 let y = p.row(DRIVES_ROW, self.row == DRIVES_ROW, "Disk drives");
                 p.choice(DRIVES_ROW, y, format_args!("{}", DRIVE_SOUNDS[self.settings.drive_sound]));
+                let y = p.row(OUT_ROW, self.row == OUT_ROW, "Goes to");
+                p.choice(OUT_ROW, y, format_args!("{}", SOUND_OUTS[self.settings.sound_out as usize]));
             }
             Page::Lag => self.lag.view(&mut v, time),
             Page::Details => {
@@ -2121,7 +2129,7 @@ mod tests {
     #[test]
     fn disk_drives_are_set_beside_the_volume() {
         let (mut m, f) = (Menu::new(Settings::default()), facts("480i60"));
-        open(&mut m, S, &f, Sheet::Sound, &[Up]);
+        open(&mut m, S, &f, Sheet::Sound, &[Up, Up]);
         assert_eq!(m.settings.drive_sound, 3);
         press(&mut m, S, &f, &[Right]);
         assert_eq!(m.settings.drive_sound, 0);
@@ -2129,6 +2137,11 @@ mod tests {
         assert_eq!(m.settings.drive_sound, 1);
         press(&mut m, S, &f, &[Right]);
         assert_eq!(m.unsaved(5 * S).map(|s| s.drive_sound), Some(2));
+        // Below it: where all of it goes.
+        press(&mut m, S, &f, &[Down, Left]);
+        assert_eq!(m.settings.sound_out, SoundOut::Hdmi);
+        press(&mut m, S, &f, &[Ok, Ok]);
+        assert_eq!(m.settings.sound_out, SoundOut::Jack);
     }
 
     #[test]

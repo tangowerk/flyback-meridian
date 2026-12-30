@@ -10,7 +10,7 @@ use luneo_beam_emu::{System, answer::Answer as Answered, ask::Look};
 use luneo_beam_games::{member, members};
 use luneo_beam_gpu::Effect;
 use luneo_beam_home::{Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Growth, Guest, Kind, Media, Menus, Mount, Mounted, Net, Open, Picture, Room, Setting, Volume, Where, Wish, World, Zone, bar::App};
-use luneo_beam_menu::{Age, Menu};
+use luneo_beam_menu::{Age, Menu, SOUND_OUTS, SoundOut};
 use luneo_beam_net::Lines;
 use luneo_beam_remote::{FOLDER, SECRETS};
 use luneo_beam_saves::{BLOCK, HEAD, Head, Slot, head};
@@ -21,7 +21,7 @@ const MOST: usize = 16 << 10;
 /// After this long the rest is left for the next turn.
 const PIECE_US: u64 = 1000;
 /// `letters`: 1 small, 2 large. `keyboard`: 1 German, 2 US.
-const SETTINGS: [&str; 5] = ["volume", "letters", "keyboard", "effect", "drive-sound"];
+const SETTINGS: [&str; 6] = ["volume", "letters", "keyboard", "effect", "drive-sound", "sound-out"];
 
 /// What stays from one turn to the next.
 pub struct Beam {
@@ -1106,6 +1106,7 @@ impl World for Turn<'_> {
             // Over HDMI: how the picture is drawn.
             "effect" => Some(Setting { value: Effect::ALL.iter().position(|e| *e == settings.effect)? as i32, min: 0, max: Effect::ALL.len() as i32 - 1, words: &[] }),
             "drive-sound" => Some(Setting { value: settings.drive_sound as i32, min: 0, max: luneo_beam_emu::DRIVE_SOUNDS.len() as i32 - 1, words: &luneo_beam_emu::DRIVE_SOUNDS }),
+            "sound-out" => Some(Setting { value: settings.sound_out as i32, min: 0, max: SOUND_OUTS.len() as i32 - 1, words: &SOUND_OUTS }),
             _ => None,
         }
     }
@@ -1125,6 +1126,7 @@ impl World for Turn<'_> {
             "letters" => self.menu.change(now, |s| s.large = value == 2),
             "keyboard" => self.menu.change(now, |s| s.us = value == 2),
             "drive-sound" => self.menu.change(now, |s| s.drive_sound = value as usize),
+            "sound-out" => self.menu.change(now, |s| s.sound_out = SoundOut::ALL[value as usize]),
             _ => self.menu.change(now, |s| s.effect = Effect::ALL[value as usize]),
         }
         Ok(())
@@ -1254,6 +1256,7 @@ impl Test {
             "start" => w.start(path).map(small),
             "guest" => Poll::Ready(Ok(format!("{:?} {:?}", w.guest(), w.guest_picture().map(|p| (p.width, p.height))))),
             // What a TV set has got since the last time, see `play::lace::Seen`.
+            "hdmi" => Poll::Ready(Ok(w.audio.hdmi.tell())),
             "fields" => Poll::Ready(Ok(w.play.seen.take())),
             "freeze" => Poll::Ready(small(w.freeze())),
             "disks" => Poll::Ready(Ok(format!("{:?}", w.disks()))),
