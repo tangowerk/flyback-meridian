@@ -124,14 +124,14 @@ impl Pc {
 
     /// Up to the end of the picture of the VGA that runs, which is complete then. False: the disk is needed first ([`Pc::asked`]).
     pub fn run(&mut self) -> bool {
-        self.run_to(self.cpu.bus.vga.origin + self.cpu.bus.vga.period, false)
+        self.run_to(self.cpu.bus.vga.origin + self.cpu.bus.vga.period)
     }
 
-    /// Up to this number of instructions, whatever the picture does. `patient`: also while the disk waits for its answer.
-    pub fn run_to(&mut self, end: u64, patient: bool) -> bool {
+    /// Up to this number of instructions, whatever the picture does.
+    pub fn run_to(&mut self, end: u64) -> bool {
         loop {
             self.look();
-            if !patient && self.cpu.bus.disk.asked().is_some() {
+            if self.cpu.bus.disk.asked().is_some() {
                 return false;
             }
             let vga = &mut self.cpu.bus.vga;
