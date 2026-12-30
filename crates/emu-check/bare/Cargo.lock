@@ -124,6 +124,7 @@ dependencies = [
  "badline-core",
  "luneo-beam-a500",
  "luneo-beam-home",
+ "luneo-beam-nes",
  "luneo-beam-pc",
  "luneo-beam-pc486",
  "luneo-beam-pictures",
@@ -171,6 +172,13 @@ version = "0.1.0"
 [[package]]
 name = "luneo-beam-memory"
 version = "0.1.0"
+
+[[package]]
+name = "luneo-beam-nes"
+version = "0.1.0"
+dependencies = [
+ "libm",
+]
 
 [[package]]
 name = "luneo-beam-opl3"

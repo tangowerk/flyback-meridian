@@ -531,6 +531,7 @@ dependencies = [
  "badline-core",
  "luneo-beam-a500",
  "luneo-beam-home",
+ "luneo-beam-nes",
  "luneo-beam-pc",
  "luneo-beam-pc486",
  "luneo-beam-pictures",
@@ -633,6 +634,13 @@ dependencies = [
  "luneo-beam-proto",
  "luneo-beam-saves",
  "luneo-beam-usb",
+]
+
+[[package]]
+name = "luneo-beam-nes"
+version = "0.1.0"
+dependencies = [
+ "libm",
 ]
 
 [[package]]

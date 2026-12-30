@@ -297,6 +297,42 @@ systems! {
             ("lt", "mouse-right"), ("rt", "mouse-left"), ("select", "esc"), ("start", "enter"),
         ],
     };
+    Nes: About {
+        name: "NES",
+        title: "Nintendo NES",
+        folder: "nes",
+        app: false,
+        alone: false,
+        makes_code: false,
+        home: "",
+        shared: &[],
+        options: &[
+            // By the file, or its name: "(Europe)".
+            Choice { name: "region", values: &["auto", "ntsc", "pal"], standard: 0 },
+            Choice { name: "palette", values: &["neutral", "warm"], standard: 0 },
+            // What a TV set of the time didn't show.
+            Choice { name: "overscan", values: &["show", "hide lines", "hide all"], standard: 0 },
+            // Eight sprites in a line, as it was. Without it they don't flicker.
+            Choice { name: "sprite-limit", values: &["on", "off"], standard: 0 },
+            Choice { name: "sound", values: &["nes", "famicom"], standard: 0 },
+            // The light gun instead of the second controller, moved with the mouse.
+            Choice { name: "zapper", values: &["off", "on"], standard: 0 },
+        ],
+        endings: &[Ending { name: "NES", disk: false, whole: true }],
+        roms: &[],
+        // Without a cartridge's memory it is 12 KB.
+        state_kb: 48,
+        pictures: &[
+            Picture { name: "NES", width: 256, height: 240, clock: 10_738_636, ticks: 178_683 },
+            Picture { name: "NES-PAL", width: 256, height: 240, clock: 10_640_685, ticks: 212_784 },
+        ],
+        functions: &[
+            pad("up", "Up", 0), pad("down", "Down", 1), pad("left", "Left", 2), pad("right", "Right", 3), pad("b", "B", 4), pad("a", "A", 5), pad("select", "Select", 11), pad("start", "Start", 10),
+            // The light gun's trigger.
+            mouse("shoot", "Shoot", 0),
+        ],
+        layout: &[],
+    };
     // A game of our own, crates/ringlet.
     Ringlet: About {
         name: "Ringlet",
