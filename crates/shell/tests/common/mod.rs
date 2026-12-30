@@ -152,7 +152,7 @@ impl Fake {
             intros: 0,
             wishes: Vec::new(),
             net: Box::new(NoNet),
-            door: Door { ready: true, address: Some("192.0.2.17".into()), host: Some("SHA256:device".into()), ..Door::default() },
+            door: Door { ready: true, address: Some("192.0.2.17".into()), name: "beam".into(), host: Some("SHA256:device".into()), ..Door::default() },
             disks: None,
             options: Vec::new(),
             resets: 0,
@@ -275,6 +275,10 @@ macro_rules! slowly {
 }
 
 impl World for Fake {
+    fn memory(&self) -> Vec<(&'static str, u64, u64)> {
+        vec![("Mem", 4 << 20, 112 << 20), ("Games", 32 << 20, 256 << 20)]
+    }
+
     fn list(&mut self, path: &str) -> Answer<Vec<Entry>> {
         slowly!(self, "list {path}");
         Poll::Ready(self.folder(path).map(|()| self.inside(path).into_iter().map(Self::to_entry).collect()))

@@ -3,7 +3,7 @@
 use crate::{
     commands,
     expand::{self, assign, letters, matches, one, words},
-    parse, path,
+    less, parse, path,
     regex::{Desk, Regex},
     purse::{Args, EACH, Held, Kept, MOST_TEXT, Purse},
     streams::{self, Batch, Files, Fixed, Input, Lines, Step, Stream},
@@ -1167,6 +1167,14 @@ async fn known_command(env: &Env, function: Option<Rc<Kept<Rc<Function>>>>, mut 
         env.complain(format!("{}.{:02} seconds", time / 1_000_000, time / 10_000 % 100)).await;
         return Ok(flow);
     }
+    if first == "watch" {
+        if out.is_some() || env.sink.is_some() || env.state.borrow().sure {
+            return Err("watch: only somebody in front of a screen can use it".into());
+        }
+        Box::pin(watch(env, flags, &args(&words).join(" "))).await?;
+        env.status(0);
+        return Ok(Flow::Next);
+    }
     let runs = first == "xargs" || first == "find" && words.iter().any(|w| !w.quoted && RUNS.contains(&w.text.as_str()));
     if runs {
         let own = env.with_input(input);
@@ -1257,6 +1265,41 @@ fn sized(env: &Env, text: &str, typed: bool) -> Res<(List, usize)> {
 }
 
 /// Runs what has an environment of its own, into a file if there is one.
+/// Runs a line again and again, and shows what it says on the whole screen.
+async fn watch(env: &Env, flags: &[(char, String)], line: &str) -> Res<()> {
+    let every = flags.iter().rfind(|f| f.0 == 'n').map_or("2", |f| &f.1);
+    let us = every.parse::<f64>().ok().filter(|n| (0.0..=86_400.0).contains(n)).ok_or_else(|| format!("watch: {every} isn't a number of seconds"))?.max(0.1) * 1e6;
+    if line.is_empty() {
+        return Err(format!("watch: which command? {}", table::how_to("watch")));
+    }
+    let list = Rc::new(syntax::parse(line, true)?);
+    // What goes wrong is among the rest.
+    let inner = Env { errors: Errors::Out, ..env.clone() };
+    let ctx = env.ctx();
+    let is_over = || less::with(&ctx, |p| p.is_over());
+    less::open(&ctx, less::Pager::new(line.into(), less::How::default()));
+    let mut before = None;
+    loop {
+        let start = env.port.borrow().now;
+        let said = {
+            let mut going = core::pin::pin!(capture(&inner, list.clone()));
+            poll_fn(|c| if is_over() { Poll::Ready(None) } else { going.as_mut().poll(c).map(Some) }).await
+        };
+        let Some(said) = said else { break };
+        let said = said.unwrap_or_else(|why| why);
+        if flags.iter().any(|f| f.0 == 'g') && before.as_ref().is_some_and(|b| *b != said) {
+            break;
+        }
+        let (now, zone) = ctx.now(|w| (w.now(), w.zone())).await;
+        let time = if now == 0 { String::new() } else { tools::date("%T  ", now, zone)? };
+        less::with(&ctx, |p| p.show(format!("{time}every {every}s: {line}"), &said));
+        before = Some(said);
+        poll_fn(|_| if is_over() || env.port.borrow().now >= start + us as u64 { Poll::Ready(()) } else { Poll::Pending }).await;
+    }
+    less::close(&ctx);
+    Ok(())
+}
+
 async fn through(env: Env, out: Option<(String, bool)>, make: impl FnOnce(Env) -> Going) -> Res<Flow> {
     let Some((file, append)) = out else { return Ok(make(env).await) };
     let running = Running::new(env.clone(), make);

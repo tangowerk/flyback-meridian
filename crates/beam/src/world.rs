@@ -273,6 +273,10 @@ pub trait World {
     fn settle(&mut self, _path: &str) -> Answer<()> {
         Poll::Ready(Ok(()))
     }
+    /// What the memory is given to: a name for people, how much of it is used, and all of it, in bytes.
+    fn memory(&self) -> Vec<(&'static str, u64, u64)> {
+        Vec::new()
+    }
     fn volumes(&self) -> Vec<Volume> {
         Vec::new()
     }

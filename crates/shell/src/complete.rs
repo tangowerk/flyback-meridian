@@ -240,7 +240,7 @@ mod tests {
         assert_eq!(all("sort --h"), ["sort --help "]);
         assert_eq!(all("help whil"), ["help while "]);
         for (line, whole) in [
-            ("help vo", "help volume "), ("bluetooth rem", "bluetooth remove "), ("help fil", "help files "), ("set vo", "set volume "), ("ssh pa", "ssh pair "), ("dial a", "dial add "), ("stop \"my g", "stop \"My Games\" "),
+            ("help vo", "help volume "), ("bluetooth rem", "bluetooth remove "), ("help net", "help network "), ("set vo", "set volume "), ("ssh pa", "ssh pair "), ("dial a", "dial add "), ("stop \"my g", "stop \"My Games\" "),
         ] {
             assert_eq!(all(line), [whole], "{line}");
         }

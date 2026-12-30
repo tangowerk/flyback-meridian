@@ -1,0 +1,132 @@
+//! What a Linux computer has, too: what comes out of it is written down here as it came out there.
+//! Those that every computer has are compared with it in posix.rs.
+mod common;
+
+use common::{Desk, Fake};
+use luneo_beam_home::Kind;
+
+fn desk() -> Desk {
+    let mut w = Fake::new();
+    for (name, data) in [
+        ("w/a.txt", &b"apple 3 red\nbanana 12 yellow\n"[..]), ("w/sub/deep/b", b"x\n"), ("w/sub/c.sh", b"#!/bin/sh\necho a\n"), ("w/.hidden", b""), ("w/pic", b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"),
+        ("w/bin", &[1, 2, 3, 0, 255]), ("w/dos", b"a\r\nb\r\n"), ("w/uni", "Grüße\n".as_bytes()),
+    ] {
+        let path = format!("/home/{name}");
+        for (i, _) in path.match_indices('/').skip(1) {
+            if !w.has(&path[..i]) {
+                w.put(&path[..i], Kind::Folder, b"");
+            }
+        }
+        w.put(&path, Kind::File, data);
+    }
+    Desk::new(w, "/home/w", 80)
+}
+
+fn all(cases: &[(&str, &str)]) {
+    let mut d = desk();
+    for (line, wanted) in cases {
+        d.shell.text(&format!("{line}\n"));
+        d.turn();
+        while d.shell.is_busy() {
+            d.turn();
+        }
+        let said = d.last();
+        assert_eq!(said.lines().map(str::trim_end).collect::<Vec<_>>().join("\n").trim_end(), *wanted, "{line}");
+    }
+}
+
+#[test]
+fn about_files() {
+    all(&[
+        ("tree sub a.txt", "sub\n├── deep\n│   └── b\n└── c.sh\na.txt\n\n2 directories, 3 files"),
+        ("tree -L 1 sub", "sub\n├── deep\n└── c.sh\n\n2 directories, 1 file"),
+        ("tree -d", ".\n└── sub\n    └── deep\n\n3 directories"),
+        ("tree -a | grep hidden", "├── .hidden"),
+        ("tree -L 0", "tree: -L how deep?"),
+        ("tree none", "tree: ~/w/none: not found"),
+        ("stat -c '%n %s %F' a.txt .hidden sub", "a.txt 29 regular file\n.hidden 0 regular empty file\nsub 0 directory"),
+        ("stat -c %s a.txt none; echo $?", "stat: ~/w/none: not found\n29\n1"),
+        ("stat", "stat: which file? Use: stat [-c format] file ..."),
+        ("file -b a.txt uni dos sub .hidden bin pic sub/c.sh", "ASCII text\nUnicode text, UTF-8 text\nASCII text, with CRLF line terminators\ndirectory\nempty\ndata\nPNG image data\nsh script, ASCII text"),
+        ("file a.txt sub", "a.txt: ASCII text\nsub:   directory"),
+    ]);
+}
+
+#[test]
+fn about_the_device() {
+    all(&[
+        ("free", "           total     used     free\nMem:        112M     4.0M     108M\nGames:      256M      32M     224M"),
+        ("free -m | cut -c 1-22", "           total     u\nMem:         112\nGames:       256"),
+        ("uname", "Beam"), ("hostname", "beam"), ("hostname -I", "192.0.2.17"), ("uname -sn", "Beam beam"),
+        ("uptime -s", "2026-12-28 00:00:00"),
+        ("cal 2 2027", "    February 2027\nMo Tu We Th Fr Sa Su\n 1  2  3  4  5  6  7\n 8  9 10 11 12 13 14\n15 16 17 18 19 20 21\n22 23 24 25 26 27 28"),
+        ("cal -s 2 2027 | head -n 3", "    February 2027\nSu Mo Tu We Th Fr Sa\n    1  2  3  4  5  6"),
+        ("cal 2028 | sed -n 3,5p", "       January               February                 March\nMo Tu We Th Fr Sa Su   Mo Tu We Th Fr Sa Su   Mo Tu We Th Fr Sa Su\n                1  2       1  2  3  4  5  6          1  2  3  4  5"),
+        ("cal 13 2027; echo $?", "cal: 13 isn't a month\n1"),
+    ]);
+}
+
+#[test]
+fn bytes() {
+    all(&[
+        ("xxd a.txt", "00000000: 6170 706c 6520 3320 7265 640a 6261 6e61  apple 3 red.bana\n00000010: 6e61 2031 3220 7965 6c6c 6f77 0a         na 12 yellow."),
+        ("xxd -c 8 -g 1 -u -s 5 -l 9 a.txt", "00000005: 20 33 20 72 65 64 0A 62   3 red.b\n0000000d: 61                       a"),
+        ("xxd -p a.txt", "6170706c652033207265640a62616e616e612031322079656c6c6f770a"),
+        ("xxd a.txt | xxd -r", "apple 3 red\nbanana 12 yellow"),
+        ("echo '48 65 6c6c6f 0a' | xxd -r -p", "Hello"),
+        ("echo 'a#Gk=' | base64 -d; echo $?", "base64: that isn't base64\n1"),
+        ("od -t x1 -c a.txt", "od: only one kind of number at a time"),
+        ("od -t q a.txt", "od: -t q isn't like x1, o2, d4, u8 or c"),
+        ("echo no list | md5sum -c; echo $?", "md5sum: no line in there is a sum and a name\n1"),
+        ("split -l 0 a.txt; echo $?", "split: pieces of nothing never end\n1"),
+        ("yes | split -b 1; echo $?; ls x* | wc -l", "split: that would be more than 676 files\n1\n676"),
+    ]);
+}
+
+#[test]
+fn calculator() {
+    all(&[
+        ("echo '2^100; -7/2; -7%3; scale=5; 10/3; 2^-3; 1.5*1.25; .5; -0.50; sqrt(2)' | bc", "1267650600228229401496703205376\n-3\n-1\n3.33333\n.12500\n1.875\n.5\n-.50\n1.41421"),
+        ("echo 'x=5; x++; x; x^=2; x; (x=7); a[3]=9; a[3]--; a[3]; 2^3^2; -2^2' | bc", "5\n6\n36\n7\n9\n8\n512\n4"),
+        ("echo 'obase=16; 255; .5; obase=2; 10; obase=100; 12345.5; obase=10; ibase=16; FF; A.8' | bc", "FF\n.8\n1010\n 01 23 45.50\n255\n10.5"),
+        ("echo 'define f(n) { if (n <= 1) return 1; return n * f(n - 1) }; f(30)' | bc", "265252859812191058636308480000000"),
+        ("echo 'for (i = 0; i < 9; i++) { if (i == 1) continue; if (i == 4) break; i }; while (i) i -= 1; i' | bc", "0\n2\n3\n0"),
+        ("echo '2^300' | bc", "20370359763344860862684456884093781610514683936659362506361404493543\\\n81299763336706183397376"),
+        ("echo 'print \"a+b\", 1, \"!\"; \"text\"; 1 == 1 && !0' | bc", "a+b1!text1"),
+        ("echo 'e(1); l(2); 4*a(1); s(1); c(1); s(-20.5)' | bc -l", "2.71828182845904523536\n.69314718055994530941\n3.14159265358979323844\n.84147098480789650665\n.54030230586813971740\n-.99682979427879924756"),
+        ("echo 'scale=60; 4*a(1)' | bc -l", "3.141592653589793238462643383279502884197169399375105820974944"),
+        ("echo '1/0' | bc; echo $?", "bc: divided by 0\n1"),
+        ("echo '1 +' | bc", "bc: a number is missing at the end of a line"),
+        ("echo 's(1)' | bc", "bc: s() is only there with -l"),
+        ("echo '9^9^9' | bc", "bc: a number with more than 4000 digits"),
+        ("echo 'define f(x) { return f(x) }; f(1)' | bc", "bc: too many functions inside each other"),
+        ("echo 'for (i = 0; 1; i++) a[i] = 1' | bc", "bc: more than 10000 names"),
+        ("echo 'scale = 3000' | bc", "bc: scale is from 0 to 2000"),
+    ]);
+}
+
+/// Line by line, until `quit`.
+#[test]
+fn talking() {
+    let mut d = desk();
+    d.run("bc");
+    for (line, wanted) in [("2 + 3", "5"), ("x = 4", ""), ("x * 2", "8"), ("1 / 0", "bc: divided by 0"), ("x", "4"), ("define f(x) {", ""), ("return x * 3", ""), ("}", ""), ("f(5)", "15")] {
+        d.shell.text(&format!("{line}\n"));
+        d.settle();
+        let said = d.last();
+        assert!(wanted.is_empty() || said.lines().last() == Some(wanted), "{line}: {said}");
+    }
+    d.shell.text("quit\n");
+    d.settle();
+    assert_eq!(d.run("echo ok"), "ok");
+}
+
+/// Whatever it is about, others get their turn: what takes longest here is a small part of a picture on the Pi, too.
+#[test]
+fn no_turn_asks_too_often() {
+    let mut d = desk();
+    let (asked, start) = (d.world.asked, d.now);
+    d.run("seq 30000 | md5sum; yes | head -n 9000 | od -v | tail -n 1; echo 'while (x < 9000) x += 1; x' | bc");
+    assert!(d.world.asked - asked < 10, "{}", d.world.asked - asked);
+    assert!(d.now - start < 5_000_000, "{}", d.now - start);
+}

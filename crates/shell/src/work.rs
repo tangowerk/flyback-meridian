@@ -112,6 +112,8 @@ pub struct Port {
     pub clipboard: String,
     /// The text that `edit` has open.
     pub page: Option<crate::page::Page>,
+    /// The text that is only looked at, on the whole screen.
+    pub pager: Option<crate::less::Pager>,
     /// The terminal of another computer that has the screen.
     pub call: Option<crate::call::Call>,
 }

@@ -53,6 +53,11 @@ impl<T> Walk<T> {
         self.0.len()
     }
 
+    /// Whether the entry that came last was the last one of its folder.
+    pub fn is_last(&self) -> bool {
+        self.0.last().is_none_or(|open| open.1.as_slice().is_empty())
+    }
+
     pub fn next(&mut self) -> Option<Way<'_, T>> {
         if self.0.last()?.1.as_slice().is_empty() {
             return self.0.pop().map(|(folder, _)| Way::Out(folder));

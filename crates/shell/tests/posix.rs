@@ -377,3 +377,33 @@ fn time_of_a_turn() {
         }
     }).unwrap().join().unwrap();
 }
+
+#[test]
+fn bytes_and_sums() {
+    same(&[
+        "md5sum fruit.txt; sha256sum fruit.txt numbers.txt; printf '' | md5sum; md5sum < fruit.txt",
+        "md5sum fruit.txt numbers.txt > l; md5sum -c l; echo x >> numbers.txt; md5sum -c l; echo $?",
+        "sha256sum fruit.txt none.txt; echo $?",
+        "seq 40 | base64; seq 40 | base64 -w 0; echo; seq 40 | base64 -w 7; printf ab | base64; printf a | base64; printf '' | base64",
+        "seq 4000 | base64 | base64 -d | md5sum; echo aGk= | base64 -d; echo; echo 'a#G k=' | base64 -d -i",
+        "echo 'a#Gk=' | base64 -d; echo $?",
+        "od fruit.txt; od -c fruit.txt; od -An -tx1 fruit.txt; od -A x -t x4 numbers.txt; od -b fruit.txt; od -x fruit.txt; od -d fruit.txt",
+        "od -t d1 fruit.txt; od -t d2 fruit.txt; od -t d4 fruit.txt; od -t u8 fruit.txt; od -t o2 fruit.txt; od -t x8 -N 3 fruit.txt",
+        "head -c 100 /dev/null | od; yes a | head -n 40 | od -c; yes a | head -n 40 | od -v -x; od -j 3 -N 5 -c fruit.txt; od -w8 -c fruit.txt",
+        "od -A d -t x1 fruit.txt; printf 'é\\0\\a' | od -c",
+        "strings fruit.txt; printf 'ab\\0abcd\\1\\2hello you\\377xyz\\n12345' | strings; printf 'ab\\0abcd\\1\\2hello' | strings -n 2 -t d; printf 'ab\\0abcd\\1\\2hello' | strings -t x",
+        "yes | head -n 3; yes a b | head -n 2",
+    ]);
+}
+
+#[test]
+fn joined_and_split() {
+    same(&[
+        "printf 'a 1\\nb 2\\nd 4\\n' > x; printf 'a x\\nb y\\nb z\\nc w\\n' > y; join x y; join -a 1 x y; join -a 2 x y; join -v 1 x y; join -v 2 x y; join -a 1 -a 2 x y",
+        "printf '1,a\\n2,b\\n' > x; printf 'a,p,q\\nb,r,s\\n' > y; join -t , -1 2 -2 1 x y; join -t , -j 1 x x; join -1 2 -t , x y",
+        "printf 'b 1\\nb 2\\n' > x; printf 'b 3\\nb 4\\n' > y; join x y; join x - < y",
+        "printf ' a  1\\n' > x; printf 'a   2 3\\n' > y; join x y",
+        "seq 25 | split -l 10; ls x*; cat xac; seq 25 | split -b 20 - p.; ls p.*; cat p.aa; cat p.* | md5sum",
+        "seq 5 > n; split -l 2 -d n q; ls q*; split -a 3 -l 4 n r; ls r*; split -b 1k n t; ls t*",
+    ]);
+}

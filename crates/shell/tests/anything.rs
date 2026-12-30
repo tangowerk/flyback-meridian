@@ -47,6 +47,8 @@ fn anything(seed: u64) {
         "diff ~/notes.txt ~/x", "sort -u -k 2 ~/notes.txt | paste - ~/notes.txt | tac | rev | nl | fold -w 20", "columns 40", "columns",
         "[[ $x == a* && ! -e ~/x ]] && echo a", "[[ a", "((x++))", "(( 1 / 0 ))", "sh ~/x", "echo 'sh ~/r; echo $x' > ~/r; sh ~/r", "ls | sh", "sh", "alias ll='ls -l'; ll", "alias ls='ls -a'", "unalias ls", "mktemp",
         "find ~ ! \\( -name 'n*' -o -type d \\) -print0 | xargs -0 cat", "head -n -2 ~/notes.txt | sort -c", "sort -o ~/x ~/notes.txt",
+        "less ~/notes.txt", "less -N /games/list.txt", "seq 3000 | less -S", "yes | less", "man ls", "watch -n 0.1 ls", "/1", "G", "?a", "n", "50%", "q",
+        "tree /", "stat *", "file ~/*", "bc", "scale=30; 2/3", "while (1) x += 1", "quit", "echo '2^9999' | bc", "yes | md5sum", "cat ~/x | base64 | base64 -d | xxd | xxd -r | od -c", "cal", "seq 90 | split -l 9 - ~/p.",
     ];
     const BUTTONS: [Button; 8] = [Button::Up, Button::Down, Button::Left, Button::Right, Button::Ok, Button::Back, Button::PageUp, Button::PageDown];
     let mut random = seed;

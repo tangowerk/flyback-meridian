@@ -521,7 +521,9 @@ impl Shell {
     /// Out of a text, or a question about a call.
     fn leave_writing(&mut self) {
         let mut port = self.port.borrow_mut();
-        if let Some(page) = &mut port.page {
+        if let Some(pager) = &mut port.pager {
+            pager.leave();
+        } else if let Some(page) = &mut port.page {
             page.leave();
         } else if let Some(call) = &mut port.call {
             call.menu();
@@ -711,6 +713,10 @@ impl Shell {
             l.push("Close".into(), if page.is_vi() { "" } else { "Esc" }, Does::Leave);
             return;
         }
+        if port.pager.is_some() {
+            l.push("Close".into(), "q", Does::Leave);
+            return;
+        }
         if port.call.is_some() {
             l.push("End or transfer...".into(), "", Does::Leave);
             return;
@@ -763,6 +769,10 @@ impl Shell {
                 l.key("Select all", "Ctrl+A", Key::Ctrl('a'));
                 l.rule();
                 l.key("Find", "Ctrl+F", Key::Ctrl('f'));
+            }
+            None if port.pager.is_some() => {
+                l.key("Find", "/", Key::Char('/'));
+                l.key("Find next", "n", Key::Char('n'));
             }
             None if port.call.is_some() => l.caption("The keys are the other computer's"),
             None => {
