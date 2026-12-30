@@ -1,7 +1,7 @@
 //! How long the parts of a picture take, for kernels with the feature `bench` (scripts/bench.py). In all others `timed` only does its work.
 //!
 //! Such a kernel has games of our own in it, on a stick in RAM that is Beam's home: nothing is written to the card. Questions, sent as those of
-//! `world::Test`: `bench|mode|288p50`, `bench|effect|tube`, `bench|clear`, `bench|parts`, `bench|alone`, `bench|heat`, `bench|look|on`.
+//! `world::Test`: `bench|mode|288p50`, `bench|effect|tube`, `bench|clear`, `bench|parts`, `bench|alone`, `bench|heat`, `bench|clock|1800`, `bench|look|on`.
 
 #[derive(Clone, Copy)]
 pub enum Part {
@@ -38,7 +38,7 @@ pub use on::*;
 #[cfg(feature = "bench")]
 mod on {
     use super::Part;
-    use crate::{global::Global, mailbox, println, time, v3d::{Gpu, Progress}, world};
+    use crate::{global::Global, heat::Heat, mailbox, println, time, v3d::{Gpu, Progress}, world};
     use alloc::{format, string::String, vec::Vec};
     use core::arch::asm;
     use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -241,10 +241,11 @@ mod on {
     }
 
     fn heat() -> String {
-        let get = |tag, id| mailbox::property(tag, [id, 0]).map_or(0, |[_, value]| value);
-        let throttled = mailbox::property(mailbox::THROTTLED, [0]).map_or(u32::MAX, |[bits]| bits);
-        format!("{} mC, cpu {} MHz, at most {} MHz, measured {} MHz, throttled {throttled:#x}", get(mailbox::TEMPERATURE, 0), get(mailbox::CLOCK_RATE, 3) / 1_000_000,
-            get(mailbox::MAX_CLOCK_RATE, 3) / 1_000_000, cycles_in_a_ms() / 1000)
+        let begin = time::micros();
+        let heat = Heat::now();
+        let asked = time::micros() - begin;
+        let most = mailbox::property(mailbox::MAX_CLOCK_RATE, [3, 0]).map_or(0, |[_, hz]| hz / 1_000_000);
+        format!("{heat}, at most {most} MHz, measured {} MHz, limits {:#x}, asked in {asked} us", cycles_in_a_ms() / 1000, heat.limits)
     }
 
     /// What the processor's own counter says, whatever the firmware thinks.
@@ -299,6 +300,12 @@ mod on {
                 format!("[pages, wrong pixels] careful {:?}, careless {:?}", LOOKS[0], LOOKS[1])
             }
             "heat" => heat(),
+            // Whether the firmware gives more than what its configuration says.
+            "clock" => {
+                let hz = what.parse::<u32>().unwrap_or(1500) * 1_000_000;
+                let answer = mailbox::property(mailbox::SET_CLOCK_RATE, [3, hz, 0]);
+                format!("{answer:?}, {}", heat())
+            }
             _ => "?".into(),
         };
         println!("BENCH {ask} = {answer}");

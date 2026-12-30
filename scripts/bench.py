@@ -127,6 +127,7 @@ def main():
     parser.add_argument("--hdmi", action="store_true")
     parser.add_argument("--stay", action="store_true", help="leave the kernel running")
     parser.add_argument("--features", nargs="*", default=[])
+    parser.add_argument("--soak", type=int, default=0, metavar="MINUTES", help="only play the first part that long, and say how warm the chip gets")
     parser.add_argument("parts", nargs="*")
     args = parser.parse_args()
     if args.build:
@@ -153,6 +154,9 @@ def main():
             pi.ask(f"bench|effect|{effect}")
             pi.send(f"LB-ASK start|{GAMES[game]}")
             shown = pi.until(r"^game in (\S+).* of (\S+),", f"BENCH effect|{effect} = ")[-1]
+            for half in range(args.soak * 2):
+                print(f"{half / 2:4} min: {pi.ask('bench|heat')}", flush=True)
+                time.sleep(30)
             time.sleep(4)
             pi.ask("turns|")
             pi.ask("bench|clear")

@@ -20,6 +20,7 @@ mod gic;
 mod global;
 mod grow;
 mod heap;
+mod heat;
 mod home;
 mod led;
 mod load;
