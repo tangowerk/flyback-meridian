@@ -1626,7 +1626,8 @@ def test_grow():
             if first:
                 ask("room|/", 'Ok("Room { free: 42')
                 assert wait("KB free of", timeout=180), "never counted"
-                ask("folder|/home", 'Ok("done")')
+                # Made by the start itself.
+                ask("entry|/home/bin", 'Ok("Entry')
                 ask("write|/home/here.txt|0|Hallo |2000", 'Ok("done")')
                 ask("set|volume|40", 'Ok("done")')
                 ask("write|/home/more.txt|0|Hallo |2000", 'Ok("done")')
@@ -3120,7 +3121,7 @@ def systems(again, qmp_path, wait, port):
     ask("freeze|", 'Ok("done")')
     # Its folder comes with its first state.
     quiet(answered)
-    ask("list|/saves", 'Ok("C64:Folder:0 | PROBE:Folder:0 | last.txt:File:')
+    ask("list|/saves", 'Ok("c64:Folder:0 | probe:Folder:0 | last.txt:File:')
     # The one before stays open.
     ask("list|/probe", 'Ok("card:Folder:0 | states:Folder:0 | video:Folder:0 | memory:File:2048")')
     ask("list|/open", 'Ok("One:Folder:0 | Probe:Folder:0")')
