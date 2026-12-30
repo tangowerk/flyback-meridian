@@ -1428,8 +1428,28 @@ def is_whole_state(data):
 CUT_CARD = ROOT / "target/test-cut-card.img"
 
 
+def writes_to(log):
+    """What QEMU's driver blklogwrites has written down, in its order: where in the image, and the bytes. (As Linux's dm-log-writes: a block for
+    all of it, then a block for each write with its place, length and kind, and the data behind it.)"""
+    data, sector = log.read_bytes(), 512
+    # The first block would say how many there are, but it is only written when the card is told to store, and QEMU is killed before: up to the last whole one.
+    at, writes = sector, []
+    while at + sector <= len(data):
+        place, count, flags, _ = struct.unpack_from("<4Q", data, at)
+        assert not flags & ~3, f"neither a write nor a flush: {flags:#x}"
+        if at + (1 + count) * sector > len(data):
+            break
+        if count:
+            writes.append((place * sector, data[at + sector:at + (1 + count) * sector]))
+        at += (1 + count) * sector
+    return writes
+
+
 def test_saved_cut():
-    """The power goes while a state is written over an older one: one of them is whole, whenever that is."""
+    """The power goes while a state is written over an older one: one of them is whole, whenever that is.
+
+    Nothing of it depends on the clock: every write of one save is recorded, and the card is looked at as it was after each of them. Some cuts of a
+    real machine at random times are beside it."""
     fill_states(CUT_CARD)
     drive = f"if=sd,format=raw,file={CUT_CARD}"
 
@@ -1453,41 +1473,65 @@ def test_saved_cut():
         else:
             time.sleep(wait_for)
 
-    def state():
-        names = subprocess.run(["mdir", "-b", "-/", "-i", f"{CUT_CARD}@@1M", "::/saves"], stdout=subprocess.PIPE, check=True, text=True).stdout.split("\n")
-        name = next(n for n in names if n.lower().endswith(".s1"))
-        return subprocess.run(["mtype", "-i", f"{CUT_CARD}@@1M", name], stdout=subprocess.PIPE, check=True).stdout, any(n.lower().endswith(".s1.new") for n in names)
+    def state(card=CUT_CARD):
+        """What the state's name has, or nothing, and whether the new one's name is still there."""
+        listed = subprocess.run(["mdir", "-b", "-/", "-i", f"{card}@@1M", "::/saves"], stdout=subprocess.PIPE, check=True, text=True).stdout.split("\n")
+        names = {n.lower().rsplit("/", 1)[-1].partition(".")[2]: n for n in listed}
+        if "s1" not in names:
+            return b"", "s1.new" in names
+        return subprocess.run(["mtype", "-i", f"{card}@@1M", names["s1"]], stdout=subprocess.PIPE, check=True).stdout, "s1.new" in names
 
-    log = run("saved", "keys", "ready", functools.partial(saves, False, None, 0), ("-drive", drive))
-    assert "not written" not in log
-    old, seen = state()[0], set()
+    def saved(name, again, drive):
+        log = run(name, "keys", "ready", functools.partial(saves, again, None, 0), ("-drive", drive))
+        assert "not written" not in log
+
+    saved("saved", False, drive)
+    old = state()[0]
     assert is_whole_state(old) and not is_whole_state(old[:-600] + bytes(600))
-    # When it is written depends on the computer: too early and too late come closer to each other until a cut is in the middle.
-    # In the middle is only between the writes of the two names, some tens of milliseconds. A computer whose own times differ by more doesn't meet them,
-    # so after a while the card gets much slower.
-    writes, whole = 60, (0.1, 2.5)
-    (early, late), cuts = whole, 0
-    while cuts < 8 or "half" not in seen and cuts < 20:
-        if cuts == 8 and "half" not in seen:
-            writes, whole = 10, (0.1, 9.0)
-            early, late = whole
-        after = random.Random(cuts).uniform(early, late)
-        run("saved, power cut", "keys", "ready", functools.partial(saves, True, after, writes), ("-drive", drive))
-        now, half = state()
-        assert is_whole_state(now), f"cut {cuts}: neither the old nor the new one"
-        was = "new" if now != old else "half" if half else "old"
-        if "half" not in seen:
-            early, late = (after if was == "old" else early), (after if was == "new" else late)
-            if late - early < 0.1:
-                early, late = whole
-        print(f"saved_cut: after {after:.2f} s: {was}")
-        seen.add(was)
-        old, cuts = now, cuts + 1
-    assert "half" in seen, "never cut in the middle"
-    # A cut may leave two names for the same contents. The next one that is written brings that in order.
-    log = run("saved after the cuts", "keys", "ready", functools.partial(saves, True, None, 0), ("-drive", drive))
-    assert "not written" not in log and is_whole_state(state()[0]) and not state()[1]
+
+    # The card before, which gets one write after the other.
+    replay, middle, writes = CUT_CARD.with_suffix(".replay"), CUT_CARD.with_suffix(".middle"), CUT_CARD.with_suffix(".writes")
+    shutil.copy(CUT_CARD, replay)
+    writes.write_bytes(b"")
+    saved("saved over it", True, f"if=sd,driver=blklogwrites,file.driver=raw,file.file.filename={CUT_CARD},log.driver=file,log.filename={writes}")
+    new, seen = state()[0], []
+    assert is_whole_state(new) and new != old and not state()[1]
+    with replay.open("r+b", buffering=0) as card:
+        for n, (place, data) in enumerate(writes_to(writes)):
+            card.seek(place)
+            card.write(data)
+            now, both = state(replay)
+            assert now in (old, new), f"after write {n}: neither the old nor the new one, {len(now)} bytes"
+            was = ("old" if now == old else "new") + (", both names" if both else "")
+            if [was] != seen[-1:]:
+                print(f"saved_cut: after write {n}: {was}")
+                seen.append(was)
+                if was == "new, both names":
+                    # Two names with the same contents: no order, but both are marked, so that neither gives them back.
+                    shutil.copy(replay, middle)
+                else:
+                    check_card(replay, cut=True, behind=True)
+    assert replay.read_bytes() == CUT_CARD.read_bytes(), "not all writes are in the log"
+    # The menu's opening writes a state of its own before, which has another name.
+    assert seen == ["old", "old, both names", "new, both names", "new"], seen
+
+    # Such a cut leaves two names for the same contents. The next one that is written brings that in order.
+    saved("saved after a cut between the names", True, f"if=sd,format=raw,file={middle}")
+    assert is_whole_state(state(middle)[0]) and not state(middle)[1]
+    check_card(middle, cut=True, behind=True)
+
+    old = new
+    for cut in range(3):
+        after = random.uniform(0.1, 2.5)
+        print(f"saved_cut: after {after:.2f} s")
+        run("saved, power cut", "keys", "ready", functools.partial(saves, True, after, 60), ("-drive", drive))
+        now = state()[0]
+        assert is_whole_state(now), f"cut after {after:.2f} s: neither the old nor the new one"
+    saved("saved after the cuts", True, drive)
+    assert is_whole_state(state()[0]) and not state()[1]
     check_card(CUT_CARD, cut=True, behind=True)
+    for path in (replay, middle, writes):
+        path.unlink()
 
 
 GROW_CARD = ROOT / "target/test-grow-card.img"
