@@ -12,14 +12,14 @@ pub const PAIRING: u16 = 6;
 const LE_CONNECT: u16 = 0x200D;
 const LE_CANCEL: u16 = 0x200E;
 const LE_UPDATE: u16 = 0x2013;
-const DISCONNECT: u16 = 0x0406;
+pub(crate) const DISCONNECT: u16 = 0x0406;
 
 const DISCONNECTED: u8 = 0x05;
 const SENT: u8 = 0x13;
 const LE_EVENT: u8 = 0x3E;
 const LE_CONNECTED: u8 = 1;
 /// "The user has ended it."
-const BY_US: u8 = 0x13;
+pub(crate) const BY_US: u8 = 0x13;
 
 /// 1.25 ms each. An Xbox controller has something new every 10 ms (xpadneo); BlueZ' slower rhythm loses what happens in between.
 const FASTEST: u16 = 7;
@@ -287,7 +287,7 @@ impl Radio {
             // Its address is in the rest.
             (0x03, [why, ..]) => self.say(format_args!("connected: {why:#x}")),
             // Behind its address.
-            (0x32, [_, _, _, _, _, _, has, other_way, wants]) => self.say(format_args!("it says it has {has} (3: neither keys nor a screen), {other_way}, wants {wants}")),
+            (0x32, [_, _, _, _, _, _, has, other_way, wants]) => self.say(format_args!("it says it has {has} (0, 1: a screen, 2: keys, 3: neither), {other_way}, wants {wants}")),
             (DISCONNECTED | 0x06 | 0x08 | 0x30, _) => self.say(format_args!("event {code:02x}: {data:02x?}")),
             _ => {}
         }

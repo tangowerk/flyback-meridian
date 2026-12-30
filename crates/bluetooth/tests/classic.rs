@@ -148,12 +148,15 @@ fn a_code_goes_wrong() {
 
 #[test]
 fn keys_only_count_from_the_one_in_hand() {
-    // It has something for a code by its own word, and then wants none: nobody is asked to be content with less.
-    for quirk in [Quirk::HasScreen, Quirk::HasKeys] {
-        let mut h = House::new(vec![], keyboard(quirk));
-        assert!(matches!(h.pair(), News::NotPaired(Error::Pairing(why)) if why.contains("no code")), "{quirk:?}");
-        assert!(asked(&h, 0x042C) == 0 && asked(&h, 0x042D) == 1 && h.desk.borrow().bonds.is_empty());
-    }
+    // It has keys for a code by its own word, and then wants none: nobody is asked to be content with less.
+    let mut h = House::new(vec![], keyboard(Quirk::HasKeys));
+    assert!(matches!(h.pair(), News::NotPaired(Error::Pairing(why)) if why.contains("no code")));
+    assert!(asked(&h, 0x042C) == 0 && asked(&h, 0x042D) == 1 && asked(&h, 0x0405) == 1 && h.desk.borrow().bonds.is_empty());
+    // It has none, and agrees to a key that everybody knows.
+    let mut typists = keyboard(Quirk::SaysYesOrNo);
+    typists[0].worth = Some(3);
+    let mut h = House::new(vec![], typists);
+    assert!(matches!(h.pair(), News::NotPaired(Error::Pairing(why)) if why.contains("no code")));
     // Somebody between the two talks them into a short key.
     let mut h = House::new(vec![], keyboard(Quirk::ShortKey));
     let shown = code(h.pair());
@@ -196,7 +199,7 @@ fn is_forgotten(h: &mut House) {
 
 #[test]
 fn a_keyboard_without_keys_types_our_digits() {
-    for quirk in [Quirk::WantsNoCode, Quirk::BeginsSimple, Quirk::StaysSimple] {
+    for quirk in [Quirk::WantsNoCode, Quirk::HasScreen, Quirk::SaysYesOrNo, Quirk::BeginsSimple, Quirk::StaysSimple] {
         let (mut h, shown) = asks_for_keys(quirk);
         // One slip, taken back; a shift; and the first digits at the side.
         let mut typed = keys(shown);
@@ -205,7 +208,7 @@ fn a_keyboard_without_keys_types_our_digits() {
         h.line.0.borrow_mut().press_keys(0, &typed);
         assert!(matches!((h.next(), h.next()), (News::Code(None), News::Bonds)), "{quirk:?}");
         let News::Opened { link, is_new: true, types: true, input, .. } = h.next() else { panic!() };
-        let is_apples = quirk != Quirk::WantsNoCode;
+        let is_apples = matches!(quirk, Quirk::BeginsSimple | Quirk::StaysSimple);
         assert_eq!([input.vendor, input.product], if is_apples { typist::APPLE } else { typist::MAKER });
         // Nothing of the digits comes behind.
         assert!(h.news(2_000).is_none());
@@ -227,8 +230,38 @@ fn a_keyboard_without_keys_types_our_digits() {
         (0..100).for_each(|_| h.turn());
         assert_eq!(h.line.0.borrow().typists[0].told, if is_apples { vec![[0x71]; 3] } else { vec![] });
         let log = h.log.join("\n");
-        assert!(log.contains("it says it has 3") && log.contains("digits: ") && !log.contains(&format!("{shown:06}")));
+        assert!(log.contains(&format!("it says it has {}", h.line.0.borrow().typists[0].has())) && log.contains("digits: ") && !log.contains(&format!("{shown:06}")));
     }
+}
+
+/// Kinds that a chip calls proven come here, too, if nobody has typed or compared anything.
+#[test]
+fn every_kind_of_key_wants_our_digits() {
+    for worth in [4, 5, 7, 8] {
+        let mut typists = keyboard(Quirk::SaysYesOrNo);
+        typists[0].worth = Some(worth);
+        let mut h = House::new(vec![], typists);
+        let shown = code(h.pair());
+        assert!(h.news(3_000).is_none() && h.desk.borrow().bonds.is_empty());
+        h.line.0.borrow_mut().press_keys(0, &keys(shown));
+        assert!(matches!((h.next(), h.next()), (News::Code(None), News::Bonds)), "{worth}");
+        assert!(h.desk.borrow().bonds[0].proof == Proof::Keys);
+    }
+}
+
+#[test]
+fn one_that_wants_no_protection_is_asked_once_more() {
+    let (mut h, shown) = asks_for_keys(Quirk::WantsPlain);
+    assert_eq!([0x0405, 0x042B, 0x042C, 0x0406].map(|c| asked(&h, c)), [2, 2, 2, 1]);
+    h.line.0.borrow_mut().press_keys(0, &keys(shown));
+    assert!(matches!((h.next(), h.next()), (News::Code(None), News::Bonds)));
+    assert_eq!(opened(h.next()), (0x80, true, true));
+    assert!(h.desk.borrow().bonds[0].proof == Proof::Keys);
+    // Twice is enough, and somebody who has given up isn't kept.
+    let mut h = House::new(vec![], keyboard(Quirk::WantsNobody));
+    assert!(matches!(h.pair(), News::NotPaired(Error::Pairing("it says no"))));
+    assert_eq!([0x0405, 0x042C, 0x0406].map(|c| asked(&h, c)), [2, 2, 2]);
+    is_forgotten(&mut h);
 }
 
 #[test]

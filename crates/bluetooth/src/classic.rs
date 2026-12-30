@@ -4,7 +4,7 @@
 use crate::attributes::Input;
 use crate::channels::{CONTROL, Channels, INTERRUPT, SDP, SIGNALS};
 use crate::desk::News;
-use crate::link::{Link, Peer};
+use crate::link::{BY_US, DISCONNECT, Link, Peer};
 use crate::pairing::{Bond, Proof, WRONG_CODE};
 use crate::radio::{Error, Radio};
 use crate::sdp::{self, Answer};
@@ -36,9 +36,13 @@ const CONFIRM: (u8, u16, u16) = (0x33, 0x042C, 0x042D);
 const TYPE: (u8, u16, u16) = (0x34, 0x042E, 0x042F);
 const NEW_KEY: u8 = 0x18;
 const CODE: u8 = 0x3B;
-/// What the other side says that it has, for a code: 0 and 1 a screen, 2 keys, 3 nothing.
+/// What the other side says that it has, for a code: 0 a screen, 1 a screen and yes or no, 2 keys, 3 nothing.
 const SAYS: u8 = 0x32;
-const NOTHING: u8 = 3;
+/// With all but keys the chips have no code that could be typed there. Apple's keyboards say 1.
+const WITHOUT_KEYS: [u8; 3] = [0, 1, 3];
+/// Nobody in between, please; and the same without that.
+const PROTECTED: u8 = 5;
+const PLAIN: u8 = 4;
 
 /// 0.625 ms each: 5 s. A device that is still connected to us when we start anew comes back soon.
 const GONE: [u8; 2] = 8000u16.to_le_bytes();
@@ -78,10 +82,20 @@ pub struct Stranger {
     /// What it has, by its own word: the first one counts.
     says: Option<u8>,
     has_code: bool,
+    /// What we ask of the chips.
+    asks: u8,
+    /// We have agreed to a key without a code.
+    said_yes: bool,
     /// It wanted none, although it could have one.
     wants_none: bool,
     /// The key, and what it is worth.
     key: Option<([u8; 16], u8)>,
+}
+
+impl Stranger {
+    fn is_without_keys(&self) -> bool {
+        self.says.is_some_and(|s| WITHOUT_KEYS.contains(&s))
+    }
 }
 
 impl Radio {
@@ -110,10 +124,11 @@ impl Radio {
                         Some(pin)
                     }
                     // We have a screen, or nothing; no other way; keep the key, and a code is a must, or not.
-                    (0x31, Some(s)) => Some(Vec::from(if s.types { [0, 0, 5] } else { [3, 0, 4] })),
-                    // A keyboard without keys, to believe it: then our own digits have to be typed. One that can do better must.
+                    (0x31, Some(s)) => Some(Vec::from(if s.types { [0, 0, s.asks] } else { [3, 0, PLAIN] })),
+                    // A keyboard without keys, to believe it: then our own digits have to be typed. One that has keys must use them.
                     (0x33, Some(s)) => {
-                        s.wants_none = s.types && s.says != Some(NOTHING);
+                        s.wants_none = s.types && !s.is_without_keys();
+                        s.said_yes = !s.wants_none;
                         (!s.wants_none).then(Vec::new)
                     }
                     _ => None,
@@ -296,31 +311,57 @@ impl Radio {
     }
 
     /// Pairs a new one. The link stays, and its reports come.
-    pub async fn pair_classic(&mut self, peer: Peer, [repeats, clock @ ..]: Page, types: bool) -> Result<(u16, Bond), Error> {
-        self.stranger = Some(Stranger { address: peer.address, types, says: None, has_code: false, wants_none: false, key: None });
+    pub async fn pair_classic(&mut self, peer: Peer, page: Page, types: bool) -> Result<(u16, Bond), Error> {
+        let (result, refuses) = self.try_classic(peer, page, types, PROTECTED).await?;
+        if !refuses {
+            return result;
+        }
+        self.say(format_args!("it doesn't take our yes: once more, without asking for protection"));
+        match self.try_classic(peer, page, types, PLAIN).await?.0 {
+            // What went wrong before says more.
+            Err(Error::Pairing(ELSEWHERE)) => result,
+            other => other,
+        }
+    }
+
+    /// And whether it has refused a key that we had agreed to: it may not like what we ask for.
+    async fn try_classic(&mut self, peer: Peer, [repeats, clock @ ..]: Page, types: bool, asks: u8) -> Result<(Result<(u16, Bond), Error>, bool), Error> {
+        self.stranger = Some(Stranger { address: peer.address, types, says: None, asks, said_yes: false, has_code: false, wants_none: false, key: None });
         // All kinds of packets; it may become the one that sets the pace.
         self.command(CONNECT, &[&peer.address[..], &[0x18, 0xCC, repeats, 0, clock[0], clock[1] | 0x80, 1]].concat()).await?;
         let result = match self.connected(peer.address).await {
             Ok(handle) => match self.agree_classic(handle, peer, types).await {
                 Ok(bond) => Ok((handle, bond)),
                 Err(why) => {
-                    self.disconnect(handle).await?;
+                    self.hang_up(handle).await?;
                     Err(why)
                 }
             },
             Err(Error::Gone) => Err(Error::Pairing(ELSEWHERE)),
             Err(why) => Err(why),
         };
-        if self.stranger.take().is_some_and(|s| s.has_code) {
+        let stranger = self.stranger.take();
+        if stranger.as_ref().is_some_and(|s| s.has_code) {
             self.desk.borrow_mut().tell(News::Code(None));
         }
-        result
+        let is_given_up = self.desk.borrow().wish.is_some();
+        let refuses = result.is_err() && !is_given_up && stranger.is_some_and(|s| types && s.said_yes && s.key.is_none());
+        Ok((result, refuses))
+    }
+
+    /// Until the chip says that the link is gone: one that comes right behind may get the same number.
+    async fn hang_up(&mut self, handle: u16) -> Result<(), Error> {
+        let [a, b] = handle.to_le_bytes();
+        self.or_refused(DISCONNECT, &[a, b, BY_US]).await?;
+        self.attended(PATIENCE_US, Some(handle), &mut |_| None::<()>).await?;
+        self.links.retain(|l| l.handle != handle);
+        Ok(())
     }
 
     async fn agree_classic(&mut self, handle: u16, peer: Peer, types: bool) -> Result<Bond, Error> {
         let answer = self.authenticate(handle, TYPING_US).await?;
         let Some(stranger) = &self.stranger else { return Err(Error::Gone) };
-        let (has_code, says) = (stranger.has_code, stranger.says);
+        let (has_code, is_without_keys) = (stranger.has_code, stranger.is_without_keys());
         let why = match answer {
             Some(0) => None,
             Some(0xFF) => Some("given up"),
@@ -340,7 +381,8 @@ impl Radio {
         // By digits that both had: the old way, and two newer ones. 3 is one that everybody knows.
         let proof = match worth {
             0 | 5 | 8 if has_code => Proof::Code,
-            4 | 7 if types && !has_code && says == Some(NOTHING) => Proof::Keys,
+            // Whatever the chips think of it: nobody has compared anything.
+            4 | 5 | 7 | 8 if types && !has_code && is_without_keys => Proof::Keys,
             3 => return Err(Error::Pairing(NO_CODE)),
             _ if types => return Err(Error::Pairing(NO_CODE)),
             _ => Proof::None,

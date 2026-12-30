@@ -63,10 +63,10 @@ By Bluetooth: the Xbox controllers since 2021 with their current firmware (tried
 What was paired with something else in between has to be paired again. A keyboard that is still paired with a computer goes there first: switch Bluetooth off on the computer meanwhile.
 
 A keyboard is only paired with the digits typed on it, and keys only count on an encrypted connection with a full key. Whatever was paired without digits can play and point, but not type.
-With most keyboards the two radios make their key from the digits, or check it with them: then nobody can sit in between. Some say of themselves that they have no keys for that, Apple's Magic Keyboard seems to be one of them.
+With most keyboards the two radios make their key from the digits, or check it with them: then nobody can sit in between. Some say of themselves that they have no keys for that, among them Apple's Magic Keyboard.
 With those the connection is made first, and Beam then waits for the digits as ordinary keys; until they are right nothing else hears them, and after wrong ones or 40 seconds the keyboard is forgotten again.
 That shows that the keyboard in your hands is the one that is connected. It is weaker, though: somebody nearby with the right equipment who sits in between **while you pair** and passes everything on wouldn't be noticed, and could read what is typed from then on.
-Whoever comes later finds a connection that is encrypted already. A keyboard that says it can do better has to.
+Whoever comes later finds a connection that is encrypted already. A keyboard that says it has keys for a code has to use them.
 Beam can't be found by others, and only devices that are paired get an answer.
 
 ## Trying one

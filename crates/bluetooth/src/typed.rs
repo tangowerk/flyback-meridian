@@ -1,4 +1,4 @@
-//! Digits of our own, for a keyboard whose chip says that it has neither keys nor a screen: then the two chips agree on a key without asking anybody, and only what is typed
+//! Digits of our own, for a keyboard whose chip says that it has no keys, only a screen or nothing: then the two chips agree on a key without asking anybody, and only what is typed
 //! afterwards shows that this is the keyboard that the person has in hand. Somebody who sits in between just then and passes everything on isn't noticed.
 
 use alloc::vec::Vec;

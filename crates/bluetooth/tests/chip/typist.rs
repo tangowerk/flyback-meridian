@@ -28,8 +28,13 @@ pub enum Quirk {
     BeginsSimple,
     /// And doesn't do as it is told.
     StaysSimple,
-    /// Has a screen, by its own word, but shows nothing.
+    /// Has a screen, by its own word, or one with yes and no.
     HasScreen,
+    SaysYesOrNo,
+    /// The same, and wants nobody who asks for protection.
+    WantsPlain,
+    /// Nor anybody else.
+    WantsNobody,
     /// Has keys, by its own word, but the chips agree on nothing to type.
     HasKeys,
     /// Its encryption is a joke.
@@ -58,6 +63,9 @@ pub struct Typist {
     pub bonded: bool,
     /// What has to be typed on it now.
     pub code: Option<u32>,
+    /// What we asked for, and the kind of key that comes of it, if not the usual one.
+    pub asked: u8,
+    pub worth: Option<u8>,
     /// It asked to be let in itself.
     pub called: bool,
     /// Ours and its numbers of the channels: for questions, control, reports.
@@ -114,7 +122,8 @@ impl Typist {
 
     pub fn has(&self) -> u8 {
         match self.quirk {
-            Quirk::HasScreen => 1,
+            Quirk::HasScreen => 0,
+            Quirk::SaysYesOrNo | Quirk::WantsPlain | Quirk::WantsNobody => 1,
             Quirk::WantsNoCode | Quirk::BeginsSimple | Quirk::StaysSimple => 3,
             _ if self.class[0] & 0x40 != 0 => 2,
             _ => 3,

@@ -279,6 +279,7 @@ impl Chip {
                 let t = &self.typists[i];
                 let (address, has) = (t.address, t.has());
                 let has_keys = has == 2 && t.quirk != Quirk::HasKeys;
+                self.typists[i].asked = with[8];
                 self.say(&[&[4, 0x32, 9][..], &address, &[has, 0, 4]].concat());
                 if has_keys && with[6..] == [0, 0, 5] {
                     self.typists[i].code = Some(7_042);
@@ -290,8 +291,10 @@ impl Chip {
             }
             (0x042C | 0x042D, Some(i), _) => {
                 self.answer(command, 0, &with[..6]);
-                let worth = if self.typists[i].quirk == Quirk::PublicKey { 3 } else { 4 };
-                self.agreed(i, (command == 0x042C).then_some(worth));
+                let t = &self.typists[i];
+                let worth = if t.quirk == Quirk::PublicKey { 3 } else { t.worth.unwrap_or(4) };
+                let agrees = !(t.quirk == Quirk::WantsNobody || t.quirk == Quirk::WantsPlain && t.asked == 5);
+                self.agreed(i, (command == 0x042C && agrees).then_some(worth));
                 return true;
             }
             (0x0413, _, Some(i)) => {
