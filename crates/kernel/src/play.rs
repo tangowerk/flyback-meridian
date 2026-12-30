@@ -3109,7 +3109,9 @@ impl Play {
             println!("it has begun {} ms after its choice", (time::micros() - self.began) / 1000);
         }
         self.picture = Shot::Of { room: bench.room, side: bench.side, size: video.map_or((0, 0), |v| (v.width, v.height)) };
-        (self.fresh, self.frame) = (true, self.frame.wrapping_add(1));
+        // One that is followed by another for the same vsync isn't drawn.
+        self.fresh |= !self.pace.is_passed();
+        self.frame = self.frame.wrapping_add(1);
         #[cfg(feature = "test-keys")]
         self.lag.came();
         let (count, ran) = (core::mem::take(&mut bench.count), bench.ran.take());
