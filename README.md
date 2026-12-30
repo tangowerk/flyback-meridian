@@ -300,6 +300,9 @@ finds what is in these two and in `apps` from any folder, and Tab finishes the n
 An app that wants to use the network asks once at the TV set, and the answer is kept; *What apps may do* there or `allow` in the shell changes it.
 The app never gets a connection of its own: Beam makes it, only to addresses outside of the home network, and only while the app is the one that is on.
 
+Apps by others are single files, `NAME.app`, copied to `/apps`. Such an app sees the file that it was given and a folder of its own, `/home/apps/NAME`; before it gets any other file, or goes
+into the internet, Beam asks once. A new version asks again. [docs/apps.md](docs/apps.md) says how to write one.
+
 A game's picture is begun as late as possible: just early enough to be drawn before the TV set wants it, so what is pressed until then is already in it. How long pictures take is learned from the
 last few minutes; one that comes too late is seen one picture later, and the next ones begin early again for a while. [docs/lag.md](docs/lag.md) has the numbers, and how to measure them.
 

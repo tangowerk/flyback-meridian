@@ -291,7 +291,7 @@ impl Typing {
 
     /// `now`: microseconds of any clock that only goes on. Whoever leaves pictures out goes on with what is held then.
     pub fn follow(&mut self, held: &Keys, now: u64) -> Vec<Key> {
-        let before = core::mem::replace(&mut self.held, held.clone());
+        let before = core::mem::replace(&mut self.held, *held);
         let repeated = self.keyboard.time(now);
         let changed = |usage: &u8| held.has(*usage) != before.has(*usage);
         // Shift goes down before the letter that came in the same picture.
