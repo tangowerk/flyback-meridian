@@ -4,7 +4,9 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod adapter;
 mod measure;
+pub mod output;
 pub mod sound;
 
 use core::task::Poll;
