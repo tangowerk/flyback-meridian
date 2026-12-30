@@ -56,6 +56,8 @@ receive = []
 qemu-card = []
 # Sticks for tests in QEMU, whose images are in RAM: see usb_sim.rs.
 usb-sim = []
+# Measures the parts of a picture, with games of our own on a stick in RAM: scripts/bench.py.
+bench = ["test-keys", "usb-sim", "probe"]
 # A trial without a network fails after 3 s, not 60 s, to test the way back.
 short-trial = []
 

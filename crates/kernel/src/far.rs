@@ -147,7 +147,7 @@ impl Stage for Eye<'_> {
         let page = self.display.presented();
         // QEMU has everything in the page already, the sign that somebody controls, too: here it isn't there.
         if !self.display.has_hardware() {
-            return out.copy_from_slice(self.display.fb.line(page, y));
+            return out.copy_from_slice(self.display.fb.seen(page, y));
         }
         let over = self.display.overlay().filter(|_| self.menu);
         let hidden = over.and_then(|over| self.private[over].as_ref());
