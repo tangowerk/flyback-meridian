@@ -16,6 +16,7 @@ import os
 import pathlib
 import random
 import re
+import select
 import shutil
 import signal
 import socket
@@ -26,6 +27,7 @@ import tempfile
 import threading
 import time
 import traceback
+import tty
 import types
 import zipfile
 import zlib
@@ -359,8 +361,22 @@ def reload_after_fault():
     try:
         device = re.search(r"/dev/pts/\d+", qemu.stdout.readline())[0]
         time.sleep(1)
-        log = subprocess.run([ROOT / "scripts/load.py", "--device", device, "--seconds", "3", ROOT / "target/test-normal.img"],
-                             stdout=subprocess.PIPE, text=True, timeout=900).stdout
+        # One that breaks off: it is given up after a while.
+        with open(device, "r+b", buffering=0) as line:
+            tty.setraw(line)
+            line.write(b"LB-LOAD\n" + (1 << 20).to_bytes(4, "little") + bytes(100))
+            said, end = b"", time.monotonic() + 30
+            while b"LOAD FAILED" not in said:
+                assert time.monotonic() < end, f"a load that broke off doesn't end: {said!r}"
+                if select.select([line], [], [], 1)[0]:
+                    said += line.read(4096)
+        # And one whose sender has to wait for a processor in the middle.
+        sender = subprocess.Popen([ROOT / "scripts/load.py", "--device", device, "--seconds", "3", ROOT / "target/test-normal.img"], stdout=subprocess.PIPE, text=True)
+        time.sleep(3)
+        sender.send_signal(signal.SIGSTOP)
+        time.sleep(1.2)
+        sender.send_signal(signal.SIGCONT)
+        log = sender.communicate(timeout=900)[0]
     finally:
         qemu.kill()
         qemu.wait()
