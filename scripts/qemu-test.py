@@ -3233,9 +3233,9 @@ def zips(again, qmp_path, wait, port):
     starts = "read|/nes/memory|24576"
     if again:
         ask("last|", 'Ok("(\\"Strange\\", \\"/games/c64/Strange.zip/NES/Probe (Europe).nes\\")")')
-        ask("list|/nes/states", 'Ok("last, ')
-        # What it had with its battery came from the .zip.
         ask("start|/games/nes/Plain.nes", 'Ok("done")')
+        # Its state and what it had with its battery come from the same game in the .zip.
+        ask("list|/nes/states", 'Ok("last, ')
         until_said(starts, 'Ok("64 \\"\\\\u{2}')
         ask("last|", 'Ok("(\\"Plain\\", \\"/games/nes/Plain.nes\\")")')
         quiet(answered)
