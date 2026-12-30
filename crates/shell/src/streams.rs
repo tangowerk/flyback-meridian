@@ -808,6 +808,13 @@ pub async fn count(mut input: Input, only: &str) -> Res<Line> {
 /// Names in one list.
 const MOST_ITEMS: usize = 2000;
 
+fn show_names(ctx: &Ctx, entries: Vec<Found>) {
+    if !entries.is_empty() {
+        let (items, targets) = entries.into_iter().map(item).unzip();
+        ctx.out(Out::Items { items, targets });
+    }
+}
+
 /// The end of a pipe that is the screen.
 pub async fn show(ctx: &Ctx, input: Input, nothing: &str) -> Res<()> {
     let name = ctx.port.borrow().reads.last().cloned().unwrap_or_default();
@@ -838,6 +845,8 @@ pub async fn show(ctx: &Ctx, input: Input, nothing: &str) -> Res<()> {
             }
         }
         if !rows.is_empty() {
+            // Names that came before them stand before them.
+            show_names(ctx, core::mem::take(&mut entries));
             ctx.out(Out::Lines(rows));
         }
         if input.half {
@@ -850,10 +859,7 @@ pub async fn show(ctx: &Ctx, input: Input, nothing: &str) -> Res<()> {
     if !any && !nothing.is_empty() {
         ctx.out(Out::Lines(vec![text::line(Ink::Dim, nothing)]));
     }
-    if !entries.is_empty() {
-        let (items, targets) = entries.into_iter().map(item).unzip();
-        ctx.out(Out::Items { items, targets });
-    }
+    show_names(ctx, entries);
     if more > 0 {
         ctx.out(Out::Lines(vec![text::line(Ink::Dim, format!("and {more} more: | grep finds them"))]));
     }

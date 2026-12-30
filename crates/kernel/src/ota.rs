@@ -2,10 +2,11 @@
 //! card (scripts/ota.sh sends one).
 
 use crate::restart::{self, Origin, Start};
-use crate::{audio::Audio, card, heat::Heat, load, log, mailbox, println, sd, time};
-use core::fmt::Write;
+use crate::{audio::Audio, card::{self, Shelf, User, bring::Bring}, heat::Heat, load, log, mailbox, println, sd, time};
+use alloc::{format, string::String};
+use core::{fmt::Write, task::Poll};
 use luneo_beam_menu::Clock;
-use luneo_beam_update::{Action, HEADER, LOG_REQUEST, MAX_PACKAGE, Update, VerifyingKey, config};
+use luneo_beam_update::{APPS_REQUEST, Action, HEADER, LOG_REQUEST, MAX_PACKAGE, Update, VerifyingKey, config};
 use smoltcp::socket::tcp;
 
 /// For a card without a key of its own.
@@ -20,6 +21,10 @@ enum State {
     /// Collecting: the length first, then the package.
     Receiving { length: [u8; 4], got: usize },
     Answered,
+    /// Somebody asks which apps are on the card. With what is free there, once that is known.
+    Apps(Option<u64>),
+    /// An app on its way to the card, this many bytes in the staging memory.
+    Bringing { app: Bring, len: usize },
     /// The log, this many bytes in the staging memory, sent up to `at`.
     Sending { len: usize, at: usize },
     /// At this time: starts the kernel in the package, of this length, or without one restarts the device.
@@ -62,7 +67,7 @@ impl Ota {
 
     /// Makes a kernel on trial permanent once it is `reachable`: then the next update can replace it. Another clock has to run for a while
     /// instead. True if that has just become permanent.
-    pub fn trial(&mut self, mut reachable: bool, audio: &mut Audio) -> bool {
+    pub fn trial(&mut self, mut reachable: bool, audio: &mut Audio, shelf: &mut Shelf) -> bool {
         if !self.on_trial() {
             return false;
         }
@@ -81,6 +86,7 @@ impl Ota {
                 Ok(build) => {
                     println!("trial passed, build {build} is permanent");
                     self.confirmed = true;
+                    shelf.apps.stays = true;
                     return clock.is_some_and(|c| core::mem::take(&mut c.trial));
                 }
                 Err(e) => println!("trial: {e:?}"),
@@ -94,9 +100,9 @@ impl Ota {
     }
 
     /// `port`: where to listen. `leave`: ends what runs here, true when that is done; it is told whether the power of the USB sockets goes, too.
-    pub fn poll(&mut self, socket: &mut tcp::Socket, port: u16, audio: &mut Audio, mut leave: impl FnMut(bool) -> bool) {
+    pub fn poll(&mut self, socket: &mut tcp::Socket, port: u16, audio: &mut Audio, shelf: &mut Shelf, mut leave: impl FnMut(&mut Shelf, bool) -> bool) {
         if let State::Starting { kernel, at } = self.state {
-            if time::micros() > at && leave(kernel.is_none()) {
+            if time::micros() > at && leave(shelf, kernel.is_none()) {
                 println!("starting the update");
                 match kernel {
                     Some(len) => load::start(load::STAGING + HEADER, len, self.boot.tree),
@@ -115,6 +121,9 @@ impl Ota {
         }
         if !socket.is_active() {
             self.heard = time::micros();
+            return;
+        }
+        if self.goes_on(socket, shelf) {
             return;
         }
         if time::micros() - self.heard > SILENCE_US {
@@ -160,6 +169,10 @@ impl Ota {
             self.state = State::Sending { len: log::read(load::staging(log::MAX_TEXT)), at: 0 };
             return;
         }
+        if *got == 4 && u32::from_le_bytes(*length) == APPS_REQUEST {
+            self.state = State::Apps(None);
+            return;
+        }
         let len = u32::from_le_bytes(*length) as usize;
         if *got < 4 || (len <= MAX_PACKAGE && *got < 4 + len) {
             if !socket.may_recv() && socket.state() != tcp::State::SynReceived {
@@ -186,20 +199,42 @@ impl Ota {
         }
         // Writing the card takes seconds.
         audio.silence();
-        let answer = if len > MAX_PACKAGE { Err("too large") } else { self.check(len) };
-        let _ = match answer {
-            Ok(text) => socket.send_slice(text.as_bytes()),
-            Err(text) => {
-                println!("update refused: {text}");
-                let _ = socket.send_slice(b"ERROR ");
-                socket.send_slice(text.as_bytes())
-            }
-        };
-        let _ = socket.send_slice(b"\n");
-        socket.close();
+        let answer = if len > MAX_PACKAGE { Err("too large".into()) } else { self.check(len) };
+        // An app has only just begun.
+        if !matches!(self.state, State::Bringing { .. }) {
+            say(socket, answer);
+        }
     }
 
-    fn check(&mut self, len: usize) -> Result<&'static str, &'static str> {
+    /// What takes many turns, while the sender waits. False: there is nothing.
+    fn goes_on(&mut self, socket: &mut tcp::Socket, shelf: &mut Shelf) -> bool {
+        let answer = match &mut self.state {
+            State::Apps(free @ None) => match shelf.free(User::Update) {
+                Poll::Pending => return true,
+                Poll::Ready(Ok(room)) => {
+                    *free = Some(room.free);
+                    return true;
+                }
+                Poll::Ready(Err(why)) => Err(format!("{why}")),
+            },
+            State::Apps(Some(free)) => match shelf.card_apps() {
+                Poll::Pending => return true,
+                Poll::Ready(Ok(apps)) => Ok(apps.into_iter().filter(|a| luneo_beam_update::is_app(a.as_bytes())).fold(format!("OK apps free {free}"), |all, a| all + " " + &a)),
+                Poll::Ready(Err(why)) => Err(format!("{why}")),
+            },
+            State::Bringing { app, len } => match app.poll(shelf, &load::staging(HEADER + *len)[HEADER..]) {
+                Poll::Pending => return true,
+                Poll::Ready(done) => done.map(|text| format!("OK {text}")),
+            },
+            _ => return false,
+        };
+        self.heard = time::micros();
+        self.state = State::Answered;
+        say(socket, answer);
+        true
+    }
+
+    fn check(&mut self, len: usize) -> Result<String, String> {
         let key = card::update_key().map_err(|()| "update.pub on the card is no key, or can't be read")?;
         // Then an update that is signed for the card's key is refused, and people have to know why.
         let is_blind = key.is_none() && sd::is_missing();
@@ -215,16 +250,22 @@ impl Ota {
         println!("update: build {}, {} bytes, {:?}", update.build, update.kernel.len(), update.action);
         // It would run without its card, and take no update from anybody.
         if luneo_beam_update::is_for_qemu(update.kernel) && !cfg!(feature = "qemu-card") && self.boot.bootloader.is_some() {
-            return Err("this kernel is built for QEMU: on a Pi it finds no card");
+            return Err("this kernel is built for QEMU: on a Pi it finds no card".into());
         }
         match update.action {
             Action::Run => {
                 self.state = State::Starting { kernel: Some(update.kernel.len()), at: time::micros() + GOODBYE_US };
-                Ok("OK starting")
+                Ok("OK starting".into())
             }
-            Action::Install if self.on_trial() => Err("still on trial"),
+            Action::Install | Action::App if self.on_trial() => Err("still on trial".into()),
+            Action::App => {
+                // Checked by `open`: small letters and digits.
+                let name = core::str::from_utf8(update.config).map_err(|_| "no name")?;
+                self.state = State::Bringing { app: Bring::new(name, update.build, update.kernel)?, len: update.kernel.len() };
+                Ok(String::new())
+            }
             Action::Install if self.boot.no_trials() => {
-                Err("the bootloader in the EEPROM is too old for safe installs, it needs one from 2020-12 or later")
+                Err("the bootloader in the EEPROM is too old for safe installs, it needs one from 2020-12 or later".into())
             }
             Action::Install => {
                 let start = time::micros();
@@ -235,10 +276,21 @@ impl Ota {
                 println!("written to the card in {} ms", (time::micros() - start) / 1000);
                 restart::request_trial().map_err(|_| "written, but the firmware can't start it on trial")?;
                 self.state = State::Starting { kernel: None, at: time::micros() + GOODBYE_US };
-                Ok("OK installed, starting it on trial")
+                Ok("OK installed, starting it on trial".into())
             }
         }
     }
+}
+
+/// The answer, and that was all.
+fn say(socket: &mut tcp::Socket, answer: Result<String, String>) {
+    let text = answer.unwrap_or_else(|why| {
+        println!("update refused: {why}");
+        format!("ERROR {why}")
+    });
+    let _ = socket.send_slice(text.as_bytes());
+    let _ = socket.send_slice(b"\n");
+    socket.close();
 }
 
 struct Text {
