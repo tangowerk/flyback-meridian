@@ -3114,26 +3114,34 @@ def pull(qmp_path, wait, port):
     move(240, 1)
     press("~0,0", "@0.3")
     seen(lambda now, _: len(now) == 1 and now[0] > 200, "the shell isn't pulled")
-    stills = lambda: wait.log().count("pull: Program(1) is behind")
 
     def change(*names):
-        ends, before = wait.log().count(f"\nmode {names[-1]} after"), stills()
+        ends = wait.log().count(f"\nmode {names[-1]} after")
         for name in names:
             ask(f"mode|{name}", 'Ok("asked")')
         assert wait(f"\nmode {names[-1]} after", ends + 1), f"no {names[-1]}"
-        return before
 
     for names in (("288p50",), ("576i50",), ("240p60",), ("576i50", "288p50", "240p60", "576i50", "480i60")):
-        before = change(*names)
+        change(*names)
         # By the height of each: half of it, as before.
         seen(lambda now, height: len(now) == 1 and 0.4 < now[0] / height < 0.7, f"{names}: it isn't where it was")
-        assert stills() > before, f"{names}: the old still"
-    # While it is dragged: the mouse lets go of it.
+        # Drawn after the last change, in many turns.
+        end = time.monotonic() + 15
+        while "pull: Program(1) is behind" not in wait.log().rsplit(f"\nmode {names[-1]} after", 1)[1]:
+            assert time.monotonic() < end, f"{names}: the old still"
+            time.sleep(0.1)
+    # While it is dragged: the mouse lets go of it. The button is still down then, and that is no click on what is behind, nor does it pull any more.
+    whole = seen(lambda now, _: len(now) == 1, "no bar")
     corner()
-    move(240, 0)
+    move(whole[0] - 12, 0)
+    press("~0,0,1", "@0.1")
+    move(-40, 1)
+    held = seen(lambda now, _: len(now) == 1 and 30 <= whole[0] - now[0] <= 50, "it isn't dragged")
     change("576i50", "480i60")
-    press("~0,-40,1", "~0,0", "@0.3")
-    seen(lambda now, height: len(now) == 1 and now[0] / height > 0.3, "it is gone")
+    seen(lambda now, height: len(now) == 1 and height == 480 and abs(now[0] - held[0]) < 8, "it isn't where it was")
+    move(-80, 1)
+    press("~0,0", "@0.5")
+    seen(lambda now, height: len(now) == 1 and height == 480 and abs(now[0] - held[0]) < 8, "the button that was held did something")
     # Over HDMI there is nothing to be pulled, and nothing of it is left afterwards.
     change("480p60")
     seen(lambda now, height: len(now) == 1 and now[0] < 60 and height == 480, "pulled over HDMI")
@@ -3840,7 +3848,7 @@ def crashes(qmp_path, wait, port):
 
 
 # Far too much sound, and a wrong byte in every answer: nobody can say what comes of that, but the kernel goes on.
-ODD = (28, 29)
+ODD = (28, 29, 53)
 
 
 def odd(_, wait, port):
@@ -3850,6 +3858,11 @@ def odd(_, wait, port):
     ask("start|/crash28.prb", 'Ok("done")')
     press("=40", "@0.5", "=40")
     # Only left out: the game goes on.
+    ask("read|/probe/video/red", 'Ok("2 \\"64')
+    ask("end|", 'Ok("done")')
+    # It runs what it has written into its memory for code, and goes on.
+    ask("start|/crash53.prb", 'Ok("done")')
+    press("=40", "@0.5", "=40")
     ask("read|/probe/video/red", 'Ok("2 \\"64')
     ask("end|", 'Ok("done")')
     for _ in range(12):
@@ -3897,7 +3910,7 @@ def test_crashes():
     assert kept[-1] - kept[0] < 100, f"the kernel's memory grows with every crash: {kept} KB"
     check_card(CRASH_CARD)
     log = run("odd", "systems", "ready", odd, ("-drive", f"if=sd,format=raw,file={CRASH_CARD}"))
-    assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1 and "crash28 crashed" not in log, "not only the game"
+    assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1 and "crash28 crashed" not in log and "crash53 crashed" not in log, "not only the game"
     kept = [int(k) for k in re.findall(r"crash29 crashed.* wiped, (\d+) KB are the kernel's", log)][1:]
     assert len(kept) > 2, "nothing was damaged"
     # What was fetched before the damage was found is given back.
@@ -3915,6 +3928,8 @@ FILES_CARD = ROOT / "target/test-app-files-card.img"
 APP_CRASHES = {kind: CRASHES[kind] for kind in (1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 16, 17, 19, 20, 21, 22, 24, 25, 26, 27, 30)} | {
     13: "wrote to 0x208002000 (nowhere), which isn't its own", 14: "read from 0x208002000 (nowhere), which isn't its own", 15: "jumped to 0x2004", 18: "wrote to 0x2000", 23: "",
     49: "wrote to 0x2002", 50: "jumped to 0x2002", 51: "read from 0x80000 (the program), which isn't its own", 52: "read from 0x60000000 (the kernel's), which isn't its own",
+    # It has no memory for code.
+    53: "jumped to 0x207ffffc0 (its data), which isn't code",
 }
 
 
@@ -4080,7 +4095,7 @@ def test_app_files():
     log = run("app files", "systems", "ready", app_files, extra)
     assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1 and "never came back" not in log, "not only the app"
     assert log.count(" of memory wiped") == len(APP_CRASHES) + 1, log.count(" of memory wiped")
-    assert log.count("(its program or constants)") == 2 and log.count("(its data), which isn't code") == 2, "not for the right reason"
+    assert log.count("(its program or constants)") == 2 and log.count("(its data), which isn't code") == 3, "not for the right reason"
     check_card(FILES_CARD)
     log = run("app files with 1 GB", "systems", "ready", one_gigabyte, extra)
     assert "too little memory for apps from files" in log and "comes from a file" not in log and "PANIC" not in log and "EXCEPTION" not in log
@@ -4108,6 +4123,7 @@ HOSTILE = {
     31: "a second for every answer", 32: "writes on all cores", 33: "reads on all cores", 34: "zeroes on all cores", 35: "locks on all cores", 36: "barriers on all cores",
     37: "the largest answers", 38: "asks for names", 39: "asks for files", 40: "50 ms a picture", 41: "4.6 s a picture", 42: "other modes", 43: "other sizes", 44: "takes its whole room",
     45: "hangs while it is saved", 46: "hangs when somebody looks", 47: "a long folder", 48: "options that change",
+    55: "empties the caches on all cores",
 }
 # Longest turn of the main loop, in ms. On a Pi it is a few; here a processor may be away for a while. What waits for a guest takes 1000.
 MOST_TURN = 300
@@ -5052,7 +5068,9 @@ def attempt(test):
 
 # QEMU's timing suffers when more of them run than there are processors, so other checkouts wait for their turn.
 # Not in TMPDIR, which may be another one for each of them.
-turn = open(pathlib.Path("/tmp") / f"luneo-beam-qemu-{os.getuid()}.lock", "w")
+# One that runs everything and one with a few tests get on beside each other.
+few = 0 < len(sys.argv[1:]) <= 4
+turn = open(pathlib.Path("/tmp") / f"luneo-beam-qemu-{os.getuid()}{'-few' if few else ''}.lock", "w")
 try:
     fcntl.flock(turn, fcntl.LOCK_EX | fcntl.LOCK_NB)
 except BlockingIOError:
