@@ -53,6 +53,8 @@ const PIECE_US: u64 = 20_000;
 /// Of a code: 20 bits.
 const DIGITS: u32 = 1_000_000;
 
+/// It takes the link, but says nothing to our first message. An Xbox controller did that until it was without power for a while.
+const NO_ANSWER: &str = "it doesn't answer. Take the power from it for 10 seconds (battery out, cable off), hold its pairing button until the light blinks fast, and try again";
 pub(crate) const WRONG_CODE: &str = "the code wasn't the right one";
 
 /// How a device has shown that it is the one that the person has in hand.
@@ -255,7 +257,11 @@ impl Radio {
                     self.attend().await?;
                     continue;
                 }
-                return Err(Error::Pairing(if types && self.is_linked(m.handle) { "nobody typed the code" } else { "it doesn't go on" }));
+                return Err(Error::Pairing(match kind {
+                    RESPONSE => NO_ANSWER,
+                    _ if types && self.is_linked(m.handle) => "nobody typed the code",
+                    _ => "it doesn't go on",
+                }));
             };
             match message[..] {
                 // Whoever types something wrong hears of it here.

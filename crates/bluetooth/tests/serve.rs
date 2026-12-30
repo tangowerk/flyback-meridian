@@ -102,6 +102,7 @@ fn what_goes_wrong_is_said_and_nothing_stays() {
         (Trick::Lies, "it broke its promise"),
         (Trick::Refuses, "it says no"),
         (Trick::Stops, "it doesn't go on"),
+        (Trick::Sulks, "it doesn't answer. Take the power from it for 10 seconds (battery out, cable off), hold its pairing button until the light blinks fast, and try again"),
     ] {
         let mut h = House::with_pads(one(trick));
         assert!(matches!(h.pair(), News::NotPaired(Error::Pairing(w)) if w == why), "{trick:?}");

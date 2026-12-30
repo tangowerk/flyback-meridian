@@ -5,7 +5,7 @@ mod pack;
 
 use common::{Desk, Fake, flat};
 use pack::zip;
-use luneo_beam_home::{Format, Choice, Disks, Growth, Kind, Divide, Part, Setting, Stands, Where, World, places};
+use luneo_beam_home::{Format, Choice, Disks, Growth, Kind, Divide, Part, Paired, Setting, Stands, Where, World, places};
 use luneo_beam_shell::Button;
 
 fn desk() -> Desk {
@@ -1155,6 +1155,45 @@ fn a_disk_to_start_from() {
         assert_eq!(d.run("bootdisk SYS").contains("doesn't start from USB"), never, "{order:x?}");
         d.push(Button::Ok);
     }
+    // Pairings are keys: they only come along if somebody says so.
+    d.world.order = Some(0xf41);
+    let has = "/usb/SYS/system/bluetooth";
+    let paired = |line: &str| Paired::read(line).unwrap();
+    d.world.door.air.paired = vec![paired("p01 02 03 04 Kim's Keyboard")];
+    let asks = d.run("bootdisk SYS");
+    assert!(asks.contains("Copy the system") && !asks.contains("Bluetooth"), "{asks}");
+    let asks = yes(&mut d);
+    assert!(asks.contains("By Bluetooth 1 device is paired here. Do the pairings come along? They are keys") && !asks.contains("Kim"), "{asks}");
+    d.push(Button::Ok);
+    assert!(d.last().contains("SSH and Bluetooth have to be paired anew there.") && !d.world.has(has), "{}", d.last());
+    d.world.door.air.paired.push(paired("r05 06 07 08 A Pad"));
+    d.run("bootdisk SYS");
+    assert!(yes(&mut d).contains("By Bluetooth 2 devices are paired here."));
+    d.push(Button::Ok);
+    // Nothing else is written then.
+    let home = core::mem::replace(&mut d.world.home, Where::Card);
+    d.run("bootdisk SYS");
+    yes(&mut d);
+    d.world.garbles = true;
+    let said = yes(&mut d);
+    assert!(said.contains("system/bluetooth: the copy isn't the same") && !d.world.has(has), "{said}");
+    (d.world.garbles, d.world.home) = (false, home);
+    d.run("bootdisk SYS");
+    yes(&mut d);
+    let said = yes(&mut d);
+    assert!(said.contains("SSH has to be paired anew there."), "{said}");
+    assert_eq!(d.world.data(has), "p01 02 03 04 Kim's Keyboard\nr05 06 07 08 A Pad\n");
+    // Others in place of those, or not.
+    d.world.door.air.paired.pop();
+    for (takes, lines) in [(false, 2), (true, 1)] {
+        d.run("bootdisk SYS");
+        assert!(yes(&mut d).contains("come along, in place of those on the disk?"));
+        if takes { drop(yes(&mut d)) } else { d.push(Button::Ok) }
+        assert!(d.last().contains("SSH has to be paired anew there."), "{}", d.last());
+        assert_eq!(d.world.data(has).lines().count(), lines);
+    }
+    assert!(d.world.nodes.keys().all(|k| !k.contains(".new")));
+    d.world.door.air.paired.clear();
     // Once more: all is there. And one with another system isn't overwritten.
     d.world.fitted.clear();
     d.run("bootdisk SYS");

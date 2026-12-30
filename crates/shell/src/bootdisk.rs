@@ -138,6 +138,8 @@ pub async fn bootdisk(ctx: &Ctx, word: Option<String>) -> Res<Input> {
         return Ok(none());
     }
 
+    let bluetooth = pairings(ctx, &root).await?;
+
     home::carry(ctx, "bootdisk", &apps).await?;
     let mut done = Done { check: true, ..Done::default() };
     for (f, _) in &files {
@@ -154,6 +156,9 @@ pub async fn bootdisk(ctx: &Ctx, word: Option<String>) -> Res<Input> {
         _ if ctx.look(&note).await?.is_some() => ctx.remove(&note).await?,
         _ => {}
     }
+    if let Bluetooth::Comes(text) = &bluetooth {
+        take_along(ctx, &root, text).await?;
+    }
     for (_, e) in files.iter().filter(|(f, _)| !f.there) {
         ctx.settle(&root).await?;
         let (disk, name) = (name.clone(), e.name.clone());
@@ -165,7 +170,62 @@ pub async fn bootdisk(ctx: &Ctx, word: Option<String>) -> Res<Input> {
         First::Card => "To start from it: switch off, take the card out, switch on. With the card in it is the card again.",
         _ => "To start from it: switch off, take the card out, switch on. To start from the card again put it in and pull the disk out.",
     };
-    Ok(say(format!("The system is on {}. {how} SSH has to be paired anew there.", path::shown(&root))))
+    let anew = if matches!(bluetooth, Bluetooth::Stays) { "SSH and Bluetooth have" } else { "SSH has" };
+    Ok(say(format!("The system is on {}. {how} {anew} to be paired anew there.", path::shown(&root))))
+}
+
+/// What is paired by radio.
+enum Bluetooth {
+    /// Nothing, or the disk keeps what it has itself.
+    None,
+    Stays,
+    /// The file for the disk. It has keys in it: nobody gets to see it.
+    Comes(String),
+}
+
+/// Whether the pairings come along: asked only if there are any.
+async fn pairings(ctx: &Ctx, root: &str) -> Res<Bluetooth> {
+    let lines = ctx.now(|w| w.door().air.paired.iter().map(|p| format!("{}\n", p.line)).collect::<Vec<_>>()).await;
+    if lines.is_empty() {
+        return Ok(Bluetooth::None);
+    }
+    let has_some = ctx.look(&format!("{root}{}", places::PAIRED)).await?.is_some();
+    // How many, and not which: many a keyboard has the name of its owner.
+    let question = format!(
+        "By Bluetooth {} paired here. Do the pairings come along{}? They are keys: whoever gets the disk could read what a paired keyboard types.",
+        if lines.len() == 1 { "1 device is".into() } else { format!("{} devices are", lines.len()) },
+        if has_some { ", in place of those on the disk" } else { "" },
+    );
+    Ok(match ctx.ask(question, &["Leave them here", "Take them along"]).await {
+        1 => Bluetooth::Comes(lines.concat()),
+        _ if has_some => Bluetooth::None,
+        _ => Bluetooth::Stays,
+    })
+}
+
+async fn take_along(ctx: &Ctx, root: &str, text: &str) -> Res<()> {
+    let to = format!("{root}{}", places::PAIRED);
+    let new = format!("{to}.new");
+    if ctx.look(&new).await?.is_some() {
+        ctx.remove(&new).await?;
+    }
+    ctx.write(&new, 0, text.into()).await?;
+    ctx.settle(root).await?;
+    let mut there = Vec::new();
+    loop {
+        let more = ctx.read(&new, there.len() as u64, MOST_CONFIG).await?;
+        if more.is_empty() {
+            break;
+        }
+        there.extend(more);
+        if there.len() > text.len() {
+            break;
+        }
+    }
+    if there != text.as_bytes() {
+        return Err(format!("bootdisk: {}: the copy isn't the same", path::shown(&to)));
+    }
+    ctx.replace(&new, &to).await
 }
 
 fn differ(to: &str) -> String {
