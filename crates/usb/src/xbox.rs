@@ -11,7 +11,7 @@ pub struct Message {
 }
 
 impl Message {
-    fn new(bytes: &[u8]) -> Self {
+    pub(crate) fn new(bytes: &[u8]) -> Self {
         let mut data = [0; 16];
         data[..bytes.len()].copy_from_slice(bytes);
         Self { data, len: bytes.len() }
