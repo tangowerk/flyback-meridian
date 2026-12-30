@@ -25,7 +25,7 @@ use crate::hard;
 use crate::input::Keys;
 use crate::drives::{Doings, kinds};
 use crate::state::{self, Reader};
-use crate::{Alone, Crew, Error, Game, Input, Inside, Job, Machine, Pad, Progress, Roms, System, Told, Video, Wish, has_ending, sum};
+use crate::{Crew, Error, Game, Input, Inside, Job, Machine, Pad, Progress, Roms, System, Told, Video, Wish, has_ending, sum};
 
 const STATE: &[u8; 4] = b"LBA4";
 /// Those before it that are still taken: without anything about written disks, then without settings and a second drive, then with tracks that
@@ -105,7 +105,6 @@ pub struct Amiga {
     /// The way of the mouse that isn't told yet, and its counters.
     way: [i32; 2],
     counters: [u8; 2],
-    pixels: Arc<Vec<u32>>,
     hard: Option<Box<hard::Image>>,
     /// Just switched on, without its hard disk: for one that can't go on with a state.
     fresh: Option<Arc<Amiga>>,
@@ -164,7 +163,6 @@ impl Amiga {
             second: false,
             way: [0; 2],
             counters: [0; 2],
-            pixels: Arc::new(vec![0; WIDTH * HEIGHT]),
             hard: None,
             fresh: None,
             anew: None,
@@ -348,10 +346,6 @@ impl Machine for Amiga {
     }
 
     fn run_frame(&mut self, input: &Input, sound: &mut Vec<[i16; 2]>) {
-        self.run_frame_with(input, sound, &Alone);
-    }
-
-    fn run_frame_with(&mut self, input: &Input, sound: &mut Vec<[i16; 2]>, crew: &dyn Crew) {
         if !self.run(input) {
             // The way of the mouse isn't lost.
             self.way[0] = (self.way[0] + input.mouse.x as i32).clamp(-5 * FAR, 5 * FAR);
@@ -364,19 +358,20 @@ impl Machine for Amiga {
             self.started = if self.core.board.used_disk() { START } else { self.started + 1 };
         }
         sound.append(&mut self.core.board.mixer.out);
-        // A copy of the machine may still show the picture before.
-        if Arc::get_mut(&mut self.pixels).is_none() {
-            self.pixels = Arc::new(vec![0; WIDTH * HEIGHT]);
-        }
-        if let Some(pixels) = Arc::get_mut(&mut self.pixels) {
-            let shown = &self.core.board.shown;
-            let mut parts: Vec<_> = pixels.chunks_mut(WIDTH * HEIGHT / PARTS).enumerate().map(|(i, part)| move || shown.draw(i, part)).collect();
-            crew.work(&mut parts.iter_mut().map(|p| p as Job).collect::<Vec<_>>());
-        }
     }
 
+    /// As much work as a third of the picture: whoever wants all of it takes `whole`.
     fn line(&self, y: usize, out: &mut [u32]) {
-        out[..WIDTH].copy_from_slice(&self.pixels[y * WIDTH..][..WIDTH]);
+        const PART: usize = HEIGHT / PARTS;
+        let mut part = vec![0; WIDTH * PART];
+        self.core.board.shown.draw(y / PART, &mut part);
+        out[..WIDTH].copy_from_slice(&part[y % PART * WIDTH..][..WIDTH]);
+    }
+
+    fn whole(&self, out: &mut [u32], crew: &dyn Crew) {
+        let shown = &self.core.board.shown;
+        let mut parts: Vec<_> = out.chunks_mut(WIDTH * HEIGHT / PARTS).take(PARTS).enumerate().map(|(i, part)| move || shown.draw(i, part)).collect();
+        crew.work(&mut parts.iter_mut().map(|p| p as Job).collect::<Vec<_>>());
     }
 
     fn set_sound_rate(&mut self, rate: u32) {

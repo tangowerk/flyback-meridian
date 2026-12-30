@@ -50,7 +50,7 @@ fn held(i: u32) -> Input {
 fn picture(e: &Emulator) -> Vec<u32> {
     let video = e.video();
     let mut all = vec![0xFFFF_FFFF; video.width * video.height];
-    all.chunks_exact_mut(video.width).enumerate().for_each(|(y, line)| e.line(y, line));
+    e.whole(&mut all, &luneo_beam_emu::Alone);
     all
 }
 

@@ -154,6 +154,14 @@ pub trait Machine: Send {
     /// Writes line `y` of the last picture as 0x00RRGGBB to the start of `out`.
     fn line(&self, y: usize, out: &mut [u32]);
 
+    /// The whole of it, line by line, `video`'s width times its height. For machines whose picture is work of its own: it is only done when somebody
+    /// wants to see it, at its place at once, and others help.
+    fn whole(&self, out: &mut [u32], crew: &dyn Crew) {
+        let _ = crew;
+        let width = self.video().width;
+        out.chunks_exact_mut(width).enumerate().for_each(|(y, line)| self.line(y, line));
+    }
+
     /// Samples per second; 0: none, which is faster. A change clicks.
     fn set_sound_rate(&mut self, rate: u32);
 
