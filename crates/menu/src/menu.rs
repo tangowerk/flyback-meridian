@@ -7,7 +7,7 @@ use crate::view::{ACCENT, DIM, HOVER, LETTER, LIGHT, LINE, MARKED, PANEL, Spot, 
 use crate::{Button, Image, Pace, Settings, States, Tone, laced, states};
 use alloc::{string::String, vec::Vec};
 use luneo_beam_games::buttons::{BUTTONS, Bind, Does, Layout};
-use luneo_beam_games::{Choice, DRIVE_SOUND, DRIVE_SOUNDS, Drives, GameId, Library, RUN_AHEAD, RUN_AHEADS, State, System};
+use luneo_beam_games::{Choice, DRIVE_SOUND, DRIVE_SOUNDS, Drives, FOR_ALL, GameId, Library, State, System};
 use luneo_beam_gpu::{Control, Effect};
 use luneo_beam_home::{Pass, Sheet};
 use luneo_beam_proto::{Mode, Place, Remote, SceneNames, Shape};
@@ -85,8 +85,8 @@ pub enum Action {
     InsertDisk { drive: u8, disk: Option<u8> },
     /// One of the settings of the running game, for its next start.
     SetOption { option: u8, value: u8 },
-    /// So many pictures ahead is one shown in all games of the running one's system, unless a game says something else.
-    RunAhead(u8),
+    /// This one of `FOR_ALL` in all games of the running one's system, unless a game says something else.
+    SetForAll { which: u8, value: u8 },
     /// What this button of the controllers does from now on, in the running game or in all of its system.
     Bind { all: bool, button: usize, bind: Bind },
     /// All of them as if nobody had said anything there.
@@ -105,8 +105,8 @@ pub struct Running<'a> {
     pub drives: Option<Drives>,
     /// What can be set for this game, and which value holds.
     pub options: &'a [(&'static Choice, usize)],
-    /// Which of `RUN_AHEADS` holds in all games of its system, if it can do that.
-    pub ahead: Option<usize>,
+    /// What holds of each of `FOR_ALL` in all games of its system, if it can do that.
+    pub for_all: [Option<usize>; FOR_ALL.len()],
     /// What the buttons of the controllers do, if that can be changed.
     pub layout: Option<Layout>,
     pub states: &'a States,
@@ -794,17 +794,19 @@ impl Menu {
                 }
             }
             Page::Options => {
-                let (options, ahead) = (facts.game?.options, facts.game?.ahead);
-                let last = options.len() + ahead.is_some() as usize;
+                let (options, for_all) = (facts.game?.options, facts.game?.for_all);
+                let last = options.len() + for_all.iter().flatten().count();
                 match self.choose(button, last + 1)? {
                     // The last row makes them count.
                     Pick::Row(row) if row == last => {
                         self.open(Page::Reset, 0);
                         None
                     }
-                    Pick::Row(_) | Pick::Side(_) if self.row == options.len() && self.row < last => {
-                        let step = if button == Button::Left { RUN_AHEADS.len() - 1 } else { 1 };
-                        Some(Action::RunAhead(((ahead? + step) % RUN_AHEADS.len()) as u8))
+                    Pick::Row(_) | Pick::Side(_) if self.row >= options.len() && self.row < last => {
+                        let (which, now) = (0..).zip(for_all).filter_map(|(i, now)| Some((i, now?))).nth(self.row - options.len())?;
+                        let count = FOR_ALL[which].values.len() - 1;
+                        let step = if button == Button::Left { count - 1 } else { 1 };
+                        Some(Action::SetForAll { which: which as u8, value: ((now + step) % count) as u8 })
                     }
                     Pick::Row(_) | Pick::Side(_) if self.row < options.len() => {
                         let (choice, now) = options[self.row];
@@ -1303,13 +1305,13 @@ impl Menu {
             Page::Options => {
                 let options = facts.game.map_or(&[][..], |g| g.options);
                 // Room for `as set (normal)`.
-                let ahead = facts.game.and_then(|g| Some((g.system, g.ahead?)));
-                let as_set = |(choice, now): &(&Choice, usize)| match ahead {
+                let for_all = facts.game.map_or([None; FOR_ALL.len()], |g| g.for_all);
+                let as_set = |(choice, now): &(&Choice, usize)| match FOR_ALL.iter().position(|c| c.name == choice.name) {
                     _ if *now != 0 => None,
-                    Some((_, ahead)) if choice.name == RUN_AHEAD.name => Some(RUN_AHEADS[ahead]),
-                    _ => (choice.name == DRIVE_SOUND.name).then(|| DRIVE_SOUNDS[self.settings.drive_sound]),
+                    Some(which) => for_all[which].map(|all| choice.values[1 + all]),
+                    None => (choice.name == DRIVE_SOUND.name).then(|| DRIVE_SOUNDS[self.settings.drive_sound]),
                 };
-                let last = options.len() + ahead.is_some() as usize;
+                let last = options.len() + for_all.iter().flatten().count();
                 let mut p = Panel::wide(&mut v, "SETTINGS", last + 1, "OK change    Back", if options.iter().any(|o| as_set(o).is_some()) { 27 } else { 0 });
                 for (i, option @ (choice, now)) in options.iter().enumerate() {
                     let y = p.row(i, i == self.row, choice.name);
@@ -1318,9 +1320,11 @@ impl Menu {
                         None => p.choice(i, y, format_args!("{}", choice.values[*now])),
                     }
                 }
-                if let Some((system, ahead)) = ahead {
-                    let y = p.row(options.len(), self.row == options.len(), &alloc::format!("in all {} games", system.name()));
-                    p.choice(options.len(), y, format_args!("{}", RUN_AHEADS[ahead]));
+                let system = facts.game.map_or("", |g| g.system.name());
+                let set = FOR_ALL.iter().zip(for_all).filter_map(|(choice, all)| Some((choice, all?)));
+                for (i, (choice, all)) in (options.len()..).zip(set) {
+                    let y = p.row(i, self.row == i, &alloc::format!("{}: all {system}", choice.name));
+                    p.choice(i, y, format_args!("{}", choice.values[1 + all]));
                 }
                 p.row(last, self.row == last, "Reset to apply");
             }
@@ -2296,7 +2300,7 @@ mod tests {
     #[test]
     fn what_an_app_has() {
         let (states, mut f) = (States::default(), facts("480i60"));
-        f.game = Some(Running { system: System::Ringlet, frozen: false, disk: true, drives: None, options: &[], ahead: None, layout: None, states: &states, now: 0 });
+        f.game = Some(Running { system: System::Ringlet, frozen: false, disk: true, drives: None, options: &[], for_all: [None; 2], layout: None, states: &states, now: 0 });
         // Its table of the best isn't a disk that somebody puts in.
         let mut m = menu();
         assert_eq!((open(&mut m, S, &f, Sheet::Reset, &[Digit(3)]), press(&mut m, S, &f, &[Digit(2)])), (None, Some(Action::ResetGame { new_disk: false })));
@@ -2438,7 +2442,7 @@ mod tests {
         let mut f = facts("480i60");
         let states = States::default();
         let drives = Drives { disks: 3, count: 2, inside: [Some(0), Some(1), None, None] };
-        f.game = Some(Running { system: System::C64, frozen: false, disk: true, drives: Some(drives), options: &SET, ahead: None, layout: None, states: &states, now: 0 });
+        f.game = Some(Running { system: System::C64, frozen: false, disk: true, drives: Some(drives), options: &SET, for_all: [None; 2], layout: None, states: &states, now: 0 });
         let put = |drive, disk| Some(Action::InsertDisk { drive, disk });
         let set = |option, value| Some(Action::SetOption { option, value });
         for (sheet, keys, action, open_still) in [
@@ -2450,10 +2454,15 @@ mod tests {
             assert_eq!((open(&mut m, S, &f, sheet, keys), m.is_open()), (action, open_still), "{sheet:?} {keys:?}");
         }
         // Pictures ahead in all games have a line of their own, before the one that makes the others count.
-        f.game = f.game.map(|g| Running { ahead: Some(0), ..g });
-        for (keys, action) in [(&[Down, Down, Ok][..], Some(Action::RunAhead(1))), (&[Down, Down, Left], Some(Action::RunAhead(2))), (&[Up, Ok, Digit(2)], Some(Action::ResetGame { new_disk: false }))] {
+        f.game = f.game.map(|g| Running { for_all: [Some(0), None], ..g });
+        for (keys, action) in [(&[Down, Down, Ok][..], Some(Action::SetForAll { which: 0, value: 1 })), (&[Down, Down, Left], Some(Action::SetForAll { which: 0, value: 2 })), (&[Up, Ok, Digit(2)], Some(Action::ResetGame { new_disk: false }))] {
             assert_eq!(open(&mut menu(), S, &f, Sheet::Options, keys), action, "{keys:?}");
         }
+        // The one after it is the next that the system has.
+        f.game = f.game.map(|g| Running { for_all: [None, Some(0)], ..g });
+        assert_eq!(open(&mut menu(), S, &f, Sheet::Options, &[Down, Down, Ok]), Some(Action::SetForAll { which: 1, value: 1 }));
+        f.game = f.game.map(|g| Running { for_all: [Some(0), Some(1)], ..g });
+        assert_eq!(open(&mut menu(), S, &f, Sheet::Options, &[Down, Down, Down, Ok]), Some(Action::SetForAll { which: 1, value: 0 }));
         // Several disks in one drive: mostly it is the next one.
         for (inside, keys, disk) in [(0, &[Ok][..], 1), (11, &[Ok], 0), (2, &[Digit(1)], 0), (3, &[Up, Up, Ok], 2)] {
             f.game = f.game.map(|g| Running { drives: Some(one_drive(inside, 12)), ..g });
@@ -2471,7 +2480,7 @@ mod tests {
         let (mut m, mut f) = (menu(), facts("480i60"));
         let mut states = States::default();
         states[2] = Some(crate::Saved { number: 3, time: 5, picture: None });
-        f.game = Some(Running { system: System::C64, frozen: false, disk: true, drives: None, options: &[], ahead: None, layout: None, states: &states, now: 0 });
+        f.game = Some(Running { system: System::C64, frozen: false, disk: true, drives: None, options: &[], for_all: [None; 2], layout: None, states: &states, now: 0 });
         // The keys belong to the game.
         assert_eq!(press(&mut m, S, &f, &[Ok, Down, Digit(3), Back]), None);
         assert!(!m.is_open());
@@ -2525,7 +2534,7 @@ mod tests {
     #[test]
     fn buttons_of_the_controller() {
         let (mut m, states) = (menu(), States::default());
-        let of = |system, layout| Facts { game: Some(Running { system, frozen: false, disk: false, drives: None, options: &[], ahead: None, layout, states: &states, now: 0 }), ..facts("576i50") };
+        let of = |system, layout| Facts { game: Some(Running { system, frozen: false, disk: false, drives: None, options: &[], for_all: [None; 2], layout, states: &states, now: 0 }), ..facts("576i50") };
         let mut l = Layout::default();
         let f = of(System::C64, Some(l));
         let place = |name: &str| BUTTONS.iter().position(|b| b.0 == name).unwrap();
@@ -2599,7 +2608,7 @@ mod tests {
             let mut f = facts(Mode::PRESETS[r % 13].0);
             f.tv = !r.is_multiple_of(7);
             f.files = &files[r % 2];
-            f.game = (i / 100 % 2 == 1).then_some(Running { system: System::ALL[i as usize / 200 % System::ALL.len()], frozen: i % 200 > 150, disk: i % 3 == 0, drives: (i % 5 == 0).then(|| Drives { count: 1 + i as usize % 3, ..one_drive(i as usize % 14, 14) }), options: if i % 4 == 0 { &SET } else { &[] }, ahead: (i % 3 == 0).then_some(1), layout: (i % 7 != 0).then(Layout::default), states: &states, now: now / S });
+            f.game = (i / 100 % 2 == 1).then_some(Running { system: System::ALL[i as usize / 200 % System::ALL.len()], frozen: i % 200 > 150, disk: i % 3 == 0, drives: (i % 5 == 0).then(|| Drives { count: 1 + i as usize % 3, ..one_drive(i as usize % 14, 14) }), options: if i % 4 == 0 { &SET } else { &[] }, for_all: [(i % 3 == 0).then_some(1), (i % 5 == 0).then_some(1)], layout: (i % 7 != 0).then(Layout::default), states: &states, now: now / S });
             now += (r % 3_000_000) as u64;
             if r.is_multiple_of(11) {
                 m.open_sheet(sheets[r / 11 % sheets.len()], now, &f);

@@ -565,7 +565,7 @@ impl Osd {
         let options = if opens { self.play.options().collect::<Vec<_>>() } else { Vec::new() };
         let system = self.play.system_shown();
         let frozen = self.play.title().is_none();
-        let game = (!frozen || self.play.guest().is_some()).then(|| Running { system, frozen, drives: self.play.drives(), options: &options, ahead: self.play.run_ahead(), layout: self.play.layout().filter(|_| opens), disk, states: &states, now: date::now() });
+        let game = (!frozen || self.play.guest().is_some()).then(|| Running { system, frozen, drives: self.play.drives(), options: &options, for_all: self.play.for_all(), layout: self.play.layout().filter(|_| opens), disk, states: &states, now: date::now() });
         #[cfg(feature = "test-keys")]
         if display.has_hardware() {
             self.watch.poll(display.period_ns() * 2 / 1000, display.count());
@@ -798,7 +798,7 @@ impl Osd {
             Action::Bind { all, button, bind } => self.play.set_button(all, button, bind),
             Action::ResetButtons { all } => self.play.reset_buttons(all),
             Action::SetOption { option, value } => _ = self.play.set_option(option.into(), value.into()),
-            Action::RunAhead(value) => self.play.set_run_ahead(value.into()),
+            Action::SetForAll { which, value } => self.play.set_for_all(which.into(), value.into()),
             // What is on trial would become permanent under another name.
             Action::PreviousKernel | Action::Clock { .. } if self.clock.is_some_and(|c| c.trial) => self.menu.tell(format_args!("On trial: it is decided in a minute"), time::micros()),
             Action::Clock { fast } => {
