@@ -23,6 +23,19 @@ fn all(cases: &[(&str, &str)]) {
     }
 }
 
+/// Nor at the prompt does it stand for the folder one is in.
+#[test]
+fn an_empty_name() {
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    for line in ["\"\"", "''", "\"$none\"", "! ''"] {
+        assert_eq!(d.run(line), "\"\": not found", "{line}");
+    }
+    assert_eq!(d.run("''; echo $?"), "\"\": not found\n127");
+    // It asks nothing, since there is nothing to be removed.
+    assert_eq!(d.run("rm -r \"$none\""), "rm: \"\": not found");
+    assert!(d.world.has("/home/notes.txt"));
+}
+
 /// The next line at the prompt still knows how the one before it went.
 #[test]
 fn the_code_of_the_line_before() {
