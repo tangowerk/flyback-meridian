@@ -31,12 +31,26 @@ use core::ops::Range;
 /// so that apps that don't use it notice nothing, gets a bit in `KNOWN` instead.
 pub const CONTRACT: u32 = 2;
 /// What an app may need beyond that and this Beam has, one bit each. With one that isn't here it needs a newer Beam.
-pub const KNOWN: u32 = NEEDS_OWN | CHIP;
+pub const KNOWN: u32 = NEEDS_OWN | CHIP | HELPER | NOISE | SECURE;
 /// Bit of `Parts::needs`: it reads data of its own from its file.
 pub const NEEDS_OWN: u32 = 1;
 /// The same: it draws with the graphics chip itself: `svc #2` (kernel, chip.rs).
 /// No state is made of it while it runs, only when the menu opens and at its end.
 pub const CHIP: u32 = 1 << 1;
+/// The same: it isn't an app, but a helper of the kernel (`HELPERS`), and nobody can start it.
+pub const HELPER: u32 = 1 << 4;
+/// The same: it asks for random numbers (`Wish::Noise`).
+pub const NOISE: u32 = 1 << 5;
+/// The same: it makes calls that are encrypted (`Wish::Secure`).
+pub const SECURE: u32 = 1 << 6;
+/// The files of helpers, which lie beside those of the apps and come with a kernel and with updates as they do.
+pub const HELPERS: [&str; 1] = ["https"];
+/// What a helper has, from `BASE` on as well: at the end a block for what it is asked, one that isn't there, and one for its stack.
+pub const HELPER_ROOM: usize = 16 << 20;
+/// Its heap ends here.
+pub const HELPER_HEAP: usize = BASE + HELPER_ROOM - 3 * BLOCK;
+/// Where the kernel puts a question, to be read only.
+pub const HELPER_ASKED: usize = HELPER_ROOM - 3 * BLOCK;
 /// Where the program finds itself: behind all memory and devices that there are.
 pub const BASE: usize = 0x2_0000_0000;
 /// What each app has, with everything in it.
@@ -170,6 +184,11 @@ impl Plan {
         let heap = start.checked_add(data)?.checked_add(zeros)?.checked_next_multiple_of(16)?;
         let made = if makes_code { MADE } else { 0 };
         (heap.checked_add(LEAST_HEAP)? <= PICTURES - made).then_some(Self { code, constants, data: start, heap, made: made / BLOCK })
+    }
+
+    /// Whether it has room as a helper.
+    pub fn fits_helper(&self) -> bool {
+        self.made == 0 && self.heap + LEAST_HEAP <= HELPER_HEAP - BASE
     }
 
     /// The blocks that it may write to and run.

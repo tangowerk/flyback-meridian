@@ -809,6 +809,10 @@ dependencies = [
  "getrandom 0.4.4",
  "luneo-beam-home",
  "luneo-beam-remote",
+ "luneo-beam-secure",
+ "luneo-beam-tls",
+ "rustls",
+ "rustls-rustcrypto",
  "smoltcp",
  "sunset",
 ]

@@ -31,7 +31,7 @@ pub const FRESH: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ask<'a> {
-    /// From the chip's generator, new every time.
+    /// From the chip's generator: new for a connection that begins, and else as often as it gives some.
     pub fresh: [u8; FRESH],
     /// Seconds since 1970, never 0: without the time nobody can say whether a certificate holds.
     pub now: u64,

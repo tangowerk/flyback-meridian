@@ -64,6 +64,14 @@ pub struct Engine {
 
 impl Default for Engine {
     fn default() -> Self {
+        #[cfg(feature = "test-root")]
+        {
+            let root = include_bytes!("../tests/chains/root.der").split_at(2).1;
+            let mut store = RootCertStore::empty();
+            store.add(root.into()).expect("a root");
+            Self::new(&store.roots)
+        }
+        #[cfg(not(feature = "test-root"))]
         Self::new(webpki_roots::TLS_SERVER_ROOTS)
     }
 }

@@ -3,6 +3,7 @@
 //! the lines wait, and whoever brings it says if there won't be one.
 
 use super::*;
+use luneo_beam_home::NO_HTTPS;
 use luneo_beam_secure::{Answer, Ask as Question, FRESH, PIECE, Stage as Now, What, Wrong};
 
 /// From the call to the end of the greeting.
@@ -144,11 +145,11 @@ impl Lines {
         let micros = (self.clock)();
         let Some(now) = now.filter(|now| *now > 0) else {
             let late = self.cables.iter_mut().filter(|c| c.has_work() && micros >= c.began + CLOCK_US);
-            late.for_each(|c| fail(c, Fault::Secure("https needs the time, and nobody has told it yet".to_string())));
+            late.for_each(|c| fail(c, Fault::Secure(format!("{NO_HTTPS}nobody has told Beam the time yet"))));
             return false;
         };
         let Some(fresh) = fresh() else {
-            self.cables.iter_mut().for_each(|c| fail(c, Fault::Secure("https needs random numbers, and the chip gives none".to_string())));
+            self.cables.iter_mut().for_each(|c| fail(c, Fault::Secure(format!("{NO_HTTPS}the chip gives no random numbers"))));
             return false;
         };
         let mut ask = |call: u32, what: What| {

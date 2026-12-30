@@ -9,6 +9,10 @@
 //! Core 1 leaves the kernel only in `visit`: before that it puts what the guest is told on the tray, and afterwards it fetches the answer. In
 //! between it is at EL0 and with a map of its own (mmu.rs), where nothing of the kernel or of other guests can be written, or read.
 //!
+//! Core 3 has something else to do now and then: the kernel's own helper (`luneo_beam_app::HELPER`), here "the clerk", a guest with a room and a map of its
+//! own, for work with the bytes of strangers that is too long for core 0. Whoever comes first has core 3, the clerk or core 1; if that is the clerk a
+//! picture is made with one core less. Neither notices when the other one crashes.
+//!
 //! The firmware lets each wait for an address at its `slot`, and before another kernel starts they go back to such a loop.
 
 use crate::{gic, heap, mmu, println, time};
@@ -20,7 +24,7 @@ use core::fmt::Write;
 use core::marker::PhantomData;
 use core::ptr::{addr_of, read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use luneo_beam_app::{App, BASE, ROOM};
+use luneo_beam_app::{App, BASE, HELPER_ASKED, HELPER_ROOM, ROOM};
 pub use luneo_beam_crew::Calls;
 use luneo_beam_emu::{Alone, Crew, Job, answer::{Answer, Bytes}};
 use luneo_beam_menu::Text;
@@ -233,22 +237,36 @@ pub const PATIENCE_US: u64 = 5_000_000;
 /// For the answer to a question: somebody waits for it, or the next game does. QEMU has a computer of its own to wait for.
 pub const ANSWER_US: u64 = if cfg!(feature = "qemu-card") { 4_500_000 } else { 1_500_000 };
 
-/// All others stand still after this, wherever they were.
+/// All that a guest may have stand still after this, wherever they were.
 fn stop_all() -> Result<(), &'static str> {
     if !CAN_STOP.load(Ordering::Relaxed) {
         return Err("the cores can't be stopped");
     }
-    let still = |core: usize| matches!(STATE[core].load(Ordering::Acquire), CRASHED | STOPPED);
-    (1..CORES).filter(|core| !still(*core)).for_each(gic::stop);
-    if wait(ANSWERS_US, || (1..CORES).all(still)) { Ok(()) } else { Err("a core doesn't stop") }
+    // Core 1 first: after that nobody gives core 3 anything. What the clerk does goes on.
+    let done = stop_those(1..CLERK) && (clerk_works() || stop_those(CLERK..CORES));
+    if done { Ok(()) } else { Err("a core doesn't stop") }
+}
+
+fn is_still(core: usize) -> bool {
+    matches!(STATE[core].load(Ordering::Acquire), CRASHED | STOPPED)
+}
+
+fn stop_those(cores: core::ops::Range<usize>) -> bool {
+    cores.clone().filter(|core| !is_still(*core)).for_each(gic::stop);
+    wait(ANSWERS_US, || cores.clone().all(is_still))
 }
 
 /// After `stop_all`: they wait for work, with empty stacks.
 fn begin_anew() -> Result<(), &'static str> {
-    (1..CORES).for_each(|core| WORK[core].store(AGAIN, Ordering::Release));
+    // The clerk may have come to its end meanwhile: then core 3 was never stopped.
+    restart_those(1..if is_still(CLERK) && !clerk_works() { CORES } else { CLERK })
+}
+
+fn restart_those(cores: core::ops::Range<usize>) -> Result<(), &'static str> {
+    cores.clone().for_each(|core| WORK[core].store(AGAIN, Ordering::Release));
     wake();
     let on = |core: usize| STATE[core].load(Ordering::Acquire) == ON;
-    if wait(ANSWERS_US, || (1..CORES).all(on)) { Ok(()) } else { Err("a core doesn't begin anew") }
+    if wait(ANSWERS_US, || cores.clone().all(on)) { Ok(()) } else { Err("a core doesn't begin anew") }
 }
 
 /// Like `run`, for a guest: `take_failure` tells if it crashes or takes longer than `patience`. Only when core 1 `is_free`.
@@ -415,23 +433,27 @@ pub fn visit<W: Work, K>(room: usize, crew: bool, tell: impl FnOnce() -> &'stati
     if VISITED.swap(room, Ordering::Relaxed) != room {
         clear_stacks();
     }
-    let helping = 2..2 + if crew { helpers() } else { 0 };
+    let help: fn() = if heap::is_app(room) { help_app } else { help_built_in };
+    let helping = 2..if !crew || helpers() == 0 { 2 } else if ask_help(CLERK, help) { 4 } else { 3 };
+    if !helping.is_empty() {
+        give(2, help);
+    }
     let hands = 1 + helping.len();
     let asked = [told.as_ptr() as usize, told.len(), hands];
     let left = if heap::is_app(room) {
-        helping.clone().for_each(|core| give(core, help_app));
         enter(room, way_in(room), asked)
     } else {
+        // Core 3 may be there already, and waits.
         let calls = &heap::Room::of(room).calls;
         calls.begin(hands);
-        helping.clone().for_each(|core| give(core, help));
         let left = enter(room, guest::<W>, asked);
         calls.end();
         left
     };
     // An app lets them go by itself. If one never comes back core 0 stops all.
     for core in helping {
-        while WORK[core].load(Ordering::Acquire) != IDLE {
+        // Core 3 may already be with the clerk.
+        while WORK[core].load(Ordering::Acquire) == help as usize {
             core::hint::spin_loop();
         }
     }
@@ -470,8 +492,15 @@ pub fn clear_stacks() {
     }
 }
 
+/// Whether this core will help; not if it has something else to do, or somebody has waited too long for it.
+fn ask_help(core: usize, help: fn()) -> bool {
+    let given = !CLERK_WAITS.swap(false, Ordering::Relaxed) && WORK[core].compare_exchange(IDLE, help as usize, Ordering::Release, Ordering::Relaxed).is_ok();
+    wake();
+    given
+}
+
 /// Cores 2 and 3 go to the guest that core 1 is with.
-fn help() {
+fn help_built_in() {
     extern "C" fn guest(_: *const u8, _: usize, _: usize) -> Left {
         if let Some(calls) = calls() {
             calls.help(current() - 1);
@@ -552,8 +581,9 @@ pub fn take_failure() -> Option<String> {
             core::str::from_utf8(words.bytes()).unwrap_or("?").to_string()
         }
     };
-    // SAFETY: as above.
-    LAST_WORDS.iter().for_each(|words| unsafe { *words.0.get() = Text::new() });
+    let clerk = clerk_works();
+    // SAFETY: as above; those of the clerk are its own business.
+    LAST_WORDS.iter().enumerate().filter(|(core, _)| !(clerk && *core == CLERK)).for_each(|(_, words)| unsafe { *words.0.get() = Text::new() });
     Some(why)
 }
 
@@ -672,9 +702,193 @@ impl Crew for Helpers {
     }
 }
 
+/// The core that the clerk works on.
+const CLERK: usize = 3;
+/// It was given core 3, and core 0 has not taken the answer yet. Only core 0 writes this.
+static CLERK_HAS: AtomicBool = AtomicBool::new(false);
+/// It is done with that.
+static CLERK_DONE: AtomicBool = AtomicBool::new(false);
+/// Core 3 is at EL0 for it, or was that when it crashed.
+static CLERK_HERE: AtomicBool = AtomicBool::new(false);
+static CLERK_UNTIL: AtomicU64 = AtomicU64::new(0);
+/// As `TURN`.
+static CLERK_TURN: AtomicUsize = AtomicUsize::new(GUESTS);
+/// Since when it wants core 3, 0: it doesn't. After a while a picture is made without that core, and `ask_help` sees that here.
+static CLERK_SINCE: AtomicU64 = AtomicU64::new(0);
+static CLERK_WAITS: AtomicBool = AtomicBool::new(false);
+/// Longer than any picture that leaves some time.
+const CLERK_WAITS_US: u64 = 30_000;
+/// For one question. A greeting takes 15 ms.
+const CLERK_US: u64 = if cfg!(feature = "qemu-card") { 8_000_000 } else { 1_000_000 };
+
+/// Its program, for `move_clerk`, and what came of it.
+struct Arrival(UnsafeCell<(Vec<u8>, Result<(), luneo_beam_app::Error>)>);
+// SAFETY: core 0 touches it only while the clerk doesn't work, core 3 only while it does.
+unsafe impl Sync for Arrival {}
+static CLERK_FILE: Arrival = Arrival(UnsafeCell::new((Vec::new(), Ok(()))));
+/// Where in its program its way in is, and where it has left its answer.
+static CLERK_ENTRY: AtomicUsize = AtomicUsize::new(0);
+static CLERK_ASKED: AtomicUsize = AtomicUsize::new(0);
+static CLERK_LEFT: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
+
+/// Whether there can be one here.
+pub fn has_clerk() -> bool {
+    GUARDED && helpers() == 2 && CAN_STOP.load(Ordering::Relaxed)
+}
+
+/// Whether core 3 is with it.
+fn clerk_works() -> bool {
+    CLERK_HAS.load(Ordering::Relaxed) && !CLERK_DONE.load(Ordering::Acquire)
+}
+
+/// False: core 3 helps a guest now. Ask again in the next turn.
+fn give_clerk(work: fn()) -> bool {
+    assert!(!CLERK_HAS.load(Ordering::Relaxed));
+    CLERK_UNTIL.store(time::micros() + CLERK_US, Ordering::Relaxed);
+    CLERK_TURN.store(GUESTS, Ordering::Relaxed);
+    CLERK_DONE.store(false, Ordering::Relaxed);
+    let given = WORK[CLERK].compare_exchange(IDLE, work as usize, Ordering::Release, Ordering::Relaxed).is_ok();
+    wake();
+    CLERK_HAS.store(given, Ordering::Relaxed);
+    note_wait(given);
+    given
+}
+
+/// Whether it got core 3. If it has waited for long, `ask_help` leaves that core out once.
+fn note_wait(given: bool) {
+    let now = time::micros();
+    let since = CLERK_SINCE.load(Ordering::Relaxed);
+    match since {
+        _ if given => CLERK_SINCE.store(0, Ordering::Relaxed),
+        0 => CLERK_SINCE.store(now, Ordering::Relaxed),
+        _ => {}
+    }
+    CLERK_WAITS.store(!given && since != 0 && now > since + CLERK_WAITS_US, Ordering::Relaxed);
+}
+
+/// It moves in, `file` is its program. False: ask again. `clerk_answer` has an answer when it is there.
+pub fn load_clerk(file: &mut Vec<u8>) -> bool {
+    // SAFETY: see Arrival: nobody gives core 3 to the clerk but core 0.
+    unsafe { (*CLERK_FILE.0.get()).0 = core::mem::take(file) };
+    if give_clerk(move_clerk) {
+        return true;
+    }
+    // SAFETY: as above.
+    *file = unsafe { core::mem::take(&mut (*CLERK_FILE.0.get()).0) };
+    false
+}
+
+/// On core 3. Nothing here asks for memory.
+fn move_clerk() {
+    // SAFETY: see Arrival.
+    let (file, done) = unsafe { &mut *CLERK_FILE.0.get() };
+    *done = match App::read(file) {
+        Ok(app) if app.parts.needs & luneo_beam_app::HELPER == 0 => Err(luneo_beam_app::Error::Other),
+        Ok(app) if !app.plan.fits_helper() => Err(luneo_beam_app::Error::TooLarge),
+        Ok(app) => {
+            CLERK_ENTRY.store(BASE + app.parts.entry, Ordering::Relaxed);
+            // SAFETY: core 3 is the only one that ever goes there, and is here.
+            unsafe { heap::load_clerk(&app) };
+            Ok(())
+        }
+        Err(why) => Err(why),
+    };
+    CLERK_LEFT.iter().for_each(|left| left.store(0, Ordering::Relaxed));
+    clerk_is_done();
+}
+
+/// What came of `load_clerk`, after its answer. Its file isn't needed any more.
+pub fn clerk_moved() -> Result<(), luneo_beam_app::Error> {
+    assert!(!CLERK_HAS.load(Ordering::Relaxed));
+    // SAFETY: see Arrival.
+    let (file, done) = unsafe { &mut *CLERK_FILE.0.get() };
+    *file = Vec::new();
+    *done
+}
+
+/// Asks it something, once it has moved in. False: ask again.
+pub fn ask_clerk(question: &[u8]) -> bool {
+    assert!(!CLERK_HAS.load(Ordering::Relaxed) && question.len() <= luneo_beam_app::BLOCK);
+    if WORK[CLERK].load(Ordering::Acquire) != IDLE {
+        note_wait(false);
+        return false;
+    }
+    // SAFETY: RAM for this, and nobody is there.
+    unsafe { core::ptr::copy_nonoverlapping(question.as_ptr(), (heap::CLERK.start + HELPER_ASKED) as *mut u8, question.len()) };
+    CLERK_ASKED.store(question.len(), Ordering::Relaxed);
+    give_clerk(|| {
+        // SAFETY: a number for `enter_guest`, which lets nobody but the clerk go there.
+        let work = unsafe { core::mem::transmute::<usize, Guest>(CLERK_ENTRY.load(Ordering::Relaxed)) };
+        mmu::enter_clerk();
+        CLERK_HERE.store(true, Ordering::Relaxed);
+        // SAFETY: from here on `work` can't do anything to the kernel. It returns at most once, or this core is stopped and begins anew.
+        let left = unsafe { enter_guest((BASE + HELPER_ASKED) as *const u8, CLERK_ASKED.load(Ordering::Relaxed), 0, work, BASE + HELPER_ROOM, heap::CLERK.start | VISITING | CLERK) };
+        CLERK_HERE.store(false, Ordering::Relaxed);
+        mmu::enter(None);
+        CLERK_LEFT[0].store(left.at, Ordering::Relaxed);
+        CLERK_LEFT[1].store(left.len, Ordering::Relaxed);
+        clerk_is_done();
+    })
+}
+
+/// On core 3, at the end of its work.
+fn clerk_is_done() {
+    if CLERK_TURN.compare_exchange(GUESTS, FETCHES, Ordering::AcqRel, Ordering::Acquire).is_err() {
+        // Core 0 stops this core: too late.
+        loop {
+            core::hint::spin_loop();
+        }
+    }
+    CLERK_DONE.store(true, Ordering::Release);
+}
+
+/// What it has answered, once, as bytes that nobody has looked at. They stay until it is asked again.
+pub fn clerk_answer() -> Option<&'static [u8]> {
+    if !CLERK_HAS.load(Ordering::Relaxed) || !CLERK_DONE.load(Ordering::Acquire) {
+        return None;
+    }
+    CLERK_HAS.store(false, Ordering::Relaxed);
+    let [at, len] = [0, 1].map(|i| CLERK_LEFT[i].load(Ordering::Relaxed));
+    // SAFETY: RAM that is mapped here, any bytes will do, and nobody is at work there.
+    Some(clerks(at, len).map_or(&[], |at| unsafe { core::slice::from_raw_parts(at as *const u8, len) }))
+}
+
+/// Where this is in RAM if all of it lies in the clerk's room.
+fn clerks(address: usize, len: usize) -> Option<usize> {
+    let from = address.checked_sub(BASE)?;
+    (from.checked_add(len)? <= HELPER_ROOM).then_some(heap::CLERK.start + from)
+}
+
+/// Call often, after `check`: why it isn't there any more, once. It has to move in again, and knows nothing of what was before.
+pub fn clerk_failed() -> Option<String> {
+    if !clerk_works() {
+        return None;
+    }
+    let crashed = STATE[CLERK].load(Ordering::Acquire) == CRASHED;
+    if !crashed {
+        let late = time::micros() > CLERK_UNTIL.load(Ordering::Relaxed);
+        if !late || CLERK_TURN.compare_exchange(GUESTS, STOPS, Ordering::AcqRel, Ordering::Acquire).is_err() {
+            return None;
+        }
+        assert!(stop_those(CLERK..CORES), "core 3 doesn't stop");
+    }
+    // SAFETY: see LastWords: that core stands still.
+    let words = unsafe { &mut *LAST_WORDS[CLERK].0.get() };
+    let why = if crashed { core::str::from_utf8(words.bytes()).unwrap_or("?").to_string() } else { "it doesn't answer any more".to_string() };
+    *words = Text::new();
+    CLERK_HERE.store(false, Ordering::Relaxed);
+    assert!(!heap::is_broken(), "core 3, in the kernel's memory: {why}");
+    if let Err(what) = restart_those(CLERK..CORES) {
+        panic!("core 3, {what}: {why}");
+    }
+    CLERK_HAS.store(false, Ordering::Relaxed);
+    Some(why)
+}
+
 /// Call often: sees that another core has crashed. If that was a guest's fault only the guest is gone, otherwise it is one of the whole kernel.
 pub fn check() {
-    let crashed = (1..CORES).find(|core| STATE[*core].load(Ordering::Acquire) == CRASHED);
+    let clerk = clerk_works();
+    let crashed = (1..CORES).filter(|core| !(clerk && *core == CLERK)).find(|core| STATE[*core].load(Ordering::Acquire) == CRASHED);
     let guest = GUEST.load(Ordering::Relaxed);
     if crashed.is_none() {
         let late = guest && busy() && time::micros() > DEADLINE.load(Ordering::Relaxed);
@@ -721,13 +935,14 @@ pub fn guest_crashed(esr: u64, elr: u64, far: u64, a: usize, b: usize) -> ! {
     const NO_DATA: u64 = 0x24;
     const WRITES: u64 = 1 << 6;
     let at = far as usize;
+    let at_clerk = current() == CLERK && CLERK_HERE.load(Ordering::Relaxed);
     let place = format_args!("exception sync esr {esr:#x} elr {elr:#x} far {far:#x}");
     match esr >> 26 {
         SVC if esr & 0xFFFF == 1 => {
             // By its map it may read that itself, and it isn't longer than what `crash` has.
             let end = a.saturating_add(b);
             let stack = mmu::guest_stack(current());
-            let at = if a >= stack.start && end <= stack.end { Some(a) } else { visited(a, b) };
+            let at = if at_clerk { clerks(a, b) } else if a >= stack.start && end <= stack.end { Some(a) } else { visited(a, b) };
             let Some(at) = at.filter(|_| b <= 256) else { crash(format_args!("its last words aren't its own")) };
             // SAFETY: RAM that this core can read.
             let words = unsafe { core::slice::from_raw_parts(at as *const u8, b) };
@@ -735,7 +950,7 @@ pub fn guest_crashed(esr: u64, elr: u64, far: u64, a: usize, b: usize) -> ! {
         }
         SVC => crash(format_args!("asked the kernel for something that there isn't, {place}")),
         UNKNOWN | REGISTER => crash(format_args!("used an instruction that is only for the kernel, {place}")),
-        NO_DATA if mmu::is_guest_guard(at) => crash(format_args!("out of stack, {place}")),
+        NO_DATA if if at_clerk { mmu::is_clerk_guard(at) } else { mmu::is_guest_guard(at) } => crash(format_args!("out of stack, {place}")),
         NO_DATA if esr & WRITES != 0 && (BASE..BASE + ROOM).contains(&at) => crash(format_args!("wrote to {at:#x} (its program or constants), {place}")),
         NO_DATA if esr & WRITES != 0 => crash(format_args!("wrote to {at:#x} ({}), which isn't its own, {place}", mmu::name(at))),
         NO_DATA => crash(format_args!("read from {at:#x} ({}), which isn't its own, {place}", mmu::name(at))),
@@ -827,7 +1042,7 @@ pub fn stop() {
             unsafe { read_volatile(parked(core) as *const u64) == HERE }
         };
         // A guest may hang, and has nothing to finish.
-        let guest = GUEST.load(Ordering::Relaxed) && CAN_STOP.load(Ordering::Relaxed);
+        let guest = (GUEST.load(Ordering::Relaxed) || core == CLERK && clerk_works()) && CAN_STOP.load(Ordering::Relaxed);
         let mut gone = wait(if guest { LEAVE_US } else { ANSWERS_US }, is_gone);
         if !gone {
             gic::stop(core);

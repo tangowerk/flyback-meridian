@@ -27,6 +27,7 @@ luneo-beam-net = { path = "../net" }
 luneo-beam-proto = { path = "../proto" }
 luneo-beam-record = { path = "../record" }
 luneo-beam-saves = { path = "../saves" }
+luneo-beam-secure = { path = "../secure" }
 luneo-beam-shell = { path = "../shell" }
 luneo-beam-signal = { path = "../signal" }
 luneo-beam-smb = { path = "../smb" }
@@ -153,6 +154,9 @@ opt-level = "s"
 opt-level = "s"
 
 [profile.release.package.luneo-beam-net]
+opt-level = "s"
+
+[profile.release.package.luneo-beam-secure]
 opt-level = "s"
 
 [profile.release.package.luneo-beam-menu]

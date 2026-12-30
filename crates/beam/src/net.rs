@@ -12,6 +12,8 @@ pub const PACKET: usize = 1472;
 /// Why a line failed that never came about: the same call may get through later.
 pub const NO_ANSWER: &str = "no answer";
 pub const REFUSED: &str = "refused";
+/// What a fault of `Way::Tls` begins with when it is Beam itself that can't, whoever is called.
+pub const NO_HTTPS: &str = "no https: ";
 
 /// What the network has told this device about itself.
 #[derive(Clone, Debug, PartialEq, Eq)]

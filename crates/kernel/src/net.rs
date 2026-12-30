@@ -123,6 +123,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
     // Servers for names.
     let mut names = Vec::new();
     let mut parts = crate::world::Parts::default();
+    let mut https = crate::https::Https::default();
     loop {
         parts.turn();
         let turn = time::micros();
@@ -326,6 +327,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         osd.clock = ota.clock();
         parts.done("recording and clock");
         asking.poll(sockets.get_mut::<udp::Socket>(date_socket));
+        https.turn(&mut osd.beam.lines, &mut shelf);
         let beam = &mut osd.beam;
         beam.lines.poll(&mut interface, &mut sockets, &mut beam.door);
         shelf.nets.poll(&mut interface, &mut sockets, &names, &mut beam.door, shelf.careful, date::now());

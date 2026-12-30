@@ -117,7 +117,7 @@ fn told(wish: Wish, file: &[u8]) -> Told {
         }
         Wish::Time => Told::Time { now: 1_800_000_000, zone: 0 },
         Wish::Notes => Told::Notes(String::new()),
-        Wish::Call { .. } => Told::Failed("no network".into()),
+        Wish::Call { .. } | Wish::Secure { .. } => Told::Failed("no network".into()),
         _ => Told::Written,
     }
 }

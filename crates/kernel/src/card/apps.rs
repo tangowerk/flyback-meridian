@@ -4,7 +4,7 @@ use super::{SETTLED_US, Shelf, User};
 use crate::{println, sd, sticks, time};
 use alloc::{format, string::{String, ToString}, vec::Vec};
 use core::task::{Poll, ready};
-use luneo_beam_app::{ENDING, Error, HEAD, choice::{Choice, Chore, File, Parts, Place, Step, left_out}};
+use luneo_beam_app::{ENDING, Error, HEAD, HELPERS, choice::{Choice, Chore, File, Parts, Place, Step, left_out}};
 use luneo_beam_emu::System;
 use luneo_beam_home::{Answer, Entry, Kind};
 use luneo_beam_storage::home::Home;
@@ -69,6 +69,12 @@ impl Apps {
         self.new_entries.clear();
         self.changed = time::micros();
     }
+}
+
+/// The name in the head of the file, if this Beam knows what belongs into it.
+fn name(app: &str) -> Option<String> {
+    let helper = || HELPERS.iter().find(|h| h.eq_ignore_ascii_case(app)).map(|h| h.to_uppercase());
+    system(app).map(|s| s.about().name.to_string()).or_else(helper)
 }
 
 /// The system that a file of this name in `FOLDER` is for.
@@ -186,8 +192,8 @@ impl Shelf {
                     }
                     Poll::Ready(read) => read.unwrap_or(0),
                 };
-                let app = Step::of(name).and_then(|(app, _)| system(app)).map(|s| s.about().name);
-                self.apps.new.files.push(File::new(name, place, entry.size, &head[..read], app));
+                let app = Step::of(name).and_then(|(app, _)| self::name(app));
+                self.apps.new.files.push(File::new(name, place, entry.size, &head[..read], app.as_deref()));
                 self.apps.new_entries.push(entry);
                 Reads::Heads(place, files)
             }
@@ -225,7 +231,8 @@ impl Shelf {
 
     /// What people should know of the app's files.
     pub fn remark(&self, app: &str) -> Option<String> {
-        self.apps.choice.remark(app, system(app)?.is_built_in())
+        name(app)?;
+        self.apps.choice.remark(app, system(app).is_some_and(|s| s.is_built_in()))
     }
 
     pub fn remarks(&self) -> Vec<String> {

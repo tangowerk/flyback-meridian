@@ -92,7 +92,7 @@ fn a_person_decides_once() {
         let (mut net, mut door, mut calls) = (Fake { names: Some(vec![[93, 184, 216, 34]]), ..Fake::default() }, door(None), Calls::default());
         door.passes_changed = false;
         calls.poll(&mut net, &mut door, "weather", 0);
-        let id = calls.call("far.example", 80, 0).unwrap();
+        let id = calls.call("far.example", 80, false, 0).unwrap();
         calls.poll(&mut net, &mut door, "weather", 1);
         assert_eq!((door.app_asks.as_deref(), calls.take(&mut net, id, 9, 1).1, net.last), (Some("weather"), Calling::Asks, 0));
         // It may take its time.
@@ -104,13 +104,13 @@ fn a_person_decides_once() {
         let state = calls.take(&mut net, id, 9, 500 * S).1;
         assert!(if told == Some(true) { state == Calling::Open } else { failed(state).contains("may not") });
         // Another call: no more questions in this run.
-        let again = calls.call("far.example", 80, 501 * S).unwrap();
+        let again = calls.call("far.example", 80, false, 501 * S).unwrap();
         (0..4).for_each(|_| calls.poll(&mut net, &mut door, "weather", 501 * S));
         assert_eq!((door.app_asks.as_ref(), matches!(calls.take(&mut net, again, 9, 501 * S).1, Calling::Failed(_))), (None, told != Some(true)));
         // The next app has to ask for itself.
         calls.poll(&mut net, &mut door, "radio", 502 * S);
         assert!(net.open.is_empty() && matches!(calls.take(&mut net, id, 9, 0).1, Calling::Failed(_)));
-        calls.call("far.example", 80, 502 * S).unwrap();
+        calls.call("far.example", 80, false, 502 * S).unwrap();
         calls.poll(&mut net, &mut door, "radio", 502 * S);
         assert_eq!(door.app_asks.as_deref(), Some("radio"));
         calls.end(&mut net, &mut door);
@@ -122,7 +122,7 @@ fn a_person_decides_once() {
 fn a_card_that_is_slow_is_waited_for() {
     let (mut net, mut closed, mut calls) = (Fake::default(), Door::default(), Calls::default());
     calls.poll(&mut net, &mut closed, "weather", 0);
-    calls.call("far.example", 80, 0).unwrap();
+    calls.call("far.example", 80, false, 0).unwrap();
     calls.poll(&mut net, &mut closed, "weather", S);
     assert_eq!(closed.app_asks, None);
     calls.poll(&mut net, &mut closed, "weather", 9 * S);
@@ -153,7 +153,7 @@ fn nothing_leads_into_the_home() {
     for (host, names, to) in [("192.168.7.1", vec![], None), ("evil.example", vec![[192, 168, 7, 1]], None), ("both.example", vec![[10, 0, 0, 1], [93, 184, 216, 34]], Some("93.184.216.34:8000"))] {
         let (mut net, mut door, mut calls) = (Fake { names: Some(names), ..Fake::default() }, door(Some(true)), Calls::default());
         calls.poll(&mut net, &mut door, "weather", 0);
-        let id = calls.call(host, 8000, 0).unwrap();
+        let id = calls.call(host, 8000, false, 0).unwrap();
         (0..4).for_each(|_| calls.poll(&mut net, &mut door, "weather", 0));
         let state = calls.take(&mut net, id, 9, 0).1;
         assert_eq!(tos(&net), to.into_iter().collect::<Vec<_>>(), "{host}");
@@ -166,10 +166,10 @@ fn everything_has_a_limit() {
     let (mut net, mut door, mut calls) = (Fake { names: Some(vec![[93, 184, 216, 34]]), page: vec![7; 3 * PIECE], ..Fake::default() }, door(Some(true)), Calls::default());
     calls.poll(&mut net, &mut door, "weather", 0);
     for (host, port) in [("", 80), ("a b", 80), ("a..b", 80), (&"x".repeat(300), 80), ("far.example", 25), ("far.example", 0)] {
-        assert!(calls.call(host, port, 0).is_err(), "{host}:{port}");
+        assert!(calls.call(host, port, false, 0).is_err(), "{host}:{port}");
     }
-    let ids: Vec<_> = (0..MOST_CALLS).map(|_| calls.call("far.example", 80, 0).unwrap()).collect();
-    assert!(calls.call("far.example", 80, 0).is_err());
+    let ids: Vec<_> = (0..MOST_CALLS).map(|_| calls.call("far.example", 80, false, 0).unwrap()).collect();
+    assert!(calls.call("far.example", 80, false, 0).is_err());
     assert_eq!(calls.send(&mut net, ids[0], b"too early", 0), 0);
     (0..4).for_each(|_| calls.poll(&mut net, &mut door, "weather", 0));
     assert_eq!(calls.send(&mut net, ids[0], &vec![0; 2 * PIECE], 0), PIECE);
@@ -185,16 +185,16 @@ fn everything_has_a_limit() {
     calls.hang_up(&mut net, ids[1]);
     assert!(net.open.is_empty());
     // Not one after the other without an end.
-    let made = (0..100).filter(|_| calls.call("far.example", 80, 100 * S).inspect(|id| calls.hang_up(&mut net, *id)).is_ok()).count();
+    let made = (0..100).filter(|_| calls.call("far.example", 80, false, 100 * S).inspect(|id| calls.hang_up(&mut net, *id)).is_ok()).count();
     assert!(made < 30, "{made}");
-    assert!(calls.call("far.example", 80, 200 * S).is_ok());
+    assert!(calls.call("far.example", 80, false, 200 * S).is_ok());
 }
 
 #[test]
 fn a_silent_server_for_names_is_no_wait_for_ever() {
     let (mut net, mut door, mut calls) = (Fake::default(), door(Some(true)), Calls::default());
     calls.poll(&mut net, &mut door, "weather", 0);
-    let id = calls.call("far.example", 80, 0).unwrap();
+    let id = calls.call("far.example", 80, false, 0).unwrap();
     let end = (0..200).find(|t| {
         calls.poll(&mut net, &mut door, "weather", t * S / 10);
         matches!(calls.take(&mut net, id, 1, t * S / 10).1, Calling::Failed(_))
@@ -206,9 +206,27 @@ fn a_silent_server_for_names_is_no_wait_for_ever() {
 fn a_line_that_never_opens_says_why() {
     let (mut net, mut door, mut calls) = (Fake::default(), door(Some(true)), Calls::default());
     calls.poll(&mut net, &mut door, "weather", 0);
-    let id = calls.call("93.184.216.34", 80, 0).unwrap();
+    let id = calls.call("93.184.216.34", 80, false, 0).unwrap();
     (1..4).for_each(|i| calls.poll(&mut net, &mut door, "weather", i));
     net.open.values_mut().for_each(|c| (c.1, c.2) = (Vec::new(), Stage::Failed(Fault::NotFound)));
     // Also for whoever only looks.
     assert_eq!(calls.take(&mut net, id, 0, 5).1, Calling::Failed(Fault::NotFound.to_string()));
+}
+
+#[test]
+fn with_tls_the_rules_are_the_same() {
+    for (host, names, to) in [("far.example", vec![[93, 184, 216, 34]], Some("93.184.216.34:443")), ("evil.example", vec![[192, 168, 7, 1]], None), ("10.0.0.1", vec![], None)] {
+        let (mut net, mut door, mut calls) = (Fake { names: Some(names), ..Fake::default() }, door(None), Calls::default());
+        calls.poll(&mut net, &mut door, "weather", 0);
+        assert!(calls.call(host, 25, true, 0).is_err());
+        let id = calls.call(host, 443, true, 0).unwrap();
+        (0..4).for_each(|_| calls.poll(&mut net, &mut door, "weather", 0));
+        // Not before a person has said yes.
+        assert!(net.open.is_empty() && calls.take(&mut net, id, 9, 0).1 == Calling::Asks);
+        door.app_told = Some(Some(true));
+        (0..4).for_each(|_| calls.poll(&mut net, &mut door, "weather", 0));
+        let lines: Vec<_> = net.open.values().filter_map(|c| if let Way::Tls { to, host } = &c.0 { Some((to.to_string(), &host[..])) } else { None }).collect();
+        assert_eq!(lines, to.map(|to| (to.to_string(), host)).into_iter().collect::<Vec<_>>());
+        assert!(tos(&net).is_empty() && (to.is_some() || failed(calls.take(&mut net, id, 9, 0).1).contains("at home")), "{host}");
+    }
 }

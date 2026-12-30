@@ -3,6 +3,7 @@
 
 Arguments: names of single tests, e.g. pictures modes. The picture is kept in target/qemu.ppm. QEMU has no HDMI or DPI timing: this proves nothing about the signal.
 """
+import base64
 import collections
 import contextlib
 import concurrent.futures
@@ -19,6 +20,8 @@ import re
 import shutil
 import signal
 import socket
+import socketserver
+import ssl
 import struct
 import subprocess
 import sys
@@ -5942,6 +5945,119 @@ def without_files(_, wait, port):
     quiet(answered)
 
 
+HTTPS_CARD = ROOT / "target/test-https-card.img"
+CHAINS = ROOT / "crates/tls/tests/chains"
+
+
+def pem(kind, der):
+    return f"-----BEGIN {kind}-----\n{base64.encodebytes(der).decode()}-----END {kind}-----\n"
+
+
+def https_server(folder):
+    """A server with TLS that shows a chain of crates/tls/tests by the name it is asked for: `expired.w.example` gets expired.der, most others good.der. The page `/N` has N bytes."""
+    def context(name):
+        chain, data = (CHAINS / f"{name}.der").read_bytes(), pem("PRIVATE KEY", (CHAINS / "leaf.key").read_bytes())
+        while chain:
+            n = int.from_bytes(chain[:2], "big")
+            data, chain = data + pem("CERTIFICATE", chain[2:2 + n]), chain[2 + n:]
+        (file := pathlib.Path(folder, f"{name}.pem")).write_text(data)
+        c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        c.load_cert_chain(file)
+        return c
+
+    contexts = {name: context(name) for name in ("good", "expired", "stranger")}
+
+    def choose(sock, name, _):
+        sock.context = contexts.get((name or "").split(".")[0], contexts["good"])
+
+    contexts["good"].sni_callback = choose
+
+    class Page(socketserver.BaseRequestHandler):
+        def handle(self):
+            with contextlib.suppress(OSError), contexts["good"].wrap_socket(self.request, server_side=True) as s:
+                asked = s.recv(1000).split()
+                s.sendall(https_page(int(asked[1][1:]) if len(asked) > 1 else 0))
+                s.unwrap()
+
+    class Server(socketserver.ThreadingTCPServer):
+        allow_reuse_address = daemon_threads = True
+
+    server = Server(("127.0.0.1", 0), Page)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def https_page(n):
+    return bytes(i * 7 + (i >> 8) & 255 for i in range(n))
+
+
+def https_sum(n):
+    total = 0
+    for b in https_page(n):
+        total = (total << 5 | total >> 27) & 0xFFFFFFFF ^ b
+    return f"{n} {total:08x}"
+
+
+# What the helper of the tests does when it is asked for these names (crates/https), and a word of the log.
+HTTPS_CRASHES = {"crash": "it was told to crash", "wild": "0x21000000", "read": "0x14000000", "deep": "stack", "full": "memory", "hang": ""}
+
+
+def https(server, qmp_path, wait, port):
+    """Lines with TLS by the helper, what it refuses, and that it may crash as it likes."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
+    to = f"10.0.2.2:{server.server_address[1]}"
+    # Without the time no certificate can be judged.
+    ask(f"fetch|{to}|a.example|10", 'Ok("no https: nobody has told Beam the time yet 0')
+    ask(f"now|{int(time.time())}", "Ok")
+    for n in (0, 10, 300_000):
+        ask(f"fetch|{to}|a.example|{n}", f'Ok("ended {https_sum(n)};')
+    four = ", ".join(4 * [f"ended {https_sum(70_000)}"])
+    ask(f"fetch|{to}|a.example|70000|4", f'Ok("{four};')
+    for name in ("expired.w.example", "stranger.w.example", "b.example"):
+        ask(f"fetch|{to}|{name}|10", 'Ok("')
+        said = wait.log().rsplit(f"WORLD fetch|{to}|{name}|10 = ", 1)[1].split("\n")[0]
+        assert "ended" not in said and " 0 00000000;" in said and "helper" not in said, said
+    # Each time it is loaded anew, and a game beside it notices nothing.
+    ask("start|/games/c64/Probe.prg", 'Ok("done")')
+    for n, (name, word) in enumerate(HTTPS_CRASHES.items(), 1):
+        ask(f"fetch|{to}|{name}.example|10", 'Ok("the helper for https has crashed 0')
+        assert wait("https: the helper is gone", n), name
+        assert word in wait.log().rsplit("https: the helper is gone", 1)[1].split("\n")[0], f"{name}: not for the right reason"
+        ask(f"fetch|{to}|a.example|5000", f'Ok("ended {https_sum(5000)};')
+        ask("guest|", 'Ok("Some')
+    ask("turns|", "Ok")
+    ask("end|", 'Ok("done")')
+    quiet(answered)
+
+
+def https_without(why, server, qmp_path, wait, port):
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
+    ask(f"now|{int(time.time())}", "Ok")
+    ask(f"fetch|10.0.2.2:{server.server_address[1]}|a.example|10", f'Ok("no https: {why}')
+    quiet(answered)
+
+
+def test_https():
+    fill_states(HTTPS_CARD)
+    card, extra = f"{HTTPS_CARD}@@1048576", ("-drive", f"if=sd,format=raw,file={HTTPS_CARD}")
+    helper = (ROOT / "target/apps-test/https.app").read_bytes()
+    with tempfile.TemporaryDirectory() as tmp:
+        server = https_server(tmp)
+        (apps := pathlib.Path(tmp, "apps")).mkdir()
+        damaged = bytearray(helper)
+        damaged[len(damaged) // 2] ^= 1
+        for name, data, why in (("no helper", None, "/apps/https.app is missing"), ("a damaged helper", damaged, "https.app: "), ("a helper cut off", helper[:300_000], ""), ("https", helper, None)):
+            if data:
+                (apps / "https.app").write_bytes(data)
+                subprocess.run(["mcopy", "-o", "-s", "-i", card, apps, "::"], check=True)
+            log = run(name, "systems", "ready", functools.partial(https, server) if why is None else functools.partial(https_without, why, server), extra)
+            assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1, name
+            check_card(HTTPS_CARD)
+        server.shutdown()
+
+
 def test_app_files():
     fill_states(FILES_CARD)
     card = f"{FILES_CARD}@@1048576"
@@ -7313,7 +7429,7 @@ KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,s
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "keyboard", "modes", "nas", "net", "newest")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring")}
-NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "switching", "systems", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "app_files", "viewer", "ringlet", "player", "apps", "mcp", "record")}
+NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "switching", "systems", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "app_files", "viewer", "ringlet", "player", "apps", "https", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 NEEDS |= {"installs": {"card", "short-trial"}, "clock": {"keys", "short-trial"}}
 NEEDS |= {"output": {"keys"}}
@@ -7327,6 +7443,10 @@ for name, features in KERNELS.items():
 if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files", "housed", "bring"} & set(sys.argv[1:]):
     for which in ([], ["probe"]):
         subprocess.run([ROOT / "scripts/apps.sh", *which], check=True, stdout=subprocess.DEVNULL)
+
+
+if not sys.argv[1:] or "https" in sys.argv[1:]:
+    subprocess.run([ROOT / "scripts/apps.sh", "https-test"], check=True, stdout=subprocess.DEVNULL)
 
 
 def test_updates():
@@ -7388,7 +7508,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_clock, test_output, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_one_disk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_keyboard, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_clock, test_output, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_one_disk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_keyboard, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):

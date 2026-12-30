@@ -105,7 +105,7 @@ impl Air {
                     self.notes = text;
                     Told::Written
                 }
-                Wish::Call { host, port } => {
+                Wish::Call { host, port } | Wish::Secure { host, port } => {
                     self.calls.push(format!("{host}:{port}"));
                     self.line = Some((self.pictures, 0, false));
                     Told::Call(self.calls.len() as u32)
@@ -201,7 +201,7 @@ fn a_line_that_is_cut_off() {
 fn what_never_plays_is_given_up() {
     for (mood, why) in [
         (Mood::Gone(0, 1000), "no network"), (Mood::Rubbish, "it sends something else than MP3"), (Mood::Says("HTTP/1.1 404 x\r\n\r\n"), "this station isn't there any more"),
-        (Mood::Says("HTTP/1.1 200 OK\r\nContent-Type: audio/aacp\r\n\r\n"), "it sends AAC, only MP3 can be played"), (Mood::Says("\0\0\0\0\0"), "the server sends rubbish"), (Mood::Says("HTTP/1.1 302 x\r\nLocation: https://a.example/\r\n\r\n"), "only plain http can be reached, this is https"),
+        (Mood::Says("HTTP/1.1 200 OK\r\nContent-Type: audio/aacp\r\n\r\n"), "it sends AAC, only MP3 can be played"), (Mood::Says("\0\0\0\0\0"), "the server sends rubbish"), (Mood::Says("HTTP/1.1 302 x\r\nLocation: ftp://a.example/\r\n\r\n"), "only addresses with http can be reached"),
         (Mood::Says("HTTP/1.1 200 OK\r\nContent-Type: audio/x-mpegurl\r\n\r\n#EXTM3U\n#EXT-X-VERSION:3\nx.ts\n"), "there is no station in this list that can be played"),
         (Mood::Says("HTTP/1.1 200 OK\r\nContent-Type: audio/x-mpegurl\r\n\r\nhttp://radio.example/list"), "there is no station in this list that can be played"),
     ] {
@@ -279,7 +279,7 @@ fn the_answer_of_a_search() {
     let found: Vec<_> = air.app.desk.found.iter().map(|f| (&f.station.name[..], &f.station.url[..], &f.info[..], &f.genre[..])).collect();
     // The others don't have both words.
     assert_eq!(found, [("One FM", "http://one.example:8000/live", "DE 128 kbit/s", "rock, pop")]);
-    assert_eq!((air.app.desk.screen, &air.calls[..]), (Screen::Results, &vec!["all.api.radio-browser.info:80".to_string(); 5][..]));
+    assert_eq!((air.app.desk.screen, &air.calls[..]), (Screen::Results, &vec!["all.api.radio-browser.info:443".to_string(); 5][..]));
     // Nothing fits: what to try instead.
     air.app.desk.words = "polka".into();
     air.app.search();
