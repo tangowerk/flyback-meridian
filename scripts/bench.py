@@ -109,7 +109,9 @@ class Pi:
         time.sleep(2)
 
     def back(self):
-        """To the kernel of the card, by Ctrl+Alt+Del."""
+        """To the kernel of the card, by Ctrl+Alt+Del over the menu bar: with a game in front it would only reset that."""
+        self.send("LB-KEY=\x45")
+        time.sleep(1)
         self.send("LB-KEY=\x4c\xe0\xe2")
         for _ in range(60):
             time.sleep(1)

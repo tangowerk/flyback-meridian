@@ -115,6 +115,59 @@ fn a_state_goes_on_with_its_disk() {
     }
 }
 
+/// Pictures until it says that it is stuck, with these keys held all the time.
+fn stuck(e: &mut Emulator, card: &mut Card, keys: &[u8], pictures: u32) -> Option<u32> {
+    let mut input = Input::default();
+    keys.iter().for_each(|&k| input.keys.set(k, true));
+    (0..pictures).find(|_| {
+        e.run_frame(&input, &mut Vec::new());
+        card.step(e);
+        e.is_stuck()
+    })
+}
+
+const CHORD: [u8; 3] = [0xE0, 0xE2, 0x4C];
+
+/// All three in one picture, as a computer presses them. The BIOS hears of it wherever the program is, and at any speed.
+#[test]
+fn ctrl_alt_del_is_the_machines_own() {
+    for speed in 0..4 {
+        let mut e = Emulator::load_game(System::Pc, &Game { name: NAME, disks: &[&[]], first: 0, options: &[speed, 0] }, &roms(), 48_000, None).unwrap();
+        let mut card = Card::new(1);
+        run(&mut e, &mut card, 0..900);
+        assert!(is_at_the_end(&e), "{speed}");
+        assert_eq!(stuck(&mut e, &mut card, &CHORD, 300), None, "{speed}");
+        assert!(!is_at_the_end(&e), "{speed}: it didn't start again");
+        // From the beginning to the end once more.
+        run(&mut e, &mut card, 0..900);
+        assert!(is_at_the_end(&e), "{speed}");
+    }
+}
+
+/// A program that has the interrupts off, and one that has the keyboard for itself and wants nothing of these keys.
+#[test]
+fn who_doesnt_hear_ctrl_alt_del_is_stuck() {
+    let own = [
+        0x31, 0xC0, 0x8E, 0xD8, // xor ax, ax; mov ds, ax
+        0xFA, 0xC7, 0x06, 0x24, 0x00, 0x13, 0x7C, 0xA3, 0x26, 0x00, 0xFB, // cli; int 9 is at 0:7C13 now; sti
+        0xF4, 0xEB, 0xFD, 0x90, // hlt, for ever
+        0x50, 0xE4, 0x60, 0xB0, 0x20, 0xE6, 0x20, 0x58, 0xCF, // push ax; in al, 60h; end of interrupt; pop ax; iret
+    ];
+    for (program, end) in [(&[0xFA, 0xEB, 0xFE][..], "off"), (&own, "its own")] {
+        let (mut e, mut card) = (start(), Card::new(0));
+        card.image[..program.len()].copy_from_slice(program);
+        // Held since before the start, that was for somebody else.
+        assert_eq!(stuck(&mut e, &mut card, &CHORD, 300), None, "{end}");
+        assert_eq!(stuck(&mut e, &mut card, &CHORD[..2], 100), None, "{end}");
+        let at = stuck(&mut e, &mut card, &CHORD, 300);
+        assert!(at.is_some_and(|n| (50..70).contains(&n)), "{end}: {at:?}");
+        // Whoever goes back to a state of before begins anew.
+        let state = e.save_state();
+        e.load_state(&state).unwrap();
+        assert!(!e.is_stuck(), "{end}");
+    }
+}
+
 #[test]
 fn what_is_no_disk_is_told() {
     let (mut e, mut card) = (start(), Card::new(0));

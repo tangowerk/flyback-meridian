@@ -131,7 +131,7 @@ impl Screen for Tv<'_> {
         if !self.display.has_hardware() {
             return out.copy_from_slice(self.display.fb.seen(page, y));
         }
-        self.display.seen_line(y, page, over, over.and_then(|over| self.private[over].as_ref()), pulled, out);
+        self.display.seen_line(y, page, over, over.and_then(|over| self.private[over].as_deref()), pulled, out);
     }
 }
 

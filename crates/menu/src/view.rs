@@ -4,7 +4,7 @@
 //! interlaced picture, which would flicker.
 
 use crate::{Button, Image};
-use alloc::sync::Arc;
+use alloc::{sync::Arc, vec::Vec};
 use core::fmt;
 use core::ops::Range;
 use luneo_beam_gpu::Look;
@@ -70,7 +70,30 @@ struct Item {
     kind: Kind,
 }
 
+/// Left, top, width and height.
+pub(crate) type Rect = (i32, i32, i32, i32);
+
+fn meet(a: Rect, b: Rect) -> bool {
+    a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
+}
+
+/// Where the sign that somebody controls is on a page, and what the page has there without it: a video and whoever controls get that.
+pub struct Cover {
+    pub across: Range<usize>,
+    lines: Range<usize>,
+    under: Vec<u32>,
+}
+
+impl Cover {
+    /// What is under it in line `y`; `None`: it isn't in this line.
+    pub fn line(&self, y: usize) -> Option<&[u32]> {
+        self.lines.contains(&y).then(|| self.under.get((y - self.lines.start) * self.across.len()..)?.get(..self.across.len()))?
+    }
+}
+
 const ITEMS: usize = 128;
+/// Of them for the sign.
+const SIGN: usize = 3;
 
 /// What a click does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,8 +117,9 @@ pub struct View {
     items: [Item; ITEMS],
     count: usize,
     text: Text<1536>,
-    /// Names somebody, so it is for the TV set and not for a video: left, top, width and height in large pixels.
-    pub(crate) private: Option<[i32; 4]>,
+    /// The sign that somebody controls, and where it is in large pixels: it names them, so it is for the TV set and not for a video.
+    sign: Vec<Item>,
+    signed: Rect,
     /// Tip of the mouse pointer, in large pixels.
     pub(crate) pointer: Option<(i32, i32)>,
     /// Of what is under it the last one.
@@ -105,7 +129,7 @@ pub struct View {
 impl View {
     pub fn new(size: (usize, usize)) -> Self {
         let nothing = Item { x: 0, y: 0, colour: 0, kind: Kind::Fill { width: 0, height: 0 } };
-        Self { size, scale: scale(size), image: None, look: None, picture: None, private: None, pointer: None, under: None, items: [nothing; ITEMS], count: 0, text: Text::new() }
+        Self { size, scale: scale(size), image: None, look: None, picture: None, sign: Vec::new(), signed: (0, 0, 0, 0), pointer: None, under: None, items: [nothing; ITEMS], count: 0, text: Text::new() }
     }
 
     /// Whether it was made for a screen of this size.
@@ -119,15 +143,46 @@ impl View {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.image.is_none() && self.look.is_none() && self.count == 0
+        self.image.is_none() && self.look.is_none() && self.count == 0 && self.sign.is_empty()
     }
 
-    /// What isn't for a video, as pixels and lines.
-    pub fn private(&self) -> Option<(Range<usize>, Range<usize>)> {
-        let [x, y, width, height] = self.private?;
+    /// Whether nothing of what was put here so far is in this place, or (`ground`) only the ground of a page.
+    pub(crate) fn is_free(&self, place: Rect, ground: bool) -> bool {
+        let of = |i: &Item| match i.kind {
+            Kind::Fill { width, height } => (i.x, i.y, width, height),
+            Kind::Letters { len, .. } => (i.x, i.y, len as i32 * LETTER, LETTER),
+        };
+        let picture = self.picture.as_ref().map(|(x, y, _)| (*x, *y, THUMB.0 as i32, THUMB.1 as i32));
+        !self.items[..self.count].iter().filter(|i| !ground || i.colour != PANEL).map(of).chain(picture).any(|r| meet(r, place))
+    }
+
+    /// The same for something else that is there, in pixels.
+    pub(crate) fn is_beside(&self, place: Rect, other: Rect) -> bool {
+        let (across, down) = (self.scale.0 as i32, self.scale.1 as i32);
+        !meet((place.0 * across, place.1 * down, place.2 * across, place.3 * down), other)
+    }
+
+    /// What is put here from the item `from` on is the sign. It is in this place, and above everything else.
+    pub(crate) fn sign(&mut self, place: Rect, from: usize) {
+        self.sign.extend(&self.items[from.min(self.count)..self.count]);
+        (self.signed, self.count) = (place, from.min(self.count));
+    }
+
+    /// Where the sign begins; there is always room for it.
+    pub(crate) fn begin_sign(&mut self) -> usize {
+        self.count = self.count.min(ITEMS - SIGN);
+        self.count
+    }
+
+    /// For the sign of a new page, before any `draw_sign`.
+    pub fn cover(&self) -> Option<Cover> {
+        if self.sign.is_empty() {
+            return None;
+        }
+        let (x, y, width, height) = self.signed;
         let range = |from: i32, len: i32, by: usize, most: usize| [from, from + len].map(|n| (n.max(0) as usize * by).min(most));
         let ([left, right], [top, bottom]) = (range(x, width, self.scale.0, self.size.0), range(y, height, self.scale.1, self.size.1));
-        Some((left..right, top..bottom))
+        Some(Cover { across: left..right, lines: top..bottom, under: Vec::with_capacity((right - left) * (bottom - top)) })
     }
 
     fn push(&mut self, item: Item) {
@@ -200,9 +255,28 @@ impl View {
             None if self.look.is_some() => {}
             None => line.fill(0),
         }
+        self.put(&self.items[..self.count], y, line);
+        let (row, scale) = ((y / self.scale.1) as i32, self.scale.0);
+        if let Some((x, y, picture)) = &self.picture
+            && let Some(from) = usize::try_from(row - y).ok().and_then(|row| picture.as_chunks::<{ THUMB.0 }>().0.get(row))
+            && let Some(line) = line.get_mut(*x as usize * scale..)
+        {
+            line.chunks_mut(scale).zip(from).for_each(|(out, p)| out.fill(p | 0xFF00_0000));
+        }
+    }
+
+    /// The sign, after everything else of line `y`. `cover` keeps what was there; its lines come one after the other.
+    pub fn draw_sign(&self, y: usize, line: &mut [u32], cover: &mut Cover) {
+        if cover.lines.contains(&y) {
+            cover.under.extend(&line[cover.across.clone()]);
+            self.put(&self.sign, y, line);
+        }
+    }
+
+    fn put(&self, items: &[Item], y: usize, line: &mut [u32]) {
         let row = (y / self.scale.1) as i32;
         let scale = self.scale.0;
-        for item in &self.items[..self.count] {
+        for item in items {
             let row = row - item.y;
             match item.kind {
                 Kind::Fill { width, height } if (0..height).contains(&row) => {
@@ -226,12 +300,6 @@ impl View {
                 }
                 _ => {}
             }
-        }
-        if let Some((x, y, picture)) = &self.picture
-            && let Some(from) = usize::try_from(row - y).ok().and_then(|row| picture.as_chunks::<{ THUMB.0 }>().0.get(row))
-            && let Some(line) = line.get_mut(*x as usize * scale..)
-        {
-            line.chunks_mut(scale).zip(from).for_each(|(out, p)| out.fill(p | 0xFF00_0000));
         }
     }
 }
