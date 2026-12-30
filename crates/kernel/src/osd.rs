@@ -34,8 +34,6 @@ const HARD_US: u64 = 10_000_000;
 const LINES: usize = 32;
 /// How often what is shown is looked at again without a key: a second counts down.
 const REFRESH_US: u64 = 200_000;
-/// Longer in the SD card's way than the sound can wait: only in silence.
-const QUIET_US: u64 = 1_000_000;
 
 /// What is pressed for the menu and the shell.
 #[derive(Clone, Copy, Debug)]
@@ -51,6 +49,7 @@ pub struct Keys {
     players: Cell<Players>,
     typed: Cell<Typed>,
     device: Cell<Option<(u16, u16)>>,
+    types: Cell<bool>,
     /// The keys belong to a game, but for a few.
     game: Cell<bool>,
     /// The keys belong to the shell, but for a few.
@@ -90,7 +89,7 @@ pub struct Keys {
 impl Keys {
     pub const fn new() -> Self {
         Self {
-            events: RefCell::new(Events::NONE), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None), game: Cell::new(false), shell: Cell::new(false), called: Cell::new(false), clicks: RefCell::new(Events::NONE), wheel: Cell::new(0), hand: Hand::NONE, seats: RefCell::new(Seats::NONE), fresh: Cell::new(0), catches: Cell::new(false), caught: Cell::new(None), rush: Cell::new(0), rushed: Cell::new(0), reset: Cell::new(false), beside: Cell::new(false), aside: Cell::new(0),
+            events: RefCell::new(Events::NONE), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None), types: Cell::new(false), game: Cell::new(false), shell: Cell::new(false), called: Cell::new(false), clicks: RefCell::new(Events::NONE), wheel: Cell::new(0), hand: Hand::NONE, seats: RefCell::new(Seats::NONE), fresh: Cell::new(0), catches: Cell::new(false), caught: Cell::new(None), rush: Cell::new(0), rushed: Cell::new(0), reset: Cell::new(false), beside: Cell::new(false), aside: Cell::new(0),
             #[cfg(feature = "test-keys")]
             points: Cell::new(false),
             #[cfg(feature = "test-keys")]
@@ -289,14 +288,28 @@ impl Keys {
     }
 
     /// Vendor and product of the remote or keyboard.
-    pub fn set_device(&self, device: Option<(u16, u16)>) {
+    pub fn set_device(&self, device: Option<(u16, u16)>, types: bool) {
+        self.types.set(types);
         self.device.set(device);
+    }
+
+    /// A keyboard is there, or a remote that says that it is one.
+    pub fn types(&self) -> bool {
+        #[cfg(feature = "test-keys")]
+        if MADE_UP.load(core::sync::atomic::Ordering::Relaxed) {
+            return true;
+        }
+        self.types.get()
     }
 
     pub fn device(&self) -> Option<(u16, u16)> {
         self.device.get()
     }
 }
+
+/// For tests: as if a keyboard was plugged in.
+#[cfg(feature = "test-keys")]
+pub static MADE_UP: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 pub fn change<T: Copy, R>(cell: &Cell<T>, f: impl FnOnce(&mut T) -> R) -> R {
     let mut value = cell.get();
@@ -353,8 +366,6 @@ pub struct Osd {
     before: Option<Mode>,
     /// The picture was moved or stretched, and the signal starts anew for it.
     places: bool,
-    /// When somebody last sent sound.
-    heard: u64,
     #[cfg(feature = "test-keys")]
     watch: scart::Watch,
     /// The display's.
@@ -370,6 +381,8 @@ pub struct Osd {
     pub clock: Option<Clock>,
     /// The game has to be over by then, because of a restart.
     leaving: Option<u64>,
+    /// On their way to the card, since when, and whether they are written.
+    saving: Option<(Settings, u64, bool)>,
     /// To be done in the next turn.
     later: Option<Action>,
     /// Files for an app, and what the menu wants there next.
@@ -406,13 +419,18 @@ impl Osd {
         audio.set_volume(settings.volume);
         display.set_places(settings);
         Self {
-            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, heard: 0, output: display.output(), scenes: KeptNames::NONE, locked: false, reset: false, restart_at: None, clock: None, leaving: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, first: Vec::new(), bar: false, over: Over::new(display.mode()), used: false, pads_seen: false, pull: false, type_in: None, eject: None, replaced: false, beam: Beam::default(),
+            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, output: display.output(), scenes: KeptNames::NONE, locked: false, reset: false, restart_at: None, clock: None, leaving: None, saving: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, first: Vec::new(), bar: false, over: Over::new(display.mode()), used: false, pads_seen: false, pull: false, type_in: None, eject: None, replaced: false, beam: Beam::default(),
             #[cfg(feature = "test-keys")]
             test: Default::default(),
             places: false,
             #[cfg(feature = "test-keys")]
             watch: scart::Watch::new(),
         }
+    }
+
+    /// Nothing was ever set on this card, also not which keyboard it is.
+    pub fn is_new(&self) -> bool {
+        self.menu.settings.is_new
     }
 
     pub fn zone(&self) -> Zone {
@@ -554,10 +572,6 @@ impl Osd {
     /// Where it is to come out.
     pub fn sound_out(&self) -> SoundOut {
         self.menu.settings.sound_out
-    }
-
-    pub fn sound(&mut self) {
-        self.heard = time::micros();
     }
 
     /// Call in every turn of the main loop.
@@ -755,24 +769,8 @@ impl Osd {
             picture.release(display);
             facts.mode = display.mode();
         }
-        // The game still stands: once it goes on, writing takes longer than its sound can wait.
-        if was_open
-            && !self.menu.is_open()
-            && picture.playing
-            && !shelf.is_changing()
-            && let Some(settings) = self.menu.unsaved_now()
-        {
-            audio.silence();
-            save(&settings);
-        }
-        if now > self.heard + QUIET_US
-            && !cfg!(feature = "bench")
-            && !shelf.is_changing()
-            && let Some(settings) = self.menu.unsaved(now)
-        {
-            save(&settings);
-        }
         self.draw(display, &facts);
+        self.save(shelf);
         drop(seats);
         // From the next turn on what they send is for the page, or for the menu again.
         keys.watch_pads(self.menu.watches());
@@ -930,6 +928,28 @@ impl Osd {
         }
     }
 
+    /// The settings, piece by piece, beside whatever runs.
+    fn save(&mut self, shelf: &mut Shelf) {
+        if cfg!(feature = "bench") {
+            return;
+        }
+        let now = time::micros();
+        // What is set while the last ones are written comes after them.
+        if self.saving.is_none() {
+            self.saving = if self.leaving.is_some() { self.menu.unsaved_now() } else { self.menu.unsaved(now) }.map(|s| (s, now, false));
+        }
+        let Some((settings, since, written)) = &mut self.saving else { return };
+        match shelf.save_settings(settings, written) {
+            Poll::Pending => return,
+            Poll::Ready(Ok(())) => println!("settings {} saved in {} us", settings.number, now - *since),
+            Poll::Ready(Err(why)) => {
+                println!("settings not saved: {why}");
+                self.menu.not_saved();
+            }
+        }
+        self.saving = None;
+    }
+
     /// Before a restart or another kernel: the game in front ends, and what it has reached goes to the card. True: nothing is left to wait for.
     /// `cut`: the sticks lose their power for a moment, as with every restart.
     pub fn leave(&mut self, shelf: &mut Shelf, cut: bool) -> bool {
@@ -940,16 +960,17 @@ impl Osd {
             now + wait
         });
         // Sticks get a little longer: one that stores 120 KB at a time may be slow.
-        let quiet = self.play.is_done() && shelf.sticks.is_quiet() && !(shelf.home().is_disk() && shelf.is_writing());
+        let quiet = self.play.is_done() && shelf.sticks.is_quiet() && !(shelf.home().is_disk() && shelf.is_writing()) && (cfg!(feature = "bench") || self.saving.is_none() && !self.menu.is_unsaved());
         let done = quiet && (!cut || shelf.sticks.park()) || now > end + if shelf.sticks.is_quiet() && !cut { 0 } else { STICKS_US };
         if done {
             println!("usb: {}", if shelf.sticks.is_quiet() { "everything stored" } else { "NOT everything stored" });
             self.leaving = None;
-            // What was set a moment ago still waits to be saved.
+            // Something else has kept the card busy for all that time.
+            let begun = self.saving.take().map(|s| s.0);
             if !cfg!(feature = "bench")
-                && let Some(settings) = self.menu.unsaved_now()
+                && let Some(settings) = self.menu.unsaved_now().or(begun)
             {
-                save(&settings);
+                println!("settings {}, all at once: {:?}", settings.number, card::save(&settings));
             }
         }
         done
@@ -1068,11 +1089,7 @@ impl Osd {
             Some(play::Say::Nothing) => self.menu.hush(),
             None => {}
         }
-        let playing = picture.playing && !paused;
-        keys.game.set(playing);
-        if playing {
-            self.sound();
-        }
+        keys.game.set(picture.playing && !paused);
     }
 
     /// A new mode has nothing over its picture yet.
@@ -1274,14 +1291,6 @@ pub fn test_key(keys: &Keys, data: &[u8]) -> bool {
     keys.press(button, true);
     keys.press(button, false);
     true
-}
-
-fn save(settings: &Settings) {
-    let begin = time::micros();
-    match card::save(settings) {
-        Ok(()) => println!("settings {} saved in {} us", settings.number, time::micros() - begin),
-        Err(e) => println!("settings not saved: {e:?}"),
-    }
 }
 
 /// For the menu. What a person knows it by goes first: the name of its first volume.

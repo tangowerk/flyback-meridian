@@ -94,7 +94,12 @@ pub fn write(part: &Part, blocks: &[Block], start: u32) -> Result<(), sd::Error>
     Ok(())
 }
 
-/// Waits until everything is there for good. A card has stored what it has taken.
+/// Whether everything is there for good. A card has stored what it has taken.
+pub fn is_stored() -> Result<bool, sd::Error> {
+    part().map_or(Ok(true), |part| part?.disk().is_stored().map_err(sd::Error::Disk))
+}
+
+/// Waits for that.
 pub fn store() -> Result<(), sd::Error> {
     let Some(part) = part() else { return Ok(()) };
     let part = part?;

@@ -109,6 +109,8 @@ struct Device {
     id: (u16, u16),
     /// What it calls itself, once somebody asked.
     name: String,
+    /// One of its interfaces is a keyboard.
+    types: bool,
     /// The key sources by the endpoint they send from.
     keys: [Option<(usize, Decoder)>; INTERFACES],
     controllers: [Option<Controller>; 2],
@@ -182,7 +184,8 @@ impl Devices<'_> {
 
     /// The diagnostics name the first device with keys.
     fn name(&self) {
-        self.keys.set_device(self.list.iter().flatten().find(|d| d.keys.iter().any(Option::is_some)).map(|d| d.id));
+        let types = self.list.iter().flatten().any(|d| d.types);
+        self.keys.set_device(self.list.iter().flatten().find(|d| d.keys.iter().any(Option::is_some)).map(|d| d.id), types);
     }
 }
 
@@ -837,7 +840,7 @@ impl Tree<'_> {
         usb.open(slot, place, &endpoints[..count]).await?;
         usb.control(slot, setup(SET_CONFIGURATION, start[5] as u16, 0, 0), &mut []).await?;
 
-        let mut device = Device { slot: slot.id, id, name: called, keys: [const { None }; INTERFACES], controllers: [const { None }; 2], stick: None, others: 0, unknown: 0, stopped: false };
+        let mut device = Device { slot: slot.id, id, name: called, types: false, keys: [const { None }; INTERFACES], controllers: [const { None }; 2], stick: None, others: 0, unknown: 0, stopped: false };
         let mut asked = [(0, 0); INTERFACES];
         // Interfaces and endpoints of keyboards with simple reports.
         let mut keyboards = [None; INTERFACES];
@@ -880,6 +883,7 @@ impl Tree<'_> {
         }
         // Those that were asked before they were set up have said it.
         let to_name = about[4] != OWN_CLASS && (device.keys.iter().any(Option::is_some) || device.controllers.iter().any(Option::is_some));
+        device.types = keyboards.iter().any(Option::is_some);
         let speed = match slot.speed {
             FULL => "12 Mbit/s",
             HIGH => "480 Mbit/s",

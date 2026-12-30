@@ -218,7 +218,10 @@ fn says_what_is_wrong() {
     e.load_state(&state).unwrap();
     run(&mut e, 40, Some(&board), &game);
     assert_eq!(*e.progress(), Progress::Running);
-    // Without its own program there is only this.
-    let why = Emulator::load(System::NeoGeo, "a.zip", &[], &Roms::default(), 48_000, None).err().expect("not built in");
-    assert!(why.to_string().contains("/apps/neogeo.app"));
+}
+
+/// What the kernel links, and what cards and updates bring instead, are the same list.
+#[test]
+fn the_kernel_has_what_nobody_brings() {
+    System::ALL.iter().for_each(|s| assert_eq!(luneo_beam_emu::built_in(*s).is_some(), s.is_built_in(), "{s:?}"));
 }

@@ -6,7 +6,7 @@ the picture, keyboard, mouse and joystick, and the shell and the files on the ca
 ## Set up
 
 1. Pair the PC, as for SSH: `ssh pair` at the device, `ssh ADDRESS` on the PC, yes at the device. Every PC that is paired may control the device, and nobody else.
-2. Build it: `cargo build --release -p luneo-beam-mcp`. The program is `target/release/beam-mcp`; it needs `ssh` and `sftp` of OpenSSH.
+2. Get it: `beam-mcp` is in `beam-tools-x86_64-linux.tar.gz` of each [release](https://github.com/tangowerk/luneo-beam/releases) (`aarch64` for ARM), for any Linux. Or build it: `cargo build --release -p luneo-beam-mcp`, then it is `target/release/beam-mcp`. It needs `ssh` and `sftp` of OpenSSH.
 3. Tell the client. Claude Code:
 
    ```sh

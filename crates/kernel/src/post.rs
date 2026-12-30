@@ -117,6 +117,8 @@ pub struct Facts {
     pub mbit: Option<u32>,
     pub address: Option<Ipv4Address>,
     pub zone: Zone,
+    /// Nobody has said yet what kind of keyboard it is.
+    pub is_new: bool,
 }
 
 /// What the shell and the menu know.
@@ -248,6 +250,11 @@ impl Post {
                     self.ended = true;
                     println!("post: over");
                     shell.begin();
+                    // Only a person who has a keyboard there, and hasn't gone past all of this to a game or come from the network.
+                    if facts.is_new && keys.types() {
+                        println!("asks which keyboard it is");
+                        shell.ask_keyboard();
+                    }
                     return;
                 }
                 n => {

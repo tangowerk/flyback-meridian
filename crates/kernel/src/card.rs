@@ -10,7 +10,7 @@ use luneo_beam_emu::{System, answer::MOST_STATE};
 use luneo_beam_files::LOST;
 use luneo_beam_games::{Files, Library, Load, State, Stored};
 use luneo_beam_home::{Answer, Fault, Kind};
-use luneo_beam_menu::{FILE_LEN, PART, Settings};
+use luneo_beam_menu::{FILE_LEN, Settings};
 use luneo_beam_proto as proto;
 use luneo_beam_saves::{BLOCK, Check, HEAD, Room, Run, head};
 use embedded_sdmmc::{Block, BlockDevice, BlockIdx, Mode, TimeSource, Timestamp, VolumeIdx, VolumeManager};
@@ -245,33 +245,36 @@ pub fn update_key() -> Result<Option<[u8; 32]>, ()> {
     }
 }
 
-/// What was set with the remote; `None` if nothing was.
-pub fn settings() -> Option<Settings> {
-    with_card(|root| Ok(read_settings(root))).ok()?
+/// What was set with the remote. New are they only on a card that was read and has none.
+pub fn settings() -> Settings {
+    let read = with_card(|root| {
+        let is_new = SETTINGS.iter().all(|name| matches!(root.open_file_in_dir(*name, Mode::ReadOnly), Err(embedded_sdmmc::Error::NotFound)));
+        Ok(read_settings(root).unwrap_or_else(|| {
+            let mut settings = Settings::default();
+            settings.is_new = is_new;
+            settings
+        }))
+    });
+    read.unwrap_or_default()
 }
 
+/// All at once, 40 ms and more: only when the system ends. Else there is `Shelf::save_settings`.
 pub fn save(settings: &Settings) -> Result<(), Error> {
     with_card(|root| write_settings(root, settings))
 }
 
 fn read_settings(root: &Directory) -> Option<Settings> {
-    let read = |name, most: usize| {
-        let file = root.open_file_in_dir(name, Mode::ReadOnly).ok()?;
-        let mut data = [0; FILE_LEN];
+    let mut data = [[0; FILE_LEN]; 2];
+    let mut lens = [0; 2];
+    for ((name, data), len) in SETTINGS.iter().zip(&mut data).zip(&mut lens) {
         // Those of older kernels are shorter.
-        let n = file.read(&mut data[..most]).ok()?;
-        Settings::read(&data[..n])
-    };
-    let newer = |most| match SETTINGS.map(|name| read(name, most)) {
-        [Some(a), Some(b)] => Some(if a.number.wrapping_sub(b.number) as i32 > 0 { a } else { b }),
-        [a, b] => a.or(b),
-    };
-    // An older kernel writes only the first two parts, and the third one doesn't fit to them any more.
-    newer(FILE_LEN).or_else(|| newer(2 * PART))
+        *len = root.open_file_in_dir(*name, Mode::ReadOnly).and_then(|file| file.read(data)).unwrap_or(0);
+    }
+    Settings::newer([&data[0][..lens[0]], &data[1][..lens[1]]])
 }
 
 fn write_settings(root: &Directory, settings: &Settings) -> Result<(), Error> {
-    let (name, data) = (SETTINGS[settings.number as usize % 2], settings.write());
+    let (name, data) = (SETTINGS[settings.file()], settings.write());
     let file = root.open_file_in_dir(name, Mode::ReadWriteCreateOrAppend)?;
     // Always as long: once the file is there, only this one sector and the time in its entry change.
     file.seek_from_start(0)?;
@@ -390,6 +393,8 @@ pub enum User {
     Guest,
     /// The settings of the games.
     Notes,
+    /// Those of the system.
+    Settings,
     /// The states of the game that starts, or goes back to one of them.
     States,
     /// The firmware of the Bluetooth chip.
@@ -1002,6 +1007,26 @@ impl Shelf {
         answer
     }
 
+    /// The settings of the system. The same has to be asked again until there is an answer, with `written` as it was left.
+    pub fn save_settings(&mut self, settings: &Settings, written: &mut bool) -> Answer<()> {
+        if !*written {
+            let (name, data) = (["/", SETTINGS[settings.file()]].concat(), settings.write());
+            let done = ready!(self.tree(User::Settings, |t| t.keep(&name, &data)));
+            // A new file: how much is free is to be noted.
+            if self.tree.as_ref().is_some_and(|t| t.is_untidy()) {
+                self.changed.get_or_insert(time::micros());
+            }
+            done?;
+            *written = true;
+        }
+        // A disk that Beam was started from has them only in its memory until then.
+        match seat::is_stored() {
+            Ok(true) => Poll::Ready(Ok(())),
+            Ok(false) => Poll::Pending,
+            Err(_) => Poll::Ready(Err(Fault::NoCard)),
+        }
+    }
+
     fn ask_tree<T>(&mut self, budget: u64, ask: &mut dyn FnMut(&mut Tree) -> luneo_beam_files::Answer<T, Trouble>) -> Answer<T> {
         let now = time::micros();
         loop {
@@ -1321,11 +1346,6 @@ impl Shelf {
     /// Grows whenever there are other states than before.
     pub fn states_number(&self) -> u32 {
         self.states
-    }
-
-    /// Whether files are being changed: whoever needs the card started anew waits, if it can.
-    pub fn is_changing(&self) -> bool {
-        self.tree.as_ref().is_some_and(|t| t.is_changing()) && time::micros() < self.user.1 + LEFT_US
     }
 
     /// Notes on the card how much is free, and reads the games again if some are new.
