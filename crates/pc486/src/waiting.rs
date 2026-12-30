@@ -313,9 +313,9 @@ impl<B: Bus> Cpu<B> {
             l.ends.push(End { at, string: string.from.map_or(at, |from| (from - l.from) as u32) });
             let known = self.patience.long_round;
             if l.all > if known > 0 { (8 * known).min(LONGEST) } else { LONGEST } || l.breaks > BREAKS {
-                if self.patience.rest.1 >= TRUST {
-                    // Not even after some pauses: it does something else now.
-                    self.patience.long_round = 0;
+                if known > 0 && self.patience.rest.1 >= TRUST {
+                    // Not even after some pauses: it does something else now, for which the failures don't count.
+                    (self.patience.long_round, self.patience.rest.1) = (0, 0);
                 }
                 self.patience.rest_longer();
                 self.stop_watching();
