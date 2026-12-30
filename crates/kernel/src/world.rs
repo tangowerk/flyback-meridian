@@ -1273,6 +1273,8 @@ pub struct Test {
     /// How much of a file is copied, and what is read of the rest.
     copied: (u64, Vec<u8>),
     fetched: Option<Fetch>,
+    /// The same, beside all other questions.
+    load: Option<Fetch>,
 }
 
 /// Some lines at once that ask a server for a page each.
@@ -1281,21 +1283,30 @@ struct Fetch {
     /// The line, whether the question is out, what came with its sum, and how it ended.
     lines: Vec<(luneo_beam_home::LineId, bool, usize, u32, Option<String>)>,
     page: String,
+    /// So often each line begins anew, and who opens it.
+    again: usize,
+    /// Lines that came to their end.
+    over: usize,
+    way: luneo_beam_home::Way,
     begin: u64,
     open: u64,
 }
 
 #[cfg(feature = "test-keys")]
 impl Fetch {
-    fn new(net: &mut dyn Net, to: &str, host: &str, page: &str, lines: usize) -> Result<Self, Fault> {
+    fn new(net: &mut dyn Net, to: &str, host: &str, page: &str, lines: usize, again: usize) -> Result<Self, Fault> {
         use luneo_beam_home::Way;
         let to = to.parse().map_err(|_| Fault::BadName)?;
-        let mut new = Self { lines: Vec::new(), page: page.to_string(), begin: time::micros(), open: 0 };
+        let way = if host.is_empty() { Way::Tcp(to) } else { Way::Tls { to, host: host.to_string() } };
+        let mut new = Self { lines: Vec::new(), page: page.to_string(), again: again * lines, over: 0, way, begin: time::micros(), open: 0 };
         for _ in 0..lines {
-            let way = if host.is_empty() { Way::Tcp(to) } else { Way::Tls { to, host: host.to_string() } };
-            new.lines.push((net.open(way)?, false, 0, 0, None));
+            new.lines.push((net.open(new.way.clone())?, false, 0, 0, None));
         }
         Ok(new)
+    }
+
+    fn end(&self, net: &mut dyn Net) {
+        self.lines.iter().filter(|l| l.4.is_none()).for_each(|l| net.close(l.0));
     }
 
     fn poll(&mut self, net: &mut dyn Net) -> Poll<String> {
@@ -1320,6 +1331,11 @@ impl Fetch {
             }
             if end.is_some() {
                 net.close(*line);
+                self.over += 1;
+                if self.again > 0 && end.as_deref() == Some("ended") && let Ok(new) = net.open(self.way.clone()) {
+                    self.again -= 1;
+                    (*line, *said, *end) = (new, false, None);
+                }
             }
         }
         if self.lines.iter().any(|l| l.4.is_none()) {
@@ -1341,8 +1357,11 @@ impl Test {
             self.bench = Default::default();
             self.copied = Default::default();
             if let Some(old) = self.fetched.take() {
-                old.lines.iter().filter(|l| l.4.is_none()).for_each(|l| w.net().close(l.0));
+                old.end(w.net());
             }
+        }
+        if let Some(load) = &mut self.load {
+            _ = load.poll(w.net());
         }
         let Some(line) = &self.line else { return };
         let begin = time::micros();
@@ -1484,21 +1503,36 @@ impl Test {
                 w.door().wants_login = true;
                 w.door().login.clone().map_or(Poll::Pending, |l| Poll::Ready(Ok(l)))
             }
-            // All calls of apps go there, or where they should: `detour|10.0.2.2:80`.
+            // All calls of apps go there, or where they should: `detour|10.0.2.2:80`, with a name behind it also those with TLS.
             "detour" => {
-                w.play.calls.detour = path.parse().ok();
+                w.play.calls.detour = path.parse().ok().map(|to| (to, Some(a.to_string()).filter(|a| !a.is_empty())));
                 Poll::Ready(Ok(format!("{:?}", w.play.calls.detour)))
             }
             "now" => {
                 crate::date::set(path.parse().unwrap_or(0));
                 Poll::Ready(Ok(crate::date::now().to_string()))
             }
-            // `fetch|IP:PORT|NAME|PAGE|LINES`; without a name there is no TLS.
+            // `load` and what follows is the same, but runs on beside other questions until `loaded|`.
+            // `fetch|IP:PORT|NAME|PAGE|LINES|AGAIN`; without a name there is no TLS.
+            "load" => {
+                let [lines, again] = [1, 0].map(|usual| parts.next().and_then(|n| n.parse().ok()).unwrap_or(usual));
+                Poll::Ready(Fetch::new(w.net(), path, a, b, lines, again).map(|new| {
+                    self.load = Some(new);
+                    "begun".to_string()
+                }))
+            }
+            // How far it is; it ends.
+            "loaded" => Poll::Ready(self.load.take().ok_or(Fault::NotFound).map(|load| {
+                load.end(w.net());
+                let bytes: usize = load.lines.iter().map(|l| l.2).sum();
+                let over = load.lines.iter().filter_map(|l| l.4.clone()).collect::<Vec<_>>();
+                format!("{bytes} bytes, {} lines over, {} us; {}", load.over, time::micros() - load.begin, over.join(", "))
+            })),
             "fetch" => {
-                let lines = parts.next().and_then(|n| n.parse().ok()).unwrap_or(1);
+                let [lines, again] = [1, 0].map(|usual| parts.next().and_then(|n| n.parse().ok()).unwrap_or(usual));
                 let fetch = match &mut self.fetched {
                     Some(fetch) => Ok(fetch),
-                    empty => Fetch::new(w.net(), path, a, b, lines).map(|new| empty.insert(new)),
+                    empty => Fetch::new(w.net(), path, a, b, lines, again).map(|new| empty.insert(new)),
                 };
                 match fetch.map(|f| f.poll(w.net())) {
                     Ok(Poll::Pending) => Poll::Pending,

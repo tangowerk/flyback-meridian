@@ -22,6 +22,7 @@ import sys
 import tempfile
 import time
 
+import fake_tls
 import keys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -41,6 +42,11 @@ def make_stick():
         files.mkdir()
         subprocess.run(["cargo", "run", "--quiet", "--release", "-p", "luneo-beam-emu-check", "--example", "bench", files], cwd=ROOT, check=True)
         (files / "saves").mkdir()
+        # The helper that believes scripts/fake_tls.py, and the PC, if somebody has built them (scripts/apps.sh).
+        (files / "apps").mkdir()
+        for app in (ROOT / "target/apps-test/https.app", ROOT / "target/apps/pc.app"):
+            if app.exists():
+                shutil.copy(app, files / "apps")
         (files / "beam-home.txt").write_text(f"id: {1:032x}\ndisk: BENCH\n")
         with image.open("wb") as f:
             f.truncate(64 << 20)
@@ -185,6 +191,47 @@ def lag(pi, part, times=40):
             "begun": f"{int(steady[1]) / 1000:.1f}", "missed": steady[0], "gaps": steady[2]}
 
 
+# What happens in the network while a game runs: a page without TLS, the same with TLS, and one line after the other, each with a greeting.
+LOADS = {"": None, "+ http": "load|{plain}||100000000|1", "+ https": "load|{tls}|a.example|100000000|1", "+ 4 https": "load|{tls}|a.example|100000000|4", "+ greetings": "load|{tls}|a.example|100|1|100000", "+ 4 greetings": "load|{tls}|a.example|100|4|100000"}
+
+
+def servers(address):
+    """The computer's own address as the Pi sees it, with a page without and one with TLS."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.connect((address, 24198))
+        own = s.getsockname()[0]
+    return {"plain": f"{own}:{fake_tls.start(own, tls=False).server_address[1]}", "tls": f"{own}:{fake_tls.start(own).server_address[1]}"}
+
+
+def beside(pi, part, there):
+    """How a game gets on beside each of LOADS: rows for the table."""
+    game, mode = (part.split(":") + ["own"])[:2]
+    pi.ask(f"bench|mode|{mode}")
+    pi.ask(f"start|{GAMES[game]}", 60)
+    # Pictures begin later and later at first, until they are just ready in time.
+    time.sleep(35)
+    for name, load in LOADS.items():
+        pi.ask("turns|")
+        pi.ask("bench|clear")
+        if load:
+            pi.ask(load.format(**there))
+        time.sleep(22)
+        row = values(pi.ask("bench|parts"))
+        turns = pi.ask("turns|")
+        row["turn"], row["gaps"] = re.search(r"(\d+) us", turns)[1], re.search(r"gaps (\d+)", turns)[1]
+        # The log says it every 10 s, the last time for the time with this load.
+        row["longest"], row["late"], row["missed"] = re.findall(r"^game: \d+ pictures.*?longest (\d+) us, (\d+) late, (\d+) not at their vsync", pi.log(), re.M)[-1]
+        if load:
+            told = pi.ask("loaded|")
+            n, over, us = map(int, re.search(r"(\d+) bytes, (\d+) lines over, (\d+) us", told).groups())
+            row["MB/s"], row["greetings/s"] = f"{n / us:.1f}", f"{over * 1e6 / us:.0f}"
+            print(f"  {part} {name}: {told}", file=sys.stderr, flush=True)
+            time.sleep(1)
+        yield f"{part} {name}", row
+    pi.ask("end|")
+    time.sleep(3)
+
+
 def values(text):
     return {" ".join(words[:-1]): words[-1] for part in text.split(" | ") if (words := part.split())}
 
@@ -200,6 +247,7 @@ def main():
     parser.add_argument("--soak", type=int, default=0, metavar="MINUTES", help="only play the first part that long, and say how warm the chip gets")
     parser.add_argument("--places", action="store_true", help="also where core 1 is while it computes: the functions, and target/places-PART.txt for llvm-objdump")
     parser.add_argument("--lag", action="store_true", help="how long a button takes to be seen, in ms")
+    parser.add_argument("--https", action="store_true", help="how games get on beside lines with TLS, which the Pi opens to this computer; wants `scripts/apps.sh https-test` before --build")
     parser.add_argument("parts", nargs="*")
     args = parser.parse_args()
     if args.build:
@@ -215,7 +263,13 @@ def main():
     print(re.findall(r"cores 2 and 3 help.*", pi.log())[-1], "|", pi.ask("bench|heat"))
     rows = []
     try:
+        there = servers(args.address) if args.https else {}
+        if args.https:
+            pi.ask(f"now|{int(time.time())}")
         for part in parts:
+            if args.https:
+                rows += beside(pi, part, there)
+                continue
             if args.lag:
                 rows.append((part, lag(pi, part)))
                 print(f"  {part}", file=sys.stderr, flush=True)

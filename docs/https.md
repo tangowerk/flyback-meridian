@@ -10,7 +10,7 @@ What Beam's https can do, who does it, and what it doesn't promise.
   kernel believes neither lengths nor numbers in it. If it crashes, or thinks for too long, the open https lines end with a message, and the next one loads it anew.
 - It runs on the Pi's fourth processor. Games that use that one as well go first; see `cores.rs` for how the two share it.
 
-The file comes with the card image, with updates and with `scripts/apps.sh`. Without it all else works, and whoever wants https reads `/apps/https.app is missing: update Beam again`.
+The file comes with the card image, with updates and with `scripts/apps.sh`. Without it all else works, and whoever wants https reads `https.app is missing: update Beam again, or copy it into /apps`.
 
 ## What is checked
 
