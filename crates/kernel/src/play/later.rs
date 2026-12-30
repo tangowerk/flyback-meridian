@@ -4,16 +4,25 @@
 use super::{Keep, Order};
 use crate::{heap, time};
 use alloc::{sync::Arc, vec::Vec};
+use luneo_beam_emu::state::Sealing;
 use luneo_beam_saves::{Head, Packer};
 
 /// Of the state, with each picture: less than 1 ms. All of the largest one takes some seconds.
 const PIECE: usize = 128 << 10;
+/// The sum of the state is quicker than packing it.
+const SUMMED: usize = 1 << 20;
 /// What the kernel wants to have left beside it.
 const LEFT: usize = 16 << 20;
 
 #[derive(Default)]
 pub struct Later {
     packer: Option<Packer<Vec<u8>>>,
+    /// It has no sum yet.
+    sealing: Option<Sealing>,
+    /// There was no memory for a copy: from now on they are made at once.
+    pub no_room: bool,
+    /// So another one is wanted.
+    pub again: bool,
     /// Tests stop it here.
     #[cfg(feature = "test-keys")]
     pub stands: bool,
@@ -24,16 +33,16 @@ pub struct Later {
 }
 
 impl Later {
-    /// False: there is no room for a copy.
-    pub fn begin(&mut self, head: &Head, picture: &[u32], width: usize, state: &[u8]) -> bool {
+    /// `state`: maybe without its sum.
+    pub fn begin(&mut self, head: &Head, picture: &[u32], width: usize, state: &[u8]) {
         // An older one is of no use beside this one.
         (self.packer, self.longest) = (None, 0);
         // The copy, and a file as large, which moves once when it grows.
-        let fits = heap::kernel_free() > 3 * state.len() + LEFT;
-        if fits {
-            self.packer = Some(Packer::new(head, picture, width, state.to_vec()));
+        if heap::kernel_free() > 3 * state.len() + LEFT {
+            (self.packer, self.sealing) = (Some(Packer::new(head, picture, width, state.to_vec())), Some(Sealing::default()));
+        } else {
+            (self.no_room, self.again) = (true, true);
         }
-        fits
     }
 
     /// Core 1 has done this. Returns a file that is whole now; `can`: whether anybody could take it.
@@ -45,8 +54,15 @@ impl Later {
             Order::Picture | Order::Run(_) if self.stands => {}
             Order::Picture | Order::Run(_) if can => {
                 let start = time::micros();
-                let is_whole = self.packer.as_mut()?.step(PIECE);
-                let file = if is_whole { self.packer.take().map(|p| Arc::new(p.finish())) } else { None };
+                let packer = self.packer.as_mut()?;
+                let mut file = None;
+                if let Some(sealing) = &mut self.sealing {
+                    if sealing.step(packer.state(), SUMMED) {
+                        self.sealing = None;
+                    }
+                } else if packer.step(PIECE) {
+                    file = self.packer.take().map(|p| Arc::new(p.finish()));
+                }
                 self.longest = self.longest.max(time::micros() - start);
                 return file;
             }

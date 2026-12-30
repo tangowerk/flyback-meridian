@@ -290,19 +290,24 @@ impl Machine for Pc {
     }
 
     fn save_state(&mut self) -> Vec<u8> {
-        let mut out = state::begin(STATE, self.image.id());
+        let mut out = Vec::new();
+        self.add_state(&mut out);
+        state::finish(out)
+    }
+
+    fn add_state(&mut self, out: &mut Vec<u8>) {
+        out.extend(state::begin(STATE, self.image.id()));
         out.extend(self.settings);
         out.push(self.memory);
         out.extend([self.on as u8, self.halfway as u8, self.screen as u8, self.other.0 as u8]);
         [self.other.1, self.started, self.way[0] as u32, self.way[1] as u32].iter().for_each(|n| out.extend(n.to_le_bytes()));
         [self.end, self.rest, self.time].iter().for_each(|n| out.extend(n.to_le_bytes()));
         out.extend((0..32).map(|i| (0..8).fold(0u8, |b, bit| b | (self.held.has(i * 8 + bit) as u8) << bit)));
-        self.image.save(&mut out);
+        self.image.save(out);
         if self.on {
             out.extend((self.core.sectors()).to_le_bytes());
-            out = self.core.save(out);
+            *out = self.core.save(core::mem::take(out));
         }
-        state::finish(out)
     }
 
     fn load_state(&mut self, state: &[u8]) -> Result<(), Error> {
