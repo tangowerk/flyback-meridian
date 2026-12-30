@@ -1646,8 +1646,7 @@ def test_grow():
             if first:
                 ask("room|/", 'Ok("Room { free: 42')
                 assert wait("KB free of", timeout=180), "never counted"
-                # Made by the start itself.
-                ask("entry|/home/bin", 'Ok("Entry')
+                has_folders(answered)
                 ask("write|/home/here.txt|0|Hallo |2000", 'Ok("done")')
                 ask("set|volume|40", 'Ok("done")')
                 ask("write|/home/more.txt|0|Hallo |2000", 'Ok("done")')
@@ -1746,6 +1745,14 @@ def asker(wait, port):
         assert answered(line, want, 60), f"{line}: not {want}"
 
     return answered, ask
+
+
+def has_folders(answered):
+    """A start from the card makes the folders for people itself, a moment after everything else."""
+    end = time.monotonic() + 60
+    while not answered("entry|/home/bin", 'Ok("Entry', 1):
+        assert time.monotonic() < end, "the start makes no /home/bin"
+        time.sleep(0.1)
 
 
 def poured(kb, mb):
@@ -2374,7 +2381,7 @@ def test_seat():
             answered, ask = asker(wait, port)
             ask("volumes|", 'Ok("HOLIDAY FAT32')
             ask("read|/games/c64/Probe.prg|0", "Ok(")
-            ask("folder|/home", 'Ok("done")')
+            has_folders(answered)
             ask("write|/home/here.txt|0|Hallo |2000", 'Ok("done")')
             ask("set|volume|40", 'Ok("done")')
             ask("settle|/home/here.txt", 'Ok("done")')
