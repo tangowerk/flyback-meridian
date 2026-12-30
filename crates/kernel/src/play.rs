@@ -213,7 +213,7 @@ impl cores::Work for BuiltIn {
 
 /// As a guest.
 fn desk() -> &'static mut Desk {
-    heap::own_root(|| Desk::new(emu::all)).expect("not a guest")
+    heap::own_root(|| Desk::new(emu::built_in)).expect("not a guest")
 }
 
 struct Here;
@@ -379,6 +379,7 @@ pub fn spoil(answer: &mut Vec<u8>) {
 }
 
 /// A picture for the kernel to show.
+#[derive(Clone)]
 enum Shot {
     None,
     /// One of the two of a guest: only as long as nobody else gets its room.
@@ -551,16 +552,15 @@ impl Program {
                         let why = shelf.remark(system.folder()).or_else(|| file.fits.err().map(|e| e.to_string()));
                         return Poll::Ready(Err(why.unwrap_or_default()));
                     }
-                    // Without one it says what it needs.
-                    _ if !system.is_built_in() && let Some(why) = shelf.remark(system.folder()) => return Poll::Ready(Err(why)),
-                    _ => Program::There(None),
+                    _ if system.is_built_in() => Program::There(None),
+                    _ => return Poll::Ready(Err(shelf.remark(system.folder()).unwrap_or_default())),
                 };
             }
             Program::Found(path, parts) => {
                 *self = match ready!(shelf.find(User::Play, path)) {
-                    // As long as there is one built in, too.
-                    Ok(_) if heap::apps().is_empty() => {
-                        println!("{path}: this Pi has too little memory for apps from files, the one that is built in runs");
+                    Ok(_) if heap::for_files().is_empty() && !system.is_built_in() => return Poll::Ready(Err("this kernel has no guards, so it runs no apps from files".to_string())),
+                    Ok(_) if heap::for_files().is_empty() => {
+                        println!("{path}: this kernel has no guards, so the app that is built in runs");
                         Program::There(None)
                     }
                     Ok(found) => {
@@ -592,6 +592,11 @@ impl Program {
         }
         Poll::Pending
     }
+}
+
+/// Where a guest may go. `app`: one from a file.
+fn rooms(app: bool) -> core::ops::Range<usize> {
+    if app { heap::for_files() } else { 0..heap::guests() }
 }
 
 /// What there is on the card of a game that starts, one after the other.
@@ -895,6 +900,8 @@ pub struct Play {
     fit: Fit,
     fresh: bool,
     drawing: Drawing,
+    /// The picture that `drawing` is about, and its size: until it is done the next one may have come, and nobody may draw into this one.
+    drawn: (Shot, (usize, usize)),
     pace: Pace,
     rush: Rush,
     /// The mode before the game.
@@ -1162,7 +1169,7 @@ impl Play {
         Self {
             held: false,
             drive_sound: emu::DRIVE_SOUND_STANDARD,
-            stage: Stage::Idle, id: 0, ids: 0, parked: Vec::new(), parks: false, anew: false, chord: false, quick: false, sinks: false, room: 0, wanted: None, beside: None, no_file: None, inside: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Shot::None, size: (0, 0), fit: Fit::default(), fresh: false, drawing: Drawing::None,
+            stage: Stage::Idle, id: 0, ids: 0, parked: Vec::new(), parks: false, anew: false, chord: false, quick: false, sinks: false, room: 0, wanted: None, beside: None, no_file: None, inside: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Shot::None, size: (0, 0), fit: Fit::default(), fresh: false, drawing: Drawing::None, drawn: (Shot::None, (0, 0)),
             pace: Pace::default(), rush: Rush::default(), before: None, hands: Hands::default(), layouts: Vec::new(), ahead: Ahead::default(), was_ahead: (0, false), goes_on: false, #[cfg(feature = "test-keys")] lag: Default::default(), turbo: None, failed: false, began: 0, loads: false, stats: Stats::default(), memory: Memory::default(),
             mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), notes_folder: NotesFolder::Unknown, noted: 0, crash: None, ending: None,
             #[cfg(feature = "test-keys")]
@@ -1475,8 +1482,7 @@ impl Play {
     /// A free room, if there is one. `app`: for one from a file.
     fn free_room(&self, app: bool) -> Option<usize> {
         let used = |room: usize| self.parked.iter().any(|p| p.bench.as_ref().is_some_and(|b| b.room == room));
-        let mut rooms = if app { heap::apps() } else { 0..heap::guests() };
-        rooms.find(|r| !used(*r)).filter(|_| self.whole_ones() < heap::GUESTS)
+        rooms(app).find(|r| !used(*r)).filter(|_| self.whole_ones() < heap::GUESTS)
     }
 
     /// Memory for another game. The one that nobody has used for longest makes room, once its state is on its way to the card. `None`: ask again in
@@ -1487,7 +1493,7 @@ impl Play {
         }
         // With as many as there may be any of them will do, otherwise one that has such a room.
         let any = self.whole_ones() >= heap::GUESTS;
-        let fits = |p: &Parked| p.bench.as_ref().is_some_and(|b| any || heap::is_app(b.room) == app);
+        let fits = |p: &Parked| p.bench.as_ref().is_some_and(|b| any || rooms(app).contains(&b.room));
         let at = self.parked.iter().position(fits)?;
         if !self.parked[at].is_kept() {
             self.keep_one(self.parked[at].id, shelf);
@@ -2595,7 +2601,7 @@ impl Play {
                     // Nobody waits when it goes faster than time.
                     && (self.pace.begins_within(0, time::micros()) || !self.is_even())
                     && !self.memory.is_urgent()
-                    && self.bench.is_some()
+                    && self.bench.as_ref().is_some_and(|b| !self.is_drawn(b))
                     && cores::is_free()
                     // If every picture is late, core 1 gets the next one at once: whoever asks would never have a turn.
                     && !self.yields()
@@ -2700,6 +2706,7 @@ impl Play {
                     println!("the hard disk isn't as the game left it: the card took too long");
                 }
                 (self.drawing, self.stage, self.ending, self.left) = (Drawing::None, Stage::Idle, None, None);
+                self.drawn.0 = Shot::None;
                 // The next one takes over the TV set.
                 if self.wanted.is_some() { None } else { self.leave(display, picture) }
             }
@@ -2876,9 +2883,10 @@ impl Play {
         if self.pace.due && !paused && !m.is_urgent() {
             return;
         }
-        if !cores::is_free() {
+        if !cores::is_free() || self.bench.as_ref().is_some_and(|b| self.is_drawn(b)) {
             return;
         }
+        let m = &mut self.memory;
         let Some(mut bench) = self.bench.take() else { return };
         let wanted = if m.keep.is_none() && m.restore.is_none() { m.take_wanted() } else { None };
         bench.order = match m.keep.take().or(wanted) {
@@ -3206,7 +3214,7 @@ impl Play {
         self.fresh |= !self.pace.is_passed();
         self.frame = self.frame.wrapping_add(1);
         #[cfg(feature = "test-keys")]
-        self.lag.came();
+        self.lag.came(self.frame);
         let (count, ran) = (core::mem::take(&mut bench.count), bench.ran.take());
         self.hands.went_on(count);
         if let Some(ran) = ran.filter(|_| !self.rush.is_on() && self.was_ahead.0 > 0) && let Some(why) = self.ahead.done(&ran) {
@@ -3263,6 +3271,15 @@ impl Play {
 
     /// The picture is drawn: from the next vsync on it is on the TV set.
     fn seen(&mut self, page: usize, display: &mut Display, picture: &mut Picture) {
+        #[cfg(feature = "test-keys")]
+        {
+            use core::sync::atomic::Ordering::Relaxed;
+            let [is_on, drawn, mixed] = &crate::world::COLOURS;
+            if is_on.load(Relaxed) != 0 {
+                drawn.fetch_add(1, Relaxed);
+                mixed.fetch_add(display.fb.is_mixed(page) as u32, Relaxed);
+            }
+        }
         picture.forget(page);
         display.present(page);
         let came = self.pace.drawn(clock(display));
@@ -3270,6 +3287,12 @@ impl Play {
         if let Came::TooLate(took, wait) = came {
             println!("late: a picture was ready {took} us after its beginning, {wait} us after the vsync: the next ones begin at once");
         }
+    }
+
+    /// Whether the TV set still gets the picture that this machine would draw its next one over. Its last one has two sides, and that only happens when one
+    /// has come while the one before is drawn.
+    fn is_drawn(&self, bench: &Bench) -> bool {
+        self.before.is_some() && !matches!(self.drawing, Drawing::None) && matches!(self.drawn.0, Shot::Of { room, side, .. } if room == bench.room && side != bench.side)
     }
 
     fn draw(&mut self, paused: bool, look: Look, gpu: &mut Gpu, display: &mut Display, picture: &mut Picture) {
@@ -3285,7 +3308,7 @@ impl Play {
                     crate::bench::look(&mut display.fb, page);
                     self.seen(page, display, picture);
                     #[cfg(feature = "test-keys")]
-                    self.lag.shown(self.picture.pixels(), display.count(), display.period_ns() / 1000 - display.since_vsync().min(display.period_ns() / 1000));
+                    self.lag.shown(self.drawn.0.pixels(), display.count(), display.period_ns() / 1000 - display.since_vsync().min(display.period_ns() / 1000));
                 }
                 Drawn::Failed => self.drawing = Drawing::Lines(page, 0, mode),
             },
@@ -3299,22 +3322,23 @@ impl Play {
             }
             let Some(page) = display.free_page() else { return };
             self.fresh = false;
+            self.drawn = (self.picture.clone(), self.size);
             #[cfg(feature = "test-keys")]
             self.lag.draws(self.frame);
             let target = (display.fb.page_address(page), display.fb.pitch);
             // One that draws with the chip itself keeps it.
             let chip = display.has_hardware() && !mode.is_scart() && cores::seen_by_chip(self.room).is_none() && {
                 timed(Part::CleanBefore, || display.fb.give_to_chip(page));
-                gpu.start(look, self.size, size, target, self.picture.pixels())
+                gpu.start(look, self.size, size, target, self.drawn.0.pixels())
             };
             self.drawing = if chip { Drawing::Chip(page, mode) } else { Drawing::Lines(page, 0, mode) };
         }
         let Drawing::Lines(page, first, _) = self.drawing else { return };
         let last = (first + LINES).min(size.1);
-        if !self.fit.is_for(self.size, size, !mode.is_scart()) {
-            self.fit = if self.memory.fields.is_whole() && mode.is_scart() && !mode.timing().interlaced { Fit::field(self.size, size) } else if mode.is_scart() { Fit::lines(self.size, size) } else { Fit::wide(self.size, size) };
+        let (pixels, from, interlaced) = (self.drawn.0.pixels(), self.drawn.1, mode.timing().interlaced);
+        if !self.fit.is_for(from, size, !mode.is_scart()) {
+            self.fit = if self.memory.fields.is_whole() && mode.is_scart() && !interlaced { Fit::field(from, size) } else if mode.is_scart() { Fit::lines(from, size) } else { Fit::wide(from, size) };
         }
-        let (pixels, interlaced) = (self.picture.pixels(), mode.timing().interlaced);
         for y in first..last {
             if y > first && self.fit.repeats(y) && (!mode.is_scart() || dithers_alike(y, y - 1, interlaced)) {
                 timed(Part::Lines, || display.fb.repeat_line(page, y));
@@ -3332,7 +3356,7 @@ impl Play {
         if last == size.1 {
             self.seen(page, display, picture);
             #[cfg(feature = "test-keys")]
-            self.lag.shown(self.picture.pixels(), display.count(), display.period_ns() / 1000 - display.since_vsync().min(display.period_ns() / 1000));
+            self.lag.shown(self.drawn.0.pixels(), display.count(), display.period_ns() / 1000 - display.since_vsync().min(display.period_ns() / 1000));
         }
     }
 }

@@ -619,7 +619,7 @@ impl System {
 
     /// Whether the kernel has its program. All others are only files, which images of cards and updates have to bring.
     pub const fn is_built_in(self) -> bool {
-        !matches!(self, System::NeoGeo | System::Meridian)
+        !matches!(self, System::NeoGeo | System::Pc | System::Radio | System::Weather | System::Meridian)
     }
 
     /// One that isn't built in and too large to come with every card and update: whoever wants it gets it as a package of its own.

@@ -99,9 +99,9 @@ pub struct Pc {
     time: u64,
 }
 
-/// In MB. A guest that is built in has 32 MB for everything: 16 would leave nothing for a state.
+/// In MB, in a room of 32 MB for everything: 16 would leave nothing for a state.
 pub(crate) const MEMORY: u8 = 8;
-/// The same in the larger room of an app from a file.
+/// The same in the large room of an app from a file, on a Pi with 2 GB or more.
 pub(crate) const MEMORY_OF_APP: u8 = 16;
 /// Pieces of 64 KB of its disk: with more of them a state wouldn't find room.
 const PIECES: usize = 16;
