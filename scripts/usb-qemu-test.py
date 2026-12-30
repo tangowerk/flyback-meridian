@@ -339,12 +339,12 @@ def exfat(kernel, folder):
     return f"read {said.split(', ')[-1]}"
 
 
-def partition(image, out):
-    """The one partition of an image, as a file of its own with the same holes."""
+def partition(image, out, which=0, count=1):
+    """A partition of an image that has so many, as a file of its own with the same holes."""
     with open(image, "rb") as f, open(out, "wb") as to:
         first = f.read(512)
-        assert first[510:] == b"\x55\xaa" and first[462:510] == bytes(48), "no table with one partition"
-        start, size = (int.from_bytes(first[at:at + 4], "little") * 512 for at in (454, 458))
+        assert first[510:] == b"\x55\xaa" and first[446 + count * 16:510] == bytes(64 - count * 16), f"no table with {count} of them"
+        start, size = (int.from_bytes(first[at:at + 4], "little") * 512 for at in (454 + which * 16, 458 + which * 16))
         to.truncate(size)
         at = start
         while at < start + size:
@@ -366,7 +366,7 @@ def formatted(kernel, folder):
     """Large and small ones are formatted, and used by others."""
     rig = Rig(kernel, folder, "qemu-xhci,p2=4,p3=4", [])
     said = []
-    for i, (kind, size) in enumerate([("fat32", 64 << 20), ("exfat", 64 << 20), ("fat32", 31 << 30), ("exfat", 2_000_398_934_016), ("fat32", 2_000_398_934_016), ("exfat", 4 << 40)]):
+    for i, (kind, size) in enumerate([("fat32", 64 << 20), ("exfat", 64 << 20), ("system", 300 << 20), ("system", 2_000_398_934_016), ("fat32", 31 << 30), ("exfat", 2_000_398_934_016), ("fat32", 2_000_398_934_016), ("exfat", 4 << 40)]):
         image = f"{folder}/f{i}.img"
         with open(image, "wb") as f:
             f.truncate(size)
@@ -383,8 +383,14 @@ def formatted(kernel, folder):
         rig.pull(f"f{i}")
         rig.expect("usb: slot .* gone", since=since)
         code, table = run("sfdisk", "--dump", image)
-        assert code == 0 and b"label: dos" in table and f"type={'c' if kind == 'fat32' else '7'}".encode() in table, table.decode()
-        part = partition(image, f"{folder}/part")
+        kinds = {"fat32": "c", "exfat": "7", "system": "c7"}[kind]
+        found = re.findall(r"start= *(\d+), size= *(\d+), type=(\w)", table.decode())
+        assert code == 0 and b"label: dos" in table and "".join(f[2] for f in found) == kinds and all(int(f[0]) % 8192 == 0 for f in found), table.decode()
+        if kind == "system":
+            code, out = run("fsck.fat", "-n", partition(image, f"{folder}/part", 0, 2))
+            assert code == 0 and b"FATs differ" not in out, out.decode()
+            os.remove(f"{folder}/part")
+        part = partition(image, f"{folder}/part", len(kinds) - 1, len(kinds))
         if kind == "fat32":
             holds(part, "a new file.bin", content(i, 3_000_000))
         else:

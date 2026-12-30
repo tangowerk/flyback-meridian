@@ -1,4 +1,4 @@
-//! Reads and changes the files in an image of a partition: `volume FILE sums` lists all with a sum of each, `volume FILE work SEED` writes, moves and
+//! Reads and changes the files in an image of a partition: `volume FILE sums` lists all with a sum of each, `volume FILE get PATH` prints one, `volume FILE work SEED` writes, moves and
 //! removes some. For scripts/exfat-linux.py, which has Linux do the same.
 
 use embedded_sdmmc::{Block, BlockCount, BlockDevice, BlockIdx};
@@ -74,6 +74,14 @@ fn main() {
     let mut files = Files::new(Image(File::options().read(true).write(true).open(&args[1]).expect("an image")));
     let f = &mut files;
     f.set_time(1_798_471_502, Zone::Central);
+    if args[2] == "get" {
+        let mut data = vec![0; wait(|| f.find(&args[3])).entry.size as usize];
+        let mut at = 0;
+        while at < data.len() {
+            at += wait(|| f.read(&args[3], at as u64, &mut data[at..]));
+        }
+        return std::io::Write::write_all(&mut std::io::stdout(), &data).expect("somebody who reads");
+    }
     if args[2] == "work" {
         // What Linux has written, changed in every way.
         let data: Vec<u8> = (0..300_000u32).map(|i| (i * 7 + i / 251) as u8).collect();

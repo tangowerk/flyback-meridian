@@ -68,12 +68,20 @@ pub async fn bootdisk(ctx: &Ctx, word: Option<String>) -> Res<Input> {
     }
     let disk = home::disk(ctx, "bootdisk", &word).await?;
     let (name, root) = (disk.name.clone(), path::join("/usb", &disk.name));
+    let n = name.clone();
+    let beside = ctx.now(move |w| w.beside(&n)).await.0;
     if !disk.kind.starts_with("FAT") {
-        return Err(format!("bootdisk: a Raspberry Pi can't start from {}, only from FAT32. {} stays as it is, also as Beam's home: take a small stick with FAT32 for the system, and leave both plugged in. A disk that is FAT32 can be both", disk.kind, path::shown(&root)));
+        let volumes = ctx.now(|w| w.volumes()).await;
+        let how = match volumes.iter().find(|v| v.kind.starts_with("FAT") && beside.contains(&v.name)) {
+            Some(small) => format!("the system goes beside it, bootdisk {}", path::shown(&path::join("/usb", &small.name))),
+            None => "take a small stick with FAT32 for the system, and leave both plugged in. A disk that is FAT32 can be both, and so can one that format has made with the word system".into(),
+        };
+        return Err(format!("bootdisk: a Raspberry Pi can't start from {}, only from FAT32. {} stays as it is, also as Beam's home: {how}", disk.kind, path::shown(&root)));
     }
     let at = ctx.now(|w| w.home()).await;
     let (is_home, note) = match &at {
         Where::Disk(n) if *n == name => (true, "Games and states are on it already.".to_string()),
+        Where::Disk(n) if beside.contains(n) => (false, format!("Beam's home is on the same disk, as /usb/{n}: nothing else has to be plugged in.")),
         Where::Disk(n) => (false, format!("Beam's home stays the disk {n}: leave that plugged in, too.")),
         Where::Card => (false, format!("Games and states stay on the card. If they are to come along, choose Not now and use home /usb/{name} first.")),
         Where::Looks(_) | Where::Missed(..) | Where::Gone(_) => return Err("bootdisk: Beam's home isn't there: plug it in and restart first".into()),

@@ -466,6 +466,14 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
         self.media.borrow().iter().map(|(number, disk, slot)| Media { number: *number, slot: *slot, kept: self.is_kept(disk), name: disk.about.name.clone(), bytes: disk.about.blocks * 512, protected: disk.about.protected, volumes: volumes(disk) }).collect()
     }
 
+    /// The names of the other volumes on the same medium, and whether Beam was started from it.
+    pub fn beside(&self, name: &str) -> (Vec<String>, bool) {
+        let mounts = self.mounts.borrow();
+        let Some(one) = mounts.iter().find(|m| m.name.eq_ignore_ascii_case(name)) else { return (Vec::new(), false) };
+        let others = mounts.iter().filter(|m| Rc::ptr_eq(&m.disk, &one.disk) && m.mount != one.mount);
+        (others.map(|m| m.name.clone()).collect(), self.is_kept(&one.disk))
+    }
+
     /// The mounts of a medium: see `Mount::mount`.
     pub fn mounts_of(&self, number: u32) -> Vec<u32> {
         let media = self.media.borrow();
@@ -473,7 +481,7 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
         self.mounts.borrow().iter().filter(|m| Rc::ptr_eq(&m.disk, disk)).map(|m| m.mount).collect()
     }
 
-    /// ERASES a medium and makes one new volume on it. Ask again until there is an answer: its name. Once begun it goes on by itself.
+    /// ERASES a medium and makes a new volume on it. Ask again until there is an answer: its name, of two that of the large one. Once begun it goes on by itself.
     /// Whoever asks makes sure that nothing on it is open.
     pub fn format(&self, number: u32, plan: &Plan, now: u64) -> Poll<Result<String, String>> {
         let making = &mut *self.making.borrow_mut();
@@ -494,7 +502,7 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
         if disk.about.protected {
             return Poll::Ready(Err("it is write protected".into()));
         }
-        let plan = match format::label(plan.kind, &plan.label).map_err(String::from).and_then(|label| format::fits(plan.kind, disk.about.blocks).map(|()| Plan { label, ..plan.clone() })) {
+        let plan = match format::label(plan.kind, &plan.label).map_err(String::from).and_then(|label| format::fits(plan, disk.about.blocks).map(|()| Plan { label, ..plan.clone() })) {
             Ok(plan) => plan,
             Err(why) => return Poll::Ready(Err(why)),
         };
@@ -504,7 +512,7 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
             return Poll::Ready(Err("somebody is just using it".into()));
         }
         mounts.iter_mut().filter(of_it).for_each(|m| m.leaves = true);
-        self.say(format!("{}: is formatted with {}, name {:?}", disk.about.name, plan.kind.name(), plan.label));
+        self.say(format!("{}: is formatted with {}{}, name {:?}", disk.about.name, if plan.system { "FAT32 for the system and " } else { "" }, plan.kind.name(), plan.label));
         *making = Some(Making { number, disk, stage: Stage::Leaving(plan), done: Rc::default(), end: now + EJECT_US });
         Poll::Pending
     }
@@ -571,7 +579,10 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
                 }
             },
             Stage::Looking => {
-                if let Some(mount) = self.mounts.borrow().iter().find(|x| Rc::ptr_eq(&x.disk, &m.disk)) {
+                let mounts = self.mounts.borrow();
+                // All of a medium come at once. The large one is the last.
+                let mut its = mounts.iter().filter(|x| Rc::ptr_eq(&x.disk, &m.disk));
+                if let Some(mount) = its.clone().find(|x| x.locked.is_some()).or(its.next_back()) {
                     over(match mount.locked {
                         None => Ok(mount.name.clone()),
                         Some(why) => Err(why.into()),

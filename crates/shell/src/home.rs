@@ -50,6 +50,7 @@ pub async fn home(ctx: &Ctx, word: Option<String>) -> Res<Input> {
         let mut lines = said(&at);
         match &at {
             Where::Card if from_usb => lines[0] = "Beam was started from a USB disk, and games and states are on it, too. A card that is in isn't touched.".into(),
+            Where::Disk(name) if from_usb && beside(ctx, name).await.1 => lines.push("Beam was started from the same disk: \"the card\" means its small part here, which the system is on. A card that is in isn't touched.".into()),
             _ if from_usb => lines.push("Beam was started from a USB disk: that is what \"the card\" means here. A card that is in isn't touched.".into()),
             Where::Disk(name) => lines.extend(system(ctx, name).await?),
             _ => {}
@@ -67,7 +68,8 @@ pub async fn home(ctx: &Ctx, word: Option<String>) -> Res<Input> {
     }
     let name = disk(ctx, "home", &word).await?.name;
     match &at {
-        Where::Disk(n) if *n == name => return Ok(say_all(said(&at))),
+        // Unless a PC has copied everything here: see `found_again`.
+        Where::Disk(n) if *n == name && ctx.look(&path::join("/", DISKS)).await?.is_none() => return Ok(say_all(said(&at))),
         Where::Looks(_) | Where::Gone(_) => return Err(format!("home: {}", said(&at).join(" "))),
         _ => {}
     }
@@ -88,13 +90,25 @@ pub async fn home(ctx: &Ctx, word: Option<String>) -> Res<Input> {
     Ok(say(format!("Beam restarts, and its home is /usb/{name}.")))
 }
 
+/// What else is on the same disk, and whether Beam was started from that.
+async fn beside(ctx: &Ctx, name: &str) -> (Vec<String>, bool) {
+    let name = String::from(name);
+    ctx.now(move |w| w.beside(&name)).await
+}
+
 /// Whether Beam could be started from its home, too, and with what.
 async fn system(ctx: &Ctx, name: &str) -> Res<Option<String>> {
-    let root = path::join("/usb", name);
-    let config = path::join(&root, "config.txt");
-    if ctx.look(&path::join(&root, "start4.elf")).await?.is_none() || ctx.look(&config).await?.is_none() {
-        return Ok(None);
+    let mut roots = vec![path::join("/usb", name)];
+    roots.extend(beside(ctx, name).await.0.iter().map(|n| path::join("/usb", n)));
+    let mut found = None;
+    for (root, i) in roots.into_iter().zip(0..) {
+        if ctx.look(&path::join(&root, "start4.elf")).await?.is_some() && ctx.look(&path::join(&root, "config.txt")).await?.is_some() {
+            found = Some((if i == 0 { String::from("it") } else { path::shown(&root) }, root));
+            break;
+        }
     }
+    let Some((on, root)) = found else { return Ok(None) };
+    let config = path::join(&root, "config.txt");
     let (theirs, ours) = (ctx.read(&config, 0, MOST_CONFIG).await?, ctx.read("/config.txt", 0, MOST_CONFIG).await?);
     let (theirs, ours) = (String::from_utf8_lossy(&theirs).into_owned(), String::from_utf8_lossy(&ours).into_owned());
     let (Some(a), Some(b)) = (kernel(&theirs), kernel(&ours)) else { return Ok(None) };
@@ -102,7 +116,7 @@ async fn system(ctx: &Ctx, name: &str) -> Res<Option<String>> {
     let (Some(old), Some(new)) = (ctx.look(&a).await?, ctx.look(&b).await?) else { return Ok(None) };
     let same = old.entry.size == new.entry.size && check(ctx, &a, &b, &b).await.is_ok();
     let which = if same { "the same as on the card" } else { "ANOTHER VERSION than on the card" };
-    Ok(Some(format!("The system is on it, too, {which}: without the card Beam starts from that. An update only goes to what Beam was started from, now the card.")))
+    Ok(Some(format!("The system is on {on}, too, {which}: without the card Beam starts from that. An update only goes to what Beam was started from, now the card.")))
 }
 
 /// Images of hard disks are known by where they lie. Before a PC copies the home: which is which.

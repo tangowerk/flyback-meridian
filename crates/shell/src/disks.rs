@@ -10,9 +10,11 @@ use crate::{
 };
 use alloc::{format, string::{String, ToString}, vec, vec::Vec};
 use core::task::Poll;
-use luneo_beam_home::{Format, Ink, Media};
+use luneo_beam_home::{Format, Divide, Ink, Media};
 
 const ERASE: &[&str] = &["Not now", "Go on"];
+/// What the small partition is called that `format N system` makes, see crates/storage.
+const SYSTEM: &str = "BEAM-SYSTEM";
 /// How often a person hears how far it is, in percent.
 const STEP: u64 = 5;
 
@@ -62,17 +64,18 @@ pub async fn format(ctx: &Ctx, words: Vec<String>) -> Res<Input> {
     if ctx.sure {
         return Err("format: only a person can do that, not a script".into());
     }
-    let (exfat, name) = match words[1..].iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        [] => (false, None),
-        [kind] if kind.eq_ignore_ascii_case("fat32") => (false, None),
-        [kind] if kind.eq_ignore_ascii_case("exfat") => (true, None),
-        [kind, name] if kind.eq_ignore_ascii_case("fat32") => (false, Some(name)),
-        [kind, name] if kind.eq_ignore_ascii_case("exfat") => (true, Some(name)),
-        _ => return Err(format!("format: fat32 or exfat? {}", how_to("format"))),
+    let divide = match words.get(1).map(|w| w.to_ascii_lowercase()).as_deref() {
+        None | Some("fat32") => Divide::Fat32,
+        Some("exfat") => Divide::Exfat,
+        Some("system") => Divide::System,
+        _ => return Err(format!("format: fat32, exfat or system? {}", how_to("format"))),
     };
-    let old = media.volumes.iter().map(|v| v.name.as_str()).find(|n| !n.is_empty());
+    let name = words.get(2);
+    // What people call it is the large one of two.
+    let names = || media.volumes.iter().map(|v| v.name.as_str()).filter(|n| !n.is_empty());
+    let old = names().find(|n| !n.starts_with(SYSTEM)).or(names().next());
     let label = |name: &str| {
-        let (how, name) = (Format { exfat, label: name.into() }, media.number);
+        let (how, name) = (Format { divide, label: name.into() }, media.number);
         ctx.now(move |w| w.may_format(name, &how))
     };
     // The old name if there is one that fits.
@@ -84,9 +87,13 @@ pub async fn format(ctx: &Ctx, words: Vec<String>) -> Res<Input> {
         },
     }
     .map_err(|f| format!("format: {}: {f}", device(&media)))?;
-    let kind = if exfat { "exFAT" } else { "FAT32" };
+    let kind = if divide == Divide::Fat32 { "FAT32" } else { "exFAT" };
+    let then = match divide {
+        Divide::System => format!("a small partition with FAT32 for Beam's system, {SYSTEM}, and all the rest with exFAT, named {label}"),
+        _ => format!("one partition with {kind}, named {label}"),
+    };
     let question = format!(
-        "{}, {}. On it: {}. ALL OF IT WILL BE ERASED, for good. Then it is empty: one partition with {kind}, named {label}.",
+        "{}, {}. On it: {}. ALL OF IT WILL BE ERASED, for good. Then it is empty: {then}.",
         device(&media), text::size(media.bytes), contents(&media),
     );
     if ctx.ask(question, ERASE).await != 1 {
@@ -100,7 +107,7 @@ pub async fn format(ctx: &Ctx, words: Vec<String>) -> Res<Input> {
         return Ok(crate::commands::say("That isn't its name. Nothing was changed."));
     }
     // The same number is the same one, never pulled out since.
-    let (number, how) = (media.number, Format { exfat, label });
+    let (number, how) = (media.number, Format { divide, label });
     let mut told = 0;
     let name = loop {
         let how = how.clone();
@@ -119,6 +126,15 @@ pub async fn format(ctx: &Ctx, words: Vec<String>) -> Res<Input> {
             Err(done) => break done.map_err(|f| format!("format: {}: {f}", device(&media)))?,
         }
     };
-    let path = path::join("/usb", &name);
-    Ok(crate::commands::say(format!("{} is empty and ready, {kind}", parse::quote(&path::shown(&path), false))))
+    let shown = |name: &str| parse::quote(&path::shown(&path::join("/usb", name)), false);
+    let all = shown(&name);
+    let mut lines = vec![format!("{all} is empty and ready, {kind}")];
+    if divide == Divide::System {
+        for small in ctx.now(move |w| w.beside(&name)).await.0 {
+            let small = shown(&small);
+            lines.push(format!("{small} is the small one for the system, FAT32"));
+            lines.push(format!("Next: home {all} for games and states. After the restart: bootdisk {small}"));
+        }
+    }
+    Ok(crate::commands::say_all(lines))
 }

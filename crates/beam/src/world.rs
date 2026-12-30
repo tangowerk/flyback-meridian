@@ -209,9 +209,16 @@ pub enum Where {
 /// What a disk is to be made into.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Format {
-    /// Else FAT32.
-    pub exfat: bool,
+    pub divide: Divide,
     pub label: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Divide {
+    Fat32,
+    Exfat,
+    /// A small partition with FAT32 that Beam can start from, and the rest with exFAT, which gets the name.
+    System,
 }
 
 /// Storage of another computer in the network that is to have a folder in `/net`.
@@ -347,6 +354,10 @@ pub trait World {
     /// Nothing of this name may be there.
     fn fit(&mut self, _disk: &str, _name: &str) -> Answer<()> {
         Poll::Ready(Err(Fault::NotFound))
+    }
+    /// The other volumes on the same disk as this one in `/usb`, and whether Beam was started from that disk; what it was started from isn't among them.
+    fn beside(&self, _name: &str) -> (Vec<String>, bool) {
+        (Vec::new(), false)
     }
     /// Beam was started from a USB disk, which has the place of the card.
     fn is_from_usb(&self) -> bool {

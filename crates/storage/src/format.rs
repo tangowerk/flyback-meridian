@@ -1,11 +1,11 @@
-//! Makes a medium new: a table with one partition, and an empty file system in it.
+//! Makes a medium new: a table with one partition or two, and an empty file system in each.
 //!
 //! The table is an MBR, as every PC, TV set, camera and the firmware of a Raspberry Pi reads it; what it can't tell, more than 2 TB, nobody here
 //! could use anyway. The old table goes first and the new one comes last, each stored before anything else is written: if the power
 //! goes in the middle there is nothing on the medium that looks as if it could be used.
 
 use crate::{Disk, Error, pause};
-use alloc::{format, rc::Rc, string::{String, ToString}, vec, vec::Vec};
+use alloc::{boxed::Box, rc::Rc, string::{String, ToString}, vec, vec::Vec};
 use core::cell::Cell;
 use luneo_beam_files::exfat;
 
@@ -40,10 +40,19 @@ impl Kind {
     }
 }
 
+/// The name of the small one, see `Plan::system`.
+pub const SYSTEM: &str = "BEAM-SYSTEM";
+/// Firmware, two kernels, settings and apps are far less. Of a smaller medium it is a quarter.
+const SYSTEM_LEN: u32 = 1024 * MB;
+/// Else that quarter would be too small for a FAT32.
+const LEAST_TWO: u64 = 260 * MB as u64;
+
 /// What is to be made.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
     pub kind: Kind,
+    /// Before it a small partition with FAT32, for the system: a Raspberry Pi starts from the first one that it can read.
+    pub system: bool,
     /// See `label`.
     pub label: String,
     /// Any number: the volume is known by it.
@@ -66,6 +75,34 @@ pub fn label(kind: Kind, name: &str) -> Result<String, &'static str> {
 fn place(blocks: u64) -> Option<(u32, u32)> {
     let end = (blocks.checked_sub(END)?.min(u32::MAX as u64) as u32) / ALIGN * ALIGN;
     (blocks >= LEAST).then_some((ALIGN, end - ALIGN))
+}
+
+/// The partitions with what is to be in each, or why that can't be.
+fn parts(plan: &Plan, blocks: u64) -> Result<Vec<Part>, String> {
+    let (from, len) = place(blocks).ok_or("it is too small: 64 MB are needed")?;
+    let one = |from, len, plan: Plan| {
+        let shape: Box<dyn Shape> = match plan.kind {
+            Kind::Fat32 => Box::new(Fat32::new(len).ok_or("it is too small for FAT32")?),
+            Kind::Exfat => Box::new(Exfat::new(len)),
+        };
+        Ok::<_, String>(Part { from, len, plan, shape })
+    };
+    if !plan.system {
+        return Ok(vec![one(from, len, plan.clone())?]);
+    }
+    if blocks < LEAST_TWO {
+        return Err("it is too small for two partitions: 260 MB are needed".into());
+    }
+    let small = SYSTEM_LEN.min(len / 4 / ALIGN * ALIGN);
+    let system = Plan { kind: Kind::Fat32, system: false, label: SYSTEM.into(), serial: plan.serial.wrapping_add(1) };
+    Ok(vec![one(from, small, system)?, one(from + small, len - small, plan.clone())?])
+}
+
+struct Part {
+    from: u32,
+    len: u32,
+    plan: Plan,
+    shape: Box<dyn Shape>,
 }
 
 /// Blocks to be written one after the other, and how far that is.
@@ -128,38 +165,40 @@ fn put(b: &mut [u8], at: usize, value: &[u8]) {
 
 /// `done`: blocks that are written, and how many there will be.
 pub(crate) async fn format(disk: Rc<Disk>, plan: Plan, done: Rc<Cell<(u64, u64)>>) -> Result<(), String> {
-    let (from, len) = place(disk.about.blocks).ok_or("it is too small: 64 MB are needed")?;
-    let volume: &dyn Shape = match plan.kind {
-        Kind::Fat32 => &Fat32::new(len).ok_or("it is too small for FAT32")?,
-        Kind::Exfat => &Exfat::new(len),
-    };
-    let head = volume.head();
+    let parts = parts(&plan, disk.about.blocks)?;
     let w = Writer { disk: &disk, done: &done };
-    done.set((0, from as u64 + head as u64 + END + 8));
+    done.set((0, parts.iter().map(|p| p.shape.head() as u64 + 8).sum::<u64>() + ALIGN as u64 + END));
     let write = async {
         w.zeros(0, 1).await?;
         w.store().await?;
         // Whatever else says what this medium was: a second table, file systems without a partition. Then all that isn't contents.
-        w.zeros(1, from as u64 - 1 + head as u64).await?;
+        w.zeros(1, ALIGN as u64 - 1).await?;
+        for p in &parts {
+            w.zeros(p.from as u64, p.shape.head() as u64).await?;
+        }
         w.zeros(disk.about.blocks - END, END).await?;
         w.store().await?;
-        for (at, data) in volume.blocks(from, &plan) {
-            w.bytes(from as u64 + at as u64, &data).await?;
+        for p in &parts {
+            for (at, data) in p.shape.blocks(p.from, &p.plan) {
+                w.bytes(p.from as u64 + at as u64, &data).await?;
+            }
         }
         w.store().await?;
-        w.block(0, &table(from, len, &plan)).await?;
+        w.block(0, &table(&parts, plan.serial)).await?;
         w.store().await
     };
     write.await.map_err(|e| e.to_string())
 }
 
-fn table(from: u32, len: u32, plan: &Plan) -> Block {
+fn table(parts: &[Part], serial: u32) -> Block {
     let mut b = [0; 512];
-    put(&mut b, 440, &plan.serial.to_le_bytes());
+    put(&mut b, 440, &serial.to_le_bytes());
     // Places in cylinders and heads, which nobody has used for decades, say that they can't tell.
-    put(&mut b, 446, &[0, 0xFE, 0xFF, 0xFF, if plan.kind == Kind::Fat32 { 0x0C } else { 0x07 }, 0xFE, 0xFF, 0xFF]);
-    put(&mut b, 454, &from.to_le_bytes());
-    put(&mut b, 458, &len.to_le_bytes());
+    for (p, at) in parts.iter().zip((446..).step_by(16)) {
+        put(&mut b, at, &[0, 0xFE, 0xFF, 0xFF, if p.plan.kind == Kind::Fat32 { 0x0C } else { 0x07 }, 0xFE, 0xFF, 0xFF]);
+        put(&mut b, at + 8, &p.from.to_le_bytes());
+        put(&mut b, at + 12, &p.len.to_le_bytes());
+    }
     put(&mut b, 510, &[0x55, 0xAA]);
     b
 }
@@ -337,9 +376,8 @@ impl Shape for Exfat {
 }
 
 /// For whoever is asked whether it may be: how that medium would be divided.
-pub fn fits(kind: Kind, blocks: u64) -> Result<(), String> {
-    let (_, len) = place(blocks).ok_or("it is too small: 64 MB are needed")?;
-    if kind == Kind::Fat32 && Fat32::new(len).is_none() { Err(format!("it is too small for {}", kind.name())) } else { Ok(()) }
+pub fn fits(plan: &Plan, blocks: u64) -> Result<(), String> {
+    parts(plan, blocks).map(|_| ())
 }
 
 #[cfg(test)]
@@ -371,5 +409,21 @@ mod tests {
             blocks += blocks / 7 + 12_345;
         }
         assert_eq!((place(LEAST - 1), place(0)), (None, None));
+    }
+
+    #[test]
+    fn two_of_them() {
+        let plan = Plan { kind: Kind::Exfat, system: true, label: "T7".into(), serial: u32::MAX };
+        let mut blocks = LEAST_TWO;
+        while blocks < 40 << 30 {
+            let parts = parts(&plan, blocks).unwrap();
+            let [a, b] = &parts[..] else { panic!() };
+            assert!(a.from == ALIGN && b.from == a.from + a.len && a.len % ALIGN == 0 && b.len % ALIGN == 0 && b.len >= 2 * a.len, "{blocks}");
+            assert!(b.from as u64 + b.len as u64 + END <= blocks && (b.from as u64 + b.len as u64 + END + 2 * ALIGN as u64 > blocks || blocks > u32::MAX as u64), "{blocks}");
+            assert!(a.len == SYSTEM_LEN || blocks < 4 * SYSTEM_LEN as u64 + 3 * ALIGN as u64);
+            assert_eq!((a.plan.kind, &*a.plan.label, b.plan.kind, &*b.plan.label, label(Kind::Fat32, SYSTEM).as_deref()), (Kind::Fat32, SYSTEM, Kind::Exfat, "T7", Ok(SYSTEM)));
+            blocks += blocks / 7 + 12_345;
+        }
+        assert!(fits(&plan, LEAST_TWO - 1).is_err() && fits(&Plan { system: false, ..plan }, LEAST).is_ok());
     }
 }
