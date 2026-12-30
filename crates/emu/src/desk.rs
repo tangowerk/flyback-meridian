@@ -6,10 +6,11 @@ use core::task::{Poll, ready};
 use luneo_beam_home::Fault;
 use luneo_beam_proto::Sample;
 
-use crate::answer::{Answer, Facts, Report, put_slice};
+use crate::answer::{Answer, Facts, LARGEST_PICTURE, Report, put_slice};
 use crate::ask::{Ask, CanGoBack, Look, Ran, Run, Start};
+use crate::lace::weave;
 use crate::rewind::Ring;
-use crate::{Crew, DRIVES, Emulator, Error, Game, Input, Inside, Known, Progress, Told, Wish, Zone};
+use crate::{Crew, DRIVES, Emulator, Error, Field, Game, Input, Inside, Known, Progress, Told, Video, Wish, Zone};
 
 /// While a system starts, it computes pictures without sound for so long at a time.
 const FAST_US: u64 = 14_000;
@@ -72,15 +73,22 @@ pub struct Desk {
     ahead: usize,
     /// Of a sample, when only some of the pictures are heard, in ticks of the machine.
     samples: u64,
+    /// One picture more, and to draw the last one, in microseconds.
+    step_us: u32,
+    draw_us: u32,
+    /// With pictures ahead the work for one takes longer than half its time.
+    is_long: bool,
     /// The last sample that was heard, and whether the next one isn't its continuation.
     heard: Sample,
     is_apart: bool,
+    /// The side with the last picture, if that was put together of two fields: which one was the new one, and whether the other one was there, too.
+    woven: Option<(usize, Field, bool)>,
 }
 
 impl Desk {
     /// Of a guest that knows these systems.
     pub fn new(known: Known) -> Self {
-        Self { known, machine: None, sound: Vec::new(), count: 0, wish: None, waits: false, content: false, ring: None, ran: Ran::default(), since: 0, ahead: 0, samples: 0, heard: [0; 2], is_apart: false }
+        Self { known, machine: None, sound: Vec::new(), count: 0, wish: None, waits: false, content: false, ring: None, ran: Ran::default(), since: 0, ahead: 0, samples: 0, step_us: 0, draw_us: 0, is_long: false, heard: [0; 2], is_apart: false, woven: None }
     }
 
     /// `out` is empty, and has the answer then.
@@ -121,7 +129,9 @@ impl Desk {
             Ask::Picture { .. } | Ask::Run(_) => core::mem::take(&mut self.sound),
             _ => Vec::new(),
         };
-        let report = Report { done, video: machine.map(|m| m.video()), count: self.count, sound, wish: self.wish.take(), content: self.content, facts: machine.map(facts).unwrap_or_default(), used: host.used() };
+        let lines = 1 + self.woven.is_some() as usize;
+        let video = machine.map(|m| m.video()).map(|v| Video { height: lines * v.height, ..v });
+        let report = Report { done, video, count: self.count, sound, wish: self.wish.take(), content: self.content, facts: machine.map(facts).unwrap_or_default(), used: host.used() };
         report.put(out);
         self.sound = report.sound;
         if let Ask::Run(_) = ask {
@@ -142,14 +152,14 @@ impl Desk {
                 }
                 self.machine = Some(machine);
                 // Nobody goes back into another machine.
-                (self.ring, self.ran, self.since, self.ahead, self.is_apart) = (None, Ran::default(), 0, 0, false);
+                (self.ring, self.ran, self.since, self.ahead, self.step_us, self.is_long, self.is_apart, self.woven) = (None, Ran::default(), 0, 0, 0, false, false, None);
                 return Ok(resumed);
             }
             Ask::Restore(state) => {
                 self.machine.as_mut().map_or(Ok(()), |m| m.load_state(state))?;
-                self.waits = false;
+                (self.waits, self.woven) = (false, None);
             }
-            Ask::Keep(side) => self.draw(*side, host),
+            Ask::Keep(side) => self.draw_again(*side, host),
             Ask::Serve(told) => {
                 self.tell(told.as_ref());
                 self.ask();
@@ -178,7 +188,7 @@ impl Desk {
                 break;
             }
         }
-        self.draw(side, host);
+        self.draw(side, false, host);
         self.ask();
     }
 
@@ -191,8 +201,9 @@ impl Desk {
         self.ran.back = 0;
         let Some(machine) = &mut self.machine else { return Ok(()) };
         machine.set_drive_sound(run.drive_sound);
-        if run.back > 0 && let Some((mark, gone)) = self.ring.as_mut().and_then(|ring| ring.back(run.back)) {
-            machine.back_to(mark)?;
+        if run.back > 0 && let Some(gone) = self.ring.as_mut().and_then(|ring| ring.back(run.back, machine)) {
+            let gone = gone?;
+            machine.went_back();
             (self.ran.back, self.ran.back_us, self.since) = (gone + self.since, since(), 0);
             self.ran.know(self.ring.as_ref());
             // What it had asked for was for the machine as it was.
@@ -230,8 +241,15 @@ impl Desk {
             let last = self.sound.last().copied().unwrap_or_default();
             self.sound.resize((samples / video.clock.max(1) as u64).min(run.rate as u64) as usize, last);
         }
+        let loud = since() - last;
+        self.content = !self.waits;
+        if run.back > 0 || self.count != 1 {
+            // What is there is no longer the field before.
+            self.woven = None;
+        }
+        let ahead = self.run_ahead(run, start, host)?;
         // Given at once and taken back at once, so that sound and picture belong together again when it is over.
-        let ahead = if fast { run.rate as usize / 100 } else { 0 };
+        let ahead = if fast || ahead { run.rate as usize / 100 } else { 0 };
         if ahead > self.ahead {
             self.sound.resize(self.sound.len() + ahead - self.ahead, self.sound.last().copied().unwrap_or_default());
             self.ahead = ahead;
@@ -240,14 +258,70 @@ impl Desk {
             self.sound.drain(..less);
             self.ahead -= less;
         }
-        self.content = !self.waits;
         self.join(if run.back > 0 { 0 } else if fast { 1 } else { 2 });
-        self.draw(run.side, host);
+        if self.ran.ahead > 0 {
+            longer(&mut self.ran.loud_us, loud);
+            return Ok(());
+        }
+        self.draw(run.side, run.weave, host);
         longer(&mut self.ran.loud_us, since() - last);
         if run.marks && run.back == 0 {
             self.mark(run.time.saturating_sub(since()), host);
         }
         Ok(())
+    }
+
+    /// Shows a picture of later, and comes back. True: a picture takes so long that the sound needs more in reserve. `start`: when this question began.
+    fn run_ahead(&mut self, run: &Run, start: u64, host: &dyn Host) -> Result<bool, Error> {
+        (self.ran.ahead, self.ran.is_short) = (0, false);
+        if run.ahead == 0 || run.fast || run.back > 0 {
+            self.is_long = false;
+            return Ok(false);
+        }
+        // What it waits for comes before the next picture, which is another one with it.
+        if self.waits || self.machine.as_ref().is_none_or(|m| *m.progress() != Progress::Running) || !self.has_ring(host) {
+            return Ok(self.is_long);
+        }
+        let begin = host.micros();
+        if self.step_us == 0 {
+            self.step_us = self.ran.loud_us;
+        }
+        // Soon forgotten: a single picture that takes long is no reason to do without for a second. One that is late is seen, but the sound has enough.
+        let shorter = self.step_us - self.step_us / 8;
+        let needs = self.ran.mark_us + run.ahead * self.step_us + self.ran.back_us + self.draw_us;
+        if (begin - start) as u32 + needs > run.time {
+            self.ran.is_short = true;
+            self.step_us = shorter;
+            return Ok(self.is_long);
+        }
+        let (Some(machine), Some(ring)) = (&mut self.machine, &mut self.ring) else { return Ok(false) };
+        if !ring.mark(self.since, machine) {
+            self.ran.can = CanGoBack::Never;
+            return Ok(false);
+        }
+        self.since = 0;
+        self.ran.know(Some(ring));
+        let mut now = host.micros();
+        let mut took = || (host.micros() - core::mem::replace(&mut now, host.micros())) as u32;
+        (self.ran.can, self.ran.mark_us) = (CanGoBack::Yes, (host.micros() - begin) as u32);
+        let mut most = 0;
+        for _ in 0..run.ahead {
+            machine.run_ahead(&run.input, host.crew());
+            most = most.max(took());
+        }
+        self.step_us = most.max(shorter);
+        // What is said of the picture, and so of its field, is of this one: a machine that goes back keeps what it shows.
+        self.draw(run.side, run.weave, host);
+        self.draw_us = took();
+        let (Some(machine), Some(ring)) = (&mut self.machine, &mut self.ring) else { return Ok(false) };
+        if let Some(gone) = ring.back(0, machine) {
+            gone?;
+        }
+        self.ran.back_us = took();
+        self.ran.ahead_us = (host.micros() - begin) as u32;
+        self.is_long |= (host.micros() - start) as u32 > run.time / 2;
+        self.ran.ahead = run.ahead;
+        Ok(self.is_long)
     }
 
     /// Makes something of the sound that can be heard behind the sound of before, of half its loudness for one and none for 0.
@@ -271,29 +345,37 @@ impl Desk {
         if !is_time || matches!(self.ran.can, CanGoBack::Never | CanGoBack::NoRoom) {
             return;
         }
-        let Some(machine) = self.machine.as_mut().filter(|m| *m.progress() == Progress::Running) else { return };
         let start = host.micros();
-        if self.ring.is_none() {
-            // It is made of what is free now, once for all.
-            let mut first = Vec::new();
-            if !machine.mark(&mut first) {
-                self.ran.can = CanGoBack::Never;
-                return;
-            }
-            let size = host.free().saturating_sub(LEFT + 2 * first.len()).min(RING);
-            if size < RING_LEAST {
-                self.ran.can = CanGoBack::NoRoom;
-                return;
-            }
-            self.ring = Some(Ring::new(size));
-            // That was enough for one picture.
+        if self.machine.as_ref().is_none_or(|m| *m.progress() != Progress::Running) || !self.has_ring(host) {
             return;
         }
-        let Some(ring) = &mut self.ring else { return };
-        ring.mark(self.since, |out| machine.mark(out));
+        let (Some(machine), Some(ring)) = (&mut self.machine, &mut self.ring) else { return };
+        ring.mark(self.since, machine);
         self.since = 0;
         self.ran.know(Some(ring));
         (self.ran.can, self.ran.mark_us) = (CanGoBack::Yes, (host.micros() - start) as u32);
+    }
+
+    /// Not in the picture in which it is made: that was enough for one.
+    fn has_ring(&mut self, host: &dyn Host) -> bool {
+        if self.ring.is_some() || matches!(self.ran.can, CanGoBack::Never | CanGoBack::NoRoom) {
+            return self.ring.is_some();
+        }
+        let Some(machine) = &mut self.machine else { return false };
+        // It is made of what is free now, once for all.
+        let mut first = Vec::new();
+        if !machine.mark(&mut first) {
+            self.ran.can = CanGoBack::Never;
+            return false;
+        }
+        let memory = machine.memory().map_or(0, |m| size_of_val(m.words));
+        let size = host.free().saturating_sub(LEFT + 2 * first.len() + memory).min(RING);
+        if size < RING_LEAST {
+            self.ran.can = CanGoBack::NoRoom;
+            return false;
+        }
+        self.ring = Some(Ring::new(size));
+        false
     }
 
     fn tell(&mut self, told: Option<&Told>) {
@@ -310,11 +392,31 @@ impl Desk {
         self.content = !self.waits;
     }
 
-    fn draw(&mut self, side: usize, host: &dyn Host) {
+    /// `whole`: a field gets the lines of the one before, or its own ones twice if it is the first.
+    fn draw(&mut self, side: usize, whole: bool, host: &dyn Host) {
+        let before = self.woven.take().filter(|b| b.0 != side);
         let Some(machine) = &self.machine else { return };
-        let video = machine.video();
-        let picture = host.canvas(side, video.width * video.height).expect("a picture that can't be");
-        machine.whole(picture, host.crew());
+        let Video { width, height, .. } = machine.video();
+        let field = machine.field().filter(|_| whole && 2 * height <= LARGEST_PICTURE.1);
+        let lines = 1 + field.is_some() as usize;
+        let picture = host.canvas(side, lines * width * height).expect("a picture that can't be");
+        machine.whole(&mut picture[..width * height], host.crew());
+        if let Some(field) = field {
+            // The same field again, as when one is left out: the other lines are only good if they were of the other one.
+            let before = before.filter(|(_, last, is_whole)| *is_whole || *last != field).and_then(|b| host.canvas(b.0, picture.len()));
+            weave(picture, width, field, before.as_deref());
+            self.woven = Some((side, field, before.is_some()));
+        }
+        self.ran.field = machine.field();
+    }
+
+    /// The last picture on the other side: the machine itself may only know a half of it.
+    fn draw_again(&mut self, side: usize, host: &dyn Host) {
+        let (Some((woven, ..)), Some(machine)) = (self.woven, &self.machine) else { return self.draw(side, false, host) };
+        let Video { width, height, .. } = machine.video();
+        if let (Some(from), Some(to)) = (host.canvas(woven, 2 * width * height), host.canvas(side, 2 * width * height)) && woven != side {
+            to.copy_from_slice(from);
+        }
     }
 
     /// Lets the probe damage its answer.

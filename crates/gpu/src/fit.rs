@@ -6,6 +6,8 @@ use alloc::vec::Vec;
 /// The bits above the colour, which the overlay of the display takes for opaque.
 const OPAQUE: u32 = 0xFF00_0000;
 const BLACK: u16 = u16::MAX;
+/// Lines of a field at most.
+const FIELD: usize = 288;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Fit {
@@ -27,7 +29,9 @@ impl Fit {
         let middle = |from: usize, to: usize| ((from - from.min(to)) / 2, from.min(to));
         let ((left, wide), (first, seen)) = (middle(from.0, to.0), middle(from.1, to.1));
         let times = (to.1 / from.1.max(1)).max(1);
-        let before = (to.1 - seen * times) / 2;
+        // More lines than a field has: then both have two, and each line stays in its own.
+        let whole = if from.1.min(to.1) > FIELD { !1 } else { !0 };
+        let (first, before) = (first & whole, ((to.1 - seen * times) / 2) & whole);
         let row = |y: usize| y.checked_sub(before).map(|y| y / times).filter(|y| *y < seen).map_or(BLACK, |y| (first + y) as u16);
         let columns = if from.0 == to.0 { Vec::new() } else { (0..to.0).map(|x| (left + x * wide / to.0) as u16).collect() };
         Self { from, to, wide: false, rows: (0..to.1).map(row).collect(), left: 0, columns }
@@ -44,6 +48,13 @@ impl Fit {
         let columns = (0..width).map(|i| ((i * step + step / 2) >> 16) as u16).collect();
         let row = |y: usize| ((2 * y + 1) * from.1 / (2 * to.1)) as u16;
         Self { from, to, wide: true, rows: (0..to.1).map(row).collect(), left: (to.0 - width) / 2, columns }
+    }
+
+    /// Over SCART without room for the two fields of a picture: the upper one of them, as `lines` has it.
+    pub fn field(from: (usize, usize), to: (usize, usize)) -> Self {
+        let mut fit = Self::lines((from.0, from.1 / 2), to);
+        fit.rows.iter_mut().filter(|y| **y != BLACK).for_each(|y| *y *= 2);
+        Self { from, ..fit }
     }
 
     pub fn is_for(&self, from: (usize, usize), to: (usize, usize), wide: bool) -> bool {
@@ -86,8 +97,9 @@ mod tests {
         }
         let whole = |from: usize, to: usize, y: usize| {
             let (times, seen) = ((to / from).max(1), from.min(to));
-            let y = y.checked_sub((to - seen * times) / 2)? / times;
-            (y < seen).then_some((from - seen) / 2 + y)
+            let even = |n: usize| if seen > 288 { n / 2 * 2 } else { n };
+            let y = y.checked_sub(even((to - seen * times) / 2))? / times;
+            (y < seen).then_some(even((from - seen) / 2) + y)
         };
         match whole(height, size.1, y) {
             None => out.fill(0),
@@ -102,7 +114,7 @@ mod tests {
     /// All widths and heights that guests and modes have, and odd ones.
     #[test]
     fn the_same_pixels_as_with_divisions() {
-        let pictures = [(384, 272), (384, 247), (720, 285), (720, 288), (720, 286), (320, 240), (360, 288), (256, 240), (320, 200), (640, 480), (720, 576), (768, 576), (319, 201), (1, 1)];
+        let pictures = [(384, 272), (384, 247), (720, 285), (720, 288), (720, 286), (320, 240), (360, 288), (256, 240), (320, 200), (640, 480), (720, 570), (720, 576), (768, 576), (319, 201), (1, 1)];
         let screens = [(720, 288), (720, 576), (720, 240), (720, 480), (320, 240), (256, 240), (384, 272), (720, 285), (360, 288), (1440, 288), (333, 211)];
         for from in pictures {
             let pixels: Vec<u32> = (0..from.0 * from.1).map(|i| i as u32).collect();
@@ -119,6 +131,23 @@ mod tests {
                     assert!(!fit.repeats(y) || above);
                 }
             }
+        }
+    }
+
+    /// Or the two fields of a machine would change places.
+    #[test]
+    fn a_line_stays_in_its_field() {
+        for (from, to) in [((720, 570), (720, 576)), ((720, 570), (720, 480)), ((720, 570), (720, 570)), ((640, 350), (720, 576)), ((720, 574), (720, 576))] {
+            let fit = Fit::lines(from, to);
+            assert!((0..to.1).all(|y| fit.rows[y] == BLACK || fit.rows[y] as usize % 2 == y % 2), "{from:?} in {to:?}");
+        }
+    }
+
+    #[test]
+    fn one_field_is_seen_whole() {
+        for to in [(720, 285), (720, 288), (720, 240)] {
+            let (one, both) = (Fit::lines((720, 285), to), Fit::field((720, 570), to));
+            assert!(both.is_for((720, 570), to, false) && one.rows.iter().zip(&both.rows).all(|(a, b)| if *a == BLACK { *b == BLACK } else { 2 * a == *b }));
         }
     }
 

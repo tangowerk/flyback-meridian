@@ -1024,7 +1024,9 @@ impl World for Turn<'_> {
 
     fn options(&self) -> Vec<Choice> {
         let all = luneo_beam_emu::DRIVE_SOUNDS[self.menu.settings.drive_sound];
-        self.play.options().map(|(c, now)| Choice { name: c.name, values: c.values, now, at_once: c.at_once(), means: (*c == luneo_beam_emu::DRIVE_SOUND).then_some(all) }).collect()
+        let ahead = self.play.run_ahead().map(|i| luneo_beam_emu::RUN_AHEADS[i]);
+        let means = |c: &luneo_beam_emu::Choice| if *c == luneo_beam_emu::DRIVE_SOUND { Some(all) } else { ahead.filter(|_| *c == luneo_beam_emu::RUN_AHEAD) };
+        self.play.options().map(|(c, now)| Choice { name: c.name, values: c.values, now, at_once: c.at_once(), means: means(c) }).collect()
     }
 
     fn set_option(&mut self, name: &str, value: usize) -> Result<(), Fault> {
@@ -1059,7 +1061,7 @@ impl World for Turn<'_> {
             // Nobody goes back in a song or a picture by its state: it is chosen again.
             menus.states = !system.is_for_files();
             menus.port = (!is_app).then(|| 2 - self.play.swapped() as u8);
-            (menus.disks, menus.options) = (self.play.drives().is_some(), self.play.options().next().is_some());
+            (menus.disks, menus.options, menus.machines) = (self.play.drives().is_some(), self.play.options().next().is_some(), !system.machines().is_empty());
             menus.buttons = self.play.layout().is_some();
             menus.hurry = self.play.hurries();
         }
@@ -1248,6 +1250,8 @@ impl Test {
             "room" => w.room(path).map_ok(|r| format!("{r:?}")),
             "start" => w.start(path).map(small),
             "guest" => Poll::Ready(Ok(format!("{:?} {:?}", w.guest(), w.guest_picture().map(|p| (p.width, p.height))))),
+            // What a TV set has got since the last time, see `play::lace::Seen`.
+            "fields" => Poll::Ready(Ok(w.play.seen.take())),
             "freeze" => Poll::Ready(small(w.freeze())),
             "disks" => Poll::Ready(Ok(format!("{:?}", w.disks()))),
             // `insert|DISK|DRIVE`, a disk that is no number takes it out.

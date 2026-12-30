@@ -225,6 +225,8 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                     let _ = sockets.get_mut::<udp::Socket>(socket).send_slice(&packet, endpoint);
                 }
             }
+            #[cfg(feature = "test-keys")]
+            osd.look_at_fields(&vsync, &mut display);
             period_ns = vsync.period_ns;
             if sender.is_none() && !picture.playing && !front.is_shown() {
                 status.vsync(vsync.seq, &display, &mut audio);

@@ -2,7 +2,8 @@
 
 use badline_core::media::crt::{Chip, ChipKind, Crt};
 use luneo_beam_emu::{Emulator, Game, Input, Progress, System, JOURNAL, Told, Wish, sum};
-use luneo_beam_emu_check::amiga::{Kind, disk, extended, first_extended, hard_disk_user, scp};
+use luneo_beam_emu_check::amiga::{Kind, disk, extended, first_extended, hard_disk_user, ipf, scp};
+use luneo_beam_emu_check::ipf::{CAPS, SPS, mend};
 use luneo_beam_emu_check::{PROBE, roms, samples};
 
 struct Random(u64);
@@ -129,10 +130,11 @@ fn damaged_tracks() {
     let (roms, mut random) = (roms(), Random(8));
     let writes = disk(Kind::Writes);
     // Without the many empty tracks at its end.
-    let games = [("a.adf", extended(&writes), 12 + 166 * 12), ("a.adf", first_extended(&writes), 648), ("a.scp", scp(&writes), 16 + 168 * 4 + 28)];
+    let games = [("a.adf", extended(&writes), 12 + 166 * 12), ("a.adf", first_extended(&writes), 648), ("a.scp", scp(&writes), 16 + 168 * 4 + 28),
+        ("a.ipf", ipf(&writes, CAPS), 3000), ("a.ipf", ipf(&writes, SPS), 3000)];
     let mut played = 0;
     for round in 0..rounds(60) {
-        let (name, data, head) = &games[random.below(3)];
+        let (name, data, head) = &games[random.below(games.len())];
         let mut data = data.clone();
         for _ in 0..1 + random.below(3) {
             // What belongs to the first tracks, all of the head, or anything.
@@ -143,6 +145,10 @@ fn damaged_tracks() {
         }
         if random.below(10) == 0 {
             data.truncate(random.below(data.len()));
+        }
+        // Every record of an original has a sum.
+        if *name == "a.ipf" {
+            mend(&mut data);
         }
         let options = [0, 0, 1, random.below(2), 1];
         let load = |changes: Option<&[u8]>| Emulator::load_game(System::Amiga, &Game { name, disks: &[&data, &writes], first: 0, options: &options }, &roms, 48_000, changes);

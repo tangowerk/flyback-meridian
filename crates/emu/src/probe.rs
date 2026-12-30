@@ -107,6 +107,8 @@ mod trouble {
     /// throws what isn't its own out of the caches, and its own all the time (that crashes nobody).
     pub const CACHES: u8 = 54;
     pub const FLUSHES: u8 = 55;
+    /// An app that makes code runs some from the memory that it has for that; that is all right, too.
+    pub const MADE: u8 = 56;
     pub const KEY: u8 = 0x40;
 
     #[cfg(target_os = "none")]
@@ -252,8 +254,9 @@ mod trouble {
             50 => jump(&raw const RET as usize),
             51 => read(0x8_0000),
             OWN_RAM => read(0x6000_0000),
-            CODE => {
-                let at = mine + room - 64;
+            CODE | MADE => {
+                // Before the two pictures of an app.
+                let at = mine + room - 64 - if kind == MADE { 4 << 20 } else { 0 };
                 // SAFETY: `ret`, in a room that is lost if it isn't allowed.
                 unsafe {
                     (at as *mut u32).write_volatile(0xD65F_03C0);
@@ -306,7 +309,7 @@ mod trouble {
                     all.push(core::hint::black_box(alloc::vec![1u8; 1 << 20]));
                 }
             }
-            WILD..=HELPER_WILD | CONSTANT..=OWN_RAM | CODE | CACHES => wild(kind),
+            WILD..=HELPER_WILD | CONSTANT..=OWN_RAM | CODE | CACHES | MADE => wild(kind),
             _ => {}
         }
     }

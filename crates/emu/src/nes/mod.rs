@@ -39,6 +39,8 @@ pub struct Nes {
     hidden: [usize; 2],
     /// A state was loaded: nobody knows whether it has the same in its battery's memory.
     loaded: bool,
+    /// How often somebody has fetched that memory to keep it.
+    fetched: u32,
     rate: u32,
     /// Where the light gun points to, if there is one instead of the second controller.
     gun: Option<(u8, u8)>,
@@ -109,7 +111,7 @@ impl Nes {
         let look = if option(PALETTE) != 0 { Look::Warm } else { Look::Neutral };
         let free = (option(REGION) == 0).then(|| (data.into(), look));
         Ok(Self {
-            core, id, free, colours: Box::new(colours(region, look)), hidden: [[0, 0], [EDGE, 0], [EDGE, EDGE]][option(OVERSCAN).min(2)], loaded: false, rate: 0, gun: (option(ZAPPER) != 0).then_some(((WIDTH / 2) as u8, (HEIGHT / 2) as u8)),
+            core, id, free, colours: Box::new(colours(region, look)), hidden: [[0, 0], [EDGE, 0], [EDGE, EDGE]][option(OVERSCAN).min(2)], loaded: false, fetched: 0, rate: 0, gun: (option(ZAPPER) != 0).then_some(((WIDTH / 2) as u8, (HEIGHT / 2) as u8)),
         })
     }
 
@@ -208,12 +210,32 @@ impl Machine for Nes {
         Ok(())
     }
 
+    fn mark(&mut self, out: &mut Vec<u8>) -> bool {
+        let (x, y) = self.gun.unwrap_or_default();
+        out.extend([x, y, self.core.cart.written as u8, self.loaded as u8]);
+        out.extend(self.fetched.to_le_bytes());
+        out.extend(self.core.save());
+        true
+    }
+
+    fn back_to(&mut self, mark: &[u8]) -> Result<(), Error> {
+        let mut r = Reader(mark);
+        let (at, written, loaded) = ((r.byte()?, r.byte()?), r.byte()? != 0, r.byte()? != 0);
+        // What somebody has kept since then is of later.
+        let later = r.number()? != self.fetched;
+        self.core = self.core.restored(r.0).ok_or(Error::State)?;
+        self.core.cart.written = written;
+        (self.gun, self.loaded) = (self.gun.map(|_| at), loaded | later);
+        Ok(())
+    }
+
     fn has_disk(&self) -> bool {
         !self.core.cart.battery().is_empty()
     }
 
     fn save_changes(&mut self) -> Option<Vec<u8>> {
         let written = take(&mut self.core.cart.written) | take(&mut self.loaded);
+        self.fetched = self.fetched.wrapping_add(written as u32);
         (written && self.has_disk()).then(|| self.changes())
     }
 

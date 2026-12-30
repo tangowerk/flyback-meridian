@@ -256,6 +256,22 @@ macro_rules! prim {
                     *self = <$t>::from_le_bytes(b);
                 }
             }
+
+            /// Not from badline (scripts/sync-badline.sh).
+            fn field_slice(v: &mut [$t], s: &mut Snap) {
+                const N: usize = size_of::<$t>();
+                let len = N * v.len();
+                if !s.load {
+                    let from = s.buf.len();
+                    s.buf.resize(from + len, 0);
+                    s.buf[from..].as_chunks_mut::<N>().0.iter_mut().zip(v).for_each(|(b, x)| *b = x.to_le_bytes());
+                } else if s.remaining() >= len {
+                    s.buf[s.pos..][..len].as_chunks::<N>().0.iter().zip(v).for_each(|(b, x)| *x = <$t>::from_le_bytes(*b));
+                    s.pos += len;
+                } else {
+                    s.fail("unexpected end of data");
+                }
+            }
         }
         impl Blank for $t {
             fn blank() -> Self {

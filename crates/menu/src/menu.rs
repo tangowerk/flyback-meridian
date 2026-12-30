@@ -4,10 +4,10 @@ use crate::files::{Folder, ItemId};
 use crate::games::List;
 use crate::buttons::{self as pads, SCOPE};
 use crate::view::{ACCENT, DIM, HOVER, LETTER, LIGHT, LINE, MARKED, PANEL, Spot, Text, View, WHITE, scale};
-use crate::{Button, Image, Pace, Settings, States, Tone, states};
+use crate::{Button, Image, Pace, Settings, States, Tone, laced, states};
 use alloc::{string::String, vec::Vec};
 use luneo_beam_games::buttons::{BUTTONS, Bind, Does, Layout};
-use luneo_beam_games::{Choice, DRIVE_SOUND, DRIVE_SOUNDS, Drives, GameId, Library, State, System};
+use luneo_beam_games::{Choice, DRIVE_SOUND, DRIVE_SOUNDS, Drives, GameId, Library, RUN_AHEAD, RUN_AHEADS, State, System};
 use luneo_beam_gpu::{Control, Effect};
 use luneo_beam_home::{Pass, Sheet};
 use luneo_beam_proto::{Mode, Place, Remote, SceneNames, Shape};
@@ -85,6 +85,10 @@ pub enum Action {
     InsertDisk { drive: u8, disk: Option<u8> },
     /// One of the settings of the running game, for its next start.
     SetOption { option: u8, value: u8 },
+    /// All of them that make this one of its machines, for its next start.
+    SetMachine(u8),
+    /// So many pictures ahead is one shown in all games of the running one's system, unless a game says something else.
+    RunAhead(u8),
     /// What this button of the controllers does from now on, in the running game or in all of its system.
     Bind { all: bool, button: usize, bind: Bind },
     /// All of them as if nobody had said anything there.
@@ -103,11 +107,21 @@ pub struct Running<'a> {
     pub drives: Option<Drives>,
     /// What can be set for this game, and which value holds.
     pub options: &'a [(&'static Choice, usize)],
+    /// Which of `RUN_AHEADS` holds in all games of its system, if it can do that.
+    pub ahead: Option<usize>,
     /// What the buttons of the controllers do, if that can be changed.
     pub layout: Option<Layout>,
     pub states: &'a States,
     /// Seconds since 1970, 0: unknown.
     pub now: u64,
+}
+
+impl Running<'_> {
+    /// Which of its system's machines it is set to be, if it is one of them.
+    fn machine(&self) -> Option<usize> {
+        let options = self.options.iter().map(|o| o.0);
+        self.system.machines().iter().position(|m| m.places(options.clone()).all(|(i, value)| self.options[i].1 == value))
+    }
 }
 
 /// What this board can choose from for its processor.
@@ -255,6 +269,7 @@ const STICK: [&str; 3] = ["Eject", "Erase: new FAT32", "Erase: new exFAT"];
 const CLOCKS: [&str; 2] = ["1500 MHz", "1800 MHz"];
 /// What one can say to an app that asks for the network. The first one is the one that OK alone says.
 const MAY: [(&str, Option<bool>); 3] = [("Not now", None), ("Yes, always", Some(true)), ("No, never", Some(false))];
+const MACHINE: &str = "Machine";
 const RESET: [&str; 3] = ["No", "Reset", "Reset, disk as new"];
 const SHAPES: [&str; 8] = ["Left", "Right", "Top", "Bottom", "Pincushion", "Trapezoid", "Slant", "Bow"];
 const TONES: [(Tone, &str); 4] =
@@ -790,17 +805,28 @@ impl Menu {
                 }
             }
             Page::Options => {
-                let options = facts.game?.options;
-                match self.choose(button, options.len() + 1)? {
+                let game = facts.game?;
+                let (options, machines, ahead) = (game.options, game.system.machines(), game.ahead);
+                // Whole machines are one row above the others.
+                let above = !machines.is_empty() as usize;
+                let below = above + options.len();
+                let last = below + ahead.is_some() as usize;
+                let next = |now: usize, count: usize| (now + if button == Button::Left { count - 1 } else { 1 }) % count;
+                match self.choose(button, last + 1)? {
                     // The last row makes them count.
-                    Pick::Row(row) if row == options.len() => {
+                    Pick::Row(row) if row == last => {
                         self.open(Page::Reset, 0);
                         None
                     }
-                    Pick::Row(_) | Pick::Side(_) if self.row < options.len() => {
-                        let (choice, now) = options[self.row];
-                        let step = if button == Button::Left { choice.values.len() - 1 } else { 1 };
-                        Some(Action::SetOption { option: self.row as u8, value: ((now + step) % choice.values.len()) as u8 })
+                    // Whoever has a mixture of their own begins at the usual one.
+                    Pick::Row(_) | Pick::Side(_) if self.row < above => Some(Action::SetMachine(game.machine().map_or(0, |now| next(now, machines.len())) as u8)),
+                    Pick::Row(_) | Pick::Side(_) if self.row < below => {
+                        let option = self.row - above;
+                        let (choice, now) = options[option];
+                        Some(Action::SetOption { option: option as u8, value: next(now, choice.values.len()) as u8 })
+                    }
+                    Pick::Row(_) | Pick::Side(_) if self.row < last => {
+                        Some(Action::RunAhead(next(ahead?, RUN_AHEADS.len()) as u8))
                     }
                     Pick::Back => {
                         self.back();
@@ -1293,17 +1319,35 @@ impl Menu {
             Page::Files(_) => self.files.view(&mut v, facts.files),
             Page::Options => {
                 let options = facts.game.map_or(&[][..], |g| g.options);
+                let machines = facts.game.map_or(&[][..], |g| g.system.machines());
+                let above = !machines.is_empty() as usize;
                 // Room for `as set (normal)`.
-                let as_set = |(choice, now): &(&Choice, usize)| choice.name == DRIVE_SOUND.name && *now == 0;
-                let mut p = Panel::wide(&mut v, "SETTINGS", options.len() + 1, "OK change    Back", if options.iter().any(as_set) { 27 } else { 0 });
-                for (i, option @ (choice, now)) in options.iter().enumerate() {
+                let ahead = facts.game.and_then(|g| Some((g.system, g.ahead?)));
+                let as_set = |(choice, now): &(&Choice, usize)| match ahead {
+                    _ if *now != 0 => None,
+                    Some((_, ahead)) if choice.name == RUN_AHEAD.name => Some(RUN_AHEADS[ahead]),
+                    _ => (choice.name == DRIVE_SOUND.name).then(|| DRIVE_SOUNDS[self.settings.drive_sound]),
+                };
+                let below = above + options.len();
+                let last = below + ahead.is_some() as usize;
+                let longest = machines.iter().map(|m| MACHINE.len() + 2 + m.name.len()).max().unwrap_or(0);
+                let mut p = Panel::wide(&mut v, "SETTINGS", last + 1, "OK change    Back", if options.iter().any(|o| as_set(o).is_some()) { longest.max(27) } else { longest } as i32);
+                if above > 0 {
+                    let y = p.row(0, self.row == 0, MACHINE);
+                    p.choice(0, y, format_args!("{}", facts.game.and_then(|g| g.machine()).map_or("a mixture", |m| machines[m].name)));
+                }
+                for (i, option @ (choice, now)) in options.iter().enumerate().map(|(i, option)| (above + i, option)) {
                     let y = p.row(i, i == self.row, choice.name);
                     match as_set(option) {
-                        true => p.choice(i, y, format_args!("{} ({})", choice.values[0], DRIVE_SOUNDS[self.settings.drive_sound])),
-                        false => p.choice(i, y, format_args!("{}", choice.values[*now])),
+                        Some(all) => p.choice(i, y, format_args!("{} ({all})", choice.values[0])),
+                        None => p.choice(i, y, format_args!("{}", choice.values[*now])),
                     }
                 }
-                p.row(options.len(), self.row == options.len(), "Reset to apply");
+                if let Some((system, ahead)) = ahead {
+                    let y = p.row(below, self.row == below, &alloc::format!("in all {} games", system.name()));
+                    p.choice(below, y, format_args!("{}", RUN_AHEADS[ahead]));
+                }
+                p.row(last, self.row == last, "Reset to apply");
             }
             Page::Buttons { all } => {
                 if let Some((system, layout)) = facts.game.and_then(|g| Some((g.system, g.layout?))) {
@@ -1362,7 +1406,7 @@ impl Menu {
                     let y = p.row(i - first, i == self.row, name);
                     let mhz = 1_000_000_000_000 / mode.period_ns();
                     p.value(y, format_args!("{}.{:02} Hz", mhz / 1000, mhz % 1000 / 10));
-                    if mode == facts.mode {
+                    if mode == facts.mode || laced(mode) == Some(facts.mode) {
                         p.dot(y);
                     }
                 }
@@ -2277,7 +2321,7 @@ mod tests {
     #[test]
     fn what_an_app_has() {
         let (states, mut f) = (States::default(), facts("480i60"));
-        f.game = Some(Running { system: System::Ringlet, frozen: false, disk: true, drives: None, options: &[], layout: None, states: &states, now: 0 });
+        f.game = Some(Running { system: System::Ringlet, frozen: false, disk: true, drives: None, options: &[], ahead: None, layout: None, states: &states, now: 0 });
         // Its table of the best isn't a disk that somebody puts in.
         let mut m = menu();
         assert_eq!((open(&mut m, S, &f, Sheet::Reset, &[Digit(3)]), press(&mut m, S, &f, &[Digit(2)])), (None, Some(Action::ResetGame { new_disk: false })));
@@ -2419,7 +2463,7 @@ mod tests {
         let mut f = facts("480i60");
         let states = States::default();
         let drives = Drives { disks: 3, count: 2, inside: [Some(0), Some(1), None, None] };
-        f.game = Some(Running { system: System::C64, frozen: false, disk: true, drives: Some(drives), options: &SET, layout: None, states: &states, now: 0 });
+        f.game = Some(Running { system: System::C64, frozen: false, disk: true, drives: Some(drives), options: &SET, ahead: None, layout: None, states: &states, now: 0 });
         let put = |drive, disk| Some(Action::InsertDisk { drive, disk });
         let set = |option, value| Some(Action::SetOption { option, value });
         for (sheet, keys, action, open_still) in [
@@ -2429,6 +2473,11 @@ mod tests {
         ] {
             let mut m = menu();
             assert_eq!((open(&mut m, S, &f, sheet, keys), m.is_open()), (action, open_still), "{sheet:?} {keys:?}");
+        }
+        // Pictures ahead in all games have a line of their own, before the one that makes the others count.
+        f.game = f.game.map(|g| Running { ahead: Some(0), ..g });
+        for (keys, action) in [(&[Down, Down, Ok][..], Some(Action::RunAhead(1))), (&[Down, Down, Left], Some(Action::RunAhead(2))), (&[Up, Ok, Digit(2)], Some(Action::ResetGame { new_disk: false }))] {
+            assert_eq!(open(&mut menu(), S, &f, Sheet::Options, keys), action, "{keys:?}");
         }
         // Several disks in one drive: mostly it is the next one.
         for (inside, keys, disk) in [(0, &[Ok][..], 1), (11, &[Ok], 0), (2, &[Digit(1)], 0), (3, &[Up, Up, Ok], 2)] {
@@ -2442,12 +2491,36 @@ mod tests {
         assert_eq!((press(&mut m, S, &f, &[Ok]), m.page), (None, Page::Closed));
     }
 
+    /// Every choice leads from one machine to the next one, and the options below it still are what they were.
+    #[test]
+    fn whole_machines() {
+        let (f, states) = (facts("480i60"), States::default());
+        let system = System::Amiga;
+        let mut now: Vec<(&'static Choice, usize)> = system.options().iter().zip(system.standard()).collect();
+        fn game<'a>(options: &'a [(&'static Choice, usize)], states: &'a States) -> Option<Running<'a>> {
+            Some(Running { system: System::Amiga, frozen: false, disk: true, drives: None, options, ahead: Some(1), layout: None, states, now: 0 })
+        }
+        for (key, machine) in [(Ok, 1), (Right, 2), (Ok, 0), (Left, 2)] {
+            let set = now.clone();
+            let f = Facts { game: game(&set, &states), ..f };
+            assert_eq!(open(&mut menu(), S, &f, Sheet::Options, &[key]), Some(Action::SetMachine(machine)));
+            system.machines()[machine as usize].places(system.options().iter()).for_each(|(i, value)| now[i].1 = value);
+        }
+        // The last one was that of the late games, and with other memory it is none of them.
+        assert_eq!(game(&now, &states).unwrap().machine(), Some(2));
+        now[2].1 = 0;
+        let f = Facts { game: game(&now, &states), ..f };
+        assert_eq!((f.game.unwrap().machine(), open(&mut menu(), S, &f, Sheet::Options, &[Ok])), (None, Some(Action::SetMachine(0))));
+        assert_eq!(open(&mut menu(), S, &f, Sheet::Options, &[Down, Ok]), Some(Action::SetOption { option: 0, value: 0 }));
+        assert_eq!(open(&mut menu(), S, &f, Sheet::Options, &[Up, Ok, Digit(2)]), Some(Action::ResetGame { new_disk: false }));
+    }
+
     #[test]
     fn states_of_a_game() {
         let (mut m, mut f) = (menu(), facts("480i60"));
         let mut states = States::default();
         states[2] = Some(crate::Saved { number: 3, time: 5, picture: None });
-        f.game = Some(Running { system: System::C64, frozen: false, disk: true, drives: None, options: &[], layout: None, states: &states, now: 0 });
+        f.game = Some(Running { system: System::C64, frozen: false, disk: true, drives: None, options: &[], ahead: None, layout: None, states: &states, now: 0 });
         // The keys belong to the game.
         assert_eq!(press(&mut m, S, &f, &[Ok, Down, Digit(3), Back]), None);
         assert!(!m.is_open());
@@ -2501,7 +2574,7 @@ mod tests {
     #[test]
     fn buttons_of_the_controller() {
         let (mut m, states) = (menu(), States::default());
-        let of = |system, layout| Facts { game: Some(Running { system, frozen: false, disk: false, drives: None, options: &[], layout, states: &states, now: 0 }), ..facts("576i50") };
+        let of = |system, layout| Facts { game: Some(Running { system, frozen: false, disk: false, drives: None, options: &[], ahead: None, layout, states: &states, now: 0 }), ..facts("576i50") };
         let mut l = Layout::default();
         let f = of(System::C64, Some(l));
         let place = |name: &str| BUTTONS.iter().position(|b| b.0 == name).unwrap();
@@ -2575,7 +2648,7 @@ mod tests {
             let mut f = facts(Mode::PRESETS[r % 13].0);
             f.tv = !r.is_multiple_of(7);
             f.files = &files[r % 2];
-            f.game = (i / 100 % 2 == 1).then_some(Running { system: System::ALL[i as usize / 200 % System::ALL.len()], frozen: i % 200 > 150, disk: i % 3 == 0, drives: (i % 5 == 0).then(|| Drives { count: 1 + i as usize % 3, ..one_drive(i as usize % 14, 14) }), options: if i % 4 == 0 { &SET } else { &[] }, layout: (i % 7 != 0).then(Layout::default), states: &states, now: now / S });
+            f.game = (i / 100 % 2 == 1).then_some(Running { system: System::ALL[i as usize / 200 % System::ALL.len()], frozen: i % 200 > 150, disk: i % 3 == 0, drives: (i % 5 == 0).then(|| Drives { count: 1 + i as usize % 3, ..one_drive(i as usize % 14, 14) }), options: if i % 4 == 0 { &SET } else { &[] }, ahead: (i % 3 == 0).then_some(1), layout: (i % 7 != 0).then(Layout::default), states: &states, now: now / S });
             now += (r % 3_000_000) as u64;
             if r.is_multiple_of(11) {
                 m.open_sheet(sheets[r / 11 % sheets.len()], now, &f);

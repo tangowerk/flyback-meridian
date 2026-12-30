@@ -1,0 +1,22 @@
+# A workspace of its own: it is built for aarch64-unknown-none, as the kernel is, and with its settings (scripts/profile.sh).
+[package]
+name = "luneo-beam-train"
+description = "What the kernel does most, for the profile that its compiler gets"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/tangowerk/luneo-beam"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+test = false
+bench = false
+
+[dependencies]
+luneo-beam-emu = { path = "../../emu" }
+luneo-beam-emu-check = { path = ".." }
+luneo-beam-gpu = { path = "../../gpu" }
+luneo-beam-proto = { path = "../../proto" }
+
+[workspace]
