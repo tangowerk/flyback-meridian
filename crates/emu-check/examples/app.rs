@@ -1,4 +1,4 @@
-//! Makes the file of one of Beam's own apps: `app FOLDER VERSION PROGRAM FILE`, see scripts/apps.sh. Name and title are those of the system, and
+//! Makes the file of one of Beam's own apps: `app FOLDER VERSION BUILD PROGRAM FILE`, see scripts/apps.sh. Name and title are those of the system, and
 //! its picture is what it shows by itself.
 
 use luneo_beam_app::{App, Parts, elf, write};
@@ -11,12 +11,12 @@ const WAIT: usize = 150;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [folder, version, program, file] = &args[..] else { return Err("app FOLDER VERSION PROGRAM FILE".into()) };
+    let [folder, version, build, program, file] = &args[..] else { return Err("app FOLDER VERSION BUILD PROGRAM FILE".into()) };
     let system = System::ALL.iter().copied().find(|s| s.folder() == folder).ok_or("there is no such system")?;
     let (picture, picture_size) = picture(system)?;
     let elf = std::fs::read(program)?;
     let name = system.about().name.to_uppercase();
-    let parts = elf::parts(&elf, Parts { name: &name, title: system.about().title, version, picture: &picture, picture_size, licence: LICENCE, makes_code: system.about().makes_code, ..Parts::default() })?;
+    let parts = elf::parts(&elf, Parts { name: &name, title: system.about().title, version, build: build.parse()?, picture: &picture, picture_size, licence: LICENCE, makes_code: system.about().makes_code, ..Parts::default() })?;
     let out = write(&parts)?;
     let App { parts, plan } = App::read(&out)?;
     println!(

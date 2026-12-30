@@ -155,6 +155,16 @@ fn says_what_is_wrong() {
     assert!(failed(Some(&zip(&[("sfix.sfix", vec![0; 9])])), &game).starts_with("sp-s2.sp1 is missing"));
     assert!(failed(Some(&board), &zip(&[("readme.txt", vec![0; 9])])).starts_with("Not a game for the Neo Geo"));
     assert!(failed(Some(&board), &cartridge(|i| (i.wrapping_mul(0x9E37_79B9) >> 13) as u8)).contains("encrypted"));
+    // Without letters its sprites are encrypted, but the program may be for another machine: its stack says so.
+    let bare = |stack: u8| {
+        let mut program = vec![0; 0x110];
+        program[0] = stack;
+        // Each word has its lower half first.
+        program[0x100..0x108].copy_from_slice(b"EN-OEG\0O");
+        zip(&[("999-p1.p1", program), ("999-m1.m1", vec![0; 2]), ("999-c1.c1", vec![0; 128]), ("999-c2.c2", vec![0; 128])])
+    };
+    assert!(failed(Some(&board), &bare(0x10)).contains("encrypted"));
+    assert!(failed(Some(&board), &bare(0x20)).contains("another machine"));
     assert!(failed(Some(&board), &game[..game.len() - 30]).contains(".zip"));
     // What is saved of such a start is no reason to complain later.
     let mut e = start(None);

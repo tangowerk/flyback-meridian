@@ -1164,6 +1164,41 @@ impl World for Turn<'_> {
 #[cfg(feature = "test-keys")]
 pub static PARTS: [core::sync::atomic::AtomicU64; 6] = [const { core::sync::atomic::AtomicU64::new(0) }; 6];
 
+/// What a turn of the main loop spends its time with: the part that took longest. A game's pictures leave little time for a long one.
+#[derive(Default)]
+pub struct Parts {
+    #[cfg(feature = "test-keys")]
+    now: (u64, u64),
+    #[cfg(feature = "test-keys")]
+    longest: (u64, &'static str),
+}
+
+impl Parts {
+    /// Begins a turn, and tells about the one before if it was a long one.
+    pub fn turn(&mut self) {
+        #[cfg(feature = "test-keys")]
+        {
+            const LONG_US: u64 = 1500;
+            self.done("the rest");
+            let (all, (us, name)) = (self.now.1 - self.now.0, core::mem::take(&mut self.longest));
+            // In QEMU they are all long.
+            if self.now.0 > 0 && all > LONG_US && !cfg!(feature = "qemu-card") {
+                println!("turn: {all} us, {us} of them for {name}");
+            }
+            self.now = (time::micros(), time::micros());
+        }
+    }
+
+    /// Everything since the last call was this.
+    pub fn done(&mut self, _name: &'static str) {
+        #[cfg(feature = "test-keys")]
+        {
+            let now = time::micros();
+            self.longest = self.longest.max((now - core::mem::replace(&mut self.now.1, now), _name));
+        }
+    }
+}
+
 /// A mode that a test wants, whatever is on the screen: for a TV set only one over SCART.
 #[cfg(feature = "test-keys")]
 pub static MODE: AskedMode = AskedMode(core::cell::Cell::new(None));

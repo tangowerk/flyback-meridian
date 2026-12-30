@@ -195,7 +195,7 @@ fn two_fields_become_a_whole_picture() {
         if i % 50 == 7 {
             // A state and its picture: the machine only has the half of it.
             let side = 1 - guest.side;
-            let bytes = guest.say(&Ask::Keep(side));
+            let bytes = guest.say(&Ask::Keep(side, false));
             let report = Report::get(&mut Bytes::new(&bytes)).unwrap();
             assert_eq!(report.video.map(|v| v.height), Some(570));
             assert_eq!(guest.marks(0), guest.marks(1));

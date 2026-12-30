@@ -17,8 +17,9 @@ pub enum Ask<'a> {
     Picture { input: Input, rate: u32, drive_sound: usize, side: usize, told: Option<Told> },
     /// Only the answer to its wish and the next one.
     Serve(Option<Told>),
-    /// The state comes behind the report, as `put_slice` has it, and the picture on this side is that of the state.
-    Keep(usize),
+    /// The state comes behind the report, as `put_slice` has it, and the picture on this side is that of the state. True: quickly, its sum may be
+    /// missing.
+    Keep(usize, bool),
     Restore(&'a [u8]),
     /// `Option<Vec<u8>>`, without a picture.
     State,
@@ -188,7 +189,7 @@ impl<'a> Ask<'a> {
             Ask::Look(Look::Write { path, data, .. }) => path.len() + data.len(),
             Ask::Look(Look::Rename { from, to }) => from.len() + to.len(),
             Ask::Look(Look::List(path) | Look::Entry(path) | Look::Remove(path) | Look::Room(path) | Look::Read { path, .. }) => path.len(),
-            Ask::Keep(_) | Ask::State | Ask::Insert { .. } => 0,
+            Ask::Keep(..) | Ask::State | Ask::Insert { .. } => 0,
         }
     }
 
@@ -213,9 +214,10 @@ impl<'a> Ask<'a> {
                 out.push(2);
                 told.put(out);
             }
-            Ask::Keep(side) => {
+            Ask::Keep(side, later) => {
                 out.push(3);
                 side.put(out);
+                later.put(out);
             }
             Ask::Restore(state) => {
                 out.push(4);
@@ -264,7 +266,7 @@ impl<'a> Ask<'a> {
                 Ask::Picture { input, rate, drive_sound, side, told: Answer::get(from)? }
             }
             2 => Ask::Serve(Answer::get(from)?),
-            3 => Ask::Keep(usize::get(from)?),
+            3 => Ask::Keep(usize::get(from)?, bool::get(from)?),
             4 => Ask::Restore(slice(from)?),
             5 => Ask::State,
             6 => Ask::Look(Look::get(from)?),

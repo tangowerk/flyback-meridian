@@ -38,7 +38,7 @@ pub use on::*;
 #[cfg(feature = "bench")]
 mod on {
     use super::Part;
-    use crate::{global::Global, heat::Heat, mailbox, println, time, v3d::{Gpu, Progress}, world};
+    use crate::{global::Global, heap, heat::Heat, mailbox, println, time, v3d::{Gpu, Progress}, world};
     use alloc::{format, string::String, vec::Vec};
     use core::arch::asm;
     use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
@@ -136,18 +136,46 @@ mod on {
     /// How often it was at each instruction of the kernel, in RAM behind that for `alone`.
     const PLACES: usize = SPACE + (64 << 20);
     const CODE: usize = 8 << 20;
+    /// Behind the kernel's own: the memory where a guest makes code, and one place for whatever is elsewhere.
+    const ELSEWHERE: usize = (CODE + heap::CODE) / 4;
+    /// Where the memory for code is that was seen last.
+    static ZONE: AtomicU64 = AtomicU64::new(0);
 
     fn places() -> &'static mut [u32] {
         // SAFETY: RAM that nobody else uses, and only core 0 comes here, never twice at once.
-        unsafe { core::slice::from_raw_parts_mut(PLACES as *mut u32, CODE / 4) }
+        unsafe { core::slice::from_raw_parts_mut(PLACES as *mut u32, ELSEWHERE + 1) }
+    }
+
+    fn place(at: usize) -> usize {
+        let zones = heap::start(0)..heap::start(0) + heap::GUESTS * heap::SIZE;
+        match (at % heap::SIZE).checked_sub(heap::SIZE - heap::CODE) {
+            _ if at < CODE => at / 4,
+            Some(within) if zones.contains(&at) => {
+                ZONE.store((at - within) as u64, Relaxed);
+                (CODE + within) / 4
+            }
+            _ => ELSEWHERE,
+        }
+    }
+
+    /// 32 words of the code that a guest has made, from this byte of its memory for code on: for scripts/bench.py, which shows what it is.
+    fn made(from: &str) -> String {
+        let zone = ZONE.load(Relaxed) as usize;
+        let from = usize::from_str_radix(from, 16).unwrap_or(0) & !127;
+        if zone == 0 || from >= heap::CODE {
+            return "none".into();
+        }
+        // SAFETY: a guest's memory for code, which is always mapped; these are only numbers, whatever the guest writes there meanwhile.
+        let words = (0..32).map(|i| unsafe { ((zone + from) as *const u32).add(i).read_volatile() });
+        words.map(|w| format!("{w:08x}")).collect::<Vec<_>>().join(" ")
     }
 
     /// Call in every turn of the main loop.
     pub fn sample() {
         if SAMPLING.load(Relaxed) {
             let at = sampled.swap(0, Relaxed) as usize;
-            if let Some(n) = places().get_mut(at / 4).filter(|_| at > 0) {
-                *n += 1;
+            if at > 0 {
+                places()[place(at)] += 1;
             }
             crate::gic::sample(1);
         }
@@ -355,6 +383,7 @@ mod on {
             }
             "heat" => heat(),
             "samples" => samples(what),
+            "made" => made(what),
             // Whether the firmware gives more than what its configuration says.
             "clock" => {
                 let hz = what.parse::<u32>().unwrap_or(1500) * 1_000_000;

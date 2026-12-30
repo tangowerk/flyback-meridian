@@ -181,6 +181,14 @@ impl Audio {
         self.buffer.push(packet.position, packet.lead, packet.data);
     }
 
+    /// Another game has the TV set from now on, or one that has stood still: the gaps until here aren't its own.
+    pub fn begin(&mut self) {
+        if self.reserve() < 0 {
+            self.buffer.stop();
+        }
+        self.gaps = 0;
+    }
+
     /// The next samples of a game that runs here, played after `lead` samples at first. If the reserve grows or shrinks, one
     /// sample less or more in a picture brings it back, which nobody hears. If it is used up, one gap brings it back at once:
     /// otherwise the end of every picture would come too late for seconds.

@@ -184,6 +184,7 @@ dependencies = [
  "libm",
  "luneo-beam-opl3",
  "luneo-beam-pc486",
+ "lz4_flex",
 ]
 
 [[package]]

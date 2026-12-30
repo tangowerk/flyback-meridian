@@ -61,3 +61,16 @@ opt-level = "s"
 lto = "fat"
 codegen-units = 1
 panic = "abort"
+
+# The chips of the Neo Geo, on a Pi: 2.8 ms a picture instead of 3.1, for 24 KB.
+[profile.release.package.luneo-beam-neogeo]
+opt-level = 3
+
+[profile.release.package.luneo-beam-a500]
+opt-level = 3
+
+[profile.release.package.luneo-beam-z80]
+opt-level = 3
+
+[profile.release.package.luneo-beam-ym2610]
+opt-level = 3
