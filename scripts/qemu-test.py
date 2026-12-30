@@ -3015,6 +3015,202 @@ def test_ringlet():
         check_card(RINGLET_CARD)
 
 
+BUTTONS_CARD = ROOT / "target/test-buttons-card.img"
+JOYSTICKS_CARD = ROOT / "target/test-joysticks-card.img"
+# What somebody has written there before, some of it by a Beam that knew more.
+OLD_SETTINGS = "tone high\nfuture-thing 7\nbutton-b dance\n"
+
+
+def buttons(again, qmp_path, wait, port):
+    """What the buttons of a controller do is chosen with the controller, with a keyboard for any key, for one game and for all of a system. Without
+    the display's hardware the pages over a game aren't to be seen: what the game gets says that they work."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    answered, ask = asker(wait, port)
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
+
+    def reads(name, value):
+        """What the game sees at some time: with autofire it isn't there in each picture."""
+        end = time.monotonic() + 30
+        while not answered(f"read|/probe/video/{name}", f'Ok("{len(str(value))} \\"{value}\\"', timeout=1):
+            assert time.monotonic() < end, f"{name} isn't {value}"
+
+    def holds(what, **seen):
+        press(f"^{what}", "@0.3")
+        for name, value in seen.items():
+            reads(name, value)
+        press("^", "@0.2")
+
+    def page():
+        """From the game to the page for the controller, whose mark is on A."""
+        press("m", "@0.4", "C", "@0.2", "o", "@0.6")
+
+    ask("start|/games/probe/One.prb", 'Ok("done")')
+    assert wait("game in ")
+    time.sleep(1)
+    if again:
+        # The game's own, that of the system, and with its autofire.
+        holds("x", key=0x2C)
+        holds("y", key=0x0A)
+        holds("rb", mouse=1)
+        holds("a", pad=16)
+        reads("pad", 0)
+        ask("start|/games/probe/Two.prb", 'Ok("done")')
+        time.sleep(1)
+        holds("rb", mouse=1)
+        holds("x", key=0)
+        return
+    holds("a", pad=16)
+    holds("x", pad=0, key=0)
+    # By pressing it: X, whose mark is on nothing; the space bar is at the bottom of the column beside it. OK and Back are the controller's.
+    page()
+    press("^x", "^", "@0.3", "^left", "^", *["^down", "^"] * 6, "@0.2")
+    press("^a", "^", "@0.4", "m", "@0.5")
+    holds("x", key=0x2C)
+    # Any key: the one after nothing, and G of the keyboard, which the menu doesn't get.
+    page()
+    press("^y", "^", "@0.3", "d", "@0.2", "o", "@0.5", "=0a", "@0.4")
+    press("m", "@0.5")
+    holds("y", key=0x0A)
+    # For all games: four down is the line for that, and the button by pressing it. Nothing is at the top of the column after the mouse.
+    page()
+    press("dddd", "@0.2", "r", "@0.3", "^rb", "^", "@0.3", "u", "@0.2", "o", "@0.4", "m", "@0.5")
+    holds("rb", mouse=1)
+    # Autofire while one plays, and what of it the game sees: Select is a button of its own.
+    press("^select", "@0.1", "^select+a", "@0.1", "^select+a", "^", "@0.3")
+    press("^a", "@0.3")
+    for value in (16, 0, 16, 0):
+        reads("pad", value)
+    press("^", "@0.3")
+    holds("select", pad=2048)
+    ask("options|", 'Ok("tone high')
+    ask("start|/games/probe/Two.prb", 'Ok("done")')
+    time.sleep(1)
+    holds("rb", mouse=1)
+    holds("y", key=0)
+    ask("quiet|", 'Ok("yes")')
+    time.sleep(3)
+    ask("quiet|", 'Ok("yes")')
+
+
+def joysticks(qmp_path, wait, port):
+    """The arrows, the keypad and right Ctrl of a keyboard are a joystick for the C64 and the Amiga, and keys for the PC, which has none."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    _, ask = asker(wait, port)
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
+
+    def sees(what, line, good, timeout=30):
+        """The newest answer to this question."""
+        end = time.monotonic() + timeout
+        while True:
+            before = wait.log().count(f"WORLD {line} = ")
+            ask(line, "")
+            answers = re.findall(re.escape(f"WORLD {line} = ") + r'Ok\("(.*?)\\?"\)', wait.log())
+            if len(answers) > before and good(answers[-1]):
+                return
+            assert time.monotonic() < end, f"{what}: {answers[-1:]}"
+            time.sleep(0.3)
+
+    ways = {"up": ("52", "60"), "down": ("51", "5a"), "left": ("50", "5c"), "right": ("4f", "5e"), "fire": ("e4", "62")}
+
+    ask("start|/games/c64/Probe.prg", 'Ok("done")')
+    # It shows port 2, whose lines are low, and the columns of its keyboard.
+    port_2 = lambda n: (lambda text: int(text[:2], 16) & 31 == 31 ^ n and set(text[32:48]) == {"f"})
+    sees("C64 at rest", "peek|/c64/memory|1536", port_2(0), 60)
+    for bit, (way, usages) in enumerate(ways.items()):
+        for usage in usages:
+            press(f"_{usage}")
+            sees(f"C64 {way} {usage}", "peek|/c64/memory|1536", port_2(1 << bit))
+            press(f"_-{usage}")
+    sees("C64 let go", "peek|/c64/memory|1536", port_2(0))
+
+    ask("start|/games/amiga/plain.adf", 'Ok("done")')
+    # Its program writes what it sees of the mouse and the joystick into its picture.
+    def port_1(x, y):
+        def good(text):
+            value = int(text[4:8], 16)
+            return (value >> 1 & 1, value >> 9 & 1, (value ^ value >> 1) & 1, (value >> 8 ^ value >> 9) & 1) == (x > 0, x < 0, y > 0, y < 0) and (value or not (x or y))
+        return good
+    line = f"peek|/amiga/memory|{0x30000 + 40 * 100}"
+    sees("Amiga at rest", line, lambda text: int(text[16:20], 16) and port_1(0, 0)(text), 90)
+    for way, at in (("up", (0, -1)), ("down", (0, 1)), ("left", (-1, 0)), ("right", (1, 0))):
+        for usage in ways[way]:
+            press(f"_{usage}")
+            sees(f"Amiga {way} {usage}", line, port_1(*at))
+            press(f"_-{usage}")
+    for usage in ways["fire"]:
+        press(f"_{usage}")
+        sees(f"Amiga fire {usage}", line, lambda text: not int(text[8:12], 16) & 0x80)
+        press(f"_-{usage}")
+        sees("Amiga let go", line, lambda text: int(text[8:12], 16) & 0x80)
+
+    ask("start|/games/pc/Keys.img", 'Ok("done")')
+    sees("PC started", f"peek|/pc/memory|{0x7C00}", lambda text: text.startswith("fbf4ebfd"), 90)
+    codes = "4850 4b4d 4850 4b4d".replace(" ", "")
+    for column in 0, 1:
+        for way in "up", "down", "left", "right":
+            press("_" + ways[way][column], "@0.2", "_-" + ways[way][column], "@0.2")
+    # What its BIOS has got from the keyboard: letter and place of each.
+    sees("the PC's keys", f"peek|/pc/memory|{0x41E}", lambda text: "".join(text[i:i + 2] for i in range(2, 32, 4)) == codes)
+    press("_e4")
+    sees("right Ctrl", f"peek|/pc/memory|{0x496}", lambda text: int(text[:2], 16) & 4)
+    press("_-e4")
+    sees("right Ctrl let go", f"peek|/pc/memory|{0x496}", lambda text: not int(text[:2], 16) & 4)
+    # A controller plays with keys there: A is left Ctrl.
+    press("^a")
+    sees("A of a controller", f"peek|/pc/memory|{0x417}", lambda text: int(text[:2], 16) & 4)
+    press("^", "^up", "@0.2", "^")
+    sees("up of a controller", f"peek|/pc/memory|{0x41E}", lambda text: text[34:36] == "48")
+
+
+def test_joysticks():
+    fill_states(JOYSTICKS_CARD, 128)
+    subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "harddisk"], cwd=ROOT, check=True)
+    card = f"{JOYSTICKS_CARD}@@1048576"
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run([ROOT / "target/release/examples/harddisk", tmp], check=True, stdout=subprocess.DEVNULL)
+        # A disk to start from which only waits, with interrupts: sti; hlt; jmp back.
+        pathlib.Path(tmp, "Keys.img").write_bytes((b"\xfb\xf4\xeb\xfd".ljust(510, b"\0") + b"\x55\xaa").ljust(4 << 20, b"\0"))
+        subprocess.run(["mmd", "-i", card, "::games/amiga", "::games/pc", "::roms/amiga"], check=True)
+        for name, folder in (("free.rom", "roms/amiga"), ("plain.adf", "games/amiga"), ("Keys.img", "games/pc")):
+            subprocess.run(["mcopy", "-i", card, f"{tmp}/{name}", f"::{folder}/"], check=True)
+    log = run("joysticks", "systems", "ready", joysticks, ("-drive", f"if=sd,format=raw,file={JOYSTICKS_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log and "crashed" not in log
+
+
+def test_buttons():
+    fill_states(BUTTONS_CARD)
+    card = f"{BUTTONS_CARD}@@1048576"
+    data = {name: b"PRB1" + bytes([red, 0x80, 0xc0, 0]) for name, red in (("One", 0x40), ("Two", 0x20))}
+    # As the kernel names them.
+    def settings(game):
+        """By `sum` in crates/emu, for a file of one word."""
+        h = (len(game) ^ int.from_bytes(game, "little")) * 0x9e3779b97f4a7c15 & (1 << 64) - 1
+        h = (h << 29 | h >> 35) & (1 << 64) - 1
+        return f"{(h ^ h >> 32) & 0xFFFFFFFF:08X}.CFG"
+
+    names = {name: settings(d) for name, d in data.items()}
+    with tempfile.TemporaryDirectory() as tmp:
+        (games := pathlib.Path(tmp, "games/probe")).mkdir(parents=True)
+        (saves := pathlib.Path(tmp, "saves/PROBE")).mkdir(parents=True)
+        for name, d in data.items():
+            (games / f"{name}.prb").write_bytes(d)
+        (saves / names["One"]).write_text(OLD_SETTINGS)
+        subprocess.run(["mcopy", "-s", "-i", card, games, "::games/"], check=True)
+        subprocess.run(["mcopy", "-s", "-i", card, saves.parent, "::"], check=True)
+    extra = ("-drive", f"if=sd,format=raw,file={BUTTONS_CARD}")
+    for again in (False, True):
+        log = run("buttons again" if again else "buttons", "systems", "ready", functools.partial(buttons, again), extra)
+        assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log
+        check_card(BUTTONS_CARD)
+        text = lambda name: subprocess.run(["mtype", "-i", card, f"::saves/PROBE/{name}"], check=True, stdout=subprocess.PIPE, text=True).stdout
+        assert text(names["One"]) == "tone high\ndrive-sound as set\nbutton-a fire auto-3\nbutton-x space\nbutton-y key-0a\nfuture-thing 7\nbutton-b dance\n", text(names["One"])
+        assert text("PROBE.CFG") == "button-rb mouse-left\n", text("PROBE.CFG")
+
+
 PULL_CARD = ROOT / "target/test-pull-card.img"
 
 
@@ -5025,7 +5221,7 @@ KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,s
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "saved_cut", "menu", "broken_card", "modes", "nas", "net")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote")}
-NEEDS |= {name: {"systems"} for name in ("harddisk", "open", "crashes", "hostile", "switching", "systems", "pull", "app_files", "viewer", "ringlet", "player", "apps", "mcp", "record")}
+NEEDS |= {name: {"systems"} for name in ("harddisk", "open", "crashes", "hostile", "switching", "systems", "game_modes", "pull", "buttons", "joysticks", "app_files", "viewer", "ringlet", "player", "apps", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 NEEDS |= {"installs": {"card", "short-trial"}}
 NEEDS |= {name: {"sticks"} for name in ("sticks", "stick_disk", "housed", "bootdisk")}
@@ -5094,7 +5290,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_ringlet, test_pull, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_ringlet, test_pull, test_buttons, test_joysticks, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):

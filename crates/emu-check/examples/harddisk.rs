@@ -10,6 +10,7 @@ fn main() {
     heard.resize(14 << 20, 0);
     write("heard.scp", &heard);
     write("free.rom", &rom());
+    write("plain.adf", &disk(Kind::Plain));
     write("user.adf", &hard_disk_user());
     write("work.hdf", &image);
     let sum = after_hard_disk_user(&mut image);

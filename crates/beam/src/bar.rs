@@ -27,6 +27,7 @@ pub enum Sheet {
     LoadState,
     Disks,
     Options,
+    Buttons,
     Reset,
 }
 
@@ -68,6 +69,8 @@ pub struct Menus {
     pub port: Option<u8>,
     pub disks: bool,
     pub options: bool,
+    /// What the buttons of the controllers do can be changed.
+    pub buttons: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

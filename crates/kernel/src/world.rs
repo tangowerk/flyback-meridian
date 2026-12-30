@@ -1020,6 +1020,7 @@ impl World for Turn<'_> {
             menus.states = !system.is_for_files();
             menus.port = (!is_app).then(|| 2 - self.play.swapped() as u8);
             (menus.disks, menus.options) = (self.play.drives().is_some(), self.play.options().next().is_some());
+            menus.buttons = self.play.layout().is_some();
         }
         menus
     }
@@ -1150,6 +1151,11 @@ impl Test {
             "read" => {
                 let mut data = [0; 64];
                 w.read(path, from, &mut data).map_ok(|n| format!("{n} {:?}", String::from_utf8_lossy(&data[..n])))
+            }
+            // As numbers: letters say nothing about most of them.
+            "peek" => {
+                let mut data = [0; 32];
+                w.read(path, from, &mut data).map_ok(|n| data[..n].iter().map(|b| format!("{b:02x}")).collect::<String>())
             }
             // So many times the text.
             "write" => w.write(path, from, b.repeat(parts.next().and_then(|n| n.parse().ok()).unwrap_or(1)).as_bytes()).map(small),
