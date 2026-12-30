@@ -141,8 +141,17 @@ def places(pi, elf, part):
     names = [line.split(" ", 2) for line in subprocess.run([nm, "-C", "-n", "--defined-only", elf], capture_output=True, text=True, check=True).stdout.splitlines()]
     starts = [int(at, 16) for at, _, _ in names]
     sums = collections.Counter()
+    # Behind the kernel's 8 MB: 4 MB for code that a guest makes, and all the rest (crates/kernel/src/bench.rs).
+    kernel, zone = 8 << 20, 4 << 20
     for at, n in found:
-        sums[names[bisect.bisect(starts, at) - 1][2]] += n
+        sums[names[bisect.bisect(starts, at) - 1][2] if at < kernel else "code made by the guest" if at < kernel + zone else "elsewhere"] += n
+    made = collections.Counter()
+    for at, n in found:
+        if kernel <= at < kernel + zone:
+            made[(at - kernel) // 128 * 128] += n
+    with open(ROOT / f"target/made-{part.replace(':', '-')}.txt", "w") as file:
+        for at, _ in made.most_common(200):
+            print(f"{at:x}", pi.ask(f"bench|made|{at:x}"), file=file)
     for name, n in sums.most_common(25):
         print(f"{100 * n / sums.total():5.1f} %  {name[:150]}")
 

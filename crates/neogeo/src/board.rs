@@ -11,6 +11,7 @@ use luneo_beam_z80::{self as z80, Z80};
 
 use crate::cart::Cart;
 use crate::clock::Clock;
+use crate::extra::Extra;
 use crate::video::{Change, Chips, Job, LINES, Video};
 
 /// Clocks of the 68000 for a line.
@@ -203,14 +204,16 @@ pub struct Board {
     timer_at: u64,
     /// The first clock of this picture.
     pub started: u64,
+    extra: Extra,
 }
 
-kept!(Board { video sound clock ram battery card now fed bank vectors locked asks timer timer_at started ; cart bios held written });
+kept!(Board { video sound clock ram battery card now fed bank vectors locked asks timer timer_at started extra ; cart bios held written });
 
 impl Board {
     pub fn new(cart: Arc<Cart>, bios: Arc<Bios>) -> Self {
+        let extra = Extra::of(&cart);
         let mut new = Self {
-            cart, bios, video: Video::default(), sound: Sound::new(), clock: Clock::default(), held: Held::default(), ram: vec![0; 0x8000], battery: vec![0; 0x8000], card: vec![0xFF; 0x800], written: false, now: 0, fed: 0, bank: 1,
+            extra, cart, bios, video: Video::default(), sound: Sound::new(), clock: Clock::default(), held: Held::default(), ram: vec![0; 0x8000], battery: vec![0; 0x8000], card: vec![0xFF; 0x800], written: false, now: 0, fed: 0, bank: 1,
             vectors: false, locked: true, asks: 1, timer: 0, timer_at: u64::MAX, started: 0,
         };
         new.video.renew();
@@ -284,11 +287,23 @@ impl Board {
         self.cart.program.get(at / 2).copied().unwrap_or(0xFFFF)
     }
 
+    /// Where it isn't always the cartridge's program that is read.
+    #[inline(never)]
+    fn read_start(&mut self, at: u32) -> u16 {
+        match at {
+            ..0x80 if !self.vectors => self.bios.program.get(at as usize / 2).copied().unwrap_or(0xFFFF),
+            _ => self.extra.read(at).unwrap_or_else(|| self.program(at as usize)),
+        }
+    }
+
     #[inline(never)]
     fn read_elsewhere(&mut self, at: u32) -> u16 {
         let both = |v: u8| v as u16 * 0x101;
         match at >> 16 {
             0x20..0x30 => {
+                if let Some(word) = self.extra.read(at) {
+                    return word;
+                }
                 let bank = (self.bank as usize) << 20;
                 // A small one has nothing there but its first megabyte again.
                 let from = if bank < self.cart.program.len() * 2 { bank } else { 0 };
@@ -334,6 +349,7 @@ impl Board {
         let low = lanes & 0xFF != 0;
         match at >> 16 {
             0x20..0x30 if at & 0xF_FFF0 == 0xF_FFF0 => self.bank = (v as u8 & 7) + 1,
+            0x20..0x30 => self.extra.write(at, v, lanes, &self.cart.program),
             0x30 | 0x31 if low && at & 0x80 == 0 => self.fed = self.now,
             0x32 | 0x33 if lanes & 0xFF00 != 0 => {
                 self.hear();
@@ -404,7 +420,7 @@ impl Bus for Board {
     fn read(&mut self, at: u32) -> u16 {
         self.now += 4;
         match at >> 20 & 15 {
-            0 if at < 0x80 && !self.vectors => self.bios.program.get(at as usize / 2).copied().unwrap_or(0xFFFF),
+            0 if at < 0x104 => self.read_start(at),
             0 if at < 0x10_0000 => self.cart.program.get(at as usize / 2).copied().unwrap_or(0xFFFF),
             1 => self.ram[at as usize >> 1 & 0x7FFF],
             _ => self.read_elsewhere(at & 0xFF_FFFF),

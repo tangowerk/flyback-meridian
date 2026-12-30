@@ -6,7 +6,7 @@
 //! and a file has no list of places to write to.
 //!
 //! ```text
-//! 0    magic, contract, sizes, entry, sum (little endian, see `HEAD`)
+//! 0    magic, contract, sizes, entry, sum, build (little endian, see `HEAD`)
 //! 128  name 8, title 40, version 16, padded with zeros
 //! 192  picture, licence, code, constants, data, one after the other, to the end of the file
 //! ```
@@ -23,7 +23,7 @@ use core::fmt;
 use core::ops::Range;
 
 /// Grows with every change of what kernel and guests say to each other. An app only starts with the kernel it was made for.
-pub const CONTRACT: u32 = 1;
+pub const CONTRACT: u32 = 2;
 /// Where the program finds itself: behind all memory and devices that there are.
 pub const BASE: usize = 0x2_0000_0000;
 /// What each app has, with everything in it.
@@ -46,8 +46,10 @@ pub const MOST_LICENCE: usize = 256 << 10;
 
 const MAGIC: &[u8; 8] = b"BEAMAPP\n";
 const NAMES: usize = 128;
-const HEAD: usize = 192;
+/// So much of a file tells what it is, see `Head`.
+pub const HEAD: usize = 192;
 const SUM: Range<usize> = 48..56;
+const BUILD: Range<usize> = 56..64;
 
 /// Parts of a file that `write` puts together.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -55,7 +57,10 @@ pub struct Parts<'a> {
     /// Of the folder with its states: capital letters and digits, 8 at most.
     pub name: &'a str,
     pub title: &'a str,
+    /// For people.
     pub version: &'a str,
+    /// When it was made, in seconds since 1970, like that of a kernel: of two files the one with the higher number is the newer one. 0: it isn't said.
+    pub build: u64,
     /// Red, green, blue, line by line. Without one the size is 0.
     pub picture: &'a [u8],
     pub picture_size: (u16, u16),
@@ -76,6 +81,17 @@ pub struct Parts<'a> {
 pub struct App<'a> {
     pub parts: Parts<'a>,
     pub plan: Plan,
+}
+
+/// What the first `HEAD` bytes say: enough to choose between files without reading them. Whether the rest is whole only `App::read` knows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Head<'a> {
+    pub name: &'a str,
+    pub title: &'a str,
+    pub version: &'a str,
+    pub build: u64,
+    /// Of the whole file.
+    pub size: usize,
 }
 
 /// Where its parts go, from the beginning of the room. Code may only be read and executed, constants only be read, the rest never be executed.
@@ -169,6 +185,34 @@ pub fn contract(file: &[u8]) -> Option<u32> {
     file.starts_with(MAGIC).then(|| number(file, 8)).flatten()
 }
 
+/// A number of the head.
+fn size(head: &[u8], at: usize) -> Option<usize> {
+    number(head, at).map(|n| n as usize)
+}
+
+impl<'a> Head<'a> {
+    /// `file`: its beginning, `HEAD` bytes or more.
+    pub fn read(file: &'a [u8]) -> Result<Self, Error> {
+        match contract(file) {
+            None => return Err(Error::NoApp),
+            Some(CONTRACT) => {}
+            Some(other) => return Err(Error::Contract(other)),
+        }
+        Self::parts(file).ok_or(Error::Damaged)
+    }
+
+    fn parts(file: &'a [u8]) -> Option<Self> {
+        let head = file.get(..HEAD)?;
+        let side = size(head, 36)?;
+        let picture = (side & 0xFFFF) * (side >> 16) * 3;
+        // Behind it: code, constants, data, licence.
+        let size = [16, 20, 24, 32].into_iter().try_fold(HEAD + picture, |all, at| all.checked_add(size(head, at)?))?;
+        let names = &head[NAMES..];
+        let name = text(&names[..8]).filter(|n| is_name(n))?;
+        Some(Self { name, title: text(&names[8..48])?, version: text(&names[48..])?, build: u64::from_le_bytes(head[BUILD].try_into().ok()?), size })
+    }
+}
+
 impl<'a> App<'a> {
     /// All that is needed to load it, or why not.
     pub fn read(file: &'a [u8]) -> Result<Self, Error> {
@@ -188,22 +232,21 @@ impl<'a> App<'a> {
 
     fn parts(file: &'a [u8]) -> Option<Result<Self, Error>> {
         let (head, mut rest) = file.split_at_checked(HEAD)?;
-        let size = |at| number(head, at).map(|n| n as usize);
+        let Head { name, title, version, build, .. } = Head::parts(head)?;
+        let size = |at| size(head, at);
         let [entry, code, constants, data, zeros, licence, side] = [size(12)?, size(16)?, size(20)?, size(24)?, size(28)?, size(32)?, size(36)?];
         let (width, height) = (side & 0xFFFF, side >> 16);
         // 0 or 1; files from before this have zeros there.
         let makes_code = number(head, 40)?;
-        if makes_code > 1 || head[44..SUM.start].iter().chain(&head[SUM.end..NAMES]).any(|b| *b != 0) || width.max(height) > MOST_SIDE || (width == 0) != (height == 0) || licence > MOST_LICENCE {
+        if makes_code > 1 || head[44..SUM.start].iter().chain(&head[BUILD.end..NAMES]).any(|b| *b != 0) || width.max(height) > MOST_SIDE || (width == 0) != (height == 0) || licence > MOST_LICENCE {
             return None;
         }
-        let names = &head[NAMES..];
-        let (name, title, version) = (text(&names[..8])?, text(&names[8..48])?, text(&names[48..])?);
         let mut take = |n: usize| rest.split_off(..n);
         let parts = Parts {
-            name, title, version, picture: take(width * height * 3)?, picture_size: (width as u16, height as u16), licence: core::str::from_utf8(take(licence)?).ok()?,
+            name, title, version, build, picture: take(width * height * 3)?, picture_size: (width as u16, height as u16), licence: core::str::from_utf8(take(licence)?).ok()?,
             code: take(code)?, constants: take(constants)?, data: take(data)?, zeros, entry, makes_code: makes_code != 0,
         };
-        if !is_name(name) || !rest.is_empty() || !entry.is_multiple_of(4) || entry.checked_add(4)? > code {
+        if !rest.is_empty() || !entry.is_multiple_of(4) || entry.checked_add(4)? > code {
             return None;
         }
         Some(Plan::new(code, constants, data, zeros, parts.makes_code).map(|plan| Self { parts, plan }).ok_or(Error::TooLarge))
@@ -221,6 +264,8 @@ pub fn write(parts: &Parts) -> Result<Vec<u8>, Error> {
     for n in [CONTRACT, small(parts.entry)?, small(parts.code.len())?, small(parts.constants.len())?, small(parts.data.len())?, small(parts.zeros)?, small(parts.licence.len())?, width as u32 | (height as u32) << 16, parts.makes_code as u32] {
         file.extend(n.to_le_bytes());
     }
+    file.resize(BUILD.start, 0);
+    file.extend(parts.build.to_le_bytes());
     file.resize(NAMES, 0);
     for (text, end) in [(parts.name, 8), (parts.title, 48), (parts.version, 64)] {
         file.extend(text.as_bytes());

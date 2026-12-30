@@ -1,12 +1,12 @@
 //! Files that are whole, damaged, cut off, and made by somebody who means it.
 
-use luneo_beam_app::{App, BLOCK, CONTRACT, Error, LEAST_HEAP, MADE, MOST, Parts, PICTURES, Plan, ROOM, contract, write};
+use luneo_beam_app::{App, BLOCK, CONTRACT, Error, HEAD, Head, LEAST_HEAP, MADE, MOST, Parts, PICTURES, Plan, ROOM, contract, write};
 
 const PICTURE: [u8; 4 * 2 * 3] = [7; 24];
 
 fn parts() -> Parts<'static> {
     Parts {
-        name: "RINGLET", title: "Ringlet", version: "0.1.0", picture: &PICTURE, picture_size: (4, 2), licence: "GPL-3.0-only\n", code: &[1; 400], constants: &[2; 300],
+        name: "RINGLET", title: "Ringlet", version: "0.1.0", build: 1_767_000_000, picture: &PICTURE, picture_size: (4, 2), licence: "GPL-3.0-only\n", code: &[1; 400], constants: &[2; 300],
         data: &[3; 50], zeros: 1000, entry: 16, makes_code: false,
     }
 }
@@ -118,6 +118,29 @@ fn another_contract_is_said_before_anything_else() {
     file[8] = 0;
     assert_eq!(App::read(&file).unwrap_err().to_string(), "the app is too old for this Beam");
     assert_eq!(App::read(b"PRG").unwrap_err().to_string(), "not an app");
+}
+
+#[test]
+fn the_head_alone() {
+    let file = write(&parts()).unwrap();
+    let head = Head::read(&file[..HEAD]).unwrap();
+    assert_eq!(head, Head { name: "RINGLET", title: "Ringlet", version: "0.1.0", build: 1_767_000_000, size: file.len() });
+    assert_eq!(Head::read(&file), Ok(head));
+    (0..HEAD).for_each(|n| assert!(Head::read(&file[..n]).is_err(), "cut off at {n}"));
+    // Files from before the number have zeros there.
+    let old = write(&Parts { build: 0, ..parts() }).unwrap();
+    assert!(old[56..128].iter().all(|b| *b == 0) && Head::read(&old).unwrap().build == 0);
+    // Any numbers at all: an error or a head, never a panic.
+    for at in (12..HEAD).step_by(4) {
+        for n in [0, 1, 0xFFFF, 0x7FFF_FFFF, u32::MAX] {
+            let mut file = file[..HEAD].to_vec();
+            file[at..at + 4].copy_from_slice(&n.to_le_bytes());
+            let _ = Head::read(&file);
+        }
+    }
+    let mut other = file[..HEAD].to_vec();
+    other[8] = CONTRACT as u8 + 1;
+    assert_eq!(Head::read(&other), Err(Error::Contract(CONTRACT + 1)));
 }
 
 #[test]
