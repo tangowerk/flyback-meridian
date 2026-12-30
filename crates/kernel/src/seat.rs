@@ -45,11 +45,6 @@ pub fn is_usb() -> bool {
     USB.load(Relaxed)
 }
 
-/// What people call it.
-pub fn name() -> &'static str {
-    if is_usb() { "USB disk" } else { "SD card" }
-}
-
 /// What its volume is known by: 0 for a card, or while there is none.
 pub fn identity() -> u64 {
     seat().as_ref().map_or(0, |s| s.identity)

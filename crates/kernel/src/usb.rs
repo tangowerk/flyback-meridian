@@ -12,8 +12,8 @@ use crate::{osd::Keys, pcie, println, sticks::Sticks, time};
 use crate::global::Global;
 use alloc::{boxed::Box, string::String};
 use core::{fmt, future::Future, pin::Pin, task::{Context, Waker}};
-use luneo_beam_storage::{Buffer, End, Line, MOST_FAST, Plugged, Service, Way};
-use luneo_beam_usb::{BOOT_MOUSE, Buttons, Decoder, Interface, Kind, Link, Message, Moved, Path, Protocol, Reader, STORAGE, Who, bulk, has_interface, interfaces, is_boot_keyboard, is_mouse, milliamperes};
+use luneo_beam_storage::{Buffer, End, Hands, Line, MOST_FAST, Plugged, Service, Way};
+use luneo_beam_usb::{BOOT_MOUSE, Buttons, Decoder, Interface, Kind, Message, Moved, Path, Protocol, Reader, STORAGE, Who, bulk, has_interface, interfaces, is_boot_keyboard, is_mouse, link, milliamperes};
 
 const DEVICE: u8 = 1;
 const CONFIGURATION: u8 = 2;
@@ -185,15 +185,13 @@ impl Devices<'_> {
     /// The diagnostics name the first device with keys.
     fn name(&self) {
         let types = self.list.iter().flatten().any(|d| d.types);
-        self.keys.set_device(self.list.iter().flatten().find(|d| d.keys.iter().any(Option::is_some)).map(|d| (d.id, d.name.as_str())), types);
+        self.keys.set_device(self.list.iter().flatten().find(|d| d.keys.iter().any(Option::is_some)).map(|d| d.id), types);
     }
 }
 
 fn name_pad(keys: &Keys, player: Option<usize>, name: &str) {
     if let Some(player) = player {
-        // Few say that they are only the receiver of one, and nothing else tells.
-        let link = if ["receiver", "dongle", "2.4g"].iter().any(|w| name.to_ascii_lowercase().contains(w)) { Link::Receiver } else { Link::Usb };
-        keys.name_pad(player, link, name);
+        keys.name_pad(player, link(name), name);
     }
 }
 
@@ -902,7 +900,13 @@ impl Tree<'_> {
             }
             device.stick = Some(Stick { slot: *slot, interface: storage.number, input, output, line });
         }
-        let mut plugged = Plugged { slot: slot.id, name: device.name.clone(), storage: storage.is_some(), speed, milliamperes: power };
+        let hands = Hands {
+            keyboard: keyboards.iter().any(Option::is_some),
+            mouse: device.keys.iter().flatten().any(|k| k.1.is_mouse()),
+            keys: device.keys.iter().any(Option::is_some),
+            pad: device.controllers.iter().flatten().next().map_or("", |c| c.reader.kind()),
+        };
+        let mut plugged = Plugged { slot: slot.id, name: device.name.clone(), storage: storage.is_some(), speed, id, hands, milliamperes: power };
         if storage.is_some() {
             self.usb.listener.sticks.plug(plugged.clone());
         }
@@ -929,7 +933,6 @@ impl Tree<'_> {
                     device.name = plugged.name.clone();
                     device.controllers.iter().flatten().for_each(|c| name_pad(keys, c.player, &device.name));
                 }
-                self.usb.listener.name();
             }
             self.usb.listener.sticks.plug(plugged);
         }

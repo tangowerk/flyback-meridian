@@ -21,6 +21,6 @@ luneo-beam itself is GPL-3.0-only, see `LICENSE`. In it, and in what is built fr
 The weather app shows data of [Open-Meteo.com](https://open-meteo.com/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), and names it on the screen. The radio finds
 stations with [radio-browser.info](https://www.radio-browser.info/), whose data is in the public domain. Nothing of either is in this project.
 
-`scripts/licenses.py` collects the whole texts from the crates that the kernel is built from. The result is `licenses.txt`, on the card and beside
+`scripts/licenses.py` collects the whole texts from the crates that the kernel is built from. The result is `licenses.txt`, on the card (`/system/licenses`) and beside
 every release. A new part from elsewhere needs a line here; a crate whose license isn't known to the script, or that brings no text, stops the build
 of the image.

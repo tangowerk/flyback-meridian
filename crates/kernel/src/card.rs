@@ -1023,6 +1023,11 @@ impl Shelf {
         Poll::Ready(Ok(room))
     }
 
+    /// The card's file system, once something was read there.
+    pub fn kind(&self) -> &'static str {
+        self.tree.as_ref().and_then(|t| t.kind()).unwrap_or_default()
+    }
+
     /// Asks for something in the card's folders, for a piece of time. The same has to be asked again until there is an answer.
     pub fn tree<T>(&mut self, user: User, mut ask: impl FnMut(&mut Tree) -> luneo_beam_files::Answer<T, Trouble>) -> Answer<T> {
         let now = time::micros();
