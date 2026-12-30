@@ -606,7 +606,7 @@ impl World for Turn<'_> {
             return Poll::Ready(Ok(Vec::new()));
         }
         ready!(self.shelf.apps())?;
-        Poll::Ready(Ok(self.shelf.remarks()))
+        Poll::Ready(Ok(self.shelf.remarks().into_iter().chain(self.shelf.missing()).collect()))
     }
 
     fn read(&mut self, path: &str, from: u64, buffer: &mut [u8]) -> Answer<usize> {

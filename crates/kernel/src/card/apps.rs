@@ -4,7 +4,7 @@ use super::{SETTLED_US, Shelf, User};
 use crate::{heap, println, sd, sticks, time};
 use alloc::{format, string::{String, ToString}, vec::Vec};
 use core::task::{Poll, ready};
-use luneo_beam_app::{ENDING, Error, HEAD, choice::{Choice, Chore, File, Parts, Place, Step, left_out}};
+use luneo_beam_app::{ENDING, Error, HEAD, choice::{Choice, Chore, File, Parts, Place, Step, left_out, missing}};
 use luneo_beam_emu::System;
 use luneo_beam_home::{Answer, Entry, Kind};
 use luneo_beam_storage::home::Home;
@@ -115,6 +115,7 @@ impl Shelf {
                     (self.apps.known, self.apps.asked, self.apps.step) = (true, false, Reads::Folder(Place::Card));
                     if !core::mem::replace(&mut self.apps.told, true) {
                         self.remarks().into_iter().for_each(|r| self.sticks.tell(r));
+                        self.missing().inspect(|r| println!("apps: {r}"));
                     }
                 }
             }
@@ -224,6 +225,14 @@ impl Shelf {
     /// What people should know of the app's files.
     pub fn remark(&self, app: &str) -> Option<String> {
         self.apps.choice.remark(app, system(app)?.is_built_in())
+    }
+
+    /// The apps that run only from a file and have none.
+    pub fn missing(&self) -> Option<String> {
+        let there = self.apps.choice.apps();
+        let mut all: Vec<&str> = System::ALL.iter().filter(|s| !s.is_built_in()).map(|s| s.folder()).filter(|a| !there.iter().any(|t| t == a)).collect();
+        all.sort();
+        (!all.is_empty()).then(|| missing(&all))
     }
 
     pub fn remarks(&self) -> Vec<String> {

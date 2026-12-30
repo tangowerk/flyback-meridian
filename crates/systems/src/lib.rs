@@ -586,7 +586,7 @@ impl System {
 
     /// Whether the kernel has its program. All others are only files, which images of cards and updates have to bring.
     pub const fn is_built_in(self) -> bool {
-        !matches!(self, System::NeoGeo)
+        !matches!(self, System::NeoGeo | System::Pc | System::Radio | System::Weather)
     }
 
     /// The app of this name that starts without a file.

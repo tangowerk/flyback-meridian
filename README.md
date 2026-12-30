@@ -297,9 +297,10 @@ Alt+Page Up held, or select with the left trigger of a controller, goes back in 
 where the keys are let go. The C64 remembers minutes, an Amiga about a minute; a PC, and an Amiga with a hard disk, can't go back. Alt+Page Down held, or select with the right trigger, goes
 forward faster than time; Alt+End, or select with the left shoulder button, keeps it so until the next time. Remotes with rewind and fast forward keys do the same.
 
-An app can also come as a file of its own (so far Ringlet, the music player, the picture viewer, the PC and the Neo Geo, which only comes this way): `scp ringlet.app ADDRESS:/apps/` brings a newer version, which counts from its next start on, instead of the one that is built in; its
+The PC, the Neo Geo, the radio and the weather are files of their own in `apps` on the card: `pc.app`, `neogeo.app`, `radio.app`, `weather.app`. The image has them, updates bring them, and without its file such an app
+says which one is missing. Ringlet, the music player and the picture viewer can come as files, too: `scp ringlet.app ADDRESS:/apps/` brings a newer version, which counts from its next start on, instead of the one that is built in; its
 states and settings stay. `rm /apps/ringlet.app` goes back. One that is made for another version of Beam is left alone, and
-`ls /apps` says so. If Beam's home is a USB disk, `apps` there counts as well: of two files of an app the one that was made later runs. Whatever an app does, it only has its own memory. A Pi with 1 GB only runs those that need little memory, Ringlet and the PC; `ls /apps` says which ones need more.
+`ls /apps` says so. If Beam's home is a USB disk, `apps` there counts as well: of two files of an app the one that was made later runs. Whatever an app does, it only has its own memory. A Pi with 1 GB only runs those that need little memory: all of these but the Neo Geo, the player and the viewer, of which the built-in ones run. `ls /apps` says so.
 
 They are open like games: Alt+Tab goes through all of them, and one that is left goes on where it was. There is one music player and one picture viewer: another song
 or picture takes the place of the one before, and begins at its beginning. The one that is on already just goes on.
@@ -326,13 +327,13 @@ or picture takes the place of the one before, and begins at its beginning. The o
 ### Updates
 
 ```sh
-beam-update send luneo-beam.update neogeo.app.update ADDRESS   # from the release
-beam-update log ADDRESS                                        # what the receiver has to say, also after a crash
+beam-update send luneo-beam.update *.app.update ADDRESS   # from the release
+beam-update log ADDRESS                                   # what the receiver has to say, also after a crash
 ```
 
 The apps that aren't in the kernel have files of their own, and belong to it: one that was made for another version of Beam doesn't run. They are written beside the old ones, which make way when
-the new kernel has proved itself; if that goes back, so do they. A card without room for one gets the kernel alone. `ls /apps` says whatever is missing or doesn't fit. A receiver from before this
-gets them after the kernel; with an old `beam-update`, or by hand, `scp neogeo.app ADDRESS:/apps/` does the same.
+the new kernel has proved itself; if that goes back, so do they. If the card has no room for one that it doesn't have yet, or the file isn't there to be sent,
+the kernel isn't sent either, so nothing is lost; with `--no-apps` it goes alone. `ls /apps` says whatever is missing or doesn't fit. A receiver from before this gets them after the kernel; by hand, `scp pc.app ADDRESS:/apps/` does the same.
 
 An app may have much data in its file, more than fits onto the card's partition or into an update. Such a file goes into `apps` on the disk with Beam's home, by `scp` or by carrying the
 disk over; it is still one file, and only its program is loaded at the start.

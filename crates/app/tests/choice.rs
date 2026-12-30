@@ -140,7 +140,10 @@ fn what_people_are_told() {
     use Place::Card;
     let said = |files: &[File], left_out: &[(String, u64)], built_in| Choice { files: files.to_vec(), left_out: left_out.to_vec(), only_small: false }.remark("neogeo", built_in);
     assert_eq!(said(&[made("neogeo.app", Card, 5)], &[], false), None);
-    assert_eq!(said(&[], &[], false), None);
+    // There is none: only one that isn't built in is missing.
+    assert_eq!(said(&[], &[], false).unwrap(), "neogeo.app is missing: update Beam again, or copy it into /apps");
+    assert_eq!(said(&[], &[], true), None);
+    assert_eq!(choice::missing(&["pc", "radio"]), "pc.app, radio.app are missing: update Beam again, or copy them into /apps");
     assert_eq!(said(&[of_contract("neogeo.app", Card, CONTRACT - 1)], &[], false).unwrap(), "neogeo.app is for an older Beam: copy the one of this Beam into /apps");
     assert_eq!(said(&[of_contract("neogeo.app", Card, CONTRACT + 1)], &[], true).unwrap(), "neogeo.app is for a newer Beam: update Beam. The built-in one runs");
     let good = app("NEOGEO", 5);

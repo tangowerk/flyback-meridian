@@ -49,6 +49,16 @@ test = false
 bench = false
 
 [[bin]]
+name = "radio"
+test = false
+bench = false
+
+[[bin]]
+name = "weather"
+test = false
+bench = false
+
+[[bin]]
 name = "probe"
 required-features = ["probe"]
 test = false
@@ -64,6 +74,9 @@ panic = "abort"
 
 # The chips of the Neo Geo, on a Pi: 2.8 ms a picture instead of 3.1, for 24 KB.
 [profile.release.package.luneo-beam-neogeo]
+opt-level = 3
+
+[profile.release.package.luneo-beam-pc]
 opt-level = 3
 
 [profile.release.package.luneo-beam-a500]

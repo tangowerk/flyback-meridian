@@ -128,7 +128,10 @@ impl Choice {
         if self.left_out.iter().any(|(a, b)| a.eq_ignore_ascii_case(app) && build.is_none_or(|build| build < *b)) {
             return Some(format!("{app}: the card had no room for the one of the last update. Make some, then update again"));
         }
-        let why = match file.map(|f| self.fits(f))?.err()? {
+        let Some(file) = file else {
+            return (!built_in).then(|| missing(&[app]));
+        };
+        let why = match self.fits(file).err()? {
             Error::Contract(n) if n > super::CONTRACT => "is for a newer Beam: update Beam",
             Error::Needs(_) => "is for a newer Beam: update Beam",
             Error::Contract(_) => "is for an older Beam: copy the one of this Beam into /apps",
@@ -166,6 +169,13 @@ impl Choice {
         all.dedup();
         all
     }
+}
+
+/// Of apps that run only from a file.
+pub fn missing(apps: &[&str]) -> String {
+    let names: Vec<String> = apps.iter().map(|a| format!("{a}.{}", super::ENDING)).collect();
+    let (is, it) = if apps.len() == 1 { ("is", "it") } else { ("are", "them") };
+    format!("{} {is} missing: update Beam again, or copy {it} into /apps", names.join(", "))
 }
 
 /// The file with what was left out: a line for each app, with its build. Nobody's words are believed: what is no line of ours is no line.

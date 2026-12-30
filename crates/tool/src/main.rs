@@ -5,7 +5,8 @@
 //!             [--start MODE] [--no-wait] [--apps DIR | --no-apps]
 //! beam-update pack --key KEYFILE FILE [--kernel ...] [--config FILE] [--start MODE] | --app NAME.app
 //!                                                   signs an update, or an app, for `send` and writes it to FILE
-//! beam-update send FILE ... ADDRESS[:PORT] [--no-wait]  installs updates and apps that somebody else has signed
+//! beam-update send FILE ... ADDRESS[:PORT] [--no-wait] [--no-apps]
+//!                                                   installs updates and apps that somebody else has signed
 //! beam-update apps                                  names of the apps that aren't in the kernel
 //! beam-update status ADDRESS[:PORT]                 how the receiver was started, and the build on its card
 //! beam-update log ADDRESS[:PORT]                    the receiver's log, also of the start before (after a crash)
@@ -13,7 +14,8 @@
 //! `run` starts the kernel until the next boot. `install` writes it to the card, restarts the receiver and waits until
 //! the new kernel has made itself permanent; if that one doesn't work, the old one comes back.
 //! The apps that aren't in the kernel go with it, and those that the receiver has as files already: from target/apps if there is one (scripts/apps.sh),
-//! or from DIR. They come before the kernel. A receiver that is too old for that gets them after it.
+//! or from DIR. They come before the kernel. A receiver that is too old for that gets them after it. If an app that isn't in the kernel neither goes
+//! along nor is on the card, the kernel stays here, too: the one before may have had it. With `--no-apps` it goes nevertheless.
 //! With `--start` the receiver shows this mode after power on from then on, e.g. 576i50 for SCART or 480p60 for HDMI.
 
 use luneo_beam_app::{App, ENDING, Head};
@@ -43,8 +45,7 @@ fn run() -> Result<()> {
         ["run", ..] => send(Action::Run, &args[1..]),
         ["install", ..] => send(Action::Install, &args[1..]),
         ["pack", ..] => pack(&args[1..]),
-        ["send", ref files @ .., address, "--no-wait"] if !files.is_empty() => send_files(files, address, false),
-        ["send", ref files @ .., address] if !files.is_empty() => send_files(files, address, true),
+        ["send", ref words @ ..] if words.iter().filter(|w| !w.starts_with("--")).count() > 1 => send_files(words),
         ["apps"] => {
             shipped().for_each(|a| println!("{a}"));
             Ok(())
@@ -58,7 +59,7 @@ fn run() -> Result<()> {
             Ok(())
         }
         _ => Err("usage: beam-update keygen KEYFILE [PUBFILE] | status ADDRESS | log ADDRESS | run|install --key KEYFILE ADDRESS [--kernel FILE] \
-                  [--config FILE] [--start MODE] [--no-wait] [--apps DIR | --no-apps] | pack --key KEYFILE FILE [...] | send FILE ... ADDRESS [--no-wait] | apps"
+                  [--config FILE] [--start MODE] [--no-wait] [--apps DIR | --no-apps] | pack --key KEYFILE FILE [...] | send FILE ... ADDRESS [--no-wait] [--no-apps] | apps"
             .into()),
     }
 }
@@ -86,6 +87,8 @@ struct Made {
     wait: bool,
     for_qemu: bool,
     apps: Vec<Packed>,
+    /// Whoever says `--no-apps` knows it.
+    without: bool,
 }
 
 /// An app in a package of its own.
@@ -111,24 +114,36 @@ fn send(action: Action, args: &[String]) -> Result<()> {
         return Ok(());
     }
     // What the kernel has itself only goes to a receiver that has it as a file.
-    deliver(&address, made.apps, Some((&made.package, made.build)), made.wait, |name, there| shipped().any(|s| s == name) || there.iter().any(|t| t == name))
+    deliver(&address, made.apps, Some((&made.package, made.build)), made.wait, made.without, |name, there| shipped().any(|s| s == name) || there.iter().any(|t| t == name))
 }
 
-/// The apps that are `wanted`, by their names and those that are there, and the kernel with its build.
-fn deliver(address: &str, mut apps: Vec<Packed>, kernel: Option<(&[u8], u64)>, wait: bool, wanted: impl Fn(&str, &[String]) -> bool) -> Result<()> {
+/// The apps that are `wanted`, by their names and those that are there, and the kernel with its build. `without`: also if apps are missing then.
+fn deliver(address: &str, mut apps: Vec<Packed>, kernel: Option<(&[u8], u64)>, wait: bool, without: bool, wanted: impl Fn(&str, &[String]) -> bool) -> Result<()> {
+    let there = there(address)?;
+    if let Some(there) = there.as_deref().filter(|_| kernel.is_some()) {
+        no_trap(there.iter().chain(apps.iter().map(|a| &a.name)), without)?;
+    }
+    // Those that are on the card then.
     let mut bring = |there: &[String]| {
+        let mut all = there.to_vec();
         apps.retain(|a| wanted(&a.name, there));
         for a in apps.drain(..) {
-            // The kernel is right without it, and the receiver says what is missing.
+            // One that is there already will do, and the receiver says what is missing.
             match exchange(address, &a.package) {
-                Ok(answer) => println!("{answer}"),
+                Ok(answer) => {
+                    println!("{answer}");
+                    all.push(a.name);
+                }
                 Err(e) => eprintln!("{} is left out: {e}", a.name),
             }
         }
+        all
     };
-    let there = there(address)?;
     if let Some(there) = &there {
-        bring(there);
+        let all = bring(there);
+        if kernel.is_some() {
+            no_trap(all.iter(), without)?;
+        }
     }
     let Some((package, build)) = kernel else {
         return if there.is_some() { Ok(()) } else { Err("the receiver is too old to take apps: copy them into /apps on its card".into()) };
@@ -140,11 +155,28 @@ fn deliver(address: &str, mut apps: Vec<Packed>, kernel: Option<(&[u8], u64)>, w
     if there.is_none() {
         // The new kernel may take them.
         match if wait { self::there(address)? } else { None } {
-            Some(there) => bring(&there),
+            Some(there) => {
+                bring(&there);
+            }
             None => println!("no apps were sent, the receiver was too old for that: send them again once the new kernel runs, or copy them into /apps on its card"),
         }
     }
     Ok(())
+}
+
+/// The new kernel has no such app itself, the one that runs now may have it: whoever updates must not lose it without a word.
+fn no_trap<'a>(there: impl Iterator<Item = &'a String> + Clone, without: bool) -> Result<()> {
+    let mut missing: Vec<&str> = shipped().filter(|s| !there.clone().any(|t| t == s)).collect();
+    missing.sort();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let missing = missing.join(", ");
+    if without {
+        eprintln!("not in the new kernel and not on the card: {missing}. They won't run until somebody copies their files into /apps");
+        return Ok(());
+    }
+    Err(format!("the kernel wasn't sent, these apps aren't in it and would be missing: {missing}. scripts/apps.sh makes them, a release has them as NAME.app.update. --no-apps does without").into())
 }
 
 /// The apps that are on the receiver's card. `None`: it is too old to say so.
@@ -196,7 +228,13 @@ fn sign(key: &SigningKey, update: &Update) -> Result<Vec<u8>> {
     Ok(package)
 }
 
-fn send_files(files: &[&str], address: &str, wait: bool) -> Result<()> {
+fn send_files(words: &[&str]) -> Result<()> {
+    let (flags, names): (Vec<&str>, Vec<&str>) = words.iter().partition(|w| w.starts_with("--"));
+    if let Some(flag) = flags.iter().find(|f| !["--no-wait", "--no-apps"].contains(f)) {
+        return Err(format!("unknown argument {flag}").into());
+    }
+    let (wait, without) = (!flags.contains(&"--no-wait"), flags.contains(&"--no-apps"));
+    let (address, files) = names.split_last().ok_or("needs an address")?;
     let (mut apps, mut kernel) = (Vec::new(), None);
     for file in files {
         let package = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
@@ -209,17 +247,13 @@ fn send_files(files: &[&str], address: &str, wait: bool) -> Result<()> {
     }
     let kernel = kernel.as_ref().map(|(package, build)| (&package[..], *build));
     let address = with_port(address);
-    if apps.is_empty() && let Some((package, build)) = kernel {
-        println!("{}", exchange(&address, package)?);
-        return if wait { wait_for(&address, build) } else { Ok(()) };
-    }
-    deliver(&address, apps, kernel, wait, |_, _| true)
+    deliver(&address, apps, kernel, wait, without, |_, _| true)
 }
 
 /// `apps`: they go with it, if nobody says anything else.
 fn make(action: Action, args: &[String], apps: bool) -> Result<Made> {
     let (mut address, mut key, mut config) = (None, None, None);
-    let (mut wait, mut start) = (true, None);
+    let (mut wait, mut start, mut without) = (true, None, false);
     // Without a word about them: those of scripts/apps.sh, if it was run.
     let mut folder = Some("target/apps".to_string()).filter(|d| apps && Path::new(d).is_dir());
     let mut kernel = "target/kernel8.img".to_string();
@@ -238,7 +272,7 @@ fn make(action: Action, args: &[String], apps: bool) -> Result<Made> {
             }
             "--no-wait" => wait = false,
             "--apps" if apps => folder = Some(value()?),
-            "--no-apps" => folder = None,
+            "--no-apps" => (folder, without) = (None, true),
             _ if address.is_none() && !arg.starts_with('-') => address = Some(arg.clone()),
             _ => return Err(format!("unknown argument {arg}").into()),
         }
@@ -263,7 +297,7 @@ fn make(action: Action, args: &[String], apps: bool) -> Result<Made> {
         }
     }
     apps.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(Made { package, build, target, wait, for_qemu: luneo_beam_update::is_for_qemu(&kernel), apps })
+    Ok(Made { package, build, target, wait, for_qemu: luneo_beam_update::is_for_qemu(&kernel), apps, without })
 }
 
 /// Until the receiver runs this build for good, or an old one again.

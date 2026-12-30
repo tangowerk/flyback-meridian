@@ -17,7 +17,9 @@ list='ringlet 1.0 small
 player 1.0
 viewer 1.0
 neogeo 1.0
-pc 1.1 small'
+pc 1.1 small
+radio 1.0 small
+weather 1.0 small'
 app() {
     name=$1 version=$2 small=$3
     shift 3
