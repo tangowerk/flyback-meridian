@@ -44,8 +44,8 @@ pub struct Data {
     /// Of the scene file and the music: from where to where; empty if there is none.
     pub scene: Range<usize>,
     pub music: Range<usize>,
-    /// 1 / metres of the near materials, corner and side of the finer picture.
-    pub land: [f32; 7],
+    /// 1 / metres of the near materials, corner and side of the finer picture; to the sun, its light, that of the sky, and the same for the moon and the night.
+    pub land: [f32; 25],
     pub things: Things,
 }
 
@@ -88,7 +88,7 @@ impl Data {
         if !file.starts_with(MAGIC) || count > MOST {
             return None;
         }
-        let mut out = Self { textures: [None; Texture::ALL.len()], heights: 0, ship: Vec::new(), scene: 0..0, music: 0..0, land: [0.0; 7], things: Things::default() };
+        let mut out = Self { textures: [None; Texture::ALL.len()], heights: 0, ship: Vec::new(), scene: 0..0, music: 0..0, land: [0.0; 25], things: Things::default() };
         let mut found: [Range<usize>; 3] = [0..0, 0..0, 0..0];
         for i in 0..count {
             let entry = file.get(HEAD + i * ENTRY..HEAD + (i + 1) * ENTRY)?;

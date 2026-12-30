@@ -6,7 +6,7 @@ our own: nothing in it is modelled after a scene, a ship or a building of anothe
 ## World
 - Metres. x to the east, y up, z to the **south**. The sea is y = 0.
 - The land is a square of 16384 m around (0, 0). Whoever flies sees at most about 12 km of it.
-- `light.json` lies with the land's data (the one here is its first version): directions to the sun and the moon (not of length 1, normalise), their light and that of the sky, linear. **Both sides read this file**; whoever changes it
+- `light.json` lies with the land's data and is packed from there, no number of it is fixed anywhere (the one here is its first version): directions to the sun and the moon (not of length 1, normalise), their light and that of the sky, linear. **Both sides read this file**; whoever changes it
   bakes the land again. All colours are linear light unless it says sRGB. A white surface that faces the sun gives `sun / pi`.
 
 ## Files (little endian, in one folder)
@@ -48,6 +48,7 @@ Corner, the same as for the ship: 3 `f32` place; `u32` direction, 10 bits signed
 `things.bin`: `u32` groups; for each `u16` model near, model far (0xFFFF: none), `f32` metres where the far one takes over, `f32` metres where it ends, `u32` first, count; then all things,
 16 bytes each: `i16` x * 4, y * 8, z * 4, turn (65536 is once around, counterclockwise from above); `u8` width * 2, height, depth * 2 for buildings, or three times size * 32 for
 plants and rocks; `u8` kind; `u8` red, green, blue as a factor * 128; `u8` chance (which windows are lit, how it sways).
+Things shrink into the ground over the last 15 % before `ends`, and the painted ground shows them behind it: so `baked` and `fine` need them painted there.
 **A group is what is drawn or left out together**: one kind of thing within one square of 256 m. Things in it: best the tallest first.
 
 `atlas.tex`: 2048², ASTC 6x6 sRGB with alpha, for all models. Alpha is cut at 0.5 and costs dearly (the chip can't sort out hidden pixels early): leaves only, and solid far models.

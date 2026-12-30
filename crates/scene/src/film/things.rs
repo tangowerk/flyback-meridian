@@ -18,8 +18,8 @@ const REACH: f32 = 130.0;
 /// Lamps that are drawn or left out together.
 const LAMPS: usize = 64;
 /// Of what a size counts: buildings in 1/2, 1, 1/2 m, others in 1/32.
-const BUILDING: [f32; 4] = [0.5, 1.0, 0.5, 0.0];
-const OTHER: [f32; 4] = [1.0 / 32.0, 1.0 / 32.0, 1.0 / 32.0, 0.0];
+const BUILDING: [f32; 3] = [0.5, 1.0, 0.5];
+const OTHER: [f32; 3] = [1.0 / 32.0; 3];
 
 /// Places are bytes from the beginning of the file.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -118,7 +118,7 @@ impl Things {
             let metres = |bits: u32| Some(f32::from_bits(bits)).filter(|v| (0.0..=1e6).contains(v));
             out.groups.push(Group { near, far, change: metres(change)?, end: metres(end)?, first, count, middle, radius });
         }
-        out.groups.sort_by_key(|g| g.near);
+        out.groups.sort_by(|a, b| (a.near, a.far).cmp(&(b.near, b.far)).then(a.end.total_cmp(&b.end)));
         let (bytes, start) = lamps;
         let count = if bytes.is_empty() { 0 } else { word(bytes, 0)? as usize };
         out.lamps = start + 4;
@@ -145,8 +145,9 @@ impl Things {
                     continue;
                 }
                 let m = self.models[usize::from(if far { g.far } else { g.near })];
+                let [x, y, z] = if m.building { BUILDING } else { OTHER };
                 solid.push(Item {
-                    corners: address + m.corners as u32, instances, first: g.first, unit: if m.building { BUILDING } else { OTHER }, in_mirror: m.building,
+                    corners: address + m.corners as u32, instances, first: g.first, unit: [x, y, z, g.end.max(1.0)], in_mirror: m.building,
                     count: Count::Indexed { indices: address + m.indices as u32, corners: m.count, base: 0, instances: g.count },
                     ..Item::full(if m.building { Name::Building } else if far { Name::Plant } else { Name::Leaves })
                 });

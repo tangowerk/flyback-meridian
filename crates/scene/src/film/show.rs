@@ -154,8 +154,15 @@ impl Film {
 
     /// What the land's maker says about its pictures; `near`: how far the near materials reach, metres.
     pub fn land(&self, near: f32) -> Land {
-        let [a, b, c, d, x, z, side] = self.data.land;
+        let [a, b, c, d, x, z, side, ..] = self.data.land;
         Land { repeat: [a, b, c, d], near, fine: [x, z, side] }
+    }
+
+    /// The light in which the land was painted: direction to the sun, its colour, that of the sky. `None`: the file doesn't say.
+    pub fn light(&self) -> Option<(V3, [f32; 3], [f32; 3])> {
+        let three = |at: usize| [self.data.land[at], self.data.land[at + 1], self.data.land[at + 2]];
+        let to_sun = V3::from(three(7));
+        (to_sun.length() > 0.1).then(|| (to_sun.unit(), three(10), three(13)))
     }
 
     /// Writes a picture. `page` gets it. The file and the room are those from before.

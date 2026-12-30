@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Puts the textures of the film into one file, as they have to lie in the Pi's memory: tools/scene/film/pack.py OUT NAME=FILE...
 
-NAME as in textures.h, or `heights` (land.raw) `ship` (corners, indices, corners * 24 bytes, indices * 4), `scene` (of script.py) `music` (MP3, 48000 Hz) or `land` (the folder with near.json and
-places.json: 1 / metres of the four near materials, corner and side of the finer picture, 7 f32). Mesa lays them out, for the chip that tools/shaders/shim.c pretends to be. The file, little endian: "LBFILM01", count, 0; for each texture 48 bytes: its number in
+NAME as in textures.h, or `heights` (land.raw) `ship` (corners, indices, corners * 24 bytes, indices * 4), `scene` (of script.py) `music` (MP3, 48000 Hz) or `land` (the folder with near.json,
+places.json and light.json: 1 / metres of the four near materials, corner and side of the finer picture, then the six directions and colours of the light, 25 f32). Mesa lays them out, for the chip that tools/shaders/shim.c pretends to be. The file, little endian: "LBFILM01", count, 0; for each texture 48 bytes: its number in
 textures.h (heights 100, ship 101, scene 102, music 103, land 104, models 105, things 106, lamps 107), where its bytes begin in the file (a multiple of 4096), how many, how far into them its largest level is, the state for the chip (24 bytes) without its address,
 8 of nothing; then the bytes. Heights: i16, 1/8 m. The ship: a count of parts, for each part corners and indices, then for each its corners and its 16 bit indices, both
 filled up to a multiple of 64. crates/scene/src/film/data.rs reads it and believes none of it.
@@ -97,7 +97,10 @@ def land(folder):
     near, places = (json.loads((pathlib.Path(folder) / f).read_text()) for f in ("near.json", "places.json"))
     fine = places.get("fine", [0, 0, 0])
     assert all(v % 256 == 0 for v in fine), "squares are either in it or not"
-    return struct.pack("<7f", *(1 / m for m in near), *fine)
+    light = json.loads((pathlib.Path(folder) / "light.json").read_text())
+    colours = [v for name in ("to_sun", "sun", "sky", "to_moon", "moon", "night_sky") for v in light[name]]
+    assert light["baked_scale"] == 4 and light["baked_night_scale"] == 1, "the shaders have these numbers"
+    return struct.pack("<25f", *(1 / m for m in near), *fine, *colours)
 
 
 whole = lambda file: pathlib.Path(file).read_bytes()

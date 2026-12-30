@@ -55,7 +55,7 @@ pub struct Item {
     /// Of the instances the first one.
     pub first: u32,
     pub count: Count,
-    /// Of what one instance's size counts, in metres; and how much it sways.
+    /// Of what one instance's size counts, in metres; and where things end.
     pub unit: [f32; 4],
     pub place: Place,
     pub in_mirror: bool,

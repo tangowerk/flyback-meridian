@@ -97,13 +97,14 @@ const NEAR: f32 = 250.0;
 /// Views from here on are times.
 const TIMES: usize = 1000;
 
-fn moment(land: Land, view: usize, seconds: f32, look: [usize; 5]) -> Moment {
+type Light = (luneo_beam_scene::V3, [f32; 3], [f32; 3]);
+
+fn moment(land: Land, (to_sun, sun, sky): Light, view: usize, seconds: f32, look: [usize; 5]) -> Moment {
     let [ex, ey, ez, tx, ty, tz, sx, sy, sz] = VIEWS[view % VIEWS.len()];
     let (eye, to) = (v3(ex, ey, ez), v3(tx, ty, tz));
     let or = |i: usize, usual: f32| if look[i] == 0 { usual } else { look[i] as f32 / 100.0 };
     let mood = Mood {
-        // As light.json of the land has it.
-        to_sun: v3(-0.62, 0.28, 0.73).unit(), sun: [10.0, 5.3, 2.1], night: 0.0, sky: [0.24, 0.33, 0.52], air: or(0, 0.5), zenith: [0.07, 0.15, 0.36], cloud: 0.9,
+        to_sun, sun, night: 0.0, sky, air: or(0, 0.5), zenith: [0.07, 0.15, 0.36], cloud: 0.9,
         sea: [0.006, 0.022, 0.03], calm: 5.0, glow: [4.0, 10.0, 0.0, 0.0], lamps: 0.0, stars: 0.0, grade: [or(1, 0.48), or(2, 0.45), or(3, 1.12), or(4, 0.18)], tint: [1.0; 3], streaks: 0.12,
         shadows: [0.0, 0.004, 0.012], shown: 1.0,
     };
@@ -129,12 +130,13 @@ fn draw(file: usize, view: usize, count: usize, look: [usize; 5], gpu: &mut Gpu)
     PICTURE[1].store(bytes, Relaxed);
     let page = Surface::page(PICTURE[0].load(Relaxed) as u32, SIZE[0], SIZE[1], SIZE[0] * 4);
     let land = film.land(NEAR);
+    let Some(light) = film.light() else { return Some("the file has no light") };
     let script = Script::read(&data[film.data().scene.clone()]).filter(|_| view >= TIMES);
     let (mut cpu, mut all, mut done, begin) = (Spread::NONE, Spread::NONE, 0u64, time::micros());
     let mut each: Vec<[u64; 2]> = Vec::new();
     while done < count.max(1) as u64 && time::micros() < begin + LONGEST_US {
         let now = time::micros();
-        let usual = moment(land, view, done as f32 * 0.02, look);
+        let usual = moment(land, light, view, done as f32 * 0.02, look);
         let now_ = script.as_ref().map_or(usual, |s| s.at(view as f32 / 100.0 + done as f32 * 0.02, &usual.mood, &land));
         let (tasks, written, counts) = film.write(data, room, &now_, page)?;
         for (from, len) in written {
