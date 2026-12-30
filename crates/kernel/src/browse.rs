@@ -107,7 +107,7 @@ impl Browse {
             return true;
         }
         let on_stick = nas::outside(&path).is_some();
-        let new = match shelf.at(User::Menu, &path, |t, p| t.list(p)) {
+        let new = match shelf.list(User::Menu, &path) {
             Poll::Pending => false,
             Poll::Ready(Ok(list)) => {
                 let ours = |name: &str| name.starts_with('.') || top && OURS.iter().any(|o| o.eq_ignore_ascii_case(name));

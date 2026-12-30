@@ -2,7 +2,8 @@
 
 use alloc::{vec, vec::Vec};
 
-use crate::inflate::{Inflate, Source};
+use luneo_beam_zip::inflate::{Inflate, Source};
+
 use crate::sink::Sink;
 use crate::{DAMAGED, Fault, be16, be32};
 
@@ -88,7 +89,7 @@ impl Png {
                 self.line = vec![[0; 3]; width];
             }
             let mut source = Source { data, at: self.packed.0, end: self.packed.1 };
-            let row = self.inflate.take(bytes + 1, &mut source)?;
+            let row = self.inflate.take(bytes + 1, &mut source).map_err(|_| DAMAGED)?;
             self.packed = (source.at, source.end);
             unfilter(row, &mut self.before, far)?;
             self.colours(width);

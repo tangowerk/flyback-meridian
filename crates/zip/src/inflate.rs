@@ -1,8 +1,16 @@
-//! What PNG is packed with (RFC 1950, 1951), so that it can stop after any number of bytes.
+//! What PNG and .zip are packed with (RFC 1950, 1951), so that it can stop after any number of bytes.
 
 use alloc::{vec, vec::Vec};
 
-use crate::{DAMAGED, Fault, be32};
+/// It makes no sense, or ends too early.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Damaged;
+
+const DAMAGED: Damaged = Damaged;
+
+fn be32(data: &[u8], at: usize) -> usize {
+    data.get(at..).and_then(|d| d.first_chunk()).map_or(0, |b| u32::from_be_bytes(*b) as usize)
+}
 
 const FAST: u32 = 10;
 /// How far back it may copy from.
@@ -21,7 +29,7 @@ impl Codes {
         Self { fast: vec![0; 1 << FAST], counts: [0; LONG + 1], symbols: Vec::new() }
     }
 
-    fn set(&mut self, lengths: &[u8]) -> Result<(), Fault> {
+    fn set(&mut self, lengths: &[u8]) -> Result<(), Damaged> {
         self.counts = [0; LONG + 1];
         lengths.iter().for_each(|l| self.counts[*l as usize & LONG] += 1);
         self.counts[0] = 0;
@@ -53,7 +61,7 @@ impl Codes {
     }
 }
 
-/// The packed data of a PNG, in pieces between other things.
+/// The packed data, which a PNG has in pieces between other things. Whoever has it in one piece ends `data` there.
 pub struct Source<'a> {
     pub data: &'a [u8],
     pub at: usize,
@@ -122,7 +130,7 @@ impl Bits {
     }
 
     /// 15 bits must be there.
-    fn symbol(&mut self, codes: &Codes) -> Result<usize, Fault> {
+    fn symbol(&mut self, codes: &Codes) -> Result<usize, Damaged> {
         let fast = codes.fast[self.held as usize & ((1 << FAST) - 1)];
         if fast != 0 {
             self.take(fast as u32 & 15);
@@ -168,13 +176,29 @@ const LENGTHS: [(u16, u8); 29] = [
     (67, 4), (83, 4), (99, 4), (115, 4), (131, 5), (163, 5), (195, 5), (227, 5), (258, 0),
 ];
 
+impl Default for Inflate {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Inflate {
+    /// With the head that it has in a PNG.
     pub fn new() -> Self {
-        Self { bits: Bits::default(), at: At::Start, last: false, literals: Codes::new(), distances: Codes::new(), out: Vec::new(), taken: 0 }
+        Self::from(At::Start)
+    }
+
+    /// Without one, as in a .zip.
+    pub fn raw() -> Self {
+        Self::from(At::Block)
+    }
+
+    fn from(at: At) -> Self {
+        Self { bits: Bits::default(), at, last: false, literals: Codes::new(), distances: Codes::new(), out: Vec::new(), taken: 0 }
     }
 
     /// The next `n` bytes, or an error if there aren't so many.
-    pub fn take(&mut self, n: usize, next: &mut Source) -> Result<&[u8], Fault> {
+    pub fn take(&mut self, n: usize, next: &mut Source) -> Result<&[u8], Damaged> {
         // Blocks may be empty, but nobody writes millions of them for one line.
         let mut parts = 200 + n / 8;
         while self.out.len() - self.taken < n {
@@ -188,8 +212,18 @@ impl Inflate {
         Ok(&self.out[self.taken - n..self.taken])
     }
 
+    /// What comes next: about `n` bytes, less at the end of a block, nothing where one begins. `None`: that was all.
+    pub fn more(&mut self, n: usize, next: &mut Source) -> Result<Option<&[u8]>, Damaged> {
+        if self.at == At::End {
+            return Ok(None);
+        }
+        self.run(n, next)?;
+        let from = core::mem::replace(&mut self.taken, self.out.len());
+        Ok(Some(&self.out[from..]))
+    }
+
     /// One block, or as much of it as is needed for `n` bytes.
-    fn run(&mut self, n: usize, next: &mut Source) -> Result<(), Fault> {
+    fn run(&mut self, n: usize, next: &mut Source) -> Result<(), Damaged> {
         if self.taken > 4 * BACK {
             self.out.drain(..self.taken - BACK);
             self.taken = BACK;
@@ -284,7 +318,7 @@ impl Inflate {
         Ok(())
     }
 
-    fn tables(&mut self, next: &mut Source) -> Result<(), Fault> {
+    fn tables(&mut self, next: &mut Source) -> Result<(), Damaged> {
         const ORDER: [usize; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
         let (literals, distances, count) = (self.bits.take(5) + 257, self.bits.take(5) + 1, self.bits.take(4) + 4);
         let mut lengths = [0u8; 320 + 138];

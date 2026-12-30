@@ -59,6 +59,7 @@ mod usb_sim;
 mod v3d;
 mod world;
 mod xhci;
+mod zipped;
 
 use core::arch::{asm, global_asm};
 use core::panic::PanicInfo;
