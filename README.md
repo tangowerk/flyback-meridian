@@ -81,6 +81,7 @@ that starts a game goes on when the game is frozen or ends. Not there: `&`. `hel
 - `ls`, `cd`, `cat`, `cp`, `mv`, `rm`, `mkdir` and the like work on the card. What the Raspberry Pi starts from can't be changed there.
 - `mkdisk save.adf Games` makes an empty disk with that name, for the C64 (`.d64`) or the Amiga (`.adf`); without a name it isn't formatted yet. `mkdisk work.hdf 20M` makes
   a hard disk for the Amiga.
+- `hdimage game.zip` makes a hard disk for the PC from a DOS game in a .zip or a folder, which starts by itself. DOS comes from the image of a hard disk of yours in `/roms/pc`.
 - `edit name` writes a text (UTF-8, up to 256 KB) in a frame below the line. Ctrl+S saves, and nothing else does; Ctrl+F finds, Ctrl+Z and Ctrl+Y go back and
   again, Ctrl+C, X and V copy, cut and paste what Shift marks, Escape leaves. While it saves, the new text is beside the old one until all of it is on the card.
 - `run gal` starts the only game whose name begins like that. While it is frozen, it is a folder: `/c64/memory`, `/c64/disk`, `/c64/video`, `/c64/states`.

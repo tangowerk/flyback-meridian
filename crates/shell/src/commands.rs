@@ -15,6 +15,7 @@ use crate::{
     share::NET,
     streams::{self, By, Bytes, Chain, Fields, LastBytes, Order, Files, Fixed, From, Head, Hex, Input, Sort, Tail},
     text, tools,
+    hdimage::Wanted as HardDisk,
     unzip::Wanted as Unzip,
     walk::{Listed, MOST_FILES, TOO_MANY, Walk, Way, few},
     work::{Ctx, Found, Out, Res, Target, Thing, pause, says},
@@ -60,6 +61,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("touch", "touch file ...", "make an empty file, if there is none"),
     ("mkdir", "mkdir [-p] folder ...", "make a folder"),
     ("mkdisk", "mkdisk [-f] file [name|size]", "an empty disk: d64, adf, hdf"),
+    ("hdimage", "hdimage [-f] [-s size] [-d dos.img] [-r program] folder|file.zip [file.img]", "a hard disk for the PC, from the folder of a DOS game"),
     ("unzip", "unzip [-l] [-o] file.zip [name ...] [-d folder]", "take files out of a .zip; -l only lists them"),
     ("find", "find [folder ...] [-name *.txt] [-type f|d] [-size +100k] [-mtime -7] [! ...] [-o ...] [-exec command {} ;]", "look in all folders below"),
     ("du", "du [-s] [-k] [folder ...]", "how much is in folders"),
@@ -114,6 +116,7 @@ pub const GRAMMAR: &[(&str, &[&str])] = &[
     ("grep", &["Patterns: . any letter, [a-z], x* any number of x, ^ start, $ end; with -E also x+ x? a|b (ab). -F: only as it stands.", "-i: large and small letters are the same. -v without, -n with numbers, -c how many, -l only names, -r with all folders below, -w whole words, -o only what fits.", "-A 2, -B 2, -C 2: lines around it."]),
     ("awk", &["awk '{ print $1, $NF }': the first and the last field. /x/ { ... }: lines with x; $2 > 5 { ... }. -F: what is between them.", "awk '{ n += $2 } END { print n / NR }'; NR is the line, BEGIN comes before all. if, for, while, a[$1]++, for (k in a), functions.", "length substr index split sub gsub match sprintf toupper int sqrt ... No system(), and > only behind it."]),
     ("sed", &["sed 's/old/new/' the first in a line, .../g all, .../2 the second. & is what was found, \\1 what \\( \\) had; -E without \\.", "sed -n '2,5p' only these lines, sed '/x/d' without those with x, sed '$d' without the last one. i\\ a\\ c\\: a line before, behind, instead.", "Large and small letters differ, with s/x/y/i not. Also: y q = n N D P h H g G x r b t { }"]),
+    ("hdimage", &["hdimage cave.zip makes /games/pc/cave.img, with DOS and the game, which starts by itself. A folder does as well.", "DOS doesn't come with Beam: put the image of a hard disk with it into /roms/pc once, or name one with -d. All on that comes along, so take one without games. Its partition has to have FAT16.", "-r name says which program starts the game, -s 100M how large the disk is (else as needed, with 8 MB to spare or more). Long names are shortened, and it tells which.", "What there is already is only replaced if you say so, or with -f."]),
     ("unzip", &["unzip a.zip takes all out of it, to where you are; -d games/pc somewhere else. What is there already is only replaced if you say so, or with -o.", "unzip a.zip disk.img \"*.txt\": only these. unzip -l a.zip lists what is in it."]),
     ("mkdisk", &["mkdisk save.adf Games: formatted, with that name. Without a name as out of the box: programs format it.", "mkdisk work.hdf 20M: a hard disk for the Amiga, 256k to 2000M. The Amiga formats it.", "On the hard disk, once: format drive dh0: name Work"]),
     ("dial", &["dial shows the list, OK calls. dial name calls at once, the beginning of a name is enough.", "dial add asks; or: dial add \"My BBS\" telnet -t petscii bbs.example 6400", "The list is the text /home/dial.txt, a line for each: My BBS: telnet bbs.example 6400"]),
@@ -142,7 +145,7 @@ const ABOUT: &str = "Beam, the system of luneo-beam.\nCopyright (C) 2026 tangowe
 
 /// The commands by what they are for, and what `help` explains besides.
 pub const GROUPS: &[(&str, &[&str])] = &[
-    ("files", &["ls", "cd", "pwd", "cat", "edit", "vi", "cp", "mv", "rm", "mkdir", "touch", "mkdisk", "unzip", "find", "du", "df", "usb", "eject", "format", "home", "bootdisk", "mount", "umount", "grow"]),
+    ("files", &["ls", "cd", "pwd", "cat", "edit", "vi", "cp", "mv", "rm", "mkdir", "touch", "mkdisk", "hdimage", "unzip", "find", "du", "df", "usb", "eject", "format", "home", "bootdisk", "mount", "umount", "grow"]),
     ("games", &["run", "freeze", "go", "stop", "save", "load", "open", "reset", "disk", "option", "apps"]),
     ("network", &["ssh", "telnet", "dial", "receive", "allow", "ping", "traceroute", "nslookup", "dig", "nc"]),
     ("device", &["set", "columns", "date", "zone", "intro", "about", "history", "clear", "help"]),
@@ -605,6 +608,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         "rm" => rm(ctx, args, input).await,
         "mkdisk" => return make_disk(ctx, args).await,
         "unzip" => return unzip(ctx, args).await,
+        "hdimage" => return hard_disk(ctx, args).await,
         "mkdir" => {
             // Whose it is and who may do what: nothing to be told here.
             let whole = args.flags("pm:")?.iter().any(|f| f.0 == 'p');
@@ -1467,6 +1471,24 @@ async fn unzip(ctx: &Ctx, mut args: Args) -> Res<Input> {
     }
     let to = ctx.whole(flags.iter().rfind(|f| f.0 == 'd').map_or("", |f| &f.1));
     crate::unzip::unzip(ctx, file, Unzip { names, to, sure: flags.iter().any(|f| f.0 == 'o') }).await
+}
+
+async fn hard_disk(ctx: &Ctx, mut args: Args) -> Res<Input> {
+    let flags = args.flags("fs:d:r:")?;
+    args.at_most(2)?;
+    let value = |c: char| flags.iter().rfind(|f| f.0 == c).map(|f| &f.1[..]);
+    let size = match value('s') {
+        Some(word) => Some(disk_size(word).ok_or_else(|| format!("hdimage: how large, as 100M? {}", args.usage()))?),
+        None => None,
+    };
+    let Some(from) = args.words.first() else { return Err(format!("hdimage: which folder or .zip? {}", args.usage())) };
+    let from = ctx.find(&ctx.whole(&from.text)).await?;
+    let to = args.words.get(1).map(|w| ctx.whole(&w.text));
+    if to.as_ref().is_some_and(|to| !path::fits("*.img", to)) {
+        return Err("hdimage: the name of the disk has to end in .img".into());
+    }
+    let wanted = HardDisk { to, size, dos: value('d').map(|p| ctx.whole(p)), run: value('r').map(String::from), sure: value('f').is_some() };
+    crate::hdimage::hdimage(ctx, &from, wanted).await
 }
 
 async fn make_disk(ctx: &Ctx, mut args: Args) -> Res<Input> {
