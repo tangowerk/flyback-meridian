@@ -211,7 +211,7 @@ fn play(system: System, name: &str, data: &[u8]) {
             sum.add(picture[..video.width * video.height].iter().chain(&page).flat_map(|p| p.to_le_bytes()));
         }
     }
-    let (_, kept) = player.ask(Ask::Keep(0));
+    let (_, kept) = player.ask(Ask::Keep(0, false));
     sum.add(kept);
     say(&format!("{}/{name}: {made} pictures, {:016x}", system.name(), sum.0));
 }
