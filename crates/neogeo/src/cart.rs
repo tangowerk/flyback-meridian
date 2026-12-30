@@ -69,6 +69,8 @@ pub struct Cart {
     pub long: Vec<u8>,
     /// 128 bytes for each: 16 lines of 16 dots with 4 bits, the leftmost lowest, once [`Cart::arrange`] is through.
     pub sprites: Vec<u8>,
+    /// Where four chips of one size begin, and how much they have.
+    fours: Vec<(usize, usize)>,
 }
 
 /// Whether these files are of a cartridge that checks for a chip of its own, or has its program in another order. Only the maker's number of the
@@ -112,7 +114,8 @@ impl Cart {
         let mut at = [0usize; 6];
         let own = parts.iter().any(|p| matches!(p.0, Part::Samples(20..)));
         let banks = parts.iter().any(|p| matches!(p.0, Part::Bank(_)));
-        let mut left = None;
+        let (mut left, mut pairs) = (None, 0);
+        self.fours.clear();
         // A small chip beside a large first one has the new beginning of it.
         let small = |p: &&(Part, usize, usize)| matches!(p.0, Part::Program(9..17)) && p.2 < BANK;
         let patched = parts.iter().any(|p| p.0 == Part::Program(1) && p.2 >= BANK);
@@ -158,6 +161,12 @@ impl Cart {
                         _ => at[5],
                     };
                     left = (n % 2 == 1).then_some((n, from));
+                    if n % 2 == 1 {
+                        if pairs % 2 == 0 {
+                            self.fours.push((from, size * 4));
+                        }
+                        pairs += 1;
+                    }
                     (5, from, 2)
                 }
             };
@@ -240,9 +249,21 @@ impl Cart {
             let mixed: Vec<u16> = (0..half).map(|i| byte(i) | byte(i + half) << 8).collect();
             if has(&mixed, 0) {
                 self.program[..half].copy_from_slice(&mixed);
+                // Their sprites are the same way: each of four chips has every fourth byte.
+                for (from, size) in &self.fours {
+                    let Some(all) = self.sprites.get_mut(*from..from + size) else { continue };
+                    let (one, other) = all.split_at(size / 2);
+                    let both: Vec<u8> = one.iter().zip(other).flat_map(|(a, b)| [*a, *b]).collect();
+                    all.copy_from_slice(&both);
+                }
             }
         }
         has(&self.program, 0)
+    }
+
+    /// Whether the program is for another machine with such cartridges: its stack is where the Neo Geo has no memory. Once it is settled.
+    pub fn is_elsewhere(&self) -> bool {
+        self.program.first().is_some_and(|w| *w >= 0x20)
     }
 
     /// Whether the sprites aren't pictures at all: in those that are encrypted no line of dots is like the one above it. Before they are arranged.
@@ -336,6 +357,25 @@ mod tests {
         assert_eq!((&cart.program[..4], cart.program.len()), (&[0x101, 0x101, 0x202, 0xFFFF][..], BANK / 2));
         cart.put(targets[3], 60, &[7; 8]);
         assert_eq!((cart.sprites.len(), &cart.sprites[126..129], &cart.sprites[HALVES..HALVES + 9]), (HALVES + 128, &[7, 0, 0][..], &[7, 0, 7, 0, 7, 0, 7, 0, 0][..]));
+    }
+
+    /// Two chips of the program with every other byte, four of the sprites with every fourth.
+    #[test]
+    fn chips_of_a_prototype() {
+        let mut cart = Cart::default();
+        let half = BANK / 2;
+        let files = [("a-p1.p1", half), ("a-p2.p2", half), ("a-m1.m1", 2), ("a-c1.c11", 128), ("a-c2.c12", 128), ("a-c3.c13", 128), ("a-c4.c14", 128)];
+        let targets: Vec<Target> = cart.plan(&files).unwrap().into_iter().flatten().collect();
+        targets[..2].iter().for_each(|t| cart.put(*t, 0, &[0]));
+        cart.put(targets[0], 0x80, b"E-E\0");
+        cart.put(targets[1], 0x80, b"NOGO");
+        for (n, target) in targets[3..].iter().enumerate() {
+            cart.put(*target, 0, &[n as u8 + 1, n as u8 + 11]);
+        }
+        assert!(cart.settle() && !cart.is_elsewhere());
+        assert_eq!(cart.sprites[..8], [1, 3, 2, 4, 11, 13, 12, 14]);
+        cart.program[0] = 0x20;
+        assert!(cart.is_elsewhere());
     }
 
     #[test]

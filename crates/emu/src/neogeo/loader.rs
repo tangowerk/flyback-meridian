@@ -216,6 +216,9 @@ impl Loader {
                         if !self.cart.settle() {
                             return Err("No program of a game is in it, or it is encrypted. That isn't supported yet".to_string());
                         }
+                        if self.cart.is_elsewhere() {
+                            return Err("This is for another machine than the Neo Geo".to_string());
+                        }
                         if self.cart.is_locked() {
                             return Err(ENCRYPTED.to_string());
                         }

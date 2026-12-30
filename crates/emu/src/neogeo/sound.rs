@@ -15,11 +15,13 @@ pub struct Rate {
     table: Box<[[i16; TAPS]; PLACES]>,
     /// How far the next one is behind the first that is kept, of `SOUND.1 * rate` parts of a sample.
     pub at: u32,
+    /// What stays the same for long, 2^14 times. Capacitors keep it from the loudspeakers, and the short samples leave much of it.
+    still: [i32; 2],
 }
 
 impl Default for Rate {
     fn default() -> Self {
-        Self { rate: 0, table: Box::new([[0; TAPS]; PLACES]), at: 0 }
+        Self { rate: 0, table: Box::new([[0; TAPS]; PLACES]), at: 0, still: [0; 2] }
     }
 }
 
@@ -54,7 +56,12 @@ impl Rate {
         while let Some(some) = from.get(first..).and_then(|s| s.first_chunk::<TAPS>()) {
             let taps = &self.table[(self.at as u64 * PLACES as u64 / whole as u64) as usize % PLACES];
             let sum = some.iter().zip(taps).fold([0i32; 2], |sum, (s, t)| [sum[0] + s[0] as i32 * *t as i32, sum[1] + s[1] as i32 * *t as i32]);
-            out.push(sum.map(|s| (s >> 14).clamp(-32768, 32767) as i16));
+            out.push([0, 1].map(|side| {
+                let rest = sum[side] - self.still[side];
+                // From about 7 Hz on it is heard.
+                self.still[side] += rest >> 10;
+                (rest >> 14).clamp(-32768, 32767) as i16
+            }));
             self.at += SOUND.0;
             while self.at >= whole {
                 self.at -= whole;
@@ -68,6 +75,7 @@ impl Rate {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec;
 
     /// How loud a tone of this frequency comes out, of 10000, and how many samples there are.
     fn tone(frequency: f32) -> (i16, usize) {
@@ -84,6 +92,10 @@ mod tests {
             let (loud, count) = tone(frequency);
             assert!((9_700..10_300).contains(&loud) && (47_950..48_010).contains(&count), "{frequency}: {loud}, {count}");
         }
+        // Nothing but a level that stays goes away within a second.
+        let (mut rate, mut out) = (Rate::default(), Vec::new());
+        rate.make(&mut vec![[8_000, -8_000]; 55_555], 48_000, &mut out);
+        assert!(out[100][0] > 7_000 && out.last().unwrap().iter().all(|s| s.abs() < 3), "{:?}", out.last());
         assert!(tone(26_500.0).0 < 1_000, "{}", tone(26_500.0).0);
     }
 }
