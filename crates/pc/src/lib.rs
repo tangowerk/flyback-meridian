@@ -152,8 +152,15 @@ impl Pc {
         let cpu = &mut self.cpu;
         if cpu.shut_down || cpu.bus.take_reset() {
             // Programs of the 286 leave protected mode this way: the memory stays, and the BIOS finds out by what they have left in the clock.
-            self.restarts = self.restarts.wrapping_add((cpu.bus.clock.memory[clock::SHUTDOWN] == 0) as u32);
+            let anew = cpu.bus.clock.memory[clock::SHUTDOWN] == 0;
+            self.restarts = self.restarts.wrapping_add(anew as u32);
             cpu.reset();
+            if anew {
+                // The BIOS of a real one counts its memory then, and nothing is left in it. Drivers for the memory above 1 MB look there whether
+                // another one has it already.
+                let end = cpu.mem.len() - ROMS - vga::SIZE;
+                cpu.mem[1 << 20..end].fill(0);
+            }
         }
         if cpu.bus.vga.changed && cpu.bus.vga.settle(&mut cpu.mem) {
             cpu.remap();

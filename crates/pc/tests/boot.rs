@@ -93,9 +93,11 @@ fn ctrl_alt_del_starts_it_again() {
     m.run(120);
     m.press(0x1B);
     assert_eq!((m.line(1).as_str(), m.pc.restarts), ("x", 0));
+    // Where drivers for the memory above 1 MB say that they are there.
+    m.pc.cpu.mem[0x10_0013..][..5].copy_from_slice(b"VDISK");
     CHORD.iter().for_each(|&k| m.pc.key(k, true));
     m.run(10);
-    assert_eq!(m.pc.restarts, 1);
+    assert_eq!((m.pc.restarts, &m.pc.cpu.mem[0x10_0013..][..5]), (1, &[0; 5][..]));
     m.run(290);
     CHORD.iter().for_each(|&k| m.pc.key(k, false));
     m.run(120);
