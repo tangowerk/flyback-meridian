@@ -4,7 +4,11 @@ set -eu
 cd "$(dirname "$0")/.."
 target=aarch64-unknown-none
 # Applies only to this target; no home directory in the binary.
-export CARGO_TARGET_AARCH64_UNKNOWN_NONE_RUSTFLAGS="-C target-cpu=cortex-a72 -C target-feature=-aes,-sha2 --cfg getrandom_backend=\"custom\" --remap-path-prefix=$HOME=/home/user"
+# Without strict-align a word at any address is read as one, not byte by byte: all our memory allows that once the MMU is on, and nothing happens
+# before. Rust means to take the name away one day: then everything is as right as before, only slower.
+align=,-strict-align
+rustc --target $target -C target-feature=-strict-align --print cfg >/dev/null 2>&1 || align=
+export CARGO_TARGET_AARCH64_UNKNOWN_NONE_RUSTFLAGS="-C target-cpu=cortex-a72 -C target-feature=-aes,-sha2$align --cfg getrandom_backend=\"custom\" --remap-path-prefix=$HOME=/home/user"
 # Music of your own for the start screen: an XM module, and a line that says what it is. Never in the repository.
 song=${LUNEO_BEAM_SONG-$HOME/.config/luneo-beam/song.xm}
 song_size=0
