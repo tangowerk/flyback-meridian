@@ -64,10 +64,8 @@ use core::arch::{asm, global_asm};
 use core::panic::PanicInfo;
 use luneo_beam_proto::Mode;
 
-#[cfg(not(feature = "bench"))]
-global_asm!(".set samples, 0", include_str!("boot.s"));
-#[cfg(feature = "bench")]
-global_asm!(".set samples, 1", include_str!("boot.s"));
+// In one piece: `.if` has to know the constants.
+global_asm!(".equ FOR_QEMU, {}", ".equ samples, {}", include_str!("boot.s"), const cfg!(feature = "qemu-card") as u32, const cfg!(feature = "bench") as u32);
 
 /// Peripherals as the ARM cores see them ("low peripheral" mode, the firmware's default).
 const PERIPHERALS: usize = 0xFE00_0000;
