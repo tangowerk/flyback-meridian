@@ -36,6 +36,7 @@ fn nes_of_its_own() -> Vec<u8> {
 
 /// Shows both controllers, counts its starts and pictures in the memory with the battery.
 pub const NES_PROBE: &[u8] = include_bytes!("../nes/probe.nes");
+pub const NES_LAG: &[u8] = include_bytes!("../nes/lag.nes");
 const NES_HEAVY: &[u8] = include_bytes!("../nes/heavy.nes");
 /// Where HEAVY begins.
 const HEAVY_START: u16 = 2061;

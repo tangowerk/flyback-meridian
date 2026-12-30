@@ -760,6 +760,8 @@ struct Pace {
     /// The next picture may be begun.
     due: bool,
     vsyncs: u32,
+    /// The vsync before the one that the picture in work is for.
+    meant: u32,
 }
 
 #[derive(Default)]
@@ -770,6 +772,8 @@ struct Stats {
     longest: u64,
     /// Vsyncs at which core 1 hadn't finished the picture before.
     late: u32,
+    /// Pictures that weren't drawn when the vsync came that they were made for: the one before stayed.
+    missed: u32,
 }
 
 /// Time on the display since the last look, and how much of it the machine didn't get because its pictures weren't ready. In ns.
@@ -1089,7 +1093,7 @@ impl Play {
             held: false,
             drive_sound: emu::DRIVE_SOUND_STANDARD,
             stage: Stage::Idle, id: 0, ids: 0, parked: Vec::new(), parks: false, anew: false, quick: false, sinks: false, room: 0, wanted: None, beside: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Shot::None, size: (0, 0), fit: Fit::default(), fresh: false, drawing: Drawing::None,
-            pace: Pace { machine: 1, display: 1, locked: false, behind: 0, due: false, vsyncs: 0 }, rush: Rush::default(), before: None, hands: Hands::default(), layouts: Vec::new(), ahead: Ahead::default(), was_ahead: (0, false), #[cfg(feature = "test-keys")] lag: Default::default(), turbo: None, failed: false, began: 0, loads: false, stats: Stats::default(), memory: Memory::default(),
+            pace: Pace { machine: 1, display: 1, locked: false, behind: 0, due: false, vsyncs: 0, meant: 0 }, rush: Rush::default(), before: None, hands: Hands::default(), layouts: Vec::new(), ahead: Ahead::default(), was_ahead: (0, false), #[cfg(feature = "test-keys")] lag: Default::default(), turbo: None, failed: false, began: 0, loads: false, stats: Stats::default(), memory: Memory::default(),
             mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), notes_folder: NotesFolder::Unknown, noted: 0, crash: None, ending: None,
             granted: false, questions: Vec::new(), spent: 0, paused: false, given: 0, silent: false, left: None, slow: Slow::default(), on_display: false, told: None, has_past: false, screens: 0, from_file: None, back: None, reading: None, calls: Calls::default(),
         }
@@ -2430,7 +2434,7 @@ impl Play {
                     && !self.yields()
                     && let Some(mut bench) = self.bench.take()
                 {
-                    self.pace.due = false;
+                    (self.pace.due, self.pace.meant) = (false, self.pace.vsyncs);
                     let binds = self.buttons().now(self.system);
                     let (input, turbo, together) = self.hands.input(self.system, &binds);
                     (bench.input, bench.rate) = (input, self.pace.rate());
@@ -2964,6 +2968,8 @@ impl Play {
         }
         self.picture = Shot::Of { room: bench.room, side: bench.side, size: video.map_or((0, 0), |v| (v.width, v.height)) };
         (self.fresh, self.frame) = (true, self.frame.wrapping_add(1));
+        #[cfg(feature = "test-keys")]
+        self.lag.came();
         let (count, ran) = (core::mem::take(&mut bench.count), bench.ran.take());
         self.hands.went_on(count);
         if let Some(ran) = ran.filter(|_| !self.rush.is_on() && self.was_ahead.0 > 0) && let Some(why) = self.ahead.done(&ran) {
@@ -2978,7 +2984,7 @@ impl Play {
         self.rush.done(count, bench.took, ran, &self.title, self.pace.hz());
         // How long one picture takes is said of those that are made one by one.
         if self.rush.is_on() {
-            self.stats.late = 0;
+            (self.stats.late, self.stats.missed) = (0, 0);
         } else {
             let s = &mut self.stats;
             s.pictures += 1;
@@ -2989,8 +2995,8 @@ impl Play {
             crate::bench::guest(bench.room, bench.took, bench.fetched);
         }
         if self.stats.pictures == 500 || self.stats.pictures == 3000 {
-            let Stats { pictures, took, fetched, longest, late } = core::mem::take(&mut self.stats);
-            println!("game: {pictures} pictures, {} us each, {} of them to fetch it, longest {longest} us, {late} late, {} samples in reserve, {} gaps, card {} us at most in a turn", took / pictures as u64, fetched / pictures as u64, audio.reserve(), audio.gaps(), shelf.longest_turn());
+            let Stats { pictures, took, fetched, longest, late, missed } = core::mem::take(&mut self.stats);
+            println!("game: {pictures} pictures, {} us each, {} of them to fetch it, longest {longest} us, {late} late, {missed} not at their vsync, {} samples in reserve, {} gaps, card {} us at most in a turn", took / pictures as u64, fetched / pictures as u64, audio.reserve(), audio.gaps(), shelf.longest_turn());
             let ran = self.rush.ran();
             if ran.marks > 0 {
                 println!("rewind: {} marks, {} KB, {} pictures back, {} us for the last one", ran.marks, ran.bytes >> 10, ran.pictures, ran.mark_us);
@@ -3012,6 +3018,13 @@ impl Play {
         })
     }
 
+    /// The picture is drawn: from the next vsync on it is on the TV set.
+    fn seen(&mut self, page: usize, display: &mut Display, picture: &mut Picture) {
+        picture.forget(page);
+        display.present(page);
+        self.stats.missed += (display.count() != self.pace.meant) as u32;
+    }
+
     fn draw(&mut self, paused: bool, look: Look, gpu: &mut Gpu, display: &mut Display, picture: &mut Picture) {
         let (mode, size) = (display.mode(), (display.fb.width, display.fb.height));
         match self.drawing {
@@ -3023,9 +3036,9 @@ impl Play {
                     self.drawing = Drawing::None;
                     #[cfg(feature = "bench")]
                     crate::bench::look(&mut display.fb, page);
-                    show(page, display, picture);
+                    self.seen(page, display, picture);
                     #[cfg(feature = "test-keys")]
-                    self.lag.shown(self.picture.pixels(), display.count());
+                    self.lag.shown(self.picture.pixels(), display.count(), display.period_ns() / 1000 - display.since_vsync().min(display.period_ns() / 1000));
                 }
                 Drawn::Failed => self.drawing = Drawing::Lines(page, 0, mode),
             },
@@ -3069,9 +3082,9 @@ impl Play {
         timed(Part::Show, || display.fb.show_lines(page, first, last - first));
         self.drawing = if last < size.1 { Drawing::Lines(page, last, mode) } else { Drawing::None };
         if last == size.1 {
-            show(page, display, picture);
+            self.seen(page, display, picture);
             #[cfg(feature = "test-keys")]
-            self.lag.shown(self.picture.pixels(), display.count());
+            self.lag.shown(self.picture.pixels(), display.count(), display.period_ns() / 1000 - display.since_vsync().min(display.period_ns() / 1000));
         }
     }
 }
@@ -3273,11 +3286,6 @@ const PIECE: usize = 16 << 10;
 fn sum(data: &[u8]) -> u32 {
     let (a, b) = data.iter().fold((1u32, 0u32), |(a, b), &x| ((a + x as u32) % 65521, (b + a + x as u32) % 65521));
     b << 16 | a
-}
-
-fn show(page: usize, display: &mut Display, picture: &mut Picture) {
-    picture.forget(page);
-    display.present(page);
 }
 
 /// What is set for all games of a system: what the buttons do, how many pictures ahead is one shown, and the lines that nobody understands.
