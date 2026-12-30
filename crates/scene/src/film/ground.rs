@@ -160,7 +160,7 @@ impl Ground {
                 out.made += 1;
             }
             out.items.push(Item {
-                corners: address + (slot * SLOT) as u32, count: Count::Indexed { indices, corners: INDICES as u32, base: 0, instances: 1 }, in_mirror: far < 6000.0,
+                corners: address + (slot * SLOT) as u32, count: Count::Indexed { indices, corners: INDICES as u32, base: 0, instances: 1 }, in_mirror: true,
                 ..Item::full(name(s, land, far < land.near))
             });
         }

@@ -22,6 +22,9 @@ const LONGEST_US: u64 = 6_000_000;
 pub struct Show {
     /// Path, bytes read, picture to draw, how many times, and when it began.
     loading: Option<(String, usize, usize, usize, u64)>,
+    /// Percent: air, exposure, contrast, saturation, bloom. 0: as it is.
+    look: [usize; 5],
+    line: String,
 }
 
 fn memory(from: usize, len: usize) -> &'static mut [u8] {
@@ -32,12 +35,14 @@ fn memory(from: usize, len: usize) -> &'static mut [u8] {
 }
 
 impl Show {
-    /// `film|PATH|VIEW|COUNT`: loads the file and draws that view so many times, for `scene::part`. True if it was this.
+    /// `film|PATH|VIEW|COUNT|AIR|EXPOSURE|CONTRAST|SATURATION|BLOOM`: loads the file and draws that view so many times, for `scene::part`. True if it was this.
     pub fn ask(&mut self, line: &str) -> bool {
         let Some(rest) = line.strip_prefix("film|") else { return false };
         let mut parts = rest.split('|');
         let path = parts.next().unwrap_or("").into();
         let [view, count] = core::array::from_fn(|_| parts.next().and_then(|n| n.parse().ok()).unwrap_or(0));
+        self.look = core::array::from_fn(|_| parts.next().and_then(|n| n.parse().ok()).unwrap_or(0));
+        self.line = line.into();
         self.loading = Some((path, 0, view, count, time::micros()));
         true
     }
@@ -63,7 +68,7 @@ impl Show {
                     }
                     let us = time::micros() - *began;
                     println!("SCENE film: {} KB in {} ms", *done >> 10, us / 1000);
-                    draw(*done, *view, *count, gpu).unwrap_or("not drawn")
+                    draw(*done, *view, *count, self.look, gpu).unwrap_or("not drawn")
                 }
                 Poll::Ready(Ok(_)) => "the file is too large",
             }
@@ -72,7 +77,7 @@ impl Show {
             // SAFETY: nobody runs there, and all that was in it is over.
             (FIRST..heap::GUESTS).for_each(|n| unsafe { heap::wipe(n) });
         }
-        println!("SCENE film|{path}|{view}|{count} = {answer}");
+        println!("SCENE {} = {answer}", self.line);
         self.loading = None;
     }
 }
@@ -86,20 +91,21 @@ const VIEWS: [[f32; 9]; 4] = [
     [-500.0, 260.0, 1000.0, -4000.0, 700.0, -1400.0, -590.0, 270.0, 950.0],
 ];
 
-fn moment(view: usize, seconds: f32) -> Moment {
+fn moment(view: usize, seconds: f32, look: [usize; 5]) -> Moment {
     let [ex, ey, ez, tx, ty, tz, sx, sy, sz] = VIEWS[view % VIEWS.len()];
     let (eye, to) = (v3(ex, ey, ez), v3(tx, ty, tz));
+    let or = |i: usize, usual: f32| if look[i] == 0 { usual } else { look[i] as f32 / 100.0 };
     let mood = Mood {
         // Of the land that is baked now.
-        to_sun: v3(-0.7998, 0.2999, -0.5199).unit(), sun: [10.0, 5.3, 2.1], night: 0.0, sky: [0.24, 0.33, 0.52], air: 1.0, zenith: [0.07, 0.15, 0.36], cloud: 0.9,
-        sea: [0.006, 0.022, 0.03], calm: 5.0, glow: [4.0, 10.0, 0.0, 0.0], lamps: 0.0, stars: 0.0, grade: [0.42, 0.35, 1.25, 0.22], tint: [1.0; 3], streaks: 0.12,
+        to_sun: v3(-0.7998, 0.2999, -0.5199).unit(), sun: [10.0, 5.3, 2.1], night: 0.0, sky: [0.24, 0.33, 0.52], air: or(0, 0.5), zenith: [0.07, 0.15, 0.36], cloud: 0.9,
+        sea: [0.006, 0.022, 0.03], calm: 5.0, glow: [4.0, 10.0, 0.0, 0.0], lamps: 0.0, stars: 0.0, grade: [or(1, 0.48), or(2, 0.45), or(3, 1.4), or(4, 0.18)], tint: [1.0; 3], streaks: 0.12,
         shadows: [0.0, 0.004, 0.012], shown: 1.0,
     };
     let ship = Place::along(v3(sx, sy, sz), to - eye, 0.12);
     Moment { camera: Camera::looking(eye, to, 0.75, 0.5), seconds, mood, land: Land::default(), ship: Some(ship) }
 }
 
-fn draw(file: usize, view: usize, count: usize, gpu: &mut Gpu) -> Option<&'static str> {
+fn draw(file: usize, view: usize, count: usize, look: [usize; 5], gpu: &mut Gpu) -> Option<&'static str> {
     if !gpu.take() {
         return Some("no graphics chip");
     }
@@ -120,7 +126,7 @@ fn draw(file: usize, view: usize, count: usize, gpu: &mut Gpu) -> Option<&'stati
     let mut each: Vec<[u64; 2]> = Vec::new();
     while done < count.max(1) as u64 && time::micros() < begin + LONGEST_US {
         let now = time::micros();
-        let (tasks, written, counts) = film.write(data, room, &moment(view, done as f32 * 0.02), page)?;
+        let (tasks, written, counts) = film.write(data, room, &moment(view, done as f32 * 0.02, look), page)?;
         for (from, len) in written {
             mmu::clean(start + FILE + from, len);
         }

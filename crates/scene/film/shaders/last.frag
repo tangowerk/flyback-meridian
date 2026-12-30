@@ -11,7 +11,8 @@ void main() {
     c *= tint.rgb * grade.x;
     // More colour before the curve, which takes some from what is bright; and darker to the edges.
     float y = dot(c, vec3(.2126, .7152, .0722));
-    c = max(mix(vec3(y), c, grade.z), 0.);
+    // Not where it is very bright, or the glow of the sun turns to pure yellow.
+    c = max(mix(vec3(y), c, mix(grade.z, 1., smoothstep(.8, 5., y))), 0.);
     vec2 e = uv - .5;
     c *= 1. - dot(e, e) * .7;
     // Curve of film: Narkowicz' fit of ACES.
