@@ -864,7 +864,7 @@ mod tests {
                 let n = v as u32 & 15;
                 want = match v >> 4 {
                     0 => p.colours[n as usize],
-                    1 => want & 0xFF_FF00 | n * 0x11,
+                    1 => want & 0xFF_FF00 | (n * 0x11),
                     2 => want & 0x00_FFFF | (n * 0x11) << 16,
                     3 => want & 0xFF_00FF | (n * 0x11) << 8,
                     _ => p.colours[BORDER as usize],
