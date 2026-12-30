@@ -2593,6 +2593,10 @@ impl Play {
                     if self.hurries().is_some() && !bench.now.starting {
                         let mut run = self.rush.next(keys.take_rush(), together, self.pace.machine.min(self.pace.display), self.pace.hz());
                         run.weave = self.weaves(look, display.mode());
+                        if run.fast {
+                            // The first one is begun as late as those before: a whole period from there on would take what is left of the sound.
+                            run.time = run.time.saturating_sub(display.since_vsync() as u32);
+                        }
                         if !self.on_display {
                             // QEMU may be too slow for more than one picture at a time. There only the pictures count, not when they come.
                             run.time = if run.fast { run.time.max(4 * self.rush.ran().loud_us) } else { u32::MAX };
@@ -3164,7 +3168,10 @@ impl Play {
         if bench.count == 0 {
             return None;
         }
-        audio.play(&bench.sound, if self.pace.locked { LEAD } else { LEAD_UNLOCKED });
+        // As long as it goes fast the guest gives 10 ms more, and takes them back afterwards. They are no surplus: played in the meantime they would
+        // be missing then, and the sound would have a gap.
+        let more = if self.rush.goes_fast() { LEAD } else { 0 };
+        audio.play(&bench.sound, more + if self.pace.locked { LEAD } else { LEAD_UNLOCKED });
         let video = bench.video;
         if matches!(self.picture, Shot::None) {
             println!("first picture {} ms after its choice", (time::micros() - self.began) / 1000);
