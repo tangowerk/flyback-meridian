@@ -110,6 +110,7 @@ What the device starts from can't be changed or removed here.
 `save 1` keeps the game that was used last in place 1 of the menu, `load 1` goes back to it; `load last` and `load before` are the two states that Beam keeps by itself. `save 1 gal` means
 another open one, and `save` or `load` alone shows what there is. *Undo* in the menu under *Load state* takes back a `load`, too.
 
+A game that was started has a line in the shell that says what became of it: it is in front, still open, or it ended; Enter goes on with it, or starts it once more.
 An open game is a folder, too: `ls /c64` shows its memory, disks, picture and states, and `/c64/video/border = 2` changes a colour. Eight can be open at once. Its
 states are in `/c64/states`, and `run` starts one from there.
 
@@ -126,12 +127,16 @@ states are in `/c64/states`, and `run` starts one from there.
 
 ## Scripts
 
-A text whose name ends in `.sh` holds lines as you would type them, and its name starts it, without the `.sh`. In `/programs` it is found from every folder:
+A text whose name ends in `.sh` holds lines as you would type them, and its name starts it, without the `.sh`. In `/home/bin` it is found from every folder:
 
 ```sh
-mkdir /programs
-edit /programs/evening.sh
+mkdir /home/bin
+edit /home/bin/evening.sh
 ```
+
+What a word at the beginning of a line means is looked for in this order: words of the shell (`if`), your functions and short names (`alias`), the built-in commands, settings (`volume`), and then the
+folders in `$PATH`, one after the other. That is `/home/bin:/apps` at first, so the name of an app starts it, too: `ringlet`. `PATH=$PATH:/usb/STICK/bin` adds a folder. Behind them come the folder you are in
+and `/programs`; `./name` always means the one here. `type name` says what it is and where. A text without `.sh` is a script if it begins with `#!/bin/sh`, and in the folders of `$PATH` also if its name has no ending at all.
 
 It is the language of every Unix shell, so what you find in books mostly works. `x=5` keeps a value and `$x` is it, `$1` is the first word behind the script's name. `help script` has
 the rest on a few lines.
@@ -173,9 +178,9 @@ cp -r /saves "$to" && echo "$(find "$to" -type f | wc -l) files are in $to"
 ```sh
 # any.sh
 cd "/games/${1:-c64}" || exit 1
-set -- *.d64 *.adf
-while [ $# -gt 0 ] && [ ! -e "$1" ]; do shift; done
-[ $# -gt 0 ] || { echo "No disks here"; exit 1; }
+set -- *.d64
+[ -e "$1" ] || set -- *.adf
+[ -e "$1" ] || { echo "No disks here"; exit 1; }
 shift $((RANDOM % $#))
 echo "Today it is ${1%.*}"
 run "$1"

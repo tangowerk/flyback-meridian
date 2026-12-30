@@ -49,6 +49,8 @@ fn anything(seed: u64) {
         "find ~ ! \\( -name 'n*' -o -type d \\) -print0 | xargs -0 cat", "head -n -2 ~/notes.txt | sort -c", "sort -o ~/x ~/notes.txt",
         "less ~/notes.txt", "less -N /games/list.txt", "seq 3000 | less -S", "yes | less", "man ls", "watch -n 0.1 ls", "/1", "G", "?a", "n", "50%", "q",
         "tree /", "stat *", "file ~/*", "bc", "scale=30; 2/3", "while (1) x += 1", "quit", "echo '2^9999' | bc", "yes | md5sum", "cat ~/x | base64 | base64 -d | xxd | xxd -r | od -c", "cal", "seq 90 | split -l 9 - ~/p.",
+        "exec > ~/x; ls; cat ~/none", "exec 2>&1; { exec > ~/y; ls; } | cat; ls", "for ((i = 0; i < 9; i++)); do echo $i; done", "for ((;;)); do :; done", "read -n 2 x; echo $x", "read -s x; read -t 1 y", "ls | read -d , x; echo $x",
+        "case $x in a) ;& *) echo b ;;& c) echo c; esac", "env -i A=1 sh -c 'env'", "declare -i n=1; n+=n; declare", "( trap 'false; echo $?' ERR; false; exec > ~/x; false )", "alias .. 'x=cd ..' x='x x'; x", "cat /dev/zero | head -c 9", "echo a > /dev/tty", "history -c", "let x++ 'y = x / 0'", "printf -v x %q \"$x $x\"",
     ];
     const BUTTONS: [Button; 8] = [Button::Up, Button::Down, Button::Left, Button::Right, Button::Ok, Button::Back, Button::PageUp, Button::PageDown];
     let mut random = seed;

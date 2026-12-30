@@ -5,7 +5,7 @@ mod pack;
 
 use common::{Desk, Fake, flat};
 use pack::zip;
-use luneo_beam_home::{Format, Choice, Disks, Growth, Kind, Part, Setting, Where, World};
+use luneo_beam_home::{Format, Choice, Disks, Growth, Kind, Part, Setting, Stands, Where, World};
 use luneo_beam_shell::Button;
 
 fn desk() -> Desk {
@@ -327,10 +327,10 @@ fn games_are_found_from_anywhere() {
     assert_eq!(d.run("run ringlet"), "(ringlet)");
 }
 
-/// Title, whether there is a picture, and what is said below it.
+/// Title, whether it isn't the one in front any more, and what is said below it.
 fn cards(d: &Desk) -> Vec<(String, bool, String)> {
     let parts = d.shell.transcript().blocks.iter().flat_map(|b| &b.parts);
-    parts.filter_map(|p| if let Part::Guest { title, still, lines } = p { Some((title.clone(), still.is_some(), lines.iter().map(flat).collect::<Vec<_>>().join(" / "))) } else { None }).collect()
+    parts.filter_map(|p| if let Part::Guest { title, stands, lines } = p { Some((title.clone(), *stands != Stands::Here, lines.iter().map(flat).collect::<Vec<_>>().join(" / "))) } else { None }).collect()
 }
 
 #[test]
@@ -380,7 +380,7 @@ fn songs_and_pictures_are_found_from_anywhere() {
     for (path, kind) in [("/apps", Kind::Folder), ("/apps/ringlet", Kind::Game), ("/music", Kind::Folder), ("/music/Amber Waltz.xm", Kind::Game), ("/music/old", Kind::Folder), ("/music/old/bells.mod", Kind::Game), ("/music/notes.txt", Kind::File), ("/pictures", Kind::Folder), ("/pictures/lake.jpg", Kind::Game)] {
         d.world.put(path, kind, b"");
     }
-    for (typed, line) in [("run ring", "run ringlet "), ("run amb", "run \"Amber Waltz.xm\" "), ("run la", "run lake.jpg "), ("run not", "run not"), ("ls lak", "ls lak")] {
+    for (typed, line) in [("ringl", "ringlet "), ("run ring", "run ringlet "), ("run amb", "run \"Amber Waltz.xm\" "), ("run la", "run lake.jpg "), ("run not", "run not"), ("ls lak", "ls lak")] {
         d.shell.text(typed);
         d.press(0x2b);
         d.settle();
@@ -421,16 +421,18 @@ fn games() {
     assert!(d.world.on_screen);
     d.world.freeze();
     d.settle();
-    // It came down to the end, and what was above is a picture now.
-    let guests: Vec<bool> = d.shell.transcript().blocks.iter().flat_map(|b| &b.parts).filter_map(|p| if let Part::Guest { still, .. } = p { Some(still.is_some()) } else { None }).collect();
-    assert_eq!(guests, [true, false]);
+    // It came down to the end, and what was above says so.
+    let guests: Vec<Stands> = d.shell.transcript().blocks.iter().flat_map(|b| &b.parts).filter_map(|p| if let Part::Guest { stands, .. } = p { Some(*stands) } else { None }).collect();
+    assert_eq!(guests, [Stands::Open, Stands::Here]);
     d.run("ls | grep -i kra | run");
     assert_eq!(d.last(), "(Krakout)");
     d.world.freeze();
     d.settle();
     assert_eq!(d.run("stop"), "Krakout ended. Its state is kept.");
     let t = d.shell.transcript();
-    assert!(t.blocks.iter().flat_map(|b| &b.parts).all(|p| !matches!(p, Part::Guest { still: None, .. })));
+    let ended: Vec<_> = t.blocks.iter().flat_map(|b| &b.parts).filter_map(|p| if let Part::Guest { title, stands, .. } = p { Some((title.as_str(), *stands)) } else { None }).collect();
+    assert_eq!(ended.last(), Some(&("Krakout", Stands::Ended)));
+    assert!(ended.iter().all(|g| g.1 != Stands::Here), "{ended:?}");
 }
 
 #[test]
@@ -611,6 +613,13 @@ fn lines_from_before() {
         assert_eq!(d.shell.transcript().typing, line);
     }
     assert_eq!(d.world.data("/home/.history"), "echo one\necho two\nhistory\necho three\n");
+    d.press(0x29);
+    assert_eq!((d.run("history 2"), d.run("history -c")), ("history\necho three".into(), String::new()));
+    d.run("history");
+    d.press(0x52);
+    d.press(0x52);
+    assert_eq!(d.shell.transcript().typing, "history");
+    d.press(0x29);
     // Large ones become small again; long ones are read from their end.
     let large: String = (0..20_000).map(|i| format!("echo {i}\n")).collect();
     d.world.put("/home/.history", Kind::File, large.as_bytes());
@@ -650,7 +659,7 @@ fn the_rest() {
         assert_eq!(d.run(&format!("help {name}")), d.run(&format!("{name} --help")));
     }
     // What isn't an option is told in the same way by all.
-    for name in names.iter().filter(|n| !["echo", "printf", "expr", "test", "eval", "true", "false", "find", "set"].contains(n)) {
+    for name in names.iter().filter(|n| !["echo", "printf", "expr", "test", "eval", "let", "true", "false", "find", "set"].contains(n)) {
         let said = d.run(&format!("{name} -Q; echo $?"));
         assert!(said.starts_with(&format!("{name}: there is no -Q. Use: {name}")) && said.ends_with("\n2"), "{said}");
     }

@@ -193,8 +193,8 @@ fn block(b: &Block, focus: Option<(usize, usize)>, columns: usize, height: usize
                 l.things([cells(&text, PLAIN).collect()].into_iter(), chosen, 0);
             }
             Part::Buttons(names) => l.buttons(names, chosen),
-            Part::Guest { title, lines, .. } => {
-                l.things([cells(&format!("[{title}]"), BRIGHT).collect()].into_iter(), chosen, 0);
+            Part::Guest { title, stands, lines } => {
+                l.things([cells(&format!("[{title}]"), BRIGHT).chain(cells("  ", DIM)).chain(cells(stands.words(), DIM)).collect()].into_iter(), chosen, 0);
                 lines.iter().for_each(|line| wrap(letters(line), columns, &mut l.rows));
             }
             Part::Page(page) => l.page(page, columns),

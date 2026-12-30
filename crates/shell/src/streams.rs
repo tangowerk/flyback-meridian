@@ -4,7 +4,7 @@ use crate::{
     path,
     safe::Writer,
     text,
-    work::{Ctx, Found, Out, Res, Target, Thing, pause, says},
+    work::{Ctx, Found, NULL, Out, Res, Target, Thing, pause, says},
 };
 use alloc::{boxed::Box, collections::VecDeque, format, string::String, vec, vec::Vec};
 use core::{future::{Future, poll_fn}, pin::Pin, task::Poll::{Pending, Ready}};
@@ -877,8 +877,12 @@ fn item(f: Found) -> (Item, Target) {
 const PIECE: usize = 8192;
 
 /// The end of a pipe that is a file.
-pub async fn store(ctx: &Ctx, input: Input, typed: &str, append: bool) -> Res<()> {
+pub async fn store(ctx: &Ctx, mut input: Input, typed: &str, append: bool) -> Res<()> {
     let target = ctx.whole(typed);
+    if target == NULL {
+        while input.next().await?.is_some() {}
+        return Ok(());
+    }
     let found = ctx.look(&target).await?;
     if let Some(f) = found.as_ref().filter(|f| f.is_folder()) {
         return Err(says(&f.path, &Fault::IsAFolder));

@@ -80,7 +80,7 @@ In an Amiga the Windows keys are the Amiga keys. Ctrl and both of them restart i
 On a keyboard without a right one the menu key does it, pressed last.
 
 It is a language, too, written as POSIX has it: `for f in *.d64; do echo "$f"; done`, `if`, `while`, `case`, functions, `$( )`, `$(( ))`, `test`, `read`. A text whose name ends
-in `.sh` is a program: its name starts it, from the same folder or from `/programs`. `volume=40` changes a setting, `$volume` is its value. One thing runs at a time: a script
+in `.sh` is a program: its name starts it, from the same folder, and from `/home/bin` or another folder in `$PATH` anywhere. The name of an app starts it as well. `volume=40` changes a setting, `$volume` is its value. One thing runs at a time: a script
 that starts a game goes on when the game is frozen or ends. Not there: `&`. `help script` tells more.
 
 - `ls`, `cd`, `cat`, `less`, `cp`, `mv`, `rm`, `mkdir` and the like work on the card, and `man cp` tells how. What the Raspberry Pi starts from can't be changed there.

@@ -123,7 +123,7 @@ fn a_game_goes_on_while_somebody_works() {
     assert!(d.world.guest.as_ref().unwrap().frozen);
     assert_eq!(d.run("go; echo two").lines().last(), Some("two"));
     assert!(!d.world.guest.as_ref().unwrap().frozen);
-    let guests = d.shell.transcript().blocks.iter().flat_map(|b| &b.parts).filter(|p| matches!(p, luneo_beam_home::Part::Guest { still: None, .. })).count();
+    let guests = d.shell.transcript().blocks.iter().flat_map(|b| &b.parts).filter(|p| matches!(p, luneo_beam_home::Part::Guest { stands: luneo_beam_home::Stands::Here, .. })).count();
     assert_eq!(guests, 1);
 }
 

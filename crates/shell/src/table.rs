@@ -167,7 +167,7 @@ impl Command {
 }
 
 /// Other names that belong to the shell itself: nobody's script gets in between.
-const SYNONYMS: &[(&str, &str)] = &[("egrep", "grep -E"), ("fgrep", "grep -F"), ("bash dash", "sh"), ("builtin", "command"), ("source", ".")];
+const SYNONYMS: &[(&str, &str)] = &[("egrep", "grep -E"), ("fgrep", "grep -F"), ("bash dash", "sh"), ("builtin", "command"), ("source", "."), ("typeset", "declare")];
 
 /// What other systems call it, where both do the same: it just runs, if there is no script with this name.
 const SAME: &[(&str, &str)] = &[
@@ -234,6 +234,11 @@ pub fn other(name: &str) -> Option<(&'static str, &'static Command)> {
 
 /// `LS` becomes `ls`, `egrep` becomes `grep -E`, `ls --help` becomes `help ls`; with `others` also `dir` becomes `ls`.
 pub fn resolve(words: &mut Vec<Word>, others: bool) -> Option<&'static Command> {
+    // As scripts from elsewhere name it: `/bin/sh`.
+    let bare = words.first()?.text.strip_prefix("/usr").unwrap_or(&words[0].text).strip_prefix("/bin/");
+    if let Some(name) = bare.filter(|n| find(n).is_some() || SYNONYMS.iter().any(|s| s.0.split(' ').any(|m| m == *n))) {
+        words[0].text = name.into();
+    }
     let first = words.first()?;
     if let Some(known) = find(&first.text) {
         let asks = matches!(&words[1..], [w] if w.text == "--help" && !w.quoted) && !matches!(known.name, "echo" | "printf" | "expr" | "test");
@@ -397,10 +402,10 @@ const NETWORK: &[Command] = &[
 ];
 
 const DEVICE: &[Command] = &[
-    row("set", "set [name [value]] | -e, -u, -x, -f, -o pipefail | -- a b", "volume and the like; in scripts how they go on").how(RAW)
-        .options("-e  ends at an error\n-u  ends at a name without a value\n-x  shows each line\n-f  no patterns\n-o word  errexit nounset xtrace noglob or pipefail\n--  new $1 $2 ...")
+    row("set", "set [name [value]] | -e, -u, -x, -f, -E, -a, -o pipefail | -- a b", "volume and the like; in scripts how they go on").how(RAW)
+        .options("-e  ends at an error\n-u  ends at a name without a value\n-x  shows each line\n-f  no patterns\n-E  functions have the trap for ERR, too\n-a  exports all that gets a value\n-o word  errexit nounset xtrace noglob errtrace allexport or pipefail\n--  new $1 $2 ...")
         .examples("set volume 40\nset -e")
-        .more(&["set alone shows all settings. +e is the opposite of -e."]),
+        .more(&["set alone shows all settings, declare the values of the shell. +e is the opposite of -e.", "In a script set $x is the same as set -- $x, unless it begins with the name of a setting."]),
     row("bluetooth", "bluetooth [on|off|pair|remove n]", "controllers without a cable").words("on off pair remove")
         .examples("bluetooth pair\nbluetooth remove 1")
         .more(&["pair looks for a controller: hold its pairing button until its light blinks fast, then say which one is yours.", "From then on it comes back by itself when it is switched on, as long as bluetooth is on.", "The radio's chip wants its maker's file on the card: /firmware/BCM4345C0.hcd.", "While it is on, the log on the pins 8 and 10 goes on as before."]),
@@ -426,7 +431,9 @@ const DEVICE: &[Command] = &[
     row("zone", "zone [cet|uk|utc|+5:30]", "the time zone of the clock; cet and uk have summer time").words("cet uk utc").examples("zone cet\nzone +5:30"),
     row("intro", "intro", "the start screen, until a key is pressed").how(NO_FILES),
     row("about", "about", "what this is, whose work is in it, and the licenses").how(NO_FILES),
-    row("history", "history", "the lines from before").how(NO_FILES).examples("history\nhistory | grep ssh"),
+    row("history", "history [n] | -c", "the lines from before, or the last n").how(NO_FILES)
+        .options("-c  forgets them all")
+        .examples("history 20\nhistory | grep ssh"),
     row("clear", "clear", "empty the screen").how(NO_FILES),
     row("reboot", "reboot", "restart the device, as Ctrl+Alt+Del does").how(NO_FILES),
     row("help", "help [command|group|all]", "what there is, and how it is used").examples("help cp\nhelp files"),
@@ -459,7 +466,7 @@ const TEXTS: &[Command] = &[
         .examples("tail -n 5 a.txt\ntail -f log.txt"),
     row("from", "from line|$address [file]", "from a line or address on").how(FILTER).examples("from 100 a.txt\nhex /c64/memory | from $0400"),
     row("sort", "sort [-r] [-n] [-f] [-u] [-t :] [-k 2,3] [-o file] [name|size|time] [file]", "in order").how(FILTER | ANSWERS)
-        .options("-r  the other way round\n-n  as numbers\n-f  large and small letters are the same\n-u  the same lines only once\n-k 2,3  by the second and third field\n-t sign  what is between fields\n-o file  into this one, which may be the same\n-c  only whether it is in order\n-b -s  taken")
+        .options("-r  the other way round\n-n  as numbers\n-f  large and small letters are the same\n-u  the same lines only once\n-k 2,3  by the second and third field\n-t sign  what is between fields\n-o file  into this one, which may be the same\n-c  only whether it is in order\n-b -s -z  taken")
         .examples("sort -n numbers.txt\nls | sort size"),
     row("uniq", "uniq [-c] [-d] [-u] [-i] [file]", "the same lines only once").how(FILTER)
         .options("-c  how often each was there\n-d  only those that were there several times\n-u  only those that were there once\n-i  large and small letters are the same")
@@ -525,8 +532,9 @@ const TEXTS: &[Command] = &[
         .examples("split -b 1M film.avi part.\nsplit -l 100 a.txt")
         .more(&["The pieces are xaa, xab ... or have the name in front of aa, ab. cat part.* > film.avi makes one of them again."]),
     row("printf", "printf \"%s %5d %x\\n\" text number ...", "text in columns").how(RAW)
+        .options("-v name  into this value instead")
         .examples("printf \"%s\\n\" a b c\nprintf \"%05.2f\\n\" 3.14159")
-        .more(&["%s text, %b with \\n in it, %d a number, %x hexadecimal, %f with a point, %c a letter. 5 before it: so wide, -5 on the left."]),
+        .more(&["%s text, %b with \\n in it, %d a number, %x hexadecimal, %f with a point, %c a letter, %q text as a line would need it. 5 before it: so wide, -5 on the left."]),
     row("seq", "seq [-w] [first [step]] last", "numbers, one a line").how(NO_FILES)
         .options("-w  all as wide, with zeros in front")
         .examples("seq 5\nseq 10 -2 0"),
@@ -538,11 +546,11 @@ const TEXTS: &[Command] = &[
 
 const SCRIPTS: &[Command] = &[
     word("test", "test a = b, [ -e file ]", "says yes or no").how(RAW | ANSWERS)
-        .options("-e -f -d file  is there; a file; a folder\n-s file  something is in it\n-z -n text  nothing; something\n-eq -ne -lt -le -gt -ge  numbers\n-nt -ot  newer, older file\n-a -o  and, or")
+        .options("-e -f -d file  is there; a file; a folder\n-s file  something is in it\n-z -n text  nothing; something\n-eq -ne -lt -le -gt -ge  numbers\n-nt -ot -ef  newer, older, the same file\n-v name  there is such a value\n-a -o  and, or")
         .examples("[ -e a.txt ] && cat a.txt\nif [ \"$x\" = yes ]; then echo ok; fi")
         .more(&["Also = != and ! in front. [[ ]] is the same with patterns, && and ||."]),
     word("read", "read [-r] [-p text] name ...", "takes a line, from the pipe or typed").how(NO_FILES)
-        .options("-r  \\ is a letter like others\n-p text  asks with these words")
+        .options("-r  \\ is a letter like others\n-p text  asks with these words\n-s  nobody sees what is typed\n-n n  so many letters are enough, without Enter\n-t seconds  waits only so long, and ends with 142 then\n-d x  up to this letter, not the end of the line")
         .examples("read -p \"Who? \" name\nls | while read -r f; do echo \"$f\"; done"),
     word("sleep", "sleep seconds", "waits").how(NO_FILES).examples("sleep 0.5\nsleep 60; echo tea"),
     word("watch", "watch [-n 2] [-g] command", "a command again and again, on the whole screen").how(FRONT)
@@ -558,27 +566,38 @@ const SCRIPTS: &[Command] = &[
         .options("-n -L n  so many at a time\n-I {}  one at a time, in this place\n-r  nothing if none come\n-t  shows each line\n-0  taken: a line is a name")
         .examples("find / -name \"*.txt\" | xargs grep -l disk\nls | xargs -I {} echo \"[{}]\""),
     word("sh", "sh file [word ...] | -c text", "runs a script, whatever its name is").how(FRONT)
-        .options("-c text  runs this text")
+        .options("-c text  runs this text\n-e -u -x -f -E -a  as with set\n-o word  as with set\n-n  only looks whether it can be read")
         .examples("sh notes.txt\nsh -c 'echo $1' x a"),
     word(".", ". file", "runs a script here: its values and functions stay").how(FRONT).examples(". values.sh\n. /home/bin/tools.sh"),
     word("command", "command name [word ...] | -v name", "the command, not a function of that name").how(FRONT)
-        .options("-v  what a name is\n-V  the same in words")
+        .options("-v  what a name is\n-V  the same in words\n-p  taken")
         .examples("command ls\ncommand -v play || echo none"),
     word("type", "type name ...", "what a name is: a command, a function, a script").examples("type ls\ntype evening"),
     word("which", "which name ...", "where a name leads").examples("which evening\nwhich ls ringlet"),
-    word("alias", "alias ll='ls -l'", "a short name").examples("alias ll='ls -l'\nalias gal='run galaga'"),
+    word("alias", "alias ll='ls -l'", "a short name; alone it shows them all").options("-p  shows them").examples("alias ll='ls -l'\nalias gal='run galaga'"),
     word("unalias", "unalias name ...", "forgets a short name").options("-a  all of them").examples("unalias ll\nunalias -a"),
-    word("export", "export name[=value]", "a value that scripts get, too").options("-p  shows them").examples("export x=5\nexport PATH=$PATH:/usb/STICK/bin"),
+    word("export", "export name[=value]", "a value that scripts get, too").options("-p  shows them\n-n  scripts don't get it any more").examples("export x=5\nexport PATH=$PATH:/usb/STICK/bin"),
     word("readonly", "readonly name[=value]", "a value that stays as it is").options("-p  shows them").examples("readonly x=5\nreadonly -p"),
-    word("local", "local name[=value]", "a value only of this function").how(FRONT).examples("local n=1\nlocal a b"),
+    word("local", "local name[=value]", "a value only of this function").how(FRONT)
+        .options("-i  what it gets is calculated\n-r  stays as it is\n-x  scripts get it, too\n!-a !-A  no arrays")
+        .examples("local n=1\nlocal a b"),
+    word("declare", "declare [-i] [-r] [-x] name[=value]", "a value and what it is like; alone it shows them all").how(FRONT)
+        .options("-i  what it gets is calculated\n-r  stays as it is\n-x  scripts get it, too\n-g  not only of this function\n-p  shows them\n-f -F  names of functions\n!-a !-A  no arrays")
+        .examples("declare -i n=2*3\ndeclare -p PATH"),
+    word("let", "let text ...", "calculates; 0 is a no").how(RAW).examples("let n=n+1\nlet \"x = 2 * 3\" y=x+1"),
+    word("env", "env [-i] [-u name] [name=value ...] [command]", "values that scripts get, or a command with others").how(FRONT)
+        .options("-i  only those behind it\n-u name  without this one")
+        .examples("env | sort\nenv LEVEL=3 sh game.sh"),
+    word("printenv", "printenv [name ...]", "a value that scripts get").how(NO_FILES).examples("printenv\nprintenv HOME"),
+    word("hash", "hash name ...", "whether there is a command of this name").options("-r  taken").examples("hash awk\nhash play || echo none"),
     word("unset", "unset name ...", "forgets a value or a function").options("-v  only a value\n-f  only a function").examples("unset x\nunset -f hello"),
     word("shift", "shift [n]", "$2 becomes $1").how(NO_FILES).examples("shift\nshift 2"),
     word("getopts", "getopts letters name", "options of a script, one after the other").how(FRONT)
         .examples("while getopts ab:c x; do echo $x $OPTARG; done\ngetopts v x && loud=1")
         .more(&["$x is the letter, $OPTARG its value if there is a : behind it, $OPTIND the next word."]),
     word("eval", "eval text", "runs a text as a line").how(RAW).examples("eval \"$line\"\neval x_$n=5"),
-    word("exec", "exec name [word ...]", "the last command of a script").how(FRONT).examples("exec run galaga\nexec sh other.sh"),
-    word("trap", "trap 'commands' EXIT INT", "at the end of a script, or when it is stopped").how(FRONT).examples("trap 'rm -f $t' EXIT\ntrap 'echo stopped' INT"),
+    word("exec", "exec name [word ...] | > file", "the last command of a script; or where all words go from here on").how(FRONT).examples("exec run galaga\nexec > log.txt 2>&1"),
+    word("trap", "trap 'commands' EXIT INT ERR", "at the end of a script, when it is stopped, or when something fails").how(FRONT).options("-p  shows them").examples("trap 'rm -f $t' EXIT\ntrap 'echo stopped' INT"),
     word("return", "return [n]", "leaves a function").how(NO_FILES).examples("return\nreturn 1"),
     word("exit", "exit [n]", "leaves a script").how(NO_FILES).examples("exit\nexit 1"),
     word("break", "break [n]", "leaves a loop").how(NO_FILES).examples("break\nbreak 2"),
@@ -592,15 +611,15 @@ const SCRIPTS: &[Command] = &[
 
 /// What isn't a command: names, and what `help` says about them.
 pub const PAGES: &[(&str, &[&str])] = &[
-    ("script", &["A script is a text whose name ends in .sh, with commands as they are typed here.", "Its name starts it, here or from /programs. $1 $2 are the words behind it.", "help if, for, while, case, fn, values; also: test read sleep set local export"]),
-    ("apps", &["run song.xm: the music player, with all songs of the folder. XM, MOD and SID, best in /music", "run photo.jpg: the same with pictures, best in /pictures", "ls /apps: those that need no file, run starts them", "A file there, like ringlet.app, is a newer one: it counts instead of the one that is built in. rm takes it away again.", "Without typing: F2, Apps"]),
+    ("script", &["A script is a text whose name ends in .sh, with commands as they are typed here.", "Its name starts it: here, and from /home/bin or another folder in $PATH anywhere. $1 $2 are the words behind it.", "A text without that ending is one if it begins with #!/bin/sh. ./name means the one here.", "help if, for, while, case, fn, values; also: test read sleep set local export"]),
+    ("apps", &["run song.xm: the music player, with all songs of the folder. XM, MOD and SID, best in /music", "run photo.jpg: the same with pictures, best in /pictures", "ls /apps: those that need no file. Their names start them, as ringlet does", "A file there, like ringlet.app, is a newer one: it counts instead of the one that is built in. rm takes it away again.", "Without typing: F2, Apps"]),
     ("if then elif else fi", &["if [ -e notes.txt ]; then cat notes.txt; else echo none; fi", "a && b: b only if a went well; a || b: only if not"]),
     ("for do done in", &["for f in *.d64; do echo \"$f\"; done", "for n in $(seq 10); do echo $n; done"]),
     ("while until", &["while [ $n -lt 10 ]; do n=$((n + 1)); done", "ls | while read name; do echo \"$name\"; done"]),
     ("case esac", &["case $x in *.d64|*.crt) run \"$x\" ;; *) echo no ;; esac"]),
     ("fn", &["fn hello(name) { echo \"Hello $name\"; }", "hello you", "As in POSIX, too: hello() { echo \"Hello $1\"; }"]),
     ("<<", &["cat <<END > notes.txt: the lines that follow, up to END. $x counts in them, not with <<'END'."]),
-    ("values", &["x=5  $x  ${x:-3}  ${#x}  ${x%.d64}  ${x##*/}", "$((x * 2 + 1))  $(ls | wc -l)  $1 $# $@ $?", "\"$x\" stays one word"]),
+    ("values", &["x=5  $x  ${x:-3}  ${#x}  ${x%.d64}  ${x##*/}", "$((x * 2 + 1))  $(ls | wc -l)  $1 $# $@ $?", "$PATH: folders with scripts and apps, PATH=$PATH:/usb/STICK/bin adds one", "\"$x\" stays one word"]),
 ];
 
 #[cfg(test)]

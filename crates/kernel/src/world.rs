@@ -1012,7 +1012,7 @@ impl World for Turn<'_> {
         let names = self.names();
         let front = self.play.guest().is_some();
         let one = |(i, o): (usize, crate::play::Opened)| Open {
-            id: o.id, title: o.title.to_string(), what: o.system.about().title, folder: format!("/{OPEN}/{}", names.get(i).map_or("", |n| &n.1)), front: front && i == 0, whole: o.whole, picture: self.play.picture_of(o.id),
+            id: o.id, title: o.title.to_string(), what: o.system.about().title, folder: format!("/{OPEN}/{}", names.get(i).map_or("", |n| &n.1)), front: front && i == 0, whole: o.whole,
         };
         self.play.opened().enumerate().map(one).collect()
     }
@@ -1423,7 +1423,7 @@ impl Test {
                 Poll::Ready(Ok(format!("{:?}", w.play.calls.detour)))
             }
             "passes" => Poll::Ready(Ok({ let door = w.door(); format!("{:?} {:?}", door.passes, door.app_asks) })),
-            "opened" => Poll::Ready(Ok(w.opened().iter().map(|o| format!("{} {}{}{}{}", o.id, o.folder, if o.front { " front" } else { "" }, if o.whole { "" } else { " away" }, if o.picture.is_some() { " picture" } else { "" })).collect::<Vec<_>>().join(" | "))),
+            "opened" => Poll::Ready(Ok(w.opened().iter().map(|o| format!("{} {}{}{}", o.id, o.folder, if o.front { " front" } else { "" }, if o.whole { "" } else { " away" })).collect::<Vec<_>>().join(" | "))),
             "home" => Poll::Ready(Ok(format!("{:?}", World::home(w)))),
             "quiet" => if w.shelf.is_quiet() { Poll::Ready(Ok("yes".to_string())) } else { Poll::Pending },
             "bring" => w.bring(path.parse().unwrap_or(0)).map(small),

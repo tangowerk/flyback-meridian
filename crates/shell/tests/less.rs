@@ -210,6 +210,8 @@ fn watching() {
     d.shell.press_key(Key::Char('q'), false, false, false);
     d.settle();
     assert_eq!(seen(&d), "closed");
+    assert!(d.run("( exec > y; watch ls )").contains("only somebody in front of a screen"));
+    assert!(d.run("( exec > y; less x ); wc -l y").contains("500"));
     assert!(d.run("watch ls | cat").contains("only somebody in front of a screen"));
     assert!(d.run("watch -n x ls").contains("isn't a number of seconds"));
     assert!(d.run("watch").contains("watch: which command?"));
