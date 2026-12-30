@@ -25,6 +25,16 @@ pub const DOS: &[u8] = include_bytes!("../c64/dos.bin");
 /// Shows both joysticks at $0600 and $0601, the number of pictures at $0608, the keyboard from $0610.
 pub const PROBE: &[u8] = include_bytes!("../c64/probe.prg");
 const HEAVY: &[u8] = include_bytes!("../c64/heavy.prg");
+/// Another cartridge for the machine: what is never used is different.
+fn nes_of_its_own() -> Vec<u8> {
+    let mut file = NES_PROBE.to_vec();
+    file[16 + 0x3F00] ^= 1;
+    file
+}
+
+/// Shows both controllers, counts its starts and pictures in the memory with the battery.
+pub const NES_PROBE: &[u8] = include_bytes!("../nes/probe.nes");
+const NES_HEAVY: &[u8] = include_bytes!("../nes/heavy.nes");
 /// Where HEAVY begins.
 const HEAVY_START: u16 = 2061;
 
@@ -32,7 +42,7 @@ const JPEG: &[u8] = include_bytes!("../../pictures/tests/files/progressive.jpg")
 
 pub const EXPECTED: &str = include_str!("../expected.txt");
 type Scenario = (&'static str, fn() -> u64);
-pub const SCENARIOS: [Scenario; 7] = [
+pub const SCENARIOS: [Scenario; 8] = [
     ("heavy", heavy),
     ("ntsc", ntsc),
     ("sid-6581", || sid(SidModel::Mos6581)),
@@ -40,6 +50,7 @@ pub const SCENARIOS: [Scenario; 7] = [
     ("program", program),
     ("disk", disk),
     ("chacha", cipher::run),
+    ("nes", nes),
 ];
 
 /// The hash in expected.txt.
@@ -96,6 +107,7 @@ let mut all: Vec<_> = [("probe.adf", Plain), ("heavy.adf", Heavy), ("writes.adf"
             all.push(("flux.scp", amiga::scp(&amiga::disk(Plain))));
             all
         },
+        System::Nes => vec![("probe.nes", NES_PROBE.to_vec()), ("probe (Europe).nes", nes_of_its_own()), ("heavy.nes", NES_HEAVY.to_vec())],
         // Without a file.
         System::Ringlet | System::Weather => vec![("", Vec::new())],
         System::Radio => vec![("", Vec::new()), ("one.m3u", b"http://radio.example/one.mp3\n".to_vec()), ("two.pls", b"[playlist]\nFile1=http://radio.example/one\nTitle1=One\nFile2=http://radio.example/two\n".to_vec())],
@@ -195,8 +207,8 @@ fn sid(model: SidModel) -> u64 {
 }
 
 /// Pictures, sound, state and copy as the kernel gets them from crates/emu.
-fn emulator(name: &str, data: &[u8], frames: u32, write: bool) -> u64 {
-    let mut e = Emulator::load(System::C64, name, data, &roms(), 48_000, None).expect(name);
+fn emulator(system: System, name: &str, data: &[u8], frames: u32, write: bool) -> u64 {
+    let mut e = Emulator::load(system, name, data, &roms(), 48_000, None).expect(name);
     // Not the C64's, and the original has none.
     e.set_drive_sound(0);
     let mut hash = Hash::default();
@@ -244,10 +256,15 @@ fn held(i: u32) -> Input {
     input
 }
 
+/// Everything on, with interrupts by lines and samples, on one console; the controllers and the memory of the cartridge on the other.
+fn nes() -> u64 {
+    emulator(System::Nes, "heavy.nes", NES_HEAVY, 60, false) ^ emulator(System::Nes, "probe (Europe).nes", NES_PROBE, 60, false).rotate_left(1)
+}
+
 fn program() -> u64 {
-    emulator("PROBE.PRG", PROBE, 48, false)
+    emulator(System::C64, "PROBE.PRG", PROBE, 48, false)
 }
 
 fn disk() -> u64 {
-    emulator("probe.d64", &image(3000), 140, true)
+    emulator(System::C64, "probe.d64", &image(3000), 140, true)
 }

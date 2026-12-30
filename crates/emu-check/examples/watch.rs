@@ -25,6 +25,9 @@ fn hold(input: &mut Input, what: &str) {
         "down" => Pad::DOWN,
         "left" => Pad::LEFT,
         "right" => Pad::RIGHT,
+        "b" => Pad::EAST,
+        "start" => Pad::START,
+        "select" => Pad::SELECT,
         "click" => return input.mouse.left = true,
         "rclick" => return input.mouse.right = true,
         _ if what.starts_with("mouse/") => {
@@ -121,7 +124,7 @@ fn main() {
         options[i] = system.options()[i].values.iter().position(|v| *v == value).unwrap_or_else(|| panic!("{name} can't be {value}"));
     }
     let mut roms = Roms::default();
-    for rom in rom.split(',') {
+    for rom in rom.split(',').filter(|r| !r.is_empty()) {
         assert!(roms.add(Path::new(rom).file_name().unwrap().to_str().unwrap(), &fs::read(rom).unwrap()), "{rom} isn't known");
     }
     let whole = system.endings().iter().any(|e| e.whole && has_ending(names[0], e.name));

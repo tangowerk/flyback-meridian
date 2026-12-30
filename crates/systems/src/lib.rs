@@ -233,6 +233,33 @@ systems! {
         // All that a TV set shows, in high resolution; the lines of an interlaced picture come one half after the other.
         pictures: &[Picture { name: "AMIGA", width: 720, height: 285, clock: 3_546_895, ticks: 227 * 313 }],
     };
+    Nes: About {
+        name: "NES",
+        title: "Nintendo NES",
+        folder: "nes",
+        app: false,
+        alone: false,
+        home: "",
+        shared: &[],
+        options: &[
+            // By the file, or its name: "(Europe)".
+            Choice { name: "region", values: &["auto", "ntsc", "pal"], standard: 0 },
+            Choice { name: "palette", values: &["neutral", "warm"], standard: 0 },
+            // What a TV set of the time didn't show.
+            Choice { name: "overscan", values: &["show", "hide lines", "hide all"], standard: 0 },
+            // Eight sprites in a line, as it was. Without it they don't flicker.
+            Choice { name: "sprite-limit", values: &["on", "off"], standard: 0 },
+            Choice { name: "sound", values: &["nes", "famicom"], standard: 0 },
+        ],
+        endings: &[Ending { name: "NES", disk: false, whole: true }],
+        roms: &[],
+        // Without a cartridge's memory it is 12 KB.
+        state_kb: 48,
+        pictures: &[
+            Picture { name: "NES", width: 256, height: 240, clock: 10_738_636, ticks: 178_683 },
+            Picture { name: "NES-PAL", width: 256, height: 240, clock: 10_640_685, ticks: 212_784 },
+        ],
+    };
     // A game of our own, crates/ringlet.
     Ringlet: About {
         name: "Ringlet",

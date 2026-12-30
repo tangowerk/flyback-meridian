@@ -22,7 +22,7 @@ const QUICK: u32 = 60;
 
 type Result<T> = std::result::Result<T, String>;
 
-pub const INSTRUCTIONS: &str = "Controls luneo-beam, a Raspberry Pi 4 with its own system, Beam, on a TV set: a shell, files on its card, and emulators (C64, Amiga 500). \
+pub const INSTRUCTIONS: &str = "Controls luneo-beam, a Raspberry Pi 4 with its own system, Beam, on a TV set: a shell, files on its card, and emulators (C64, Amiga 500, NES). \
 You work on the one screen that people in the room see, too, and they see that you do. Begin with `status` and `screenshot`. For files, settings and starting games use `run` (the shell; `help all` lists its commands): \
 it is quicker and surer than keys. Use `press`, `type`, `mouse` and `pad` for what runs on the screen, and look again after each step (`look: true` does both). \
 If somebody at the TV set presses a key, everything you hold is let go and you have to wait for some seconds: that isn't an error to work around. Look at the screen before you go on.";
@@ -61,7 +61,7 @@ pub fn list() -> Value {
             }), &[]),
         tool("pad", "Joystick or game controller for the game in front. Not for the shell or the menu: use press there.",
             json!({
-                "buttons": { "type": "array", "items": { "type": "string", "enum": ["up", "down", "left", "right", "fire", "b", "x", "y", "l", "r", "start", "select"] }, "description": "Held together. fire is the only button of a C64's joystick. Empty: let go." },
+                "buttons": { "type": "array", "items": { "type": "string", "enum": ["up", "down", "left", "right", "fire", "b", "x", "y", "l", "r", "start", "select"] }, "description": "Held together. fire is the only button of a C64's joystick, on a NES fire is B and b is A. Empty: let go." },
                 "player": { "type": "integer", "minimum": 1, "maximum": 2, "description": "1 if left out." },
                 "ms": { "type": "integer", "minimum": 20, "maximum": 20000, "description": "How long; 200 if left out." },
                 "hold": { "type": "boolean", "description": "Keep them held after this call, until the next one for this player." },
@@ -78,7 +78,7 @@ pub fn list() -> Value {
         tool("open", "Brings a game or machine that is open to the front, where it goes on, or the shell (the game stands still meanwhile). To start another one: run with `run NAME`.",
             json!({ "name": { "type": "string", "description": "As in status, or its beginning; \"shell\" for the shell." }, "look": look }), &["name"]),
         tool("insert_disk", "Puts another disk of the game in front into a drive, as a person would do it.", json!({ "disk": { "type": "integer", "minimum": 0, "maximum": 254, "description": "From 1, see status; 0: none, only where there are several drives." }, "drive": { "type": "integer", "minimum": 1, "maximum": 4, "description": "1 if left out." }, "look": look }), &["disk"]),
-        tool("put_file", "Copies a file from this PC to the card. A file that is there already is replaced. Games belong into /games/c64 and /games/amiga, ROMs into /roms/c64 and /roms/amiga. What the device starts from can't be changed.",
+        tool("put_file", "Copies a file from this PC to the card. A file that is there already is replaced. Games belong into /games/c64, /games/amiga and /games/nes, ROMs into /roms/c64 and /roms/amiga. What the device starts from can't be changed.",
             json!({ "from": { "type": "string", "description": "Whole path on this PC." }, "to": { "type": "string", "description": "Whole path of the new file on the card, its name included." } }), &["from", "to"]),
         tool("get_file", "Copies a file from the card to this PC.",
             json!({ "from": { "type": "string", "description": "Whole path on the card." }, "to": { "type": "string", "description": "Whole path of the new file on this PC, its name included." }, "overwrite": { "type": "boolean", "description": "Replace a file of this PC." } }), &["from", "to"]),

@@ -174,14 +174,19 @@ impl Keep for Cart {
 
 impl Cart {
     pub fn new(file: &[u8]) -> Result<Cart, String> {
-        let header = Header::read(file)?;
+        let mut header = Header::read(file)?;
         if !crate::boards::is_known(header.mapper) {
             return Err(format!("a cartridge of a kind that isn't known here: mapper {}", header.mapper));
         }
-        let mut from = 16;
+        let mut from = 16usize;
         let trainer = header.trainer.then(|| file.get(16..16 + 512)).flatten();
         if header.trainer {
             from += 512;
+        }
+        // Some headers promise more patterns than there are: what is there counts, if it is as much as a chip can have.
+        let rest = file.len().saturating_sub(from.saturating_add(header.prg));
+        if rest < header.chr && rest >= 8 * K && rest.is_power_of_two() {
+            header.chr = rest;
         }
         let whole = header.prg.checked_add(header.chr).and_then(|n| n.checked_add(from)).filter(|n| *n <= file.len());
         let Some(whole) = whole else { return Err("the file is cut off".into()) };
