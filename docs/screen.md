@@ -1,0 +1,52 @@
+# Screen, menu and sound
+
+## The menu bar
+
+It is always there at the top of the shell, and over a game or the picture of a PC when somebody calls it: with the menu key (F12, in the shell also F1 and F2, Guide on a controller) or with a mouse
+that is pushed on at the upper edge. A game stands still as long.
+
+| Menu | |
+|---|---|
+| *Beam* | about, help, sound with test tones, USB disks, what the controllers send, diagnostics, a lag test, the system (mode at the start, output, processor, the kernel before), whether `autoexec.sh` runs, restart |
+| *File* | what can be done with the thing that has the focus, and with the folder |
+| *Edit* | the keys of the editor, or of the line |
+| *View* | 40 or 80 columns, pulling the picture down, mode, geometry, shape, effects, test images |
+| *Apps* | games, apps, a list of whom to call (`dial`), pictures from a PC, which apps may use the network, what else is open |
+| the program in front | go on, states, joystick port, reset, end, fast forward and back, disks, its settings, its controller |
+
+Left and right go through the menus, up and down through one of them, OK or Enter chooses, Back or Escape closes, a letter goes to the next entry that begins with it. With a mouse: click twice, or hold the button and let it go on what you want.
+Digits open pages at once: after the menu key 0 is *Games*, 1 *Mode*, 2 *Geometry*, 3 *Shape*, 4 *Test images*, 5 *Sound*, 6 *Lag test*, 7 *Diagnostics*, 8 *System*, 9 *Effects*, and in the menu of a game the entry with that number.
+
+What ends in dots opens a page over the picture; Back leads to the menu again. *Games* is a list: up and down, left and right or page up and down for a whole page, a letter on a keyboard
+jumps to it, 0 reads the card again. A mode is on trial for 15 seconds: without OK the old one comes back. *Geometry* moves and
+stretches the picture, with an image that shows how many percent the TV set hides; *Shape* straightens its sides. In lists the digits jump. Volume and mute work any time. Settings are kept on the card.
+
+## One output
+
+The picture goes to a CRT or to a display over HDMI, never to both, and that is decided at each start. Menus, commands and senders only have the modes and settings of that one: geometry and shape are for a CRT,
+effects and where the sound goes are for HDMI.
+
+- **By itself**: an adapter for a CRT is found by its resistors, which join the six pins of each colour. The Pi only looks, for a millisecond and before it makes any signal: no pin is driven. With an adapter
+  it is the CRT, else HDMI.
+- **Fixed**: *System*, *Output* in the menu, or a line in `config.txt`: `# output crt` or `# output hdmi`. It is for adapters that aren't found, and for a Pi that has an adapter and shall use HDMI. A device
+  whose picture is dark now gets it back with that line, written on a PC.
+- Another board that pulls all pins of the colours low looks just like an adapter with a TV set at it, so the Pi takes it for one. There, too, the line in `config.txt` settles it: with it the pins don't count.
+- A line `# start MODE` fixes the output as well, as on older cards: that of the mode. *Output* in the menu takes it out.
+- Not found are adapters with a video chip or buffers instead of resistors. RGB-Pi and others that have the colours on other pins (GPIO 20 to 25) show no right picture anyway.
+
+## Modes
+
+Over SCART there are 240p, 288p, 480i and 576i with 720 pixels a line, 240p and 288p with 256 and 320, and 240p with 384; and each imitated machine has [a signal of its own](games.md#the-picture). Over HDMI there are 480p60, 576p50, 720p50 and 720p60.
+*View*, *Mode* changes it; `# start 480i60` in `config.txt` or *System*, *Start* in the menu says with which one Beam begins.
+
+A signal that could harm a TV set is refused, and each one is measured before it gets to the pins.
+
+## Effects
+
+Over HDMI the Pi's graphics chip can make a game look as on a tube: *View*, *Effects* has tube, monitor, scanlines and soft, each with controls, and `set effect 0` is without any. A tube has all of that by itself, so there they are missing.
+
+## Sound
+
+The sound comes out of the Pi's jack. With a picture over HDMI the sound comes out of the display and of the jack at the same time. `set sound-out jack` or `hdmi` (or *Goes to* on the page *Sound*) leaves one of them, `both` is as usual. With
+`hdmi` the jack is only silent while the sound really goes there: with a display that takes none, it comes out of the jack as before. With a CRT it is always the jack, and there is no such setting. A display that says nothing about itself gets sound only
+with `hdmi`. [hdmi-sound.md](hdmi-sound.md) tells how to try it.

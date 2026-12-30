@@ -3,69 +3,45 @@
 **A high-performance, CRT-native, AI-enabled bare-metal OS with a progressive UX.**\
 One user, one app, every cycle.
 
-luneo-beam turns a Raspberry Pi 4 into a screen in the network for a CRT TV set: pictures arrive over gigabit ethernet and leave as
-15 kHz RGB over SCART, with exactly the pixels and the refresh rate of the machine they come from. It also drives HDMI displays.
+![The start screen: LUNEO BEAM over a blue moon, a grid that runs to the horizon and bars that move with the music](docs/pictures/start.png)
 
-What runs on it is **Beam**, an operating system of its own, written in Rust from the first instruction on: one kernel with its own drivers, network, files, shell
-and emulators, and nothing underneath. It plays the games of a C64, an Amiga 500, a NES, a Neo Geo and a DOS PC by itself, without a PC beside it. It is made for one person, one screen and one thing at a time: only what is in front runs.
+**Beam** is an operating system of its own for a Raspberry Pi 4 and a tube. There is no Linux beneath it: one kernel, written in Rust, has the drivers, the network, the files, the shell and the emulators.
+It plays the games of a C64, an Amiga 500, a NES, a Neo Geo and a DOS PC, has a shell with a menu bar, music, radio and pictures, and an AI on your PC can see and control it.
 
-- **The TV set is the clock.** The receiver reports every vertical sync and the sender draws on it: no tearing, no drift, no frames
-  dropped to make up for a rate that doesn't fit.
-- **Real modes**: 240p, 288p, 480i and 576i, with 256, 320, 384 or 720 pixels a line, and free timings for everything else (arcade boards). A signal that
-  could harm a TV set is refused, and each one is measured before it gets to the pins.
-- **Sound** from the Pi's jack, in the display's clock, and with a picture over HDMI from the display as well, if it says that it has speakers.
-- **A menu bar on the TV set**, for a mouse, a keyboard, a controller or a wireless remote in the Pi: modes on trial, position, size, shape of the picture, test images and tones.
-- **Effects** over HDMI, drawn by the Pi's graphics chip: tube, monitor, scanlines, soft, each with controls. The shaders are
-  compiled on a PC (`tools/shaders`), the chip needs no driver but ours.
-- **Games on the SD card** in a list on the TV set, disks of one game together. A C64 (the core of [badline](https://github.com/tangowerk/badline)), an Amiga 500, a NES, a Neo Geo and a PC
-  with a 486 play them on the Pi itself. On a CRT each has a signal of its own, with 50.12 Hz for the C64 and 49.92 Hz for the Amiga.
-- **USB sticks**, several at once: each volume is a folder in `/usb`, for the shell, the games, the apps and `sftp`.
-- **Storage in the network**: a share of a NAS, of Samba or of Windows is a folder in `/net`, for reading and writing.
-- **Apps of its own**: a music player (XM, MOD, SID), web radio, a picture viewer that chooses the mode of the TV set for each picture, clock and weather, and Ringlet, a game
-  made for the tube. Bare metal, too.
-- **A game that crashes takes only itself along.** Every game and app runs in a room of its own, guarded by the processor: it can't touch the system, a device or another game.
-  The shell says why it ended, and everything else goes on.
-- **Updates over the network**, signed. A new kernel starts on trial; if it doesn't work, the old one comes back.
+It is for people who still have a CRT TV set, or like a small computer that does one thing at a time: only what is in front runs, and it gets the whole machine. A display with HDMI works as well.
 
-**Status: early (0.1).** It runs daily with one Raspberry Pi 4, one Pi2SCART HAT and one TV set; two more Raspberry Pis are only for tests. The sender for pictures from a PC is
-[luneo](https://github.com/tangowerk/luneo), a desktop for Arch Linux, for which the TV set is one more monitor and a screen for
-retro games.
+![A ship with its legs out comes down over a field at the sea, in front of a low sun](docs/pictures/film.png)
+
+*Meridian comes home*, the film that comes with Beam. The graphics chip draws every picture of it while you see it.
+
+| The shell, with its menu bar | Ringlet, a game made for the tube |
+|---|---|
+| ![The shell: a folder with games, a pipe, a slider for the volume, and the menu Apps open above it](docs/pictures/shell.png) | ![Ringlet: a line of light closes a ring around glowing motes](docs/pictures/ringlet.png) |
+
+| The list of games, with made-up names | Clock and weather, with a made-up forecast |
+|---|---|
+| ![A list of ten games for C64, NES and Amiga](docs/pictures/games.png) | ![The time, the weather now, and the next hours](docs/pictures/weather.png) |
 
 ## What you need
 
-- A Raspberry Pi 4 Model B with 2 GB or more, and an SD card. Other models don't work. With 1 GB (never tried) there is no Neo Geo.
-- For the C64, the Amiga, the Neo Geo and the PC their system ROMs or a DOS, which are not included ([Games](#games)). A NES needs nothing.
-- For a CRT: a [Pi2SCART](https://arcadeforge.net) HAT and a TV set that takes RGB over SCART. Other HATs with the same wiring (vga666, RGB666 on GPIO 2-21)
-  are untested.
-- Gigabit ethernet with DHCP. There is no Wi-Fi. Games can also be put on the card in a PC, without any network.
-- A USB keyboard, at least to let a PC in and for DOS games. For all else a wireless remote with a USB receiver will do, too. One was tested (1915:1025). Game controllers by cable work the menu, too: Xbox, PlayStation 4 and 5,
-  Switch Pro, 8BitDo and those that follow the USB HID standard (two were tested, see [docs/controller.md](docs/controller.md), also for those without a cable). Guide, or Start
-  and Back together, is the menu key.
-- Two controllers are two players, whichever kinds they are.
+- A Raspberry Pi 4 Model B with 2 GB or more, and an SD card. Other models don't work.
+- For a CRT: a [Pi2SCART](https://arcadeforge.net) HAT and a TV set that takes RGB over SCART. Else a display with HDMI.
+- A USB keyboard, German or US. For games and menus a [controller](docs/controller.md) or a wireless remote will do.
+- Ethernet for all that has to do with the network. There is no Wi-Fi.
+- For the C64, the Amiga and the Neo Geo their system ROMs, for the PC a DOS. They are not included, and neither are games. A NES needs nothing.
 
 ## Install
 
-1. Get `luneo-beam.img.zip` from the [releases](https://github.com/tangowerk/luneo-beam/releases), unpack it and write `luneo-beam.img` to the SD card,
-   with the Raspberry Pi Imager ("Use custom") or `dd`. This deletes everything on the card.
-2. **CRT or HDMI:** with a SCART adapter on its pins the Pi begins with 576i50 for the TV set, without one with 480p60 on the HDMI port next to USB-C. For a TV set that
-   only takes 60 Hz open `config.txt` on the card and add the line `# start 480i60`: a comment for the Raspberry Pi and a setting for luneo-beam. More in [One output](#one-output).
-   Two of them in one network need different names: a line `# name beam-2` makes it one (else it is `luneo-beam`).
-   If it is to be nothing but a screen for a PC, add a line `# receive`: then pictures from the network are shown without anybody asking for them.
-   How fast the processor runs is in the menu under System, Processor: 1800 MHz are normal for a Pi 4 B from revision 1.4 on, and overclocked on older ones.
-   Beam writes that line itself and tries it for a minute first; whoever sets the clock or the voltage by hand is left alone.
-3. Put the card in, connect the network, switch on. The first start takes a little longer: the files get the whole card, a page tells how far that is, and the device restarts once by itself.
-   Then the start screen stays until a key is pressed; the device tells how it is: processor, graphics chip, memory, all storage (`boot` is what it was started from, `home` where games and what you save are), keyboards, mice and controllers,
-   and its address. And then there is a shell. With a keyboard plugged in it asks once which one that is, German or US;
-   `keyboard 1` and `keyboard 2` change it later. Whoever has only a remote or a controller, or comes over the network, isn't asked.
-4. Put a game on it, best after this first start: before it the card has room for 18 MB only. Either switch off and copy it to the card in a PC, or over the network, once the PC is let in ([From a PC](#from-a-pc)):
+1. Get `luneo-beam.img.zip` from the [releases](https://github.com/tangowerk/luneo-beam/releases), unpack it, and write `luneo-beam.img` to the SD card with the Raspberry Pi Imager ("Use custom") or `dd`.
+   This deletes everything on the card.
+2. Put the card in, connect the network, switch on. With a SCART adapter the picture is on the TV set, without one on the HDMI port next to USB-C. If it stays dark: [One output](docs/screen.md#one-output).
+3. The first start gives the files the whole card and restarts once by itself. Then the start screen stays until you press a key.
 
-   ```sh
-   scp game.nes ADDRESS:/games/nes/
-   ```
+[Install, in more words](docs/install.md) has the rest: a TV set that only takes 60 Hz, a name of its own, the processor's clock.
 
-   Then choose *Games* in the menu *Apps* (F2 opens the menu bar), or type `run game`. If something is missing, a ROM for example, it says which file has to be where.
-5. For pictures from a PC: in luneo, enter the device in `~/.config/luneo/luneo.toml`; it appears as a monitor. It needs a luneo newer than 0.9.0. On the device F10 switches receiving on.
+## The first ten minutes
 
+<<<<<<< HEAD
    ```toml
    [[beam]]
    name = "tv"
@@ -345,12 +321,20 @@ or picture takes the place of the one before, and begins at its beginning. The o
   arrows and OK will do. Much in one ring is worth far more than one by one.
 
 ### Updates
+=======
+After the start screen Beam tells what it found in the device, and then there is a line to type into. F2 opens the menu bar, and nobody has to type: arrows and OK get everywhere.
+>>>>>>> w9
 
 ```sh
-beam-update send luneo-beam.update *.app.update ADDRESS   # from the release
-beam-update log ADDRESS                                   # what the receiver has to say, also after a crash
+help                # all commands on one page; help cp tells how one is used
+run ringlet         # a game. F11 goes to the shell and back, F12 opens its menu
+volume              # a slider: left and right move it, Enter goes back to the line
+zone cet            # the clock, with summer time; zone uk, or zone +5:30 for any other zone
+ls /games           # a folder for each machine; go up with Tab, and Enter opens one
+ssh pair            # lets your PC in: it says what to type there, then choose Let in here
 ```
 
+<<<<<<< HEAD
 The apps that aren't in the kernel have files of their own, and belong to it: one that was made for another version of Beam doesn't run. They are written beside the old ones, which make way when
 the new kernel has proved itself; if that goes back, so do they. If the card has no room for one that it doesn't have yet, or the file isn't there to be sent,
 the kernel isn't sent either, so nothing is lost; with `--no-apps` it goes alone. `ls /apps` says whatever is missing or doesn't fit. A receiver from before this gets them after the kernel; by hand, `scp pc.app ADDRESS:/apps/` does the same.
@@ -359,76 +343,55 @@ An app may have much data in its file, more than fits onto the card's partition 
 disk over; it is still one file, and only its program is loaded at the start.
 
 `beam-update` runs on a PC with Linux. Each release has it in `beam-tools-x86_64-linux.tar.gz` (`aarch64` for ARM), together with `beam-app`, `beam-mcp` and `beam-record`. They need nothing installed to start:
+=======
+From then on the PC brings games:
+>>>>>>> w9
 
 ```sh
-tar xzf beam-tools-x86_64-linux.tar.gz
-beam-tools-x86_64-linux/beam-update status ADDRESS      # or copy them to a folder of your PATH, ~/.local/bin for example
+scp game.nes ADDRESS:/games/nes/
 ```
 
-Whoever has [Rust](https://rustup.rs) builds them from this repository: `cargo build --release -p luneo-beam-tool -p luneo-beam-mcp -p luneo-beam-video`, then they are in `target/release`. For Windows and
-macOS there are none yet. There `scp` still brings games and apps; a new version of Beam goes onto the card as `kernel8.img` in a PC, and the release has that file, too. PC and device
-have to be in the same network, and nothing has to be paired. The new version starts on trial: once it has an address from the network it stays, else the old one is back after about a minute.
-`beam-update status ADDRESS` says `card` or `confirmed` when all is well, and `trial` meanwhile. Games, states and settings stay as they are.
+`run game` starts it, and so does *Games* in the menu *Apps*. If something is missing, a ROM for example, Beam says which file has to be where.
+[The shell](docs/shell.md) is a page for the first evening, with scripts to copy.
 
-**Back to an older kernel.** Kernels from before 2026-12-31 keep the settings in the root of the card and the keys in `/ssh`; newer ones have both in `/system`. The first start of a newer one that stays copies them there,
-and until version 0.2.0 it keeps the old places up to date, too. So an older one, started on trial or put back by hand, still knows its settings, who may come in and what is paired, and whoever was thrown out stays out.
-The other way round only the settings come along: keys, pairings and permissions that the older kernel was given are gone when the newer one is back. Scripts have moved from `/programs` to `/home/bin`, where an older one
-doesn't look by itself: there they start with their path.
+## What it can do
 
-The receiver only takes updates signed with the key in `update.pub` on its card. In the image that is the project's; an empty file refuses all updates. For kernels of your own:
-
-1. `beam-update keygen ~/my.key update.pub` makes a key. Keep `~/my.key` to yourself, outside of the repository.
-2. Switch off, copy `update.pub` to the card in a PC, over the one that is there. Over the network that isn't possible: whoever is let in shall not be able to change it. From now on the
-   project's updates are refused (`wrong signature`), until its [update.pub](boot/update.pub) is back.
-3. `LUNEO_BEAM_UPDATE_KEY=~/my.key scripts/ota.sh run ADDRESS` builds a kernel and starts it until the next restart, `install` instead of `run` for good.
-
-### Safety
-
-Sending pictures needs no pairing and has no encryption: anybody in the network can send a picture while nobody else does, and read the log. Use it at home, not in
-a network with strangers.
-
-## The menu bar
-
-It is always there at the top of the shell, and over a game or the picture of a PC when somebody calls it: with the menu key (F12, in the shell also F1 and F2, Guide on a controller) or with a mouse
-that is pushed on at the upper edge. A game stands still as long.
-
-| Menu | |
+| More about | In short |
 |---|---|
-| *Beam* | help, sound with test tones, USB disks, what the controllers send, diagnostics, a lag test, the start mode, the output, restart |
-| *File* | what can be done with the thing that has the focus, and with the folder |
-| *Edit* | the keys of the editor, or of the line |
-| *View* | 40 or 80 columns, mode, geometry, shape, effects, test images |
-| *Apps* | games, apps, a list of whom to call (`dial`), what else is open |
-| the program in front | go on, states, joystick port, reset, end, disks, its settings |
+| [Games](docs/games.md) | C64, Amiga 500, NES, Neo Geo and a PC with a 486, from files or out of a .zip. On a CRT each has the signal of its machine, 50.12 Hz for the C64. States, going back, and pictures ahead for a quicker answer |
+| [Shell](docs/shell.md) | commands, pipes and scripts as [POSIX](docs/posix.md) has them, an editor and `vi`. What it answers stays alive: open a folder, start a game, move a slider |
+| [Menu bar and screen](docs/screen.md) | for a mouse, a keyboard, a controller or a remote. Place and shape of the picture, test images, effects over HDMI |
+| [Apps](docs/programs.md) | music (XM, MOD, SID), web radio, pictures, clock and weather, Ringlet, and the film from above |
+| [Storage](docs/storage.md) | USB disks and sticks with FAT and exFAT, shares of a NAS or PC as folders, a start without an SD card |
+| [Network](docs/network.md) | SSH and SFTP from a PC and to others, BBS systems with the letters of a C64, an Amiga or a PC |
+| [Controllers](docs/controller.md) | two players, each button as you like it, autofire; some without a cable |
+| [An AI at the keys](docs/mcp.md) | `beam-mcp`, an MCP server for your PC: Claude Code or another client sees the picture, presses keys and uses the shell. Any key at the TV set goes first |
+| [Videos](docs/record.md) | `beam-record` records on a PC what is on the screen, pixel by pixel and without a camera |
+| [Pictures from a PC](docs/from-a-pc.md) | the TV set as one more monitor of [luneo](https://github.com/tangowerk/luneo), a desktop for Arch Linux. Off until F10 |
+| [Updates](docs/updates.md) | over the network, signed. A new kernel starts on trial; if it doesn't work, the old one comes back |
 
-Left and right go through the menus, up and down through one of them, OK or Enter chooses, Back or Escape closes, a letter goes to the next entry that begins with it. With a mouse: click twice, or hold the button and let it go on what you want.
-Digits open pages at once: after the menu key 0 is *Games*, 1 *Mode*, 2 *Geometry*, 3 *Shape*, 4 *Test images*, 5 *Sound*, 6 *Lag test*, 7 *Diagnostics*, 8 *System*, 9 *Effects*, and in the menu of a game the entry with that number.
+Every game and app runs in a room of its own, guarded by the processor. One that crashes takes only itself along: the shell says why, and everything else goes on.
 
-What ends in dots opens a page over the picture; Back leads to the menu again. *Games* is a list: up and down, left and right or page up and down for a whole page, a letter on a keyboard
-jumps to it, 0 reads the card again. A mode is on trial for 15 seconds: without OK the old one comes back. *Geometry* moves and
-stretches the picture, with an image that shows how many percent the TV set hides; *Shape* straightens its sides. In lists the digits jump. Volume and mute work any time. Over the picture of a PC, with nothing open, the digits 1 to 9 call scenes:
-what they do is up to the sender. Settings are kept on the card.
+## How far it is
 
-## One output
+**Early: version 0.1.** It runs daily with one Raspberry Pi 4, one Pi2SCART HAT and one TV set; two more Raspberry Pis are only for tests. What to know before you begin:
 
-The picture goes to a CRT or to a display over HDMI, never to both, and that is decided at each start. Menus, commands and senders only have the modes and settings of that one: geometry and shape are for a CRT,
-effects and where the sound goes are for HDMI.
-
-- **By itself**: an adapter for a CRT is found by its resistors, which join the six pins of each colour. The Pi only looks, for a millisecond and before it makes any signal: no pin is driven. With an adapter
-  it is the CRT, else HDMI.
-- **Fixed**: *System*, *Output* in the menu, or a line in `config.txt`: `# output crt` or `# output hdmi`. It is for adapters that aren't found, and for a Pi that has an adapter and shall use HDMI. A device
-  whose picture is dark now gets it back with that line, written on a PC.
-- Another board that pulls all pins of the colours low looks just like an adapter with a TV set at it, so the Pi takes it for one. There, too, the line in `config.txt` settles it: with it the pins don't count.
-- A line `# start MODE` fixes the output as well, as on older cards: that of the mode. *Output* in the menu takes it out.
-- Not found are adapters with a video chip or buffers instead of resistors. RGB-Pi and others that have the colours on other pins (GPIO 20 to 25) show no right picture anyway.
+- No Wi-Fi.
+- https works, for `curl`, `wget`, the weather, the radio and other apps. But its cryptography is a pre-release that nobody has audited: don't put passwords through it that matter. [More about it](docs/https.md#what-it-doesnt-promise).
+- HDMI had far less testing than SCART. Its effects and its sound were measured, but hardly seen and heard on a real display.
+- Shares were only tried with Samba, not yet with a NAS or with Windows.
+- By Bluetooth an Xbox controller and Apple's keyboard, which is paired with a code, were tried. Others should work, too, also those with Low Energy, and mice; no real one was tried yet.
+- Of the controllers by cable or with a receiver few were tried with a real one: [the list](docs/controller.md#which-ones-work).
+- Neo Geo cartridges with encrypted chips don't run. The PC has no joystick: a controller presses keys there.
+- The programs for the PC (`beam-update`, `beam-mcp`, `beam-record`) are for Linux only.
+- Anybody in your network can read the device's log, and send a picture while it receives. [Use it at home](docs/network.md#safety).
 
 ## Build
 
-Needs Rust with the target `aarch64-unknown-none` and the component `llvm-tools`; for the card image curl, mtools, dosfstools and sfdisk; for the tests QEMU 9
-or later and dtc. `scripts/build.sh` works with a profile of how the emulators run ([crates/kernel/profile](crates/kernel/profile/README.md)): it says how much of
-it fits, and a kernel without it is only slower.
+It needs Rust with the target `aarch64-unknown-none` and the component `llvm-tools`, and QEMU 9 or later for the tests.
 
 ```sh
+<<<<<<< HEAD
 cargo test                  # on the host
 scripts/build.sh            # target/kernel8.img
 scripts/apps.sh             # target/apps: apps that are files of their own; "shipped": only those that aren't in the kernel
@@ -483,7 +446,18 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/record`, `crates/video` | recordings: the stream with pictures and sound, and `beam-record` for the PC |
 | `crates/badline-core` | the C64 of [badline](https://github.com/tangowerk/badline) without the standard library, made by `scripts/sync-badline.sh` |
 | `crates/emu-check` | what every system has to do, and scenarios that must give the same as with the original badline (`scripts/badline-hashes.sh`) |
+=======
+cargo test              # on the host
+scripts/build.sh        # target/kernel8.img
+scripts/qemu-test.py    # boots it in QEMU
+scripts/sdcard.sh       # target/luneo-beam.img, for an SD card
+```
+
+[docs/build.md](docs/build.md) has all scripts, and what is in which crate.
+>>>>>>> w9
 
 ## License
 
-GPL-3.0-only. What is from others, and under which license, is in [docs/third-party.md](docs/third-party.md); all texts are in `/system/licenses` on the card and beside every release, and `about` in the shell says where. Two things on the card aren't free software and have licenses of their own: the Raspberry Pi's boot firmware (`LICENCE.broadcom`), only for use with a Raspberry Pi, and the program of its Bluetooth chip (`/system/firmware/LICENSE.cypress`), only for use with chips of that maker.
+GPL-3.0-only. What is from others, and under which license, is in [docs/third-party.md](docs/third-party.md); all texts are in `/system/licenses` on the card and beside every release, and `about` in the shell says where.
+Two things on the card aren't free software and have licenses of their own: the Raspberry Pi's boot firmware (`LICENCE.broadcom`), only for use with a Raspberry Pi, and the program of its Bluetooth chip
+(`/system/firmware/LICENSE.cypress`), only for use with chips of that maker.

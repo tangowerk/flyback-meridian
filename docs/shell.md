@@ -21,7 +21,7 @@ run gal             # start the only game whose name begins like that
 - `columns 40` makes the letters large enough for the sofa, `columns 80` small again, `columns` says how many there are (the same as the setting `letters`, 2 and 1). Pictures that are only 256 or 320 wide always have 40.
 - `keyboard 2` is for a US keyboard, `keyboard 1` for a German one; `keyboard ask` asks as it did at the first start. `volume` alone shows a slider. `set` lists all settings. `set drive-sound off`, `soft`, `normal` or `loud`: how loud disk drives are in all games. `set sound-out both`, `jack` or `hdmi`: where the sound goes, and `set effect 1`: how games look, 0 is without any effect; both only on a device whose picture goes over HDMI.
 - `bluetooth pair` pairs a controller, a keyboard or a mouse without a cable, see [controller.md](controller.md#without-a-cable). `pads` shows live what the controllers send.
-- `zone cet` or `zone uk` sets the clock to where you live, summer time included.
+- `zone cet` or `zone uk` sets the clock to where you live, summer time included, `zone +5:30` to any other zone. Until then all times are UTC. The files on the card get this local time, too, as PCs expect it.
 
 ## With a mouse, or without
 
@@ -58,9 +58,10 @@ row, the wheel or a click on `<` and `>` changes its value, and the right button
 | `ls -l` | with size, date and time, saved states of games, too (`ls -l /c64/states`) |
 | `cat notes.txt` | shows a text |
 | `less notes.txt`, `ls -l \| less` | page by page, on the whole screen: Space goes on, `b` back, `/word` finds, `n` the next one, `q` ends it. The wheel works, too. `man cp` shows the help of a command like that |
-| `edit notes.txt` | writes one. Ctrl+S saves, Escape leaves. `vi` is there, too, on the whole screen; `:q` gives it back |
+| `edit notes.txt` | writes one (UTF-8, up to 256 KB) in a frame below the line. Ctrl+S saves, and nothing else does; Ctrl+F finds, Ctrl+Z and Ctrl+Y go back and again, Ctrl+C, X and V copy, cut and paste what Shift marks, Escape leaves. While it saves, the new text is beside the old one until all of it is on the card. `vi` is there, too, on the whole screen; `:q` gives it back |
 | `cp a.txt b.txt`, `mv a.txt texts` | copy, move or rename. Folders go along as a whole |
 | `mkdir texts`, `rm b.txt` | a new folder, and away with a file. `rm -r` for folders. It asks before, and nothing comes back |
+| `mkdisk save.adf Games`, `mkdisk work.hdf 20M` | an empty disk with that name, for the C64 (`.d64`) or the Amiga (`.adf`); without a name it isn't formatted yet. Or [a hard disk for the Amiga](games.md#the-amiga) |
 | `hdimage cave.zip`, `hdimage -r play -s 100M folder my.img` | makes a hard disk for the PC from a DOS game in a folder or .zip: with DOS from the image in `/roms/pc` (or `-d dos.img`, FAT16), and it starts the game by itself; if several programs could, it asks. `-r` names the program for that, `-s` the size. Without a name it is `/games/pc/cave.img`. Long names are shortened as DOS wants them, and it tells which |
 | `unzip a.zip`, `unzip -l a.zip` | takes all files out of a .zip, or lists them; `unzip a.zip disk.img -d games/pc` only this one, and to there. It asks before it replaces something |
 | `zip saves.zip /saves` | packs files and folders into a new .zip |
@@ -92,9 +93,11 @@ diff old.txt new.txt                                     # what has changed
 And some that others have, too: `watch ls /usb` shows again and again what a command says, `free` the memory, `uptime` since when it is on, `cal` a calendar,
 `echo '2^100' | bc` calculates with numbers of any length (`bc` alone does it line by line), `xxd` and `od` show bytes, `base64` makes letters of them.
 
-What the device starts from can't be changed or removed here.
+What the device starts from can't be changed or removed here. More about cards, USB disks and shares: [storage.md](storage.md).
 
 ## Games and apps
+
+What each machine takes and can do is in [games.md](games.md), the apps are in [programs.md](programs.md).
 
 | | |
 |---|---|
@@ -119,6 +122,8 @@ states are in `/c64/states`, and `run` starts one from there.
 
 ## Network
 
+More about pairing, BBS systems and safety: [network.md](network.md).
+
 - **From a PC to here**: type `ssh pair`, then `ssh ADDRESS` on the PC, and say yes on the device. After that the same shell is on the PC, and `scp` and `sftp` bring files. A device without a screen: put the public key of the PC into the file `system/ssh/authorized_keys` on the card.
 - **From here to a computer**: `ssh user@name`. `ssh key` shows the key that has to be let in there.
 - **BBS systems**: `telnet name port`, with `-t petscii` as a C64 and `-t amiga` as an Amiga. F9 sends and gets files. `dial add` keeps an address, `dial` shows the list,
@@ -129,7 +134,7 @@ states are in `/c64/states`, and `run` starts one from there.
 - **Is it there?** `ping name`, `nslookup name`, `traceroute name`.
 - **Apps in the internet, and your files**: an app that wants to go there, or one by others that wants more of your files than its own and the one you gave it, asks once, at the TV set, and Beam keeps the answer. `allow` shows what each may, `allow weather yes`, `no` or `ask`
   changes it. Apps never reach the devices at home, only the world outside. An app by others asks again when there is a new version of it.
-- `receive` shows the picture of a PC that sends one.
+- `receive` shows the [picture of a PC](from-a-pc.md) that sends one.
 
 ## Scripts
 

@@ -1,0 +1,67 @@
+# Build
+
+Needs Rust with the target `aarch64-unknown-none` and the component `llvm-tools`; for the card image curl, mtools, dosfstools and sfdisk; for the tests QEMU 9
+or later and dtc. `scripts/build.sh` works with a profile of how the emulators run ([crates/kernel/profile](../crates/kernel/profile/README.md)): it says how much of
+it fits, and a kernel without it is only slower.
+
+```sh
+cargo test                  # on the host
+scripts/build.sh            # target/kernel8.img
+scripts/apps.sh             # target/apps: apps that are files of their own; "shipped": only those that aren't in the kernel
+scripts/qemu-test.py        # boots it in QEMU: network, pictures, modes, menu, updates (no video signal there)
+scripts/smb_test.py         # storage in the network, with a Samba of its own that only this computer can reach
+scripts/usb-qemu-test.py    # the USB driver with sticks, disks, controllers and keyboards that QEMU makes up
+scripts/ssh_test.py         # the shell over SSH with the real ssh, scp and sftp, without a Pi
+scripts/emu-qemu-test.py    # the emulators on the Pi's processor in QEMU: the same picture, sound and memory as the originals
+scripts/film-data.sh        # fetches the data of the film (37 MB); without it the image has no film
+scripts/sdcard.sh           # target/luneo-beam.img; START=480i60 fixes mode and output
+scripts/pc-tools.sh DIR     # beam-update, beam-mcp and beam-record as static programs for any Linux
+scripts/ota.sh run ADDRESS  # starts a new kernel on a running receiver until the next restart; install: for good, with the apps
+cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-256   # a moving test picture
+```
+
+QEMU has no video signal, no graphics chip, and not the way to the Pi's USB sockets: `scripts/usb-qemu-test.py` tries the USB driver by itself, and all else of these needs a real Pi. A new kernel starts there with `scripts/ota.sh run ADDRESS`, signed with [a key of yours](updates.md#your-own-kernels).
+
+## What is where
+
+| | |
+|---|---|
+| `crates/kernel` | the receiver: ethernet, video, sound, USB, SD card; a workspace of its own |
+| `crates/proto` | the [protocol](protocol.md), for the receiver and for senders |
+| `crates/menu`, `crates/intro` | menu, test images and start screen, plain computation |
+| `crates/beam`, `crates/term` | the own system: what its parts know of each other, and its screen, plain computation |
+| `crates/post` | the words and columns of what the device tells about itself after the start |
+| `crates/systems` | the one list of systems: names, folders, files, ROMs |
+| `crates/games` | the list of games, folders and files on the SD card |
+| `crates/files` | all files and folders on the card with long names, for reading and changing |
+| `crates/storage` | USB sticks: SCSI, partitions, what is still to be written, and a made-up device to test all of it |
+| `crates/grow` | gives the files the whole card, with the first start or when somebody wants it |
+| `crates/heap` | the kernel's memory: small blocks are found at once, however many there are |
+| `crates/shell`, `crates/remote` | the shell, and the same one over SSH with `sftp` |
+| `crates/sftp` | the asking side of it, for `scp` in the shell |
+| `crates/net` | connections of the shell to others: TCP, UDP, echoes, SSH |
+| `crates/smb` | storage in the network: a client for SMB, and a made-up server that does everything wrong |
+| `crates/usb`, `crates/usb-check` | devices and their reports; the USB driver against the devices that QEMU has, without the rest of the kernel |
+| `crates/update` | signed updates |
+| `crates/bluetooth` | controllers, keyboards and mice without a cable |
+| `crates/tty`, `crates/web` | a terminal for SSH, Telnet and BBS systems; what the apps need to understand of the web |
+| `crates/signal`, `crates/gpu` | a change of the video mode in short steps; the effects over HDMI (`tools/shaders` compiles their programs on a PC, the chip needs no driver but ours) |
+| `crates/saves` | states of games: what is in such a file, and where on the card it lies |
+| `crates/memory` | copying and comparing memory, fast on the Pi's processor |
+| `crates/tool` | `beam-update` |
+| `crates/emu` | the emulators behind one interface; how to add one is in its `lib.rs` |
+| `crates/app`, `crates/apps` | an app as one file: what is in it and whether it can be loaded, and the programs themselves (`scripts/apps.sh`); a workspace of its own |
+| `crates/tls`, `crates/https`, `crates/secure` | https: TLS as a machine for bytes, the helper that it runs in, and what the kernel and that one say to each other; [https.md](https.md) |
+| `crates/a500` | the Amiga 500: 68000, chips and drives on one bus, clock by clock |
+| `crates/zip` | .zip, .gz and .tar, read and written in small steps, and the deflate of PNG |
+| `crates/nes` | the NES: processor, picture, sound and cartridges, cycle by cycle; `scripts/fetch-nes-tests.sh` gets the public test programs |
+| `crates/pc`, `crates/pc486`, `crates/opl3` | the PC: its board, its processor, and the FM sound of its sound card |
+| `crates/jit`, `crates/crew` | what translators of processors have in common, and how several of the Pi's processors share the work of one machine |
+| `crates/neogeo` | the board of the Neo Geo: which chip of a cartridge is what, picture, clock, memory card |
+| `crates/z80`, `crates/ym2610` | its sound: a Z80 that passes the public test vectors (`scripts/fetch-z80-tests.sh`), and the YM2610 with FM, squares, noise and samples |
+| `crates/scene` | the film's scenes: what the graphics chip needs to draw them; `tools/scene` makes its data, `scripts/showcase.sh` the package |
+| `crates/tune`, `crates/pictures`, `crates/ringlet` | songs and pictures for the apps, and the game; the apps themselves are in `crates/emu` beside the emulators |
+| `crates/control`, `crates/mcp` | control from afar: the protocol, and `beam-mcp` for the PC |
+| `crates/record`, `crates/video` | recordings: the stream with pictures and sound, and `beam-record` for the PC |
+| `crates/badline-core` | the C64 of [badline](https://github.com/tangowerk/badline) without the standard library, made by `scripts/sync-badline.sh` |
+| `crates/emu-check` | what every system has to do, and scenarios that must give the same as with the original badline (`scripts/badline-hashes.sh`) |
