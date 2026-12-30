@@ -121,6 +121,12 @@ pub fn find(start: &Start) {
         return;
     }
     USB.store(true, Relaxed);
+    usb::want_disk(true);
+    search(start);
+    usb::want_disk(false);
+}
+
+fn search(start: &Start) {
     let (_, sticks) = usb::host();
     let (begun, mut seen, mut second) = (time::micros(), Vec::new(), None);
     loop {

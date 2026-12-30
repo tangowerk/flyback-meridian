@@ -155,6 +155,10 @@ impl Task {
                 let infos: Vec<_> = sticks.infos().iter().map(|i| format!("{}|{}|{}|{}|{}", i.name, i.device, i.kind, i.bytes, i.why)).collect();
                 return Poll::Ready(Ok(infos.join(";")));
             }
+            ["want disk"] => {
+                usb::want_disk(true);
+                return Poll::Ready(Ok("yes".into()));
+            }
             ["plugged"] => return Poll::Ready(Ok(format!("{:?}", sticks.plugged()))),
             ["eject", name] => return sticks.eject(name, time::micros()).map_ok(|names| names.join(",")),
             ["media"] => {
