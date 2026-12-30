@@ -96,7 +96,7 @@ fn pairs_types_and_comes_back() {
 
     h.desk.borrow_mut().wish = Some(Wish::Forget(0));
     assert!(matches!((h.next(), h.next()), (News::Bonds, News::Closed { .. })));
-    (0..100).for_each(|_| h.turn());
+    (0..1000).for_each(|_| h.turn());
     assert!(!h.line.0.borrow().hears && !h.line.0.borrow().typists[0].connected);
 }
 
@@ -356,9 +356,11 @@ fn keys_from_before_the_digits_are_no_try() {
     h.desk.borrow_mut().wish = Some(Wish::Look(1));
     while !matches!(h.next(), News::Found) {}
     h.desk.borrow_mut().wish = Some(Wish::Pair(0));
-    while h.line.0.borrow().typists[0].channels[2].0 == 0 {
+    let is_open = (0..200_000).any(|_| {
         h.turn();
-    }
+        h.line.0.borrow().typists[0].channels[2].0 != 0
+    });
+    assert!(is_open);
     h.line.0.borrow_mut().press_keys(0, &[0x1E, 0x28]);
     let shown = loop {
         match h.next() {

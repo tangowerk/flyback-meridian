@@ -44,6 +44,8 @@ pub struct Chip {
     looks: Option<u64>,
     /// Until then a page may be answered.
     pages: Option<(u64, [u8; 6])>,
+    /// We have hung up on this classic one: the real chip needs so long until the link is gone.
+    leaves: Option<(u64, usize)>,
     listens: bool,
     bytes: Vec<u8>,
     out: VecDeque<u8>,
@@ -222,6 +224,7 @@ impl Chip {
                 self.say(&taken);
                 match i.filter(|i| self.typists[*i].visible) {
                     Some(i) => {
+                        assert!(!self.typists[i].connected);
                         assert_eq!(with[8..12], [1, 0, 0x34, 0x92]);
                         self.typists[i].connected = true;
                         self.say(&connected(i, &self.typists[i]));
@@ -310,7 +313,7 @@ impl Chip {
             }
             (0x0406, _, Some(i)) => {
                 self.say(&taken);
-                self.lose_classic(i);
+                self.leaves = Some((self.now + 77_000, i));
                 return true;
             }
             _ => return false,
@@ -416,6 +419,11 @@ impl Chip {
         }
         if let Some((_, address)) = self.pages.take_if(|p| self.now >= p.0) {
             self.say(&[&[4, 3, 11, 4, 0, 0][..], &address, &[1, 0]].concat());
+        }
+        if let Some((_, i)) = self.leaves.take_if(|l| self.now >= l.0)
+            && self.typists[i].connected
+        {
+            self.lose_classic(i);
         }
         if self.listens && self.now.is_multiple_of(20_000) {
             let calls: Vec<_> = self.pads.iter().filter(|p| p.calls && !p.connected).map(Pad::call).collect();
