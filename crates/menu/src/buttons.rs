@@ -99,8 +99,8 @@ fn label(button: usize) -> &'static str {
 
 pub(crate) fn view(v: &mut View, system: System, layout: &Layout, all: bool, row: usize) {
     // Two letters more for the rate, where there is room.
-    let is_wide = v.size().0 >= 300;
-    let mut p = Panel::wide(v, "CONTROLLER", LINES + 2, "Press a button  Back", if is_wide { 32 } else { 27 });
+    let is_wide = v.size().0 >= 312;
+    let mut p = Panel::wide(v, "CONTROLLER", LINES + 2, "Press a button  Back", if is_wide { 34 } else { 27 });
     for button in 0..BUTTONS.len() {
         let Bind { does, auto } = layout.get(system, all, button);
         let is_marked = row == button;
@@ -112,6 +112,13 @@ pub(crate) fn view(v: &mut View, system: System, layout: &Layout, all: bool, row
             0 => {}
             _ if is_wide => _ = p.v.text_right(x + width, y, ACCENT, format_args!("{auto}")),
             _ => p.v.fill(what, y + 9, end - what, 1, ACCENT),
+        }
+    }
+    // What the numbers and lines are.
+    if let Some(auto) = (0..BUTTONS.len()).map(|b| layout.get(system, all, b).auto).find(|a| *a > 0) {
+        match is_wide {
+            true => p.note(ACCENT, format_args!("{auto} = autofire")),
+            false => p.note(ACCENT, format_args!("_ = autofire")),
         }
     }
     // Rows behind them, although only half as many lines are above.

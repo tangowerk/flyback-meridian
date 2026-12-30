@@ -18,6 +18,28 @@ impl Pace {
     }
 }
 
+/// The pointer stays in the same place of the picture when that gets another size: on a bar that is pulled down or below that, never above. After
+/// any number of changes it is where it was if the size is.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Along {
+    /// Where somebody has put it, and how large the picture was then.
+    from: ((i32, i32), (i32, i32)),
+    /// What became of that.
+    now: (i32, i32),
+}
+
+impl Along {
+    pub fn go(&mut self, tip: (i32, i32), before: (i32, i32), size: (i32, i32)) -> (i32, i32) {
+        if tip != self.now || self.from.1 == (0, 0) {
+            self.from = (tip, before);
+        }
+        let (at, of) = self.from;
+        let along = |at: i32, of: i32, to: i32| ((2 * at + 1) * to / (2 * of.max(1))).clamp(0, (to - 1).max(0));
+        self.now = (along(at.0, of.0, size.0), along(at.1, of.1, size.1));
+        self.now
+    }
+}
+
 /// Whether somebody pushes the pointer on although it is at the edge already.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Push {
@@ -47,6 +69,28 @@ impl Push {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pointer_goes_along_with_the_mode() {
+        let sizes = [(720, 480), (720, 288), (720, 576), (320, 240), (256, 240)];
+        for from in sizes {
+            for y in 0..from.1 {
+                let (mut along, mut tip, mut size) = (Along::default(), (from.0 - 1, y), from);
+                for to in sizes {
+                    tip = along.go(tip, size, to);
+                    size = to;
+                    assert!((0..to.0).contains(&tip.0) && (0..to.1).contains(&tip.1));
+                    // What was at or above it still is.
+                    assert!((0..=y).all(|bar| bar * to.1 / from.1 <= tip.1), "{from:?} {to:?} {y}");
+                }
+                assert_eq!(along.go(tip, size, from), (from.0 - 1, y));
+            }
+        }
+        // Moved meanwhile, it goes on from there.
+        let mut along = Along::default();
+        assert_eq!(along.go((10, 100), (720, 288), (720, 576)), (10, 201));
+        assert_eq!(along.go((10, 300), (720, 576), (720, 288)), (10, 150));
+    }
 
     #[test]
     fn a_push_is_one_that_goes_on() {

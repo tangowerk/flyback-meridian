@@ -379,9 +379,7 @@ impl Desk {
         let Some(machine) = &self.machine else { return };
         let video = machine.video();
         let picture = host.canvas(side, video.width * video.height).expect("a picture that can't be");
-        for (y, line) in picture.chunks_exact_mut(video.width).enumerate() {
-            machine.line(y, line);
-        }
+        machine.whole(picture, host.crew());
     }
 
     /// Lets the probe damage its answer.

@@ -30,6 +30,9 @@ find "$src" -name '*.rs' ! -path "$src/lib.rs" -print0 | while IFS= read -r -d '
     awk '!done && !/^\/\/!/ { print "#[allow(unused_imports)]\nuse crate::prelude::*;"; done = 1 } { print }' "$file" > "$tmp/out"
     cat "$tmp/out" > "$file"
 done
+# What happens in every cycle becomes a part of the loop over a picture. Without this only a build with "fat" LTO does it.
+sed -i -E 's/^(    )((pub )?fn (tick|fetch|execute|branch|special)<B: Bus>)/\1#[inline]\n\1\2/' "$src/cpu/mod.rs"
+sed -i -E 's/^(    )(pub fn phi[12]\()/\1#[inline]\n\1\2/' "$src/c64/vic.rs"
 awk '!done && !/^\/\/!/ {
     print "#![no_std]\n#![allow(clippy::all)]\n\nextern crate alloc;\n\nmod prelude;"; done = 1
 } { print }' "$src/lib.rs" > "$tmp/out"

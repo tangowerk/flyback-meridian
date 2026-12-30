@@ -194,6 +194,10 @@ impl Default for Log {
     }
 }
 
+/// Hold and modify, by the two highest planes (and the border): the part of the pixel before that stays, and where the new one goes.
+const HAM_NEW: [u32; 8] = [0, 0x00_00FF, 0xFF_0000, 0x00_FF00, 0, 0, 0, 0];
+const HAM_WHOLE: [u32; 8] = [!0, 0, 0, 0, !0, !0, !0, !0];
+
 /// Eight pixels, one per byte, the leftmost in the lowest one.
 const SPREAD: [u64; 256] = {
     let mut t = [0; 256];
@@ -645,18 +649,29 @@ impl Painter {
             Mode::Plain => out.iter_mut().zip(pixels).for_each(|(o, p)| *o = self.colours[*p as usize & 127]),
             Mode::Mapped => out.iter_mut().zip(pixels).for_each(|(o, p)| *o = self.colours[self.map[*p as usize & 127] as usize & 127]),
             Mode::Ham => {
-                for (o, &p) in out.iter_mut().zip(pixels) {
+                let mut next = |p: u8| {
                     // The map only differs with two playfields at once.
                     let c = self.map[p as usize & 127] & 15;
-                    let n = c as u32 * 0x11;
-                    *held = match p >> 4 & 7 {
-                        0 => self.colours[c as usize],
-                        1 => *held & 0xFF_FF00 | n,
-                        2 => *held & 0x00_FFFF | n << 16,
-                        3 => *held & 0xFF_00FF | n << 8,
-                        _ => self.colours[BORDER as usize],
-                    };
-                    *o = *held;
+                    let kind = p as usize >> 4 & 7;
+                    // Without a jump for each pixel, which nobody can foresee. What a colour register gives is only of use for the first kind
+                    // and the border, whose number is a bit of its own.
+                    let colour = self.colours[(c & (p >> 6 & 1).wrapping_sub(1) | p & BORDER) as usize];
+                    let new = (c as u32 * 0x11_1111) & HAM_NEW[kind] | colour & HAM_WHOLE[kind];
+                    *held = *held & !(HAM_NEW[kind] | HAM_WHOLE[kind]) | new;
+                    *held
+                };
+                // In low resolution two next to each other are the same, and the second one changes nothing any more.
+                let odd = (from & 1).min(out.len());
+                let ((alone, out), (one, pixels)) = (out.split_at_mut(odd), pixels.split_at(odd));
+                alone.iter_mut().zip(one).for_each(|(o, &p)| *o = next(p));
+                for (o, p) in out.chunks_mut(2).zip(pixels.chunks(2)) {
+                    match (o, p) {
+                        ([a, b], &[p, q]) => {
+                            *a = next(p);
+                            *b = if p == q { *a } else { next(q) };
+                        }
+                        (o, p) => o.iter_mut().zip(p).for_each(|(o, &p)| *o = next(p)),
+                    }
                 }
             }
             Mode::Super => {
@@ -823,6 +838,41 @@ mod tests {
             log.draw(y / PART, &mut out);
             out[y % PART * WIDTH..][..WIDTH].contains(&0xFF_0000)
         })
+    }
+
+    /// By the book, pixel by pixel, against the way without choices: in pairs and not, from every place.
+    #[test]
+    fn hold_and_modify() {
+        let mut look = Look::default();
+        for (reg, value) in [(0x100, 0x6A00), (0x104, 0x24)].into_iter().chain((0..32).map(|i| (0x180 + 2 * i, 0x123 * i + 0x4F1))) {
+            look.set(reg, value);
+        }
+        let p = Painter::new(&look, false, true);
+        assert!(p.mode == Mode::Ham);
+        let mut random = 0x1234_5678u32;
+        let mut row = [0u8; ROW];
+        for x in 0..ROW {
+            random = random.wrapping_mul(0x19_660D).wrapping_add(0x3C6E_F35F);
+            // Mostly two alike, and now and then the border.
+            row[x] = if random >> 30 != 0 && x > 0 { row[x - 1] } else if random >> 27 & 7 == 0 { BORDER } else { (random >> 16) as u8 & 63 };
+        }
+        for (from, len) in (0..40).flat_map(|from| [0, 1, 2, 3, 64, 701].map(|len| (from, len))) {
+            let (mut out, mut held, mut want) = (alloc::vec![0; len], 0x12_34_56, 0x12_34_56u32);
+            p.colour_part(&row, from, &mut out, &mut held);
+            for (x, &got) in out.iter().enumerate() {
+                let v = row[from + x];
+                let n = v as u32 & 15;
+                want = match v >> 4 {
+                    0 => p.colours[n as usize],
+                    1 => want & 0xFF_FF00 | (n * 0x11),
+                    2 => want & 0x00_FFFF | (n * 0x11) << 16,
+                    3 => want & 0xFF_00FF | (n * 0x11) << 8,
+                    _ => p.colours[BORDER as usize],
+                };
+                assert_eq!(got, want, "{x} of {len} from {from}");
+            }
+            assert_eq!(held, want);
+        }
     }
 
     #[test]
