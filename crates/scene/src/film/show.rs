@@ -2,6 +2,7 @@
 
 use super::data::{Data, Kind, Part, SIDE};
 use super::dust;
+use super::night::{self, Moon};
 use super::ground::{self, Ground};
 use super::pass::Commands;
 use super::program::{Name, Texture};
@@ -54,6 +55,7 @@ pub struct Film {
     indices: u32,
     sea: u32,
     quad: u32,
+    stars: u32,
     next: usize,
 }
 
@@ -127,6 +129,8 @@ impl Film {
         sea_corners().iter().for_each(|v| w.word(v.to_bits()));
         let quad = w.align(64);
         [-1.0, -1.0, 1.0, -1.0, 1.0, 1.0, -1.0, -1.0, 1.0, 1.0, -1.0, 1.0f32].iter().for_each(|v| w.word(v.to_bits()));
+        let stars = w.align(64);
+        (0..night::STARS).for_each(|i| w.bytes(&night::star(i)));
         let textures = Texture::ALL.iter().map(|&t| {
             let at = w.align(32);
             data.state(t, file_address).map_or(0, |state| {
@@ -153,7 +157,7 @@ impl Film {
         }
         room[from..from + still.size()].fill(0xFF);
         let heights = file.get(data.heights..data.heights + SIDE * SIDE * 2)?;
-        Some(Self { ground: Ground::new(heights, SQUARES), data, code, defaults, textures, surfaces, still, plan, file: file_address, room: room_address, indices, sea, quad, next: 0 })
+        Some(Self { ground: Ground::new(heights, SQUARES), data, code, defaults, textures, surfaces, still, plan, file: file_address, room: room_address, indices, sea, quad, stars, next: 0 })
     }
 
     pub fn data(&self) -> &Data {
@@ -171,6 +175,13 @@ impl Film {
         let three = |at: usize| [self.data.land[at], self.data.land[at + 1], self.data.land[at + 2]];
         let to_sun = V3::from(three(7));
         (to_sun.length() > 0.1).then(|| (to_sun.unit(), three(10), three(13)))
+    }
+
+    /// The same for the night; `None`: there is none.
+    pub fn moon(&self) -> Option<Moon> {
+        let three = |at: usize| [self.data.land[at], self.data.land[at + 1], self.data.land[at + 2]];
+        let to = V3::from(three(16));
+        (to.length() > 0.1).then(|| Moon { to: to.unit(), light: three(19), sky: three(22) })
     }
 
     /// Writes a picture. `page` gets it. The file and the room are those from before.
@@ -204,6 +215,10 @@ impl Film {
         items.extend(&seen.items);
         items.push(Item { corners: self.sea, count: Count::Plain { corners: (SEA_PARTS * SEA_PARTS * 6) as u32, instances: 1 }, in_mirror: false, ..Item::full(Name::Water) });
         items.push(Item::full(Name::Sky));
+        if moment.mood.stars > 0.0 {
+            let count = Count::Plain { corners: 6, instances: night::STARS as u32 };
+            items.push(Item { corners: self.quad, instances: self.stars, count, ..Item::full(Name::Star) });
+        }
         items.append(&mut lights);
 
         let which = self.next;
@@ -216,13 +231,18 @@ impl Film {
         puffs.iter().for_each(|p| w.bytes(p));
         let count = Count::Plain { corners: 6, instances: puffs.len() as u32 };
         let smoke = [Item { corners: self.quad, instances: first, count, ..Item::full(Name::Puff) }];
+        let lines: Vec<_> = self.data.words.iter().filter(|_| has(Texture::Words)).filter_map(|l| l.shown(moment.seconds, moment.camera.down)).collect();
+        let first = w.align(64);
+        lines.iter().for_each(|l| w.bytes(l));
+        let count = Count::Plain { corners: 6, instances: lines.len() as u32 };
+        let words = [Item { corners: self.quad, instances: first, count, ..Item::full(Name::Letter) }];
         let lists = self.room + self.plan.lists as u32;
         let stage = Stage {
             code: &self.code, defaults: self.defaults, textures: &self.textures, surfaces: self.surfaces, still: self.still, lists, room: [TILES, LISTS],
             still_view: Shade { middle: V3::ZERO, wide: 1000.0, before: 2000.0, behind: 2000.0 },
         };
         let shot = Shot {
-            camera: moment.camera, seconds: moment.seconds, mood: moment.mood, land, ship: ship.map_or(V3::ZERO, |s| s.at), casts: &casts, items: &items, smoke: if puffs.is_empty() { &[] } else { &smoke },
+            camera: moment.camera, seconds: moment.seconds, mood: moment.mood, land, ship: ship.map_or(V3::ZERO, |s| s.at), casts: &casts, items: &items, smoke: if puffs.is_empty() { &[] } else { &smoke }, words: if lines.is_empty() { &[] } else { &words },
         };
         let passes = stage.write(&mut w, &shot, page)?;
         let tasks = passes.into_iter().map(|(commands, _)| Task {

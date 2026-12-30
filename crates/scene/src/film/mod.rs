@@ -4,6 +4,7 @@
 mod data;
 mod dust;
 pub mod ground;
+mod night;
 mod pass;
 mod program;
 mod script;
@@ -11,8 +12,10 @@ mod show;
 mod stage;
 mod surface;
 mod things;
+mod words;
 
 pub use data::{CORNER, Data, Part, SIDE};
+pub use night::Moon;
 pub use pass::Commands;
 pub use program::{Name, Texture};
 pub use script::{Script, Track};

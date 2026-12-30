@@ -186,7 +186,7 @@ impl Numbers {
 fn how(name: Name) -> (Mix, bool, bool, bool) {
     match name {
         Name::Lamp | Name::Star => (Mix::Light, true, false, false),
-        Name::Puff => (Mix::Over, false, false, false),
+        Name::Puff | Name::Letter => (Mix::Over, false, false, false),
         Name::Sky | Name::Water => (Mix::Solid, true, name == Name::Water, false),
         Name::Leaves | Name::Cast | Name::Still => (Mix::Solid, true, true, false),
         Name::Down | Name::Up | Name::Streak | Name::Last => (Mix::Solid, false, false, false),
@@ -281,6 +281,8 @@ pub struct Shot<'a> {
     /// Near things first; then water, sky, and light over all.
     pub items: &'a [Item],
     pub smoke: &'a [Item],
+    /// Lettering, over all.
+    pub words: &'a [Item],
 }
 
 /// More than any picture has.
@@ -335,7 +337,7 @@ impl Stage<'_> {
         }
         k.reads(Texture::Scene, main);
         k.reads(Texture::Bloom, up[0]);
-        out.push((k.full(page, Name::Last), page));
+        out.push((k.pass(page, false, false, false, [Item::full(Name::Last)].iter().chain(shot.words)), page));
         (!k.w.full).then_some(out)
     }
 
@@ -403,7 +405,7 @@ mod tests {
     fn view_and_rays_belong_together() {
         let mut camera = Camera::looking(v3(100.0, 200.0, 300.0), v3(900.0, 50.0, -400.0), 0.9, 0.5);
         camera.down = 0.25 / 288.0;
-        let shot = Shot { camera, seconds: 0.0, mood: mood(), land: Land::default(), ship: V3::ZERO, casts: &[], items: &[], smoke: &[] };
+        let shot = Shot { camera, seconds: 0.0, mood: mood(), land: Land::default(), ship: V3::ZERO, casts: &[], items: &[], smoke: &[], words: &[] };
         let mut n = Numbers(Vec::new());
         numbers(&mut n, &shot, &Shade { middle: V3::ZERO, wide: 1000.0, before: 1000.0, behind: 1000.0 });
         let get = |name: &str| n.0.iter().find(|(m, _)| *m == name).unwrap().1;
@@ -444,12 +446,13 @@ mod tests {
         };
         let indexed = Count::Indexed { indices: 0x2D00_0000, corners: 6144, base: 0, instances: 1 };
         // Every program that a scene can have.
-        let items: Vec<Item> = Name::ALL.iter().filter(|n| !matches!(n, Name::Puff | Name::Cast | Name::Still | Name::Down | Name::Up | Name::Streak | Name::Last))
+        let items: Vec<Item> = Name::ALL.iter().filter(|n| !matches!(n, Name::Puff | Name::Cast | Name::Still | Name::Down | Name::Up | Name::Streak | Name::Last | Name::Letter))
             .map(|&name| Item { corners: 0x2E00_0000, instances: 0x2F00_0000, count: indexed, in_mirror: true, ..Item::full(name) }).collect();
         let cast = [Item { count: indexed, ..Item::full(Name::Cast) }];
         let smoke = [Item { count: Count::Plain { corners: 6, instances: 300 }, ..Item::full(Name::Puff) }];
+        let words = [Item { count: Count::Plain { corners: 6, instances: 9 }, ..Item::full(Name::Letter) }];
         let camera = Camera::looking(v3(0.0, 100.0, 0.0), v3(900.0, 50.0, 0.0), 0.9, 0.5);
-        let shot = Shot { camera, seconds: 3.0, mood: mood(), land: Land::default(), ship: V3::ZERO, casts: &cast, items: &items, smoke: &smoke };
+        let shot = Shot { camera, seconds: 3.0, mood: mood(), land: Land::default(), ship: V3::ZERO, casts: &cast, items: &items, smoke: &smoke, words: &words };
         let page = Surface::page(0x3E00_0000, 720, 288, 5760);
         let mut memory = vec![0; 1 << 20];
         let mut w = Writer { memory: &mut memory, base: 0x3000_0000, at: 0, full: false };

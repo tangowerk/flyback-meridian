@@ -3,6 +3,7 @@
 //!
 //! Little endian: "LBSCENE1", shots; for each its beginning (f32) and tracks; for each track its number, values of a key, keys (u32 each), then the keys: time and values (f32).
 
+use super::night::{self, Moon};
 use super::show::Moment;
 use super::stage::{Land, Mood};
 use crate::math::{Camera, Place, V3, v3};
@@ -25,7 +26,8 @@ macro_rules! tracks {
 
 tracks! {
     Eye "eye" 3 To "to" 3 Angle "angle" 1 Tilt "tilt" 1 Ship "ship" 3 Roll "roll" 1 Engine "engine" 1 Air "air" 1 Cloud "cloud" 1 Exposure "exposure" 1 Contrast "contrast" 1
-    Saturation "saturation" 1 Bloom "bloom" 1 Tint "tint" 3 Streaks "streaks" 1 Shown "shown" 1 Heading "heading" 1 Legs "legs" 1 Lamps "lamps" 1 Dust "dust" 3
+    Saturation "saturation" 1 Bloom "bloom" 1 Tint "tint" 3 Streaks "streaks" 1 Shown "shown" 1 Heading "heading" 1 Legs "legs" 1 Lamps "lamps" 1 Dust "dust" 3 Night "night" 1
+    Stars "stars" 1 Windows "windows" 1
 }
 
 /// Time and values.
@@ -115,7 +117,7 @@ impl Script {
     }
 
     /// What there is to see at a time; `mood` and `land`: all that no track says.
-    pub fn at(&self, seconds: f32, mood: &Mood, land: &Land) -> Moment {
+    pub fn at(&self, seconds: f32, mood: &Mood, land: &Land, moon: Option<&Moon>) -> Moment {
         let shot = &self.shots[self.shot(seconds)];
         let find = |track: Track| shot.tracks.iter().find(|k| k.track == track);
         let get = |track: Track, usual: f32| find(track).map_or(usual, |k| k.at(seconds)[0]);
@@ -139,6 +141,11 @@ impl Script {
         mood.air = get(Track::Air, mood.air);
         mood.cloud = get(Track::Cloud, mood.cloud);
         mood.streaks = get(Track::Streaks, mood.streaks);
+        mood.stars = get(Track::Stars, mood.stars).clamp(0.0, 100.0);
+        mood.glow[3] = get(Track::Windows, mood.glow[3]).clamp(0.0, 100.0);
+        if let Some(moon) = moon {
+            night::evening(&mut mood, moon, get(Track::Night, 0.0).clamp(0.0, 1.0));
+        }
         mood.lamps = get(Track::Lamps, mood.lamps).clamp(0.0, 100.0);
         // Its only key says where the ship stands, and from when on.
         let dust = find(Track::Dust).and_then(|k| k.keys.first()).map(|(time, at)| (V3::from(*at), seconds - time));
@@ -216,7 +223,7 @@ mod tests {
     fn it_goes_through_its_keys_without_a_jerk() {
         let script = Script::read(&two()).unwrap();
         let (mood, land) = (mood(), Land::default());
-        let eye = |t: f32| script.at(t, &mood, &land).camera.place.at;
+        let eye = |t: f32| script.at(t, &mood, &land, None).camera.place.at;
         assert!((eye(12.0).x - 200.0).abs() < 0.01 && (eye(11.0).x - 100.0).abs() < 1.0);
         for i in 1..190 {
             let t = 10.0 + i as f32 * 0.02;
@@ -224,7 +231,7 @@ mod tests {
             assert!((a - b).abs() < 0.05, "at {t}: {b} then {a}");
         }
         // The ship looks to where it flies: north is -z, and so is its own.
-        let ship = script.at(12.0, &mood, &land).ship.unwrap();
+        let ship = script.at(12.0, &mood, &land, None).ship.unwrap();
         assert!((-ship.z).dot(v3(0.0, 0.0, -1.0)) > 0.99);
     }
 
@@ -233,7 +240,7 @@ mod tests {
         let ship: &[&[f32]] = &[&[0.0, 0.0, 90.0, 0.0], &[4.0, 4.0, 10.0, 0.0]];
         let still: &[&[f32]] = &[&[0.0, 0.0, 0.0, 0.0]];
         let script = Script::read(&file(&[(0.0, &[(0, still), (1, ship), (4, ship), (16, &[&[0.0, 180.0]])])])).unwrap();
-        let place = script.at(2.0, &mood(), &Land::default()).ship.unwrap();
+        let place = script.at(2.0, &mood(), &Land::default(), None).ship.unwrap();
         // By the compass to the south, and hardly down.
         assert!((-place.z).z > 0.99 && place.z.y.abs() < 0.05);
     }
@@ -243,9 +250,9 @@ mod tests {
         let script = Script::read(&two()).unwrap();
         assert_eq!([9.0, 10.0, 13.99, 14.0, 99.0].map(|t| script.shot(t)), [0, 0, 0, 1, 1]);
         let (mood, land) = (mood(), Land::default());
-        assert!(script.at(14.0, &mood, &land).ship.is_none() && script.at(14.0, &mood, &land).mood.shown < 0.01);
+        assert!(script.at(14.0, &mood, &land, None).ship.is_none() && script.at(14.0, &mood, &land, None).mood.shown < 0.01);
         // Before the first and behind the last key it stays as it is.
-        assert_eq!(script.at(-5.0, &mood, &land).camera.place.at, script.at(10.0, &mood, &land).camera.place.at);
+        assert_eq!(script.at(-5.0, &mood, &land, None).camera.place.at, script.at(10.0, &mood, &land, None).camera.place.at);
     }
 
     #[test]
@@ -258,7 +265,7 @@ mod tests {
                 bad[at] = with;
                 if let Some(script) = Script::read(&bad) {
                     for t in [-1.0, 10.0, 11.3, 14.0, 1e9] {
-                        let m = script.at(t, &mood(), &Land::default());
+                        let m = script.at(t, &mood(), &Land::default(), None);
                         assert!(m.camera.place.at.x.is_finite() && m.camera.tall.is_finite());
                     }
                 }

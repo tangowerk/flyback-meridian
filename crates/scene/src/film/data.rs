@@ -3,6 +3,7 @@
 
 use super::program::Texture;
 use super::things::Things;
+use super::words::{self, Line};
 use crate::math::{Place, V3, v3};
 use alloc::vec::Vec;
 use core::ops::Range;
@@ -21,6 +22,7 @@ const LAND: u32 = 104;
 const MODELS: u32 = 105;
 const THINGS: u32 = 106;
 const LAMPS: u32 = 107;
+const WORDS: u32 = 108;
 /// Heights along each side of the land.
 pub const SIDE: usize = 2048;
 /// Bytes of a corner of a mesh.
@@ -62,6 +64,7 @@ pub struct Data {
     /// 1 / metres of the near materials, corner and side of the finer picture; to the sun, its light, that of the sky, and the same for the moon and the night.
     pub land: [f32; 25],
     pub things: Things,
+    pub(super) words: Vec<Line>,
 }
 
 pub(super) fn word(file: &[u8], at: usize) -> Option<u32> {
@@ -121,7 +124,7 @@ impl Data {
         if !file.starts_with(MAGIC) || count > MOST {
             return None;
         }
-        let mut out = Self { textures: [None; Texture::ALL.len()], heights: 0, ship: Vec::new(), scene: 0..0, music: 0..0, land: [0.0; 25], things: Things::default() };
+        let mut out = Self { textures: [None; Texture::ALL.len()], heights: 0, ship: Vec::new(), scene: 0..0, music: 0..0, land: [0.0; 25], things: Things::default(), words: Vec::new() };
         let mut found: [Range<usize>; 3] = [0..0, 0..0, 0..0];
         for i in 0..count {
             let entry = file.get(HEAD + i * ENTRY..HEAD + (i + 1) * ENTRY)?;
@@ -137,6 +140,7 @@ impl Data {
                 MODELS | THINGS | LAMPS => found[(number - MODELS) as usize] = first..first + size,
                 SCENE => out.scene = first..first + size,
                 MUSIC => out.music = first..first + size,
+                WORDS => out.words = words::read(content)?,
                 LAND => {
                     for (to, bytes) in out.land.iter_mut().zip(content.as_chunks::<4>().0) {
                         *to = Some(f32::from_le_bytes(*bytes)).filter(|v| v.abs() <= 16384.0)?;

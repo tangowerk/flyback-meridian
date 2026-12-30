@@ -1,4 +1,4 @@
-# Meridian comes home: the first moving minute, from the open sea to the port. Metres; x east, y up, z south. Cues: the music's cues.json.
+# Meridian comes home, from the open sea to the port, and the night there. Metres; x east, y up, z south. Cues: the music's cues.json.
 # @pad and @lighthouse: counted from there.
 # An original piece: the place, the ship and these shots are our own.
 
@@ -95,5 +95,106 @@ engine last_curve+5.7 6
 engine last_curve+7.5 0
 angle last_curve+0  50
 exposure last_curve+0 0.40
-shown last_curve+10.5 1
-shown last_curve+12   0
+
+# The ship stands. The sun goes down over the bay, the lamps come on, then the stars.
+shot night+0
+eye night+0      @pad  53 4.7   6
+eye credits+0    @pad  58 6.0  -4
+eye credits_2+0  @pad  63 9.0 -14
+to  night+0      @pad -15 6.0   1
+to  credits+0    @pad -22 6.5   2
+to  credits_2+0  @pad -34 7.0   4
+ship night+0     @pad 0 2.93 0
+heading night+0  38
+legs night+0     1
+engine night+0   0
+angle night+0    50
+night night+0    0
+night credits+0  0.5
+night credits+5  1
+exposure night+0   0.40
+exposure credits+0 0.9
+exposure credits+5 3
+stars credits-1.5  0
+stars credits+4    1
+windows night+2    0
+windows credits+0  0.6
+lamps night+0      2
+lamps credits+0    1
+cloud night+0      0.9
+cloud credits+4    0.35
+
+# The city beyond the bay.
+shot credits_2+0
+eye credits_2+0  @pad  70 15 58
+eye stars+0      @pad  56 19 74
+to  credits_2+0  @pad -62  2 -36
+to  stars+0      @pad -70  2 -40
+ship credits_2+0 @pad 0 2.93 0
+heading credits_2+0 38
+legs credits_2+0 1
+engine credits_2+0 0
+angle credits_2+0 46
+night credits_2+0 1
+exposure credits_2+0 3
+stars credits_2+0 1
+windows credits_2+0 0.6
+lamps credits_2+0 1
+cloud credits_2+0 0.35
+
+# The stillest place: the moon behind the lighthouse.
+shot stars+0
+eye stars+0      @lighthouse -215 -25 -120
+eye last_rise+0  @lighthouse -205 -22 -150
+to  stars+0      @lighthouse   10  48   15
+to  last_rise+0  @lighthouse   10  54   15
+angle stars+0    50
+night stars+0    1
+exposure stars+0 3
+stars stars+0    1.4
+windows stars+0  0.6
+lamps stars+0    1
+cloud stars+0    0.35
+
+# Up over the port, until the whole bay lies there.
+shot last_rise+0
+eye last_rise+0  @pad 105 14  92
+eye last_theme+0 @pad 185 84 165
+eye finale+0     @pad 260 150 245
+to  last_rise+0  @pad -90 10 -80
+to  last_theme+0 @pad -500 -20 -450
+to  finale+0     @pad -620 -10 -560
+ship last_rise+0 @pad 0 2.93 0
+heading last_rise+0 38
+legs last_rise+0 1
+engine last_rise+0 0
+angle last_rise+0 46
+night last_rise+0 1
+exposure last_rise+0 3
+stars last_rise+0 1
+windows last_rise+0 0.6
+lamps last_rise+0 1
+cloud last_rise+0 0.35
+
+# By the ship once more, and then only the stars.
+shot finale+0
+eye finale+0      @pad  38 1.8  20
+eye last_stroke+0 @pad  44 2.0  26
+eye last_stroke+6 @pad  45 2.0  27
+to  finale+0      @pad   0  5    0
+to  final_chord+0 @pad   0  9    0
+to  last_stroke+0 @pad   0 34    0
+to  last_stroke+6 @pad   0 40    0
+ship finale+0     @pad 0 2.93 0
+heading finale+0  38
+legs finale+0     1
+engine finale+0   0
+angle finale+0    50
+night finale+0    1
+exposure finale+0 3
+stars finale+0    1.4
+windows finale+0  0.6
+lamps finale+0    1
+cloud finale+0    0.2
+shown last_stroke+1.5 1
+shown last_stroke+5.8 0

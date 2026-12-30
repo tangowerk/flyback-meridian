@@ -41,6 +41,7 @@ PROGRAMS = {
     "up": ("full.vert", "up.frag", "", "small", "/0", "/0"),
     "streak": ("full.vert", "streak.frag", "", "small", "/0", "/0"),
     "last": ("full.vert", "last.frag", "", "page", "/0", "/0"),
+    "letter": ("letter.vert", "letter.frag", "", "page", "2/8", "444/48"),
 }
 FIRST, SECOND, STEP = 1001.5, 5003.75, 7.25
 

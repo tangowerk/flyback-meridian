@@ -174,6 +174,7 @@ fn draw(file: usize, view: usize, count: usize, look: [usize; 5], (weave, reel):
     let page = |field: usize| Surface::page((PICTURE[0].load(Relaxed) + field / fields * bytes + field % fields * SIZE[0] * 4) as u32, SIZE[0], SIZE[1], SIZE[0] * 4 * fields);
     let land = film.land(NEAR);
     let Some(light) = film.light() else { return Some("the file has no light") };
+    let moon = film.moon();
     let script = Script::read(&data[film.data().scene.clone()]).filter(|_| view >= TIMES);
     let (mut cpu, mut all, mut done, begin) = (Spread::NONE, Spread::NONE, 0u64, time::micros());
     let mut each: Vec<[u64; 2]> = Vec::new();
@@ -181,7 +182,7 @@ fn draw(file: usize, view: usize, count: usize, look: [usize; 5], (weave, reel):
         let now = time::micros();
         let (passed, field) = if weave { ((done / 2) as f32 * 0.02, done as usize) } else { (done as f32 * 0.02, 0) };
         let usual = moment(land, light, view, passed, look);
-        let mut what = script.as_ref().map_or(usual, |s| s.at(view as f32 / 100.0 + passed, &usual.mood, &land));
+        let mut what = script.as_ref().map_or(usual, |s| s.at(view as f32 / 100.0 + passed, &usual.mood, &land, moon.as_ref()));
         if weave {
             what.camera.down = half_line(field % 2 == 1);
         }
@@ -307,6 +308,7 @@ fn play(file: usize, (from, length, loud): (usize, usize, bool), gpu: &mut Gpu, 
     mmu::clean_invalidate(start, heap::GUEST.end - start);
     display.fb.flush();
     let (land, Some(light)) = (film.land(NEAR), film.light()) else { return Some("the file has no light") };
+    let moon = film.moon();
     let Some(script) = Script::read(&data[film.data().scene.clone()]) else { return Some("the file has no scenes") };
     let usual = Mood { six_bits: mode.is_scart(), ..moment(land, light, 0, 0.0, [0; 5]).mood };
     let (from, length) = (from as f32 / 100.0, length as f32 / 100.0);
@@ -405,7 +407,7 @@ fn play(file: usize, (from, length, loud): (usize, usize, bool), gpu: &mut Gpu, 
                 times.get_or_insert([seen; 2])[1] = seen;
                 let lower = interlaced && sync.lower_field ^ (ahead & 1 == 1);
                 let begin = time::micros();
-                let mut what = script.at(seconds as f32, &usual, &land);
+                let mut what = script.at(seconds as f32, &usual, &land, moon.as_ref());
                 if interlaced {
                     what.camera.down = half_line(lower);
                 }

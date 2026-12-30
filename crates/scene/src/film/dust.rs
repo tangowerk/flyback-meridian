@@ -13,7 +13,7 @@ const UNTIL: f32 = 0.7;
 const LIVES: f32 = 3.2;
 
 /// A number from 0 to 1 that looks like any other one.
-fn chance(i: usize, which: u32) -> f32 {
+pub(super) fn chance(i: usize, which: u32) -> f32 {
     let mut n = (i as u32).wrapping_mul(0x9E37_79B9) ^ which.wrapping_mul(0x85EB_CA6B);
     n = (n ^ (n >> 15)).wrapping_mul(0x2C1B_3C6D);
     n = (n ^ (n >> 12)).wrapping_mul(0x297A_2D39);

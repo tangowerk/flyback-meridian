@@ -25,22 +25,22 @@ macro_rules! programs {
 
 programs! {
     Far "far" FarFine "far_fine" FarEdge "far_edge" Near "near" NearFine "near_fine" NearEdge "near_edge" Ship "ship" Building "building" Plant "plant" Leaves "leaves"
-    Water "water" Sky "sky" Lamp "lamp" Star "star" Puff "puff" Cast "cast" Still "still" Down "down" Up "up" Streak "streak" Last "last"
+    Water "water" Sky "sky" Lamp "lamp" Star "star" Puff "puff" Cast "cast" Still "still" Down "down" Up "up" Streak "streak" Last "last" Letter "letter"
 }
 
 /// In the order of tools/scene/film/textures.h.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Texture {
-    Baked, BakedNight, Fine, FineNight, Facing, Mask, Near0, Near1, Near2, Near3, Atlas, Glow, ShipColour, ShipBump, ShipStuff, ShipGlow, Noise, Waves, Around, Table,
+    Baked, BakedNight, Fine, FineNight, Facing, Mask, Near0, Near1, Near2, Near3, Atlas, Glow, ShipColour, ShipBump, ShipStuff, ShipGlow, Noise, Waves, Around, Table, Words,
     // Drawn for each picture.
     NearShadow, FarShadow, Mirrored, Scene, Soft, Bloom, Streaks,
 }
 
 impl Texture {
-    pub const ALL: [Texture; 27] = {
+    pub const ALL: [Texture; 28] = {
         use Texture::*;
         [
-            Baked, BakedNight, Fine, FineNight, Facing, Mask, Near0, Near1, Near2, Near3, Atlas, Glow, ShipColour, ShipBump, ShipStuff, ShipGlow, Noise, Waves, Around, Table, NearShadow, FarShadow,
+            Baked, BakedNight, Fine, FineNight, Facing, Mask, Near0, Near1, Near2, Near3, Atlas, Glow, ShipColour, ShipBump, ShipStuff, ShipGlow, Noise, Waves, Around, Table, Words, NearShadow, FarShadow,
             Mirrored, Scene, Soft, Bloom, Streaks,
         ]
     };
@@ -197,7 +197,7 @@ mod tests {
             assert_eq!(p.reads().count(), p.length(5), "{name:?}");
             assert!((0..3).all(|s| p.code(s).len() % 8 == 0 && p.code(s).len() >= 48), "{name:?}");
             for a in p.record()[RECORD..].as_chunks::<ATTRIBUTE>().0 {
-                assert!(a[3] >> 4 <= 2 && u32::from_le_bytes([a[0], a[1], a[2], a[3] & 15]) < 24, "{name:?}: {a:x?}");
+                assert!(a[3] >> 4 <= 2 && u32::from_le_bytes([a[0], a[1], a[2], a[3] & 15]) < 48, "{name:?}: {a:x?}");
             }
         }
     }
