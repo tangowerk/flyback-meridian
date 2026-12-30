@@ -43,9 +43,12 @@ pub async fn bluetooth(ctx: &Ctx, words: &[&str]) -> Res<Vec<String>> {
         }
         _ => return Err(format!("bluetooth: {}: what about it? {}", words.join(" "), crate::table::how_to("bluetooth"))),
     }
-    let (state, paired) = air(ctx, |a| (a.state.clone(), a.paired.iter().map(|p| (p.name.clone(), p.here)).collect::<Vec<_>>())).await;
+    let (state, paired) = air(ctx, |a| (a.state.clone(), a.paired.iter().map(|p| (p.name.clone(), p.here, p.battery.clone())).collect::<Vec<_>>())).await;
     let mut said = Vec::from([format!("Bluetooth {}", if !state.is_empty() { &state } else if words.is_empty() { "is off" } else { "starts" })]);
-    said.extend(paired.iter().enumerate().map(|(i, (name, here))| format!("{}  {name}{}", i + 1, if *here { ", here" } else { "" })));
+    said.extend(paired.iter().enumerate().map(|(i, (name, here, battery))| {
+        let battery = battery.as_ref().map_or(String::new(), |b| format!(", battery {b}"));
+        format!("{}  {name}{}{battery}", i + 1, if *here { ", here" } else { "" })
+    }));
     if paired.is_empty() {
         said.push("Nothing is paired. bluetooth pair does it".into());
     }

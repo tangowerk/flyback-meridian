@@ -437,7 +437,7 @@ const DEVICE: &[Command] = &[
         .more(&["set alone shows all settings, declare the values of the shell. +e is the opposite of -e.", "In a script set $x is the same as set -- $x, unless it begins with the name of a setting."]),
     row("bluetooth", "bluetooth [on|off|pair|remove n]", "controllers and keyboards without a cable").words("on off pair remove")
         .examples("bluetooth pair\nbluetooth remove 1")
-        .more(&["pair looks for controllers, keyboards and mice: hold the pairing button until its light blinks, then say which one is yours. pads shows what a controller sends.", "For a keyboard Beam shows six digits: type them there, then Enter. Without them it can't be paired, or nobody would know whose keys these are.", "From then on it comes back by itself when it is switched on or a key is pressed, as long as bluetooth is on.", "The radio's chip wants its maker's file /system/firmware/BCM4345C0.hcd. The image for a card has it, updates don't bring it.", "While it is on, the log on the pins 8 and 10 goes on as before."]),
+        .more(&["pair looks for controllers, keyboards and mice: hold the pairing button until its light blinks, then say which one is yours. pads shows what a controller sends.", "For a keyboard Beam shows six digits: type them there, then Enter. Without them it can't be paired, or nobody would know whose keys these are.", "From then on it comes back by itself when it is switched on or a key is pressed, as long as bluetooth is on. bluetooth shows what is paired, and how full its battery is if it says so.", "The radio's chip wants its maker's file /system/firmware/BCM4345C0.hcd. The image for a card has it, updates don't bring it.", "While it is on, the log on the pins 8 and 10 goes on as before."]),
     row("pads", "pads", "what the controllers send, live: to try one").how(NO_FILES),
     row("columns", "columns [40|80]", "large letters or small ones: so many in a line").words("40 80").examples("columns\ncolumns 40")
         .more(&["columns alone says how many there are now. columns 40 is letters 2, columns 80 is letters 1.", "80 need a picture that is about 500 dots wide or more. Those with 256 or 320 always have 40.", "Very narrow ones have fewer. A terminal that came in over SSH has its own size."]),
@@ -500,7 +500,7 @@ const TEXTS: &[Command] = &[
     row("from", "from line|$address [file]", "from a line or address on").how(FILTER).examples("from 100 a.txt\nhex /c64/memory | from $0400"),
     row("sort", "sort [-r] [-n | -h | -V] [-f] [-u] [-t :] [-k 2,3] [-o file] [name|size|time] [file]", "in order").how(FILTER | ANSWERS)
         .options("-r  the other way round\n-n  as numbers\n-h  as sizes: 900, 1.5k, 2M\n-V  as versions: a9 before a10\n-f  large and small letters are the same\n-u  the same lines only once\n-k 2,3  by the second and third field\n-t sign  what is between fields\n-o file  into this one, which may be the same\n-c  only whether it is in order\n-b -s -z  taken")
-        .examples("sort -n numbers.txt\nls | sort size"),
+        .examples("sort -n numbers.txt\nls -l | sort size"),
     row("uniq", "uniq [-c] [-d] [-u] [-i] [file]", "the same lines only once").how(FILTER)
         .options("-c  how often each was there\n-d  only those that were there several times\n-u  only those that were there once\n-i  large and small letters are the same")
         .examples("sort a.txt | uniq\nsort a.txt | uniq -c"),

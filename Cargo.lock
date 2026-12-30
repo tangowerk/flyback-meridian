@@ -1084,9 +1084,11 @@ version = "0.1.0"
 dependencies = [
  "beam-app",
  "luneo-beam-files",
+ "luneo-beam-games",
  "luneo-beam-home",
  "luneo-beam-pc",
  "luneo-beam-sftp",
+ "luneo-beam-systems",
  "luneo-beam-tty",
  "luneo-beam-web",
  "luneo-beam-zip",

@@ -30,6 +30,8 @@ pub enum News {
     /// were typed on it when it was paired.
     Opened { link: u16, who: u32, input: Input, is_new: bool, types: bool },
     Report { link: u16, number: u8, data: Vec<u8> },
+    /// Of a device that has a place of its own for it. Others say it in a report.
+    Battery { link: u16, percent: u8 },
     Closed { link: u16 },
     /// The list of those that are known has changed: it wants to be kept.
     Bonds,

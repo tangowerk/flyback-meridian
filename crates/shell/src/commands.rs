@@ -22,9 +22,11 @@ use crate::{
     when,
     work::{Ctx, Found, Out, Res, Target, Thing, pause, says},
 };
-use alloc::{boxed::Box, collections::VecDeque, format, string::String, vec, vec::Vec};
+use alloc::{boxed::Box, collections::{BTreeMap, VecDeque}, format, string::String, vec, vec::Vec};
 use core::{future::Future, iter::Peekable, pin::Pin};
+use luneo_beam_games::OneOf;
 use luneo_beam_home::{Choice, Disks, Entry, Fault, Ink, Kind, Open, Setting, Unsaid, Use, Where, Wish, Zone};
+use luneo_beam_systems::{System, is_zip};
 
 /// What the GPL wants a program with a prompt to say (section 5d), and where the names of all are.
 const ABOUT: &str = "Beam, the system of luneo-beam.\nCopyright (C) 2026 tangowerk\n\nFree software: you may use it, pass it on and change it under the GNU General Public License, version 3. There is no warranty, as far as the law allows.\n\nSource: github.com/tangowerk/luneo-beam\n\nIt has work of others in it, among them badline, font8x8 by Daniel Hepper, the drive sounds of VICE (Kajtar Zsolt) and WinUAE (James Bagg, Toni Wilen), smoltcp, sunset and many more crates of Rust. All of them with their licenses are in /system/licenses. A card without these files: they are beside every release there.";
@@ -1906,11 +1908,45 @@ async fn beginning(ctx: &Ctx, mut folders: Vec<String>, start: &str, deep: bool)
             }
         }
     }
-    let stem = |f: &Found| f.entry.name.rsplit_once('.').map_or(f.entry.name.as_str(), |(stem, _)| stem).chars().count() == start.chars().count();
-    if games.len() > 1 && let Some(i) = games.iter().position(stem) {
+    let mut games = first_disks(games).await;
+    let whole = |name: &str| name.chars().count() == start.chars().count();
+    let is_it = |f: &Found| whole(f.entry.name.rsplit_once('.').map_or(f.entry.name.as_str(), |(stem, _)| stem)) || disk(f).is_some_and(|d| whole(d.title()));
+    if games.len() > 1 && let Some(i) = games.iter().position(is_it) {
         games = Vec::from([games.swap_remove(i)]);
     }
     Ok(games)
+}
+
+/// `None`: it isn't one of several disks.
+fn disk(f: &Found) -> Option<OneOf> {
+    let name = &f.entry.name;
+    // Those of a .zip are the same for all systems.
+    let system = || System::of_path(&f.path).or_else(|| is_zip(name).then_some(System::ALL[0]));
+    if f.entry.kind == Kind::Game { OneOf::new(system()?, name) } else { None }
+}
+
+/// The disks of a game are one, as in the list of games: the first of those that are there.
+async fn first_disks(all: Vec<Found>) -> Vec<Found> {
+    let mut games: Vec<(u16, Found)> = Vec::new();
+    let mut known = BTreeMap::new();
+    for (i, f) in all.into_iter().enumerate() {
+        if i % 64 == 63 {
+            pause().await;
+        }
+        let Some(one) = disk(&f) else {
+            games.push((0, f));
+            continue;
+        };
+        let ending = f.entry.name.rsplit_once('.').map_or("", |(_, ending)| ending);
+        let key = format!("{}/{}/{ending}", path::parent(&f.path), one.title()).to_ascii_lowercase();
+        let place = *known.entry(key).or_insert(games.len());
+        match games.get_mut(place) {
+            Some(other) if one.number < other.0 => *other = (one.number, f),
+            Some(_) => {}
+            None => games.push((one.number, f)),
+        }
+    }
+    games.into_iter().map(|(_, f)| f).collect()
 }
 
 async fn start(ctx: &Ctx, args: Args, input: Option<Input>) -> Res<Input> {
