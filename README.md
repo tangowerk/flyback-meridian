@@ -137,7 +137,7 @@ modes under the system's name: *Geometry* moves and stretches it, in the game or
 The NES has two controllers: the lower and the right button of yours are B and A, with Start and Select. On a keyboard the first one is the arrows, X or space for A, the key
 left of it for B, Enter for Start and Tab for Select. It is made cycle by cycle and knows about ninety kinds of cartridges; another one is named when the game starts. A game with `(Europe)` in its name gets a
 PAL console with 50 pictures a second. *Settings*: `region`, `palette` (`neutral`, `warm`), `overscan` (hides the edges that a TV set of the time didn't show), `sprite-limit` (`off`: nothing flickers any more
-because of more than eight figures in a line) and `sound` (`famicom` has deeper basses). What a cartridge keeps with a battery is kept with the game's states.
+because of more than eight figures in a line) `sound` (`famicom` has deeper basses) and `zapper` (`on`: the light gun in the place of the second controller, moved with the mouse, its left button shoots). What a cartridge keeps with a battery is kept with the game's states.
 
 Disks whose names differ only in their number (`Name (Disk 1 of 2).d64`) are one game. When it asks for another one, choose it under *Disk* on the game's page, or
 type `disk 2` in the shell. What was written to each of them is kept.

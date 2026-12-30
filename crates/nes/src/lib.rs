@@ -120,8 +120,18 @@ struct Pads {
 }
 kept!(Pads { held left bit strobe read_at memory_at });
 
+/// A light gun in the socket of the second controller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Gun {
+    /// The dot that it points to.
+    pub at: (u8, u8),
+    pub pulled: bool,
+}
+
 #[derive(Clone)]
 pub struct Nes {
+    /// Not in a state: whoever holds it says so before every picture.
+    pub gun: Option<Gun>,
     pub cpu: Cpu,
     pub ppu: Ppu,
     pub apu: Apu,
@@ -160,6 +170,7 @@ impl Nes {
         ppu.all_sprites = config.all_sprites;
         let half = div as u64 / 2;
         let mut nes = Nes {
+            gun: None,
             cpu: Cpu::new(), ppu, apu: Apu::new(config.region, config.famicom), cart, lines: Lines::default(), ram: [0; 0x800], pads: Pads::default(), cycle: 0, clock: 0, event: 0, bus: 0,
             sprites: None, stops: false, config, div: div as u64, before: [half - 1, half + 1],
         };
@@ -344,6 +355,10 @@ impl Nes {
                 self.settle();
                 return value;
             }
+            0x4017 if let Some(gun) = self.gun => {
+                let dark = !self.is_bright(gun.at);
+                self.bus = self.bus & 0xE0 | (dark as u8) << 3 | (gun.pulled as u8) << 4;
+            }
             0x4016 | 0x4017 => {
                 let (i, pads) = (at as usize & 1, &mut self.pads);
                 if pads.strobe {
@@ -393,6 +408,20 @@ impl Nes {
             }
         }
         self.settle();
+    }
+
+    /// Whether the beam has just drawn something bright there: what the gun sees glows for about twenty lines.
+    fn is_bright(&mut self, (x, y): (u8, u8)) -> bool {
+        self.ppu.run(self.clock - 1, &mut self.cart);
+        let now = self.ppu.line as usize * 341 + self.ppu.dot as usize;
+        let near = |at: u8, end: usize| (at as usize).saturating_sub(2)..(at as usize + 3).min(end);
+        near(y, HEIGHT).any(|y| {
+            near(x, WIDTH).any(|x| {
+                let drawn = y * 341 + x + 1;
+                let colour = self.ppu.frame[y * WIDTH + x] & 0x3F;
+                (drawn..drawn + 20 * 341).contains(&now) && (colour >= 0x20 && colour & 15 < 13 || colour == 0x10)
+            })
+        })
     }
 
     /// The processor stands still at a read, which it does again and again, while the sprites are copied or a byte of a sample is fetched.
@@ -485,7 +514,7 @@ impl Nes {
 
 impl Keep for Nes {
     fn keep(&mut self, k: &mut Keeper) {
-        let Self { cpu, ppu, apu, cart, lines, ram, pads, cycle, clock, event: _, bus, sprites, stops: _, config: _, div, before: _ } = self;
+        let Self { gun: _, cpu, ppu, apu, cart, lines, ram, pads, cycle, clock, event: _, bus, sprites, stops: _, config: _, div, before: _ } = self;
         k.bytes(ram);
         cycle.keep(k);
         clock.keep(k);

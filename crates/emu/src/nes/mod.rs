@@ -7,7 +7,7 @@ use core::mem::take;
 use alloc::{boxed::Box, sync::Arc, vec::Vec};
 
 use luneo_beam_nes::palette::{Look, colours};
-use luneo_beam_nes::{Config, HEIGHT, Nes as Core, Region, WIDTH, buttons, cart::Header};
+use luneo_beam_nes::{Config, Gun, HEIGHT, Nes as Core, Region, WIDTH, buttons, cart::Header};
 
 use crate::state::{self, Reader};
 use crate::{Error, Game, Input, Inside, Machine, Pad, Progress, System, Video, sum};
@@ -22,6 +22,7 @@ const PALETTE: usize = 1;
 const OVERSCAN: usize = 2;
 const SPRITE_LIMIT: usize = 3;
 const SOUND: usize = 4;
+const ZAPPER: usize = 5;
 
 /// Lines and columns at the edges that a TV set of the time didn't show: some games leave there what isn't meant to be seen.
 const EDGE: usize = 8;
@@ -39,6 +40,8 @@ pub struct Nes {
     /// A state was loaded: nobody knows whether it has the same in its battery's memory.
     loaded: bool,
     rate: u32,
+    /// Where the light gun points to, if there is one instead of the second controller.
+    gun: Option<(u8, u8)>,
 }
 
 /// The console by the name of the file, as collections have it: "Game (Europe).nes". The files themselves seldom say it.
@@ -106,7 +109,7 @@ impl Nes {
         let look = if option(PALETTE) != 0 { Look::Warm } else { Look::Neutral };
         let free = (option(REGION) == 0).then(|| (data.into(), look));
         Ok(Self {
-            core, id, free, colours: Box::new(colours(region, look)), hidden: [[0, 0], [EDGE, 0], [EDGE, EDGE]][option(OVERSCAN).min(2)], loaded: false, rate: 0,
+            core, id, free, colours: Box::new(colours(region, look)), hidden: [[0, 0], [EDGE, 0], [EDGE, EDGE]][option(OVERSCAN).min(2)], loaded: false, rate: 0, gun: (option(ZAPPER) != 0).then_some(((WIDTH / 2) as u8, (HEIGHT / 2) as u8)),
         })
     }
 
@@ -133,6 +136,11 @@ impl Machine for Nes {
         let keys = KEYS.iter().filter(|(key, _)| input.keys.has(*key)).fold(0, |all, (_, button)| all | button);
         let [first, second] = input.pads.map(held);
         self.core.hold([possible(first | keys), possible(second)]);
+        self.gun = self.gun.map(|(x, y)| {
+            let moved = |at: u8, by: i16, size: usize| (at as i32 + by as i32).clamp(0, size as i32 - 1) as u8;
+            (moved(x, input.mouse.x, WIDTH), moved(y, input.mouse.y, HEIGHT))
+        });
+        self.core.gun = self.gun.map(|at| Gun { at, pulled: input.mouse.left });
         self.core.run_picture(sound);
     }
 
@@ -146,6 +154,16 @@ impl Machine for Nes {
         out.iter_mut().zip(line).for_each(|(out, colour)| *out = self.colours[*colour as usize & 511]);
         out[..beside].fill(0);
         out[WIDTH - beside..].fill(0);
+        if let Some((x, middle)) = self.gun {
+            // A cross with a hole, so that what is aimed at can be seen, light on dark and dark on light.
+            let (x, far) = (x as usize, y.abs_diff(middle as usize));
+            let arm = match far { 0 => 3..=6, 3..=6 => 0..=0, _ => return };
+            for at in arm.flat_map(|by| [x.checked_sub(by), Some(x + by)]).flatten() {
+                if let Some(dot) = out.get_mut(at) {
+                    *dot = if *dot >> 8 & 0xFF > 0x80 { 0 } else { 0xFF_FFFF };
+                }
+            }
+        }
     }
 
     fn set_sound_rate(&mut self, rate: u32) {
@@ -163,6 +181,8 @@ impl Machine for Nes {
         out.extend((changes.len() as u32).to_le_bytes());
         out.extend(changes);
         out.push(number(self.core.config().region));
+        let (x, y) = self.gun.unwrap_or_default();
+        out.extend([x, y]);
         out.extend(self.core.save());
         state::finish(out)
     }
@@ -173,6 +193,7 @@ impl Machine for Nes {
         let size = r.number()? as usize;
         r.take(size)?;
         let region = [Region::Ntsc, Region::Pal, Region::Dendy].into_iter().nth(r.byte()? as usize).ok_or(Error::State)?;
+        let at = (r.byte()?, r.byte()?.min(HEIGHT as u8 - 1));
         if region == self.core.config().region {
             self.core = self.core.restored(r.0).ok_or(Error::State)?;
         } else {
@@ -181,6 +202,7 @@ impl Machine for Nes {
             self.core = other.restored(r.0).ok_or(Error::State)?;
             *self.colours = colours(region, *look);
         }
+        self.gun = self.gun.map(|_| at);
         self.loaded = true;
         self.core.set_sound_rate(self.rate);
         Ok(())

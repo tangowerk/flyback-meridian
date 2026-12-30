@@ -1,6 +1,6 @@
 //! What can be tried without anybody else's program: small ones, written here in bytes. For the public ones see scripts/fetch-nes-tests.sh.
 
-use luneo_beam_nes::{Config, HEIGHT, Nes, Region, WIDTH, buttons};
+use luneo_beam_nes::{Config, Gun, HEIGHT, Nes, Region, WIDTH, buttons};
 
 const HEADER: [u8; 16] = *b"NES\x1a\x01\x01\0\0\0\0\0\0\0\0\0\0";
 const PAL: Config = Config { region: Region::Pal, famicom: false, all_sprites: false };
@@ -229,4 +229,22 @@ fn the_battery_keeps_what_was_written() {
     next.run_picture(&mut Vec::new());
     assert_eq!(next.cart.battery()[5], 42);
     assert!(start(&file(0), Config::default()).cart.battery().is_empty());
+}
+
+#[test]
+fn the_gun_sees_what_is_bright_just_after_it_was_drawn() {
+    // The backdrop is white below a dark picture: no picture at all but the first colour. Counts in 0x20 how often there was light, in 0x21 how often none.
+    let program = |colour: u8| {
+        let begin = [WARM, &[0xA9, 0x3F, 0x8D, 0x06, 0x20, 0xA9, 0x00, 0x8D, 0x06, 0x20, 0xA9, colour, 0x8D, 0x07, 0x20, 0xA9, 0x00, 0x8D, 0x06, 0x20, 0x8D, 0x06, 0x20, 0xA9, 0x08, 0x8D, 0x01, 0x20]].concat();
+        let back = 0xC000 + begin.len() as u16;
+        let [low, high] = back.to_le_bytes();
+        // LDA $4017, AND #8, BEQ light, INC $21, JMP; light: INC $20, JMP.
+        [&begin[..], &[0xAD, 0x17, 0x40, 0x29, 0x08, 0xF0, 0x05, 0xE6, 0x21, 0x4C, low, high, 0xE6, 0x20, 0x4C, low, high]].concat()
+    };
+    for (colour, seen) in [(0x30, true), (0x0F, false)] {
+        let mut nes = start(&cartridge(0, 0, (1, 1), &program(colour), RTI, RTI), Config::default());
+        nes.gun = Some(Gun { at: (100, 100), pulled: false });
+        (0..5).for_each(|_| nes.run_picture(&mut Vec::new()));
+        assert_eq!((nes.ram[0x20] > 0, nes.ram[0x21] > 0), (seen, true), "{colour:x}");
+    }
 }

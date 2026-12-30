@@ -146,6 +146,8 @@ fn main() {
     let (width, height) = (e.video().width / SMALL, e.video().height);
     let mut sheet = vec![0u32; width * ACROSS * height * 4];
     let (mut sound, mut longest, mut loudest) = (Vec::new(), 0.0f64, 0);
+    // The sum of the squares and how many: how loud it is on the whole.
+    let mut power = (0.0f64, 0usize);
     let mut wishes = 0;
     let begun = Instant::now();
     for i in 0..pictures {
@@ -219,6 +221,7 @@ fn main() {
             wishes += 1;
         }
         longest = longest.max(start.elapsed().as_secs_f64());
+        power = sound.iter().flatten().fold(power, |(sum, n), s| (sum + (*s as f64).powi(2), n + 1));
         loudest = loudest.max(sound.iter().flatten().map(|s| s.unsigned_abs()).max().unwrap_or(0));
         if (i + 1) % (pictures / shots) == 0 && (i + 1) / (pictures / shots) <= shots {
             let n = ((i + 1) / (pictures / shots) - 1) as usize;
@@ -233,6 +236,6 @@ fn main() {
     if wishes > 0 {
         println!("{wishes} wishes, {:?}", e.progress());
     }
-    println!("{:.2} ms a picture, longest {:.2}, loudest {loudest}: {}", begun.elapsed().as_secs_f64() * 1e3 / pictures as f64, longest * 1e3, names[0]);
+    println!("{:.2} ms a picture, longest {:.2}, loudest {loudest}, on average {:.0}: {}", begun.elapsed().as_secs_f64() * 1e3 / pictures as f64, longest * 1e3, (power.0 / power.1.max(1) as f64).sqrt(), names[0]);
     write_ppm(out, width * ACROSS, &sheet);
 }

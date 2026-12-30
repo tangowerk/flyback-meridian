@@ -130,7 +130,8 @@ impl Sound {
                 *last += (now - *last) * self.amounts[2];
                 now = *last;
             }
-            let sample = now.clamp(-32767.0, 32767.0) as i16;
+            // As loud as the other machines, as far as there is room: the loudest games come near the end.
+            let sample = (now * 1.5).clamp(-32767.0, 32767.0) as i16;
             out.push([sample; 2]);
         }
         self.buffer.copy_within(ready..ready + TAPS + 1, 0);

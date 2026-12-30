@@ -278,6 +278,8 @@ systems! {
             // Eight sprites in a line, as it was. Without it they don't flicker.
             Choice { name: "sprite-limit", values: &["on", "off"], standard: 0 },
             Choice { name: "sound", values: &["nes", "famicom"], standard: 0 },
+            // The light gun instead of the second controller, moved with the mouse.
+            Choice { name: "zapper", values: &["off", "on"], standard: 0 },
         ],
         endings: &[Ending { name: "NES", disk: false, whole: true }],
         roms: &[],

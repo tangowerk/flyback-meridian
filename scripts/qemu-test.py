@@ -2779,7 +2779,7 @@ def nes(again, qmp_path, wait, port):
         assert time.monotonic() < end, "the key does nothing"
     ask("options|", 'Ok("region auto | palette neutral | overscan show | sprite-limit on | sound nes')
     ask("option|palette|1", 'Ok("done")')
-    ask("start|/games/nes/Unknown.nes", 'mapper 200')
+    ask("start|/games/nes/Unknown.nes", 'Err(Other("a cartridge of a kind that isn\'t known here: mapper 200"))')
     quiet(answered)
 
 
