@@ -332,6 +332,11 @@ impl<D: Device + 'static> Files<D> {
         self.ask(|r| *r == Request::Room(counted), || Request::Room(counted)).map_ok(|done| if let Done::Room(room) = done { room } else { Room::default() })
     }
 
+    /// The kind of file system, once something was read.
+    pub fn kind(&self) -> Option<&'static str> {
+        self.core.kind()
+    }
+
     /// Notes on the card how much is free. Other systems want to know, but it can wait until nobody writes any more.
     pub fn tidy(&mut self) -> Answer<(), D::Error> {
         self.change(|r| *r == Request::Tidy, || Request::Tidy)

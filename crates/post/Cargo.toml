@@ -1,0 +1,13 @@
+[package]
+name = "luneo-beam-post"
+description = "How the self test after the start words and lays out what it found"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dev-dependencies]
+luneo-beam-home = { path = "../beam" }
+luneo-beam-proto = { path = "../proto" }
+luneo-beam-shell = { path = "../shell" }
+luneo-beam-term = { path = "../term" }

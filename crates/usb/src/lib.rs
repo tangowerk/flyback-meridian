@@ -20,7 +20,7 @@ mod xbox;
 
 pub use bulk::{Bulk, STORAGE, bulk, milliamperes};
 pub use described::{BOOT_MOUSE, Moved, is_mouse};
-pub use name::{full_name, text};
+pub use name::{full_name, link, text};
 pub use events::{Clicks, Events, Way};
 pub use gauge::{Gauge, Link, Seat, Seats};
 pub use hid::is_boot_keyboard;

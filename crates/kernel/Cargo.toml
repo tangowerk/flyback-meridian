@@ -24,6 +24,7 @@ luneo-beam-home = { path = "../beam" }
 luneo-beam-intro = { path = "../intro" }
 luneo-beam-menu = { path = "../menu" }
 luneo-beam-net = { path = "../net" }
+luneo-beam-post = { path = "../post" }
 luneo-beam-proto = { path = "../proto" }
 luneo-beam-record = { path = "../record" }
 luneo-beam-saves = { path = "../saves" }
@@ -201,6 +202,9 @@ opt-level = "s"
 
 [profile.release.package.luneo-beam-saves]
 opt-level = "s"
+
+[profile.release.package.luneo-beam-post]
+opt-level = "z"
 
 [profile.release.package.luneo-beam-update]
 opt-level = "s"

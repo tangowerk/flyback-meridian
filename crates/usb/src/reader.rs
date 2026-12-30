@@ -35,6 +35,16 @@ impl Reader {
         }))
     }
 
+    /// How it speaks, as people know it from the switch of many controllers.
+    pub fn kind(&self) -> &'static str {
+        match self.0 {
+            Make::Xbox360(_) => "XInput",
+            Make::XboxOne(_) => "Xbox One",
+            Make::Switch(_) => "Switch",
+            Make::Hid(_) => "HID",
+        }
+    }
+
     /// Bytes to ask for at once: whole packets, as many as the longest report needs. A shorter packet ends it before.
     pub fn transfer_len(&self, max_packet: u16) -> usize {
         let packet = max_packet as usize;

@@ -635,6 +635,7 @@ dependencies = [
  "luneo-beam-intro",
  "luneo-beam-menu",
  "luneo-beam-net",
+ "luneo-beam-post",
  "luneo-beam-proto",
  "luneo-beam-record",
  "luneo-beam-remote",
@@ -727,6 +728,10 @@ version = "0.1.0"
 dependencies = [
  "luneo-beam-zip",
 ]
+
+[[package]]
+name = "luneo-beam-post"
+version = "0.1.0"
 
 [[package]]
 name = "luneo-beam-proto"
