@@ -313,7 +313,7 @@ where the keys are let go. The C64 remembers minutes, an Amiga and a Neo Geo abo
 forward faster than time; Alt+End, or select with the left shoulder button, keeps it so until the next time. Remotes with rewind and fast forward keys do the same.
 
 The PC, the Neo Geo, the radio and the weather are files of their own in `apps` on the card: `pc.app`, `neogeo.app`, `radio.app`, `weather.app`. The image has them, updates bring them, and without its file such an app
-says which one is missing. Ringlet, the music player and the picture viewer can come as files, too: `scp ringlet.app ADDRESS:/apps/` brings a newer version, which counts from its next start on, instead of the one that is built in; its
+says which one is missing. `https.app` beside them is no app, but what Beam itself uses for https ([docs/https.md](docs/https.md)). Ringlet, the music player and the picture viewer can come as files, too: `scp ringlet.app ADDRESS:/apps/` brings a newer version, which counts from its next start on, instead of the one that is built in; its
 states and settings stay. `rm /apps/ringlet.app` goes back. One that is made for another version of Beam is left alone, and
 `ls /apps` says so. If Beam's home is a USB disk, `apps` there counts as well: of two files of an app the one that was made later runs. Whatever an app does, it only has its own memory. A Pi with 1 GB only runs those that need little memory: all of these but the Neo Geo, the player and the viewer, of which the built-in ones run. `ls /apps` says so.
 
@@ -331,8 +331,8 @@ or picture takes the place of the one before, and begins at its beginning. The o
 - **Clock and weather**: `run weather`. It asks for a place first; nobody in the network hears of you before. Left and right go through three pages: the clock with the weather now and the next
   hours, the days to come, and the clock alone in large. OK opens the settings: place, Celsius or Fahrenheit, 24 or 12 hours. Without a network the last forecast stays and says from when it is.
   Weather data by [Open-Meteo.com](https://open-meteo.com/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), drawn anew and rounded here; it gets the place, rounded to
-  about a kilometre, and your address in the internet, at most every 15 minutes, by plain HTTP.
-- **Web radio**: `run radio`. Stations that send MP3 by plain HTTP: *Search for stations* takes a line of any words, `jazz berlin`, `80s` or
+  about a kilometre, and your address in the internet, at most every 15 minutes.
+- **Web radio**: `run radio`. Stations that send MP3, by HTTP or HTTPS: *Search for stations* takes a line of any words, `jazz berlin`, `80s` or
   `klassik schweiz`: each has to be in the name, in a genre, or say where the station is, and a country can be set for all searches. [radio-browser.info](https://www.radio-browser.info/)
   gets these words and your address, in up to 8 short questions. Or write an address by hand, or `run list.m3u` (or `.pls`) from the card. *Keep this station* puts the one that plays into the list, which is `/saves/RADIO/RADIO.TXT`, an M3U.
   OK switches a station on and off, left and right change the volume. The bar shows the seconds that wait against a line that stalls; if that isn't enough it says how many gaps there were.
@@ -464,6 +464,7 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/tool` | `beam-update` |
 | `crates/emu` | the emulators behind one interface; how to add one is in its `lib.rs` |
 | `crates/app`, `crates/apps` | an app as one file: what is in it and whether it can be loaded, and the programs themselves (`scripts/apps.sh`); a workspace of its own |
+| `crates/tls`, `crates/https`, `crates/secure` | https: TLS as a machine for bytes, the helper that it runs in, and what the kernel and that one say to each other; [docs/https.md](docs/https.md) |
 | `crates/a500` | the Amiga 500: 68000, chips and drives on one bus, clock by clock |
 | `crates/zip` | .zip, .gz and .tar, read and written in small steps, and the deflate of PNG |
 | `crates/nes` | the NES: processor, picture, sound and cartridges, cycle by cycle; `scripts/fetch-nes-tests.sh` gets the public test programs |

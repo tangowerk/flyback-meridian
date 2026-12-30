@@ -39,7 +39,7 @@ commands here. A script needs no `chmod`: its ending `.sh` or its first line is 
 Options are the usual ones, not all: `help sort` tells which.
 
 - `scp` knows `-r`, `-P` and `-q`; it asks before it replaces a file here, and doesn't go from one other computer to another.
-- `curl` and `wget` know http, not https, and the options that scripts use most; `curl` ends with the codes it has elsewhere.
+- `curl` and `wget` know http and https, and the options that scripts use most (not `-k`: a wrong certificate is always a no); `curl` ends with the codes it has elsewhere.
 - `gzip` `gunzip` `zcat` `zip` `unzip` are there, too. `tar` reads what GNU, POSIX and old systems write, but no files with holes. It asks before it replaces something (`-U` doesn't, `-k` keeps
   what is there), except in scripts, and `zip` always makes a new file.
 - `sed` has all commands but `w`, and `-n -e -f -E -i`, `-i.bak` too.

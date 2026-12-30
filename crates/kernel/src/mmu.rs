@@ -11,7 +11,7 @@ use core::cell::UnsafeCell;
 use core::ptr::addr_of;
 
 use crate::heap;
-use luneo_beam_app::{BASE, Behind, Plan, ROOM};
+use luneo_beam_app::{BASE, Behind, HELPER_ASKED, HELPER_ROOM, Plan, ROOM};
 
 const BLOCK: usize = 2 << 20;
 /// Everything from here to 4 GiB is peripherals (GENET, PCIe, GIC, the BCM2835 block).
@@ -85,6 +85,20 @@ static APPS: Apps = Apps { low: UnsafeCell::new([0; 512]), room: UnsafeCell::new
 const _: () = assert!(BASE.is_multiple_of(1 << 30) && BASE >> 30 < 64 && BASE >> 30 != PCIE >> 30 && ROOM <= 1 << 30 && luneo_beam_app::BLOCK == BLOCK);
 
 static ROOMS: Rooms = Rooms { level3: UnsafeCell::new([[0; 512]; FINE]), level2: UnsafeCell::new([[0; 512]; heap::GUESTS]), level1: UnsafeCell::new([[0; 512]; heap::GUESTS]) };
+
+/// The map for the kernel's helper: like that of an app, but below `BASE` there is nothing at all for it.
+#[repr(C, align(4096))]
+struct Clerk {
+    room: UnsafeCell<[u64; 512]>,
+    level1: UnsafeCell<[u64; 512]>,
+}
+// SAFETY: core 0 writes it before the others start, then core 3 while nobody is in that room.
+unsafe impl Sync for Clerk {}
+static CLERK: Clerk = Clerk { room: UnsafeCell::new([0; 512]), level1: UnsafeCell::new([0; 512]) };
+/// Its number, behind those of the rooms.
+const CLERK_ASID: u64 = (heap::GUESTS + heap::APPS + 1) as u64;
+/// The block between what it is asked and its stack.
+const CLERK_GUARD: usize = HELPER_ROOM - 2 * BLOCK;
 
 unsafe extern "C" {
     static __text_end: u8;
@@ -230,6 +244,9 @@ fn make_apps(kernel: *mut u64) {
             (1..4).for_each(|i| level1.add(i).write_volatile(kernel.add(i * 512) as u64 | TABLE));
             level1.add(BASE >> 30).write_volatile(rooms.add(app * 512) as u64 | TABLE);
         }
+        let level1 = CLERK.level1.get() as *mut u64;
+        (0..4).for_each(|i| level1.add(i).write_volatile(kernel.add(i * 512) as u64 | TABLE));
+        level1.add(BASE >> 30).write_volatile(CLERK.room.get() as u64 | TABLE);
     }
 }
 
@@ -266,6 +283,41 @@ pub unsafe fn open_app(guest: usize, plan: &Plan) {
     }
     // SAFETY: barriers.
     unsafe { asm!("dsb ish", "isb", options(nostack)) };
+}
+
+/// The same for the kernel's helper.
+///
+/// # Safety
+/// No core is there.
+pub unsafe fn open_clerk(at: usize, plan: &Plan) {
+    // SAFETY: inside the array, and nobody uses this map.
+    let table = |i: usize| unsafe { (CLERK.room.get() as *mut u64).add(i) };
+    // SAFETY: as above. What was there is forgotten before something else is.
+    unsafe {
+        (0..HELPER_ROOM / BLOCK).for_each(|i| table(i).write_volatile(0));
+        asm!("dsb ishst", "tlbi aside1is, {}", "dsb ish", "isb", in(reg) CLERK_ASID << 48, options(nostack));
+        for i in (0..HELPER_ROOM / BLOCK).filter(|i| i * BLOCK != CLERK_GUARD) {
+            let rights = match i {
+                i if i < plan.code => READ_ONLY | NOT_BY_KERNEL,
+                i if i < plan.code + plan.constants || i * BLOCK == HELPER_ASKED => READ_ONLY | NEVER_EXECUTE,
+                _ => NEVER_EXECUTE,
+            };
+            table(i).write_volatile((at + i * BLOCK) as u64 | INNER_SHAREABLE | NOT_GLOBAL | ACCESSED | CACHED << 2 | VALID | FOR_ALL | rights);
+        }
+        asm!("dsb ish", "isb", options(nostack));
+    }
+}
+
+/// This core uses the map of the kernel's helper until `enter(None)`.
+pub fn enter_clerk() {
+    let table = CLERK.level1.get() as u64 | CLERK_ASID << 48;
+    // SAFETY: as in `enter`.
+    unsafe { asm!("msr ttbr0_el1, {}", "isb", in(reg) table, options(nostack)) };
+}
+
+/// Whether the helper that touched this address had used up its stack.
+pub fn is_clerk_guard(address: usize) -> bool {
+    (BASE + CLERK_GUARD..BASE + CLERK_GUARD + BLOCK).contains(&address)
 }
 
 /// What was written there can be executed.

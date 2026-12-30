@@ -1,4 +1,5 @@
-//! `curl` and `wget`: what a web server has, into the pipe or a file, in pieces of any number. Plain http; for https one place is left open ([`Line`]).
+//! `curl` and `wget`: what a web server has, into the pipe or a file, in pieces of any number. With https the line itself is another one
+//! ([`Line`]), which only opens if the server has shown who it is; all else is the same.
 //!
 //! What a server says isn't believed: heads have a limit, and an answer that is shorter than it says is an error, so that a file from before stays. Who
 //! types an address may call whatever they like, also a device at home. But a server out there can't lead them to one: it would be asked in their name.
@@ -16,7 +17,7 @@ use crate::{
 };
 use alloc::{format, string::{String, ToString}, vec, vec::Vec};
 use luneo_beam_files::is_name;
-use luneo_beam_home::{News, SocketAddrV4, Stage, Way, is_outside};
+use luneo_beam_home::{Fault, News, SocketAddrV4, Stage, Way, is_outside};
 use luneo_beam_web::{Head, Reader, Url};
 
 const NAME: &str = concat!("luneo-beam/", env!("CARGO_PKG_VERSION"));
@@ -42,15 +43,23 @@ fn wrong<T>(code: i32, why: impl ToString) -> Try<T> {
     Err(Wrong(code, why.to_string()))
 }
 
-/// The way to a server. TLS gets its place here, between these bytes and the wire; nobody else has to know.
+/// The way to a server, with TLS or without; nobody else has to know.
 struct Line(Wire);
 
 impl Line {
     async fn open(ctx: &Ctx, url: &Url, to: SocketAddrV4) -> Try<Self> {
         let no = |why: String| Wrong(7, format!("{}: {why}", url.place()));
-        let wire = Wire::open(ctx, Way::Tcp(to)).await.map_err(no)?;
+        let way = if url.secure { Way::Tls { to, host: url.host.clone() } } else { Way::Tcp(to) };
+        let wire = Wire::open(ctx, way).await.map_err(no)?;
         let until = ctx.port.borrow().now + OPEN_US;
-        if wire.opens(until).await.map_err(|why| no(why.to_string()))? { Ok(Self(wire)) } else { wrong(28, format!("{}: no answer", url.place())) }
+        if wire.opens(until).await.map_err(|why| {
+            let code = match why {
+                Fault::Certificate(_) => 60,
+                Fault::Secure(_) => 35,
+                _ => 7,
+            };
+            Wrong(code, no(why.to_string()).1)
+        })? { Ok(Self(wire)) } else { wrong(28, format!("{}: no answer", url.place())) }
     }
 
     /// Sends what it can; how much that was, what came, and how it stands.
@@ -112,7 +121,7 @@ impl Ask {
         if !self.fixed && (status == 303 && self.method != "HEAD" || matches!(status, 301 | 302) && self.method == "POST") {
             (self.method, self.body) = ("GET".into(), None);
         }
-        if (&from.host, from.port) != (&to.host, to.port) {
+        if (&from.host, from.port, from.secure) != (&to.host, to.port, to.secure) {
             self.lines.retain(|l| !["authorization", "cookie", "host"].iter().any(|n| l.0.eq_ignore_ascii_case(n)));
         }
     }
@@ -235,9 +244,6 @@ fn shown(head: &Head) -> Vec<u8> {
 async fn fetch(mut ask: Ask, mut url: Url, sink: &mut Sink<'_>) -> Try<()> {
     let mut before = None;
     for _ in 0..=FOLLOWS {
-        if url.secure {
-            return wrong(1, format!("{url}: https isn't there yet, only http"));
-        }
         let ctx = sink.ctx;
         let address = find(ctx, &url.host).await.map_err(|why| Wrong(6, why))?;
         let link = ctx.now(|w| w.net().link()).await;
@@ -396,6 +402,7 @@ fn of_wget(code: i32) -> i32 {
         3 => 2,
         6 | 7 | 18 | 28 | 52 | 56 => 4,
         22 | 47 => 8,
+        35 | 60 => 5,
         23 => 3,
         _ => 1,
     }

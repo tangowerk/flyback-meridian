@@ -31,6 +31,7 @@ import types
 import zipfile
 import zlib
 
+import fake_tls
 import fake_web
 import keys
 import smb_test
@@ -578,7 +579,7 @@ def test_bring():
             subprocess.run(["mcopy", "-D", "o", "-i", card, tmp / "file", f"::{name}"], check=True)
 
         # Those that no kernel has, and the one that is there.
-        all_of_it = {f"{name}.app" for name in ("neogeo", "pc", "radio", "weather", "ringlet")}
+        all_of_it = {f"{name}.app" for name in ("https", "neogeo", "pc", "radio", "weather", "ringlet")}
         subprocess.run(["mmd", "-i", card, "::apps"], check=True)
         put("apps/ringlet.app", changed_app("ringlet", build=100))
         shutil.copytree(ROOT / "target/apps", tmp / "apps")
@@ -5896,7 +5897,7 @@ def app_files(_, wait, port):
     for _, path, why in bad_apps((ROOT / "target/apps/ringlet.app").read_bytes()).values():
         ask(f"start|{path}", f'Err(Other("{why}' if why else 'Ok("done")')
         ask("list|/", 'Ok("')
-    ask("remarks|/apps", 'Ok("radio.app is damaged: copy it again | weather.app has another app in it")')
+    ask("remarks|/apps", 'Ok("radio.app is damaged: copy it again | weather.app has another app in it | https.app is missing: ')
     ask("remarks|/", 'Ok("")')
     # Four rooms for files in 2 GB: the fifth one takes that of the one that was used longest ago.
     for n in range(1, 5):
@@ -5932,6 +5933,12 @@ def app_files(_, wait, port):
     ask("start|/own.prb", 'Ok("done")')
     press("=40", "@0.1", "=40")
     until_said("read|/probe/card/bytes", 'Ok("4 \\"5120')
+    # Random numbers, twice: others the second time.
+    ask("start|/noise.prb", 'Ok("done")')
+    press("=40", "@0.1", "=40")
+    until_said("read|/probe/card/files", 'Ok("1 \\"2')
+    ask("read|/probe/card/bytes", 'Ok("2 ')
+    assert int(re.findall(r"WORLD read\|/probe/card/bytes = Ok\(\"2 \\\"(\d+)", wait.log())[-1]) >= 28, "the same random numbers"
     # So does the PC, which translates its programs. It has 16 MB here, and a state brings all of it back.
     ask("start|/games/pc/Heavy.img", 'Ok("done")')
     assert wait("IBM PC 486 comes from a file"), "not the file"
@@ -6039,7 +6046,7 @@ def other_beams(_, wait, port):
     answered, ask = asker(wait, port)
     assert wait("ringlet.app is for a newer Beam: update Beam. The built-in one runs"), "nobody says so after the start"
     ask("remarks|/apps", 'Ok("radio.app is no app | ringlet.app is for a newer Beam: update Beam. The built-in one runs | viewer.app is no app. The built-in one runs'
-        ' | weather.app is for an older Beam: copy the one of this Beam into /apps | neogeo.app, pc.app are missing: update Beam again, or copy them into /apps")')
+        ' | weather.app is for an older Beam: copy the one of this Beam into /apps | https.app, neogeo.app, pc.app are missing: update Beam again, or copy them into /apps")')
     for path in ("/apps/ringlet", "/apps/ringlet.app"):
         ask(f"start|{path}", 'Ok("done")')
     # Those that aren't built in say why they don't run.
@@ -6066,13 +6073,124 @@ def without_files(_, wait, port):
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     answered, ask = asker(wait, port)
     # Others need one, and say so.
-    assert wait("apps: neogeo.app, pc.app, radio.app, weather.app are missing: update Beam again, or copy them into /apps"), "nobody says so after the start"
-    ask("remarks|/apps", 'Ok("neogeo.app, pc.app, radio.app, weather.app are missing: ')
+    assert wait("apps: https.app, neogeo.app, pc.app, radio.app, weather.app are missing: update Beam again, or copy them into /apps"), "nobody says so after the start"
+    ask("remarks|/apps", 'Ok("https.app, neogeo.app, pc.app, radio.app, weather.app are missing: ')
     for path, name in (("/games/pc/Heavy.img", "pc"), ("/apps/radio", "radio"), ("/apps/weather", "weather"), ("/games/neogeo/none.zip", "neogeo")):
         ask(f"start|{path}", f'Err(Other("{name}.app is missing: update Beam again, or copy it into /apps')
     ask("start|/apps/ringlet", 'Ok("done")')
     ask("read|/ringlet/memory|0", 'Ok("64 \\"\\\\u{7}')
     quiet(answered)
+
+
+HTTPS_CARD = ROOT / "target/test-https-card.img"
+
+
+# What the helper of the tests does when it is asked for these names (crates/https), and a word of the log.
+HTTPS_CRASHES = {"crash": "it was told to crash", "wild": "0x21000000", "read": "0x14000000", "deep": "stack", "full": "memory", "hang": ""}
+
+
+def https(server, qmp_path, wait, port):
+    """Lines with TLS by the helper, what it refuses, and that it may crash as it likes."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
+    to = f"10.0.2.2:{server.server_address[1]}"
+    # Without the time no certificate can be judged.
+    ask(f"fetch|{to}|a.example|10", 'Ok("no https: nobody has told Beam the time yet 0')
+    ask(f"now|{int(time.time())}", "Ok")
+    for n in (0, 10, 300_000):
+        ask(f"fetch|{to}|a.example|{n}", f'Ok("ended {fake_tls.told(n)};')
+    four = ", ".join(4 * [f"ended {fake_tls.told(70_000)}"])
+    ask(f"fetch|{to}|a.example|70000|4", f'Ok("{four};')
+    for name in ("expired.w.example", "stranger.w.example", "b.example"):
+        ask(f"fetch|{to}|{name}|10", 'Ok("')
+        said = wait.log().rsplit(f"WORLD fetch|{to}|{name}|10 = ", 1)[1].split("\n")[0]
+        assert "ended" not in said and " 0 00000000;" in said and "helper" not in said, said
+    # Each time it is loaded anew, and a game beside it notices nothing.
+    ask("start|/games/c64/Probe.prg", 'Ok("done")')
+    for n, (name, word) in enumerate(HTTPS_CRASHES.items(), 1):
+        ask(f"fetch|{to}|{name}.example|10", 'Ok("the helper for https has crashed 0')
+        assert wait("https: the helper is gone", n), name
+        assert word in wait.log().rsplit("https: the helper is gone", 1)[1].split("\n")[0], f"{name}: not for the right reason"
+        ask(f"fetch|{to}|a.example|5000", f'Ok("ended {fake_tls.told(5000)};')
+        ask("guest|", 'Ok("Some')
+    ask("turns|", "Ok")
+    ask("end|", 'Ok("done")')
+    # An app over the helper: a person, two servers one after the other, and what they say.
+    web = fake_web.start()
+    web.socket = fake_tls.context().wrap_socket(web.socket, server_side=True)
+    ask(f"detour|10.0.2.2:{web.server_port}|a.example", "Ok")
+    ask("start|/apps/weather", 'Ok("done")')
+
+    def until_said(line, want):
+        end = time.monotonic() + 40
+        while not answered(line, want, timeout=1):
+            assert time.monotonic() < end, f"{line}: never {want}"
+
+    until_said("guest|", 'Ok("Some')
+    time.sleep(1)
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    press(*"=05 @0.1 =08 @0.1 =15 @0.1 =0f @0.1 =0c @0.1 =11 @0.1 =28".split())
+    until_said("passes|", 'Ok("[] Some(\\"weather')
+    time.sleep(1)
+    press("=51", "@0.3", "=28")
+    end = time.monotonic() + 30
+    while not web.web.asked:
+        assert time.monotonic() < end, "the place was never asked for"
+        time.sleep(0.2)
+    time.sleep(1.5)
+    press("=28")
+    until_said("read|/weather/weather/sky", 'Ok("4 \\"Rain')
+    assert [host for host, _ in web.web.asked] == ["geocoding-api.open-meteo.com", "api.open-meteo.com"], web.web.asked
+    ask("end|", 'Ok("done")')
+    web.shutdown()
+    # A person in the shell: a file from a server that shows the right name, none from one whose certificate has expired.
+    with tempfile.TemporaryDirectory() as folder:
+        pathlib.Path(folder, "page").write_bytes(fake_tls.page(300_000))
+        servers = []
+        for name in ("good", "expired"):
+            servers.append(http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(http.server.SimpleHTTPRequestHandler, directory=folder)))
+            servers[-1].socket = fake_tls.context(name).wrap_socket(servers[-1].socket, server_side=True)
+            threading.Thread(target=servers[-1].serve_forever, daemon=True).start()
+        good, expired = (f"https://10.0.2.2:{s.server_port}/page" for s in servers)
+        # Behind a game the first key only leads to the shell.
+        press("=2c")
+        time.sleep(1)
+        press(*typed(f"mkdir -p /home; cd /home; curl -so page {good}; echo $? >codes; curl -s {expired}; echo $? >>codes; wget -qO none {expired}; echo $? >>codes"), "=28")
+        until_said("read|/home/codes", 'Ok("7 ')
+        for s in servers:
+            s.shutdown()
+    time.sleep(4)
+    quiet(answered)
+
+
+def https_without(why, server, qmp_path, wait, port):
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
+    ask(f"now|{int(time.time())}", "Ok")
+    ask(f"fetch|10.0.2.2:{server.server_address[1]}|a.example|10", f'Ok("no https: {why}')
+    quiet(answered)
+
+
+def test_https():
+    fill_states(HTTPS_CARD)
+    bring_app(HTTPS_CARD, "weather")
+    card, extra = f"{HTTPS_CARD}@@1048576", ("-drive", f"if=sd,format=raw,file={HTTPS_CARD}")
+    helper = (ROOT / "target/apps-test/https.app").read_bytes()
+    with tempfile.TemporaryDirectory() as tmp:
+        server = fake_tls.start()
+        (apps := pathlib.Path(tmp, "apps")).mkdir()
+        damaged = bytearray(helper)
+        damaged[len(damaged) // 2] ^= 1
+        for name, data, why in (("no helper", None, "https.app is missing: update Beam again"), ("a damaged helper", damaged, "https.app: "), ("a helper cut off", helper[:300_000], ""), ("https", helper, None)):
+            if data:
+                (apps / "https.app").write_bytes(data)
+                subprocess.run(["mcopy", "-o", "-s", "-i", card, apps, "::"], check=True)
+            log = run(name, "systems", "ready", functools.partial(https, server) if why is None else functools.partial(https_without, why, server), extra)
+            assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1, name
+            check_card(HTTPS_CARD)
+        server.shutdown()
+        page, codes = (subprocess.run(["mtype", "-i", card, f"::home/{name}"], check=True, stdout=subprocess.PIPE).stdout for name in ("page", "codes"))
+        assert page == fake_tls.page(300_000) and codes == b"0\n60\n5\n", f"{len(page)} bytes, {codes}"
 
 
 def test_app_files():
@@ -6091,7 +6209,7 @@ def test_app_files():
         for name in ("a.png", "a.mod", "strange.app"):
             (path := pathlib.Path(tmp, name)).write_bytes(bytes(2000))
             subprocess.run(["mcopy", "-i", card, path, "::"], check=True)
-        games = {f"p{n}": (20 + n, 0) for n in range(1, 5)} | {f"crash{kind}": (64, kind) for kind in APP_CRASHES} | {"made": (64, 56), "own": (64, 57)}
+        games = {f"p{n}": (20 + n, 0) for n in range(1, 5)} | {f"crash{kind}": (64, kind) for kind in APP_CRASHES} | {"made": (64, 56), "own": (64, 57), "noise": (64, 67)}
         for name, (red, kind) in games.items():
             (path := pathlib.Path(tmp, f"{name}.prb")).write_bytes(b"PRB1" + bytes([red, 0x80, 0xc0, kind]))
             subprocess.run(["mcopy", "-i", card, path, "::"], check=True)
@@ -7767,7 +7885,7 @@ KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,s
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("autoexec", "tidy", "ssh", "shell", "world", "faults", "play", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "keyboard", "modes", "nas", "net", "newest", "kept", "system")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring")}
-NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "app_files", "viewer", "ringlet", "player", "weather", "radio", "apps", "mcp", "record")}
+NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "app_files", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 NEEDS |= {"installs": {"card", "short-trial"}, "clock": {"keys", "short-trial"}}
 NEEDS |= {"output": {"keys"}}
@@ -7778,9 +7896,13 @@ wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]
 for name, features in KERNELS.items():
     if name in wanted:
         build(name, features)
-if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files", "housed", "bring", "joysticks", "pull", "weather", "radio", "ssh"} & set(sys.argv[1:]):
+if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files", "housed", "bring", "joysticks", "pull", "weather", "radio", "https", "ssh"} & set(sys.argv[1:]):
     for which in ([], ["probe"]):
         subprocess.run([ROOT / "scripts/apps.sh", *which], check=True, stdout=subprocess.DEVNULL)
+
+
+if not sys.argv[1:] or "https" in sys.argv[1:]:
+    subprocess.run([ROOT / "scripts/apps.sh", "https-test"], check=True, stdout=subprocess.DEVNULL)
 
 
 def test_updates():
@@ -7842,7 +7964,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_keyboard, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_keyboard, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):

@@ -248,8 +248,10 @@ impl Answer for Fault {
             Fault::BadName => 8,
             Fault::NoGuest => 9,
             Fault::Other(_) => 10,
+            Fault::Certificate(_) => 11,
+            Fault::Secure(_) => 12,
         });
-        if let Fault::Other(why) = self {
+        if let Fault::Other(why) | Fault::Certificate(why) | Fault::Secure(why) = self {
             why.put(out);
         }
     }
@@ -267,6 +269,8 @@ impl Answer for Fault {
             8 => Fault::BadName,
             9 => Fault::NoGuest,
             10 => Fault::Other(String::get(from)?),
+            11 => Fault::Certificate(String::get(from)?),
+            12 => Fault::Secure(String::get(from)?),
             _ => return None,
         })
     }
@@ -357,6 +361,12 @@ impl Answer for Wish {
                 out.push(10);
                 call.put(out);
             }
+            Wish::Secure { host, port } => {
+                out.push(11);
+                put_slice(&host.as_bytes()[..host.floor_char_boundary(MOST_NAME)], out);
+                (*port as u32).put(out);
+            }
+            Wish::Noise => out.push(12),
         }
     }
 
@@ -374,6 +384,8 @@ impl Answer for Wish {
             8 => Wish::Say { call: u32::get(from)?, data: from.slice(PIECE)?.to_vec() },
             9 => Wish::Take { call: u32::get(from)?, len: from.len(PIECE)? },
             10 => Wish::HangUp(u32::get(from)?),
+            11 => Wish::Secure { host: String::from_utf8_lossy(from.slice(MOST_NAME)?).into_owned(), port: u32::get(from)?.try_into().ok()? },
+            12 => Wish::Noise,
             _ => return None,
         })
     }

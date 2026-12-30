@@ -66,6 +66,11 @@ impl Url {
         Self::parse(&format!("{kind}://{}:{}{path}", self.host, self.port))
     }
 
+    /// The same without https, if it is where such pages usually are.
+    pub fn without_tls(&self) -> Option<Self> {
+        (self.secure && self.port == 443).then(|| Self { secure: false, port: 80, ..self.clone() })
+    }
+
     /// As the server is told: the port only if it isn't the usual one.
     pub fn place(&self) -> String {
         if self.port == if self.secure { 443 } else { 80 } { self.host.clone() } else { format!("{}:{}", self.host, self.port) }
