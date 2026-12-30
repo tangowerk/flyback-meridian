@@ -2316,6 +2316,7 @@ impl Play {
         self.hands = Hands { swapped: self.hands.swapped, ..Hands::default() };
         self.drawing = Drawing::None;
         self.pace.start(display.count());
+        audio.begin();
     }
 
     /// Call in every turn of the main loop. `paused`: somebody is in the menu.
