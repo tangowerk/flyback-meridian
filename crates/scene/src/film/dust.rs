@@ -74,10 +74,10 @@ pub(super) fn fire(all: &mut Vec<[u8; PUFF]>, ship: &Place, seconds: f32, much: 
     }
     all.extend((0..FLAMES).map(|i| {
         let age = way(i, seconds, 2.6);
-        let wide = 1.0 + 8.5 * (age * 1.5).min(1.0);
-        let at = v3((chance(i, 1) * 2.0 - 1.0) * wide, -1.0 - 1.4 * chance(i, 2) + 2.0 * age * age, -18.5 + 58.0 * age);
+        let wide = 1.0 + 7.0 * (age * 1.5).min(1.0);
+        let at = v3((chance(i, 1) * 2.0 - 1.0) * wide, -1.0 - 1.4 * chance(i, 2) + 2.0 * age * age, -18.5 + 44.0 * age);
         let colour = [1.0, 0.62 - 0.32 * age, 0.40 - 0.32 * age];
-        puff(ship.point(at), 0.9 + 3.4 * age, colour, much * 0.30 * (1.0 - age) * (age * 9.0).min(1.0), true, i)
+        puff(ship.point(at), 0.8 + 1.3 * age, colour, much * 0.34 * (1.0 - age) * (1.0 - age) * (age * 9.0).min(1.0), true, i)
     }));
 }
 
