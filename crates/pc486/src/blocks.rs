@@ -150,6 +150,17 @@ struct Place {
     block: u32,
 }
 
+/// Four bytes that are a number of one instruction, or of the same one in two blocks, and nothing else. Programs that draw with such numbers
+/// write them for each column anew.
+#[derive(Clone, Copy)]
+struct Number {
+    at: u32,
+    /// Places in the list of all, twice, and one more if it is `imm` and not `disp`.
+    ops: [u32; 2],
+}
+
+const NUMBERS: usize = 64;
+
 pub(crate) struct Blocks<B: Bus> {
     ops: Vec<Op<B>>,
     blocks: Vec<Block>,
@@ -172,6 +183,7 @@ pub(crate) struct Blocks<B: Bus> {
     pub stamp: u32,
     /// Blocks that have lost their code so far.
     pub lost: u32,
+    numbers: [Number; NUMBERS],
     native: Option<Native<B>>,
 }
 
@@ -184,7 +196,7 @@ impl<B: Bus> Clone for Blocks<B> {
 
 impl<B: Bus> Blocks<B> {
     pub fn new(pages: usize) -> Self {
-        Self { ops: Vec::with_capacity(OPS), blocks: Vec::with_capacity(BLOCKS), hash: vec![NONE; HASH], killed: vec![(DEAD, NONE); HASH], parts: vec![NONE; pages * (0x1000 / BORDER as usize)], pages: vec![0; pages], code: vec![0; pages << 6], places: vec![Place { linear: 0, kind: NONE, epoch: 0, block: 0 }; PLACES], epoch: 0, current: Cell::new(NONE), stamp: 1, lost: 0, native: None }
+        Self { ops: Vec::with_capacity(OPS), blocks: Vec::with_capacity(BLOCKS), hash: vec![NONE; HASH], killed: vec![(DEAD, NONE); HASH], parts: vec![NONE; pages * (0x1000 / BORDER as usize)], pages: vec![0; pages], code: vec![0; pages << 6], places: vec![Place { linear: 0, kind: NONE, epoch: 0, block: 0 }; PLACES], epoch: 0, current: Cell::new(NONE), stamp: 1, lost: 0, numbers: [Number { at: NONE, ops: [NONE; 2] }; NUMBERS], native: None }
     }
 
     pub fn clear(&mut self) {
@@ -195,6 +207,7 @@ impl<B: Bus> Blocks<B> {
         self.parts.fill(NONE);
         self.pages.fill(0);
         self.code.fill(0);
+        self.numbers.iter_mut().for_each(|n| n.at = NONE);
         if let Some(native) = &mut self.native {
             native.clear();
         }
@@ -361,6 +374,17 @@ impl<B: Bus> Blocks<B> {
 
     /// Somebody has written there, and `mem` is as it is now: whatever was decoded from it may no longer be true.
     pub fn written(&mut self, mem: &[u8], at: u32, bytes: u32) {
+        let number = self.numbers[Self::number(at)];
+        if bytes == 4
+            && number.at == at
+            && let Some(value) = mem.get(at as usize..).and_then(|m| m.first_chunk()).map(|v| u32::from_le_bytes(*v))
+        {
+            for i in number.ops.into_iter().filter(|i| *i != NONE) {
+                let op = &self.ops[(i >> 1) as usize];
+                if i & 1 != 0 { &op.imm } else { &op.disp }.set(value);
+            }
+            return;
+        }
         let end = at + bytes;
         let mut from = at;
         while from < end {
@@ -370,6 +394,71 @@ impl<B: Bus> Blocks<B> {
             }
             from = to;
         }
+        if bytes == 4
+            && let Some(ops) = self.find_number(mem, at)
+        {
+            self.numbers[Self::number(at)] = Number { at, ops };
+        }
+    }
+
+    fn number(at: u32) -> usize {
+        (at ^ at >> 6) as usize & (NUMBERS - 1)
+    }
+
+    /// Whether these four bytes are what [`Number`] says, in all blocks there are, and nothing has to be done but to change them.
+    fn find_number(&self, mem: &[u8], at: u32) -> Option<[u32; 2]> {
+        let mut found = [NONE; 2];
+        for part in Self::parts(at, at + 4) {
+            let mut entry = self.parts[part];
+            while entry != NONE {
+                let b = &self.blocks[(entry >> 1) as usize];
+                entry = b.neighbours[(entry & 1) as usize];
+                let begin = b.key >> 1;
+                if b.key == DEAD || begin >= at + 4 || begin + b.len as u32 <= at {
+                    continue;
+                }
+                if b.single || b.second != NONE {
+                    return None;
+                }
+                for i in b.first as usize..b.first as usize + b.whole as usize {
+                    let op = &self.ops[i];
+                    let (place, end) = (begin + op.next as u32 - op.len as u32, begin + op.next as u32);
+                    if place >= at + 4 || end <= at {
+                        continue;
+                    }
+                    if place > at || end < at + 4 || self.native.is_some() && !op.loose.get() {
+                        return None;
+                    }
+                    // Two numbers without a bit in common, each of which is seen as it is, while all else stays: then it is one of four bytes.
+                    let mut bytes = [0; decode::LONGEST];
+                    bytes[..op.len as usize].copy_from_slice(mem.get(place as usize..end as usize)?);
+                    let mut try_it = |value: u32| {
+                        bytes[(at - place) as usize..][..4].copy_from_slice(&value.to_le_bytes());
+                        let Decoded::Op(new, ends) = decode::decode::<B>(&bytes[..op.len as usize], b.key & 1 != 0, op.next - op.len as u16) else { return None };
+                        let same = new.shape() == op.shape() && ends == op.ends && new.code.get() == op.code.get();
+                        // Of a block's first instruction the function may be another one by now.
+                        let runs = self.native.is_some() || core::ptr::fn_addr_eq(new.run.get(), op.run.get());
+                        match (new.imm.get() == value, new.disp.get() == value) {
+                            _ if !same || !runs => None,
+                            (true, false) if new.disp.get() == op.disp.get() => Some(1),
+                            (false, true) if new.imm.get() == op.imm.get() => Some(0),
+                            _ => None,
+                        }
+                    };
+                    let which = try_it(0x1234_5678)?;
+                    if try_it(!0x1234_5678) != Some(which) {
+                        return None;
+                    }
+                    *found.iter_mut().find(|f| **f == NONE)? = (i as u32) << 1 | which;
+                }
+            }
+        }
+        (found[0] != NONE).then_some(found)
+    }
+
+    /// There are other instructions now.
+    fn forget_numbers(&mut self, from: u32, to: u32) {
+        self.numbers.iter_mut().filter(|n| n.at < to && n.at.saturating_add(4) > from).for_each(|n| n.at = NONE);
     }
 
     /// Programs that change their own instructions, as the drawing of DOOM does: other numbers in them, or a RET in the middle of a loop that is
@@ -417,6 +506,7 @@ impl<B: Bus> Blocks<B> {
                 // Nor may it have more bytes than are known to be code.
                 Some(new) if !(runs && active) && new.next <= b.len && (new.ends || next == Some(new.next)) => {
                     self.give_up(at);
+                    self.forget_numbers(begin, begin + b.len as u32);
                     self.ops[first + i] = new;
                     let run = self.ops[first + i].run.get();
                     self.set_run(at, first + i, run);
@@ -485,6 +575,7 @@ impl<B: Bus> Blocks<B> {
                     // If it is the one that runs, it ends after the instruction that wrote.
                     self.ops[b.first as usize..][..b.ops as usize].iter().for_each(|op| op.run.set(ops::stale));
                     self.mark(begin, end, false);
+                    self.forget_numbers(begin, end);
                     (low, high) = (low.min(begin), high.max(end));
                     self.pages[(begin >> 12) as usize] -= 1;
                     if b.second != NONE {
@@ -597,6 +688,7 @@ impl<B: Bus> Blocks<B> {
             if place != NONE {
                 let (from, to) = block.bytes(which);
                 self.mark(from, to, true);
+                self.forget_numbers(from, to);
                 self.pages[(place >> 12) as usize] += 1;
                 let part = &mut self.parts[(place / BORDER) as usize];
                 self.blocks[at as usize].neighbours[which] = *part;

@@ -445,9 +445,10 @@ fn the_same_as_the_interpreter() {
     assert!(rounds < 100 || steps > rounds as usize * 20, "{steps}");
 }
 
-/// Runs both for so long, in pieces of all sizes, and compares after each. How often blocks were made to jump to others.
+/// Runs three for so long, in pieces of all sizes, and compares after each: translated, interpreted, and one that forgets all that it has
+/// decoded before each piece. How often blocks were made to jump to others.
 fn side_by_side(mut make: impl FnMut() -> Cpu<Board>, words: usize, pieces: u32, interrupts: bool) -> (Cpu<Board>, usize) {
-    let (mut one, mut other) = (make(), make());
+    let (mut one, mut other, mut third) = (make(), make(), make());
     one.translate_into(Zone::of_linux(words));
     // At once: after each change it takes twice as long as before.
     one.translate_after(1);
@@ -456,12 +457,15 @@ fn side_by_side(mut make: impl FnMut() -> Cpu<Board>, words: usize, pieces: u32,
         let most = [5, 100, 5000][r.below(3) as usize];
         let until = one.count + 1 + r.below(most) as u64;
         one.intr = interrupts && r.below(3) == 0;
-        other.intr = one.intr;
+        third = third.clone();
+        (other.intr, third.intr) = (one.intr, one.intr);
         one.run(until);
         other.run(until);
+        third.run(until);
         assert!(one.count >= until && one.count < until + 100, "it doesn't stop: {} instead of {until}", one.count);
         assert_eq!((one.count, one.eip, one.r, one.eflags()), (other.count, other.eip, other.r, other.eflags()), "piece {i}");
-        assert!(one.mem == other.mem, "piece {i}");
+        assert_eq!((one.count, one.eip, one.r, one.eflags()), (third.count, third.eip, third.r, third.eflags()), "piece {i}, all forgotten");
+        assert!(one.mem == other.mem && one.mem == third.mem, "piece {i}");
         assert!(!one.shut_down && !one.halted);
     }
     let linked = one.linked();
@@ -526,6 +530,36 @@ fn code_that_changes_what_is_linked() {
     // And to itself, behind the instruction that writes: XOR BYTE [x],8; x: INC EAX; JMP over 0 bytes; JMP a.
     let code = [&[0x80, 0x35][..], &(CODE + 7).to_le_bytes(), &[8, 0x40, 0xEB, 0, 0xEB, 0xF4]].concat();
     side_by_side(|| machine(&code, true), 1 << 20, 600, false);
+}
+
+#[test]
+fn numbers_in_instructions() {
+    // As programs draw: numbers of four bytes, in a loop that has been translated, are written anew before each round; one of them also only in
+    // part, and one instruction becomes another one now and then.
+    // a: ADD EAX,n; MOV EDX,[8000h + ESI*4]; LEA EBX,[EBX + EDX + n]; DEC ECX; JNZ a.
+    let round = [0x05, 0, 0, 0, 0, 0x8B, 0x14, 0xB5, 0, 0x80, 0, 0, 0x8D, 0x9C, 0x13, 0, 0, 0, 0, 0x49, 0x75, 0xEA];
+    // MOV ECX,30; IMUL EDI,EDI,n; INC EDI.
+    let mut code = [&round[..], &[0xB9, 30, 0, 0, 0, 0x69, 0xFF, 0x0D, 0x66, 0x19, 0, 0x47]].concat();
+    // MOV [a + 1],EDI; MOV [a + 15],EDI; TEST EDI,700h; JNZ over it: MOV [a + 2],DI.
+    let store = |code: &mut Vec<u8>, at: u32| {
+        code.extend([0x89, 0x3D]);
+        code.extend((CODE + at).to_le_bytes());
+    };
+    store(&mut code, 1);
+    store(&mut code, 15);
+    code.extend([0xF7, 0xC7, 0, 7, 0, 0, 0x75, 7, 0x66]);
+    store(&mut code, 2);
+    // TEST EDI,F000h; JNZ over it: XOR BYTE [a],28h, ADD and SUB take turns.
+    code.extend([0xF7, 0xC7, 0, 0xF0, 0, 0, 0x75, 7, 0x80, 0x35]);
+    code.extend(CODE.to_le_bytes());
+    code.push(0x28);
+    // Now and then into the middle: another block with the same LEA. TEST EDI,F0000h; JZ a + 5.
+    code.extend([0xF7, 0xC7, 0, 0, 0xF, 0, 0x0F, 0x84]);
+    code.extend((5u32.wrapping_sub(code.len() as u32 + 4)).to_le_bytes());
+    code.push(0xE9);
+    code.extend((code.len() as u32 + 4).wrapping_neg().to_le_bytes());
+    let (one, linked) = side_by_side(|| with(machine(&code, true), &[]), 1 << 20, 3000, false);
+    assert!(linked > 5 && one.r[7] != 0, "{linked}");
 }
 
 /// Two pages with the same loop, but for INC and DEC.
