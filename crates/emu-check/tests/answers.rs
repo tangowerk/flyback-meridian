@@ -63,7 +63,7 @@ fn all_that_is_put_comes_out() {
     wishes().into_iter().filter(|w| !matches!(w, Wish::Write { .. })).for_each(|w| there_and_back(report(Some(w), Ok(true))));
     there_and_back(Wishes::from(wishes()));
     let roms = System::ALL.iter().flat_map(|s| s.roms()).collect();
-    [Error::Ending, Error::Roms(roms), Error::Game("why".into()), Error::Changes, Error::State].into_iter().for_each(|e| there_and_back(Err::<bool, _>(e)));
+    [Error::Ending, Error::Roms(roms), Error::Game("why".into()), Error::Changes, Error::State, Error::OlderState, Error::NewerState].into_iter().for_each(|e| there_and_back(Err::<bool, _>(e)));
 }
 
 /// Only for this test: more than one of them.

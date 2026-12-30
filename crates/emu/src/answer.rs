@@ -293,6 +293,8 @@ impl Answer for Error {
             }
             Error::Changes => out.push(3),
             Error::State => out.push(4),
+            Error::OlderState => out.push(5),
+            Error::NewerState => out.push(6),
         }
     }
 
@@ -306,6 +308,8 @@ impl Answer for Error {
             2 => Error::Game(String::get(from)?),
             3 => Error::Changes,
             4 => Error::State,
+            5 => Error::OlderState,
+            6 => Error::NewerState,
             _ => return None,
         })
     }
