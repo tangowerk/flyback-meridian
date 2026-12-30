@@ -23,7 +23,7 @@ use core::fmt;
 use core::ops::Range;
 
 /// Grows with every change of what kernel and guests say to each other. An app only starts with the kernel it was made for.
-pub const CONTRACT: u32 = 1;
+pub const CONTRACT: u32 = 2;
 /// Where the program finds itself: behind all memory and devices that there are.
 pub const BASE: usize = 0x2_0000_0000;
 /// What each app has, with everything in it.

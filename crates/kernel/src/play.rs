@@ -287,7 +287,7 @@ impl Bench {
             Order::Picture => tell(&Ask::Picture { input: self.input, rate: self.rate, drive_sound: self.drive_sound, side: 1 - self.side, told: self.told.clone() }),
             Order::Run(run) => tell(&Ask::Run(Run { input: self.input, rate: self.rate, drive_sound: self.drive_sound, side: 1 - self.side, told: self.told.clone(), ..run.clone() })),
             Order::Serve => tell(&Ask::Serve(self.told.clone())),
-            Order::Keep(..) => tell(&Ask::Keep(1 - self.side)),
+            Order::Keep(_, _, may_wait) => tell(&Ask::Keep(1 - self.side, *may_wait)),
             Order::Restore(file) => tell(&Ask::Restore(&unpacked(file).unwrap_or_default())),
         };
         let mut later = core::mem::take(&mut self.later);
@@ -299,7 +299,12 @@ impl Bench {
                     let (width, height) = report.video.map_or((0, 0), |v| (v.width, v.height));
                     let (picture, state) = (heap::drawn(self.room, 1 - self.side, width * height), answer.slice(MOST_STATE)?);
                     // Without a file it comes later.
-                    (!may_wait || !later.begin(head, picture, width, state)).then(|| pack(head, picture, width, state))
+                    if *may_wait {
+                        later.begin(head, picture, width, state);
+                        None
+                    } else {
+                        Some(pack(head, picture, width, state))
+                    }
                 }
                 _ => None,
             };
@@ -2751,7 +2756,7 @@ impl Play {
         let opened = paused && !core::mem::replace(&mut m.paused, paused);
         m.paused = paused;
         let starting = self.bench.as_ref().is_some_and(|b| b.now.starting);
-        if m.keep.is_none() && m.restore.is_none() && (opened || !paused && time::micros() > m.since + KEEP_US) {
+        if m.keep.is_none() && m.restore.is_none() && (opened || !paused && (time::micros() > m.since + KEEP_US || self.bench.as_mut().is_some_and(|b| core::mem::take(&mut b.later.again)))) {
             // Nobody wants to go on from there.
             if starting || self.rush.goes_back() && !opened {
                 m.since = time::micros();
@@ -2777,7 +2782,7 @@ impl Play {
                     m.since = time::micros();
                 }
                 // Standing still nobody waits for a picture.
-                Order::Keep(keep, m.head(&self.title), keep == Keep::Auto && !paused)
+                Order::Keep(keep, m.head(&self.title), keep == Keep::Auto && !paused && !bench.later.no_room)
             }
             None => m.restore.take().map_or(Order::Picture, |(n, state)| {
                 m.loading = Some(n);

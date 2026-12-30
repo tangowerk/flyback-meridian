@@ -40,7 +40,7 @@ fn asks() -> Vec<Ask<'static>> {
         system: System::C64, name: "Größe.d64", disks: vec![&[1; 500], &[], &[2; 3]], first: 2, options: vec![1, 0], roms: vec![(rom, &[5; 0x2000])], state: Some(&[6; 9]), changes: Some(&[]),
     };
     let mut all = vec![
-        Ask::Load(full), Ask::Load(start(System::Ringlet, None)), Ask::Keep(1), Ask::Restore(&[3; 5]), Ask::State, Ask::Insert { drive: 1, disk: Some(4) }, Ask::Insert { drive: 0, disk: None },
+        Ask::Load(full), Ask::Load(start(System::Ringlet, None)), Ask::Keep(1, false), Ask::Keep(0, true), Ask::Restore(&[3; 5]), Ask::State, Ask::Insert { drive: 1, disk: Some(4) }, Ask::Insert { drive: 0, disk: None },
         Ask::Changes { system: System::Amiga, state: &[4; 6] }, Ask::Look(Look::List("")), Ask::Look(Look::Entry("a/ö")), Ask::Look(Look::Read { path: "memory", from: 1 << 33, len: 16 << 10 }),
         Ask::Look(Look::Write { path: "memory", from: 5, data: &[1, 2] }), Ask::Look(Look::Remove("disk/a")), Ask::Look(Look::Rename { from: "disk/a", to: "disk/b" }), Ask::Look(Look::Room("disk")),
     ];
@@ -319,4 +319,21 @@ fn roms_are_known_by_their_places() {
     let Some(Ask::Load(got)) = Ask::whole(&bytes) else { panic!() };
     let got = got.roms();
     assert!(System::C64.roms().iter().all(|rom| got.get(rom) == roms.get(rom) && got.get(rom).is_some()));
+}
+
+/// A state whose sum comes later, in pieces, is the same as one that is made at once.
+#[test]
+fn a_sum_made_later() {
+    use luneo_beam_emu::state::{Sealing, begin, finish};
+    for len in [0, 1, 7, 8, 100, 4096, 10_001] {
+        let mut state = begin(b"TEST", 99);
+        state.extend((0..len).map(|i| (i * 7) as u8));
+        let whole = finish(state.clone());
+        for piece in [8, 64, 1 << 20, usize::MAX] {
+            let (mut later, mut sealing) = (state.clone(), Sealing::default());
+            while !sealing.step(&mut later, piece) {}
+            assert!(later == whole, "{len} in pieces of {piece}");
+        }
+    }
+    assert!(Sealing::default().step(&mut [0; 5], 8), "of something shorter than any state");
 }

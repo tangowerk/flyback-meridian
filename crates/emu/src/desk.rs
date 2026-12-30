@@ -132,8 +132,19 @@ impl Desk {
         if let Ask::Run(_) = ask {
             self.ran.put(out);
         }
-        if let (Ask::Keep(_), Some(machine)) = (ask, &mut self.machine) {
-            put_state(machine.save_state(), out);
+        match (ask, &mut self.machine) {
+            (Ask::Keep(_, false), Some(machine)) => put_state(machine.save_state(), out),
+            // Nothing of it moves again: it goes where it is to be, and its length in front is known behind it.
+            (Ask::Keep(_, true), Some(machine)) => {
+                let at = out.len();
+                0usize.put(out);
+                let begin = out.len();
+                machine.add_state(out);
+                let mut len = Vec::new();
+                (out.len() - begin).put(&mut len);
+                out[at..begin].copy_from_slice(&len);
+            }
+            _ => {}
         }
     }
 
@@ -154,7 +165,7 @@ impl Desk {
                 self.machine.as_mut().map_or(Ok(()), |m| m.load_state(state))?;
                 self.waits = false;
             }
-            Ask::Keep(side) => self.draw(*side, host),
+            Ask::Keep(side, _) => self.draw(*side, host),
             Ask::Serve(told) => {
                 self.tell(told.as_ref());
                 self.ask();
