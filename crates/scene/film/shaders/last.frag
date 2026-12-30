@@ -6,7 +6,7 @@ uniform vec4 tint;  // colour of the light; w: streaks
 uniform vec4 shadows; // colour added where it is dark; w: 0 is black
 uniform vec4 grain;   // brightest value, one step of the screen, and where the noise begins
 void main() {
-    vec3 c = texture(scene, uv).rgb;
+    vec3 c = open_(texture(scene, uv).rgb);
     vec4 s = texture(soft, uv);
     c = c * (1. - s.a) + s.rgb + texture(bloom, uv).rgb * grade.w + texture(streaks, uv).rgb * tint.rgb * tint.w;
     c *= tint.rgb * grade.x;

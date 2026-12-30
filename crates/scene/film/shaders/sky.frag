@@ -16,5 +16,5 @@ void main() {
         float thick = smoothstep(.50, .82, a) * exp(-far * .000035) * zenith.w, b = texture(noise, p + to_sun.xz * .02).r;
         c = mix(c, sun.rgb * ((.03 + .2 * exp(-max(b - .35, 0.) * 5.)) * (.35 + 3. * bend(mu, .6))) + sky.rgb * (.3 * sky.w), thick);
     }
-    pixel = vec4(c, 60000.);
+    pixel = vec4(squeeze(c), 60000.);
 }

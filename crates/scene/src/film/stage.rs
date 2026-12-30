@@ -319,7 +319,7 @@ impl Stage<'_> {
         let step = |k: &mut Writing, from: &Surface, by: [f32; 2], more: [f32; 2]| k.numbers.set("step_", &[by[0] / from.width as f32, by[1] / from.height as f32, more[0], more[1]]);
         for i in 0..LEVELS {
             // The first one skips three of four pixels' lines, but reads them between two each.
-            step(&mut k, if i == 0 { &s.main } else { &s.down[i - 1] }, [1.0, 1.0], [if i == 0 { BRIGHT } else { 0.0 }, 0.0]);
+            step(&mut k, if i == 0 { &s.main } else { &s.down[i - 1] }, [1.0, 1.0], if i == 0 { [BRIGHT, 1.0] } else { [0.0; 2] });
             k.reads(Texture::Scene, if i == 0 { main } else { down[i - 1] });
             out.push((k.full(s.down[i], Name::Down), s.down[i]));
         }

@@ -34,5 +34,5 @@ vec4 finish(vec3 c, vec3 p) {
     vec3 v = p - eye.xyz;
     float far = length(v);
     vec4 t = textureLod(table, vec2(dot(v / far, to_sun.xyz) * .5 + .5, sqrt(far * (1. / 24000.))), 0.);
-    return vec4(c * t.a + t.rgb * sky.w, far);
+    return vec4(squeeze(c * t.a + t.rgb * sky.w), far);
 }

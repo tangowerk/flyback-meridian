@@ -46,13 +46,16 @@ roll approach+3.1 18
 angle approach+0  46
 exposure approach+0 0.40
 
-# Across the bay towards the cliff, the low sun on the hull.
+# Beside it across the bay, the low sun on the hull; then it goes ahead, over the cliff.
 shot landing+0
-eye landing+0     @pad -400 -26 330
-eye landing+5.1   @pad -300  -6 290
-to  landing+0     @pad -650   0 230
-to  landing+2.4   @pad -340  14 130
-to  landing+5.1   @pad   -6  26   4
+eye landing+0     @pad -705  -9 318
+eye landing+1.8   @pad -440   0 226
+eye landing+3.5   @pad -236   8 158
+eye landing+5.1   @pad -150  17 112
+to  landing+0     @pad -730   2 236
+to  landing+1.8   @pad -442  10 152
+to  landing+3.5   @pad -178  21  62
+to  landing+5.1   @pad  -44  29  16
 ship landing+0    @pad -760   0 240
 ship landing+1.8  @pad -470   9 160
 ship landing+3.5  @pad -210  22  70
