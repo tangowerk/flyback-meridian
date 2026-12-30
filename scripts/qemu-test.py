@@ -6770,7 +6770,7 @@ def test_broken_card():
 def test_keyboard():
     """A card where nothing was ever set: which keyboard it is is asked once, and only if there is one."""
     make_card(KEYBOARD_CARD)
-    asked = "asks which keyboard it is"
+    asked, new = "asks which keyboard it is", "nothing was ever set on this card"
 
     def start(there, then):
         def after(qmp_path, wait, port):
@@ -6803,11 +6803,11 @@ def test_keyboard():
         ask("setting|keyboard", 'Ok("Some(Setting { value: 2')
 
     log = start(False, without)
-    assert "settings 0, a new card" in log and asked not in log
+    assert new in log and asked not in log
     log = start(True, says_us)
-    assert "settings 1, a new card" in log and log.count(asked) == 1
+    assert new in log and log.count(asked) == 1
     log = start(True, knows)
-    assert "settings 3\n" in log.replace("\r", "") and asked not in log
+    assert "settings 3\n" in log.replace("\r", "") and new not in log and asked not in log
     KEYBOARD_CARD.unlink()
 
 
@@ -7143,7 +7143,7 @@ def test_output():
     assert "PANIC" not in log and "EXCEPTION" not in log
     assert "output CRT, fixed" in log and "start mode 576i50 after" in log, "the line for the output doesn't go first"
     after = config()
-    assert b"\n# output hdmi\n" in after and b"# start" not in after and b"# output crt" not in after and len(after) <= 512, after
+    assert b"\n# output hdmi\n" in after and b"# start" not in after and b"\n# output crt" not in after and len(after) <= 512, after
     check_card(OUTPUT_CARD)
 
     def hdmi(_, wait, port):

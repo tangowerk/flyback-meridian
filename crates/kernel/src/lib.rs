@@ -121,7 +121,10 @@ extern "C" fn main(tree: usize) -> ! {
     let before = time::micros();
     seat::find(&start);
     let settings = card::settings();
-    println!("settings {}{}", settings.number, if settings.is_new { ", a new card" } else { "" });
+    println!("settings {}", settings.number);
+    if settings.is_new {
+        println!("nothing was ever set on this card");
+    }
     display.set_places(settings);
     let (output, first) = card::output(start.origin == restart::Origin::Trial).unwrap_or_else(|e| {
         println!("no output or start mode from the card: {e:?}");
