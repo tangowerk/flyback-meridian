@@ -40,7 +40,7 @@ fn folders() {
     assert_eq!(d.run("ls *.x"), "ls: *.x: nothing fits");
     assert_eq!(d.run("ls list.txt"), "list.txt (27)");
     assert!(d.run("ls -l").contains("list.txt  27  2026-12-27 22:00"));
-    assert_eq!(d.run("ls -x"), "ls: there is no -x. Use: ls [-l] [-a] [-t] [-S] [-r] [-d] [folder ...]");
+    assert_eq!(d.run("ls -x"), "ls: there is no -x. Use: ls [-l] [-a] [-t] [-S] [-r] [-R] [-d] [folder ...]");
     assert_eq!(d.run("mkdir \"Neue Töne\""), "");
     assert!(d.world.has("/games/Neue Töne"));
     assert_eq!(d.run("mkdir c64"), "mkdir: /games/c64: exists already");
@@ -70,7 +70,8 @@ fn texts() {
     assert_eq!(d.run("echo hello  'a | b'"), "hello a | b");
     assert_eq!(d.run("cat ."), "cat: ~: is a folder");
     assert_eq!(d.run("cat"), "cat: which file? Use: cat [-n] file ...");
-    assert_eq!(d.run("wc notes.txt \"Ein Brief.txt\" | grep line"), "5 lines  7 words  46 bytes");
+    // Numbers for whoever goes on with them, the last line only with its end.
+    assert_eq!(d.run("wc notes.txt \"Ein Brief.txt\" | tail 1"), " 5  8 46 total");
     assert_eq!(d.run("notes.txt"), "one\ntwo words\nthree\nfour\nfünf");
 }
 
@@ -141,12 +142,54 @@ fn copies() {
     assert_eq!(d.run("cp notes.txt ."), "cp: ~/notes.txt: is the same file");
     assert_eq!(d.run("cp notes.txt new/"), "cp: ~/new: not found");
     assert_eq!(d.run("cp *.txt nowhere"), "cp: ~/nowhere: not found");
-    assert_eq!(d.run("cp notes.txt"), "cp: where to? Use: cp [-r] [-f] from ... to");
+    assert_eq!(d.run("cp notes.txt"), "cp: where to? Use: cp [-r] [-f | -i | -n | -u] from ... to");
     assert_eq!(d.run("ls /games/c64 | grep -i g | cp saves"), "2 files");
     assert!(d.world.has("/home/saves/galaga.d64"));
     d.world.put("/home/empty", Kind::File, b"");
     assert_eq!(d.run("cp empty empty2"), "1 file");
     assert_eq!(d.world.data("/home/empty2"), "");
+}
+
+/// What is there already, as `cp` and `mv` were told, and `rm -i`.
+#[test]
+fn only_if_it_may() {
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    d.world.put("/home/new", Kind::File, b"new");
+    d.world.put("/home/there", Kind::File, b"there");
+    assert_eq!(d.run("cp -n new there; cat there"), "0 files\nthere");
+    assert_eq!(d.run("cp -i new there"), "~/there is there already. Replace it?\n<Replace> <Keep>");
+    d.shell.text("k");
+    d.settle();
+    assert_eq!(d.world.data("/home/there"), "there");
+    // The original stays with it.
+    d.run("mv -n new there");
+    assert!(d.world.has("/home/new"));
+    assert_eq!(d.run("rm -i new there"), "Remove new?\n<Remove> <Keep>");
+    d.shell.text("k");
+    d.settle();
+    assert_eq!(d.last(), "Remove new?\nKeep\nRemove there?\n<Remove> <Keep>");
+    d.shell.text("r");
+    d.settle();
+    assert!(d.world.has("/home/new") && !d.world.has("/home/there"));
+    // Also a script asks who sits there.
+    d.world.put("/home/s.sh", Kind::File, b"rm -i new\necho behind");
+    d.run("./s.sh");
+    d.shell.text("r");
+    d.settle();
+    assert!(!d.world.has("/home/new") && d.last().ends_with("behind"), "{}", d.last());
+}
+
+/// Folders below each other, and what they need.
+#[test]
+fn all_below() {
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    d.run("mkdir -p a/b; echo x > a/one; echo xyz > a/b/two");
+    assert_eq!(d.run("ls -R a"), "a:\nb, one (2)\n\na/b:\ntwo (4)");
+    assert_eq!(d.run("echo $(ls a/b/*)"), "a/b/two");
+    assert_eq!(d.run("ls a/b/*"), "two (4)");
+    assert_eq!(d.run("du -a a"), "     2  a/one\n     4  a/b/two\n     4  a/b\n     6  a");
+    assert_eq!(d.run("du -ac -d 1 a a/one"), "     2  a/one\n     4  a/b\n     6  a\n     2  a/one\n     8  total");
+    assert_eq!(d.run("du -d x a"), "du: -d x isn't a number");
 }
 
 #[test]
@@ -486,7 +529,7 @@ fn some_are_missing() {
         ("mv fruit none new; echo $?; cat fruit", "mv: ~/none: not found\nmv: ~/new: not found\n1\napple"),
         ("cp fruit a.txt texts; cp -f texts texts; echo $?", "2 files\ncp: ~/texts: can't go into itself\n1"),
         ("ls none 2>/dev/null | wc -l; cat none | wc -l", "0\ncat: ~/none: not found\n0"),
-        ("ls -Q | wc -l", "ls: there is no -Q. Use: ls [-l] [-a] [-t] [-S] [-r] [-d] [folder ...]\n0"),
+        ("ls -Q | wc -l", "ls: there is no -Q. Use: ls [-l] [-a] [-t] [-S] [-r] [-R] [-d] [folder ...]\n0"),
         ("for f in none fruit; do cat $f; done; echo $?", "cat: ~/none: not found\napple\n0"),
         ("if cat none; then echo a; else echo b; fi", "cat: ~/none: not found\nb"),
     ] {
@@ -698,23 +741,23 @@ fn a_stranger_is_helped() {
         ("cd /; dir -d /games", "/games"),
         ("shutdown", "shutdown: no such command. Here it is reboot: restart the device, as Ctrl+Alt+Del does"),
         ("man pwd", "pwd\nwhere you are\n-L -P  taken: there are no links"),
-        ("help dir | head 2", "dir is ls here:\nls [-l] [-a] [-t] [-S] [-r] [-d]"),
+        ("help dir | head 2", "dir is ls here:\nls [-l] [-a] [-t] [-S] [-r] [-R] [-d]"),
         ("clear --help", "clear\nempty the screen"),
         ("unset --help | head 1", "unset name ..."),
         ("sync", "sync: no such command. Here it is eject: store everything on a USB stick, so that it can be pulled out"),
         ("ping --help | tail 1", "> ping -c 10 192.0.2.1"),
         ("echo --help", "--help"),
-        ("ls --all", "ls: there is no --all, only options with one letter. Use: ls [-l] [-a] [-t] [-S] [-r] [-d] [folder ...]"),
+        ("ls --all", "ls: there is no --all, only options with one letter. Use: ls [-l] [-a] [-t] [-S] [-r] [-R] [-d] [folder ...]"),
         ("help volume", "volume [0 to 100]\na setting. volume alone shows a slider; volume 100 and volume = 100 are the same"),
         ("run nothing at all", "run: no game, app, song or picture begins with nothing at all"),
         ("cd my songs; pwd", "/games/My Songs"),
         ("cat ../home/Ein Brief.txt", "cat: ~/Ein: not found. With spaces it needs quotes: \"../home/Ein Brief.txt\""),
-        ("date now", "date: now: how to show it begins with a +. Use: date [+%Y-%m-%d]"),
+        ("date now", "date: now: how to show it begins with a +. Use: date [-u] [-I] [-d time | -r file] [+%Y-%m-%d]"),
     ] {
         assert_eq!(d.run(line), said, "{line}");
         d.run("cd /games");
     }
-    assert_eq!((d.run("ls -xh list.txt"), d.run("ls list.txt")), ("ls: there is no -x. Use: ls [-l] [-a] [-t] [-S] [-r] [-d] [folder ...]".into(), "list.txt (27)".into()));
+    assert_eq!((d.run("ls -xh list.txt"), d.run("ls list.txt")), ("ls: there is no -x. Use: ls [-l] [-a] [-t] [-S] [-r] [-R] [-d] [folder ...]".into(), "list.txt (27)".into()));
     // All of it in large letters: only an example may be longer.
     let names: Vec<String> = d.run("help all").lines().filter(|l| !l.starts_with(' ')).filter_map(|l| l.split(' ').next().map(String::from)).collect();
     for name in names {

@@ -38,10 +38,14 @@ commands here. A script needs no `chmod`: its ending `.sh` or its first line is 
 
 Options are the usual ones, not all: `help sort` tells which.
 
-- `sed` has all commands but `w`, and `-n -e -f -E -i`.
+- `sed` has all commands but `w`, and `-n -e -f -E -i`, `-i.bak` too.
 - `awk` has the whole language but `system()`, `|` and `>` inside a program; put them behind it. `getline < file` works.
 - `find` has `-name -path -type -size -mtime -newer -empty -mindepth -maxdepth -prune -print`, `!`, `-o` and `( )`. `-exec` and `-delete` stand at the end.
 - `xargs` takes names out of `ls` and `find` as whole ones, whatever spaces they have.
+- `date` has `-d` with `2026-12-31 18:00`, `@0`, `yesterday`, `+2 weeks`, `3 days ago`, `next month`, and `-u -r -I`; `%N` is always 0, since the clock knows whole seconds. It can't be set:
+  the network does that.
+- `cp -i`, `mv -i` and `rm -i` ask whoever sits there, or take the answers out of the pipe; in a line that comes over SSH nobody is asked, and nothing is replaced or removed.
+- `seq` counts in whole numbers. `du` counts bytes, not blocks of the card.
 - `tail -f` follows one file, and looks every second. `cp -p`, `cp -a` and `mkdir -m` are taken, but a copy has the time it was made.
 
 ## Different on purpose
@@ -56,7 +60,9 @@ Options are the usual ones, not all: `help sort` tells which.
 - `exec > file` at the prompt counts only for its line.
 - `read -d ''` takes a line in a loop behind `find -print0`, where a name is a line, and a text that is only for it as a whole.
 - What runs with `>` has its own `exec`: `{ exec > a; } > b` leads nobody else into `a`.
-- `rm` asks at the prompt. In a script it doesn't.
+- `rm`, `cp` and `mv` ask at the prompt before something is lost. In a script they don't, but with `-i`.
+- `wc` alone at the prompt says a sentence (`5 lines  6 words  30 bytes`); in a pipe, a script or with an option it has the usual numbers.
+- `ls` shows folders first, and what is in several of them as one list, without their names; `ls -R` has the names.
 - `\x41` and `\101` make letters, not bytes.
 - `trap` is for scripts and `( )`. There are no signals but the end, Ctrl+C and `ERR`, which is a command that failed.
 

@@ -49,6 +49,7 @@ mod tools;
 mod unzip;
 mod vi;
 mod walk;
+mod when;
 mod work;
 
 use alloc::{

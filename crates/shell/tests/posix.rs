@@ -321,6 +321,28 @@ fn what_is_missing() {
     ]);
 }
 
+/// What the tools can do that is rarer.
+#[test]
+fn rarer_options() {
+    same(&[
+        "wc fruit.txt; wc -l fruit.txt; wc -l fruit.txt numbers.txt; wc fruit.txt mixed.txt none; echo $?; wc < numbers.txt | tr -s ' '; wc -c < numbers.txt; cat fruit.txt | wc -lw; wc -m mixed.txt; wc -l mixed.txt; ls | wc -l; wc -l *.txt",
+        "x=$(wc -l < fruit.txt); [ \"$x\" -eq 5 ] && echo five; wc -l fruit.txt | awk '{ print $1 }'; printf 'a\\nb' | wc -l; wc -w sub/inner.txt; wc sub 2>/dev/null | grep -v sub",
+        "head -n 1 fruit.txt numbers.txt; tail -n 1 fruit.txt none numbers.txt; echo $?; head -q -n 1 fruit.txt numbers.txt; head -v -n 1 fruit.txt; tail -n +5 fruit.txt numbers.txt; head -c 3 *.txt; tail -qn1 fruit.txt numbers.txt",
+        "date -u -d @0 '+%Y-%m-%d %H:%M:%S %a %A %b %B %j %V %G %u %w %y %C %I %p %e %k %l %-d %-m %-H %_d|%n%t|%% %D %T %R %F %h %N %x %X %c'; date -u -d '2026-02-28 18:30' +%s; date -u -d '2026-12-31' +%j; date -ud 2024-02-29 +%F",
+        "date -u -d '2026-01-31 +1 month' +%F; date -u -d '2026-03-01 1 day ago' +%F; date -u -d '2026-03-01 -2 weeks' +%F; date -u -d '2024-02-29 next year' +%F; date -u -d 'soon' 2>/dev/null; echo $?; date -u -d '2026-05-05 12:00 90 minutes' +%T; for i in 1 5 9; do date -ud \"2026-01-0$i\" '+%V %u'; done",
+        "[ \"$(date -d yesterday +%s)\" -lt \"$(date +%s)\" ] && echo before; date -r none 2>/dev/null; echo $?; [ \"$(date -u -r fruit.txt +%Y)\" -ge 1970 ] && echo written; date -I | wc -c",
+        "cp -n fruit.txt numbers.txt; cat numbers.txt; echo y | cp -i fruit.txt numbers.txt 2>/dev/null; cat numbers.txt; echo n | cp -i sub/inner.txt numbers.txt 2>/dev/null; cat numbers.txt; cp -i sub/inner.txt numbers.txt < /dev/null 2>/dev/null; cat numbers.txt; cp -n sub/inner.txt new; cat new",
+        "echo n | mv -i fruit.txt numbers.txt 2>/dev/null; ls *.*; echo y | mv -i fruit.txt numbers.txt 2>/dev/null; ls *.*; mv -n numbers.txt mixed.txt; ls *.*; mv -if numbers.txt mixed.txt; ls *.*; cat mixed.txt",
+        "printf 'y\\nn\\ny\\n' | rm -i fruit.txt mixed.txt numbers.txt 2>/dev/null; ls *.*; echo y | rm -i none 2>/dev/null; echo $?; rm -i table.csv < /dev/null 2>/dev/null; ls *.*; rm -fi mixed.txt < /dev/null 2>/dev/null; ls *.*; rm -if mixed.txt; ls *.*",
+        "cp fruit.txt old; cp -u fruit.txt old; cp -u fruit.txt fresh; cat fresh; mkdir -p t; cp -u fruit.txt numbers.txt t; ls t",
+        "mkdir -p a/b/c d; touch a/x a/b/y .h; ls -R a; rm -r *.* sub; ls -R; ls -R d; ls -R a d; ls -R a/x d; ls -R none 2>/dev/null; echo $?; ls -R a | grep -c :",
+        "printf '1.5K\\n900\\n2M\\n1K\\n0\\n3G\\n-1K\\n' | sort -h; printf 'a10\\na9\\na1\\nb2\\na010x\\n' | sort -V; printf 'v1.10\\nv1.9\\nv1.2.3\\nv1.2\\n' | sort -V; printf '1K a\\n512 b\\n' | sort -rh; printf 'a 10K\\nb 9M\\n' | sort -k2 -h",
+        "grep -s apple none fruit.txt; echo $?; grep -s x none; echo $?; grep -s apple none 2>&1 | wc -l; echo x | grep x - sub/inner.txt; echo inside | grep inside sub/inner.txt -; echo inside | grep -c in - sub/inner.txt; echo inside | grep -h inside - sub/inner.txt; echo inside | grep -l inside - fruit.txt",
+        "sed -i.bak 's/red/RED/' fruit.txt; cat fruit.txt.bak fruit.txt; sed -n -i.old 2p fruit.txt numbers.txt; cat fruit.txt numbers.txt numbers.txt.old; ls *.*; sed -i -e s/2/x/ numbers.txt; cat numbers.txt",
+        "seq -s , 5; seq -s ' ' 3 -1 1; seq -s '' 3; seq -s - 1; seq -s , 5 1; seq -ws : 8 11; echo \"[$(seq -s + 3)]\"; echo $(( $(seq -s + 4) ))",
+    ]);
+}
+
 #[test]
 fn small_tools() {
     same(&[

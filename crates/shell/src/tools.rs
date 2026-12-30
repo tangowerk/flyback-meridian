@@ -1,4 +1,4 @@
-//! Small commands that scripts need: `test`, `printf`, `seq`, `date +%Y`.
+//! Small commands that scripts need: `test`, `printf`, `seq`.
 
 use crate::{
     calc,
@@ -10,7 +10,7 @@ use crate::{
     work::{Ctx, Res, Thing, pause},
 };
 use alloc::{boxed::Box, collections::VecDeque, format, string::String, vec::Vec};
-use luneo_beam_home::{Ink, Zone};
+use luneo_beam_home::Ink;
 
 /// Whether what stands in `[ ]` is true.
 pub async fn test(ctx: &Ctx, args: &[&str]) -> Res<bool> {
@@ -212,6 +212,9 @@ struct Seq {
     last: i64,
     width: usize,
     end: bool,
+    /// What stands between them instead of the ends of lines, and whether one was said already.
+    by: Option<String>,
+    begun: bool,
 }
 
 impl Stream for Seq {
@@ -219,12 +222,29 @@ impl Stream for Seq {
         Box::pin(async {
             pause().await;
             let mut some = VecDeque::new();
-            while some.len() < 256 && !self.end && if self.step > 0 { self.at <= self.last } else { self.at >= self.last } {
-                some.push_back(Thing::Row(text::line(Ink::Normal, format!("{:01$}", self.at, self.width)), None));
+            let mut text = String::new();
+            while some.len() < 256 && text.len() < 4096 && !self.end && if self.step > 0 { self.at <= self.last } else { self.at >= self.last } {
+                let n = format!("{:01$}", self.at, self.width);
+                match &self.by {
+                    Some(by) => {
+                        if self.begun {
+                            text += by;
+                        }
+                        text += &n;
+                        self.begun = true;
+                    }
+                    None => some.push_back(Thing::Row(text::line(Ink::Normal, n), None)),
+                }
                 match self.at.checked_add(self.step) {
                     Some(next) => self.at = next,
                     None => self.end = true,
                 }
+            }
+            if text.is_empty() && self.begun {
+                (text, self.begun) = ("\n".into(), false);
+            }
+            if !text.is_empty() {
+                return Ok(Some(Batch::Bytes(text.into())));
             }
             Ok((!some.is_empty()).then(|| Batch::Things(some.into())))
         })
@@ -232,7 +252,7 @@ impl Stream for Seq {
 }
 
 /// `wide`: all as wide as the widest, with zeros in front.
-pub fn seq(wide: bool, args: &[&str]) -> Res<Input> {
+pub fn seq(wide: bool, by: Option<String>, args: &[&str]) -> Res<Input> {
     let mut n = Vec::new();
     for a in args {
         n.push(calc::value(a).ok_or_else(|| format!("seq: {a} isn't a number"))?);
@@ -245,39 +265,7 @@ pub fn seq(wide: bool, args: &[&str]) -> Res<Input> {
         _ => return Err("seq: from where to where? Use: seq [first [step]] last".into()),
     };
     let width = if wide { [at, last].iter().map(|n| format!("{n}").len()).max().unwrap_or(0) } else { 0 };
-    Ok(Box::new(Seq { at, step, last, width, end: false }))
-}
-
-/// `%Y-%m-%d`
-pub fn date(pattern: &str, now: u64, zone: Zone) -> Res<String> {
-    let (day, clock) = (text::date(zone.local(now)), text::clock(zone.local(now)));
-    let mut out = String::new();
-    let mut rest = pattern.chars();
-    while let Some(c) = rest.next() {
-        if c != '%' {
-            out.push(c);
-            continue;
-        }
-        match rest.next() {
-            Some('Y') => out += &day[..4],
-            Some('m') => out += &day[5..7],
-            Some('d') => out += &day[8..10],
-            Some('F') => out += &day,
-            Some('H') => out += &clock[..2],
-            Some('M') => out += &clock[3..5],
-            Some('S') => out += &format!("{:02}", now % 60),
-            Some('T') => out += &format!("{}:{:02}", &clock[..5], now % 60),
-            Some('s') => out += &format!("{now}"),
-            Some('Z') => out += &zone.name(now),
-            Some('z') => {
-                let minutes = zone.offset(now) / 60;
-                out += &format!("{}{:02}{:02}", if minutes < 0 { '-' } else { '+' }, minutes.abs() / 60, minutes.abs() % 60);
-            }
-            Some('%') => out.push('%'),
-            c => return Err(format!("date: %{} isn't known", c.unwrap_or(' '))),
-        }
-    }
-    Ok(out)
+    Ok(Box::new(Seq { at, step, last, width, end: false, by, begun: false }))
 }
 
 #[cfg(test)]
@@ -293,7 +281,5 @@ mod tests {
             assert_eq!(printf(args).as_deref(), Ok(text));
         }
         assert!(printf(&["%d", "x"]).is_err() && printf(&["%y", "x"]).is_err() && printf(&[]).is_err());
-        assert_eq!(date("%Y%m%d-%H%M%S %s%%", 1_798_416_061, Zone::Utc).as_deref(), Ok("20261228-000101 1798416061%"));
-        assert_eq!(date("%F %T %Z %z", 1_798_416_061, Zone::Fixed(-210)).as_deref(), Ok("2026-12-27 20:31:01 UTC-3:30 -0330"));
     }
 }
