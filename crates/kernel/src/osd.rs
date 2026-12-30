@@ -943,7 +943,7 @@ impl Osd {
             let below = match view.look {
                 None => Below::Nothing,
                 // Without the display's hardware there is no such chip either: QEMU.
-                Some(look) if display.has_hardware() && self.gpu.start(look, (demo::WIDTH, demo::HEIGHT), size, display.overlay_page(page), demo::line) => Below::Waiting,
+                Some(look) if display.has_hardware() && self.gpu.start(look, (demo::WIDTH, demo::HEIGHT), size, display.overlay_page(page), &demo::picture()) => Below::Waiting,
                 Some(_) => Below::Plain,
             };
             self.private[page] = view.private();

@@ -184,8 +184,7 @@ mod on {
             let mut started = 0;
             for _ in 0..times {
                 let a = ticks();
-                let line = |y: usize, out: &mut [u32]| out[..width].copy_from_slice(&from[y * width..][..width]);
-                if !gpu.start(look, (width, height), size, (SPACE, size.0 * 2 * 4), line) {
+                if !gpu.start(look, (width, height), size, (SPACE, size.0 * 2 * 4), &from) {
                     println!("ALONE chip: not started");
                     return;
                 }

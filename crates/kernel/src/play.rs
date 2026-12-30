@@ -2775,10 +2775,10 @@ impl Play {
             }
             let Some(page) = display.free_page() else { return };
             self.fresh = false;
-            let (width, from) = (self.size.0, self.picture.pixels());
             let target = (display.fb.page_address(page), display.fb.pitch);
-            let line = |y: usize, out: &mut [u32]| out[..width].copy_from_slice(&from[y * width..][..width]);
-            let chip = display.has_hardware() && !mode.is_scart() && gpu.start(look, self.size, size, target, line);
+            let chip = display.has_hardware() && !mode.is_scart() && {
+                gpu.start(look, self.size, size, target, self.picture.pixels())
+            };
             self.drawing = if chip { Drawing::Chip(page, mode) } else { Drawing::Lines(page, 0, mode) };
         }
         let Drawing::Lines(page, first, _) = self.drawing else { return };
