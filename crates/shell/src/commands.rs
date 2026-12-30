@@ -12,15 +12,16 @@ use crate::{
     safe::Writer,
     sed::Sed,
     share::NET,
-    streams::{self, By, Bytes, Chain, Fields, LastBytes, Order, Files, Fixed, Follow, From, Head, Hex, Input, Sort, Tail},
+    streams::{self, By, Bytes, Chain, Fields, LastBytes, Lines, Order, Files, Fixed, Follow, From, Head, Hex, Input, Sort, Tail},
     table,
     sums, text, tools,
     hdimage::Wanted as HardDisk,
     unzip::Wanted as Unzip,
     walk::{Listed, MOST_FILES, TOO_MANY, Walk, Way, few},
+    when,
     work::{Ctx, Found, Out, Res, Target, Thing, pause, says},
 };
-use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
+use alloc::{boxed::Box, collections::VecDeque, format, string::String, vec, vec::Vec};
 use core::{future::Future, iter::Peekable, pin::Pin};
 use luneo_beam_home::{Choice, Disks, Entry, Fault, Ink, Kind, Open, Setting, Where, Zone};
 
@@ -150,6 +151,15 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         }
     };
     let command = row.name;
+    if command == "sed" {
+        // An ending may stand behind it, but never as the next word.
+        let ending = |w: &Word| w.text.strip_prefix("-i").filter(|e| !w.quoted && !e.is_empty()).map(String::from);
+        if let Some(i) = words.iter().position(|w| ending(w).is_some()) {
+            let copy = ending(&words[i]).unwrap_or_default();
+            words[i].text = "-i".into();
+            words.insert(i + 1, Word { text: format!("-I{copy}"), quoted: false });
+        }
+    }
     let (flags, mut words) = row.take(words)?;
     // The pipe by its name.
     if input.is_some() && !matches!(command, "tr" | "ssh" | "awk") && !row.is_shell() {
@@ -278,14 +288,47 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         }
         "head" | "tail" => {
             // Both also as POSIX has them: -n 5, tail -n +5, -c 100.
-            let asked = args.flags.iter().rfind(|f| f.0 != 'f').cloned();
+            let asked = args.flags.iter().rfind(|f| matches!(f.0, 'n' | 'c')).cloned();
             let old = if asked.is_none() { args.number() } else { None };
             let bytes = asked.as_ref().is_some_and(|f| f.0 == 'c');
-            let count = asked.map(|f| f.1).or(old.map(|n| format!("{n}")));
-            let follows = args.has('f');
-            let count = count.unwrap_or("10".into());
+            let count = asked.map(|f| f.1).or(old.map(|n| format!("{n}"))).unwrap_or("10".into());
             let n = text::number(count.trim_start_matches(['+', '-'])).ok_or_else(|| format!("{command}: {count} isn't a number"))?;
-            let files = files(ctx, &args.words).await?;
+            let part = |input: Input| -> Res<Input> {
+                Ok(match (command, count.starts_with('+'), bytes) {
+                    ("head", _, false) if count.starts_with('-') && old.is_none() => more::without_last(input, n)?,
+                    ("head", _, true) if count.starts_with('-') => return Err("head: -c only as -c 100, from the start on".into()),
+                    ("head", _, true) => Bytes::on(input, 0, n),
+                    ("head", ..) => Head::on(input, n as usize),
+                    (_, true, true) => Bytes::on(input, n.saturating_sub(1), u64::MAX),
+                    (_, true, false) => From::on(input, n),
+                    (_, _, true) => LastBytes::on(input, n)?,
+                    _ => Tail::on(input, n as usize),
+                })
+            };
+            let follows = args.has('f');
+            let files = starts_of(ctx, &args.words).await?;
+            let titled = if args.has('q') { false } else { args.has('v') || args.words.len() > 1 || files.len() > 1 };
+            if titled && !follows && !files.is_empty() {
+                let mut all = Vec::new();
+                for f in files {
+                    let title = format!("{}==> {} <==\n", if all.is_empty() { "" } else { "\n" }, f.entry.name);
+                    match Files::of(ctx, vec![f]) {
+                        Ok(input) => all.extend([tools::raw(title), part(input)?]),
+                        Err(why) => ctx.fault(why),
+                    }
+                }
+                return Ok(Chain::on(all));
+            }
+            if files.len() > 1 && !follows {
+                let mut all = Vec::new();
+                for f in files {
+                    match Files::of(ctx, vec![f]) {
+                        Ok(input) => all.push(part(input)?),
+                        Err(why) => ctx.fault(why),
+                    }
+                }
+                return Ok(Chain::on(all));
+            }
             // Up to where it goes on from then, whoever writes meanwhile.
             let follow = match &files[..] {
                 [file] if follows => Some((Follow::on(ctx, file), file.entry.size)),
@@ -298,16 +341,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             if let Some((_, size)) = follow {
                 input = Bytes::on(input, 0, size);
             }
-            let out = match (command, count.starts_with('+'), bytes) {
-                ("head", _, false) if count.starts_with('-') && old.is_none() => more::without_last(input, n)?,
-                ("head", _, true) if count.starts_with('-') => return Err("head: -c only as -c 100, from the start on".into()),
-                ("head", _, true) => Bytes::on(input, 0, n),
-                ("head", ..) => Head::on(input, n as usize),
-                (_, true, true) => Bytes::on(input, n.saturating_sub(1), u64::MAX),
-                (_, true, false) => From::on(input, n),
-                (_, _, true) => LastBytes::on(input, n)?,
-                _ => Tail::on(input, n as usize),
-            };
+            let out = part(input)?;
             Ok(match follow {
                 Some((follow, _)) => Chain::on(vec![out, follow]),
                 None => out,
@@ -344,8 +378,8 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             if by.is_some() {
                 args.words.remove(0);
             }
-            let by = if options.contains('n') { By::Number } else { by.unwrap_or(By::Name) };
-            let how = Order { by, reverse, only: options.contains('u'), fold: options.contains('f'), fields };
+            let by = if options.contains('h') { By::Human } else if options.contains('n') { By::Number } else { by.unwrap_or(By::Name) };
+            let how = Order { by, reverse, only: options.contains('u'), fold: options.contains('f'), version: options.contains('V'), fields };
             let input = read_from(ctx, &args, input).await?;
             if options.contains('c') {
                 let wrong = how.wrong(input).await?;
@@ -474,7 +508,9 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         "find" => find(ctx, args).await,
         "du" => {
             let starts = starts(ctx, &args.words).await?;
-            Ok(Fixed::of(filters::du(ctx, starts, !args.has('s'), args.has('k')).await?))
+            let depth = args.value('d').map(|n| n.parse().map_err(|_| format!("du: -d {n} isn't a number"))).transpose()?;
+            let how = filters::Shows { depth: if args.has('s') { 0 } else { depth.unwrap_or(usize::MAX) }, files: args.has('a'), total: args.has('c'), kilobytes: args.has('k') };
+            Ok(Fixed::of(filters::du(ctx, starts, how).await?))
         }
         "history" => {
             args.at_most(1)?;
@@ -497,7 +533,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             })
         }
         "wc" => {
-            Ok(Fixed::row(streams::count(read_from(ctx, &args, input).await?, &args.letters()).await?))
+            wc(ctx, args, input, last).await
         }
         "columns" => {
             args.at_most(1)?;
@@ -712,7 +748,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             (port.receiving, port.receiver) = (None, false);
             Ok(say("No pictures from the network any more."))
         }
-        "seq" => tools::seq(args.has('w'), &args.texts()),
+        "seq" => tools::seq(args.has('w'), args.value('s').map(String::from), &args.texts()),
         "printf" => Ok(tools::raw(tools::printf(&args.texts())?)),
         "basename" | "dirname" => {
             args.at_most(1 + (command == "basename") as usize)?;
@@ -732,10 +768,21 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         "date" => {
             args.at_most(1)?;
             let pattern = args.texts().first().map(|p| p.strip_prefix('+').map(String::from).ok_or_else(|| format!("date: {p}: how to show it begins with a +. {}", args.usage()))).transpose()?;
-            match ctx.now(|w| (w.now(), w.zone())).await {
-                (0, _) => Err("date: the clock isn't set. The router tells the time, if it knows it".into()),
-                (now, zone) => Ok(say(tools::date(pattern.as_deref().unwrap_or("%F %H:%M %Z"), now, zone)?)),
+            let (mut now, mut zone) = ctx.now(|w| (w.now(), w.zone())).await;
+            if args.has('u') {
+                zone = Zone::Utc;
             }
+            let other = args.value('d');
+            if let Some(file) = args.value('r') {
+                now = ctx.find(&ctx.whole(file)).await?.entry.time;
+            } else if now == 0 && other.is_none_or(when::needs_clock) {
+                return Err("date: the clock isn't set. The router tells the time, if it knows it".into());
+            }
+            if let Some(text) = other {
+                now = when::when(text, now, zone).ok_or_else(|| format!("date: -d {text}: isn't a time. 2026-12-31 18:00, yesterday, '3 days ago', @0"))?;
+            }
+            let usual = if args.has('I') { "%F" } else { "%F %H:%M %Z" };
+            Ok(say(when::date(pattern.as_deref().unwrap_or(usual), now, zone)?))
         }
         "zone" => zone(ctx, &args).await,
         "clear" => {
@@ -768,7 +815,7 @@ async fn zone(ctx: &Ctx, args: &Args) -> Res<Input> {
     }
     let (now, zone) = ctx.now(|w| (w.now(), w.zone())).await;
     let title = Zone::NAMED.iter().find(|n| n.1 == zone).map_or_else(|| format!("UTC{zone}"), |n| n.2.into());
-    let time = if now == 0 { String::new() } else { format!(". It is {}", tools::date("%H:%M %Z", now, zone)?) };
+    let time = if now == 0 { String::new() } else { format!(". It is {}", when::date("%H:%M %Z", now, zone)?) };
     let words = format!("{title}{time}");
     if !args.words.is_empty() || !ctx.screen {
         return Ok(say(words));
@@ -891,8 +938,9 @@ async fn ls(ctx: &Ctx, mut args: Args) -> Res<Input> {
     let by = if options.contains('t') { By::Time } else { By::Size };
     let sorted = options.contains(['t', 'S', 'r']);
     // Rows have no size and no time any more: they are in order before.
+    let deep = options.contains('R');
     let in_order = |some: &mut Vec<Entry>| {
-        if long && sorted {
+        if (long || deep) && sorted {
             some.sort_by_key(|e| if options.contains('t') { u64::MAX - e.time } else if options.contains('S') { u64::MAX - e.size } else { 0 });
             if options.contains('r') {
                 some.reverse();
@@ -900,6 +948,7 @@ async fn ls(ctx: &Ctx, mut args: Args) -> Res<Input> {
         }
     };
     let mut all = Listed::default();
+    let mut folders = Vec::new();
     let named_ls = |why| format!("ls: {why}");
     for (w, found) in every(ctx, &args.words).await? {
         // What fits a pattern is shown itself, a folder that was named is opened.
@@ -908,7 +957,9 @@ async fn ls(ctx: &Ctx, mut args: Args) -> Res<Input> {
         for f in found {
             // A .zip is a game; with a stroke behind it what is in it is meant.
             let opens = f.is_folder() || f.entry.kind == Kind::Game && w.text.to_ascii_lowercase().ends_with(".zip/");
-            if named && opens && !options.contains('d') {
+            if named && opens && deep {
+                folders.push((w.text.clone(), f.path));
+            } else if named && opens && !options.contains('d') {
                 let mut inside = match ctx.list(&f.path).await {
                     Ok(inside) => inside,
                     Err(why) if args.words.len() > 1 => {
@@ -930,18 +981,37 @@ async fn ls(ctx: &Ctx, mut args: Args) -> Res<Input> {
                 if named && f.is_folder() {
                     all.add(&ctx.folder, vec![Entry { name: w.text.clone(), ..f.entry }]).map_err(named_ls)?;
                 } else {
-                    some.push(f.entry);
+                    // With its folder, for whoever goes on with the name.
+                    let folder = w.text.rfind('/').filter(|_| !ctx.screen).map_or("", |i| &w.text[..=i]);
+                    some.push(Entry { name: format!("{folder}{}", f.entry.name), ..f.entry });
                 }
             }
         }
         // They are all in one folder.
         in_order(&mut some);
-        all.add(path::parent(&ctx.whole(&w.text)), some).map_err(named_ls)?;
+        let folder = if ctx.screen { ctx.whole(&w.text) } else { path::join(&ctx.folder, "") };
+        all.add(path::parent(&folder), some).map_err(named_ls)?;
+    }
+    folders.reverse();
+    while let Some((title, path)) = folders.pop() {
+        let mut inside = match ctx.list(&path).await {
+            Ok(inside) => inside,
+            Err(why) => {
+                ctx.fault(why);
+                continue;
+            }
+        };
+        inside.retain(|e| hidden || !path::is_hidden(&e.name));
+        in_order(&mut inside);
+        let below = inside.iter().rev().filter(|e| e.kind == Kind::Folder);
+        folders.extend(below.map(|e| (path::join(&title, &e.name), path::join(&path, &e.name))));
+        few(folders.len())?;
+        all.below(&title, &path, inside).map_err(named_ls)?;
     }
     if long {
         all.long(ctx.columns.saturating_sub(26).max(12), ctx.now(|w| w.zone()).await);
     }
-    if long || !sorted {
+    if long || deep || !sorted {
         return Ok(all.on());
     }
     let (named, reverse) = (!options.contains(['t', 'S']), options.contains('r'));
@@ -965,6 +1035,11 @@ pub async fn starts(ctx: &Ctx, words: &[Word]) -> Res<Vec<Found>> {
         all.push(here);
     }
     Ok(all)
+}
+
+/// The same for what reads files: nothing typed is none, not the folder one is in.
+async fn starts_of(ctx: &Ctx, words: &[Word]) -> Res<Vec<Found>> {
+    if words.is_empty() { Ok(Vec::new()) } else { starts(ctx, words).await }
 }
 
 /// `+5`: more, `-5`: less.
@@ -1194,6 +1269,45 @@ async fn machine(ctx: &Ctx, path: &str) -> Option<String> {
     path::inside(path, &folder).is_some().then_some(folder)
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Over {
+    #[default]
+    Asks,
+    Keeps,
+    /// Only what is older is replaced.
+    Newer,
+}
+
+/// Lines that are answers: `yes | cp -i a b`.
+pub(crate) struct Answers(Lines, VecDeque<Thing>);
+
+impl Answers {
+    fn on(input: Input) -> Self {
+        Self(Lines::on(input), VecDeque::new())
+    }
+
+    /// Nothing more to be read is a no.
+    async fn yes(&mut self) -> Res<bool> {
+        while self.1.is_empty() {
+            match streams::things(&mut self.0).await? {
+                Some(some) => self.1 = some.into(),
+                None => return Ok(false),
+            }
+        }
+        Ok(self.1.pop_front().is_some_and(|t| t.text().trim_start().starts_with(['y', 'Y'])))
+    }
+}
+
+/// Which of the buttons it is; the first one is the yes, the second one the no.
+async fn answer(ctx: &Ctx, answers: &mut Option<Answers>, question: String, buttons: &[&str]) -> Res<usize> {
+    match answers {
+        Some(a) => Ok(!a.yes().await? as usize),
+        // A line from elsewhere: nobody is there to be asked.
+        None if ctx.sure && ctx.elsewhere => Ok(1),
+        None => Ok(ctx.ask(question, buttons).await),
+    }
+}
+
 /// Files and bytes that were copied.
 #[derive(Default)]
 pub(crate) struct Done {
@@ -1202,6 +1316,12 @@ pub(crate) struct Done {
     pub told: u64,
     /// Replaces whatever is there.
     pub all: bool,
+    /// How `cp` and `mv` were told to treat what is there.
+    pub over: Over,
+    /// When the one that is to go there was written.
+    pub time: u64,
+    /// Who says yes or no, if it comes through the pipe.
+    pub answers: Option<Answers>,
     /// Reads what was written before the original goes.
     pub check: bool,
 }
@@ -1220,7 +1340,12 @@ const TELL: u64 = 256 * 1024;
 
 async fn copy(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
     let moves = args.command == "mv";
-    let sure = args.has('f') || ctx.sure;
+    // The last of them counts.
+    let how = args.flags.iter().rfind(|f| matches!(f.0, 'f' | 'i' | 'n')).map(|f| f.0);
+    let sure = how == Some('f') || ctx.sure && how != Some('i');
+    let mut input = input;
+    let answers = input.take_if(|_| how == Some('i') && args.words.len() > 1).map(Answers::on);
+    let over = if how == Some('n') { Over::Keeps } else if args.has('u') { Over::Newer } else { Over::Asks };
     let Some(to) = args.words.pop() else { return Err(format!("{}: what and where to? {}", args.command, args.usage())) };
     let mut from = files(ctx, &args.words).await?;
     from.extend(piped(args.command, input).await?);
@@ -1234,7 +1359,7 @@ async fn copy(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
     if folder.is_none() && (from.len() > 1 || args.words.len() > 1 || to.text.ends_with('/')) {
         return Err(says(&whole, if target.is_some() { &Fault::NotAFolder } else { &Fault::NotFound }));
     }
-    let mut done = Done { all: sure, ..Done::default() };
+    let mut done = Done { all: sure, over, answers, ..Done::default() };
     let (several, all) = (from.len() > 1, from.len());
     let mut wrong = 0;
     let place_of_it = folder.clone().unwrap_or(whole.clone());
@@ -1278,9 +1403,13 @@ pub(crate) async fn may_replace(ctx: &Ctx, to: &str, several: bool, done: &mut D
     if old.is_folder() {
         return Err(says(&old.path, &Fault::Exists));
     }
+    // Without a clock nothing is known to be older.
+    if done.over == Over::Keeps || done.over == Over::Newer && done.time != 0 && old.entry.time >= done.time {
+        return Ok(May::Keep);
+    }
     if !done.all && old.entry.kind != Kind::Value {
         let buttons: &[&str] = if several { &["Replace", "Keep", "All"] } else { &["Replace", "Keep"] };
-        match ctx.ask(format!("{} is there already. Replace it?", path::shown(&old.path)), buttons).await {
+        match answer(ctx, &mut done.answers, format!("{} is there already. Replace it?", path::shown(&old.path)), buttons).await? {
             0 => (),
             1 => return Ok(May::Keep),
             _ => done.all = true,
@@ -1302,6 +1431,7 @@ async fn move_one(ctx: &Ctx, from: &Found, to: &str, same: bool, several: bool, 
         return Ok(());
     }
     if !same {
+        done.time = from.entry.time;
         match may_replace(ctx, to, several, done).await? {
             May::Keep => return Ok(()),
             May::Make => (),
@@ -1346,6 +1476,7 @@ async fn copy_tree(ctx: &Ctx, from: &Found, to: &str, several: bool, done: &mut 
             walk.enter((f.path, to), inside).map_err(|why| format!("cp: {why}"))?;
             continue;
         }
+        done.time = f.entry.time;
         match may_replace(ctx, &to, several, done).await? {
             May::Keep => kept += 1,
             May::Make => copy_file(ctx, &f.path, &to, false, done).await?,
@@ -1534,7 +1665,10 @@ async fn make_disk(ctx: &Ctx, args: Args) -> Res<Input> {
 }
 
 async fn rm(ctx: &Ctx, args: Args, input: Option<Input>) -> Res<Input> {
-    let (deep, forced) = (args.has('r') || args.has('R'), args.has('f'));
+    let how = args.flags.iter().rfind(|f| matches!(f.0, 'f' | 'i')).map(|f| f.0);
+    let (deep, forced, asks) = (args.has('r') || args.has('R'), how == Some('f'), how == Some('i'));
+    let mut input = input;
+    let mut answers = input.take_if(|_| asks && !args.words.is_empty()).map(Answers::on);
     let mut words = args.words.clone();
     if forced {
         // What isn't there needs no removing.
@@ -1562,7 +1696,7 @@ async fn rm(ctx: &Ctx, args: Args, input: Option<Input>) -> Res<Input> {
         !stays
     });
     let Some(first) = all.first() else { return Ok(none()) };
-    if !forced && !ctx.sure {
+    if !forced && !asks && !ctx.sure {
         let question = match &all[..] {
             [f] if f.is_folder() => format!("Remove the folder {} and all in it?", first.entry.name),
             [f] => format!("Remove {}?", f.entry.name),
@@ -1575,12 +1709,55 @@ async fn rm(ctx: &Ctx, args: Args, input: Option<Input>) -> Res<Input> {
     }
     let mut n = 0;
     for f in &all {
+        if asks {
+            let question = if f.is_folder() { format!("Remove the folder {} and all in it?", f.entry.name) } else { format!("Remove {}?", f.entry.name) };
+            if answer(ctx, &mut answers, question, ERASE).await? != 0 {
+                continue;
+            }
+        }
         n += remove_tree(ctx, f).await?;
         if f.is_folder() && path::inside(&ctx.folder, &f.path).is_some() {
             *ctx.moved.borrow_mut() = Some(path::parent(&f.path).into());
         }
     }
     Ok(if ctx.sure { none() } else { say(format!("{n} removed")) })
+}
+
+/// A sentence for a person, numbers for all others, each with the name of its file.
+async fn wc(ctx: &Ctx, args: Args, input: Option<Input>, last: bool) -> Res<Input> {
+    let only = args.letters();
+    let files = starts_of(ctx, &args.words).await?;
+    // As wide as the largest of all can be. What comes through a pipe can't be known before.
+    let bytes: u64 = files.iter().map(|f| f.entry.size).sum();
+    let lone = args.words.len() < 2 && files.len() < 2 && only.chars().filter(|c| "lwmc".contains(*c)).count() == 1;
+    let width = if lone { 1 } else if files.is_empty() { 7 } else { format!("{bytes}").len() };
+    let row = |c: &streams::Count, name: &str| {
+        let numbers: Vec<String> = c.numbers(&only).iter().map(|n| format!("{n:width$}")).collect();
+        format!("{}{}{name}", numbers.join(" "), if name.is_empty() { "" } else { " " })
+    };
+    let said = only.is_empty() && last && ctx.screen;
+    if files.is_empty() {
+        let count = streams::count(source(ctx, &args, files, input)?).await?;
+        return Ok(say(if said { count.words() } else { row(&count, "") }));
+    }
+    let (mut all, mut sum) = (Vec::new(), streams::Count::default());
+    let several = files.len() > 1 || args.words.len() > 1;
+    for f in files {
+        let name = f.entry.name.clone();
+        let count = match Files::of(ctx, vec![f]) {
+            Ok(input) => streams::count(input).await?,
+            Err(why) => {
+                ctx.fault(why);
+                continue;
+            }
+        };
+        sum.add(&count);
+        all.push(if said && !several { count.words() } else { row(&count, &name) });
+    }
+    if several {
+        all.push(row(&sum, "total"));
+    }
+    Ok(say_all(all))
 }
 
 /// How many files and folders it were.
@@ -1819,7 +1996,34 @@ async fn grep(ctx: &Ctx, mut args: Args, input: Option<Input>, last: bool) -> Re
     }
     // What a pattern has found may be a folder: there is no text in it.
     let pattern = args.words.len() > 1 || args.words.iter().any(|w| !w.quoted && path::is_pattern(&w.text));
-    let mut named = if args.words.is_empty() { Vec::new() } else { starts(ctx, &args.words).await? };
+    let silent = has('s');
+    let told = ctx.port.borrow().faults.len();
+    let pipe = args.words.iter().position(|w| w.text == "-" && !w.quoted).filter(|_| input.is_some());
+    let mut named = match pipe {
+        _ if args.words.is_empty() => Vec::new(),
+        None => match starts(ctx, &args.words).await {
+            Err(_) if silent => return Err(String::new()),
+            named => named?,
+        },
+        Some(at) => {
+            let mut named = Vec::new();
+            for (i, w) in args.words.iter().enumerate() {
+                if i == at {
+                    named.push(Found::new(crate::grep::PIPE.into(), Entry { name: "(standard input)".into(), kind: Kind::File, size: 0, time: 0 }));
+                    continue;
+                }
+                match starts(ctx, core::slice::from_ref(w)).await {
+                    Ok(some) => named.extend(some),
+                    Err(why) => ctx.fault(why),
+                }
+            }
+            named
+        }
+    };
+    if silent {
+        // The code still says it.
+        ctx.port.borrow_mut().faults.iter_mut().skip(told).for_each(String::clear);
+    }
     let several = args.words.len() > 1 || named.len() > 1;
     if whole {
         named = below(ctx, named).await?;
@@ -1829,6 +2033,7 @@ async fn grep(ctx: &Ctx, mut args: Args, input: Option<Input>, last: bool) -> Re
         return Err(says(&f.path, &Fault::IsAFolder));
     }
     let input = match input {
+        input if pipe.is_some() => input,
         _ if !named.is_empty() || !args.words.is_empty() => None,
         Some(input) => Some(input),
         None => return Err(format!("grep: which file? {}", args.usage())),
@@ -1851,7 +2056,6 @@ async fn grep(ctx: &Ctx, mut args: Args, input: Option<Input>, last: bool) -> Re
 }
 
 async fn sed(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
-    // -i in place; an ending behind it would be the copy of the old one.
     let flags = core::mem::take(&mut args.flags);
     let has = |c: char| flags.iter().any(|f| f.0 == c);
     let mut script = String::new();
@@ -1873,7 +2077,14 @@ async fn sed(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
     if files.is_empty() {
         return Err(format!("sed: -i which file? {}", args.usage()));
     }
+    let ending = flags.iter().rfind(|f| f.0 == 'I').map(|f| f.1.as_str());
+    if ending.is_some_and(|e| e.contains(['/', '*'])) {
+        return Err(format!("sed: -i.bak has only an ending behind it. {}", args.usage()));
+    }
     for f in files {
+        if let Some(ending) = ending.filter(|_| !f.is_folder()) {
+            copy_file(ctx, &f.path, &format!("{}{ending}", f.path), true, &mut Done::default()).await?;
+        }
         // It is read to its end before the new one takes its place.
         let reads = core::mem::take(&mut ctx.port.borrow_mut().reads);
         let new = async {

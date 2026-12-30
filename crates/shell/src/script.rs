@@ -9,7 +9,7 @@ use crate::{
     streams::{self, Batch, Files, Fixed, Input, Lines, Step, Stream},
     table,
     syntax::{self, After, Command, Function, LARGEST, List, Pipeline, Redirect, Stage, bare},
-    text, tools,
+    text, tools, when,
     work::{Ctx, Found, NULL, Out, Port, Res, Thing, pause, says},
 };
 use alloc::{
@@ -432,6 +432,10 @@ impl Env {
 
     /// Among the errors, but none.
     async fn complain(&self, why: String) {
+        // `grep -s`: only the code says it.
+        if why.is_empty() {
+            return;
+        }
         let ctx = self.ctx();
         let line = text::line(Ink::Normal, text::short(why, LONGEST_ERROR));
         match (&self.errors, &self.sink) {
@@ -1328,7 +1332,7 @@ fn blamed(env: &Env, known: &table::Command, name: &str, why: String) -> String 
     env.port.borrow_mut().failure.get_or_insert(if why.contains("Use: ") { 2 } else { known.trouble() });
     // Also by the one before it in the pipe.
     let is_named = why.split_once(':').is_some_and(|(first, _)| first == name || table::find(first).is_some());
-    if is_named { why } else { format!("{name}: {why}") }
+    if is_named || why.is_empty() { why } else { format!("{name}: {why}") }
 }
 
 /// Says what a command couldn't do of all it was to do. True: there was something.
@@ -1643,7 +1647,7 @@ async fn watch(env: &Env, flags: &[(char, String)], line: &str) -> Res<()> {
             break;
         }
         let (now, zone) = ctx.now(|w| (w.now(), w.zone())).await;
-        let time = if now == 0 { String::new() } else { tools::date("%T  ", now, zone)? };
+        let time = if now == 0 { String::new() } else { when::date("%T  ", now, zone)? };
         less::with(&ctx, |p| p.show(format!("{time}every {every}s: {line}"), &said));
         before = Some(said);
         poll_fn(|_| if is_over() || env.port.borrow().now >= start + us as u64 { Poll::Ready(()) } else { Poll::Pending }).await;

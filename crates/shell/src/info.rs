@@ -6,8 +6,9 @@ use crate::{
     path,
     streams::{Fixed, Input},
     table::Flags,
-    text, tools,
+    text,
     walk::{Walk, Way},
+    when,
     work::{Ctx, Found, Res, Thing},
 };
 use alloc::{format, string::String, vec, vec::Vec};
@@ -87,7 +88,7 @@ fn formatted(format: &str, name: &str, f: &Found, zone: Zone) -> Res<String> {
             Some('s') => out += &format!("{}", f.entry.size),
             Some('F') => out += kind(&f.entry),
             Some('Y') => out += &format!("{}", f.entry.time),
-            Some('y') => out += &tools::date("%F %T %z", f.entry.time, zone)?,
+            Some('y') => out += &when::date("%F %T %z", f.entry.time, zone)?,
             Some('%') => out.push('%'),
             c => return Err(format!("stat: %{} isn't known, only %n %s %F %y %Y", c.unwrap_or(' '))),
         }
@@ -104,7 +105,7 @@ pub async fn stat(ctx: &Ctx, all: Vec<Found>, format: Option<&str>) -> Res<Input
                 mouth.line(&formatted(format, &f.entry.name, &f, zone)?).await;
                 continue;
             }
-            let time = if f.entry.time == 0 { "unknown".into() } else { tools::date("%F %T %z", f.entry.time, zone)? };
+            let time = if f.entry.time == 0 { "unknown".into() } else { when::date("%F %T %z", f.entry.time, zone)? };
             mouth.line(&format!("  File: {}\n  Size: {}\n  Type: {}\nModify: {time}", f.entry.name, f.entry.size, kind(&f.entry))).await;
         }
         Ok(())
@@ -220,7 +221,7 @@ pub async fn uptime(ctx: &Ctx, pretty: bool, since: bool) -> Res<Input> {
         if now == 0 {
             return Err("uptime: the clock isn't set".into());
         }
-        return Ok(say(tools::date("%F %T", now.saturating_sub(up), zone)?));
+        return Ok(say(when::date("%F %T", now.saturating_sub(up), zone)?));
     }
     let (days, hours, minutes) = (up / 86_400, up / 3600 % 24, up / 60 % 60);
     if pretty {
@@ -228,7 +229,7 @@ pub async fn uptime(ctx: &Ctx, pretty: bool, since: bool) -> Res<Input> {
         let words: Vec<String> = parts.iter().filter(|(n, what)| *n > 0 || up < 60 && *what == "minute").map(|(n, what)| text::count(*n as usize, what)).collect();
         return Ok(say(format!("up {}", words.join(", "))));
     }
-    let clock = if now == 0 { String::new() } else { tools::date("%T ", now, zone)? };
+    let clock = if now == 0 { String::new() } else { when::date("%T ", now, zone)? };
     let days = if days > 0 { format!("{}, ", text::count(days as usize, "day")) } else { String::new() };
     let time = if hours > 0 { format!("{hours}:{minutes:02}") } else { format!("{minutes} min") };
     Ok(say(format!("{clock}up {days}{time}")))

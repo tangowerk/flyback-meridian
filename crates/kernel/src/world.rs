@@ -1423,7 +1423,8 @@ impl Test {
                 Poll::Ready(Ok(format!("{:?}", w.play.calls.detour)))
             }
             "passes" => Poll::Ready(Ok({ let door = w.door(); format!("{:?} {:?}", door.passes, door.app_asks) })),
-            "opened" => Poll::Ready(Ok(w.opened().iter().map(|o| format!("{} {}{}{}", o.id, o.folder, if o.front { " front" } else { "" }, if o.whole { "" } else { " away" })).collect::<Vec<_>>().join(" | "))),
+            // "picture": it has drawn one.
+            "opened" => Poll::Ready(Ok(w.opened().iter().map(|o| format!("{} {}{}{}{}", o.id, o.folder, if o.front { " front" } else { "" }, if o.whole { "" } else { " away" }, if w.play.picture_of(o.id).is_some() { " picture" } else { "" })).collect::<Vec<_>>().join(" | "))),
             "home" => Poll::Ready(Ok(format!("{:?}", World::home(w)))),
             "quiet" => if w.shelf.is_quiet() { Poll::Ready(Ok("yes".to_string())) } else { Poll::Pending },
             "bring" => w.bring(path.parse().unwrap_or(0)).map(small),

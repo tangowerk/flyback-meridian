@@ -275,8 +275,8 @@ pub static TABLE: &[(&str, &[Command])] = &[
 ];
 
 const FILES: &[Command] = &[
-    row("ls", "ls [-l] [-a] [-t] [-S] [-r] [-d] [folder ...]", "what is in a folder").how(FINDS | ANSWERS)
-        .options("-l  with size and time\n-a -A  hidden ones, too: their names begin with a .\n-t  the newest first\n-S  the largest first\n-r  the other way round\n-d  the folder itself, not what is in it\n-1 -h -F  taken, it is always so")
+    row("ls", "ls [-l] [-a] [-t] [-S] [-r] [-R] [-d] [folder ...]", "what is in a folder").how(FINDS | ANSWERS)
+        .options("-l  with size and time\n-a -A  hidden ones, too: their names begin with a .\n-t  the newest first\n-S  the largest first\n-r  the other way round\n-R  all folders below, too\n-d  the folder itself, not what is in it\n-1 -h -F  taken, it is always so")
         .examples("ls -lt /home\nls *.txt"),
     row("cd", "cd [folder]", "go to a folder").examples("cd /games/c64\ncd -  # back to the last one"),
     row("pwd", "pwd", "where you are").options("-L -P  taken: there are no links").how(NO_FILES),
@@ -291,14 +291,14 @@ const FILES: &[Command] = &[
         .more(&["Ctrl+S saves, Escape leaves."]),
     row("vi", "vi file", "the same with the keys of vi, on the whole screen").examples("vi notes.txt\nvi ../list.txt")
         .more(&["i a o: write, Esc: commands again. h j k l w b e 0 $ gg G: go.", "d c y with a way (dw, c$, yy), x p J r ~ u . and Ctrl+R; v V: mark. 3 in front: three times.", "/word n N: find. :w :q :q! :x :w name :%s/old/new/g :12. Words as they are, no patterns."]),
-    row("cp", "cp [-r] [-f] from ... to", "copy files and folders").how(FINDS)
-        .options("-f  replaces without asking\n-v -r -R -p -a  taken: folders go along anyway")
+    row("cp", "cp [-r] [-f | -i | -n | -u] from ... to", "copy files and folders").how(FINDS)
+        .options("-f  replaces without asking\n-i  asks, also in a script\n-n  replaces nothing\n-u  only what is newer, or not there\n-v -r -R -p -a  taken: folders go along anyway")
         .examples("cp notes.txt old.txt\ncp *.txt /usb/STICK"),
-    row("mv", "mv [-f] from ... to", "move or rename").how(FINDS)
-        .options("-f  replaces without asking\n-v  taken")
+    row("mv", "mv [-f | -i | -n | -u] from ... to", "move or rename").how(FINDS)
+        .options("-f  replaces without asking\n-i  asks, also in a script\n-n  replaces nothing\n-u  only what is newer, or not there\n-v  taken")
         .examples("mv old.txt new.txt\nmv *.txt texts"),
-    row("rm", "rm [-r] [-f] name ...", "remove; folders with -r").how(FINDS)
-        .options("-r -R  folders with all in them, too\n-f  asks nothing, and is content if there is none\n-v  taken")
+    row("rm", "rm [-r] [-f | -i] name ...", "remove; folders with -r").how(FINDS)
+        .options("-r -R  folders with all in them, too\n-f  asks nothing, and is content if there is none\n-i  asks for each, also in a script\n-v  taken")
         .examples("rm old.txt\nrm -r texts"),
     row("mkdir", "mkdir [-p] folder ...", "make a folder")
         .options("-p  all on the way, too; content if it is there\n-m mode  taken: there is only one user")
@@ -321,8 +321,8 @@ const FILES: &[Command] = &[
     row("find", "find [folder ...] [-name *.txt] [-type f|d] [-size +100k] [-mtime -7] [! ...] [-o ...] [-exec command {} ;]", "look in all folders below").how(FINDS | RAW)
         .options("-name -iname pattern  names like this\n-path pattern  the whole path\n-type f|d  files, or folders\n-size +100k  larger; -100k: smaller\n-mtime -7  changed in the last 7 days; +7: before\n-newer file  changed after this one\n-empty  nothing is in it\n-mindepth -maxdepth n  so many folders deep\n-prune  doesn't go into it\n-print -print0  show it\n-exec -ok command {} ;  runs it for each\n-delete  removes them\n-a -and  both; it is so anyway\n-o -or  one of both\n-not  the opposite, as !")
         .examples("find / -name \"*.sid\"\nfind . -name \"*.txt\" -mtime -7"),
-    row("du", "du [-s] [-k] [folder ...]", "how much is in folders").how(FINDS)
-        .options("-s  only the sum\n-k  in kilobytes, for scripts\n-h  taken, it is always so")
+    row("du", "du [-s] [-a] [-c] [-k] [-d depth] [folder ...]", "how much is in folders").how(FINDS)
+        .options("-s  only the sum\n-a  each file, too\n-c  the sum of all behind it\n-d depth  only so many folders deep\n-k  in kilobytes, for scripts\n-h  taken, it is always so")
         .examples("du /saves\ndu -s /games /music"),
     row("df", "df [folder]", "how much room is left")
         .options("-h  taken, it is always so")
@@ -427,7 +427,10 @@ const DEVICE: &[Command] = &[
     row("cal", "cal [-s] [-y] [[month] year]", "a calendar").how(NO_FILES)
         .options("-s  weeks begin with Sunday\n-y  the whole year\n!-m")
         .examples("cal\ncal 2 2027"),
-    row("date", "date [+%Y-%m-%d]", "what time it is").how(NO_FILES).examples("date\ndate +%H:%M"),
+    row("date", "date [-u] [-I] [-d time | -r file] [+%Y-%m-%d]", "what time it is").how(NO_FILES)
+        .options("-u  in UTC\n-I  only the day, as 2026-12-31\n-d time  another one: '2026-12-31 18:00', '3 days ago', @0\n-r file  when it was written")
+        .examples("date +%H:%M\ndate -d '+2 weeks' '+%A, %-d %B'")
+        .more(&["%Y %m %d year, month, day; %H %M %S hour, minute, second; %F %T both; %s seconds since 1970.", "%A %a %B %b names, %j day of the year, %V week, %I %p twelve hours. %-d without the zero."]),
     row("zone", "zone [cet|uk|utc|+5:30]", "the time zone of the clock; cet and uk have summer time").words("cet uk utc").examples("zone cet\nzone +5:30"),
     row("intro", "intro", "the start screen, until a key is pressed").how(NO_FILES),
     row("about", "about", "what this is, whose work is in it, and the licenses").how(NO_FILES),
@@ -446,27 +449,27 @@ const TEXTS: &[Command] = &[
     row("echo", "echo [-n] [-e] text", "say something").how(RAW)
         .options("-n  the next words go on in this line\n-e  \\n \\t \\e and the like count\n-E  they don't, as always")
         .examples("echo hello > a.txt\necho -e \"a\\tb\""),
-    row("grep", "grep [-i] [-v] [-n] [-c] [-l] [-r] [-E] [-o] text [file ...]", "only lines with this text or pattern").how(FILTER | ANSWERS)
-        .options("-i  large and small letters are the same\n-v  lines without it\n-n  with numbers\n-c  how many\n-l  only names of files; -L: those without it\n-L  names of files without it\n-r -R  all folders below\n-w  whole words\n-x  whole lines\n-o  only what fits\n-q  says nothing: did it find any?\n-m n  so many at most\n-A n  lines behind it\n-B n  lines before it\n-C n  both\n-e text  one of several\n-E  a pattern with + ? | ( )\n-F  the text as it stands\n-H -h  with names of files, or without\n-G -s  taken")
+    row("grep", "grep [-i] [-v] [-n] [-c] [-l] [-r] [-E] [-o] [-s] text [file ...]", "only lines with this text or pattern").how(FILTER | ANSWERS)
+        .options("-i  large and small letters are the same\n-v  lines without it\n-n  with numbers\n-c  how many\n-l  only names of files; -L: those without it\n-L  names of files without it\n-r -R  all folders below\n-w  whole words\n-x  whole lines\n-o  only what fits\n-q  says nothing: did it find any?\n-m n  so many at most\n-A n  lines behind it\n-B n  lines before it\n-C n  both\n-e text  one of several\n-E  a pattern with + ? | ( )\n-F  the text as it stands\n-H -h  with names of files, or without\n-s  no word about files that aren't there\n-G  taken")
         .examples("grep -i giana list.txt\nls | grep -E \"d64|g64\"")
         .more(&["Patterns: . any letter, [a-z], x* any number of x, ^ start, $ end."]),
     row("sed", "sed [-n] [-E] [-i] 's/old/new/g' [file ...]", "change lines on their way").how(FILTER | ANSWERS)
-        .options("-n  shows only what p says\n-E -r  a pattern with + ? | ( )\n-i  changes the file itself\n-e text  one of several\n-f file  what to do is in there\n-s  taken")
+        .options("-n  shows only what p says\n-E -r  a pattern with + ? | ( )\n-i  changes the file itself; -i.bak keeps the old one as a.txt.bak\n!-I ending  \n-e text  one of several\n-f file  what to do is in there\n-s  taken")
         .examples("sed 's/colour/color/g' a.txt\nsed -n '2,5p' a.txt")
         .more(&["s/old/new/ the first in a line, .../g all, .../2 the second. & is what was found, \\1 what \\( \\) had; -E without \\.", "sed '/x/d' without those with x, sed '$d' without the last one. i\\ a\\ c\\: a line before, behind, instead.", "Large and small letters differ, with s/x/y/i not. Also: y q = n N D P h H g G x r b t { }"]),
     row("awk", "awk [-F:] [-v x=5] '{ print $1 }' [file ...]", "a small language for lines with fields").how(FILTER | FRONT | ANSWERS)
         .options("-F sign  what is between fields\n-v x=5  a value to begin with\n-f file  the program is in there")
         .examples("awk '{ print $1, $NF }' a.txt\nawk -F, '{ n += $2 } END { print n }' a.csv")
         .more(&["$NF: the last field. /x/ { ... }: lines with x; $2 > 5 { ... }.", "NR is the line, BEGIN comes before all. if, for, while, a[$1]++, for (k in a), functions.", "length substr index split sub gsub match sprintf toupper int sqrt ... No system(), and > only behind it."]),
-    row("head", "head [-n lines | -c bytes] [file]", "only the first lines").how(FILTER)
-        .options("-n lines  so many, else 10; -3: all but the last 3\n-c bytes  so many bytes")
+    row("head", "head [-n lines | -c bytes] [-q | -v] [file ...]", "only the first lines").how(FILTER)
+        .options("-n lines  so many, else 10; -3: all but the last 3\n-c bytes  so many bytes\n-q -v  without names of files, or always with")
         .examples("head -n 5 a.txt\nls -t | head 1"),
-    row("tail", "tail [-f] [-n lines | -n +line] [file]", "only the last lines, or all from one on").how(FILTER)
-        .options("-n lines  so many, else 10; +5: from the fifth on\n-c bytes  so many bytes\n-f  also what comes later, until Ctrl+C")
+    row("tail", "tail [-f] [-n lines | -n +line] [-q | -v] [file ...]", "only the last lines, or all from one on").how(FILTER)
+        .options("-n lines  so many, else 10; +5: from the fifth on\n-c bytes  so many bytes\n-f  also what comes later, until Ctrl+C\n-q -v  without names of files, or always with")
         .examples("tail -n 5 a.txt\ntail -f log.txt"),
     row("from", "from line|$address [file]", "from a line or address on").how(FILTER).examples("from 100 a.txt\nhex /c64/memory | from $0400"),
-    row("sort", "sort [-r] [-n] [-f] [-u] [-t :] [-k 2,3] [-o file] [name|size|time] [file]", "in order").how(FILTER | ANSWERS)
-        .options("-r  the other way round\n-n  as numbers\n-f  large and small letters are the same\n-u  the same lines only once\n-k 2,3  by the second and third field\n-t sign  what is between fields\n-o file  into this one, which may be the same\n-c  only whether it is in order\n-b -s -z  taken")
+    row("sort", "sort [-r] [-n | -h | -V] [-f] [-u] [-t :] [-k 2,3] [-o file] [name|size|time] [file]", "in order").how(FILTER | ANSWERS)
+        .options("-r  the other way round\n-n  as numbers\n-h  as sizes: 900, 1.5k, 2M\n-V  as versions: a9 before a10\n-f  large and small letters are the same\n-u  the same lines only once\n-k 2,3  by the second and third field\n-t sign  what is between fields\n-o file  into this one, which may be the same\n-c  only whether it is in order\n-b -s -z  taken")
         .examples("sort -n numbers.txt\nls | sort size"),
     row("uniq", "uniq [-c] [-d] [-u] [-i] [file]", "the same lines only once").how(FILTER)
         .options("-c  how often each was there\n-d  only those that were there several times\n-u  only those that were there once\n-i  large and small letters are the same")
@@ -535,8 +538,8 @@ const TEXTS: &[Command] = &[
         .options("-v name  into this value instead")
         .examples("printf \"%s\\n\" a b c\nprintf \"%05.2f\\n\" 3.14159")
         .more(&["%s text, %b with \\n in it, %d a number, %x hexadecimal, %f with a point, %c a letter, %q text as a line would need it. 5 before it: so wide, -5 on the left."]),
-    row("seq", "seq [-w] [first [step]] last", "numbers, one a line").how(NO_FILES)
-        .options("-w  all as wide, with zeros in front")
+    row("seq", "seq [-w] [-s text] [first [step]] last", "numbers, one a line").how(NO_FILES)
+        .options("-w  all as wide, with zeros in front\n-s text  between them, instead of a new line")
         .examples("seq 5\nseq 10 -2 0"),
     row("expr", "expr 1 + 2", "calculates, for old scripts; $(( )) is shorter").how(RAW | ANSWERS)
         .examples("expr 7 / 2\nexpr abc : 'a\\(.*\\)'"),
