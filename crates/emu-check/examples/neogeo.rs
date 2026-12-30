@@ -10,10 +10,11 @@ use luneo_beam_emu::{Core, Emulator, Game, Input, Pad, Progress, Roms, System, T
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let [make, folder] = &args[..] && make == "make" {
-        use luneo_beam_emu_check::neogeo::{board, cartridge, plain};
+        use luneo_beam_emu_check::neogeo::{board, busy, cartridge, plain};
         let folder = std::path::Path::new(folder);
         std::fs::write(folder.join("board.zip"), board()).unwrap();
         std::fs::write(folder.join("game.zip"), cartridge(plain)).unwrap();
+        std::fs::write(folder.join("busy.zip"), busy()).unwrap();
         // Sprites as if they were encrypted.
         std::fs::write(folder.join("locked.zip"), cartridge(|i| (i.wrapping_mul(0x9E37_79B9) >> 13) as u8)).unwrap();
         return;

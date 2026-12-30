@@ -72,6 +72,8 @@ pub struct Keys {
     /// Held to go forward or back in a game: bits as in play/rewind.rs. And those that went down since somebody asked.
     rush: Cell<u8>,
     rushed: Cell<u8>,
+    /// Shift was held or pressed, ever since the start.
+    shift: Cell<bool>,
     /// Ctrl+Alt+Del was pressed, once however long it is held.
     reset: Cell<bool>,
     /// The pointer is beside the picture of the game, or on the bar: the buttons of the mouse aren't the game's. As bits those that went down then.
@@ -89,7 +91,7 @@ pub struct Keys {
 impl Keys {
     pub const fn new() -> Self {
         Self {
-            events: RefCell::new(Events::NONE), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None), types: Cell::new(false), game: Cell::new(false), shell: Cell::new(false), called: Cell::new(false), clicks: RefCell::new(Events::NONE), wheel: Cell::new(0), hand: Hand::NONE, seats: RefCell::new(Seats::NONE), fresh: Cell::new(0), catches: Cell::new(false), caught: Cell::new(None), rush: Cell::new(0), rushed: Cell::new(0), reset: Cell::new(false), beside: Cell::new(false), aside: Cell::new(0),
+            events: RefCell::new(Events::NONE), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None), types: Cell::new(false), game: Cell::new(false), shell: Cell::new(false), called: Cell::new(false), clicks: RefCell::new(Events::NONE), wheel: Cell::new(0), hand: Hand::NONE, seats: RefCell::new(Seats::NONE), fresh: Cell::new(0), catches: Cell::new(false), caught: Cell::new(None), rush: Cell::new(0), rushed: Cell::new(0), shift: Cell::new(false), reset: Cell::new(false), beside: Cell::new(false), aside: Cell::new(0),
             #[cfg(feature = "test-keys")]
             points: Cell::new(false),
             #[cfg(feature = "test-keys")]
@@ -101,6 +103,9 @@ impl Keys {
 
     pub fn push(&self, key: Key, down: bool) {
         self.person_presses(down);
+        if down && matches!(key, Key::Keyboard(0xE1 | 0xE5)) {
+            self.shift.set(true);
+        }
         if let (Key::Keyboard(usage), true, true) = (key, down, self.catches.get()) {
             self.catches.set(false);
             return self.caught.set(Some(usage));
@@ -167,6 +172,11 @@ impl Keys {
             _ => return None,
         };
         (self.rush.get() & bit != 0 || change(&self.typed, |typed| typed.is_alt())).then_some(bit)
+    }
+
+    /// Whether Shift went down since the start.
+    pub fn had_shift(&self) -> bool {
+        self.shift.get()
     }
 
     /// What is held of these.
@@ -572,6 +582,11 @@ impl Osd {
     /// Whether the radio is to be on.
     pub fn bluetooth(&self) -> bool {
         self.menu.settings.bluetooth
+    }
+
+    /// Whether the file of the start runs.
+    pub fn starts_file(&self) -> bool {
+        self.menu.settings.autoexec
     }
 
     /// Where it is to come out.

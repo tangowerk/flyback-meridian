@@ -989,7 +989,7 @@ async fn ls(ctx: &Ctx, mut args: Args) -> Res<Input> {
                     }
                     Err(why) => return Err(why),
                 };
-                inside.retain(|e| hidden || !path::is_hidden(&e.name));
+                inside.retain(|e| hidden || !path::is_aside(&f.path, &e.name));
                 in_order(&mut inside);
                 all.add(&f.path, inside).map_err(named_ls)?;
                 // For people, not for scripts.
@@ -1022,7 +1022,7 @@ async fn ls(ctx: &Ctx, mut args: Args) -> Res<Input> {
                 continue;
             }
         };
-        inside.retain(|e| hidden || !path::is_hidden(&e.name));
+        inside.retain(|e| hidden || !path::is_aside(&path, &e.name));
         in_order(&mut inside);
         let below = inside.iter().rev().filter(|e| e.kind == Kind::Folder);
         folders.extend(below.map(|e| (path::join(&title, &e.name), path::join(&path, &e.name))));

@@ -183,6 +183,11 @@ impl Post {
         }
     }
 
+    /// Whether all was told, or won't be.
+    pub fn is_over(&self) -> bool {
+        self.ended
+    }
+
     /// Call before `poll`: asks when it is the chip's turn, and only once.
     pub fn look_at_chip(&mut self, ask: impl FnOnce() -> Option<([u32; 2], u32)>) {
         if self.next == CHIP && self.chip.is_none() && !self.ended {

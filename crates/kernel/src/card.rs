@@ -404,6 +404,7 @@ pub mod bring;
 mod at_home;
 #[path = "card/system.rs"]
 mod system;
+mod tidy;
 pub use system::Written;
 
 /// Reading for games goes on for this long in a turn of the main loop, and then for the block that has begun (0.3 ms): the
@@ -458,6 +459,10 @@ pub enum User {
     Home,
     /// Looks at the apps that are files.
     Apps,
+    /// The file that runs with the start.
+    Start,
+    /// Clears up with the start.
+    Broom,
     /// Writes one that an update brings.
     Update,
     /// Reads the helper for https.
@@ -546,6 +551,7 @@ pub struct Shelf {
     pub apps: apps::Apps,
     /// Beam's own files.
     system: system::System,
+    tidy: tidy::Tidy,
 }
 
 /// A stick that may be the home.
@@ -719,7 +725,7 @@ impl Shelf {
             library: unsafe { LIBRARY.get() },
             files: None, wanted: Cell::new(false), began: 0, longest: 0, saves: VecDeque::new(), lost: None, rooms: Vec::new(),
             tree: None, place: Default::default(), tree_of: 0, tree_on: 0, spent: 0, most: 0, careful: false, user: (User::Shell, 0), faults: 0, changed: None, old: false, states: 0, reserves: false, counts: false, tickets: (0, 0),
-            home: Home::Unknown, start: time::micros(), moved: Moved::default(), looked: Vec::new(), unseated: false, look: None, long: Vec::new(), making: None, folders: 0, apps: Default::default(), system: Default::default(),
+            home: Home::Unknown, start: time::micros(), moved: Moved::default(), looked: Vec::new(), unseated: false, look: None, long: Vec::new(), making: None, tidy: Default::default(), folders: 0, apps: Default::default(), system: Default::default(),
         }
     }
 
@@ -970,6 +976,7 @@ impl Shelf {
         }
         self.poll_system();
         self.poll_home();
+        self.poll_tidy();
         // One at a time has the card.
         if !self.saves.is_empty() {
             let now = time::micros();

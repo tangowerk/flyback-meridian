@@ -4,6 +4,7 @@
 extern crate alloc;
 
 mod audio;
+mod autoexec;
 mod bench;
 mod bluetooth;
 mod browse;

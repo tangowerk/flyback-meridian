@@ -81,7 +81,17 @@ panic = "abort"
 [profile.release.package.luneo-beam-neogeo]
 opt-level = 3
 
+# As in the kernel, or the profile wouldn't fit (scripts/apps.sh, which builds crates/emu at this level, too, for the apps that have one).
 [profile.release.package.luneo-beam-pc]
+opt-level = 3
+
+[profile.release.package.luneo-beam-pc486]
+opt-level = 3
+
+[profile.release.package.luneo-beam-jit]
+opt-level = 3
+
+[profile.release.package.luneo-beam-opl3]
 opt-level = 3
 
 [profile.release.package.luneo-beam-a500]

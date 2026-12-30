@@ -277,7 +277,7 @@ pub static TABLE: &[(&str, &[Command])] = &[
 
 const FILES: &[Command] = &[
     row("ls", "ls [-l] [-a] [-t] [-S] [-r] [-R] [-d] [folder ...]", "what is in a folder").how(FINDS | ANSWERS)
-        .options("-l  with size and time\n-a -A  hidden ones, too: their names begin with a .\n-t  the newest first\n-S  the largest first\n-r  the other way round\n-R  all folders below, too\n-d  the folder itself, not what is in it\n-1 -h -F  taken, it is always so")
+        .options("-l  with size and time\n-a -A  hidden ones, too: their names begin with a ., and in / they are the Pi's and Beam's own\n-t  the newest first\n-S  the largest first\n-r  the other way round\n-R  all folders below, too\n-d  the folder itself, not what is in it\n-1 -h -F  taken, it is always so")
         .examples("ls -lt /home\nls *.txt"),
     row("cd", "cd [folder]", "go to a folder").examples("cd /games/c64\ncd -  # back to the last one"),
     row("pwd", "pwd", "where you are").options("-L -P  taken: there are no links").how(NO_FILES),

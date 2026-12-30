@@ -1,11 +1,14 @@
 #!/bin/sh
-# Makes crates/kernel/profile anew: how often each branch is taken, for the kernel's compiler. crates/emu-check/train is built as the kernel is, and runs as a
-# program for Linux on ARM (qemu-aarch64, package qemu-user). When, why and from what: crates/kernel/profile/README.md. Needs once:
+# Makes crates/kernel/profile and crates/apps/profile anew: how often each branch is taken, for the compiler of the kernel and of the apps that compute much.
+# crates/emu-check/train is built as the kernel is, and runs as a program for Linux on ARM (qemu-aarch64, package qemu-user), once for what is in the kernel
+# and once for what is in the apps. When, why and from what: crates/kernel/profile/README.md. Needs once:
 # rustup target add aarch64-unknown-linux-musl; rustup component add llvm-tools
 # --check makes nothing: it builds the same program without the profile and with it, and compares what all systems compute. Words behind it go to `train`.
 set -eu
 cd "$(dirname "$0")/.."
-out=$PWD/crates/kernel/profile/kernel.profdata
+# Systems that are apps with a profile (`busy` in scripts/apps.sh), as `train` names them: only these, and all without them.
+apps="PC/ NEOGEO/"
+others="-PC/ -NEOGEO/"
 raw=$PWD/target/profile
 build=target/profile-build
 bin=$(rustc --print sysroot)/lib/rustlib/$(rustc --print host-tuple)/bin
@@ -32,13 +35,16 @@ if [ "${1-}" = --check ]; then
     # The same work by programs that are built as a kernel is, without the profile and with it: undefined behaviour would show only there.
     shift
     sed -i "s/^lto = .*/lto = \"$(sed -n 's/^lto = "\(.*\)"/\1/p' crates/kernel/Cargo.toml)\"/" "$raw/settings.toml"
-    for with in "" "$out"; do
-        LUNEO_BEAM_PROFILE=$with scripts/build.sh --crate crates/emu-check/train/Cargo.toml --target-dir "$build" --config "$raw/settings.toml" \
+    for of in "" kernel apps; do
+        LUNEO_BEAM_PROFILE=${of:+$PWD/crates/$of/profile/$of.profdata} scripts/build.sh --crate crates/emu-check/train/Cargo.toml --target-dir "$build" --config "$raw/settings.toml" \
             2> "$raw/says.txt" || { cat "$raw/says.txt" >&2; exit 1; }
         program check
-        qemu-aarch64 -cpu cortex-a72 "$build/check" "$@" > "$raw/sums${with:+-with}.txt"
+        case $of in kernel) words=$others ;; apps) words=$apps ;; *) words= ;; esac
+        qemu-aarch64 -cpu cortex-a72 "$build/check" $words "$@" > "$raw/sums$of.txt"
+        [ -z "$of" ] || cat "$raw/sums$of.txt" >> "$raw/with.txt"
     done
-    diff "$raw/sums.txt" "$raw/sums-with.txt" || { echo "with the profile it computes something else" >&2; exit 1; }
+    sort "$raw/sums.txt" > "$raw/without.txt"
+    sort "$raw/with.txt" | diff "$raw/without.txt" - || { echo "with the profile it computes something else" >&2; exit 1; }
     echo "the same with the profile: $(wc -l < "$raw/sums.txt") programs"
     exit
 fi
@@ -47,17 +53,29 @@ export RUSTC_BOOTSTRAP=1
 LUNEO_BEAM_PROFILE= LUNEO_BEAM_FLAGS="-C profile-generate=$raw -Z no-profiler-runtime" scripts/build.sh --crate crates/emu-check/train/Cargo.toml --target-dir "$build" --config "$raw/settings.toml"
 unset RUSTC_BOOTSTRAP
 program train "-u __llvm_profile_runtime"
-qemu-aarch64 -cpu cortex-a72 "$build/train" "$@"
-# As text, to take out what is only here: the program's own functions, which have the names of others in the kernel.
-"$bin/llvm-profdata" merge --sparse --text -o "$raw/all.txt" "$raw"/*.profraw
-python3 - "$raw/all.txt" > "$raw/kernel.txt" <<'PY'
+version=$(rustc --version)
+for of in kernel apps; do
+    if [ $of = kernel ]; then words=$others; else words=$apps; fi
+    LLVM_PROFILE_FILE="$raw/$of.profraw" qemu-aarch64 -cpu cortex-a72 "$build/train" $words "$@"
+    # As text, to take out what is only here: the program's own functions, which have the names of others in the kernel; and those of crates that never get a
+    # profile. What never ran, as most of the other one's, isn't in it anyway.
+    "$bin/llvm-profdata" merge --sparse --text -o "$raw/all.txt" "$raw/$of.profraw"
+    python3 - "$raw/all.txt" > "$raw/$of.txt" <<'PY'
 import re, sys
-head, *functions = open(sys.argv[1]).read().split("\n\n")
-print(*[f for f in [head, *functions] if not re.search(r"^(\S+;)?(main|\S*(7___rustc|16luneo_beam_train)\S*)$", f, re.M)], sep="\n\n")
+get = re.search(r"^ *(badline-core \|[^)]*)\)", open("scripts/rustc-names.sh").read(), re.M)[1].replace("-", "_").split(" | ")
+theirs = re.compile("|".join(f"_{len(name)}{name}" for name in get))
+# Two lines about the file come first.
+head, functions = re.match(r"((?:[#:][^\n]*\n)*)(.*)", open(sys.argv[1]).read(), re.S).groups()
+print(head, end="")
+for f in functions.split("\n\n"):
+    name = f.lstrip().split("\n")[0].split(";")[-1]
+    if theirs.search(name) and "7___rustc" not in name and "16luneo_beam_train" not in name:
+        print(f, end="\n\n")
 PY
-"$bin/llvm-profdata" merge --sparse -o "$out" "$raw/kernel.txt"
-rustc --version > crates/kernel/profile/made-by.txt
-echo "0" >> crates/kernel/profile/made-by.txt
-LUNEO_BEAM_SONG= scripts/build.sh
-scripts/profile-fits.py target/aarch64-unknown-none/release/luneo-beam-kernel target/said.txt note
-ls -l "$out"
+    mkdir -p "crates/$of/profile"
+    "$bin/llvm-profdata" merge --sparse -o "crates/$of/profile/$of.profdata" "$raw/$of.txt"
+    printf '%s\n0\n' "$version" > "crates/$of/profile/made-by.txt"
+done
+LUNEO_BEAM_SONG= LUNEO_BEAM_PROFILE_NOTE=note scripts/build.sh
+LUNEO_BEAM_PROFILE_NOTE=note scripts/apps.sh neogeo pc
+ls -l crates/kernel/profile/kernel.profdata crates/apps/profile/apps.profdata

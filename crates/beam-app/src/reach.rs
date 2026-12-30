@@ -18,8 +18,8 @@ pub enum Reach<'a> {
 
 /// The names in the root that nobody gets: Beam's own files, and what other apps and games keep.
 const CLOSED: [&str; 3] = ["system", "ssh", "saves"];
-/// And those that can only be read: Beam and the device start from them.
-const KEPT: [&str; 2] = ["apps", "overlays"];
+/// And those that can only be read: Beam and the device start from them. Scripts out of `programs` move to `/home/bin`.
+const KEPT: [&str; 3] = ["apps", "overlays", "programs"];
 /// The folder with those of the apps, each for its own app alone.
 const HOME: &str = "home";
 const APPS: &str = "apps";
@@ -106,7 +106,7 @@ mod tests {
         for path in ["/system/ssh/host", "/SYSTEM", "ssh/x", "/saves/C64/a", "/home/apps", "/Home/APPS/notes/x"] {
             assert!(!is_open(path, false) && !is_open(path, true), "{path}");
         }
-        for path in ["/", "", "/config.txt", "/apps/weather.app", "/overlays/x", "/home", "/home/autoexec.sh", "/home/BIN/ls.sh", "/home/Autoexec.sh"] {
+        for path in ["/", "", "/config.txt", "/apps/weather.app", "/overlays/x", "/home", "/home/autoexec.sh", "/home/BIN/ls.sh", "/home/Autoexec.sh", "/Programs/ls.sh"] {
             assert!(is_open(path, false) && !is_open(path, true), "{path}");
         }
         for path in ["/music/a.xm", "/home/a.txt", "/home/appsx/a", "/home/a/bin/x", "/new/x"] {
