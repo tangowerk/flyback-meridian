@@ -24,6 +24,8 @@ const INPUT: u16 = 0x1812;
 const DESCRIPTION: u16 = 0x2A4B;
 const REPORTS: u16 = 0x2A4D;
 const PRODUCT: u16 = 0x2A50;
+const BATTERY: u16 = 0x180F;
+const LEVEL: u16 = 0x2A19;
 
 /// Bytes in a message: what fits into one packet of the radio.
 const LENGTH: u16 = 247;
@@ -39,6 +41,8 @@ const PATIENCE_US: u64 = 3_000_000;
 pub enum Use {
     Input,
     Output,
+    /// One byte: how full its battery is, in percent. That isn't one of its reports.
+    Battery,
 }
 
 /// How to understand a device, and how to speak to it.
@@ -53,6 +57,8 @@ pub struct Input {
     pub description: Vec<u8>,
     /// Handle, number of the report, and what for.
     pub reports: Vec<(u16, u8, Use)>,
+    /// In percent. More than 100: whatever it means.
+    pub battery: Option<u8>,
 }
 
 const fn word(a: u8, b: u8) -> u16 {
@@ -146,9 +152,22 @@ impl Radio {
             (input.vendor, input.product) = (word(*a, *b), word(*c, *d));
         }
 
-        let ([a, b], [c, d]) = (SERVICE.to_le_bytes(), INPUT.to_le_bytes());
+        self.service(handle, INPUT, &mut input).await?;
+        // Whoever sends nothing is of no use, however full it is. And who has no answer to this can be used all the same, if it is still there.
+        if !input.reports.is_empty()
+            && let Err(why) = self.service(handle, BATTERY, &mut input).await
+            && !self.is_linked(handle)
+        {
+            return Err(why);
+        }
+        Ok(input)
+    }
+
+    /// The first one of this kind.
+    async fn service(&mut self, handle: u16, kind: u16, input: &mut Input) -> Result<(), Error> {
+        let ([a, b], [c, d]) = (SERVICE.to_le_bytes(), kind.to_le_bytes());
         let answer = self.question(handle, &[FIND_VALUE, 1, 0, 0xFF, 0xFF, a, b, c, d]).await?;
-        let Some([a, b, c, d]) = answer.as_deref().and_then(|a| a.first_chunk()) else { return Ok(input) };
+        let Some([a, b, c, d]) = answer.as_deref().and_then(|a| a.first_chunk()) else { return Ok(()) };
         let (first, last) = (word(*a, *b), word(*c, *d));
         let parts = self.all(handle, CHARACTERISTIC, (first, last)).await?;
         for (i, (_, part)) in parts.iter().enumerate() {
@@ -159,15 +178,22 @@ impl Radio {
             let end = parts.get(i + 1).map_or(last, |next| next.0.saturating_sub(1));
             match kind {
                 DESCRIPTION => input.description = self.whole(handle, value).await?,
-                REPORTS if value < end => self.report(handle, can, value, end, &mut input).await?,
+                REPORTS if value < end => self.report(handle, can, value, end, input).await?,
+                LEVEL => {
+                    input.battery = self.whole(handle, value).await?.first().copied();
+                    if value < end {
+                        self.report(handle, can, value, end, input).await?;
+                    }
+                }
                 _ => {}
             }
         }
-        Ok(input)
+        Ok(())
     }
 
     async fn report(&mut self, handle: u16, can: u8, value: u16, end: u16, input: &mut Input) -> Result<(), Error> {
         const SENDS: u8 = 0x10;
+        let is_level = input.battery.is_some();
         let (mut switch, mut number, mut kind) = (None, 0, 0);
         let mut from = value + 1;
         while from <= end {
@@ -198,6 +224,12 @@ impl Radio {
             }
         }
         match (kind, switch) {
+            (_, Some(switch)) if is_level && can & SENDS != 0 => {
+                let [a, b] = switch.to_le_bytes();
+                self.question(handle, &[WRITE, a, b, 1, 0]).await?;
+                input.reports.push((value, 0, Use::Battery));
+            }
+            _ if is_level => {}
             (1, Some(switch)) if can & SENDS != 0 => {
                 // Some only begin once somebody has read it.
                 self.whole(handle, value).await?;

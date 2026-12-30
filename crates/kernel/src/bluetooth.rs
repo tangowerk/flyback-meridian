@@ -10,7 +10,7 @@ use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use core::{cell::RefCell, future::Future, pin::Pin, task::{Context, Poll, Waker}};
 use luneo_beam_bluetooth::{Bond, Desk, Kind as Seen, News, Wire, Wish, own_address};
 use luneo_beam_home::{Air, Fault, Near, Paired, Seek, What, places};
-use luneo_beam_usb::{Buttons, Decoder, Link, Moved, Reader, Swap, Who};
+use luneo_beam_usb::{Battery, Buttons, Decoder, Link, Moved, Reader, Swap, Who, percent};
 
 /// The chip's own firmware breaks down over the first encryption. This file comes from its maker and is on the card beside its licence.
 const PATCH: &str = places::RADIO;
@@ -51,6 +51,11 @@ struct Device {
     reader: Option<Reader>,
     /// Of a keyboard, a mouse, or both.
     decoder: Option<Decoder>,
+    battery: Option<Battery>,
+    /// What it has said of it, in words.
+    charge: Option<String>,
+    /// First bytes of reports that nobody here understands: the log has each once.
+    strange: Vec<u8>,
     swap: Swap,
     /// Reports for the log. What is typed never goes there.
     shown: u8,
@@ -156,7 +161,7 @@ self.state = State::On(luneo_beam_bluetooth::run(Box::new(Line::new()), core::me
     fn show(&self, keys: &Keys, air: &mut Air) {
         let paired = |b: &Bond| {
             let here = self.devices.iter().find(|d| d.who.socket == b.who());
-            Paired { name: b.title.clone(), what: what(b, here), here: here.is_some(), line: b.write() }
+            Paired { name: b.title.clone(), what: what(b, here), here: here.is_some(), battery: here.and_then(|d| d.charge.clone()), line: b.write() }
         };
         air.paired = self.desk.borrow().bonds.iter().map(paired).chain(self.strange.iter().cloned()).collect();
         let waits = !matches!(self.state, State::Off | State::Lacks) && self.desk.borrow().bonds.iter().any(Bond::types);
@@ -194,7 +199,7 @@ self.state = State::On(luneo_beam_bluetooth::run(Box::new(Line::new()), core::me
         let news = match data.strip_prefix(b"LB-AIR") {
             Some([b'o', n, a, b, c, d, how, len, rest @ ..]) if let Some((name, description)) = rest.split_at_checked(*len as usize) => {
                 let (vendor, product) = (u16::from_le_bytes([*a, *b]), u16::from_le_bytes([*c, *d]));
-                let input = luneo_beam_bluetooth::Input { name: String::from_utf8_lossy(name).into_owned(), vendor, product, country: 0, description: description.to_vec(), reports: Vec::new() };
+                let input = luneo_beam_bluetooth::Input { name: String::from_utf8_lossy(name).into_owned(), vendor, product, description: description.to_vec(), ..Default::default() };
                 // One of those that are paired, by its name, or nobody of them.
                 let who = self.desk.borrow().bonds.iter().find(|b| b.title == input.name).map_or(7 + u32::from(*n), Bond::who);
                 News::Opened { link: link(*n), who, input, is_new: how & 1 != 0, types: how & 2 != 0 }
@@ -246,7 +251,12 @@ self.state = State::On(luneo_beam_bluetooth::run(Box::new(Line::new()), core::me
                     Some(_) => "mouse",
                 };
                 println!("bluetooth: {what} {:04x}:{:04x}, player {player:?}", id.0, id.1);
-                self.devices.push(Device { link, reader, decoder, swap: Swap::of(id, input.country), shown: 0, who, name, player });
+                let battery = Battery::described(&input.description, id);
+                let mut device = Device { link, reader, decoder, battery, charge: None, strange: Vec::new(), swap: Swap::of(id, input.country), shown: 0, who, name, player };
+                if let Some(said) = input.battery {
+                    device.says(percent(said.into()));
+                }
+                self.devices.push(device);
             }
             News::Report { link, number, data } => {
                 let Some(d) = self.devices.iter_mut().find(|d| d.link == link) else { return };
@@ -254,7 +264,19 @@ self.state = State::On(luneo_beam_bluetooth::run(Box::new(Line::new()), core::me
                 let mut report = Vec::with_capacity(1 + data.len());
                 report.extend((number > 0).then_some(number));
                 report.extend(data);
-                d.report(&report, keys);
+                // Some say it beside the buttons.
+                let battery = d.battery.and_then(|b| b.report(&report));
+                if !d.report(&report, keys) && battery.is_none() {
+                    d.wonder(&report);
+                }
+                if battery.is_some_and(|said| d.says(said)) {
+                    self.show(keys, air);
+                }
+            }
+            News::Battery { link, percent: said } => {
+                if let Some(d) = self.devices.iter_mut().find(|d| d.link == link) {
+                    d.says(percent(said.into()));
+                }
             }
             News::Closed { link } => {
                 if let Some(at) = self.devices.iter().position(|d| d.link == link) {
@@ -325,9 +347,32 @@ fn plug(keys: &Keys, who: Who, name: &str) -> Option<usize> {
 }
 
 impl Device {
-    fn report(&mut self, report: &[u8], keys: &Keys) {
+    /// How full its battery is. True: that is new.
+    fn says(&mut self, battery: Option<String>) -> bool {
+        if self.charge == battery {
+            return false;
+        }
+        self.charge = battery;
+        println!("bluetooth: {:04x}:{:04x}: battery {}", self.who.id.0, self.who.id.1, self.charge.as_deref().unwrap_or("not in use"));
+        true
+    }
+
+    /// Only which one it is: what is in it may have been typed.
+    fn wonder(&mut self, report: &[u8]) {
+        const MOST: usize = 8;
+        let number = report.first().copied().unwrap_or(0);
+        if self.strange.len() < MOST && !self.strange.contains(&number) {
+            self.strange.push(number);
+            println!("bluetooth: {:04x}:{:04x}: report {number:02x} with {} bytes isn't known", self.who.id.0, self.who.id.1, report.len());
+        }
+    }
+
+    /// False: nobody knows what it means.
+    fn report(&mut self, report: &[u8], keys: &Keys) -> bool {
+        let mut is_known = false;
         if let Some(decoder) = &mut self.decoder {
             let moved = decoder.report(report, |key, down| keys.push_of(self.swap, key, down));
+            is_known = moved.is_some();
             if let Some(m) = moved.filter(|m| *m != Moved::default()) {
                 keys.move_mouse(m.x, m.y, m.wheel);
             }
@@ -335,13 +380,14 @@ impl Device {
             self.shown += 1;
             println!("bluetooth: it sends {report:02x?}");
         }
-        let Some(state) = self.reader.as_mut().and_then(|r| r.report(report)) else { return };
+        let Some(state) = self.reader.as_mut().and_then(|r| r.report(report)) else { return is_known };
         if self.player.is_none() && state.buttons != Buttons::NONE {
             self.player = plug(keys, self.who, &self.name);
         }
         if let Some(player) = self.player {
             keys.update_pad(player, state);
         }
+        true
     }
 
     fn gone(mut self, keys: &Keys) {

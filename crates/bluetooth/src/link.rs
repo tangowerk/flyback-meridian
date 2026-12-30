@@ -254,10 +254,13 @@ impl Radio {
             }
             return;
         }
-        let number = if link.classic.is_some() { Some(0) } else { link.reports.iter().find(|r| r.0 == at).map(|r| r.1) };
-        if let Some(number) = number {
-            self.desk.borrow_mut().tell(News::Report { link: link.handle, number, data: data.to_vec() });
-        }
+        let report = if link.classic.is_some() { Some((0, Use::Input)) } else { link.reports.iter().find(|r| r.0 == at).map(|r| (r.1, r.2)) };
+        let news = match (report, data) {
+            (Some((_, Use::Battery)), &[percent, ..]) => News::Battery { link: link.handle, percent },
+            (None | Some((_, Use::Battery)), _) => return,
+            (Some((number, _)), _) => News::Report { link: link.handle, number, data: data.to_vec() },
+        };
+        self.desk.borrow_mut().tell(news);
     }
 
     /// From now on its reports are of use, and so are those that it has sent already.

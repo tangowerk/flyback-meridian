@@ -16,8 +16,8 @@ fn one(trick: Trick) -> Vec<Pad> {
 fn opened(news: News) -> u16 {
     let News::Opened { link, input, .. } = news else { panic!("not opened") };
     assert_eq!((input.name.as_bytes(), input.vendor, input.product), (pad::LE_NAME, 0x45E, 0xB13));
-    assert!(input.description == pad::MAP);
-    assert_eq!(input.reports, [(31, 1, Use::Input), (35, 3, Use::Output)]);
+    assert!(input.description == pad::MAP && input.battery == Some(80));
+    assert_eq!(input.reports, [(31, 1, Use::Input), (35, 3, Use::Output), (52, 0, Use::Battery)]);
     link
 }
 
@@ -42,6 +42,10 @@ fn pairs_plays_and_comes_back() {
     h.line.0.borrow_mut().press(0, &[1, 2, 3]);
     let News::Report { link: from, number: 1, data } = h.next() else { panic!() };
     assert_eq!((from, &data[..]), (link, &[1, 2, 3][..]));
+    // Its battery was asked for, and it says when that changes.
+    assert!(h.line.0.borrow().pads[0].written.contains(&(53, vec![1, 0])));
+    h.line.0.borrow_mut().deliver(0, vec![(4, vec![0x1B, 52, 0, 79]), (4, vec![0x1B, 52, 0])]);
+    assert!(matches!(h.next(), News::Battery { link: l, percent: 79 } if l == link));
     // Rumble goes the other way.
     h.desk.borrow_mut().messages.push((link, 35, vec![9; 8]));
     (0..20).for_each(|_| h.turn());
@@ -56,6 +60,16 @@ fn pairs_plays_and_comes_back() {
     h.desk.borrow_mut().wish = Some(Wish::Forget(0));
     assert!(matches!((h.next(), h.next()), (News::Bonds, News::Closed { .. })));
     assert!(h.news(50_000).is_none() && !h.line.0.borrow().pads[0].connected);
+}
+
+#[test]
+fn silence_about_the_battery_costs_nobody_the_controller() {
+    let mut h = House::with_pads(one(Trick::HidesBattery));
+    assert!(matches!(h.pair(), News::Bonds));
+    let News::Opened { input, link, .. } = h.next() else { panic!("not opened") };
+    assert_eq!((input.battery, &input.reports[..]), (None, &[(31, 1, Use::Input), (35, 3, Use::Output)][..]));
+    h.line.0.borrow_mut().press(0, &[1]);
+    assert!(matches!(h.next(), News::Report { link: l, number: 1, .. } if l == link));
 }
 
 #[test]

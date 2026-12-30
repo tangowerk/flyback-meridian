@@ -361,11 +361,18 @@ impl Ctx {
     }
 }
 
+/// What a line of text still knows. It never shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tag {
+    Address(u64),
+    /// Of a file, in `ls -l`: what it says is rounded, and for people.
+    File { size: u64, time: u64 },
+}
+
 /// One of the things that go through a pipe.
 #[derive(Clone, Debug)]
 pub enum Thing {
-    /// With the address, if it has one.
-    Row(Line, Option<u64>),
+    Row(Line, Option<Tag>),
     Entry(Found),
     Setting(String, i32),
 }

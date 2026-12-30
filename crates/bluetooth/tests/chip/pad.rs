@@ -28,6 +28,8 @@ pub enum Trick {
     Stops,
     /// Has no reports.
     IsEmpty,
+    /// Falls silent when it is asked for its battery.
+    HidesBattery,
 }
 
 /// What it is, and how it pairs.
@@ -355,6 +357,10 @@ impl Pad {
                 (34, 0x2803, part(0x0E, 35, 0x2A4D)),
                 (35, 0x2A4D, vec![0; 8]),
                 (36, 0x2908, vec![3, 2]),
+                (50, 0x2800, vec![0x0F, 0x18]),
+                (51, 0x2803, part(0x12, 52, 0x2A19)),
+                (52, 0x2A19, vec![80]),
+                (53, 0x2902, vec![0, 0]),
             ]);
         }
         all
@@ -381,8 +387,14 @@ impl Pad {
                 if list.is_empty() { no(0x0A) } else { vec![[&[5, 1], &list[..]].concat()] }
             }
             6 => {
-                assert_eq!(m[5..], [0x00, 0x28, 0x12, 0x18]);
-                if self.trick == Trick::IsEmpty { no(0x0A) } else { vec![vec![7, 20, 0, 40, 0]] }
+                assert_eq!((&m[5..7], m[8]), (&[0x00, 0x28][..], 0x18));
+                match m[7] {
+                    _ if self.trick == Trick::IsEmpty => no(0x0A),
+                    0x12 => vec![vec![7, 20, 0, 40, 0]],
+                    0x0F if self.trick == Trick::HidesBattery => vec![],
+                    0x0F => vec![vec![7, 50, 0, 53, 0]],
+                    kind => panic!("service {kind:#x}"),
+                }
             }
             8 => {
                 let ((from, to), kind) = (range(), u16::from_le_bytes([m[5], m[6]]));

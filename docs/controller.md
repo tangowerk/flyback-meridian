@@ -58,6 +58,7 @@ By Bluetooth: the Xbox controllers since 2021 with their current firmware (tried
 2. `bluetooth pair`, and hold the small button of the controller until its light blinks fast (PlayStation: Share or Create together with the PS button). Beam shows what calls; choose yours.
    For a keyboard Beam shows six digits: type them on it, then Enter.
 3. From then on it comes back by itself when it is switched on or a key is pressed. `bluetooth` shows those that are paired, `bluetooth remove 1` ends it for the first. `pads` shows how good the radio is, see [below](#trying-one).
+   Behind what is connected stands how full its battery is (`battery 80 %`, or `medium`), if it says so and Beam knows how to read it: some say it only when it changes. **Not tried with real ones yet.**
 
 `bluetooth off` switches the radio off, as it is from the start. The pairings are on the card in `/system/bluetooth`, which the shell doesn't show: whoever has that file could pretend to be the controller, or read what a keyboard types.
 What was paired with something else in between has to be paired again. A keyboard that is still paired with a computer goes there first: switch Bluetooth off on the computer meanwhile.
