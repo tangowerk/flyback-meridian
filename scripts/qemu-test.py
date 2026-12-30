@@ -1821,6 +1821,11 @@ def sticks(all, big, qmp_path, wait, port):
     assert wait("goes on", timeout=20), "it begins anew"
     ask("end|", 'Ok("done")')
     quiet(answered)
+    # One in a .zip, wherever it lies.
+    ask("list|/usb/HOLIDAY/Extra.zip", 'Ok("Probe.prg:Game:')
+    ask("start|/usb/HOLIDAY/Extra.zip", 'Ok("done")')
+    ask("end|", 'Ok("done")')
+    quiet(answered)
     # Written, and at once a restart: it waits for the stick.
     # QEMU stands still then: starting again it would load the images anew.
     command(qmp_path, "set-action", reboot="shutdown", shutdown="pause")
@@ -1847,9 +1852,11 @@ def test_sticks():
         shutil.copy(STICKS_CARD.with_suffix(".d64"), tmp / "games/c64/sub/Stick Disk.d64")
         (tmp / "big.bin").write_bytes(big)
         (tmp / "small.txt").write_text("small")
+        with zipfile.ZipFile(tmp / "Extra.zip", "w", zipfile.ZIP_DEFLATED) as z:
+            z.write(ROOT / "crates/emu-check/c64/probe.prg", "Probe.prg")
         all = Sticks(tmp)
         all.make(0, "HOLIDAY")
-        all.put(0, tmp / "games", tmp / "big.bin", tmp / "small.txt")
+        all.put(0, tmp / "games", tmp / "big.bin", tmp / "small.txt", tmp / "Extra.zip")
         all.make(1, "HOLIDAY", fat=16, table=False)
         all.make(2, "NONE", table=False)
         with all.files[2].open("r+b") as f:
@@ -2334,6 +2341,8 @@ def nas(again, server, big, qmp_path, wait, port):
     assert wait("/net/Work: 1 files of games found", 1, 40), "its games aren't in the list"
     ask("start|/net/WORK/games/c64/Net Game.prg", 'Ok("done")')
     assert wait("play /net/WORK/games/c64/Net Game.prg")
+    ask("list|/net/WORK/Extra.zip", 'Ok("Probe.prg:Game:')
+    ask("start|/net/WORK/Extra.zip", 'Ok("done")')
     press("=44", "@1", *typed("stop"), ENTER, "@1")
     # The server goes in the middle of a copy.
     press(*typed("cp /big.bin /net/work/half.bin; cp /big.bin /net/work/half.bin; echo so weit > /home/after.txt"), ENTER)
@@ -2370,6 +2379,8 @@ def test_nas():
         subprocess.run(["mcopy", "-s", "-i", f"{NAS_CARD}@@1048576", roms.parent, "::"], check=True)
         (there / "big.bin").write_bytes(big)
         (there / "small.txt").write_text("small")
+        with zipfile.ZipFile(there / "Extra.zip", "w", zipfile.ZIP_DEFLATED) as z:
+            z.write(ours / "probe.prg", "Probe.prg")
         for again in (False, True):
             log = run("nas again" if again else "nas", "keys", "ready", functools.partial(nas, again, server, big), ("-drive", f"if=sd,format=raw,file={NAS_CARD}"))
             assert "PANIC" not in log and "EXCEPTION" not in log
