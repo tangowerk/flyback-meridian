@@ -6517,6 +6517,7 @@ def others(server, qmp_path, wait, port):
     ask("write|/caller/call|0|a.example", 'Ok("done")')
     until_said("passes|", 'Ok("? caller internet")')
     time.sleep(3)
+    # The question isn't in this picture: without the display's hardware what lies over a game that stands still isn't drawn.
     screenshot(qmp_path, "qemu-others-asks")
     assert not web.asked, "it went into the network without asking"
     press("=51", "@0.3", "=28")
@@ -6632,6 +6633,8 @@ def others_files(qmp_path, wait, port):
     ask("read|/keeper/says|40", 'Ok("')
     root = wait.log().rpartition("WORLD read|/keeper/says|40 = ")[2].splitlines()[0]
     assert "roms/=0 texts/=0" in root, root
+    # It bounces on and on, and notes how often: QEMU would be stopped in the middle of that.
+    ask("end|", 'Ok("done")')
     time.sleep(4)
     quiet(answered)
 
@@ -6665,6 +6668,7 @@ def others_anew(server, qmp_path, wait, port):
     end = time.monotonic() + 20
     while not answered("passes|", 'Ok("caller internet no ', timeout=1):
         assert time.monotonic() < end, "the answer isn't kept"
+    ask("end|", 'Ok("done")')
     time.sleep(4)
     quiet(answered)
     assert not server.web.asked, "it went into the network although it may not"
