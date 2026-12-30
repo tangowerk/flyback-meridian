@@ -5,7 +5,7 @@
 
 use crate::{PERIPHERALS, clock, display::{self, Display}, global::Global, hdmi::{self, Hdmi}, mmu, println, time};
 use core::ptr::{read_volatile, write_volatile};
-use luneo_beam_emu::pace::Reserve;
+use luneo_beam_emu::pace::{Reserve, joint};
 use luneo_beam_intro::{Music, Sound, Spectrum};
 use luneo_beam_menu::{Player, SoundOut, Tone};
 use luneo_beam_record::Sum;
@@ -181,23 +181,23 @@ impl Audio {
         self.buffer.push(packet.position, packet.lead, packet.data);
     }
 
-    /// Another game has the TV set from now on, or one that has stood still: the gaps until here aren't its own.
+    /// Another game has the TV set from now on, or one that has stood still: neither what is left of the sound before nor its gaps are its own.
     pub fn begin(&mut self) {
-        if self.reserve() < 0 {
-            self.buffer.stop();
-        }
+        self.buffer.stop();
         self.gaps = 0;
     }
 
     /// The next samples of a game that runs here, played after `lead` samples at first. If the reserve grows or shrinks, one
     /// sample less or more in a picture brings it back, which nobody hears. If it is used up, one gap brings it back at once:
-    /// otherwise the end of every picture would come too late for seconds.
+    /// otherwise the end of every picture would come too late for seconds. With a picture too much in it the next one is left out.
     pub fn play(&mut self, samples: &[Sample], lead: u16) {
         if !samples.is_empty() && self.reserve() < 0 {
             self.buffer.stop();
             self.gaps += 1;
         }
         let (Some(&first), off) = (samples.first(), self.buffer.position().map_or(0, |p| self.game.wrapping_sub(p) as i32 - lead as i32)) else { return };
+        let shorter = Reserve::is_too_much(off, samples.len()).then(|| joint(samples));
+        let samples = shorter.as_ref().map_or(samples, |s| s);
         let (again, samples) = match self.kept.more(off) {
             1 => (Some(first), samples),
             -1 => (None, &samples[1..]),

@@ -198,7 +198,7 @@ disk of its time, too, as long as less than about 4 MB were written since then; 
 
 A game goes on where you stopped, also after a power cut: its state is saved every minute, when the menu opens and when the game ends. *Reset* starts it from the
 beginning. There are eight more places for states of your own (in the menu, or with `save 1` and `load 1` in the shell), and *Undo* in *Load state* takes back the last loading or reset. What a game writes to its disk
-(high scores, for example) is part of the state; the disk image itself is never changed (a hard disk's is). All of it is in `SAVES` on the card: whoever wants to keep it copies that folder.
+(high scores, for example) is part of the state; the disk image itself is never changed (a hard disk's is). All of it is in `saves` on the card: whoever wants to keep it copies that folder.
 The dates come from the router if it answers questions for the time (NTP); nobody else is asked.
 
 If an emulator crashes or hangs (it has five seconds to answer), Beam ends it and tells why in the shell; Enter starts the game again from its last state.
@@ -288,7 +288,7 @@ spoken. The server is a name or an address, `//nas:4450/music` has another port.
 
 **How safe that is.** With a password everything is signed: nobody on the way can change it, and a server that doesn't know the password is refused. It is encrypted only if the server
 demands it (Samba: `server smb encrypt = required`); else whoever listens in the network can read the files, and try passwords against what they heard of the login: a long one is what helps. As a guest there are neither signatures nor
-encryption. With `mount -k` what opens the server lies in `/ssh/mounts` on the SD card: not the password itself, but a hash that does the same there. No command, app, `sftp` or `beam-mcp` gets to
+encryption. With `mount -k` what opens the server lies in `/system/mounts` on the SD card: not the password itself, but a hash that does the same there. No command, app, `sftp` or `beam-mcp` gets to
 read it, but it isn't encrypted: **whoever takes the card out has it.** So give Beam a user of its own that may do nothing else on the server.
 
 Not there: Kerberos and Windows domains, AES-256, links between servers (DFS). States and settings of games are never kept there.
@@ -314,7 +314,7 @@ where the keys are let go. The C64 remembers minutes, an Amiga and a Neo Geo abo
 forward faster than time; Alt+End, or select with the left shoulder button, keeps it so until the next time. Remotes with rewind and fast forward keys do the same.
 
 The PC, the Neo Geo, the radio and the weather are files of their own in `apps` on the card: `pc.app`, `neogeo.app`, `radio.app`, `weather.app`. The image has them, updates bring them, and without its file such an app
-says which one is missing. Ringlet, the music player and the picture viewer can come as files, too: `scp ringlet.app ADDRESS:/apps/` brings a newer version, which counts from its next start on, instead of the one that is built in; its
+says which one is missing. `https.app` beside them is no app, but what Beam itself uses for https ([docs/https.md](docs/https.md)). Ringlet, the music player and the picture viewer can come as files, too: `scp ringlet.app ADDRESS:/apps/` brings a newer version, which counts from its next start on, instead of the one that is built in; its
 states and settings stay. `rm /apps/ringlet.app` goes back. One that is made for another version of Beam is left alone, and
 `ls /apps` says so. If Beam's home is a USB disk, `apps` there counts as well: of two files of an app the one that was made later runs. Whatever an app does, it only has its own memory. A Pi with 1 GB only runs those that need little memory: all of these but the Neo Geo, the player and the viewer, of which the built-in ones run. `ls /apps` says so.
 
@@ -332,8 +332,8 @@ or picture takes the place of the one before, and begins at its beginning. The o
 - **Clock and weather**: `run weather`. It asks for a place first; nobody in the network hears of you before. Left and right go through three pages: the clock with the weather now and the next
   hours, the days to come, and the clock alone in large. OK opens the settings: place, Celsius or Fahrenheit, 24 or 12 hours. Without a network the last forecast stays and says from when it is.
   Weather data by [Open-Meteo.com](https://open-meteo.com/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), drawn anew and rounded here; it gets the place, rounded to
-  about a kilometre, and your address in the internet, at most every 15 minutes, by plain HTTP.
-- **Web radio**: `run radio`. Stations that send MP3 by plain HTTP: *Search for stations* takes a line of any words, `jazz berlin`, `80s` or
+  about a kilometre, and your address in the internet, at most every 15 minutes.
+- **Web radio**: `run radio`. Stations that send MP3, by HTTP or HTTPS: *Search for stations* takes a line of any words, `jazz berlin`, `80s` or
   `klassik schweiz`: each has to be in the name, in a genre, or say where the station is, and a country can be set for all searches. [radio-browser.info](https://www.radio-browser.info/)
   gets these words and your address, in up to 8 short questions. Or write an address by hand, or `run list.m3u` (or `.pls`) from the card. *Keep this station* puts the one that plays into the list, which is `/saves/RADIO/RADIO.TXT`, an M3U.
   OK switches a station on and off, left and right change the volume. The bar shows the seconds that wait against a line that stalls; if that isn't enough it says how many gaps there were.
@@ -367,6 +367,11 @@ Whoever has [Rust](https://rustup.rs) builds them from this repository: `cargo b
 macOS there are none yet. There `scp` still brings games and apps; a new version of Beam goes onto the card as `kernel8.img` in a PC, and the release has that file, too. PC and device
 have to be in the same network, and nothing has to be paired. The new version starts on trial: once it has an address from the network it stays, else the old one is back after about a minute.
 `beam-update status ADDRESS` says `card` or `confirmed` when all is well, and `trial` meanwhile. Games, states and settings stay as they are.
+
+**Back to an older kernel.** Kernels from before 2026-12-31 keep the settings in the root of the card and the keys in `/ssh`; newer ones have both in `/system`. The first start of a newer one that stays copies them there,
+and until version 0.2.0 it keeps the old places up to date, too. So an older one, started on trial or put back by hand, still knows its settings, who may come in and what is paired, and whoever was thrown out stays out.
+The other way round only the settings come along: keys, pairings and permissions that the older kernel was given are gone when the newer one is back. Scripts have moved from `/programs` to `/home/bin`, where an older one
+doesn't look by itself: there they start with their path.
 
 The receiver only takes updates signed with the key in `update.pub` on its card. In the image that is the project's; an empty file refuses all updates. For kernels of your own:
 
@@ -460,6 +465,7 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/tool` | `beam-update` |
 | `crates/emu` | the emulators behind one interface; how to add one is in its `lib.rs` |
 | `crates/app`, `crates/apps` | an app as one file: what is in it and whether it can be loaded, and the programs themselves (`scripts/apps.sh`); a workspace of its own |
+| `crates/tls`, `crates/https`, `crates/secure` | https: TLS as a machine for bytes, the helper that it runs in, and what the kernel and that one say to each other; [docs/https.md](docs/https.md) |
 | `crates/a500` | the Amiga 500: 68000, chips and drives on one bus, clock by clock |
 | `crates/zip` | .zip, .gz and .tar, read and written in small steps, and the deflate of PNG |
 | `crates/nes` | the NES: processor, picture, sound and cartridges, cycle by cycle; `scripts/fetch-nes-tests.sh` gets the public test programs |
@@ -476,4 +482,4 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 
 ## License
 
-GPL-3.0-only. What is from others, and under which license, is in [docs/third-party.md](docs/third-party.md); all texts are in `licenses.txt` on the card and beside every release, and `about` in the shell says where. Two things on the card aren't free software and have licenses of their own: the Raspberry Pi's boot firmware (`LICENCE.broadcom`), only for use with a Raspberry Pi, and the program of its Bluetooth chip (`firmware/LICENSE.cypress`), only for use with chips of that maker.
+GPL-3.0-only. What is from others, and under which license, is in [docs/third-party.md](docs/third-party.md); all texts are in `/system/licenses` on the card and beside every release, and `about` in the shell says where. Two things on the card aren't free software and have licenses of their own: the Raspberry Pi's boot firmware (`LICENCE.broadcom`), only for use with a Raspberry Pi, and the program of its Bluetooth chip (`/system/firmware/LICENSE.cypress`), only for use with chips of that maker.

@@ -4,7 +4,7 @@ use super::{SETTLED_US, Shelf, User};
 use crate::{heap, println, sd, sticks, time};
 use alloc::{format, string::{String, ToString}, vec::Vec};
 use core::task::{Poll, ready};
-use luneo_beam_app::{ENDING, Error, HEAD, choice::{Choice, Chore, File, Parts, Place, Step, left_out, missing}};
+use luneo_beam_app::{ENDING, Error, HEAD, HELPERS, choice::{Choice, Chore, File, Parts, Place, Step, left_out, missing}};
 use luneo_beam_emu::System;
 use luneo_beam_home::{Answer, Entry, Kind};
 use luneo_beam_storage::home::Home;
@@ -69,6 +69,12 @@ impl Apps {
         self.new_entries.clear();
         self.changed = time::micros();
     }
+}
+
+/// The name in the head of the file, if this Beam knows what belongs into it.
+fn name(app: &str) -> Option<String> {
+    let helper = || HELPERS.iter().find(|h| h.eq_ignore_ascii_case(app)).map(|h| h.to_uppercase());
+    system(app).map(|s| s.about().name.to_string()).or_else(helper)
 }
 
 /// The system that a file of this name in `FOLDER` is for.
@@ -190,8 +196,8 @@ impl Shelf {
                     }
                     Poll::Ready(read) => read.unwrap_or(0),
                 };
-                let app = Step::of(name).and_then(|(app, _)| system(app)).map(|s| s.about().name);
-                self.apps.new.files.push(File::new(name, place, entry.size, &head[..read], app));
+                let app = Step::of(name).and_then(|(app, _)| self::name(app));
+                self.apps.new.files.push(File::new(name, place, entry.size, &head[..read], app.as_deref()));
                 self.apps.new_entries.push(entry);
                 Reads::Heads(place, files)
             }
@@ -229,17 +235,18 @@ impl Shelf {
 
     /// What people should know of the app's files.
     pub fn remark(&self, app: &str) -> Option<String> {
-        let system = system(app)?;
-        if system.is_extra() && self.apps.choice.of(app).is_none() {
+        name(app)?;
+        let system = system(app);
+        if system.is_some_and(|s| s.is_extra()) && self.apps.choice.of(app).is_none() {
             return Some(format!("{app}.{ENDING} is missing: it is in a .zip beside the release. Copy it into /apps"));
         }
-        self.apps.choice.remark(app, system.is_built_in())
+        self.apps.choice.remark(app, system.is_some_and(|s| s.is_built_in()))
     }
 
     /// The apps that run only from a file and have none.
     pub fn missing(&self) -> Option<String> {
         let there = self.apps.choice.apps();
-        let mut all: Vec<&str> = System::ALL.iter().filter(|s| !s.is_built_in() && !s.is_extra()).map(|s| s.folder()).filter(|a| !there.iter().any(|t| t == a)).collect();
+        let mut all: Vec<&str> = System::ALL.iter().filter(|s| !s.is_built_in() && !s.is_extra()).map(|s| s.folder()).chain(HELPERS).filter(|a| !there.iter().any(|t| t == a)).collect();
         all.sort();
         (!all.is_empty()).then(|| missing(&all))
     }

@@ -10,10 +10,9 @@ use luneo_beam_bluetooth::Desk;
 use luneo_beam_emu::{System, answer::Answer as Answered, ask::Look};
 use luneo_beam_games::{member, members};
 use luneo_beam_gpu::Effect;
-use luneo_beam_home::{Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Growth, Guest, Kind, Media, Menus, Mount, Mounted, Net, Open, Picture, Room, Setting, Volume, Where, Wish, World, Zone, bar::App};
+use luneo_beam_home::{Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Growth, Guest, Kind, Media, Menus, Mount, Mounted, Net, Open, places, Picture, Room, Setting, Volume, Where, Wish, World, Zone, bar::App};
 use luneo_beam_menu::{Age, Menu, SOUND_OUTS, SoundOut};
 use luneo_beam_net::Lines;
-use luneo_beam_remote::{FOLDER, SECRETS};
 use luneo_beam_saves::{BLOCK, HEAD, Head, Slot, head};
 use luneo_beam_signal::output::{Chosen, Output};
 use luneo_beam_storage::{format, home::{self, Home, Mark, Moved}};
@@ -23,7 +22,7 @@ const MOST: usize = 16 << 10;
 /// After this long the rest is left for the next turn.
 const PIECE_US: u64 = 1000;
 /// `letters`: 1 small, 2 large. `keyboard`: 1 German, 2 US.
-const SETTINGS: [&str; 7] = ["volume", "letters", "keyboard", "effect", "drive-sound", "sound-out", "bluetooth"];
+const SETTINGS: [&str; 8] = ["volume", "letters", "keyboard", "effect", "drive-sound", "sound-out", "bluetooth", "autoexec"];
 
 /// What stays from one turn to the next.
 pub struct Beam {
@@ -106,16 +105,6 @@ fn there(path: &str) -> String {
     nas::outside(path).map_or_else(|| path.to_string(), |(_, rest)| format!("/{rest}"))
 }
 
-/// The folder with the keys belongs to the server: the shell may look, but let nobody in by writing there.
-fn is_keys(path: &str) -> bool {
-    path.split('/').map(|p| p.trim_end_matches(['.', ' '])).find(|p| !p.is_empty()).is_some_and(|p| p.eq_ignore_ascii_case(FOLDER.trim_matches('/')))
-}
-
-fn is_secret(path: &str) -> bool {
-    let name = |path: &str| path.trim_end_matches(['/', '.', ' ']).rsplit('/').next().map(str::to_ascii_lowercase);
-    is_keys(path) && SECRETS.iter().any(|s| name(s) == name(path))
-}
-
 /// Of which game something is.
 #[derive(Clone, Copy)]
 struct Whose {
@@ -190,6 +179,7 @@ fn app_of_file(path: &str) -> Result<String, String> {
     match System::ALL.iter().find(|s| s.folder().eq_ignore_ascii_case(folder)) {
         Some(s) if s.about().alone => Ok(format!("/{APPS}/{folder}")),
         Some(_) => Err("this one starts with a file of its own".to_string()),
+        None if app::HELPERS.iter().any(|h| h.eq_ignore_ascii_case(folder)) => Err(format!("{name} is no app: Beam itself needs it")),
         None => Err(format!("this Beam doesn't know the app {name}")),
     }
 }
@@ -360,6 +350,12 @@ impl Turn<'_> {
         all
     }
 
+    /// Right after the start: whether a path may mean the folder of a system although nobody knows yet of which game.
+    fn is_early(&self, path: &str) -> bool {
+        let first = path.trim_matches('/').split('/').next().unwrap_or("");
+        System::ALL.iter().any(|s| first.eq_ignore_ascii_case(s.folder())) && self.play.looks_for_last()
+    }
+
     /// Whose folder a system has: its game that was used last. Without one there are still the states of the last game.
     fn systems(&self) -> Vec<Whose> {
         let mut all: Vec<Whose> = Vec::new();
@@ -411,15 +407,21 @@ impl Turn<'_> {
         Poll::Ready(Ok(list))
     }
 
+    /// The server for SSH waits until its files are where they belong.
+    fn system(&self, path: &str) -> Answer<()> {
+        if self.user == User::Remote && places::is_ours(path) { self.shelf.system() } else { Poll::Ready(Ok(())) }
+    }
+
     /// Something that changes the card at `path`.
     fn change(&mut self, path: &str, ask: impl FnMut(&mut At, &str) -> luneo_beam_files::Answer<(), sticks::Trouble>) -> Answer<()> {
         // The volume itself.
         if nas::outside(path).is_some_and(|(_, rest)| rest.is_empty()) {
             return Poll::Ready(Err(Fault::ReadOnly));
         }
-        if self.user != User::Remote && is_keys(path) {
+        if self.user != User::Remote && places::is_ours(path) {
             return Poll::Ready(Err(Fault::ReadOnly));
         }
+        ready!(self.system(path))?;
         let done = self.shelf.at(self.user, path, ask);
         if done.is_ready() {
             // Also after a fault: something may have changed before it.
@@ -484,6 +486,9 @@ fn why_not(e: luneo_beam_grow::Error<crate::sd::Error>) -> Fault {
 
 impl World for Turn<'_> {
     fn list(&mut self, path: &str) -> Answer<Vec<Entry>> {
+        if self.is_early(path) {
+            return Poll::Pending;
+        }
         Poll::Ready(match self.place(path) {
             Place::Card => {
                 let at_home = self.shelf.home().is_disk();
@@ -505,6 +510,10 @@ impl World for Turn<'_> {
                 };
                 list.map(|list| {
                     let mut list: Vec<Entry> = list.into_iter().map(|f| with_kind(f.entry)).collect();
+                    if path.split('/').find(|f| !f.is_empty()).is_some_and(|f| f.eq_ignore_ascii_case("saves")) {
+                        // Beam makes them with short names only, which are in capitals on a card.
+                        list.iter_mut().filter(|e| !e.name.contains(char::is_lowercase)).for_each(|e| e.name.make_ascii_lowercase());
+                    }
                     if at_home && path.trim_matches('/').is_empty() {
                         list.retain(|e| !home::moves(&e.name));
                         moved.into_iter().for_each(|e| insert(&mut list, e));
@@ -563,6 +572,9 @@ impl World for Turn<'_> {
     }
 
     fn entry(&mut self, path: &str) -> Answer<Entry> {
+        if self.is_early(path) {
+            return Poll::Pending;
+        }
         Poll::Ready(match self.place(path) {
             Place::Usb => Ok(folder(USB)),
             Place::Net => Ok(folder(NET)),
@@ -610,8 +622,9 @@ impl World for Turn<'_> {
     }
 
     fn read(&mut self, path: &str, from: u64, buffer: &mut [u8]) -> Answer<usize> {
+        ready!(self.system(path))?;
         match self.place(path) {
-            Place::Card if self.user != User::Remote && is_secret(path) => Poll::Ready(Err(Fault::Other("nobody gets to read this key".to_string()))),
+            Place::Card if self.user != User::Remote && places::is_secret(path) => Poll::Ready(Err(Fault::Other("nobody gets to read this key".to_string()))),
             Place::Card => {
                 let there = ready!(self.there(path))?;
                 self.shelf.at(self.user, &there, |t, p| t.read(p, from, buffer))
@@ -701,7 +714,7 @@ impl World for Turn<'_> {
     fn rename(&mut self, from: &str, to: &str) -> Answer<()> {
         let from = &*ready!(self.there(from))?;
         match (self.place(from), self.place(to)) {
-            (Place::Card, Place::Card) if self.user != User::Remote && is_keys(to) => Poll::Ready(Err(Fault::ReadOnly)),
+            (Place::Card, Place::Card) if self.user != User::Remote && places::is_ours(to) => Poll::Ready(Err(Fault::ReadOnly)),
             (Place::Card, Place::Card) if self.shelf.volume(from) != self.shelf.volume(to) => Poll::Ready(Err(Fault::Other("only a copy can go there".to_string()))),
             (Place::Card, Place::Card) => {
                 let target = there(&ready!(self.shelf.resolve(to))?);
@@ -720,7 +733,7 @@ impl World for Turn<'_> {
     fn replace(&mut self, from: &str, to: &str) -> Answer<()> {
         let from = &*ready!(self.there(from))?;
         match (self.place(from), self.place(to)) {
-            (Place::Card, Place::Card) if self.user != User::Remote && is_keys(to) => Poll::Ready(Err(Fault::ReadOnly)),
+            (Place::Card, Place::Card) if self.user != User::Remote && places::is_ours(to) => Poll::Ready(Err(Fault::ReadOnly)),
             (Place::Card, Place::Card) if self.shelf.volume(from) != self.shelf.volume(to) => Poll::Ready(Err(Fault::Other("only a copy can go there".to_string()))),
             (Place::Card, Place::Card) => {
                 let target = there(&ready!(self.shelf.resolve(to))?);
@@ -862,14 +875,17 @@ impl World for Turn<'_> {
     }
 
     fn set_home(&mut self, disk: Option<&str>) -> Answer<()> {
-        const NEW: &str = "/beam-home.new";
+        const NEW: &str = "/system/home.txt.new";
+        ready!(self.shelf.system())?;
         let (user, was) = (self.user, self.beam.homing.take());
         let (mark, mut step) = match was {
             Some((name, mark, step)) if disk == Some(&name) => (mark, step),
             _ => {
                 let Some(name) = disk else {
                     // The disk keeps its mark: it can be taken again as it is.
-                    match ready!(self.change(seat::note(), |t, p| t.remove(p))) {
+                    let done = ready!(self.shelf.at(user, places::HOME, |t, p| t.remove(p)));
+                    self.shelf.changed(places::HOME);
+                    match done {
                         Ok(()) | Err(Fault::NotFound) => {}
                         Err(why) => return Poll::Ready(Err(why)),
                     }
@@ -903,7 +919,7 @@ impl World for Turn<'_> {
                 0 => self.shelf.at(user, &on_disk, |t, p| t.write(p, 0, text.as_bytes())),
                 1 => self.shelf.settled(user, &on_disk),
                 2 => self.shelf.at(user, NEW, |t, p| t.write(p, 0, text.as_bytes())),
-                _ => self.shelf.at(user, NEW, |t, p| t.replace(p, seat::note())),
+                _ => self.shelf.at(user, NEW, |t, p| t.replace(p, places::HOME)),
             };
             match done {
                 Poll::Pending => {
@@ -914,7 +930,7 @@ impl World for Turn<'_> {
             }
             step += 1;
         }
-        self.shelf.settle_later();
+        self.shelf.changed(places::HOME);
         println!("home: /{USB}/{name}, with the next start");
         self.beam.restart = true;
         Poll::Ready(Ok(()))
@@ -1164,6 +1180,7 @@ impl World for Turn<'_> {
             "effect" => Some(Setting { value: Effect::ALL.iter().position(|e| *e == settings.effect)? as i32, min: 0, max: Effect::ALL.len() as i32 - 1, words: &[] }),
             "drive-sound" => Some(Setting { value: settings.drive_sound as i32, min: 0, max: luneo_beam_emu::DRIVE_SOUNDS.len() as i32 - 1, words: &luneo_beam_emu::DRIVE_SOUNDS }),
             "bluetooth" => Some(Setting { value: settings.bluetooth as i32, min: 0, max: 1, words: &["off", "on"] }),
+            "autoexec" => Some(Setting { value: settings.autoexec as i32, min: 0, max: 1, words: &["off", "on"] }),
             "sound-out" => Some(Setting { value: settings.sound_out as i32, min: 0, max: SOUND_OUTS.len() as i32 - 1, words: &SOUND_OUTS }),
             _ => None,
         }
@@ -1185,6 +1202,7 @@ impl World for Turn<'_> {
             "keyboard" => self.menu.change(now, |s| (s.us, s.is_new) = (value == 2, false)),
             "drive-sound" => self.menu.change(now, |s| s.drive_sound = value as usize),
             "bluetooth" => self.menu.change(now, |s| s.bluetooth = value == 1),
+            "autoexec" => self.menu.change(now, |s| s.autoexec = value == 1),
             "sound-out" => self.menu.change(now, |s| s.sound_out = SoundOut::ALL[value as usize]),
             _ => self.menu.change(now, |s| s.effect = Effect::ALL[value as usize]),
         }
@@ -1286,6 +1304,87 @@ pub struct Test {
     bench: crate::measure::Bench,
     /// How much of a file is copied, and what is read of the rest.
     copied: (u64, Vec<u8>),
+    fetched: Option<Fetch>,
+    /// The same, beside all other questions.
+    load: Option<Fetch>,
+}
+
+/// Some lines at once that ask a server for a page each.
+#[cfg(feature = "test-keys")]
+struct Fetch {
+    /// The line, whether the question is out, what came with its sum, and how it ended.
+    lines: Vec<(luneo_beam_home::LineId, bool, usize, u32, Option<String>)>,
+    page: String,
+    /// So often each line begins anew, and who opens it.
+    again: usize,
+    /// Lines that came to their end.
+    over: usize,
+    way: luneo_beam_home::Way,
+    begin: u64,
+    open: u64,
+}
+
+#[cfg(feature = "test-keys")]
+impl Fetch {
+    fn new(net: &mut dyn Net, to: &str, host: &str, page: &str, lines: usize, again: usize) -> Result<Self, Fault> {
+        use luneo_beam_home::Way;
+        let to = to.parse().map_err(|_| Fault::BadName)?;
+        let way = if host.is_empty() { Way::Tcp(to) } else { Way::Tls { to, host: host.to_string() } };
+        let mut new = Self { lines: Vec::new(), page: page.to_string(), again: again * lines, over: 0, way, begin: time::micros(), open: 0 };
+        for _ in 0..lines {
+            new.lines.push((net.open(Self::way(&new.way, new.lines.len()))?, false, 0, 0, None));
+        }
+        Ok(new)
+    }
+
+    /// A `#` in the name becomes one of 100 numbers: then the helper has forgotten the server when it comes again, and nothing is taken from the greeting before.
+    fn way(way: &luneo_beam_home::Way, n: usize) -> luneo_beam_home::Way {
+        use luneo_beam_home::Way;
+        match way {
+            Way::Tls { to, host } => Way::Tls { to: *to, host: host.replace('#', &(n % 100).to_string()) },
+            way => way.clone(),
+        }
+    }
+
+    fn end(&self, net: &mut dyn Net) {
+        self.lines.iter().filter(|l| l.4.is_none()).for_each(|l| net.close(l.0));
+    }
+
+    fn poll(&mut self, net: &mut dyn Net) -> Poll<String> {
+        use luneo_beam_home::{News, Stage};
+        for (line, said, bytes, sum, end) in self.lines.iter_mut().filter(|l| l.4.is_none()) {
+            // As much as an app gets in a turn.
+            if let Some(News::Bytes(data, _)) = net.news(*line) {
+                *bytes += data.len();
+                *sum = data.iter().fold(*sum, |sum, b| sum.rotate_left(5) ^ *b as u32);
+                continue;
+            }
+            match net.stage(*line) {
+                Stage::Opening => {}
+                Stage::Open(_) if !*said => {
+                    self.open = self.open.max(time::micros() - self.begin);
+                    net.send(*line, format!("GET /{} HTTP/1.0\r\n\r\n", self.page).as_bytes());
+                    *said = true;
+                }
+                Stage::Ended(_) => *end = Some("ended".to_string()),
+                Stage::Failed(why) => *end = Some(why.to_string()),
+                _ => {}
+            }
+            if end.is_some() {
+                net.close(*line);
+                self.over += 1;
+                if self.again > 0 && end.as_deref() == Some("ended") && let Ok(new) = net.open(Self::way(&self.way, self.over)) {
+                    self.again -= 1;
+                    (*line, *said, *end) = (new, false, None);
+                }
+            }
+        }
+        if self.lines.iter().any(|l| l.4.is_none()) {
+            return Poll::Pending;
+        }
+        let each: Vec<_> = self.lines.iter().map(|(_, _, bytes, sum, end)| format!("{} {bytes} {sum:08x}", end.as_deref().unwrap_or(""))).collect();
+        Poll::Ready(format!("{}; open after {} us, all after {} us", each.join(", "), self.open, time::micros() - self.begin))
+    }
 }
 
 #[cfg(feature = "test-keys")]
@@ -1298,6 +1397,12 @@ impl Test {
             (self.line, self.longest, self.turns) = (Some(line), 0, 0);
             self.bench = Default::default();
             self.copied = Default::default();
+            if let Some(old) = self.fetched.take() {
+                old.end(w.net());
+            }
+        }
+        if let Some(load) = &mut self.load {
+            _ = load.poll(w.net());
         }
         let Some(line) = &self.line else { return };
         let begin = time::micros();
@@ -1439,10 +1544,45 @@ impl Test {
                 w.door().wants_login = true;
                 w.door().login.clone().map_or(Poll::Pending, |l| Poll::Ready(Ok(l)))
             }
-            // All calls of apps go there, or where they should: `detour|10.0.2.2:80`.
+            // All calls of apps go there, or where they should: `detour|10.0.2.2:80`, with a name behind it also those with TLS.
             "detour" => {
-                w.play.calls.detour = path.parse().ok();
+                w.play.calls.detour = path.parse().ok().map(|to| (to, Some(a.to_string()).filter(|a| !a.is_empty())));
                 Poll::Ready(Ok(format!("{:?}", w.play.calls.detour)))
+            }
+            "now" => {
+                crate::date::set(path.parse().unwrap_or(0));
+                Poll::Ready(Ok(crate::date::now().to_string()))
+            }
+            // `load` and what follows is the same, but runs on beside other questions until `loaded|`.
+            // `fetch|IP:PORT|NAME|PAGE|LINES|AGAIN`; without a name there is no TLS.
+            "load" => {
+                let [lines, again] = [1, 0].map(|usual| parts.next().and_then(|n| n.parse().ok()).unwrap_or(usual));
+                Poll::Ready(Fetch::new(w.net(), path, a, b, lines, again).map(|new| {
+                    self.load = Some(new);
+                    "begun".to_string()
+                }))
+            }
+            // How far it is; it ends.
+            "loaded" => Poll::Ready(self.load.take().ok_or(Fault::NotFound).map(|load| {
+                load.end(w.net());
+                let bytes: usize = load.lines.iter().map(|l| l.2).sum();
+                let over = load.lines.iter().filter_map(|l| l.4.clone()).collect::<Vec<_>>();
+                format!("{bytes} bytes, {} lines over, {} us; {}", load.over, time::micros() - load.begin, over.join(", "))
+            })),
+            "fetch" => {
+                let [lines, again] = [1, 0].map(|usual| parts.next().and_then(|n| n.parse().ok()).unwrap_or(usual));
+                let fetch = match &mut self.fetched {
+                    Some(fetch) => Ok(fetch),
+                    empty => Fetch::new(w.net(), path, a, b, lines, again).map(|new| empty.insert(new)),
+                };
+                match fetch.map(|f| f.poll(w.net())) {
+                    Ok(Poll::Pending) => Poll::Pending,
+                    Ok(Poll::Ready(said)) => {
+                        self.fetched = None;
+                        Poll::Ready(Ok(said))
+                    }
+                    Err(why) => Poll::Ready(Err(why)),
+                }
             }
             "passes" => Poll::Ready(Ok({ let door = w.door(); format!("{:?} {:?}", door.passes, door.app_asks) })),
             // "picture": it has drawn one.

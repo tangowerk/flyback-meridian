@@ -118,7 +118,7 @@ impl Spot {
         self.text.is_empty()
     }
 
-    fn candidates(&self, settings: &[&str], entries: &[Entry], most: usize) -> Vec<Candidate> {
+    fn candidates(&self, settings: &[&str], entries: &[Entry], root: bool, most: usize) -> Vec<Candidate> {
         let mut all: Vec<Candidate> = Vec::new();
         let known = table::find(&self.command);
         if let Some(known) = known.filter(|_| self.text.starts_with('-')) {
@@ -161,7 +161,7 @@ impl Spot {
             "run" => matches!(e.kind, Kind::Folder | Kind::Game | Kind::State) || is_script(&e.name),
             _ => true,
         };
-        let fitting = entries.iter().filter(fits).filter(|e| path::behind(&e.name, start).is_some() && (start.starts_with('.') || !path::is_hidden(&e.name)));
+        let fitting = entries.iter().filter(fits).filter(|e| path::behind(&e.name, start).is_some() && (start.starts_with('.') || !path::is_hidden(&e.name)) && !(root && start.is_empty() && luneo_beam_home::places::is_inner(&e.name)));
         all.extend(fitting.take(most).map(|e| {
             let open = e.kind == Kind::Folder && !self.wants_open() && self.wants_storage().is_none();
             Candidate { text: format!("{dir}{}{}", e.name, if open { "/" } else { "" }), open }
@@ -182,9 +182,9 @@ impl Spot {
         (new + &after, cursor)
     }
 
-    /// Lines for Tab, one after the other. If all go on with the same letters, first the line with these.
-    pub fn lines(&self, line: &str, cursor: usize, settings: &[&str], entries: &[Entry]) -> Vec<(String, usize)> {
-        let all = self.candidates(settings, entries, usize::MAX);
+    /// Lines for Tab, one after the other. `root`: the entries are those of the root, where some aren't the user's. If all go on with the same letters, first the line with these.
+    pub fn lines(&self, line: &str, cursor: usize, settings: &[&str], entries: &[Entry], root: bool) -> Vec<(String, usize)> {
+        let all = self.candidates(settings, entries, root, usize::MAX);
         let mut lines: Vec<_> = all.iter().take(MOST).map(|c| self.with(line, cursor, c)).collect();
         if let [first, _, ..] = &all[..] {
             let mut common = first.text.chars().count();
@@ -200,13 +200,13 @@ impl Spot {
     }
 
     /// The rest of the first one, and the whole line with it.
-    pub fn hint(&self, line: &str, settings: &[&str], entries: &[Entry]) -> Option<(String, String)> {
+    pub fn hint(&self, line: &str, settings: &[&str], entries: &[Entry], root: bool) -> Option<(String, String)> {
         // Which option is nobody's guess.
         if self.text == "-" {
             return None;
         }
         // Shorter than what is typed is none, and as long only the same with other letters.
-        let all = self.candidates(settings, entries, 10);
+        let all = self.candidates(settings, entries, root, 10);
         let first = all.iter().find(|c| c.text.chars().count() > self.text.chars().count())?;
         let rest = path::behind(&first.text, &self.text)?;
         Some((rest.into(), self.with(line, line.chars().count(), first).0.trim_end().into()))
@@ -224,7 +224,7 @@ mod tests {
     fn all(line: &str) -> Vec<String> {
         let entries = [entry("My Games", Kind::Folder), entry("My Songs", Kind::Folder), entry("mirror.txt", Kind::File), entry("Über.d64", Kind::Game)];
         let n = line.chars().count();
-        spot(line).unwrap().lines(line, n, &["volume"], &entries).into_iter().map(|l| l.0).collect()
+        spot(line).unwrap().lines(line, n, &["volume"], &entries, false).into_iter().map(|l| l.0).collect()
     }
 
     #[test]
@@ -264,7 +264,7 @@ mod tests {
     fn hints() {
         let entries = [entry("My Games", Kind::Folder)];
         let s = spot("ls my").unwrap();
-        assert_eq!(s.hint("ls my", &[], &entries), Some((" Games/".into(), "ls \"My Games/".into())));
+        assert_eq!(s.hint("ls my", &[], &entries, false), Some((" Games/".into(), "ls \"My Games/".into())));
         assert_eq!((s.folder("/a"), spot("ls ../x/y").unwrap().folder("/a/b")), ("/a".into(), "/a/x".into()));
     }
 }

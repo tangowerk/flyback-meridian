@@ -24,11 +24,11 @@ const KEY: u32 = 0xBF_EC01;
 const KEY_CONTROL: u32 = 0xBF_EE01;
 const KEY_FLAGS: u32 = 0xBF_ED01;
 
-const BRA: u16 = 0x6000;
-const BNE: u16 = 0x6600;
-const BEQ: u16 = 0x6700;
+pub(crate) const BRA: u16 = 0x6000;
+pub(crate) const BNE: u16 = 0x6600;
+pub(crate) const BEQ: u16 = 0x6700;
 
-enum Part {
+pub(crate) enum Part {
     Relative,
     Long,
     High,
@@ -36,7 +36,7 @@ enum Part {
 }
 
 /// Words, and places in them that have names.
-struct Code {
+pub(crate) struct Code {
     base: u32,
     words: Vec<u16>,
     marks: Vec<(&'static str, u32)>,
@@ -44,68 +44,72 @@ struct Code {
 }
 
 impl Code {
-    fn new(base: u32) -> Self {
+    pub(crate) fn new(base: u32) -> Self {
         Self { base, words: Vec::new(), marks: Vec::new(), open: Vec::new() }
     }
 
-    fn here(&self) -> u32 {
+    pub(crate) fn here(&self) -> u32 {
         self.base + 2 * self.words.len() as u32
     }
 
-    fn mark(&mut self, name: &'static str) {
+    pub(crate) fn mark(&mut self, name: &'static str) {
         self.marks.push((name, self.here()));
     }
 
-    fn w(&mut self, words: &[u16]) {
+    pub(crate) fn w(&mut self, words: &[u16]) {
         self.words.extend(words);
     }
 
-    fn at(&mut self, address: u32) {
+    pub(crate) fn at(&mut self, address: u32) {
         self.w(&[(address >> 16) as u16, address as u16]);
     }
 
+    pub(crate) fn at_mark(&self, name: &str) -> u32 {
+        self.marks.iter().find(|m| m.0 == name).unwrap_or_else(|| panic!("no mark {name}")).1
+    }
+
     /// The address of a mark, or a half of it.
-    fn of(&mut self, name: &'static str, part: Part) {
+    pub(crate) fn of(&mut self, name: &'static str, part: Part) {
         self.open.push((self.words.len(), name, part));
         self.w(&[0, 0][..if matches!(self.open.last(), Some((.., Part::Long))) { 2 } else { 1 }]);
     }
 
-    fn branch(&mut self, op: u16, to: &'static str) {
+    pub(crate) fn branch(&mut self, op: u16, to: &'static str) {
         self.w(&[op]);
         self.of(to, Part::Relative);
     }
 
     /// dbra dn,to
-    fn repeat(&mut self, n: u16, to: &'static str) {
+    pub(crate) fn repeat(&mut self, n: u16, to: &'static str) {
         self.branch(0x51C8 | n, to);
     }
 
     /// move.w #value,register(a5)
-    fn set(&mut self, register: u16, value: u16) {
+    pub(crate) fn set(&mut self, register: u16, value: u16) {
         self.w(&[0x3B7C, value, register]);
     }
 
     /// move.b #value,address
-    fn byte(&mut self, address: u32, value: u8) {
+    pub(crate) fn byte(&mut self, address: u32, value: u8) {
         self.w(&[0x13FC, value.into()]);
         self.at(address);
     }
 
     /// btst #bit,address: BNE goes if it is set.
-    fn test(&mut self, address: u32, bit: u16) {
+    pub(crate) fn test(&mut self, address: u32, bit: u16) {
         self.w(&[0x0839, bit]);
         self.at(address);
     }
 
     /// lea address,an
-    fn lea(&mut self, n: u16, address: u32) {
+    pub(crate) fn lea(&mut self, n: u16, address: u32) {
         self.w(&[0x41F9 | n << 9]);
         self.at(address);
     }
 
-    fn bytes(mut self) -> Vec<u8> {
+    pub(crate) fn bytes(mut self) -> Vec<u8> {
         for (i, name, part) in core::mem::take(&mut self.open) {
-            let to = self.marks.iter().find(|m| m.0 == name).unwrap_or_else(|| panic!("no mark {name}")).1;
+            let to = self.at_mark(name);
             match part {
                 Part::Relative => self.words[i] = (to.wrapping_sub(self.base + 2 * i as u32)) as u16,
                 Part::Long => (self.words[i], self.words[i + 1]) = ((to >> 16) as u16, to as u16),

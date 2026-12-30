@@ -1,10 +1,10 @@
-//! Makes the file of one of Beam's own apps: `app FOLDER VERSION BUILD PROGRAM FILE [DATA] [chip|small]`, see scripts/apps.sh. DATA: a file that it reads while it runs. Name and title are those of the system, and
+//! Makes the file of one of Beam's own apps: `app FOLDER VERSION BUILD PROGRAM FILE [DATA] [chip|small]`, see scripts/apps.sh. Or that of a helper. DATA: a file that it reads while it runs. Name and title are those of the system, and
 //! its picture is what it shows by itself. One that draws with the graphics chip shows nothing here: its picture is `crates/apps/FOLDER.ppm`. chip: says that it draws, although
 //! its system doesn't. small: it also runs on a Pi with 1 GB, where none can draw with the chip.
 
 use std::io::{Seek, Write};
 
-use luneo_beam_app::{App, CHIP, Head, Parts, SMALL, elf, write};
+use luneo_beam_app::{App, CHIP, HELPER, HELPERS, Head, Parts, SECURE, SMALL, elf, write};
 use luneo_beam_emu::{Emulator, Input, Roms, System};
 
 const LICENCE: &str = "GPL-3.0-only\nCopyright (C) 2026 tangowerk\nSource and licence: https://github.com/tangowerk/luneo-beam\n";
@@ -17,6 +17,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let ([folder, version, build, program, file], more) = args.split_first_chunk().ok_or("app FOLDER VERSION BUILD PROGRAM FILE [DATA] [chip|small]")?;
     let says = |word: &str| more.iter().any(|a| a == word);
     let own = more.iter().find(|a| !["chip", "small"].contains(&a.as_str())).map(std::fs::File::open).transpose()?;
+    if HELPERS.contains(&folder.as_str()) {
+        let elf = std::fs::read(program)?;
+        let title = format!("Helper for {folder}");
+        let name = folder.to_uppercase();
+        let parts = elf::parts(&elf, Parts { name: &name, title: &title, version, build: build.parse()?, licence: LICENCE, needs: HELPER, ..Parts::default() })?;
+        let out = write(&parts)?;
+        let app = App::read(&out)?;
+        if !app.plan.fits_helper() {
+            return Err("it is too large for the room of a helper".into());
+        }
+        println!("{folder} {version}: {} KB, code {}, constants {}, data {}", out.len().div_ceil(1024), app.parts.code.len(), app.parts.constants.len(), app.parts.data.len() + app.parts.zeros);
+        return Ok(std::fs::write(file, &out)?);
+    }
     let system = System::ALL.iter().copied().find(|s| s.folder() == folder).ok_or("there is no such system")?;
     let chip = system.about().draws || more.iter().any(|a| a == "chip");
     let (picture, picture_size) = picture(system)?;
@@ -27,14 +40,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         (true, false) => CHIP,
         (false, true) => SMALL,
         (false, false) => 0,
-    };
+    } | if system.may_call() { SECURE } else { 0 };
     let parts = elf::parts(&elf, Parts { name: &name, title: system.about().title, version, build: build.parse()?, picture: &picture, picture_size, licence: LICENCE, makes_code: system.about().makes_code, needs, own: own.as_ref().map_or(Ok(0), |f| f.metadata().map(|m| m.len()))?, ..Parts::default() })?;
     let out = write(&parts)?;
     let App { parts, plan } = App::read(&out)?;
     println!(
         "{name} {version}: {} KB, code {}, constants {}, data {}, picture {}x{}, {} MB left for it{}", out.len().div_ceil(1024), parts.code.len(), parts.constants.len(), parts.data.len() + parts.zeros,
         picture_size.0, picture_size.1, (plan.made().start * luneo_beam_app::BLOCK - plan.heap) >> 20,
-        if needs == SMALL { format!(", {} KB in a small room", (plan.small_end() - plan.heap) >> 10) } else { String::new() },
+        if needs & SMALL != 0 { format!(", {} KB in a small room", (plan.small_end() - plan.heap) >> 10) } else { String::new() },
     );
     let mut to = std::fs::File::create(file)?;
     to.write_all(&out)?;

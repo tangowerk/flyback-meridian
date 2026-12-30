@@ -1,7 +1,7 @@
 //! The shell on the screen and at the keys, whenever neither a game nor a sender has them. Before it comes the start screen, until
 //! somebody presses a key, and after a long time without one again: a tube doesn't like the same letters for hours.
 
-use crate::{audio::Audio, card::{Shelf, User}, display::Display, far::Eye, home::{Home, OwnLetters}, osd::{Did, Keys, Osd}, over::POINTER_US, picture::Picture, post::{About, Facts, Post}, println, pull::{self, Behind, Pull, Source}, status::Status, time};
+use crate::{audio::Audio, autoexec::Autoexec, card::{Shelf, User}, display::Display, far::Eye, home::{Home, OwnLetters}, osd::{Did, Keys, Osd}, over::POINTER_US, picture::Picture, post::{About, Facts, Post}, println, pull::{self, Behind, Pull, Source}, restart::Origin, status::Status, time};
 use alloc::boxed::Box;
 use luneo_beam_home::BarSpot;
 use luneo_beam_menu::{Along, Button, Pace, Push};
@@ -21,6 +21,7 @@ pub struct Front {
     home: Home,
     letters: OwnLetters,
     post: Post,
+    auto: Autoexec,
     /// Somebody pressed a key in the shell: no need to tell about the start any longer.
     hurry: bool,
     /// The shell instead of the start screen.
@@ -54,6 +55,8 @@ pub struct Front {
     on_bar: bool,
     /// Buttons of the mouse that went down when they couldn't hit anything: left, right, middle.
     lost: u8,
+    /// Left and right, as long as they are held since they went down here. One that has closed a page is let go over the menu that comes back.
+    held: u8,
     pace: Pace,
     push: Push,
     /// Something else than the shell has the screen, a program or a sender: then only the bar is here for keys.
@@ -69,11 +72,11 @@ pub struct Front {
 }
 
 impl Front {
-    pub fn new(display: &Display, osd: &Osd) -> Self {
+    pub fn new(display: &Display, osd: &Osd, origin: Origin) -> Self {
         let mut shell = Shell::new(Layout::German, "/");
         shell.wait();
         Self {
-            shell, post: Post::default(), hurry: false, home: Home::new(display.mode(), false), letters: OwnLetters::default(), awake: false, started: false, intro: false, receiving: osd.beam.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None, marks: None, pressed: None, tip: None, size: (0, 0), along: Along::default(), on_bar: false, lost: 0, pace: Pace::default(), push: Push::default(), over: false, afar: false,
+            shell, post: Post::default(), auto: Autoexec::new(origin), hurry: false, home: Home::new(display.mode(), false), letters: OwnLetters::default(), awake: false, started: false, intro: false, receiving: osd.beam.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None, marks: None, pressed: None, tip: None, size: (0, 0), along: Along::default(), on_bar: false, lost: 0, held: 0, pace: Pace::default(), push: Push::default(), over: false, afar: false,
             pull: Pull::new(),
             there: None,
             remote: Remote::default(), longest: 0, logged: time::micros(),
@@ -116,6 +119,12 @@ impl Front {
                 osd.tell(format_args!("Close what is open in the shell first"));
             }
         }
+        // The shell comes by itself then: nobody has to press a key first.
+        if self.auto.poll(now, osd.starts_file(), self.post.is_over(), picture.playing, keys.had_shift(), shelf, &mut self.shell) && !self.started {
+            (self.started, self.used, self.intro) = (true, now, false);
+        }
+        // Nobody may be there to say it, and the file would wait for that.
+        let facts = Facts { is_new: facts.is_new && !self.auto.is_coming(), ..facts };
         if self.shown {
             self.post.look_at_chip(|| osd.chip());
             let about = About { us: osd.typing().1, paired: if osd.bluetooth() { &osd.beam.door.air.paired } else { &[] }, columns: self.home.columns(), rows: self.home.rows().0 };
@@ -530,6 +539,13 @@ impl Front {
     }
 
     fn button(&mut self, button: Button, down: bool, osd: &mut Osd, now: u64) {
+        let bit = match button {
+            Button::Ok | Button::Click => 1,
+            Button::Context => 2,
+            _ => 0,
+        };
+        let began_here = bit == 0 || down || self.held & bit != 0;
+        self.held = if down { self.held | bit } else { self.held & !bit };
         if self.pulls(Some(button), down, osd, now) {
             return;
         }
@@ -553,6 +569,9 @@ impl Front {
             return;
         }
         let was_open = self.shell.is_bar_here() || self.shell.waits_for_page();
+        if !began_here && self.shell.bar_covers() {
+            return;
+        }
         if (was_open || spot.flatten().is_some()) && self.bar(button, down, spot) {
             return;
         }

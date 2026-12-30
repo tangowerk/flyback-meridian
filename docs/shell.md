@@ -119,13 +119,13 @@ states are in `/c64/states`, and `run` starts one from there.
 
 ## Network
 
-- **From a PC to here**: type `ssh pair`, then `ssh ADDRESS` on the PC, and say yes on the device. After that the same shell is on the PC, and `scp` and `sftp` bring files. A device without a screen: put the public key of the PC into the file `ssh/authorized_keys` on the card.
+- **From a PC to here**: type `ssh pair`, then `ssh ADDRESS` on the PC, and say yes on the device. After that the same shell is on the PC, and `scp` and `sftp` bring files. A device without a screen: put the public key of the PC into the file `system/ssh/authorized_keys` on the card.
   A question that the shell asked in a terminal ends with its connection. While one is open, `ssh ADDRESS COMMAND` says so after a second and ends with 1.
 - **From here to a computer**: `ssh user@name`. `ssh key` shows the key that has to be let in there.
 - **BBS systems**: `telnet name port`, with `-t petscii` as a C64 and `-t amiga` as an Amiga. F9 sends and gets files. `dial add` keeps an address, `dial` shows the list,
   `dial name` calls.
-- **Files from the web**: `wget http://nas/new.d64` keeps one, `curl -s http://nas/list.txt | head 5` shows one; `-o` says the name, `-L` goes on if the server leads elsewhere, `-d` sends a form. Only http,
-  https isn't there yet. Whoever types an address may call devices at home, too; a server out there can't lead to them.
+- **Files from the web**: `wget http://nas/new.d64` keeps one, `curl -s http://nas/list.txt | head 5` shows one; `-o` says the name, `-L` goes on if the server leads elsewhere, `-d` sends a form. Both know
+  http and [https](https.md), and there is no switch to accept a wrong certificate. Whoever types an address may call devices at home, too; a server out there can't lead to them.
 - **Files over SSH**: `scp kim@pc:music/song.mod /home` gets one, `scp -r /home/pictures kim@pc:` brings a folder. Keys and known computers are those of `ssh`; `*` and `?` work there, too. A file is here only once all of it came.
 - **Is it there?** `ping name`, `nslookup name`, `traceroute name`.
 - **Apps in the network**: an app that wants to go there asks once, at the TV set, and Beam keeps the answer. `allow` shows who may, `allow weather yes`, `no` or `ask`
@@ -194,6 +194,25 @@ run "$1"
 ```
 
 A script that starts a game goes on when the game is frozen or ends. Ctrl+C stops a script.
+
+### With the start
+
+`/home/autoexec.sh` runs by itself when the shell has begun, as if you had typed `. /home/autoexec.sh`: names, `alias` and functions that it makes stay, and it may start a game or an app. The shell comes without a key
+then. Nobody is asked anything meanwhile. If a line fails, `autoexec.sh, line 3: ...` says so, and it goes on with the next one.
+
+```sh
+# autoexec.sh
+alias ll='ls -l'
+volume 60
+run ringlet
+```
+
+Four things leave it out:
+
+- Shift, held from the start or pressed until the lines about the device are through. Ctrl+C stops it later.
+- *Run autoexec.sh* in the menu *Beam*, or `set autoexec off`, until you switch it on again.
+- A start that ended while it ran, or in the first half minute of a game that it started: the next start leaves it out, once, and says so. So a file that stops the device never locks you out. Pulling the plug that early looks the same.
+- A new kernel that an update tries for the first time.
 
 ## When something is odd
 

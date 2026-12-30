@@ -5,6 +5,8 @@ use alloc::{format, string::{String, ToString}, vec::Vec};
 
 use luneo_beam_web::{Head, Reader, Url};
 
+use luneo_beam_home::NO_HTTPS;
+
 use crate::{Calling, PIECE, Told, Wish};
 
 /// Without a word from the other side it is given up.
@@ -44,6 +46,8 @@ pub struct Get {
     limit: usize,
     /// The body is taken away while it comes, and more than the limit only waits.
     stream: bool,
+    /// Without https if Beam can't do that now: for what is no secret.
+    or_plain: bool,
     step: Step,
     reader: Reader,
     pub body: Vec<u8>,
@@ -56,15 +60,7 @@ pub struct Get {
 
 impl Get {
     fn new(url: Url, more: &'static str, limit: usize, stream: bool) -> Self {
-        let mut get = Self { url, more, limit, stream, step: Step::New, reader: Reader::default(), body: Vec::new(), state: State::Working, follows: 0, silent: 0, look: true };
-        get.check();
-        get
-    }
-
-    fn check(&mut self) {
-        if self.url.secure {
-            self.fail("only plain http can be reached, this is https");
-        }
+        Self { url, more, limit, stream, or_plain: false, step: Step::New, reader: Reader::default(), body: Vec::new(), state: State::Working, follows: 0, silent: 0, look: true }
     }
 
     /// Once the answer has begun.
@@ -88,7 +84,8 @@ impl Get {
         match &mut self.step {
             Step::New => {
                 self.step = Step::Calls;
-                Some(Wish::Call { host: self.url.host.clone(), port: self.url.port })
+                let (host, port) = (self.url.host.clone(), self.url.port);
+                Some(if self.url.secure { Wish::Secure { host, port } } else { Wish::Call { host, port } })
             }
             Step::Says(call, data) if !self.look => Some(Wish::Say { call: *call, data: data[..data.len().min(PIECE)].to_vec() }),
             Step::Says(call, _) => Some(Wish::Take { call: *call, len: 0 }),
@@ -128,7 +125,12 @@ impl Get {
                     Calling::Asks => (self.state, self.silent) = (State::Asks, 0),
                     Calling::Opening => self.state = State::Working,
                     Calling::Open => (self.state, self.look) = (State::Working, false),
-                    Calling::Ended | Calling::Failed(_) if self.reader.end() && self.head().is_some() => self.finish(),
+                    // With https a line that was cut off isn't the end: somebody may have done that.
+                    Calling::Ended | Calling::Failed(_) if (!self.url.secure || *calling == Calling::Ended) && self.reader.end() && self.head().is_some() => self.finish(),
+                    Calling::Failed(why) if self.or_plain && why.starts_with(NO_HTTPS) && let Some(url) = self.url.without_tls() => {
+                        (self.url, self.step, self.state, self.silent) = (url, Step::New, State::Working, 0);
+                        return call;
+                    }
                     Calling::Ended => self.fail("the server hung up"),
                     Calling::Failed(why) => self.fail(why),
                 }
@@ -172,7 +174,6 @@ impl Get {
             Ok(url) if self.follows <= FOLLOWS => {
                 (self.url, self.step, self.reader, self.state) = (url, Step::New, Reader::default(), State::Working);
                 self.body.clear();
-                self.check();
             }
             Ok(_) => self.fail("the server leads in circles"),
             Err(why) => self.fail(why),
@@ -215,9 +216,10 @@ impl<const N: usize> Default for Caller<N> {
 }
 
 impl<const N: usize> Caller<N> {
-    /// In place of what was there. At most `limit` bytes; `more`: whole lines for the head.
-    pub fn get(&mut self, place: usize, url: Url, more: &'static str, limit: usize) {
-        self.put(place, Get::new(url, more, limit, false));
+    /// In place of what was there. At most `limit` bytes; `more`: whole lines for the head. `or_plain`: without https if Beam can't do that, for
+    /// example as nobody has told it the time. Only for what is no secret, and where a wrong answer does no harm.
+    pub fn get(&mut self, place: usize, url: Url, more: &'static str, limit: usize, or_plain: bool) {
+        self.put(place, Get { or_plain, ..Get::new(url, more, limit, false) });
     }
 
     /// One that has no end: whoever takes from `body` gets more.
@@ -292,12 +294,12 @@ mod tests {
     fn talk(pieces: &[&[u8]], limit: usize, stream: bool) -> (Caller<1>, Vec<String>, Vec<u32>) {
         let mut c = Caller::<1>::default();
         let url = Url::parse("http://a.example/x").unwrap();
-        if stream { c.stream(0, url, "", limit) } else { c.get(0, url, "X: y\r\n", limit) }
+        if stream { c.stream(0, url, "", limit) } else { c.get(0, url, "X: y\r\n", limit, false) }
         let (mut hosts, mut ended, mut call, mut heard, mut pieces, mut looks) = (vec![], vec![], 0, Vec::new(), pieces.iter(), 0);
         for _ in 0..1000 {
             c.pass(20);
             let told = match c.wants() {
-                Some(Wish::Call { host, port }) => {
+                Some(Wish::Call { host, port } | Wish::Secure { host, port }) => {
                     hosts.push(format!("{host}:{port}"));
                     (call, looks) = (call + 1, 0);
                     Told::Call(call)
@@ -342,7 +344,7 @@ mod tests {
     fn what_goes_wrong_is_said() {
         for (pieces, why) in [
             (&[&b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhel"[..]][..], "the server hung up"), (&[b"HTTP/1.1 500 x\r\n\r\n"], "the server says no (500)"), (&[b"nonsense"], "the server sends rubbish"), (&[], "the server hung up"),
-            (&[b"HTTP/1.1 200 OK\r\n\r\n", &[7; 101]], "the answer is too long"), (&[b"HTTP/1.1 302 x\r\nLocation: https://a.example/\r\n\r\n"], "only plain http can be reached, this is https"), (&[b"HTTP/1.1 302 x\r\n\r\n"], "the server leads nowhere"),
+            (&[b"HTTP/1.1 200 OK\r\n\r\n", &[7; 101]], "the answer is too long"), (&[b"HTTP/1.1 302 x\r\nLocation: ftp://a.example/\r\n\r\n"], "only addresses with http can be reached"), (&[b"HTTP/1.1 302 x\r\n\r\n"], "the server leads nowhere"),
             (&[&b"HTTP/1.1 302 x\r\nLocation: /x\r\n\r\n"[..]; 20], "the server leads in circles"),
         ] {
             let (mut c, hosts, ended) = talk(pieces, 100, false);
@@ -357,6 +359,50 @@ mod tests {
     }
 
     #[test]
+    fn https_and_what_goes_on_without() {
+        // Led there by the server.
+        let (mut c, hosts, _) = talk(&[b"HTTP/1.1 301 x\r\nLocation: https://b.example/y\r\n\r\n", b"HTTP/1.1 200 OK\r\n\r\nz"], 100, false);
+        assert_eq!((c.take(0).unwrap().body, &hosts[1][..]), (b"z".to_vec(), "b.example:443"));
+        let ask = |anyway: bool, url: &str| {
+            let (mut c, url) = (Caller::<1>::default(), Url::parse(url).unwrap());
+            c.get(0, url, "", 100, anyway);
+            assert!(matches!(c.wants(), Some(Wish::Secure { .. })));
+            c.told(&Told::Call(1));
+            c
+        };
+        let fails = |c: &mut Caller<1>, why: &str| {
+            assert!(c.wants().is_some());
+            c.told(&Told::Taken(vec![], Calling::Failed(why.into())));
+            c.wants()
+        };
+        let beam = format!("{NO_HTTPS}nobody has told Beam the time yet");
+        // Only for whoever wants that, only if it is Beam that can't, and only at the usual port.
+        for (anyway, url, why, on) in [(true, "https://a.example/x", &beam[..], true), (false, "https://a.example/x", &beam, false), (true, "https://a.example/x", "the certificate has expired", false), (true, "https://a.example:4443/x", &beam, false)] {
+            let mut c = ask(anyway, url);
+            // The line that failed is given back first.
+            assert_eq!(fails(&mut c, why), Some(Wish::HangUp(1)));
+            c.told(&Told::HungUp);
+            let next = c.wants();
+            assert_eq!(next, on.then(|| Wish::Call { host: "a.example".into(), port: 80 }), "{url} {why}");
+            assert_eq!(c.at(0).unwrap().state == State::Failed(why.into()), !on);
+        }
+        // Cut off: with http that may be the end of a page, with https somebody may have done it.
+        for (url, state) in [("https://a.example/", State::Failed("cut off".into())), ("http://a.example/", State::Done)] {
+            let mut c = Caller::<1>::default();
+            c.get(0, Url::parse(url).unwrap(), "", 100, false);
+            c.wants();
+            c.told(&Told::Call(1));
+            c.wants();
+            c.told(&Told::Taken(vec![], Calling::Open));
+            let Some(Wish::Say { data, .. }) = c.wants() else { panic!() };
+            c.told(&Told::Said(data.len()));
+            c.wants();
+            c.told(&Told::Taken(b"HTTP/1.1 200 OK\r\n\r\nhalf".to_vec(), Calling::Failed("cut off".into())));
+            assert_eq!(c.at(0).unwrap().state, state);
+        }
+    }
+
+    #[test]
     fn a_stream_waits_when_it_is_full() {
         let piece = [1; PIECE];
         let (mut c, _, ended) = talk(&[b"HTTP/1.1 200 OK\r\n\r\n", &piece, &piece, &piece, &piece], 2 * PIECE, true);
@@ -368,9 +414,9 @@ mod tests {
         c.stop(0);
         c.told(&Told::Taken(vec![1], Calling::Open));
         assert_eq!((c.wants(), c.wants()), (Some(Wish::HangUp(1)), None));
-        c.get(0, Url::parse("a.example").unwrap(), "", 10);
+        c.get(0, Url::parse("a.example").unwrap(), "", 10, false);
         c.wants();
-        c.get(0, Url::parse("b.example").unwrap(), "", 10);
+        c.get(0, Url::parse("b.example").unwrap(), "", 10, false);
         c.told(&Told::Call(9));
         assert_eq!(c.wants(), Some(Wish::HangUp(9)));
     }
@@ -378,7 +424,7 @@ mod tests {
     #[test]
     fn silence_has_an_end() {
         let mut c = Caller::<1>::default();
-        c.get(0, Url::parse("a.example").unwrap(), "", 10);
+        c.get(0, Url::parse("a.example").unwrap(), "", 10, false);
         c.wants();
         c.told(&Told::Call(1));
         c.wants();

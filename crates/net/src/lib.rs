@@ -2,7 +2,7 @@
 //! carries it between them and the sockets. So nobody needs the network card in the middle of a command, and all of it can be
 //! tested on a PC.
 //!
-//! SSH is a line of TCP with a `Caller` on it (crates/remote).
+//! SSH is a line of TCP with a `Caller` on it (crates/remote), https one with a helper that is a guest (secure.rs).
 //!
 //! ICMP goes past smoltcp's own socket for it: that one hides how many routers an answer came over, and throws away what
 //! routers say about lost packets if they quote only the 8 bytes they have to.
@@ -10,6 +10,7 @@
 extern crate alloc;
 
 mod calls;
+mod secure;
 
 pub use calls::*;
 
@@ -85,6 +86,7 @@ struct Cable {
     /// Of a line that was closed.
     polls: u8,
     ssh: Option<Box<Ssh>>,
+    secure: Option<Box<secure::Secure>>,
 }
 
 impl Cable {
@@ -98,7 +100,7 @@ impl Cable {
     fn rest(&mut self, handle: SocketHandle) -> Cable {
         let rest = Cable {
             line: self.line, kind: Kind::Tcp { to: None, finished: true }, port: self.port, stage: Stage::Ended(None), socket: Some(handle), began: self.began, news: VecDeque::new(), unread: 0, out: mem::take(&mut self.out), packets: VecDeque::new(),
-            polls: 0, ssh: None,
+            polls: 0, ssh: None, secure: None,
         };
         self.news.clear();
         self.unread = 0;
@@ -246,12 +248,13 @@ pub struct Lines {
     pub login: Option<[u8; 32]>,
     /// Somebody goes to another computer: they may want a key for it.
     wants_login: bool,
+    desk: secure::Desk,
 }
 
 impl Lines {
     /// `clock`: microseconds. `taken`: ports nobody gets.
     pub fn new(clock: fn() -> u64, taken: &'static [u16]) -> Self {
-        Self { clock, taken, link: None, cables: Vec::new(), leaving: Vec::new(), ears: None, last: 0, login: None, wants_login: false }
+        Self { clock, taken, link: None, cables: Vec::new(), leaving: Vec::new(), ears: None, last: 0, login: None, wants_login: false, desk: secure::Desk::default() }
     }
 
     /// Another address, or none: what is open can't go on.
@@ -286,6 +289,7 @@ impl Lines {
                 c.socket = plug(c, interface, sockets);
             }
             work(c, sockets, now);
+            self.desk.poll(c, now);
             if c.poll_ssh(door, self.login, self.clock) && let Some(handle) = c.socket.take() {
                 // What it still has to say goes out: a goodbye. The next call is another connection.
                 self.leaving.push((c.rest(handle), now + GOODBYE_US));
@@ -518,16 +522,21 @@ impl Net for Lines {
             Way::Listen(_) | Way::Udp(Some(_)) => return Err(fault("the port is taken")),
             Way::Udp(None) => (Kind::Udp, self.own_port(false), Stage::Open(None)),
             Way::Echo => (Kind::Echo { ident: self.random() }, 0, Stage::Open(None)),
-            Way::Ssh { to, .. } | Way::Files { to, .. } => {
+            Way::Ssh { to, .. } | Way::Files { to, .. } | Way::Tls { to, .. } => {
                 self.check(*to.ip())?;
                 if to.port() == 0 || to.ip().is_broadcast() {
                     return Err(fault("nothing can be sent there"));
                 }
-                self.wants_login = true;
+                self.wants_login |= matches!(way, Way::Ssh { .. });
                 (Kind::Tcp { to: Some(to), finished: false }, self.own_port(true), Stage::Opening)
             }
         };
+        let mut secure = None;
         let ssh = match way {
+            Way::Tls { host, .. } => {
+                secure = Some(Box::new(secure::Secure::new(host)));
+                None
+            }
             Way::Ssh { to, host, user, command, term, size } => Some((to, host, Caller::new(user, command, term, size))),
             Way::Files { to, host, user } => Some((to, host, Caller::files(user))),
             _ => None,
@@ -541,13 +550,16 @@ impl Net for Lines {
         self.last += 1;
         let line = LineId(self.last);
         self.cables.push(Cable {
-            line, kind, port, stage, socket: None, began: (self.clock)(), news: VecDeque::new(), unread: 0, out: VecDeque::new(), packets: VecDeque::new(), polls: 0, ssh,
+            line, kind, port, stage, socket: None, began: (self.clock)(), news: VecDeque::new(), unread: 0, out: VecDeque::new(), packets: VecDeque::new(), polls: 0, ssh, secure,
         });
         Ok(line)
     }
 
     fn stage(&mut self, line: LineId) -> Stage {
         let Some(c) = self.cable(line) else { return Stage::Failed(Fault::NotFound) };
+        if let Some(secure) = &c.secure {
+            return secure.stage.clone();
+        }
         let Some(ssh) = &c.ssh else { return c.stage.clone() };
         match ssh.caller.state() {
             State::Calls | State::Greets => Stage::Opening,
@@ -562,6 +574,9 @@ impl Net for Lines {
         let Some(c) = self.cable(line) else { return 0 };
         if let Some(ssh) = &mut c.ssh {
             return ssh.caller.send(data);
+        }
+        if let Some(secure) = &mut c.secure {
+            return secure.send(data);
         }
         if !matches!(c.kind, Kind::Tcp { finished: false, .. }) || !matches!(c.stage, Stage::Open(_) | Stage::Ended(_)) {
             return 0;
@@ -624,6 +639,9 @@ impl Net for Lines {
         if let Some(ssh) = &mut c.ssh {
             return ssh.caller.news();
         }
+        if let Some(secure) = &mut c.secure {
+            return secure.news();
+        }
         let news = c.news.pop_front()?;
         if let News::Bytes(bytes, _) = &news {
             c.unread -= bytes.len();
@@ -634,6 +652,7 @@ impl Net for Lines {
     fn finish(&mut self, line: LineId) {
         match self.cable(line) {
             Some(Cable { ssh: Some(ssh), .. }) => ssh.caller.finish(),
+            Some(Cable { secure: Some(secure), .. }) => secure.finish(),
             Some(Cable { kind: Kind::Tcp { finished, .. }, .. }) => *finished = true,
             _ => {}
         }
@@ -661,6 +680,9 @@ impl Net for Lines {
     fn close(&mut self, line: LineId) {
         let Some(i) = self.cables.iter().position(|c| c.line == line) else { return };
         let mut c = self.cables.remove(i);
+        if let Some(secure) = &c.secure {
+            self.desk.close(line, secure);
+        }
         if let Kind::Tcp { finished, .. } = &mut c.kind {
             *finished = (*finished || matches!(c.stage, Stage::Ended(_))) && c.stage != Stage::Opening;
         }
@@ -673,4 +695,4 @@ impl Net for Lines {
 }
 
 // The buffers of every line together stay small beside the 112 MB of the kernel's heap.
-const _: () = assert!(MOST_LINES * (RECEIVE + SEND + UNREAD) < 2 << 20 && mem::size_of::<Cable>() < 512);
+const _: () = assert!(MOST_LINES * (RECEIVE + SEND + 2 * UNREAD + luneo_beam_secure::MOST_PART) < 4 << 20 && MOST_LINES <= luneo_beam_secure::MOST_CALLS && mem::size_of::<Cable>() < 512);

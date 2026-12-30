@@ -4,6 +4,7 @@
 extern crate alloc;
 
 mod audio;
+mod autoexec;
 mod bench;
 mod bluetooth;
 mod browse;
@@ -23,6 +24,7 @@ mod heap;
 mod hdmi;
 mod heat;
 mod home;
+mod https;
 mod led;
 mod load;
 mod log;

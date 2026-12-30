@@ -3,7 +3,7 @@
 
 use alloc::{format, string::{String, ToString}, vec, vec::Vec};
 use core::task::Poll;
-use luneo_beam_home::{Answer, Entry, Fault, Kind, World};
+use luneo_beam_home::{Answer, Entry, Fault, Kind, World, places};
 
 /// Bytes of a file in one packet; OpenSSH asks for as much.
 const MOST: usize = 32 << 10;
@@ -14,8 +14,8 @@ const MOST_HANDLES: usize = 16;
 const MOST_NAMES: usize = 70_000;
 /// Names in one answer.
 const NAMES: usize = 50;
-/// Folders in `/` that nobody may change: the firmware's, and the keys.
-const CLOSED: [&str; 2] = ["overlays", "ssh"];
+/// The folder in `/` that nobody may change beside Beam's own: the firmware's.
+const CLOSED: &str = "overlays";
 
 const OK: u32 = 0;
 const END: u32 = 1;
@@ -175,7 +175,7 @@ fn answer(id: u32, done: Result<(), Fault>) -> Vec<u8> {
 fn is_open(path: &str, folder: bool) -> bool {
     let mut parts = path.split('/').filter(|p| !p.is_empty()).map(|p| p.trim_end_matches(['.', ' ']));
     let Some(first) = parts.next() else { return false };
-    !CLOSED.iter().any(|c| c.eq_ignore_ascii_case(first)) && (folder || parts.next().is_some())
+    !places::is_ours(path) && !CLOSED.eq_ignore_ascii_case(first) && (folder || parts.next().is_some())
 }
 
 fn is_folder(e: &Entry) -> bool {
@@ -637,7 +637,7 @@ mod tests {
     fn what_may_be_changed() {
         for (path, folder, open) in [
             ("/", true, false), ("/config.txt", false, false), ("/new.txt", false, false), ("/games", true, true), ("/games/a.d64", false, true), ("/ssh", true, false), ("/SSH/authorized_keys", false, false), ("/ssh./x", false, false),
-            ("/Overlays/x", false, false), ("/sshx/y", false, true),
+            ("/Overlays/x", false, false), ("/system", true, false), ("/System/ssh/authorized_keys", false, false), ("/system/new", true, false), ("/system/firmware/BCM4345C0.hcd", false, true), ("/sshx/y", false, true),
         ] {
             assert_eq!(is_open(path, folder), open, "{path}");
         }

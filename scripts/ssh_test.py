@@ -438,7 +438,7 @@ def commands(me):
 def files(me, other):
     with tempfile.TemporaryDirectory() as folder:
         copy(me, folder, "/home")
-        for path in ("/config.txt", "/new.txt", "/ssh/authorized_keys", "/SSH/x"):
+        for path in ("/config.txt", "/new.txt", "/system/ssh/authorized_keys", "/SYSTEM/x"):
             assert me.copy(f"{folder}/small", f"me:{path}").returncode != 0, path
         assert other.copy(f"{folder}/small", "me:/home/x").returncode != 0
         r = me.sftp("cd /home\npwd\nmkdir sub\nput small sub/a\nput small sub/b\nls -l sub\nrename sub/a sub/b\nls sub\n-rmdir sub\nrm sub/b\nrmdir sub\n-ls sub\n", folder)

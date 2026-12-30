@@ -18,7 +18,7 @@ use smoltcp::time::Duration;
 
 /// RAM that nothing else uses: behind the first GiB, and what a Pi with only that has left. post.rs tests what nobody has taken.
 const LARGE: Range<usize> = 0x4000_0000..0x6000_0000;
-const SMALL: Range<usize> = 0x1A00_0000..0x2000_0000;
+const SMALL: Range<usize> = crate::heap::CLERK.end..0x2000_0000;
 /// Between the log and the parking loop. Outlives a restart, as the log does.
 const NOTE: usize = 0x0F04_0000;
 

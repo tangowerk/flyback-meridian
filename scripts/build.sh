@@ -10,18 +10,9 @@ target=aarch64-unknown-none
 align=,-strict-align
 rustc --target $target -C target-feature=-strict-align --print cfg >/dev/null 2>&1 || align=
 # How often each branch is taken when games run (crates/kernel/profile): a C64 takes a fifth less time with it. What has changed since is compiled as
-# without. From another compiler nothing fits, as the names of all functions depend on its version. LUNEO_BEAM_PROFILE= builds without.
-profile=${LUNEO_BEAM_PROFILE-$PWD/crates/kernel/profile/kernel.profdata}
-use=
-if [ -n "$profile" ] && [ -f "$profile" ]; then
-    made=$(head -n 1 crates/kernel/profile/made-by.txt)
-    if [ "$made" = "$(rustc --version)" ]; then
-        # With its sum, or cargo wouldn't build other people's crates anew for a new profile.
-        use=" -Cprofile-use=$profile --cfg=profile_$(cksum < "$profile" | cut -d' ' -f1)"
-    else
-        echo "warning: the profile is from $made, so this kernel is slower than it could be: that version, or scripts/profile.sh" >&2
-    fi
-fi
+# without. LUNEO_BEAM_PROFILE= builds without.
+. scripts/profile-use.sh
+profile_use "${LUNEO_BEAM_PROFILE-$PWD/crates/kernel/profile/kernel.profdata}"
 # With its sum, too: cargo doesn't see that names have changed.
 export RUSTC_WRAPPER="$PWD/scripts/rustc-names.sh"
 use="$use --cfg=names_$(cksum < scripts/rustc-names.sh | cut -d' ' -f1)"
@@ -45,13 +36,13 @@ said=target/said.txt
 mkdir -p target
 if [ -t 2 ]; then export CARGO_TERM_COLOR=${CARGO_TERM_COLOR-always}; fi
 cargo build --quiet --release --manifest-path crates/kernel/Cargo.toml --target-dir target --target $target "$@" 2> $said || { cat $said >&2; exit 1; }
-if [ "${use#*profile-use}" != "$use" ]; then scripts/profile-fits.py target/$target/release/luneo-beam-kernel $said; else cat $said >&2; fi
+if [ "${use#*profile-use}" != "$use" ]; then scripts/profile-fits.py ${LUNEO_BEAM_PROFILE_NOTE:+--note} crates/kernel/profile/kernel.profdata $said target/$target/release/luneo-beam-kernel; else cat $said >&2; fi
 objcopy=$(rustc --print sysroot)/lib/rustlib/$(rustc --print host-tuple)/bin/llvm-objcopy
 "$objcopy" -O binary target/$target/release/luneo-beam-kernel target/kernel8.img
 ls -l target/kernel8.img
 # Large statics must start as zeros, or the file grows and loading it over the UART takes a minute.
 # What only tests have in it may come on top.
-case " $* " in *bench*) most=7000000 ;; *test-keys*) most=5800000 ;; *) most=5500000 ;; esac
+case " $* " in *bench*) most=7900000 ;; *test-keys*) most=5800000 ;; *) most=5500000 ;; esac
 [ "$(stat -c %s target/kernel8.img)" -lt $((most + song_size)) ] || { echo "kernel8.img is too large" >&2; exit 1; }
 # The counter that all empty `Arc<[T]>` made by `Arc::default()` share: a guest that touches it crashes. `Arc::new([])` has its own.
 ! "${objcopy%objcopy}nm" target/$target/release/luneo-beam-kernel | grep -q STATIC_INNER_SLICE || { echo "Arc::default() of a slice or str in the kernel or a guest" >&2; exit 1; }

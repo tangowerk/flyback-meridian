@@ -12,6 +12,8 @@ pub const PACKET: usize = 1472;
 /// Why a line failed that never came about: the same call may get through later.
 pub const NO_ANSWER: &str = "no answer";
 pub const REFUSED: &str = "refused";
+/// What a fault of `Way::Tls` begins with when it is Beam itself that can't, whoever is called.
+pub const NO_HTTPS: &str = "no https: ";
 
 /// What the network has told this device about itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,6 +40,9 @@ pub enum Way {
     Udp(Option<u16>),
     /// ICMP echo.
     Echo,
+    /// TCP with TLS on it, as for https, to the computer that has a certificate for `host` (a name, or an address as text). It is `Open` only when
+    /// that was checked, `Ended` only when the other side has said that this was all; cut off it has `Failed`. `Net::close` ends it at once.
+    Tls { to: SocketAddrV4, host: String },
     Ssh { to: SocketAddrV4, host: String, user: String, command: Option<String>, term: String, size: (u16, u16) },
     /// The files there, by SFTP, over SSH.
     Files { to: SocketAddrV4, host: String, user: String },

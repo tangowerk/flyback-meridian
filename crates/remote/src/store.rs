@@ -3,35 +3,20 @@
 use crate::{keys, shares};
 use alloc::{collections::VecDeque, format, string::String, vec, vec::Vec};
 use core::task::Poll;
-use luneo_beam_home::{Door, Fault, Paired, Pass, World};
+use luneo_beam_home::{Door, Fault, Paired, Pass, World, places::{FOLDERS, HOST, HOSTS, KNOWN, LOGIN, PAIRED, PERMISSIONS, SHARES}};
 use sunset::{KeyType, SignKey, ed25519_dalek::SigningKey};
 
-pub const FOLDER: &str = "/ssh";
-/// The secret half: nobody gets to read it, see the kernel's `World`.
-const HOST: &str = "/ssh/host";
-/// The same of the key this device shows others.
-const LOGIN: &str = "/ssh/login";
-/// Storage in the network, with what opens it.
-const SHARES: &str = "/ssh/mounts";
-/// Also while the new one is written.
-pub const SECRETS: [&str; 6] = [HOST, LOGIN, SHARES, "/ssh/mounts.new", PAIRED, "/ssh/bluetooth.new"];
-const KNOWN: &str = "/ssh/authorized_keys";
-const HOSTS: &str = "/ssh/known_hosts";
-/// Which apps may use the network: `weather yes`.
-const APPS: &str = "/ssh/apps";
-/// Paired devices, with their keys.
-const PAIRED: &str = "/ssh/bluetooth";
 /// More would be another file.
 const LARGEST: usize = 64 << 10;
 /// Without a card it is tried again after this long.
 const AGAIN_US: u64 = 5_000_000;
 
 enum Ask {
-    /// One of `SECRETS`.
+    /// `HOST` or `LOGIN`.
     Secret(&'static str),
-    /// `KNOWN`, `HOSTS`, `SHARES`, `APPS` or `PAIRED`, and what was read of it so far.
+    /// `KNOWN`, `HOSTS`, `SHARES`, `PERMISSIONS` or `PAIRED`, and what was read of it so far.
     List(&'static str, Vec<u8>),
-    Folder,
+    Folder(&'static str),
     WriteSecret(&'static str, [u8; 32]),
     /// First beside the old one.
     WriteList(&'static str, String),
@@ -50,6 +35,10 @@ pub struct Store {
     pub log: Vec<String>,
 }
 
+/// Usually both are there.
+const SYSTEM: Ask = Ask::Folder(FOLDERS[0]);
+const SSH: Ask = Ask::Folder(FOLDERS[1]);
+
 fn key(seed: &[u8; 32]) -> SignKey {
     SignKey::Ed25519(SigningKey::from_bytes(seed))
 }
@@ -67,26 +56,26 @@ impl Store {
         if self.from.is_none_or(|at| now >= at + AGAIN_US && !world.door().ready && self.asks.is_empty()) {
             self.from = Some(now);
             // The one that makes the door ready is the last.
-            self.asks = [Ask::Secret(HOST), Ask::Secret(LOGIN), Ask::List(HOSTS, Vec::new()), Ask::List(SHARES, Vec::new()), Ask::List(APPS, Vec::new()), Ask::List(PAIRED, Vec::new()), Ask::List(KNOWN, Vec::new())].into();
+            self.asks = [Ask::Secret(HOST), Ask::Secret(LOGIN), Ask::List(HOSTS, Vec::new()), Ask::List(SHARES, Vec::new()), Ask::List(PERMISSIONS, Vec::new()), Ask::List(PAIRED, Vec::new()), Ask::List(KNOWN, Vec::new())].into();
         }
         let door = world.door();
         door.looking = !door.ready && !self.asks.is_empty();
         if door.ready && self.asks.is_empty() {
             if core::mem::take(&mut door.changed) {
-                self.asks = [Ask::Folder, Ask::WriteList(KNOWN, keys::write(&door.known, door.off)), Ask::Replace(KNOWN)].into();
+                self.asks = [SYSTEM, SSH, Ask::WriteList(KNOWN, keys::write(&door.known, door.off)), Ask::Replace(KNOWN)].into();
             } else if core::mem::take(&mut door.hosts_changed) {
-                self.asks = [Ask::Folder, Ask::WriteList(HOSTS, keys::write_hosts(&door.hosts)), Ask::Replace(HOSTS)].into();
+                self.asks = [SYSTEM, SSH, Ask::WriteList(HOSTS, keys::write_hosts(&door.hosts)), Ask::Replace(HOSTS)].into();
             } else if core::mem::take(&mut door.shares_changed) {
-                self.asks = [Ask::Folder, Ask::WriteList(SHARES, shares::write(&door.shares)), Ask::Replace(SHARES)].into();
+                self.asks = [SYSTEM, SSH, Ask::WriteList(SHARES, shares::write(&door.shares)), Ask::Replace(SHARES)].into();
             } else if core::mem::take(&mut door.passes_changed) {
-                self.asks = [Ask::Folder, Ask::WriteList(APPS, write_passes(&door.passes)), Ask::Replace(APPS)].into();
+                self.asks = [SYSTEM, SSH, Ask::WriteList(PERMISSIONS, write_passes(&door.passes)), Ask::Replace(PERMISSIONS)].into();
             } else if core::mem::take(&mut door.air.changed) {
                 let text = door.air.paired.iter().map(|p| format!("{}\n", p.line)).collect();
-                self.asks = [Ask::Folder, Ask::WriteList(PAIRED, text), Ask::Replace(PAIRED)].into();
+                self.asks = [SYSTEM, SSH, Ask::WriteList(PAIRED, text), Ask::Replace(PAIRED)].into();
             } else if self.host.is_none() && (door.pairing || !door.off && !door.known.is_empty() && !core::mem::replace(&mut self.tried, true)) {
                 // Also if somebody put `authorized_keys` on the card: a device without a screen can be reached that way.
                 match generate() {
-                    Some(seed) => self.asks = [Ask::Folder, Ask::WriteSecret(HOST, seed)].into(),
+                    Some(seed) => self.asks = [SYSTEM, SSH, Ask::WriteSecret(HOST, seed)].into(),
                     None => {
                         self.log.push("ssh: no random numbers, so no key".into());
                         door.shut();
@@ -96,7 +85,7 @@ impl Store {
                 && self.login.is_none()
                 && let Some(seed) = generate()
             {
-                self.asks = [Ask::Folder, Ask::WriteSecret(LOGIN, seed)].into();
+                self.asks = [SYSTEM, SSH, Ask::WriteSecret(LOGIN, seed)].into();
             }
         }
         let Some(ask) = self.asks.front_mut() else { return };
@@ -134,7 +123,7 @@ impl Store {
                                 if !core::mem::replace(&mut door.shares_known, true) {
                                     door.shares = shares::read(&text);
                                 }
-                            } else if *path == APPS {
+                            } else if *path == PERMISSIONS {
                                 door.passes = read_passes(&text);
                             } else if *path == PAIRED {
                                 if !core::mem::replace(&mut door.air.known, true) {
@@ -148,7 +137,7 @@ impl Store {
                     }
                 }
             }
-            Ask::Folder => match world.make_folder(FOLDER) {
+            Ask::Folder(path) => match world.make_folder(path) {
                 Poll::Pending => return,
                 Poll::Ready(Err(Fault::Exists)) => Ok(()),
                 Poll::Ready(done) => done,

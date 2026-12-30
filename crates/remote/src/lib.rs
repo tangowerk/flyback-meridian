@@ -34,7 +34,6 @@ pub use caller::{Caller, State};
 pub use control::{Control, Stage};
 pub use luneo_beam_control::{Hands, Scene, Step};
 pub use keys::print;
-pub use store::{FOLDER, SECRETS};
 
 /// The usual one for SSH.
 pub const PORT: u16 = 22;

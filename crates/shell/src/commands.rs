@@ -27,7 +27,7 @@ use core::{future::Future, iter::Peekable, pin::Pin};
 use luneo_beam_home::{Choice, Disks, Entry, Fault, Ink, Kind, Open, Setting, Where, Wish, Zone};
 
 /// What the GPL wants a program with a prompt to say (section 5d), and where the names of all are.
-const ABOUT: &str = "Beam, the system of luneo-beam.\nCopyright (C) 2026 tangowerk\n\nFree software: you may use it, pass it on and change it under the GNU General Public License, version 3. There is no warranty, as far as the law allows.\n\nSource: github.com/tangowerk/luneo-beam\n\nIt has work of others in it, among them badline, font8x8 by Daniel Hepper, the drive sounds of VICE (Kajtar Zsolt) and WinUAE (James Bagg, Toni Wilen), smoltcp, sunset and many more crates of Rust. All of them with their licenses are in /licenses.txt, the GPL is in /gpl-3.0.txt. A card without these files: they are beside every release there.";
+const ABOUT: &str = "Beam, the system of luneo-beam.\nCopyright (C) 2026 tangowerk\n\nFree software: you may use it, pass it on and change it under the GNU General Public License, version 3. There is no warranty, as far as the law allows.\n\nSource: github.com/tangowerk/luneo-beam\n\nIt has work of others in it, among them badline, font8x8 by Daniel Hepper, the drive sounds of VICE (Kajtar Zsolt) and WinUAE (James Bagg, Toni Wilen), smoltcp, sunset and many more crates of Rust. All of them with their licenses are in /system/licenses. A card without these files: they are beside every release there.";
 
 /// Why there is no such command, and what may have been meant.
 pub fn unknown(name: &str) -> String {
@@ -989,7 +989,7 @@ async fn ls(ctx: &Ctx, mut args: Args) -> Res<Input> {
                     }
                     Err(why) => return Err(why),
                 };
-                inside.retain(|e| hidden || !path::is_hidden(&e.name));
+                inside.retain(|e| hidden || !path::is_aside(&f.path, &e.name));
                 in_order(&mut inside);
                 all.add(&f.path, inside).map_err(named_ls)?;
                 // For people, not for scripts.
@@ -1022,7 +1022,7 @@ async fn ls(ctx: &Ctx, mut args: Args) -> Res<Input> {
                 continue;
             }
         };
-        inside.retain(|e| hidden || !path::is_hidden(&e.name));
+        inside.retain(|e| hidden || !path::is_aside(&path, &e.name));
         in_order(&mut inside);
         let below = inside.iter().rev().filter(|e| e.kind == Kind::Folder);
         folders.extend(below.map(|e| (path::join(&title, &e.name), path::join(&path, &e.name))));

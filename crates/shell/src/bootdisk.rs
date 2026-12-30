@@ -10,15 +10,15 @@ use crate::{
     work::{Ctx, Res},
 };
 use alloc::{format, string::{String, ToString}, vec::Vec};
-use luneo_beam_home::Where;
+use luneo_beam_home::{Where, places};
 
-/// What stays with the system wherever the home is, except of the keys.
-const FOLDERS: [&str; 1] = ["/apps"];
+/// What stays with the system wherever the home is, except of the keys and all that lets somebody in.
+const FOLDERS: [&str; 3] = ["/apps", places::FIRMWARE, places::LICENSES];
+/// Of `/system` itself.
+const FILES: [&str; 3] = [places::SETTINGS[0], places::SETTINGS[1], places::MOVED];
 /// Without the last one the bootloader doesn't take the disk for one to start from.
 const LAST: [&str; 2] = ["config.txt", "start4.elf"];
 const KERNELS: [&str; 2] = ["kernel8.img", "kernelb.img"];
-/// Which disk is the home: the same as `MARK` on a card, but on a disk that would make it a home itself.
-const NOTE: &str = "beam-start.txt";
 pub const MOST_CONFIG: usize = 4096;
 
 /// The kernel that config.txt names.
@@ -30,7 +30,7 @@ pub fn kernel(config: &str) -> Option<&str> {
 /// The other kernel is one from before, and tryboot.txt belongs to it.
 fn belongs(name: &str, kernel: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    matches!(name.rsplit_once('.'), Some((_, "elf" | "dat" | "dtb" | "cfg"))) || name == kernel || matches!(&name[..], "config.txt" | "update.pub" | "gpl-3.0.txt" | "licenses.txt" | "licence.broadcom")
+    matches!(name.rsplit_once('.'), Some((_, "elf" | "dat" | "dtb"))) || name == kernel || matches!(&name[..], "config.txt" | "update.pub")
 }
 
 /// What the bootloader does while both are in.
@@ -83,6 +83,14 @@ pub async fn bootdisk(ctx: &Ctx, word: Option<String>) -> Res<Input> {
     let config = ctx.read("/config.txt", 0, MOST_CONFIG).await?;
     let config = String::from_utf8_lossy(&config).into_owned();
     let kernel = kernel(&config).ok_or("bootdisk: config.txt doesn't say which kernel is started")?;
+    // An older kernel, which still has the last word here, wouldn't find its files on the disk.
+    let moved = match ctx.look(places::MOVED).await? {
+        Some(_) => ctx.read(places::MOVED, 0, MOST_CONFIG).await?,
+        None => Vec::new(),
+    };
+    if !places::has_moved(&String::from_utf8_lossy(&moved)) {
+        return Err("bootdisk: this version of Beam is only on trial yet: once more after the next start".into());
+    }
     let there = ctx.list(&root).await?;
     let mut files = Vec::new();
     for e in ctx.list("/").await?.into_iter().filter(|e| belongs(&e.name, kernel)) {
@@ -100,7 +108,19 @@ pub async fn bootdisk(ctx: &Ctx, word: Option<String>) -> Res<Input> {
     }
     let place = |name: &str| LAST.iter().position(|l| l.eq_ignore_ascii_case(name)).map_or(0, |i| i + 1);
     files.sort_by_key(|(_, e)| place(&e.name));
-    let apps = home::plan(ctx, "bootdisk", &FOLDERS, &root).await?;
+    let mut apps = home::plan(ctx, "bootdisk", &FOLDERS, &root).await?;
+    apps.folders.insert(0, format!("{root}{}", places::SYSTEM));
+    for from in FILES {
+        let to = format!("{root}{from}");
+        let Some(e) = ctx.look(from).await? else { continue };
+        let old = ctx.look(&to).await?;
+        if old.as_ref().is_some_and(|o| o.entry.size != e.entry.size) {
+            return Err(differ(&to));
+        }
+        apps.bytes += e.entry.size;
+        apps.new += if old.is_some() { 0 } else { e.entry.size };
+        apps.files.push(File { from: from.into(), to, there: old.is_some() });
+    }
     let new = apps.new + files.iter().filter(|(f, _)| !f.there).map(|(_, e)| e.size).sum::<u64>();
     let bytes = apps.bytes + files.iter().map(|(_, e)| e.size).sum::<u64>();
     let free = home::fits(ctx, "bootdisk", new, &root).await?;
@@ -120,13 +140,9 @@ pub async fn bootdisk(ctx: &Ctx, word: Option<String>) -> Res<Input> {
         }
     }
     // The same home as now, and none from before.
-    let note = path::join(&root, NOTE);
-    let of_disk = path::join("/", NOTE);
+    let note = format!("{root}{}", places::HOME);
     match &at {
-        Where::Disk(_) if !is_home => {
-            let from = if ctx.look(&of_disk).await?.is_some() { of_disk } else { path::join("/", home::MARK) };
-            copy_file(ctx, &from, &note, true, &mut done).await?;
-        }
+        Where::Disk(_) if !is_home => copy_file(ctx, places::HOME, &note, true, &mut done).await?,
         _ if ctx.look(&note).await?.is_some() => ctx.remove(&note).await?,
         _ => {}
     }

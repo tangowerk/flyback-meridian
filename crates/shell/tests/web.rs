@@ -72,7 +72,9 @@ fn answer(mut socket: TcpStream, port: u16, all: &Mutex<Vec<String>>) -> std::io
         "/form" => to("303", "/hello.txt").into(),
         "/again" => to("307", "/hello.txt").into(),
         "/circle" => to("301", "/circle").into(),
-        "/secure" => to("301", "https://far.example/x").into(),
+        "/bad" => to("301", "https://192.168.7.60/x").into(),
+        "/secure" => to("307", &format!("https://192.168.7.9:{port}/hello.txt")).into(),
+        "/plain" => to("307", &format!("http://192.168.7.9:{port}/hello.txt")).into(),
         "/home" => to("302", &format!("http://192.168.7.1:{port}/hello.txt")).into(),
         "/away" => to("302", &format!("http://9.9.9.9:{port}/hello.txt")).into(),
         _ => b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n?".to_vec(),
@@ -162,8 +164,10 @@ fn what_goes_wrong() {
         ("curl AT/silent", "curl: the server has hung up without an answer\n52"),
         ("curl AT/rubbish", "curl: the server sends rubbish\n1"),
         ("curl -m 2 AT/slow", "curl: it took too long\n28"),
-        ("curl https://far.example/x", "curl: https://far.example/x: https isn't there yet, only http\n1"),
-        ("curl -L AT/secure", "curl: https://far.example/x: https isn't there yet, only http\n1"),
+        ("curl https://192.168.7.60/x", "curl: 192.168.7.60: its certificate has expired\n60"),
+        ("curl https://192.168.7.35:8443/x", "curl: 192.168.7.35:8443: no https: https.app is missing\n35"),
+        ("wget https://192.168.7.60/x", "wget: 192.168.7.60: its certificate has expired\n5"),
+        ("curl -L AT/bad", "curl: 192.168.7.60: its certificate has expired\n60"),
         ("curl ftp://far.example/x", "curl: ftp://far.example/x: only addresses with http can be reached\n3"),
         ("curl -s far.example/x", "6"),
         ("curl", "curl: which address? Use: curl [-o file | -O] [-s] [-L] [-I] [-f] [-d data] [-H line] address ...\n2"),
@@ -199,6 +203,28 @@ fn what_is_sent() {
     d.world.put("/home/t.sh", Kind::File, format!("x=$(printf 'a: b\\nEvil: c')\ncurl -H \"$x\" {at}/x\n").as_bytes());
     assert!(run(&mut d, "/home/t.sh").starts_with("curl: -H "));
     assert!(asked.lock().unwrap().is_empty());
+}
+
+/// The line is another one, and all else as without: also a server that leads from the one to the other, where secrets stay behind.
+#[test]
+fn with_tls() {
+    let (port, asked) = server();
+    let (mut world, net) = (Fake::new(), sockets::Sockets::default());
+    let names = net.secure.clone();
+    world.net = Box::new(net);
+    let mut d = Desk::new(world, "/home", 80);
+    let at = format!("https://192.168.7.9:{port}");
+    assert_eq!(run(&mut d, &format!("curl {at}/hello.txt")), "hello");
+    assert_eq!(run(&mut d, &format!("curl -s {at}/large.bin | wc -c")), "3000000");
+    assert_eq!(run(&mut d, &format!("wget -qO- {at}/open")), "until the end");
+    assert_eq!(names.lock().unwrap().split_off(0), ["192.168.7.9"; 3]);
+    asked.lock().unwrap().clear();
+    for (from, to) in [(at.as_str(), "plain"), (&at.replace("https", "http"), "secure")] {
+        assert_eq!(run(&mut d, &format!("curl -L -H 'Cookie: x' {from}/{to}")), "hello");
+        assert_eq!(names.lock().unwrap().split_off(0).len(), 1, "{to}");
+        let said = asked.lock().unwrap().split_off(0);
+        assert!(said.len() == 2 && said[0].contains("Cookie: x") && !said[1].contains("Cookie"), "{said:?}");
+    }
 }
 
 fn last_head(len: usize, port: u16) -> usize {
