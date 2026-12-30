@@ -24,6 +24,8 @@ const OFF_US: u64 = 20_000;
 const ON_US: u64 = 100_000;
 const BEFORE_PATCH_US: u64 = 50_000;
 const AFTER_PATCH_US: u64 = 250_000;
+/// Our own guess: one time in three nothing was heard of the first command after it.
+const CHANGE_US: u64 = 30_000;
 
 /// What the chip says of itself.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -107,6 +109,12 @@ async fn speed_up(radio: &mut Radio) -> Result<(), Error> {
     let [a, b, c, d] = FAST.to_le_bytes();
     radio.command(SET_SPEED, &[0, 0, a, b, c, d]).await?;
     radio.set_speed(FAST).await;
+    // What comes too early is lost, and the chip never answers.
+    radio.pause(CHANGE_US).await;
+    if radio.command(READ_ADDRESS, &[]).await.is_err() {
+        radio.clear();
+        radio.command(READ_ADDRESS, &[]).await?;
+    }
     Ok(())
 }
 
