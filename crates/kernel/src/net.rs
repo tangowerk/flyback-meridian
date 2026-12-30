@@ -273,7 +273,10 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         if tape.take_restart() {
             ota.restart();
         }
-        ota.trial(interface.ipv4_addr().is_some(), &mut audio);
+        if ota.trial(interface.ipv4_addr().is_some(), &mut audio) {
+            osd.tell(format_args!("The processor's clock stays"));
+        }
+        osd.clock = ota.clock();
         asking.poll(sockets.get_mut::<udp::Socket>(date_socket));
         let beam = &mut osd.beam;
         beam.lines.poll(&mut interface, &mut sockets, &mut beam.door);

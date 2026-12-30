@@ -15,7 +15,7 @@ use core::task::Poll;
 use core::fmt::Write;
 use luneo_beam_gpu::{demo, plain};
 use luneo_beam_home::{Bar, Wish as Asked, Zone};
-use luneo_beam_menu::{Action, Button, Facts, Menu, Passes, Running, Settings, Sign, Text, Usb, View};
+use luneo_beam_menu::{Action, Clock, Button, Facts, Menu, Passes, Running, Settings, Sign, Text, Usb, View};
 use luneo_beam_proto::{Desk, KeptNames, Mode, Remote, dither};
 use luneo_beam_usb::{Events, Key, Look, Pad, Players, Typed, Way};
 
@@ -289,6 +289,8 @@ pub struct Osd {
     locked: bool,
     /// Ctrl+Alt+Del: the restart comes when the game has its state on the card, but not later than this.
     reset: bool,
+    /// What can be chosen for the processor.
+    pub clock: Option<Clock>,
     /// The game has to be over by then, because of a restart.
     leaving: Option<u64>,
     /// To be done in the next turn.
@@ -326,7 +328,7 @@ impl Osd {
         display.set_places(settings);
         let tv = scart::present() || !display.has_hardware();
         Self {
-            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: false, leaving: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, first: Vec::new(), bar: false, over: Over::new(display.mode()), used: false, pull: false, type_in: None, eject: None, replaced: false, beam: Beam::default(),
+            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: false, clock: None, leaving: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, first: Vec::new(), bar: false, over: Over::new(display.mode()), used: false, pull: false, type_in: None, eject: None, replaced: false, beam: Beam::default(),
             #[cfg(feature = "test-keys")]
             test: Default::default(),
             places: false,
@@ -536,6 +538,7 @@ impl Osd {
             games: shelf.library(),
             files: browse.folder(),
             usb: &usb,
+            clock: self.clock,
             game,
         };
         for wish in core::mem::take(&mut self.beam.wishes) {
@@ -731,6 +734,18 @@ impl Osd {
             }
             Action::InsertDisk { drive, disk } => _ = self.play.insert(drive.into(), disk.map(usize::from)),
             Action::SetOption { option, value } => _ = self.play.set_option(option.into(), value.into()),
+            // What is on trial would become permanent under another name.
+            Action::PreviousKernel | Action::Clock { .. } if self.clock.is_some_and(|c| c.trial) => self.menu.tell(format_args!("On trial: it is decided in a minute"), time::micros()),
+            Action::Clock { fast } => {
+                let faster = fast.then(|| self.clock.is_some_and(|c| c.over) as usize);
+                match card::set_clock(faster).and_then(|()| restart::request_trial().map_err(card::Error::Restart)) {
+                    Ok(()) => self.reset = true,
+                    Err(e) => {
+                        println!("no other clock: {e:?}");
+                        self.menu.failed(time::micros());
+                    }
+                }
+            }
             Action::PreviousKernel => match card::previous().and_then(|()| restart::request_trial().map_err(card::Error::Restart)) {
                 Ok(()) => self.reset = true,
                 Err(e) => {
