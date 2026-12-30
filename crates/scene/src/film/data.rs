@@ -3,6 +3,7 @@
 
 use super::program::Texture;
 use alloc::vec::Vec;
+use core::ops::Range;
 
 const MAGIC: &[u8] = b"LBFILM01";
 const HEAD: usize = 16;
@@ -12,6 +13,9 @@ const PAGE: usize = 4096;
 const MOST: usize = 64;
 const HEIGHTS: u32 = 100;
 const SHIP: u32 = 101;
+const SCENE: u32 = 102;
+const MUSIC: u32 = 103;
+const LAND: u32 = 104;
 /// Heights along each side of the land.
 pub const SIDE: usize = 2048;
 /// Bytes of a corner of a mesh.
@@ -27,12 +31,17 @@ pub struct Part {
 }
 
 /// Where things are in the file, in bytes from its beginning.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Data {
     textures: [Option<([u8; 24], usize)>; Texture::ALL.len()],
     /// `SIDE` * `SIDE` of them, i16, 1/8 m.
     pub heights: usize,
     pub ship: Vec<Part>,
+    /// Of the scene file and the music: from where to where; empty if there is none.
+    pub scene: Range<usize>,
+    pub music: Range<usize>,
+    /// 1 / metres of the near materials, corner and side of the finer picture.
+    pub land: [f32; 7],
 }
 
 fn word(file: &[u8], at: usize) -> Option<u32> {
@@ -74,7 +83,7 @@ impl Data {
         if !file.starts_with(MAGIC) || count > MOST {
             return None;
         }
-        let mut out = Self { textures: [None; Texture::ALL.len()], heights: 0, ship: Vec::new() };
+        let mut out = Self { textures: [None; Texture::ALL.len()], heights: 0, ship: Vec::new(), scene: 0..0, music: 0..0, land: [0.0; 7] };
         for i in 0..count {
             let entry = file.get(HEAD + i * ENTRY..HEAD + (i + 1) * ENTRY)?;
             let [number, first, size, level] = [0, 4, 8, 12].map(|at| word(entry, at).unwrap_or(0));
@@ -86,6 +95,13 @@ impl Data {
             match number {
                 HEIGHTS if size == SIDE * SIDE * 2 => out.heights = first,
                 SHIP => out.ship = parts(content, first)?,
+                SCENE => out.scene = first..first + size,
+                MUSIC => out.music = first..first + size,
+                LAND => {
+                    for (to, bytes) in out.land.iter_mut().zip(content.as_chunks::<4>().0) {
+                        *to = Some(f32::from_le_bytes(*bytes)).filter(|v| v.abs() <= 16384.0)?;
+                    }
+                }
                 _ => {
                     let state: [u8; 24] = *entry[16..].first_chunk()?;
                     let to = out.textures.get_mut(number as usize)?;

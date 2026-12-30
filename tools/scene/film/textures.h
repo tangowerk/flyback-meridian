@@ -6,10 +6,10 @@ struct texture {
 };
 #define ASTC(block, srgb) (((block) == 5 ? 0x93B2 : (block) == 6 ? 0x93B4 : 0x93B7) + ((srgb) ? 0x20 : 0))
 static const struct texture textures[] = {
-    {"baked", GL_TEXTURE_2D, ASTC(6, 1), 1, 0, 2, 0}, {"baked_night", GL_TEXTURE_2D, ASTC(6, 1), 1, 0, 1, 0}, {"fine", GL_TEXTURE_2D, ASTC(6, 1), 1, 0, 2, 0}, {"facing", GL_TEXTURE_2D, ASTC(6, 0), 1, 0, 1, 0},
+    {"baked", GL_TEXTURE_2D, ASTC(6, 1), 1, 0, 2, 0}, {"baked_night", GL_TEXTURE_2D, ASTC(6, 1), 1, 0, 1, 0}, {"fine", GL_TEXTURE_2D, ASTC(6, 1), 1, 0, 2, 0}, {"fine_night", GL_TEXTURE_2D, ASTC(8, 1), 1, 0, 1, 0}, {"facing", GL_TEXTURE_2D, ASTC(6, 0), 1, 0, 1, 0},
     {"mask", GL_TEXTURE_2D, ASTC(6, 0), 1, 0, 1, 0}, {"near0", GL_TEXTURE_2D, ASTC(5, 0), 1, 1, 1, 0}, {"near1", GL_TEXTURE_2D, ASTC(5, 0), 1, 1, 1, 0},
     {"near2", GL_TEXTURE_2D, ASTC(5, 0), 1, 1, 1, 0}, {"near3", GL_TEXTURE_2D, ASTC(5, 0), 1, 1, 1, 0}, {"atlas", GL_TEXTURE_2D, ASTC(6, 1), 1, 0, 1, 0},
-    {"ship_colour", GL_TEXTURE_2D, ASTC(6, 1), 1, 1, 2, 0}, {"ship_bump", GL_TEXTURE_2D, ASTC(5, 0), 1, 1, 2, 0}, {"ship_stuff", GL_TEXTURE_2D, ASTC(6, 0), 1, 1, 2, 0},
+    {"glow", GL_TEXTURE_2D, ASTC(6, 0), 1, 1, 1, 0}, {"ship_colour", GL_TEXTURE_2D, ASTC(6, 1), 1, 1, 2, 0}, {"ship_bump", GL_TEXTURE_2D, ASTC(5, 0), 1, 1, 2, 0}, {"ship_stuff", GL_TEXTURE_2D, ASTC(6, 0), 1, 1, 2, 0},
     {"ship_glow", GL_TEXTURE_2D, ASTC(8, 1), 1, 1, 2, 0}, {"noise", GL_TEXTURE_2D, GL_R8, 1, 1, 1, 0}, {"waves", GL_TEXTURE_2D, GL_RG8, 1, 1, 2, 0},
     {"around", GL_TEXTURE_CUBE_MAP, GL_RGBA16F, 1, 0, 1, 0}, {"table", GL_TEXTURE_2D, GL_RGBA16F, 0, 0, 1, 0},
     // Drawn for each picture.

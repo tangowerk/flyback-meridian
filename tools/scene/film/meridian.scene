@@ -1,0 +1,81 @@
+# Meridian: the first moving minute, from the clouds to the pad. Metres; x east, y up, z south. Cues: the music's cues.json.
+# An original piece: the place, the ship and these shots are our own.
+
+# Out of the clouds, high over the western sea; the whole coast lies ahead. Nobody else is there yet.
+shot land+0
+eye land+0      -5700 1250 1250
+eye land+3.2    -4800  790  740
+eye land+6.1    -3850  380  330
+to  land+0      -2700  260 -1500
+to  land+3.2    -1900  240 -1350
+to  land+6.1     -700  180  -900
+angle land+0    52
+angle land+6.1  44
+shown land+0    0
+shown land+1.2  1
+ship land+2.4   -4990 905 905
+ship land+4.4   -4390 575 520
+ship land+6.1   -3770 366 300
+roll land+2.4   -24
+roll land+6.1   6
+engine land+0   14
+
+# Low along the river, beside the ship.
+shot city+0
+eye city+0      -3440  84 -742
+eye city+3      -2390  58 -560
+eye city+5.8    -1310  96 -430
+to  city+0      -3300  78 -790
+to  city+3      -2240  62 -640
+to  city+5.8    -1130  84 -430
+ship city+0     -3392  80 -760
+ship city+3     -2336  58 -596
+ship city+5.8   -1256  90 -430
+roll city+0     10
+roll city+3     -14
+roll city+5.8   4
+angle city+0    46
+
+# From the front, the evening sun behind it: the one look back, over the bay.
+shot approach+0
+eye approach+0    620  96  900
+eye approach+3.1  860 104  985
+to  approach+0    150 170 1330
+to  approach+3.1  640 134 1180
+ship approach+0   120 196 1365
+ship approach+3.1 690 140 1160
+roll approach+0   -8
+roll approach+3.1 12
+angle approach+0  34
+exposure approach+0 0.42
+
+# Over the pad: it comes in above the eye, and turns.
+shot landing+0
+eye landing+0     2518 64 1112
+eye landing+5.1   2506 65 1166
+to  landing+0     2330 118 1190
+to  landing+5.1   2428  90 1142
+ship landing+0    2250 134 1210
+ship landing+2.6  2372 106 1172
+ship landing+5.1  2428  90 1146
+roll landing+0    -10
+roll landing+5.1  0
+angle landing+0   50
+
+# Down.
+shot last_curve+0
+eye last_curve+0    2478 60.8 1186
+eye last_curve+5.7  2470 60.6 1178
+eye last_curve+12   2482 62.5 1190
+to  last_curve+0    2432 84 1142
+to  last_curve+5.7  2440 66 1140
+to  last_curve+12   2438 68 1138
+ship last_curve+0   2430 88 1144
+ship last_curve+4   2439 70 1141
+ship last_curve+5.7 2440 65.3 1140
+engine last_curve+0   12
+engine last_curve+5.7 6
+engine last_curve+7.5 0
+angle last_curve+0  40
+shown last_curve+10.5 1
+shown last_curve+12   0

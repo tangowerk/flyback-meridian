@@ -15,6 +15,8 @@ our own: nothing in it is modelled after a scene, a ship or a building of anothe
 | `land.raw` | heights, 2048 x 2048 `f32`, metres; rows from north to south, in them west to east; point (i, j) lies at x = (i - 1024) * 8, z = (j - 1024) * 8 | read on the PC only |
 | `baked.tex` | 4096², ASTC 6x6 **sRGB**: light that leaves the ground / `baked_scale`, with colour, sun, sky, shadows of land, buildings and plants on it, no haze | 9.7 MB |
 | `fine.tex` | may be missing: like `baked`, 4096², but only 4096 m wide, 1 m for each texel; `places.json` says where. The same light and colours as `baked` | 9.7 MB |
+| `fine_night.tex` | 4096², ASTC 8x8 sRGB, where `fine` lies: like `baked_night` | 5.6 MB |
+| `glow.tex` | 1024², ASTC 6x6 linear, repeats: red, green, blue are three patterns of lit windows, mixed by `chance` | 0.6 MB |
 | `baked_night.tex` | 2048², the same at night / `baked_night_scale`: moon, and the pools of light under lamps and windows | 2.4 MB |
 | `facing.tex` | 2048², ASTC 6x6 linear: R, G = x and z of the direction the ground faces, `n * 0.5 + 0.5`; B how open to the sky; A how much sun gets there (0 in shadow) | 2.4 MB |
 | `mask.tex` | 2048², ASTC 6x6 linear: how much of near material 1, 2, 3 there is (R, G, B); material 0 is the rest. Soft edges, sum at most 1. A: 1 | 2.4 MB |
@@ -60,7 +62,7 @@ Measured on a Pi 4 with everything else in the picture; together it has to stay 
 | Buildings | 1,500, 30 to 60 triangles each | 4,000 |
 | Plants and rocks | 3,000; near models up to 300 triangles, far ones up to 12, near only up to 120 m | 40,000 |
 | Triangles of all things | 60,000 | |
-| Groups of things | 150 | 2,000 |
+| Groups of things | 400: one is only a first instance and a count, its state is written once for each model | 2,000 |
 | Models | | 24 |
 | Lamps | 4,000 | 8,000 |
 | Memory | | 45 MB for everything here |

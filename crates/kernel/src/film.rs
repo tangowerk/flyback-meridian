@@ -7,12 +7,12 @@ use crate::v3d::{Gpu, Work};
 use crate::{heap, mmu, println, restart, time};
 use alloc::{string::String, vec, vec::Vec};
 use core::{sync::atomic::Ordering::Relaxed, task::Poll};
-use luneo_beam_scene::film::{Film, Land, Moment, Mood, Surface};
+use luneo_beam_scene::film::{Film, Land, Moment, Mood, Script, Surface};
 use luneo_beam_scene::{Camera, Place, v3};
 
 const FIRST: usize = heap::GUESTS / 2;
 /// The file may have so much of the memory, the rest is the room.
-const FILE: usize = 64 << 20;
+const FILE: usize = 88 << 20;
 /// At a time from the card.
 const PIECE: usize = 64 << 10;
 const SIZE: [usize; 2] = [720, 288];
@@ -35,6 +35,7 @@ fn memory(from: usize, len: usize) -> &'static mut [u8] {
 }
 
 impl Show {
+    /// VIEW from 1000 on: what the scene file shows at a hundredth of so many seconds.
     /// `film|PATH|VIEW|COUNT|AIR|EXPOSURE|CONTRAST|SATURATION|BLOOM`: loads the file and draws that view so many times, for `scene::part`. True if it was this.
     pub fn ask(&mut self, line: &str) -> bool {
         let Some(rest) = line.strip_prefix("film|") else { return false };
@@ -91,18 +92,23 @@ const VIEWS: [[f32; 9]; 4] = [
     [-500.0, 260.0, 1000.0, -4000.0, 700.0, -1400.0, -590.0, 270.0, 950.0],
 ];
 
-fn moment(view: usize, seconds: f32, look: [usize; 5]) -> Moment {
+/// Metres the near materials reach.
+const NEAR: f32 = 500.0;
+/// Views from here on are times.
+const TIMES: usize = 1000;
+
+fn moment(land: Land, view: usize, seconds: f32, look: [usize; 5]) -> Moment {
     let [ex, ey, ez, tx, ty, tz, sx, sy, sz] = VIEWS[view % VIEWS.len()];
     let (eye, to) = (v3(ex, ey, ez), v3(tx, ty, tz));
     let or = |i: usize, usual: f32| if look[i] == 0 { usual } else { look[i] as f32 / 100.0 };
     let mood = Mood {
-        // Of the land that is baked now.
-        to_sun: v3(-0.7998, 0.2999, -0.5199).unit(), sun: [10.0, 5.3, 2.1], night: 0.0, sky: [0.24, 0.33, 0.52], air: or(0, 0.5), zenith: [0.07, 0.15, 0.36], cloud: 0.9,
+        // As light.json of the land has it.
+        to_sun: v3(-0.62, 0.28, 0.73).unit(), sun: [10.0, 5.3, 2.1], night: 0.0, sky: [0.24, 0.33, 0.52], air: or(0, 0.5), zenith: [0.07, 0.15, 0.36], cloud: 0.9,
         sea: [0.006, 0.022, 0.03], calm: 5.0, glow: [4.0, 10.0, 0.0, 0.0], lamps: 0.0, stars: 0.0, grade: [or(1, 0.48), or(2, 0.45), or(3, 1.4), or(4, 0.18)], tint: [1.0; 3], streaks: 0.12,
         shadows: [0.0, 0.004, 0.012], shown: 1.0,
     };
     let ship = Place::along(v3(sx, sy, sz), to - eye, 0.12);
-    Moment { camera: Camera::looking(eye, to, 0.75, 0.5), seconds, mood, land: Land::default(), ship: Some(ship) }
+    Moment { camera: Camera::looking(eye, to, 0.75, 0.5), seconds, mood, land, ship: Some(ship) }
 }
 
 fn draw(file: usize, view: usize, count: usize, look: [usize; 5], gpu: &mut Gpu) -> Option<&'static str> {
@@ -122,11 +128,15 @@ fn draw(file: usize, view: usize, count: usize, look: [usize; 5], gpu: &mut Gpu)
     }
     PICTURE[1].store(bytes, Relaxed);
     let page = Surface::page(PICTURE[0].load(Relaxed) as u32, SIZE[0], SIZE[1], SIZE[0] * 4);
+    let land = film.land(NEAR);
+    let script = Script::read(&data[film.data().scene.clone()]).filter(|_| view >= TIMES);
     let (mut cpu, mut all, mut done, begin) = (Spread::NONE, Spread::NONE, 0u64, time::micros());
     let mut each: Vec<[u64; 2]> = Vec::new();
     while done < count.max(1) as u64 && time::micros() < begin + LONGEST_US {
         let now = time::micros();
-        let (tasks, written, counts) = film.write(data, room, &moment(view, done as f32 * 0.02, look), page)?;
+        let usual = moment(land, view, done as f32 * 0.02, look);
+        let now_ = script.as_ref().map_or(usual, |s| s.at(view as f32 / 100.0 + done as f32 * 0.02, &usual.mood, &land));
+        let (tasks, written, counts) = film.write(data, room, &now_, page)?;
         for (from, len) in written {
             mmu::clean(start + FILE + from, len);
         }

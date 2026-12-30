@@ -143,6 +143,16 @@ impl Film {
         Some(Self { ground: Ground::new(heights, SQUARES), data, code, defaults, textures, surfaces, still, plan, file: file_address, room: room_address, indices, sea, next: 0 })
     }
 
+    pub fn data(&self) -> &Data {
+        &self.data
+    }
+
+    /// What the land's maker says about its pictures; `near`: how far the near materials reach, metres.
+    pub fn land(&self, near: f32) -> Land {
+        let [a, b, c, d, x, z, side] = self.data.land;
+        Land { repeat: [a, b, c, d], near, fine: [x, z, side] }
+    }
+
     /// Writes a picture. `page` gets it. The file and the room are those from before.
     pub fn write(&mut self, file: &[u8], room: &mut [u8], moment: &Moment, page: Surface) -> Option<(Vec<Task>, Written, Counts)> {
         let heights = file.get(self.data.heights..self.data.heights + SIDE * SIDE * 2)?;

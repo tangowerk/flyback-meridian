@@ -31,16 +31,16 @@ programs! {
 /// In the order of tools/scene/film/textures.h.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Texture {
-    Baked, BakedNight, Fine, Facing, Mask, Near0, Near1, Near2, Near3, Atlas, ShipColour, ShipBump, ShipStuff, ShipGlow, Noise, Waves, Around, Table,
+    Baked, BakedNight, Fine, FineNight, Facing, Mask, Near0, Near1, Near2, Near3, Atlas, Glow, ShipColour, ShipBump, ShipStuff, ShipGlow, Noise, Waves, Around, Table,
     // Drawn for each picture.
     NearShadow, FarShadow, Mirrored, Scene, Soft, Bloom, Streaks,
 }
 
 impl Texture {
-    pub const ALL: [Texture; 25] = {
+    pub const ALL: [Texture; 27] = {
         use Texture::*;
         [
-            Baked, BakedNight, Fine, Facing, Mask, Near0, Near1, Near2, Near3, Atlas, ShipColour, ShipBump, ShipStuff, ShipGlow, Noise, Waves, Around, Table, NearShadow, FarShadow,
+            Baked, BakedNight, Fine, FineNight, Facing, Mask, Near0, Near1, Near2, Near3, Atlas, Glow, ShipColour, ShipBump, ShipStuff, ShipGlow, Noise, Waves, Around, Table, NearShadow, FarShadow,
             Mirrored, Scene, Soft, Bloom, Streaks,
         ]
     };
