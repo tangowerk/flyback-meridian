@@ -23,17 +23,18 @@ eye city+2      -690   56 -372
 eye city+4      -330   54 -428
 eye city+5.8     -20   74 -350
 to  city+0      -930   70 -650
-to  city+2      -570   58 -438
-to  city+4      -225   60 -470
+to  city+2      -588   58 -434
+to  city+4      -246   60 -474
 to  city+5.8      58   80 -384
 ship city+0     -985   72 -640
 ship city+2     -625   55 -424
 ship city+4     -262   56 -484
 ship city+5.8     78   84 -372
-roll city+0     12
-roll city+2     -12
-roll city+4     8
-roll city+5.8   -4
+# Its right side down: towards the camera, so the light hull shows and not the belly.
+roll city+0     20
+roll city+2     9
+roll city+4     24
+roll city+5.8   12
 angle city+0    46
 
 # A turn around the lighthouse, against the light.
@@ -64,8 +65,9 @@ ship landing+0    @pad -760   0 240
 ship landing+1.8  @pad -470   9 160
 ship landing+3.5  @pad -210  22  70
 ship landing+5.1  @pad  -40  32  16
-roll landing+0    -10
-roll landing+3.5  8
+roll landing+0    26
+roll landing+2    15
+roll landing+3.5  22
 roll landing+5.1  0
 angle landing+0   46
 

@@ -40,7 +40,7 @@ pub(super) fn puffs(place: V3, since: f32, eye: V3) -> Vec<[u8; PUFF]> {
         for (to, v) in bytes.as_chunks_mut::<4>().0.iter_mut().zip([at.x, at.y, at.z, radius]) {
             *to = v.to_le_bytes();
         }
-        bytes[16..].copy_from_slice(&[150, 138, 122, (much * 95.0) as u8, 0, (chance(i, 5) * 255.0) as u8, (chance(i, 6) * 255.0) as u8, 0]);
+        bytes[16..].copy_from_slice(&[150, 138, 122, (much * 150.0) as u8, 0, (chance(i, 5) * 255.0) as u8, (chance(i, 6) * 255.0) as u8, 0]);
         Some(((at - eye).length(), bytes))
     }).collect();
     all.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
