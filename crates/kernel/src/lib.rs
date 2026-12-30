@@ -1,6 +1,5 @@
 //! luneo-beam receiver: bare metal on a Raspberry Pi 4.
 #![no_std]
-#![no_main]
 
 extern crate alloc;
 

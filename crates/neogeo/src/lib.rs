@@ -10,6 +10,7 @@ extern crate alloc;
 pub mod board;
 pub mod cart;
 pub mod clock;
+pub mod extra;
 pub mod video;
 
 use alloc::sync::Arc;

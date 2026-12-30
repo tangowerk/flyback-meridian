@@ -154,6 +154,15 @@ fn a_state_brings_its_memory_along() {
     // No place for that much: nothing changes.
     assert_eq!(small.load_state(&of_large), Err(Error::State));
     assert!(small.save_state() == of_small);
+    // The quick way, behind something else, and with its sum made later.
+    for (machine, state) in [(&mut small, &of_small), (&mut large, &of_large)] {
+        let mut out = vec![7; 21];
+        machine.add_state(&mut out);
+        let mut quick = out.split_off(21);
+        assert!(out == [7; 21] && quick.len() == state.len());
+        luneo_beam_emu::state::Sealing::default().step(&mut quick, usize::MAX);
+        assert!(quick == *state);
+    }
     // A bad one of the other size, while it runs. The end is memory, so the sum has to find it, or its length.
     let mut bad = of_small.clone();
     bad.pop();

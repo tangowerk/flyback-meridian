@@ -2,7 +2,7 @@
 //!
 //! No pairing yet: any host in the network can send a picture.
 
-use crate::{audio::Audio, card::{self, Shelf}, cores, date, front::Front, display::Display, eth::Ethernet, global::Global, heat::Heat, led, load::Loader, mailbox, osd::{self, Keys, Osd, Report}, ota::Ota, picture::Picture, post::Facts, println, record::Tape, restart::{self, Start}, seat, status::{self, Status}, sticks::Sticks, time, uart, usb};
+use crate::{audio::Audio, card::{self, Shelf}, cores, date, front::Front, display::Display, eth::Ethernet, global::Global, heat, led, load::Loader, osd::{self, Keys, Osd, Report}, ota::Ota, picture::Picture, post::Facts, println, record::Tape, restart::{self, Start}, seat, status::{self, Status}, sticks::Sticks, time, uart, usb};
 use alloc::{format, vec::Vec};
 use core::fmt::Write;
 use luneo_beam_home::Link;
@@ -115,11 +115,13 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
     let (mut report, mut next_report, mut last) = (Report::default(), 0, Second::default());
     let mut told = 0;
     let mut usb_longest = 0;
-    let mut limits = 0;
+    let mut heat = heat::Watch::default();
     let mut last_turn = time::micros();
     // Servers for names.
     let mut names = Vec::new();
+    let mut parts = crate::world::Parts::default();
     loop {
+        parts.turn();
         let turn = time::micros();
         #[cfg(feature = "bench")]
         crate::bench::sample();
@@ -190,16 +192,21 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                 }
             }
         }
+        parts.done("the network");
         let beam = &mut osd.beam;
         beam.lines.login = front.remote.login();
         beam.lines.poll(&mut interface, &mut sockets, &mut beam.door);
+        parts.done("lines");
         audio.poll();
+        parts.done("sound");
         #[cfg(feature = "test-keys")]
         if let Some(mode) = crate::world::MODE.0.take().filter(|m| m.is_scart() || !display.has_hardware()) {
             picture.hold(mode, &mut display);
         }
         display.poll();
+        parts.done("the display");
         audio.follow_display(&display, osd.sound_out());
+        parts.done("sound over HDMI");
         let vsync = display.vsync();
         if let Some(vsync) = vsync {
             let page = picture.page(vsync.page);
@@ -238,6 +245,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                 status.vsync(vsync.seq, &display, &mut audio);
             }
         }
+        parts.done("the vsync");
         tape.look(vsync, osd.private(), &mut display, &mut audio);
         status.poll(&mut display, &mut picture);
         if osd.wants_report() && turn >= next_report {
@@ -264,6 +272,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
             crate::world::PARTS[_n].fetch_max(time::micros() - _since, core::sync::atomic::Ordering::Relaxed);
         };
         part(1, turn);
+        parts.done("recording and reports");
         let before = time::micros();
         osd.poll(keys, &report, sender.is_some(), &mut display, &mut picture, &mut audio, &mut shelf);
         part(2, before);
@@ -283,11 +292,13 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                 keys.any.take()
             });
         }
+        parts.done("game and menu");
         let before = time::micros();
         let facts = Facts { mbit: eth.link().map(|l| l.mbit), address: interface.ipv4_addr(), zone: osd.zone() };
         front.poll(facts, keys, sender.is_some(), &mut osd, &mut status, &mut display, &mut picture, &mut audio, &mut shelf);
         picture.menu_open = osd.is_used();
         part(3, before);
+        parts.done("the shell");
         ota.poll(sockets.get_mut::<tcp::Socket>(tcp), PORT, &mut audio, |cut| {
             // The next kernel begins with whole ones.
             let done = !display.is_changing() && osd.leave(&mut shelf, cut);
@@ -296,7 +307,9 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
             }
             done
         });
+        parts.done("updates");
         ssh.poll(&mut sockets, &mut front.remote, &osd.beam.door);
+        parts.done("SSH");
         tape.poll(&mut sockets, &mut front.remote, &mut osd.beam.door, &mut audio);
         if tape.take_restart() {
             ota.restart();
@@ -305,6 +318,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
             osd.tell(format_args!("The processor's clock stays"));
         }
         osd.clock = ota.clock();
+        parts.done("recording and clock");
         asking.poll(sockets.get_mut::<udp::Socket>(date_socket));
         let beam = &mut osd.beam;
         beam.lines.poll(&mut interface, &mut sockets, &mut beam.door);
@@ -316,6 +330,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
             }
         }
 
+        parts.done("what is sent");
         match sockets.get_mut::<dhcpv4::Socket>(dhcp).poll() {
             None => {}
             Some(dhcpv4::Event::Configured(lease)) => {
@@ -360,7 +375,9 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                 sockets.get_mut::<dhcpv4::Socket>(dhcp).reset();
             }
         }
+        parts.done("the link");
         led::set(up / 500_000 % 2 == 1);
+        heat.poll();
         if up / 1_000_000 > seconds {
             seconds = up / 1_000_000;
             let frames = status.take_frames();
@@ -369,12 +386,8 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                 usb_longest = 0;
             }
             // Right away when the firmware slows the processor down or lets it go again, and how warm it is with each line above.
-            if seconds.is_multiple_of(10) && !mailbox::is_busy() {
-                let heat = Heat::now();
-                if heat.limits != limits || seconds.is_multiple_of(60) {
-                    println!("chip: {heat}");
-                    limits = heat.limits;
-                }
+            if seconds.is_multiple_of(10) {
+                heat.ask(seconds.is_multiple_of(60));
             }
             if interface.ipv4_addr().is_none() && seconds.is_multiple_of(10) {
                 eth.log_counters();
@@ -398,8 +411,10 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
             last = Second { frames: s.frames, torn: s.torn, lost, missing: audio.missing(), longest };
             longest = 0;
         }
+        parts.done("the log");
         let before = time::micros();
         usb::turn();
+        parts.done("USB");
         sticks.poll(time::micros());
         seat::poll(boot.origin);
         if before > told + NOTICE_US && let Some(notice) = sticks.take_notice() {
@@ -413,6 +428,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         usb_longest = usb_longest.max(took);
         #[cfg(feature = "test-keys")]
         crate::world::PARTS[4].fetch_max(took, core::sync::atomic::Ordering::Relaxed);
+        parts.done("sticks");
         uart::poll();
         loader.poll();
     }

@@ -71,7 +71,7 @@ mod radio;
 pub mod rewind;
 mod ringlet;
 mod rom;
-mod state;
+pub mod state;
 mod viewer;
 mod weather;
 mod wish;
@@ -204,6 +204,12 @@ pub trait Machine: Send {
     /// The whole machine with everything in it, also the system's ROMs: such files are not for others. Of a disk only what
     /// differs from its image.
     fn save_state(&mut self) -> Vec<u8>;
+
+    /// The same behind what is in `out`, as quickly as possible: the game waits for it. The sum of the rest ([`state::finish`]) may be missing,
+    /// whoever asks makes it later ([`state::Sealing`]). For machines with much memory.
+    fn add_state(&mut self, out: &mut Vec<u8>) {
+        out.extend(self.save_state());
+    }
 
     /// Goes on from a state of the same game. After an error the machine is as before.
     fn load_state(&mut self, state: &[u8]) -> Result<(), Error>;
@@ -542,8 +548,13 @@ fn nearest(values: &[u16], to: u16) -> usize {
 
 /// A sum that tells contents apart and finds damage. Not against people who mean it.
 pub fn sum(data: &[u8]) -> u64 {
+    sum_on(data.len() as u64, data)
+}
+
+/// The sum of more, which begins with the length of all. Every piece but the last one is a multiple of 8 long.
+fn sum_on(before: u64, data: &[u8]) -> u64 {
     let step = |h: u64, v: u64| (h ^ v).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(29);
     let (words, rest) = data.as_chunks::<8>();
-    let h = words.iter().fold(data.len() as u64, |h, w| step(h, u64::from_le_bytes(*w)));
+    let h = words.iter().fold(before, |h, w| step(h, u64::from_le_bytes(*w)));
     rest.iter().fold(h, |h, b| step(h, *b as u64))
 }
