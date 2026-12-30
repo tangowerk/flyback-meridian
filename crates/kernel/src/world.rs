@@ -1176,7 +1176,8 @@ impl Parts {
             const LONG_US: u64 = 1500;
             self.done("the rest");
             let (all, (us, name)) = (self.now.1 - self.now.0, core::mem::take(&mut self.longest));
-            if self.now.0 > 0 && all > LONG_US {
+            // In QEMU they are all long.
+            if self.now.0 > 0 && all > LONG_US && !cfg!(feature = "qemu-card") {
                 println!("turn: {all} us, {us} of them for {name}");
             }
             self.now = (time::micros(), time::micros());
