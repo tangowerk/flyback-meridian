@@ -131,22 +131,22 @@ shown land+1.2  1
 # Low along the river, beside the ship, to the city.
 shot city+0
 eye city+0      -1050  78 -590
-eye city+2      -690   56 -372
-eye city+4      -330   54 -428
-eye city+5.8     -20   74 -350
+eye city+2      -690   60 -372
+eye city+4      -330   62 -428
+eye city+5.8     -20   86 -350
 to  city+0      -930   70 -650
 to  city+2      -588   58 -434
 to  city+4      -246   60 -474
 to  city+5.8      58   80 -384
 ship city+0     -985   72 -640
-ship city+2     -625   55 -424
-ship city+4     -262   56 -484
-ship city+5.8     78   84 -372
+ship city+2     -625   53 -424
+ship city+4     -262   54 -484
+ship city+5.8     78   78 -372
 # Its right side down: towards the camera, so the light hull shows and not the belly.
 roll city+0     20
-roll city+2     9
-roll city+4     24
-roll city+5.8   12
+roll city+2     22
+roll city+4     27
+roll city+5.8   24
 angle city+0    46
 
 # A turn around the lighthouse, against the light.
@@ -166,20 +166,20 @@ exposure approach+0 0.40
 # Beside it across the bay, the low sun on the hull; then it goes ahead, over the cliff.
 shot landing+0
 eye landing+0     @pad -705  -9 318
-eye landing+1.8   @pad -440   0 226
-eye landing+3.5   @pad -236   8 158
-eye landing+5.1   @pad -150  17 112
+eye landing+1.8   @pad -440  10 226
+eye landing+3.5   @pad -236  27 158
+eye landing+5.1   @pad -150  42 112
 to  landing+0     @pad -748   1 238
 to  landing+1.8   @pad -462   9 157
-to  landing+3.5   @pad -200  21  68
-to  landing+5.1   @pad  -44  29  16
+to  landing+3.5   @pad -200  28  68
+to  landing+5.1   @pad  -44  41  16
 ship landing+0    @pad -760   0 240
 ship landing+1.8  @pad -470   9 160
 ship landing+3.5  @pad -210  22  70
 ship landing+5.1  @pad  -40  32  16
 roll landing+0    26
-roll landing+2    15
-roll landing+3.5  22
+roll landing+2    25
+roll landing+3.5  26
 roll landing+5.1  0
 angle landing+0   46
 
@@ -207,6 +207,9 @@ heading last_curve+5.7 38
 engine last_curve+0   12
 engine last_curve+5.7 6
 engine last_curve+7.5 0
+# Lamps and the bright ground under it: its shape can be read before the sun.
+under last_curve+1   0
+under last_curve+5.7 1
 angle last_curve+0  50
 exposure last_curve+0 0.40
 
@@ -234,6 +237,8 @@ stars credits+4    1
 windows night+2    0
 windows credits+0  0.24
 lamps night+0      2
+under night+0      1
+under credits+5    0.12
 lamps credits+0    1
 cloud night+0      0.9
 cloud credits+4    0.35
@@ -242,8 +247,8 @@ cloud credits+4    0.35
 shot credits_2+0
 eye credits_2+0  @pad  70 15 58
 eye stars+0      @pad  56 19 74
-to  credits_2+0  @pad -78 13 -12
-to  stars+0      @pad -86 13 -14
+to  credits_2+0  @pad -78 29 -12
+to  stars+0      @pad -86 33 -14
 ship credits_2+0 @pad 0 2.93 0
 heading credits_2+0 38
 legs credits_2+0 1
@@ -254,6 +259,7 @@ exposure credits_2+0 3
 stars credits_2+0 1
 windows credits_2+0 0.24
 lamps credits_2+0 1
+under credits_2+0 0.12
 cloud credits_2+0 0.35
 
 # The stillest place: the moon behind the lighthouse.
@@ -275,9 +281,9 @@ shot last_rise+0
 eye last_rise+0  @pad 105 14  92
 eye last_theme+0 @pad 185 84 165
 eye finale+0     @pad 260 150 245
-to  last_rise+0  @pad -90 10 -80
-to  last_theme+0 @pad -500 -20 -450
-to  finale+0     @pad -620 -10 -560
+to  last_rise+0  @pad -90 36 -80
+to  last_theme+0 @pad -500 80 -450
+to  finale+0     @pad -620 90 -560
 ship last_rise+0 @pad 0 2.93 0
 heading last_rise+0 38
 legs last_rise+0 1
@@ -288,6 +294,7 @@ exposure last_rise+0 3
 stars last_rise+0 1
 windows last_rise+0 0.24
 lamps last_rise+0 1
+under last_rise+0 0.12
 cloud last_rise+0 0.35
 
 # By the ship once more, and then only the stars.
@@ -309,6 +316,7 @@ exposure finale+0 3
 stars finale+0    1.4
 windows finale+0  0.24
 lamps finale+0    1
+under finale+0    0.12
 cloud finale+0    0.2
 shown last_stroke+1.5 1
 shown last_stroke+5.8 0

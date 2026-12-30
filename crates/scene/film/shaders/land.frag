@@ -37,6 +37,8 @@ void main() {
 #ifdef EDGE
     dark = mix(dark, texture(fine_night, f).rgb, clamp(min(e.x, e.y) * finer.w, 0., 1.));
 #endif
+    // Eyes see no green by the moon; the lamps' yellow stays.
+    dark.g = min(dark.g, (dark.r + dark.b) * .52);
     c = mix(c, dark, sun.w);
 #endif
 #ifdef NEAR

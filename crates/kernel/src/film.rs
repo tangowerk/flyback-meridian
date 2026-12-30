@@ -133,7 +133,7 @@ fn moment(land: Land, (to_sun, sun, sky): Light, view: usize, seconds: f32, look
     let or = |i: usize, usual: f32| if look[i] == 0 { usual } else { look[i] as f32 / 100.0 };
     let mood = Mood {
         to_sun, sun, night: 0.0, sky, air: or(0, 0.5), zenith: [0.07, 0.15, 0.36], cloud: 0.9,
-        sea: [0.006, 0.022, 0.03], calm: 5.0, glow: [4.0, 10.0, 1000.0, 0.0], lamps: 0.0, stars: 0.0, grade: [or(1, 0.48), or(2, 0.45), or(3, 1.12), or(4, 0.18)], tint: [1.0; 3], streaks: 0.12,
+        sea: [0.006, 0.022, 0.03], calm: 5.0, glow: [4.0, 10.0, 1000.0, 0.0], windows: 0.0, lamps: 0.0, stars: 0.0, grade: [or(1, 0.48), or(2, 0.45), or(3, 1.12), or(4, 0.18)], tint: [1.0; 3], streaks: 0.12,
         shadows: [0.0, 0.004, 0.012], shown: 1.0, six_bits: false,
     };
     let ship = Place::along(v3(sx, sy, sz), to - eye, 0.12);

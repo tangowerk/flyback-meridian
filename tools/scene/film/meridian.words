@@ -17,38 +17,49 @@ from night+1.2 until credits-0.6 at 50 17 middle
 title Meridian
 small comes home
 
-from credits+0.6 until credits+6.4 at 9 15 left
-head A film that is drawn while you see it
-line Raspberry Pi 4, bare metal, no operating system
-line 50 pictures a second
+from credits+0.6 until credits+6.4 at 9 13 left shade
+head A film drawn while you see it
+name Raspberry Pi 4, bare metal
+name 50 pictures a second
 
-from credits+6.9 until credits_2-0.2 at 9 15 left
-head Film, land, ship, music and program
+from credits+6.9 until credits_2-0.2 at 9 13 left shade
+head Film, land, ship, music, program
 name tangowerk
 
-from credits_2+0.4 until credits_2+6.6 at 9 11 left
+# At most four names at a time, always before the sky.
+from credits_2+0.4 until credits_2+4.4 at 9 12 left shade
 small With thanks to the makers of
 name Frontier: Elite II, 1993
-gap
+
+from credits_2+4.8 until stars-0.3 at 9 10 left shade
 head Game design and programming
-line David Braben
+name David Braben
 head Music and sound effects
-line Dave Lowe
-head Intro sequence, additional programming
-line Peter Irvin
+name Dave Lowe
+head Intro sequence, more programming
+name Peter Irvin
 
-from credits_2+7.1 until stars-0.3 at 9 11 left
+from last_rise+0.5 until last_rise+7.6 at 9 9 left shade
 head PC conversion
-line Chris Sawyer
+name Chris Sawyer
 head Shapes and graphics
-line Jonathan Griffiths, Paul Mitchell
-head Documentation
-line Kathy Dickinson, David Massey, Moira Sheehan, Gary Penn
-head Representation
-line Jacqui Lyons
-gap
-small And to Ian Bell and David Braben for Elite, 1984
+name Jonathan Griffiths
+name Paul Mitchell
 
-from last_rise+0.5 until last_rise+7.4 at 9 13 left
+from last_theme+0.2 until last_theme+4.8 at 9 9 left shade
+head Documentation
+name Kathy Dickinson
+name David Massey
+name Moira Sheehan
+name Gary Penn
+
+from last_theme+5.2 until last_theme+9.4 at 9 9 left shade
+head Representation
+name Jacqui Lyons
+small And for Elite, 1984
+name Ian Bell and David Braben
+
+from last_theme+9.8 until finale-0.2 at 9 9 left shade
 head Sounds and surfaces
-line Versilian Studios, Frank Wen, ambientCG
+name Versilian Studios
+name Frank Wen, ambientCG

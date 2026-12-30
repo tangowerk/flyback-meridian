@@ -1,5 +1,5 @@
 in vec2 uv;
-flat in vec2 shown;
+flat in vec3 shown;
 layout(location = 0) out vec4 pixel;
 uniform sampler2D words;
 void main() {
@@ -8,4 +8,5 @@ void main() {
     // Letters of light: a warm glow instead of the dark.
     vec3 shine = vec3(1., .78, .5) * (near * .35 + wide * .5) * shown.y;
     pixel = vec4(vec3(.95, .92, .86) * a + shine * (1. - a), a + (1. - a) * dark * (1. - shown.y)) * shown.x;
+    if (shown.z > 0.) pixel = vec4(0., 0., 0., a * shown.z * shown.x);
 }

@@ -24,6 +24,8 @@ pub struct Mood {
     pub calm: f32,
     /// How bright: the ship's lamps, its engines, up to where the sun has come along the ship (metres from its middle to its tail), windows, all lamps, the stars.
     pub glow: [f32; 4],
+    /// Light in the windows of the land.
+    pub windows: f32,
     pub lamps: f32,
     pub stars: f32,
     /// Exposure, contrast, saturation, bloom.
@@ -377,7 +379,7 @@ fn numbers(n: &mut Numbers, shot: &Shot, still: &Shade) {
     n.set("deep", &four(m.sea, m.calm));
     n.set("planet", &land.planet);
     n.set("glow", &m.glow);
-    n.set("burn", &[m.glow[3]]);
+    n.set("burn", &[m.windows]);
     n.set("lamps", &[m.lamps, m.stars]);
     n.set("grade", &m.grade);
     n.set("tint", &four(m.tint, m.streaks));
@@ -402,7 +404,7 @@ mod tests {
     fn mood() -> Mood {
         Mood {
             to_sun: v3(-0.62, 0.28, 0.73).unit(), sun: [10.0, 5.3, 2.1], night: 0.0, sky: [0.24, 0.33, 0.52], air: 1.0, zenith: [0.1, 0.2, 0.4], cloud: 1.0, sea: [0.01, 0.03, 0.04],
-            calm: 9.0, glow: [1.0; 4], lamps: 1.0, stars: 0.0, grade: [0.4, 0.3, 1.2, 0.2], tint: [1.0; 3], streaks: 0.1, shadows: [0.0; 3], shown: 1.0, six_bits: false,
+            calm: 9.0, glow: [1.0; 4], windows: 0.0, lamps: 1.0, stars: 0.0, grade: [0.4, 0.3, 1.2, 0.2], tint: [1.0; 3], streaks: 0.1, shadows: [0.0; 3], shown: 1.0, six_bits: false,
         }
     }
 

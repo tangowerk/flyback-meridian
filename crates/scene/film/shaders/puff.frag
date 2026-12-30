@@ -9,6 +9,8 @@ void main() {
     // Soft where it meets something: the scene has its distance in alpha.
     a *= clamp((texture(scene, clip.xy / clip.w * .5 + .5).a - clip.w) / at.z, 0., 1.) * colour.a;
     // Lit by the sun and the sky, or glowing by itself.
-    vec3 c = colour.rgb * mix(sun.rgb * .22 + sky.rgb * .8, vec3(9.), piece.x);
+    // Its upper side has the sun, the lower one only the blue of the sky.
+    float side = smoothstep(-.7, .6, at.y);
+    vec3 c = colour.rgb * mix(sun.rgb * mix(.05, .24, side) + sky.rgb * mix(vec3(.55, .62, .80), vec3(.8), side), vec3(9.), piece.x);
     pixel = vec4(c * a, a * (1. - piece.x));
 }

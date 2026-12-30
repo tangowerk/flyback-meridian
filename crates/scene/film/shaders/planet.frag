@@ -5,6 +5,20 @@ uniform vec4 planet; // middle and radius
 uniform vec4 zenith;
 // The world from outside: seas, land, clouds and the lights of its night, and the air that shows as a thin bright line at its edge.
 float hills(vec2 p) { return texture(noise, p).r * .6 + texture(noise, p * 3.7 + .31).r * .28 + texture(noise, p * 13.3 + .73).r * .12; }
+// A layer of clouds, `up` over the ground: its colour in the light, and how much it covers. It can be seen from above and from below.
+vec4 layer(vec3 o, vec3 v, float high, float b, float up, float k, vec3 light, vec3 haze) {
+    float r = planet.w + up, root = b * b - (high - r) * (high + r);
+    if (root < 0.) return vec4(0.);
+    float t = high > r ? -b - sqrt(root) : -b + sqrt(root);
+    if (t < 0.) return vec4(0.);
+    vec2 p = (o + v * t).xz * k, s = to_sun.xz * .035;
+    float d = texture(noise, p).r * .62 + texture(noise, p * 3.1 + .37).r * .27 + texture(noise, p * 9.7 + .11).r * .11;
+    // Thinner towards the sun: it is lit; thicker: another part of it stands before the sun.
+    float n = texture(noise, p + s).r * .62 + texture(noise, (p + s) * 3.1 + .37).r * .27 + .055, lit = clamp(.5 + (d - n) * 5., 0., 1.) * (high > r ? 1. : .45);
+    float much = smoothstep(.44, .66, d), far = 1. - exp(-t / (18. * up + 500.));
+    vec3 c = mix(vec3(.10, .15, .25), vec3(.72, .70, .67), lit) * light * mix(1., .72, much * much);
+    return vec4(mix(c, haze, far), much);
+}
 void main() {
     vec3 v = normalize(ray), o = eye.xyz - planet.xyz;
     float high = length(o), b = dot(o, v), away = (high - planet.w) * (high + planet.w), root = b * b - away, thin = planet.w * .011;
@@ -28,6 +42,16 @@ void main() {
         h = 0.;
     } else {
         c = sun.rgb * (smoothstep(.99982, .99992, mu) * 40.);
+    }
+    // Near it the clouds have height: three layers, the lowest first.
+    float over = high - planet.w, close = smoothstep(430., 330., over);
+    if (close > 0.) {
+        vec3 light = sun.rgb * .55, haze = vec3(.30, .42, .62) * light;
+        vec4 one = layer(o, v, high, b, 6., .0016, light, haze), two = layer(o, v, high, b, 34., .0011, light, haze), three = layer(o, v, high, b, 95., .0006, light, haze);
+        c = mix(c, haze, close * (root > 0. && b < 0. ? .35 : 0.));
+        c = mix(c, one.rgb, one.a * close * step(6., over));
+        c = mix(c, two.rgb, two.a * close * .92);
+        c = mix(c, three.rgb, three.a * close * .8);
     }
     // At the edge: red light gets through where the air is thickest, blue is scattered high up.
     float at_edge = dot(normalize(near), to_sun.xyz), edge = root > 0. && b < 0. ? exp(-max(planet.w * .02, sqrt(max(root, 0.))) / (planet.w * .10)) : 1.;

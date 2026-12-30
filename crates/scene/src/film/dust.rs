@@ -59,7 +59,7 @@ fn puff(at: V3, radius: f32, colour: [f32; 3], much: f32, glows: bool, i: usize)
 }
 
 const FLAMES: usize = 90;
-const CLOUDS: usize = 48;
+const CLOUDS: usize = 30;
 
 /// Where one of many is on its way that never ends, from 0 to 1, each with a speed of its own.
 fn way(i: usize, seconds: f32, speed: f32) -> f32 {
@@ -81,17 +81,17 @@ pub(super) fn fire(all: &mut Vec<[u8; PUFF]>, ship: &Place, seconds: f32, much: 
     }));
 }
 
-/// Clouds that come from before and pass on all sides.
+/// Clouds that come from before and pass on all sides, never behind the ship: they come after the picture's edges are smooth, and would give those of the ship steps.
 pub(super) fn rush(all: &mut Vec<[u8; PUFF]>, eye: &Place, seconds: f32, much: f32) {
     if !seconds.is_finite() {
         return;
     }
     let mut some: Vec<(f32, [u8; PUFF])> = (0..CLOUDS).map(|i| {
         let age = way(i, seconds, 1.5);
-        let (around, off) = (chance(i, 1) * core::f32::consts::TAU, 6.0 + 60.0 * chance(i, 2));
-        let far = 260.0 * (1.0 - age) + 8.0;
-        let at = v3(libm::cosf(around) * off, libm::sinf(around) * off * 0.7, -far);
-        (far, puff(eye.point(at), 26.0 + 22.0 * chance(i, 3), [0.93, 0.95, 1.0], much * 0.75 * (age * 4.0).min(1.0), false, i))
+        let (around, off) = (chance(i, 1) * core::f32::consts::TAU, 46.0 + 50.0 * chance(i, 2));
+        let far = 115.0 * (1.0 - age) + 8.0;
+        let at = v3(libm::cosf(around) * off, libm::sinf(around) * off * 0.8, -far);
+        (far, puff(eye.point(at), 20.0 + 16.0 * chance(i, 3), [0.90, 0.94, 1.0], much * 0.75 * (age * 4.0).min(1.0), false, i))
     }).collect();
     some.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
     all.extend(some.into_iter().map(|(_, p)| p));
@@ -110,7 +110,7 @@ mod tests {
             rush(&mut all, &place, t, 1.0);
         }
         assert_eq!(all.len(), 4 * (FLAMES + CLOUDS));
-        assert!(all.iter().all(|b| (f32::from_le_bytes(b[..4].try_into().unwrap()) - 500.0).abs() < 80.0));
+        assert!(all.iter().all(|b| (f32::from_le_bytes(b[..4].try_into().unwrap()) - 500.0).abs() < 125.0));
         fire(&mut all, &place, f32::NAN, 1.0);
         assert_eq!(all.len(), 4 * (FLAMES + CLOUDS));
     }
