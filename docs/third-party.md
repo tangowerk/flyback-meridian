@@ -10,6 +10,9 @@ luneo-beam itself is GPL-3.0-only, see `LICENSE`. In it, and in what is built fr
 | Sounds of a 1541 | `crates/emu/src/drives` | [VICE](https://vice-emu.sourceforge.io), Kajtar Zsolt | GPL-2.0-or-later |
 | Sounds of an Amiga's drive | `crates/emu/src/drives` | [WinUAE](https://www.winuae.net), James Bagg and Toni Wilen; also in [Amiberry](https://github.com/BlitterStudio/amiberry) under the GPL-3.0 | GPL, no version named |
 | MP3 decoder of the radio | the crate [nanomp3-core](https://github.com/robbie01/nanomp3), after [minimp3](https://github.com/lieff/minimp3) | Robert B. Langer; lieff | MIT OR Apache-2.0; CC0-1.0 |
+| Choir in the showcase's music | its data file, not in this repository | Fluid (R3) General MIDI SoundFont, Frank Wen | MIT, its notice comes with the showcase |
+| All other instruments of that music | the same | [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE) and [VCSL](https://github.com/sgossner/VCSL), Versilian Studios | CC0-1.0 |
+| Grass, earth and rock near by in the showcase | the same | [ambientCG](https://ambientcg.com): Grass004, Ground037, Ground054, Rock030 | CC0-1.0 |
 | Rust's own library | the kernel | The Rust Project Contributors | MIT OR Apache-2.0 |
 | Rust crates | the kernel | listed one by one in `licenses.txt` | MIT, BSD-3-Clause, 0BSD, Apache-2.0 |
 | Boot firmware | only the card image | Raspberry Pi Ltd, Broadcom | `LICENCE.broadcom`: only for use with a Raspberry Pi |

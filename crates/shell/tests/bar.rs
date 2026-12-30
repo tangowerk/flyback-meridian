@@ -414,6 +414,22 @@ fn pulls_down() {
     assert_eq!(is_dim(&d), None);
 }
 
+/// Only the pages of the output that there is.
+#[test]
+fn a_crt_has_no_effects() {
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    for is_crt in [false, true] {
+        d.world.is_crt = is_crt;
+        d.shell.bar_down(Some(title(&d, "View")));
+        d.settle();
+        let menu = d.menu();
+        assert!(menu.contains(&"Geometry...") && menu.contains(&"Shape..."));
+        assert_eq!(menu.contains(&"Effects..."), !is_crt);
+        d.shell.close_bar();
+        d.settle();
+    }
+}
+
 /// Over SSH F2 opens it for that terminal, and at the device nobody is disturbed.
 #[test]
 fn from_afar() {

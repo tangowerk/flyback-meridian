@@ -604,8 +604,14 @@ impl Shell {
                     l.pull(self.bar.pulls_down);
                     l.rule();
                 }
-                for (name, sheet) in [("Mode...", Sheet::Mode), ("Geometry...", Sheet::Position), ("Shape...", Sheet::Shape), ("Effects...", Sheet::Effects), ("Test images...", Sheet::Images)] {
-                    l.sheet(name, sheet);
+                let (crt, hdmi) = world.outputs();
+                for (name, sheet, is_there) in [
+                    ("Mode...", Sheet::Mode, true), ("Geometry...", Sheet::Position, crt), ("Shape...", Sheet::Shape, crt), ("Effects...", Sheet::Effects, hdmi),
+                    ("Test images...", Sheet::Images, true),
+                ] {
+                    if is_there {
+                        l.sheet(name, sheet);
+                    }
                 }
             }
             Menu::Apps => {

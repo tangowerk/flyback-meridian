@@ -23,6 +23,8 @@ pub struct About {
     pub alone: bool,
     /// Its machine makes code of its own: it gets memory for that, and is only slower without.
     pub makes_code: bool,
+    /// It draws with the graphics chip itself. Only an app from a file can.
+    pub draws: bool,
     /// Of an app with files: the folder of the card where people have them, `/HOME`, looked into first.
     pub home: &'static str,
     /// Files that it may read beside those of its folder, by their whole paths.
@@ -216,6 +218,7 @@ systems! {
         app: false,
         alone: false,
         makes_code: false,
+        draws: false,
         home: "",
         shared: &[],
         options: &[DRIVE_SOUND, RUN_AHEAD],
@@ -259,6 +262,7 @@ systems! {
         app: false,
         alone: false,
         makes_code: false,
+        draws: false,
         home: "",
         shared: &[],
         options: &[
@@ -311,6 +315,7 @@ systems! {
         app: false,
         alone: false,
         makes_code: true,
+        draws: false,
         home: "",
         shared: &[],
         options: &[
@@ -345,6 +350,7 @@ systems! {
         app: false,
         alone: false,
         makes_code: false,
+        draws: false,
         home: "",
         shared: &[],
         options: &[
@@ -384,12 +390,33 @@ systems! {
         app: true,
         alone: true,
         makes_code: false,
+        draws: false,
         home: "",
         shared: &[],
         options: &[],
         endings: &[],
         roms: &[],
         state_kb: 24,
+        zip_kb: 0,
+        pictures: &[],
+        functions: &[],
+        layout: &[],
+    };
+    // A film that the graphics chip draws, crates/scene. Its data is in its file.
+    Meridian: About {
+        name: "MERIDIAN",
+        title: "Meridian comes home",
+        folder: "meridian",
+        app: true,
+        alone: true,
+        makes_code: false,
+        draws: true,
+        home: "",
+        shared: &[],
+        options: &[],
+        endings: &[],
+        roms: &[],
+        state_kb: 1,
         zip_kb: 0,
         pictures: &[],
         functions: &[],
@@ -402,6 +429,7 @@ systems! {
         app: true,
         alone: false,
         makes_code: false,
+        draws: false,
         home: "music",
         shared: &["/music/Songlengths.md5", "/music/DOCUMENTS/Songlengths.md5"],
         options: &[
@@ -432,6 +460,7 @@ systems! {
         app: true,
         alone: false,
         makes_code: false,
+        draws: false,
         home: "pictures",
         shared: &[],
         options: &[
@@ -456,6 +485,7 @@ systems! {
         app: true,
         alone: true,
         makes_code: false,
+        draws: false,
         home: "",
         shared: &[],
         options: &[],
@@ -475,6 +505,7 @@ systems! {
         app: true,
         alone: true,
         makes_code: false,
+        draws: false,
         home: "music",
         shared: &[],
         options: &[],
@@ -494,6 +525,7 @@ systems! {
         app: false,
         alone: false,
         makes_code: false,
+        draws: false,
         home: "",
         // The board's own chips, all in one, as collections have them.
         shared: &["/roms/neogeo/neogeo.zip"],
@@ -513,7 +545,7 @@ systems! {
         layout: &[],
     };
     #[cfg(feature = "probe")]
-    Probe: About { name: "PROBE", title: "Probe", folder: "probe", app: false, alone: false, makes_code: true, home: "", shared: &[], functions: &[pad("up", "Up", 0), pad("down", "Down", 1), pad("left", "Left", 2), pad("right", "Right", 3), pad("fire", "Fire", 4), pad("east", "East", 5), pad("select", "Select", 11), key("space", "Space", 0x2C), mouse("mouse-left", "Mouse L", 0)], layout: &[], options: &[
+    Probe: About { name: "PROBE", title: "Probe", folder: "probe", app: false, alone: false, makes_code: true, draws: false, home: "", shared: &[], functions: &[pad("up", "Up", 0), pad("down", "Down", 1), pad("left", "Left", 2), pad("right", "Right", 3), pad("fire", "Fire", 4), pad("east", "East", 5), pad("select", "Select", 11), key("space", "Space", 0x2C), mouse("mouse-left", "Mouse L", 0)], layout: &[], options: &[
             Choice { name: "tone", values: &["low", "high"], standard: 0 }, DRIVE_SOUND, RUN_AHEAD,
         ], endings: &[Ending { name: "PRB", disk: true, whole: true }], roms: &[], state_kb: 16, zip_kb: 0,
         pictures: &[Picture { name: "PROBE", width: 256, height: 240, clock: 1_789_773, ticks: 29_781 }] };
@@ -586,7 +618,12 @@ impl System {
 
     /// Whether the kernel has its program. All others are only files, which images of cards and updates have to bring.
     pub const fn is_built_in(self) -> bool {
-        !matches!(self, System::NeoGeo)
+        !matches!(self, System::NeoGeo | System::Meridian)
+    }
+
+    /// One that isn't built in and too large to come with every card and update: whoever wants it gets it as a package of its own.
+    pub const fn is_extra(self) -> bool {
+        matches!(self, System::Meridian)
     }
 
     /// The app of this name that starts without a file.

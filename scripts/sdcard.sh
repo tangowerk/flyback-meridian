@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds target/luneo-beam.img, an SD card image: firmware, config.txt, the kernel, the apps that aren't in it, the licenses and folders for games, music and pictures on one FAT32 partition.
-# HDMI=1 uses the HDMI port away from USB-C (default 0, next to it). START=576i50 or another mode: what the receiver
-# shows after power on (default 480p60 over HDMI; SCART from 240p60, 288p50, 480i60, 576i50).
+# HDMI=1 uses the HDMI port away from USB-C (default 0, next to it). START=480i60 or another mode: what the receiver shows after
+# power on, which fixes its output, too. Without it an adapter for a CRT means 576i50, and none 480p60 over HDMI.
 # Needs curl, python, mtools, dosfstools and sfdisk; no root.
 set -eu
 cd "$(dirname "$0")/.."
@@ -18,7 +18,8 @@ case ${HDMI:=0} in
     1) sed '/^hdmi_/{s/:0=/:x=/;s/:1=/:0=/;s/:x=/:1=/}' boot/config.txt > $config ;;
     *) echo "HDMI must be 0 or 1" >&2; exit 1 ;;
 esac
-case ${START:=480p60} in
+case ${START:=} in
+    '') ;;
     480p60|576p50|720p50|720p60|240p60|288p50|480i60|576i50|240p60-256|288p50-256|240p60-320|288p50-320|240p60-384) echo "# start $START" >> $config ;;
     *) echo "no mode $START" >&2; exit 1 ;;
 esac

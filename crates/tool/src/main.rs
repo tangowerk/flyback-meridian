@@ -94,9 +94,9 @@ struct Packed {
     package: Vec<u8>,
 }
 
-/// The apps that aren't in the kernel.
+/// The apps that aren't in the kernel, but come with it.
 fn shipped() -> impl Iterator<Item = &'static str> {
-    System::ALL.iter().filter(|s| !s.is_built_in()).map(|s| s.folder())
+    System::ALL.iter().filter(|s| !s.is_built_in() && !s.is_extra()).map(|s| s.folder())
 }
 
 fn send(action: Action, args: &[String]) -> Result<()> {

@@ -114,6 +114,12 @@ mod trouble {
     /// It reads all of its own data, and says how many KB of it were right and how many ms that took, instead of what is on the card. In the
     /// data each four bytes are their own number.
     pub const DATA: u8 = 57;
+    /// Lets the graphics chip draw, which only an app may that says so: first all is right, and it goes on; then the chip writes into the kernel's memory,
+    /// takes its list from there, never gets done, writes into the app's own program; the jobs are the kernel's; it takes a tile that
+    /// it hasn't drawn, and nothing of whoever drew before may be in there; a processor that only helps asks for it.
+    pub const DRAWS: u8 = 58;
+    pub const TAKES_TILES: u8 = 64;
+    pub const HELPER_DRAWS: u8 = 65;
     pub const KEY: u8 = 0x40;
 
     #[cfg(target_os = "none")]
@@ -269,9 +275,84 @@ mod trouble {
                 }
                 jump(at);
             }
+            DRAWS..=TAKES_TILES => draws(kind, KERNELS),
             CACHES => unsafe { asm!("dc civac, {}", in(reg) KERNELS + 0x100) },
             _ => {}
         }
+    }
+
+    /// One tile of 64 x 64, emptied and written to `to`.
+    #[cfg(target_os = "none")]
+    #[allow(unsafe_code)]
+    fn draws(kind: u8, kernels: usize) {
+        use core::arch::asm;
+        const BIN: usize = 0;
+        const RENDER: usize = 0x100;
+        const NEVER: usize = 0x200;
+        const STATE: usize = 0x1000;
+        const PICTURE: usize = 0x2000;
+        const LISTS: usize = 0x1_0000;
+        const COLOUR: u32 = 0xFF20_4060;
+        #[repr(C, align(4096))]
+        struct Room([u32; 0x3_0000 / 4]);
+        let mut room = alloc::vec![0u8; size_of::<Room>() + 4096];
+        let skip = room.as_ptr().align_offset(4096);
+        let room = &mut room[skip..skip + size_of::<Room>()];
+        // So it shows that the chip has written there.
+        room[PICTURE..PICTURE + 64 * 64 * 4].fill(0x11);
+        // The chip sees the room as the lowest 32 bits of these addresses have it.
+        let base = room.as_ptr() as u32;
+        let mut put = |mut at: usize, packets: &[(u8, u128, usize)]| {
+            for &(code, value, len) in packets {
+                room[at] = code;
+                room[at + 1..at + 1 + len].copy_from_slice(&value.to_le_bytes()[..len]);
+                at += 1 + len;
+            }
+            base + at as u32
+        };
+        let to = match kind {
+            59 => kernels as u32,
+            62 => 0,
+            _ => base + PICTURE as u32,
+        };
+        // Codes as in `crates/scene/src/list.rs`: 64 x 64 pixels, no corners.
+        let binned = put(BIN, &[(119, 0, 1), (120, 63 << 48 | 63 << 32 | 1 << 2, 8), (19, 0, 0), (92, 0, 4), (6, 0, 0), (4, 0, 0)]);
+        let takes = kind == TAKES_TILES;
+        // The last but one empties it.
+        let tile = |store| [(124, 0, 3), (26, 0, 0), (29, store, 12), if takes { (1, 0, 0) } else { (25, 3, 1) }, (27, 0, 0)];
+        let mut render = alloc::vec![
+            (121, 1 << 46 | 64 << 24 | 64 << 8, 8), (121, u128::from(COLOUR) << 8 | 3, 8), (121, 2 << 6 | 1, 8), (121, 2, 8), (126, 1 << 2 | 1, 1),
+            (123, u128::from(base + LISTS as u32), 4), (122, 1 << 44 | 1 << 32 | 1 << 24 | 1 << 16, 8), (19, 0, 0),
+        ];
+        render.extend(tile(8));
+        render.extend(tile(u128::from(to) << 64 | 256 << 28 | 27 << 12));
+        render.push((13, 0, 0));
+        let rendered = put(RENDER, &render);
+        // Nothing, for ever.
+        put(NEVER, &[(1, 0x0101_0101_0101, 6)]);
+        let bin = match kind {
+            60 => [kernels as u32, kernels as u32 + 64],
+            61 => [base + NEVER as u32, base + NEVER as u32 + 7],
+            _ => [base + BIN as u32, binned],
+        };
+        // Not on the stack, which isn't in the room.
+        let job = alloc::boxed::Box::new(crate::Draw { bin, render: [base + RENDER as u32, rendered], lists: [base + LISTS as u32, 0x1_0000], more: [base + 2 * LISTS as u32, 0x1_0000], state: base + STATE as u32 });
+        let share = |room: &[u8]| {
+            for line in room.chunks(64) {
+                // SAFETY: changes nothing that a program sees.
+                unsafe { asm!("dc civac, {}", in(reg) line.as_ptr(), options(nostack)) };
+            }
+            // SAFETY: only waits.
+            unsafe { asm!("dsb sy", options(nostack)) };
+        };
+        share(room);
+        let jobs = if kind == 63 { kernels } else { &raw const *job as usize };
+        // SAFETY: the kernel only reads the job, and whoever does it wrong is ended.
+        unsafe { asm!("svc #2", in("x0") jobs, in("x1") 1, clobber_abi("C")) };
+        share(room);
+        let wanted = if takes { 0 } else { COLOUR };
+        let other = room[PICTURE..PICTURE + 64 * 64 * 4].as_chunks().0.iter().map(|p| u32::from_le_bytes(*p)).filter(|p| *p != wanted);
+        panic!("{} pixels aren't what the chip should have drawn", other.count());
     }
 
     #[cfg(not(target_os = "none"))]
@@ -314,7 +395,7 @@ mod trouble {
                     all.push(core::hint::black_box(alloc::vec![1u8; 1 << 20]));
                 }
             }
-            WILD..=HELPER_WILD | CONSTANT..=OWN_RAM | CODE | CACHES | MADE => wild(kind),
+            WILD..=HELPER_WILD | CONSTANT..=OWN_RAM | CODE | CACHES | MADE | DRAWS..=TAKES_TILES => wild(kind),
             _ => {}
         }
     }
@@ -481,10 +562,10 @@ impl Machine for Probe {
 
     fn run_frame_with(&mut self, input: &Input, sound: &mut Vec<[i16; 2]>, crew: &dyn Crew) {
         let trouble = if input.keys.has(trouble::KEY) { self.trouble } else { 0 };
-        if trouble != trouble::HELPER_WILD {
+        if !matches!(trouble, trouble::HELPER_WILD | trouble::HELPER_DRAWS) {
             trouble::make(trouble);
         }
-        if matches!(trouble, trouble::HELPER_PANIC | trouble::HELPER_HANG | trouble::HELPER_WILD) {
+        if matches!(trouble, trouble::HELPER_PANIC | trouble::HELPER_HANG | trouble::HELPER_WILD | trouble::HELPER_DRAWS) {
             // The first job is for the core that asks, and lasts until the others have theirs.
             let begun = core::sync::atomic::AtomicBool::new(crew.hands() == 1);
             let mut wait = || {
@@ -494,7 +575,11 @@ impl Machine for Probe {
             };
             let mut crash = || {
                 begun.store(true, core::sync::atomic::Ordering::Relaxed);
-                trouble::make(if trouble == trouble::HELPER_WILD { trouble::WILD } else { trouble - 2 });
+                trouble::make(match trouble {
+                    trouble::HELPER_WILD => trouble::WILD,
+                    trouble::HELPER_DRAWS => trouble::DRAWS,
+                    _ => trouble - 2,
+                });
             };
             crew.work(&mut [&mut wait, &mut crash]);
         }

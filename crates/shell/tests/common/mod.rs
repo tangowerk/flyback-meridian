@@ -32,6 +32,8 @@ pub struct Fake {
     pub loading: bool,
     pub on_screen: bool,
     pub values: BTreeMap<&'static str, Setting>,
+    /// It has a picture for a CRT only.
+    pub is_crt: bool,
     pub last: Option<(String, String)>,
     /// Bytes that still fit.
     pub room: usize,
@@ -123,6 +125,7 @@ impl Fake {
     pub fn empty() -> Self {
         let values = [("volume", 0, 100, 65), ("brightness", 0, 20, 10), ("scanlines", 0, 1, 1)];
         Self {
+            is_crt: false,
             nodes: BTreeMap::new(),
             guest: None,
             parked: vec![],
@@ -711,6 +714,10 @@ impl World for Fake {
 
     fn settings(&self) -> &'static [&'static str] {
         &["volume", "brightness", "scanlines", "drive-sound"]
+    }
+
+    fn outputs(&self) -> (bool, bool) {
+        (true, !self.is_crt)
     }
 
     fn now(&self) -> u64 {

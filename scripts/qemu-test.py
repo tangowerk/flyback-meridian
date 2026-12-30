@@ -1428,8 +1428,28 @@ def is_whole_state(data):
 CUT_CARD = ROOT / "target/test-cut-card.img"
 
 
+def writes_to(log):
+    """What QEMU's driver blklogwrites has written down, in its order: where in the image, and the bytes. (As Linux's dm-log-writes: a block for
+    all of it, then a block for each write with its place, length and kind, and the data behind it.)"""
+    data, sector = log.read_bytes(), 512
+    # The first block would say how many there are, but it is only written when the card is told to store, and QEMU is killed before: up to the last whole one.
+    at, writes = sector, []
+    while at + sector <= len(data):
+        place, count, flags, _ = struct.unpack_from("<4Q", data, at)
+        assert not flags & ~3, f"neither a write nor a flush: {flags:#x}"
+        if at + (1 + count) * sector > len(data):
+            break
+        if count:
+            writes.append((place * sector, data[at + sector:at + (1 + count) * sector]))
+        at += (1 + count) * sector
+    return writes
+
+
 def test_saved_cut():
-    """The power goes while a state is written over an older one: one of them is whole, whenever that is."""
+    """The power goes while a state is written over an older one: one of them is whole, whenever that is.
+
+    Nothing of it depends on the clock: every write of one save is recorded, and the card is looked at as it was after each of them. Some cuts of a
+    real machine at random times are beside it."""
     fill_states(CUT_CARD)
     drive = f"if=sd,format=raw,file={CUT_CARD}"
 
@@ -1453,40 +1473,66 @@ def test_saved_cut():
         else:
             time.sleep(wait_for)
 
-    def state():
-        names = subprocess.run(["mdir", "-b", "-/", "-i", f"{CUT_CARD}@@1M", "::/saves"], stdout=subprocess.PIPE, check=True, text=True).stdout.split("\n")
-        name = next(n for n in names if n.lower().endswith(".s1"))
-        return subprocess.run(["mtype", "-i", f"{CUT_CARD}@@1M", name], stdout=subprocess.PIPE, check=True).stdout, any(n.lower().endswith(".s1.new") for n in names)
+    def state(card=CUT_CARD):
+        """What the state's name has, or nothing, and whether the new one's name is still there."""
+        listed = subprocess.run(["mdir", "-b", "-/", "-i", f"{card}@@1M", "::/saves"], stdout=subprocess.PIPE, check=True, text=True).stdout.split("\n")
+        names = {n.lower().rsplit("/", 1)[-1].partition(".")[2]: n for n in listed}
+        if "s1" not in names:
+            return b"", "s1.new" in names
+        return subprocess.run(["mtype", "-i", f"{card}@@1M", names["s1"]], stdout=subprocess.PIPE, check=True).stdout, "s1.new" in names
 
-    log = run("saved", "keys", "ready", functools.partial(saves, False, None, 0), ("-drive", drive))
-    assert "not written" not in log
-    old, seen = state()[0], set()
+    def saved(name, again, drive):
+        log = run(name, "keys", "ready", functools.partial(saves, again, None, 0), ("-drive", drive))
+        assert "not written" not in log
+
+    def after_each_write(name, card):
+        """Saves over the state on this card. What it was like after each write, in short; and the card as it was between the two names."""
+        replay, middle, log = (card.with_name(f"{card.name}.{what}") for what in ("replay", "middle", "writes"))
+        shutil.copy(card, replay)
+        log.write_bytes(b"")
+        old, seen = state(card)[0], []
+        saved(name, True, f"if=sd,driver=blklogwrites,file.driver=raw,file.file.filename={card},log.driver=file,log.filename={log}")
+        new, both = state(card)
+        assert is_whole_state(new) and new != old and not both
+        with replay.open("r+b", buffering=0) as f:
+            for n, (place, data) in enumerate(writes_to(log)):
+                f.seek(place)
+                f.write(data)
+                now, both = state(replay)
+                assert now in (old, new), f"{name}, after write {n}: neither the old nor the new one, {len(now)} bytes"
+                was = ("old" if now == old else "new") + (", both names" if both else "")
+                if [was] != seen[-1:]:
+                    print(f"saved_cut: {name}, after write {n}: {was}")
+                    seen.append(was)
+                    if was == "new, both names":
+                        shutil.copy(replay, middle)
+        assert replay.read_bytes() == card.read_bytes(), "not all writes are in the log"
+        check_card(card, cut=True, behind=True)
+        replay.unlink()
+        log.unlink()
+        return seen, middle
+
+    saved("saved", False, drive)
+    old = state()[0]
     assert is_whole_state(old) and not is_whole_state(old[:-600] + bytes(600))
-    # When it is written depends on the computer: too early and too late come closer to each other until a cut is in the middle.
-    # In the middle is only between the writes of the two names, some tens of milliseconds. A computer whose own times differ by more doesn't meet them,
-    # so after a while the card gets much slower.
-    writes, whole = 60, (0.1, 2.5)
-    (early, late), cuts = whole, 0
-    while cuts < 8 or "half" not in seen and cuts < 20:
-        if cuts == 8 and "half" not in seen:
-            writes, whole = 10, (0.1, 9.0)
-            early, late = whole
-        after = random.Random(cuts).uniform(early, late)
-        run("saved, power cut", "keys", "ready", functools.partial(saves, True, after, writes), ("-drive", drive))
-        now, half = state()
-        assert is_whole_state(now), f"cut {cuts}: neither the old nor the new one"
-        was = "new" if now != old else "half" if half else "old"
-        if "half" not in seen:
-            early, late = (after if was == "old" else early), (after if was == "new" else late)
-            if late - early < 0.1:
-                early, late = whole
-        print(f"saved_cut: after {after:.2f} s: {was}")
-        seen.add(was)
-        old, cuts = now, cuts + 1
-    assert "half" in seen, "never cut in the middle"
-    # A cut may leave two names for the same contents. The next one that is written brings that in order.
-    log = run("saved after the cuts", "keys", "ready", functools.partial(saves, True, None, 0), ("-drive", drive))
-    assert "not written" not in log and is_whole_state(state()[0]) and not state()[1]
+    seen, middle = after_each_write("saved over it", CUT_CARD)
+    # The menu's opening writes a state of its own before, which has another name.
+    assert seen == ["old", "old, both names", "new, both names", "new"], seen
+    # A cut in the middle leaves two names for the same contents. The next save brings that in order, and the power may go then, too: what it writes
+    # must not lie where the only good state is.
+    seen, again = after_each_write("saved after a cut between the names", middle)
+    assert seen[0] == "old, both names" and seen[-2:] == ["new, both names", "new"], seen
+    middle.unlink()
+    again.unlink()
+
+    for cut in range(3):
+        after = random.uniform(0.1, 2.5)
+        print(f"saved_cut: after {after:.2f} s")
+        run("saved, power cut", "keys", "ready", functools.partial(saves, True, after, 60), ("-drive", drive))
+        now = state()[0]
+        assert is_whole_state(now), f"cut after {after:.2f} s: neither the old nor the new one"
+    saved("saved after the cuts", True, drive)
+    assert is_whole_state(state()[0]) and not state()[1]
     check_card(CUT_CARD, cut=True, behind=True)
 
 
@@ -6821,6 +6867,110 @@ def test_kept():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
+NEWEST_CARD = ROOT / "target/test-newest-card.img"
+
+
+def test_newest():
+    """Settings and the state that a game goes on from are written into two files by turns: the newer one counts, whichever that is, and the older one
+    if the power went while the newer one was written."""
+    fill_states(NEWEST_CARD)
+    extra = ("-drive", f"if=sd,format=raw,file={NEWEST_CARD}")
+    volume, place, card = 'Ok("Some(Setting {{ value: {},', 0xC000, f"{NEWEST_CARD}@@1M"
+
+    def files(*ends):
+        """By their names. None of them moves while it is written, so this may also look while QEMU runs."""
+        names = subprocess.run(["mdir", "-b", "-/", "-i", card, "::"], stdout=subprocess.PIPE, check=True, text=True).stdout.split("\n")
+        return {n: subprocess.run(["mtype", "-i", card, n], stdout=subprocess.PIPE, check=True).stdout for n in names if n.lower().endswith(ends)}
+
+    def numbers(data):
+        """Of the settings: that of each block, or None."""
+        return [int(m[1]) if (m := re.search(rb"\nnumber (\d+)\n", data[at:at + 512])) else None for at in range(0, 1536, 512)]
+
+    def begins(wait, port, loud, text, start="/games/c64/Probe.prg"):
+        assert wait("address 10.0.2.15/24"), "no address from DHCP"
+        ask = asker(wait, port)[1]
+        if loud:
+            ask("setting|volume", volume.format(loud))
+        ask(f"start|{start}", 'Ok("done")')
+        if text:
+            assert wait("goes on"), "it begins anew"
+            ask(f"read|/c64/memory|{place}", f'Ok("64 \\"{text}')
+        return ask
+
+    def ends(ask, wait, port):
+        ask("end|", 'Ok("done")')
+        quiet(asker(wait, port)[0])
+
+    def makes(ask, wait, port, *steps):
+        for loud, text in steps:
+            # Settings aren't written as long as a game is heard.
+            ends(ask, wait, port)
+            n = wait.log().count(" saved in ")
+            if loud:
+                ask(f"set|volume|{loud}", 'Ok("done")')
+                assert wait(" saved in ", n + 1, timeout=20), "settings not saved"
+            n = wait.log().count("it has begun ")
+            ask("start|/games/c64/Probe.prg", 'Ok("done")')
+            # Whoever leaves while it still loads leaves no state.
+            assert wait("it has begun ", n + 1), "it doesn't begin"
+            ask(f"write|/c64/memory|{place}|{text}", 'Ok("done")')
+        ends(ask, wait, port)
+
+    def step(before, then, _qmp_path, wait, port):
+        makes(begins(wait, port, *before), wait, port, *then)
+
+    def slowly(qmp_path):
+        command(qmp_path, "block_set_io_throttle", device="sd0", bps=0, bps_rd=0, bps_wr=0, iops=0, iops_rd=0, iops_wr=2)
+
+    def soon(good, what):
+        end = time.monotonic() + 40
+        while not good():
+            assert time.monotonic() < end, what
+            time.sleep(0.01)
+
+    def cut_settings(before, blocks, qmp_path, wait, port):
+        """The power goes when so many blocks of the newer file are written."""
+        ends(begins(wait, port, *before), wait, port)
+        ask = asker(wait, port)[1]
+        n = int(re.search(r"^settings (\d+)\s*$", wait.log(), re.M)[1]) + 1
+        # Looked for where it lies: whoever asks mtools is too slow for half a second on a busy computer. After the first cut a part of it is new.
+        with open(NEWEST_CARD, "rb", buffering=0) as image:
+            at = [m.start() // 512 * 512 for m in re.finditer(rb"\nnumber (?:%d|%d)\n" % (n - 2, n), image.read())]
+            assert len(at) == 3 and at[2] - at[0] == 1024, at
+            slowly(qmp_path)
+            ask("set|volume|5", 'Ok("done")')
+            half = [n] * blocks + [n - 2] * (3 - blocks)
+            soon(lambda: numbers(os.pread(image.fileno(), 1536, at[0])) == half, f"never {blocks} blocks")
+
+    def cut_state(before, qmp_path, wait, port):
+        """The power goes as soon as something of the newer state is written."""
+        ask = begins(wait, port, *before)
+        quiet(asker(wait, port)[0])
+        old = files(".a0", ".a1")
+        assert len(old) == 2
+        slowly(qmp_path)
+        ask(f"write|/c64/memory|{place}|never whole", 'Ok("done")')
+        ask("freeze|", 'Ok("done")')
+        soon(lambda: files(".a0", ".a1") != old, "no state is written")
+
+    def boots(name, after):
+        log = run(f"newest: {name}", "keys", "ready", after, extra)
+        assert "PANIC" not in log and "EXCEPTION" not in log, name
+
+    boots("two of each", functools.partial(step, (None, None), ((40, "first"), (50, "second"))))
+    # Then the newer ones are the other two files.
+    boots("a third one", functools.partial(step, (50, "second"), ((None, "between"), (60, "third"))))
+    # The list of states says the same of them.
+    boots("the third one", functools.partial(step, (60, "third", "/c64/states/last"), ()))
+    for blocks in 1, 2:
+        boots(f"cut after {blocks} blocks of the settings", functools.partial(cut_settings, (60, "third"), blocks))
+    boots("cut in a state", functools.partial(cut_state, (60, "third")))
+    # The files that were cut are written next, and are whole again.
+    boots("after the cuts", functools.partial(step, (60, "third"), ((70, "fourth"),)))
+    boots("the fourth one", functools.partial(step, (70, "fourth"), ()))
+    check_card(NEWEST_CARD, cut=True, behind=True)
+
+
 CLOCK_CARD = ROOT / "target/test-clock.sd"
 
 
@@ -6873,6 +7023,101 @@ def test_clock():
     assert file("tryboot.txt") == tried
 
 
+OUTPUT_CARD = ROOT / "target/test-output.sd"
+
+
+def test_output():
+    """One output from a start to the next: only its modes, for the menu, the shell, tests and senders, and another one after a restart."""
+    make_card(OUTPUT_CARD)
+    sd = ("-drive", f"if=sd,format=raw,file={OUTPUT_CARD}")
+    config = lambda: subprocess.run(["mtype", "-i", f"{OUTPUT_CARD}@@1048576", "::config.txt"], check=True, stdout=subprocess.PIPE).stdout
+    before = config()
+
+    def set_config(lines):
+        file = OUTPUT_CARD.with_suffix(".txt")
+        file.write_bytes(before + lines)
+        subprocess.run(["mcopy", "-o", "-i", f"{OUTPUT_CARD}@@1048576", file, "::config.txt"], check=True)
+
+    def crt(_, wait, port):
+        assert wait("address 10.0.2.15/24"), "no address from DHCP"
+        press = functools.partial(keys.press, "127.0.0.1", port=port)
+        _, ask = asker(wait, port)
+        press("=2c")
+        assert wait("post: over"), "the start was never told to its end"
+        ask("output|", 'Ok("CRT, fixed")')
+        ask("setting|effect", 'Ok("None of')
+        ask("setting|sound-out", 'Ok("None of')
+        ask("setting|volume", 'Ok("Some(')
+        # A sender hears which mode there is, and nothing changes here. One that wants the right mode gets it.
+        press("=43")
+        assert wait("receive: Waiting for a picture"), "F10 doesn't switch it on"
+        scart = bytes([4, 4, 1, 0]) + struct.pack("<8H", 720, 739, 801, 858, 240, 244, 247, 262)
+        hdmi = bytes(20)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.settimeout(2)
+            s.connect(("127.0.0.1", port))
+
+            def answers(mode, session):
+                s.send(b"LB\1\3" + bytes([session, 0, 0, 0]) + mode)
+                p = s.recv(2000)
+                assert len(p) == 76 and p[3] == 2 and p[4] == session, p
+                return p[44:64]
+
+            for _ in range(8):
+                assert answers(hdmi, 7)[0] == 4, "it says that it has a mode over HDMI"
+                time.sleep(0.1)
+            assert wait("wants 480p60, which is for the other output"), "nobody is told"
+            assert wait("receive: The PC wants to send 480p60, which is for HDMI."), "no word for a person"
+            assert "mode 480p60 after" not in wait.log() and "mode 480i60 after" not in wait.log()
+            end = time.monotonic() + 10
+            while answers(scart, 8) != scart:
+                assert time.monotonic() < end, "the right mode doesn't come"
+                time.sleep(0.05)
+        press("=43")
+        # The first one of the list is a mode for a CRT, and 1080 lines there are none.
+        press("m1", "@0.4", "2", "@0.4", "o")
+        assert wait("mode 288p50 after"), "no mode of its own"
+        ask("mode|720p50", 'Ok("asked")')
+        time.sleep(1)
+        assert "mode 720p50 after" not in wait.log()
+        # HDMI, with a restart.
+        press("m", "m8", "@0.4", "4", "@0.4", "3", "@0.4", "d", "@0.4", "o")
+        assert wait("luneo-beam 0", 2, timeout=40), "no restart"
+        assert wait("output HDMI, fixed", timeout=20), "still the other one"
+        assert wait("address 10.0.2.15/24", 2), "no address from DHCP"
+        ask("output|", 'Ok("HDMI, fixed")')
+
+    set_config(b"# start 720p50\n# output crt\n")
+    log = run("output", "keys", "ready", crt, sd)
+    assert "PANIC" not in log and "EXCEPTION" not in log
+    assert "output CRT, fixed" in log and "start mode 576i50 after" in log, "the line for the output doesn't go first"
+    after = config()
+    assert b"\n# output hdmi\n" in after and b"# start" not in after and b"# output crt" not in after and len(after) <= 512, after
+    check_card(OUTPUT_CARD)
+
+    def hdmi(_, wait, port):
+        assert wait("address 10.0.2.15/24"), "no address from DHCP"
+        press = functools.partial(keys.press, "127.0.0.1", port=port)
+        _, ask = asker(wait, port)
+        press("=2c")
+        assert wait("post: over"), "the start was never told to its end"
+        ask("setting|sound-out", 'Ok("Some(')
+        press("m1", "@0.4", "2", "@0.4", "o")
+        assert wait("mode 576p50 after"), "no mode of its own"
+        # A test may lift it.
+        ask("output|both", "Ok(")
+        ask("mode|576i50", 'Ok("asked")')
+        assert wait("mode 576i50 after"), "a test can't have the other one"
+        press("m1", "@0.3", "m")
+
+    log = run("output HDMI", "keys", "ready", hdmi, sd)
+    assert "PANIC" not in log and "EXCEPTION" not in log and "start mode" not in log
+    # Words that nobody knows are no line.
+    set_config(b"# output vga\n")
+    log = run("output unknown", "keys", "ready", None, sd)
+    assert "isn't known" in log and "PANIC" not in log
+
+
 def test_key(name):
     for file in (f"{name}.key", f"{name}.pub"):
         (ROOT / "target" / file).unlink(missing_ok=True)
@@ -6889,11 +7134,12 @@ test_key("test")
 os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
 KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe", "sticks": "test-keys,qemu-card,probe,usb-sim", "sticks-trial": "test-keys,qemu-card,usb-sim,short-trial"}
 # What single tests need, if it isn't all: building takes longer than most of them.
-NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "modes", "nas", "net")}
+NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "modes", "nas", "net", "newest")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring")}
 NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "switching", "systems", "game_modes", "interlace", "pull", "buttons", "joysticks", "app_files", "viewer", "ringlet", "player", "apps", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 NEEDS |= {"installs": {"card", "short-trial"}, "clock": {"keys", "short-trial"}}
+NEEDS |= {"output": {"keys"}}
 NEEDS |= {"card_key": {"card"}}
 NEEDS |= {name: {"sticks"} for name in ("sticks", "stick_disk", "housed", "bootdisk", "one_disk")}
 NEEDS |= {"seat": {"sticks", "sticks-trial"}}
@@ -6965,7 +7211,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_clock, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_one_disk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_clock, test_output, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_one_disk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):
