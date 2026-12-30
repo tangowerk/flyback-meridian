@@ -257,6 +257,30 @@ fn without_encryption_nothing_counts() {
     assert!(h.news(1_000).is_none() && !h.line.0.borrow().typists[0].connected);
 }
 
+/// Answers that nobody takes don't pile up, and the others go on.
+#[test]
+fn one_that_only_asks() {
+    let mut typists = keyboard(Quirk::None);
+    typists.push(Typist { address: [9; 6], class: GAMEPAD, visible: true, ..Typist::default() });
+    let mut h = House::new(vec![], typists);
+    let shown = code(h.pair());
+    h.line.0.borrow_mut().enter(0, shown);
+    assert!(matches!(end(&mut h), News::Bonds));
+    opened(h.next());
+    h.line.0.borrow_mut().typists[0].silent = true;
+    let before = h.line.0.borrow().got.len();
+    for _ in 0..3_000 {
+        h.line.0.borrow_mut().deliver_classic(0, vec![(1, vec![8, 3, 0, 0])]);
+        h.turn();
+    }
+    while !h.line.0.borrow().is_heard() {
+        h.turn();
+    }
+    h.line.0.borrow_mut().type_on(0, &A);
+    assert!(matches!(h.next(), News::Report { data, .. } if data == A));
+    assert!(h.line.0.borrow().got.len() < before + 100);
+}
+
 #[test]
 fn it_says_goodbye() {
     // By closing its channel, and by "unplugging" itself.

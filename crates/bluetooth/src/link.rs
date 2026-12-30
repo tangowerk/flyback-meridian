@@ -32,6 +32,8 @@ const MOST: usize = 1024;
 const WAITING: usize = 16;
 /// Reports of a device that is known and types already, before we have learnt how to read them.
 const EARLY: usize = 32;
+/// Answers on their way to a classic device; nobody who means well needs more than a few.
+const OUT: usize = 32;
 const PATIENCE_US: u64 = 1_000_000;
 
 /// An address as the wire has it, lowest byte first, and whether it is a random one.
@@ -233,6 +235,8 @@ impl Radio {
                 let is_private = link.is_private;
                 let out = link.classic.as_mut().map(|c| c.take(&message, is_private));
                 link.out.extend(out.into_iter().flatten());
+                // Whoever asks and asks, but takes no answers, gets only the first ones.
+                link.out.truncate(OUT);
             }
             // It doesn't want to be connected any more.
             (Some(channels::CONTROL), [0x15, ..]) => link.classic = Some(Channels::new()),

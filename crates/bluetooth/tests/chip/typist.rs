@@ -37,6 +37,8 @@ pub struct Typist {
     /// It wants to be found, and answers when it is paged.
     pub visible: bool,
     pub connected: bool,
+    /// Never says that something has arrived.
+    pub silent: bool,
     pub encrypted: bool,
     pub bonded: bool,
     /// What has to be typed on it now.
@@ -160,7 +162,7 @@ impl Typist {
                 (self.channels[i], self.agreed[i]) = Default::default();
                 vec![signal(7, words)]
             }
-            7 | 0xB => vec![],
+            7 | 9 | 0xB => vec![],
             code => panic!("signal {code}"),
         };
         if [2, 4, 6].contains(&code) {

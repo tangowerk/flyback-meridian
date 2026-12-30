@@ -114,7 +114,7 @@ fn cmac(key: [u8; 16], message: &[u8]) -> [u8; 16] {
     };
     let one = twice(aes([0; 16]));
     let mut message = message.to_vec();
-    let mask = if !message.is_empty() && message.len() % 16 == 0 {
+    let mask = if !message.is_empty() && message.len().is_multiple_of(16) {
         one
     } else {
         message.push(0x80);

@@ -313,7 +313,9 @@ impl Chip {
             if self.typists[at].connected {
                 let answers = self.typists[at].hear(u16::from_le_bytes([m[2], m[3]]), &m[4..]);
                 self.deliver_classic(at, answers);
-                self.say(&[4, 0x13, 5, 1, 0x80 + at as u8, 0, 1, 0]);
+                if !self.typists[at].silent {
+                    self.say(&[4, 0x13, 5, 1, 0x80 + at as u8, 0, 1, 0]);
+                }
             }
             return;
         }

@@ -24,7 +24,7 @@ fn sum(mut key: Block, parts: &[&[u8]]) -> Block {
     key.reverse();
     let mut message = parts.concat();
     message.reverse();
-    let double = |v: u128| v << 1 ^ (v >> 127) * 0x87;
+    let double = |v: u128| (v << 1) ^ ((v >> 127) * 0x87);
     let whole = double(aes(key, 0));
     let last = message.len().saturating_sub(1) / 16 * 16;
     let state = message[..last].as_chunks().0.iter().fold(0, |state, b| aes(key, state ^ u128::from_be_bytes(*b)));

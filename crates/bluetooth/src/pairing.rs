@@ -317,6 +317,20 @@ impl Radio {
         Ok(bond)
     }
 
+    /// For tests: both things that the newer way wants of the chip.
+    #[cfg(feature = "count")]
+    pub(crate) async fn computes(&mut self) -> Result<(), Error> {
+        let begun = self.wire.now();
+        let point = self.our_point().await?.ok_or(Error::Pairing("no point"))?;
+        if !curve::is_point(curve::number(&point[..32]), curve::number(&point[32..])) {
+            return Err(Error::Pairing("not a point"));
+        }
+        let half = self.wire.now();
+        self.computed(LE_SHARED, &point, SHARED, 32).await?.ok_or(Error::Pairing("no secret"))?;
+        self.say(format_args!("a point in {} us, a secret in {} us", half - begun, self.wire.now() - half));
+        Ok(())
+    }
+
     /// `None`: this chip can't.
     async fn our_point(&mut self) -> Result<Option<Vec<u8>>, Error> {
         self.computed(LE_OUR_POINT, &[], OUR_POINT, 64).await

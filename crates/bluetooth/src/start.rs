@@ -163,6 +163,10 @@ pub(crate) async fn drill(radio: &mut Radio, times: u8, patch: &[u8], address: [
                 done = radio.command(command, with).await.map(|_| ());
             }
         }
+        // With its own point as that of the other end: it is as good as any.
+        if done.is_ok() {
+            done = radio.computes().await;
+        }
         match done {
             Ok(()) => good += 1,
             Err(why) => all += &alloc::format!("; {n}: {why}"),
