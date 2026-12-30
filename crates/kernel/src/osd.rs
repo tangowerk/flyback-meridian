@@ -382,7 +382,7 @@ pub struct Osd {
     /// The game has to be over by then, because of a restart.
     leaving: Option<u64>,
     /// On their way to the card, since when, and whether they are written.
-    saving: Option<(Settings, u64, bool)>,
+    saving: Option<(Settings, u64, card::Written)>,
     /// To be done in the next turn.
     later: Option<Action>,
     /// Files for an app, and what the menu wants there next.
@@ -933,6 +933,11 @@ impl Osd {
         }
     }
 
+    /// The settings are written once more, as they are.
+    pub fn change_nothing(&mut self) {
+        self.menu.change(time::micros(), |_| {});
+    }
+
     /// The settings, piece by piece, beside whatever runs.
     fn save(&mut self, shelf: &mut Shelf) {
         if cfg!(feature = "bench") {
@@ -941,7 +946,7 @@ impl Osd {
         let now = time::micros();
         // What is set while the last ones are written comes after them.
         if self.saving.is_none() {
-            self.saving = if self.leaving.is_some() { self.menu.unsaved_now() } else { self.menu.unsaved(now) }.map(|s| (s, now, false));
+            self.saving = if self.leaving.is_some() { self.menu.unsaved_now() } else { self.menu.unsaved(now) }.map(|s| (s, now, Default::default()));
         }
         let Some((settings, since, written)) = &mut self.saving else { return };
         match shelf.save_settings(settings, written) {
@@ -965,7 +970,7 @@ impl Osd {
             now + wait
         });
         // Sticks get a little longer: one that stores 120 KB at a time may be slow.
-        let quiet = self.play.is_done() && shelf.sticks.is_quiet() && !(shelf.home().is_disk() && shelf.is_writing()) && (cfg!(feature = "bench") || self.saving.is_none() && !self.menu.is_unsaved());
+        let quiet = self.play.is_done() && shelf.sticks.is_quiet() && !(shelf.home().is_disk() && shelf.is_writing()) && (cfg!(feature = "bench") || self.saving.is_none() && !self.menu.is_unsaved() && shelf.system_rests());
         let done = quiet && (!cut || shelf.sticks.park()) || now > end + if shelf.sticks.is_quiet() && !cut { 0 } else { STICKS_US };
         if done {
             println!("usb: {}", if shelf.sticks.is_quiet() { "everything stored" } else { "NOT everything stored" });

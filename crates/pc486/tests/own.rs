@@ -338,9 +338,9 @@ fn exceptions_without_end_take_time() {
 #[test]
 fn naps_when_there_is_nothing_to_do() {
     // STI; loop: MOV AX,1689h; INT 2Fh; INC BX; JMP loop. The handlers: IRET, and INC DX; IRET.
-    let rounds = |ax: u8, ask: bool| {
-        let mut cpu = machine(&[0xFB, 0xB8, ax, 0x16, 0xCD, 0x2F, 0x43, 0xEB, 0xF8]);
-        cpu.mem[0x2000 + 16 * 0x2F] = 0xCF;
+    let rounds = |vector: u8, ax: u8, ask: bool| {
+        let mut cpu = machine(&[0xFB, 0xB8, ax, 0x16, 0xCD, vector, 0x43, 0xEB, 0xF8]);
+        cpu.mem[0x2000 + 16 * vector as usize] = 0xCF;
         cpu.mem[0x2200..][..2].copy_from_slice(&[0x42, 0xCF]);
         cpu.r[2] = 0;
         while cpu.count < 1_000_000 {
@@ -349,9 +349,11 @@ fn naps_when_there_is_nothing_to_do() {
         }
         (cpu.r[3], cpu.r[2])
     };
-    let (idle, asked) = (rounds(0x89, false), rounds(0x89, true));
+    let (idle, asked) = (rounds(0x2F, 0x89, false), rounds(0x2F, 0x89, true));
     assert!((10..20).contains(&idle.0) && idle.1 == 0, "{idle:?}");
     // Each request ended a nap.
     assert!(asked.0 >= 100 && asked.1 == 100, "{asked:?}");
-    assert!(rounds(0x80, false).0 > 10_000);
+    assert!(rounds(0x2F, 0x80, false).0 > 10_000);
+    // The one of DOS.
+    assert_eq!(rounds(0x28, 0, false), idle);
 }

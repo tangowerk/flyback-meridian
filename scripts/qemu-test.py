@@ -494,10 +494,11 @@ def installs():
             assert update(port, "run", ROOT / "target/test.key", "card").startswith("OK")
             time.sleep(1.5)
 
-    content = CARD.read_bytes()
+    content = lambda: [card_file(n) for n in ("kernel8.img", "kernelb.img", "config.txt", "tryboot.txt")]
+    was = content()
     log = run("old bootloader", "card", "started from Card", too_old, (*SD, *device_tree(0, 1599135103)))
     assert "started from Ram, bootloader 1599135103" in log
-    assert CARD.read_bytes() == content, "written to the card although it can't be tried"
+    assert content() == was, "written to the card although it can't be tried"
     log = run("trial", "card", "started from Trial", lambda _, wait, port: wait("is permanent"), trial)
     assert "trial passed" in log
     check_card()
@@ -820,7 +821,7 @@ def test_remote():
     make_card(card)
     log = run("remote", "keys", "ready", remote, ("-drive", f"if=sd,format=raw,file={card}"))
     assert "PANIC" not in log and "EXCEPTION" not in log
-    text = subprocess.run(["mtype", "-i", f"{card}@@1048576", "::BEAM-A.CFG"], check=True, stdout=subprocess.PIPE, text=True).stdout
+    text = subprocess.run(["mtype", "-i", f"{card}@@1048576", "::system/BEAM-A.CFG"], check=True, stdout=subprocess.PIPE, text=True).stdout
     assert "\nshape 480i60 60 0 16 20 0 0 0 -3\n" in text, text
 
 
@@ -2071,7 +2072,7 @@ def sticks(all, big, qmp_path, wait, port):
     ask(f"plug|2|{kb}", 'Ok("done")')
     assert wait("NTFS: can't be read yet"), "the third isn't named"
     ask("list|/usb", 'Ok("HOLIDAY:Folder:0 | HOLIDAY 2:Folder:0")')
-    ask("list|/", 'Ok("apps:Folder:0 | games:Folder:0 | roms:Folder:0 | usb:Folder:0 | ')
+    ask("list|/", 'Ok("apps:Folder:0 | games:Folder:0 | roms:Folder:0 | system:Folder:0 | usb:Folder:0 | ')
     ask("list|/usb/holiday", 'Ok("games:Folder:0 | ')
     ask("remove|/usb/HOLIDAY", "Err(ReadOnly)")
     ask("folder|/usb/new", "Err(")
@@ -2863,8 +2864,8 @@ def net_ssh(again, folder, server, qmp_path, wait, port):
         answered("news|3", "Ok", 1)
     assert "25 80" in wait.log(), "another size"
     assert wait("ssh: who others are is on the card"), "not kept"
-    ask("read|/ssh/login|0", 'Err(Other("nobody gets to read this key"))')
-    ask("read|/ssh/known_hosts|0", 'Ok("')
+    ask("read|/system/ssh/login|0", 'Err(Other("nobody gets to read this key"))')
+    ask("read|/system/ssh/known_hosts|0", 'Ok("')
     time.sleep(1)
 
 
@@ -2917,7 +2918,7 @@ def nas(again, server, big, qmp_path, wait, port):
         assert wait("ssh: who has storage for us is on the card"), "not forgotten"
         ask("list|/net", 'Ok("")')
         return
-    ask("read|/ssh/mounts|0", 'Err(Other("nobody gets to read this key"))')
+    ask("read|/system/mounts|0", 'Err(Other("nobody gets to read this key"))')
     assert says(f"mount //10.0.2.2:{server.port}/OPEN Public") == "/net/Public is there\n"
     # What went wrong is told on the screen, and nothing would go into the pipe.
     said = says("mount //10.0.2.2:1/x; echo $?")
@@ -2926,7 +2927,7 @@ def nas(again, server, big, qmp_path, wait, port):
     until("entry|/net/work/big.bin", f'Ok("Entry {{ name: \\"big.bin\\", kind: File, size: {len(big)}')
     assert "geheim7" not in wait.log()
     assert wait("ssh: who has storage for us is on the card"), "not kept"
-    ask("read|/ssh/mounts|0", 'Err(Other("nobody gets to read this key"))')
+    ask("read|/system/mounts|0", 'Err(Other("nobody gets to read this key"))')
     ask("list|/net", 'Ok("Public:Folder:0 | Work:Folder:0")')
     ask("remove|/net/Work", "Err(ReadOnly)")
     ask("room|/net/work", 'Ok("Room { free: ')
@@ -3706,7 +3707,7 @@ def housed(folder, all, step, qmp_path, wait, port):
         ask(plug, 'Ok("done")')
         assert wait("Beam's home is /usb/T7"), "no home"
         ask("home|", 'Ok("Disk(\\"T7\\")")')
-        by("list|/", 'Ok("amiga:Folder:0 | apps:Folder:0 | card:Folder:0 | games:Folder:0 | home:Folder:0 | roms:Folder:0 | saves:Folder:0 | usb:Folder:0 | ')
+        by("list|/", 'Ok("amiga:Folder:0 | apps:Folder:0 | card:Folder:0 | games:Folder:0 | home:Folder:0 | roms:Folder:0 | saves:Folder:0 | system:Folder:0 | usb:Folder:0 | ')
         by("list|/card", 'Ok("apps:Folder:0 | games:Folder:0 | home:Folder:0 | roms:Folder:0 | saves:Folder:0")')
         by("games|", 'Ok("Disk in  | Probe in  | User in hard | Work in hard")')
         # The state and the journal of the original are those of the copy.
@@ -3827,7 +3828,7 @@ def test_housed():
                 check_card(card)
                 all.check_exfat(0) if kind == "exfat" else all.check(0, cut=True)
                 assert before is None or before == tree("after"), "the card was changed although the home is the disk"
-            assert subprocess.run(["mtype", "-i", f"{card}@@1048576", "::beam-home.txt"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode, "the card still knows the disk"
+            assert subprocess.run(["mtype", "-i", f"{card}@@1048576", "::system/home.txt"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode, "the card still knows the disk"
 
 
 HARD_CARD = ROOT / "target/test-hard-card.img"
@@ -7037,9 +7038,9 @@ def pairing(me, other, qmp_path, wait, port):
                 time.sleep(1)
     time.sleep(1)
     screenshot(qmp_path, "qemu-ssh-paired")
-    assert me.says("cat /ssh/authorized_keys").count("ssh-ed25519") == 1
-    assert me.run("cat /ssh/host").returncode == 1, "the secret key is read"
-    for line in ("echo x > /ssh/authorized_keys", "echo x >> /SSH/authorized_keys", "rm /ssh/host", "rm -r /ssh", "mv /ssh /x", "cp /config.txt /ssh/host", "mv /config.txt /ssh/x", "mkdir /ssh/x"):
+    assert me.says("cat /system/ssh/authorized_keys").count("ssh-ed25519") == 1
+    assert me.run("cat /system/ssh/host").returncode == 1, "the secret key is read"
+    for line in ("echo x > /system/ssh/authorized_keys", "echo x >> /SYSTEM/SSH/authorized_keys", "rm /system/ssh/host", "rm -r /system", "mv /system /x", "cp /config.txt /system/ssh/host", "mv /config.txt /system/x", "mkdir /system/x", "cat /system/ssh/LOGIN", "rm /system/moved.txt"):
         assert me.run(line).returncode != 0, line
     assert other.run("ls").returncode == 255
 
@@ -7137,9 +7138,9 @@ def elsewhere(me, other, guest, qmp_path, wait, port):
     with tempfile.TemporaryDirectory() as folder:
         ssh_test.copy(me, folder, "/home")
         small = f"{folder}/small"
-        for path in ("/config.txt", "/new.txt", "/ssh/host", "/overlays/x"):
+        for path in ("/config.txt", "/new.txt", "/system/ssh/host", "/system/home.txt", "/overlays/x"):
             assert me.copy(small, f"me:{path}").returncode != 0, path
-        assert me.copy("me:/ssh/host", f"{folder}/key").returncode != 0, "the secret key is copied"
+        assert me.copy("me:/system/ssh/host", f"{folder}/key").returncode != 0, "the secret key is copied"
         disk_for_dos(me, folder)
     app_comes(me, wait)
     # A ROM that has only just come is there, although the list of games is read again later.
@@ -7366,7 +7367,7 @@ def test_menu():
     log = run("menu", "keys", "ready", menu, ("-drive", f"if=sd,format=raw,file={MENU_CARD}"))
     assert "PANIC" not in log and "EXCEPTION" not in log
     files = f"{MENU_CARD}@@1048576"
-    text = subprocess.run(["mtype", "-i", files, "::BEAM-A.CFG"], check=True, stdout=subprocess.PIPE, text=True).stdout
+    text = subprocess.run(["mtype", "-i", files, "::system/BEAM-A.CFG"], check=True, stdout=subprocess.PIPE, text=True).stdout
     assert "\nvolume 85\n" in text and "\nshift 480i60 2 1 -5 -4\n" in text, text
 
 
@@ -7412,6 +7413,72 @@ def test_kept():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
+SYSTEM_CARD = ROOT / "target/test-system-card.img"
+
+
+def test_system():
+    """A card of an older kernel: Beam's own files come to /system, and the copies for that kernel follow what is changed. The power cut at every
+    step is in crates/files/tests."""
+    fill_states(SYSTEM_CARD)
+    card = f"{SYSTEM_CARD}@@1048576"
+    do = lambda *words, **more: subprocess.run([words[0], "-i", card, *words[1:]], check=True, stdout=subprocess.PIPE, **more).stdout
+    has = lambda path: subprocess.run(["mtype", "-i", card, f"::{path}"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+    old = {"ssh/authorized_keys": b"# nobody\n", "ssh/known_hosts": b"other key\n", "ssh/apps": b"weather yes\n", "ssh/mounts": b"nonsense\n"}
+    new = {"ssh/authorized_keys": "system/ssh/authorized_keys", "ssh/known_hosts": "system/ssh/known_hosts", "ssh/apps": "system/permissions", "ssh/mounts": "system/mounts"}
+
+    def start(name, then):
+        def go(_, wait, port):
+            assert wait("address 10.0.2.15/24"), "no address from DHCP"
+            then(wait, asker(wait, port)[1])
+        log = run(f"own files, {name}", "keys", "ready", go, ("-drive", f"if=sd,format=raw,file={SYSTEM_CARD}", *device_tree(0, 1700000000)))
+        for bad in ("PANIC", "EXCEPTION", "not saved", "doesn't come to", "NOT everything"):
+            assert bad not in log, bad
+        check_card(SYSTEM_CARD, behind=True)
+
+    def volume(wait, ask, before, after, number):
+        ask("setting|volume", f'Ok("Some(Setting {{ value: {before},')
+        ask(f"set|volume|{after}", 'Ok("done")')
+        assert wait(f"settings {number} saved", timeout=20), "not saved"
+        time.sleep(1)
+
+    def fresh(wait, ask):
+        assert wait("system: Beam's own files are in /system"), "no move"
+        volume(wait, ask, 100, 50, 1)
+
+    def moves(wait, ask):
+        assert wait("system: Beam's own files are in /system"), "no move"
+        ask("read|/system/permissions|0", 'Ok("12 ')
+        # They come to the new place on their own.
+        assert wait("settings 2 saved", timeout=20), "the settings stay where they were"
+        volume(wait, ask, 50, 60, 3)
+
+    def again(wait, ask):
+        assert wait("system: /ssh/authorized_keys is as /system/ssh/authorized_keys again", timeout=20), "the older kernel lets another one in"
+        ask("setting|volume", 'Ok("Some(Setting { value: 60,')
+        time.sleep(1)
+
+    start("a new card", fresh)
+    assert b"volume 50" in has("system/BEAM-B.CFG") + has("system/BEAM-A.CFG") and not has("BEAM-A.CFG") + has("BEAM-B.CFG")
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = pathlib.Path(tmp)
+        name = next(n for n in ("BEAM-A.CFG", "BEAM-B.CFG") if has(f"system/{n}"))
+        do("mcopy", f"::system/{name}", tmp / name)
+        do("mdeltree", "::system")
+        (tmp / "ssh").mkdir()
+        for path, data in old.items():
+            (tmp / path).write_bytes(data)
+        do("mcopy", "-s", tmp / "ssh", tmp / name, "::")
+        start("an older kernel's card", moves)
+        assert all(has(path) == data == has(new[path]) for path, data in old.items())
+        for names in (("system/BEAM-A.CFG", "system/BEAM-B.CFG"), ("BEAM-A.CFG", "BEAM-B.CFG")):
+            assert any(b"volume 60" in has(n) and b"number 3" in has(n) for n in names), names
+        # The older kernel once more, which has let somebody in.
+        (tmp / "ssh/authorized_keys").write_bytes(b"# somebody\n")
+        do("mcopy", "-o", tmp / "ssh/authorized_keys", "::ssh/")
+        start("the older kernel was there again", again)
+        assert has("ssh/authorized_keys") == has("system/ssh/authorized_keys") == old["ssh/authorized_keys"]
+
+
 NEWEST_CARD = ROOT / "target/test-newest-card.img"
 
 
@@ -7419,7 +7486,8 @@ def test_newest():
     """Settings and the state that a game goes on from are written into two files by turns: the newer one counts, whichever that is, and the older one
     if the power went while the newer one was written."""
     fill_states(NEWEST_CARD)
-    extra = ("-drive", f"if=sd,format=raw,file={NEWEST_CARD}")
+    # As from the card: else the settings are also written where an older kernel looks for them.
+    extra = ("-drive", f"if=sd,format=raw,file={NEWEST_CARD}", *device_tree(0, 1700000000))
     volume, place, card = 'Ok("Some(Setting {{ value: {},', 0xC000, f"{NEWEST_CARD}@@1M"
 
     def files(*ends):
@@ -7679,7 +7747,7 @@ test_key("test")
 os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
 KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe", "sticks": "test-keys,qemu-card,probe,usb-sim", "sticks-trial": "test-keys,qemu-card,usb-sim,short-trial"}
 # What single tests need, if it isn't all: building takes longer than most of them.
-NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "keyboard", "modes", "nas", "net", "newest", "kept")}
+NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "keyboard", "modes", "nas", "net", "newest", "kept", "system")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring")}
 NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "app_files", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
@@ -7760,7 +7828,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_clock, test_output, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_keyboard, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_clock, test_output, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_keyboard, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):

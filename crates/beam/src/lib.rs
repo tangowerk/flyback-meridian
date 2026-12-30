@@ -11,6 +11,7 @@ pub mod dns;
 mod door;
 mod marked;
 mod net;
+pub mod places;
 mod transcript;
 mod world;
 mod zone;

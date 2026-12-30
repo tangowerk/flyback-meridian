@@ -220,7 +220,7 @@ pub struct File {
 /// What is to be copied, with the folders that it needs.
 #[derive(Default)]
 pub struct Plan {
-    folders: Vec<String>,
+    pub folders: Vec<String>,
     pub files: Vec<File>,
     pub bytes: u64,
     /// Of those that aren't there yet.

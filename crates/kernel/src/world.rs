@@ -10,10 +10,9 @@ use luneo_beam_bluetooth::Desk;
 use luneo_beam_emu::{System, answer::Answer as Answered, ask::Look};
 use luneo_beam_games::{member, members};
 use luneo_beam_gpu::Effect;
-use luneo_beam_home::{Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Growth, Guest, Kind, Media, Menus, Mount, Mounted, Net, Open, Picture, Room, Setting, Volume, Where, Wish, World, Zone, bar::App};
+use luneo_beam_home::{Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Growth, Guest, Kind, Media, Menus, Mount, Mounted, Net, Open, places, Picture, Room, Setting, Volume, Where, Wish, World, Zone, bar::App};
 use luneo_beam_menu::{Age, Menu, SOUND_OUTS, SoundOut};
 use luneo_beam_net::Lines;
-use luneo_beam_remote::{FOLDER, SECRETS};
 use luneo_beam_saves::{BLOCK, HEAD, Head, Slot, head};
 use luneo_beam_signal::output::{Chosen, Output};
 use luneo_beam_storage::{format, home::{self, Home, Mark, Moved}};
@@ -104,16 +103,6 @@ fn volume(i: luneo_beam_storage::Info) -> Volume {
 /// The path that a file has on its own volume.
 fn there(path: &str) -> String {
     nas::outside(path).map_or_else(|| path.to_string(), |(_, rest)| format!("/{rest}"))
-}
-
-/// The folder with the keys belongs to the server: the shell may look, but let nobody in by writing there.
-fn is_keys(path: &str) -> bool {
-    path.split('/').map(|p| p.trim_end_matches(['.', ' '])).find(|p| !p.is_empty()).is_some_and(|p| p.eq_ignore_ascii_case(FOLDER.trim_matches('/')))
-}
-
-fn is_secret(path: &str) -> bool {
-    let name = |path: &str| path.trim_end_matches(['/', '.', ' ']).rsplit('/').next().map(str::to_ascii_lowercase);
-    is_keys(path) && SECRETS.iter().any(|s| name(s) == name(path))
 }
 
 /// Of which game something is.
@@ -361,6 +350,12 @@ impl Turn<'_> {
         all
     }
 
+    /// Right after the start: whether a path may mean the folder of a system although nobody knows yet of which game.
+    fn is_early(&self, path: &str) -> bool {
+        let first = path.trim_matches('/').split('/').next().unwrap_or("");
+        System::ALL.iter().any(|s| first.eq_ignore_ascii_case(s.folder())) && self.play.looks_for_last()
+    }
+
     /// Whose folder a system has: its game that was used last. Without one there are still the states of the last game.
     fn systems(&self) -> Vec<Whose> {
         let mut all: Vec<Whose> = Vec::new();
@@ -412,15 +407,21 @@ impl Turn<'_> {
         Poll::Ready(Ok(list))
     }
 
+    /// The server for SSH waits until its files are where they belong.
+    fn system(&self, path: &str) -> Answer<()> {
+        if self.user == User::Remote && places::is_ours(path) { self.shelf.system() } else { Poll::Ready(Ok(())) }
+    }
+
     /// Something that changes the card at `path`.
     fn change(&mut self, path: &str, ask: impl FnMut(&mut At, &str) -> luneo_beam_files::Answer<(), sticks::Trouble>) -> Answer<()> {
         // The volume itself.
         if nas::outside(path).is_some_and(|(_, rest)| rest.is_empty()) {
             return Poll::Ready(Err(Fault::ReadOnly));
         }
-        if self.user != User::Remote && is_keys(path) {
+        if self.user != User::Remote && places::is_ours(path) {
             return Poll::Ready(Err(Fault::ReadOnly));
         }
+        ready!(self.system(path))?;
         let done = self.shelf.at(self.user, path, ask);
         if done.is_ready() {
             // Also after a fault: something may have changed before it.
@@ -485,6 +486,9 @@ fn why_not(e: luneo_beam_grow::Error<crate::sd::Error>) -> Fault {
 
 impl World for Turn<'_> {
     fn list(&mut self, path: &str) -> Answer<Vec<Entry>> {
+        if self.is_early(path) {
+            return Poll::Pending;
+        }
         Poll::Ready(match self.place(path) {
             Place::Card => {
                 let at_home = self.shelf.home().is_disk();
@@ -564,6 +568,9 @@ impl World for Turn<'_> {
     }
 
     fn entry(&mut self, path: &str) -> Answer<Entry> {
+        if self.is_early(path) {
+            return Poll::Pending;
+        }
         Poll::Ready(match self.place(path) {
             Place::Usb => Ok(folder(USB)),
             Place::Net => Ok(folder(NET)),
@@ -611,8 +618,9 @@ impl World for Turn<'_> {
     }
 
     fn read(&mut self, path: &str, from: u64, buffer: &mut [u8]) -> Answer<usize> {
+        ready!(self.system(path))?;
         match self.place(path) {
-            Place::Card if self.user != User::Remote && is_secret(path) => Poll::Ready(Err(Fault::Other("nobody gets to read this key".to_string()))),
+            Place::Card if self.user != User::Remote && places::is_secret(path) => Poll::Ready(Err(Fault::Other("nobody gets to read this key".to_string()))),
             Place::Card => {
                 let there = ready!(self.there(path))?;
                 self.shelf.at(self.user, &there, |t, p| t.read(p, from, buffer))
@@ -702,7 +710,7 @@ impl World for Turn<'_> {
     fn rename(&mut self, from: &str, to: &str) -> Answer<()> {
         let from = &*ready!(self.there(from))?;
         match (self.place(from), self.place(to)) {
-            (Place::Card, Place::Card) if self.user != User::Remote && is_keys(to) => Poll::Ready(Err(Fault::ReadOnly)),
+            (Place::Card, Place::Card) if self.user != User::Remote && places::is_ours(to) => Poll::Ready(Err(Fault::ReadOnly)),
             (Place::Card, Place::Card) if self.shelf.volume(from) != self.shelf.volume(to) => Poll::Ready(Err(Fault::Other("only a copy can go there".to_string()))),
             (Place::Card, Place::Card) => {
                 let target = there(&ready!(self.shelf.resolve(to))?);
@@ -721,7 +729,7 @@ impl World for Turn<'_> {
     fn replace(&mut self, from: &str, to: &str) -> Answer<()> {
         let from = &*ready!(self.there(from))?;
         match (self.place(from), self.place(to)) {
-            (Place::Card, Place::Card) if self.user != User::Remote && is_keys(to) => Poll::Ready(Err(Fault::ReadOnly)),
+            (Place::Card, Place::Card) if self.user != User::Remote && places::is_ours(to) => Poll::Ready(Err(Fault::ReadOnly)),
             (Place::Card, Place::Card) if self.shelf.volume(from) != self.shelf.volume(to) => Poll::Ready(Err(Fault::Other("only a copy can go there".to_string()))),
             (Place::Card, Place::Card) => {
                 let target = there(&ready!(self.shelf.resolve(to))?);
@@ -854,14 +862,17 @@ impl World for Turn<'_> {
     }
 
     fn set_home(&mut self, disk: Option<&str>) -> Answer<()> {
-        const NEW: &str = "/beam-home.new";
+        const NEW: &str = "/system/home.txt.new";
+        ready!(self.shelf.system())?;
         let (user, was) = (self.user, self.beam.homing.take());
         let (mark, mut step) = match was {
             Some((name, mark, step)) if disk == Some(&name) => (mark, step),
             _ => {
                 let Some(name) = disk else {
                     // The disk keeps its mark: it can be taken again as it is.
-                    match ready!(self.change(seat::note(), |t, p| t.remove(p))) {
+                    let done = ready!(self.shelf.at(user, places::HOME, |t, p| t.remove(p)));
+                    self.shelf.changed(places::HOME);
+                    match done {
                         Ok(()) | Err(Fault::NotFound) => {}
                         Err(why) => return Poll::Ready(Err(why)),
                     }
@@ -895,7 +906,7 @@ impl World for Turn<'_> {
                 0 => self.shelf.at(user, &on_disk, |t, p| t.write(p, 0, text.as_bytes())),
                 1 => self.shelf.settled(user, &on_disk),
                 2 => self.shelf.at(user, NEW, |t, p| t.write(p, 0, text.as_bytes())),
-                _ => self.shelf.at(user, NEW, |t, p| t.replace(p, seat::note())),
+                _ => self.shelf.at(user, NEW, |t, p| t.replace(p, places::HOME)),
             };
             match done {
                 Poll::Pending => {
@@ -906,7 +917,7 @@ impl World for Turn<'_> {
             }
             step += 1;
         }
-        self.shelf.settle_later();
+        self.shelf.changed(places::HOME);
         println!("home: /{USB}/{name}, with the next start");
         self.beam.restart = true;
         Poll::Ready(Ok(()))
