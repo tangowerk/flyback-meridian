@@ -228,6 +228,11 @@ pub fn used() -> usize {
     cores::room().and_then(|room| Room::at(room).part.with(|heap| heap.used())).unwrap_or(0)
 }
 
+/// Guest: bytes that it may still take.
+pub fn free() -> usize {
+    cores::room().and_then(|room| Room::at(room).part.with(|heap| heap.free())).unwrap_or(0)
+}
+
 /// Bytes that the kernel may still take, for whatever it is.
 pub fn kernel_free() -> usize {
     KERNELS.0.with(|heap| heap.free()).unwrap_or(0)

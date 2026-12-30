@@ -661,6 +661,12 @@ impl Shell {
         }
         let end = if menus.app.is_some() { "End app" } else { "End game" };
         if over { l.wish(end, Wish::End) } else { l.line(end, "stop".into()) };
+        if let Some(on) = menus.hurry {
+            l.rule();
+            let entry = l.wish("Fast forward", Wish::Hurry);
+            (entry.note, entry.is_on) = ("Alt+End".into(), on);
+            l.wish("Back 10 seconds", Wish::Rewind).note = "Alt+PgUp".into();
+        }
         l.rule();
         if menus.disks {
             l.sheet("Disks...", Sheet::Disks);

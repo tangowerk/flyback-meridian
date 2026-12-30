@@ -626,7 +626,7 @@ impl World for Fake {
     fn menus(&self) -> Menus {
         let app = |folder, title, for_files| bar::App { folder, title, for_files };
         let runs = self.guest.is_some();
-        Menus { apps: vec![app("ringlet", "Ringlet", false), app("player", "Music player", true)], app: None, states: runs, port: runs.then_some(2), disks: self.disks.is_some(), options: !self.options.is_empty(), buttons: false }
+        Menus { apps: vec![app("ringlet", "Ringlet", false), app("player", "Music player", true)], app: None, states: runs, port: runs.then_some(2), disks: self.disks.is_some(), options: !self.options.is_empty(), buttons: false, hurry: runs.then_some(false) }
     }
 
     fn wish(&mut self, wish: Wish) {

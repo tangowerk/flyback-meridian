@@ -43,7 +43,7 @@ fn asks() -> Vec<Ask<'static>> {
         Ask::Changes { system: System::Amiga, state: &[4; 6] }, Ask::Look(Look::List("")), Ask::Look(Look::Entry("a/ö")), Ask::Look(Look::Read { path: "memory", from: 1 << 33, len: 16 << 10 }),
         Ask::Look(Look::Write { path: "memory", from: 5, data: &[1, 2] }), Ask::Look(Look::Remove("disk/a")), Ask::Look(Look::Rename { from: "disk/a", to: "disk/b" }), Ask::Look(Look::Room("disk")),
     ];
-    all.extend(tolds().into_iter().flat_map(|told| [Ask::Serve(told.clone()), Ask::Picture { input, rate: 48_000, drive_sound: 3, side: 1, told: told.clone() }, Ask::Run(Run { input, rate: 44_100, drive_sound: 2, side: 1, told, time: 17_000, fast: true, marks: false, back: 5 })]));
+    all.extend(tolds().into_iter().flat_map(|told| [Ask::Serve(told.clone()), Ask::Picture { input, rate: 48_000, drive_sound: 3, side: 1, told: told.clone() }, Ask::Run(Run { input, later: vec![Input::default(), input], rate: 44_100, drive_sound: 2, side: 1, told, time: 17_000, fast: true, marks: false, back: 5 })]));
     all
 }
 
@@ -231,7 +231,8 @@ fn it_goes_fast_and_back() {
     }
     // Another machine doesn't go back into this one.
     say(&mut desk, Ask::Load(start(System::Ringlet, None)));
-    assert_eq!(run(&mut desk, Run { back: 2, ..Run::default() }).1, Ran::default());
+    let (_, ran) = run(&mut desk, Run { back: 2, ..Run::default() });
+    assert_eq!(ran, Ran { loud_us: ran.loud_us, ..Ran::default() });
 }
 
 #[test]

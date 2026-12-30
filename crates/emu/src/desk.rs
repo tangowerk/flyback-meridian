@@ -68,8 +68,6 @@ pub struct Desk {
     ran: Ran,
     /// Pictures since the last mark.
     since: u32,
-    /// Microseconds that a picture takes, rather too many than too few.
-    one_us: u32,
     /// Of a sample, when only some of the pictures are heard, in ticks of the machine.
     samples: u64,
     /// The last sample that was heard, and whether the next one isn't its continuation.
@@ -80,7 +78,7 @@ pub struct Desk {
 impl Desk {
     /// Of a guest that knows these systems.
     pub fn new(known: Known) -> Self {
-        Self { known, machine: None, sound: Vec::new(), count: 0, wish: None, waits: false, content: false, ring: None, ran: Ran::default(), since: 0, one_us: 0, samples: 0, heard: [0; 2], is_apart: false }
+        Self { known, machine: None, sound: Vec::new(), count: 0, wish: None, waits: false, content: false, ring: None, ran: Ran::default(), since: 0, samples: 0, heard: [0; 2], is_apart: false }
     }
 
     /// `out` is empty, and has the answer then.
@@ -199,24 +197,29 @@ impl Desk {
             self.waits = false;
         }
         let fast = run.fast && run.back == 0;
-        loop {
-            // Who can't be sure of time for another one takes this one for the last, which is the only one to be heard.
+        // A mark that can't wait for another turn needs its time, too.
+        let time = run.time.saturating_sub(if run.marks && self.since >= MARK_AT_LAST / 2 { self.ran.mark_us } else { 0 });
+        // Quickly longer, slowly shorter: rather too much time than too little.
+        let longer = |us: &mut u32, now: u32| *us = now.max(*us - *us / 64);
+        let last = loop {
+            // Who can't be sure of time for another one takes this one for the last, which is the only one to be heard. It takes longer for that.
             let before = since();
-            let is_last = !fast || self.waits || *machine.progress() != Progress::Running || before + 2 * self.one_us > run.time;
+            let quiet = if self.ran.quiet_us > 0 { self.ran.quiet_us } else { self.ran.loud_us };
+            let is_last = !fast || self.waits || *machine.progress() != Progress::Running || before + quiet + self.ran.loud_us > time;
             machine.set_sound_rate(if is_last { run.rate } else { 0 });
-            machine.run_frame_with(&run.input, &mut self.sound, host.crew());
+            let later = run.later.get(..self.count as usize).map_or(run.later.last(), |before| before.last());
+            machine.run_frame_with(later.unwrap_or(&run.input), &mut self.sound, host.crew());
             self.count += 1;
             self.since += 1;
-            // Quickly longer, slowly shorter.
-            self.one_us = (since() - before).max(self.one_us - self.one_us / 64);
             if self.wish.is_none() && !self.waits {
                 self.wish = machine.wants();
                 self.waits = self.wish.is_some();
             }
             if is_last {
-                break;
+                break before;
             }
-        }
+            longer(&mut self.ran.quiet_us, since() - before);
+        };
         if fast && self.count > 1 {
             let video = machine.video();
             // Who begins to listen anew hears a sample more or less, and in the long run that would be a gap.
@@ -228,6 +231,7 @@ impl Desk {
         self.content = !self.waits;
         self.join(if run.back > 0 { 0 } else if fast { 1 } else { 2 });
         self.draw(run.side, host);
+        longer(&mut self.ran.loud_us, since() - last);
         if run.marks && run.back == 0 {
             self.mark(run.time.saturating_sub(since()), host);
         }

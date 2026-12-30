@@ -89,6 +89,8 @@ What the device starts from can't be changed or removed here.
 | `cp /usb/T7/ringlet.app /apps` | a newer version of an app, instead of the one that is built in; `rm /apps/ringlet.app` goes back |
 | F11, or Back on a remote | from the game to the shell and back. The game stands still meanwhile |
 | Alt+Tab | the next game or app that is open; the shell is one of them |
+| Alt+Page Up, or select and left trigger, held | back in the game, and on from where they are let go. Not on a PC, nor on an Amiga with a hard disk |
+| Alt+Page Down, or select and right trigger, held | faster than time. Alt+End, or select and left shoulder, keeps it so, and ends it |
 | `save 1`, `load 1` | keeps the state of the game in one of eight places, goes back to it |
 | `open`, `go gal`, `stop gal` | what is open, on with one of them, end one. It goes on there next time |
 | `disk 2` | the second disk, when a game asks for it |
