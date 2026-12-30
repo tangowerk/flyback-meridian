@@ -9,9 +9,14 @@ use std::time::{Duration, Instant};
 
 const RATE: u32 = 48_000;
 
+/// All but the one that isn't built in and gets its game in pieces: tests/neogeo.rs has the same for it.
+fn systems() -> impl Iterator<Item = System> {
+    System::ALL.iter().copied().filter(|s| *s != System::NeoGeo)
+}
+
 /// All games of all systems, just loaded, with a name for messages.
 fn games() -> impl Iterator<Item = (String, Emulator)> {
-    System::ALL.iter().flat_map(|&system| {
+    systems().flat_map(|system| {
         let samples = samples(system);
         assert!(!samples.is_empty(), "no game for {system:?}");
         samples.into_iter().map(move |(name, data)| (format!("{system:?} {name}"), load(system, name, &data)))
@@ -311,7 +316,7 @@ fn everything_inside_can_be_read() {
 
 #[test]
 fn what_a_game_writes_is_kept_where_there_is_a_disk() {
-    for &system in System::ALL {
+    for system in systems() {
         for (name, data) in samples(system) {
             let mut e = load(system, name, &data);
             let state = e.save_state();
@@ -356,7 +361,7 @@ fn the_amiga_writes_to_a_disk() {
 #[test]
 fn settings_make_another_machine() {
     let mut tried = 0;
-    for &system in System::ALL {
+    for system in systems() {
         let options = system.options();
         let (name, data) = &samples(system)[0];
         let start = |set: &[usize]| {
@@ -505,7 +510,7 @@ fn a_crew_changes_nothing() {
 #[test]
 fn disks_can_be_changed() {
     let mut tried = 0;
-    for &system in System::ALL {
+    for system in systems() {
         for ending in system.endings().iter().filter(|e| e.disk) {
             let all: Vec<_> = samples(system).into_iter().filter(|(name, _)| name.to_uppercase().ends_with(ending.name)).collect();
             let name = format!("a.{}", ending.name);
@@ -562,7 +567,7 @@ fn disks_can_be_changed() {
 
 #[test]
 fn empty_disks_go_into_the_drive() {
-    for &system in System::ALL {
+    for system in systems() {
         for name in [None, Some("Mine"), Some(""), Some("\u{1f4be}/:*\"\0 a name that is much too long for every system there is")] {
             let Some(disk) = blank_disk(system, name) else { continue };
             let ending = system.endings().iter().find(|e| e.disk).expect("a kind of disk").name;
@@ -575,7 +580,7 @@ fn empty_disks_go_into_the_drive() {
 
 #[test]
 fn nonsense_is_refused() {
-    for &system in System::ALL {
+    for system in systems() {
         for ending in system.endings().iter().filter(|e| e.whole) {
             let name = format!("a.{}", ending.name);
             for data in [&[][..], &[0]] {
@@ -589,7 +594,7 @@ fn nonsense_is_refused() {
 /// Whoever has disk drives has them heard, and nothing else changes by that.
 #[test]
 fn drives_are_heard() {
-    for &system in System::ALL {
+    for system in systems() {
         let Some(option) = system.drive_sound() else { continue };
         let mut heard = 0;
         for (name, data) in samples(system).into_iter().filter(|(name, _)| system.endings().iter().any(|e| e.disk && name.to_uppercase().ends_with(e.name))) {

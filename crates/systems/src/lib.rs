@@ -554,13 +554,16 @@ impl System {
         System::ALL.iter().copied().find(|s| s.can_load(name) && !is_zip(name))
     }
 
-    /// The system for the file at this path of the card: that of its folder below `/games`, if it can load it. A file in a .zip has the path
-    /// `FILE.zip/NAME`.
+    /// The system for the file at this path: that of its folder below `games`, on the card, a stick or a share, if it can load it. A file in a
+    /// .zip has the path `FILE.zip/NAME`.
     pub fn of_path(path: &str) -> Option<System> {
         if let Some(name) = app_of(path) {
             return System::alone(name);
         }
-        let mut parts = path.trim_start_matches('/').split('/');
+        let path = path.trim_start_matches('/');
+        let (first, rest) = path.split_once('/').unwrap_or((path, ""));
+        let there = if ["usb", "net"].iter().any(|p| first.eq_ignore_ascii_case(p)) { rest.split_once('/').map_or("", |(_, there)| there) } else { path };
+        let mut parts = there.split('/');
         let folder = parts.next().filter(|p| p.eq_ignore_ascii_case("games")).and(parts.next());
         System::ALL.iter().copied().find(|s| s.can_load(path) && folder.is_some_and(|f| f.eq_ignore_ascii_case(s.folder()))).or_else(|| System::of_file(path))
     }
@@ -643,6 +646,10 @@ mod tests {
         ] {
             assert_eq!(in_zip(path), want, "{path}");
         }
+        for path in ["/games/neogeo/a.zip", "/usb/STICK/games/neogeo/a.zip", "/net/nas/Games/NeoGeo/more/a.ZIP"] {
+            assert_eq!(System::of_path(path), Some(System::NeoGeo), "{path}");
+        }
+        assert_eq!(["/usb/STICK/games/nes/a.zip", "/usb/games/neogeo/a.zip", "/usb", "/neogeo/a.zip"].map(System::of_path), [None; 4]);
         assert_eq!((System::of_path("/games/c64/a.zip/b.nes"), System::of_path("/a.zip/b.D64")), (Some(System::Nes), Some(System::C64)));
         // In its folder it is a game, elsewhere it has some.
         assert_eq!(["/games/neogeo/sub/a.ZIP", "/games/nes/a.zip", "/a.zip"].map(System::of_path), [Some(System::NeoGeo), None, None]);

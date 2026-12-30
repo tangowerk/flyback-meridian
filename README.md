@@ -147,6 +147,10 @@ left of it for B, Enter for Start and Tab for Select. It is made cycle by cycle 
 PAL console with 50 pictures a second. *Settings*: `region`, `palette` (`neutral`, `warm`), `overscan` (hides the edges that a TV set of the time didn't show), `sprite-limit` (`off`: nothing flickers any more
 because of more than eight figures in a line), `sound` (`famicom` has deeper basses) and `zapper` (`on`: the light gun in the place of the second controller, moved with the mouse, its left button shoots). What a cartridge keeps with a battery is kept with the game's states.
 
+The Neo Geo comes as a file of its own: put `neogeo.app` into `apps` on the card, the board's BIOS as `roms/neogeo/neogeo.zip` (the set that MAME uses; it isn't included, and a message says what is missing)
+and the games into `games/neogeo`, each in its .zip with one file for each chip. It needs a Pi with 2 GB or more. The whole cartridge is unpacked at the start, a large one takes some seconds. The buttons of the
+controller are A to D, Start is start, Select puts in a coin; on a keyboard Z, X, C and V, Enter and 5. The setting *board* chooses the country. Cartridges whose chips are encrypted don't run yet and say so.
+
 Disks whose names differ only in their number (`Name (Disk 1 of 2).d64`) are one game. When it asks for another one, choose it under *Disk* on the game's page, or
 type `disk 2` in the shell. What was written to each of them is kept.
 
@@ -260,7 +264,7 @@ Alt+Page Up held, or select with the left trigger of a controller, goes back in 
 where the keys are let go. The C64 remembers minutes, an Amiga about a minute; a PC, and an Amiga with a hard disk, can't go back. Alt+Page Down held, or select with the right trigger, goes
 forward faster than time; Alt+End, or select with the left shoulder button, keeps it so until the next time. Remotes with rewind and fast forward keys do the same.
 
-An app can also come as a file of its own (so far Ringlet, the music player and the picture viewer): `scp ringlet.app ADDRESS:/apps/` brings a newer version, which counts from its next start on, instead of the one that is built in; its
+An app can also come as a file of its own (so far Ringlet, the music player, the picture viewer and the Neo Geo, which only comes this way): `scp ringlet.app ADDRESS:/apps/` brings a newer version, which counts from its next start on, instead of the one that is built in; its
 states and settings stay. `rm /apps/ringlet.app` goes back. A file that is damaged or made for another version of Beam says so and doesn't start, and whatever an app does, it
 only has its own memory. This needs a Pi with 2 GB or more; with 1 GB the ones that are built in run.
 
@@ -362,6 +366,8 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/a500` | the Amiga 500: 68000, chips and drives on one bus, clock by clock |
 | `crates/zip` | files out of a .zip in small steps, and the deflate of PNG |
 | `crates/nes` | the NES: processor, picture, sound and cartridges, cycle by cycle; `scripts/fetch-nes-tests.sh` gets the public test programs |
+| `crates/neogeo` | the board of the Neo Geo: which chip of a cartridge is what, picture, clock, memory card |
+| `crates/z80`, `crates/ym2610` | its sound: a Z80 that passes the public test vectors (`scripts/fetch-z80-tests.sh`), and the YM2610 with FM, squares, noise and samples |
 | `crates/tune`, `crates/pictures`, `crates/ringlet` | songs and pictures for the apps, and the game; the apps themselves are in `crates/emu` beside the emulators |
 | `crates/control`, `crates/mcp` | control from afar: the protocol, and `beam-mcp` for the PC |
 | `crates/record`, `crates/video` | recordings: the stream with pictures and sound, and `beam-record` for the PC |

@@ -27,7 +27,7 @@ impl Part {
         let of_stem = Self::of_chip(stem.rsplit(['-', '_', '.']).next()?);
         match Self::of_chip(ending) {
             // The board's own program has such an ending, too, but no number of a cartridge's program before it.
-            Some(Part::Bank(_)) if !matches!(of_stem, Some(Part::Program(_))) => None,
+            Some(Part::Bank(_)) if !matches!(of_stem, Some(Part::Program(_) | Part::Bank(_))) => None,
             None => of_stem,
             part => part,
         }
@@ -77,8 +77,8 @@ pub struct Target {
     pub part: Part,
     from: usize,
     every: usize,
-    /// So many bytes of it aren't used: another chip is there.
-    skip: usize,
+    /// These bytes of it aren't used: another chip is there.
+    skip: (usize, usize),
     /// From this byte on it lies further behind: some of the first cartridges have their chips in two halves.
     half: usize,
     gap: usize,
@@ -108,6 +108,8 @@ impl Cart {
         let small = |p: &&(Part, usize, usize)| matches!(p.0, Part::Program(9..17)) && p.2 < BANK;
         let patched = parts.iter().any(|p| p.0 == Part::Program(1) && p.2 >= BANK);
         let skip = if patched { parts.iter().filter(small).map(|p| p.2).sum() } else { 0 };
+        // One of 2 MB begins in its middle.
+        let first = if parts.iter().any(|p| p.0 == Part::Program(1) && p.2 == 2 * BANK) { BANK } else { 0 };
         let mut patches = 0;
         // The maker's number of the game says it, nothing else does.
         let number = |p: &(Part, usize, usize)| files[p.1].0.rsplit('/').next()?.split_once('-')?.0.parse().ok();
@@ -117,7 +119,7 @@ impl Cart {
             let (kind, from, every) = match part {
                 Part::Program(9..17) if patched && size < BANK => {
                     patches += size;
-                    (0, patches - size, 1)
+                    (0, first + patches - size, 1)
                 }
                 Part::Program(9..17) if size >= BANK => {
                     at[0] = at[0].max(BANK);
@@ -150,7 +152,7 @@ impl Cart {
                     (5, from, 2)
                 }
             };
-            let mut target = Target { part, from, every, skip: if part == Part::Program(1) { skip.min(size) } else { 0 }, half: usize::MAX, gap: 0 };
+            let mut target = Target { part, from, every, skip: if part == Part::Program(1) { (first, first + skip) } else { (0, 0) }, half: usize::MAX, gap: 0 };
             let mut end = from - from % every + size * every;
             if kind == 5 && halves {
                 // The second half is 4 MB behind the first.
@@ -176,9 +178,13 @@ impl Cart {
 
     /// Bytes of a file, from `at` on.
     pub fn put(&mut self, target: Target, mut at: usize, mut bytes: &[u8]) {
-        if at < target.skip {
-            bytes = bytes.get(target.skip - at..).unwrap_or(&[]);
-            at = target.skip;
+        let (start, end) = target.skip;
+        if at < end && at + bytes.len() > start {
+            if at < start {
+                self.put(target, at, &bytes[..start - at]);
+            }
+            bytes = bytes.get(end - at..).unwrap_or(&[]);
+            at = end;
         }
         if at < target.half && at + bytes.len() > target.half {
             let (first, second) = bytes.split_at(target.half - at);
@@ -289,7 +295,7 @@ mod tests {
     #[test]
     fn chips_by_name() {
         for (name, part) in [
-            ("999-p1.p1", Some(Part::Program(1))), ("999-p2.sp2", Some(Part::Bank(2))), ("a/999-c12.c12", Some(Part::Sprites(12))), ("999-c3.bin", Some(Part::Sprites(3))), ("999-pg1.p1", Some(Part::Program(1))),
+            ("999-p1.p1", Some(Part::Program(1))), ("999-p2.sp2", Some(Part::Bank(2))), ("999-sp2.sp2", Some(Part::Bank(2))), ("sp-s2.sp1", None), ("a/999-c12.c12", Some(Part::Sprites(12))), ("999-c3.bin", Some(Part::Sprites(3))), ("999-pg1.p1", Some(Part::Program(1))),
             ("999-epr.ep1", Some(Part::Program(9))), ("x_v21.rom", Some(Part::Samples(21))), ("999-m1.m1", Some(Part::Sound)), ("999-s1sa.bin", Some(Part::Fix)), ("999-v1-08-e0.v1", Some(Part::Samples(1))), ("999-c1", Some(Part::Sprites(1))),
             ("sp-s2.sp1", None), ("sfix.sfix", None), ("000-lo.lo", None), ("sm1.sm1", None), ("readme.txt", None), ("", None), ("c0.c0", None),
         ] {
