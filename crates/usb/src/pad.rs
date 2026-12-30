@@ -221,6 +221,11 @@ impl Players {
         changes(old, p.menu, change);
     }
 
+    /// What is held on a controller, but for its sticks.
+    pub fn held(&self, player: usize) -> Buttons {
+        self.0.get(player).copied().flatten().map_or(Buttons::NONE, |p| p.pad.buttons)
+    }
+
     /// Lets go of everything and frees the place.
     pub fn unplug(&mut self, player: usize, change: impl FnMut(Key, bool)) {
         if let Some(p) = self.0.get_mut(player).and_then(Option::take) {

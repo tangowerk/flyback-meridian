@@ -23,6 +23,11 @@ impl Heat {
         let limits = mailbox::property(mailbox::THROTTLED, [0]).map_or(0, |[bits]| bits);
         Self { celsius: get(mailbox::TEMPERATURE, 0) / 1000, mhz: get(mailbox::CLOCK_RATE, ARM) / 1_000_000, limits }
     }
+
+    /// The supply couldn't keep up, now or at some time since the start.
+    pub fn starved(&self) -> bool {
+        self.limits & (1 << 16 | 1) != 0
+    }
 }
 
 impl fmt::Display for Heat {

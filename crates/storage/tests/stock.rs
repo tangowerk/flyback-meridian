@@ -138,7 +138,10 @@ fn a_volume_that_is_taken() {
     // It still works, by whoever has it, and says when it is gone.
     let mut files = Files::new(taken.part.clone());
     table.until(|_| match files.write("/new.txt", 0, b"new") {
-        Poll::Ready(done) => Some(done.unwrap()),
+        Poll::Ready(done) => {
+            done.unwrap();
+            Some(())
+        }
         Poll::Pending => None,
     });
     table.until(|_| taken.part.disk().is_stored().unwrap().then_some(()));
