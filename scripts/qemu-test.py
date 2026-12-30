@@ -5076,7 +5076,7 @@ def mcp(me, other, qmp_path, wait, port):
     assert value("red") == 0x50
     assert "not found" in ai.call("insert_disk", fails=True, disk=3)
     assert "nothing that is open" in ai.call("open", fails=True, name="three")
-    # The shell at the TV set has a card of a game that somebody else sent to the back: with its last picture, and it is open.
+    # The shell at the TV set has a line of a game that somebody else sent to the back: no picture, and it is still open.
     ai.call("open", name="shell")
     ai.call("type", text="clear; run one\n")
     assert wait("One goes on"), "not started at the TV set"
@@ -5085,7 +5085,11 @@ def mcp(me, other, qmp_path, wait, port):
     ai.call("wait", **{"for": "still"}, still_ms=500)
     ai.call("screenshot")
     shown = ai.picture[2]
-    assert sum(shown[i:i + 3] == b"\x40\x80\xc0" for i in range(0, len(shown), 3)) > 1000, "its card is empty"
+    assert not any(shown[i:i + 3] == b"\x40\x80\xc0" for i in range(0, len(shown), 3)), "a picture of the game"
+    before = wait.log().count("One goes on")
+    # Below it is the line of the one that came after it.
+    ai.call("press", keys=["shift+up", "up", "Return"])
+    assert wait("One goes on", before + 1), "its line doesn't lead to it"
     # Pictures without an end, for the longest turn in the log.
     count, begin = 0, time.monotonic()
     while time.monotonic() < begin + 5:
