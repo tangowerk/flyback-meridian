@@ -9,7 +9,7 @@ use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use core::task::Poll;
 use embedded_sdmmc::{Block, BlockDevice, BlockIdx};
 use luneo_beam_files::{Device, Files};
-use luneo_beam_storage::{Error, Part, Taken, home};
+use luneo_beam_storage::{Error, Part, Taken};
 use luneo_beam_update::{MAX_CONFIG, config};
 
 /// Disks with motors take their time, and the bootloader has cut their power.
@@ -53,11 +53,6 @@ pub fn name() -> &'static str {
 /// What its volume is known by: 0 for a card, or while there is none.
 pub fn identity() -> u64 {
     seat().as_ref().map_or(0, |s| s.identity)
-}
-
-/// Where it is written which disk is the home.
-pub fn note() -> &'static str {
-    if is_usb() { home::START } else { home::FILE }
 }
 
 /// Its volume, with a table of partitions as on a card. `None`: it is the card.

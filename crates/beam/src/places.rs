@@ -84,6 +84,11 @@ pub fn before(usb: bool) -> [Before; 10] {
     ]
 }
 
+/// Whether `MOVED` says that these places count, and not the old ones.
+pub fn has_moved(note: &str) -> bool {
+    note.lines().any(|l| matches!(l.trim(), "state: moved" | "state: alone"))
+}
+
 /// The names in a path, as a FAT writer has them: dots and spaces at the end don't count.
 fn names(path: &str) -> impl Iterator<Item = &str> {
     path.split('/').map(|p| p.trim_end_matches(['.', ' '])).filter(|p| !p.is_empty())

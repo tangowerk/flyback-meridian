@@ -9,11 +9,11 @@ use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use core::{cell::RefCell, future::Future, pin::Pin, task::{Context, Poll, Waker}};
 use luneo_beam_bluetooth::{Bond, Desk, Kind as Seen, News, Wire, Wish, own_address};
-use luneo_beam_home::{Air, Fault, Near, Paired, Seek};
+use luneo_beam_home::{Air, Fault, Near, Paired, Seek, places};
 use luneo_beam_usb::{Buttons, Kind, Link, Protocol, Reader, Who};
 
 /// The chip's own firmware breaks down over the first encryption. This file comes from its maker and is on the card beside its licence.
-const PATCH: &str = "/firmware/BCM4345C0.hcd";
+const PATCH: &str = places::RADIO;
 const MOST_PATCH: usize = 128 << 10;
 /// On the firmware's GPIO expander.
 const POWER: u32 = 128;
@@ -269,6 +269,9 @@ impl Device {
 /// The next piece. Ready: that was all, and whether there is a file.
 fn read(patch: &mut Vec<u8>, shelf: &mut Shelf) -> Poll<bool> {
     let mut piece = [0; 4096];
+    if core::task::ready!(shelf.system()).is_err() {
+        return Poll::Ready(false);
+    }
     match core::task::ready!(shelf.at(User::Radio, PATCH, |t, path| t.read(path, patch.len() as u64, &mut piece))) {
         Ok(n) if patch.len() + n > MOST_PATCH => {
             println!("bluetooth: {PATCH} is too long");

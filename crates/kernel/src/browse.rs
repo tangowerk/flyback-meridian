@@ -9,7 +9,7 @@ use luneo_beam_home::{Fault, Kind};
 use luneo_beam_menu::{Folder, Item};
 
 /// What the device has in the first folder for itself: nobody looks for songs there.
-const OURS: [&str; 4] = ["overlays", "roms", "saves", "ssh"];
+const OURS: [&str; 5] = ["overlays", "roms", "saves", "ssh", "system"];
 
 /// What the menu wants.
 pub enum Wish {

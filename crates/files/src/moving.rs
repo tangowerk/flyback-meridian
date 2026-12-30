@@ -91,6 +91,8 @@ struct Desk {
     /// All old ones were copied in this start. Only then a file that isn't here was taken back.
     whole: Cell<bool>,
     counts: Cell<bool>,
+    /// The new place counts, also after this start.
+    moved: Cell<bool>,
     drops: Cell<bool>,
     changed: Cell<bool>,
     idle: Cell<bool>,
@@ -241,6 +243,7 @@ impl Desk {
         }
         self.ready.set(true);
         loop {
+            self.moved.set(state != State::Copied);
             if state != State::Alone && self.changed.take() {
                 for b in all.iter().filter(|b| b.is_own) {
                     let done = self.follow(b, state == State::Copied).await;
@@ -324,6 +327,11 @@ impl Moving {
     /// Whether nothing is left to be done.
     pub fn is_idle(&self) -> bool {
         self.desk.idle.get()
+    }
+
+    /// Whether what is new needn't come to the old places any more.
+    pub fn is_moved(&self) -> bool {
+        self.desk.moved.get()
     }
 
     /// This kernel starts from the card from now on.

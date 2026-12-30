@@ -26,7 +26,7 @@ pub use folder::dos_time;
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 use core::cell::Cell;
 use card::Core;
-pub use exchange::exchange;
+pub use exchange::{exchange, wait};
 use core::pin::Pin;
 pub use moving::{Ask, Moving};
 use core::task::{Context, Poll, Waker};
