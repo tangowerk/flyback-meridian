@@ -36,6 +36,8 @@ import ssh_test
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TIMEOUT = 6
+# On a computer that is short of memory it takes long until QEMU says its first word. That isn't the kernel's time.
+FIRST_WORD = 30
 
 
 def build(name, features=""):
@@ -81,6 +83,10 @@ def run(name, kernel, until, after=None, extra=(), network=True):
                 return log.count(text.encode()) >= count
 
             wait.log = lambda: log.decode(errors="replace")
+            begin = time.monotonic()
+            while not log and qemu.poll() is None and time.monotonic() < begin + FIRST_WORD:
+                time.sleep(0.02)
+            silent = time.monotonic() - begin
             if wait(until) and after:
                 after(qmp_path, wait, port)
         except (ConnectionError, json.JSONDecodeError):
@@ -98,7 +104,7 @@ def run(name, kernel, until, after=None, extra=(), network=True):
             if ended == -signal.SIGSEGV:
                 raise QemuCrashed(name)
     if until not in text:
-        raise AssertionError(f"FAILED {name}: no {until!r} within {TIMEOUT} s")
+        raise AssertionError(f"FAILED {name}: no {until!r} within {TIMEOUT} s, the first word after {silent:.1f} s")
     return text
 
 
@@ -1052,7 +1058,7 @@ def is_whole_state(data):
     """What crates/saves/src/file.rs asks of one."""
     if data[:8] not in (b"LBSAVE1\n", b"LBSAVE2\n"):
         return False
-    size, small = int.from_bytes(data[28:32], "little"), 0
+    size = int.from_bytes(data[28:32], "little")
     state, most = data[len(data) - (size + 511) // 512 * 512:][:size], (1 << 64) - 1
     total = size
     for i in range(0, size, 8):
@@ -1062,19 +1068,28 @@ def is_whole_state(data):
     return size > 0 and total == int.from_bytes(data[40:48], "little")
 
 
+CUT_CARD = ROOT / "target/test-cut-card.img"
+
+
 def test_saved_cut():
     """The power goes while a state is written over an older one: one of them is whole, whenever that is."""
-    fill_states(STATES_CARD)
-    drive = f"if=sd,format=raw,file={STATES_CARD}"
+    fill_states(CUT_CARD)
+    drive = f"if=sd,format=raw,file={CUT_CARD}"
 
-    def saves(again, wait_for, _qmp, wait, port):
+    def saves(again, wait_for, qmp_path, wait, port):
         assert wait("address 10.0.2.15/24"), "no address from DHCP"
         press = functools.partial(keys.press, "127.0.0.1", port=port)
         press("m0")
         assert wait("2 games and 4 ROMs read in"), "list not read"
         press("P", "o")
-        assert wait("goes on" if again else "game in 384x272"), "no game"
-        press("@1", *["=4f"] * 5, "@0.5", "m2", "@0.5", "o")
+        assert wait("goes on" if again else "game in 384x272", timeout=30), "no game"
+        press("@1", *["=4f"] * 5, "@0.5", "m2")
+        # The menu's opening makes a state, too.
+        quiet(asker(wait, port)[0])
+        if wait_for is not None:
+            # So slow that the power goes in the middle of it.
+            command(qmp_path, "block_set_io_throttle", device="sd0", bps=0, bps_rd=0, bps_wr=0, iops=0, iops_rd=0, iops_wr=60)
+        press("1")
         if wait_for is None:
             assert wait(".S1: ") and wait("KB written"), "not saved"
             quiet(asker(wait, port)[0])
@@ -1082,24 +1097,34 @@ def test_saved_cut():
             time.sleep(wait_for)
 
     def state():
-        names = subprocess.run(["mdir", "-b", "-/", "-i", f"{STATES_CARD}@@1M", "::/saves"], stdout=subprocess.PIPE, check=True, text=True).stdout.split("\n")
+        names = subprocess.run(["mdir", "-b", "-/", "-i", f"{CUT_CARD}@@1M", "::/saves"], stdout=subprocess.PIPE, check=True, text=True).stdout.split("\n")
         name = next(n for n in names if n.lower().endswith(".s1"))
-        return subprocess.run(["mtype", "-i", f"{STATES_CARD}@@1M", name], stdout=subprocess.PIPE, check=True).stdout, any(n.lower().endswith(".s1.new") for n in names)
+        return subprocess.run(["mtype", "-i", f"{CUT_CARD}@@1M", name], stdout=subprocess.PIPE, check=True).stdout, any(n.lower().endswith(".s1.new") for n in names)
 
     log = run("saved", "keys", "ready", functools.partial(saves, False, None), ("-drive", drive))
     assert "not written" not in log
     old, seen = state()[0], set()
     assert is_whole_state(old) and not is_whole_state(old[:-600] + bytes(600))
-    # So slow that the power goes in the middle of it.
-    for i in range(8):
-        run("saved, power cut", "keys", "ready", functools.partial(saves, True, 0.1 + i * 0.25), ("-drive", drive + ",throttling.iops-write=60"))
+    # When it is written depends on the computer: too early and too late come closer to each other until a cut is in the middle.
+    early, late, cuts = 0.1, 2.5, 0
+    while cuts < 8 or "half" not in seen and cuts < 20:
+        after = random.Random(cuts).uniform(early, late)
+        run("saved, power cut", "keys", "ready", functools.partial(saves, True, after), ("-drive", drive))
         now, half = state()
-        assert is_whole_state(now), f"cut {i}: neither the old nor the new one"
-        seen.add("new" if now != old else "half" if half else "old")
-        old = now
-        check_card(STATES_CARD, cut=True, behind=True)
-    print("saved_cut:", sorted(seen))
+        assert is_whole_state(now), f"cut {cuts}: neither the old nor the new one"
+        was = "new" if now != old else "half" if half else "old"
+        if "half" not in seen:
+            early, late = (after if was == "old" else early), (after if was == "new" else late)
+            if late - early < 0.1:
+                early, late = 0.1, 2.5
+        print(f"saved_cut: after {after:.2f} s: {was}")
+        seen.add(was)
+        old, cuts = now, cuts + 1
     assert "half" in seen, "never cut in the middle"
+    # A cut may leave two names for the same contents. The next one that is written brings that in order.
+    log = run("saved after the cuts", "keys", "ready", functools.partial(saves, True, None), ("-drive", drive))
+    assert "not written" not in log and is_whole_state(state()[0]) and not state()[1]
+    check_card(CUT_CARD, cut=True, behind=True)
 
 
 GROW_CARD = ROOT / "target/test-grow-card.img"
@@ -2870,26 +2895,34 @@ def pull(qmp_path, wait, port):
     move(240, 1)
     press("~0,0", "@0.3")
     seen(lambda now, _: len(now) == 1 and now[0] > 200, "the shell isn't pulled")
-    stills = lambda: wait.log().count("pull: Program(1) is behind")
 
     def change(*names):
-        ends, before = wait.log().count(f"\nmode {names[-1]} after"), stills()
+        ends = wait.log().count(f"\nmode {names[-1]} after")
         for name in names:
             ask(f"mode|{name}", 'Ok("asked")')
         assert wait(f"\nmode {names[-1]} after", ends + 1), f"no {names[-1]}"
-        return before
 
     for names in (("288p50",), ("576i50",), ("240p60",), ("576i50", "288p50", "240p60", "576i50", "480i60")):
-        before = change(*names)
+        change(*names)
         # By the height of each: half of it, as before.
         seen(lambda now, height: len(now) == 1 and 0.4 < now[0] / height < 0.7, f"{names}: it isn't where it was")
-        assert stills() > before, f"{names}: the old still"
-    # While it is dragged: the mouse lets go of it.
+        # Drawn after the last change, in many turns.
+        end = time.monotonic() + 15
+        while "pull: Program(1) is behind" not in wait.log().rsplit(f"\nmode {names[-1]} after", 1)[1]:
+            assert time.monotonic() < end, f"{names}: the old still"
+            time.sleep(0.1)
+    # While it is dragged: the mouse lets go of it. The button is still down then, and that is no click on what is behind, nor does it pull any more.
+    whole = seen(lambda now, _: len(now) == 1, "no bar")
     corner()
-    move(240, 0)
+    move(whole[0] - 12, 0)
+    press("~0,0,1", "@0.1")
+    move(-40, 1)
+    held = seen(lambda now, _: len(now) == 1 and 30 <= whole[0] - now[0] <= 50, "it isn't dragged")
     change("576i50", "480i60")
-    press("~0,-40,1", "~0,0", "@0.3")
-    seen(lambda now, height: len(now) == 1 and now[0] / height > 0.3, "it is gone")
+    seen(lambda now, height: len(now) == 1 and height == 480 and abs(now[0] - held[0]) < 8, "it isn't where it was")
+    move(-80, 1)
+    press("~0,0", "@0.5")
+    seen(lambda now, height: len(now) == 1 and height == 480 and abs(now[0] - held[0]) < 8, "the button that was held did something")
     # Over HDMI there is nothing to be pulled, and nothing of it is left afterwards.
     change("480p60")
     seen(lambda now, height: len(now) == 1 and now[0] < 60 and height == 480, "pulled over HDMI")
@@ -4815,7 +4848,9 @@ def attempt(test):
 
 # QEMU's timing suffers when more of them run than there are processors, so other checkouts wait for their turn.
 # Not in TMPDIR, which may be another one for each of them.
-turn = open(pathlib.Path("/tmp") / f"luneo-beam-qemu-{os.getuid()}.lock", "w")
+# One that runs everything and one with a few tests get on beside each other.
+few = 0 < len(sys.argv[1:]) <= 4
+turn = open(pathlib.Path("/tmp") / f"luneo-beam-qemu-{os.getuid()}{'-few' if few else ''}.lock", "w")
 try:
     fcntl.flock(turn, fcntl.LOCK_EX | fcntl.LOCK_NB)
 except BlockingIOError:
