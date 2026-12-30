@@ -1265,6 +1265,8 @@ impl Test {
             "hdmi" => Poll::Ready(Ok(w.audio.hdmi.tell())),
             "fields" => Poll::Ready(Ok(w.play.seen.take())),
             "freeze" => Poll::Ready(small(w.freeze())),
+            // As after a minute of playing.
+            "keep" => w.play.keep_now(path).map_or(Poll::Pending, |k| Poll::Ready(Ok(k.to_string()))),
             "disks" => Poll::Ready(Ok(format!("{:?}", w.disks()))),
             // `insert|DISK|DRIVE`, a disk that is no number takes it out.
             "insert" => Poll::Ready(small(w.insert_disk(from as usize, path.parse().ok()))),

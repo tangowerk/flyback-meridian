@@ -105,3 +105,49 @@ fn names() {
     assert_eq!(Slot::Auto(1).file_name(0x0000_0001_0000_00F0), "000000F1.A1");
     assert_eq!(Slot::Own(8).file_name(0x12), "00000012.S8");
 }
+
+/// Of all kinds: nothing, zeros, noise, words that come again near and far.
+fn kinds() -> Vec<Vec<u8>> {
+    let mut seed = 1u64;
+    let mut next = move || {
+        seed = seed.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(0x1405_7b7e_f767_814f);
+        (seed >> 33) as usize
+    };
+    let noise: Vec<u8> = (0..70_000).map(|_| next() as u8).collect();
+    let mut words = Vec::new();
+    while words.len() < 300_000 {
+        let from = next() % 60_000;
+        match next() % 4 {
+            0 => words.extend([0; 300]),
+            1 => words.extend(&noise[from..from + next() % 700]),
+            _ => words.extend(&noise[from % 50..][..next() % 40]),
+        }
+    }
+    vec![vec![], vec![7], vec![0; 100_000], noise, words]
+}
+
+#[test]
+fn packed_in_pieces() {
+    let h = Head { game: 1, number: 2, time: 3, title: "Pieces".into(), state: 0 };
+    for (kind, state) in kinds().into_iter().enumerate() {
+        let whole = pack(&h, &[], 0, &state);
+        // In one piece it is what LZ4 makes of it.
+        if kind == 4 {
+            let packed = lz4_flex::block::compress(&state);
+            assert!(whole[HEAD * BLOCK..].starts_with(&packed) && head(&whole).unwrap().state == packed.len());
+        }
+        // A file that nobody has packed at all, or with pieces so short that nothing can come again in them, is one, too.
+        for sizes in [&[1][..], &[13], &[4096], &[65_536], &[1 << 17], &[1, 5, 12, 13, 14, 100, 30_000], &[usize::MAX]] {
+            let mut packer = Packer::new(&h, &[], 0, &state[..]);
+            let mut turns = sizes.iter().cycle();
+            while !packer.step(*turns.next().unwrap()) {}
+            let file = packer.finish();
+            let (back, inside) = unpack(&file).unwrap_or_else(|| panic!("{kind} {sizes:?}"));
+            assert!(inside == state && back.title == "Pieces" && file.len().is_multiple_of(BLOCK), "{kind} {sizes:?}");
+            // Nothing is found again across the border of a piece: large ones cost little.
+            assert!(file.len() < whole.len() + whole.len() / 8 || sizes[0] < 1 << 17, "{kind} {sizes:?}: {} instead of {}", file.len(), whole.len());
+        }
+        let packer = Packer::new(&h, &[], 0, &state[..]);
+        assert!(packer.finish() == whole, "{kind}");
+    }
+}
