@@ -123,7 +123,7 @@ fn a_game_goes_on_while_somebody_works() {
     assert!(d.world.guest.as_ref().unwrap().frozen);
     assert_eq!(d.run("go; echo two").lines().last(), Some("two"));
     assert!(!d.world.guest.as_ref().unwrap().frozen);
-    let guests = d.shell.transcript().blocks.iter().flat_map(|b| &b.parts).filter(|p| matches!(p, luneo_beam_home::Part::Guest { still: None, .. })).count();
+    let guests = d.shell.transcript().blocks.iter().flat_map(|b| &b.parts).filter(|p| matches!(p, luneo_beam_home::Part::Guest { stands: luneo_beam_home::Stands::Here, .. })).count();
     assert_eq!(guests, 1);
 }
 
@@ -150,7 +150,7 @@ fn letting_in() {
     assert!(d.world.door.off && d.world.door.changed && !d.world.door.is_open());
     d.run("ssh on");
     assert!(d.world.door.is_open());
-    assert!(d.run("ssh forget 2").contains("nobody like this"));
+    assert!(d.run("ssh remove 2").contains("nobody like this"));
     assert_eq!(d.run("ssh forget 1"), "me@pc can't come in any more.");
     // Whoever stops it closes the door.
     d.shell.text("ssh pair\n");

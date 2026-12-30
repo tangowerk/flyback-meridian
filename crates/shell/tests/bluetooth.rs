@@ -49,7 +49,7 @@ fn a_controller_is_paired_by_the_one_who_holds_it() {
     d.world.door.air.state = "is on".into();
     d.world.door.air.paired.push(paired("Old Pad", false));
     assert_eq!(d.run("bluetooth"), "Bluetooth is on\n1  My Pad, here\n2  Old Pad");
-    assert!(d.run("bluetooth forget 3").contains("which one") && d.run("bluetooth forget").contains("bluetooth [on|off|pair|forget n]"));
+    assert!(d.run("bluetooth remove 3").contains("which one") && d.run("bluetooth remove").contains("bluetooth [on|off|pair|remove n]"));
     assert_eq!((d.run("bluetooth forget 2"), d.world.door.air.seek.take()), ("Old Pad is forgotten".into(), Some(Seek::Forget(1))));
     assert_eq!((d.run("bluetooth off"), d.world.values["bluetooth"].value), ("Bluetooth is off".into(), 0));
 }

@@ -1,7 +1,7 @@
 # The shell
 
 What the device shows after the start is a line to type into, as on a home computer of old. This page is for whoever sees it for the first time.
-On the device `help` has all commands on one page, `help files` a line for each command of a group, `help cp` how one is used.
+On the device `help` has all commands on one page, `help files` a line for each command of a group, `help cp` or `cp --help` how one is used: all its options and two examples.
 
 Nobody has to type: the menu bar at the top has *Games* and *Apps*, also for a remote or a controller (menu key, arrows, OK), and what the shell answers can be walked through with the arrows and OK.
 
@@ -13,7 +13,7 @@ cd /games/c64       # go there; cd .. up again, cd alone to /home, where your ow
 run gal             # start the only game whose name begins like that
 ```
 
-- **Tab** finishes a word: names of files, commands, settings, values. Several fit? Tab again goes through them. The grey rest behind the cursor is a guess, the right arrow takes it.
+- **Tab** finishes a word: names of files, commands, settings, values, and after a `-` the options. Several fit? Tab again goes through them. The grey rest behind the cursor is a guess, the right arrow takes it.
 - **Up** brings back lines from before. **Tab on an empty line**, or Shift+Up, goes up into the answers; Escape comes back.
 - **Ctrl+C** stops whatever takes too long.
 - **Long output** runs through without a question. Page up or the mouse's wheel goes back in it: the last 2000 lines of a command are kept, and 6000 of all together. `| head`, `| tail` and `| grep` pick from more.
@@ -68,7 +68,7 @@ row, the wheel or a click on `<` and `>` changes its value, and the right button
 | `format 1 fat32 HOLIDAY` | erases a whole USB disk and makes it new; `format` alone shows which ones there are. It asks twice |
 | `home /usb/T7` | copies games, states and the like to a USB disk and uses that from then on; `home card` goes back, `home` tells how it is |
 | `bootdisk /usb/STICK` | copies the system to a stick or disk with FAT32, so that Beam starts from it without the card; it can be the home, too |
-| `mount //nas/music -u kim` | a share of a NAS or PC as the folder `/net/music`; `mount -k music` keeps it for the next start, `umount music` ends it |
+| `mount -u kim //nas/music` | a share of a NAS or PC as the folder `/net/music`; `mount -k music` keeps it for the next start, `umount music` ends it |
 | `grow` | gives the files the whole card; it says what it does and asks first |
 
 `|` gives what one command says to the next one, `>` writes it into a file, `>>` adds it at the end:
@@ -104,6 +104,7 @@ What the device starts from can't be changed or removed here.
 `save 1` keeps the game that was used last in place 1 of the menu, `load 1` goes back to it; `load last` and `load before` are the two states that Beam keeps by itself. `save 1 gal` means
 another open one, and `save` or `load` alone shows what there is. *Undo* in the menu under *Load state* takes back a `load`, too.
 
+A game that was started has a line in the shell that says what became of it: it is in front, still open, or it ended; Enter goes on with it, or starts it once more.
 An open game is a folder, too: `ls /c64` shows its memory, disks, picture and states, and `/c64/video/border = 2` changes a colour. Eight can be open at once. Its
 states are in `/c64/states`, and `run` starts one from there.
 
@@ -120,16 +121,28 @@ states are in `/c64/states`, and `run` starts one from there.
 
 ## Scripts
 
-A text whose name ends in `.sh` holds lines as you would type them, and its name starts it, without the `.sh`. In `/programs` it is found from every folder:
+A text whose name ends in `.sh` holds lines as you would type them, and its name starts it, without the `.sh`. In `/home/bin` it is found from every folder:
 
 ```sh
-mkdir /programs
-edit /programs/evening.sh
+mkdir /home/bin
+edit /home/bin/evening.sh
 ```
+
+What a word at the beginning of a line means is looked for in this order: words of the shell (`if`), your functions and short names (`alias`), the built-in commands, settings (`volume`), and then the
+folders in `$PATH`, one after the other. That is `/home/bin:/apps` at first, so the name of an app starts it, too: `ringlet`. `PATH=$PATH:/usb/STICK/bin` adds a folder. Behind them come the folder you are in
+and `/programs`; `./name` always means the one here. `type name` says what it is and where. A text without `.sh` is a script if it begins with `#!/bin/sh`, and in the folders of `$PATH` also if its name has no ending at all.
 
 It is the language of every Unix shell, so what you find in books mostly works. `x=5` keeps a value and `$x` is it, `$1` is the first word behind the script's name. `help script` has
 the rest on a few lines.
 `sh file` runs a script whose name doesn't end in `.sh`, too.
+
+All commands follow the same rules:
+
+- The command, then options, then what it works on, then where to: `cp -r texts /usb/STICK`.
+- An option is a `-` with one letter. Several may stand together (`ls -lt`), `--` ends them. The same letter means the same everywhere: `-f` doesn't ask, `-r` is with all folders, `-n` a number of lines.
+- Beam's own commands have words instead: `add`, `remove`, `on`, `off`. Without a word they say how it is: `bluetooth`, `dial`, `ssh`.
+- `$?` is 0 if it went well, 1 if not or if nothing was found, 2 if it was typed wrongly, 127 if there is no such command, 130 if it was stopped.
+
 What is there and what isn't, compared with other systems: [posix.md](posix.md).
 
 **Not so loud, large letters, and a game.** `evening` starts Galaga, `evening krakout` another one:
@@ -159,9 +172,9 @@ cp -r /saves "$to" && echo "$(find "$to" -type f | wc -l) files are in $to"
 ```sh
 # any.sh
 cd "/games/${1:-c64}" || exit 1
-set -- *.d64 *.adf
-while [ $# -gt 0 ] && [ ! -e "$1" ]; do shift; done
-[ $# -gt 0 ] || { echo "No disks here"; exit 1; }
+set -- *.d64
+[ -e "$1" ] || set -- *.adf
+[ -e "$1" ] || { echo "No disks here"; exit 1; }
 shift $((RANDOM % $#))
 echo "Today it is ${1%.*}"
 run "$1"
@@ -171,7 +184,8 @@ A script that starts a game goes on when the game is frozen or ends. Ctrl+C stop
 
 ## When something is odd
 
-- A command isn't known: `help all` shows them all. Many names from elsewhere (`dir`, `copy`, `less`) are answered with the one that is used here.
+- A command isn't known: `help all` shows them all. Many names from elsewhere (`dir`, `copy`, `del`, `man`) just work, others are answered with the one that is used here.
+- Every command says what is wrong in the same way: its name, what it is about, and how it is used. `ls -Q` is answered with `ls: there is no -Q. Use: ls ...`; nothing that was typed is left out silently.
 - A game crashed: the shell says why, everything else goes on, and Enter starts it again from its last state.
 - "too much": there is no disk that memory could go to, so everything has a limit. One value, or the words of one command: 256 KB. All values, functions and running scripts together: 4 MB. A script: 64 KB. `sort` and `tail`: 10000 lines, about 3 MB. Files behind a pattern: 10000, with `rm -r`, `cp -r` and `find` 70000 at once.
 - Ctrl+Alt+Del restarts the device, and so does `reboot`, also over SSH, but not in a script. A game keeps its state, a text that isn't saved is lost. With an imitated machine in front (C64, Amiga, PC ...) it only resets that: F12 first, then it is the device again, however hung the machine is.

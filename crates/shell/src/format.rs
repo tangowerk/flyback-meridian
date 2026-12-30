@@ -49,7 +49,7 @@ impl Spec {
             s.digits = usize::try_from(number(rest)).ok().map(|n| n.min(MOST));
         }
         // As in C; it changes nothing.
-        while rest.next_if(|c| "hlLqjzt".contains(*c)).is_some() {}
+        while rest.next_if(|c| "hlLjzt".contains(*c)).is_some() {}
         s.kind = rest.next().unwrap_or(' ');
         s
     }
