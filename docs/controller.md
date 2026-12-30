@@ -15,6 +15,7 @@ pressed on the third.
 |---|---|---|
 | C64 | port 2, where most games want it | port 1 |
 | Amiga | port 2 | port 1, which is the mouse's, too: whoever was used last has it |
+| NES | the first socket | the second one, where a game for the light gun has the gun |
 | PC | presses keys, see below | presses the same keys |
 
 *Joystick in port 2* in the menu of a game swaps the two ports, for games that want it the other way round. That stays until it is
