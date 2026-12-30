@@ -252,25 +252,14 @@ const fn widen(e: u8, i: usize, combo: usize) -> u16 {
     (e << 4) | if e & 1 != 0 { and & 0xF } else { 0 }
 }
 
-/// File layout: slow ST, PT, PS, PST, then fast ST, PT, PS, PST → `[combo][slow, fast]`.
-const fn split_tables(b: &[u8; 8 * 4096]) -> [[[u16; 4096]; 2]; 4] {
-    let mut t = [[[0u16; 4096]; 2]; 4];
-    let mut i = 0;
-    while i < 8 * 4096 {
-        let k = i / 4096;
-        t[k % 4][k / 4][i % 4096] = widen(b[i], i % 4096, k % 4);
-        i += 1;
-    }
-    t
-}
-
 /// Combined waveforms per model, 12-bit, by accumulator bits 23..12 (pulse high):
 /// OSC3 majority of the real-chip sweeps (`cargo xtask u64-waves`, SPEC "SID combined
 /// waveforms"). `[combo][0]` = index stable ("slow"), `[combo][1]` = index changing
 /// every cycle ("fast": pull-downs not settled yet).
-static WAVES: [[[[u16; 4096]; 2]; 4]; 2] = [
-    split_tables(include_bytes!("sid_waves/6581.bin")),
-    split_tables(include_bytes!("sid_waves/8580.bin")),
+/// Changed by scripts/sync-badline.sh: the files, `[slow, fast][combo]`, see `widen`.
+static WAVES: [[u8; 8 * 4096]; 2] = [
+    *include_bytes!("sid_waves/6581.bin"),
+    *include_bytes!("sid_waves/8580.bin"),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -525,10 +514,11 @@ impl Voice {
             let tri = (((acc ^ 0u32.wrapping_sub(msb)) >> 11) & 0xFFF) as u16;
             (tri | self.m_tri) & (saw | self.m_saw) & (pulse | self.m_pulse)
         } else {
-            let t = &WAVES[self.model as usize][(self.table - 1) as usize & 3];
+            let combo = (self.table - 1) as usize & 3;
             // Index = accumulator as the triangle sees it (ring flips its MSB); a low
             // pulse pulls every combination to 0.
-            t[!settled as usize][(((acc ^ flip) >> 12) & 0xFFF) as usize] & (pulse | self.m_pulse)
+            let i = (((acc ^ flip) >> 12) & 0xFFF) as usize;
+            widen(WAVES[self.model as usize][(!settled as usize) << 14 | combo << 12 | i], i, combo) & (pulse | self.m_pulse)
         };
         v & (self.noise_cache | self.m_noise)
     }

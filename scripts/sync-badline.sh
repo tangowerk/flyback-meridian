@@ -140,6 +140,15 @@ awk '{ print } /^                    \*self = <\$t>::from_le_bytes\(b\);$/ { ins
             }
 RUST
 cat "$tmp/out" > "$src/state.rs"
+# The tables of combined waveforms as they are in their files, each number worked out when it is asked for: 64 KB less in the kernel.
+once c64/sid.rs 'static WAVES: [[[[u16; 4096]; 2]; 4]; 2] = ['
+once c64/sid.rs '            let t = &WAVES[self.model as usize][(self.table - 1) as usize & 3];'
+once c64/sid.rs '            t[!settled as usize][(((acc ^ flip) >> 12) & 0xFFF) as usize] & (pulse | self.m_pulse)'
+sed -i -E -e '/^\/\/\/ File layout: slow ST, PT, PS, PST, then fast/,/^$/d' \
+    -e 's/^static WAVES: .*/\/\/\/ Changed by scripts\/sync-badline.sh: the files, `[slow, fast][combo]`, see `widen`.\nstatic WAVES: [[u8; 8 * 4096]; 2] = [/' \
+    -e 's/^    split_tables\((include_bytes!\(.*\))\),$/    *\1,/' \
+    -e 's/^            let t = &WAVES\[self\.model as usize\]\[(\(self\.table - 1\) as usize & 3)\];$/            let combo = \1;/' \
+    -e 's/^            t\[!settled as usize\]\[(.*) as usize\] & \(pulse/            let i = \1 as usize;\n            widen(WAVES[self.model as usize][(!settled as usize) << 14 | combo << 12 | i], i, combo) \& (pulse/' "$src/c64/sid.rs"
 cat >> "$src/state.rs" <<'RUST'
 
 /// Not from badline (scripts/sync-badline.sh): the format of a plain state, see `C64::save_plain`.
