@@ -10,6 +10,8 @@ next    = $fb
         !text "2061", 0
 end     !word 0
 
+        ; The interrupt of the system takes long enough to miss the line now and then.
+        sei
         lda #0
         sta next
 ; Line 300, below everything that is seen.
