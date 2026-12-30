@@ -64,9 +64,14 @@ bench = ["test-keys", "usb-sim", "probe"]
 # A trial without a network fails after 3 s, not 60 s, to test the way back.
 short-trial = []
 
+[lib]
+test = false
+doctest = false
+bench = false
+
 [[bin]]
 name = "luneo-beam-kernel"
-path = "src/main.rs"
+path = "src/program.rs"
 test = false
 bench = false
 
@@ -77,6 +82,10 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 panic = "abort"
+
+# Without the program around it (program.rs), which scripts/rustc-names.sh builds at level 3. That would save another 170 KB, but drawing would take twice as long.
+[profile.release.package.luneo-beam-kernel]
+opt-level = "s"
 
 # Much code that seldom runs. What the kernel weighs takes its time over the network and to the card.
 # "z" saves 350 KB against "s". `time_of_a_turn` in its tests, on a PC: most turns as long as before, a few with

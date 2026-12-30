@@ -3,7 +3,8 @@
 
 use crate::late::Late;
 
-/// Displays this near to the machine's own rate set its pace, in 1/1000; others show some pictures twice or not at all.
+/// Displays this near to the machine's own rate set its pace, in 1/1000; others show some pictures twice or not at all: a machine that is faster than
+/// the display makes two for a vsync now and then, and only the second one is shown.
 const NEAR: u64 = 20;
 
 /// What is known of the display now.
@@ -28,6 +29,10 @@ pub struct Pace {
     behind: u64,
     /// The next picture is wanted.
     pub due: bool,
+    /// One more after it for the same vsync.
+    more: bool,
+    /// The one in work is followed by one for the same vsync.
+    is_passed: bool,
     vsyncs: u32,
     late: Late,
     /// When it is to begin, in microseconds. Zero: at once.
@@ -100,13 +105,18 @@ impl Pace {
             return Passed { all, lost: if is_late { all } else { 0 }, is_late };
         }
         // What can't be made up for soon is forgotten.
-        let behind = self.behind + all;
-        self.behind = behind.min(2 * self.machine);
+        let (behind, most) = (self.behind + all, self.machine + self.display.max(self.machine));
+        self.behind = behind.min(most);
         if self.behind >= self.machine && !self.due {
             self.behind -= self.machine;
             self.is_due(clock);
+            self.more = self.display > self.machine && self.behind >= self.machine;
+            if self.more {
+                // There has to be time for both.
+                self.begins = clock.vsync;
+            }
         }
-        Passed { all, lost: behind.saturating_sub(2 * self.machine), is_late: false }
+        Passed { all, lost: behind.saturating_sub(most), is_late: false }
     }
 
     fn is_due(&mut self, clock: Clock) {
@@ -116,6 +126,7 @@ impl Pace {
     /// A picture is wanted at once, and nothing is known of the display: a game comes to the TV set, or the mode changes.
     pub fn start(&mut self, count: u32) {
         (self.vsyncs, self.due, self.display, self.begins) = (count, true, 0, 0);
+        (self.more, self.is_passed) = (false, false);
         self.late.begin_anew();
     }
 
@@ -133,6 +144,17 @@ impl Pace {
     pub fn begin(&mut self, is_even: bool) {
         self.is_odd = core::mem::take(&mut self.other) || !is_even || self.begins == 0;
         (self.due, self.meant, self.began) = (false, self.vsyncs, self.begins);
+        // Those of another kind take as long as there is time.
+        self.is_passed = core::mem::take(&mut self.more) && is_even;
+        if self.is_passed {
+            self.behind = self.behind.saturating_sub(self.machine);
+            (self.due, self.begins) = (true, 0);
+        }
+    }
+
+    /// Whether the picture that was begun last isn't to be shown, because there comes another one at once for the same vsync. Never two in a row.
+    pub fn is_passed(&self) -> bool {
+        self.is_passed
     }
 
     /// Core 1 gets something else to do.
@@ -179,7 +201,13 @@ mod tests {
         ms: f64,
         missed: usize,
         gaps: usize,
+        /// Pictures that nobody saw.
         repeated: usize,
+        /// The longest time that one stood, in vsyncs.
+        stands: u64,
+        /// What the machine didn't get, in ns, and how fast it was.
+        lost: u64,
+        speed: f64,
     }
 
     /// A game for so many seconds as the kernel shows it, one turn of its main loop every 50 us. `machine`, `display`: periods in ns. `takes`: how long
@@ -188,8 +216,9 @@ mod tests {
         let mut pace = Pace { machine, ..Pace::default() };
         pace.start(0);
         // Of each picture: when it was begun, and the vsync from which on it is seen.
-        let (mut given, mut shown) = (Vec::new(), Vec::new());
-        let (mut busy, mut drawing, mut missed): (Option<u64>, Option<u64>, usize) = (None, None, 0);
+        let (mut given, mut drawn) = (Vec::new(), Vec::new());
+        let (mut busy, mut fresh, mut drawing, mut missed): (Option<u64>, bool, Option<(u64, usize)>, usize) = (None, false, None, 0);
+        let mut lost = 0;
         // The sound, as audio.rs has it: samples made and played, one more or less in a picture.
         let (mut made, mut heard, mut gaps, mut rest, mut reserve) = (0i64, 0i64, 0, 0, Reserve::default());
         let lead = 480 + if machine.abs_diff(display) * 50 < machine { 0 } else { 720 };
@@ -197,7 +226,8 @@ mod tests {
             let count = now * 1000 / display;
             let clock = Clock { count: count as u32, period_ns: display, now, vsync: (count * display).div_ceil(1000) };
             if busy.is_some_and(|end| now >= end) {
-                (busy, drawing) = (None, Some(now + draws));
+                busy = None;
+                fresh |= !pace.is_passed();
                 let played = (now * RATE / 1_000_000) as i64;
                 if given.len() == 1 || made - (played - heard) < 0 {
                     gaps += (given.len() > 1) as usize;
@@ -208,18 +238,23 @@ mod tests {
                 made += (rest / 1_000_000_000) as i64 + reserve.more(off as i32) as i64;
                 rest %= 1_000_000_000;
             }
-            if drawing.is_some_and(|end| now >= end) {
-                drawing = None;
-                missed += (pace.drawn(clock) != Drawn::InTime) as usize;
-                shown.push(count + 1);
-            }
-            pace.follow(clock, false);
+            lost += pace.follow(clock, false).lost;
             if pace.begins_within(0, now) && busy.is_none() {
                 pace.begin(true);
                 busy = Some(now + takes(given.len() as u32));
                 given.push(now);
             }
+            // A page that has been begun is drawn to its end, whatever comes meanwhile.
+            if let Some((_, n)) = drawing.take_if(|(end, _)| now >= *end) {
+                missed += (pace.drawn(clock) != Drawn::InTime) as usize;
+                drawn.push((n, count + 1));
+            }
+            if drawing.is_none() && core::mem::take(&mut fresh) {
+                drawing = Some((now + draws, given.len() - 1 - busy.is_some() as usize));
+            }
         }
+        // Those that never got to the display were followed by one that did.
+        let shown: Vec<u64> = (0..=drawn.last().unwrap().0).map(|n| drawn[drawn.partition_point(|d| d.0 < n)].1).collect();
         // Buttons at any time of the second half, each seen with the first picture that is begun after it.
         let mut waits = Vec::new();
         for at in (seconds * 500_000..seconds * 1_000_000 - 500_000).step_by(1313) {
@@ -228,7 +263,9 @@ mod tests {
         }
         let mean = |of: &dyn Fn(&(u64, f64)) -> f64| waits.iter().map(of).sum::<f64>() / waits.len() as f64;
         let repeated = shown.windows(2).filter(|w| w[1] == w[0]).count();
-        Seen { vsyncs: mean(&|w| w.0 as f64), ms: mean(&|w| w.1), missed, gaps, repeated }
+        // From the fifth second on: vsyncs in a row with the same picture.
+        let stands = drawn.windows(2).filter(|w| w[0].1 * display > 5_000_000_000).map(|w| w[1].1 - w[0].1).max().unwrap_or(0);
+        Seen { vsyncs: mean(&|w| w.0 as f64), ms: mean(&|w| w.1), missed, gaps, repeated, stands, lost, speed: given.len() as f64 * machine as f64 / (seconds * 1_000_000_000) as f64 }
     }
 
     const PAL: u64 = 19_950_000;
@@ -260,6 +297,41 @@ mod tests {
         // Every seventh second: known from the first one on.
         let seen = play(PAL, PAL, |n| if n % 350 == 349 { 13_000 } else { 7000 }, 1000, 2, 300);
         assert_eq!((seen.missed, seen.gaps), (0, 0));
+    }
+
+    /// Every machine keeps its own speed on every display, and its sound has no gaps.
+    #[test]
+    fn as_fast_as_it_was() {
+        // The C64 and the Amiga, those of 60 Hz, the Neo Geo, the PC's screens.
+        for machine in [19_950_000, 20_032_000, 16_639_263, 16_715_000, 16_896_000, 14_268_000, 13_333_333, 16_683_000, 17_800_000] {
+            for display in [20_000_000, 19_950_000, 20_032_000, 16_666_667, 16_639_263, 16_683_000, 16_896_000, 17_800_000] {
+                for takes in [1000, 5000] {
+                    let what = alloc::format!("{machine} at {display}, {takes} us");
+                    let seen = play(machine, display, |n| takes + (n as u64 * 7919 % 97) * 10, 1000, 1, 60);
+                    assert_eq!((seen.missed, seen.gaps, seen.lost), (0, 0, 0), "{what}");
+                    // A display near to it sets the pace.
+                    let near = machine.abs_diff(display) * 1000 < machine * NEAR;
+                    let speed = if near { machine as f64 / display as f64 } else { 1.0 };
+                    assert!((seen.speed - speed).abs() < 0.001, "{what}: {}", seen.speed);
+                    // One that is slower shows some twice, one that is faster has one for every vsync.
+                    assert!(seen.stands <= if near || machine < display { 1 } else { 2 }, "{what}: {} vsyncs", seen.stands);
+                    assert!(near || machine < display || seen.repeated == 0, "{what}: {} not seen", seen.repeated);
+                }
+            }
+        }
+    }
+
+    /// However late they are: some are seen, all the time.
+    #[test]
+    fn who_is_too_slow_shows_fewer_never_none() {
+        for (machine, display) in [(PAL, 20_000_000), (NTSC, 20_000_000), (PAL, 16_666_667), (NTSC, NTSC), (14_268_000, 20_000_000)] {
+            for (takes, draws) in [(12_000, 9000), (18_000, 15_000), (25_000, 3000), (40_000, 1000), (40_000, 35_000), (4000, 60_000)] {
+                let seen = play(machine, display, |_| takes, draws, 0, 30);
+                // Two pictures and two pages, the vsync that each is begun at, and that from which on it is seen.
+                let most = (2 * (takes + draws) * 1000).div_ceil(display) + 3;
+                assert!(seen.stands <= most, "{machine} at {display}, {takes} and {draws} us: {} vsyncs", seen.stands);
+            }
+        }
     }
 
     #[test]

@@ -24,7 +24,7 @@ use core::ops::Range;
 
 /// Grows with every change of what kernel and guests say to each other. An app only starts with the kernel it was made for. What is only added,
 /// so that apps that don't use it notice nothing, gets a bit in `KNOWN` instead.
-pub const CONTRACT: u32 = 1;
+pub const CONTRACT: u32 = 2;
 /// What an app may need beyond that and this Beam has, one bit each. With one that isn't here it needs a newer Beam.
 pub const KNOWN: u32 = 0;
 /// Where the program finds itself: behind all memory and devices that there are.

@@ -1,2 +1,2 @@
 rustc 1.100.1 (20ddd0171 2026-11-25)
-1633 of its 2021 functions are in the kernel by name
+1637 of its 2026 functions are in the kernel by name

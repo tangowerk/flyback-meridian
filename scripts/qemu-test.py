@@ -145,6 +145,11 @@ def screenshot(qmp_path, name="qemu"):
                     raise AssertionError(f"FAILED {command['execute']}: {answer['error']}")
 
 
+def dot(data, n, size=3):
+    """The n-th pixel of a picture. Never data[n * 3:][:3]: that copies all that follows, and looking at a whole picture took a minute."""
+    return data[n * 3:n * 3 + size]
+
+
 def shows(qmp_path, name, sent):
     """Whether exactly this picture appears; on a busy computer QEMU needs a while for the last packets."""
     end = time.monotonic() + 3
@@ -541,7 +546,7 @@ def menu(qmp_path, wait, port):
         screenshot(qmp_path, "qemu-menu")
         _, size, _, data = (ROOT / "target/qemu-menu.ppm").read_bytes().split(b"\n", 3)
         width, height = map(int, size.split())
-        return width, height, lambda x, y: data[(y * width + x) * 3:][:3]
+        return width, height, lambda x, y: dot(data, y * width + x)
 
     def seen(is_right):
         """The picture once it is right, or the last one: a computer with few processors draws one a second."""
@@ -729,7 +734,7 @@ def page_text(name):
     assert size == b"720 480", size
     colours = {b"\xff\xff\xff", b"\xc8\xc3\xb9", b"\x8c\x82\x73", b"\xe6\x8e\x0d"}
     glyphs = {FONT[i * 8:i * 8 + 8]: chr(32 + i) for i in range(95)}
-    lit = lambda x, y: data[(y * 2 * 720 + x * 2) * 3:][:3] in colours
+    lit = lambda x, y: dot(data, y * 2 * 720 + x * 2) in colours
 
     def line(y, right=0):
         cells = (bytes(sum(lit(x + i, y + row) << i for i in range(8)) for row in range(8)) for x in range(36 + right, 324, 8))
@@ -844,7 +849,7 @@ def play(qmp_path, wait, port):
             assert time.monotonic() < end, f"not on the screen: {what}, {size}"
             time.sleep(0.2)
 
-    border = lambda size, data: data[(10 * 384 + 10) * 3:][:3] if size == b"384 272" else None
+    border = lambda size, data: dot(data, 10 * 384 + 10) if size == b"384 272" else None
     press("m0")
     assert wait("3 games and 4 ROMs read in"), "list not read"
     press("Po")
@@ -893,7 +898,7 @@ def sprite(qmp_path, name="qemu-states"):
     _, size, _, data = (ROOT / f"target/{name}.ppm").read_bytes().split(b"\n", 3)
     if size != b"384 272":
         return None
-    pixel = lambda x, y: data[(y * 384 + x) * 3:][:3]
+    pixel = lambda x, y: dot(data, y * 384 + x)
     # Black, but for the dither; the letters of this character set are empty.
     seen = [(x, y) for y in range(40, 232) for x in range(36, 348) if max(pixel(x, y)) < 8]
     return (min(x for x, _ in seen), min(y for _, y in seen)) if seen else None
@@ -2012,7 +2017,16 @@ def test_seat():
             cuts = [tmp / f"cut{i}.img" for i in range(4)]
             thread = threading.Thread(target=update, args=(port, "install", ROOT / "target/test.key", "sticks"))
             thread.start()
-            assert wait("update: build", timeout=20), "nothing came"
+            # In short pieces: a computer with much to do would look too late, when all is written.
+            end = time.monotonic() + 60
+            while True:
+                command(qmp_path, "stop")
+                if "update: build" in wait.log():
+                    break
+                assert time.monotonic() < end, "nothing came"
+                command(qmp_path, "cont")
+                time.sleep(0.03)
+            command(qmp_path, "cont")
             for cut in cuts:
                 time.sleep(0.12)
                 if '"shutdown"' in status(qmp_path):
@@ -2488,7 +2502,7 @@ def systems(again, qmp_path, wait, port):
             _, size, _, data = (ROOT / "target/qemu-systems.ppm").read_bytes().split(b"\n", 3)
             width, height = map(int, size.split())
             # The dither changes the lowest bits.
-            pixel = lambda x, y: tuple(b & 0xF0 for b in data[(y * width + x) * 3:][:3])
+            pixel = lambda x, y: tuple(b & 0xF0 for b in dot(data, y * width + x))
             if good(width, height, pixel):
                 return
             assert time.monotonic() < end, f"{what}: {width}x{height}, {pixel(0, 0)}"
@@ -2765,7 +2779,7 @@ def viewer(qmp_path, wait, port):
             screenshot(qmp_path, "qemu-viewer")
             _, size, _, data = (ROOT / "target/qemu-viewer.ppm").read_bytes().split(b"\n", 3)
             width, height = map(int, size.split())
-            middle = data[(height // 2 * width + width // 2) * 3:][:3]
+            middle = dot(data, height // 2 * width + width // 2)
             if (width, height) == want and all(abs(a - b) <= 16 for a, b in zip(middle, colour)):
                 return
             assert time.monotonic() < end, f"{what}: {width}x{height}, {middle.hex()}"
@@ -3752,9 +3766,25 @@ def joysticks(qmp_path, wait, port):
     swap = lambda: press("m", "@0.4", "J", "@0.2", "o", "@0.3", "m", "@0.5")
     swap()
     sees("the ports swapped", "peek|/c64/memory|1536", both(1, 4 | 16))
-    # It would stay so for the next game.
+    # It stays so in this game, whatever happens to it.
+    begun = wait.log().count("it has begun ")
+    press("m5", "@0.3", "2")
+    assert wait("it has begun ", begun + 1), "no reset"
+    sees("swapped after a reset", "peek|/c64/memory|1536", both(1, 4 | 16))
+    press("m2", "@0.3", "o")
+    assert wait("S1: ") and wait("KB written"), "not saved"
+    press("m3", "@0.3", "o", "@1")
+    sees("swapped after a state", "peek|/c64/memory|1536", both(1, 4 | 16))
     swap()
     sees("and back", "peek|/c64/memory|1536", both(4 | 16, 1))
+    swap()
+    sees("swapped again", "peek|/c64/memory|1536", both(1, 4 | 16))
+    # The same one started anew is a new game, and so is any other.
+    ask("end|", 'Ok("done")')
+    ask("start|/games/c64/Probe.prg", 'Ok("done")')
+    sees("as usual", "peek|/c64/memory|1536", both(4 | 16, 1), 60)
+    swap()
+    sees("swapped before the next one", "peek|/c64/memory|1536", both(1, 4 | 16))
     press("^", "^2:", "@0.3")
     sees("both let go", "peek|/c64/memory|1536", both(0, 0))
 
@@ -3869,7 +3899,7 @@ def pull(qmp_path, wait, port):
         screenshot(qmp_path, "qemu-pull")
         _, size, _, data = (ROOT / "target/qemu-pull.ppm").read_bytes().split(b"\n", 3)
         width, height = map(int, size.split())
-        full = [all(amber(data[(y * width + x) * 3:][:3]) for x in range(1, width, width // 9)) for y in range(height)]
+        full = [all(amber(dot(data, y * width + x)) for x in range(1, width, width // 9)) for y in range(height)]
         return [y for y in range(height) if full[y] and not (y and full[y - 1])], height
 
     def seen(is_right, what):
@@ -4450,7 +4480,7 @@ def mcp(me, other, qmp_path, wait, port):
     assert value("mouse") == 2
     width, height, data = ai.picture
     assert (width, height) == (512, 480)
-    at = lambda x, y: data[(y * 2 * width + x * 2) * 3:][:3]
+    at = lambda x, y: dot(data, y * 2 * width + x * 2)
     assert at(0, 0) == b"\x40\x80\xc0" and at(39, 35) == at(0, 0) != at(40, 35) == at(55, 45), "not the picture of the game"
     assert len({data[i:i + 3] for i in range(0, len(data), 3)}) == 2, "the sign is in the picture"
     assert "It changed" not in ai.call("wait", timeout_ms=300, **{"for": "change"})
@@ -4668,7 +4698,7 @@ def game_modes(again, qmp_path, wait, port):
             screenshot(qmp_path, "qemu-game-modes")
             _, size, _, data = (ROOT / "target/qemu-game-modes.ppm").read_bytes().split(b"\n", 3)
             width, height = map(int, size.split())
-            if good(width, height, lambda x, y: tuple(b & 0xF0 for b in data[(y * width + x) * 3:][:3])):
+            if good(width, height, lambda x, y: tuple(b & 0xF0 for b in dot(data, y * width + x))):
                 return
             assert time.monotonic() < end, f"{what}: {width}x{height}"
             time.sleep(0.2)
@@ -4754,7 +4784,7 @@ def interlace(qmp_path, wait, port):
         screenshot(qmp_path, "qemu-interlace")
         _, now, _, data = (ROOT / "target/qemu-interlace.ppm").read_bytes().split(b"\n", 3)
         width, height = map(int, now.split())
-        pixel = lambda x, y: data[(y * width + x) * 3:][:2]
+        pixel = lambda x, y: dot(data, y * width + x, 2)
         return (width, height) == size and all((pixel(72, y)[0] > 200, pixel(72, y)[1] > 200) == (what == "red", what == "green") for y, what in places)
 
     def until(what, size, places=()):
@@ -4849,7 +4879,7 @@ def interlace(qmp_path, wait, port):
     while True:
         screenshot(qmp_path, "qemu-interlace")
         _, now, _, data = (ROOT / "target/qemu-interlace.ppm").read_bytes().split(b"\n", 3)
-        seen_there = [{data[(y * 1280 + x) * 3:][:2] for x in range(1280)} for y in range(720)] if now == b"1280 720" else []
+        seen_there = [{dot(data, y * 1280 + x, 2) for x in range(1280)} for y in range(720)] if now == b"1280 720" else []
         kinds = "".join("r" if any(p[0] > 200 and p[1] < 60 for p in line) else "g" if any(p[0] < 60 and p[1] > 200 for p in line) else "-" for line in seen_there)
         if re.search("(rr?gg?){15}", kinds):
             break
@@ -5704,7 +5734,7 @@ def shell(again, qmp_path, wait, port):
 
     with_the_mouse(press, clicker(wait, port), look, frozen, lambda: until("goes on", lambda at: at == (168, 145)))
     screenshot(qmp_path, "qemu-shell")
-    ground = (ROOT / "target/qemu-shell.ppm").read_bytes().split(b"\n", 3)[3][(60 * 384 + 60) * 3:][:3]
+    ground = dot((ROOT / "target/qemu-shell.ppm").read_bytes().split(b"\n", 3)[3], 60 * 384 + 60)
     assert ground[1] > ground[0] and ground[1] > ground[2], f"the background isn't green: {ground.hex()}"
     # The bar comes over the game when the mouse is pushed on at the upper edge, and goes with it. Its last line is amber. The game stands still
     # meanwhile, and into a standing picture QEMU doesn't mix what is over it: the page's points tell.

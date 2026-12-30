@@ -288,7 +288,7 @@ impl Bench {
             Order::Picture => tell(&Ask::Picture { input: self.input, rate: self.rate, drive_sound: self.drive_sound, side: 1 - self.side, told: self.told.clone() }),
             Order::Run(run) => tell(&Ask::Run(Run { input: self.input, rate: self.rate, drive_sound: self.drive_sound, side: 1 - self.side, told: self.told.clone(), ..run.clone() })),
             Order::Serve => tell(&Ask::Serve(self.told.clone())),
-            Order::Keep(..) => tell(&Ask::Keep(1 - self.side)),
+            Order::Keep(_, _, may_wait) => tell(&Ask::Keep(1 - self.side, *may_wait)),
             Order::Restore(file) => tell(&Ask::Restore(&unpacked(file).unwrap_or_default())),
         };
         let mut later = core::mem::take(&mut self.later);
@@ -300,7 +300,12 @@ impl Bench {
                     let (width, height) = report.video.map_or((0, 0), |v| (v.width, v.height));
                     let (picture, state) = (heap::drawn(self.room, 1 - self.side, width * height), answer.slice(MOST_STATE)?);
                     // Without a file it comes later.
-                    (!may_wait || !later.begin(head, picture, width, state)).then(|| pack(head, picture, width, state))
+                    if *may_wait {
+                        later.begin(head, picture, width, state);
+                        None
+                    } else {
+                        Some(pack(head, picture, width, state))
+                    }
                 }
                 _ => None,
             };
@@ -873,6 +878,8 @@ pub struct Play {
     /// Pictures of later, if somebody wants them.
     ahead: Ahead,
     was_ahead: (u32, bool),
+    /// The one that is being loaded was open, and had to make room.
+    goes_on: bool,
     #[cfg(feature = "test-keys")]
     lag: lag::Lag,
     /// Autofire was switched with Select: on which button, and what it is now.
@@ -1127,7 +1134,7 @@ impl Play {
             held: false,
             drive_sound: emu::DRIVE_SOUND_STANDARD,
             stage: Stage::Idle, id: 0, ids: 0, parked: Vec::new(), parks: false, anew: false, quick: false, sinks: false, room: 0, wanted: None, beside: None, no_file: None, inside: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Shot::None, size: (0, 0), fit: Fit::default(), fresh: false, drawing: Drawing::None,
-            pace: Pace::default(), rush: Rush::default(), before: None, hands: Hands::default(), layouts: Vec::new(), ahead: Ahead::default(), was_ahead: (0, false), #[cfg(feature = "test-keys")] lag: Default::default(), turbo: None, failed: false, began: 0, loads: false, stats: Stats::default(), memory: Memory::default(),
+            pace: Pace::default(), rush: Rush::default(), before: None, hands: Hands::default(), layouts: Vec::new(), ahead: Ahead::default(), was_ahead: (0, false), goes_on: false, #[cfg(feature = "test-keys")] lag: Default::default(), turbo: None, failed: false, began: 0, loads: false, stats: Stats::default(), memory: Memory::default(),
             mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), notes_folder: NotesFolder::Unknown, noted: 0, crash: None, ending: None,
             #[cfg(feature = "test-keys")]
             seen: lace::Seen::default(),
@@ -2316,6 +2323,7 @@ impl Play {
         self.hands = Hands { swapped: self.hands.swapped, ..Hands::default() };
         self.drawing = Drawing::None;
         self.pace.start(display.count());
+        audio.begin();
     }
 
     /// Call in every turn of the main loop. `paused`: somebody is in the menu.
@@ -2707,6 +2715,9 @@ impl Play {
                     (self.drives, self.screen, self.insert, self.asking) = (Drives::default(), None, None, None);
                     (self.memory.options, self.system) = (options, system);
                     (self.memory.buttons, self.memory.strange, self.memory.rates) = (buttons, strange, Default::default());
+                    // Ports are swapped for one game: it stays so after a reset and in a state, and the next game begins as usual.
+                    let (reset, m) = (self.memory.reset.is_some() || self.memory.new_disk.is_some(), &self.memory);
+                    self.hands.swapped &= self.goes_on || m.game == sum && (reset || self.from.is_some());
                     Past::Heads(self.memory.begin(system, sum, own))
                 }
                 Past::Heads(reading) => {
@@ -2773,7 +2784,7 @@ impl Play {
         let opened = paused && !core::mem::replace(&mut m.paused, paused);
         m.paused = paused;
         let starting = self.bench.as_ref().is_some_and(|b| b.now.starting);
-        if m.keep.is_none() && m.restore.is_none() && (opened || !paused && time::micros() > m.since + KEEP_US) {
+        if m.keep.is_none() && m.restore.is_none() && (opened || !paused && (time::micros() > m.since + KEEP_US || self.bench.as_mut().is_some_and(|b| core::mem::take(&mut b.later.again)))) {
             // Nobody wants to go on from there.
             if starting || self.rush.goes_back() && !opened {
                 m.since = time::micros();
@@ -2799,7 +2810,7 @@ impl Play {
                     m.since = time::micros();
                 }
                 // Standing still nobody waits for a picture.
-                Order::Keep(keep, m.head(&self.title), keep == Keep::Auto && !paused)
+                Order::Keep(keep, m.head(&self.title), keep == Keep::Auto && !paused && !bench.later.no_room)
             }
             None => m.restore.take().map_or(Order::Picture, |(n, state)| {
                 m.loading = Some(n);
@@ -2951,8 +2962,11 @@ impl Play {
                 return Found::Nothing;
             }
             // Loaded again it is still the same one for whoever knows its number.
-            self.id = self.parked.remove(at).id;
+            let before = self.parked.remove(at);
+            self.id = before.id;
+            (self.hands.swapped, self.goes_on) = (before.swapped, true);
         } else {
+            self.goes_on = false;
             self.ids += 1;
             self.id = self.ids;
         }
@@ -3108,7 +3122,9 @@ impl Play {
             println!("it has begun {} ms after its choice", (time::micros() - self.began) / 1000);
         }
         self.picture = Shot::Of { room: bench.room, side: bench.side, size: video.map_or((0, 0), |v| (v.width, v.height)) };
-        (self.fresh, self.frame) = (true, self.frame.wrapping_add(1));
+        // One that is followed by another for the same vsync isn't drawn.
+        self.fresh |= !self.pace.is_passed();
+        self.frame = self.frame.wrapping_add(1);
         #[cfg(feature = "test-keys")]
         self.lag.came();
         let (count, ran) = (core::mem::take(&mut bench.count), bench.ran.take());
