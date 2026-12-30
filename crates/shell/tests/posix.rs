@@ -356,6 +356,21 @@ fn the_code_before() {
     ]);
 }
 
+/// A command whose name is empty isn't there. It never stands for the folder one is in.
+#[test]
+fn no_name() {
+    same(&[
+        "\"\"; echo $?; ''; echo $?; x=; \"$x\"; echo $?; \"$none\"; echo $?; \"$x$none\"; echo $?; '' arg; echo $?; \"$x\" -l sub; echo $?; \"$(true)\"; echo $?; $none; echo $?; $none ''; echo $?; $none \"$x\" fruit.txt; echo $?; ''\"\"; echo $?",
+        "! \"\"; echo $?; ! \"$none\" arg; echo $?; if \"\"; then echo yes; else echo no $?; fi; if ! ''; then echo no; fi; while \"\"; do echo turn; done; echo $?; \"\" && echo yes; \"\" || echo no $?; \"\"; a=$?; echo $a",
+        "echo x | \"\"; echo $?; \"\" | cat; echo $?; \"\" | wc -l | tr -d ' '; echo x | '' arg | cat; echo $?; x=$(\"\"); echo \"$? [$x]\"; x=$(\"\" sub); echo \"$? [$x]\"; (\"\"); echo $?; { \"\"; }; echo $?; echo a | { ''; cat; }",
+        "a=1 \"\"; echo $? \"[$a]\"; \"\" 2>/dev/null; echo $?; \"\" < fruit.txt; echo $?; f() { \"$1\"; }; f; echo $?; f ''; echo $?; eval \"''\"; echo $?; eval ''; echo $?; set -- ''; \"$1\"; echo $?; \"$@\"; echo $?; sh -c '\"\"'; echo $?; command ''; echo $?; env ''; echo $?",
+        "e=$(\"\" 2>&1); [ -n \"$e\" ] && echo told; echo '\"\"; echo behind' > s.sh; sh s.sh; echo '\"$none\"' > s.sh; ./s.sh 2>/dev/null; sh s.sh; echo $?; for i in '' true; do \"$i\"; echo $?; done; case x in x) \"\";; esac; echo $?; trap '\"\"; echo end $?' EXIT",
+        "set -e; ! \"\"; if \"\"; then :; fi; \"\" || echo on; \"\"; echo never",
+        "set -e; x=; \"$x\" arg; echo never",
+        "set -e; $none; echo on; f() { \"\"; echo never; }; f; echo never",
+    ]);
+}
+
 /// What the tools can do that is rarer.
 #[test]
 fn rarer_options() {

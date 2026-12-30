@@ -131,6 +131,11 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
     let first = words.remove(0);
     let row = match table::find(&first.text).filter(|c| !c.is_shell()) {
         Some(row) => row,
+        // As a path it would be the folder one is in: `"$x"` with nothing in it.
+        None if first.text.is_empty() => {
+            ctx.port.borrow_mut().failure = Some(127);
+            return Err("\"\": not found".into());
+        }
         None => {
             let name = first.text.clone();
             if let Some(name) = ctx.now(move |w| setting_name(w.settings(), &name)).await {
