@@ -52,7 +52,8 @@ retro games. The emulators on the Pi itself are a C64, an Amiga 500 and a NES; m
    If it is to be nothing but a screen for a PC, add a line `# receive`: then pictures from the network are shown without anybody asking for them.
    How fast the processor runs is in the menu under System, Processor: 1800 MHz are normal for a Pi 4 B from revision 1.4 on, and overclocked on older ones.
    Beam writes that line itself and tries it for a minute first; whoever sets the clock or the voltage by hand is left alone.
-3. Put the card in, connect the network, switch on. The start screen stays until a key is pressed; then the device tells how it is, with its address, and then there is a shell.
+3. Put the card in, connect the network, switch on. The start screen stays until a key is pressed; then the device tells how it is: processor, memory, all storage (`boot` is what it was started from, `home` where games and what you save are),
+   keyboards, mice and controllers, and its address. Then there is a shell.
 4. In luneo, enter it in `~/.config/luneo/luneo.toml`; it appears as a monitor:
 
    ```toml
@@ -406,6 +407,7 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/proto` | the [protocol](docs/protocol.md), for the receiver and for senders |
 | `crates/menu`, `crates/intro` | menu, test images and start screen, plain computation |
 | `crates/beam`, `crates/term` | the own system, in the making: what its parts know of each other, and its screen, plain computation |
+| `crates/post` | the words and columns of what the device tells about itself after the start |
 | `crates/systems` | the one list of systems: names, folders, files, ROMs |
 | `crates/games` | the list of games, folders and files on the SD card |
 | `crates/files` | all files and folders on the card with long names, for reading and changing |

@@ -51,8 +51,6 @@ pub struct Keys {
     players: Cell<Players>,
     typed: Cell<Typed>,
     device: Cell<Option<(u16, u16)>>,
-    /// What it calls itself.
-    name: RefCell<String>,
     /// The keys belong to a game, but for a few.
     game: Cell<bool>,
     /// The keys belong to the shell, but for a few.
@@ -92,7 +90,7 @@ pub struct Keys {
 impl Keys {
     pub const fn new() -> Self {
         Self {
-            events: RefCell::new(Events::NONE), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None), name: RefCell::new(String::new()), game: Cell::new(false), shell: Cell::new(false), called: Cell::new(false), clicks: RefCell::new(Events::NONE), wheel: Cell::new(0), hand: Hand::NONE, seats: RefCell::new(Seats::NONE), fresh: Cell::new(0), catches: Cell::new(false), caught: Cell::new(None), rush: Cell::new(0), rushed: Cell::new(0), reset: Cell::new(false), beside: Cell::new(false), aside: Cell::new(0),
+            events: RefCell::new(Events::NONE), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None), game: Cell::new(false), shell: Cell::new(false), called: Cell::new(false), clicks: RefCell::new(Events::NONE), wheel: Cell::new(0), hand: Hand::NONE, seats: RefCell::new(Seats::NONE), fresh: Cell::new(0), catches: Cell::new(false), caught: Cell::new(None), rush: Cell::new(0), rushed: Cell::new(0), reset: Cell::new(false), beside: Cell::new(false), aside: Cell::new(0),
             #[cfg(feature = "test-keys")]
             points: Cell::new(false),
             #[cfg(feature = "test-keys")]
@@ -290,15 +288,9 @@ impl Keys {
         change(&self.players, |players| players.unplug(player, time::micros(), |key, down| self.push(key, down)));
     }
 
-    /// Vendor and product of the remote or keyboard, and what it calls itself.
-    pub fn set_device(&self, device: Option<((u16, u16), &str)>) {
-        self.device.set(device.map(|(id, _)| id));
-        *self.name.borrow_mut() = device.map_or(String::new(), |(_, name)| name.to_string());
-    }
-
-    /// Empty: it doesn't say.
-    pub fn device_name(&self) -> String {
-        self.name.borrow().clone()
+    /// Vendor and product of the remote or keyboard.
+    pub fn set_device(&self, device: Option<(u16, u16)>) {
+        self.device.set(device);
     }
 
     pub fn device(&self) -> Option<(u16, u16)> {

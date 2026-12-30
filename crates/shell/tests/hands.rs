@@ -108,7 +108,8 @@ fn the_start_is_told_first() {
     shell.wait();
     shell.report("Memory", "948 MB", true);
     shell.turn(&mut w, 40);
-    shell.report("Network", "no cable", false);
+    shell.report("Storage", "SD\nboot", true);
+    shell.report("Network", "no\ncable", false);
     // Keys that only want to get on do nothing else.
     shell.text("\n ");
     shell.button(Button::Ok, true);
@@ -117,7 +118,7 @@ fn the_start_is_told_first() {
     assert_eq!(shell.transcript().blocks.len(), 1);
     let Part::Text(lines) = &shell.transcript().blocks[0].parts[0] else { panic!() };
     let lines: Vec<String> = lines.iter().map(|l| l.iter().map(|s| s.text.as_str()).collect()).collect();
-    assert_eq!(lines, ["Memory      948 MB", "Network     no cable !"]);
+    assert_eq!(lines, ["Memory   948 MB", "Storage  SD", "         boot", "Network  no", "         cable !"]);
     shell.begin();
     shell.turn(&mut w, 40);
     // The report and the greeting.

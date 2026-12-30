@@ -1,5 +1,6 @@
 //! What a device calls itself.
 
+use crate::Link;
 use alloc::{format, string::{String, ToString}};
 
 /// The text in a string descriptor, as far as it can be shown on a line. Empty: there is none.
@@ -19,6 +20,12 @@ pub fn full_name(maker: &str, product: &str) -> String {
     } else {
         format!("{maker} {product}")
     }
+}
+
+/// How a device at a socket is connected in the end. Few say that they are only the receiver of one, and nothing else tells.
+pub fn link(name: &str) -> Link {
+    let name = name.to_ascii_lowercase();
+    if ["receiver", "dongle", "2.4g"].iter().any(|w| name.contains(w)) { Link::Receiver } else { Link::Usb }
 }
 
 #[cfg(test)]

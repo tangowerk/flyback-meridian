@@ -208,6 +208,8 @@ def hub(kernel, folder):
         rig.expect(rf"key: .*{key.upper()}|key: Char\('{key}'\) true|key: .* true", 5, before)
         before = rig.at
     assert read()[1].startswith(OLD_SUM)
+    plugged = rig.ask("plugged")[1]
+    assert len(re.findall("hub: true", plugged)) == 2 and "keyboard: true" in plugged, plugged
     said = everything(rig, image, "SLOW", "12 Mbit/s")
     rig.end()
     return said
@@ -233,6 +235,9 @@ def mouse(kernel, folder):
     rig.qmp("input-send-event", events=[press("wheel-up", False)])
     rig.expect("mouse: 0 0 1", 5, before)
     assert not [line for line in rig.log if "unknown report" in line], rig.log
+    # What the self test after the start tells.
+    plugged = rig.ask("plugged")[1]
+    assert re.findall(r"keyboard: (\w+), mouse: (\w+)", plugged) == [("true", "false"), ("false", "true")] and "hub: true" not in plugged, plugged
     rig.end()
 
 
@@ -494,6 +499,7 @@ def two(kernel, folder):
         rig.holds(0, 0, lambda: first.say(*xbox()))
 
     both(first, second)
+    assert re.findall(r'pad: \\?"([^"\\]*)', rig.ask("plugged")[1]) == ["Xbox One", "Switch"], rig.ask("plugged")[1]
     rig.take(first)
     rig.holds(1, A, lambda: second.state(right=4))
     # Another one takes the place that is free; the first one waits then until that one goes and a button is pressed.
