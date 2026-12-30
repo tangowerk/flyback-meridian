@@ -1,7 +1,7 @@
 //! Files made here, as others write them and as nobody should: what was packed comes out, or it is said what is wrong. Never a panic, never more memory
 //! than was allowed.
 
-use luneo_beam_zip::{Entries, Entry, Fault, LIST, MOST, TAIL, Unpack, find};
+use luneo_beam_zip::{Entries, Entry, Fault, LIST, MOST, Stream, TAIL, Unpack, find};
 use miniz_oxide::deflate::compress_to_vec;
 
 const LARGE: usize = 4 << 20;
@@ -94,9 +94,28 @@ fn list(zip: &[u8]) -> Result<Vec<Entry>, Fault> {
 }
 
 fn unpack(zip: &[u8], entry: &Entry) -> Result<Vec<u8>, Fault> {
-    let mut u = Unpack::new(zip, entry, LARGE)?;
-    while !u.step(zip)? {}
-    Ok(u.finish())
+    let mut u = Unpack::new(entry, LARGE)?;
+    let whole = loop {
+        match u.step(zip) {
+            Ok(true) => break Ok(u.finish()),
+            Ok(false) => {}
+            Err(why) => break Err(why),
+        }
+    };
+    // With no more of it than is asked for the same comes out.
+    let (mut s, mut out) = (Stream::new(entry)?, Vec::new());
+    let pieces = loop {
+        let wants = s.wants();
+        let (from, to) = (wants.start.min(zip.len() as u64), wants.end.min(zip.len() as u64));
+        assert!(to - from <= 17_000);
+        match s.step(&zip[from as usize..to as usize], from) {
+            Ok(Some(more)) => out.extend_from_slice(more),
+            Ok(None) => break Ok(out),
+            Err(why) => break Err(why),
+        }
+    };
+    assert_eq!(whole, pieces);
+    whole
 }
 
 /// The first file, or the first thing that is wrong.
@@ -239,7 +258,7 @@ fn no_step_takes_long() {
     let data = game(1 << 20, 3);
     for level in [0, 1, 9] {
         let zip = zip(&[File::new("a", &data, level)]);
-        let (mut u, mut steps, mut got) = (Unpack::new(&zip, &list(&zip).unwrap()[0], LARGE).unwrap(), 0, 0);
+        let (mut u, mut steps, mut got) = (Unpack::new(&list(&zip).unwrap()[0], LARGE).unwrap(), 0, 0);
         while !u.step(&zip).unwrap() {
             steps += 1;
         }

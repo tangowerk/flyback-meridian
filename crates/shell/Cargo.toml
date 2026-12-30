@@ -9,3 +9,7 @@ repository.workspace = true
 [dependencies]
 luneo-beam-home = { path = "../beam" }
 luneo-beam-tty = { path = "../tty" }
+luneo-beam-zip = { path = "../zip" }
+
+[dev-dependencies]
+miniz_oxide = { version = "0.9", features = ["with-alloc"] }

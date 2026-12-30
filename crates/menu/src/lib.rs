@@ -22,7 +22,7 @@ pub use button::Button;
 pub use files::{Folder, Item};
 pub use image::Image;
 pub use menu::{Action, Clock, Facts, Menu, Passes, Running, Sign, Usb};
-pub use settings::{FILE_LEN, PART, Settings, made_for};
+pub use settings::{FILE_LEN, PART, Settings, laced, made_for};
 pub use states::{Age, Saved, States};
 pub use tone::{Player, Tone};
 pub use pace::{Along, Pace, Push};

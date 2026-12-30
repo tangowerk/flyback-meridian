@@ -3,6 +3,7 @@
 //! The display sets the pace. At every vsync core 1 gets what is held and computes the next picture, which is ready long
 //! before the vsync after it. The machine stays in its room, where core 0 never goes: it only gets copies of what comes out.
 
+mod lace;
 #[cfg(feature = "test-keys")]
 mod lag;
 mod rewind;
@@ -30,6 +31,7 @@ use luneo_beam_proto::{Mode, SAMPLE_RATE, Sample, dither, dithers_alike};
 use luneo_beam_saves::{BLOCK, Head, OWN, Slot, head, pack, thumb, unpack};
 use luneo_beam_usb::Clicks;
 pub use rewind::{BACK, FORWARD, KEEP, Say};
+use lace::Fields;
 use rewind::Rush;
 
 /// Drawn per turn of the main loop: with the graphics chip's help or not, sound and network never wait for a whole picture.
@@ -936,6 +938,8 @@ pub struct Play {
     notes_folder: NotesFolder,
     /// When the last ones were written.
     noted: u64,
+    #[cfg(feature = "test-keys")]
+    pub seen: lace::Seen,
     /// Why the last one crashed, for the shell.
     crash: Option<String>,
     /// How long it may still write.
@@ -1011,6 +1015,8 @@ struct Memory {
     loading: Option<u8>,
     /// The last one of this game is made.
     last: bool,
+    /// Of its pictures, if they are only halves.
+    fields: Fields,
     /// The next start is a reset, with a new disk or this one.
     reset: Option<Option<Vec<u8>>>,
     new_disk: Option<bool>,
@@ -1129,6 +1135,8 @@ impl Play {
             stage: Stage::Idle, id: 0, ids: 0, parked: Vec::new(), parks: false, anew: false, quick: false, sinks: false, room: 0, wanted: None, beside: None, no_file: None, inside: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Shot::None, size: (0, 0), fit: Fit::default(), fresh: false, drawing: Drawing::None,
             pace: Pace { machine: 1, display: 1, locked: false, behind: 0, due: false, vsyncs: 0 }, rush: Rush::default(), before: None, hands: Hands::default(), layouts: Vec::new(), ahead: Ahead::default(), was_ahead: (0, false), #[cfg(feature = "test-keys")] lag: Default::default(), turbo: None, failed: false, began: 0, loads: false, stats: Stats::default(), memory: Memory::default(),
             mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), notes_folder: NotesFolder::Unknown, noted: 0, crash: None, ending: None,
+            #[cfg(feature = "test-keys")]
+            seen: lace::Seen::default(),
             granted: false, questions: Vec::new(), spent: 0, paused: false, given: 0, silent: false, left: None, slow: Slow::default(), on_display: false, told: None, has_past: false, screens: 0, from_file: None, back: None, reading: None, calls: Calls::default(),
         }
     }
@@ -2282,7 +2290,7 @@ impl Play {
         self.before.get_or_insert(display.mode());
         picture.playing = true;
         audio.music(false);
-        if let Some(mode) = self.mode.filter(|m| *m != display.mode()) {
+        if let Some(mode) = self.own_mode().filter(|m| *m != display.mode()) {
             picture.hold(mode, display);
         }
         keys.forget_typed();
@@ -2459,6 +2467,9 @@ impl Play {
                         (self.pace.vsyncs, self.pace.due, self.pace.display, self.fresh) = (display.count(), true, 0, true);
                     }
                 }
+                if !paused && !self.frozen {
+                    self.follow_fields(display, picture);
+                }
                 if self.frozen && event.is_none() && self.before.is_some() && !matches!(self.drawing, Drawing::Chip(..)) {
                     self.drawing = Drawing::None;
                     return self.leave(display, picture);
@@ -2498,6 +2509,7 @@ impl Play {
                     self.lag.given(self.frame);
                     if self.hurries().is_some() && !bench.now.starting {
                         let mut run = self.rush.next(keys.take_rush(), together, self.pace.machine.min(self.pace.display), self.pace.hz());
+                        run.weave = self.weaves(look, display.mode());
                         if !self.on_display {
                             // QEMU may be too slow for more than one picture at a time. There only the pictures count, not when they come.
                             run.time = if run.fast { run.time.max(4 * self.rush.ran().loud_us) } else { u32::MAX };
@@ -2707,8 +2719,14 @@ impl Play {
         if let Some(mode) = crate::bench::mode() {
             return Some(mode);
         }
+        // One that goes on with the shorter field of a picture has the same mode as always.
+        let usual = self.system.about().pictures.iter().find(|p| {
+            let period = p.ticks as u64 * 1_000_000_000 / p.clock as u64;
+            (p.width as usize, p.height as usize) == (video.width, video.height) && period.abs_diff(self.pace.machine) * 200 < period
+        });
+        let period = usual.map_or(self.pace.machine, |p| p.ticks as u64 * 1_000_000_000 / p.clock as u64);
         match tv {
-            true => self.screen.and_then(Mode::from_name).filter(|m| m.is_scart()).or_else(|| made_for(video.width, video.height, self.pace.machine)),
+            true => self.screen.and_then(Mode::from_name).filter(|m| m.is_scart()).or_else(|| made_for(video.width, video.height, period)),
             false => [Mode::Hdmi720p50, Mode::Hdmi720p60].into_iter().min_by_key(|m| m.period_ns().abs_diff(self.pace.machine)),
         }
     }
@@ -2716,7 +2734,7 @@ impl Play {
     /// Size and pace are those of the last picture. The display's mode stays as it is.
     fn follow(&mut self, video: Video) {
         self.size = (video.width, video.height);
-        let period = video.ticks as u64 * 1_000_000_000 / video.clock as u64;
+        let period = self.memory.fields.period(video);
         if self.pace.machine != period {
             // Compared with the display's anew.
             (self.pace.machine, self.pace.display) = (period, 0);
@@ -3101,6 +3119,7 @@ impl Play {
             self.stats.pictures = if pictures == 500 { 0 } else { 501 };
         }
         let failed = bench.now.failed.take().filter(|_| !self.failed);
+        self.note_field(count, ran.as_ref(), video);
         if let Some(video) = video {
             self.follow(video);
         }
@@ -3150,7 +3169,7 @@ impl Play {
         let Drawing::Lines(page, first, _) = self.drawing else { return };
         let last = (first + LINES).min(size.1);
         if !self.fit.is_for(self.size, size, !mode.is_scart()) {
-            self.fit = if mode.is_scart() { Fit::lines(self.size, size) } else { Fit::wide(self.size, size) };
+            self.fit = if self.memory.fields.is_whole() && mode.is_scart() && !mode.timing().interlaced { Fit::field(self.size, size) } else if mode.is_scart() { Fit::lines(self.size, size) } else { Fit::wide(self.size, size) };
         }
         let (pixels, interlaced) = (self.picture.pixels(), mode.timing().interlaced);
         for y in first..last {

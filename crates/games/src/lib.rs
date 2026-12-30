@@ -20,4 +20,5 @@ pub use library::{Disk, FILES, Game, GameId, Kind, Library, OneOf, Rom, State};
 pub use luneo_beam_systems::{Choice, FUNCTIONS, buttons, DRIVE_SOUND, DRIVE_SOUND_STANDARD, DRIVE_SOUNDS, DRIVES, Drives, Picture, RUN_AHEAD, RUN_AHEADS, System};
 pub use name::Name;
 pub use slow::Slow;
-pub use unzip::{Inside, Look, Member, Out, Unzip, member, members};
+pub use luneo_beam_zip::Look;
+pub use unzip::{Inside, Member, Out, Unzip, member, members};

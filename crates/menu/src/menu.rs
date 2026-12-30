@@ -4,7 +4,7 @@ use crate::files::{Folder, ItemId};
 use crate::games::List;
 use crate::buttons::{self as pads, SCOPE};
 use crate::view::{ACCENT, DIM, HOVER, LETTER, LIGHT, LINE, MARKED, PANEL, Spot, Text, View, WHITE, scale};
-use crate::{Button, Image, Pace, Settings, States, Tone, states};
+use crate::{Button, Image, Pace, Settings, States, Tone, laced, states};
 use alloc::{string::String, vec::Vec};
 use luneo_beam_games::buttons::{BUTTONS, Bind, Does, Layout};
 use luneo_beam_games::{Choice, DRIVE_SOUND, DRIVE_SOUNDS, Drives, GameId, Library, RUN_AHEAD, RUN_AHEADS, State, System};
@@ -1406,7 +1406,7 @@ impl Menu {
                     let y = p.row(i - first, i == self.row, name);
                     let mhz = 1_000_000_000_000 / mode.period_ns();
                     p.value(y, format_args!("{}.{:02} Hz", mhz / 1000, mhz % 1000 / 10));
-                    if mode == facts.mode {
+                    if mode == facts.mode || laced(mode) == Some(facts.mode) {
                         p.dot(y);
                     }
                 }

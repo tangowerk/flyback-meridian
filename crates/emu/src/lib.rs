@@ -56,6 +56,7 @@ pub mod drives;
 mod hard;
 mod input;
 mod inside;
+pub mod lace;
 mod nes;
 mod page;
 mod pc;
@@ -78,11 +79,12 @@ use core::ops::{Deref, DerefMut};
 pub use hard::journal::note as journal_note;
 pub use luneo_beam_systems::{has_ending, in_zip, is_zip};
 
-pub use luneo_beam_systems::{DRIVE_SOUND, DRIVE_SOUND_STANDARD, DRIVE_SOUNDS, DRIVES, Drives, RUN_AHEAD, RUN_AHEADS, drive_sound, run_ahead, OPTIONS, app_of};
+pub use luneo_beam_systems::{DRIVE_SOUND, DRIVE_SOUND_STANDARD, DRIVE_SOUNDS, DRIVES, Drives, INTERLACE, RUN_AHEAD, RUN_AHEADS, drive_sound, run_ahead, OPTIONS, app_of};
 
 pub use crew::{Alone, Crew, Job};
 pub use input::{Input, Keys, Mouse, Pad};
 pub use inside::Inside;
+pub use lace::Field;
 pub use luneo_beam_pc486::Zone;
 pub use luneo_beam_systems::{Choice, Rom, System, buttons};
 pub use rom::{Roms, Search};
@@ -263,6 +265,12 @@ pub trait Machine: Send {
     /// The mode it wants on a CRT, by its name in the list of modes: people have set those to their TV set. It may be another one after any
     /// picture; then the TV set is black for a moment. `None`: the one made for its pictures.
     fn screen(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// Of a picture that is only every other line of a whole one, which two of them make in turn: the upper or the lower ones. Everything else about it
+    /// is as with any other picture.
+    fn field(&self) -> Option<Field> {
         None
     }
 

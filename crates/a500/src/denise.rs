@@ -124,6 +124,8 @@ impl Log {
 
     pub fn begin(&mut self, look: &Look, ecs: bool, long: bool) {
         self.events.clear();
+        // A picture with a line less would leave the last one of another picture there, and be in a state with it.
+        self.starts.fill(0);
         self.first = look.clone();
         (self.ecs, self.long, self.lines) = (ecs, long, 0);
         self.laced = look.get(0x100) & 4 != 0;
