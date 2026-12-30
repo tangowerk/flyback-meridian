@@ -801,7 +801,9 @@ dependencies = [
 name = "luneo-beam-tool"
 version = "0.1.0"
 dependencies = [
+ "luneo-beam-app",
  "luneo-beam-proto",
+ "luneo-beam-systems",
  "luneo-beam-update",
 ]
 

@@ -1079,6 +1079,29 @@ fn on_a_large_card(name: &str, blocks: u32, per_cluster: u32) {
     }
 }
 
+/// An app with much data of its own on a large disk: whoever looks while it is copied sees how far that is, and a piece may lie anywhere.
+#[test]
+fn a_large_app_in_large_clusters() {
+    let image = large("app", 32 << 21, 64);
+    let (card, f) = (&image.card, &mut image.files());
+    wait(card, || f.make_folder("/apps")).unwrap();
+    let data = pattern(0, 3 * 32_768 * 7 + 500);
+    for (n, piece) in data.chunks(16_384).enumerate() {
+        wait(card, || f.write("/apps/film.app", n as u64 * 16_384, piece)).unwrap();
+        if n % 5 == 0 {
+            let list = wait(card, || f.list("/apps")).unwrap();
+            assert_eq!(list[0].entry.size, (n * 16_384 + piece.len()) as u64);
+        }
+    }
+    for (from, len) in [(0, 192), (512, 16_384), (32_768 - 100, 200), (3 * 32_768 + 7, 262_144), (data.len() - 10, 100), (data.len(), 10)] {
+        let (mut got, want) = (vec![0; len], &data[from..data.len().min(from + len)]);
+        assert_eq!(wait(card, || f.read("/apps/film.app", from as u64, &mut got)), Ok(want.len()));
+        assert!(got[..want.len()] == *want, "from {from}");
+    }
+    wait(card, || f.tidy()).unwrap();
+    assert_eq!(image.fsck(), Vec::<String>::new());
+}
+
 #[test]
 fn large_cards() {
     std::thread::scope(|s| {

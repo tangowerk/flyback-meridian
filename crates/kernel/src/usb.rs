@@ -20,6 +20,8 @@ const CONFIGURATION: u8 = 2;
 const REPORT: u8 = 0x22;
 const STRING: u8 = 3;
 const ENGLISH: u16 = 0x0409;
+/// A device's class: its maker's own.
+const OWN_CLASS: u8 = 255;
 const HUB_CLASS: u8 = 9;
 const HUB_DESCRIPTOR: u8 = 0x29;
 
@@ -773,6 +775,20 @@ impl Tree<'_> {
             return self.open_hub(slot, root, path).await;
         }
 
+        // Receivers of controllers by radio that can be several things (8BitDo) go on as this one only after somebody has asked for the texts, as Windows and Linux do
+        // with every device. Else they refuse to be configured, vanish and come back, for ever.
+        let mut called = String::new();
+        if about[4] == OWN_CLASS {
+            let mut text = [0; 255];
+            usb.try_control(slot, setup(GET_DESCRIPTOR, (STRING as u16) << 8, 0, 255), &mut text).await?;
+            called = self.name(slot, about[14], about[15]).await?;
+            if about[16] > 0 {
+                self.usb.try_control(slot, setup(GET_DESCRIPTOR, (STRING as u16) << 8 | about[16] as u16, ENGLISH, 255), &mut text).await?;
+            }
+            println!("usb: slot {}: calls itself {called:?}", slot.id);
+        }
+        let usb = &mut self.usb;
+
         let len = (u16::from_le_bytes([start[2], start[3]]) as usize).min(BUFFER);
         let mut buffer = [0; BUFFER];
         let all = &mut buffer[..len];
@@ -813,7 +829,7 @@ impl Tree<'_> {
         usb.open(slot, place, &endpoints[..count]).await?;
         usb.control(slot, setup(SET_CONFIGURATION, start[5] as u16, 0, 0), &mut []).await?;
 
-        let mut device = Device { slot: slot.id, id, name: String::new(), keys: [const { None }; INTERFACES], controllers: [const { None }; 2], stick: None, others: 0, unknown: 0, stopped: false };
+        let mut device = Device { slot: slot.id, id, name: called, keys: [const { None }; INTERFACES], controllers: [const { None }; 2], stick: None, others: 0, unknown: 0, stopped: false };
         let mut asked = [(0, 0); INTERFACES];
         // Interfaces and endpoints of keyboards with simple reports.
         let mut keyboards = [None; INTERFACES];

@@ -571,8 +571,18 @@ def broken(kernel, folder):
     rig.end()
 
 
+def shy(kernel, folder):
+    """The receiver of a controller by radio wants to be asked for its texts first, or it is never one."""
+    rig = Pads(kernel, folder)
+    pad = rig.put(usb_pads.Shy(folder, "y"), 1)
+    assert not pad.refused, pad.refused
+    rig.holds(0, A, lambda: pad.say(0, 20, 0, 0x10, *[0] * 16))
+    assert any('calls itself "Made up Shy Wireless Controller"' in line for line in rig.log), rig.log[-20:]
+    rig.end()
+
+
 # These need a QEMU that was built with usbredir.
-PADS = [two, alike, broken]
+PADS = [two, alike, shy, broken]
 TESTS = [superspeed, high, hub, mouse, early, several, exfat, formatted, pulled, *PADS]
 
 

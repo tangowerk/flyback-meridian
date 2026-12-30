@@ -12,5 +12,7 @@ name = "beam-update"
 path = "src/main.rs"
 
 [dependencies]
+luneo-beam-app = { path = "../app" }
 luneo-beam-proto = { path = "../proto" }
+luneo-beam-systems = { path = "../systems" }
 luneo-beam-update = { path = "../update" }

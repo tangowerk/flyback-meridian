@@ -993,6 +993,11 @@ async fn ls(ctx: &Ctx, mut args: Args) -> Res<Input> {
                 inside.retain(|e| hidden || !path::is_hidden(&e.name));
                 in_order(&mut inside);
                 all.add(&f.path, inside).map_err(named_ls)?;
+                // For people, not for scripts.
+                if ctx.screen {
+                    let path = f.path.clone();
+                    all.remarks.extend(ctx.world(move |w| w.remarks(&path)).await.unwrap_or_default());
+                }
             } else {
                 // The folder itself, as it was typed.
                 some.push(if named && f.is_folder() { Entry { name: w.text.clone(), ..f.entry } } else { f.entry });

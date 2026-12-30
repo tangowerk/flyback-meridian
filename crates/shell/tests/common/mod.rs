@@ -44,6 +44,8 @@ pub struct Fake {
     pub restarts: u32,
     /// Reading this fails.
     pub broken: Option<String>,
+    /// What is to be known of a folder.
+    pub remarks: Vec<String>,
     pub asked: u64,
     /// Every question waits so many times at most.
     pub slow: u64,
@@ -139,7 +141,7 @@ impl Fake {
             grows: false,
             restarts: 0,
             broken: None,
-            asked: 0,
+            remarks: Vec::new(), asked: 0,
             slow: 3,
             waits: None,
             alone: false,
@@ -276,6 +278,11 @@ impl World for Fake {
     fn list(&mut self, path: &str) -> Answer<Vec<Entry>> {
         slowly!(self, "list {path}");
         Poll::Ready(self.folder(path).map(|()| self.inside(path).into_iter().map(Self::to_entry).collect()))
+    }
+
+    fn remarks(&mut self, path: &str) -> Answer<Vec<String>> {
+        slowly!(self, "remarks {path}");
+        Poll::Ready(Ok(if path == "/games" { self.remarks.clone() } else { Vec::new() }))
     }
 
     fn entry(&mut self, path: &str) -> Answer<Entry> {

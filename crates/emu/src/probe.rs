@@ -41,6 +41,8 @@ pub struct Probe {
     spoils: bool,
     noise: u32,
     hostile: Hostile,
+    /// Of its own data: how much was read, and when that began.
+    own: Option<(u64, u64)>,
 }
 
 /// Ways to crash, for the test that nothing else goes down with a machine.
@@ -109,11 +111,14 @@ mod trouble {
     pub const FLUSHES: u8 = 55;
     /// An app that makes code runs some from the memory that it has for that; that is all right, too.
     pub const MADE: u8 = 56;
+    /// It reads all of its own data, and says how many KB of it were right and how many ms that took, instead of what is on the card. In the
+    /// data each four bytes are their own number.
+    pub const DATA: u8 = 57;
     pub const KEY: u8 = 0x40;
 
     #[cfg(target_os = "none")]
     #[allow(unsafe_code)]
-    fn micros() -> u64 {
+    pub fn micros() -> u64 {
         let (count, frequency): (u64, u64);
         // SAFETY: only reads the counter, which guests may.
         unsafe { core::arch::asm!("isb", "mrs {}, cntpct_el0", "mrs {}, cntfrq_el0", out(reg) count, out(reg) frequency, options(nostack)) };
@@ -122,7 +127,7 @@ mod trouble {
 
     /// On the PC nobody waits.
     #[cfg(not(target_os = "none"))]
-    fn micros() -> u64 {
+    pub fn micros() -> u64 {
         u64::MAX / 2
     }
 
@@ -407,7 +412,7 @@ impl Probe {
         assert!(trouble != trouble::LOAD, "made to");
         let disks = disks.into_iter().map(|(colour, _)| colour).collect();
         let chips = Chips { colour, disks: [game.first as u8 + 1, 0], x: 120, y: 100, ..Chips::default() };
-        Ok(Self { id: sum(game.data()), disks, chips, memory: vec![0; MEMORY], rate: 0, trouble, high: game.option(crate::System::Probe, 0) == 1, wish: None, spoils: false, noise: 0, hostile: Hostile::default() })
+        Ok(Self { id: sum(game.data()), disks, chips, memory: vec![0; MEMORY], rate: 0, trouble, high: game.option(crate::System::Probe, 0) == 1, wish: None, spoils: false, noise: 0, hostile: Hostile::default(), own: None })
     }
 
     /// The kind of its trouble if that began and is one that hurts.
@@ -434,6 +439,10 @@ impl Probe {
             trouble::SIZES => self.chips.small ^= true,
             trouble::ROOM => trouble::whole_room(),
             trouble::FLUSHES => trouble::flush(crew),
+            trouble::DATA if self.own.is_none() => {
+                self.own = Some((0, trouble::micros()));
+                self.wish = Some(Wish::Read { file: crate::DATA.into(), from: 0, len: crate::MOST });
+            }
             _ => {}
         }
     }
@@ -619,6 +628,16 @@ impl Machine for Probe {
     }
 
     fn told(&mut self, answer: &Told) {
+        if self.hurts() == trouble::DATA
+            && let (Some((done, since)), Told::Read(data)) = (&mut self.own, answer)
+        {
+            let right = data.as_chunks::<4>().0.iter().zip(*done / 4..).take_while(|(b, n)| **b == (*n as u32).to_le_bytes()).count() as u64 * 4;
+            *done += right;
+            (self.chips.bytes, self.chips.files) = ((*done >> 10) as u16, ((trouble::micros() - *since) / 1000).min(u16::MAX as u64) as u16);
+            if right == crate::MOST as u64 {
+                self.wish = Some(Wish::Read { file: crate::DATA.into(), from: *done, len: crate::MOST });
+            }
+        }
         if self.hurts() != 0 {
             return;
         }

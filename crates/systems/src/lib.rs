@@ -584,6 +584,11 @@ impl System {
         }
     }
 
+    /// Whether the kernel has its program. All others are only files, which images of cards and updates have to bring.
+    pub const fn is_built_in(self) -> bool {
+        !matches!(self, System::NeoGeo)
+    }
+
     /// The app of this name that starts without a file.
     pub fn alone(folder: &str) -> Option<System> {
         System::ALL.iter().copied().find(|s| s.about().alone && s.folder().eq_ignore_ascii_case(folder))
