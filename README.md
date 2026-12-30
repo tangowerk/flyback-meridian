@@ -131,6 +131,12 @@ While a game runs, the arrows with the right control key, the keypad, a remote's
 controller stop it and open its menu in the bar, as a mouse does that is pushed on at the upper edge: save and load a state,
 joystick port, disks, reset, end. For systems with a mouse any USB mouse will do, a remote's pointer, or a controller's right stick with the triggers as buttons (right trigger: left button).
 
+*Controller* in the menu of a game says what each button of a controller does: a direction, fire, a key of the machine or any key of the keyboard, a mouse button, or nothing.
+Press the button that you mean (A, B and the arrows are chosen with the mark), choose, done. It is for this game or for all of its system, and *Autofire* there presses the button
+again and again, every 2, 3, 5 or 10 pictures. While you play, Select held together with A, B, X or Y switches that button's autofire. A PC has no joystick: there the arrows of a keyboard
+are keys, and a controller presses the arrows, Ctrl (A), Alt (B), Space (X), Enter (Y, Start), Shift, Tab and Esc (Select). What you change is kept as text in `saves`: `NAME/SUM.CFG` for a
+game, `NAME/NAME.CFG` for a system.
+
 Every system has a signal of its own over SCART, with exactly its lines, pixels and pictures a second. It is chosen by itself and stands in the menu's list of
 modes under the system's name: *Geometry* moves and stretches it, in the game or without one, and leaves all other modes as they are.
 

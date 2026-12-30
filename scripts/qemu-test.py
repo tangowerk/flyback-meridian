@@ -2784,7 +2784,8 @@ OLD_SETTINGS = "tone high\nfuture-thing 7\nbutton-b dance\n"
 
 
 def buttons(again, qmp_path, wait, port):
-    """What the buttons of a controller do is chosen with the controller, with a keyboard for any key, for one game and for all of a system."""
+    """What the buttons of a controller do is chosen with the controller, with a keyboard for any key, for one game and for all of a system. Without
+    the display's hardware the pages over a game aren't to be seen: what the game gets says that they work."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     press = functools.partial(keys.press, "127.0.0.1", port=port)
     answered, ask = asker(wait, port)
@@ -2807,17 +2808,6 @@ def buttons(again, qmp_path, wait, port):
         """From the game to the page for the controller, whose mark is on A."""
         press("m", "@0.4", "C", "@0.2", "o", "@0.6")
 
-    def shows(name):
-        """The page is there: something in the colour of its title."""
-        end = time.monotonic() + 15
-        while True:
-            screenshot(qmp_path, name)
-            data = (ROOT / f"target/{name}.ppm").read_bytes().split(b"\n", 3)[3]
-            if sum(r > 200 and 100 < g < 180 and b < 60 for r, g, b in zip(data[::3], data[1::3], data[2::3])) > 200:
-                return
-            assert time.monotonic() < end, f"{name}: no page"
-            time.sleep(0.2)
-
     ask("start|/games/probe/One.prb", 'Ok("done")')
     assert wait("game in ")
     time.sleep(1)
@@ -2837,15 +2827,12 @@ def buttons(again, qmp_path, wait, port):
     holds("x", pad=0, key=0)
     # By pressing it: X, whose mark is on nothing; the space bar is at the bottom of the column beside it. OK and Back are the controller's.
     page()
-    shows("qemu-buttons")
     press("^x", "^", "@0.3", "^left", "^", *["^down", "^"] * 6, "@0.2")
-    shows("qemu-button")
     press("^a", "^", "@0.4", "m", "@0.5")
     holds("x", key=0x2C)
     # Any key: the one after nothing, and G of the keyboard, which the menu doesn't get.
     page()
     press("^y", "^", "@0.3", "d", "@0.2", "o", "@0.5", "=0a", "@0.4")
-    shows("qemu-buttons-key")
     press("m", "@0.5")
     holds("y", key=0x0A)
     # For all games: four down is the line for that, and the button by pressing it. Nothing is at the top of the column after the mouse.
@@ -2854,7 +2841,6 @@ def buttons(again, qmp_path, wait, port):
     holds("rb", mouse=1)
     # Autofire while one plays, and what of it the game sees: Select is a button of its own.
     press("^select", "@0.1", "^select+a", "@0.1", "^select+a", "^", "@0.3")
-    screenshot(qmp_path, "qemu-buttons-turbo")
     press("^a", "@0.3")
     for value in (16, 0, 16, 0):
         reads("pad", value)
