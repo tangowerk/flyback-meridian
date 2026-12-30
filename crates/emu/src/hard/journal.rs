@@ -7,8 +7,7 @@
 
 use alloc::{string::String, vec, vec::Vec};
 
-use luneo_beam_a500::harddisk::SECTOR;
-
+use super::SECTOR;
 use crate::{MOST, sum};
 
 /// Sectors of a record: with their list no more than one wish.

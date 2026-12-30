@@ -14,6 +14,7 @@ use core::ptr::{NonNull, null_mut};
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering::{Acquire, Relaxed, Release}};
 use linked_list_allocator::Heap;
 use luneo_beam_app::{self as app, App};
+use luneo_beam_emu::Zone;
 pub use luneo_beam_emu::answer::LARGEST_PICTURE;
 
 /// Free RAM on every Pi 4, also one with 1 GiB: behind the graphics chip's, before the firmware's.
@@ -77,10 +78,14 @@ pub struct Room {
     pub calls: cores::Calls,
     /// Where the guest has what it is.
     root: AtomicPtr<()>,
+    /// Whether it has that memory for code, and nobody has taken it yet.
+    code: AtomicBool,
     /// Its last answer (`emu::answer`).
     sheet: UnsafeCell<Vec<u8>>,
 }
 const HEAD: usize = 4096;
+/// At the end of the room of a machine that makes code of its own: only there the guest may run what it has written. Whole blocks of the map.
+pub const CODE: usize = 4 << 20;
 const _: () = assert!(size_of::<Room>() <= HEAD);
 
 impl Room {
@@ -195,7 +200,7 @@ pub fn init(memory: usize) {
     // SAFETY: RAM that nothing else uses.
     KERNELS.0.with(|heap| unsafe { heap.init(KERNEL.start as *mut u8, KERNEL.len()) });
     // SAFETY: the same.
-    (0..there).for_each(|n| unsafe { wipe(n) });
+    (0..there).for_each(|n| unsafe { empty(n, false) });
     crate::mmu::make_rooms();
 }
 
@@ -239,15 +244,28 @@ pub fn kernel_used() -> usize {
 /// No core may be at work for this guest.
 pub unsafe fn wipe(guest: usize) {
     // Nothing of ours is in there, and `load` makes it empty.
-    if is_app(guest) {
-        return;
+    if !is_app(guest) {
+        // SAFETY: the caller's word.
+        unsafe { make(guest, false) };
     }
+}
+
+/// `code`: for a machine that makes some of its own.
+unsafe fn make(guest: usize, code: bool) {
+    // SAFETY: the callers' word that nobody is there.
+    unsafe {
+        crate::mmu::let_run(guest, code);
+        empty(guest, code);
+    }
+}
+
+unsafe fn empty(guest: usize, code: bool) {
     let at = start(guest);
     let (part, calls, root) = (Part::new(Heap::empty()), cores::Calls::new(), AtomicPtr::new(null_mut()));
     // SAFETY: nobody is there, see above.
     unsafe {
-        (at as *mut Room).write(Room { part, calls, root, sheet: UnsafeCell::new(Vec::new()) });
-        (*Room::at(at).part.heap.get()).init((at + HEAD) as *mut u8, SIZE - HEAD);
+        (at as *mut Room).write(Room { part, calls, root, code: AtomicBool::new(code), sheet: UnsafeCell::new(Vec::new()) });
+        (*Room::at(at).part.heap.get()).init((at + HEAD) as *mut u8, SIZE - HEAD - if code { CODE } else { 0 });
     }
 }
 
@@ -255,13 +273,21 @@ pub unsafe fn wipe(guest: usize) {
 ///
 /// # Safety
 /// As `wipe`.
-pub unsafe fn scrub(guest: usize) {
+pub unsafe fn scrub(guest: usize, code: bool) {
     // SAFETY: nobody is there, see above.
     unsafe {
         core::ptr::write_bytes(start(guest) as *mut u8, 0, SIZE);
         core::ptr::write_bytes(pictures(guest).start as *mut u8, 0, pictures(guest).len());
-        wipe(guest);
+        make(guest, code);
     }
+}
+
+/// Guest: its memory for code, once.
+pub fn zone() -> Option<Zone> {
+    let room = cores::room()?;
+    let code = Room::at(room).code.swap(false, Relaxed);
+    // SAFETY: behind its heap, and nobody else gets it; the map lets it write and run there.
+    code.then(|| unsafe { Zone::new((room + SIZE - CODE) as *mut u32, CODE / 4) })
 }
 
 /// Puts an app from a file into its room, where nothing is left of the one before. Takes some 50 ms.

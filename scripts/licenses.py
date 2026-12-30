@@ -65,6 +65,8 @@ def main():
            "Its source, for every release: https://github.com/tangowerk/luneo-beam", "", (ROOT / "docs/third-party.md").read_text().strip()]
     for text, those in parts.items():
         out += ["", RULE, *(f"{p['name']} {p['version']} ({p['license']}){' ' + p['repository'] if p['repository'] else ''}" for p in those), RULE, "", text]
+    # Not a crate, but a part of the kernel (docs/third-party.md).
+    out += ["", RULE, "SeaBIOS 1.17.0 (LGPL-3.0-only) https://www.seabios.org", RULE, "", (ROOT / "crates/pc/bios/COPYING.LESSER").read_text().strip("\n")]
     pathlib.Path(sys.argv[1]).write_text("\n".join(out) + "\n")
     print(f"{sum(map(len, parts.values()))} crates, {len(parts)} texts")
 

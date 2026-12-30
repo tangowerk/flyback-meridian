@@ -62,6 +62,8 @@ const SCREEN_US: u64 = 3_000_000;
 const SCREENS: u64 = 4;
 /// Settings of games are written this often at most: they may come from the game itself, with every picture.
 const NOTES_US: u64 = 1_000_000;
+/// Without guards nobody runs code of its own: the machines are slower then, and do the same.
+const CODE: bool = !cfg!(feature = "unguarded");
 
 /// What core 1 is to do with a machine, and what came of it. All of this is the kernel's; the machine itself is in its room (`Desk`).
 struct Bench {
@@ -211,6 +213,10 @@ impl Host for Here {
     fn crew(&self) -> &dyn emu::Crew {
         &cores::Helpers
     }
+
+    fn zone(&self) -> Option<emu::Zone> {
+        heap::zone()
+    }
 }
 
 /// What a state is for.
@@ -240,7 +246,7 @@ impl Bench {
                 match &start.program {
                     Some(file) => start.move_in(self.room, file).map(Some),
                     None => {
-                        heap::scrub(self.room);
+                        heap::scrub(self.room, CODE && start.system.about().makes_code);
                         Ok(None)
                     }
                 }
@@ -2039,10 +2045,8 @@ impl Play {
         self.before.get_or_insert(display.mode());
         picture.playing = true;
         audio.music(false);
-        if let Some(mode) = self.mode.filter(|m| *m != display.mode())
-            && !picture.hold(mode, display, audio)
-        {
-            println!("no {mode} for the game");
+        if let Some(mode) = self.mode.filter(|m| *m != display.mode()) {
+            picture.hold(mode, display);
         }
         keys.forget_typed();
         self.hands = Hands { swapped: self.hands.swapped, ..Hands::default() };
@@ -2104,7 +2108,7 @@ impl Play {
                                 self.wanted = None;
                                 self.unpark(at, shelf, keys, display, picture, audio)
                             }
-                            Found::Not(why) => self.fail(why, display, picture, audio),
+                            Found::Not(why) => self.fail(why, display, picture),
                         };
                     }
                 }
@@ -2116,7 +2120,7 @@ impl Play {
                     let state = match self.look_back(shelf) {
                         Poll::Pending => return None,
                         Poll::Ready(Ok(state)) => state,
-                        Poll::Ready(Err(why)) => return self.fail(why, display, picture, audio),
+                        Poll::Ready(Err(why)) => return self.fail(why, display, picture),
                     };
                     if !cores::is_free() {
                         return None;
@@ -2147,13 +2151,13 @@ impl Play {
                     }), cores::PATIENCE_US);
                     None
                 }
-                Err(why) => self.fail(why, display, picture, audio),
+                Err(why) => self.fail(why, display, picture),
             },
             Stage::Building => {
                 let bench = self.bench.as_mut()?;
                 if let Some(e) = bench.error.take() {
                     self.bench = None;
-                    return self.fail(e.to_string(), display, picture, audio);
+                    return self.fail(e.to_string(), display, picture);
                 }
                 let (resumed, changed) = (bench.resumed, bench.changed);
                 if let Some(version) = &bench.version {
@@ -2209,15 +2213,13 @@ impl Play {
                         println!("{} wants {mode}", self.title);
                         self.screens = self.screens.max(now) + SCREEN_US;
                         self.drawing = Drawing::None;
-                        if !picture.hold(mode, display, audio) {
-                            println!("no {mode} for the game");
-                        }
+                        picture.hold(mode, display);
                         (self.pace.vsyncs, self.pace.due, self.pace.display, self.fresh) = (display.count(), true, 0, true);
                     }
                 }
                 if self.frozen && event.is_none() && self.before.is_some() && !matches!(self.drawing, Drawing::Chip(..)) {
                     self.drawing = Drawing::None;
-                    return self.leave(display, picture, audio);
+                    return self.leave(display, picture);
                 }
                 if !self.frozen && self.before.is_none() {
                     self.take_tv(keys, display, picture, audio);
@@ -2305,7 +2307,7 @@ impl Play {
                 }
                 (self.drawing, self.stage, self.ending, self.left) = (Drawing::None, Stage::Idle, None, None);
                 // The next one takes over the TV set.
-                if self.wanted.is_some() { None } else { self.leave(display, picture, audio) }
+                if self.wanted.is_some() { None } else { self.leave(display, picture) }
             }
         }
     }
@@ -2515,19 +2517,19 @@ impl Play {
         true
     }
 
-    fn fail(&mut self, why: String, display: &mut Display, picture: &mut Picture, audio: &mut Audio) -> Option<Event> {
+    fn fail(&mut self, why: String, display: &mut Display, picture: &mut Picture) -> Option<Event> {
         println!("game not started: {why}");
         (self.result, self.from) = (Some(Err(why.clone())), None);
         self.stage = Stage::Idle;
-        self.leave(display, picture, audio);
+        self.leave(display, picture);
         Some(Event::Failed(why))
     }
 
     /// Gives the TV set back.
-    fn leave(&mut self, display: &mut Display, picture: &mut Picture, audio: &mut Audio) -> Option<Event> {
+    fn leave(&mut self, display: &mut Display, picture: &mut Picture) -> Option<Event> {
         let before = self.before.take()?;
         picture.playing = false;
-        picture.hold(before, display, audio);
+        picture.hold(before, display);
         Some(Event::Ended)
     }
 

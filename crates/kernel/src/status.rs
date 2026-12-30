@@ -1,6 +1,6 @@
 //! The start screen (crates/intro), a small demo, and what there is to say about the network and this device.
 
-use crate::{audio::Audio, card, display::Display, heat::Heat, picture::Picture, println, time};
+use crate::{audio::Audio, card, display::Display, heat::Heat, mailbox, picture::Picture, println, time};
 use alloc::{format, string::String};
 use core::fmt;
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -121,7 +121,10 @@ impl Status {
             }
         }
         line("Running", format_args!("{}d {:02}:{:02}:{:02}", up / 86_400, up / 3600 % 24, up / 60 % 60, up % 60));
-        line("Chip", format_args!("{}", Heat::now()));
+        // Not behind a change of the mode, which takes the firmware long.
+        if !mailbox::is_busy() {
+            line("Chip", format_args!("{}", Heat::now()));
+        }
     }
 
     /// Call after a vsync while the start screen is to be seen: begins the next frame.

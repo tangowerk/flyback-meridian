@@ -4,6 +4,7 @@
 use crate::bench::{Part, timed};
 use crate::mailbox::{self, Error, Message};
 use crate::mmu;
+use alloc::{vec, vec::Vec};
 
 const SET_PHYSICAL_SIZE: u32 = 0x0004_8003;
 const SET_VIRTUAL_SIZE: u32 = 0x0004_8004;
@@ -27,6 +28,10 @@ pub struct Framebuffer {
     pub pitch: usize,
     pixels: &'static mut [u32],
     caches: [Cache; PAGES],
+    /// While the mode changes, there are no pages: whoever has one of before draws here.
+    nowhere: Option<Vec<u32>>,
+    /// Of `flush_part`.
+    flushed: usize,
 }
 
 /// What the CPU's caches may have of a page.
@@ -41,6 +46,13 @@ struct Cache {
 impl Framebuffer {
     /// Allocates the framebuffer. That frees the memory of the one before, which must not be used any more.
     pub fn new(width: u32, height: u32) -> Result<Self, Error> {
+        let mut m = Self::request(width, height);
+        mailbox::call(&mut m)?;
+        Self::from_answer(&m.0, width, height).inspect(Self::flush)
+    }
+
+    /// Asks for one. `from_answer` makes it of the answer.
+    pub fn request(width: u32, height: u32) -> Message {
         // One message, so the firmware sets everything up together.
         let request = [
             0, 0,
@@ -55,29 +67,40 @@ impl Framebuffer {
         let mut m = Message([0; 48]);
         m.0[..request.len()].copy_from_slice(&request);
         m.0[0] = request.len() as u32 * 4;
-        mailbox::call(&mut m)?;
+        m
+    }
 
-        let (got_width, got_height, depth) = (m.0[5], m.0[6], m.0[15]);
-        let (address, size, pitch) = ((m.0[23] & 0x3FFF_FFFF) as usize, m.0[24] as usize, m.0[28] as usize);
+    /// `flush` it before it is used: the cache may still have what was there before.
+    pub fn from_answer(m: &[u32; 48], width: u32, height: u32) -> Result<Self, Error> {
+        let (got_width, got_height, depth) = (m[5], m[6], m[15]);
+        let (address, size, pitch) = ((m[23] & 0x3FFF_FFFF) as usize, m[24] as usize, m[28] as usize);
         let fits = pitch >= width as usize * COLUMNS * 4 && pitch.is_multiple_of(4) && size >= pitch * height as usize * ROWS;
         if (got_width, got_height, depth) != (width, height, 32) || address == 0 || !fits {
             return Err(Error::NoAnswer);
         }
-        mmu::clean_invalidate(address, size);
         // SAFETY: the firmware gave us this memory, outside of ours. It is cached, see show_lines.
         let pixels = unsafe { core::slice::from_raw_parts_mut(address as *mut u32, size / 4) };
-        Ok(Self { width: width as usize, height: height as usize, pitch, pixels, caches: [Cache { new: true, old: true }; PAGES] })
+        Ok(Self { width: width as usize, height: height as usize, pitch, pixels, caches: [Cache { new: true, old: true }; PAGES], nowhere: None, flushed: 0 })
     }
 
-    /// Another size of the pages in the same memory; false: they don't fit.
-    pub fn set_size(&mut self, width: usize, height: usize) -> bool {
-        let fits = width * COLUMNS * 4 <= self.pitch && self.pitch / 4 * height * ROWS <= self.pixels.len();
-        if fits {
-            (self.width, self.height) = (width, height);
-            // Each page now has parts of others.
-            self.caches = [Cache { new: true, old: true }; PAGES];
-        }
-        fits
+    /// Pages of another size from now on, but none that anybody can draw on until `come_back`.
+    pub fn go_away(&mut self, width: usize, height: usize) {
+        (self.width, self.height, self.flushed) = (width, height, 0);
+        self.nowhere = Some(vec![0; width]);
+    }
+
+    pub fn come_back(&mut self) {
+        assert!(self.width * COLUMNS * 4 <= self.pitch && self.pitch / 4 * self.height * ROWS <= self.pixels.len(), "pages that don't fit");
+        self.nowhere = None;
+        // Each page now has parts of others.
+        self.caches = [Cache { new: true, old: true }; PAGES];
+    }
+
+    /// Also while it is away.
+    pub fn clear_line(&mut self, page: usize, y: usize) {
+        let start = self.start(page, y);
+        self.pixels[start..start + self.width].fill(0);
+        mmu::clean(self.address() + start * 4, self.width * 4);
     }
 
     pub fn address(&self) -> usize {
@@ -103,6 +126,9 @@ impl Framebuffer {
 
     /// Before the CPU looks at a page.
     fn take(&mut self, page: usize, changes: bool) {
+        if self.nowhere.is_some() {
+            return;
+        }
         if self.caches[page].old {
             timed(Part::CleanAfter, || self.forget(page));
             self.caches[page].old = false;
@@ -121,7 +147,10 @@ impl Framebuffer {
     pub fn seen(&mut self, page: usize, y: usize) -> &[u32] {
         self.take(page, false);
         let start = self.start(page, y);
-        &self.pixels[start..start + self.width]
+        match &self.nowhere {
+            Some(nowhere) => nowhere,
+            None => &self.pixels[start..start + self.width],
+        }
     }
 
     /// How many pixels in the middle of a page the CPU sees otherwise than they are in RAM. `careless`: without forgetting first what it had
@@ -130,7 +159,7 @@ impl Framebuffer {
     pub fn wrong(&mut self, page: usize, careless: bool) -> usize {
         let lines = self.height / 2..self.height / 2 + 16;
         self.caches[page].old &= !careless;
-        let seen: alloc::vec::Vec<u32> = lines.clone().flat_map(|y| self.seen(page, y).to_vec()).collect();
+        let seen: Vec<u32> = lines.clone().flat_map(|y| self.seen(page, y).to_vec()).collect();
         self.forget(page);
         let width = self.width;
         lines.enumerate().map(|(i, y)| self.seen(page, y).iter().zip(&seen[i * width..]).filter(|(a, b)| a != b).count()).sum()
@@ -139,24 +168,33 @@ impl Framebuffer {
     pub fn line(&mut self, page: usize, y: usize) -> &mut [u32] {
         self.take(page, true);
         let start = self.start(page, y);
-        &mut self.pixels[start..start + self.width]
+        match &mut self.nowhere {
+            Some(nowhere) => nowhere,
+            None => &mut self.pixels[start..start + self.width],
+        }
     }
 
     /// Lines drawn by the CPU are in its cache first: this makes them visible to the display.
     pub fn show_lines(&mut self, page: usize, first: usize, count: usize) {
-        for y in first..first + count {
+        for y in (first..first + count).filter(|_| self.nowhere.is_none()) {
             mmu::clean(self.address() + self.start(page, y) * 4, self.width * 4);
         }
     }
 
     /// Line `y` is to be as the one before.
     pub fn repeat_line(&mut self, page: usize, y: usize) {
+        if self.nowhere.is_some() {
+            return;
+        }
         self.take(page, true);
         let (from, to) = (self.start(page, y - 1), self.start(page, y));
         self.pixels.copy_within(from..from + self.width, to);
     }
 
     pub fn copy_line(&mut self, from: usize, to: usize, y: usize) {
+        if self.nowhere.is_some() {
+            return;
+        }
         self.take(from, false);
         self.take(to, true);
         let (from, to) = (self.start(from, y), self.start(to, y));
@@ -166,6 +204,16 @@ impl Framebuffer {
     /// Before the memory goes back to the firmware: nothing may be written to it from the cache later.
     pub fn flush(&self) {
         mmu::clean_invalidate(self.address(), self.pixels.len() * 4);
+    }
+
+    /// The same in pieces. True: that was the last one.
+    pub fn flush_part(&mut self) -> bool {
+        const PIECE: usize = 256 << 10;
+        let size = self.pixels.len() * 4;
+        let len = PIECE.min(size - self.flushed);
+        mmu::clean_invalidate(self.address() + self.flushed, len);
+        self.flushed += len;
+        self.flushed == size
     }
 
     /// Lets the firmware show a page.

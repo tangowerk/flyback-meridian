@@ -531,6 +531,8 @@ dependencies = [
  "badline-core",
  "luneo-beam-a500",
  "luneo-beam-home",
+ "luneo-beam-pc",
+ "luneo-beam-pc486",
  "luneo-beam-pictures",
  "luneo-beam-proto",
  "luneo-beam-ringlet",
@@ -585,6 +587,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-jit"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-kernel"
 version = "0.1.0"
 dependencies = [
@@ -608,6 +614,7 @@ dependencies = [
  "luneo-beam-remote",
  "luneo-beam-saves",
  "luneo-beam-shell",
+ "luneo-beam-signal",
  "luneo-beam-smb",
  "luneo-beam-storage",
  "luneo-beam-term",
@@ -640,6 +647,21 @@ dependencies = [
  "luneo-beam-home",
  "luneo-beam-remote",
  "smoltcp",
+]
+
+[[package]]
+name = "luneo-beam-pc"
+version = "0.1.0"
+dependencies = [
+ "luneo-beam-pc486",
+]
+
+[[package]]
+name = "luneo-beam-pc486"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "luneo-beam-jit",
 ]
 
 [[package]]
@@ -689,6 +711,13 @@ version = "0.1.0"
 dependencies = [
  "luneo-beam-home",
  "luneo-beam-tty",
+]
+
+[[package]]
+name = "luneo-beam-signal"
+version = "0.1.0"
+dependencies = [
+ "luneo-beam-proto",
 ]
 
 [[package]]

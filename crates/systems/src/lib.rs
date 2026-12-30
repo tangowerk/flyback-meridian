@@ -17,6 +17,8 @@ pub struct About {
     pub app: bool,
     /// It also starts without a file, by its name: `/apps/FOLDER`.
     pub alone: bool,
+    /// Its machine makes code of its own: it gets memory for that, and is only slower without.
+    pub makes_code: bool,
     /// Of an app with files: the folder of the card where people have them, `/HOME`, looked into first.
     pub home: &'static str,
     /// Files that it may read beside those of its folder, by their whole paths.
@@ -165,6 +167,7 @@ systems! {
         folder: "c64",
         app: false,
         alone: false,
+        makes_code: false,
         home: "",
         shared: &[],
         options: &[DRIVE_SOUND],
@@ -199,6 +202,7 @@ systems! {
         folder: "amiga",
         app: false,
         alone: false,
+        makes_code: false,
         home: "",
         shared: &[],
         options: &[
@@ -233,6 +237,29 @@ systems! {
         // All that a TV set shows, in high resolution; the lines of an interlaced picture come one half after the other.
         pictures: &[Picture { name: "AMIGA", width: 720, height: 285, clock: 3_546_895, ticks: 227 * 313 }],
     };
+    // Started from the image of its hard disk; its BIOS is in crates/pc.
+    Pc: About {
+        name: "PC",
+        title: "IBM PC 486",
+        folder: "pc",
+        app: false,
+        alone: false,
+        makes_code: true,
+        home: "",
+        shared: &[],
+        options: &[
+            // Many older games are as fast as the processor.
+            Choice { name: "speed", values: &["286", "386", "486", "full"], standard: 3 },
+            // Pictures a second. A TV set shows 60: with 70 the games have their right speed, and some pictures are left out.
+            Choice { name: "refresh", values: &["60", "70"], standard: 0 },
+        ],
+        endings: &[Ending { name: "IMG", disk: false, whole: false }],
+        roms: &[],
+        // Its memory of 16 MB, most of it empty, packed.
+        state_kb: 4096,
+        // It takes the modes that are there anyway: one for games, one for text.
+        pictures: &[],
+    };
     // A game of our own, crates/ringlet.
     Ringlet: About {
         name: "Ringlet",
@@ -240,6 +267,7 @@ systems! {
         folder: "ringlet",
         app: true,
         alone: true,
+        makes_code: false,
         home: "",
         shared: &[],
         options: &[],
@@ -254,6 +282,7 @@ systems! {
         folder: "player",
         app: true,
         alone: false,
+        makes_code: false,
         home: "music",
         shared: &["/music/Songlengths.md5", "/music/DOCUMENTS/Songlengths.md5"],
         options: &[
@@ -280,6 +309,7 @@ systems! {
         folder: "viewer",
         app: true,
         alone: false,
+        makes_code: false,
         home: "pictures",
         shared: &[],
         options: &[
@@ -300,6 +330,7 @@ systems! {
         folder: "weather",
         app: true,
         alone: true,
+        makes_code: false,
         home: "",
         shared: &[],
         options: &[],
@@ -315,6 +346,7 @@ systems! {
         folder: "radio",
         app: true,
         alone: true,
+        makes_code: false,
         home: "music",
         shared: &[],
         options: &[],
@@ -324,7 +356,7 @@ systems! {
         pictures: &[],
     };
     #[cfg(feature = "probe")]
-    Probe: About { name: "PROBE", title: "Probe", folder: "probe", app: false, alone: false, home: "", shared: &[], options: &[
+    Probe: About { name: "PROBE", title: "Probe", folder: "probe", app: false, alone: false, makes_code: true, home: "", shared: &[], options: &[
             Choice { name: "tone", values: &["low", "high"], standard: 0 }, DRIVE_SOUND,
         ], endings: &[Ending { name: "PRB", disk: true, whole: true }], roms: &[], state_kb: 16,
         pictures: &[Picture { name: "PROBE", width: 256, height: 240, clock: 1_789_773, ticks: 29_781 }] };

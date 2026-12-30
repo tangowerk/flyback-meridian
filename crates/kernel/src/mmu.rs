@@ -186,6 +186,28 @@ pub fn make_rooms() {
     unsafe { asm!("dsb ish", "isb", options(nostack)) };
 }
 
+/// Whether the guest in this room may run what it writes into the last `heap::CODE` bytes of it. The kernel never does.
+///
+/// # Safety
+/// No core is there. Not a room for apps.
+pub unsafe fn let_run(guest: usize, code: bool) {
+    assert!(guest < heap::GUESTS);
+    let end = (heap::start(guest) + heap::SIZE) / BLOCK;
+    // SAFETY: inside the arrays, and nobody uses this map.
+    let table = |i: usize| unsafe { (ROOMS.level2.get() as *mut u64).add(guest * 512 + i) };
+    let blocks = end - heap::CODE / BLOCK..end;
+    // SAFETY: as above. What was there is forgotten before something else is.
+    unsafe {
+        blocks.clone().for_each(|i| table(i).write_volatile(0));
+        asm!("dsb ishst", "tlbi aside1is, {}", "dsb ish", "isb", in(reg) (guest as u64 + 1) << 48, options(nostack));
+        for i in blocks {
+            let rights = if code { NOT_BY_KERNEL } else { NEVER_EXECUTE };
+            table(i).write_volatile((i * BLOCK) as u64 | INNER_SHAREABLE | NOT_GLOBAL | ACCESSED | CACHED << 2 | VALID | FOR_ALL | rights);
+        }
+        asm!("dsb ish", "isb", options(nostack));
+    }
+}
+
 /// The part of the maps for apps that stays, their rooms still shut.
 fn make_apps(kernel: *mut u64) {
     let (low, rooms, level1) = (APPS.low.get() as *mut u64, APPS.room.get() as *mut u64, APPS.level1.get() as *mut u64);

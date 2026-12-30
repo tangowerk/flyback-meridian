@@ -2,7 +2,7 @@
 //!
 //! No pairing yet: any host in the network can send a picture.
 
-use crate::{audio::Audio, card::{self, Shelf}, cores, date, front::Front, display::Display, eth::Ethernet, global::Global, heat::Heat, led, load::Loader, osd::{self, Keys, Osd, Report}, ota::Ota, picture::Picture, post::Facts, println, record::Tape, restart::{self, Start}, status::{self, Status}, sticks::Sticks, time, uart, usb};
+use crate::{audio::Audio, card::{self, Shelf}, cores, date, front::Front, display::Display, eth::Ethernet, global::Global, heat::Heat, led, load::Loader, mailbox, osd::{self, Keys, Osd, Report}, ota::Ota, picture::Picture, post::Facts, println, record::Tape, restart::{self, Start}, status::{self, Status}, sticks::Sticks, time, uart, usb};
 use alloc::{boxed::Box, format, vec::Vec};
 use core::{fmt::Write, future::Future, pin::pin, task::{Context, Waker}};
 use luneo_beam_home::Link;
@@ -185,6 +185,11 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         beam.lines.login = front.remote.login();
         beam.lines.poll(&mut interface, &mut sockets, &mut beam.door);
         audio.poll();
+        #[cfg(feature = "test-keys")]
+        if let Some(mode) = crate::world::MODE.0.take().filter(|m| m.is_scart() || !display.has_hardware()) {
+            picture.hold(mode, &mut display);
+        }
+        display.poll();
         let vsync = display.vsync();
         if let Some(vsync) = vsync {
             let page = picture.page(vsync.page);
@@ -256,7 +261,8 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         picture.menu_open = osd.is_used();
         part(3, before);
         ota.poll(sockets.get_mut::<tcp::Socket>(tcp), PORT, &mut audio, |cut| {
-            let done = osd.leave(&mut shelf, cut);
+            // The next kernel begins with whole ones.
+            let done = !display.is_changing() && osd.leave(&mut shelf, cut);
             if done {
                 shelf.sync();
             }
@@ -332,7 +338,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                 usb_longest = 0;
             }
             // Right away when the firmware slows the processor down or lets it go again, and how warm it is with each line above.
-            if seconds.is_multiple_of(10) {
+            if seconds.is_multiple_of(10) && !mailbox::is_busy() {
                 let heat = Heat::now();
                 if heat.limits != limits || seconds.is_multiple_of(60) {
                     println!("chip: {heat}");

@@ -27,6 +27,7 @@ luneo-beam-proto = { path = "../proto" }
 luneo-beam-record = { path = "../record" }
 luneo-beam-saves = { path = "../saves" }
 luneo-beam-shell = { path = "../shell" }
+luneo-beam-signal = { path = "../signal" }
 luneo-beam-smb = { path = "../smb" }
 luneo-beam-storage = { path = "../storage" }
 luneo-beam-term = { path = "../term" }

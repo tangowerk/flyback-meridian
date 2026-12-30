@@ -274,6 +274,7 @@ pub fn test(mut display: Display) -> ! {
             restart::watchdog();
             if let Some(mode) = Mode::from_name(name) {
                 display.set_mode(mode);
+                display.finish();
             }
             home.gone();
             let mut t = sample::transcript(page);
