@@ -1363,6 +1363,8 @@ def ahead(_qmp_path, wait, port):
             assert wait("lag: ", before + i + 1), "the border stays as it is"
             time.sleep(0.1 + 0.013 * i)
         found = re.findall(line, wait.log())[before:]
+        times = [int(n) for said in re.findall(r"^(lag: .*)", wait.log(), re.M) for n in re.findall(r"\d+", said)]
+        assert max(times) < 10_000_000, "a time before the beginning"
         print("lag: vsyncs", [int(v) for v, _ in found], "pictures", [int(p) for _, p in found])
         most, count = collections.Counter(int(p) for _, p in found).most_common(1)[0]
         assert count >= 6, "it differs from press to press"
@@ -5819,6 +5821,7 @@ def test_app_files():
 
 
 HOSTILE_CARD = ROOT / "target/test-hostile-card.img"
+WHOLE_CARD = ROOT / "target/test-whole-card.img"
 # Those that don't crash but hurt (probe.rs), and what they do.
 HOSTILE = {
     31: "a second for every answer", 32: "writes on all cores", 33: "reads on all cores", 34: "zeroes on all cores", 35: "locks on all cores", 36: "barriers on all cores",
@@ -5899,6 +5902,43 @@ def test_hostile():
     assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1 and "never came back" not in log, "not only the game"
     assert "good is too slow" not in log, "a good game is called slow"
     check_card(HOSTILE_CARD)
+
+
+def whole(found, _, wait, port):
+    """What is on the screen is one picture of the machine, also if it makes the next ones while that one is drawn."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    ask("start|/colours.prb", 'Ok("done")')
+    press("=40", "@0.2", "=40")
+    # As many lines as there are, which takes longest.
+    for name in ("288p50", "720p50"):
+        before = wait.log().count(f"\nmode {name} after")
+        ask(f"mode|{name}", 'Ok("asked")')
+        assert wait(f"\nmode {name} after", before + 1), f"no {name}"
+        for what, begins, ends in ("at its pace", (), ()), ("fast", ("[e2+4e",), ("]4e+e2",)):
+            press(*begins)
+            time.sleep(0.5)
+            ask("colours|on", 'Ok("')
+            time.sleep(4)
+            ask("colours|", 'Ok("')
+            drawn, mixed = map(int, re.findall(r'WORLD colours\| = Ok\("(\d+) drawn, (\d+) mixed', wait.log())[-1])
+            press(*ends)
+            print(f"WHOLE {name} {what}: {drawn} drawn, {mixed} mixed", flush=True)
+            found.append((name, what, drawn, mixed))
+    quiet(answered)
+
+
+def test_whole():
+    make_card(WHOLE_CARD)
+    with tempfile.TemporaryDirectory() as tmp:
+        (path := pathlib.Path(tmp, "colours.prb")).write_bytes(b"PRB1" + bytes([0xFF, 0, 0, 66]))
+        subprocess.run(["mcopy", "-i", f"{WHOLE_CARD}@@1048576", path, "::"], check=True)
+    log = run("whole pictures", "systems", "ready", functools.partial(whole, found := []), ("-drive", f"if=sd,format=raw,file={WHOLE_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log
+    assert all(drawn > 20 for *_, drawn, _ in found), f"hardly any pictures: {found}"
+    assert not any(mixed for *_, mixed in found), f"parts of two pictures: {found}"
+    check_card(WHOLE_CARD)
 
 
 def switching(qmp_path, wait, port):
@@ -7083,7 +7123,7 @@ KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,s
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "modes", "nas", "net", "newest")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring")}
-NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "switching", "systems", "game_modes", "interlace", "pull", "buttons", "joysticks", "app_files", "viewer", "ringlet", "player", "apps", "mcp", "record")}
+NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "game_modes", "interlace", "pull", "buttons", "joysticks", "app_files", "viewer", "ringlet", "player", "apps", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 NEEDS |= {"installs": {"card", "short-trial"}, "clock": {"keys", "short-trial"}}
 NEEDS |= {"output": {"keys"}}
@@ -7158,7 +7198,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_clock, test_output, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_one_disk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_clock, test_output, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_one_disk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):

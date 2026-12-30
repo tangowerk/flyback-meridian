@@ -1247,6 +1247,10 @@ impl Parts {
 #[cfg(feature = "test-keys")]
 pub static BOTH: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
+/// For the probe whose pictures have one colour each: whether a test looks at them, how many were drawn since then, and how many of them had two.
+#[cfg(feature = "test-keys")]
+pub static COLOURS: [core::sync::atomic::AtomicU32; 3] = [const { core::sync::atomic::AtomicU32::new(0) }; 3];
+
 /// A mode that a test wants, whatever is on the screen: only one of the output there is.
 #[cfg(feature = "test-keys")]
 pub static MODE: AskedMode = AskedMode(core::cell::Cell::new(None));
@@ -1381,6 +1385,11 @@ impl Test {
                 MODE.0.set(Some(mode));
                 "asked".to_string()
             })),
+            "colours" => {
+                let [_, drawn, mixed] = COLOURS.each_ref().map(|n| n.swap(0, core::sync::atomic::Ordering::Relaxed));
+                COLOURS[0].store((path == "on") as u32, core::sync::atomic::Ordering::Relaxed);
+                Poll::Ready(Ok(format!("{drawn} drawn, {mixed} mixed")))
+            }
             // `card|` what it is; `card|START|BLOCKS|COMMANDS`, behind it `far` or `self`, see `Card::measure`.
             "card" => Poll::Ready(crate::sd::Card::started().and_then(|card| if path.is_empty() { Ok(card.about()) } else {
                 let (each, count) = (from as usize, b.parse().unwrap_or(1));

@@ -3256,6 +3256,15 @@ impl Play {
 
     /// The picture is drawn: from the next vsync on it is on the TV set.
     fn seen(&mut self, page: usize, display: &mut Display, picture: &mut Picture) {
+        #[cfg(feature = "test-keys")]
+        {
+            use core::sync::atomic::Ordering::Relaxed;
+            let [is_on, drawn, mixed] = &crate::world::COLOURS;
+            if is_on.load(Relaxed) != 0 {
+                drawn.fetch_add(1, Relaxed);
+                mixed.fetch_add(display.fb.is_mixed(page) as u32, Relaxed);
+            }
+        }
         picture.forget(page);
         display.present(page);
         let came = self.pace.drawn(clock(display));
