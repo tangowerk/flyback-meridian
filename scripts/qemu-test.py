@@ -1083,11 +1083,11 @@ def states(again, qmp_path, wait, port):
     press("@0.5", "m0", "@0.2", "P", "o")
     assert wait("game in 384x272", 3) and wait("goes on"), "didn't go on"
     until("goes on", lambda at: at == third)
-    # The menu's opening makes a state; then the power goes.
+    # The menu's opening makes a state; when it is on the card the power goes.
     fourth = move()
-    written = lambda: wait("nothing", timeout=0.6)
+    before = wait.log().count("KB written")
     press("m")
-    written()
+    assert wait("KB written", before + 1), "the state isn't on the card"
     return fourth, first
 
 
