@@ -93,7 +93,7 @@ const VIEWS: [[f32; 9]; 4] = [
 ];
 
 /// Metres the near materials reach.
-const NEAR: f32 = 500.0;
+const NEAR: f32 = 250.0;
 /// Views from here on are times.
 const TIMES: usize = 1000;
 
@@ -104,7 +104,7 @@ fn moment(land: Land, view: usize, seconds: f32, look: [usize; 5]) -> Moment {
     let mood = Mood {
         // As light.json of the land has it.
         to_sun: v3(-0.62, 0.28, 0.73).unit(), sun: [10.0, 5.3, 2.1], night: 0.0, sky: [0.24, 0.33, 0.52], air: or(0, 0.5), zenith: [0.07, 0.15, 0.36], cloud: 0.9,
-        sea: [0.006, 0.022, 0.03], calm: 5.0, glow: [4.0, 10.0, 0.0, 0.0], lamps: 0.0, stars: 0.0, grade: [or(1, 0.48), or(2, 0.45), or(3, 1.4), or(4, 0.18)], tint: [1.0; 3], streaks: 0.12,
+        sea: [0.006, 0.022, 0.03], calm: 5.0, glow: [4.0, 10.0, 0.0, 0.0], lamps: 0.0, stars: 0.0, grade: [or(1, 0.48), or(2, 0.45), or(3, 1.12), or(4, 0.18)], tint: [1.0; 3], streaks: 0.12,
         shadows: [0.0, 0.004, 0.012], shown: 1.0,
     };
     let ship = Place::along(v3(sx, sy, sz), to - eye, 0.12);

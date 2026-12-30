@@ -2,6 +2,7 @@
 //! would let the chip read behind the end is refused. What the chip then makes of the pixels can only look wrong.
 
 use super::program::Texture;
+use super::things::Things;
 use alloc::vec::Vec;
 use core::ops::Range;
 
@@ -16,6 +17,9 @@ const SHIP: u32 = 101;
 const SCENE: u32 = 102;
 const MUSIC: u32 = 103;
 const LAND: u32 = 104;
+const MODELS: u32 = 105;
+const THINGS: u32 = 106;
+const LAMPS: u32 = 107;
 /// Heights along each side of the land.
 pub const SIDE: usize = 2048;
 /// Bytes of a corner of a mesh.
@@ -42,9 +46,10 @@ pub struct Data {
     pub music: Range<usize>,
     /// 1 / metres of the near materials, corner and side of the finer picture.
     pub land: [f32; 7],
+    pub things: Things,
 }
 
-fn word(file: &[u8], at: usize) -> Option<u32> {
+pub(super) fn word(file: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(*file.get(at..)?.first_chunk()?))
 }
 
@@ -83,7 +88,8 @@ impl Data {
         if !file.starts_with(MAGIC) || count > MOST {
             return None;
         }
-        let mut out = Self { textures: [None; Texture::ALL.len()], heights: 0, ship: Vec::new(), scene: 0..0, music: 0..0, land: [0.0; 7] };
+        let mut out = Self { textures: [None; Texture::ALL.len()], heights: 0, ship: Vec::new(), scene: 0..0, music: 0..0, land: [0.0; 7], things: Things::default() };
+        let mut found: [Range<usize>; 3] = [0..0, 0..0, 0..0];
         for i in 0..count {
             let entry = file.get(HEAD + i * ENTRY..HEAD + (i + 1) * ENTRY)?;
             let [number, first, size, level] = [0, 4, 8, 12].map(|at| word(entry, at).unwrap_or(0));
@@ -95,6 +101,7 @@ impl Data {
             match number {
                 HEIGHTS if size == SIDE * SIDE * 2 => out.heights = first,
                 SHIP => out.ship = parts(content, first)?,
+                MODELS | THINGS | LAMPS => found[(number - MODELS) as usize] = first..first + size,
                 SCENE => out.scene = first..first + size,
                 MUSIC => out.music = first..first + size,
                 LAND => {
@@ -112,6 +119,8 @@ impl Data {
                 }
             }
         }
+        let [models, things, lamps] = found.map(|r| (&file[r.clone()], r.start));
+        out.things = Things::read(models, things, lamps)?;
         (out.heights != 0).then_some(out)
     }
 

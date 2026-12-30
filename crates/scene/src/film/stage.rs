@@ -52,6 +52,8 @@ pub struct Item {
     /// Addresses of corners and instances.
     pub corners: u32,
     pub instances: u32,
+    /// Of the instances the first one.
+    pub first: u32,
     pub count: Count,
     /// Of what one instance's size counts, in metres; and how much it sways.
     pub unit: [f32; 4],
@@ -190,6 +192,13 @@ fn how(name: Name) -> (Mix, bool, bool, bool) {
     }
 }
 
+fn shape(item: &Item) -> Shape {
+    match item.count {
+        Count::Plain { corners, instances } => Shape::Plain { corners, instances, first: item.first },
+        Count::Indexed { indices, corners, base, instances } => Shape::Indexed { indices, size: corners * 2, corners, base, instances, first: item.first },
+    }
+}
+
 struct Writing<'a, 'b> {
     stage: &'a Stage<'a>,
     w: &'a mut Writer<'b>,
@@ -222,15 +231,23 @@ impl Writing<'_, '_> {
             code: self.stage.code[item.name as usize], defaults: self.stage.defaults, corners: item.corners, instances: item.instances, reads: &read, numbers: &numbers,
         };
         let (mix, deep, leaves, one_side) = how(item.name);
-        let shape = match item.count {
-            Count::Plain { corners, instances } => Shape::Plain { corners, instances },
-            Count::Indexed { indices, corners, base, instances } => Shape::Indexed { indices, size: corners * 2, corners, base, instances },
-        };
+        let shape = shape(item);
         Drawing { state: state(self.w, program, target, &from), flat: program.flat(), cache: program.cache(), mix, deep, leaves, one_side, mirrored, shape }
     }
 
     fn pass<'i>(&mut self, target: Surface, deep: bool, smooth: bool, mirrored: bool, items: impl Iterator<Item = &'i Item>) -> Commands {
-        let drawings: Vec<Drawing> = items.map(|i| self.drawing(&target, i, mirrored)).collect();
+        let mut drawings: Vec<Drawing> = Vec::new();
+        let mut before: Option<&Item> = None;
+        for item in items {
+            // Things of one model differ only in which of them and how many: they share the state.
+            let same = item.first != 0 || before.is_some_and(|b| b.first != 0);
+            let shared = before.filter(|b| same && (b.name, b.corners, b.instances, b.unit) == (item.name, item.corners, item.instances, item.unit)).and(drawings.last().copied());
+            drawings.push(match shared {
+                Some(d) => Drawing { shape: shape(item), ..d },
+                None => self.drawing(&target, item, mirrored),
+            });
+            before = Some(item);
+        }
         let pass = Pass { target, deep, smooth, drawings: &drawings };
         // Too many tiles for the memory: then there is no picture, instead of one that writes over something else.
         self.w.full |= pass.needs().iter().zip(self.stage.room).any(|(needs, has)| *needs > has);
@@ -245,7 +262,7 @@ impl Writing<'_, '_> {
 
 impl Item {
     pub fn full(name: Name) -> Self {
-        Self { name, corners: 0, instances: 0, count: Count::Plain { corners: 3, instances: 1 }, unit: [0.0; 4], place: Place::HOME, in_mirror: name == Name::Sky }
+        Self { name, corners: 0, instances: 0, first: 0, count: Count::Plain { corners: 3, instances: 1 }, unit: [0.0; 4], place: Place::HOME, in_mirror: name == Name::Sky }
     }
 }
 
@@ -351,6 +368,7 @@ fn numbers(n: &mut Numbers, shot: &Shot, still: &Shade) {
     n.set("zenith", &four(m.zenith, m.cloud));
     n.set("deep", &four(m.sea, m.calm));
     n.set("glow", &m.glow);
+    n.set("burn", &[m.glow[3]]);
     n.set("lamps", &[m.lamps, m.stars]);
     n.set("grade", &m.grade);
     n.set("tint", &four(m.tint, m.streaks));

@@ -36,46 +36,52 @@ roll city+3     -14
 roll city+5.8   4
 angle city+0    46
 
-# From the front, the evening sun behind it: the one look back, over the bay.
+# From the front, the evening sun behind it: the one look back, over the bay. It passes close by.
 shot approach+0
-eye approach+0    620  96  900
-eye approach+3.1  860 104  985
-to  approach+0    150 170 1330
-to  approach+3.1  640 134 1180
-ship approach+0   120 196 1365
-ship approach+3.1 690 140 1160
-roll approach+0   -8
-roll approach+3.1 12
-angle approach+0  34
-exposure approach+0 0.42
+eye approach+0    760  92  985
+eye approach+3.1  850  88  960
+to  approach+0    560 118 1130
+to  approach+3.1  800 101 1010
+ship approach+0   430 134 1225
+ship approach+1.6 610 116 1100
+ship approach+3.1 806 103 1004
+roll approach+0   -16
+roll approach+3.1 10
+angle approach+0  40
+exposure approach+0 0.40
 
-# Over the pad: it comes in above the eye, and turns.
+# Over the pad: it comes in above the eye, low and large, and turns.
 shot landing+0
-eye landing+0     2518 64 1112
-eye landing+5.1   2506 65 1166
-to  landing+0     2330 118 1190
-to  landing+5.1   2428  90 1142
-ship landing+0    2250 134 1210
-ship landing+2.6  2372 106 1172
-ship landing+5.1  2428  90 1146
-roll landing+0    -10
+eye landing+0     2512 62 1118
+eye landing+5.1   2498 62 1170
+to  landing+0     2400 98 1172
+to  landing+5.1   2436  84 1142
+ship landing+0    2330 118 1206
+ship landing+1.6  2392 104 1176
+ship landing+3.4  2424  95 1152
+ship landing+5.1  2434  88 1144
+heading landing+0   64
+heading landing+5.1 130
+roll landing+0    -14
 roll landing+5.1  0
 angle landing+0   50
 
 # Down.
 shot last_curve+0
-eye last_curve+0    2478 60.8 1186
-eye last_curve+5.7  2470 60.6 1178
-eye last_curve+12   2482 62.5 1190
-to  last_curve+0    2432 84 1142
-to  last_curve+5.7  2440 66 1140
-to  last_curve+12   2438 68 1138
-ship last_curve+0   2430 88 1144
-ship last_curve+4   2439 70 1141
+eye last_curve+0    2486 61.2 1184
+eye last_curve+5.7  2478 61.0 1176
+eye last_curve+12   2490 63.5 1190
+to  last_curve+0    2436 82 1142
+to  last_curve+5.7  2440 67 1140
+to  last_curve+12   2438 69 1138
+ship last_curve+0   2434 87 1144
+ship last_curve+3   2439 73 1141
 ship last_curve+5.7 2440 65.3 1140
+heading last_curve+0   132
+heading last_curve+5.7 150
 engine last_curve+0   12
 engine last_curve+5.7 6
 engine last_curve+7.5 0
-angle last_curve+0  40
+angle last_curve+0  44
 shown last_curve+10.5 1
 shown last_curve+12   0

@@ -3,7 +3,7 @@
 
   shot CUE+SECONDS            a hard cut; everything below belongs to it, until the next one
   eye CUE+SECONDS X Y Z       a key of a track, at a cue of the music and some seconds (+ or -) or at plain seconds
-Tracks: eye, to (what it looks at), ship: metres; angle (upper to lower edge), tilt, roll: degrees; the others as in `Mood` of crates/scene/src/film/stage.rs. # begins a comment.
+Tracks: eye, to (what it looks at), ship: metres; angle (upper to lower edge), tilt, roll, heading (by the compass, without it the way it flies): degrees; the others as in `Mood` of crates/scene/src/film/stage.rs. # begins a comment.
 """
 import json
 import pathlib
@@ -11,7 +11,7 @@ import re
 import struct
 import sys
 
-TRACKS = "eye:3 to:3 angle:1 tilt:1 ship:3 roll:1 engine:1 air:1 cloud:1 exposure:1 contrast:1 saturation:1 bloom:1 tint:3 streaks:1 shown:1"
+TRACKS = "eye:3 to:3 angle:1 tilt:1 ship:3 roll:1 engine:1 air:1 cloud:1 exposure:1 contrast:1 saturation:1 bloom:1 tint:3 streaks:1 shown:1 heading:1"
 
 
 def names(cues):

@@ -3,7 +3,7 @@
 
 NAME as in textures.h, or `heights` (land.raw) `ship` (corners, indices, corners * 24 bytes, indices * 4), `scene` (of script.py) `music` (MP3, 48000 Hz) or `land` (the folder with near.json and
 places.json: 1 / metres of the four near materials, corner and side of the finer picture, 7 f32). Mesa lays them out, for the chip that tools/shaders/shim.c pretends to be. The file, little endian: "LBFILM01", count, 0; for each texture 48 bytes: its number in
-textures.h (heights 100, ship 101, scene 102, music 103, land 104), where its bytes begin in the file (a multiple of 4096), how many, how far into them its largest level is, the state for the chip (24 bytes) without its address,
+textures.h (heights 100, ship 101, scene 102, music 103, land 104, models 105, things 106, lamps 107), where its bytes begin in the file (a multiple of 4096), how many, how far into them its largest level is, the state for the chip (24 bytes) without its address,
 8 of nothing; then the bytes. Heights: i16, 1/8 m. The ship: a count of parts, for each part corners and indices, then for each its corners and its 16 bit indices, both
 filled up to a multiple of 64. crates/scene/src/film/data.rs reads it and believes none of it.
 """
@@ -101,7 +101,8 @@ def land(folder):
 
 
 whole = lambda file: pathlib.Path(file).read_bytes()
-OTHERS = {"heights": (100, heights), "ship": (101, ship), "scene": (102, whole), "music": (103, whole), "land": (104, land)}
+OTHERS = {"heights": (100, heights), "ship": (101, ship), "scene": (102, whole), "music": (103, whole), "land": (104, land), "models": (105, whole),
+          "things": (106, whole), "lamps": (107, whole)}
 
 
 def main():

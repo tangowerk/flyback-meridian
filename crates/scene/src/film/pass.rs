@@ -23,9 +23,9 @@ pub(super) enum Mix {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Shape {
     /// Corners in their order, for each instance.
-    Plain { corners: u32, instances: u32 },
+    Plain { corners: u32, instances: u32, first: u32 },
     /// By 16 bit indices at an address, of which there are `size` bytes; `base` is added to each.
-    Indexed { indices: u32, size: u32, corners: u32, base: u32, instances: u32 },
+    Indexed { indices: u32, size: u32, corners: u32, base: u32, instances: u32, first: u32 },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -149,21 +149,27 @@ impl Pass<'_> {
         if self.is_map() {
             w.packet(DEPTH_OFFSET, [half(16, OFFSET_UNITS), half(0, OFFSET_SLOPE)], 8);
         }
-        let mut last = None;
+        let (mut last, mut state) = (None, None);
         for d in self.drawings {
             let set = (d.flat, d.cache, d.mix, d.deep, d.leaves, d.one_side, d.mirrored);
             if last != Some(set) {
                 last = Some(set);
                 self.set(w, d);
             }
-            w.packet(SHADER, [bits(0, d.state)], 4);
+            if state != Some(d.state) {
+                state = Some(d.state);
+                w.packet(SHADER, [bits(0, d.state)], 4);
+            }
             match d.shape {
-                Shape::Plain { corners, instances: 1 } => w.packet(PLAIN, [bits(8, corners), bits(0, TRIANGLES)], 9),
-                Shape::Plain { corners, instances } => w.packet(PLAIN_INSTANCES, [bits(40, instances), bits(8, corners), bits(0, TRIANGLES)], 13),
-                Shape::Indexed { indices, size, corners, base, instances } => {
+                Shape::Plain { corners, instances: 1, .. } => w.packet(PLAIN, [bits(8, corners), bits(0, TRIANGLES)], 9),
+                Shape::Plain { corners, instances, first } => {
+                    w.packet(BASE, [bits(32, first), bits(0, 0u32)], 8);
+                    w.packet(PLAIN_INSTANCES, [bits(40, instances), bits(8, corners), bits(0, TRIANGLES)], 13);
+                }
+                Shape::Indexed { indices, size, corners, base, instances, first } => {
                     // It counts only for the next one.
-                    if base != 0 {
-                        w.packet(BASE, [bits(0, base)], 8);
+                    if base != 0 || first != 0 {
+                        w.packet(BASE, [bits(32, first), bits(0, base)], 8);
                     }
                     w.packet(INDICES, [bits(32, size), bits(0, indices)], 8);
                     match instances {
@@ -397,8 +403,8 @@ mod tests {
         ] {
             let target = Surface::new(0x2A80_7000, width, height, format).unwrap();
             let drawings = [
-                drawing(Shape::Indexed { indices: 0x5000, size: 600, corners: 300, base: 0, instances: 1 }), drawing(Shape::Indexed { indices: 0x5000, size: 600, corners: 300, base: 1225, instances: 1 }),
-                drawing(Shape::Indexed { indices: 0x5000, size: 600, corners: 300, base: 0, instances: 1500 }), Drawing { mix: Mix::Add, leaves: false, ..drawing(Shape::Plain { corners: 6, instances: 900 }) },
+                drawing(Shape::Indexed { indices: 0x5000, size: 600, corners: 300, base: 0, instances: 1, first: 0 }), drawing(Shape::Indexed { indices: 0x5000, size: 600, corners: 300, base: 1225, instances: 1, first: 0 }),
+                drawing(Shape::Indexed { indices: 0x5000, size: 600, corners: 300, base: 0, instances: 1500, first: 7 }), Drawing { mix: Mix::Add, leaves: false, ..drawing(Shape::Plain { corners: 6, instances: 900, first: 0 }) },
             ];
             let mut memory = vec![0; 1 << 16];
             let mut w = Writer { memory: &mut memory, base: 0, at: 0, full: false };
@@ -406,7 +412,7 @@ mod tests {
             assert!(!w.full);
             let bin = packets(&memory, commands.bin);
             let count = |code: u8| bin.iter().filter(|p| p[0] == code).count();
-            assert_eq!([count(INDEXED), count(BASE), count(INDEXED_INSTANCES), count(PLAIN_INSTANCES), count(CONFIG), count(SHADER)], [2, 1, 1, 1, 2, 4]);
+            assert_eq!([count(INDEXED), count(BASE), count(INDEXED_INSTANCES), count(PLAIN_INSTANCES), count(CONFIG), count(SHADER)], [2, 3, 1, 1, 2, 1]);
             assert_eq!((count(DEPTH_OFFSET), bin.last().unwrap()[0]), (usize::from(format == Format::Depth16), FLUSH));
             let render = packets(&memory, commands.render);
             let supertiles = render.iter().find(|p| p[0] == SUPERTILES).unwrap();

@@ -6,6 +6,7 @@ use super::pass::Commands;
 use super::program::{Name, Texture};
 use super::stage::{Count, Item, Land, Mood, Shade, Shot, Stage, Surfaces};
 use super::surface::{Format, Surface};
+use super::things::Seen;
 use crate::list::Writer;
 use crate::math::{Camera, Place, V3};
 use alloc::vec::Vec;
@@ -51,6 +52,7 @@ pub struct Film {
     room: u32,
     indices: u32,
     sea: u32,
+    quad: u32,
     next: usize,
 }
 
@@ -82,6 +84,7 @@ pub struct Counts {
     pub made: usize,
     pub missing: usize,
     pub triangles: usize,
+    pub things: Seen,
 }
 
 impl Film {
@@ -114,6 +117,8 @@ impl Film {
         w.bytes(&ground::indices());
         let sea = w.align(64);
         sea_corners().iter().for_each(|v| w.word(v.to_bits()));
+        let quad = w.align(64);
+        [-1.0, -1.0, 1.0, -1.0, 1.0, 1.0, -1.0, -1.0, 1.0, 1.0, -1.0, 1.0f32].iter().for_each(|v| w.word(v.to_bits()));
         let textures = Texture::ALL.iter().map(|&t| {
             let at = w.align(32);
             data.state(t, file_address).map_or(0, |state| {
@@ -140,7 +145,7 @@ impl Film {
         }
         room[from..from + still.size()].fill(0xFF);
         let heights = file.get(data.heights..data.heights + SIDE * SIDE * 2)?;
-        Some(Self { ground: Ground::new(heights, SQUARES), data, code, defaults, textures, surfaces, still, plan, file: file_address, room: room_address, indices, sea, next: 0 })
+        Some(Self { ground: Ground::new(heights, SQUARES), data, code, defaults, textures, surfaces, still, plan, file: file_address, room: room_address, indices, sea, quad, next: 0 })
     }
 
     pub fn data(&self) -> &Data {
@@ -174,9 +179,13 @@ impl Film {
             items.push(item);
             casts.push(Item { name: Name::Cast, ..item });
         }
+        let mut lights = Vec::new();
+        let known = [Texture::Atlas, Texture::Glow, Texture::Facing].into_iter().all(has);
+        let things = if known { self.data.things.see(&moment.camera, self.file, moment.mood.lamps > 0.0, self.quad, &mut items, &mut lights) } else { Default::default() };
         items.extend(&seen.items);
         items.push(Item { corners: self.sea, count: Count::Plain { corners: (SEA_PARTS * SEA_PARTS * 6) as u32, instances: 1 }, in_mirror: false, ..Item::full(Name::Water) });
         items.push(Item::full(Name::Sky));
+        items.append(&mut lights);
 
         let which = self.next;
         self.next = 1 - which;
@@ -196,7 +205,7 @@ impl Film {
             commands, lists: [lists, LISTS as u32], more: [lists + LISTS as u32, MORE as u32], state: self.room + self.plan.tiles as u32,
         }).collect();
         let ship_triangles: usize = if ship.is_some() { self.data.ship.iter().map(|p| p.count / 3).sum() } else { 0 };
-        let counts = Counts { squares: seen.items.len(), made: seen.made, missing: seen.missing, triangles: seen.items.len() * ground::INDICES / 3 + ship_triangles };
+        let counts = Counts { squares: seen.items.len(), made: seen.made, missing: seen.missing, triangles: seen.items.len() * ground::INDICES / 3 + ship_triangles + things.triangles, things };
         // Squares are written rarely and lie anywhere among the slots.
         let squares = if seen.made > 0 { (self.plan.squares, SQUARES * ground::SLOT) } else { (0, 0) };
         Some((tasks, [(from, w.at), squares], counts))
@@ -241,7 +250,7 @@ mod tests {
             let camera = Camera::looking(v3(2600.0 + i as f32 * 40.0, 330.0, 4300.0), v3(-900.0, 260.0, 0.0), 0.75, 0.5);
             let (tasks, written, counts) = film.write(&file, &mut room, &Moment { camera, seconds: i as f32, mood, land: Land::default(), ship: Some(ship) }, page).expect("a picture");
             assert_eq!(tasks.len(), 13);
-            assert!(counts.missing == 0 && counts.squares > 5 && counts.triangles < 150_000, "{counts:?}");
+            assert!(counts.missing == 0 && counts.squares > 5 && counts.triangles - counts.things.triangles < 150_000, "{counts:?}");
             assert!(written.iter().all(|(from, len)| from + len <= room.len()) && (i == 0 || counts.made < 20), "{counts:?}");
         }
         assert!(Film::new(&file, 0x2800_0000, &mut room[..1 << 20], 0x3000_0000, [720, 288]).is_none());

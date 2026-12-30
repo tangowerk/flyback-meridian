@@ -25,14 +25,17 @@ macro_rules! tracks {
 
 tracks! {
     Eye "eye" 3 To "to" 3 Angle "angle" 1 Tilt "tilt" 1 Ship "ship" 3 Roll "roll" 1 Engine "engine" 1 Air "air" 1 Cloud "cloud" 1 Exposure "exposure" 1 Contrast "contrast" 1
-    Saturation "saturation" 1 Bloom "bloom" 1 Tint "tint" 3 Streaks "streaks" 1 Shown "shown" 1
+    Saturation "saturation" 1 Bloom "bloom" 1 Tint "tint" 3 Streaks "streaks" 1 Shown "shown" 1 Heading "heading" 1
 }
+
+/// Time and values.
+type Key = (f32, [f32; 3]);
 
 #[derive(Clone, Debug)]
 struct Keys {
     track: Track,
     /// Rising times.
-    keys: Vec<(f32, [f32; 3])>,
+    keys: Vec<Key>,
 }
 
 #[derive(Clone, Debug)]
@@ -79,7 +82,7 @@ impl Script {
                 if has != values || !(1..=MOST_KEYS).contains(&keys) {
                     return None;
                 }
-                let mut out: Vec<(f32, [f32; 3])> = Vec::new();
+                let mut out: Vec<Key> = Vec::new();
                 for _ in 0..keys {
                     let (time, mut value) = (r.float()?, [0.0; 3]);
                     for v in &mut value[..values] {
@@ -123,11 +126,14 @@ impl Script {
         }
         let mut camera = Camera::looking(eye, to, get(Track::Angle, 43.0).clamp(5.0, 120.0).to_radians(), 0.5);
         camera.place = Place::along(eye, to - eye, get(Track::Tilt, 0.0).to_radians());
-        // The ship points to where it flies, and where it hovers it keeps that.
+        // The ship points to where it flies. The slower it is, the more level it stays: it sinks onto a pad, it doesn't dive. `heading` says where to when it has stopped.
         let ship = find(Track::Ship).map(|k| {
             let ahead = k.speed(seconds);
-            let ahead = if ahead.length() > 0.05 { ahead } else { v3(1.0, 0.0, 0.0) };
-            Place::along(k.at(seconds).into(), v3(ahead.x, ahead.y * 0.6, ahead.z), get(Track::Roll, 0.0).to_radians())
+            let along = libm::sqrtf(ahead.x * ahead.x + ahead.z * ahead.z);
+            let climb = if along > 0.05 { (ahead.y / along).clamp(-0.5, 0.5) * (along / 120.0).min(1.0) } else { 0.0 };
+            let own = if along > 0.05 { libm::atan2f(ahead.x, -ahead.z).to_degrees() } else { 90.0 };
+            let heading = get(Track::Heading, own).to_radians();
+            Place::along(k.at(seconds).into(), v3(libm::sinf(heading), climb, -libm::cosf(heading)), get(Track::Roll, 0.0).to_radians())
         });
         let mut mood = *mood;
         mood.air = get(Track::Air, mood.air);
@@ -217,6 +223,16 @@ mod tests {
         // The ship looks to where it flies: north is -z, and so is its own.
         let ship = script.at(12.0, &mood, &land).ship.unwrap();
         assert!((-ship.z).dot(v3(0.0, 0.0, -1.0)) > 0.99);
+    }
+
+    #[test]
+    fn it_sinks_level() {
+        let ship: &[&[f32]] = &[&[0.0, 0.0, 90.0, 0.0], &[4.0, 4.0, 10.0, 0.0]];
+        let still: &[&[f32]] = &[&[0.0, 0.0, 0.0, 0.0]];
+        let script = Script::read(&file(&[(0.0, &[(0, still), (1, ship), (4, ship), (16, &[&[0.0, 180.0]])])])).unwrap();
+        let place = script.at(2.0, &mood(), &Land::default()).ship.unwrap();
+        // By the compass to the south, and hardly down.
+        assert!((-place.z).z > 0.99 && place.z.y.abs() < 0.05);
     }
 
     #[test]

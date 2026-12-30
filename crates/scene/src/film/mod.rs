@@ -9,6 +9,7 @@ mod script;
 mod show;
 mod stage;
 mod surface;
+mod things;
 
 pub use data::{CORNER, Data, Part, SIDE};
 pub use pass::Commands;
@@ -16,4 +17,5 @@ pub use program::{Name, Texture};
 pub use script::{Script, Track};
 pub use show::{Counts, Film, Moment, Task, Written};
 pub use stage::{Count, Item, Land, Mood, PASSES, Shade, Shot, Stage, Surfaces};
+pub use things::Seen;
 pub use surface::{Format, Surface};
