@@ -86,9 +86,10 @@ class Pi:
     def ask(self, line, seconds=30):
         """An answer of the bench or the world to exactly this question."""
         mark = rf"^(?:WORLD|BENCH) {re.escape(line.removeprefix('bench|'))} = (.*)$"
-        before = len(re.findall(mark, self.log(), re.M))
+        # Only what comes now: the log forgets its beginning, and with it answers of before.
+        last = self.log()[-300:]
         end, again = time.monotonic() + seconds, 0
-        while len(found := re.findall(mark, self.log(), re.M)) <= before:
+        while not (found := re.findall(mark, self.log().rpartition(last)[2], re.M)):
             # A packet may get lost.
             if time.monotonic() > again:
                 self.send(f"LB-ASK {line}")
