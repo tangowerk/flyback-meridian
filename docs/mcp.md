@@ -54,7 +54,8 @@ That never calls the menu bar over a game, as a hand on the mouse does by pushin
 
 ## Who goes first
 
-- While a program has the screen and the keys, a small sign with its name is at the upper right of the TV set, below the menu bar. It isn't in the pictures that are sent. A minute after the last call it is gone.
+- While a program has the screen and the keys, a small sign with its name is at the upper right of the TV set, below the menu bar, or somewhere else while a menu or a page is there. It isn't in the pictures that are sent:
+  they have what is under it. A minute after the last call it is gone.
 - **Any key, button or mouse at the TV set goes first.** What is held from afar is let go before that key counts, and for five seconds after the last one nothing from afar gets in; the AI is told so. Pictures, the shell's
   lines and files still work meanwhile.
 - One program at a time. Whether another PC may come in can only be answered at the device.

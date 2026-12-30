@@ -10,13 +10,12 @@ use crate::{audio::Audio, card::{self, Shelf}, date, display::Display, picture::
 use crate::v3d::{Gpu, Progress};
 use alloc::{format, string::{String, ToString}, sync::Arc, vec::Vec};
 use core::cell::{Cell, RefCell};
-use core::ops::Range;
 use core::task::Poll;
 use core::fmt::Write;
 use luneo_beam_games::buttons::{BUTTONS, Does};
 use luneo_beam_gpu::{demo, plain};
 use luneo_beam_home::{Bar, Wish as Asked, Zone};
-use luneo_beam_menu::{Action, Clock, Button, Facts, Menu, Passes, Running, Settings, Sign, SoundOut, Text, Usb, View};
+use luneo_beam_menu::{Action, Clock, Button, Cover, Facts, Menu, Passes, Running, Settings, Sign, SoundOut, Text, Usb, View};
 use luneo_beam_proto::{Desk, KeptNames, Mode, Remote, dither};
 use luneo_beam_usb::{Events, Key, Look, Pad, Players, Typed, Way, Who};
 
@@ -301,8 +300,8 @@ enum Below {
     Plain,
 }
 
-/// Pixels and lines, see `View::private`.
-pub type Private = Option<(Range<usize>, Range<usize>)>;
+/// The sign that somebody controls, and what is under it.
+pub type Private = Option<Arc<Cover>>;
 
 struct Drawing {
     page: usize,
@@ -310,6 +309,7 @@ struct Drawing {
     line: usize,
     view: View,
     below: Below,
+    cover: Option<Cover>,
 }
 
 pub struct Osd {
@@ -407,9 +407,10 @@ impl Osd {
     }
 
     /// Who controls this device from afar, for the TV set, and whether they have to wait for a person here.
-    pub fn sign(&mut self, name: Option<&str>, waits: bool) {
-        if self.menu.sign.as_ref().map(|s| (&s.name[..], s.waits)) != name.map(|n| (n, waits)) {
-            self.menu.sign = name.map(|n| Sign { name: n.to_string(), waits });
+    /// `beside`: where the menu of the bar is.
+    pub fn sign(&mut self, name: Option<&str>, waits: bool, beside: Option<(i32, i32, i32, i32)>) {
+        if self.menu.sign.as_ref().map(|s| (&s.name[..], s.waits, s.beside)) != name.map(|n| (n, waits, beside)) {
+            self.menu.sign = name.map(|n| Sign { name: n.to_string(), waits, beside });
             self.refresh = 0;
         }
     }
@@ -1086,14 +1087,14 @@ impl Osd {
                 } => Below::Waiting,
                 Some(_) => Below::Plain,
             };
-            self.private[page] = view.private();
-            self.drawing = Some(Drawing { page, line: 0, view, below });
+            let cover = view.cover();
+            self.drawing = Some(Drawing { page, line: 0, view, below, cover });
             if below == Below::Waiting {
                 return;
             }
         }
         self.drawing.take_if(|d| !d.view.fits(size));
-        let Some(Drawing { page, line: first, view, below }) = &mut self.drawing else { return };
+        let Some(Drawing { page, line: first, view, below, cover }) = &mut self.drawing else { return };
         if *below == Below::Waiting {
             // What the CPU read ahead meanwhile is old.
             display.clean_overlay(*page);
@@ -1108,6 +1109,9 @@ impl Osd {
             }
             view.draw(y, line);
             self.over.draw(y, line);
+            if let Some(cover) = cover {
+                view.draw_sign(y, line, cover);
+            }
             if six_bits {
                 dither(line, y, facts.mode.timing().interlaced);
             }
@@ -1115,6 +1119,7 @@ impl Osd {
         *first = last;
         if last == size.1 {
             let page = *page;
+            self.private[page] = cover.take().map(Arc::new);
             self.drawing = None;
             self.shown = Some(page);
             display.show_overlay(Some(page));

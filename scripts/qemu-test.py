@@ -4516,6 +4516,21 @@ def mcp(me, other, qmp_path, wait, port):
     assert wait("mode 480p60"), "not to the shell"
     ai.call("wait", **{"for": "still"}, still_ms=500)
     assert "the shell" in ai.call("status")
+    # No menu that hangs from the bar is covered by the sign, which is beside it. (Over a game that stands still QEMU shows neither.)
+    ai.call("press", keys=["F12"])
+    # Those of Beam and that of the game which is open, from whichever it begins with.
+    for title in range(6):
+        ai.call("wait", **{"for": "still"}, still_ms=300)
+        assert signs(), f"no sign beside menu {title}"
+        shutil.copy(ROOT / "target/qemu-mcp.ppm", ROOT / f"target/qemu-mcp-menu{title}.ppm")
+        _, size, _, shown = (ROOT / "target/qemu-mcp.ppm").read_bytes().split(b"\n", 3)
+        size = int(size.split()[0])
+        menu, reds = ([i // 3 for i in range(0, len(shown), 3) if shown[i:i + 3] == colour] for colour in (b"\x1a\x12\x06", b"\xe0\x20\x20"))
+        assert menu, f"no menu {title}"
+        (left, right), (top, bottom) = ((min(all), max(all)) for all in ([i % size for i in menu], [i // size for i in menu]))
+        assert not any(left <= i % size <= right and top <= i // size <= bottom for i in reds), f"the sign covers menu {title}"
+        ai.call("press", keys=["right"])
+    ai.call("press", keys=["escape", "escape"])
     ai.call("open", name="ONE")
     assert "a game" in ai.call("status")
     ai.call("open", name="shell")

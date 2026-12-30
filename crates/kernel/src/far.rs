@@ -150,7 +150,7 @@ impl Stage for Eye<'_> {
             return out.copy_from_slice(self.display.fb.seen(page, y));
         }
         let over = self.display.overlay().filter(|_| self.menu);
-        let hidden = over.and_then(|over| self.private[over].as_ref());
+        let hidden = over.and_then(|over| self.private[over].as_deref());
         self.display.seen_line(y, page, over, hidden, self.display.pulled(), out);
     }
 
