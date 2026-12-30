@@ -6,7 +6,7 @@ use crate::{
     folder::ENTRY,
     name::{self, New, Short},
 };
-use alloc::{collections::BTreeSet, string::String, vec, vec::Vec};
+use alloc::{string::String, vec, vec::Vec};
 use luneo_beam_home::Fault;
 
 pub const SECTOR: usize = 512;
@@ -72,29 +72,27 @@ pub struct Node<T> {
 /// What is to be on it. Number 0 is the root folder, and what is added first lies first: DOS wants that of its own files.
 pub struct Tree<T> {
     pub nodes: Vec<Node<T>>,
-    names: BTreeSet<(usize, Short)>,
 }
 
 impl<T> Default for Tree<T> {
     fn default() -> Self {
         let head = Head { name: [b' '; 11], attributes: FOLDER, time: [0; 2] };
-        Self { nodes: vec![Node { head, size: 0, what: None, folder: 0, first: 0, inside: 0 }], names: BTreeSet::new() }
+        Self { nodes: vec![Node { head, size: 0, what: None, folder: 0, first: 0, inside: 0 }] }
     }
 }
 
 impl<T> Tree<T> {
     /// With the name that it has already.
     pub fn add(&mut self, folder: usize, head: Head, size: u32, what: Option<T>) -> usize {
-        self.names.insert((folder, head.name));
         self.nodes[folder].inside += 1;
         self.nodes.push(Node { head, size, what, folder, first: 0, inside: 0 });
         self.nodes.len() - 1
     }
 
-    /// The name that DOS gives to something with this one in that folder.
+    /// The name that DOS gives to something with this one in that folder. Looks at all that is there.
     pub fn name(&self, folder: usize, name: &str) -> Result<Short, Fault> {
         let mut new = New::of(&name.to_ascii_uppercase())?;
-        let taken = |short: &Short| self.names.contains(&(folder, *short));
+        let taken = |short: &Short| self.nodes[1..].iter().any(|n| n.folder == folder && n.head.name == *short);
         let short = new.short(taken);
         if !taken(&short) {
             return Ok(short);
@@ -224,7 +222,11 @@ impl<T> Tree<T> {
     }
 
     fn entries(&self, folder: usize) -> Vec<u8> {
-        self.nodes.iter().skip(1).filter(|n| n.folder == folder).flat_map(|n| entry(&n.head, n.first, n.size)).collect()
+        let mut all = Vec::new();
+        for n in self.nodes.iter().skip(1).filter(|n| n.folder == folder) {
+            all.extend_from_slice(&entry(&n.head, n.first, n.size));
+        }
+        all
     }
 }
 
@@ -367,12 +369,16 @@ const FOLDER_MOST: u32 = 65_536 * ENTRY as u32;
 
 /// What is in a folder of a disk with DOS: with the first cluster and the size.
 pub fn entries(data: &[u8]) -> Vec<(Head, u32, u32)> {
-    let all = data.as_chunks::<ENTRY>().0.iter().take_while(|e| e[0] != 0);
-    all.filter(|e| e[0] != 0xE5 && e[0] != b'.' && e[11] & LABEL == 0)
-        .map(|e| {
-            let mut name = [0; 11];
-            name.copy_from_slice(&e[..11]);
-            (Head { name, attributes: e[11] & 0x37, time: [u16_at(e, 24) as u16, u16_at(e, 22) as u16] }, u16_at(e, 26), u32_at(e, 28))
-        })
-        .collect()
+    let mut all = Vec::new();
+    for e in data.as_chunks::<ENTRY>().0 {
+        if e[0] == 0 {
+            break;
+        }
+        if e[0] != 0xE5 && e[0] != b'.' && e[11] & LABEL == 0 {
+            let mut head = Head { name: [0; 11], attributes: e[11] & 0x37, time: [u16_at(e, 24) as u16, u16_at(e, 22) as u16] };
+            head.name.copy_from_slice(&e[..11]);
+            all.push((head, u16_at(e, 26), u32_at(e, 28)));
+        }
+    }
+    all
 }

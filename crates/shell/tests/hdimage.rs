@@ -159,6 +159,12 @@ fn what_starts_the_game() {
     d.world.put("/home/Cave/Level Data/edit.com", Kind::File, b"x");
     d.run("hdimage -f -r 'level data\\edit' Cave my.img");
     assert!(auto(&d).ends_with("CD \\CAVE\\LEVELD~1\r\nEDIT.COM\r\n"));
+    // Only further down there is one.
+    for (path, kind) in [("/home/Deep", Kind::Folder), ("/home/Deep/bin", Kind::Folder), ("/home/Deep/bin/deep.exe", Kind::File), ("/home/Deep/dosbox.bat", Kind::File)] {
+        d.world.put(path, kind, b"x");
+    }
+    d.run("hdimage -f Deep my.img");
+    assert!(auto(&d).ends_with("CD \\DEEP\\BIN\r\nDEEP.EXE\r\n"), "{}", d.last());
 }
 
 #[test]

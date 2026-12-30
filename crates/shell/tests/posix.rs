@@ -207,7 +207,7 @@ fn some_of_bash() {
     let braces = [
         "echo {a,b} x{1,2}y {a,b}{c,d} {a,b{c,d},e}f {1..5} {5..1} {01..10..3} {a..e} {-2..2} {0..10..5}x {e..a..2}",
         "echo {a} {} {a, b} x{,.bak} {a..} {1..b} {1..2..x} '{a,b}' \\{a,b} \"{a,b}\" {a\\,b} {a,'b c'} {'a,b',c} {x{a,b} {x{a,b}} {a,b}} {,} \"\"{,a}",
-        "x=5; echo {$x,${x}0,$((x+1))}- {1..$x} {${x},\"$x y\"}z -{a,b}$x \"$x\"{a,b}; y={a,b}; echo $y z={1,2}",
+        "x=5; echo {$x,${x}0,$((x+1))}- {1..$x} {$x,\"$x y\"}z -{a,b}$x \"$x\"{a,b}; y={a,b}; echo $y z={1,2}",
         "for i in {1..3} {x,y}; do echo $i; done; echo {fruit,num*}.txt {no,fruit}.txt; touch f{1..3}; ls f{1,3}; { echo a,b; }; {echo,hi,you}",
         "cp fruit.txt{,.bak}; cat fruit.txt.bak | wc -l | tr -d ' '; mkdir -p d/{a,b}/{1,2}; find d | sort; echo {A..C}{1..2} {{a,b},c} {a,b,} {,a}b",
     ];

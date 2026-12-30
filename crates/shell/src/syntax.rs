@@ -1,6 +1,7 @@
 //! Scripts as POSIX writes them, read into a tree. Beam's own on top: `fn name(a b) { }`, and numbers as the C64 has them (`$0400`).
 
 use alloc::{boxed::Box, format, rc::Rc, string::String, vec, vec::Vec};
+use core::mem::take;
 
 pub type List = Vec<Chain>;
 
@@ -81,7 +82,7 @@ pub enum Redirect {
 pub type Word = Vec<Piece>;
 
 /// `quoted`: neither split nor a pattern.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum Piece {
     Text { text: String, quoted: bool },
     Value { name: String, how: How, quoted: bool },
@@ -89,7 +90,7 @@ pub enum Piece {
     Math { word: Word, quoted: bool },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum How {
     Plain,
     Length,
@@ -125,6 +126,8 @@ struct Parser {
     here: Option<(usize, usize)>,
     /// The word that would end a text of `<<`, if it never came.
     waits: Option<String>,
+    /// Where in the last word `{`, `,` and `}` stand outside of quotes.
+    marks: Vec<usize>,
 }
 
 /// The word that a typed line still waits for, to end a text of `<<`.
@@ -190,88 +193,68 @@ fn push(word: &mut Word, c: char, quoted: bool) {
     }
 }
 
-/// What the first `{ }` in it stands for, as bash has it.
-fn braces(word: &Word, most: usize) -> Option<Result<Vec<Word>, ()>> {
-    type Place = (usize, usize);
-    let marks: Vec<(Place, char)> = word.iter().enumerate().flat_map(|(i, p)| {
-        let text = if let Piece::Text { text, quoted: false } = p { text } else { "" };
-        text.char_indices().filter(|(_, c)| "{,}".contains(*c)).map(move |(k, c)| ((i, k), c))
-    }).collect();
-    let part = |from: Place, to: Place, into: &mut Word| {
-        for (i, p) in word.iter().enumerate().take(to.0 + 1).skip(from.0) {
-            match p {
-                Piece::Text { text, quoted } => {
-                    let text = &text[if i == from.0 { from.1 } else { 0 }..if i == to.0 { to.1 } else { text.len() }];
-                    if !text.is_empty() || *quoted {
-                        into.push(Piece::Text { text: text.into(), quoted: *quoted });
-                    }
-                }
-                p if i < to.0 => into.push(p.clone()),
-                _ => (),
-            }
-        }
-    };
-    for (n, &(open, _)) in marks.iter().enumerate().filter(|(_, m)| m.1 == '{') {
+/// What the first `{ }` in the text of a word stands for, as bash has it. `marks`: where in it `{`, `,` and `}` stand outside of quotes.
+fn braces(text: &[char], marks: &[usize], most: usize) -> Option<Result<Vec<Vec<char>>, ()>> {
+    for (n, &open) in marks.iter().enumerate().filter(|m| text[*m.1] == '{') {
         let (mut depth, mut cuts) = (0, vec![open]);
-        let close = marks[n..].iter().find(|(at, c)| {
-            match c {
+        for &at in &marks[n..] {
+            match text[at] {
                 '{' => depth += 1,
                 '}' => depth -= 1,
-                _ if depth == 1 => cuts.push(*at),
+                _ if depth == 1 => cuts.push(at),
                 _ => (),
             }
-            depth == 0
-        });
-        let Some(&(close, _)) = close else { continue };
-        let mut middles: Vec<Word> = Vec::new();
-        if cuts.len() > 1 {
-            cuts.push(close);
-            for c in cuts.windows(2) {
-                let mut middle = Vec::new();
-                part((c[0].0, c[0].1 + 1), c[1], &mut middle);
-                middles.push(middle);
+            if depth == 0 {
+                cuts.push(at);
+                break;
             }
-        } else if open.0 == close.0 && let Piece::Text { text, .. } = &word[open.0] && let Some(all) = range(&text[open.1 + 1..close.1], most) {
-            let Ok(all) = all else { return Some(Err(())) };
-            middles.extend(all.into_iter().map(|text| vec![Piece::Text { text, quoted: true }]));
-        } else {
+        }
+        if depth > 0 {
             continue;
         }
-        let end = (word.len() - 1, if let Some(Piece::Text { text, .. }) = word.last() { text.len() } else { 0 });
-        return Some(Ok(middles.into_iter().map(|middle| {
-            let mut one = Vec::new();
-            part((0, 0), open, &mut one);
-            one.extend(middle);
-            part((close.0, close.1 + 1), end, &mut one);
-            if !matches!(word.last(), Some(Piece::Text { .. })) {
-                one.extend(word.last().cloned());
+        let close = cuts[cuts.len() - 1];
+        let middles = if cuts.len() > 2 {
+            cuts.windows(2).map(|c| text[c[0] + 1..c[1]].to_vec()).collect()
+        } else {
+            match range(&text[open + 1..close], most) {
+                None => continue,
+                Some(Err(())) => return Some(Err(())),
+                Some(Ok(all)) => all,
             }
-            one
-        }).collect()));
+        };
+        return Some(Ok(middles.into_iter().map(|middle| [&text[..open], &middle, &text[close + 1..]].concat()).collect()));
     }
     None
 }
 
 /// `1..9`, `01..10`, `a..e`, `0..10..2`
-fn range(text: &str, most: usize) -> Option<Result<Vec<String>, ()>> {
-    let mut parts = text.split("..");
-    let (from, to, step) = (parts.next()?, parts.next()?, parts.next());
-    let step = step.map_or(Some(1), |s| s.parse::<i64>().ok())?.unsigned_abs().max(1);
-    let one = |s: &str| s.chars().next().filter(|c| s.len() == 1 && c.is_ascii_alphabetic());
-    let letters = one(from).zip(one(to)).map(|(a, b)| (a as i64, b as i64));
-    let (a, b) = letters.or_else(|| Some((from.parse().ok()?, to.parse().ok()?)))?;
-    if parts.next().is_some() {
-        return None;
-    }
+fn range(text: &[char], most: usize) -> Option<Result<Vec<Vec<char>>, ()>> {
+    let number = |t: &[char]| {
+        let digits = t.strip_prefix(&['-']).unwrap_or(t);
+        let n = digits.iter().try_fold(0, |n, c| Some(n * 10 + c.to_digit(10)? as i64)).filter(|_| (1..=9).contains(&digits.len()))?;
+        Some(if digits.len() < t.len() { -n } else { n })
+    };
+    let two = text.windows(2).position(|w| w == ['.', '.'])?;
+    let (from, rest) = (&text[..two], &text[two + 2..]);
+    let end = rest.windows(2).position(|w| w == ['.', '.']);
+    let to = &rest[..end.unwrap_or(rest.len())];
+    let step = end.map_or(Some(1), |e| number(&rest[e + 2..]))?.unsigned_abs().max(1);
+    let (a, b, is_letter) = match (from, to) {
+        ([a], [b]) if a.is_ascii_alphabetic() && b.is_ascii_alphabetic() => (*a as i64, *b as i64, true),
+        _ => (number(from)?, number(to)?, false),
+    };
     let steps = a.abs_diff(b) / step;
     if steps >= most as u64 {
         return Some(Err(()));
     }
     // As wide as the wider one, if one of them begins with a 0.
-    let zero = |s: &str| s.trim_start_matches('-').strip_prefix('0').is_some_and(|r| !r.is_empty());
+    let zero = |t: &[char]| matches!(t.strip_prefix(&['-']).unwrap_or(t), ['0', _, ..]);
     let width = if zero(from) || zero(to) { from.len().max(to.len()) } else { 0 };
-    let at = |n: u64| if a <= b { a + (n * step) as i64 } else { a - (n * step) as i64 };
-    Some(Ok((0..=steps).map(|n| if letters.is_some() { char::from(at(n) as u8).into() } else { format!("{:0width$}", at(n)) }).collect()))
+    let all = (0..=steps).map(|n| {
+        let at = if a <= b { a + (n * step) as i64 } else { a - (n * step) as i64 };
+        if is_letter { vec![at as u8 as char] } else { format!("{at:0width$}").chars().collect() }
+    });
+    Some(Ok(all.collect()))
 }
 
 impl Parser {
@@ -280,7 +263,7 @@ impl Parser {
     }
 
     fn within(chars: Vec<char>, depth: usize, typed: bool) -> Self {
-        Self { chars, at: 0, depth, things: 0, typed, here: None, waits: None }
+        Self { chars, at: 0, depth, things: 0, typed, here: None, waits: None, marks: Vec::new() }
     }
 
     fn peek(&self) -> Option<char> {
@@ -592,8 +575,9 @@ impl Parser {
             let mut all = Vec::new();
             self.blanks();
             while self.peek().is_some_and(|c| c != '\n' && c != ';') {
+                let from = self.at;
                 let word = self.argument()?;
-                self.spread(word, &mut all)?;
+                self.spread(from, word, &mut all)?;
                 self.blanks();
             }
             words = Some(all);
@@ -786,6 +770,7 @@ impl Parser {
             if self.peek().is_none_or(ends_word) {
                 break;
             }
+            let from = self.at;
             let mut word = self.word()?;
             if words.is_empty()
                 && let Some(Piece::Text { text, quoted: false }) = word.first_mut()
@@ -796,7 +781,7 @@ impl Parser {
                 *text = rest.into();
                 assigns.push((name, word));
             } else {
-                self.spread(word, &mut words)?;
+                self.spread(from, word, &mut words)?;
             }
         }
         if words.is_empty() && assigns.is_empty() && redirects.is_empty() {
@@ -811,16 +796,28 @@ impl Parser {
         Ok(Stage { command: Command::Simple { assigns, words }, redirects })
     }
 
-    /// `{a,b}` and `{1..9}` make several words of one.
-    fn spread(&mut self, word: Word, words: &mut Vec<Word>) -> Result<(), String> {
-        let mut left = vec![word];
-        while let Some(word) = left.pop() {
-            self.things += 1 + word.iter().map(|p| if let Piece::Text { text, .. } = p { text.len() / THING } else { 1 }).sum::<usize>();
-            self.thing()?;
-            match braces(&word, MOST_THINGS.saturating_sub(self.things + left.len())) {
+    /// The word that was read from there. `{a,b}` and `{1..9}` make several of it.
+    fn spread(&mut self, from: usize, word: Word, words: &mut Vec<Word>) -> Result<(), String> {
+        if self.marks.is_empty() {
+            words.push(word);
+            return Ok(());
+        }
+        let marks: Vec<usize> = take(&mut self.marks).into_iter().map(|m| m - from).collect();
+        let mut left = vec![(self.chars[from..self.at].to_vec(), marks, word)];
+        while let Some((text, marks, word)) = left.pop() {
+            match braces(&text, &marks, MOST_THINGS.saturating_sub(self.things)) {
                 None => words.push(word),
-                Some(Ok(some)) => left.extend(some.into_iter().rev()),
                 Some(Err(())) => return Err(self.says("too many words in { }")),
+                Some(Ok(some)) => {
+                    for text in some.into_iter().rev() {
+                        self.things += text.len() / THING;
+                        let mut p = Self::within(text, self.depth, self.typed);
+                        let word = p.word()?;
+                        self.things += p.things;
+                        self.thing()?;
+                        left.push((p.chars, p.marks, word));
+                    }
+                }
             }
         }
         Ok(())
@@ -835,13 +832,14 @@ impl Parser {
     }
 
     fn word(&mut self) -> Result<Word, String> {
+        self.marks.clear();
         self.until(ends_word)
     }
 
     /// Up to a character outside quotes that ends it.
     fn until(&mut self, ends: impl Fn(char) -> bool) -> Result<Word, String> {
         self.thing()?;
-        let mut word = Vec::new();
+        let (mut word, mut marks) = (Vec::new(), take(&mut self.marks));
         let start = self.at;
         while let Some(c) = self.peek().filter(|c| !ends(*c)) {
             match c {
@@ -898,12 +896,17 @@ impl Parser {
                 '$' => self.dollar(&mut word, false)?,
                 '`' => self.old_run(&mut word, false)?,
                 c => {
+                    if matches!(c, '{' | ',' | '}') {
+                        marks.push(self.at);
+                    }
                     push(&mut word, c, false);
                     self.at += 1;
                 }
             }
         }
         self.at = self.at.min(self.chars.len());
+        // Not those of the words within it.
+        self.marks = marks;
         // Most are one piece, and there are many.
         word.shrink_to_fit();
         Ok(word)

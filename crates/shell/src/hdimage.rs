@@ -8,14 +8,14 @@ use crate::{
     text,
     unzip,
     walk::{MOST_FILES, TOO_MANY, Walk, Way},
-    work::{Ctx, Found, Res, says},
+    work::{Ctx, Found, Res, pause, says},
 };
-use alloc::{collections::BTreeMap, format, string::{String, ToString}, vec::Vec};
+use alloc::{format, string::{String, ToString}, vec::Vec};
 use luneo_beam_files::{
     dos_time,
     image::{self, Head, LARGEST, Old, SECTOR, Shape, Tree},
 };
-use luneo_beam_home::Kind;
+use luneo_beam_home::{Kind, Zone};
 use luneo_beam_zip as zip;
 
 /// Where the PC's disks are, and the one with DOS.
@@ -27,8 +27,12 @@ const SPARE: u64 = 8 << 20;
 const TELL: u64 = 1 << 20;
 /// Programs to choose from in a question.
 const CHOICES: usize = 6;
-/// These come with many games and don't start one.
-const HELPERS: [&str; 6] = ["DOS4GW.EXE", "CWSDPMI.EXE", "SETUP.EXE", "SETUP.COM", "INSTALL.EXE", "INSTALL.BAT"];
+/// Programs that begin so come with many games and don't start one.
+const HELPERS: [&str; 9] = ["DOS4GW", "CWSDPMI", "DOSBOX", "SETUP", "SETSND", "SOUND", "INSTALL", "HELP", "README"];
+/// Those that do, whatever the game is called.
+const STARTERS: [&str; 5] = ["RUN", "START", "PLAY", "GO.", "GAME."];
+/// Files that get their names in one turn: each looks at all others.
+const NAMES: usize = 16;
 /// AUTOEXEC.BAT and CONFIG.SYS aren't larger.
 const TEXT: u32 = 32 << 10;
 
@@ -205,24 +209,114 @@ fn is_program(name: &str) -> bool {
     ["exe", "com", "bat"].iter().any(|e| name.rsplit_once('.').is_some_and(|(_, ending)| ending.eq_ignore_ascii_case(e)))
 }
 
-/// Which file starts the game: the one that is named, the only one, or what a person says.
-async fn starts(ctx: &Ctx, tree: &Tree<What>, top: usize, nodes: &BTreeMap<String, usize>, named: Option<&str>) -> Res<Option<usize>> {
-    if let Some(named) = named {
-        let low = named.replace('\\', "/").to_lowercase();
-        let is = |name: &str| name == low || is_program(name) && name.rsplit_once('.').is_some_and(|(stem, _)| stem == low);
-        let found = nodes.iter().find(|(name, i)| is(name) && is_program(&tree.nodes[**i].head.text()) && tree.nodes[**i].what.is_some());
-        return found.map(|f| Some(*f.1)).ok_or_else(|| format!("hdimage: {named} isn't a program in it: .exe, .com or .bat"));
-    }
-    let all: Vec<(usize, String)> = tree.nodes.iter().enumerate().skip(1).filter(|(_, n)| n.folder == top && n.what.is_some()).map(|(i, n)| (i, n.head.text())).filter(|(_, name)| is_program(name)).collect();
-    let real: Vec<&(usize, String)> = all.iter().filter(|(_, name)| !HELPERS.contains(&&name[..])).collect();
-    match &real[..] {
-        [one] => Ok(Some(one.0)),
-        [] => Ok(None),
-        some if ctx.sure || some.len() > CHOICES => Ok(None),
-        some => {
-            let names: Vec<&str> = some.iter().map(|s| &s.1[..]).chain(["None"]).collect();
-            Ok(some.get(ctx.ask("Which one starts the game?".into(), &names).await).map(|s| s.0))
+/// The game's part of the image, while it is made.
+struct Game {
+    /// In small letters, how a person names the program that is to start.
+    named: Option<String>,
+    zone: Zone,
+    /// By their paths in small letters; the first one has all others.
+    folders: Vec<(String, usize)>,
+    /// What got another name, for a person.
+    names: Vec<String>,
+    run: Option<usize>,
+}
+
+impl Game {
+    fn head(&mut self, tree: &Tree<What>, folder: usize, name: &str, attributes: u8, time: u64) -> Res<Head> {
+        let short = tree.name(folder, name).map_err(|f| says(name, &f))?;
+        let head = Head { name: short, attributes, time: dos_time(self.zone.local(time)) };
+        let text = head.text();
+        if !text.eq_ignore_ascii_case(name) {
+            self.names.push(format!("{name} is {text} there"));
         }
+        Ok(head)
+    }
+
+    /// Also the folders that it is in.
+    fn add(&mut self, tree: &mut Tree<What>, (name, size, time, what): Item) -> Res<()> {
+        let low = name.to_lowercase();
+        let mut folder = self.folders[0].1;
+        for (i, _) in name.match_indices('/').chain(what.is_none().then_some((name.len(), ""))) {
+            let part = name[..i].to_lowercase();
+            // Mostly the last one.
+            folder = match self.folders.iter().rev().find(|f| f.0 == part) {
+                Some(there) => there.1,
+                None => {
+                    let new = tree.add(folder, self.head(tree, folder, path::name(&name[..i]), 0x10, time)?, 0, None);
+                    self.folders.push((part, new));
+                    new
+                }
+            };
+        }
+        if what.is_some() {
+            let size = u32::try_from(size).map_err(|_| format!("hdimage: {name} is too large for DOS"))?;
+            let new = tree.add(folder, self.head(tree, folder, path::name(&name), 0x20, time)?, size, what);
+            if is_program(&low) && self.named.as_ref().is_some_and(|n| low == *n || low[..low.len() - 4] == **n) {
+                self.run = Some(new);
+            }
+        }
+        not_too_many(tree)
+    }
+
+    /// Which file starts the game: the one that is named, the only one, or what a person says.
+    async fn starts(&mut self, ctx: &Ctx, tree: &Tree<What>, title: &str) -> Res<()> {
+        if let Some(named) = &self.named {
+            return if self.run.is_some() { Ok(()) } else { Err(format!("hdimage: {named} isn't a program in it: .exe, .com or .bat")) };
+        }
+        let top = self.folders[0].1;
+        let mut some = programs(tree, &|folder| folder == top, title);
+        if some.is_empty() {
+            some = programs(tree, &|folder| folder >= top, title);
+        }
+        if some.len() > 1 {
+            if ctx.sure {
+                return Ok(());
+            }
+            some.truncate(CHOICES);
+            let names: Vec<&str> = some.iter().map(|s| &s.1[..]).chain(["None"]).collect();
+            let n = ctx.ask("Which one starts the game?".into(), &names).await;
+            some = some.into_iter().skip(n).collect();
+        }
+        self.run = some.first().map(|s| s.0);
+        Ok(())
+    }
+}
+
+/// Those in these folders that may start the game, the likely ones first.
+fn programs(tree: &Tree<What>, is_in: &dyn Fn(usize) -> bool, title: &str) -> Vec<(usize, String)> {
+    let title = title.to_ascii_uppercase();
+    let (mut likely, mut others) = (Vec::new(), Vec::new());
+    for (i, n) in tree.nodes.iter().enumerate().filter(|(_, n)| is_in(n.folder) && n.what.is_some()) {
+        let name = n.head.text();
+        let begins = |with: &[&str]| with.iter().any(|w| name.starts_with(w));
+        if !is_program(&name) || begins(&HELPERS) {
+            continue;
+        }
+        let of_title = title.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w.len() > 2 && name.starts_with(&w[..3]));
+        if of_title || begins(&STARTERS) { &mut likely } else { &mut others }.push((i, name));
+    }
+    likely.extend(others);
+    likely
+}
+
+/// At the end of what DOS does by itself.
+fn begin_with(mut lines: Vec<u8>, folder: &str, program: Option<&str>) -> Vec<u8> {
+    let end = lines.iter().position(|b| *b == 0x1A).unwrap_or(lines.len());
+    lines.truncate(end);
+    lines.extend(format!("\r\nC:\r\nCD {folder}\r\n").bytes());
+    if let Some(program) = program {
+        let call = if program.ends_with(".BAT") { "CALL " } else { "" };
+        lines.extend(format!("{call}{program}\r\n").bytes());
+    }
+    lines
+}
+
+/// Why it has no place.
+fn too_much(tree: &mut Tree<What>, from: &str, wanted: Option<u64>, contents: u64) -> String {
+    match tree.lay(None, 0) {
+        // As large as it has to be at least.
+        Some(least) => format!("hdimage: {} doesn't fit into {}: give it more, -s {}M", path::shown(from), text::size(wanted.unwrap_or(LARGEST)), least.size().div_ceil(1 << 20) + 1),
+        None => format!("hdimage: too much for a disk that DOS starts from: {} with DOS, and {} is the most", text::size(contents), text::size(LARGEST)),
     }
 }
 
@@ -243,83 +337,45 @@ pub async fn hdimage(ctx: &Ctx, from: &Found, wanted: Wanted) -> Res<Input> {
     let mut tree = Tree::default();
     dos.copy(ctx, &mut tree).await?;
 
-    let zone = ctx.now(|w| w.zone()).await;
-    let mut names = Vec::new();
-    let mut head = |tree: &Tree<What>, folder: usize, name: &str, is_folder: bool, time: u64| -> Res<Head> {
-        let short = tree.name(folder, name).map_err(|f| says(name, &f))?;
-        let head = Head { name: short, attributes: if is_folder { 0x10 } else { 0x20 }, time: dos_time(zone.local(time)) };
-        let text = head.text();
-        if !text.eq_ignore_ascii_case(name) {
-            names.push(format!("{name} is {text} there"));
-        }
-        Ok(head)
-    };
-    let now = ctx.now(|w| w.now()).await;
+    let (zone, now) = ctx.now(|w| (w.zone(), w.now())).await;
+    let mut it = Game { named: wanted.run.map(|r| r.replace('\\', "/").to_lowercase()), zone, folders: Vec::new(), names: Vec::new(), run: None };
     // Nobody types all of `Game, The (1990)` there.
     let folder: String = stem.chars().filter(char::is_ascii_alphanumeric).take(8).collect();
-    let h = head(&tree, 0, if folder.is_empty() { "GAME" } else { &folder }, true, now)?;
+    let h = it.head(&tree, 0, if folder.is_empty() { "GAME" } else { &folder }, 0x10, now)?;
     let label = h.name;
     let top = tree.add(0, h, 0, None);
-    // By their paths in small letters.
-    let mut nodes = BTreeMap::from([(String::new(), top)]);
-    for (name, size, time, what) in tidied(game(ctx, from).await?) {
-        let mut folder = top;
-        for (i, _) in name.match_indices('/').chain(what.is_none().then_some((name.len(), ""))) {
-            let part = &name[..i];
-            folder = match nodes.get(&part.to_lowercase()) {
-                Some(there) => *there,
-                None => {
-                    let new = tree.add(folder, head(&tree, folder, path::name(part), true, time)?, 0, None);
-                    nodes.insert(part.to_lowercase(), new);
-                    new
-                }
-            };
+    it.folders.push((String::new(), top));
+    for (i, item) in tidied(game(ctx, from).await?).into_iter().enumerate() {
+        it.add(&mut tree, item)?;
+        if i % NAMES == 0 {
+            pause().await;
         }
-        if let Some(what) = what {
-            let size = u32::try_from(size).map_err(|_| format!("hdimage: {name} is too large for DOS"))?;
-            let new = tree.add(folder, head(&tree, folder, path::name(&name), false, time)?, size, Some(what));
-            nodes.insert(name.to_lowercase(), new);
-        }
-        not_too_many(&tree)?;
     }
-    if nodes.len() == 1 {
+    if tree.nodes.len() == top + 1 {
         return Err(format!("{}: is empty", path::shown(&from.path)));
     }
 
-    // At the end of what DOS does by itself.
-    let run = starts(ctx, &tree, top, &nodes, wanted.run.as_deref()).await?;
-    let (auto, mut lines) = dos.begins(ctx, &tree).await?;
-    let end = lines.iter().position(|b| *b == 0x1A).unwrap_or(lines.len());
-    lines.truncate(end);
-    let place = tree.path(run.map_or(top, |i| tree.nodes[i].folder));
-    lines.extend(format!("\r\nC:\r\nCD {place}\r\n").bytes());
-    let program = run.map(|i| tree.nodes[i].head.text());
-    if let Some(program) = &program {
-        lines.extend(format!("{}{program}\r\n", if program.ends_with(".BAT") { "CALL " } else { "" }).bytes());
-    }
-    let size = lines.len() as u32;
-    match tree.find(0, &auto) {
-        Some(i) => (tree.nodes[i].size, tree.nodes[i].what) = (size, Some(What::Text(lines))),
+    it.starts(ctx, &tree, stem).await?;
+    let (auto, lines) = dos.begins(ctx, &tree).await?;
+    let program = it.run.map(|i| tree.nodes[i].head.text());
+    let lines = begin_with(lines, &tree.path(it.run.map_or(top, |i| tree.nodes[i].folder)), program.as_deref());
+    let i = match tree.find(0, &auto) {
+        Some(i) => i,
         None => {
-            let h = Head { name: tree.name(0, &auto).map_err(|f| says(&auto, &f))?, attributes: 0x20, time: dos_time(zone.local(now)) };
-            tree.add(0, h, size, Some(What::Text(lines)));
+            let h = it.head(&tree, 0, &auto, 0x20, now)?;
+            tree.add(0, h, 0, None)
         }
-    }
+    };
+    (tree.nodes[i].size, tree.nodes[i].what) = (lines.len() as u32, Some(What::Text(lines)));
 
     let contents = tree.nodes.iter().map(|n| n.size as u64).sum::<u64>();
     let Some(shape) = tree.lay(wanted.size, SPARE.max(contents / 4)) else {
-        // As large as it has to be at least.
-        return Err(match tree.lay(None, 0) {
-            Some(least) => format!("hdimage: {} doesn't fit into {}: give it more, -s {}M", path::shown(&from.path), text::size(wanted.size.unwrap_or(LARGEST)), least.size().div_ceil(1 << 20) + 1),
-            None => format!("hdimage: too much for a disk that DOS starts from: {} with DOS, and {} is the most", text::size(contents), text::size(LARGEST)),
-        });
+        return Err(too_much(&mut tree, &from.path, wanted.size, contents));
     };
     let folder = path::parent(&to);
-    if folder == GAMES && ctx.look(folder).await?.is_none() {
-        for part in [path::parent(folder), folder] {
-            if ctx.look(part).await?.is_none() {
-                ctx.make_folder(part).await.map_err(|f| says(part, &f))?;
-            }
+    for part in [path::parent(folder), folder] {
+        if folder == GAMES && ctx.look(part).await?.is_none() {
+            ctx.make_folder(part).await.map_err(|f| says(part, &f))?;
         }
     }
     let (to, over) = match may_replace(ctx, &to, false, &mut Done { all: wanted.sure || ctx.sure, ..Done::default() }).await? {
@@ -348,8 +404,8 @@ pub async fn hdimage(ctx: &Ctx, from: &Found, wanted: Wanted) -> Res<Input> {
         return Ok(none());
     }
     let does = program.map_or("DOS starts, and nothing by itself: choose with -r which program does".to_string(), |p| format!("starts {p}"));
-    names.push(format!("{}, {} with {} free, {does}", path::name(&to), text::size(shape.size()), text::size(shape.free())));
-    Ok(say_all(names))
+    it.names.push(format!("{}, {} with {} free, {does}", path::name(&to), text::size(shape.size()), text::size(shape.free())));
+    Ok(say_all(it.names))
 }
 
 async fn write(ctx: &Ctx, tree: &Tree<What>, shape: &Shape, begin: Vec<u8>, (from, dos): (&Found, &Dos), pen: &mut Pen) -> Res<()> {
