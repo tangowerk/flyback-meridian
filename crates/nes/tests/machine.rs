@@ -52,7 +52,7 @@ fn damaged_files_are_refused() {
     for i in 0..4000u32 {
         let mut file = good.clone();
         for (at, seed) in (4..16).zip([7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47]) {
-            file[at] = if i.is_multiple_of(seed) { 0 } else { (i.wrapping_mul(seed * 0x9E37_79B1) >> 21) as u8 };
+            file[at] = if i.is_multiple_of(seed) { 0 } else { (i.wrapping_mul(0x9E37_79B1u32.wrapping_mul(seed)) >> 21) as u8 };
         }
         (file[4], file[5]) = (file[4] & 3, file[5] & 1);
         if let Ok(mut nes) = Nes::new(&file, Config::default()) {
