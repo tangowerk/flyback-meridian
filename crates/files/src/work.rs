@@ -13,6 +13,7 @@ const OPEN: usize = 4;
 const STEP: u32 = 128;
 /// Blocks of the table that are counted at once, whatever is noted: half a second.
 const SOON: u32 = 1024;
+const TOO_LONG: &str = "with FAT32 a file has to be smaller than 4 GB: only a disk with exFAT takes it";
 /// A file grows by so many clusters at a time: less has to be remembered, and less is lost if the power goes.
 const GROW: usize = 2048;
 
@@ -374,7 +375,7 @@ impl<D: Device> Core<D> {
     }
 
     fn fits(&self, size: u64) -> Result<u32, D::Error> {
-        u32::try_from(size).map_err(|_| Error::Fault(Fault::Full))
+        u32::try_from(size).map_err(|_| Error::Fault(Fault::Other(TOO_LONG.into())))
     }
 
     async fn write_new(&self, shape: &Shape, path: &str, data: &Rc<[u8]>) -> Result<(), D::Error> {

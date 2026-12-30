@@ -19,10 +19,10 @@ const LAST: [&str; 2] = ["config.txt", "start4.elf"];
 const KERNELS: [&str; 2] = ["kernel8.img", "kernelb.img"];
 /// Which disk is the home: the same as `MARK` on a card, but on a disk that would make it a home itself.
 const NOTE: &str = "beam-start.txt";
-const MOST_CONFIG: usize = 4096;
+pub const MOST_CONFIG: usize = 4096;
 
 /// The kernel that config.txt names.
-fn kernel(config: &str) -> Option<&str> {
+pub fn kernel(config: &str) -> Option<&str> {
     let name = config.lines().find_map(|l| l.strip_prefix("kernel="))?.trim();
     KERNELS.contains(&name).then_some(name)
 }
@@ -69,7 +69,7 @@ pub async fn bootdisk(ctx: &Ctx, word: Option<String>) -> Res<Input> {
     let disk = home::disk(ctx, "bootdisk", &word).await?;
     let (name, root) = (disk.name.clone(), path::join("/usb", &disk.name));
     if !disk.kind.starts_with("FAT") {
-        return Err(format!("bootdisk: a Raspberry Pi can't start from {}, only from FAT32. {} stays as it is, also as Beam's home: take a small stick with FAT32 for the system, and leave both plugged in", disk.kind, path::shown(&root)));
+        return Err(format!("bootdisk: a Raspberry Pi can't start from {}, only from FAT32. {} stays as it is, also as Beam's home: take a small stick with FAT32 for the system, and leave both plugged in. A disk that is FAT32 can be both", disk.kind, path::shown(&root)));
     }
     let at = ctx.now(|w| w.home()).await;
     let (is_home, note) = match &at {

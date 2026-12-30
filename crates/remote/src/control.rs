@@ -188,7 +188,10 @@ impl Control {
             }),
             Job::Act { steps, done, due, turns } => {
                 *turns += 1;
-                act(steps, done, due, *turns, world, stage, now)
+                let answer = act(steps, done, due, *turns, world, stage, now);
+                // What its own steps let go no person did.
+                self.holds = stage.holds();
+                answer
             }
             Job::Wait(watch) => watch.turn(world, stage, now, clock),
             Job::Bring(id) => match world.bring(*id) {
@@ -204,9 +207,6 @@ impl Control {
         if let Some(answer) = answer {
             if let Answer::Picture(.., data) = &answer {
                 (self.cost.pictures, self.cost.bytes) = (self.cost.pictures + 1, self.cost.bytes.max(data.len()));
-            }
-            if let Job::Act { .. } = job {
-                self.holds = stage.holds();
             }
             // Said once is enough.
             self.lost &= !matches!(answer, Answer::Paused(..));

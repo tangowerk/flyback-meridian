@@ -181,6 +181,20 @@ fn a_person_goes_first() {
 }
 
 #[test]
+fn letting_go_oneself_is_no_person() {
+    let mut t = Test::new();
+    // As a long hold comes in two questions, or a mouse that drags: down in one, up in the next, and then a rest.
+    for after in [vec![], vec![Step::Rest(50)], vec![Step::Rest(50), Step::Key(4, true), Step::Rest(50), Step::Key(4, false), Step::Rest(50)]] {
+        t.ask(Ask::Act(vec![Step::Key(4, true)]));
+        assert_eq!(t.answer(), Answer::Done);
+        t.ask(Ask::Act([vec![Step::Rest(50), Step::Key(4, false)], after].concat()));
+        assert_eq!(t.answer(), Answer::Done);
+        t.ask(Ask::Act(vec![Step::Key(5, true), Step::Key(5, false)]));
+        assert_eq!(t.answer(), Answer::Done);
+    }
+}
+
+#[test]
 fn nothing_is_held_for_ever() {
     let mut t = Test::new();
     t.ask(Ask::Act(vec![Step::Key(4, true)]));

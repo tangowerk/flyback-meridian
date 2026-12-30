@@ -181,14 +181,13 @@ struct Fat32 {
 
 impl Fat32 {
     fn new(len: u32) -> Option<Self> {
-        // As other systems choose it, but 64 KB from 1 TB on, where the tables would get large.
+        // As other systems choose it, 32 KB a little earlier. Never more than that: the bootloader of a Raspberry Pi is known to read those, and of larger ones nobody
+        // says so. On 2 TB the tables have 256 MB each then, which nobody has to read as a whole.
         let per_cluster = match len / MB {
             ..260 => 1,
             260..8_300 => 8,
             8_300..16_600 => 16,
-            16_600..33_200 => 32,
-            33_200..900_000 => 64,
-            _ => 128,
+            _ => 64,
         };
         // A little too long, never too short.
         let table_len = (len / per_cluster + 2).div_ceil(128);

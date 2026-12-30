@@ -206,6 +206,14 @@ impl Moved {
         format!("{new:016x} {old:016x} {path}\n")
     }
 
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// The number that something is known by.
     pub fn number(&self, number: u64) -> u64 {
         self.0.iter().rev().find(|m| m.0 == number).map_or(number, |m| m.1)
