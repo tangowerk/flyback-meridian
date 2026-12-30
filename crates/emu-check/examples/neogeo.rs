@@ -4,6 +4,7 @@
 
 use std::io::{Read, Seek, SeekFrom};
 
+use luneo_beam_emu::rewind::Ring;
 use luneo_beam_emu::{Core, Emulator, Game, Input, Pad, Progress, Roms, System, Told, Wish};
 
 fn main() {
@@ -82,13 +83,13 @@ fn main() {
     let on = |e: &mut Emulator| {
         let mut sound = Vec::new();
         (0..200).for_each(|n| e.run_frame(&press(end + n), &mut sound));
-        (picture(e), sound[2000..].to_vec())
+        (picture(e), sound)
     };
     let want = on(&mut e);
     e.load_state(&state).unwrap();
     assert!(on(&mut e).0 == want.0, "another picture after a state");
     e.back_to(&mark).unwrap();
-    assert!(on(&mut e).0 == want.0, "another picture after a mark");
+    assert!(on(&mut e) == want, "another picture or sound after a mark");
     let mut other = load();
     other.load_state(&state).unwrap();
     let mut other = ready(other);
@@ -96,4 +97,25 @@ fn main() {
     other.load_state(&state).unwrap();
     assert!(on(&mut other).0 == want.0, "another picture in another machine");
     println!("states and marks are right");
+    // As the guest keeps them, one for two pictures, for two minutes.
+    let (mut ring, mut took) = (Ring::new(32 << 20).expect("memory"), [std::time::Duration::ZERO; 3]);
+    let pictures = 120 * 59;
+    for n in 0..pictures {
+        let start = std::time::Instant::now();
+        e.run_frame(&press(end + n), &mut Vec::new());
+        took[0] += start.elapsed();
+        if n % 2 == 0 {
+            let start = std::time::Instant::now();
+            ring.mark(2, &mut e);
+            took[1] += start.elapsed();
+        }
+    }
+    let (marks, bytes, back) = (ring.len(), ring.bytes(), ring.pictures() / 59);
+    let start = std::time::Instant::now();
+    while !ring.is_empty() {
+        ring.back(1, &mut e);
+    }
+    took[2] = start.elapsed();
+    let us = |i: usize, n: usize| took[i].as_micros() / n.max(1) as u128;
+    println!("{marks} marks of {} bytes, {back} s back in {} KB; us: a picture {}, a mark {}, going back {}", bytes / marks.max(1), bytes >> 10, us(0, pictures), us(1, pictures / 2), us(2, marks));
 }

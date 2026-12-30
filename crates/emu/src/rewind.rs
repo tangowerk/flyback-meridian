@@ -1,7 +1,7 @@
 //! Marks of a machine to go back to, many of them a second in bounded memory: the last one as it is, and of each before only how it differs from
 //! the one after it. So one goes back step by step, and the oldest is forgotten without looking at any other.
 
-use alloc::{boxed::Box, collections::VecDeque, vec, vec::Vec};
+use alloc::{collections::VecDeque, vec, vec::Vec};
 
 use crate::{Error, Memory};
 
@@ -32,7 +32,9 @@ struct Step {
 }
 
 pub struct Ring {
-    words: Box<[u32]>,
+    /// As much as was used so far, of memory for `room` words.
+    words: Vec<u32>,
+    room: usize,
     /// The oldest one is the first.
     steps: VecDeque<Step>,
     /// The last mark, if there is one, and the machine's memory then.
@@ -50,9 +52,11 @@ pub struct Ring {
 }
 
 impl Ring {
-    /// `bytes`: for the steps. A mark takes twice its size beside that, and the machine's memory once.
-    pub fn new(bytes: usize) -> Self {
-        Self { words: vec![0; bytes / 4].into(), steps: VecDeque::new(), now: Vec::new(), memory: Vec::new(), is_there: false, next: Vec::new(), packed: Vec::new(), altered: Vec::new(), pictures: 0, used: 0 }
+    /// `bytes`: for the steps. A mark takes twice its size beside that, and the machine's memory once. `None`: there is no such piece of memory.
+    pub fn new(bytes: usize) -> Option<Self> {
+        let (room, mut words) = (bytes / 4, Vec::new());
+        words.try_reserve_exact(room).ok()?;
+        Some(Self { words, room, steps: VecDeque::new(), now: Vec::new(), memory: Vec::new(), is_there: false, next: Vec::new(), packed: Vec::new(), altered: Vec::new(), pictures: 0, used: 0 })
     }
 
     /// How many marks there are before the last one.
@@ -132,14 +136,14 @@ impl Ring {
     /// The step that was packed, in the place of the oldest ones.
     fn keep(&mut self, before: usize, pictures: u32) {
         let len = self.packed.len();
-        if len > self.words.len() {
+        if len > self.room {
             // Nothing is as it was: from here on it begins again.
             self.steps.clear();
             (self.pictures, self.used) = (0, 0);
             return;
         }
         let end = self.steps.back().map_or(0, |s| s.at + s.len);
-        let turns = end + len > self.words.len();
+        let turns = end + len > self.room;
         let at = if turns { 0 } else { end };
         while let Some(first) = self.steps.front().copied() {
             // The oldest one is the next behind the newest, or the first of all again.
@@ -151,6 +155,10 @@ impl Ring {
             self.steps.pop_front();
             self.pictures -= first.pictures;
             self.used -= first.len;
+        }
+        // It grows only once, piece by piece: all of it at once would take as long as a picture.
+        if self.words.len() < at + len {
+            self.words.resize(at + len, 0);
         }
         self.words[at..at + len].copy_from_slice(&self.packed);
         self.steps.push_back(Step { at, len, before, pictures });
@@ -325,7 +333,7 @@ mod tests {
         let mut dice = Dice(1);
         // One with room for all, and some that forget.
         for size in [16 << 20, 400_000, 40_000, 5000] {
-            let mut ring = Ring::new(size);
+            let mut ring = Ring::new(size).unwrap();
             let (mut fake, mut all) = (Fake::new(vec![3; 200_000], 100 * PAGE), Vec::new());
             for round in 0..6 {
                 for _ in 0..300 {
@@ -363,7 +371,8 @@ mod tests {
 
     #[test]
     fn odd_sizes_and_changes() {
-        let mut ring = Ring::new(1 << 20);
+        assert!(Ring::new(isize::MAX as usize).is_none());
+        let mut ring = Ring::new(1 << 20).unwrap();
         let mut fake = Fake { makes_none: true, ..Fake::default() };
         assert!(ring.back(1, &mut fake).is_none());
         assert!(!ring.mark(1, &mut fake) && ring.back(1, &mut fake).is_none());
@@ -379,7 +388,7 @@ mod tests {
         for (gone, want) in [(1, &[1, 2, 3][..]), (1, &[]), (0, &[])] {
             assert!(ring.back(1, &mut fake) == Some(Ok(gone)) && fake.state == want);
         }
-        let mut ring = Ring::new(8 << 20);
+        let mut ring = Ring::new(8 << 20).unwrap();
         for mark in &all {
             fake.state.clone_from(mark);
             assert!(ring.mark(1, &mut fake));
@@ -394,7 +403,7 @@ mod tests {
     /// The first and the last word of the memory, with a mark before them that has another length each time.
     #[test]
     fn the_ends_of_the_memory() {
-        let (mut ring, mut fake, mut all) = (Ring::new(1 << 20), Fake::new(vec![1; 64], 300 * PAGE), Vec::new());
+        let (mut ring, mut fake, mut all) = (Ring::new(1 << 20).unwrap(), Fake::new(vec![1; 64], 300 * PAGE), Vec::new());
         for i in 0..100u16 {
             fake.state.resize(64 + 7 * (i as usize * 31 % 50), i as u8);
             let last = fake.memory.len() - 1;
@@ -412,7 +421,7 @@ mod tests {
 
     #[test]
     fn small_marks_have_an_end_too() {
-        let (mut ring, mut fake) = (Ring::new(1 << 20), Fake::default());
+        let (mut ring, mut fake) = (Ring::new(1 << 20).unwrap(), Fake::default());
         for i in 0..2 * MOST as u32 {
             fake.state = i.to_le_bytes().to_vec();
             ring.mark(1, &mut fake);
