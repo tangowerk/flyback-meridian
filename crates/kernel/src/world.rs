@@ -150,7 +150,7 @@ const OPEN: &str = "open";
 const APPS: &str = "apps";
 
 fn is_game(name: &str) -> bool {
-    System::of_file(name).is_some()
+    System::is_known(name)
 }
 
 fn with_kind(mut entry: Entry) -> Entry {
