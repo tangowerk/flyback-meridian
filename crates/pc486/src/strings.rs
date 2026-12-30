@@ -31,8 +31,10 @@ jumps! {
         let mask = !0 >> (o.short & 31);
         let mut left = if o.x == ONCE { 1 } else { c.r[1] & mask };
         let mut done = 0;
+        c.string_begins(left > 1);
         while left > 0 {
             if done >= AT_ONCE || done > 0 && c.count >= c.until {
+                c.string_stops(done >= AT_ONCE);
                 // On with the same instruction, after whoever waits.
                 c.count += 1;
                 c.eip = c.after(o) - o.len as u32;

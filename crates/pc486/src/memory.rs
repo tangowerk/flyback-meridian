@@ -296,8 +296,10 @@ impl<B: Bus> Cpu<B> {
         }
     }
 
-    /// Somebody else than the processor has written there (a disk's DMA): `at` in [`Cpu::mem`].
+    /// Somebody else than the processor has written there (a disk's DMA): `at` in [`Cpu::mem`]. Before that, [`Cpu::wake`].
     pub fn changed(&mut self, at: u32, bytes: u32) {
+        self.wake();
+        self.touched = true;
         self.blocks.written(&self.mem, at, bytes);
     }
 

@@ -223,6 +223,7 @@ impl<B: Bus> Cpu<B> {
 
     /// The line or the keyboard's reset: memory stays.
     pub fn reset(&mut self) {
+        self.wake_for_good();
         self.r = [0; 16];
         // A 486 DX2.
         self.r[2] = 0x432;
@@ -312,6 +313,9 @@ impl<B: Bus> Cpu<B> {
     pub fn run(&mut self, until: u64) {
         (self.until, self.away) = (until, false);
         self.see_planes();
+        if self.sleeps() {
+            return;
+        }
         self.wait();
         while self.turn::<false>() {}
     }
@@ -343,6 +347,7 @@ impl<B: Bus> Cpu<B> {
     /// All but the memory and the bus, between two calls of [`Cpu::run`]. What is only remembered to be quicker is forgotten here, in the one
     /// that is kept as well: so both do the same from now on.
     pub fn keep_state(&mut self, k: &mut Keeper) {
+        self.wake_for_good();
         let Self {
             seg, r, eip, flags, stack, user, cpl, mem: _, count, until, chain: _, planes: _, flat: _, intr, shadow, halted, shut_down, away, fault, back, switched, quiet, cr0, cr2, cr3, dr, tr, gdt, idt, ldt, task,
             task_is_wide, a20, fpu, fpu_error, blocks: _, tlb: _, loaded: _, watching: _, touched: _, patience: _, bus: _,

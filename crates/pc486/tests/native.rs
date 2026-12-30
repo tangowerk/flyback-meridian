@@ -349,6 +349,8 @@ fn instruction(r: &mut Random, big: bool) -> Vec<u8> {
 /// Switched to 32 bits if `big`, about to run at CODE. Whatever goes wrong begins again there.
 fn machine(code: &[u8], big: bool) -> Cpu<Board> {
     let mut cpu = Cpu::new(Board::default(), luneo_beam_pc486::memory((PAGES as usize) << 12));
+    // Blocks are to go on to others here, not to be watched one by one.
+    cpu.stay_awake();
     (0..6).for_each(|i| cpu.set_real(i, 0));
     cpu.mem[CODE as usize..][..code.len()].copy_from_slice(code);
     let mut put = |at: u32, bytes: &[u8]| cpu.mem[at as usize..][..bytes.len()].copy_from_slice(bytes);
