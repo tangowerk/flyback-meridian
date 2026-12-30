@@ -162,7 +162,7 @@ impl Task {
                 return Poll::Ready(Ok(all.join(";")));
             }
             ["format", number, kind, label] => {
-                let plan = Plan { kind: if kind == "exfat" { Kind::Exfat } else { Kind::Fat32 }, label: label.into(), serial: 0x1234_5678 };
+                let plan = Plan { kind: if kind == "fat32" { Kind::Fat32 } else { Kind::Exfat }, system: kind == "system", label: label.into(), serial: 0x1234_5678 };
                 return sticks.format(number.parse().unwrap_or(0), &plan, time::micros()).map_ok(|name| format!("{name}, {} ms", (time::micros() - self.began) / 1000));
             }
             _ => {}

@@ -239,6 +239,9 @@ maker, the size and what is on it, and asks twice: the second time the name of t
 has a game or an app open is refused. There is one partition afterwards, on whole 4 MB, behind an **MBR**: PCs, TV sets, cameras and the Raspberry Pi's firmware all read that, while many TV sets can't read a GPT. An
 MBR reaches 2 TB; the rest of a larger disk stays unused. **FAT32** (what it takes if nothing is said) is read by everything, and a Raspberry Pi can start from it, but it has no files of 4 GB and more; **exFAT** has them.
 
+`format 1 system T7` makes **two partitions**: a small one with FAT32, 1 GB (a quarter of a disk below 4 GB), named `BEAM-SYSTEM`, and all the rest with exFAT, named `T7`. The Raspberry Pi starts from the small one, the large one is for games and
+states: see [Starting without a card](#starting-without-a-card). Windows, macOS and Linux show both.
+
 ### Beam's home on a USB disk
 
 `home /usb/NAME` copies the folders `games`, `roms`, `saves`, `music`, `pictures`, `home` and `programs` from the SD card to that disk, compares every file, and restarts Beam. From then on these folders are those of
@@ -266,6 +269,9 @@ they wouldn't find their states after a copy.
 
 - The disk has to be FAT32, `format` makes one of any size, with clusters of at most 32 KB. From exFAT a Raspberry Pi can't start. **One disk can be both**, Beam's home and what it starts from: `home /usb/NAME` first,
   then `bootdisk /usb/NAME`. A large disk with exFAT stays the home, and a small stick beside it has the system: leave both plugged in.
+- **Or one disk with two partitions**, the best for a large one. It has files over 4 GB, and another computer it is plugged into has nothing to write where the system is, so pulling it out too early there can't hurt that.
+  `format 1 system T7` ERASES it and makes both; then `home /usb/T7`, and after the restart `bootdisk /usb/BEAM-SYSTEM`. Started from it, the small one is `/`, and the large one is Beam's home and `/usb/T7`. `eject` and pulling it out
+  always mean both.
 - Then switch off, take the card out, and switch on. Most Raspberry Pis look at the card first, so putting it back is the way back. Some look at USB first and start from the stick also with the card in; there
   pulling the stick out is the way back. `bootdisk` says which one yours is, or that it doesn't start from USB at all. Nothing in its bootloader is changed.
 - While Beam runs from the disk it doesn't touch the card. Settings and updates are those of the disk, an update is tried there and taken back if it fails, as on the card. SSH has to be paired anew.

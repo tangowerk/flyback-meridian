@@ -343,16 +343,29 @@ impl Post {
         let free = self.free(START, shelf, None);
         let mut known = free.is_some();
         let mut rows = Vec::new();
-        rows.push((START, match free {
-            Some(Err(why)) => Row::refused(at, name, size, "", why),
-            free => Row::disk(at, name, size, shelf.kind(), bytes(free), Marks { boot: true, home: home == Some(START), locked: false }),
+        // On the same disk may be the home, in a partition of its own: that is the large one, and where there has to be room.
+        let beside = match shelf.home() {
+            Home::Here(_, _, name) => media.iter().filter(|m| m.kept).find_map(|m| Some((m.number, m.volumes.iter().find(|v| v.name == *name)?))),
+            _ => None,
+        };
+        rows.push((START, match (free, beside) {
+            (Some(Err(why)), _) => Row::refused(at, name, size, "", why),
+            (_, Some((number, large))) => {
+                let kind = format!("{} +1", large.kind);
+                let free = self.free(number, shelf, Some(&format!("/usb/{}", large.name)));
+                known &= free.is_some();
+                Row::disk(at, name, size, &kind, bytes(free), Marks { boot: true, home: true, locked: false })
+            }
+            (free, None) => Row::disk(at, name, size, shelf.kind(), bytes(free), Marks { boot: true, home: home == Some(START), locked: false }),
         }));
         for m in media {
             if m.kept {
                 continue;
             }
             let link = wire(&plugged, m.slot);
-            rows.push((m.number, match m.volumes.iter().find(|v| !v.name.is_empty()).or(m.volumes.first()) {
+            // Of several the home, or the largest.
+            let volume = m.volumes.iter().filter(|v| !v.name.is_empty()).max_by_key(|v| (shelf.home().is_on(&v.name), v.bytes));
+            rows.push((m.number, match volume.or(m.volumes.first()) {
                 None => Row::refused(link, m.name, m.bytes, "", "can't be read"),
                 Some(v) if v.name.is_empty() => Row::refused(link, m.name, m.bytes, &v.kind, v.why.trim_start_matches(&*v.kind).trim_start_matches(": ")),
                 Some(v) => {

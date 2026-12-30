@@ -10,7 +10,7 @@ use luneo_beam_bluetooth::Desk;
 use luneo_beam_emu::{System, answer::Answer as Answered, ask::Look};
 use luneo_beam_games::{member, members};
 use luneo_beam_gpu::Effect;
-use luneo_beam_home::{Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Growth, Guest, Kind, Media, Menus, Mount, Mounted, Net, Open, places, Picture, Room, Setting, Volume, Where, Wish, World, Zone, bar::App};
+use luneo_beam_home::{Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Growth, Guest, Kind, Divide, Media, Menus, Mount, Mounted, Net, Open, places, Picture, Room, Setting, Volume, Where, Wish, World, Zone, bar::App};
 use luneo_beam_menu::{Age, Menu, SOUND_OUTS, SoundOut};
 use luneo_beam_net::Lines;
 use luneo_beam_saves::{BLOCK, HEAD, Head, Slot, head};
@@ -94,6 +94,11 @@ pub struct Turn<'a> {
     pub audio: &'a mut Audio,
     /// Who asks.
     pub user: User,
+}
+
+fn plan(how: &Format, serial: u32) -> format::Plan {
+    let kind = if how.divide == Divide::Fat32 { format::Kind::Fat32 } else { format::Kind::Exfat };
+    format::Plan { kind, system: how.divide == Divide::System, label: how.label.clone(), serial }
 }
 
 fn volume(i: luneo_beam_storage::Info) -> Volume {
@@ -788,9 +793,9 @@ impl World for Turn<'_> {
         if self.shelf.sticks.mounts_of(number).iter().any(|m| self.play.uses(*m, self.shelf)) {
             return Err(Fault::Other("a game or an app from it is open: stop that first".into()));
         }
-        let kind = if how.exfat { format::Kind::Exfat } else { format::Kind::Fat32 };
-        let label = format::label(kind, &how.label).map_err(|why| Fault::Other(why.into()))?;
-        format::fits(kind, media.bytes / 512).map_err(Fault::Other)?;
+        let plan = plan(how, 0);
+        let label = format::label(plan.kind, &plan.label).map_err(|why| Fault::Other(why.into()))?;
+        format::fits(&plan, media.bytes / 512).map_err(Fault::Other)?;
         Ok(label)
     }
 
@@ -799,9 +804,8 @@ impl World for Turn<'_> {
         if self.shelf.sticks.formatted().is_none() {
             self.may_format(number, how)?;
         }
-        let kind = if how.exfat { format::Kind::Exfat } else { format::Kind::Fat32 };
         let now = time::micros();
-        let plan = format::Plan { kind, label: how.label.clone(), serial: (date::now() as u32).rotate_left(12) ^ now as u32 };
+        let plan = plan(how, (date::now() as u32).rotate_left(12) ^ now as u32);
         self.shelf.sticks.format(number, &plan, now).map_err(Fault::Other)
     }
 
@@ -935,6 +939,10 @@ impl World for Turn<'_> {
             At::Disk(t) => t.fit(p, &format!("/{name}")),
             At::Net(..) => Poll::Ready(Err(luneo_beam_files::Error::Fault(Fault::ReadOnly))),
         })
+    }
+
+    fn beside(&self, name: &str) -> (Vec<String>, bool) {
+        self.shelf.sticks.beside(name)
     }
 
     fn is_from_usb(&self) -> bool {
@@ -1371,7 +1379,7 @@ impl Test {
             "pull" => Poll::Ready(crate::usb_sim::pull(w.shelf.sticks, path.parse().unwrap_or(9)).ok_or(Fault::NotFound)),
             "settle" => w.settle(path).map(small),
             "eject" => w.eject(path).map_ok(|names| names.join(", ")),
-            "may format" => Poll::Ready(w.may_format(path.parse().unwrap_or(0), &Format { exfat: false, label: "NEW".into() })),
+            "may format" => Poll::Ready(w.may_format(path.parse().unwrap_or(0), &Format { divide: Divide::Fat32, label: "NEW".into() })),
             "volumes" => Poll::Ready(Ok(w.volumes().iter().map(|v| format!("{} {} {} {}", v.name, v.kind, v.bytes, v.why)).collect::<Vec<_>>().join(" | "))),
             "games" => {
                 let l = w.shelf.library();

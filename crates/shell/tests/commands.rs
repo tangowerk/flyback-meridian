@@ -5,7 +5,7 @@ mod pack;
 
 use common::{Desk, Fake, flat};
 use pack::zip;
-use luneo_beam_home::{Format, Choice, Disks, Growth, Kind, Part, Setting, Stands, Where, World, places};
+use luneo_beam_home::{Format, Choice, Disks, Growth, Kind, Divide, Part, Setting, Stands, Where, World, places};
 use luneo_beam_shell::Button;
 
 fn desk() -> Desk {
@@ -1078,6 +1078,18 @@ fn a_disk_to_start_from() {
         assert!(!d.world.has(&format!("/usb/SYS/{name}")), "{name}");
     }
     assert!(d.world.nodes.keys().all(|k| !k.contains(".new")));
+    // The home on the same disk, and the large part of it taken for the small one.
+    d.world.one_disk = Some(false);
+    assert!(d.run("bootdisk T7").contains("the system goes beside it, bootdisk /usb/SYS"));
+    assert!(d.run("bootdisk SYS").contains("Beam's home is on the same disk, as /usb/T7: nothing else has to be plugged in."));
+    d.push(Button::Ok);
+    let said = d.run("home");
+    assert!(said.contains("The system is on /usb/SYS, too, the same as on the card"), "{said}");
+    d.world.one_disk = Some(true);
+    d.world.from_usb = true;
+    let said = d.run("home");
+    assert!(said.contains("started from the same disk") && !said.contains("The system is on"), "{said}");
+    (d.world.one_disk, d.world.from_usb) = (None, false);
     // Another order of the bootloader.
     d.world.order = Some(0xf14);
     assert!(d.run("bootdisk SYS").contains("also with the card in"));
@@ -1096,6 +1108,51 @@ fn a_disk_to_start_from() {
     d.world.put("/usb/SYS/kernelb.img", Kind::File, b"another");
     let said = d.run("bootdisk SYS");
     assert!(said.contains("/usb/SYS/kernelb.img is there already and is another one"), "{said}");
+}
+
+/// The power goes, or the disk is pulled out, after any number of turns: the bootloader finds all of the system or nothing to start from, and the
+/// same command goes on from there.
+#[test]
+fn a_disk_to_start_from_cut_short() {
+    let files = ["config.txt", "bcm2711-rpi-4-b.dtb", "fixup4.dat", "kernelb.img", "start4.elf", "system/moved.txt", "system/home.txt", "apps/radio/list.txt"];
+    let (mut turns, mut seen) = (0, [0; 3]);
+    loop {
+        let mut d = desk();
+        d.world.plug("T7");
+        d.world.plug("BEAM-SYSTEM");
+        (d.world.one_disk, d.world.home) = (Some(false), Where::Disk("T7".into()));
+        for folder in ["/apps", "/apps/radio", "/system"] {
+            d.world.put(folder, Kind::Folder, b"");
+        }
+        for name in files {
+            d.world.put(&format!("/{name}"), Kind::File, name.repeat(3000).as_bytes());
+        }
+        d.world.put("/config.txt", Kind::File, b"kernel=kernelb.img\n");
+        d.world.put(places::MOVED, Kind::File, b"state: moved\n");
+        d.run("bootdisk BEAM-SYSTEM");
+        d.push(Button::Right);
+        d.shell.button(Button::Ok, true);
+        d.shell.button(Button::Ok, false);
+        (0..turns).for_each(|_| d.turn());
+        let there = |w: &Fake, name: &str| w.has(&format!("/usb/BEAM-SYSTEM/{name}"));
+        let is_whole = |w: &Fake| files.iter().all(|f| there(w, f) && w.data(&format!("/usb/BEAM-SYSTEM/{f}")) == w.data(&format!("/{f}")));
+        let can_start = there(&d.world, "start4.elf");
+        assert!(!can_start || is_whole(&d.world), "after {turns} turns");
+        let is_over = d.last().contains("The system is on /usb/BEAM-SYSTEM.");
+        seen[if can_start { 2 } else { there(&d.world, "kernelb.img") as usize }] += 1;
+        // The next start.
+        let mut d = Desk::new(d.world, "/", 80);
+        d.run("bootdisk BEAM-SYSTEM");
+        d.push(Button::Right);
+        d.push(Button::Ok);
+        assert!(is_whole(&d.world) && d.last().contains("The system is on /usb/BEAM-SYSTEM."), "after {turns} turns: {}", d.last());
+        assert!(d.world.nodes.keys().all(|k| !k.contains(".new")), "after {turns} turns");
+        if is_over {
+            break;
+        }
+        turns += 1;
+    }
+    assert!(seen.iter().all(|n| *n > 0), "{seen:?}");
 }
 
 #[test]
@@ -1194,6 +1251,13 @@ fn moves_home() {
     assert!(d.run("home").contains("The system is on it, too, the same as on the card: without the card Beam starts from that."), "{}", d.last());
     d.world.put("/usb/T7/kernel8.img", Kind::File, &[2; 300_000]);
     assert!(d.run("home").contains("ANOTHER VERSION than on the card"), "{}", d.last());
+    // Already the home, but a PC has copied it here since `home note`: its hard disks are to be known again.
+    d.world.nodes.remove("/saves/disks.txt");
+    assert!(!d.run("home /usb/T7").contains("Take it"));
+    d.world.put("/usb/T7/saves/disks.txt", Kind::File, b"");
+    d.world.put("/saves/disks.txt", Kind::File, b"");
+    assert!(d.run("home /usb/T7").contains("<Not now> <Take it>"), "{}", d.last());
+    d.push(Button::Ok);
     d.run("home card");
     yes(&mut d);
     assert_eq!(d.world.homes.last(), Some(&None));
@@ -1209,7 +1273,7 @@ fn formats() {
     d.world.plug("Other");
     assert_eq!(d.run("format"), "4  32G  Maker Stick: HOLIDAY (FAT32, 32G)\n5  32G  Maker Stick: Other (FAT32, 32G)\nformat 4 erases that one and makes it new. It asks before.");
     assert_eq!(d.run("format 7"), "format: there is no 7. format alone shows what is plugged in");
-    assert_eq!(d.run("format 4 ntfs"), "format: fat32 or exfat? Use: format [disk [fat32|exfat] [name]]");
+    assert_eq!(d.run("format 4 ntfs"), "format: fat32, exfat or system? Use: format [disk [fat32|exfat|system] [name]]");
     assert_eq!(d.run("format 4 fat32 \"much too long a name\""), "format: Maker Stick: too long");
     let question = d.run("format holiday exfat Games");
     assert_eq!(question, "Maker Stick, 32G. On it: HOLIDAY (FAT32, 32G). ALL OF IT WILL BE ERASED, for good. Then it is empty: one partition with exFAT, named GAMES.\n<Not now> <Go on>");
@@ -1228,10 +1292,18 @@ fn formats() {
     d.push(Button::Ok);
     let done = d.run("holiday");
     assert!(done.ends_with("/usb/GAMES is empty and ready, exFAT"), "{done}");
-    assert_eq!(d.world.erased, [(4, Format { exfat: true, label: "GAMES".into() })]);
+    assert_eq!(d.world.erased, [(4, Format { divide: Divide::Exfat, label: "GAMES".into() })]);
     // The old name stays if nobody wants another one. Tab knows the names.
     assert!(d.run("format /usb/other").contains("with FAT32, named OTHER."));
     d.push(Button::Ok);
+    // One for the system and one for all else; next time it is still called after the large one.
+    let question = d.run("format other system t7");
+    assert!(question.ends_with("Then it is empty: a small partition with FAT32 for Beam's system, BEAM-SYSTEM, and all the rest with exFAT, named T7.\n<Not now> <Go on>"), "{question}");
+    d.push(Button::Right);
+    d.push(Button::Ok);
+    let done = d.run("other");
+    assert!(done.ends_with("/usb/T7 is empty and ready, exFAT\n/usb/BEAM-SYSTEM is the small one for the system, FAT32\nNext: home /usb/T7 for games and states. After the restart: bootdisk /usb/BEAM-SYSTEM"), "{done}");
+    assert_eq!(d.world.erased.pop(), Some((5, Format { divide: Divide::System, label: "T7".into() })));
     // Nothing without a person.
     d.world.put("/home/bad.sh", Kind::File, b"format 5\nyes | format 5");
     assert!(d.run("/home/bad.sh").contains("only a person can do that"), "{}", d.last());

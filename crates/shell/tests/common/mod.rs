@@ -80,6 +80,9 @@ pub struct Fake {
     pub order: Option<u32>,
     /// Of the sticks.
     pub exfat: Vec<String>,
+    /// All sticks are one disk, and whether Beam was started from it.
+    pub one_disk: Option<bool>,
+    pub from_usb: bool,
     /// No game may start.
     pub held: bool,
     /// Storage in the network, and what it was told to be opened with.
@@ -162,6 +165,8 @@ impl Fake {
             fitted: Vec::new(),
             order: Some(0xf41),
             exfat: Vec::new(),
+            one_disk: None,
+            from_usb: false,
             held: false,
             mounts: Vec::new(),
             opened: Vec::new(),
@@ -422,6 +427,14 @@ impl World for Fake {
         self.sticks.iter().zip(4..).map(|(n, number)| Media { number, name: "Maker Stick".into(), bytes: 32 << 30, protected: false, volumes: vec![volume(n)] }).collect()
     }
 
+    fn is_from_usb(&self) -> bool {
+        self.from_usb
+    }
+
+    fn beside(&self, name: &str) -> (Vec<String>, bool) {
+        self.one_disk.map_or((Vec::new(), false), |started| (self.sticks.iter().filter(|n| *n != name).cloned().collect(), started))
+    }
+
     fn may_format(&self, _: u32, how: &Format) -> Result<String, Fault> {
         if how.label.len() > 11 { Err(Fault::Other("too long".into())) } else { Ok(how.label.to_uppercase()) }
     }
@@ -429,6 +442,10 @@ impl World for Fake {
     fn format(&mut self, number: u32, how: &Format) -> Answer<String> {
         slowly!(self, "format {number} {how:?}");
         self.sticks[number as usize - 4] = how.label.clone();
+        if how.divide == Divide::System {
+            self.sticks = vec!["BEAM-SYSTEM".into(), how.label.clone()];
+            self.one_disk = Some(false);
+        }
         self.erased.push((number, how.clone()));
         Poll::Ready(Ok(how.label.clone()))
     }
@@ -743,7 +760,8 @@ pub struct Desk {
 
 impl Desk {
     pub fn new(world: Fake, folder: &str, columns: usize) -> Self {
-        let world = Fake { alone: true, ..world };
+        // Nobody comes back for what was asked before.
+        let world = Fake { alone: true, waits: None, ..world };
         let mut desk = Self { shell: Shell::new(Layout::German, folder), world, columns, now: 0 };
         desk.settle();
         desk

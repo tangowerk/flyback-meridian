@@ -132,7 +132,7 @@ fn a_volume_that_is_taken() {
     assert_eq!((taken.name.as_str(), table.names(), table.stock.take(mount).is_none()), ("SYSTEM", vec!["OTHER".to_string()], true));
     assert!(!table.stock.take_notice().is_some_and(|n| n.contains("SYSTEM")));
     assert_eq!(table.stock.media().iter().map(|m| m.number).collect::<Vec<_>>(), [2]);
-    let plan = Plan { kind: Kind::Fat32, label: "NEW".into(), serial: 7 };
+    let plan = Plan { kind: Kind::Fat32, system: false, label: "NEW".into(), serial: 7 };
     assert!(matches!(table.stock.format(1, &plan, 0), Poll::Ready(Err(why)) if why.contains("started from")));
     assert!(table.eject("SYSTEM").is_err());
     // It still works, by whoever has it, and says when it is gone.
@@ -210,7 +210,10 @@ fn says_when_the_sockets_deliver_too_little() {
 
 impl Table {
     fn format(&mut self, number: u32, kind: Kind, label: &str) -> Result<String, String> {
-        let plan = Plan { kind, label: label.into(), serial: 0x1234_5678 };
+        self.format_as(number, Plan { kind, system: false, label: label.into(), serial: 0x1234_5678 })
+    }
+
+    fn format_as(&mut self, number: u32, plan: Plan) -> Result<String, String> {
         self.until(|t| match t.stock.format(number, &plan, t.now) {
             Poll::Ready(done) => Some(done),
             Poll::Pending => None,
@@ -273,17 +276,79 @@ fn nothing_is_formatted_that_shouldnt_be() {
     assert!(before == (small.0.borrow().clone(), a.0.borrow().clone()));
 }
 
+/// The partitions of a medium: type, where it begins, and what is in it.
+fn partitions(disk: &[u8]) -> Vec<(u8, usize, &[u8])> {
+    let long = |at: usize| u32::from_le_bytes(disk[at..at + 4].try_into().unwrap()) as usize;
+    assert!(disk[510..512] == [0x55, 0xAA]);
+    (446..510).step_by(16).filter(|at| disk[at + 4] != 0).map(|at| (disk[at + 4], long(at + 8), &disk[long(at + 8) * 512..][..long(at + 12) * 512])).collect()
+}
+
+/// Two partitions, as the bootloader of a Raspberry Pi and a PC want them: both are used, by one drive, and the whole disk goes with either.
+#[test]
+fn one_for_the_system_and_one_for_all_else() {
+    let mut old = mkfs("two-old", 16, 16, 12_000, "OLD", "1");
+    old.resize(300 << 20, 0xEE);
+    let a = Image::new(old);
+    let mut table = Table::new(&[&a]);
+    let number = table.media()[0].number;
+    let plan = Plan { kind: Kind::Exfat, system: true, label: "T7".into(), serial: 7 };
+    assert_eq!(table.format_as(number, plan.clone()), Ok("T7".to_string()));
+    let volumes = table.media()[0].volumes.clone();
+    assert_eq!(volumes.iter().map(|v| (v.name.as_str(), v.kind.as_str(), v.why.as_str())).collect::<Vec<_>>(), [("BEAM-SYSTEM", "FAT32", ""), ("T7", "exFAT", "")]);
+    assert_eq!((table.stock.beside("t7"), table.stock.beside("BEAM-SYSTEM"), table.stock.beside("X")), ((vec!["BEAM-SYSTEM".into()], false), (vec!["T7".into()], false), (vec![], false)));
+    let data = Random(4).bytes(3_000_000);
+    for name in ["BEAM-SYSTEM", "T7"] {
+        table.ask(name, |f| f.write("/a.bin", 0, &data)).unwrap();
+    }
+    assert_eq!(table.eject("T7"), Ok(vec!["BEAM-SYSTEM".to_string(), "T7".to_string()]));
+    table.pull(0);
+    let looked = |a: &Image, name: &str| {
+        let disk = a.0.borrow();
+        let parts = partitions(&disk);
+        assert_eq!(parts.iter().map(|p| (p.0, p.1 % 8192)).collect::<Vec<_>>(), [(0x0C, 0), (0x07, 0)]);
+        assert_eq!(parts[1].1, parts[0].1 + parts[0].2.len() / 512);
+        assert_eq!((fsck(&format!("{name}-a"), parts[0].2), fsck(&format!("{name}-b"), parts[1].2)), (String::new(), String::new()));
+    };
+    looked(&a, "two");
+    // Beam starts from the small one, which has the place of the card then: the other is where it was.
+    let mut table = Table::new(&[&a]);
+    let mount = table.stock.mounts.borrow().iter().find(|m| m.name == "BEAM-SYSTEM").unwrap().mount;
+    let taken = table.stock.take(mount).unwrap();
+    assert_eq!((table.names(), table.stock.beside("T7")), (vec!["T7".to_string()], (vec![], true)));
+    assert!(table.media().is_empty() && table.eject("T7").is_err());
+    let _ = table.stock.take_log();
+    // Both write at once, and it is pulled out.
+    let mut system = Files::new(taken.part.clone());
+    let (mut one, mut two) = (false, false);
+    table.until(|t| {
+        one = one || matches!(system.write("/b.bin", 0, &data), Poll::Ready(Ok(())));
+        two = two || matches!(t.stock.mounts.borrow_mut()[0].files.write("/b.bin", 0, &data), Poll::Ready(Ok(())));
+        (one && two).then_some(())
+    });
+    table.until(|_| taken.part.disk().is_stored().unwrap().then_some(()));
+    table.pull(0);
+    table.turn();
+    assert!(taken.part.disk().why_dead().is_some() && table.names().is_empty());
+    looked(&a, "two-again");
+    let table = Table::new(&[&a]);
+    assert!(table.stock.mounts.borrow().iter().any(|m| m.identity == taken.identity) && table.names() == ["BEAM-SYSTEM", "T7"]);
+}
+
 /// Pulled out in the middle: what it was before, or nothing that anybody would use, or all of the new.
 #[test]
 fn formatting_is_cut_short() {
-    for kind in [Kind::Fat32, Kind::Exfat] {
-        let old = Image::new(mkfs("format-cut", 16, 16, 12_000, "OLD", "1"));
+    for (kind, system) in [(Kind::Fat32, false), (Kind::Exfat, false), (Kind::Exfat, true)] {
+        let mut old = mkfs("format-cut", 16, 16, 12_000, "OLD", "1");
+        if system {
+            old.resize(262 << 20, 0);
+        }
+        let old = Image::new(old);
         let (mut turns, mut seen) = (0, [0; 3]);
         loop {
             let a = old.copy();
             let mut table = Table::new(&[&a]);
             let number = table.media()[0].number;
-            let plan = Plan { kind, label: "NEW".into(), serial: 7 };
+            let plan = Plan { kind, system, label: "NEW".into(), serial: 7 };
             let mut done = false;
             for _ in 0..turns {
                 done |= table.stock.format(number, &plan, table.now).is_ready();
@@ -293,7 +358,7 @@ fn formatting_is_cut_short() {
             table.rigs[0].as_mut().unwrap().device.units[0].cut(|_| random.below(2) == 0);
             table.pull(0);
             let mut table = Table::new(&[&a]);
-            let v = table.media()[0].volumes[0].clone();
+            let v = table.media()[0].volumes.last().unwrap().clone();
             match (v.name.as_str(), v.kind.as_str()) {
                 ("OLD", "FAT16") => {
                     seen[0] += 1;
@@ -302,7 +367,10 @@ fn formatting_is_cut_short() {
                 ("NEW", k) if k == kind.name() => {
                     seen[2] += 1;
                     assert_eq!(table.ask("NEW", |f| f.list("/")), Ok(Vec::new()));
-                    assert_eq!(fsck("format-cut-look", partition(&a.0.borrow())), "");
+                    let disk = a.0.borrow();
+                    let parts = partitions(&disk);
+                    assert_eq!((parts.len(), table.names().len()), if system { (2, 2) } else { (1, 1) });
+                    parts.iter().for_each(|p| assert_eq!(fsck("format-cut-look", p.2), ""));
                 }
                 ("", _) => seen[1] += 1,
                 other => panic!("{other:?} after {turns}"),
@@ -310,7 +378,8 @@ fn formatting_is_cut_short() {
             if done {
                 break;
             }
-            turns += 7;
+            // The larger one takes longer to look at.
+            turns += if system { 23 } else { 7 };
         }
         assert!(seen.iter().all(|n| *n > 0), "{seen:?}");
     }
