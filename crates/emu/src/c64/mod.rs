@@ -54,6 +54,27 @@ enum Stage {
     Over,
 }
 
+impl Stage {
+    /// From a state.
+    fn of(byte: u8) -> Self {
+        match byte {
+            0 => Stage::Ready,
+            1 => Stage::Loading,
+            2 => Stage::Run,
+            _ => Stage::Over,
+        }
+    }
+
+    /// `failed`: why it didn't start, or nothing.
+    fn progress(self, failed: String) -> Progress {
+        match self {
+            _ if !failed.is_empty() => Progress::Failed(failed),
+            Stage::Over => Progress::Running,
+            _ => Progress::Starting,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct C64 {
     core: Core,
@@ -73,6 +94,19 @@ pub struct C64 {
     colours: [u32; 16],
     seen: files::Seen,
     head: Head,
+    marked: Option<Marked>,
+}
+
+/// What was written to the disks when the last mark was made, and the tracks of the one in the drive then: as long as they are the same nobody
+/// has to look for it again, nor make them of it.
+#[derive(Clone)]
+struct Marked {
+    tracks: Vec<FluxTrack>,
+    changes: Vec<u8>,
+}
+
+fn are_same(a: &[FluxTrack], b: &[FluxTrack]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| Arc::ptr_eq(&a.flux, &b.flux) && a.cells == b.cells)
 }
 
 /// What was seen of the drive's head, for its noise only.
@@ -145,6 +179,7 @@ impl C64 {
             colours: palette::colodore(Default::default()).map(|[r, g, b]| u32::from_be_bytes([0, r, g, b])),
             seen: Default::default(),
             head: Head::default(),
+            marked: None,
         })
     }
 
@@ -387,12 +422,7 @@ impl Machine for C64 {
         let mut rest = Reader(state::open(state, STATE, self.id)?);
         let size = rest.number()?;
         let changes = rest.take(size as usize)?;
-        let stage = match rest.byte()? {
-            0 => Stage::Ready,
-            1 => Stage::Loading,
-            2 => Stage::Run,
-            _ => Stage::Over,
-        };
+        let stage = Stage::of(rest.byte()?);
         let (waited, outside) = (rest.number()?, rest.number()?);
         let mut text = || {
             let n = rest.byte()?;
@@ -408,12 +438,71 @@ impl Machine for C64 {
             *now = disks;
         }
         self.core = core;
-        (self.stage, self.waited, self.outside, self.typing, self.loaded) = (stage, waited, outside, typing, true);
-        self.progress = match stage {
-            _ if !failed.is_empty() => Progress::Failed(failed),
-            Stage::Over => Progress::Running,
-            _ => Progress::Starting,
+        (self.stage, self.waited, self.outside, self.typing, self.loaded, self.marked) = (stage, waited, outside, typing, true, None);
+        self.progress = stage.progress(failed);
+        self.set_sound_rate(self.rate);
+        Ok(())
+    }
+
+    fn mark(&mut self, out: &mut Vec<u8>) -> bool {
+        // Outside of the core, as in a state.
+        let mut tracks = Vec::new();
+        if let Game::Disks(disks) = &self.game
+            && let Some(disk) = self.core.disk_mut(8)
+        {
+            if self.marked.as_ref().is_none_or(|m| !are_same(&m.tracks, &disk.tracks)) {
+                self.marked = Some(Marked { changes: disk::all_changes(disks, disk), tracks: disk.tracks.clone() });
+            }
+            let empty = vec![FluxTrack::default(); disk.tracks.len()];
+            tracks = core::mem::replace(&mut disk.tracks, empty);
+        }
+        let changes = self.marked.as_ref().map_or(&[][..], |m| &m.changes);
+        let failed = if let Progress::Failed(why) = &self.progress { why.as_bytes() } else { &[] };
+        out.push(self.stage as u8);
+        out.extend([self.waited, self.outside].iter().flat_map(|n| n.to_le_bytes()));
+        // What grows is at the end: the rest stays where it is.
+        let head = out.len();
+        out.extend([0; 4]);
+        *out = self.core.save_plain(core::mem::take(out));
+        put_tracks(&mut self.core, tracks);
+        let size = (out.len() - head - 4) as u32;
+        out[head..head + 4].copy_from_slice(&size.to_le_bytes());
+        for part in [&self.typing[..], failed, changes] {
+            out.extend((part.len() as u32).to_le_bytes());
+            out.extend(part);
+        }
+        true
+    }
+
+    fn back_to(&mut self, mark: &[u8]) -> Result<(), Error> {
+        let mut rest = Reader(mark);
+        let stage = Stage::of(rest.byte()?);
+        let (waited, outside) = (rest.number()?, rest.number()?);
+        let mut part = || {
+            let n = rest.number()?;
+            rest.take(n as usize)
         };
+        let (plain, typing, failed, changes) = (part()?, part()?.to_vec(), String::from_utf8_lossy(part()?).into_owned(), part()?);
+        let mut core = Core::from_plain(plain).ok().filter(goes_on).ok_or(Error::State)?;
+        if let Game::Disks(now) = &mut self.game {
+            let disk = self.core.disk_mut(8).filter(|d| self.marked.as_ref().is_some_and(|m| m.changes == changes && are_same(&m.tracks, &d.tracks)));
+            let tracks = match disk {
+                Some(disk) => core::mem::take(&mut disk.tracks),
+                None => {
+                    self.marked = None;
+                    let mut disks = Disks { images: now.images.clone(), inside: now.inside, away: vec![None; now.images.len()] };
+                    disk::apply_all(&mut disks, changes).ok_or(Error::State)?;
+                    let tracks = disks.take(disks.inside).tracks;
+                    *now = disks;
+                    tracks
+                }
+            };
+            put_tracks(&mut core, tracks);
+            self.loaded = true;
+        }
+        self.core = core;
+        (self.stage, self.waited, self.outside, self.typing) = (stage, waited, outside, typing);
+        self.progress = stage.progress(failed);
         self.set_sound_rate(self.rate);
         Ok(())
     }
@@ -440,7 +529,7 @@ impl Machine for C64 {
         let next = disks.take(disk);
         disks.inside = disk;
         self.core.insert_disk(8, Some(next));
-        self.seen = Default::default();
+        (self.seen, self.marked) = (Default::default(), None);
         true
     }
 

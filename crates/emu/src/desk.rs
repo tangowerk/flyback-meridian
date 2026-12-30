@@ -7,11 +7,22 @@ use luneo_beam_home::Fault;
 use luneo_beam_proto::Sample;
 
 use crate::answer::{Answer, Facts, Report, put_slice};
-use crate::ask::{Ask, Look, Start};
+use crate::ask::{Ask, CanGoBack, Look, Ran, Run, Start};
+use crate::rewind::Ring;
 use crate::{Crew, DRIVES, Emulator, Error, Game, Input, Inside, Known, Progress, Told, Wish, Zone};
 
 /// While a system starts, it computes pictures without sound for so long at a time.
 const FAST_US: u64 = 14_000;
+/// A mark to go back to after so many pictures: with one shown for each picture of the display it goes back twice as fast as it went on.
+const MARK_EVERY: u32 = 2;
+/// If a picture leaves no time for a mark the next one may, but at last there has to be one.
+const MARK_AT_LAST: u32 = 12;
+/// Memory for marks at most and at least, and what is left to the machine, which needs more now and then: for a state, or when it writes to a disk.
+const RING: usize = 10 << 20;
+const RING_LEAST: usize = 1 << 20;
+const LEFT: usize = 8 << 20;
+/// So many samples lead from what was heard before to what isn't its continuation, or it would click.
+const JOIN: i32 = 256;
 
 /// What a guest has beside its memory.
 pub trait Host {
@@ -20,6 +31,8 @@ pub trait Host {
     fn micros(&self) -> u64;
     /// Bytes of memory that are in use.
     fn used(&self) -> usize;
+    /// How many it could still get.
+    fn free(&self) -> usize;
     /// Who helps with a picture.
     fn crew(&self) -> &dyn Crew;
     /// Memory that code may run from, for the machine that is loaded, if there is any.
@@ -50,12 +63,24 @@ pub struct Desk {
     /// For an answer: until then it asks for nothing else.
     waits: bool,
     content: bool,
+    /// To go back.
+    ring: Option<Ring>,
+    ran: Ran,
+    /// Pictures since the last mark.
+    since: u32,
+    /// Samples that the sound is ahead, as long as it goes fast: pictures are done later in their time then.
+    ahead: usize,
+    /// Of a sample, when only some of the pictures are heard, in ticks of the machine.
+    samples: u64,
+    /// The last sample that was heard, and whether the next one isn't its continuation.
+    heard: Sample,
+    is_apart: bool,
 }
 
 impl Desk {
     /// Of a guest that knows these systems.
     pub fn new(known: Known) -> Self {
-        Self { known, machine: None, sound: Vec::new(), count: 0, wish: None, waits: false, content: false }
+        Self { known, machine: None, sound: Vec::new(), count: 0, wish: None, waits: false, content: false, ring: None, ran: Ran::default(), since: 0, ahead: 0, samples: 0, heard: [0; 2], is_apart: false }
     }
 
     /// `out` is empty, and has the answer then.
@@ -93,12 +118,15 @@ impl Desk {
         let done = self.do_it(ask, host);
         let machine = self.machine.as_ref();
         let sound = match ask {
-            Ask::Picture { .. } => core::mem::take(&mut self.sound),
+            Ask::Picture { .. } | Ask::Run(_) => core::mem::take(&mut self.sound),
             _ => Vec::new(),
         };
         let report = Report { done, video: machine.map(|m| m.video()), count: self.count, sound, wish: self.wish.take(), content: self.content, facts: machine.map(facts).unwrap_or_default(), used: host.used() };
         report.put(out);
         self.sound = report.sound;
+        if let Ask::Run(_) = ask {
+            self.ran.put(out);
+        }
         if let (Ask::Keep(_), Some(machine)) = (ask, &mut self.machine) {
             put_state(machine.save_state(), out);
         }
@@ -113,6 +141,8 @@ impl Desk {
                     machine.translate_into(zone);
                 }
                 self.machine = Some(machine);
+                // Nobody goes back into another machine.
+                (self.ring, self.ran, self.since, self.ahead, self.is_apart) = (None, Ran::default(), 0, 0, false);
                 return Ok(resumed);
             }
             Ask::Restore(state) => {
@@ -128,6 +158,7 @@ impl Desk {
                 self.machine.iter_mut().for_each(|m| m.set_drive_sound(*drive_sound));
                 self.picture(input, *rate, *side, told.as_ref(), host);
             }
+            Ask::Run(run) => return self.run(run, host).map(|()| false),
             Ask::State | Ask::Look(_) | Ask::Insert { .. } | Ask::Changes { .. } => {}
         }
         Ok(false)
@@ -149,6 +180,120 @@ impl Desk {
         }
         self.draw(side, host);
         self.ask();
+    }
+
+    /// Pictures in another way. The sound is always that of one picture, so that nobody's clock notices.
+    fn run(&mut self, run: &Run, host: &dyn Host) -> Result<(), Error> {
+        let start = host.micros();
+        let since = || (host.micros() - start) as u32;
+        self.sound.clear();
+        self.tell(run.told.as_ref());
+        self.ran.back = 0;
+        let Some(machine) = &mut self.machine else { return Ok(()) };
+        machine.set_drive_sound(run.drive_sound);
+        if run.back > 0 && let Some((mark, gone)) = self.ring.as_mut().and_then(|ring| ring.back(run.back)) {
+            machine.back_to(mark)?;
+            (self.ran.back, self.ran.back_us, self.since) = (gone + self.since, since(), 0);
+            self.ran.know(self.ring.as_ref());
+            // What it had asked for was for the machine as it was.
+            self.waits = false;
+        }
+        let fast = run.fast && run.back == 0;
+        // A mark that can't wait for another turn needs its time, too.
+        let time = run.time.saturating_sub(if run.marks && self.since >= MARK_AT_LAST / 2 { self.ran.mark_us } else { 0 });
+        // Quickly longer, slowly shorter: rather too much time than too little.
+        let longer = |us: &mut u32, now: u32| *us = now.max(*us - *us / 64);
+        let last = loop {
+            // Who can't be sure of time for another one takes this one for the last, which is the only one to be heard. It takes longer for that.
+            let before = since();
+            let quiet = if self.ran.quiet_us > 0 { self.ran.quiet_us } else { self.ran.loud_us };
+            let is_last = !fast || self.waits || *machine.progress() != Progress::Running || before + quiet + self.ran.loud_us > time;
+            machine.set_sound_rate(if is_last { run.rate } else { 0 });
+            let later = run.later.get(..self.count as usize).map_or(run.later.last(), |before| before.last());
+            machine.run_frame_with(later.unwrap_or(&run.input), &mut self.sound, host.crew());
+            self.count += 1;
+            self.since += 1;
+            if self.wish.is_none() && !self.waits {
+                self.wish = machine.wants();
+                self.waits = self.wish.is_some();
+            }
+            if is_last {
+                break before;
+            }
+            longer(&mut self.ran.quiet_us, since() - before);
+        };
+        if fast && self.count > 1 {
+            let video = machine.video();
+            // Who begins to listen anew hears a sample more or less, and in the long run that would be a gap.
+            let samples = run.rate as u64 * video.ticks as u64 + self.samples;
+            self.samples = samples % video.clock.max(1) as u64;
+            let last = self.sound.last().copied().unwrap_or_default();
+            self.sound.resize((samples / video.clock.max(1) as u64).min(run.rate as u64) as usize, last);
+        }
+        // Given at once and taken back at once, so that sound and picture belong together again when it is over.
+        let ahead = if fast { run.rate as usize / 100 } else { 0 };
+        if ahead > self.ahead {
+            self.sound.resize(self.sound.len() + ahead - self.ahead, self.sound.last().copied().unwrap_or_default());
+            self.ahead = ahead;
+        } else {
+            let less = (self.ahead - ahead).min(self.sound.len() / 2);
+            self.sound.drain(..less);
+            self.ahead -= less;
+        }
+        self.content = !self.waits;
+        self.join(if run.back > 0 { 0 } else if fast { 1 } else { 2 });
+        self.draw(run.side, host);
+        longer(&mut self.ran.loud_us, since() - last);
+        if run.marks && run.back == 0 {
+            self.mark(run.time.saturating_sub(since()), host);
+        }
+        Ok(())
+    }
+
+    /// Makes something of the sound that can be heard behind the sound of before, of half its loudness for one and none for 0.
+    fn join(&mut self, half: i32) {
+        let is_apart = core::mem::replace(&mut self.is_apart, half != 2);
+        if half != 2 {
+            self.sound.iter_mut().flatten().for_each(|s| *s = (*s as i32 * half / 2) as i16);
+        }
+        let Some(first) = self.sound.first().copied() else { return };
+        if is_apart || self.is_apart {
+            let off = [0, 1].map(|i| self.heard[i] as i32 - first[i] as i32);
+            for (sample, left) in self.sound.iter_mut().zip((0..JOIN).rev()) {
+                *sample = [0, 1].map(|i| (sample[i] as i32 + off[i] * left / JOIN).clamp(i16::MIN.into(), i16::MAX.into()) as i16);
+            }
+        }
+        self.heard = self.sound.last().copied().unwrap_or_default();
+    }
+
+    fn mark(&mut self, left: u32, host: &dyn Host) {
+        let is_time = self.since >= MARK_EVERY && (left > self.ran.mark_us || self.since >= MARK_AT_LAST);
+        if !is_time || matches!(self.ran.can, CanGoBack::Never | CanGoBack::NoRoom) {
+            return;
+        }
+        let Some(machine) = self.machine.as_mut().filter(|m| *m.progress() == Progress::Running) else { return };
+        let start = host.micros();
+        if self.ring.is_none() {
+            // It is made of what is free now, once for all.
+            let mut first = Vec::new();
+            if !machine.mark(&mut first) {
+                self.ran.can = CanGoBack::Never;
+                return;
+            }
+            let size = host.free().saturating_sub(LEFT + 2 * first.len()).min(RING);
+            if size < RING_LEAST {
+                self.ran.can = CanGoBack::NoRoom;
+                return;
+            }
+            self.ring = Some(Ring::new(size));
+            // That was enough for one picture.
+            return;
+        }
+        let Some(ring) = &mut self.ring else { return };
+        ring.mark(self.since, |out| machine.mark(out));
+        self.since = 0;
+        self.ran.know(Some(ring));
+        (self.ran.can, self.ran.mark_us) = (CanGoBack::Yes, (host.micros() - start) as u32);
     }
 
     fn tell(&mut self, told: Option<&Told>) {
@@ -177,6 +322,14 @@ impl Desk {
     pub fn spoil(&mut self, answer: &mut Vec<u8>) {
         if let Some(machine) = &mut self.machine {
             machine.spoil(answer);
+        }
+    }
+}
+
+impl Ran {
+    fn know(&mut self, ring: Option<&Ring>) {
+        if let Some(ring) = ring {
+            (self.pictures, self.marks, self.bytes) = (ring.pictures(), ring.len() as u32, ring.bytes() as u32);
         }
     }
 }

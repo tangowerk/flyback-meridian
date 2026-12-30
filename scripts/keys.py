@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Presses keys on a receiver whose kernel has the feature test-keys: scripts/keys.py ADDRESS KEYS...
 
-Letters: u d l r arrows, o OK, b back, m menu, h home, s status, + - x volume and mute, 0-9, A-Z of a keyboard, < > page up and down, ? logs the colours at the pins, p points of the menu's page; = and a hex number is a key of a keyboard by its usage (=1a is W, =1a+e1 with shift), _52 holds one until _-52; ~5,-3 moves a mouse, ~0,0,1 holds its left button (2 right, 4 middle) until ~0,0, a fourth number turns its wheel (~0,0,0,-2), and ~0,0,1;0,0;5,0 are three reports at once; ^x+up holds these buttons of a controller until the next one, ^ alone lets go (up down left right a b x y lb rb lt rt select start guide l3 r3); a number after @ waits that many seconds.
+Letters: u d l r arrows, o OK, b back, m menu, h home, s status, + - x volume and mute, 0-9, A-Z of a keyboard, < > page up and down, ? logs the colours at the pins, p points of the menu's page; = and a hex number is a key of a keyboard by its usage (=1a is W, =1a+e1 with shift), _52 holds one until _-52; [e2+4e holds keys down until ]4e+e2 lets them go; ~5,-3 moves a mouse, ~0,0,1 holds its left button (2 right, 4 middle) until ~0,0, a fourth number turns its wheel (~0,0,0,-2), and ~0,0,1;0,0;5,0 are three reports at once; ^x+up holds these buttons of a controller until the next one, ^ alone lets go (up down left right a b x y lb rb lt rt select start guide l3 r3); a number after @ waits that many seconds.
 """
 import socket
 import sys
@@ -35,6 +35,10 @@ def press(address, *keys, port=PORT):
             if word.startswith("="):
                 # With another one held: =64+e1
                 s.sendto(b"LB-KEY=" + bytes(int(k, 16) for k in word[1:].split("+")), (address, port))
+                time.sleep(0.08)
+                continue
+            if word[0] in "[]":
+                s.sendto(b"LB-KEY" + word[0].encode() + bytes(int(k, 16) for k in word[1:].split("+")), (address, port))
                 time.sleep(0.08)
                 continue
             for letter in word:

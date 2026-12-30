@@ -2737,8 +2737,12 @@ impl crate::state::Field for Vic {
         no_defer.field(s);
         phi1_data.field(s);
         frame.field(s);
-        s.bytes(fb);
-        s.bytes(last_frame);
+        if !s.is_plain() {
+            s.bytes(fb);
+        }
+        if !s.is_plain() {
+            s.bytes(last_frame);
+        }
     }
 }
 

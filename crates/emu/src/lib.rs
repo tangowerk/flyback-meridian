@@ -61,6 +61,7 @@ mod player;
 #[cfg(feature = "probe")]
 mod probe;
 mod radio;
+pub mod rewind;
 mod ringlet;
 mod rom;
 mod state;
@@ -116,6 +117,9 @@ pub enum Error {
     Changes,
     /// The state belongs to another game or is damaged.
     State,
+    /// The state is one of this game, but what is in it was arranged in another way then.
+    OlderState,
+    NewerState,
 }
 
 impl fmt::Display for Error {
@@ -129,6 +133,8 @@ impl fmt::Display for Error {
             Error::Game(why) => f.write_str(why),
             Error::Changes => f.write_str("the changes on disk don't fit the game"),
             Error::State => f.write_str("the state doesn't fit the game"),
+            Error::OlderState => f.write_str("saved by an older version of Beam"),
+            Error::NewerState => f.write_str("saved by a newer version of Beam"),
         }
     }
 }
@@ -184,6 +190,19 @@ pub trait Machine: Send {
 
     /// Goes on from a state of the same game. After an error the machine is as before.
     fn load_state(&mut self, state: &[u8]) -> Result<(), Error>;
+
+    /// The same for going back a few seconds in the running game: made many times a second beside its pictures, so it has to be quick, and never
+    /// kept anywhere else. Written behind what is in `out`; what is the same as a moment ago should be at the same place, as only the
+    /// difference is kept. What the next picture makes anew needn't be in it. False: this machine can't go back so.
+    fn mark(&mut self, out: &mut Vec<u8>) -> bool {
+        out.extend(self.save_state());
+        true
+    }
+
+    /// Goes back to a mark that this machine made. Its picture is only right after the next `run_frame`.
+    fn back_to(&mut self, mark: &[u8]) -> Result<(), Error> {
+        self.load_state(mark)
+    }
 
     /// Whether there is something that the game writes and that stays when it is switched off, a disk or a battery's memory: then
     /// a reset can keep it or not.
@@ -412,6 +431,13 @@ impl Emulator {
     /// See [`Machine::load_state`].
     pub fn load_state(&mut self, state: &[u8]) -> Result<(), Error> {
         self.machine.load_state(state)?;
+        self.noise.forget();
+        Ok(())
+    }
+
+    /// See [`Machine::back_to`].
+    pub fn back_to(&mut self, mark: &[u8]) -> Result<(), Error> {
+        self.machine.back_to(mark)?;
         self.noise.forget();
         Ok(())
     }

@@ -1,8 +1,8 @@
 //! What a guest is asked goes to it as bytes: all of it arrives, and a guest from a file, which nobody has checked, is asked nothing else than one
 //! that is built in.
 
-use luneo_beam_emu::answer::{Bytes, Report};
-use luneo_beam_emu::ask::{Ask, Look, Start};
+use luneo_beam_emu::answer::{Answer, Bytes, Report};
+use luneo_beam_emu::ask::{Ask, CanGoBack, Look, Ran, Run, Start};
 use luneo_beam_emu::desk::{Desk, Host};
 use luneo_beam_emu::{Alone, Crew, Input, Keys, Mouse, Pad, Roms, System, Told, all};
 use luneo_beam_home::{Calling, Entry, Fault};
@@ -43,7 +43,7 @@ fn asks() -> Vec<Ask<'static>> {
         Ask::Changes { system: System::Amiga, state: &[4; 6] }, Ask::Look(Look::List("")), Ask::Look(Look::Entry("a/ö")), Ask::Look(Look::Read { path: "memory", from: 1 << 33, len: 16 << 10 }),
         Ask::Look(Look::Write { path: "memory", from: 5, data: &[1, 2] }), Ask::Look(Look::Remove("disk/a")), Ask::Look(Look::Rename { from: "disk/a", to: "disk/b" }), Ask::Look(Look::Room("disk")),
     ];
-    all.extend(tolds().into_iter().flat_map(|told| [Ask::Serve(told.clone()), Ask::Picture { input, rate: 48_000, drive_sound: 3, side: 1, told }]));
+    all.extend(tolds().into_iter().flat_map(|told| [Ask::Serve(told.clone()), Ask::Picture { input, rate: 48_000, drive_sound: 3, side: 1, told: told.clone() }, Ask::Run(Run { input, later: vec![Input::default(), input], rate: 44_100, drive_sound: 2, side: 1, told, time: 17_000, fast: true, marks: false, back: 5 })]));
     all
 }
 
@@ -99,6 +99,10 @@ impl Host for Here {
         7
     }
 
+    fn free(&self) -> usize {
+        32 << 20
+    }
+
     fn crew(&self) -> &dyn Crew {
         &Alone
     }
@@ -144,6 +148,96 @@ fn a_game_is_played_with_nothing_but_bytes() {
     // Damage is no crash.
     assert!(whole(say(&mut other, Ask::Restore(&state[..50]))).done.is_err());
     assert_eq!(whole(say(&mut other, Ask::Load(start(System::Ringlet, Some(&state[..50]))))).done, Ok(false));
+}
+
+/// Its clock goes on by a millisecond whenever somebody looks.
+#[test]
+fn it_goes_fast_and_back() {
+    const RATE: u32 = 48_000;
+    let (mut desk, host) = (Desk::new(all), Here { clock: Cell::new(0), canvas: RefCell::default() });
+    let say = |desk: &mut Desk, ask: Ask| {
+        let mut out = Vec::new();
+        desk.answer(&put(&ask), &host, &mut out);
+        out
+    };
+    let run = |desk: &mut Desk, run: Run| {
+        let bytes = say(desk, Ask::Run(Run { rate: RATE, time: 60_000, ..run }));
+        let mut from = Bytes::new(&bytes);
+        let (report, ran) = (Report::get(&mut from).unwrap(), Ran::get(&mut from).unwrap());
+        assert!(from.is_empty());
+        (report, ran)
+    };
+    let shown = || host.canvas.borrow().last().map(|p| unsafe { &**p }.to_vec()).unwrap();
+    // Nothing there is no crash.
+    assert_eq!(run(&mut desk, Run { back: 3, marks: true, ..Run::default() }).0.video, None);
+    say(&mut desk, Ask::Load(start(System::Ringlet, None)));
+
+    // The same pictures as one after the other, and the sound of one of them.
+    let mut slow = Desk::new(all);
+    say(&mut slow, Ask::Load(start(System::Ringlet, None)));
+    let picture = Ask::Picture { input: Input::default(), rate: RATE, drive_sound: 0, side: 0, told: None };
+    // 10 ms of it are given in advance, as long as it goes fast.
+    let (mut samples, mut wanted, mut last, mut most) = (0, RATE as f64 / 100.0, [0; 2], 0);
+    for _ in 0..200 {
+        let (report, _) = run(&mut desk, Run { fast: true, ..Run::default() });
+        most = most.max(report.count);
+        let fast = shown();
+        (0..report.count).for_each(|_| _ = say(&mut slow, picture.clone()));
+        assert!(fast == shown());
+        let video = report.video.unwrap();
+        samples += report.sound.len();
+        wanted += RATE as f64 * video.ticks as f64 / video.clock as f64;
+        assert!((samples as f64 - wanted).abs() < 2.0, "{samples}, not {wanted}");
+        // It goes on where it was.
+        assert!((0..2).all(|i| report.sound[0][i].abs_diff(last[i]) < 400), "{last:?} {:?}", report.sound[0]);
+        last = *report.sound.last().unwrap();
+    }
+    assert!(most > 3, "{most}");
+    // As before at once.
+    let (report, ran) = run(&mut desk, Run::default());
+    assert_eq!((report.count, ran.can), (1, CanGoBack::Unknown));
+    let (video, more) = (report.video.unwrap(), run(&mut desk, Run::default()).0.sound.len());
+    let one = RATE as f64 * video.ticks as f64 / video.clock as f64;
+    samples += report.sound.len() + more;
+    assert!((samples as f64 - (wanted - RATE as f64 / 100.0 + 2.0 * one)).abs() < 4.0, "{samples} at the end");
+
+    // Forward with marks, and back again.
+    let mut seen = Vec::new();
+    for i in 0..300 {
+        let input = Input { pads: [Pad(1 << (i / 9 % 5)), Pad(0)], ..Input::default() };
+        let (report, ran) = run(&mut desk, Run { input, marks: true, ..Run::default() });
+        assert_eq!((report.count, ran.can), (1, if i < 3 { ran.can } else { CanGoBack::Yes }));
+        seen.push(shown());
+    }
+    let (_, ran) = run(&mut desk, Run { marks: true, ..Run::default() });
+    assert!(ran.marks > 140 && ran.pictures > 290 && ran.bytes > 0 && ran.mark_us > 0, "{ran:?}");
+    let (mut there, mut last) = (ran.pictures, None);
+    for _ in 0..200 {
+        let (report, ran) = run(&mut desk, Run { back: 2, marks: true, ..Run::default() });
+        assert_eq!(report.count, 1);
+        // Quiet, but for the end of what was heard.
+        assert!(report.sound.iter().skip(300).all(|s| *s == [0, 0]) && report.sound.len() > 500);
+        assert!(ran.pictures <= there);
+        there = ran.pictures;
+        let now = shown();
+        let at = (0..last.unwrap_or(seen.len())).rev().find(|&i| seen[i] == now);
+        last = at.or(last);
+    }
+    // At the beginning, where it stays.
+    assert_eq!(there, 0);
+    assert!(last.is_some_and(|at| at < 6), "{last:?}");
+    let first = shown();
+    assert_eq!(run(&mut desk, Run { back: 2, ..Run::default() }).1.pictures, 0);
+    assert!(first == shown());
+    // And on from there, with marks again.
+    for i in 1..50 {
+        let (_, ran) = run(&mut desk, Run { marks: true, ..Run::default() });
+        assert!(ran.pictures <= i + 1 && ran.pictures + 4 > i, "{i}: {ran:?}");
+    }
+    // Another machine doesn't go back into this one.
+    say(&mut desk, Ask::Load(start(System::Ringlet, None)));
+    let (_, ran) = run(&mut desk, Run { back: 2, ..Run::default() });
+    assert_eq!(ran, Ran { loud_us: ran.loud_us, ..Ran::default() });
 }
 
 #[test]
