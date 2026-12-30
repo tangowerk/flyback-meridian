@@ -2,7 +2,7 @@
 //!
 //! `Beam` stays, `Turn` borrows for one turn of the main loop what the answers need, and is the `World`.
 
-use crate::{audio::Audio, card::{Shelf, User, apps::{self as files_of_apps, FOLDER as APP_FILES}}, date, grow, nas::{self, At, NET}, play::Play, println, seat, sticks::{self, USB}, time, zipped};
+use crate::{audio::Audio, card::{Shelf, User, apps::{self as files_of_apps, FOLDER as APP_FILES}}, date, grow, heap, nas::{self, At, NET}, play::Play, println, seat, sticks::{self, USB}, time, zipped};
 use alloc::{borrow::Cow, format, rc::Rc, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::{cell::RefCell, task::{Poll, ready}};
 use luneo_beam_app::{self as app, choice::Step};
@@ -1189,6 +1189,12 @@ impl World for Turn<'_> {
     fn outputs(&self) -> (bool, bool) {
         let has = |output| self.output.is_none_or(|o| o.output == output);
         (has(Output::Crt), has(Output::Hdmi))
+    }
+
+    fn memory(&self) -> Vec<(&'static str, u64, u64)> {
+        let (used, free) = (heap::kernel_used(), heap::kernel_free());
+        let (open, room) = (self.play.opened().filter(|o| o.whole).count(), heap::for_games());
+        [("Mem", used, used + free), ("Games", (open * heap::SIZE).min(room), room)].map(|(name, used, all)| (name, used as u64, all as u64)).into()
     }
 
     fn now(&self) -> u64 {

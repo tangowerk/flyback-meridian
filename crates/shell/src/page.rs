@@ -20,7 +20,7 @@ use luneo_beam_home::{Entry, Fault, Ink, Kind, Line, Page as Sight, Row, Span};
 
 const PIECE: usize = 16 * 1024;
 /// From so many columns on there are numbers and longer lines below.
-const FROM_WIDE: usize = 60;
+pub const FROM_WIDE: usize = 60;
 /// Columns and rows of the largest screen.
 const LARGEST_SCREEN: (usize, usize) = (300, 200);
 /// Rows of a short text.
@@ -519,12 +519,12 @@ fn length(line: &Line) -> usize {
     line.iter().map(|s| s.text.chars().count()).sum()
 }
 
-fn cut(name: &str, width: usize) -> String {
+pub fn cut(name: &str, width: usize) -> String {
     if name.chars().count() <= width { name.into() } else { name.chars().take(width.saturating_sub(1)).chain(['…']).collect() }
 }
 
 /// One at the left and one at the right, if there is room for it.
-fn spread(mut left: Line, right: Line, width: usize) -> Line {
+pub fn spread(mut left: Line, right: Line, width: usize) -> Line {
     if let Some(gap) = width.checked_sub(length(&left) + length(&right)).filter(|g| *g > 0) {
         left.push(text::span(Ink::Dim, " ".repeat(gap)));
         left.extend(right);

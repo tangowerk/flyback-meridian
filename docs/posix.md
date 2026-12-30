@@ -30,11 +30,11 @@ commands here. A script needs no `chmod`: its ending `.sh` or its first line is 
 
 | | |
 |---|---|
-| there | `awk` `basename` `cat` `cmp` `comm` `cp` `cut` `date` `df` `diff` `dirname` `du` `echo` `expr` `find` `fold` `grep` `head` `ls` `mkdir` `mktemp` `mv` `nl` `paste` `printf` `pwd` `rm` `rmdir` `sed` `sleep` `sort` `tail` `tee` `touch` `tr` `uniq` `vi` `wc` `xargs`; also `tac` `rev` `seq` `realpath` `egrep` `fgrep` |
+| there | `awk` `basename` `bc` `cat` `cmp` `comm` `cp` `cut` `date` `df` `diff` `dirname` `du` `echo` `expr` `find` `fold` `grep` `head` `join` `less` `ls` `mkdir` `mktemp` `mv` `nl` `od` `paste` `printf` `pwd` `rm` `rmdir` `sed` `sleep` `sort` `split` `strings` `tail` `tee` `touch` `tr` `uniq` `vi` `wc` `xargs`; also `tac` `rev` `seq` `realpath` `egrep` `fgrep` `man` `tree` `stat` `file` `watch` `free` `uptime` `uname` `hostname` `cal` `md5sum` `sha256sum` `base64` `xxd` `yes` |
 | no users | `chmod` `chown` `chgrp` `umask` `id` `su`: everything belongs to whoever sits in front of it, and the card (FAT) couldn't remember more. In a script `chmod`, `chown`, `chgrp`, `umask`, `ulimit` and `sync` do nothing and are content; who types them is told why |
 | no processes | `ps` `kill` `nice` `nohup`; `$$` is always 1. Ctrl+C stops what runs |
 | no links | `ln`: FAT has none, so `readlink -f` only tells the whole name |
-| not built | `ed` `join` `split` `od` (`hex` is there) `bc` (`awk` calculates) `make` `patch` `tar` `at` `cron` |
+| not built | `ed` `make` `patch` `tar` `at` `cron` |
 
 Options are the usual ones, not all: `help sort` tells which.
 
@@ -42,6 +42,9 @@ Options are the usual ones, not all: `help sort` tells which.
 - `awk` has the whole language but `system()`, `|` and `>` inside a program; put them behind it. `getline < file` works.
 - `find` has `-name -path -type -size -mtime -newer -empty -mindepth -maxdepth -prune -print`, `!`, `-o` and `( )`. `-exec` and `-delete` stand at the end.
 - `xargs` takes names out of `ls` and `find` as whole ones, whatever spaces they have.
+- `less` reads only as far as somebody goes, and keeps 16 MB. In a pipe, a file or a script nobody can turn pages: there it is `cat`.
+- `bc` has the language of GNU's with `-l`, but numbers of 4000 digits at most, no `read()` and no arrays as parameters. Statements before a `quit` in the same line still count.
+- `od` shows one kind of numbers at a time. `stat -c` knows `%n %s %F %y %Y`.
 - `date` has `-d` with `2026-12-31 18:00`, `@0`, `yesterday`, `+2 weeks`, `3 days ago`, `next month`, and `-u -r -I`; `%N` is always 0, since the clock knows whole seconds. It can't be set:
   the network does that.
 - `cp -i`, `mv -i` and `rm -i` ask whoever sits there, or take the answers out of the pipe; in a line that comes over SSH nobody is asked, and nothing is replaced or removed.

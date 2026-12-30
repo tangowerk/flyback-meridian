@@ -93,7 +93,7 @@ It is a language, too, written as POSIX has it: `for f in *.d64; do echo "$f"; d
 in `.sh` is a program: its name starts it, from the same folder, and from `/home/bin` or another folder in `$PATH` anywhere. The name of an app starts it as well. `volume=40` changes a setting, `$volume` is its value. One thing runs at a time: a script
 that starts a game goes on when the game is frozen or ends. Not there: `&`. `help script` tells more.
 
-- `ls`, `cd`, `cat`, `cp`, `mv`, `rm`, `mkdir` and the like work on the card. What the Raspberry Pi starts from can't be changed there.
+- `ls`, `cd`, `cat`, `less`, `cp`, `mv`, `rm`, `mkdir` and the like work on the card, and `man cp` tells how. What the Raspberry Pi starts from can't be changed there.
 - `mkdisk save.adf Games` makes an empty disk with that name, for the C64 (`.d64`) or the Amiga (`.adf`); without a name it isn't formatted yet. `mkdisk work.hdf 20M` makes
   a hard disk for the Amiga.
 - `hdimage game.zip` makes a hard disk for the PC from a DOS game in a .zip or a folder, which starts by itself. DOS comes from the image of a hard disk of yours in `/roms/pc`.
