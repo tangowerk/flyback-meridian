@@ -227,6 +227,19 @@ fn a_fault_keeps_the_old_one() {
 }
 
 #[test]
+fn remarks_of_a_folder() {
+    let mut d = desk();
+    d.world.remarks = vec!["pc.app is no app".into()];
+    let list = d.run("ls /games");
+    assert!(list.starts_with("c64, ") && list.ends_with("pc.app is no app"), "{list}");
+    assert!(d.run("ls -l /games").ends_with("pc.app is no app"));
+    // Only there, and never for a script.
+    for line in ["ls /", "ls -d /games", "ls /games | cat", "echo $(ls /games)"] {
+        assert!(!d.run(line).contains("no app"), "{line}");
+    }
+}
+
+#[test]
 fn moves() {
     let mut d = Desk::new(Fake::new(), "/home", 80);
     assert_eq!(d.run("mv notes.txt Notizen.txt"), "");

@@ -154,8 +154,8 @@ left of it for B, Enter for Start and Tab for Select. It is made cycle by cycle 
 PAL console with 50 pictures a second. *Settings*: `region`, `palette` (`neutral`, `warm`), `overscan` (hides the edges that a TV set of the time didn't show), `sprite-limit` (`off`: nothing flickers any more
 because of more than eight figures in a line), `sound` (`famicom` has deeper basses) and `zapper` (`on`: the light gun in the place of the second controller, moved with the mouse, its left button shoots). What a cartridge keeps with a battery is kept with the game's states.
 
-The Neo Geo comes as a file of its own: put `neogeo.app` into `apps` on the card, the board's BIOS as `roms/neogeo/neogeo.zip` (the set that MAME uses; it isn't included, and a message says what is missing)
-and the games into `games/neogeo`, each in its .zip with one file for each chip. It needs a Pi with 2 GB or more. The whole cartridge is unpacked at the start, a large one takes some seconds. The buttons of the
+The Neo Geo is an app of its own, `apps/neogeo.app` on the card: the image has it, and updates bring it. Put the board's BIOS as `roms/neogeo/neogeo.zip` (the set that MAME uses; it isn't included, and a message says what is missing)
+on the card, and the games into `games/neogeo`, each in its .zip with one file for each chip. It needs a Pi with 2 GB or more. The whole cartridge is unpacked at the start, a large one takes some seconds. The buttons of the
 controller are A to D, Start is start, Select puts in a coin; on a keyboard Z, X, C and V, Enter and 5. The setting *board* chooses the country. Cartridges whose chips are encrypted don't run yet and say so.
 
 Disks whose names differ only in their number (`Name (Disk 1 of 2).d64`) are one game. When it asks for another one, choose it under *Disk* on the game's page, or
@@ -293,8 +293,8 @@ where the keys are let go. The C64 remembers minutes, an Amiga about a minute; a
 forward faster than time; Alt+End, or select with the left shoulder button, keeps it so until the next time. Remotes with rewind and fast forward keys do the same.
 
 An app can also come as a file of its own (so far Ringlet, the music player, the picture viewer and the Neo Geo, which only comes this way): `scp ringlet.app ADDRESS:/apps/` brings a newer version, which counts from its next start on, instead of the one that is built in; its
-states and settings stay. `rm /apps/ringlet.app` goes back. A file that is damaged or made for another version of Beam says so and doesn't start, and whatever an app does, it
-only has its own memory. This needs a Pi with 2 GB or more; with 1 GB the ones that are built in run.
+states and settings stay. `rm /apps/ringlet.app` goes back. One that is made for another version of Beam is left alone, and
+`ls /apps` says so. If Beam's home is a USB disk, `apps` there counts as well: of two files of an app the one that was made later runs. Whatever an app does, it only has its own memory. This needs a Pi with 2 GB or more; with 1 GB the ones that are built in run.
 
 They are open like games: Alt+Tab goes through all of them, and one that is left goes on where it was. There is one music player and one picture viewer: another song
 or picture takes the place of the one before, and begins at its beginning. The one that is on already just goes on.
@@ -321,9 +321,16 @@ or picture takes the place of the one before, and begins at its beginning. The o
 ### Updates
 
 ```sh
-beam-update send luneo-beam.update ADDRESS   # from the release
-beam-update log ADDRESS                      # what the receiver has to say, also after a crash
+beam-update send luneo-beam.update neogeo.app.update ADDRESS   # from the release
+beam-update log ADDRESS                                        # what the receiver has to say, also after a crash
 ```
+
+The apps that aren't in the kernel have files of their own, and belong to it: one that was made for another version of Beam doesn't run. They are written beside the old ones, which make way when
+the new kernel has proved itself; if that goes back, so do they. A card without room for one gets the kernel alone. `ls /apps` says whatever is missing or doesn't fit. A receiver from before this
+gets them after the kernel; with an old `beam-update`, or by hand, `scp neogeo.app ADDRESS:/apps/` does the same.
+
+An app may have much data in its file, more than fits onto the card's partition or into an update. Such a file goes into `apps` on the disk with Beam's home, by `scp` or by carrying the
+disk over; it is still one file, and only its program is loaded at the start.
 
 `beam-update` is built with `cargo build --release -p luneo-beam-tool`. The receiver only takes updates signed with the key in `update.pub` on its card.
 In the image that is the project's. For kernels of your own put your own there (`beam-update keygen my.key update.pub`); an empty file refuses all updates.
@@ -364,12 +371,12 @@ it fits, and a kernel without it is only slower.
 ```sh
 cargo test                  # on the host
 scripts/build.sh            # target/kernel8.img
-scripts/apps.sh             # target/apps: apps that are files of their own
+scripts/apps.sh             # target/apps: apps that are files of their own; "shipped": only those that aren't in the kernel
 scripts/qemu-test.py        # boots it in QEMU: network, pictures, modes, menu, updates (no video signal there)
 scripts/smb_test.py         # storage in the network, with a Samba of its own that only this computer can reach
 scripts/emu-qemu-test.py    # the emulators on the Pi's processor in QEMU: the same picture, sound and memory as the originals
 scripts/sdcard.sh           # target/luneo-beam.img; START=576i50 for SCART
-scripts/ota.sh run ADDRESS  # starts a new kernel on a running receiver until the next restart; install: for good
+scripts/ota.sh run ADDRESS  # starts a new kernel on a running receiver until the next restart; install: for good, with the apps
 cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-256   # a moving test picture
 ```
 

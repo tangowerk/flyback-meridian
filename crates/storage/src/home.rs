@@ -87,6 +87,11 @@ pub fn moves(path: &str) -> bool {
     FOLDERS.iter().any(|f| f.eq_ignore_ascii_case(first))
 }
 
+/// The apps that are files stay with the system, but a home may have some, too: both are shown as one folder.
+pub fn is_apps(path: &str) -> bool {
+    split(path).0.trim_end_matches(['.', ' ']).eq_ignore_ascii_case("apps")
+}
+
 impl Home {
     /// Whether it is a disk now, plugged in or not.
     pub fn is_disk(&self) -> bool {
@@ -107,7 +112,7 @@ impl Home {
         let (first, rest) = split(path);
         if self.is_disk() && first.trim_end_matches(['.', ' ']).eq_ignore_ascii_case(CARD) {
             // Only what has another place in the root now.
-            return if moves(rest) { Way::There(rest.to_string()) } else { Way::Nowhere("only folders that the home has, too, are here".into()) };
+            return if moves(rest) || is_apps(rest) { Way::There(rest.to_string()) } else { Way::Nowhere("only folders that the home has, too, are here".into()) };
         }
         if !moves(path) {
             return Way::There(path.to_string());
@@ -259,7 +264,7 @@ mod tests {
         assert_eq!((h.found(Some(&mark(8, "OLD NAME")), 1, "A", None), h.found(None, 2, "B", None)), (None, None));
         assert!(h.found(Some(&mark(7, "")), 3, "T7", None).is_some());
         assert_eq!(h.mount(), Some(3));
-        for (path, to) in [("/games/c64", "/usb/T7/games/c64"), ("/SAVES", "/usb/T7/SAVES"), ("/saves./x", "/usb/T7/saves./x"), ("/card/saves/C64", "/saves/C64"), ("/CARD/games", "/games"), ("/config.txt", "/config.txt"), ("/gamesx", "/gamesx"), ("/usb/Y/games", "/usb/Y/games")] {
+        for (path, to) in [("/games/c64", "/usb/T7/games/c64"), ("/SAVES", "/usb/T7/SAVES"), ("/saves./x", "/usb/T7/saves./x"), ("/card/saves/C64", "/saves/C64"), ("/CARD/games", "/games"), ("/card/apps/pc.app", "/apps/pc.app"), ("/apps/pc.app", "/apps/pc.app"), ("/config.txt", "/config.txt"), ("/gamesx", "/gamesx"), ("/usb/Y/games", "/usb/Y/games")] {
             assert_eq!(h.way(path), there(to), "{path}");
         }
         assert!(["/card", "/card/ssh/login", "/card/config.txt"].iter().all(|p| matches!(h.way(p), Way::Nowhere(_))));

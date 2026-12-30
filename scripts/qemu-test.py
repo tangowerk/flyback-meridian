@@ -370,7 +370,7 @@ def reload_after_fault():
 
 def update(port, action, key, kernel, *args):
     r = subprocess.run([ROOT / "target/release/beam-update", action, "--key", key, "--kernel", ROOT / f"target/test-{kernel}.img",
-                        "--no-wait", *args, f"127.0.0.1:{port}"],
+                        "--no-wait", *([] if "--apps" in args else ["--no-apps"]), *args, f"127.0.0.1:{port}"],
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
     print("update:", r.stdout.strip())
     return r.stdout
@@ -531,6 +531,121 @@ def start_modes():
 
     log = run("start mode from the card", "card", "ready", picture, SD)
     assert "start mode 576i50 after" in log and "PANIC" not in log and "EXCEPTION" not in log
+
+
+BRING_CARD = ROOT / "target/test-bring-card.img"
+
+
+def changed_app(name, contract=None, build=None):
+    """One of target/apps with another contract or build."""
+    app = bytearray((ROOT / f"target/apps/{name}.app").read_bytes())
+    if contract is not None:
+        app[8:12] = struct.pack("<I", contract)
+    if build is not None:
+        app[56:64] = struct.pack("<Q", build)
+    app[48:56] = struct.pack("<Q", app_sum(app))
+    return bytes(app)
+
+
+def with_data(app, data):
+    """An app with data of its own behind its program, as in crates/app."""
+    app = bytearray(app)
+    app[44:48], app[64:72] = struct.pack("<I", struct.unpack_from("<I", app, 44)[0] | 1), struct.pack("<Q", len(data))
+    app[48:56] = struct.pack("<Q", app_sum(app))
+    return bytes(app).ljust(-(-len(app) // 512) * 512, b"\0") + data
+
+
+def test_bring():
+    """An update brings apps: beside the kernel, for the kernel that comes after it, and none if there is no room."""
+    card, key = f"{BRING_CARD}@@1048576", ROOT / "target/test.key"
+    extra = ("-drive", f"if=sd,format=raw,file={BRING_CARD}")
+    trial = (*extra, *device_tree(1, 1700000000))
+    make_card(BRING_CARD)
+    names = lambda: {pathlib.PurePath(line).name for line in subprocess.run(["mdir", "-b", "-i", card, "::apps"], check=True, stdout=subprocess.PIPE, text=True).stdout.split()}
+    content = lambda name: subprocess.run(["mtype", "-i", card, f"::{name}"], check=True, stdout=subprocess.PIPE).stdout
+    app = lambda name: (ROOT / f"target/apps/{name}.app").read_bytes()
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = pathlib.Path(tmp)
+
+        def put(name, data):
+            (tmp / "file").write_bytes(data)
+            subprocess.run(["mcopy", "-D", "o", "-i", card, tmp / "file", f"::{name}"], check=True)
+
+        subprocess.run(["mmd", "-i", card, "::apps"], check=True)
+        put("apps/ringlet.app", changed_app("ringlet", build=100))
+        shutil.copytree(ROOT / "target/apps", tmp / "apps")
+
+        def with_kernel(_, wait, port):
+            assert wait("address 10.0.2.15/24"), "no address from DHCP"
+            said = update(port, "install", key, "keys", "--apps", tmp / "apps")
+            assert "with the apps ringlet" in said and "neogeo.app is on the card" in said and "ringlet.app is on the card" in said and "OK installed" in said, said
+            assert "viewer" not in said and "left out" not in said, said
+            assert wait("written to the card"), "no kernel"
+
+        log = run("apps with an update", "keys", "ready", with_kernel, extra)
+        assert "PANIC" not in log and "EXCEPTION" not in log
+        check_card(BRING_CARD)
+        assert names() == {"neogeo.app", "ringlet.app"} and content("apps/neogeo.app") == app("neogeo") and content("apps/ringlet.app") == app("ringlet"), names()
+
+        # One for another Beam waits beside the one that this one has, and goes when its kernel doesn't come.
+        (tmp / "other.app").write_bytes(other := changed_app("neogeo", contract=1000, build=9000000000))
+        subprocess.run([ROOT / "target/release/examples/sign_app", key, tmp / "other.app", "neogeo", "9000000000", tmp / "other.update"], check=True)
+
+        def for_another(_, wait, port):
+            assert wait("address 10.0.2.15/24"), "no address from DHCP"
+            _, ask = asker(wait, port)
+            said = subprocess.run([ROOT / "target/release/beam-update", "send", tmp / "other.update", f"127.0.0.1:{port}"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120).stdout
+            assert "neogeo.app is on the card, for the kernel that comes next" in said, said
+            ask("remarks|/apps", 'Ok("")')
+            ask("list|/apps", 'Ok("')
+            assert "neogeo.next" not in wait.log()[wait.log().rindex("WORLD list|/apps"):], "it is in the list"
+
+        log = run("an app for another Beam", "keys", "ready", for_another, extra)
+        assert "PANIC" not in log and "apps: Remove" not in log
+        assert names() == {"neogeo.app", "neogeo.next", "ringlet.app"} and content("apps/neogeo.next") == other and content("apps/neogeo.app") == app("neogeo"), names()
+        # Only one from the card tidies up: that one stays.
+        log = run("its kernel never came", "keys", "started from Card", lambda _, wait, port: wait('apps: Remove("neogeo.next")') and time.sleep(1), (*extra, *device_tree(0, 1700000000)))
+        assert names() == {"neogeo.app", "ringlet.app"}, names()
+        check_card(BRING_CARD, cut=True)
+
+        # The other way round: this is the kernel that it was for, on trial.
+        put("apps/neogeo.app", other)
+        put("apps/neogeo.next", app("neogeo"))
+
+        def on_trial(_, wait, port):
+            _, ask = asker(wait, port)
+            assert wait("is permanent"), "not permanent"
+            assert wait('apps: Replace("neogeo.next", "neogeo.app")'), "it stays beside its place"
+            ask("remarks|/apps", 'Ok("")')
+            time.sleep(1)
+
+        log = run("the kernel that it was for", "keys", "started from Trial", on_trial, trial)
+        assert log.index("is permanent") < log.index("apps: Replace") and "PANIC" not in log, "too early"
+        assert names() == {"neogeo.app", "neogeo.last", "ringlet.app"} and content("apps/neogeo.app") == app("neogeo") and content("apps/neogeo.last") == other, names()
+        check_card(BRING_CARD, cut=True)
+
+        # Without room the kernel comes alone, and the receiver says what is missing, also after the next start.
+        put("apps/neogeo.app", changed_app("neogeo", contract=0))
+        subprocess.run(["mdel", "-i", card, "::apps/neogeo.last"], check=True)
+        free = int(re.sub(r"\D", "", re.search(r"([\d ]+) bytes free", subprocess.run(["mdir", "-i", card, "::"], check=True, stdout=subprocess.PIPE, text=True).stdout)[1]))
+        put("large.bin", bytes(free - (3 << 20)))
+
+        def full(_, wait, port):
+            assert wait("address 10.0.2.15/24"), "no address from DHCP"
+            said = update(port, "install", key, "keys", "--apps", tmp / "apps")
+            assert "neogeo is left out: receiver: ERROR no room for neogeo.app" in said and "OK installed" in said, said
+            assert wait("written to the card"), "no kernel"
+
+        run("no room for an app", "keys", "ready", full, extra)
+        assert b"neogeo " in content("apps/left-out.txt")
+        check_card(BRING_CARD)
+
+        def says(_, wait, port):
+            _, ask = asker(wait, port)
+            assert wait("neogeo: the card had no room for the one of the last update"), "nobody says so after the start"
+            ask("remarks|/apps", 'Ok("neogeo: the card had no room for the one of the last update. Make some, then update again')
+
+        run("an app was left out", "keys", "ready", says, extra)
 
 
 MENU_CARD = ROOT / "target/test-menu-card.img"
@@ -1741,7 +1856,7 @@ class Sticks:
     def __init__(self, folder):
         self.folder, self.files, self.at, self.large = folder, {}, {}, {}
 
-    def make(self, n, label, fat=32, table=True):
+    def make(self, n, label, fat=32, table=True, cluster=None):
         file = self.files[n] = self.folder / f"stick{n}.img"
         with file.open("wb") as f:
             f.truncate(STICK_MB << 20)
@@ -1749,7 +1864,7 @@ class Sticks:
         if table:
             subprocess.run(["sfdisk", "--quiet", "--label", "dos", file], input=b"start=2048, type=c", check=True)
         # Clusters like those of a stick that is much larger, as far as it goes.
-        subprocess.run(["mkfs.fat", "-F", str(fat), "-s", "1" if fat == 32 else "4", "-n", label, *(["--offset", "2048"] if table else []), file, str((STICK_MB << 10) - (self.at[n] >> 10))],
+        subprocess.run(["mkfs.fat", "-F", str(fat), "-s", str(cluster or (1 if fat == 32 else 4)), "-n", label, *(["--offset", "2048"] if table else []), file, str((STICK_MB << 10) - (self.at[n] >> 10))],
                        check=True, stdout=subprocess.DEVNULL)
 
     def make_exfat(self, n, label):
@@ -3362,6 +3477,40 @@ def test_stick_disk():
     check_card(STICK_DISK_CARD)
 
 
+def two_places(ask, wait):
+    """Apps on the card and in the home are one folder, and the newer one of two counts. On the card is one of build 100, and /late.app is one of 120, /early.app of 50."""
+    def copy(path, to):
+        ask(f"copy|{path}|{to}", 'Ok("done")')
+
+    def runs(path):
+        ask("start|/apps/ringlet.app", 'Ok("done")')
+        assert re.findall(r"^(\S+ringlet.app) read", wait.log(), re.M)[-1] == path, f"not {path}"
+        ask("end|", 'Ok("done")')
+
+    at_home, on_card = "/usb/T7/apps/ringlet.app", "/apps/ringlet.app"
+    ask("list|/card", 'Ok("apps:Folder:0 | games')
+    runs(on_card)
+    ask("folder|/usb/T7/apps", 'Ok("done")')
+    copy("/early.app", at_home)
+    runs(on_card)
+    copy("/late.app", at_home)
+    runs(at_home)
+    # One name in the list, and the file that counts behind it.
+    ask("list|/apps", 'Ok("')
+    assert wait.log().rsplit("WORLD list|/apps", 1)[1].split("\n", 1)[0].count("ringlet.app") == 1, "not one name for both"
+    ask("read|/apps/ringlet.app|56", 'Ok("64 \\"x')
+    ask("read|/card/apps/ringlet.app|56", 'Ok("64 \\"d')
+    # New ones go to the card, whatever is in the home.
+    copy("/early.app", on_card)
+    ask("read|/card/apps/ringlet.app|56", 'Ok("64 \\"2')
+    runs(at_home)
+    ask("remove|/apps/ringlet.app", 'Ok("done")')
+    ask("entry|/usb/T7/apps/ringlet.app", "Err(NotFound)")
+    runs(on_card)
+    ask("remove|/apps/ringlet.app", 'Ok("done")')
+    ask("entry|/apps/ringlet.app", "Err(NotFound)")
+
+
 def housed(folder, all, step, qmp_path, wait, port):
     """Beam's home on a USB disk: copied, broken off and copied again; then it is there, pulled out and back; then it isn't there at the start."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
@@ -3425,7 +3574,7 @@ def housed(folder, all, step, qmp_path, wait, port):
         assert wait("Beam's home is /usb/T7"), "no home"
         ask("home|", 'Ok("Disk(\\"T7\\")")')
         by("list|/", 'Ok("amiga:Folder:0 | apps:Folder:0 | card:Folder:0 | games:Folder:0 | home:Folder:0 | roms:Folder:0 | saves:Folder:0 | usb:Folder:0 | ')
-        by("list|/card", 'Ok("games:Folder:0 | home:Folder:0 | roms:Folder:0 | saves:Folder:0")')
+        by("list|/card", 'Ok("apps:Folder:0 | games:Folder:0 | home:Folder:0 | roms:Folder:0 | saves:Folder:0")')
         by("games|", 'Ok("Disk in  | Probe in  | User in hard | Work in hard")')
         # The state and the journal of the original are those of the copy.
         ask(game, 'Ok("done")')
@@ -3435,6 +3584,7 @@ def housed(folder, all, step, qmp_path, wait, port):
         leave()
         assert wait("at home"), "its state isn't written there"
         ask("write|/home/note.txt|0|text", 'Ok("done")')
+        two_places(ask, wait)
         ask("eject|T7x", "Err(")
         begun = wait.log().count("game in ")
         ask(game, 'Ok("done")')
@@ -3503,7 +3653,8 @@ def housed(folder, all, step, qmp_path, wait, port):
 
 def test_housed():
     subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "harddisk"], cwd=ROOT, check=True)
-    for kind in ("exfat", "fat"):
+    # Large clusters as on a large disk: more than 8 KB don't go with one of this size.
+    for kind in ("exfat", "fat", "large"):
         card = ROOT / f"target/test-housed-{kind}.img"
         fill_states(card, 128)
         with tempfile.TemporaryDirectory() as tmp:
@@ -3515,8 +3666,15 @@ def test_housed():
             image("mcopy", tmp / "free.rom", "::roms/amiga/")
             image("mcopy", tmp / "user.adf", "::games/amiga/hard/User.adf")
             image("mcopy", tmp / "work.hdf", "::games/amiga/hard/Work.hdf")
+            (tmp / "apps").mkdir()
+            for name, build in (("apps/ringlet", 100), ("late", 120), ("early", 50)):
+                app = bytearray((ROOT / "target/apps/ringlet.app").read_bytes())
+                app[56:64] = struct.pack("<Q", build)
+                app[48:56] = struct.pack("<Q", app_sum(app))
+                (tmp / f"{name}.app").write_bytes(app)
+            image("mcopy", "-s", tmp / "apps", tmp / "late.app", tmp / "early.app", "::")
             all = Sticks(tmp)
-            all.make_exfat(0, "T7") if kind == "exfat" else all.make(0, "T7")
+            all.make_exfat(0, "T7") if kind == "exfat" else all.make(0, "T7", *((16, True, 16) if kind == "large" else ()))
             all.make(1, "OTHER")
             (tmp / "beam-home.txt").write_text(f"id: {7:032x}\ndisk: T7\n")
             all.put(1, tmp / "beam-home.txt")
@@ -5358,6 +5516,7 @@ def app_sum(data):
 def bad_apps(good):
     """Files under the names of other apps, what starts them, and what a person is told."""
     whole = bytearray(good)
+    whole[128:136] = b"VIEWER\0\0"
     whole[1000] ^= 1
     # One whose maker knows how to calculate the sum: a program of any bytes.
     noise = bytearray(good)
@@ -5367,7 +5526,8 @@ def bad_apps(good):
     noise[at:at + code] = random.Random(7).randbytes(code)
     noise[48:56] = struct.pack("<Q", app_sum(noise))
     return {
-        "weather": (good, "/apps/weather", "the file has another app: Ringlet"), "radio": (good[:-100], "/apps/radio", "the app's file is damaged"),
+        # The built-in one runs instead of these.
+        "weather": (good, "/apps/weather", ""), "radio": (good[:-100], "/apps/radio", ""),
         "viewer": (bytes(whole), "/a.png", "the app's file is damaged"), "player": (bytes(noise), "/a.mod", "crashed: "),
     }
 
@@ -5393,8 +5553,10 @@ def app_files(_, wait, port):
     ask("write|/ringlet/memory|0|\u0007", 'Ok("done")')
     # Damaged ones, and one of nothing but noise: a clear word, and the one that is open goes on.
     for _, path, why in bad_apps((ROOT / "target/apps/ringlet.app").read_bytes()).values():
-        ask(f"start|{path}", f'Err(Other("{why}')
+        ask(f"start|{path}", f'Err(Other("{why}' if why else 'Ok("done")')
         ask("list|/", 'Ok("')
+    ask("remarks|/apps", 'Ok("radio.app is damaged: copy it again. The built-in one runs | weather.app has another app in it. The built-in one runs")')
+    ask("remarks|/", 'Ok("")')
     # Four rooms for files in 2 GB: the fifth one takes that of the one that was used longest ago.
     for n in range(1, 5):
         ask(f"start|/p{n}.prb", 'Ok("done")')
@@ -5434,6 +5596,10 @@ def app_files(_, wait, port):
     ask("start|/made.prb", 'Ok("done")')
     press("=40", "@0.5", "=40")
     ask("read|/probe/video/red", 'Ok("2 \\"64')
+    # One with data of its own reads all of it: 5 MB, and no more than there is.
+    ask("start|/own.prb", 'Ok("done")')
+    press("=40", "@0.1", "=40")
+    until_said("read|/probe/card/bytes", 'Ok("4 \\"5120')
     # So does the PC, which translates its programs. It has 16 MB here, and a state brings all of it back.
     ask("start|/games/pc/Heavy.img", 'Ok("done")')
     assert wait("IBM PC 486 comes from a file"), "not the file"
@@ -5489,17 +5655,24 @@ def other_beams(_, wait, port):
     """Apps that were made for another Beam say so."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     answered, ask = asker(wait, port)
-    ask("start|/apps/ringlet", "Err(Other(\"the app needs a newer Beam")
-    ask("start|/apps/weather", "Err(Other(\"the app is too old for this Beam")
-    ask("start|/apps/radio", "Err(Other(\"not an app")
-    ask("start|/a.png", "Err(Other(\"the app is too large")
-    # A file by its own name, and those that nobody knows.
-    ask("start|/apps/ringlet.app", "Err(Other(\"the app needs a newer Beam")
+    assert wait("ringlet.app is for a newer Beam: update Beam. The built-in one runs"), "nobody says so after the start"
+    ask("remarks|/apps", 'Ok("radio.app is no app. The built-in one runs | ringlet.app is for a newer Beam: update Beam. The built-in one runs | viewer.app is no app. The built-in one runs'
+        ' | weather.app is for an older Beam: copy the one of this Beam into /apps. The built-in one runs")')
+    for path in ("/apps/ringlet", "/apps/weather", "/apps/radio", "/apps/ringlet.app"):
+        ask(f"start|{path}", 'Ok("done")')
+    # The built-in one has looked at it.
+    ask("start|/a.png", 'Err(Other("not a picture')
+    # Those that nobody knows.
     ask("start|/apps/strange.app", "Err(Other(\"this Beam doesn't know the app strange.app")
     ask("start|/strange.app", "Err(Other(\"the file of an app has to be in /apps")
     for path in ("/apps/strange.app", "/apps/weather.app"):
         ask(f"remove|{path}", 'Ok("')
-    ask("start|/apps/weather", 'Ok("done")')
+    ask("remarks|/apps", 'Ok("radio.app is no app. The built-in one runs | ringlet.app')
+    # What an update has left out, until it is there.
+    ask("write|/apps/left-out.txt|0|neogeo 9000000000", 'Ok("done")')
+    ask("remarks|/apps", 'Ok("neogeo: the card had no room for the one of the last update. Make some, then update again | radio')
+    ask("list|/apps", 'Ok("')
+    assert "left-out" not in wait.log().rsplit("WORLD list|/apps", 1)[1]
     quiet(answered)
 
 
@@ -5519,13 +5692,16 @@ def test_app_files():
         (apps := pathlib.Path(tmp, "apps")).mkdir()
         for name in ("ringlet", "probe", "pc"):
             shutil.copy(ROOT / f"target/apps/{name}.app", apps)
+        # Each four bytes are their number.
+        own = b"".join(struct.pack("<I", n) for n in range((5 << 20) // 4 + 25))
+        (apps / "probe.app").write_bytes(with_data((apps / "probe.app").read_bytes(), own))
         for name, (data, _, _) in bad_apps((apps / "ringlet.app").read_bytes()).items():
             (apps / f"{name}.app").write_bytes(data)
         subprocess.run(["mcopy", "-s", "-i", card, apps, "::"], check=True)
         for name in ("a.png", "a.mod", "strange.app"):
             (path := pathlib.Path(tmp, name)).write_bytes(bytes(2000))
             subprocess.run(["mcopy", "-i", card, path, "::"], check=True)
-        games = {f"p{n}": (20 + n, 0) for n in range(1, 5)} | {f"crash{kind}": (64, kind) for kind in APP_CRASHES} | {"made": (64, 56)}
+        games = {f"p{n}": (20 + n, 0) for n in range(1, 5)} | {f"crash{kind}": (64, kind) for kind in APP_CRASHES} | {"made": (64, 56), "own": (64, 57)}
         for name, (red, kind) in games.items():
             (path := pathlib.Path(tmp, f"{name}.prb")).write_bytes(b"PRB1" + bytes([red, 0x80, 0xc0, kind]))
             subprocess.run(["mcopy", "-i", card, path, "::"], check=True)
@@ -5554,6 +5730,7 @@ def test_app_files():
             (apps / f"{name}.app").write_bytes(data)
         subprocess.run(["mcopy", "-s", "-i", card, apps, "::"], check=True)
     log = run("apps for other Beams", "systems", "ready", other_beams, extra)
+    assert "comes from a file" not in log, "one of them was taken"
     assert "PANIC" not in log and "EXCEPTION" not in log
     check_card(FILES_CARD)
     subprocess.run(["mdeltree", "-i", card, "::apps"], check=True)
@@ -6624,8 +6801,8 @@ def test_key(name):
 
 
 subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "image", "--example", "player", "--example", "neogeo"], cwd=ROOT, check=True)
-subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-tool", "--package", "luneo-beam-mcp", "--package", "luneo-beam-video", "--package", "luneo-beam-proto",
-                "--bins", "--example", "send", "--target-dir", "target"], cwd=ROOT, check=True)
+subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-tool", "--package", "luneo-beam-mcp", "--package", "luneo-beam-video", "--package", "luneo-beam-proto", "--package", "luneo-beam-update",
+                "--bins", "--example", "send", "--example", "sign_app", "--target-dir", "target"], cwd=ROOT, check=True)
 subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-term", "--example", "render", "--target-dir", "target"], cwd=ROOT, check=True)
 test_key("other")
 test_key("test")
@@ -6633,7 +6810,7 @@ os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
 KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe", "sticks": "test-keys,qemu-card,probe,usb-sim", "sticks-trial": "test-keys,qemu-card,usb-sim,short-trial"}
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "modes", "nas", "net")}
-NEEDS |= {name: {"keys"} for name in ("games", "remote")}
+NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring")}
 NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "switching", "systems", "game_modes", "interlace", "pull", "buttons", "joysticks", "app_files", "viewer", "ringlet", "player", "apps", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 NEEDS |= {"installs": {"card", "short-trial"}, "clock": {"keys", "short-trial"}}
@@ -6644,7 +6821,7 @@ wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]
 for name, features in KERNELS.items():
     if name in wanted:
         build(name, features)
-if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files"} & set(sys.argv[1:]):
+if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files", "housed", "bring"} & set(sys.argv[1:]):
     for which in ([], ["probe"]):
         subprocess.run([ROOT / "scripts/apps.sh", *which], check=True, stdout=subprocess.DEVNULL)
 
@@ -6708,7 +6885,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_clock, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_one_disk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_clock, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_one_disk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):
@@ -6735,9 +6912,10 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(TESTS), os.proces
     tests = [pool.submit(attempt, test) for test in TESTS if not sys.argv[1:] or test.__name__.removeprefix("test_") in sys.argv[1:]]
 failed = [test.exception() for test in tests if test.exception()]
 del os.environ["LUNEO_BEAM_UPDATE_PUB"]
-subprocess.run([ROOT / "scripts/build.sh"], check=True, stdout=subprocess.DEVNULL)  # leave the normal kernel
+# Before the last build, which may fail, too.
 for e in failed:
     traceback.print_exception(e)
+subprocess.run([ROOT / "scripts/build.sh"], check=True, stdout=subprocess.DEVNULL)  # leave the normal kernel
 if failed:
     sys.exit(f"{len(failed)} FAILED")
 print("OK")

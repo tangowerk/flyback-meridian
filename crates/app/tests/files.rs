@@ -1,13 +1,13 @@
 //! Files that are whole, damaged, cut off, and made by somebody who means it.
 
-use luneo_beam_app::{App, BLOCK, CONTRACT, Error, HEAD, Head, KNOWN, LEAST_HEAP, MADE, MOST, Parts, PICTURES, Plan, ROOM, contract, write};
+use luneo_beam_app::{App, BLOCK, CONTRACT, Error, HEAD, Head, KNOWN, LEAST_HEAP, MADE, MOST, NEEDS_OWN, OWN_BLOCK, Parts, PICTURES, Plan, ROOM, contract, write};
 
 const PICTURE: [u8; 4 * 2 * 3] = [7; 24];
 
 fn parts() -> Parts<'static> {
     Parts {
         name: "RINGLET", title: "Ringlet", version: "0.1.0", build: 1_767_000_000, picture: &PICTURE, picture_size: (4, 2), licence: "GPL-3.0-only\n", code: &[1; 400], constants: &[2; 300],
-        data: &[3; 50], zeros: 1000, entry: 16, makes_code: false, needs: 0,
+        data: &[3; 50], zeros: 1000, entry: 16, makes_code: false, needs: 0, own: 0,
     }
 }
 
@@ -135,10 +135,42 @@ fn what_this_beam_doesnt_have() {
 }
 
 #[test]
+fn data_of_its_own() {
+    let own = [7; 1000];
+    let program = write(&Parts { own: own.len() as u64, ..parts() }).unwrap();
+    let head = Head::read(&program).unwrap();
+    assert_eq!((head.size, head.own, head.whole()), (program.len(), 1000, head.own_at() + 1000));
+    assert!(head.own_at().is_multiple_of(OWN_BLOCK as u64) && (0..OWN_BLOCK as u64).contains(&(head.own_at() - program.len() as u64)));
+    let mut whole = program.clone();
+    whole.resize(head.own_at() as usize, 0);
+    whole.extend(own);
+    // The program alone is enough to load it, and with the data it is the same.
+    assert_eq!(App::read(&program), App::read(&whole));
+    assert_eq!(App::read(&whole).unwrap().parts, Parts { own: 1000, needs: NEEDS_OWN, ..parts() });
+    // Its data is its own business, the length isn't.
+    *whole.last_mut().unwrap() ^= 1;
+    assert!(App::read(&whole).is_ok());
+    (program.len() + 1..whole.len()).chain([program.len() - 1]).for_each(|n| assert_eq!(App::read(&whole[..n]), Err(Error::Damaged), "cut off at {n}"));
+    assert_eq!(App::read(&[&whole[..], &[0]].concat()), Err(Error::Damaged));
+    if head.own_at() as usize > program.len() {
+        whole[program.len()] = 1;
+        assert_eq!(App::read(&whole), Err(Error::Damaged));
+    }
+    // More than any file has, and a length without the need or the other way round.
+    for (own, needs) in [(u64::MAX, 1u32), (1 << 40 | 1, 1), (1000, 0), (0, 1)] {
+        let mut file = program.clone();
+        file[64..72].copy_from_slice(&own.to_le_bytes());
+        file[44..48].copy_from_slice(&needs.to_le_bytes());
+        mend(&mut file);
+        assert_eq!((Head::read(&file), App::read(&file)), (Err(Error::Damaged), Err(Error::Damaged)), "{own} {needs}");
+    }
+}
+
+#[test]
 fn the_head_alone() {
     let file = write(&parts()).unwrap();
     let head = Head::read(&file[..HEAD]).unwrap();
-    assert_eq!(head, Head { name: "RINGLET", title: "Ringlet", version: "0.1.0", build: 1_767_000_000, size: file.len() });
+    assert_eq!(head, Head { name: "RINGLET", title: "Ringlet", version: "0.1.0", build: 1_767_000_000, size: file.len(), own: 0 });
     assert_eq!(Head::read(&file), Ok(head));
     (0..HEAD).for_each(|n| assert!(Head::read(&file[..n]).is_err(), "cut off at {n}"));
     // Files from before the number have zeros there.

@@ -112,6 +112,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
     let mut next_words = 0;
     // SAFETY: the caller calls once.
     let mut shelf = unsafe { Shelf::new(sticks) };
+    shelf.apps.stays = boot.origin == restart::Origin::Card;
     let (mut report, mut next_report, mut last) = (Report::default(), 0, Second::default());
     let mut told = 0;
     let mut usb_longest = 0;
@@ -278,9 +279,9 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         picture.menu_open = osd.is_used();
         part(3, before);
         parts.done("the shell");
-        ota.poll(sockets.get_mut::<tcp::Socket>(tcp), PORT, &mut audio, |cut| {
+        ota.poll(sockets.get_mut::<tcp::Socket>(tcp), PORT, &mut audio, &mut shelf, |shelf, cut| {
             // The next kernel begins with whole ones.
-            let done = !display.is_changing() && osd.leave(&mut shelf, cut);
+            let done = !display.is_changing() && osd.leave(shelf, cut);
             if done {
                 shelf.sync();
             }
@@ -293,7 +294,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         if tape.take_restart() {
             ota.restart();
         }
-        if ota.trial(interface.ipv4_addr().is_some(), &mut audio) {
+        if ota.trial(interface.ipv4_addr().is_some(), &mut audio, &mut shelf) {
             osd.tell(format_args!("The processor's clock stays"));
         }
         osd.clock = ota.clock();

@@ -69,6 +69,8 @@ pub struct Listed {
     n: usize,
     /// How wide the names are, for sizes and times behind them.
     long: Option<(usize, Zone)>,
+    /// Lines behind all of it.
+    pub remarks: Vec<String>,
 }
 
 impl Listed {
@@ -109,6 +111,9 @@ impl Stream for Listed {
                         Thing::Row(vec![text::span(Ink::Normal, format!("{:longest$}  ", e.name)), text::span(Ink::Dim, format!("{size}{time}"))], None)
                     }
                 });
+            }
+            if out.is_empty() {
+                out.extend(core::mem::take(&mut self.remarks).into_iter().map(|r| Thing::Row(vec![text::span(Ink::Dim, r)], None)));
             }
             Ok((!out.is_empty()).then_some(Batch::Things(out)))
         })
