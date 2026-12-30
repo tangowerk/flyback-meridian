@@ -15,7 +15,9 @@
 #include <xf86drm.h>
 
 // Free RAM on every Pi 4; GPU_MEMORY in crates/kernel/src/v3d.rs.
+#ifndef BASE
 #define BASE 0x20000000u
+#endif
 // "Offsets" for mmap: this plus the buffer's number << 20.
 #define MAGIC 0x7100000000ull
 #define MOST 4096
@@ -47,6 +49,10 @@ static uint32_t create(uint32_t size) {
     next += size + 4096; // the chip reads a little ahead
     return count++;
 }
+
+// For programs that want to know where things will be: the next buffer, and one they have.
+uint32_t shim_next(void) { return next; }
+uint32_t shim_address(uint32_t handle) { return get(handle)->address; }
 
 void *mmap64(void *at, size_t len, int protection, int flags, int fd, off64_t offset) {
     static void *(*real)(void *, size_t, int, int, int, off64_t);
@@ -87,7 +93,8 @@ int drmIoctl(int fd, unsigned long request, void *argument) {
     case 0: // submit
         record(a, (uint32_t *)(uintptr_t)*(uint64_t *)(a + 10), a[12]);
         return 0;
-    case 1: // wait
+    case 1: // wait; with FRESH nothing is ready at once, so that no two jobs of a recording share a buffer
+        if (getenv("FRESH") && !*(uint64_t *)(a + 2)) { errno = ETIME; return -1; }
         return 0;
     case 2: // create
         a[2] = create(a[0]);

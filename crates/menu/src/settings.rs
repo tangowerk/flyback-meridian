@@ -78,6 +78,8 @@ pub struct Settings {
     pub drive_sound: usize,
     /// With a picture over HDMI.
     pub sound_out: SoundOut,
+    /// The radio for controllers and keyboards without a cable.
+    pub bluetooth: bool,
     /// What pictures over HDMI go through.
     pub effect: Effect,
     /// How each effect is set, in the order of `Effect::ALL`.
@@ -99,7 +101,7 @@ impl Default for Settings {
             // Some are a preset, which is there already.
             *mode = made_for(p.width.into(), p.height.into(), p.ticks as u64 * 1_000_000_000 / p.clock as u64).filter(|m| m.name().is_none());
         }
-        Self { number: 0, volume: 100, start: None, large: false, us: false, zone: Zone::Utc, drive_sound: DRIVE_SOUND_STANDARD, sound_out: SoundOut::Both, effect: Effect::Off, looks, places: [None; PRESETS], shapes: [None; PRESETS], made, made_places: [None; MADE] }
+        Self { number: 0, volume: 100, start: None, large: false, us: false, zone: Zone::Utc, drive_sound: DRIVE_SOUND_STANDARD, sound_out: SoundOut::Both, bluetooth: false, effect: Effect::Off, looks, places: [None; PRESETS], shapes: [None; PRESETS], made, made_places: [None; MADE] }
     }
 }
 
@@ -226,6 +228,9 @@ impl Settings {
         if self.sound_out != SoundOut::Both {
             let _ = writeln!(t, "sound-out {}", SOUND_OUTS[self.sound_out as usize]);
         }
+        if self.bluetooth {
+            let _ = writeln!(t, "bluetooth on");
+        }
         pictures().zip(self.made_places).for_each(|(p, place)| write_place(&mut t, p.name, place));
         close(t, &mut out[2 * PART..]);
         out
@@ -252,6 +257,7 @@ impl Settings {
             further(part, PICTURES)?.for_each(|line| match line.split_once(' ') {
                 Some(("zone", zone)) => s.zone = Zone::parse(zone).unwrap_or_default(),
                 Some(("drive-sound", word)) => s.drive_sound = DRIVE_SOUNDS.iter().position(|w| *w == word).unwrap_or(DRIVE_SOUND_STANDARD),
+                Some(("bluetooth", word)) => s.bluetooth = word == "on",
                 Some(("sound-out", word)) => s.sound_out = SOUND_OUTS.iter().position(|w| *w == word).map_or(SoundOut::Both, |i| SoundOut::ALL[i]),
                 _ => _ = s.read_place(line),
             });
@@ -383,7 +389,7 @@ mod tests {
 
     #[test]
     fn come_back_as_written() {
-        let mut s = Settings { number: 4_000_000_000, volume: 35, start: Some("240p60-384"), large: true, us: true, zone: Zone::Fixed(-570), drive_sound: 1, sound_out: SoundOut::Hdmi, ..Default::default() };
+        let mut s = Settings { number: 4_000_000_000, volume: 35, start: Some("240p60-384"), large: true, us: true, zone: Zone::Fixed(-570), drive_sound: 1, sound_out: SoundOut::Hdmi, bluetooth: true, ..Default::default() };
         for effect in Effect::ALL.into_iter().skip(1) {
             s.set_look(Look { effect, controls: [100; 6] });
         }

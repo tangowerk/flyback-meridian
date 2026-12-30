@@ -46,8 +46,8 @@ retro games. The emulators on the Pi itself are a C64, an Amiga 500 and a NES; m
 
 1. Get `luneo-beam.img.zip` from the [releases](https://github.com/tangowerk/luneo-beam/releases), unpack it and write `luneo-beam.img` to the SD card,
    with the Raspberry Pi Imager ("Use custom") or `dd`. This deletes everything on the card.
-2. The image starts with 480p over HDMI, on the port next to USB-C. **For SCART** open `config.txt` on the card and change the line
-   `# start 480p60` to `# start 576i50` (PAL) or `# start 480i60` (NTSC). It is a comment for the Raspberry Pi and a setting for luneo-beam.
+2. **CRT or HDMI:** with a SCART adapter on its pins the Pi begins with 576i50 for the TV set, without one with 480p60 on the HDMI port next to USB-C. For a TV set that
+   only takes 60 Hz open `config.txt` on the card and add the line `# start 480i60`: a comment for the Raspberry Pi and a setting for luneo-beam. More in [One output](#one-output).
    Two of them in one network need different names: a line `# name beam-2` makes it one (else it is `luneo-beam`).
    If it is to be nothing but a screen for a PC, add a line `# receive`: then pictures from the network are shown without anybody asking for them.
    How fast the processor runs is in the menu under System, Processor: 1800 MHz are normal for a Pi 4 B from revision 1.4 on, and overclocked on older ones.
@@ -174,7 +174,7 @@ games, as is *Disk drives* on the menu's page *Sound*. A game may differ: `optio
 The sounds are recordings of real drives, that of the Amiga the one that WinUAE has. What is loaded faster than it was, as a C64's first program is, stays silent.
 
 With a picture over HDMI the sound comes out of the display and of the jack at the same time. `set sound-out jack` or `hdmi` (or *Goes to* on the page *Sound*) leaves one of them, `both` is as usual. With
-`hdmi` the jack is only silent while the sound really goes there: over SCART, or with a display that takes none, it comes out of the jack as before. A display that says nothing about itself gets sound only
+`hdmi` the jack is only silent while the sound really goes there: with a display that takes none, it comes out of the jack as before. With a CRT it is always the jack, and there is no such setting. A display that says nothing about itself gets sound only
 with `hdmi`. [docs/hdmi-sound.md](docs/hdmi-sound.md) tells how to try it.
 
 A hard disk for the Amiga is an image of a single partition (HDF). `mkdisk work.hdf 20M` makes an empty one; put it into a folder with the disks (ADF) to start from: the first of them is in the drive as
@@ -256,7 +256,7 @@ they wouldn't find their states after a copy.
 - While Beam runs from the disk it doesn't touch the card. Settings and updates are those of the disk, an update is tried there and taken back if it fails, as on the card. SSH has to be paired anew.
 - So card and disk may have different versions. With the card in, `home` says whether the disk has a system, too, and whether it is another one.
 - If the disk is the home, too, its games and states are the same either way: with the card as `/usb/NAME` and Beam's home, without it as the only disk there is.
-- Until the disk is found the picture is 480p60, on SCART nothing: about a second longer than with a card.
+- Until the disk is found the picture is 480p60 over HDMI, on a CRT nothing: about a second longer than with a card.
 
 ### Storage in the network
 
@@ -320,6 +320,8 @@ or picture takes the place of the one before, and begins at its beginning. The o
   `klassik schweiz`: each has to be in the name, in a genre, or say where the station is, and a country can be set for all searches. [radio-browser.info](https://www.radio-browser.info/)
   gets these words and your address, in up to 8 short questions. Or write an address by hand, or `run list.m3u` (or `.pls`) from the card. *Keep this station* puts the one that plays into the list, which is `/saves/RADIO/RADIO.TXT`, an M3U.
   OK switches a station on and off, left and right change the volume. The bar shows the seconds that wait against a line that stalls; if that isn't enough it says how many gaps there were.
+- **Meridian comes home**: `run meridian`. A film of three minutes, drawn by the graphics chip while you see it, with thanks to the makers of Frontier: Elite II. It isn't on the card: `showcase.zip` beside
+  the release has `meridian.app` (38 MB), which goes into `apps` on the card or on the disk with Beam's home. It needs a Pi with 2 GB or more; any key ends it.
 - **Ringlet**: `run ringlet`. Draw rings of light around the motes and darts, stay away from the thorns, never ring the violet squares. Eight directions and one button to dash; a remote's
   arrows and OK will do. Much in one ring is worth far more than one by one.
 
@@ -352,7 +354,7 @@ that is pushed on at the upper edge. A game stands still as long.
 
 | Menu | |
 |---|---|
-| *Beam* | help, sound with test tones, USB disks, diagnostics, a lag test, the start mode, restart |
+| *Beam* | help, sound with test tones, USB disks, diagnostics, a lag test, the start mode, the output, restart |
 | *File* | what can be done with the thing that has the focus, and with the folder |
 | *Edit* | the keys of the editor, or of the line |
 | *View* | 40 or 80 columns, mode, geometry, shape, effects, test images |
@@ -367,6 +369,19 @@ jumps to it, 0 reads the card again. A mode is on trial for 15 seconds: without 
 stretches the picture, with an image that shows how many percent the TV set hides; *Shape* straightens its sides. In lists the digits jump. Volume and mute work any time. Over the picture of a PC, with nothing open, the digits 1 to 9 call scenes:
 what they do is up to the sender. Settings are kept on the card.
 
+## One output
+
+The picture goes to a CRT or to a display over HDMI, never to both, and that is decided at each start. Menus, commands and senders only have the modes and settings of that one: geometry and shape are for a CRT,
+effects and where the sound goes are for HDMI.
+
+- **By itself**: an adapter for a CRT is found by its resistors, which join the six pins of each colour. The Pi only looks, for a millisecond and before it makes any signal: no pin is driven. With an adapter
+  it is the CRT, else HDMI.
+- **Fixed**: *System*, *Output* in the menu, or a line in `config.txt`: `# output crt` or `# output hdmi`. It is for adapters that aren't found, and for a Pi that has an adapter and shall use HDMI. A device
+  whose picture is dark now gets it back with that line, written on a PC.
+- Another board that pulls all pins of the colours low looks just like an adapter with a TV set at it, so the Pi takes it for one. There, too, the line in `config.txt` settles it: with it the pins don't count.
+- A line `# start MODE` fixes the output as well, as on older cards: that of the mode. *Output* in the menu takes it out.
+- Not found are adapters with a video chip or buffers instead of resistors. RGB-Pi and others that have the colours on other pins (GPIO 20 to 25) show no right picture anyway.
+
 ## Build
 
 Needs Rust with the target `aarch64-unknown-none` and the component `llvm-tools`; for the card image curl, mtools, dosfstools and sfdisk; for the tests QEMU 9
@@ -380,7 +395,7 @@ scripts/apps.sh             # target/apps: apps that are files of their own; "sh
 scripts/qemu-test.py        # boots it in QEMU: network, pictures, modes, menu, updates (no video signal there)
 scripts/smb_test.py         # storage in the network, with a Samba of its own that only this computer can reach
 scripts/emu-qemu-test.py    # the emulators on the Pi's processor in QEMU: the same picture, sound and memory as the originals
-scripts/sdcard.sh           # target/luneo-beam.img; START=576i50 for SCART
+scripts/sdcard.sh           # target/luneo-beam.img; START=480i60 fixes mode and output
 scripts/ota.sh run ADDRESS  # starts a new kernel on a running receiver until the next restart; install: for good, with the apps
 cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-256   # a moving test picture
 ```
@@ -409,6 +424,7 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/nes` | the NES: processor, picture, sound and cartridges, cycle by cycle; `scripts/fetch-nes-tests.sh` gets the public test programs |
 | `crates/neogeo` | the board of the Neo Geo: which chip of a cartridge is what, picture, clock, memory card |
 | `crates/z80`, `crates/ym2610` | its sound: a Z80 that passes the public test vectors (`scripts/fetch-z80-tests.sh`), and the YM2610 with FM, squares, noise and samples |
+| `crates/scene` | the film's scenes: what the graphics chip needs to draw them; `tools/scene` makes its data, `scripts/showcase.sh` the package |
 | `crates/tune`, `crates/pictures`, `crates/ringlet` | songs and pictures for the apps, and the game; the apps themselves are in `crates/emu` beside the emulators |
 | `crates/control`, `crates/mcp` | control from afar: the protocol, and `beam-mcp` for the PC |
 | `crates/record`, `crates/video` | recordings: the stream with pictures and sound, and `beam-record` for the PC |

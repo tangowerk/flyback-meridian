@@ -6,6 +6,9 @@
 //!
 //! With a picture come cores 2 and 3, as many as x2 says, in the same way but without a question: x0 is 0, and x1 their number. They help until
 //! the answer is there, and leave with `svc #0`, too.
+//!
+//! `svc #2` lets the graphics chip draw and comes back: only for an app that says so (`About::draws`), and only while it makes a picture. The kernel's
+//! `chip.rs` says how.
 
 #![no_std]
 
@@ -15,12 +18,13 @@ use alloc::vec::Vec;
 use core::arch::{asm, global_asm};
 use core::cell::UnsafeCell;
 use core::fmt::Write;
+use core::ops::Range;
 use core::panic::PanicInfo;
 use linked_list_allocator::LockedHeap;
 use luneo_beam_app::{BASE, MADE, PICTURE, PICTURES};
 use luneo_beam_emu::desk::{Desk, Host};
 use luneo_beam_crew::Calls;
-use luneo_beam_emu::{Crew, Job, Zone};
+use luneo_beam_emu::{Chip, Crew, Draw, Job, Zone};
 pub use luneo_beam_emu::{Core, Known, System};
 
 /// The program of a machine: `app!(System::Ringlet, Core::RINGLET);`
@@ -79,7 +83,7 @@ pub unsafe fn answer(told: *const u8, len: usize, hands: usize, system: System, 
     }
     out.clear();
     // SAFETY: the kernel's word.
-    desk.answer(unsafe { core::slice::from_raw_parts(told, len) }, &Here { makes_code: system.about().makes_code }, out);
+    desk.answer(unsafe { core::slice::from_raw_parts(told, len) }, &Here { makes_code: system.about().makes_code, helpers: Helpers { draws: system.about().draws } }, out);
     #[cfg(feature = "probe")]
     desk.spoil(out);
     // The kernel waits until they have gone.
@@ -90,7 +94,9 @@ pub unsafe fn answer(told: *const u8, len: usize, hands: usize, system: System, 
 /// What this processor and those that help tell each other.
 static CALLS: Calls = Calls::new();
 
-struct Helpers;
+struct Helpers {
+    draws: bool,
+}
 
 impl Crew for Helpers {
     fn hands(&self) -> usize {
@@ -101,6 +107,39 @@ impl Crew for Helpers {
         // SAFETY: only `Desk::answer` has it, on the processor that was asked. Jobs have no crew.
         unsafe { CALLS.work(jobs) };
     }
+
+    fn chip(&self) -> Option<&dyn Chip> {
+        self.draws.then_some(&Graphics)
+    }
+}
+
+/// The kernel lets the chip see the room from its first address on, as the lowest 32 bits of `BASE` are 0.
+struct Graphics;
+const _: () = assert!(BASE as u32 == 0);
+
+impl Chip for Graphics {
+    fn draw(&self, jobs: &[Draw]) {
+        // SAFETY: the kernel only reads them, and comes back when the chip has done all; if it can't this is the end.
+        unsafe { asm!("svc #2", in("x0") jobs.as_ptr(), in("x1") jobs.len(), clobber_abi("C")) };
+    }
+
+    fn share(&self, memory: Range<usize>) {
+        const LINE: usize = 64;
+        // SAFETY: changes nothing that this program sees. Outside of its room it is the end.
+        unsafe {
+            for line in (memory.start & !(LINE - 1)..memory.end).step_by(LINE) {
+                asm!("dc civac, {}", in(reg) line, options(nostack));
+            }
+            asm!("dsb sy", options(nostack));
+        }
+    }
+
+    fn micros(&self) -> u64 {
+        let (count, frequency): (u64, u64);
+        // SAFETY: only reads the counter, which guests may.
+        unsafe { asm!("isb", "mrs {}, cntpct_el0", "mrs {}, cntfrq_el0", out(reg) count, out(reg) frequency, options(nostack)) };
+        (u128::from(count) * 1_000_000 / u128::from(frequency)) as u64
+    }
 }
 
 /// Bytes for marks to go back to, if the machine leaves so many.
@@ -108,6 +147,7 @@ const MARKS: usize = 32 << 20;
 
 struct Here {
     makes_code: bool,
+    helpers: Helpers,
 }
 
 impl Host for Here {
@@ -138,7 +178,7 @@ impl Host for Here {
     }
 
     fn crew(&self) -> &dyn Crew {
-        &Helpers
+        &self.helpers
     }
 
     /// Asked for once, for the one machine that an app has.

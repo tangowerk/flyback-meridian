@@ -517,6 +517,15 @@ name = "luneo-beam-app"
 version = "0.1.0"
 
 [[package]]
+name = "luneo-beam-bluetooth"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "getrandom",
+ "luneo-beam-bluetooth",
+]
+
+[[package]]
 name = "luneo-beam-control"
 version = "0.1.0"
 
@@ -539,6 +548,7 @@ dependencies = [
  "luneo-beam-pictures",
  "luneo-beam-proto",
  "luneo-beam-ringlet",
+ "luneo-beam-scene",
  "luneo-beam-systems",
  "luneo-beam-term",
  "luneo-beam-tune",
@@ -639,6 +649,7 @@ dependencies = [
  "luneo-beam-home",
  "luneo-beam-proto",
  "luneo-beam-saves",
+ "luneo-beam-signal",
  "luneo-beam-usb",
 ]
 
@@ -741,6 +752,14 @@ name = "luneo-beam-saves"
 version = "0.1.0"
 dependencies = [
  "lz4_flex 0.14.2",
+]
+
+[[package]]
+name = "luneo-beam-scene"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "miniz_oxide",
 ]
 
 [[package]]

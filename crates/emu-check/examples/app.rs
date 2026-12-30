@@ -1,5 +1,6 @@
-//! Makes the file of one of Beam's own apps: `app FOLDER VERSION BUILD PROGRAM FILE [DATA]`, see scripts/apps.sh. DATA: a file that it reads while it runs. Name and title are those of the system, and
-//! its picture is what it shows by itself.
+//! Makes the file of one of Beam's own apps: `app FOLDER VERSION BUILD PROGRAM FILE [DATA] [chip]`, see scripts/apps.sh. DATA: a file that it reads while it runs. Name and title are those of the system, and
+//! its picture is what it shows by itself. One that draws with the graphics chip shows nothing here: its picture is `crates/apps/FOLDER.ppm`. chip: says that it draws, although
+//! its system doesn't.
 
 use std::io::{Seek, Write};
 
@@ -13,13 +14,14 @@ const WAIT: usize = 150;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let ([folder, version, build, program, file], more) = args.split_first_chunk().ok_or("app FOLDER VERSION BUILD PROGRAM FILE [DATA]")?;
-    let own = more.first().map(std::fs::File::open).transpose()?;
+    let ([folder, version, build, program, file], more) = args.split_first_chunk().ok_or("app FOLDER VERSION BUILD PROGRAM FILE [DATA] [chip]")?;
+    let own = more.iter().find(|a| *a != "chip").map(std::fs::File::open).transpose()?;
     let system = System::ALL.iter().copied().find(|s| s.folder() == folder).ok_or("there is no such system")?;
+    let chip = system.about().draws || more.iter().any(|a| a == "chip");
     let (picture, picture_size) = picture(system)?;
     let elf = std::fs::read(program)?;
     let name = system.about().name.to_uppercase();
-    let parts = elf::parts(&elf, Parts { name: &name, title: system.about().title, version, build: build.parse()?, picture: &picture, picture_size, licence: LICENCE, makes_code: system.about().makes_code, own: own.as_ref().map_or(Ok(0), |f| f.metadata().map(|m| m.len()))?, ..Parts::default() })?;
+    let parts = elf::parts(&elf, Parts { name: &name, title: system.about().title, version, build: build.parse()?, picture: &picture, picture_size, licence: LICENCE, makes_code: system.about().makes_code, needs: if chip { luneo_beam_app::CHIP } else { 0 }, own: own.as_ref().map_or(Ok(0), |f| f.metadata().map(|m| m.len()))?, ..Parts::default() })?;
     let out = write(&parts)?;
     let App { parts, plan } = App::read(&out)?;
     println!(
@@ -39,6 +41,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 fn picture(system: System) -> Result<(Vec<u8>, (u16, u16)), luneo_beam_emu::Error> {
     if !system.about().alone {
         return Ok((Vec::new(), (0, 0)));
+    }
+    if system.about().draws {
+        let file = std::fs::read(format!("crates/apps/{}.ppm", system.folder())).unwrap_or_default();
+        let (width, height) = (SIDE, SIDE * 3 / 4);
+        let pixels = file.strip_prefix(format!("P6\n{width} {height}\n255\n").as_bytes()).filter(|p| p.len() == width * height * 3);
+        return Ok((pixels.ok_or_else(|| luneo_beam_emu::Error::Game("its picture isn't one".into()))?.to_vec(), (width as u16, height as u16)));
     }
     let mut machine = Emulator::load(system, "", &[], &Roms::default(), 0, None)?;
     (0..WAIT).for_each(|_| machine.run_frame(&Input::default(), &mut Vec::new()));

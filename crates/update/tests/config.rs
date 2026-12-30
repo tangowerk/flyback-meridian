@@ -112,3 +112,32 @@ fn knows_which_boards_may_run_faster() {
     let codes = [0xB0_3111, 0xC0_3112, 0xD0_3114, 0xB0_3115, 0xA0_20D3, 0xC0_3130, 0x0010];
     assert_eq!(codes.map(config::faster), [Some(1), Some(1), Some(0), Some(0), None, None, None]);
 }
+
+#[test]
+fn fixes_the_output_and_lets_go_of_it() {
+    let before = "# my card\nkernel=kernel8.img\n# name den\n# start 576i50\n# receive\nenable_uart=1\n# build 7\n";
+    let (mut a, mut b) = ([0; MAX_CONFIG], [0; MAX_CONFIG]);
+    assert_eq!(config::output(before.as_bytes()), None);
+    let len = config::with_output(before.as_bytes(), Some("hdmi"), &mut a).unwrap();
+    // The mode to start with was one for the other output.
+    assert_eq!(std::str::from_utf8(&a[..len]).unwrap(), "# my card\nkernel=kernel8.img\n# name den\n# receive\nenable_uart=1\n# output hdmi\n# build 7\n");
+    assert_eq!((config::output(&a[..len]), config::start(&a[..len])), (Some("hdmi"), None));
+    let len = config::with_output(&a[..len], Some("crt"), &mut b).unwrap();
+    assert_eq!(std::str::from_utf8(&b[..len]).unwrap().matches("# output").count(), 1);
+    // An update keeps it, unless it comes with a mode to start with.
+    let kept = config::make(&b[..len], 1, 8, None, &mut a).unwrap();
+    assert_eq!((config::output(&a[..kept]), config::kernel(&a[..kept]), config::build(&a[..kept])), (Some("crt"), Some(1), 8));
+    let moded = config::make(&b[..len], 1, 8, Some("720p50"), &mut a).unwrap();
+    assert_eq!((config::output(&a[..moded]), config::start(&a[..moded])), (None, Some("720p50")));
+    let none = config::with_output(&b[..len], None, &mut a).unwrap();
+    assert_eq!((config::output(&a[..none]), config::start(&a[..none]), config::name(&a[..none]), config::receive(&a[..none])), (None, None, Some("den"), true));
+}
+
+/// When comments have to go, this one stays.
+#[test]
+fn a_full_config_keeps_the_output() {
+    let long = format!("# {}\nkernel=kernel8.img\n# output crt\n", "x".repeat(MAX_CONFIG - 40));
+    let mut out = [0; MAX_CONFIG];
+    let len = config::make(long.as_bytes(), 1, 1_800_000_000, None, &mut out).unwrap();
+    assert_eq!(std::str::from_utf8(&out[..len]).unwrap(), "kernel=kernelb.img\n# output crt\n# build 1800000000\n");
+}

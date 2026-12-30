@@ -3,6 +3,12 @@
 version = 4
 
 [[package]]
+name = "adler2"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
+
+[[package]]
 name = "badline-core"
 version = "0.0.13"
 dependencies = [
@@ -114,6 +120,7 @@ dependencies = [
  "luneo-beam-pictures",
  "luneo-beam-proto",
  "luneo-beam-ringlet",
+ "luneo-beam-scene",
  "luneo-beam-systems",
  "luneo-beam-term",
  "luneo-beam-tune",
@@ -214,6 +221,14 @@ name = "luneo-beam-ringlet"
 version = "0.1.0"
 
 [[package]]
+name = "luneo-beam-scene"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "miniz_oxide",
+]
+
+[[package]]
 name = "luneo-beam-systems"
 version = "0.1.0"
 
@@ -260,6 +275,15 @@ name = "lz4_flex"
 version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f56455fff36934a9500d69062aec1c77037179b6f0669e4d5d6b72b84722d6a3"
+
+[[package]]
+name = "miniz_oxide"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
+dependencies = [
+ "adler2",
+]
 
 [[package]]
 name = "nanomp3-core"

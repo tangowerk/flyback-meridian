@@ -46,6 +46,6 @@ if sys.argv[3:]:
     about.write_text(f"{about.read_text().splitlines()[0]}\n{present} of its {len(names)} functions are in the kernel by name\n")
 before = int(about.read_text().splitlines()[1].split()[0])
 fit = max(len(names) - len(changed & names) - max(before - present, 0), 0)
-print(f"profile: {fit} of {len(names)} functions fit")
+print(f"profile: {fit} of {len(names)} functions fit" + "".join(f", not {n}" for n in sorted(changed & names)[:5]))
 if fit * 100 < len(names) * FEW:
     print("warning: much has changed since the profile was made, so this kernel is slower than it could be: scripts/profile.sh", file=sys.stderr)

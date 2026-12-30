@@ -32,6 +32,8 @@ pub struct Status {
     last_sender: Option<Ipv4Address>,
     /// The version of a sender that isn't ours, and until when it counts.
     other: Option<(u8, u64)>,
+    /// A mode that a sender wants and this output doesn't have, and until when it counts.
+    refused: Option<(Mode, u64)>,
     /// Build on the card, 0: none. Read at the start, as that takes milliseconds.
     build: Option<u64>,
 }
@@ -51,7 +53,7 @@ pub fn when(seconds: u64) -> String {
 
 impl Status {
     pub fn new() -> Self {
-        Self { from: 0, first: None, drawing: None, sound: Sound::default(), frames: 0, last_sender: None, other: None, build: card::build().ok() }
+        Self { from: 0, first: None, drawing: None, sound: Sound::default(), frames: 0, last_sender: None, other: None, refused: None, build: card::build().ok() }
     }
 
     /// When the kernel on the card was built.
@@ -80,8 +82,22 @@ impl Status {
         news
     }
 
+    /// Somebody wants a mode of the other output. Returns whether that is news.
+    pub fn refused(&mut self, mode: Mode) -> bool {
+        let now = time::micros();
+        let news = self.refused.is_none_or(|(m, until)| m != mode || now > until);
+        self.refused = Some((mode, now + MISMATCH_US));
+        news
+    }
+
     /// How it goes with pictures from the network, for a person.
     pub fn reception(&self, mbit: Option<u32>, address: Option<Ipv4Address>) -> String {
+        if let Some((mode, _)) = self.refused.filter(|(_, until)| time::micros() < *until) {
+            return match mode.is_scart() {
+                true => format!("The PC wants to send {mode}, which is for a CRT. This device has HDMI: choose 720p60 there."),
+                false => format!("The PC wants to send {mode}, which is for HDMI. This device has a CRT: choose 576i50 there."),
+            };
+        }
         match (self.other.filter(|(_, until)| time::micros() < *until), mbit, address) {
             (Some((v, _)), ..) if v < VERSION => "The PC that sends needs an update.".into(),
             (Some(_), ..) => "This device needs an update to show what the PC sends.".into(),

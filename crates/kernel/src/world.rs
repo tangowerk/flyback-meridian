@@ -3,9 +3,10 @@
 //! `Beam` stays, `Turn` borrows for one turn of the main loop what the answers need, and is the `World`.
 
 use crate::{audio::Audio, card::{Shelf, User, apps::{self as files_of_apps, FOLDER as APP_FILES}}, date, grow, nas::{self, At, NET}, play::Play, println, seat, sticks::{self, USB}, time, zipped};
-use alloc::{borrow::Cow, format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
-use core::task::{Poll, ready};
+use alloc::{borrow::Cow, format, rc::Rc, string::{String, ToString}, sync::Arc, vec, vec::Vec};
+use core::{cell::RefCell, task::{Poll, ready}};
 use luneo_beam_app::{self as app, choice::Step};
+use luneo_beam_bluetooth::Desk;
 use luneo_beam_emu::{System, answer::Answer as Answered, ask::Look};
 use luneo_beam_games::{member, members};
 use luneo_beam_gpu::Effect;
@@ -14,6 +15,7 @@ use luneo_beam_menu::{Age, Menu, SOUND_OUTS, SoundOut};
 use luneo_beam_net::Lines;
 use luneo_beam_remote::{FOLDER, SECRETS};
 use luneo_beam_saves::{BLOCK, HEAD, Head, Slot, head};
+use luneo_beam_signal::output::{Chosen, Output};
 use luneo_beam_storage::{format, home::{self, Home, Mark, Moved}};
 
 /// Reading in the machine: more takes too long for one turn.
@@ -21,7 +23,7 @@ const MOST: usize = 16 << 10;
 /// After this long the rest is left for the next turn.
 const PIECE_US: u64 = 1000;
 /// `letters`: 1 small, 2 large. `keyboard`: 1 German, 2 US.
-const SETTINGS: [&str; 6] = ["volume", "letters", "keyboard", "effect", "drive-sound", "sound-out"];
+const SETTINGS: [&str; 7] = ["volume", "letters", "keyboard", "effect", "drive-sound", "sound-out", "bluetooth"];
 
 /// What stays from one turn to the next.
 pub struct Beam {
@@ -46,12 +48,14 @@ pub struct Beam {
     pub door: Door,
     /// Connections of the shell to others.
     pub lines: Lines,
+    /// What is wanted of the radio, and what it has found.
+    pub radio: Rc<RefCell<Desk>>,
 }
 
 impl Default for Beam {
     fn default() -> Self {
         let taken = &[luneo_beam_proto::PORT, luneo_beam_remote::PORT, date::PORT];
-        Self { states: States::default(), receiving: false, intro: false, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, homing: None, door: Door { apps: System::ALL.iter().filter(|s| s.may_call()).map(|s| s.folder().to_string()).collect(), ..Door::default() }, lines: Lines::new(time::micros, taken) }
+        Self { states: States::default(), receiving: false, intro: false, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, homing: None, door: Door { apps: System::ALL.iter().filter(|s| s.may_call()).map(|s| s.folder().to_string()).collect(), ..Door::default() }, lines: Lines::new(time::micros, taken), radio: Rc::default() }
     }
 }
 
@@ -87,6 +91,7 @@ pub struct Turn<'a> {
     pub shelf: &'a mut Shelf,
     pub play: &'a mut Play,
     pub menu: &'a mut Menu,
+    pub output: Option<Chosen>,
     pub audio: &'a mut Audio,
     /// Who asks.
     pub user: User,
@@ -163,8 +168,8 @@ fn with_kind(mut entry: Entry) -> Entry {
     entry
 }
 
-fn apps() -> impl Iterator<Item = Entry> {
-    System::ALL.iter().filter(|s| s.about().alone).map(|s| app(*s))
+fn apps(shelf: &Shelf) -> impl Iterator<Item = Entry> {
+    System::ALL.iter().filter(|s| s.about().alone && shelf.has_app(**s)).map(|s| app(*s))
 }
 
 fn app(system: System) -> Entry {
@@ -309,7 +314,7 @@ impl Turn<'_> {
         if let Some((name, _)) = nas::split(path) {
             return if name.is_empty() { Place::Net } else { Place::Card };
         }
-        if first.eq_ignore_ascii_case(APPS) && apps().next().is_some() {
+        if first.eq_ignore_ascii_case(APPS) {
             // All others are files on the card.
             return if rest.is_empty() { Place::Apps } else { System::alone(rest).map_or(Place::Card, Place::App) };
         }
@@ -402,7 +407,7 @@ impl Turn<'_> {
         let mut list: Vec<Entry> = ready!(self.shelf.list(self.user, APP_FILES)).unwrap_or_default().into_iter().map(|f| f.entry).collect();
         list.retain(|e| Step::of(&e.name).is_none() && !files_of_apps::LEFT_OUT.ends_with(&e.name));
         files.into_iter().for_each(|e| insert(&mut list, e));
-        apps().for_each(|a| insert(&mut list, a));
+        apps(self.shelf).for_each(|a| insert(&mut list, a));
         Poll::Ready(Ok(list))
     }
 
@@ -510,9 +515,7 @@ impl World for Turn<'_> {
                         if self.play.opened().next().is_some() {
                             insert(&mut list, folder(OPEN));
                         }
-                        if apps().next().is_some() {
-                            insert(&mut list, folder(APPS));
-                        }
+                        insert(&mut list, folder(APPS));
                         if !self.shelf.sticks.mounts.borrow().is_empty() {
                             insert(&mut list, folder(USB));
                         }
@@ -1099,7 +1102,7 @@ impl World for Turn<'_> {
 
     fn menus(&self) -> Menus {
         let app = |s: &System| App { folder: s.folder(), title: s.about().title, for_files: s.is_for_files() };
-        let mut menus = Menus { apps: System::ALL.iter().filter(|s| s.about().app).map(app).collect(), ..Menus::default() };
+        let mut menus = Menus { apps: System::ALL.iter().filter(|s| s.about().app && self.shelf.has_app(**s)).map(app).collect(), ..Menus::default() };
         if let Some(system) = self.play.system() {
             let is_app = system.about().app;
             menus.app = is_app.then(|| app(&system));
@@ -1141,6 +1144,9 @@ impl World for Turn<'_> {
 
     fn setting(&self, name: &str) -> Option<Setting> {
         let settings = &self.menu.settings;
+        if matches!(name, "effect" | "sound-out") && !self.outputs().1 {
+            return None;
+        }
         match name {
             "volume" => Some(Setting { value: if self.menu.muted { 0 } else { settings.volume.into() }, min: 0, max: 100, words: &[] }),
             "letters" => Some(Setting { value: 1 + settings.large as i32, min: 1, max: 2, words: &[] }),
@@ -1148,6 +1154,7 @@ impl World for Turn<'_> {
             // Over HDMI: how the picture is drawn.
             "effect" => Some(Setting { value: Effect::ALL.iter().position(|e| *e == settings.effect)? as i32, min: 0, max: Effect::ALL.len() as i32 - 1, words: &[] }),
             "drive-sound" => Some(Setting { value: settings.drive_sound as i32, min: 0, max: luneo_beam_emu::DRIVE_SOUNDS.len() as i32 - 1, words: &luneo_beam_emu::DRIVE_SOUNDS }),
+            "bluetooth" => Some(Setting { value: settings.bluetooth as i32, min: 0, max: 1, words: &["off", "on"] }),
             "sound-out" => Some(Setting { value: settings.sound_out as i32, min: 0, max: SOUND_OUTS.len() as i32 - 1, words: &SOUND_OUTS }),
             _ => None,
         }
@@ -1168,6 +1175,7 @@ impl World for Turn<'_> {
             "letters" => self.menu.change(now, |s| s.large = value == 2),
             "keyboard" => self.menu.change(now, |s| s.us = value == 2),
             "drive-sound" => self.menu.change(now, |s| s.drive_sound = value as usize),
+            "bluetooth" => self.menu.change(now, |s| s.bluetooth = value == 1),
             "sound-out" => self.menu.change(now, |s| s.sound_out = SoundOut::ALL[value as usize]),
             _ => self.menu.change(now, |s| s.effect = Effect::ALL[value as usize]),
         }
@@ -1176,6 +1184,11 @@ impl World for Turn<'_> {
 
     fn settings(&self) -> &'static [&'static str] {
         &SETTINGS
+    }
+
+    fn outputs(&self) -> (bool, bool) {
+        let has = |output| self.output.is_none_or(|o| o.output == output);
+        (has(Output::Crt), has(Output::Hdmi))
     }
 
     fn now(&self) -> u64 {
@@ -1193,7 +1206,7 @@ impl World for Turn<'_> {
 
 /// The longest turn of the main loop since somebody asked, and of that the network, the menu with the game, the shell, and USB. In microseconds.
 #[cfg(feature = "test-keys")]
-pub static PARTS: [core::sync::atomic::AtomicU64; 5] = [const { core::sync::atomic::AtomicU64::new(0) }; 5];
+pub static PARTS: [core::sync::atomic::AtomicU64; 6] = [const { core::sync::atomic::AtomicU64::new(0) }; 6];
 
 /// What a turn of the main loop spends its time with: the part that took longest. A game's pictures leave little time for a long one.
 #[derive(Default)]
@@ -1230,7 +1243,11 @@ impl Parts {
     }
 }
 
-/// A mode that a test wants, whatever is on the screen: for a TV set only one over SCART.
+/// A test wants both outputs from now on: with an adapter that takes the picture from the TV set.
+#[cfg(feature = "test-keys")]
+pub static BOTH: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// A mode that a test wants, whatever is on the screen: only one of the output there is.
 #[cfg(feature = "test-keys")]
 pub static MODE: AskedMode = AskedMode(core::cell::Cell::new(None));
 
@@ -1333,6 +1350,8 @@ impl Test {
                 let l = w.shelf.library();
                 Poll::Ready(Ok((0..l.len()).filter_map(|i| l.get(i)).map(|g| format!("{} in {}", g.title, g.folder)).collect::<Vec<_>>().join(" | ")))
             }
+            // What a scan of so many seconds finds, by kinds.
+            "radio" => crate::bluetooth::look(&w.beam.radio, path.parse().unwrap_or(10)).map(Ok),
             // Commands and blocks for reading, commands and blocks for writing, since the start.
             "counts" => Poll::Ready(Ok(format!("{:?}", crate::sd::COUNTS.each_ref().map(|n| n.load(core::sync::atomic::Ordering::Relaxed))))),
             // The next so many starts of the card go wrong, and it has to be started now.
@@ -1349,8 +1368,14 @@ impl Test {
             }
             // The longest turns, and how often the sound had nothing to play: that of the system, and that of the game.
             "turns" => {
-                let [all, net, game, shell, usb] = PARTS.each_ref().map(|n| n.swap(0, core::sync::atomic::Ordering::Relaxed));
-                Poll::Ready(Ok(format!("{all} us, net {net}, game {game}, shell {shell}, usb {usb}, sound away {}, gaps {}", w.audio.away(), w.audio.gaps())))
+                let [all, net, game, shell, usb, radio] = PARTS.each_ref().map(|n| n.swap(0, core::sync::atomic::Ordering::Relaxed));
+                Poll::Ready(Ok(format!("{all} us, net {net}, game {game}, shell {shell}, usb {usb}, radio {radio}, sound away {}, gaps {}", w.audio.away(), w.audio.gaps())))
+            }
+            "output" => {
+                if path == "both" {
+                    BOTH.store(true, core::sync::atomic::Ordering::Relaxed);
+                }
+                Poll::Ready(Ok(w.output.map_or("both".to_string(), |o| o.to_string())))
             }
             "mode" => Poll::Ready(luneo_beam_proto::Mode::from_name(path).ok_or(Fault::NotFound).map(|mode| {
                 MODE.0.set(Some(mode));
