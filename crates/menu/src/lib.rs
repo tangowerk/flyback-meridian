@@ -6,6 +6,7 @@
 extern crate alloc;
 
 mod button;
+mod buttons;
 mod files;
 mod games;
 mod image;

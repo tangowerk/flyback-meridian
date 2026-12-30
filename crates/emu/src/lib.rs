@@ -81,7 +81,7 @@ pub use crew::{Alone, Crew, Job};
 pub use input::{Input, Keys, Mouse, Pad};
 pub use inside::Inside;
 pub use luneo_beam_pc486::Zone;
-pub use luneo_beam_systems::{Choice, Rom, System};
+pub use luneo_beam_systems::{Choice, Rom, System, buttons};
 pub use rom::{Roms, Search};
 pub use wish::{Calling, JOURNAL, MOST, PIECE, Told, Wish};
 

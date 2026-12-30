@@ -2,9 +2,11 @@
 
 use crate::files::{Folder, ItemId};
 use crate::games::List;
+use crate::buttons::{self as pads, SCOPE};
 use crate::view::{ACCENT, DIM, HOVER, LETTER, LIGHT, LINE, MARKED, PANEL, Spot, Text, View, WHITE, scale};
 use crate::{Button, Image, Pace, Settings, States, Tone, states};
 use alloc::{string::String, vec::Vec};
+use luneo_beam_games::buttons::{BUTTONS, Bind, Does, Layout};
 use luneo_beam_games::{Choice, DRIVE_SOUND, DRIVE_SOUNDS, Drives, GameId, Library, State, System};
 use luneo_beam_gpu::{Control, Effect};
 use luneo_beam_home::{Pass, Sheet};
@@ -81,6 +83,10 @@ pub enum Action {
     InsertDisk { drive: u8, disk: Option<u8> },
     /// One of the settings of the running game, for its next start.
     SetOption { option: u8, value: u8 },
+    /// What this button of the controllers does from now on, in the running game or in all of its system.
+    Bind { all: bool, button: usize, bind: Bind },
+    /// All of them as if nobody had said anything there.
+    ResetButtons { all: bool },
 }
 
 /// The game in front, that stands still while the menu is open.
@@ -95,6 +101,8 @@ pub struct Running<'a> {
     pub drives: Option<Drives>,
     /// What can be set for this game, and which value holds.
     pub options: &'a [(&'static Choice, usize)],
+    /// What the buttons of the controllers do, if that can be changed.
+    pub layout: Option<Layout>,
     pub states: &'a States,
     /// Seconds since 1970, 0: unknown.
     pub now: u64,
@@ -180,6 +188,10 @@ enum Page {
     Disks { drive: usize },
     /// The settings of the game.
     Options,
+    /// What the buttons of the controllers do, in this game or in all of its system; one of them; and the key for it, which is to be pressed.
+    Buttons { all: bool },
+    Button { all: bool, button: usize },
+    Key { all: bool, button: usize },
     Mode,
     Trial { mode: Mode, until: u64 },
     /// With the image for it, or over the running picture.
@@ -514,7 +526,11 @@ impl Menu {
                 self.page = Page::Closed;
                 None
             }
-            Page::Games | Page::Network | Page::Files(_) | Page::States { .. } | Page::Reset | Page::Disks { .. } | Page::Options | Page::Mode | Page::System | Page::Sure { .. } | Page::Usb | Page::Stick { .. } if now >= self.last_key + IDLE_US => {
+            Page::Buttons { .. } | Page::Button { .. } | Page::Key { .. } if facts.game.is_none_or(|g| g.layout.is_none()) => {
+                self.page = Page::Closed;
+                None
+            }
+            Page::Games | Page::Network | Page::Files(_) | Page::States { .. } | Page::Reset | Page::Disks { .. } | Page::Options | Page::Buttons { .. } | Page::Button { .. } | Page::Key { .. } | Page::Mode | Page::System | Page::Sure { .. } | Page::Usb | Page::Stick { .. } if now >= self.last_key + IDLE_US => {
                 self.page = Page::Closed;
                 None
             }
@@ -775,6 +791,51 @@ impl Menu {
                     _ => None,
                 }
             }
+            Page::Buttons { all } => {
+                let is_side = matches!(button, Button::Left | Button::Right);
+                match button {
+                    Button::Ok if self.row < SCOPE => self.button_page(all, self.row, facts),
+                    Button::Ok if self.row == pads::RESET => return Some(Action::ResetButtons { all }),
+                    _ if self.row == SCOPE && (is_side || button == Button::Ok) => self.page = Page::Buttons { all: !all },
+                    Button::Back => self.back(),
+                    _ => self.row = pads::step(self.row, button),
+                }
+                None
+            }
+            Page::Button { all, button: which } => {
+                let game = facts.game?;
+                let now = game.layout?.get(game.system, all, which);
+                let bind = match button {
+                    Button::Ok | Button::Left | Button::Right if self.row == 0 => Bind { auto: pads::next_rate(now.auto, button != Button::Left), ..now },
+                    Button::Ok => {
+                        let does = match pads::choice(game.system, self.row - 1)? {
+                            pads::Choice::Function(f) => f.does,
+                            pads::Choice::Nothing => Does::Nothing,
+                            pads::Choice::Key => {
+                                self.page = Page::Key { all, button: which };
+                                return None;
+                            }
+                        };
+                        self.open(Page::Buttons { all }, which);
+                        Bind { does, ..now }
+                    }
+                    Button::Back => {
+                        self.open(Page::Buttons { all }, which);
+                        return None;
+                    }
+                    _ => {
+                        self.row = pads::step_choice(game.system, self.row, button);
+                        return None;
+                    }
+                };
+                Some(Action::Bind { all, button: which, bind })
+            }
+            Page::Key { all, button: which } => {
+                if button == Button::Back {
+                    self.button_page(all, which, facts);
+                }
+                None
+            }
             Page::Mode => match self.choose(button, self.all_modes(facts).count())? {
                 Pick::Row(row) => {
                     let (_, mode) = self.all_modes(facts).nth(row).filter(|(_, m)| *m != facts.mode)?;
@@ -1025,9 +1086,38 @@ impl Menu {
                 self.open(Page::Disks { drive: 0 }, next);
             }
             Sheet::Options => self.open(Page::Options, 0),
+            Sheet::Buttons => self.open(Page::Buttons { all: false }, pads::FIRST),
             Sheet::Reset => self.open(Page::Reset, 0),
         }
         action
+    }
+
+    fn button_page(&mut self, all: bool, button: usize, facts: &Facts) {
+        let row = facts.game.and_then(|g| Some(pads::row_of(g.system, g.layout?.get(g.system, all, button).does)));
+        self.open(Page::Button { all, button }, row.unwrap_or(0));
+    }
+
+    /// These buttons of a controller went down, as bits by their places in `BUTTONS`: on the pages for them that says which one is meant.
+    pub fn pressed(&mut self, buttons: u32, now: u64, facts: &Facts) {
+        if let (Page::Buttons { all } | Page::Button { all, .. }, Some(button)) = (self.page, pads::meant(buttons)) {
+            self.last_key = now;
+            self.button_page(all, button, facts);
+        }
+    }
+
+    /// The next key of a keyboard isn't for the menu, but for `take_key`.
+    pub fn wants_key(&self) -> bool {
+        matches!(self.page, Page::Key { .. })
+    }
+
+    /// The key by its usage.
+    pub fn take_key(&mut self, usage: u8, now: u64, facts: &Facts) -> Option<Action> {
+        let Page::Key { all, button } = self.page else { return None };
+        let game = facts.game?;
+        let auto = game.layout?.get(game.system, all, button).auto;
+        self.last_key = now;
+        self.open(Page::Buttons { all }, button);
+        Some(Action::Bind { all, button, bind: Bind { does: Does::Key(usage), auto } })
     }
 
     /// Changes the marked value; `by` 0: back to nothing.
@@ -1170,6 +1260,21 @@ impl Menu {
                     }
                 }
                 p.row(options.len(), self.row == options.len(), "Reset to apply");
+            }
+            Page::Buttons { all } => {
+                if let Some((system, layout)) = facts.game.and_then(|g| Some((g.system, g.layout?))) {
+                    pads::view(&mut v, system, &layout, all, self.row);
+                }
+            }
+            Page::Button { all, button } => {
+                if let Some((system, layout)) = facts.game.and_then(|g| Some((g.system, g.layout?))) {
+                    pads::view_one(&mut v, system, &layout, (all, button), self.row);
+                }
+            }
+            Page::Key { button, .. } => {
+                let mut p = Panel::new(&mut v, "PRESS A KEY", 2, "Back: none");
+                p.words(0, "on the keyboard, for");
+                p.v.text(p.x + 16, p.y + p.row + 3, ACCENT, format_args!("button {}", BUTTONS[button].1));
             }
             Page::Disks { drive } => {
                 let drives = facts.game.and_then(|g| g.drives).unwrap_or_default();
@@ -1570,7 +1675,7 @@ impl Sign {
 
 /// The frame of a list.
 pub(crate) struct Panel<'a> {
-    v: &'a mut View,
+    pub v: &'a mut View,
     x: i32,
     y: i32,
     width: i32,
@@ -1617,6 +1722,20 @@ impl<'a> Panel<'a> {
         y + 3
     }
 
+    /// One of several beside each other in a line, `spot` as a click has it: where its text begins, and how much room it has.
+    pub fn cell(&mut self, spot: usize, (column, columns): (usize, usize), line: usize, marked: bool) -> (i32, i32, i32) {
+        let width = (self.width - 12) / columns as i32;
+        let (x, y) = (self.x + 6 + column as i32 * width, self.y + line as i32 * self.row);
+        let is_hot = self.v.spot(x, y, width, self.row, Spot::Row(spot));
+        if marked || is_hot {
+            self.v.fill(x, y, width - 2, self.row - 2, if marked { MARKED } else { HOVER });
+        }
+        if marked {
+            self.v.fill(x, y, 3, self.row - 2, ACCENT);
+        }
+        (x + 7, y + 3, width - 13)
+    }
+
     /// Words in the place of a row.
     fn words(&mut self, i: usize, words: &str) {
         self.v.text(self.x + 16, self.y + i as i32 * self.row + 3, WHITE, format_args!("{words}"));
@@ -1627,7 +1746,7 @@ impl<'a> Panel<'a> {
     }
 
     /// One that a click changes, of the row written last.
-    fn choice(&mut self, row: usize, y: i32, value: core::fmt::Arguments) {
+    pub fn choice(&mut self, row: usize, y: i32, value: core::fmt::Arguments) {
         self.v.choice((self.x + self.width - 12, y), row, self.hot, value);
     }
 
@@ -2059,7 +2178,7 @@ mod tests {
     #[test]
     fn what_an_app_has() {
         let (states, mut f) = (States::default(), facts("480i60"));
-        f.game = Some(Running { system: System::Ringlet, frozen: false, disk: true, drives: None, options: &[], states: &states, now: 0 });
+        f.game = Some(Running { system: System::Ringlet, frozen: false, disk: true, drives: None, options: &[], layout: None, states: &states, now: 0 });
         // Its table of the best isn't a disk that somebody puts in.
         let mut m = menu();
         assert_eq!((open(&mut m, S, &f, Sheet::Reset, &[Digit(3)]), press(&mut m, S, &f, &[Digit(2)])), (None, Some(Action::ResetGame { new_disk: false })));
@@ -2201,7 +2320,7 @@ mod tests {
         let mut f = facts("480i60");
         let states = States::default();
         let drives = Drives { disks: 3, count: 2, inside: [Some(0), Some(1), None, None] };
-        f.game = Some(Running { system: System::C64, frozen: false, disk: true, drives: Some(drives), options: &SET, states: &states, now: 0 });
+        f.game = Some(Running { system: System::C64, frozen: false, disk: true, drives: Some(drives), options: &SET, layout: None, states: &states, now: 0 });
         let put = |drive, disk| Some(Action::InsertDisk { drive, disk });
         let set = |option, value| Some(Action::SetOption { option, value });
         for (sheet, keys, action, open_still) in [
@@ -2229,7 +2348,7 @@ mod tests {
         let (mut m, mut f) = (menu(), facts("480i60"));
         let mut states = States::default();
         states[2] = Some(crate::Saved { number: 3, time: 5, picture: None });
-        f.game = Some(Running { system: System::C64, frozen: false, disk: true, drives: None, options: &[], states: &states, now: 0 });
+        f.game = Some(Running { system: System::C64, frozen: false, disk: true, drives: None, options: &[], layout: None, states: &states, now: 0 });
         // The keys belong to the game.
         assert_eq!(press(&mut m, S, &f, &[Ok, Down, Digit(3), Back]), None);
         assert!(!m.is_open());
@@ -2280,13 +2399,70 @@ mod tests {
         assert!(m.all_modes(&f).all(|(_, mode)| !mode.is_scart()));
     }
 
+    #[test]
+    fn buttons_of_the_controller() {
+        let (mut m, states) = (menu(), States::default());
+        let of = |system, layout| Facts { game: Some(Running { system, frozen: false, disk: false, drives: None, options: &[], layout, states: &states, now: 0 }), ..facts("576i50") };
+        let mut l = Layout::default();
+        let f = of(System::C64, Some(l));
+        let place = |name: &str| BUTTONS.iter().position(|b| b.0 == name).unwrap();
+        let (a, x, start) = (place("a"), place("x"), place("start"));
+        let bind = |all, button, does, auto| Some(Action::Bind { all, button, bind: Bind { does, auto } });
+        // A is marked at first, and its page begins with what it does.
+        assert_eq!(open(&mut m, S, &f, Sheet::Buttons, &[Ok]), None);
+        assert_eq!((m.page, m.row), (Page::Button { all: false, button: a }, 5));
+        // Up is the first one of its column, and the line above it autofire.
+        assert_eq!(press(&mut m, S, &f, &[Up, Up, Up, Up, Ok]), bind(false, a, Does::Pad(1), 0));
+        assert_eq!((m.page, m.row), (Page::Buttons { all: false }, a));
+        // The others are chosen by pressing them, also from the page of another one; what moves the mark doesn't.
+        m.pressed(0x3F, S, &f);
+        assert_eq!(m.page, Page::Buttons { all: false });
+        m.pressed(1 << x, S, &f);
+        assert_eq!(m.page, Page::Button { all: false, button: x });
+        m.pressed(1 << start, S, &f);
+        assert_eq!(m.page, Page::Button { all: false, button: start });
+        // Any key of the keyboard: only there, and Back is out of it.
+        assert!(m.take_key(0x0A, S, &f).is_none() && !m.wants_key());
+        m.row = pads::row_of(System::C64, Does::Key(0x0A));
+        assert_eq!(press(&mut m, S, &f, &[Ok]), None);
+        assert!(m.wants_key());
+        press(&mut m, S, &f, &[Back]);
+        assert_eq!(m.page, Page::Button { all: false, button: start });
+        m.row = pads::row_of(System::C64, Does::Key(0x0A));
+        press(&mut m, S, &f, &[Ok]);
+        assert_eq!(m.take_key(0x0A, S, &f), bind(false, start, Does::Key(0x0A), 0));
+        // For all games, with autofire, which stays when it does something else.
+        press(&mut m, S, &f, &[Back]);
+        l.all.0[a] = Some(Bind { does: Does::Pad(16), auto: 3 });
+        let f = of(System::C64, Some(l));
+        assert_eq!(open(&mut m, S, &f, Sheet::Buttons, &[Down, Down, Down, Down, Right, Up, Up, Up, Up, Ok]), None);
+        assert_eq!(m.page, Page::Button { all: true, button: a });
+        m.row = 0;
+        assert_eq!(press(&mut m, S, &f, &[Right]), bind(true, a, Does::Pad(16), 5));
+        assert_eq!(press(&mut m, S, &f, &[Left]), bind(true, a, Does::Pad(16), 2));
+        assert_eq!(press(&mut m, S, &f, &[Down, Ok]), bind(true, a, Does::Pad(1), 3));
+        assert_eq!(press(&mut m, S, &f, &[Down, Down, Down, Down, Down, Ok]), Some(Action::ResetButtons { all: true }));
+        // With the mouse: on a button, and on the line for the games.
+        point(&mut m, (0, 0), &f);
+        find(&mut m, Spot::Row(x), &f);
+        m.click((720, 576), S, &f);
+        assert_eq!(m.page, Page::Button { all: true, button: x });
+        press(&mut m, S, &f, &[Back]);
+        find(&mut m, Spot::Side(SCOPE, true), &f);
+        m.click((720, 576), S, &f);
+        assert_eq!(m.page, Page::Buttons { all: false });
+        // It ended, or there is another one that has nothing to choose.
+        m.tick(S, &of(System::Ringlet, None));
+        assert!(!m.is_open());
+    }
+
     /// Any keys on any page in any mode: nothing panics, and all fits on the screen.
     #[test]
     fn random_keys() {
         let all = [Up, Down, Left, Right, Ok, Back, Main, Home, Status, PageUp, PageDown, Letter(b'B'), Digit(0), Digit(3), Digit(9), VolumeUp, VolumeDown, Mute];
         let sheets = [
             Sheet::Games, Sheet::Files("player"), Sheet::Files("nobody"), Sheet::Network, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Usb, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart,
-            Sheet::SaveState, Sheet::LoadState, Sheet::Disks, Sheet::Options, Sheet::Reset,
+            Sheet::SaveState, Sheet::LoadState, Sheet::Disks, Sheet::Options, Sheet::Buttons, Sheet::Reset,
         ];
         let (mut m, mut seed, mut now) = (menu(), 1u32, S);
         let states: States = core::array::from_fn(|i| {
@@ -2300,12 +2476,16 @@ mod tests {
             let mut f = facts(Mode::PRESETS[r % 13].0);
             f.tv = !r.is_multiple_of(7);
             f.files = &files[r % 2];
-            f.game = (i / 100 % 2 == 1).then_some(Running { system: System::ALL[i as usize / 200 % System::ALL.len()], frozen: i % 200 > 150, disk: i % 3 == 0, drives: (i % 5 == 0).then(|| Drives { count: 1 + i as usize % 3, ..one_drive(i as usize % 14, 14) }), options: if i % 4 == 0 { &SET } else { &[] }, states: &states, now: now / S });
+            f.game = (i / 100 % 2 == 1).then_some(Running { system: System::ALL[i as usize / 200 % System::ALL.len()], frozen: i % 200 > 150, disk: i % 3 == 0, drives: (i % 5 == 0).then(|| Drives { count: 1 + i as usize % 3, ..one_drive(i as usize % 14, 14) }), options: if i % 4 == 0 { &SET } else { &[] }, layout: (i % 7 != 0).then(Layout::default), states: &states, now: now / S });
             now += (r % 3_000_000) as u64;
             if r.is_multiple_of(11) {
                 m.open_sheet(sheets[r / 11 % sheets.len()], now, &f);
             }
             m.key(all[r / 13 % all.len()], !r.is_multiple_of(5), now, &f);
+            m.pressed(if r.is_multiple_of(17) { r as u32 } else { 0 }, now, &f);
+            if m.wants_key() && r.is_multiple_of(3) {
+                m.take_key(r as u8, now, &f);
+            }
             m.tick(now, &f);
             m.unsaved(now);
             let v = m.view((f.mode.width(), f.mode.height()), now, i, &f);

@@ -5,6 +5,10 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod buttons;
+
+use buttons::{Function, key, mouse, pad};
+
 /// All there is to say about a system.
 pub struct About {
     /// For people, and of the folder with the states: letters and digits, 8 at most. Never changed: the states would be lost.
@@ -35,7 +39,15 @@ pub struct About {
     /// What can be set for each game, and for an app with files once for all of them. In force from the next start or reset on, but for [`DRIVE_SOUND`]; what is changed
     /// within an app holds at once and is kept, too. At most [`OPTIONS`].
     pub options: &'static [Choice],
+    /// What a person can lay on the buttons of a controller, in the order of the menu, at most [`FUNCTIONS`]. Any key of a keyboard can be chosen
+    /// besides, by pressing it. Empty: the controller always is as `crates/emu/src/input.rs` has it, and there is no page for it.
+    pub functions: &'static [Function],
+    /// Which of them lies on which button to begin with, by the names of both. Empty: each where `input.rs` has it, if there is a function for it.
+    pub layout: &'static [(&'static str, &'static str)],
 }
+
+/// Most functions of a system.
+pub const FUNCTIONS: usize = 21;
 
 /// How loud the disk drives are, one setting for all games, and which of them holds if nobody has said anything.
 pub const DRIVE_SOUNDS: [&str; 4] = ["off", "soft", "normal", "loud"];
@@ -195,6 +207,13 @@ systems! {
         ],
         state_kb: 256,
         pictures: &[Picture { name: "C64", width: 384, height: 272, clock: 985_248, ticks: 63 * 312 }],
+        functions: &[
+            pad("up", "Up", 0), pad("down", "Down", 1), pad("left", "Left", 2), pad("right", "Right", 3), pad("fire", "Fire", 4),
+            key("space", "Space", 0x2C), key("return", "Return", 0x28), key("run-stop", "Run/Stop", 0x29), key("c64-key", "C= key", 0xE0), key("ctrl", "Ctrl", 0x2B), key("shift", "Shift", 0xE1),
+            key("f1", "F1", 0x3A), key("f3", "F3", 0x3C), key("f5", "F5", 0x3E), key("f7", "F7", 0x40),
+            key("1", "Key 1", 0x1E), key("2", "Key 2", 0x1F), key("y", "Key Y", 0x1C), key("n", "Key N", 0x11),
+        ],
+        layout: &[],
     };
     Amiga: About {
         name: "Amiga",
@@ -236,6 +255,13 @@ systems! {
         state_kb: 1088,
         // All that a TV set shows, in high resolution; the lines of an interlaced picture come one half after the other.
         pictures: &[Picture { name: "AMIGA", width: 720, height: 285, clock: 3_546_895, ticks: 227 * 313 }],
+        functions: &[
+            pad("up", "Up", 0), pad("down", "Down", 1), pad("left", "Left", 2), pad("right", "Right", 3), pad("fire", "Fire", 4), pad("fire-2", "Fire 2", 5),
+            mouse("mouse-left", "Mouse L", 0), mouse("mouse-right", "Mouse R", 1),
+            key("space", "Space", 0x2C), key("return", "Return", 0x28), key("esc", "Esc", 0x29), key("help", "Help", 0x49), key("ctrl", "Ctrl", 0xE0), key("alt", "Alt", 0xE2), key("shift", "Shift", 0xE1),
+            key("f1", "F1", 0x3A), key("f2", "F2", 0x3B), key("f10", "F10", 0x43), key("p", "Key P", 0x13),
+        ],
+        layout: &[],
     };
     // Started from the image of its hard disk; its BIOS is in crates/pc.
     Pc: About {
@@ -259,6 +285,17 @@ systems! {
         state_kb: 4096,
         // It takes the modes that are there anyway: one for games, one for text.
         pictures: &[],
+        // It has no joystick: with a controller one plays the keys that most games use.
+        functions: &[
+            key("up", "Up", 0x52), key("down", "Down", 0x51), key("left", "Left", 0x50), key("right", "Right", 0x4F),
+            key("ctrl", "Ctrl", 0xE0), key("alt", "Alt", 0xE2), key("shift", "Shift", 0xE1), key("space", "Space", 0x2C), key("enter", "Enter", 0x28), key("esc", "Esc", 0x29), key("tab", "Tab", 0x2B),
+            mouse("mouse-left", "Mouse L", 0), mouse("mouse-right", "Mouse R", 1), mouse("mouse-mid", "Mouse M", 2),
+            key("f1", "F1", 0x3A), key("y", "Key Y", 0x1C), key("n", "Key N", 0x11), key("p", "Key P", 0x13), key("1", "Key 1", 0x1E), key("2", "Key 2", 0x1F),
+        ],
+        layout: &[
+            ("up", "up"), ("down", "down"), ("left", "left"), ("right", "right"), ("a", "ctrl"), ("b", "alt"), ("x", "space"), ("y", "enter"), ("lb", "shift"), ("rb", "tab"),
+            ("lt", "mouse-right"), ("rt", "mouse-left"), ("select", "esc"), ("start", "enter"),
+        ],
     };
     // A game of our own, crates/ringlet.
     Ringlet: About {
@@ -275,6 +312,8 @@ systems! {
         roms: &[],
         state_kb: 24,
         pictures: &[],
+        functions: &[],
+        layout: &[],
     };
     Player: About {
         name: "PLAYER",
@@ -301,6 +340,8 @@ systems! {
         state_kb: 80,
         // It has one of the modes that are in the list anyway.
         pictures: &[],
+        functions: &[],
+        layout: &[],
     };
     // The name of a file says less than its first bytes: each of them may have any picture in it.
     Viewer: About {
@@ -323,6 +364,8 @@ systems! {
         roms: &[],
         state_kb: 4,
         pictures: &[],
+        functions: &[],
+        layout: &[],
     };
     Weather: About {
         name: "WEATHER",
@@ -338,6 +381,8 @@ systems! {
         roms: &[],
         state_kb: 16,
         pictures: &[],
+        functions: &[],
+        layout: &[],
     };
     // It starts by itself, or with a list of stations.
     Radio: About {
@@ -354,9 +399,11 @@ systems! {
         roms: &[],
         state_kb: 32,
         pictures: &[],
+        functions: &[],
+        layout: &[],
     };
     #[cfg(feature = "probe")]
-    Probe: About { name: "PROBE", title: "Probe", folder: "probe", app: false, alone: false, makes_code: true, home: "", shared: &[], options: &[
+    Probe: About { name: "PROBE", title: "Probe", folder: "probe", app: false, alone: false, makes_code: true, home: "", shared: &[], functions: &[pad("up", "Up", 0), pad("down", "Down", 1), pad("left", "Left", 2), pad("right", "Right", 3), pad("fire", "Fire", 4), pad("east", "East", 5), pad("select", "Select", 11), key("space", "Space", 0x2C), mouse("mouse-left", "Mouse L", 0)], layout: &[], options: &[
             Choice { name: "tone", values: &["low", "high"], standard: 0 }, DRIVE_SOUND,
         ], endings: &[Ending { name: "PRB", disk: true, whole: true }], roms: &[], state_kb: 16,
         pictures: &[Picture { name: "PROBE", width: 256, height: 240, clock: 1_789_773, ticks: 29_781 }] };
@@ -462,6 +509,8 @@ mod tests {
             // Whoever can open files has a folder for them, also an app that starts without one.
             assert_eq!(s.about().app && !s.endings().is_empty(), !s.about().home.is_empty(), "{}", s.name());
             assert!(s.options().len() <= OPTIONS);
+            // Its settings are in the file where those for all games of a system are.
+            assert!(!s.is_for_files() || s.about().functions.is_empty());
             for o in s.options() {
                 assert!(o.values.len() > 1 && o.standard < o.values.len(), "{}", o.name);
                 assert!(!o.name.contains(' '));

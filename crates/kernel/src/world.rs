@@ -999,6 +999,7 @@ impl World for Turn<'_> {
             menus.states = !system.is_for_files();
             menus.port = (!is_app).then(|| 2 - self.play.swapped() as u8);
             (menus.disks, menus.options) = (self.play.drives().is_some(), self.play.options().next().is_some());
+            menus.buttons = self.play.layout().is_some();
         }
         menus
     }
