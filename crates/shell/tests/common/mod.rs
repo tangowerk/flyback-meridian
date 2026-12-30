@@ -72,6 +72,7 @@ pub struct Fake {
     pub homes: Vec<Option<String>>,
     /// What a disk to start from got, in this order.
     pub fitted: Vec<String>,
+    pub order: Option<u32>,
     /// Of the sticks.
     pub exfat: Vec<String>,
     /// No game may start.
@@ -156,6 +157,7 @@ impl Fake {
             home: Where::Card,
             homes: Vec::new(),
             fitted: Vec::new(),
+            order: Some(0xf41),
             exfat: Vec::new(),
             held: false,
             mounts: Vec::new(),
@@ -371,6 +373,10 @@ impl World for Fake {
             None => self.put(to, Kind::File, &new.data),
         }
         Poll::Ready(Ok(()))
+    }
+
+    fn boot_order(&self) -> Option<u32> {
+        self.order
     }
 
     fn fit(&mut self, disk: &str, name: &str) -> Answer<()> {

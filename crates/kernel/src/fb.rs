@@ -53,14 +53,14 @@ impl Framebuffer {
             GET_PITCH, 4, 0, 0,
             0,
         ];
-        let mut m = Message([0; 48]);
+        let mut m = Message([0; mailbox::WORDS]);
         m.0[..request.len()].copy_from_slice(&request);
         m.0[0] = request.len() as u32 * 4;
         m
     }
 
     /// `flush` it before it is used: the cache may still have what was there before.
-    pub fn from_answer(m: &[u32; 48], width: u32, height: u32) -> Result<Self, Error> {
+    pub fn from_answer(m: &[u32; mailbox::WORDS], width: u32, height: u32) -> Result<Self, Error> {
         let (got_width, got_height, depth) = (m[5], m[6], m[15]);
         let (address, size, pitch) = ((m[23] & 0x3FFF_FFFF) as usize, m[24] as usize, m[28] as usize);
         let fits = pitch >= width as usize * COLUMNS * 4 && pitch.is_multiple_of(4) && size >= pitch * height as usize * ROWS;

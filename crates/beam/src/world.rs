@@ -332,6 +332,14 @@ pub trait World {
     fn fit(&mut self, _disk: &str, _name: &str) -> Answer<()> {
         Poll::Ready(Err(Fault::NotFound))
     }
+    /// Beam was started from a USB disk, which has the place of the card.
+    fn is_from_usb(&self) -> bool {
+        false
+    }
+    /// Where the bootloader looks for something to start from, as BOOT_ORDER has it: a digit each, from the right, 1 the card, 4 USB.
+    fn boot_order(&self) -> Option<u32> {
+        None
+    }
     /// What `grow` would bring, or why there is nothing to be done.
     fn growth(&mut self) -> Answer<Growth> {
         Poll::Ready(Err(Fault::Other("there is no card that could grow".into())))

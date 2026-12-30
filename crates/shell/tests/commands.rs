@@ -867,7 +867,7 @@ fn a_disk_to_start_from() {
     d.world.exfat.push("T7".into());
     let said = d.run("bootdisk /usb/T7");
     assert!(said.contains("can't start from exFAT, only from FAT32. /usb/T7 stays as it is") && said.contains("small stick"), "{said}");
-    let system = ["update.pub", "BEAM-A.CFG", "BEAM-B.CFG", "bcm2711-rpi-4-b.dtb", "fixup4.dat", "kernelb.img", "start4.elf", "licenses.txt"];
+    let system = ["update.pub", "BEAM-A.CFG", "BEAM-B.CFG", "bcm2711-rpi-4-b.dtb", "fixup4.dat", "kernelb.img", "start4.elf", "licenses.txt", "LICENCE.broadcom"];
     for name in system {
         d.world.put(&format!("/{name}"), Kind::File, name.repeat(9000).as_bytes());
     }
@@ -913,6 +913,16 @@ fn a_disk_to_start_from() {
         assert!(!d.world.has(&format!("/usb/SYS/{name}")), "{name}");
     }
     assert!(d.world.nodes.keys().all(|k| !k.contains(".new")));
+    // Another order of the bootloader.
+    d.world.order = Some(0xf14);
+    assert!(d.run("bootdisk SYS").contains("also with the card in"));
+    let said = yes(&mut d);
+    assert!(said.contains("The next start is from it") && said.contains("pull it out"), "{said}");
+    for (order, never) in [(Some(0xf1), true), (Some(0xf21), true), (Some(0xf241), false), (None, false)] {
+        d.world.order = order;
+        assert_eq!(d.run("bootdisk SYS").contains("doesn't start from USB"), never, "{order:x?}");
+        d.push(Button::Ok);
+    }
     // Once more: all is there. And one with another system isn't overwritten.
     d.world.fitted.clear();
     d.run("bootdisk SYS");

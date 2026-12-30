@@ -34,7 +34,13 @@ fn said(at: &Where) -> Vec<String> {
 
 pub async fn home(ctx: &Ctx, word: Option<String>) -> Res<Input> {
     let at = ctx.now(|w| w.home()).await;
-    let Some(word) = word else { return Ok(say_all(said(&at))) };
+    let Some(word) = word else {
+        let mut lines = said(&at);
+        if ctx.now(|w| w.is_from_usb()).await {
+            lines.push("Beam was started from a USB disk: that is what \"the card\" means here. A card that is in isn't touched.".into());
+        }
+        return Ok(say_all(lines));
+    };
     if ctx.sure {
         return Err("home: only a person can do that, not a script".into());
     }

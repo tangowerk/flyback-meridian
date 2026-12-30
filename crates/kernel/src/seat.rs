@@ -189,7 +189,13 @@ fn look(mount: u32, origin: Origin) -> Match {
         }).unwrap_or(0)
     };
     let mut text = [0; MAX_CONFIG];
-    let n = read(if origin == Origin::Trial { "/tryboot.txt" } else { "/config.txt" }, 0, &mut text);
+    let name = match origin {
+        // A Pi that was started from its card: any stick with this file.
+        _ if cfg!(feature = "seat-test") => "/seattest.txt",
+        Origin::Trial => "/tryboot.txt",
+        _ => "/config.txt",
+    };
+    let n = read(name, 0, &mut text);
     let Some(kernel) = config::kernel(&text[..n]) else { return Match::No };
     let path = alloc::format!("/{}", config::KERNELS[kernel]);
     let (image, constants) = image();

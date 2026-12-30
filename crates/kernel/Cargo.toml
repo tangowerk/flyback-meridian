@@ -56,6 +56,8 @@ receive = []
 qemu-card = []
 # Sticks for tests in QEMU, whose images are in RAM: see usb_sim.rs.
 usb-sim = []
+# As if the Pi had been started from USB, with a disk that has SEATTEST.TXT (its config.txt) in the place of the card. Never to be installed.
+seat-test = []
 # A trial without a network fails after 3 s, not 60 s, to test the way back.
 short-trial = []
 

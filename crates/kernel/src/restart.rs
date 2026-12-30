@@ -56,7 +56,7 @@ impl Start {
             Some(_) => Origin::Trial,
         };
         let tree = tree.map_or(0, |t| t.as_ptr() as usize);
-        Self { origin, bootloader: value(b"build-timestamp"), partition: value(b"partition"), usb: value(b"boot-mode") == Some(USB), tree }
+        Self { origin, bootloader: value(b"build-timestamp"), partition: value(b"partition"), usb: value(b"boot-mode") == Some(USB) || cfg!(feature = "seat-test"), tree }
     }
 
     /// Whether the bootloader would ignore a request for a trial and start the old kernel.

@@ -161,7 +161,7 @@ pub struct Display {
     adapter: Option<bool>,
     /// Size of the memory that the firmware was asked for, and its answer.
     asked: (u32, u32),
-    answer: Option<Result<&'static [u32; 48], mailbox::Error>>,
+    answer: Option<Result<&'static [u32; mailbox::WORDS], mailbox::Error>>,
     /// The last mode came with its own vsyncs.
     is_real: bool,
 }

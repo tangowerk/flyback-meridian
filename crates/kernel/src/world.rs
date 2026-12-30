@@ -843,6 +843,16 @@ impl World for Turn<'_> {
         })
     }
 
+    fn is_from_usb(&self) -> bool {
+        seat::is_usb()
+    }
+
+    fn boot_order(&self) -> Option<u32> {
+        let config = crate::mailbox::ask("bootloader_config").ok()?;
+        let order = config.lines().filter_map(|l| l.trim().strip_prefix("BOOT_ORDER=")).next_back()?;
+        u32::from_str_radix(order.trim().trim_start_matches("0x"), 16).ok()
+    }
+
     fn growth(&mut self) -> Answer<Growth> {
         // It asks the card at once, which must not be in the middle of a state.
         if self.shelf.is_writing() {
@@ -1161,6 +1171,9 @@ impl Test {
             }
             // Commands and blocks for reading, commands and blocks for writing, since the start.
             "counts" => Poll::Ready(Ok(format!("{:?}", crate::sd::COUNTS.each_ref().map(|n| n.load(core::sync::atomic::Ordering::Relaxed))))),
+            // `firmware|COMMAND`, those of vcgencmd.
+            #[cfg(feature = "probe")]
+            "firmware" => Poll::Ready(crate::mailbox::ask(path).map_err(|e| Fault::Other(format!("{e:?}")))),
             "one gigabyte" => {
                 crate::post::shrink();
                 Poll::Ready(Ok("done".to_string()))

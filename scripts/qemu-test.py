@@ -1748,6 +1748,10 @@ def test_seat():
             assert wait("update: build", timeout=20), "nothing came"
             for cut in cuts:
                 time.sleep(0.12)
+                if '"shutdown"' in status(qmp_path):
+                    # A fast computer has done it already. At least one was in the middle, or this test says nothing.
+                    assert cut != cuts[0], "never cut"
+                    break
                 command(qmp_path, "stop")
                 all.fetch(qmp_path, 1, cut)
                 command(qmp_path, "cont")
@@ -1758,6 +1762,8 @@ def test_seat():
         config = all.get(1, "config.txt")
         boot("install", installs)
         for i in range(4):
+            if not (tmp / f"cut{i}.img").exists():
+                break
             whole = Sticks(tmp)
             whole.files[0], whole.at[0] = tmp / f"cut{i}.img", 1 << 20
             assert whole.get(0, "config.txt") == config and whole.get(0, "kernel8.img") == kernel.read_bytes(), f"cut {i}"
@@ -1841,16 +1847,22 @@ def test_bootdisk():
             time.sleep(4)
             keys.press("127.0.0.1", "=4f", "@0.2", "=28", port=port)
 
+        def up(wait, port):
+            assert wait("address 10.0.2.15/24", timeout=30) and wait("start screen", timeout=30), "not up"
+            keys.press("127.0.0.1", "=2c", port=port)
+            assert wait("post: over", timeout=30), "the start was never told to its end"
+
         def moves(qmp_path, wait, port):
-            assert wait("post: over", timeout=30) and wait("address 10.0.2.15/24"), "not up"
-            by(asker(wait, port)[0], "list|/usb", "T7:Folder:0")
+            up(wait, port)
+            by(asker(wait, port)[0], "list|/usb", 'Ok("SYS:Folder:0 | T7:Folder:0")')
             line(port, "home T7")
             assert wait("card: all written", timeout=90), "no restart"
             time.sleep(1)
             all.fetch(qmp_path, 0)
 
         def copies(qmp_path, wait, port):
-            assert wait("post: over", timeout=30) and wait("Beam's home is /usb/T7", timeout=30), "no home"
+            up(wait, port)
+            assert wait("Beam's home is /usb/T7", timeout=30), "no home"
             answered, _ = asker(wait, port)
             line(port, "bootdisk SYS")
             by(answered, "entry|/usb/SYS/start4.elf", "Ok(")

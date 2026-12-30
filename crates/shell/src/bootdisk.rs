@@ -30,7 +30,28 @@ fn kernel(config: &str) -> Option<&str> {
 /// The other kernel is one from before, and tryboot.txt belongs to it.
 fn belongs(name: &str, kernel: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    matches!(name.rsplit_once('.'), Some((_, "elf" | "dat" | "dtb" | "cfg"))) || name == kernel || matches!(&name[..], "config.txt" | "update.pub" | "gpl-3.0.txt" | "licenses.txt")
+    matches!(name.rsplit_once('.'), Some((_, "elf" | "dat" | "dtb" | "cfg"))) || name == kernel || matches!(&name[..], "config.txt" | "update.pub" | "gpl-3.0.txt" | "licenses.txt" | "licence.broadcom")
+}
+
+/// What the bootloader does while both are in.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum First {
+    Card,
+    Usb,
+    /// It doesn't start from USB.
+    Never,
+    Unknown,
+}
+
+fn first(order: Option<u32>) -> First {
+    // As the firmware has it if nothing is set, or if it doesn't tell.
+    let Some(order) = order else { return First::Unknown };
+    let mut digits = (0..8).map(|i| order >> (i * 4) & 15);
+    match digits.find(|d| matches!(d, 1 | 4)) {
+        Some(4) => First::Usb,
+        Some(_) if digits.any(|d| d == 4) => First::Card,
+        _ => First::Never,
+    }
 }
 
 pub async fn bootdisk(ctx: &Ctx, word: Option<String>) -> Res<Input> {
@@ -39,6 +60,11 @@ pub async fn bootdisk(ctx: &Ctx, word: Option<String>) -> Res<Input> {
     };
     if ctx.sure {
         return Err("bootdisk: only a person can do that, not a script".into());
+    }
+    let order = ctx.now(|w| w.boot_order()).await;
+    let first = first(order);
+    if first == First::Never {
+        return Err(format!("bootdisk: this Raspberry Pi doesn't start from USB: BOOT_ORDER in its bootloader is {:#x}, and has no 4", order.unwrap_or(0)));
     }
     let disk = home::disk(ctx, "bootdisk", &word).await?;
     let (name, root) = (disk.name.clone(), path::join("/usb", &disk.name));
@@ -79,7 +105,7 @@ pub async fn bootdisk(ctx: &Ctx, word: Option<String>) -> Res<Input> {
     let bytes = apps.bytes + files.iter().map(|(_, e)| e.size).sum::<u64>();
     let free = home::fits(ctx, "bootdisk", new, &root).await?;
     let what = format!("{}, {}", text::count(files.len() + apps.files.len(), "file"), text::size(bytes));
-    let question = format!("Copy the system, {what}, to {} ({} free)? Nothing on it is erased. {note}", path::shown(&root), text::size(free));
+    let question = format!("Copy the system, {what}, to {} ({} free)? Nothing on it is erased. {note}{}", path::shown(&root), text::size(free), if first == First::Usb { " This Raspberry Pi looks at USB first: from then on it starts from this disk whenever it is plugged in, also with the card in." } else { "" });
     if ctx.ask(question, &["Not now", "Copy"]).await != 1 {
         return Ok(none());
     }
@@ -110,9 +136,12 @@ pub async fn bootdisk(ctx: &Ctx, word: Option<String>) -> Res<Input> {
         ctx.world(move |w| w.fit(&disk, &name)).await.map_err(|f| format!("bootdisk: {}: {f}", e.name))?;
     }
     ctx.settle(&root).await?;
-    Ok(say(format!(
-        "The system is on {}. To start from it: switch off, take the card out, switch on. With the card in it is the card again. SSH has to be paired anew there.", path::shown(&root)
-    )))
+    let how = match first {
+        First::Usb => "The next start is from it, also with the card in. To start from the card again pull it out before.",
+        First::Card => "To start from it: switch off, take the card out, switch on. With the card in it is the card again.",
+        _ => "To start from it: switch off, take the card out, switch on. To start from the card again put it in and pull the disk out.",
+    };
+    Ok(say(format!("The system is on {}. {how} SSH has to be paired anew there.", path::shown(&root))))
 }
 
 fn differ(to: &str) -> String {

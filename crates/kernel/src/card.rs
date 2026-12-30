@@ -17,7 +17,7 @@ use embedded_sdmmc::{Block, BlockDevice, BlockIdx, Mode, TimeSource, Timestamp, 
 use luneo_beam_storage::home::{self, Home, Mark, Moved};
 use luneo_beam_update::{MAX_CONFIG, Update, config};
 
-const CONFIG: &str = "CONFIG.TXT";
+const CONFIG: &str = if cfg!(feature = "seat-test") { "SEATTEST.TXT" } else { "CONFIG.TXT" };
 const TRIAL: &str = "TRYBOOT.TXT";
 /// Written in turn, so that one is whole when the power goes.
 const SETTINGS: [&str; 2] = ["BEAM-A.CFG", "BEAM-B.CFG"];
