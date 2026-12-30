@@ -184,7 +184,7 @@ impl Keep for Taken {
 /// The processor alone, for other machines that have one.
 impl Cpu {
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut k = Keeper { way: Way::Out(Vec::new()), bad: false, version: NOW };
+        let mut k = Keeper { way: Way::Out(Vec::new()), bad: false, version: NOW, has_memory: true };
         self.clone().keep(&mut k);
         match k.way {
             Way::Out(out) => out,
@@ -194,7 +194,7 @@ impl Cpu {
 
     /// From the start of `bytes`, and how many it took.
     pub fn from_bytes(bytes: &[u8]) -> Option<(Self, usize)> {
-        let mut k = Keeper { way: Way::In(bytes), bad: false, version: NOW };
+        let mut k = Keeper { way: Way::In(bytes), bad: false, version: NOW, has_memory: true };
         let mut new = Self::new();
         new.keep(&mut k);
         match k.way {
