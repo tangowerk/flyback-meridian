@@ -1,6 +1,6 @@
 # Controllers
 
-By cable, one or two of them, of any kinds. Each button does what is usual on its machine, and can do something else: in one game, or in all games of a system.
+By cable, some also without, one or two of them, of any kinds. Each button does what is usual on its machine, and can do something else: in one game, or in all games of a system.
 What you choose holds for both controllers.
 
 ## Two players
@@ -41,7 +41,20 @@ Buttons count by their place, not by their letter: the lowest of the four is A h
 "No" means: only made-up reports, built after public descriptions of the real ones, were read (`crates/usb/tests/makers.rs`), and made-up devices for some of them were
 plugged into an emulated computer (`scripts/usb-qemu-test.py two alike broken`). If yours does something else, the log says what it sent (`usb: ... controller sent ...`).
 
-Not at all: Bluetooth and other radio, except with a receiver that behaves as one of these; the PlayStation 3's controller, and the Xbox 360's receiver.
+Not at all: the PlayStation 3's controller, the Xbox 360's receiver, and other receivers that don't behave as one of these.
+
+## Without a cable
+
+By Bluetooth, for now those that speak its newer kind (Low Energy): the Xbox controllers since 2021 with their current firmware. **Not tried with a real one yet.**
+Those of the PlayStation, of the Switch and most of 8BitDo speak the older kind and don't work yet; keyboards neither.
+
+1. The radio's chip wants a file of its maker. It isn't in Beam's images: put `BCM4345C0.hcd` from
+   [Raspberry Pi's collection](https://github.com/RPi-Distro/bluez-firmware/tree/pios/trixie/debian/firmware/broadcom) into the folder `/firmware` of the card. It is for the chip on the Raspberry Pi, and only for that.
+2. `bluetooth pair`, and hold the small button of the controller until its light blinks fast. Beam shows what calls; choose yours.
+3. From then on it comes back by itself when it is switched on. `bluetooth` shows those that are paired, `bluetooth forget 1` ends it for the first.
+
+`bluetooth off` switches the radio off, as it is from the start. The pairings are on the card in `/ssh/bluetooth`, which the shell doesn't show: whoever has that file could pretend to be the controller.
+A controller that was paired with something else in between has to be paired again.
 
 ## Choosing
 
