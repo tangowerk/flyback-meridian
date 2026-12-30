@@ -23,6 +23,15 @@ fn all(cases: &[(&str, &str)]) {
     }
 }
 
+/// The next line at the prompt still knows how the one before it went.
+#[test]
+fn the_code_of_the_line_before() {
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    d.run("(exit 3)");
+    d.run("a=$?");
+    assert_eq!(d.run("echo $a $?"), "3 0");
+}
+
 #[test]
 fn lists_and_choices() {
     all(&[
