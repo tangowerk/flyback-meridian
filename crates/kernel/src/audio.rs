@@ -5,6 +5,7 @@
 
 use crate::{PERIPHERALS, clock, display, global::Global, mmu, println, time};
 use core::ptr::{read_volatile, write_volatile};
+use luneo_beam_emu::pace::Reserve;
 use luneo_beam_intro::{Music, Sound, Spectrum};
 use luneo_beam_menu::{Player, Tone};
 use luneo_beam_record::Sum;
@@ -130,6 +131,8 @@ pub struct Audio {
     last_poll: u64,
     /// Position of the next sample of a game.
     game: u32,
+    /// What keeps its reserve.
+    kept: Reserve,
     tap: Tap,
 }
 
@@ -166,6 +169,7 @@ impl Audio {
             written: RING as u64,
             last_poll,
             game: 0,
+            kept: Reserve::default(),
             tap: Tap { on: false, samples, len: 0, at: 0, cut: None, count: 0, sum: Sum::default() },
         }
     }
@@ -178,15 +182,14 @@ impl Audio {
     /// sample less or more in a picture brings it back, which nobody hears. If it is used up, one gap brings it back at once:
     /// otherwise the end of every picture would come too late for seconds.
     pub fn play(&mut self, samples: &[Sample], lead: u16) {
-        const SLACK: i32 = 200;
         if !samples.is_empty() && self.reserve() < 0 {
             self.buffer.stop();
             self.gaps += 1;
         }
         let (Some(&first), off) = (samples.first(), self.buffer.position().map_or(0, |p| self.game.wrapping_sub(p) as i32 - lead as i32)) else { return };
-        let (again, samples) = match off {
-            _ if off < -SLACK => (Some(first), samples),
-            _ if off > SLACK => (None, &samples[1..]),
+        let (again, samples) = match self.kept.more(off) {
+            1 => (Some(first), samples),
+            -1 => (None, &samples[1..]),
             _ => (None, samples),
         };
         let mut bytes = [[0; 4]; 128];

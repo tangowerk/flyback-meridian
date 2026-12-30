@@ -1,7 +1,7 @@
 //! A game that runs here: its files from the card, its machine on core 1, its picture and sound to the TV set.
 //!
-//! The display sets the pace. At every vsync core 1 gets what is held and computes the next picture, which is ready long
-//! before the vsync after it. The machine stays in its room, where core 0 never goes: it only gets copies of what comes out.
+//! The display sets the pace. For every vsync core 1 gets what is held and computes the next picture, so late that it is just ready in time
+//! (`luneo_beam_emu::pace`). The machine stays in its room, where core 0 never goes: it only gets copies of what comes out.
 
 #[cfg(feature = "test-keys")]
 mod lag;
@@ -20,6 +20,7 @@ use luneo_beam_emu::answer::{Answer as Answered, Bytes, Facts, MOST_STATE, Repor
 use luneo_beam_emu::ask::{self, Ask, Ran, Run};
 use luneo_beam_emu::buttons::{self, BUTTONS, Bind, Held, Layer, Layout, Seen};
 use luneo_beam_emu::desk::{Desk, Host};
+use luneo_beam_emu::pace::{Clock, Drawn as Came, Pace, Passed};
 use luneo_beam_emu::{self as emu, DRIVES, Drives, Input, JOURNAL, Roms, System, Told, Video, Wish};
 use luneo_beam_games::{GameId, Load, OneOf, Slow, State, Stored};
 use luneo_beam_gpu::{Fit, Look};
@@ -34,8 +35,6 @@ use rewind::Rush;
 
 /// Drawn per turn of the main loop: with the graphics chip's help or not, sound and network never wait for a whole picture.
 const LINES: usize = 32;
-/// Displays this near to the machine's own rate set its pace, in 1/1000; others show some pictures twice or not at all.
-const NEAR: u64 = 20;
 /// A game larger than this with all its disks isn't one.
 const LARGEST: usize = 12 << 20;
 /// The same for disks as a drive hears them, some 12 MB for every turn. Only what the machine makes of them goes into its own memory.
@@ -748,22 +747,6 @@ pub enum Event {
     NotLoaded(u8),
 }
 
-/// How the pictures come out.
-struct Pace {
-    /// The machine's period in ns.
-    machine: u64,
-    display: u64,
-    /// Every vsync shows a new one.
-    locked: bool,
-    /// Time that has passed on the display and not in the machine.
-    behind: u64,
-    /// The next picture may be begun.
-    due: bool,
-    vsyncs: u32,
-    /// The vsync before the one that the picture in work is for.
-    meant: u32,
-}
-
 #[derive(Default)]
 struct Stats {
     pictures: u32,
@@ -774,13 +757,6 @@ struct Stats {
     late: u32,
     /// Pictures that weren't drawn when the vsync came that they were made for: the one before stayed.
     missed: u32,
-}
-
-/// Time on the display since the last look, and how much of it the machine didn't get because its pictures weren't ready. In ns.
-#[derive(Default)]
-struct Passed {
-    all: u64,
-    lost: u64,
 }
 
 enum Drawing {
@@ -1093,7 +1069,7 @@ impl Play {
             held: false,
             drive_sound: emu::DRIVE_SOUND_STANDARD,
             stage: Stage::Idle, id: 0, ids: 0, parked: Vec::new(), parks: false, anew: false, quick: false, sinks: false, room: 0, wanted: None, beside: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Shot::None, size: (0, 0), fit: Fit::default(), fresh: false, drawing: Drawing::None,
-            pace: Pace { machine: 1, display: 1, locked: false, behind: 0, due: false, vsyncs: 0, meant: 0 }, rush: Rush::default(), before: None, hands: Hands::default(), layouts: Vec::new(), ahead: Ahead::default(), was_ahead: (0, false), #[cfg(feature = "test-keys")] lag: Default::default(), turbo: None, failed: false, began: 0, loads: false, stats: Stats::default(), memory: Memory::default(),
+            pace: Pace::default(), rush: Rush::default(), before: None, hands: Hands::default(), layouts: Vec::new(), ahead: Ahead::default(), was_ahead: (0, false), #[cfg(feature = "test-keys")] lag: Default::default(), turbo: None, failed: false, began: 0, loads: false, stats: Stats::default(), memory: Memory::default(),
             mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), notes_folder: NotesFolder::Unknown, noted: 0, crash: None, ending: None,
             granted: false, questions: Vec::new(), spent: 0, paused: false, given: 0, silent: false, left: None, slow: Slow::default(), on_display: false, told: None, has_past: false, screens: 0, from_file: None, back: None, reading: None, calls: Calls::default(),
         }
@@ -1311,6 +1287,7 @@ impl Play {
     fn put<K: 'static>(&mut self, user: User, id: u32, room: usize, what: &str, tell: impl Fn() -> &'static [u8] + 'static, take: impl Fn(Bytes) -> Option<K> + 'static) {
         self.fetch_answer();
         let begin = time::micros();
+        self.pace.is_away();
         cores::ask::<BuiltIn, K>(room, tell, take);
         self.questions.push(Question { user, id, what: what.to_string(), last: begin, reply: Reply::Waits });
         cores::wait_a_moment(MOMENT_US);
@@ -1344,7 +1321,7 @@ impl Play {
     /// Whether somebody else than this module may ask something now. A picture that is due goes first, but every second time it waits.
     fn may_ask(&mut self) -> bool {
         self.fetch_answer();
-        let due = self.runs() && !self.frozen && !self.paused && self.pace.due;
+        let due = self.runs() && !self.frozen && !self.paused && self.pace.begins_within(ASKING_US, time::micros());
         let may = (!due || self.granted) && self.spent < ASKING_US && cores::is_free();
         self.asked |= !may;
         may
@@ -2232,7 +2209,7 @@ impl Play {
         keys.forget_typed();
         self.hands = Hands { swapped: self.hands.swapped, ..Hands::default() };
         self.drawing = Drawing::None;
-        (self.pace.vsyncs, self.pace.due, self.pace.display) = (display.count(), true, 0);
+        self.pace.start(display.count());
     }
 
     /// Call in every turn of the main loop. `paused`: somebody is in the menu.
@@ -2400,7 +2377,8 @@ impl Play {
                         self.screens = self.screens.max(now) + SCREEN_US;
                         self.drawing = Drawing::None;
                         picture.hold(mode, display);
-                        (self.pace.vsyncs, self.pace.due, self.pace.display, self.fresh) = (display.count(), true, 0, true);
+                        self.pace.start(display.count());
+                        self.fresh = true;
                     }
                 }
                 if self.frozen && event.is_none() && self.before.is_some() && !matches!(self.drawing, Drawing::Chip(..)) {
@@ -2419,14 +2397,17 @@ impl Play {
                     self.lag.pressed(self.hands.down[0], display.count());
                 }
                 let paused = paused || self.frozen;
-                let passed = self.pace.follow(display, paused, &mut self.stats);
+                let passed = self.pace.follow(clock(display), paused);
+                self.stats.late += passed.is_late as u32;
                 self.watch(passed, paused);
                 // A hard disk needn't wait for the next picture, nor for somebody who comes back from the menu.
-                if self.memory.is_content() && (paused || !self.pace.due && self.bench.as_ref().is_some_and(|b| b.told.is_some())) {
+                if self.memory.is_content() && (paused || !self.pace.begins_within(0, time::micros()) && self.bench.as_ref().is_some_and(|b| b.told.is_some())) {
                     self.settle(shelf);
                 }
                 if !paused
                     && self.pace.due
+                    // Nobody waits when it goes faster than time.
+                    && (self.pace.begins_within(0, time::micros()) || !self.is_even())
                     && !self.memory.is_urgent()
                     && self.bench.is_some()
                     && cores::is_free()
@@ -2434,10 +2415,10 @@ impl Play {
                     && !self.yields()
                     && let Some(mut bench) = self.bench.take()
                 {
-                    (self.pace.due, self.pace.meant) = (false, self.pace.vsyncs);
+                    self.pace.begin(self.is_even());
                     let binds = self.buttons().now(self.system);
                     let (input, turbo, together) = self.hands.input(self.system, &binds);
-                    (bench.input, bench.rate) = (input, self.pace.rate());
+                    (bench.input, bench.rate) = (input, self.pace.rate(SAMPLE_RATE));
                     #[cfg(feature = "test-keys")]
                     self.lag.given(self.frame);
                     if self.hurries().is_some() && !bench.now.starting {
@@ -2458,6 +2439,8 @@ impl Play {
                         if !self.rush.is_on() {
                             let ahead = self.pictures_ahead();
                             if core::mem::replace(&mut self.was_ahead, ahead) != ahead {
+                                // They take longer from now on, or not so long.
+                                self.pace.changes();
                                 println!("run-ahead: {} pictures{}", ahead.0, if ahead.1 { ", as somebody records" } else { "" });
                             }
                             run.ahead = ahead.0;
@@ -2698,6 +2681,7 @@ impl Play {
                 Order::Restore(state)
             }),
         };
+        self.pace.is_away();
         self.give(bench, cores::PATIENCE_US);
     }
 
@@ -2996,7 +2980,7 @@ impl Play {
         }
         if self.stats.pictures == 500 || self.stats.pictures == 3000 {
             let Stats { pictures, took, fetched, longest, late, missed } = core::mem::take(&mut self.stats);
-            println!("game: {pictures} pictures, {} us each, {} of them to fetch it, longest {longest} us, {late} late, {missed} not at their vsync, {} samples in reserve, {} gaps, card {} us at most in a turn", took / pictures as u64, fetched / pictures as u64, audio.reserve(), audio.gaps(), shelf.longest_turn());
+            println!("game: {pictures} pictures, {} us each, {} of them to fetch it, longest {longest} us, {late} late, {missed} not at their vsync, begun {} us after it, {} samples in reserve, {} gaps, card {} us at most in a turn", took / pictures as u64, fetched / pictures as u64, self.pace.wait(), audio.reserve(), audio.gaps(), shelf.longest_turn());
             let ran = self.rush.ran();
             if ran.marks > 0 {
                 println!("rewind: {} marks, {} KB, {} pictures back, {} us for the last one", ran.marks, ran.bytes >> 10, ran.pictures, ran.mark_us);
@@ -3018,11 +3002,20 @@ impl Play {
         })
     }
 
+    /// All pictures are made one by one, for one vsync each.
+    fn is_even(&self) -> bool {
+        !self.rush.is_on() && !self.loads && self.bench.as_ref().is_none_or(|b| !b.now.starting)
+    }
+
     /// The picture is drawn: from the next vsync on it is on the TV set.
     fn seen(&mut self, page: usize, display: &mut Display, picture: &mut Picture) {
         picture.forget(page);
         display.present(page);
-        self.stats.missed += (display.count() != self.pace.meant) as u32;
+        let came = self.pace.drawn(clock(display));
+        self.stats.missed += (came != Came::InTime) as u32;
+        if let Came::TooLate(took, wait) = came {
+            println!("late: a picture was ready {took} us after its beginning, {wait} us after the vsync: the next ones begin at once");
+        }
     }
 
     fn draw(&mut self, paused: bool, look: Look, gpu: &mut Gpu, display: &mut Display, picture: &mut Picture) {
@@ -3288,6 +3281,11 @@ fn sum(data: &[u8]) -> u32 {
     b << 16 | a
 }
 
+fn clock(display: &Display) -> Clock {
+    let now = time::micros();
+    Clock { count: display.count(), period_ns: display.period_ns(), now, vsync: now - display.since_vsync() }
+}
+
 /// What is set for all games of a system: what the buttons do, how many pictures ahead is one shown, and the lines that nobody understands.
 struct Common {
     system: System,
@@ -3299,46 +3297,6 @@ struct Common {
 /// Samples kept in reserve for the picture that takes longest, 10 ms; without a common pace a picture may stay for two vsyncs.
 const LEAD: u16 = 480;
 const LEAD_UNLOCKED: u16 = 1200;
-
-impl Pace {
-    /// Looks for vsyncs. The mode may have changed.
-    fn follow(&mut self, display: &Display, paused: bool, stats: &mut Stats) -> Passed {
-        if self.display != display.period_ns() {
-            self.display = display.period_ns();
-            self.locked = self.display.abs_diff(self.machine) * 1000 < self.machine * NEAR;
-            self.behind = 0;
-        }
-        let passed = display.count().wrapping_sub(self.vsyncs) as u64;
-        if passed == 0 {
-            return Passed::default();
-        }
-        self.vsyncs = display.count();
-        let all = passed * self.display;
-        if self.locked {
-            let late = self.due && !paused;
-            stats.late += late as u32;
-            self.due = true;
-            return Passed { all, lost: if late { all } else { 0 } };
-        }
-        // What can't be made up for soon is forgotten.
-        let behind = self.behind + all;
-        self.behind = behind.min(2 * self.machine);
-        if self.behind >= self.machine && !self.due {
-            (self.behind, self.due) = (self.behind - self.machine, true);
-        }
-        Passed { all, lost: behind.saturating_sub(2 * self.machine) }
-    }
-
-    /// Pictures of the machine in a second.
-    fn hz(&self) -> u32 {
-        ((1_000_000_000 + self.machine / 2) / self.machine.max(1)) as u32
-    }
-
-    /// As many samples per picture as the output plays in its time.
-    fn rate(&self) -> u32 {
-        if self.locked { ((SAMPLE_RATE as u64 * self.display + self.machine / 2) / self.machine) as u32 } else { SAMPLE_RATE }
-    }
-}
 
 impl Files {
     fn nothing() -> Self {

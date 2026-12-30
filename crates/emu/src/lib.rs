@@ -56,6 +56,8 @@ pub mod drives;
 mod hard;
 mod input;
 mod inside;
+mod late;
+pub mod pace;
 mod nes;
 mod page;
 mod pc;
