@@ -98,6 +98,8 @@ struct Job {
     /// Somebody chose their way here: the focus goes on into the answer.
     lead: bool,
     elsewhere: bool,
+    /// Whoever typed the line, or pressed something since, did it in a terminal elsewhere.
+    far: bool,
 }
 
 /// A line that waits for the one before it.
@@ -108,6 +110,8 @@ struct Waiting {
     lead: bool,
     /// It came from elsewhere, see `exec`.
     elsewhere: bool,
+    /// It was typed in a terminal elsewhere.
+    far: bool,
 }
 
 /// What can only be done once the `World` is there.
@@ -200,6 +204,8 @@ pub struct Shell {
     went_back: bool,
     /// Somebody works here from elsewhere: it goes on while a game is in front.
     apart: bool,
+    /// What is pressed right now comes from a terminal elsewhere.
+    far: bool,
     /// Since when a pad holds OK on a thing: a short press chooses it, a long one opens the menu for it.
     held: Option<u64>,
     bar: bar::State,
@@ -239,6 +245,7 @@ impl Shell {
             greeted: false,
             went_back: false,
             apart: false,
+            far: false,
             held: None,
             bar: bar::State::default(),
         };
@@ -326,11 +333,13 @@ impl Shell {
     /// A key of a terminal, with what is held besides it.
     pub fn press_key(&mut self, key: Key, shift: bool, ctrl: bool, alt: bool) {
         let held = self.keyboard.pretend(shift, ctrl, alt);
+        self.far = true;
         if key == Key::F(2) && !self.is_calling() && !self.is_bar_open() {
             self.toggle_bar(true);
         } else {
             self.beside_page(|shell| shell.press(key));
         }
+        self.far = false;
         self.keyboard.put_back(held);
     }
 
@@ -339,9 +348,33 @@ impl Shell {
         self.apart = apart;
     }
 
-    /// Letters in a line and lines of the terminal of somebody elsewhere who sees the same.
+    /// Letters in a line and lines of the terminal of somebody elsewhere who sees the same. Without one nobody is left whom a line from
+    /// there could ask: that ends as with Ctrl+C.
     pub fn set_terminal(&mut self, size: Option<(usize, usize)>) {
         self.port.borrow_mut().terminal = size;
+        if size.is_some() || !self.job.as_ref().is_some_and(|j| j.far) {
+            return;
+        }
+        // Who is let in is for somebody at the device to say.
+        let is_theirs = !self.port.borrow().pairing;
+        if self.is_asking() && !self.is_writing() && is_theirs {
+            // Lines of others wait for just this.
+            let others = core::mem::take(&mut self.waiting).into_iter().filter(|w| !w.far).collect();
+            self.stop();
+            self.waiting = others;
+        } else if let Some(pager) = self.port.borrow_mut().pager.as_mut() {
+            pager.leave();
+        }
+    }
+
+    /// A command waits for an answer that only a person can give, and has to.
+    pub fn is_asking(&self) -> bool {
+        (self.answers.is_question() || self.is_reading()) && !self.port.borrow().optional
+    }
+
+    /// The line of `exec` hasn't begun yet.
+    pub fn is_exec_waiting(&self) -> bool {
+        self.waiting.iter().any(|w| w.elsewhere)
     }
 
     /// Letters in a line of the device's own screen; the `columns` of `turn` are fewer if a terminal is smaller.
@@ -359,11 +392,11 @@ impl Shell {
             let mut port = self.port.borrow_mut();
             (port.heard, port.complaints) = (Heard::default(), 0);
         }
-        self.touched();
+        self.anew();
         if self.port.borrow().optional {
             self.stop();
         }
-        self.waiting.push_back(Waiting { line: line.trim().into(), origin: None, lead: false, elsewhere: true });
+        self.waiting.push_back(Waiting { line: line.trim().into(), origin: None, lead: false, elsewhere: true, far: false });
         true
     }
 
@@ -411,7 +444,7 @@ impl Shell {
 
     /// Asks which keyboard it is, as the line `keyboard ask` would, but not as one of the lines from before. Whoever does something else instead isn't held up.
     pub fn ask_keyboard(&mut self) {
-        self.waiting.push_back(Waiting { line: ASK_KEYBOARD.into(), origin: None, lead: false, elsewhere: false });
+        self.waiting.push_back(Waiting { line: ASK_KEYBOARD.into(), origin: None, lead: false, elsewhere: false, far: false });
     }
 
     /// Letters from elsewhere. A line end runs the line.
@@ -857,7 +890,7 @@ impl Shell {
             self.clean_up();
             match last {
                 // Stopped once more, that ends, too.
-                Some(flow) => self.job = Some(Job { id: job.id, flow, lead: false, elsewhere: false }),
+                Some(flow) => self.job = Some(Job { id: job.id, flow, lead: false, elsewhere: false, far: job.far }),
                 None => self.answers.finish(job.id, false, false),
             }
             self.answers.set_focus(None);
@@ -886,7 +919,7 @@ impl Shell {
             self.stop();
         }
         let origin = origin.and_then(|p| Some((self.answers.id(p.block)?, p)));
-        self.waiting.push_back(Waiting { line, origin, lead, elsewhere: false });
+        self.waiting.push_back(Waiting { line, origin, lead, elsewhere: false, far: self.far });
         self.leave();
         self.sync();
     }
@@ -910,11 +943,18 @@ impl Shell {
         let ctx = Ctx { port: self.port.clone(), folder: self.folder.clone(), columns: self.columns, ..Ctx::default() };
         let state = self.state.clone();
         let flow: Flow<Res<()>> = if next.elsewhere { Box::pin(script::elsewhere(ctx, state, next.line)) } else { Box::pin(script::line(ctx, state, next.line)) };
-        self.job = Some(Job { id, flow, lead: next.lead, elsewhere: next.elsewhere });
+        self.job = Some(Job { id, flow, lead: next.lead, elsewhere: next.elsewhere, far: next.far });
     }
 
     /// Before everything that somebody does.
     fn touched(&mut self) {
+        self.anew();
+        if let Some(job) = &mut self.job {
+            job.far = self.far;
+        }
+    }
+
+    fn anew(&mut self) {
         (self.fresh, self.went_back, self.tab, self.cycle) = (false, false, None, None);
     }
 

@@ -91,6 +91,58 @@ fn lines_can_be_given_up() {
     assert!(!d.shell.exec("ls"));
 }
 
+/// Whoever was asked has hung up: nobody else has to wait for the answer.
+#[test]
+fn a_question_ends_with_whoever_was_asked() {
+    let ask = |d: &mut Desk, line: &str| {
+        for c in line.chars() {
+            d.shell.press_key(Key::Char(c), false, false, false);
+        }
+        d.shell.press_key(Key::Enter, false, false, false);
+        (0..200).for_each(|_| d.turn());
+        assert!(d.shell.is_asking(), "{line}: {}", d.last());
+    };
+    for line in ["rm -i /home/notes.txt", "read x; echo got $x", "read -s x; echo got $x"] {
+        let mut d = Desk::new(Fake::new(), "/", 40);
+        d.shell.set_terminal(Some((80, 24)));
+        ask(&mut d, line);
+        // Somebody else waits behind it, and gets what they asked for.
+        assert!(d.shell.exec("echo mine") && d.shell.is_exec_waiting());
+        d.shell.set_terminal(None);
+        assert!(!d.shell.is_asking() && d.last().ends_with("stopped"), "{line}: {}", d.last());
+        d.settle();
+        let heard = d.shell.hear();
+        assert_eq!((&heard.out[..], heard.done), (&b"mine\n"[..], Some(0)), "{line}");
+        assert!(d.world.has("/home/notes.txt"));
+
+        // Somebody at the device has gone on with it: now it is their question.
+        d.shell.set_terminal(Some((80, 24)));
+        ask(&mut d, line);
+        d.press(0x04);
+        d.shell.set_terminal(None);
+        assert!(d.shell.is_asking(), "{line}");
+        // And one that was asked here stays, too.
+        let mut d = Desk::new(Fake::new(), "/", 40);
+        d.shell.text(&format!("{line}\n"));
+        (0..200).for_each(|_| d.turn());
+        d.shell.set_terminal(Some((80, 24)));
+        d.shell.set_terminal(None);
+        assert!(d.shell.is_asking(), "{line}");
+    }
+    // Nothing is lost with a text that is only read; one that is written stays open.
+    let mut d = Desk::new(Fake::new(), "/", 40);
+    for (line, stays) in [("less /home/notes.txt", false), ("edit /home/notes.txt", true)] {
+        d.shell.set_terminal(Some((80, 24)));
+        line.chars().for_each(|c| d.shell.press_key(Key::Char(c), false, false, false));
+        d.shell.press_key(Key::Enter, false, false, false);
+        (0..200).for_each(|_| d.turn());
+        assert!(d.shell.is_writing(), "{line}");
+        d.shell.set_terminal(None);
+        (0..200).for_each(|_| d.turn());
+        assert_eq!(d.shell.is_writing(), stays, "{line}");
+    }
+}
+
 #[test]
 fn nobody_there_can_write_in_the_editor() {
     let lines = ["edit notes.txt", "edit notes.txt 2>/dev/null", "vi notes.txt 2>&1", "edit notes.txt 2>why.txt", ". ./e.sh 2>&1", "./e.sh 2>/dev/null", "f() { edit notes.txt; }; f 2>&1", "echo $(edit notes.txt 2>/dev/null)"];

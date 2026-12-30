@@ -45,6 +45,8 @@ const LATE_US: u64 = 30_000_000;
 const ROW: usize = 16;
 /// Least time between two pictures of the transcript.
 const PICTURE_US: u64 = 25_000;
+/// So long the shell may wait for somebody's answer before a line that has to wait for that, too, is sent back.
+const ASKED_US: u64 = 1_000_000;
 
 /// A connection of the network, as it is right now.
 pub trait Wire {
@@ -82,6 +84,8 @@ pub struct Remote {
     terminal: Option<Terminal>,
     /// The connection whose line the shell runs.
     command: Option<usize>,
+    /// Since when the shell waits for an answer that only a person can give.
+    asked: Option<u64>,
     /// The connection that waits for a person's yes.
     asking: Option<usize>,
     files: [Option<Files>; LINES],
@@ -206,7 +210,7 @@ impl Remote {
         self.log.append(&mut self.store.log);
         self.ask(world.door());
         self.newcomers(world.door());
-        self.command(shell, world.door());
+        self.command(shell, world.door(), now);
         self.terminal(shell, columns, self.asking.is_some(), now);
         let here = self.terminal.as_ref().and_then(|t| self.lines[t.line].as_ref()).and_then(|l| l.who()).map(|w| w.name.clone());
         let door = world.door();
@@ -401,7 +405,13 @@ impl Remote {
         }
     }
 
-    fn command(&mut self, shell: &mut Shell, door: &Door) {
+    fn command(&mut self, shell: &mut Shell, door: &Door, now: u64) {
+        self.asked = shell.is_asking().then(|| self.asked.unwrap_or(now));
+        let is_stuck = self.asked.is_some_and(|since| now >= since + ASKED_US);
+        let refuse = |line: &mut Line| {
+            line.complain(b"The shell waits for an answer to a question, somebody has to give it first.\n");
+            line.end(1);
+        };
         if let Some(i) = self.command {
             match self.lines[i].as_mut().filter(|l| matches!(l.wants, Wants::Command(_)) && !self.leaving[i]) {
                 None => {
@@ -417,6 +427,12 @@ impl Remote {
                         return;
                     }
                     line.input.clear();
+                    if is_stuck && shell.is_exec_waiting() {
+                        refuse(line);
+                        shell.hang_up();
+                        self.command = None;
+                        return;
+                    }
                     // It waits in the shell until the PC has taken what there is.
                     if line.room() == 0 {
                         return;
@@ -442,6 +458,8 @@ impl Remote {
             if shell.is_writing() {
                 line.complain(b"A text is open in the shell, it has to be closed first.\n");
                 line.end(1);
+            } else if is_stuck {
+                refuse(line);
             }
         }
     }
