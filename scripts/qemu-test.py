@@ -5886,7 +5886,11 @@ def elsewhere(me, other, guest, qmp_path, wait, port):
     assert me.says("reboot") == "It restarts\n"
     assert wait("restart by the shell") and wait("usb: everything stored") and wait("luneo-beam 0", 2, timeout=20), "no restart"
     assert wait("address 10.0.2.15/24", 2, timeout=20), "no address after the restart"
-    time.sleep(1.5)
+    # Its key comes from the card first; until then nobody gets in.
+    end = time.monotonic() + 30
+    while me.run("pwd").returncode != 0:
+        assert time.monotonic() < end, "nobody gets in after the restart"
+        time.sleep(0.5)
     terminal = ssh_test.Terminal(me)
     terminal.until(r"^/$")
     second = ssh_test.Terminal(me)
