@@ -3891,6 +3891,20 @@ def neogeo(turn, qmp_path, wait, port):
     shows("the game", (0.003, 0.02))
     assert not answered(counter, 'Ok("64 \\"\\0\\0', timeout=1), "it stands still"
     if turn == 2:
+        press = functools.partial(keys.press, "127.0.0.1", port=port)
+        # Forward and back, and a picture of later, as in a system that is built in.
+        time.sleep(3)
+        press("[e2+4e", "@2", "]4e+e2")
+        assert wait("forward: "), "it doesn't go forward"
+        press("[e2+4b", "@2", "]4b+e2")
+        assert wait("back: "), "it doesn't go back"
+        gone, left = map(int, re.findall(r"back: (\d+) pictures in \d+ ms, (\d+) more in", wait.log())[-1])
+        assert gone > 0 and left > 0, (gone, left)
+        shows("the game after going back", (0.003, 0.02))
+        ask("options|", 'Ok("board europe | run-ahead as set (off)")')
+        ask("option|run-ahead|2", 'Ok("done")')
+        assert wait("run-ahead: 1 pictures") and wait("us for the mark and", timeout=90) and "run-ahead: off" not in wait.log(), "no picture of later"
+        shows("the game of later", (0.003, 0.02))
         ask("start|/games/neogeo/locked.zip", 'Ok("done")')
         assert wait("are encrypted"), "nothing said"
         ask(f"start|{game}", 'Ok("done")')
@@ -5634,6 +5648,14 @@ def app_files(_, wait, port):
     ask("read|/open/p1/video/red", 'Ok("2 \\"21')
     # Cores 2 and 3 are there for a file as for others.
     ask("read|/open/p4/video/hands", 'Ok("1 \\"3')
+    # And it goes back like others.
+    ask("write|/probe/video/x|0|40", 'Ok("done")')
+    time.sleep(2)
+    ask("write|/probe/video/x|0|120", 'Ok("done")')
+    time.sleep(1)
+    press("[e2+4b")
+    until_said("read|/probe/video/x", 'Ok("2 \\"40')
+    press("]4b+e2")
     # It goes on from its state.
     ask("start|/apps/ringlet", 'Ok("done")')
     ask("read|/ringlet/memory|0", 'Ok("64 \\"\\\\u{7}')

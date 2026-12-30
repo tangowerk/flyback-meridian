@@ -500,6 +500,7 @@ systems! {
         options: &[
             // Which country the board is from: language, warnings, colour of the blood.
             Choice { name: "board", values: &["europe", "usa", "japan", "universe"], standard: 0 },
+            RUN_AHEAD,
         ],
         // A game is a .zip with a file for each chip.
         endings: &[Ending { name: "ZIP", disk: false, whole: false }],

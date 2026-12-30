@@ -145,7 +145,7 @@ enum Order {
     /// And the file of a state to go on from.
     Load(Box<Start>, Option<Arc<Vec<u8>>>),
     Picture,
-    /// Another number of them, or one of before (rewind.rs). Not for apps from files.
+    /// Another number of them, or one of before (rewind.rs).
     Run(Run),
     /// Only the answer to its wish and the next one, without a picture.
     Serve,
@@ -1726,10 +1726,9 @@ impl Play {
         &mut self.rush
     }
 
-    /// Whether it goes on faster than time without a key. `None`: it can't. Nobody knows of an app from a file whether it understands that, and
-    /// songs and pictures have keys of their own for it.
+    /// Whether it goes on faster than time without a key. `None`: it can't. Songs and pictures have keys of their own for it.
     pub fn hurries(&self) -> Option<bool> {
-        (!heap::is_app(self.room) && !self.system.is_for_files()).then(|| self.rush.is_kept())
+        (!self.system.is_for_files()).then(|| self.rush.is_kept())
     }
 
     /// Something that a person should know, once.
