@@ -295,6 +295,9 @@ jumps! {
     fn trap[](c, o) { c.interrupt_by(o, 1) }
 }
 
+/// AX of INT 2Fh, "kernel idle": a graphical system on top of DOS says with it that none of its programs has anything to do. It never uses HLT.
+const IDLE: u16 = 0x1689;
+
 impl<B: Bus> Cpu<B> {
     fn far_pointer<const S: u8>(&mut self, o: Step<B>) -> Option<(u16, u32)> {
         let at = self.address(o);
@@ -319,6 +322,9 @@ impl<B: Bus> Cpu<B> {
             self.eip = old;
         }
         self.quiet = self.fault.is_none();
+        if vector == 0x2F && self.r[0] as u16 == IDLE && self.quiet {
+            self.nap();
+        }
         None
     }
 
