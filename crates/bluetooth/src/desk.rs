@@ -29,6 +29,8 @@ pub enum News {
     Closed { link: u16 },
     /// The list of those that are known has changed: it wants to be kept.
     Bonds,
+    /// `Desk::found` has.
+    Found,
     /// Pairing went wrong.
     NotPaired(Error),
     #[cfg(feature = "count")]

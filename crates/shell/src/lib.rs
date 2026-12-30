@@ -8,6 +8,7 @@ mod actions;
 mod answers;
 mod awk;
 mod bar;
+mod bluetooth;
 mod bootdisk;
 mod calc;
 mod call;

@@ -4,12 +4,12 @@
 
 use crate::card::{Shelf, User};
 use crate::{PERIPHERALS, mailbox, osd::Keys, println, time, uart};
-use alloc::{boxed::Box, rc::Rc, vec::Vec};
+use alloc::{boxed::Box, format, rc::Rc, string::String, vec::Vec};
 use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use core::{cell::RefCell, future::Future, pin::Pin, task::{Context, Poll, Waker}};
-use luneo_beam_bluetooth::{Desk, News, Wire, own_address};
-use luneo_beam_home::Fault;
+use luneo_beam_bluetooth::{Bond, Desk, Kind as Seen, News, Wire, Wish, own_address};
+use luneo_beam_home::{Air, Fault, Near, Paired, Seek};
 use luneo_beam_usb::{Buttons, Kind, Protocol, Reader, Who};
 
 /// The chip's own firmware is older and has faults. This file comes from its maker and is on the card beside its licence.
@@ -55,24 +55,40 @@ pub struct Bluetooth {
     state: State,
     desk: Rc<RefCell<Desk>>,
     devices: Vec<Device>,
+    /// The pairings of the card have been read.
+    knows: bool,
+    /// Where in `Desk::found` those are that a person sees.
+    near: Vec<usize>,
 }
 
 impl Bluetooth {
     pub fn new(desk: Rc<RefCell<Desk>>) -> Self {
-        Self { state: State::Off, desk, devices: Vec::new() }
+        Self { state: State::Off, desk, devices: Vec::new(), knows: false, near: Vec::new() }
     }
 
     /// Call in every turn of the main loop. Rarely more than a look at two things: it needn't be in there.
     #[inline(never)]
-    pub fn poll(&mut self, wanted: bool, mac: [u8; 6], keys: &Keys, shelf: &mut Shelf) {
+    pub fn poll(&mut self, wanted: bool, mac: [u8; 6], keys: &Keys, shelf: &mut Shelf, air: &mut Air) {
+        if air.known && !core::mem::replace(&mut self.knows, true) {
+            self.desk.borrow_mut().bonds = air.paired.iter().filter_map(|p| Bond::read(&p.line)).collect();
+        }
+        if let Some(seek) = air.seek.take() {
+            self.seek(seek, air);
+        }
         match &mut self.state {
-            State::Off if wanted => self.state = State::Reads(Vec::new()),
+            State::Off if wanted => {
+                self.state = State::Reads(Vec::new());
+                air.state = "starts".into();
+            }
             State::Off => {}
             _ if !wanted => {
+                self.desk.borrow_mut().wish = None;
                 self.state = State::Off;
                 stop();
                 while self.desk.borrow_mut().take_news().is_some() {}
                 self.devices.drain(..).for_each(|d| d.gone(keys));
+                (air.state, air.works) = (String::new(), false);
+                self.show(air);
                 println!("bluetooth: off");
             }
             State::Reads(patch) => {
@@ -95,17 +111,56 @@ impl Bluetooth {
                 loop {
                     let news = self.desk.borrow_mut().take_news();
                     let Some(news) = news else { break };
-                    self.hear(news, keys);
+                    self.hear(news, keys, air);
                 }
             }
         }
     }
 
     #[inline(never)]
-    fn hear(&mut self, news: News, keys: &Keys) {
+    fn hear(&mut self, news: News, keys: &Keys, air: &mut Air) {
+        let is_report = matches!(news, News::Report { .. });
+        self.take(news, keys, air);
+        if !is_report {
+            self.show(air);
+        }
+    }
+
+    /// Who is known, and who of them is here.
+    fn show(&self, air: &mut Air) {
+        let here = |b: &Bond| self.devices.iter().any(|d| d.who.socket == b.who());
+        air.paired = self.desk.borrow().bonds.iter().map(|b| Paired { name: b.title.clone(), here: here(b), line: b.write() }).collect();
+    }
+
+    fn seek(&mut self, seek: Seek, air: &mut Air) {
+        let mut desk = self.desk.borrow_mut();
+        desk.wish = match seek {
+            Seek::Look(seconds) => Some(Wish::Look(seconds)),
+            Seek::Pair(place) => Some(Wish::Pair(self.near.get(place).copied().unwrap_or(usize::MAX))),
+            // Nobody is connected.
+            Seek::Forget(place) if matches!(self.state, State::Off) => {
+                if place < desk.bonds.len() {
+                    desk.bonds.remove(place);
+                }
+                drop(desk);
+                self.show(air);
+                air.changed = true;
+                return;
+            }
+            Seek::Forget(place) => Some(Wish::Forget(place)),
+        };
+    }
+
+    fn take(&mut self, news: News, keys: &Keys, air: &mut Air) {
         match news {
-            News::Ready(about) => println!("bluetooth: ready, {about:?}"),
-            News::Failed(why) => println!("bluetooth: {why}"),
+            News::Ready(about) => {
+                println!("bluetooth: ready, {about:?}");
+                (air.state, air.works) = ("is on".into(), true);
+            }
+            News::Failed(why) => {
+                println!("bluetooth: {why}");
+                (air.state, air.works) = (format!("doesn't work: {why}"), false);
+            }
             News::Opened { link, who, input } => {
                 let kind = Kind::Hid { protocol: Protocol::Other, boot: false, descriptor: 0 };
                 let id = (input.vendor, input.product);
@@ -138,8 +193,20 @@ impl Bluetooth {
                     println!("bluetooth: a controller has gone");
                 }
             }
-            News::Bonds => {}
-            News::NotPaired(why) => println!("bluetooth: {why}"),
+            News::Bonds => air.changed = true,
+            // Names and addresses of others never go to the log.
+            News::Found => {
+                self.near.clear();
+                air.near.clear();
+                for (i, f) in self.desk.borrow().found.iter().enumerate().filter(|(_, f)| f.kind == Seen::Pad) {
+                    self.near.push(i);
+                    air.near.push(Near { kind: "controller", name: f.name.clone(), strength: f.strength });
+                }
+            }
+            News::NotPaired(why) => {
+                println!("bluetooth: {why}");
+                air.why = Some(format!("{why}"));
+            }
             #[cfg(feature = "test-keys")]
             News::Counted(found) => trial::counted(found),
         }
@@ -203,8 +270,7 @@ pub use trial::look;
 mod trial {
     use super::*;
     use crate::global::Global;
-    use alloc::{format, string::String};
-    use luneo_beam_bluetooth::{Around, Error, Kind, Wish};
+    use luneo_beam_bluetooth::{Around, Error, Kind};
 
     /// Whether somebody waits, and what came of it.
     static ASKED: Global<(bool, Option<String>)> = Global::new((false, None));

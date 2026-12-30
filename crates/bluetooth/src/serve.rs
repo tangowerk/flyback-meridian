@@ -82,11 +82,11 @@ impl Servant {
                     self.look = self.radio.wire.now() + u64::from(seconds) * 1_000_000;
                 }
                 Some(Wish::Pair(place)) => {
-                    let peer = self.radio.desk.borrow().found.get(place).map(|f| f.peer);
-                    if let Some(peer) = peer {
+                    let found = self.radio.desk.borrow().found.get(place).map(|f| (f.peer, f.name.clone()));
+                    if let Some((peer, title)) = found {
                         self.look = 0;
                         self.listen(Ears::Closed).await?;
-                        if let Err(why) = mild(self.meet(peer).await)? {
+                        if let Err(why) = mild(self.meet(peer, title).await)? {
                             self.radio.desk.borrow_mut().tell(News::NotPaired(why));
                         }
                     }
@@ -158,22 +158,30 @@ impl Servant {
     }
 
     fn note(&self, call: &Call) {
-        let found = &mut self.radio.desk.borrow_mut().found;
-        match found.iter_mut().find(|f| f.peer == call.peer) {
+        let mut desk = self.radio.desk.borrow_mut();
+        let found = &mut desk.found;
+        let is_new = match found.iter_mut().find(|f| f.peer == call.peer) {
             Some(f) => {
                 f.strength = call.strength;
+                let before = (f.kind, f.name.len());
                 if f.kind == Kind::Other || f.kind == Kind::Input && call.kind != Kind::Other {
                     f.kind = call.kind;
                 }
                 if !call.name.is_empty() {
                     f.name.clone_from(&call.name);
                 }
+                before != (f.kind, f.name.len())
             }
             None => {
-                if call.connects && found.len() < FOUND {
+                let has_room = call.connects && found.len() < FOUND;
+                if has_room {
                     found.push(Found { peer: call.peer, kind: call.kind, name: call.name.clone(), strength: call.strength });
                 }
+                has_room
             }
+        };
+        if is_new {
+            desk.tell(News::Found);
         }
     }
 
@@ -189,12 +197,12 @@ impl Servant {
     }
 
     /// Pairs a new one.
-    async fn meet(&mut self, peer: Peer) -> Result<(), Error> {
+    async fn meet(&mut self, peer: Peer, title: String) -> Result<(), Error> {
         let handle = self.radio.connect(peer, PATIENCE_US).await?.ok_or(Error::Gone)?;
         let result = match self.radio.pair(handle, self.us, peer).await {
             Ok(bond) => {
                 let peer = bond.peer;
-                self.remember(bond);
+                self.remember(Bond { title, ..bond });
                 self.use_it(handle, peer).await
             }
             Err(why) => Err(why),
@@ -230,8 +238,8 @@ impl Servant {
         }
         let link = self.radio.links.iter_mut().find(|l| l.handle == handle).ok_or(Error::Gone)?;
         (link.peer, link.reports) = (Some(peer), input.reports.clone());
-        let [a, b, c, ..] = peer.address;
-        self.radio.desk.borrow_mut().tell(News::Opened { link: handle, who: u32::from_le_bytes([a, b, c, 0xFF]), input });
+        let who = Bond::who_is(peer);
+        self.radio.desk.borrow_mut().tell(News::Opened { link: handle, who, input });
         Ok(())
     }
 

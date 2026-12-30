@@ -393,7 +393,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         usb_longest = usb_longest.max(took);
         #[cfg(feature = "test-keys")]
         crate::world::PARTS[4].fetch_max(took, core::sync::atomic::Ordering::Relaxed);
-        bluetooth.poll(osd.bluetooth(), mac, keys, &mut shelf);
+        bluetooth.poll(osd.bluetooth(), mac, keys, &mut shelf, &mut osd.beam.door.air);
         uart::poll();
         loader.poll();
     }

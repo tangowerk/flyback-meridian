@@ -4,6 +4,8 @@
 //! Whoever records the radio during these few seconds can compute the keys. For a game controller that will do; a keyboard should wait for the
 //! newer way.
 
+use alloc::string::String;
+use core::fmt::Write;
 use crate::{link::{PAIRING, Peer}, radio::{Error, Radio}};
 use alloc::vec::Vec;
 
@@ -39,9 +41,46 @@ pub struct Bond {
     pub name: [u8; 10],
     /// Finds out whether a changing address is this device.
     pub identity: [u8; 16],
+    pub title: String,
 }
 
 impl Bond {
+    /// Something to know it by, that isn't its address.
+    pub fn who(&self) -> u32 {
+        Self::who_is(self.peer)
+    }
+
+    pub(crate) fn who_is(peer: Peer) -> u32 {
+        let [a, b, c, ..] = peer.address;
+        u32::from_le_bytes([a, b, c, 0xFF])
+    }
+
+    /// A line for a file: address, key, the key's name, identity, and what the device calls itself.
+    pub fn write(&self) -> String {
+        let mut line = String::from(if self.peer.random { "r" } else { "p" });
+        for part in [&self.peer.address[..], &self.key, &self.name, &self.identity] {
+            part.iter().for_each(|b| _ = write!(line, "{b:02x}"));
+            line.push(' ');
+        }
+        line + &self.title
+    }
+
+    pub fn read(line: &str) -> Option<Self> {
+        fn hex<const N: usize>(text: &str) -> Option<[u8; N]> {
+            let mut out = [0; N];
+            (text.len() == 2 * N && text.is_ascii()).then_some(())?;
+            for (i, o) in out.iter_mut().enumerate() {
+                *o = u8::from_str_radix(&text[2 * i..][..2], 16).ok()?;
+            }
+            Some(out)
+        }
+        let mut words = line.splitn(5, ' ');
+        let address = words.next()?;
+        let random = address.starts_with('r');
+        let peer = Peer { random, address: hex(address.strip_prefix(if random { 'r' } else { 'p' })?)? };
+        Some(Self { peer, key: hex(words.next()?)?, name: hex(words.next()?)?, identity: hex(words.next()?)?, title: words.next()?.into() })
+    }
+
     /// Whether it is this device that calls.
     pub(crate) async fn is(&self, who: Peer, radio: &mut Radio) -> Result<bool, Error> {
         // The two highest bits of a random address: 01 if it can be recognised by a key.
@@ -148,7 +187,7 @@ impl Radio {
         }
 
         // First it, then we. Some only count themselves as paired when they have ours (xpadneo, issue 449), although nobody needs them.
-        let mut bond = Bond { peer: them, key: self.next_key(handle, KEY, 16).await?, name: [0; 10], identity: [0; 16] };
+        let mut bond = Bond { peer: them, key: self.next_key(handle, KEY, 16).await?, name: [0; 10], identity: [0; 16], title: String::new() };
         bond.name.copy_from_slice(&self.next_key(handle, KEY_NAME, 10).await?[..10]);
         if its & 2 != 0 {
             bond.identity = self.next_key(handle, IDENTITY, 16).await?;

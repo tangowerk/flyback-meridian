@@ -3,7 +3,7 @@
 mod chip;
 
 use chip::{Line, pad::{self, Pad, Trick}};
-use luneo_beam_bluetooth::{Desk, Error, Kind, News, Use, Wish, run};
+use luneo_beam_bluetooth::{Bond, Desk, Error, Kind, News, Use, Wish, run};
 use std::{cell::RefCell, pin::Pin, rc::Rc, task::{Context, Waker}};
 
 const OURS: [u8; 6] = [2, 0x11, 0x22, 0x33, 0x44, 0x55];
@@ -44,6 +44,10 @@ impl House {
         self.desk.borrow_mut().wish = Some(Wish::Look(1));
         (0..5000).for_each(|_| self.turn());
         assert!(!self.desk.borrow().found.is_empty());
+        assert!(matches!(self.next(), News::Found));
+        while let Some(news) = self.desk.borrow_mut().take_news() {
+            assert!(matches!(news, News::Found));
+        }
         self.desk.borrow_mut().wish = Some(Wish::Pair(0));
         self.next()
     }
@@ -119,7 +123,7 @@ fn four_play_at_once_and_nobody_waits() {
     // There is no place for a fifth.
     h.line.0.borrow_mut().pads[4].calls = true;
     h.desk.borrow_mut().wish = Some(Wish::Look(1));
-    assert!(h.news(20_000).is_none());
+    assert!(matches!(h.next(), News::Found) && h.news(20_000).is_none());
 }
 
 #[test]
@@ -156,7 +160,7 @@ fn a_device_that_has_forgotten_us_is_left_alone_for_a_while() {
 fn a_device_that_went_away_meanwhile() {
     let mut h = House::new(one(Trick::None));
     h.desk.borrow_mut().wish = Some(Wish::Look(1));
-    (0..5000).for_each(|_| h.turn());
+    assert!(matches!(h.next(), News::Found));
     h.line.0.borrow_mut().pads[0].calls = false;
     h.desk.borrow_mut().wish = Some(Wish::Pair(0));
     assert!(matches!(h.next(), News::NotPaired(Error::Gone)));
@@ -247,4 +251,20 @@ fn knows_a_changing_address() {
         }
     }
     panic!("it never came");
+}
+
+#[test]
+fn a_bond_comes_back_from_its_line() {
+    let mut h = House::new(one(Trick::None));
+    h.pair();
+    opened(h.next());
+    let bond = h.desk.borrow().bonds[0].clone();
+    let line = bond.write();
+    assert!(line.lines().count() == 1 && line.ends_with(&format!(" {}", bond.title)) && !bond.title.is_empty());
+    assert!(Bond::read(&line) == Some(bond.clone()));
+    // Whatever stands there.
+    for end in 0..line.len() - bond.title.len() - 1 {
+        assert!(Bond::read(&line[..end]).is_none(), "{end}");
+    }
+    assert!(Bond::read(&line.replace('0', "+")).is_none() && Bond::read(&line.replace('0', "ä")).is_none());
 }
