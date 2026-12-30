@@ -4375,6 +4375,110 @@ def joysticks(qmp_path, wait, port):
     assert "restart by" not in wait.log(), "all of Beam"
 
 
+def pads(qmp_path, wait, port):
+    """The page with what the controllers send, from the shell, from the bar and over a game that stands still: nothing pressed on it is for the menu, and it can be left with
+    the controller alone."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    _, ask = asker(wait, port)
+
+    def says(what, pattern, timeout=10):
+        """What the page knows, once it is that."""
+        end = time.monotonic() + timeout
+        while True:
+            before = wait.log().count("pads: 0 ")
+            press("^?")
+            assert wait("pads: 0 ", before + 1), "no answer"
+            time.sleep(0.1)
+            line = [line for line in wait.log().splitlines() if "pads: 0 " in line][-1]
+            if re.search(pattern, line):
+                return
+            assert time.monotonic() < end, f"{what}: {line}"
+
+    def shows(name):
+        """The width and height of what is orange as the buttons that are held, in parts of the screen."""
+        screenshot(qmp_path, name)
+        _, size, _, data = (ROOT / f"target/{name}.ppm").read_bytes().split(b"\n", 3)
+        return sum(p[0] > 0xD0 and 0x70 < p[1] < 0xA0 and p[2] < 0x30 for p in (dot(data, i) for i in range(len(data) // 3))) / (len(data) // 3)
+
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
+    press("^")
+    says("nobody looks", "not watched")
+    press(*typed("pads"), "=28")
+    says("the page", ", watched")
+    # A and the menu's button would close every other page.
+    press("^a", "^", "^a", "^", "^start", "^")
+    says("presses", r"\[0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 1, .*holds 0x0, .*, watched")
+    time.sleep(0.5)
+    calm = shows("qemu-pads")
+    press("^x+y+lb,16000,-3000,0,20000,200,0")
+    says("a stick and a trigger", r"holds 0x5c0, counts as 0x8, ")
+    time.sleep(0.5)
+    assert shows("qemu-pads") > calm + 0.01, "nothing is lit"
+    # Gone and back: what was counted stays.
+    press("^-")
+    says("pulled out", "gone, presses")
+    press("^a", "^")
+    says("back", r"there, presses \[0, 0, 0, 0, 3, .*came back 1, watched")
+    # A short B is only a press, a long one ends it, and then A is for the shell again.
+    press("^b", "@0.3", "^")
+    says("a short B", r"\[0, 0, 0, 0, 3, 1, .*, watched")
+    press("^b")
+    says("a long B", "not watched")
+    press("^")
+    # From the bar, where it comes back to; at once with the keyboard.
+    press("m", "@0.4", "C", "@0.2", "o")
+    says("from the bar", ", watched")
+    press("=29")
+    says("Escape", "not watched")
+    press("b", "@0.3")
+    # Over a game: it stands, and goes on from there.
+    ask("start|/games/c64/Probe.prg", 'Ok("done")')
+    assert wait("it has begun "), "no game"
+    press("m", "@0.4", "r", "@0.3", "C", "@0.2", "o")
+    says("over a game", ", watched")
+    press("^a", "^", "^guide")
+    says("Guide held", "not watched")
+    press("^", "b", "@0.3")
+    ask("end", 'Ok("done")')
+    # One by radio, with the description and the reports of a real one.
+    press("^-", "=29", "@0.3")
+    press(*typed("pads"), "=28", "@0.5")
+
+    def air(kind, data=b""):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.sendto(b"LB-AIR" + kind + data, ("127.0.0.1", port))
+        time.sleep(0.05)
+
+    source = (ROOT / "crates/usb/tests/makers.rs").read_text().split("XBOX_BY_RADIO: &[u8] = &[")[1].split("];")[0]
+    description = bytes(int(n, 0) for n in re.findall(r"0x[0-9A-F]+|\d+", source))
+    report = lambda low=0, x=0x8000, y=0x8000: air(b"r", b"\1" + struct.pack("<4H2H4B", x, y, 0x8000, 0x8000, 0, 0, 0, low, 0, 0))
+    name = b"Xbox Wireless Controller"
+    connect = lambda: air(b"o", bytes([len(name)]) + name + description)
+    connect()
+    report(1)
+    report(0, 0xC000)
+    says("by radio", r'"Xbox Wireless Controller" Bluetooth, there, presses \[0, 0, 0, 0, 1, .*counts as 0x8, .*, watched')
+    air(b"c")
+    says("radio gone", '"Xbox Wireless Controller" Bluetooth, gone, ')
+    connect()
+    report(1)
+    says("radio back", r"Bluetooth, there, presses \[0, 0, 0, 0, 2, .*came back 1, watched")
+    report(3)
+    says("B by radio", "not watched")
+    air(b"c")
+
+
+PADS_CARD = ROOT / "target/test-pads-card.img"
+
+
+def test_pads():
+    fill_states(PADS_CARD)
+    log = run("pads", "systems", "ready", pads, ("-drive", f"if=sd,format=raw,file={PADS_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log and "crashed" not in log
+
+
 def test_joysticks():
     fill_states(JOYSTICKS_CARD, 128)
     subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "harddisk"], cwd=ROOT, check=True)
@@ -7142,7 +7246,7 @@ KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,s
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "modes", "nas", "net", "newest")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring")}
-NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "switching", "systems", "game_modes", "interlace", "pull", "buttons", "joysticks", "app_files", "viewer", "ringlet", "player", "apps", "mcp", "record")}
+NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "switching", "systems", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "app_files", "viewer", "ringlet", "player", "apps", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 NEEDS |= {"installs": {"card", "short-trial"}, "clock": {"keys", "short-trial"}}
 NEEDS |= {"output": {"keys"}}
@@ -7217,7 +7321,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_clock, test_output, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_one_disk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_clock, test_output, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_one_disk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):

@@ -8,7 +8,36 @@ use luneo_beam_signal::output::{Chosen, Output, Why};
 use luneo_beam_home::Sheet;
 use luneo_beam_games::buttons::{Bind, Does, Layout};
 use luneo_beam_games::{Drives, Library, System};
+use luneo_beam_usb::{Buttons, Link, Pad, Seats, Stick};
 use std::{io::Write, sync::Mutex};
+
+/// Two controllers in use for 1.9 s, by radio with a hole in it; one that is let alone.
+fn seats(page: &str) -> Seats {
+    let mut s = Seats::default();
+    if page != "pads-none" {
+        s.plug(0, (0x045E, 0x0B13), 0);
+        s.name(0, Link::Bluetooth, "Xbox Wireless Controller");
+    }
+    if page == "pads" {
+        s.plug(1, (0x2DC8, 0x3106), 0);
+        s.name(1, Link::Usb, "Maker Retro Receiver with a very long name");
+    }
+    s.look(true, |_| Pad::default());
+    for t in (0..1900).step_by(8).filter(|t| !(1000..1041).contains(t)) {
+        let when = |button: Buttons, yes: bool| if yes { button } else { Buttons::NONE };
+        let held = |button, every: u32| when(button, t / every % 2 == 1);
+        let (left, right) = (Stick { x: (t * 13) as i16, y: -(t as i16) * 9 }, Stick { x: -(t as i16), y: 2100 });
+        let buttons = held(Buttons::A, 90) | held(Buttons::X, 110) | held(Buttons::DOWN, 8) | held(Buttons::LEFT_SHOULDER, 190) | when(Buttons::START, t > 1800);
+        s.report(0, Pad { buttons: buttons | when(Buttons::B, t > 1300), left, right, triggers: [(t / 9) as u8, 40], unknown: 0 }, t as u64 * 1000);
+        if t == 800 {
+            s.report(1, Pad { buttons: Buttons::Y | Buttons::RIGHT, unknown: 1 << 17 | 1 << 23, ..Pad::default() }, 800_000);
+        }
+    }
+    if page == "pads-gone" {
+        s.unplug(0, 1_900_000 - 3_200_000 / 4);
+    }
+    s
+}
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -42,7 +71,7 @@ fn main() {
         Output::Crt => Chosen { output: Output::Crt, why: Why::Pins, found: Found::Adapter { tv: true } },
         Output::Hdmi => Chosen { output: Output::Hdmi, why: Why::Line, found: Found::Nothing },
     };
-    let facts = Facts { passes: &passes, games: &games, files: &files, usb: &usb, clock: Some(Clock { over: true, fast: false, trial: false }), mode, output: Some(output), sender: true, status: "576i50 50.00 Hz, 50/s, 0 lost", details, scenes: SceneNames::new(["Games", "", "", "", "", "", "", "", ""]), locked: false, game: None };
+    let facts = Facts { passes: &passes, games: &games, files: &files, usb: &usb, pads: &[None, None], clock: Some(Clock { over: true, fast: false, trial: false }), mode, output: Some(output), sender: true, status: "576i50 50.00 Hz, 50/s, 0 lost", details, scenes: SceneNames::new(["Games", "", "", "", "", "", "", "", ""]), locked: false, game: None };
     // Pictures of nothing, and times.
     let now = 1_798_471_502;
     let states: States = std::array::from_fn(|i| {
@@ -59,7 +88,7 @@ fn main() {
         ("shape", Some(Sheet::Shape), &[Right, Right, Right, Down, Down, Down, Down, Right, Right, Right, Right, Right, Right, Right, Right]), ("scene", None, &[Digit(1)]), ("card", Some(Sheet::Images), &[]), ("bars", Some(Sheet::Images), &[Ok]), ("grid", Some(Sheet::Images), &[Digit(3)]), ("greys", Some(Sheet::Images), &[Digit(4)]),
         ("lines", Some(Sheet::Images), &[Digit(5)]), ("motion", Some(Sheet::Images), &[Left, Left]), ("size", Some(Sheet::Position), &[Ok, Left, Down]), ("edges", Some(Sheet::Images), &[Left]), ("sound", Some(Sheet::Sound), &[Digit(4)]), ("lag", Some(Sheet::Lag), &[Ok]),
         ("details", None, &[Home]), ("effects", Some(Sheet::Effects), &[Right, Down]), ("system", Some(Sheet::System), &[]), ("clock", Some(Sheet::System), &[Digit(5), Down]), ("clock-trial", Some(Sheet::System), &[Digit(5)]), ("faster", Some(Sheet::System), &[Digit(5), Down, Ok]), ("output", Some(Sheet::System), &[Digit(4), Down]), ("other", Some(Sheet::System), &[Digit(4), Down, Ok, Down]), ("sure", Some(Sheet::System), &[Digit(3)]), ("mouse", Some(Sheet::Sound), &[]), ("volume", None, &[VolumeDown, VolumeDown]), ("status", None, &[Status]),
-        ("games", None, &[Ok, Down, Down]), ("games-long", None, &[Ok, Letter(b'T')]), ("games-end", None, &[Ok, Up]), ("games-play", None, &[Ok, Letter(b'M'), Ok]), ("network", Some(Sheet::Network), &[]), ("game-may", None, &[]), ("files", Some(Sheet::Files("player")), &[Down, Down]), ("files-none", Some(Sheet::Files("viewer")), &[]), ("usb", Some(Sheet::Usb), &[Down]), ("usb-one", Some(Sheet::Usb), &[Down, Ok, Down]), ("game-save", Some(Sheet::SaveState), &[]), ("game-load", Some(Sheet::LoadState), &[]), ("game-settings", Some(Sheet::Options), &[]), ("game-disks", Some(Sheet::Disks), &[]), ("game-buttons", Some(Sheet::Buttons), &[]), ("game-buttons-all", Some(Sheet::Buttons), &[Down, Down, Down, Down, Right]), ("game-button", Some(Sheet::Buttons), &[Ok]), ("game-button-key", Some(Sheet::Buttons), &[Right, Down, Ok, Left, Down, Down, Ok]), ("game-reset", Some(Sheet::Reset), &[Down]), ("games-none", None, &[Ok]), ("games-new", None, &[Ok]), ("games-failed", None, &[Ok]),
+        ("games", None, &[Ok, Down, Down]), ("games-long", None, &[Ok, Letter(b'T')]), ("games-end", None, &[Ok, Up]), ("games-play", None, &[Ok, Letter(b'M'), Ok]), ("network", Some(Sheet::Network), &[]), ("game-may", None, &[]), ("files", Some(Sheet::Files("player")), &[Down, Down]), ("files-none", Some(Sheet::Files("viewer")), &[]), ("usb", Some(Sheet::Usb), &[Down]), ("usb-one", Some(Sheet::Usb), &[Down, Ok, Down]), ("pads-none", Some(Sheet::Pads), &[]), ("pads-one", Some(Sheet::Pads), &[]), ("pads", Some(Sheet::Pads), &[]), ("pads-gone", Some(Sheet::Pads), &[]), ("game-save", Some(Sheet::SaveState), &[]), ("game-load", Some(Sheet::LoadState), &[]), ("game-settings", Some(Sheet::Options), &[]), ("game-disks", Some(Sheet::Disks), &[]), ("game-buttons", Some(Sheet::Buttons), &[]), ("game-buttons-all", Some(Sheet::Buttons), &[Down, Down, Down, Down, Right]), ("game-button", Some(Sheet::Buttons), &[Ok]), ("game-button-key", Some(Sheet::Buttons), &[Right, Down, Ok, Left, Down, Down, Ok]), ("game-reset", Some(Sheet::Reset), &[Down]), ("games-none", None, &[Ok]), ("games-new", None, &[Ok]), ("games-failed", None, &[Ok]),
     ];
     let mut layout = Layout::default();
     for (button, does, auto) in [(4, Does::Pad(16), 3), (5, Does::Pad(1), 0), (6, Does::Key(0x2C), 0), (9, Does::Pad(16), 10), (12, Does::Key(0x29), 10), (13, Does::Key(0x4E), 2)] {
@@ -77,7 +106,8 @@ fn main() {
         let games: &Library = if matches!(*name, "games-none" | "games-new" | "games-failed") { &other } else { &games };
         let files = if *name == "files-none" { &empty } else { &files };
         let clock = Some(Clock { over: *name != "clock-trial", fast: *name == "clock-trial", trial: *name == "clock-trial" });
-        let facts = Facts { clock, passes: if *name == "game-may" { &asks } else { &passes }, games, files, game: (name.starts_with("game") && !name.starts_with("games")).then_some(Running { system: if *name == "game-settings" { System::Amiga } else { System::C64 }, frozen: false, disk: true, drives: name.contains("disk").then_some(Drives { disks: 3, count: 1, inside: [Some(0), None, None, None] }), options: if *name == "game-settings" { &set } else { &[] }, for_all: if *name == "game-settings" { [Some(1), None] } else { [None; 2] }, layout: Some(layout), states: &states, now }), ..facts };
+        let seats = seats(name);
+        let facts = Facts { pads: seats.all(), clock, passes: if *name == "game-may" { &asks } else { &passes }, games, files, game: (name.starts_with("game") && !name.starts_with("games")).then_some(Running { system: if *name == "game-settings" { System::Amiga } else { System::C64 }, frozen: false, disk: true, drives: name.contains("disk").then_some(Drives { disks: 3, count: 1, inside: [Some(0), None, None, None] }), options: if *name == "game-settings" { &set } else { &[] }, for_all: if *name == "game-settings" { [Some(1), None] } else { [None; 2] }, layout: Some(layout), states: &states, now }), ..facts };
         let mut menu = Menu::new(Settings::default());
         menu.tick(1_000_000, &facts);
         if let Some(sheet) = sheet {

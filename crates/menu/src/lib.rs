@@ -16,6 +16,7 @@ mod states;
 mod tone;
 mod pace;
 mod pull;
+mod watch;
 pub mod view;
 
 pub use button::Button;
