@@ -1,6 +1,7 @@
 //! Tries what the graphics chip can do with `luneo-beam-scene`, for kernels with film-test. Questions from the network, see `ask`; tools/scene/pi.py asks them
 //! and fetches the pictures. The whole kernel stands still meanwhile, a few seconds at most.
 
+use crate::chip_map::{self, Map};
 use crate::film::Spread;
 use crate::v3d::{GPU_MEMORY, Gpu, Progress, Work, finish, memory};
 use crate::{display::Display, mailbox, mmu, println, restart, time};
@@ -73,6 +74,9 @@ pub fn ask(line: &str, gpu: &mut Gpu, display: &mut Display) -> bool {
 }
 
 fn draw(line: &str, gpu: &mut Gpu, display: &mut Display) -> Option<&'static str> {
+    if line == "map" {
+        return if gpu.take() { map(gpu) } else { Some("no graphics chip") };
+    }
     if line == "hang" {
         return if gpu.take() { hang(gpu) } else { Some("no graphics chip") };
     }
@@ -140,6 +144,86 @@ fn hang(gpu: &mut Gpu) -> Option<&'static str> {
     let first = start as u32;
     gpu.begin(Work { bin: [first, first + 64], render: [first, first + 64], lists: [first + 0x10000, 0x10000], more: [0; 2], state: first + 0x2000 });
     Some(if finish(gpu) { "it didn't hang" } else { "the graphics chip gave up" })
+}
+
+/// `3d|map`: whether the chip's MMU keeps it where it may be. The same picture each time, but some part of it lies where the chip has no right to:
+/// there is a pattern around, which has to stay, and what the chip is told not to read must not be seen. After each the chip has to work as before.
+fn map(gpu: &mut Gpu) -> Option<&'static str> {
+    const SIDE: usize = 1 << 20;
+    const PATTERN: u32 = 0x5AC3_0FF1;
+    let (width, height) = (320, 240);
+    // Whole megabytes: the picture, and what isn't the chip's.
+    let mut memory = vec![0u32; 5 * SIDE / 4];
+    let first = (memory.as_ptr() as usize).next_multiple_of(SIDE);
+    let skip = (first - memory.as_ptr() as usize) / 4;
+    let (mine, rest) = memory[skip..].split_at_mut(SIDE / 4);
+    let foreign = &mut rest[..3 * SIDE / 4];
+    let (mine_at, foreign_at) = (first, first + SIDE);
+    let mut stage = Stage::new(Kind::from_name("land")?, 5000, Screen { width, height, smooth: true })?;
+    let at = |address: usize| Target { address: address as u32, pitch: width as u32 * 4 };
+    let sum = |pixels: &[u32]| pixels[..width * height].iter().fold(0u32, |n, p| n.rotate_left(5) ^ p.wrapping_mul(0x9E37_79B1));
+    let ours = GPU_MEMORY;
+    let still = (ours.start + stage.chip.used()).next_multiple_of(4096);
+    println!("SCENE map: about {:#x}", chip_map::about());
+    let (mut right, mut wrong) = (None, 0);
+    let mut one = |name: &str, gpu: &mut Gpu, map: Option<&Map>, target: usize, change: &dyn Fn(&mut Work)| -> Option<()> {
+        mine.fill(PATTERN);
+        foreign.fill(PATTERN);
+        mmu::clean_invalidate(first, 4 * SIDE);
+        if !gpu.take() {
+            println!("SCENE map {name}: no chip any more");
+            return None;
+        }
+        let mut job = work(&stage.write(0.0, at(target))?, at(target), height);
+        change(&mut job);
+        let on = map.is_none_or(Map::enter);
+        gpu.begin(job);
+        let done = finish(gpu);
+        // Without power nothing answers.
+        let violation = if done { chip_map::violation() } else { None };
+        if done {
+            chip_map::leave();
+        }
+        mmu::clean_invalidate(first, 4 * SIDE);
+        let (picture, changed) = (sum(mine), foreign.iter().filter(|w| **w != PATTERN).count());
+        let same = *right.get_or_insert(picture) == picture;
+        wrong += usize::from(changed > 0);
+        println!("SCENE map {name}: on {on}, done {done} in {} us, picture {} ({picture:08x}), {changed} words changed outside, {violation:x?}", gpu.took(), if same { "right" } else { "another" });
+        restart::watchdog();
+        Some(())
+    };
+    let nothing = |_: &mut Work| {};
+    let open = |parts: &[(usize, core::ops::Range<usize>, bool)]| {
+        let mut map = Map::new();
+        parts.iter().for_each(|(at, ram, write)| map.open(*at, ram.clone(), *write));
+        map
+    };
+    let picture = mine_at..mine_at + SIDE;
+    let all = open(&[(ours.start, ours.clone(), true), (mine_at, picture.clone(), true)]);
+    let read_only = open(&[(ours.start, ours.clone(), true), (mine_at, picture.clone(), true), (foreign_at, foreign_at..foreign_at + 3 * SIDE, false)]);
+    let moved = open(&[(ours.start, ours.clone(), true), (foreign_at + SIDE, picture.clone(), true)]);
+    let half = open(&[(still, still..ours.end, true), (mine_at, picture.clone(), true)]);
+    let outside = (foreign_at + SIDE) as u32;
+    one("none", gpu, None, mine_at, &nothing)?;
+    one("none again", gpu, None, mine_at, &nothing)?;
+    one("all open", gpu, Some(&all), mine_at, &nothing)?;
+    one("all open again", gpu, Some(&all), mine_at, &nothing)?;
+    let mut bad = |name: &str, map: &Map, target: usize, change: &dyn Fn(&mut Work)| -> Option<()> {
+        one(name, gpu, Some(map), target, change)?;
+        one("  then none", gpu, None, mine_at, &nothing)?;
+        one("  then open", gpu, Some(&all), mine_at, &nothing)
+    };
+    bad("another address", &moved, foreign_at + SIDE, &nothing)?;
+    bad("draws outside", &all, foreign_at + SIDE, &nothing)?;
+    bad("draws where it may only read", &read_only, foreign_at + SIDE, &nothing)?;
+    bad("draws over the edge", &all, mine_at + SIDE - width * 4 * 100, &nothing)?;
+    bad("lists outside", &all, mine_at, &|w| w.lists[0] = outside)?;
+    bad("state outside", &all, mine_at, &|w| w.state = outside)?;
+    bad("commands outside", &all, mine_at, &|w| w.bin = [outside, outside + 256])?;
+    bad("render commands outside", &all, mine_at, &|w| w.render = [outside, outside + 256])?;
+    bad("meshes and programs not to be read", &half, mine_at, &nothing)?;
+    bad("nothing open", &Map::new(), mine_at, &nothing)?;
+    Some(if wrong == 0 { "nothing changed outside" } else { "NOT SAFE" })
 }
 
 /// For `seconds`: a new picture for every vsync, always on a page that isn't on the screen.

@@ -12,6 +12,7 @@ use super::things::Seen;
 use crate::list::Writer;
 use crate::math::{Camera, Place, V3};
 use alloc::vec::Vec;
+use core::ops::Range;
 
 const PAGE: usize = 4096;
 /// Squares of the ground that are kept.
@@ -89,6 +90,19 @@ pub struct Moment {
     /// Fire around the ship, and clouds that rush past the eye: how much, from 0 to 1.
     pub fire: f32,
     pub rush: f32,
+}
+
+impl Moment {
+    /// What the scene file starts from: it only says what is different. The light: direction to the sun, its colour, that of the sky.
+    pub fn usual(land: Land, (to_sun, sun, sky): (V3, [f32; 3], [f32; 3])) -> Self {
+        let mood = Mood {
+            to_sun, sun, night: 0.0, sky, air: 0.5, zenith: [0.07, 0.15, 0.36], cloud: 0.9,
+            sea: [0.006, 0.022, 0.03], calm: 5.0, glow: [4.0, 10.0, 1000.0, 0.0], windows: 0.0, lamps: 0.0, stars: 0.0, grade: [0.48, 0.45, 1.12, 0.18], tint: [1.0; 3], streaks: 0.12,
+            shadows: [0.0, 0.004, 0.012], shown: 1.0, veil: [0.0; 3], six_bits: false,
+        };
+        let camera = Camera::looking(V3::ZERO, V3 { x: 0.0, y: 0.0, z: -1.0 }, 0.75, 0.5);
+        Self { camera, seconds: 0.0, mood, land, ship: None, legs: 0.0, dust: None, fire: 0.0, rush: 0.0 }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -187,9 +201,16 @@ impl Film {
         (to.length() > 0.1).then(|| Moon { to: to.unit(), light: three(19), sky: three(22) })
     }
 
-    /// Writes a picture. `page` gets it. The file and the room are those from before.
-    pub fn write(&mut self, file: &[u8], room: &mut [u8], moment: &Moment, page: Surface) -> Option<(Vec<Task>, Written, Counts)> {
-        let heights = file.get(self.data.heights..self.data.heights + SIDE * SIDE * 2)?;
+    /// Where in the file the heights are, which the CPU reads for each picture.
+    pub fn heights(&self) -> Range<usize> {
+        self.data.heights..self.data.heights + SIDE * SIDE * 2
+    }
+
+    /// Writes a picture. `page` gets it. The room is the one from before, `heights` that part of the file.
+    pub fn write(&mut self, heights: &[u8], room: &mut [u8], moment: &Moment, page: Surface) -> Option<(Vec<Task>, Written, Counts)> {
+        if heights.len() != SIDE * SIDE * 2 {
+            return None;
+        }
         let has = |t| self.data.has(t);
         // Without all that near materials need the baked light alone.
         let near = [Texture::Facing, Texture::Mask, Texture::Near0, Texture::Near1, Texture::Near2, Texture::Near3].into_iter().all(has);
@@ -315,7 +336,7 @@ mod tests {
         for i in 0..4 {
             let ship = Place::at(v3(2535.0, 335.0, 4240.0));
             let camera = Camera::looking(v3(2600.0 + i as f32 * 40.0, 330.0, 4300.0), v3(-900.0, 260.0, 0.0), 0.75, 0.5);
-            let (tasks, written, counts) = film.write(&file, &mut room, &Moment { camera, seconds: i as f32, mood, land: Land::default(), ship: Some(ship), legs: 0.0, dust: Some((ship.at, i as f32 - 1.0)), fire: 0.5, rush: 0.5 }, page).expect("a picture");
+            let (tasks, written, counts) = film.write(&file[film.heights()], &mut room, &Moment { camera, seconds: i as f32, mood, land: Land::default(), ship: Some(ship), legs: 0.0, dust: Some((ship.at, i as f32 - 1.0)), fire: 0.5, rush: 0.5 }, page).expect("a picture");
             assert_eq!(tasks.len(), 13);
             assert!(counts.missing == 0 && counts.squares > 5 && counts.triangles - counts.things.triangles < 150_000, "{counts:?}");
             assert!(written.iter().all(|(from, len)| from + len <= room.len()) && (i == 0 || counts.made < 20), "{counts:?}");

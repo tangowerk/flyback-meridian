@@ -10,7 +10,6 @@ use alloc::{boxed::Box, collections::VecDeque, string::String, vec, vec::Vec};
 use core::task::{Poll, ready};
 use luneo_beam_proto::Mode;
 use luneo_beam_scene::film::{Film, Land, Moment, Mood, Script, Surface, Task};
-use luneo_beam_scene::{Camera, V3, v3};
 
 pub const FIRST: usize = heap::GUESTS / 2;
 /// The file may have so much of the memory, the rest is the room.
@@ -93,6 +92,9 @@ pub struct Part {
     pub from: usize,
     pub length: usize,
     pub loud: bool,
+    /// With the chip's MMU on, which only shows it the film's memory and the screen's pages.
+    #[cfg(feature = "film-test")]
+    pub map: bool,
 }
 
 #[derive(Default)]
@@ -142,18 +144,6 @@ impl Show {
 
 /// Metres the near materials reach.
 pub const NEAR: f32 = 250.0;
-pub type Light = (V3, [f32; 3], [f32; 3]);
-
-/// What the scene file starts from: it only says what is different.
-pub fn usual(land: Land, (to_sun, sun, sky): Light) -> Moment {
-    let mood = Mood {
-        to_sun, sun, night: 0.0, sky, air: 0.5, zenith: [0.07, 0.15, 0.36], cloud: 0.9,
-        sea: [0.006, 0.022, 0.03], calm: 5.0, glow: [4.0, 10.0, 1000.0, 0.0], windows: 0.0, lamps: 0.0, stars: 0.0, grade: [0.48, 0.45, 1.12, 0.18], tint: [1.0; 3], streaks: 0.12,
-        shadows: [0.0, 0.004, 0.012], shown: 1.0, veil: [0.0; 3], six_bits: false,
-    };
-    let camera = Camera::looking(v3(0.0, 0.0, 0.0), v3(0.0, 0.0, -1.0), 0.75, 0.5);
-    Moment { camera, seconds: 0.0, mood, land, ship: None, legs: 0.0, dust: None, fire: 0.0, rush: 0.0 }
-}
 
 /// A line of a field lies a quarter of the distance between two of them above or below the middle of its pixels: how far the picture is moved for it, of its height.
 pub fn half_line(lower: bool) -> f32 {
@@ -234,7 +224,8 @@ struct Drawing {
 }
 
 /// Plays a part of the film to its music: each field is drawn for the moment in which it is seen. Nothing else runs meanwhile.
-fn play(file: usize, Part { from, length, loud }: Part, gpu: &mut Gpu, display: &mut Display, audio: &mut Audio, stop: &mut dyn FnMut() -> bool) -> Option<&'static str> {
+fn play(file: usize, part: Part, gpu: &mut Gpu, display: &mut Display, audio: &mut Audio, stop: &mut dyn FnMut() -> bool) -> Option<&'static str> {
+    let Part { from, length, loud, .. } = part;
     let mode = display.mode();
     let interlaced = mode.timing().interlaced;
     let (width, height) = (display.fb.width, display.fb.height);
@@ -250,10 +241,19 @@ fn play(file: usize, Part { from, length, loud }: Part, gpu: &mut Gpu, display: 
     let Some(mut film) = Film::new(data, start as u32, room, (start + FILE) as u32, SIZE) else { return Some("a damaged file") };
     mmu::clean_invalidate(start, heap::GUEST.end - start);
     display.fb.flush();
+    #[cfg(feature = "film-test")]
+    let map = part.map.then(|| {
+        let mut map = crate::chip_map::Map::new();
+        map.open(start, start..heap::GUEST.end, true);
+        let screen = display.fb.address() & !4095..(display.fb.address() + display.fb.bytes()).next_multiple_of(4096);
+        map.open(screen.start, screen, true);
+        println!("SCENE map: on {}", map.enter());
+        map
+    });
     let (land, Some(light)) = (film.land(NEAR), film.light()) else { return Some("the file has no light") };
     let moon = film.moon();
     let Some(script) = Script::read(&data[film.data().scene.clone()]) else { return Some("the file has no scenes") };
-    let usual = Mood { six_bits: mode.is_scart(), ..usual(land, light).mood };
+    let usual = Mood { six_bits: mode.is_scart(), ..Moment::usual(land, light).mood };
     let (from, length) = (from as f32 / 100.0, length as f32 / 100.0);
 
     let before = audio.hush(None);
@@ -362,9 +362,10 @@ fn play(file: usize, Part { from, length, loud }: Part, gpu: &mut Gpu, display: 
                     what.camera.down = half_line(lower);
                 }
                 let (step, first_line) = if interlaced { (2, usize::from(lower)) } else { (1, 0) };
+                display.fb.give_to_chip(page);
                 let pitch = display.fb.pitch;
                 let to = Surface::page((display.fb.page_address(page) + first_line * pitch) as u32, width, lines, pitch * step);
-                let Some((tasks, written, _)) = film.write(data, room, &what, to) else {
+                let Some((tasks, written, _)) = film.write(&data[film.heights()], room, &what, to) else {
                     failed = true;
                     break;
                 };
@@ -377,6 +378,11 @@ fn play(file: usize, Part { from, length, loud }: Part, gpu: &mut Gpu, display: 
         }
     }
     finish(gpu);
+    #[cfg(feature = "film-test")]
+    if map.is_some() {
+        println!("SCENE map: {:?}", crate::chip_map::violation());
+        crate::chip_map::leave();
+    }
     audio.silence();
     audio.hush(Some(before));
     let fields = sync.seq.wrapping_sub(first);

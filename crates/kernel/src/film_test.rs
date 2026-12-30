@@ -1,14 +1,14 @@
 //! Asks for the film (film.rs) and for single pictures of it from the network, for kernels with film-test. tools/scene/pi.py fetches the pictures.
 
 use crate::card::Shelf;
-use crate::film::{FILE, FIRST, Light, Loader, NEAR, Part, SIZE, Show, Spread, half_line, memory, usual, wipe};
+use crate::film::{FILE, FIRST, Loader, NEAR, Part, SIZE, Show, Spread, half_line, memory, wipe};
 use crate::trial::{LARGEST, PICTURE};
 use crate::v3d::{Gpu, Work, finish};
 use crate::{heap, mmu, println, restart, time};
 use alloc::{string::String, vec, vec::Vec};
 use core::{sync::atomic::Ordering::Relaxed, task::Poll};
 use luneo_beam_scene::film::{Film, Land, Moment, Mood, Script, Surface};
-use luneo_beam_scene::{Camera, Place, v3};
+use luneo_beam_scene::{Camera, Place, V3, v3};
 
 const LONGEST_US: u64 = 6_000_000;
 const PAGE: usize = 4096;
@@ -29,7 +29,7 @@ pub struct Stills {
 }
 
 impl Stills {
-    /// `play|PATH|FROM|LENGTH|LOUD`, in 1/100 s: plays that part.
+    /// `play|PATH|FROM|LENGTH|LOUD|MAP`, in 1/100 s: plays that part; MAP 1: with the chip's MMU on.
     /// `film|PATH|VIEW|COUNT|AIR|EXPOSURE|CONTRAST|SATURATION|BLOOM`: loads the file and draws that view so many times, for `trial::part`. True if it was one
     /// of these. VIEW from 1000 on: what the scene file shows at a hundredth of so many seconds.
     pub fn ask(&mut self, line: &str, show: &mut Show) -> bool {
@@ -38,7 +38,7 @@ impl Stills {
         let path = parts.next().unwrap_or("");
         let [view, count, look @ ..]: [usize; 7] = core::array::from_fn(|_| parts.next().and_then(|n| n.parse().ok()).unwrap_or(0));
         if what == "play" {
-            show.start(path, Part { from: view, length: count, loud: look[0] == 1 }, line);
+            show.start(path, Part { from: view, length: count, loud: look[0] == 1, map: look[1] == 1 }, line);
         } else {
             *self = Self { loading: Some(Loader::new(path)), view, count, look, weave: what != "film", reel: what == "reel", line: line.into() };
         }
@@ -69,11 +69,11 @@ const VIEWS: [[f32; 9]; 4] = [
 /// Views from here on are times.
 const TIMES: usize = 1000;
 
-fn moment(land: Land, light: Light, view: usize, seconds: f32, look: [usize; 5]) -> Moment {
+fn moment(land: Land, light: (V3, [f32; 3], [f32; 3]), view: usize, seconds: f32, look: [usize; 5]) -> Moment {
     let [ex, ey, ez, tx, ty, tz, sx, sy, sz] = VIEWS[view % VIEWS.len()];
     let (eye, to) = (v3(ex, ey, ez), v3(tx, ty, tz));
     let or = |i: usize, usual: f32| if look[i] == 0 { usual } else { look[i] as f32 / 100.0 };
-    let usual = usual(land, light);
+    let usual = Moment::usual(land, light);
     let [exposure, contrast, saturation, bloom] = usual.mood.grade;
     let mood = Mood { air: or(0, usual.mood.air), grade: [or(1, exposure), or(2, contrast), or(3, saturation), or(4, bloom)], ..usual.mood };
     let ship = Place::along(v3(sx, sy, sz), to - eye, 0.12);
@@ -121,7 +121,7 @@ fn draw(file: usize, view: usize, count: usize, look: [usize; 5], (weave, reel):
             what.camera.down = half_line(field % 2 == 1);
         }
         let page = page(field);
-        let (tasks, written, counts) = film.write(data, room, &what, page)?;
+        let (tasks, written, counts) = film.write(&data[film.heights()], room, &what, page)?;
         // Nothing of the old picture may go from the cache over the new one, and nothing of the old one may be read from there.
         let whole = (PICTURE[0].load(Relaxed) + field / fields * bytes, bytes);
         mmu::clean_invalidate(whole.0, whole.1);

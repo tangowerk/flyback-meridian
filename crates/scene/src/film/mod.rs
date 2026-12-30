@@ -4,6 +4,7 @@
 mod data;
 mod dust;
 pub mod ground;
+pub mod pieces;
 mod night;
 mod pass;
 mod program;

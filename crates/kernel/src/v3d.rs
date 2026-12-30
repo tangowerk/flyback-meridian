@@ -343,7 +343,7 @@ fn clean_caches() -> bool {
 }
 
 /// What any bytes are.
-trait Plain {}
+pub trait Plain {}
 impl Plain for u8 {}
 impl Plain for u32 {}
 

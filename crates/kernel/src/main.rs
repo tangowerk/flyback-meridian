@@ -46,6 +46,8 @@ mod restart;
 mod rng;
 mod roms;
 mod scart;
+#[cfg(feature = "film-test")]
+mod chip_map;
 #[cfg(feature = "film")]
 mod film;
 #[cfg(feature = "film-test")]

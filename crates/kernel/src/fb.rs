@@ -107,6 +107,11 @@ impl Framebuffer {
         self.pixels.as_ptr() as usize
     }
 
+    #[cfg(feature = "film-test")]
+    pub fn bytes(&self) -> usize {
+        self.pixels.len() * 4
+    }
+
     pub fn page_address(&self, page: usize) -> usize {
         self.address() + self.start(page, 0) * 4
     }

@@ -539,6 +539,7 @@ dependencies = [
  "luneo-beam-pictures",
  "luneo-beam-proto",
  "luneo-beam-ringlet",
+ "luneo-beam-scene",
  "luneo-beam-systems",
  "luneo-beam-term",
  "luneo-beam-tune",
@@ -747,6 +748,7 @@ name = "luneo-beam-scene"
 version = "0.1.0"
 dependencies = [
  "libm",
+ "miniz_oxide",
 ]
 
 [[package]]
