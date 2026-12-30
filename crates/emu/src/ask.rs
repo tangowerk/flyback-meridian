@@ -7,7 +7,7 @@ use alloc::{string::String, vec::Vec};
 use luneo_beam_home::Calling;
 
 use crate::answer::{Answer, Bytes, all_roms, put_slice};
-use crate::{Input, Keys, Mouse, Pad, Rom, Roms, System, Told};
+use crate::{Field, Input, Keys, Mouse, Pad, Rom, Roms, System, Told};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ask<'a> {
@@ -50,6 +50,8 @@ pub struct Run {
     pub marks: bool,
     /// Not 0: first goes back by so many pictures.
     pub back: u32,
+    /// Of a machine that makes fields of a picture whole ones are wanted, with twice the lines.
+    pub weave: bool,
 }
 
 /// What can be said about going back.
@@ -68,6 +70,8 @@ pub struct Ran {
     /// The same for a picture that nobody hears or sees, and for one that is heard and shown.
     pub quiet_us: u32,
     pub loud_us: u32,
+    /// Which lines the last picture has, if it is only a field.
+    pub field: Option<Field>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -224,14 +228,14 @@ impl<'a> Ask<'a> {
                 put_slice(system.about().name.as_bytes(), out);
                 put_slice(state, out);
             }
-            Ask::Run(Run { input, later, rate, drive_sound, side, told, time, fast, marks, back }) => {
+            Ask::Run(Run { input, later, rate, drive_sound, side, told, time, fast, marks, back, weave }) => {
                 out.push(9);
                 input.put(out);
                 later.len().put(out);
                 later.iter().for_each(|i| i.put(out));
                 [*rate, *time, *back].put(out);
                 [*drive_sound, *side].put(out);
-                [*fast, *marks].put(out);
+                [*fast, *marks, *weave].put(out);
                 told.put(out);
             }
         }
@@ -260,8 +264,8 @@ impl<'a> Ask<'a> {
             8 => Ask::Changes { system: system(from)?, state: slice(from)? },
             9 => {
                 let (input, later, [rate, time, back]) = (Input::get(from)?, many(from, Input::get)?, Answer::get(from)?);
-                let ([drive_sound, side], [fast, marks]) = (Answer::get(from)?, Answer::get(from)?);
-                Ask::Run(Run { input, later, rate, drive_sound, side, told: Answer::get(from)?, time, fast, marks, back })
+                let ([drive_sound, side], [fast, marks, weave]) = (Answer::get(from)?, Answer::get(from)?);
+                Ask::Run(Run { input, later, rate, drive_sound, side, told: Answer::get(from)?, time, fast, marks, back, weave })
             }
             _ => return None,
         })
@@ -270,14 +274,15 @@ impl<'a> Ask<'a> {
 
 impl Answer for Ran {
     fn put(&self, out: &mut Vec<u8>) {
-        let Self { can, pictures, marks, bytes, back, mark_us, back_us, quiet_us, loud_us } = *self;
-        [can as u32, pictures, marks, bytes, back, mark_us, back_us, quiet_us, loud_us].put(out);
+        let Self { can, pictures, marks, bytes, back, mark_us, back_us, quiet_us, loud_us, field } = *self;
+        [can as u32, pictures, marks, bytes, back, mark_us, back_us, quiet_us, loud_us, field.map_or(0, |f| 1 + f as u32)].put(out);
     }
 
     fn get(from: &mut Bytes) -> Option<Self> {
-        let [can, pictures, marks, bytes, back, mark_us, back_us, quiet_us, loud_us] = Answer::get(from)?;
+        let [can, pictures, marks, bytes, back, mark_us, back_us, quiet_us, loud_us, field] = Answer::get(from)?;
         let can = [CanGoBack::Unknown, CanGoBack::Yes, CanGoBack::Never, CanGoBack::NoRoom].into_iter().nth(can as usize)?;
-        Some(Self { can, pictures, marks, bytes, back, mark_us, back_us, quiet_us, loud_us })
+        let field = [None, Some(Field::Upper), Some(Field::Lower)].into_iter().nth(field as usize)?;
+        Some(Self { can, pictures, marks, bytes, back, mark_us, back_us, quiet_us, loud_us, field })
     }
 }
 
