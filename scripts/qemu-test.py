@@ -7407,6 +7407,9 @@ def elsewhere(me, other, guest, qmp_path, wait, port):
     assert second.ends() == 1 and me.run("ls").returncode == 255
     # Switched off before that, the two copies of the table may differ.
     assert wait("ssh: who may come in is on the card"), "forgotten, but not on the card"
+    # Then the copy in /ssh for older kernels: while it is exchanged, two names have the same contents, which fsck.fat calls a fault.
+    assert wait("system: /ssh/authorized_keys is as /system/ssh/authorized_keys again"), "no copy for older kernels"
+    quiet(asker(wait, port)[0])
 
 
 def test_ssh():
