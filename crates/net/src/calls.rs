@@ -27,6 +27,8 @@ pub struct Calls {
     gone: bool,
     /// For tests: all calls go there, whatever they name, and none with TLS.
     pub detour: Option<SocketAddrV4>,
+    /// Those with TLS keep it on the way there.
+    pub detour_tls: bool,
 }
 
 struct Call {
@@ -167,7 +169,7 @@ impl Calls {
         }
         self.calls.extract_if(.., |c| now > c.used + FORGOTTEN_US && !matches!(c.step, Step::Asks(_))).for_each(|c| c.close(net));
         self.ask_person(door, now);
-        let detour = self.detour;
+        let detour = self.detour.map(|to| (to, self.detour_tls));
         for call in &mut self.calls {
             call.poll(net, detour, now);
         }
@@ -199,12 +201,13 @@ impl Call {
         self.step = Step::Failed(why.into());
     }
 
-    fn poll(&mut self, net: &mut dyn Net, detour: Option<SocketAddrV4>, now: u64) {
+    fn poll(&mut self, net: &mut dyn Net, detour: Option<(SocketAddrV4, bool)>, now: u64) {
         match &mut self.step {
             Step::Finds(tries) => {
                 let tries = *tries;
-                if let Some(to) = detour {
-                    return self.go(net, Way::Tcp(to));
+                if let Some((to, tls)) = detour {
+                    self.secure &= tls;
+                    return self.open(net, to);
                 }
                 if let Ok(address) = self.host.parse() {
                     return self.reach(net, &[address]);

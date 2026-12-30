@@ -6,7 +6,8 @@ use alloc::{format, string::{String, ToString}, vec::Vec};
 use core::task::{Poll, ready};
 use luneo_beam_home::NO_HTTPS;
 use luneo_beam_net::Lines;
-use luneo_beam_secure::{FILE, FRESH, MOST_ASK};
+use luneo_beam_secure::{FILE, FRESH, MOST_ASK, NAME};
+use sha2::{Digest, Sha256};
 
 const PIECE: usize = 16 << 10;
 /// The chip needs far less for its first numbers.
@@ -27,12 +28,14 @@ enum State {
     /// Nobody has needed it yet, or it is gone.
     #[default]
     Away,
-    Reads { path: String, len: usize, file: Vec<u8> },
+    Reads { path: String, len: usize, file: Vec<u8>, sum: Sha256 },
+    /// Is it Beam's own? Whatever people say to others goes through it.
+    Asks(Vec<u8>, [u8; 32]),
     Whole(Vec<u8>),
     Moves,
     Ready,
     /// A question that core 3 had no time for yet.
-    Asks(Vec<u8>),
+    Waits(Vec<u8>),
     Works,
 }
 
@@ -91,16 +94,24 @@ impl Https {
                 }
             }
             State::Away => {}
-            State::Reads { path, len, mut file } => {
+            State::Reads { path, len, mut file, mut sum } => {
                 let mut piece = [0; PIECE];
                 let n = PIECE.min(len - file.len());
                 match shelf.at(User::Https, &path, |t, p| t.read(p, file.len() as u64, &mut piece[..n])) {
                     Poll::Pending => {}
-                    Poll::Ready(Ok(got)) if got > 0 => file.extend_from_slice(&piece[..got]),
+                    Poll::Ready(Ok(got)) if got > 0 => {
+                        sum.update(&piece[..got]);
+                        file.extend_from_slice(&piece[..got]);
+                    }
                     Poll::Ready(why) => return self.lose(lines, &format!("{path}: {}", why.err().map_or("too short".to_string(), |w| w.to_string())), true),
                 }
-                self.state = if file.len() < len { State::Reads { path, len, file } } else { State::Whole(file) };
+                self.state = if file.len() < len { State::Reads { path, len, file, sum } } else { State::Asks(file, sum.finalize().into()) };
             }
+            State::Asks(file, sum) => match shelf.is_ours(NAME, &sum) {
+                Poll::Pending => self.state = State::Asks(file, sum),
+                Poll::Ready(true) => self.state = State::Whole(file),
+                Poll::Ready(false) => self.lose(lines, &format!("{FILE}.app came neither with this Beam nor with an update: update Beam again"), true),
+            },
             State::Whole(mut file) => self.state = if cores::load_clerk(&mut file) { State::Moves } else { State::Whole(file) },
             State::Moves => match cores::clerk_answer().map(|_| cores::clerk_moved()) {
                 None => self.state = State::Moves,
@@ -117,7 +128,7 @@ impl Https {
                 self.state = if asks { self.ask(question) } else { State::Ready };
             }
             State::Ready => self.state = State::Ready,
-            State::Asks(question) => self.state = self.ask(question),
+            State::Waits(question) => self.state = self.ask(question),
             State::Works => match cores::clerk_answer() {
                 None => self.state = State::Works,
                 Some(answer) => {
@@ -139,7 +150,7 @@ impl Https {
 
     fn ask(&mut self, question: Vec<u8>) -> State {
         self.since = time::micros();
-        if cores::ask_clerk(&question) { State::Works } else { State::Asks(question) }
+        if cores::ask_clerk(&question) { State::Works } else { State::Waits(question) }
     }
 
     /// `all`: also for those that it hasn't heard of. Whoever calls next looks for it anew: somebody may have copied the file meanwhile.
@@ -160,6 +171,6 @@ impl Https {
             return Poll::Ready(Err(shelf.remark(FILE).unwrap_or(why.to_string())));
         }
         let len = file.parts.program;
-        Poll::Ready(Ok(State::Reads { path: file.path, len, file: Vec::with_capacity(len) }))
+        Poll::Ready(Ok(State::Reads { path: file.path, len, file: Vec::with_capacity(len), sum: Sha256::new() }))
     }
 }

@@ -1723,7 +1723,7 @@ def asker(wait, port):
 
     def ask(line, want):
         # On a busy computer the card alone may take ten times as long as usual.
-        assert answered(line, want, 60), f"{line}: not {want}"
+        assert answered(line, want, 60), f"{line}: not {want}, but {wait.log().rpartition(f'WORLD {line} = ')[2][:300].splitlines()[:1]}"
 
     return answered, ask
 
@@ -4808,19 +4808,19 @@ def weather(again, server, qmp_path, wait, port):
     if again:
         # The last answer, from before, and the person isn't asked again.
         until_said("read|/weather/weather/sky", 'Ok("4 \\"Rain')
-        ask("passes|", 'Ok("[Pass { app: \\"weather\\", may: true }] None')
+        ask("passes|", 'Ok("weather yes, ? ")')
         return
     until_said("guest|", 'Ok("Some')
     time.sleep(1)
     # "berlin", then Enter.
     press(*"=05 @0.1 =08 @0.1 =15 @0.1 =0f @0.1 =0c @0.1 =11 @0.1 =28".split())
-    until_said("passes|", 'Ok("[] Some(\\"weather')
+    until_said("passes|", 'Ok("? weather internet")')
     time.sleep(1)
     screenshot(qmp_path, "qemu-weather-asks")
     assert not web.asked, "it went into the network without asking"
     # Yes, always.
     press("=51", "@0.3", "=28")
-    until_said("passes|", 'Ok("[Pass { app: \\"weather\\", may: true }] None')
+    until_said("passes|", 'Ok("weather yes, ? ")')
     end = time.monotonic() + 30
     while not web.asked:
         assert time.monotonic() < end, "the place was never asked for"
@@ -4869,7 +4869,7 @@ def radio(server, qmp_path, wait, port):
     time.sleep(1)
     # The last line of the list, "a.example/good", Enter.
     press(*"=52 @0.2 =28 @0.3 =04 @0.1 =37 @0.1 =08 @0.1 =1b @0.1 =04 @0.1 =24+e1 @0.1 =0a @0.1 =12 @0.1 =12 @0.1 =07 @0.2 =28".split())
-    until_said("passes|", 'Ok("[] Some(\\"radio')
+    until_said("passes|", 'Ok("? radio internet")')
     time.sleep(1)
     press("=51", "@0.3", "=28")
     until_said("read|/radio/radio/says", 'Ok("18 \\"Playing, 64 kbit/s')
@@ -6123,7 +6123,12 @@ def test_https():
         (apps := pathlib.Path(tmp, "apps")).mkdir()
         damaged = bytearray(helper)
         damaged[len(damaged) // 2] ^= 1
-        for name, data, why in (("no helper", None, "/apps/https.app is missing"), ("a damaged helper", damaged, "https.app: "), ("a helper cut off", helper[:300_000], ""), ("https", helper, None)):
+        # Another number of the build is another program, and nobody knows whose.
+        stranger = bytearray(helper)
+        stranger[56] ^= 1
+        stranger[48:56] = struct.pack("<Q", app_sum(stranger))
+        for name, data, why in (("no helper", None, "/apps/https.app is missing"), ("a damaged helper", damaged, "https.app: "), ("a helper cut off", helper[:300_000], ""),
+                                ("a helper of others", stranger, "https.app came neither with this Beam nor with an update"), ("https", helper, None)):
             if data:
                 (apps / "https.app").write_bytes(data)
                 subprocess.run(["mcopy", "-o", "-s", "-i", card, apps, "::"], check=True)
@@ -6190,6 +6195,189 @@ def test_app_files():
     log = run("without app files", "systems", "ready", without_files, extra)
     assert "comes from a file" not in log and "PANIC" not in log and "EXCEPTION" not in log
     check_card(FILES_CARD)
+
+
+OTHERS_CARD = ROOT / "target/test-others-card.img"
+OTHERS = ROOT / "target/others"
+# The app of docs/apps.md, and one that calls somebody again and again, on 6 lines if `lines` says so.
+CALLER = """
+    fn told(&mut self, wish: Wish, told: Told, beam: &mut Beam) {
+        match (wish, told) {
+            (Wish::Notes, Told::Notes(text)) => self.most = self.most.max(text.trim().parse().unwrap_or(0)),
+            (Wish::Call { .. }, Told::Call(call)) => beam.ask(Wish::Say { call, data: b"GET /v1/search?name=berlin HTTP/1.1\\r\\nHost: a.example\\r\\n\\r\\n".into() }),
+            (Wish::Call { .. }, Told::Failed(why)) => self.says = why,
+            (Wish::Say { call, .. }, _) => beam.ask(Wish::Take { call, len: beam_app::PIECE }),
+            (Wish::Take { call, .. }, Told::Taken(data, how)) => {
+                if data.starts_with(b"HTTP/1.1 200") {
+                    self.says = "heard".into();
+                } else if let beam_app::Calling::Failed(why) = how {
+                    self.says = why;
+                } else {
+                    self.says = format!("{how:?}");
+                    beam.ask(Wish::Take { call, len: beam_app::PIECE });
+                }
+            }
+            (Wish::List(_), told) => self.says = format!("{told:?}"),
+            _ => {}
+        }
+    }
+"""
+
+
+def app_of_others(name, *changes, text=()):
+    """`beam-app new`, some changes, `beam-app build`: the file."""
+    folder = OTHERS / name
+    shutil.rmtree(folder, ignore_errors=True)
+    tool = ROOT / "target/release/beam-app"
+    env = os.environ | {"CARGO_TARGET_DIR": str(OTHERS / "target"), "CARGO_NET_OFFLINE": "true"}
+    subprocess.run([tool, "new", name, "--local", ROOT / "crates/beam-app"], cwd=OTHERS, check=True, stdout=subprocess.DEVNULL)
+    for file, all_changes in (("src/main.rs", changes), ("app.txt", text)):
+        words = (folder / file).read_text()
+        for old, new in all_changes:
+            assert old in words, old
+            words = words.replace(old, new, 1)
+        (folder / file).write_text(words)
+    shutil.copy(ROOT / "scripts/app_test.png", folder / "picture.png")
+    subprocess.run([tool, "build", name], cwd=OTHERS, env=env, check=True, stdout=subprocess.DEVNULL)
+    return folder / f"{name}.app"
+
+
+def callers(version):
+    main = (ROOT / "examples/hello-app/src/main.rs").read_text()
+    told = main[main.index("    fn told("):main.index("    /// Beam keeps an app")]
+    return app_of_others("caller", (told, CALLER.lstrip("\n") + "\n"), ("    held: bool,\n}", "    held: bool,\n    says: String,\n}"), ("held: false })", "held: false, says: String::new() })"),
+                         ("fn values(&mut self) -> Vec<(&'static str, String)> {\n", "fn values(&mut self) -> Vec<(&'static str, String)> {\n        if true { return [(\"says\", self.says.clone()), (\"call\", String::new()), (\"list\", String::new())].into(); }\n"),
+                         ("fn set_value(&mut self, name: &str, text: &str) -> bool {\n", "fn set_value(&mut self, name: &str, text: &str) -> bool {\n        self.wants = match name { \"call\" => Some(Wish::Call { host: text.into(), port: 80 }), \"list\" => Some(Wish::List(text.into())), _ => None };\n        if true { return self.wants.is_some(); }\n"),
+                         ("    held: bool,\n    says", "    held: bool,\n    wants: Option<Wish>,\n    says"), ("held: false, says", "held: false, wants: None, says"),
+                         ("        if input.keys.has(ESCAPE) {", "        self.wants.take().into_iter().for_each(|w| beam.ask(w));\n        if input.keys.has(ESCAPE) {"),
+                         text=(("title: Hello", "title: Caller"), ("version: 0.1.0", f"version: {version}"), ("author: Somebody", "author: Nobody in particular\nuses: internet")))
+
+
+def others(server, qmp_path, wait, port):
+    """Apps from repositories of others: known by what they say of themselves, and asked for whatever they want."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    answered, ask = asker(wait, port)
+
+    def until_said(line, want):
+        end = time.monotonic() + 40
+        while not answered(line, want, timeout=1):
+            assert time.monotonic() < end, f"{line}: never {want}"
+
+    def shell(*lines):
+        for line in lines:
+            press(*typed(line), ENTER)
+            time.sleep(1.2)
+    web = server.web
+    web.asked.clear()
+    ask(f"detour|10.0.2.2:{server.server_port}", "Ok")
+    until_said("remarks|/apps", 'Ok("')
+    ask("remarks|/apps", 'Ok("' + " | ".join(OTHERS_SAID) + ' | https.app, ')
+    ask("start|/apps/hello", 'Ok("done")')
+    assert wait("/apps/hello.app: by others (\"Somebody\")"), "not by others"
+    until_said("read|/hello/most", 'Ok("')
+    time.sleep(2)
+    screenshot(qmp_path, "qemu-others-hello")
+    # It has only what it was given and what is its own, and that comes with the next step.
+    ask("start|/apps/caller", 'Ok("done")')
+    until_said("read|/caller/says", 'Ok("')
+    ask("write|/caller/list|0|/music", 'Ok("done")')
+    until_said("read|/caller/says", 'Ok("23 \"Failed')
+    ask("write|/caller/call|0|a.example", 'Ok("done")')
+    until_said("passes|", 'Ok("? caller internet")')
+    time.sleep(1)
+    screenshot(qmp_path, "qemu-others-asks")
+    assert not web.asked, "it went into the network without asking"
+    press("=51", "@0.3", "=28")
+    until_said("passes|", 'Ok("caller internet yes ')
+    until_said("read|/caller/says", 'Ok("5 \"heard')
+    # One of Beam's that came neither with this kernel nor with an update: it is asked, too, and doesn't get what the real one has noted.
+    ask("start|/apps/weather", 'Ok("done")')
+    assert wait("/apps/weather.app: by others (\"unknown\")"), "taken for Beam's own"
+    assert wait("weather.app came neither with this Beam nor with an update"), "nobody says so"
+    time.sleep(1)
+    screenshot(qmp_path, "qemu-others-weather")
+    press(*"=05 @0.1 =08 @0.1 =15 @0.1 =0f @0.1 =0c @0.1 =11 @0.1 =28".split())
+    until_said("passes|", 'Ok("caller internet yes ')
+    end = time.monotonic() + 20
+    while "? weather internet" not in wait.log():
+        assert time.monotonic() < end, "it isn't asked"
+        answered("passes|", 'Ok("', timeout=1)
+        time.sleep(0.3)
+    press("=52", "@0.2", "=52", "@0.2", "=29")
+    time.sleep(1)
+    # In the shell.
+    press("=2b+e2")
+    time.sleep(1)
+    shell("clear", "allow")
+    time.sleep(1)
+    screenshot(qmp_path, "qemu-others-allow")
+    shell("clear", "ls /apps")
+    time.sleep(1)
+    screenshot(qmp_path, "qemu-others-apps")
+    time.sleep(4)
+    quiet(answered)
+
+
+def others_anew(server, qmp_path, wait, port):
+    """A new version asks again; the old answer is worth nothing."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    answered, ask = asker(wait, port)
+    server.web.asked.clear()
+    ask(f"detour|10.0.2.2:{server.server_port}", "Ok")
+    ask("start|/apps/caller", 'Ok("done")')
+    ask("write|/caller/call|0|a.example", 'Ok("done")')
+    end = time.monotonic() + 40
+    while not answered("passes|", 'Ok("caller internet yes ', timeout=1) or "? caller internet anew" not in wait.log():
+        assert time.monotonic() < end, "it doesn't ask anew"
+    time.sleep(1)
+    screenshot(qmp_path, "qemu-others-anew")
+    assert not server.web.asked, "it went into the network without asking"
+    # Never.
+    press("=51", "@0.3", "=51", "@0.3", "=28")
+    end = time.monotonic() + 20
+    while not answered("passes|", 'Ok("caller internet no ', timeout=1):
+        assert time.monotonic() < end, "the answer isn't kept"
+    time.sleep(4)
+    quiet(answered)
+    assert not server.web.asked, "it went into the network although it may not"
+
+
+# Those on the card that can't be, by name.
+OTHERS_SAID = ["ghost.app has another app in it", "radio.app is by others and has a name of Beam's: it needs another one"]
+
+
+def test_others():
+    fill_states(OTHERS_CARD)
+    card = f"{OTHERS_CARD}@@1048576"
+    OTHERS.mkdir(exist_ok=True)
+    hello, caller = app_of_others("hello"), callers("0.1.0").read_bytes()
+    with tempfile.TemporaryDirectory() as tmp:
+        (apps := pathlib.Path(tmp, "apps")).mkdir()
+        shutil.copy(hello, apps)
+        shutil.copy(hello, apps / "ghost.app")
+        (apps / "caller.app").write_bytes(caller)
+        # Another number of the build is another program.
+        ours = bytearray((ROOT / "target/apps/weather.app").read_bytes())
+        ours[56] ^= 1
+        ours[48:56] = struct.pack("<Q", app_sum(ours))
+        (apps / "weather.app").write_bytes(ours)
+        taken = bytearray(hello.read_bytes().replace(b"HELLO\0", b"RADIO\0").replace(b"name: hello\n", b"name: radio\n"))
+        taken[48:56] = struct.pack("<Q", app_sum(taken))
+        (apps / "radio.app").write_bytes(taken)
+        subprocess.run(["mcopy", "-s", "-i", card, apps, "::"], check=True)
+    extra = ("-drive", f"if=sd,format=raw,file={OTHERS_CARD}")
+    server = fake_web.start()
+    log = run("others", "systems", "ready", functools.partial(others, server), extra)
+    assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log
+    check_card(OTHERS_CARD)
+    new = callers("0.2.0")
+    subprocess.run(["mcopy", "-o", "-i", card, new, "::apps/"], check=True)
+    log = run("others anew", "systems", "ready", functools.partial(others_anew, server), extra)
+    assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log
+    check_card(OTHERS_CARD)
+    server.shutdown()
 
 
 HOSTILE_CARD = ROOT / "target/test-hostile-card.img"
@@ -7592,7 +7780,7 @@ KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,s
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "keyboard", "modes", "nas", "net", "newest", "kept")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring")}
-NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "app_files", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record")}
+NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "app_files", "others", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 NEEDS |= {"installs": {"card", "short-trial"}, "clock": {"keys", "short-trial"}}
 NEEDS |= {"output": {"keys"}}
@@ -7600,16 +7788,15 @@ NEEDS |= {"card_key": {"card"}}
 NEEDS |= {name: {"sticks"} for name in ("sticks", "stick_disk", "housed", "bootdisk", "one_disk")}
 NEEDS |= {"seat": {"sticks", "sticks-trial"}}
 wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]))
+# The apps first: a kernel knows those as Beam's own that are there when it is built.
+if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files", "housed", "bring", "joysticks", "pull", "weather", "radio", "ssh", "others"} & set(sys.argv[1:]):
+    for which in ([], ["probe"]):
+        subprocess.run([ROOT / "scripts/apps.sh", *which], check=True, stdout=subprocess.DEVNULL)
+if not sys.argv[1:] or "https" in sys.argv[1:]:
+    subprocess.run([ROOT / "scripts/apps.sh", "https-test"], check=True, stdout=subprocess.DEVNULL)
 for name, features in KERNELS.items():
     if name in wanted:
         build(name, features)
-if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files", "housed", "bring", "joysticks", "pull", "weather", "radio", "ssh"} & set(sys.argv[1:]):
-    for which in ([], ["probe"]):
-        subprocess.run([ROOT / "scripts/apps.sh", *which], check=True, stdout=subprocess.DEVNULL)
-
-
-if not sys.argv[1:] or "https" in sys.argv[1:]:
-    subprocess.run([ROOT / "scripts/apps.sh", "https-test"], check=True, stdout=subprocess.DEVNULL)
 
 
 def test_updates():
@@ -7671,7 +7858,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_clock, test_output, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_one_disk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_keyboard, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_clock, test_output, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_one_disk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_others, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_keyboard, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):

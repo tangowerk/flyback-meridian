@@ -46,6 +46,8 @@ pub struct Beam {
     /// Which disk is just made the home, its mark, and how far that is.
     homing: Option<(String, Mark, u8)>,
     pub door: Door,
+    /// How often `Shelf` had looked for apps when those in `door` were noted.
+    pub apps_read: u32,
     /// Connections of the shell to others.
     pub lines: Lines,
     /// What is wanted of the radio, and what it has found.
@@ -55,7 +57,7 @@ pub struct Beam {
 impl Default for Beam {
     fn default() -> Self {
         let taken = &[luneo_beam_proto::PORT, luneo_beam_remote::PORT, date::PORT];
-        Self { states: States::default(), receiving: false, intro: false, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, homing: None, door: Door { apps: System::ALL.iter().filter(|s| s.may_call()).map(|s| s.folder().to_string()).collect(), ..Door::default() }, lines: Lines::new(time::micros, taken), radio: Rc::default() }
+        Self { states: States::default(), receiving: false, intro: false, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, homing: None, door: Door::default(), apps_read: u32::MAX, lines: Lines::new(time::micros, taken), radio: Rc::default() }
     }
 }
 
@@ -169,7 +171,7 @@ fn with_kind(mut entry: Entry) -> Entry {
 }
 
 fn apps(shelf: &Shelf) -> impl Iterator<Item = Entry> {
-    System::ALL.iter().filter(|s| s.about().alone && shelf.has_app(**s)).map(|s| app(*s))
+    System::every().filter(|s| s.about().alone && shelf.has_app(*s)).map(app)
 }
 
 fn app(system: System) -> Entry {
@@ -187,7 +189,7 @@ fn app_of_file(path: &str) -> Result<String, String> {
         return Err(format!("the file of an app has to be in /{APPS}"));
     };
     let folder = inside.rsplit_once('.').map_or(inside, |(folder, _)| folder);
-    match System::ALL.iter().find(|s| s.folder().eq_ignore_ascii_case(folder)) {
+    match System::of_folder(folder) {
         Some(s) if s.about().alone => Ok(format!("/{APPS}/{folder}")),
         Some(_) => Err("this one starts with a file of its own".to_string()),
         None if app::HELPERS.iter().any(|h| h.eq_ignore_ascii_case(folder)) => Err(format!("{name} is no app: Beam itself needs it")),
@@ -1103,7 +1105,7 @@ impl World for Turn<'_> {
 
     fn menus(&self) -> Menus {
         let app = |s: &System| App { folder: s.folder(), title: s.about().title, for_files: s.is_for_files() };
-        let mut menus = Menus { apps: System::ALL.iter().filter(|s| s.about().app && self.shelf.has_app(**s)).map(app).collect(), ..Menus::default() };
+        let mut menus = Menus { apps: System::every().filter(|s| s.about().app && self.shelf.has_app(*s)).map(|s| app(&s)).collect(), ..Menus::default() };
         if let Some(system) = self.play.system() {
             let is_app = system.about().app;
             menus.app = is_app.then(|| app(&system));
@@ -1484,9 +1486,11 @@ impl Test {
                 w.door().wants_login = true;
                 w.door().login.clone().map_or(Poll::Pending, |l| Poll::Ready(Ok(l)))
             }
-            // All calls of apps go there, or where they should: `detour|10.0.2.2:80`.
+            // All calls of apps go there, or where they should: `detour|10.0.2.2:80`, and `detour|tls 10.0.2.2:443` with TLS for those
+            // that want it, else without.
             "detour" => {
-                w.play.calls.detour = path.parse().ok();
+                let to = path.strip_prefix("tls ");
+                (w.play.calls.detour, w.play.calls.detour_tls) = (to.unwrap_or(path).parse().ok(), to.is_some());
                 Poll::Ready(Ok(format!("{:?}", w.play.calls.detour)))
             }
             "now" => {
@@ -1509,7 +1513,12 @@ impl Test {
                     Err(why) => Poll::Ready(Err(why)),
                 }
             }
-            "passes" => Poll::Ready(Ok({ let door = w.door(); format!("{:?} {:?}", door.passes, door.app_asks) })),
+            // All that was said, then what is asked now.
+            "passes" => Poll::Ready(Ok({
+                let passes = &w.door().passes;
+                let asks = passes.asks.as_ref().map(|q| format!("{} {}{}", q.who.app, q.what.word(), if q.is_new { " anew" } else { "" }));
+                format!("{}? {}", passes.text().replace('\n', ", "), asks.unwrap_or_default())
+            })),
             "opened" => Poll::Ready(Ok(w.opened().iter().map(|o| format!("{} {}{}{}{}", o.id, o.folder, if o.front { " front" } else { "" }, if o.whole { "" } else { " away" }, if o.picture.is_some() { " picture" } else { "" })).collect::<Vec<_>>().join(" | "))),
             "home" => Poll::Ready(Ok(format!("{:?}", World::home(w)))),
             "quiet" => if w.shelf.is_quiet() { Poll::Ready(Ok("yes".to_string())) } else { Poll::Pending },

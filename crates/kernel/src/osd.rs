@@ -14,10 +14,10 @@ use alloc::{format, string::{String, ToString}, sync::Arc, vec::Vec};
 use core::cell::{Cell, RefCell};
 use core::task::Poll;
 use core::fmt::Write;
-use luneo_beam_games::buttons::{BUTTONS, Does};
+use luneo_beam_games::{System, buttons::{BUTTONS, Does}};
 use luneo_beam_gpu::{demo, plain};
-use luneo_beam_home::{Bar, Wish as Asked, Zone};
-use luneo_beam_menu::{Action, Clock, Button, Cover, Facts, Menu, Passes, Running, Settings, Sign, SoundOut, Text, Usb, View};
+use luneo_beam_home::{Bar, Passes, Use, Wants, Wish as Asked, Zone};
+use luneo_beam_menu::{Action, Clock, Button, Cover, Facts, Menu, Running, Settings, Sign, SoundOut, Text, Usb, View};
 use luneo_beam_proto::{Desk, KeptNames, Mode, Remote, dither};
 use luneo_beam_signal::output::{Chosen, Output};
 use luneo_beam_usb::{Events, Key, Link, Look, Pad, Players, Seats, Typed, Way, Who};
@@ -628,7 +628,11 @@ impl Osd {
         self.output = display.output();
         self.play(keys, sender, display, picture, audio, shelf);
         self.play.network(&mut self.beam.lines, &mut self.beam.door);
-        let passes = Passes { apps: self.beam.door.apps.clone(), given: self.beam.door.passes.clone(), asks: self.beam.door.app_asks.clone() };
+        if core::mem::replace(&mut self.beam.apps_read, shelf.apps.times) != shelf.apps.times {
+            self.beam.door.passes.apps = wants(shelf);
+        }
+        // Most of the time there is nothing to show.
+        let passes = if self.menu.is_open() || !self.beam.wishes.is_empty() || self.beam.door.passes.asks.is_some() { self.beam.door.passes.clone() } else { Passes::new() };
         // A copy, as a key may change them; the pictures in it are shared.
         let (states, disk) = self.play.states();
         let opens = self.menu.is_open() || !self.beam.wishes.is_empty();
@@ -830,10 +834,14 @@ impl Osd {
                 self.menu.tell(format_args!("Loading ..."), time::micros());
                 self.play.start(game);
             }
-            Action::Answer(may) => self.beam.door.app_told = Some(may),
-            Action::Pass { app, may } => {
-                if let Some(app) = self.beam.door.apps.get(app).cloned() {
-                    self.beam.door.set_pass(&app, may);
+            Action::Answer(may) => self.beam.door.passes.told = Some(may),
+            Action::Pass { row, may } => {
+                let passes = &mut self.beam.door.passes;
+                let said = passes.rows().nth(row).map(|r| (r.0.app.clone(), r.1));
+                if let Some((app, what)) = said
+                    && passes.say(&app, what, may).is_err()
+                {
+                    self.menu.tell(format_args!("Start {app} once: then it asks"), time::micros());
                 }
             }
             Action::Files(app) => self.wish = Some(Wish::Files(app)),
@@ -1299,6 +1307,12 @@ pub fn test_key(keys: &Keys, data: &[u8]) -> bool {
     keys.press(button, true);
     keys.press(button, false);
     true
+}
+
+/// The apps on the card that want something of a person.
+fn wants(shelf: &Shelf) -> Vec<Wants> {
+    let uses = |s: System| if s.may_call() { [Use::Internet].into() } else { Vec::new() };
+    System::every().filter(|s| shelf.has_app(*s)).map(|s| Wants { app: s.folder().to_string(), uses: uses(s), is_other: s.is_other() }).filter(|w| !w.uses.is_empty()).collect()
 }
 
 /// For the menu. What a person knows it by goes first: the name of its first volume.

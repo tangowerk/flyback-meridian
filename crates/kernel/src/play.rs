@@ -16,7 +16,7 @@ use alloc::{boxed::Box, format, string::{String, ToString}, sync::Arc, vec, vec:
 use core::any::Any;
 use core::cell::{Cell, RefCell, UnsafeCell};
 use core::task::{Poll, ready};
-use luneo_beam_app::{App, choice::Parts};
+use luneo_beam_app::{App, choice::Parts, trust::{self, Sum}};
 use luneo_beam_emu::ahead::{Ahead, Off};
 use luneo_beam_emu::answer::{Answer as Answered, Bytes, Facts, MOST_STATE, Report};
 use luneo_beam_emu::ask::{self, Ask, Ran, Run};
@@ -26,12 +26,13 @@ use luneo_beam_emu::pace::{Clock, Drawn as Came, Pace, Passed};
 use luneo_beam_emu::{self as emu, DRIVES, Drives, Input, JOURNAL, Roms, System, Told, Video, Wish, in_zip, is_zip};
 use luneo_beam_games::{GameId, Inside, Load, OneOf, Slow, State, Stored};
 use luneo_beam_gpu::{Fit, Look};
-use luneo_beam_home::{Answer, Door, Fault, Net};
+use luneo_beam_home::{Answer, Author, Caller, Door, Fault, Net};
 use luneo_beam_menu::{Saved, States, made_for};
 use luneo_beam_net::Calls;
 use luneo_beam_proto::{Mode, SAMPLE_RATE, Sample, dither, dithers_alike};
 use luneo_beam_saves::{BLOCK, Head, OWN, Slot, head, pack, thumb, unpack};
 use luneo_beam_usb::Clicks;
+use sha2::{Digest, Sha256};
 use later::Later;
 pub use rewind::{BACK, FORWARD, KEEP, Say};
 use lace::Fields;
@@ -183,6 +184,10 @@ impl Start {
         let app = App::read(file).map_err(|e| e.to_string())?;
         if !app.parts.name.eq_ignore_ascii_case(self.system.about().name) {
             return Err(format!("the file has another app: {}", app.parts.title));
+        }
+        // Its options and endings are those that were read before.
+        if self.system.other().is_some_and(|o| o.text != app.parts.about) {
+            return Err("the file has just changed: start it again".to_string());
         }
         let begin = time::micros();
         // SAFETY: the caller's word.
@@ -521,10 +526,20 @@ enum Program {
     New,
     /// It is here. How much memory it needs is still to be asked.
     Found(String, Parts),
-    /// So many bytes, and what is read of them.
-    Reads(OwnData, usize, Vec<u8>),
+    /// So many bytes, what is read of them, and the sum of that.
+    Reads(OwnData, usize, Vec<u8>, Sha256),
+    /// Whose is it?
+    Asks(OwnData, Vec<u8>, Sum),
     /// `None`: it is built in.
-    There(Option<(Vec<u8>, OwnData)>),
+    There(Option<Loaded>),
+}
+
+/// A program from a file.
+struct Loaded {
+    program: Vec<u8>,
+    own: OwnData,
+    /// `None`: it is Beam's own.
+    by: Option<Author>,
 }
 
 /// The data that an app has in its file.
@@ -571,12 +586,12 @@ impl Program {
                             return Poll::Ready(Err("too little memory is free".to_string()));
                         }
                         let (volume, whose) = (shelf.volume(path), shelf.whose(&found, path));
-                        Program::Reads(OwnData { path: core::mem::take(path), volume, whose, at, len: own }, len, Vec::with_capacity(len))
+                        Program::Reads(OwnData { path: core::mem::take(path), volume, whose, at, len: own }, len, Vec::with_capacity(len), Sha256::new())
                     }
                     Err(why) => return Poll::Ready(Err(format!("{path}: {why}"))),
                 };
             }
-            Program::Reads(own, len, data) => {
+            Program::Reads(own, len, data, sum) => {
                 let path = &own.path;
                 let mut piece = [0; PIECE];
                 let n = PIECE.min(*len - data.len());
@@ -585,11 +600,21 @@ impl Program {
                     Err(why) => return Poll::Ready(Err(format!("{path}: {why}"))),
                 };
                 data.extend_from_slice(&piece[..got]);
+                sum.update(&piece[..got]);
                 if got == 0 || data.len() == *len {
                     println!("{path} read");
-                    let Program::Reads(own, _, data) = core::mem::replace(self, Program::New) else { return Poll::Pending };
-                    *self = Program::There(Some((data, own)));
+                    let Program::Reads(own, _, data, sum) = core::mem::replace(self, Program::New) else { return Poll::Pending };
+                    *self = Program::Asks(own, data, sum.finalize().into());
                 }
+            }
+            Program::Asks(_, _, sum) => {
+                let is_ours = !system.is_other() && ready!(shelf.is_ours(system.name(), sum));
+                let Program::Asks(own, program, sum) = core::mem::replace(self, Program::New) else { return Poll::Pending };
+                let by = (!is_ours).then(|| Author { name: system.other().map_or("unknown", |o| o.author).to_string(), sum });
+                if let Some(by) = &by {
+                    println!("{}: by others ({:?}), {}", own.path, by.name, trust::hex(&sum));
+                }
+                *self = Program::There(Some(Loaded { program, own, by }));
             }
         }
         Poll::Pending
@@ -1029,6 +1054,8 @@ struct Memory {
     own: Option<Own>,
     /// `None`: its program is built in.
     data: Option<OwnData>,
+    /// For questions about what it may do.
+    caller: Caller,
     /// Blocks for a state that it goes on from: the largest there are.
     room: usize,
     folder: &'static str,
@@ -2151,7 +2178,7 @@ impl Play {
         if !self.runs() || self.frozen {
             return self.calls.end(net, door);
         }
-        self.calls.poll(net, door, self.system.folder(), now);
+        self.calls.poll(net, door, &self.memory.caller, now);
         let Some(bench) = self.bench.as_mut().filter(|b| b.told.is_none()) else { return };
         let Some(wish) = bench.wish.take_if(|w| w.is_call()) else { return };
         let calls = &mut self.calls;
@@ -2174,7 +2201,7 @@ impl Play {
 
     /// What an app has noted.
     fn own_notes(&self, shelf: &mut Shelf) -> Poll<Told> {
-        let path = notes_file(self.system);
+        let path = notes_file(self.system, &self.memory.caller);
         // The last ones may still be on their way.
         if let Some((_, text)) = self.notes.iter().find(|(p, _)| *p == path) {
             return Poll::Ready(Told::Notes(text.clone()));
@@ -2206,7 +2233,7 @@ impl Play {
             }
             Some(Wish::Notes) => Some(self.own_notes(shelf)),
             Some(Wish::Note(text)) => {
-                let (path, text) = (notes_file(self.system), core::mem::take(text));
+                let (path, text) = (notes_file(self.system, &self.memory.caller), core::mem::take(text));
                 self.notes.retain(|(p, _)| *p != path);
                 self.notes.push((path, text));
                 Some(Poll::Ready(Told::Written))
@@ -2218,7 +2245,11 @@ impl Play {
             _ if asking.answer.is_some() => Poll::Pending,
             _ if let Some(answer) = of_app => answer,
             _ if matches!(&asking.wish, Wish::Read { file, .. } if file == emu::DATA) => asking.own_data(self.memory.data.as_ref(), shelf),
-            Some(Choice::File(path)) => asking.poll(path.rsplit_once('/').map_or("", |(folder, _)| folder), self.system, &self.memory, shelf),
+            Some(Choice::File(path)) => {
+                let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+                // One by others has only the file that it was given.
+                asking.poll(folder, self.memory.caller.by.as_ref().map(|_| name), self.system, &self.memory, shelf)
+            }
             // Its place on the card is being looked for.
             Some(Choice::Listed(_)) if self.last.finder.is_some() => return,
             _ => Poll::Ready(Told::Failed("it has no folder".to_string())),
@@ -2468,8 +2499,17 @@ impl Play {
                     }
                     let Stage::Files(files) = core::mem::replace(&mut self.stage, Stage::Building) else { return None };
                     let Files { system, name, disks, first, roms, program, .. } = *files;
-                    let (program, own_data) = if let Program::There(Some((file, own))) = program { (Some(file), Some(own)) } else { (None, None) };
-                    self.memory.data = own_data;
+                    let mut caller = Caller { app: system.folder().to_string(), title: system.about().title.to_string(), by: None };
+                    let (program, own_data) = if let Program::There(Some(there)) = program {
+                        caller.by = there.by;
+                        (Some(there.program), Some(there.own))
+                    } else {
+                        (None, None)
+                    };
+                    if caller.by.is_some() && !system.is_other() {
+                        self.told = Some(format!("{}.app came neither with this Beam nor with an update: it counts as by others", caller.app));
+                    }
+                    (self.memory.data, self.memory.caller) = (own_data, caller);
                     // One that is reset keeps its disk, or not, and doesn't go on from a state.
                     let changes = self.memory.reset.take().flatten().filter(|_| state.is_none());
                     let data = disks.get(first).map_or(&[][..], |d| &d[..]);
@@ -3435,8 +3475,10 @@ fn without(strange: &str, layer: &Layer) -> String {
 }
 
 /// What an app notes for itself: a text that people may look at.
-fn notes_file(system: System) -> String {
-    format!("/saves/{0}/{0}.TXT", system.name())
+fn notes_file(system: System, who: &Caller) -> String {
+    // Whoever is only called like one of Beam's gets to see nothing of what that one has noted.
+    let is_strange = who.by.is_some() && !system.is_other();
+    format!("/saves/{0}/{1}.TXT", system.name(), if is_strange { "OTHERS" } else { system.name() })
 }
 
 impl Own {
@@ -3446,7 +3488,8 @@ impl Own {
 }
 
 impl Asking {
-    fn poll(&mut self, folder: &str, system: System, memory: &Memory, shelf: &mut Shelf) -> Poll<Told> {
+    /// `only`: of the files in the folder it gets to see no other one.
+    fn poll(&mut self, folder: &str, only: Option<&str>, system: System, memory: &Memory, shelf: &mut Shelf) -> Poll<Told> {
         if let Some(own) = &memory.own {
             if shelf.volume(&own.path) != own.volume {
                 return Poll::Ready(Told::Failed("the storage with its hard disk isn't there any more".to_string()));
@@ -3466,7 +3509,11 @@ impl Asking {
             }
         }
         // Only names, no ways to other folders, and nothing that isn't its business.
-        let path = |file: &str| if system.about().shared.contains(&file) && matches!(self.wish, Wish::Read { .. }) { Some(file.to_string()) } else { (!file.contains('/') && system.can_load(file)).then(|| format!("{folder}/{file}")) };
+        let is_seen = |file: &str| system.can_load(file) && only.is_none_or(|o| o.eq_ignore_ascii_case(file));
+        let path = |file: &str| match () {
+            _ if only.is_none() && system.about().shared.contains(&file) && matches!(self.wish, Wish::Read { .. }) => Some(file.to_string()),
+            _ => (!file.contains('/') && is_seen(file)).then(|| format!("{folder}/{file}")),
+        };
         let bad = || Poll::Ready(Told::Failed("no such file".to_string()));
         let failed = |why: Fault| Poll::Ready(Told::Failed(why.to_string()));
         match &self.wish {
@@ -3476,7 +3523,7 @@ impl Asking {
             Wish::List(_) | Wish::Save { .. } | Wish::Append { .. } | Wish::Remove(_) => failed(Fault::ReadOnly),
             Wish::Names => match core::task::ready!(shelf.list(User::Guest, if folder.is_empty() { "/" } else { folder })) {
                 Ok(list) => {
-                    let ours = list.into_iter().filter(|f| f.entry.kind == luneo_beam_home::Kind::File && system.can_load(&f.entry.name));
+                    let ours = list.into_iter().filter(|f| f.entry.kind == luneo_beam_home::Kind::File && is_seen(&f.entry.name));
                     Poll::Ready(Told::Names(ours.map(|f| (f.entry.name, f.entry.size)).collect()))
                 }
                 Err(why) => failed(why),
