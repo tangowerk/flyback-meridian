@@ -49,7 +49,7 @@ impl Play {
 
     /// Its option says so.
     fn wants_fields(&self) -> bool {
-        self.options().any(|(option, now)| option.name == INTERLACE.name && now == INTERLACE.standard)
+        self.holds(&INTERLACE) == Some(0)
     }
 
     /// Whether the next picture should have the lines of both fields: each field of the signal takes its own of them, and where there are no fields,

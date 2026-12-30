@@ -3,11 +3,11 @@
 //! A DMA channel feeds the PWM from a ring without end; the main loop keeps it filled a little ahead. PWM, display and the
 //! CPU's timer run from the same crystal, so sound and picture can't drift apart.
 
-use crate::{PERIPHERALS, clock, display, global::Global, mmu, println, time};
+use crate::{PERIPHERALS, clock, display::{self, Display}, global::Global, hdmi::{self, Hdmi}, mmu, println, time};
 use core::ptr::{read_volatile, write_volatile};
 use luneo_beam_emu::pace::Reserve;
 use luneo_beam_intro::{Music, Sound, Spectrum};
-use luneo_beam_menu::{Player, Tone};
+use luneo_beam_menu::{Player, SoundOut, Tone};
 use luneo_beam_record::Sum;
 use luneo_beam_proto::{self as proto, AudioBuffer, AudioReport, Modulator, Sample, OVERSAMPLING, PWM_RANGE};
 
@@ -134,6 +134,7 @@ pub struct Audio {
     /// What keeps its reserve.
     kept: Reserve,
     tap: Tap,
+    pub hdmi: Hdmi,
 }
 
 impl Audio {
@@ -171,6 +172,8 @@ impl Audio {
             game: 0,
             kept: Reserve::default(),
             tap: Tap { on: false, samples, len: 0, at: 0, cut: None, count: 0, sum: Sum::default() },
+            // SAFETY: as above.
+            hdmi: unsafe { Hdmi::new() },
         }
     }
 
@@ -265,6 +268,14 @@ impl Audio {
         core::array::from_fn(|i| received[i].saturating_add(music[i]))
     }
 
+    /// Sound goes to the display as well, or no more. Call often.
+    pub fn follow_display(&mut self, display: &Display, wanted: SoundOut) {
+        if self.hardware {
+            self.follow();
+            self.hdmi.poll(display, wanted, self.played);
+        }
+    }
+
     /// Follows the output and fills the ring. Call often.
     pub fn poll(&mut self) {
         self.follow();
@@ -281,7 +292,8 @@ impl Audio {
             self.ring[at] = {
                 let sample = self.sample();
                 self.tap.push(self.written, sample);
-                self.modulator.push(sample)
+                self.hdmi.put(self.written, sample);
+                self.modulator.push(if self.hdmi.is_alone() { [0; 2] } else { sample })
             }.map(|[left, right]| [right, left]);
             mmu::clean(self.ring[at].as_ptr() as usize, size_of::<Pulses>());
             self.written += 1;
@@ -360,6 +372,7 @@ impl Audio {
         self.modulator = Modulator::default();
         self.ring.fill(core::array::from_fn(|i| [PWM_RANGE / 2 + i as u32 % 2; 2]));
         mmu::clean(self.ring.as_ptr() as usize, size_of_val(self.ring));
+        self.hdmi.silence(self.played);
     }
 }
 
@@ -398,6 +411,7 @@ fn start(shared: &mut Shared) {
 
 /// Before a restart, or before another kernel takes over the memory.
 pub fn stop() {
+    hdmi::stop();
     if display::port().is_some() {
         write(DMA, DMA_RESET);
         write(PWM, 0);

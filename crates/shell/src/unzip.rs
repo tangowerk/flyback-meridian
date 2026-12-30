@@ -3,7 +3,7 @@
 use crate::{
     commands::{Done, May, may_replace, none, piece, say, say_all},
     path,
-    safe::Writer,
+    safe::Pen,
     streams::Input,
     text,
     work::{Ctx, Found, Out, Res, pause, says},
@@ -29,7 +29,7 @@ pub struct Wanted {
 }
 
 /// All files in it.
-async fn look(ctx: &Ctx, file: &Found) -> Res<Vec<Entry>> {
+pub async fn look(ctx: &Ctx, file: &Found) -> Res<Vec<Entry>> {
     let mut look = Look::new(file.entry.size);
     loop {
         let (at, rest) = look.rest();
@@ -130,19 +130,24 @@ async fn one(ctx: &Ctx, file: &Found, e: &Entry, to: &str, made: &mut String, se
         May::Make => (to, false),
         May::Replace(old) => (old.path, true),
     };
-    let mut writer = Writer::on(ctx, &to, over).await;
-    let result = unpack(ctx, file, e, &to, &mut writer, done).await;
-    if result.is_err() {
-        writer.give_up().await;
+    let mut pen = Pen::on(ctx, &to, over, piece(&to)).await;
+    let mut result = pour(ctx, file, e, &mut pen, &mut done.bytes, &mut done.told).await;
+    if result.is_ok() {
+        result = pen.finish().await;
+    }
+    match result {
+        Ok(()) => done.files += 1,
+        Err(_) => pen.give_up().await,
     }
     result
 }
 
-async fn unpack(ctx: &Ctx, file: &Found, e: &Entry, to: &str, writer: &mut Writer, done: &mut Done) -> Res<()> {
+/// All that is in this one, unpacked. `bytes` counts it, and `told` is how much a person has heard of.
+pub async fn pour(ctx: &Ctx, file: &Found, e: &Entry, pen: &mut Pen, bytes: &mut u64, told: &mut u64) -> Res<()> {
     let why = |why| format!("{}: {}: {why}", path::shown(&file.path), e.name);
     let mut stream = Stream::new(e).map_err(why)?;
-    // What is there of the .zip, from `at` on, and what came out and isn't written yet.
-    let (mut data, mut at, mut out) = (Vec::new(), 0, Vec::new());
+    // What is there of the .zip, from `at` on.
+    let (mut data, mut at) = (Vec::new(), 0);
     let mut steps = 0;
     loop {
         let wants = stream.wants();
@@ -158,25 +163,16 @@ async fn unpack(ctx: &Ctx, file: &Found, e: &Entry, to: &str, writer: &mut Write
             data.extend(more);
             continue;
         }
-        let Some(more) = stream.step(&data, at).map_err(why)? else { break };
-        out.extend_from_slice(more);
-        done.bytes += more.len() as u64;
-        if out.len() >= piece(to) {
-            writer.write(core::mem::take(&mut out)).await.map_err(|f| says(to, &f))?;
-        }
-        if done.bytes >= done.told + TELL {
-            done.told = done.bytes;
-            ctx.status(format!("{}  {}", path::name(to), text::size(done.bytes)));
+        let Some(more) = stream.step(&data, at).map_err(why)? else { return Ok(()) };
+        pen.add(more).await?;
+        *bytes += more.len() as u64;
+        if *bytes >= *told + TELL {
+            *told = *bytes;
+            ctx.status(format!("{}  {}", path::name(&e.name), text::size(*bytes)));
         }
         steps += 1;
         if steps % AT_ONCE == 0 {
             pause().await;
         }
     }
-    if !out.is_empty() {
-        writer.write(out).await.map_err(|f| says(to, &f))?;
-    }
-    writer.finish().await.map_err(|f| says(to, &f))?;
-    done.files += 1;
-    Ok(())
 }

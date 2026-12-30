@@ -13,7 +13,7 @@ and emulators, and nothing underneath. It is made for one person, one screen and
   dropped to make up for a rate that doesn't fit.
 - **Real modes**: 240p, 288p, 480i and 576i, with 256, 320, 384 or 720 pixels a line, and free timings for everything else (arcade boards). A signal that
   could harm a TV set is refused, and each one is measured before it gets to the pins.
-- **Sound** from the Pi's jack, in the display's clock.
+- **Sound** from the Pi's jack, in the display's clock, and with a picture over HDMI from the display as well, if it says that it has speakers.
 - **A menu bar on the TV set**, for a mouse, a keyboard, a controller or a wireless remote in the Pi: modes on trial, position, size, shape of the picture, test images and tones.
 - **Effects** over HDMI, drawn by the Pi's graphics chip: tube, monitor, scanlines, soft, each with controls. For the emulators to come; today the
   menu shows them with a demo picture. The shaders are compiled on a PC (`tools/shaders`), the chip needs no driver but ours.
@@ -81,6 +81,7 @@ that starts a game goes on when the game is frozen or ends. Not there: `&`. `hel
 - `ls`, `cd`, `cat`, `cp`, `mv`, `rm`, `mkdir` and the like work on the card. What the Raspberry Pi starts from can't be changed there.
 - `mkdisk save.adf Games` makes an empty disk with that name, for the C64 (`.d64`) or the Amiga (`.adf`); without a name it isn't formatted yet. `mkdisk work.hdf 20M` makes
   a hard disk for the Amiga.
+- `hdimage game.zip` makes a hard disk for the PC from a DOS game in a .zip or a folder, which starts by itself. DOS comes from the image of a hard disk of yours in `/roms/pc`.
 - `edit name` writes a text (UTF-8, up to 256 KB) in a frame below the line. Ctrl+S saves, and nothing else does; Ctrl+F finds, Ctrl+Z and Ctrl+Y go back and
   again, Ctrl+C, X and V copy, cut and paste what Shift marks, Escape leaves. While it saves, the new text is beside the old one until all of it is on the card.
 - `run gal` starts the only game whose name begins like that. While it is frozen, it is a folder: `/c64/memory`, `/c64/disk`, `/c64/video`, `/c64/states`.
@@ -146,7 +147,7 @@ An Amiga program may make a picture of two fields, one after the other, with twi
 same lines, pixels and place, and each of them shows its own half. It changes 0.2 seconds after the program did, and back in the same way; a TV set may need a moment for it, while the sound goes on. Who switches
 again soon waits longer, 2 seconds and then 10: a program that does it all the time never makes the signal jump, and shown is everything meanwhile. Where machine and signal begin with different fields, a picture is seen
 one field later (20 ms). With fast forward and back only one half is shown, each line twice. A mode that you have chosen yourself stays: 576i50 shows both fields, too, 720p50 both at once unless there is an effect.
-`option interlace off` (or *Settings* on the game's page) keeps whole pictures for this game, at once; `auto` is as usual.
+`option interlace off` (or *Settings* on the game's page) keeps whole pictures for this game, at once; `interlace: all Amiga` there does it for all of them.
 
 The NES has two controllers: the lower and the right button of yours are B and A, with Start and Select. On a keyboard the first one is the arrows, X or space for A, the key
 left of it for B, Enter for Start and Tab for Select. It is made cycle by cycle and knows 78 kinds of cartridges; another one is named when the game starts. A game with `(Europe)` in its name gets a
@@ -162,6 +163,10 @@ and is kept beside the game's states. For the music player and the pictures it i
 The disk drives of the C64 and the Amiga can be heard: motor, steps of the head, the rattle at the first track. `set drive-sound off`, `soft`, `normal` or `loud` (as long as nothing is said) is for all
 games, as is *Disk drives* on the menu's page *Sound*. A game may differ: `option drive-sound loud`, and `option drive-sound as set` to follow the others again. Both hold at once, without a reset.
 The sounds are recordings of real drives, that of the Amiga the one that WinUAE has. What is loaded faster than it was, as a C64's first program is, stays silent.
+
+With a picture over HDMI the sound comes out of the display and of the jack at the same time. `set sound-out jack` or `hdmi` (or *Goes to* on the page *Sound*) leaves one of them, `both` is as usual. With
+`hdmi` the jack is only silent while the sound really goes there: over SCART, or with a display that takes none, it comes out of the jack as before. A display that says nothing about itself gets sound only
+with `hdmi`.
 
 A hard disk for the Amiga is an image of a single partition (HDF). `mkdisk work.hdf 20M` makes an empty one; put it into a folder with the disks (ADF) to start from: the first of them is in the drive as
 long as nothing is on the hard disk, up to eight can be changed with `disk`. Under Workbench 1.3 `format drive dh0: name Work` in the CLI makes it ready. Unlike a disk the image itself is written. A state brings back the hard

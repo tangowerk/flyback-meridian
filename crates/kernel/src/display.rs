@@ -9,7 +9,7 @@
 //! but there is no free page until it is there, nor anything over the picture. A timer counts the vsyncs meanwhile, for a game that goes on.
 
 use crate::fb::{COLUMNS, Framebuffer, PAGES};
-use crate::{PERIPHERALS, clock, mailbox, mmu, println, scart, time, uart};
+use crate::{PERIPHERALS, clock, hdmi, mailbox, mmu, println, scart, time, uart};
 use alloc::vec;
 use core::ops::Range;
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -715,6 +715,7 @@ impl Chip for Display {
             return false;
         }
         self.answer = None;
+        hdmi::stop();
         mailbox::send(mailbox::message(mailbox::SET_TIMING, timing(id, mode)));
         true
     }
@@ -781,6 +782,7 @@ impl Chip for Display {
     }
 
     fn dark(&mut self) {
+        hdmi::stop();
         self.adapter = None;
         if let Some((_, valve)) = port() {
             scart::dark(valve);
