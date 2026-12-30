@@ -15,6 +15,8 @@ const AGAIN_US: u64 = 10_000_000;
 const PATIENCE_US: u64 = 3_000_000;
 /// One that couldn't be connected isn't tried again before.
 const SULK_US: u64 = 5_000_000;
+/// It called and then didn't answer: those that are paired with a computer that is on go back to that one.
+const ELSEWHERE: &str = "it doesn't answer. Is it connected to another computer? Hold its small button until the light blinks fast, then choose it at once";
 /// Devices at once: as many as there are players.
 const LINKS: usize = 4;
 const FOUND: usize = 32;
@@ -218,7 +220,7 @@ impl Servant {
 
     /// Pairs a new one.
     async fn meet(&mut self, peer: Peer, title: String) -> Result<(), Error> {
-        let handle = self.radio.connect(peer, PATIENCE_US).await?.ok_or(Error::Gone)?;
+        let handle = self.radio.connect(peer, PATIENCE_US).await?.ok_or(Error::Pairing(ELSEWHERE))?;
         let result = match self.radio.pair(handle, self.us, peer).await {
             Ok(bond) => {
                 let peer = bond.peer;

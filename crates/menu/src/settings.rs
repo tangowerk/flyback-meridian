@@ -241,6 +241,21 @@ impl Settings {
         out
     }
 
+    /// There are two files, written by turns: whatever happens to one, the other is whole. Which one is to be written.
+    pub fn file(&self) -> usize {
+        self.number as usize % 2
+    }
+
+    /// The newer one of what is in the two files.
+    pub fn newer(files: [&[u8]; 2]) -> Option<Self> {
+        let newer = |most: usize| match files.map(|data| Self::read(&data[..data.len().min(most)])) {
+            [Some(a), Some(b)] => Some(if a.number.wrapping_sub(b.number) as i32 > 0 { a } else { b }),
+            [a, b] => a.or(b),
+        };
+        // An older kernel writes only the first two parts, and the third one doesn't fit to them any more.
+        newer(FILE_LEN).or_else(|| newer(2 * PART))
+    }
+
     /// `None` if the file was cut off or isn't one of ours. Lines that a later version added are left out.
     pub fn read(data: &[u8]) -> Option<Self> {
         let mut parts = data.chunks(PART);

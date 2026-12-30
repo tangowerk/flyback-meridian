@@ -121,6 +121,17 @@ impl<D: Device> Core<D> {
                 self.patch(shape, &path, from, &data).await?;
                 Done::Nothing
             }
+            Request::Keep(path, data) => {
+                // A fault is found before anything is written.
+                match self.patch(shape, &path, 0, &data).await {
+                    Err(Error::Fault(_)) => self.write_new(shape, &path, &data).await?,
+                    done => done?,
+                }
+                if self.read(shape, &path, 0, data.len()).await? != data[..] {
+                    return Err(Fault::Other("the card has something else than was written".to_string()).into());
+                }
+                Done::Nothing
+            }
             Request::Reserve(path, size) => Done::Runs(self.reserve(shape, &path, size).await?),
             Request::MakeFolder(path) => self.make_folder(shape, &path).await?,
             Request::Remove(path) => self.remove(shape, &path).await?,

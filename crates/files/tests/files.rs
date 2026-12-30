@@ -5,6 +5,7 @@ mod common;
 use common::*;
 use luneo_beam_files::{Files, Found};
 use luneo_beam_home::{Fault, Kind, Room, Zone};
+use luneo_beam_menu::Settings;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -1187,4 +1188,81 @@ fn exchanged(kinds: Kinds, most: usize, seed: u32) {
     assert!(!bad.unwrap());
     let (now, _) = look(&image.card).unwrap();
     assert!(now.contains_key(ASIDE) && !now.contains_key(OTHER[1]) && now["/config.txt"] == before["/config.txt"], "{:?}", now.keys());
+}
+
+/// The settings with the power cut after every block, also with one of them half old and half new: there are always the ones before or the new ones.
+#[test]
+fn settings_are_the_old_or_the_new_ones() {
+    const NAMES: [&str; 2] = ["/BEAM-A.CFG", "/BEAM-B.CFG"];
+    // As the kernel finds them after a start.
+    fn found(image: &Image) -> Option<Settings> {
+        let tree = look(&image.card).unwrap().0;
+        assert!(tree["/notes.txt"].as_deref() == Some(b"others"));
+        Settings::newer(NAMES.map(|n| tree.get(n).and_then(|c| c.as_deref()).unwrap_or(&[])))
+    }
+    // With something in each of the three parts, as each may stay behind.
+    fn next(old: Option<Settings>, volume: u8) -> Settings {
+        let mut s = old.unwrap_or_default();
+        (s.number, s.volume, s.large, s.bluetooth) = (s.number + 1, volume, !s.large, !s.bluetooth);
+        s
+    }
+    fn save(image: &Image, files: &mut Files<Card>, new: &Settings) {
+        assert_eq!(wait(&image.card, || files.keep(NAMES[new.file()], &new.write())), Ok(()));
+    }
+
+    for (i, kinds) in KINDS.into_iter().enumerate() {
+        let image = Image::new("settings", kinds);
+        image.card.most.set([1, 64][i % 2]);
+        let files = &mut image.files();
+        assert_eq!(wait(&image.card, || files.write("/notes.txt", 0, b"others")), Ok(()));
+        for round in 0..7 {
+            if round == 3 {
+                // An older kernel has written the next one: it is shorter, and made anew in the round after this one.
+                let old = next(found(&image), 77);
+                let from = image.path.with_extension("one");
+                std::fs::write(&from, &old.write()[..1024]).unwrap();
+                image.mtools("mcopy", &["-o", from.to_str().unwrap(), &format!("::{}", NAMES[old.file()])]);
+                std::fs::remove_file(&from).unwrap();
+                *files = image.files();
+            }
+            let old = found(&image);
+            let new = next(old, 10 + round);
+            let slow = image.copy("slow");
+            image.card.writes.take();
+            save(&image, files, &new);
+            let writes = image.card.writes.take();
+            assert!([2, 3, 5, 6].contains(&round) == (writes.len() == 3), "{kinds:?}, round {round}: {} blocks", writes.len());
+            let mut seen_new = false;
+            for (n, (block, data)) in writes.iter().enumerate() {
+                let (at, what) = ((block - START) as u64 * 512, format!("{kinds:?}, round {round}, {} of {} blocks", n + 1, writes.len()));
+                let mut half = [0; 512];
+                slow.card.file.read_exact_at(&mut half, at).unwrap();
+                half[..200].copy_from_slice(&data[..200]);
+                for (is_half, data) in [(true, &half), (false, data)] {
+                    slow.card.file.write_all_at(data, at).unwrap();
+                    // Half an entry of a table or a folder may be anything: a card doesn't leave that.
+                    if is_half && writes.len() != 3 {
+                        continue;
+                    }
+                    let now = found(&slow);
+                    assert!(now == old && !seen_new || now == Some(new), "{what}");
+                    seen_new = now == Some(new);
+                    // Those that come after the cut are whole, and never cost the ones that were left.
+                    let (then, later) = (slow.copy("then"), next(now, 99));
+                    then.card.writes.take();
+                    save(&then, &mut then.files(), &later);
+                    assert!(found(&then) == Some(later), "{what}: the next ones");
+                }
+            }
+            assert!(seen_new && found(&image) == Some(new), "{kinds:?}, round {round}");
+        }
+        // Nobody else gets at them.
+        for name in NAMES {
+            assert_eq!(wait(&image.card, || files.patch(name, 0, b"x")), Err(Fault::ReadOnly));
+        }
+        // Counted, as others have written, too.
+        assert!(wait(&image.card, || files.room()).is_ok());
+        assert_eq!(wait(&image.card, || files.tidy()), Ok(()));
+        assert_eq!(image.fsck(), Vec::<String>::new());
+    }
 }
