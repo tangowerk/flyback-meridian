@@ -36,6 +36,12 @@ pub struct NeoGeo {
 }
 
 impl NeoGeo {
+    pub fn cpu(&self) -> &Cpu {
+        &self.cpu
+    }
+}
+
+impl NeoGeo {
     pub fn new(cart: Arc<Cart>, bios: Arc<Bios>) -> Self {
         let mut new = Self { cpu: Cpu::new(), board: Board::new(cart, bios) };
         new.cpu.reset(&mut new.board);
@@ -73,10 +79,11 @@ impl NeoGeo {
         }
     }
 
-    pub fn save(&self, out: Vec<u8>) -> Vec<u8> {
+    /// Behind what is in `out`. Nothing changes in it.
+    pub fn save(&mut self, out: Vec<u8>) -> Vec<u8> {
         let mut k = Keeper::Out(out);
         k.bytes(&mut self.cpu.to_bytes());
-        self.board.clone().keep(&mut k);
+        self.board.keep(&mut k);
         match k {
             Keeper::Out(out) => out,
             Keeper::In { .. } => Vec::new(),

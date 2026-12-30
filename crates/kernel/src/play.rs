@@ -2851,7 +2851,7 @@ impl Play {
         println!("play {:?} ({}, {} files, {} bytes)", game.title, game.system.name(), game.disks, disks.iter().map(|d| d.size).sum::<u32>());
         let name = format!("game.{}", game.kind.name());
         // Nobody knows its path yet, but its folder.
-        let zip = is_zip(&name).then(|| (format!("/games/{}/{}.zip", game.system.folder(), game.title.replace('/', " ")), None));
+        let zip = game.system.unpacks(&name).then(|| (format!("/games/{}/{}.zip", game.system.folder(), game.title.replace('/', " ")), None));
         Ok(Chosen { title: game.title.to_string(), system: game.system, name, stored, disks, zip })
     }
 
@@ -2878,7 +2878,7 @@ impl Play {
         }
         let name = self.beside.as_ref().map_or("", |b| &b.1.entry.name);
         // Which system is the same for all .zips.
-        let one = if is_zip(name) { Some(System::ALL[0]) } else { System::of_path(path) }.and_then(|s| Some((s, OneOf::new(s, name)?)));
+        let one = if System::of_path(path).is_none() && is_zip(name) { Some(System::ALL[0]) } else { System::of_path(path) }.and_then(|s| Some((s, OneOf::new(s, name)?)));
         // The list of games may not have the others yet: they may have come just now.
         let (mut disks, volume) = (Vec::new(), shelf.volume(path));
         if let Some((system, one)) = one {
@@ -2908,7 +2908,7 @@ impl Play {
         let listed = (0..library.len()).filter_map(|i| library.get(i)).find(|g| library.disks(g.id).any(|d| d.stored == stored));
         let stem = title.unwrap_or_else(|| name.rsplit_once('.').map_or(name.as_str(), |(stem, _)| stem));
         println!("play {path}, {} bytes", stored.size);
-        let zip = is_zip(&name).then(|| (path.to_string(), wanted.map(str::to_string)));
+        let zip = (is_zip(&name) && System::of_path(path).is_none()).then(|| (path.to_string(), wanted.map(str::to_string)));
         // That of a .zip is known once it is open.
         let system = listed.map(|g| g.system).or_else(|| System::of_path(path)).or(zip.as_ref().map(|_| System::ALL[0])).ok_or("no emulator for it")?;
         Ok(Chosen { title: listed.map_or(stem, |g| g.title).to_string(), system, name, stored, disks, zip })

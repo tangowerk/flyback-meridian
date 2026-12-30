@@ -35,7 +35,8 @@ impl Kind {
     const FIRST: Self = Self { system: SYSTEM, ending: 0 };
 
     pub fn new(system: System, extension: &[u8]) -> Option<Self> {
-        if extension.eq_ignore_ascii_case(ZIP.name.as_bytes()) {
+        let own = system.endings().iter().any(|e| e.name == ZIP.name);
+        if extension.eq_ignore_ascii_case(ZIP.name.as_bytes()) && !own {
             return (!system.about().app).then_some(Self { system, ending: IS_ZIP });
         }
         let ending = system.endings().iter().position(|e| extension.eq_ignore_ascii_case(e.name.as_bytes()))?;

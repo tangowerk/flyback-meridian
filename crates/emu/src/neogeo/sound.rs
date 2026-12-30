@@ -1,0 +1,89 @@
+//! 55,555 samples a second become as many as are wanted. What is too high for these is taken away, or it would be heard as something else.
+
+use alloc::{boxed::Box, vec::Vec};
+use core::f32::consts::PI;
+
+use luneo_beam_neogeo::SOUND;
+
+/// Samples that make one, and places between two of them.
+const TAPS: usize = 24;
+const PLACES: usize = 64;
+
+#[derive(Clone)]
+pub struct Rate {
+    rate: u32,
+    table: Box<[[i16; TAPS]; PLACES]>,
+    /// How far the next one is behind the first that is kept, of `SOUND.1 * rate` parts of a sample.
+    pub at: u32,
+}
+
+impl Default for Rate {
+    fn default() -> Self {
+        Self { rate: 0, table: Box::new([[0; TAPS]; PLACES]), at: 0 }
+    }
+}
+
+impl Rate {
+    fn set(&mut self, rate: u32) {
+        if self.rate == rate {
+            return;
+        }
+        (self.rate, self.at) = (rate, 0);
+        // A bit below half of the lower one of both.
+        let cut = (rate as f32 * SOUND.1 as f32 / SOUND.0 as f32).min(1.0) * 0.92;
+        for (place, taps) in self.table.iter_mut().enumerate() {
+            let one = |i: usize| {
+                let x = i as f32 - (TAPS / 2 - 1) as f32 - place as f32 / PLACES as f32;
+                let wave = if x == 0.0 { cut } else { libm::sinf(PI * x * cut) / (PI * x) };
+                wave * (0.5 + 0.5 * libm::cosf(PI * x / (TAPS / 2) as f32)).max(0.0)
+            };
+            let sum: f32 = (0..TAPS).map(one).sum();
+            taps.iter_mut().enumerate().for_each(|(i, t)| *t = libm::roundf(one(i) / sum * 16384.0) as i16);
+        }
+    }
+
+    /// Takes from `from` what is used up.
+    pub fn make(&mut self, from: &mut Vec<[i16; 2]>, rate: u32, out: &mut Vec<[i16; 2]>) {
+        if rate == 0 {
+            from.drain(..from.len().saturating_sub(TAPS));
+            return;
+        }
+        self.set(rate);
+        let whole = SOUND.1 * rate;
+        let mut first = 0;
+        while let Some(some) = from.get(first..).and_then(|s| s.first_chunk::<TAPS>()) {
+            let taps = &self.table[(self.at as u64 * PLACES as u64 / whole as u64) as usize % PLACES];
+            let sum = some.iter().zip(taps).fold([0i32; 2], |sum, (s, t)| [sum[0] + s[0] as i32 * *t as i32, sum[1] + s[1] as i32 * *t as i32]);
+            out.push(sum.map(|s| (s >> 14).clamp(-32768, 32767) as i16));
+            self.at += SOUND.0;
+            while self.at >= whole {
+                self.at -= whole;
+                first += 1;
+            }
+        }
+        from.drain(..first.min(from.len()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How loud a tone of this frequency comes out, of 10000, and how many samples there are.
+    fn tone(frequency: f32) -> (i16, usize) {
+        let whole = SOUND.0 as f32 / SOUND.1 as f32;
+        let mut from: Vec<[i16; 2]> = (0..55_555).map(|i| [libm::roundf(10_000.0 * libm::sinf(2.0 * PI * frequency * i as f32 / whole)) as i16, 0]).collect();
+        let (mut rate, mut out) = (Rate::default(), Vec::new());
+        rate.make(&mut from, 48_000, &mut out);
+        (out[1000..].iter().map(|s| s[0]).max().unwrap(), out.len())
+    }
+
+    #[test]
+    fn what_can_be_heard_stays() {
+        for frequency in [50.0, 1000.0, 10_000.0] {
+            let (loud, count) = tone(frequency);
+            assert!((9_700..10_300).contains(&loud) && (47_950..48_010).contains(&count), "{frequency}: {loud}, {count}");
+        }
+        assert!(tone(26_500.0).0 < 1_000, "{}", tone(26_500.0).0);
+    }
+}

@@ -51,6 +51,9 @@ fn cart(zip: &[u8], skip: &[String]) -> Result<Cart, String> {
         }
     }
     let game = cart.settle();
+    if cart.is_locked() {
+        return Err("its sprites are encrypted".into());
+    }
     cart.arrange(0, usize::MAX >> 8);
     if game { Ok(cart) } else { Err("no program of a game".into()) }
 }
@@ -86,7 +89,11 @@ fn main() {
                 }
             }
             machine.run_picture(held);
-            slowest = slowest.max(one.elapsed().as_secs_f64());
+            let took = one.elapsed().as_secs_f64();
+            slowest = slowest.max(took);
+            if std::env::var("TIMES").is_ok() {
+                println!("{n} {:.2}", took * 1000.0);
+            }
             loudest = loudest.max(machine.board.sound.out.iter().map(|s| s[0].unsigned_abs()).max().unwrap_or(0));
             if let Some(file) = &mut sound {
                 file.write_all(&machine.board.sound.out.iter().flatten().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>()).unwrap();

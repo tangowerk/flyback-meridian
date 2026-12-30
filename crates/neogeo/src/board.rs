@@ -224,6 +224,27 @@ impl Board {
         (self.video.own_letters, self.video.shadow, self.video.bank, self.video.mode, self.sound.own) = (true, false, false, 0, true);
     }
 
+    /// A byte as the processor would read it, where looking changes nothing.
+    pub fn peek(&self, at: u32) -> u8 {
+        let word = match at >> 20 & 15 {
+            0 => self.cart.program.get(at as usize / 2).copied().unwrap_or(0),
+            1 => self.ram[at as usize >> 1 & 0x7FFF],
+            4..8 => self.video.colour_at(at),
+            0xC => self.bios.program.get(at as usize >> 1 & 0xFFFF).copied().unwrap_or(0),
+            0xD => self.battery[at as usize >> 1 & 0x7FFF],
+            _ => 0,
+        };
+        if at & 1 == 0 { (word >> 8) as u8 } else { word as u8 }
+    }
+
+    /// Only into its memory.
+    pub fn poke(&mut self, at: u32, value: u8) {
+        if at >> 20 == 1 {
+            let (word, lanes) = (&mut self.ram[at as usize >> 1 & 0x7FFF], if at & 1 == 0 { 0xFF00 } else { 0x00FF });
+            *word = *word & !lanes | (value as u16 * 0x101) & lanes;
+        }
+    }
+
     pub fn has_died(&self) -> bool {
         self.now - self.fed > PATIENCE
     }
