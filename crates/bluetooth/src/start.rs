@@ -56,11 +56,7 @@ pub async fn start(radio: &mut Radio, patch: Option<&[u8]>, address: [u8; 6]) ->
     radio.pause(ON_US).await;
     radio.wire.hold(false);
     radio.clear();
-    // Its first moments aren't the same each time.
-    if radio.command(RESET, &[]).await.is_err() {
-        radio.clear();
-        radio.command(RESET, &[]).await?;
-    }
+    wake(radio).await?;
     if let Some(patch) = patch {
         speed_up(radio).await?;
         radio.command(TAKE_PATCH, &[]).await?;
@@ -72,7 +68,7 @@ pub async fn start(radio: &mut Radio, patch: Option<&[u8]>, address: [u8; 6]) ->
         radio.set_speed(SLOW).await;
         radio.pause(AFTER_PATCH_US).await;
         radio.clear();
-        radio.command(RESET, &[]).await?;
+        wake(radio).await?;
     }
     speed_up(radio).await?;
     let mut backwards = address;
@@ -96,6 +92,15 @@ pub async fn start(radio: &mut Radio, patch: Option<&[u8]>, address: [u8; 6]) ->
         ])
         .await?;
     Ok(About { build: u16::from_le_bytes([*low, *high]), curves: known & 6 == 6, room: *room })
+}
+
+/// Its first moments aren't the same each time.
+async fn wake(radio: &mut Radio) -> Result<(), Error> {
+    if radio.command(RESET, &[]).await.is_err() {
+        radio.clear();
+        radio.command(RESET, &[]).await?;
+    }
+    Ok(())
 }
 
 async fn speed_up(radio: &mut Radio) -> Result<(), Error> {

@@ -1162,7 +1162,7 @@ impl World for Turn<'_> {
 
 /// The longest turn of the main loop since somebody asked, and of that the network, the menu with the game, the shell, and USB. In microseconds.
 #[cfg(feature = "test-keys")]
-pub static PARTS: [core::sync::atomic::AtomicU64; 5] = [const { core::sync::atomic::AtomicU64::new(0) }; 5];
+pub static PARTS: [core::sync::atomic::AtomicU64; 6] = [const { core::sync::atomic::AtomicU64::new(0) }; 6];
 
 /// A mode that a test wants, whatever is on the screen: for a TV set only one over SCART.
 #[cfg(feature = "test-keys")]
@@ -1252,8 +1252,8 @@ impl Test {
             }
             // The longest turns, and how often the sound had nothing to play: that of the system, and that of the game.
             "turns" => {
-                let [all, net, game, shell, usb] = PARTS.each_ref().map(|n| n.swap(0, core::sync::atomic::Ordering::Relaxed));
-                Poll::Ready(Ok(format!("{all} us, net {net}, game {game}, shell {shell}, usb {usb}, sound away {}, gaps {}", w.audio.away(), w.audio.gaps())))
+                let [all, net, game, shell, usb, radio] = PARTS.each_ref().map(|n| n.swap(0, core::sync::atomic::Ordering::Relaxed));
+                Poll::Ready(Ok(format!("{all} us, net {net}, game {game}, shell {shell}, usb {usb}, radio {radio}, sound away {}, gaps {}", w.audio.away(), w.audio.gaps())))
             }
             "mode" => Poll::Ready(luneo_beam_proto::Mode::from_name(path).ok_or(Fault::NotFound).map(|mode| {
                 MODE.0.set(Some(mode));

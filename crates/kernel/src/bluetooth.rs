@@ -305,6 +305,9 @@ struct Line {
     /// Bytes that the UART marked as wrong, or that came behind lost ones.
     damaged: u32,
     held: bool,
+    /// Since the last change of speed.
+    #[cfg(feature = "test-keys")]
+    bytes: [usize; 2],
 }
 
 impl Line {
@@ -316,7 +319,14 @@ impl Line {
             write_volatile(PULL_1, read_volatile(PULL_1) & !(0xF << 28) | 0b01 << 28);
             write_volatile(PULL_2, read_volatile(PULL_2) & !0xF | 0b01 << 2);
         }
-        Self { damaged: 0, held: false }
+        Self { damaged: 0, held: false, #[cfg(feature = "test-keys")] bytes: [0; 2] }
+    }
+}
+
+#[cfg(feature = "test-keys")]
+impl Drop for Line {
+    fn drop(&mut self) {
+        println!("bluetooth: line: {} bytes came, {} damaged, {} sent at the end", self.bytes[0], self.damaged, self.bytes[1]);
     }
 }
 
@@ -334,18 +344,23 @@ impl Wire for Line {
             read_volatile(uart::DATA)
         };
         self.damaged += (word >> 8 & 0xF != 0) as u32;
+        #[cfg(feature = "test-keys")]
+        (self.bytes[0] += 1);
         Some(word as u8)
     }
 
     fn send(&mut self, data: &[u8]) -> usize {
         // SAFETY: as above.
-        data.iter().take_while(|b| unsafe {
+        let sent = data.iter().take_while(|b| unsafe {
             let room = read_volatile(uart::FLAGS) & uart::TX_FULL == 0;
             if room {
                 write_volatile(uart::DATA, u32::from(**b));
             }
             room
-        }).count()
+        }).count();
+        #[cfg(feature = "test-keys")]
+        (self.bytes[1] += sent);
+        sent
     }
 
     fn is_sent(&self) -> bool {
@@ -354,6 +369,13 @@ impl Wire for Line {
     }
 
     fn set_speed(&mut self, speed: u32) {
+        #[cfg(feature = "test-keys")]
+        {
+            // SAFETY: as above.
+            let flags = unsafe { read_volatile(uart::FLAGS) };
+            println!("bluetooth: line: {} bytes came, {} damaged, {} sent, flags {flags:x}; now {speed}", self.bytes[0], self.damaged, self.bytes[1]);
+            self.bytes = [0; 2];
+        }
         let divisor = uart::divisor(speed);
         // SAFETY: as above. Writing LINE_CONTROL makes the new divisor count, and empties the FIFOs when they are turned off before.
         unsafe {
@@ -375,6 +397,8 @@ impl Wire for Line {
     }
 
     fn power(&mut self, on: bool) {
+        #[cfg(feature = "test-keys")]
+        println!("bluetooth: power {on}");
         power(on);
     }
 
