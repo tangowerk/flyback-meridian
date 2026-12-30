@@ -1,6 +1,6 @@
 //! The self test with made-up devices as pictures, as they look on the display, and as text: render DIR
 
-use luneo_beam_post::{Link, Marks, Memory, Row, card_name, fit, functions, processor, section};
+use luneo_beam_post::{Link, Marks, Memory, Row, card_name, fit, functions, graphics, processor, section};
 use luneo_beam_proto::Mode;
 use luneo_beam_shell::{Layout, Shell};
 use luneo_beam_term::Screen;
@@ -48,6 +48,7 @@ fn main() {
             shell.wait();
             shell.report("Beam", &fit("0.1.0 \"Mostly Harmless\", 2026-12-30 14:05", width), true);
             shell.report("CPU", &fit(&processor(1500, 47, ""), width), true);
+            shell.report("GPU", &fit(&graphics(Some(([4, 2], 500))), width), true);
             let memory = Memory { size: 4096, free: 3456, tested: 3456, errors: 0 };
             shell.report("Memory", &fit(&memory.text(), width), memory.is_good());
             shell.report("Display", &fit("SD PAL, SCART, 720x576i, 50.00 Hz", width), true);
@@ -68,7 +69,7 @@ fn main() {
                     lines.iter().for_each(|l| println!("{}", l.iter().map(|s| s.text.as_str()).collect::<String>()));
                 }
             }
-            screen.show(shell.transcript(), None, 0);
+            screen.show(shell.transcript(), 0);
             let (w, h) = (of.width(), of.height());
             let mut pixels = vec![0; w * h];
             pixels.chunks_mut(w).enumerate().for_each(|(y, line)| screen.draw(y, line));

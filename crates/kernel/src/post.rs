@@ -160,15 +160,18 @@ pub struct Post {
     told: Vec<u32>,
     /// How much is free there, or why nobody knows.
     rooms: Vec<(u32, Room)>,
+    /// What the graphics chip said about itself.
+    chip: Option<String>,
     /// Since when something at USB isn't ready.
     unready: Option<u64>,
 }
 
-const STORAGE: usize = 3;
-const HANDS: usize = 4;
+const CHIP: usize = 1;
+const STORAGE: usize = 4;
+const HANDS: usize = 5;
 /// What came after its turn.
-const LATE: usize = 7;
-const STEPS: usize = 8;
+const LATE: usize = 8;
+const STEPS: usize = 9;
 /// Below the devices: the network, which may need two lines, and the clock.
 const BELOW: usize = 3;
 
@@ -177,6 +180,13 @@ impl Post {
     pub fn skip(&mut self, shell: &mut Shell) {
         if !core::mem::replace(&mut self.ended, true) {
             shell.begin();
+        }
+    }
+
+    /// Call before `poll`: asks when it is the chip's turn, and only once.
+    pub fn look_at_chip(&mut self, ask: impl FnOnce() -> Option<([u32; 2], u32)>) {
+        if self.next == CHIP && self.chip.is_none() && !self.ended {
+            self.chip = Some(words::graphics(ask()));
         }
     }
 
@@ -256,6 +266,12 @@ impl Post {
                         shell.ask_keyboard();
                     }
                     return;
+                }
+                CHIP => {
+                    // After a CPU's line in the same turn: in the next one.
+                    let Some(text) = &self.chip else { return };
+                    println!("post: GPU: {text}");
+                    self.lines.push(("GPU", fit(text, width), true));
                 }
                 n => {
                     let Some((name, text, good)) = line(n, last, facts, display) else { return };
@@ -445,7 +461,7 @@ fn line(n: usize, last: bool, facts: Facts, display: &Display) -> Option<Line> {
             };
             ("CPU", words::processor(get(mailbox::CLOCK_RATE, 3) / 1_000_000, get(mailbox::TEMPERATURE, 0) / 1000, fault), fault.is_empty())
         }
-        1 => {
+        2 => {
             let (done, errors, all) = (DONE.load(Relaxed), WRONG.load(Relaxed), free_len());
             if done < all && cores::works() && !last {
                 test_memory();
@@ -454,15 +470,15 @@ fn line(n: usize, last: bool, facts: Facts, display: &Display) -> Option<Line> {
             let memory = Memory { size: size() >> 20, free: all >> 20, tested: (done - SKIPPED.load(Relaxed)) >> 20, errors };
             ("Memory", memory.text(), memory.is_good())
         }
-        2 => {
+        3 => {
             let (mode, mhz) = (display.mode(), 1_000_000_000_000 / display.period_ns());
             let lines = if mode.timing().interlaced { "i" } else { "p" };
             let port = if mode.is_scart() { "SCART" } else { "HDMI" };
             ("Display", format!("{}, {port}, {}x{}{lines}, {}.{:02} Hz", standard(mode, mhz), mode.width(), mode.height(), mhz / 1000, mhz % 1000 / 10), true)
         }
         // Not the address, where a video shows it to everybody.
-        5 if facts.address.is_some() && record::taken().is_some() => ("Network", format!("{} Mbit/s, DHCP", facts.mbit.unwrap_or(0)), true),
-        5 => match (facts.mbit, facts.address) {
+        6 if facts.address.is_some() && record::taken().is_some() => ("Network", format!("{} Mbit/s, DHCP", facts.mbit.unwrap_or(0)), true),
+        6 => match (facts.mbit, facts.address) {
             (None | Some(_), None) if !last => return None,
             (None, _) => ("Network", "no cable".into(), false),
             (Some(mbit), None) => ("Network", format!("{mbit} Mbit/s, DHCP gave no address yet"), true),

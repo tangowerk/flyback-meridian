@@ -110,6 +110,14 @@ pub fn processor(mhz: u32, celsius: u32, fault: &str) -> String {
     text
 }
 
+/// Version and MHz of the graphics chip, if it answers: QEMU has none, which is no fault.
+pub fn graphics(chip: Option<([u32; 2], u32)>) -> String {
+    match chip {
+        Some(([major, minor], mhz)) => format!("{}V3D {major}.{minor}, {mhz} MHz", if major == 4 { "VideoCore VI, " } else { "" }),
+        None => "no answer".into(),
+    }
+}
+
 /// Megabytes that are free, tested and not left out, and words that were wrong.
 #[derive(Clone, Copy, Debug)]
 pub struct Memory {
@@ -170,6 +178,13 @@ mod tests {
         let bad = processor(1500, 47, "core 1 doesn't answer");
         assert_eq!(fit(&bad, 71), "4x Cortex-A72, 1500 MHz, 47 \u{b0}C, core 1 doesn't answer");
         assert!(fit(&bad, 29).lines().all(|l| l.chars().count() <= 29));
+    }
+
+    #[test]
+    fn chips() {
+        let text = graphics(Some(([4, 2], 500)));
+        assert_eq!((fit(&text, 31), text), ("VideoCore VI, V3D 4.2, 500 MHz".into(), "VideoCore VI, V3D 4.2, 500 MHz".into()));
+        assert_eq!(graphics(None), "no answer");
     }
 
     #[test]

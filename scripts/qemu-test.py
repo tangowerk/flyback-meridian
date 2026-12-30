@@ -2206,8 +2206,10 @@ def test_post():
         log = run("post", "sticks", "ready", start_told, ("-drive", f"if=sd,format=raw,file={POST_CARD}", *all.extra(), *all.there(0)))
     assert "PANIC" not in log and "EXCEPTION" not in log
     names = re.findall(r"^post: (\w+)", log, re.M)
-    assert names == ["CPU", "Memory", "Display", "Storage", "Storage", "Storage", "HID", "HID", "Network", "Clock", "Storage", "over"], names
+    assert names == ["CPU", "GPU", "Memory", "Display", "Storage", "Storage", "Storage", "HID", "HID", "Network", "Clock", "Storage", "over"], names
     assert re.fullmatch(r"4x Cortex-A72, \d+ MHz, \d+ °C", told(log, "CPU")[0][0]), told(log, "CPU")
+    # QEMU has no such chip, which isn't the Pi's fault.
+    assert told(log, "GPU") == [["no answer"]], told(log, "GPU")
     assert re.fullmatch(r"2048 MB, \d+ MB free, (test OK|\d+ MB tested OK|not tested)", told(log, "Memory")[0][0]), told(log, "Memory")
     # How much is free is only told if it was counted in time, which a busy computer may be too slow for.
     card, first, bad, late = ([part for part in device if not re.fullmatch(r"\d+ MB free", part)] for device in told(log, "Storage"))

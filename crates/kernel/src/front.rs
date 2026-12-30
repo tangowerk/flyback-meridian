@@ -117,6 +117,7 @@ impl Front {
             }
         }
         if self.shown {
+            self.post.look_at_chip(|| osd.chip());
             let about = About { us: osd.typing().1, paired: if osd.bluetooth() { &osd.beam.door.air.paired } else { &[] }, columns: self.home.columns(), rows: self.home.rows().0 };
             self.post.poll(self.hurry, now, facts, &about, keys, display, status, shelf, &mut self.shell);
         } else {

@@ -54,7 +54,7 @@ retro games.
    How fast the processor runs is in the menu under System, Processor: 1800 MHz are normal for a Pi 4 B from revision 1.4 on, and overclocked on older ones.
    Beam writes that line itself and tries it for a minute first; whoever sets the clock or the voltage by hand is left alone.
 3. Put the card in, connect the network, switch on. The first start takes a little longer: the files get the whole card, a page tells how far that is, and the device restarts once by itself.
-   Then the start screen stays until a key is pressed; the device tells how it is: processor, memory, all storage (`boot` is what it was started from, `home` where games and what you save are), keyboards, mice and controllers,
+   Then the start screen stays until a key is pressed; the device tells how it is: processor, graphics chip, memory, all storage (`boot` is what it was started from, `home` where games and what you save are), keyboards, mice and controllers,
    and its address. And then there is a shell. With a keyboard plugged in it asks once which one that is, German or US;
    `keyboard 1` and `keyboard 2` change it later. Whoever has only a remote or a controller, or comes over the network, isn't asked.
 4. Put a game on it, best after this first start: before it the card has room for 18 MB only. Either switch off and copy it to the card in a PC, or over the network, once the PC is let in ([From a PC](#from-a-pc)):

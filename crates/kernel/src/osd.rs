@@ -433,6 +433,11 @@ impl Osd {
         self.menu.settings.is_new
     }
 
+    /// See `Gpu::about`.
+    pub fn chip(&mut self) -> Option<([u32; 2], u32)> {
+        self.gpu.about()
+    }
+
     pub fn zone(&self) -> Zone {
         self.menu.settings.zone
     }
