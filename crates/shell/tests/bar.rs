@@ -131,7 +131,7 @@ fn games() {
     d.settle();
     // The picture of the one in front stands for it.
     right(&mut d, "Galaga");
-    assert_eq!((d.marked().0, d.menu()), ("Galaga", vec!["Go on", "Save state...", "Load state...", "Joystick in port 2", "Reset...", "End game", "List states"]));
+    assert_eq!((d.marked().0, d.menu()), ("Galaga", vec!["Go on", "Save state...", "Load state...", "Joystick in port 2", "Reset...", "End game", "Fast forward", "Back 10 seconds", "List states"]));
     act(&mut d, "Reset...");
     assert_eq!((d.world.wishes.as_slice(), d.menu().len()), (&[Wish::Show(Sheet::Reset)][..], 0));
     // Back from there one is where one was, and the joystick keeps it open.
@@ -187,7 +187,7 @@ fn over_a_game() {
     d.shell.button(Button::Down, true);
     d.shell.button(Button::Down, false);
     d.settle();
-    assert_eq!((d.marked(), d.menu().len()), (("Galaga", "Save state..."), 8));
+    assert_eq!((d.marked(), d.menu().len()), (("Galaga", "Save state..."), 10));
     d.press(UP);
     d.press(ENTER);
     assert!(!d.shell.is_bar_open() && d.world.wishes == [Wish::GoOn] && d.world.on_screen);
@@ -198,7 +198,14 @@ fn over_a_game() {
         d.settle();
         assert_eq!(d.world.wishes.last(), Some(&wish));
     }
+    // Through the time of the game, from the menu or with the keys that stand beside it.
     d.run("run galaga");
+    for (letter, wish) in [("f", Wish::Hurry), ("b", Wish::Rewind)] {
+        d.shell.menu_key();
+        d.shell.text(letter);
+        d.press(ENTER);
+        assert!(d.world.wishes.last() == Some(&wish) && !d.shell.is_bar_open() && d.world.on_screen);
+    }
     d.world.wishes.clear();
     d.shell.menu_key();
     d.press(RIGHT);

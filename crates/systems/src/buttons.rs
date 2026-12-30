@@ -13,9 +13,9 @@ pub const BUTTONS: [(&str, &str); 16] = [
     ("lb", "LB"), ("rb", "RB"), ("lt", "LT"), ("rt", "RT"), ("select", "Select"), ("start", "Start"), ("l3", "L3"), ("r3", "R3"),
 ];
 pub const SELECT: usize = 12;
-/// What goes together with Select: the four on the right switch their autofire on and off, the triggers are for whoever drives the machine.
+/// What goes together with Select: the four on the right switch their autofire on and off, the triggers and the left shoulder are for whoever drives the machine.
 const TURBO: u32 = 0xF0;
-const TOGETHER: u32 = TURBO | 0xC00;
+const TOGETHER: u32 = TURBO | 0xD00;
 
 /// So many pictures from one press to the next; 0: held as long as the button.
 pub const RATES: [u8; 5] = [0, 2, 3, 5, 10];
@@ -396,6 +396,12 @@ mod tests {
             let seen = play(System::C64, &l, &[(1, &["select"]), (2, &["select", "a"]), (40, &["select"]), (2, &["select", "a"]), (2, &["select", "rt"]), (9, &[])]);
             assert_eq!((seen.iter().filter(|s| s.turbo == 16).count(), seen.iter().filter(|s| s.together == 1 << at("rt")).count()), (2, 2));
             assert!(seen.iter().all(|s| s.pad == 0 && s.keys == [0; 8] && s.mouse == 0));
+            // Held as long as one likes, for whoever drives the machine.
+            for button in ["lt", "rt", "lb"] {
+                let seen = play(System::Amiga, &l, &[(3, &["select"]), (200, &["select", button]), (4, &["select"]), (30, &[])]);
+                assert!(seen[3..203].iter().all(|s| s.together == 1 << at(button)) && seen[203].together == 0, "{button}");
+                assert!(seen.iter().all(|s| s.pad == 0 && s.keys == [0; 8] && s.mouse == 0 && s.turbo == 0), "{button}");
+            }
         }
         // The other one first, or both at once: that is no combination.
         assert!(play(System::C64, &Layout::default(), &[(3, &["a"]), (9, &["select", "a"])]).iter().all(|s| s.pad == 16 && s.turbo == 0));

@@ -2,6 +2,8 @@
 //!
 //! Four letters for system and version, sum of the game, sum of the rest, the rest.
 
+use core::cmp::Ordering;
+
 use alloc::vec::Vec;
 
 use crate::{Error, sum};
@@ -26,8 +28,16 @@ pub fn finish(mut out: Vec<u8>) -> Vec<u8> {
 /// What is in it, if it is one of this game and whole.
 pub fn open<'a>(state: &'a [u8], magic: &[u8; 4], game: u64) -> Result<&'a [u8], Error> {
     let (header, rest) = state.split_at_checked(HEADER).ok_or(Error::State)?;
-    let is = header[..4] == *magic && header[4..12] == game.to_le_bytes() && header[12..] == sum(rest).to_le_bytes();
-    if is { Ok(rest) } else { Err(Error::State) }
+    if header[..3] != magic[..3] || header[4..12] != game.to_le_bytes() || header[12..] != sum(rest).to_le_bytes() {
+        return Err(Error::State);
+    }
+    // The last letter is the version, a digit. The sum doesn't cover it.
+    match header[3].cmp(&magic[3]) {
+        Ordering::Equal => Ok(rest),
+        _ if !header[3].is_ascii_digit() => Err(Error::State),
+        Ordering::Less => Err(Error::OlderState),
+        Ordering::Greater => Err(Error::NewerState),
+    }
 }
 
 /// The same without a look at the game and the sum.

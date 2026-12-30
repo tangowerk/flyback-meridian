@@ -2134,3 +2134,20 @@ mod tests {
         assert_eq!(view(&m.bus, 0x1000, 0x8000), 0x22);
     }
 }
+
+/// Not from badline (scripts/sync-badline.sh).
+impl C64 {
+    /// The whole machine behind what is in `out`, quick to write and to read: not packed, without the two pictures. Only for this program.
+    pub fn save_plain(&mut self, out: Vec<u8>) -> Vec<u8> {
+        crate::state::save_plain(out, |s| self.snap(s))
+    }
+
+    /// A machine from that. Its pictures are black until the next one is complete.
+    pub fn from_plain(data: &[u8]) -> Result<C64, crate::state::StateError> {
+        use crate::state::Blank;
+        let mut c = C64::new(Roms::blank());
+        crate::state::load_plain(data, |s| c.snap(s))?;
+        c.apply_clock(false);
+        Ok(c)
+    }
+}

@@ -1067,6 +1067,136 @@ def test_states():
         check_card(STATES_CARD)
 
 
+def through_time(what, qmp_path, wait, port):
+    """Back in a game as long as keys are held, and from the menu; or forward, faster than time."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+
+    def until(what, good):
+        end = time.monotonic() + 60
+        while not good(at := sprite(qmp_path, f"qemu-{name}")):
+            assert time.monotonic() < end, f"{what}: the sprite is at {at}"
+            time.sleep(0.1)
+        return at
+
+    def still():
+        at = until("the game", bool)
+        while (now := (time.sleep(1), sprite(qmp_path, f"qemu-{name}"))[1]) != at:
+            at = now
+        return at
+
+    def moved(*how):
+        before = still()
+        press(*how)
+        until("moved", lambda at: at and at != before)
+        return still()
+
+    def counted(pattern, n):
+        """The numbers of the n-th line like this."""
+        end = time.monotonic() + 30
+        while len(found := re.findall(pattern, wait.log())) < n:
+            assert time.monotonic() < end, f"not {n} times: {pattern}"
+            time.sleep(0.1)
+        return [int(v) for v in found[n - 1]]
+
+    name = what
+    right = ["=4f"] * 10
+    press("m0")
+    assert wait("2 games and 4 ROMs read in"), "list not read"
+    press("P", "o")
+    assert wait("game in 384x272"), "no game"
+    start = until("the game", lambda at: at == (168, 145))
+    if what == "forward":
+        line = r"forward: (\d+) pictures in (\d+) ms, (\d+) of them shown"
+        # With the arrow held it goes as far in less time; how fast is a matter of the computer.
+        press("[e2+4e", "@2", "]4e+e2")
+        pictures, _, shown = counted(line, 1)
+        assert pictures > shown > 0, (pictures, shown)
+        # It only goes on without the keys if it is switched on, by keys or in the menu.
+        for i, switch in enumerate((["=4d+e2"], ["m", "@0.3", "F", "o"])):
+            press(*switch, "@1")
+            assert len(re.findall(line, wait.log())) == i + 1, "it ended by itself"
+            at = moved(*right)
+            press(*switch)
+            pictures, _, shown = counted(line, i + 2)
+            assert pictures > shown > 0, (pictures, shown)
+            assert still() == at, "it went on moving"
+        # The keys are nobody's while there is no Alt.
+        press("[4e", "]4e", "@1")
+        assert len(re.findall(line, wait.log())) == 3
+        # Nor does it stay on for the next game.
+        press("=4d+e2", "@1", "m6")
+        counted(line, 4)
+        return
+    line = r"back: (\d+) pictures in \d+ ms, (\d+) more in (\d+) marks"
+    time.sleep(3)
+    first = moved(*right)
+    second = moved(*right)
+    # Held until it is where it was, and then on from there.
+    press("[e2+4b")
+    until("back", lambda at: at == first)
+    press("]4b+e2")
+    gone, left, _ = counted(line, 1)
+    assert gone > 20 and left > 20, (gone, left)
+    assert moved(*["=50"] * 5) not in (first, second)
+    # As far as it goes, where it stays.
+    press("[e2+4b")
+    until("the beginning", lambda at: at == start)
+    end = time.monotonic() + 60
+    while time.monotonic() < end:
+        time.sleep(3)
+        press("]4b+e2")
+        if counted(line, len(re.findall(line, wait.log())))[1] == 0:
+            break
+        press("[e2+4b")
+    else:
+        raise AssertionError("no end")
+    assert still() == start
+    # It is the machine of then that is saved, and whoever loads a state can go back to before that.
+    third = moved(*right)
+    press("m2", "@0.3", "o")
+    assert wait("S1: ") and wait("KB written"), "not saved"
+    fourth = moved(*right)
+    time.sleep(2)
+    press("m3", "@0.3", "o")
+    until("loaded", lambda at: at == third)
+    time.sleep(1)
+    press("[e2+4b")
+    until("before it was loaded", lambda at: at == fourth)
+    press("]4b+e2")
+    # Undo is still about what was loaded.
+    press("m3", "@0.3", "9")
+    until("undone", lambda at: at == fourth)
+    # From the menu: some seconds at once.
+    fifth = moved(*right)
+    count = len(re.findall(line, wait.log()))
+    press("m", "@0.3", "B", "o")
+    gone, left, _ = counted(line, count + 1)
+    assert gone >= 490 or left == 0, (gone, left)
+    until("ten seconds back", lambda at: at != fifth)
+    # Another machine has nothing to go back to: at most the last moments.
+    press("m5", "2")
+    assert wait("game in 384x272", 2), "no reset"
+    until("reset", lambda at: at == start)
+    press("[e2+4b", "@2", "]4b+e2")
+    assert still() == start
+
+
+def in_time(what):
+    fill_states(card := ROOT / f"target/test-{what}-card.img")
+    log = run(what, "keys", "ready", functools.partial(through_time, what), ("-drive", f"if=sd,format=raw,file={card}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log and "crash" not in log, what
+    check_card(card)
+
+
+def test_rewind():
+    in_time("rewind")
+
+
+def test_forward():
+    in_time("forward")
+
+
 def is_whole_state(data):
     """What crates/saves/src/file.rs asks of one."""
     if data[:8] not in (b"LBSAVE1\n", b"LBSAVE2\n"):
@@ -2984,6 +3114,72 @@ def views(from_file):
     assert ("Pictures comes from a file, version" in log) == from_file, "the wrong viewer"
     assert "PANIC" not in log and "EXCEPTION" not in log
     check_card(VIEWER_CARD)
+
+
+NES_CARD = ROOT / "target/test-nes-card.img"
+
+
+def nes(again, qmp_path, wait, port):
+    """A game for the NES: its picture in a mode of its own, a key, its settings, its folder, and the memory with the battery. `again`: after the power was gone."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
+
+    def until_said(line, want):
+        end = time.monotonic() + 30
+        while not answered(line, want, timeout=1):
+            assert time.monotonic() < end, f"{line}: never {want}"
+
+    def shows(what, size):
+        end = time.monotonic() + 30
+        while True:
+            screenshot(qmp_path, "qemu-nes")
+            _, now, _, data = (ROOT / "target/qemu-nes.ppm").read_bytes().split(b"\n", 3)
+            if now == size and len(set(data[i:i + 3] for i in range(0, len(data), 3))) > 8:
+                return
+            assert time.monotonic() < end, f"{what}: {now}"
+            time.sleep(0.2)
+
+    ask("start|/games/nes/Probe.nes", 'Ok("done")')
+    # It counts its starts where the battery is.
+    starts, place = "read|/nes/memory|24576", "read|/nes/memory|19"
+    until_said(starts, 'Ok("64 \\"\\\\u{1}')
+    if again:
+        # It went on where it was, and the button on the console leaves what is with the battery.
+        assert not answered(place, 'Ok("64 \\"<', timeout=1), "it began anew"
+        ask("reset|", 'Ok("done")')
+        until_said(starts, 'Ok("64 \\"\\\\u{2}')
+        until_said(place, 'Ok("64 \\"<')
+        ask("start|/games/nes/Probe (Europe).nes", 'Ok("done")')
+        assert wait("NES-PAL"), "no PAL mode"
+        quiet(answered)
+        return
+    shows("the game", b"256 240")
+    ask("list|/nes", 'Ok("cpu:Folder:0 | states:Folder:0 | video:Folder:0 | memory:File:65536")')
+    until_said(place, 'Ok("64 \\"<')
+    keys.press("127.0.0.1", "=4f", port=port)
+    end = time.monotonic() + 10
+    while answered(place, 'Ok("64 \\"<', timeout=1):
+        assert time.monotonic() < end, "the key does nothing"
+    ask("options|", 'Ok("region auto | palette neutral | overscan show | sprite-limit on | sound nes')
+    ask("option|palette|1", 'Ok("done")')
+    ask("start|/games/nes/Unknown.nes", 'Err(Other("a cartridge of a kind that isn\'t known here: mapper 200"))')
+    quiet(answered)
+
+
+def test_nes():
+    make_card(NES_CARD)
+    probe = (ROOT / "crates/emu-check/nes/probe.nes").read_bytes()
+    with tempfile.TemporaryDirectory() as tmp:
+        (folder := pathlib.Path(tmp, "games/nes")).mkdir(parents=True)
+        (folder / "Probe.nes").write_bytes(probe)
+        # Another game: a byte that nobody uses.
+        (folder / "Probe (Europe).nes").write_bytes(probe[:0x3F10] + b"\0" + probe[0x3F11:])
+        (folder / "Unknown.nes").write_bytes(probe[:6] + b"\x82\xC0" + probe[8:])
+        subprocess.run(["mcopy", "-s", "-i", f"{NES_CARD}@@1048576", folder.parent, "::"], check=True)
+    for again in (False, True):
+        log = run("nes again" if again else "nes", "systems", "ready", functools.partial(nes, again), ("-drive", f"if=sd,format=raw,file={NES_CARD}"))
+        assert "PANIC" not in log and "EXCEPTION" not in log
+        check_card(NES_CARD)
 
 
 RINGLET_CARD = ROOT / "target/test-ringlet-card.img"
@@ -5408,7 +5604,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_clock, test_games, test_play, test_states, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_ringlet, test_pull, test_buttons, test_joysticks, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_clock, test_games, test_play, test_states, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_ringlet, test_pull, test_buttons, test_joysticks, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):

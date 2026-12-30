@@ -1,0 +1,11 @@
+[package]
+name = "luneo-beam-nes"
+description = "NES whose processor, picture and sound run cycle by cycle, without the standard library"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+libm = "0.2"

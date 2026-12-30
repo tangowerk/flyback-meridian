@@ -123,6 +123,10 @@ impl Host for Here {
         HEAP.lock().used()
     }
 
+    fn free(&self) -> usize {
+        HEAP.lock().free()
+    }
+
     fn crew(&self) -> &dyn Crew {
         &Helpers
     }

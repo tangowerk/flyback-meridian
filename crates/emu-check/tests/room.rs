@@ -88,6 +88,10 @@ impl Host for Here {
         0
     }
 
+    fn free(&self) -> usize {
+        32 << 20
+    }
+
     fn crew(&self) -> &dyn Crew {
         &Alone
     }
