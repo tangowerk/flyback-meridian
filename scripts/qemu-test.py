@@ -449,9 +449,13 @@ def check_card(card=CARD, cut=False, behind=False):
 
 def check_files(path, cut=False, behind=False):
     r = subprocess.run(["fsck.fat", "-n", path], stdout=subprocess.PIPE, text=True)
+    out = r.stdout
+    if cut:
+        # What a file gets is in the table before its entry says so. One file was being written; one that is too short is never right.
+        out = re.sub(r"^/.*\n  File size is (\d+) bytes, cluster chain length is > \1 bytes\.\n  Truncating file to \1 bytes\.\n", "", out, count=1, flags=re.M)
     # embedded-sdmmc 0.10 counts one freed cluster too few when it empties a file: only a hint, nothing is lost.
     hint = ("Free cluster summary wrong", "  Auto-correcting.", "Leaving filesystem unchanged.") + (("FATs differ but appear to be intact.", "  Using first FAT.") if behind else ())
-    rest = [line for line in r.stdout.splitlines()[1:-1] if line and not line.startswith(hint) and not (cut and re.fullmatch(r"Reclaimed \d+ unused clusters? \(\d+ bytes\)\.", line))]
+    rest = [line for line in out.splitlines()[1:-1] if line and not line.startswith(hint) and not (cut and re.fullmatch(r"Reclaimed \d+ unused clusters? \(\d+ bytes\)\.", line))]
     assert not rest, r.stdout
 
 
