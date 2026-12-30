@@ -4,8 +4,10 @@
 set -eu
 cd "$(dirname "$0")/.."
 target=aarch64-unknown-none
-# As in build.sh.
-export CARGO_TARGET_AARCH64_UNKNOWN_NONE_RUSTFLAGS="-C target-cpu=cortex-a72 -C target-feature=-aes,-sha2 --remap-path-prefix=$HOME=/home/user"
+# As in build.sh, where it says why.
+align=,-strict-align
+rustc --target $target -C target-feature=-strict-align --print cfg >/dev/null 2>&1 || align=
+export CARGO_TARGET_AARCH64_UNKNOWN_NONE_RUSTFLAGS="-C target-cpu=cortex-a72 -C target-feature=-aes,-sha2$align --remap-path-prefix=$HOME=/home/user"
 mkdir -p target/apps
 app() {
     name=$1 version=$2
