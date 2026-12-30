@@ -9,13 +9,13 @@
 
 // Up to 128 bytes everything is read before anything is written, from the front and from the back, where both may overlap: that also does for
 // `memmove`. Beyond that 64 bytes at a time to places that are multiples of 16, and what is left once more from the back.
-#[cfg(all(target_arch = "aarch64", target_os = "none"))]
+#[cfg(target_arch = "aarch64")]
 core::arch::global_asm!(
     r#"
 .section .text.memory, "ax"
 .balign 64
-.global memmove
-memmove:
+.global beam_memmove
+beam_memmove:
     sub     x6, x0, x1
     cmp     x2, #128
     ccmp    x6, x2, #2, hi              // far enough behind it, or before it, which is a large number here
@@ -25,8 +25,8 @@ memmove:
     ccmp    x6, x2, #2, hi
     b.lo    20f
 
-.global memcpy
-memcpy:
+.global beam_memcpy
+beam_memcpy:
     add     x4, x1, x2
     add     x5, x0, x2
     cmp     x2, #16
@@ -142,8 +142,8 @@ memcpy:
     ret
 
 .balign 64
-.global memset
-memset:
+.global beam_memset
+beam_memset:
     dup     v0.16b, w1
     add     x5, x0, x2
     cmp     x2, #16
@@ -183,10 +183,8 @@ memset:
     ret
 
 .balign 64
-.global memcmp
-.global bcmp
-memcmp:
-bcmp:
+.global beam_memcmp
+beam_memcmp:
     subs    x2, x2, #32
     b.lo    2f
 1:  ldp     x3, x4, [x0], #16
@@ -231,6 +229,17 @@ bcmp:
     cneg    w0, w0, lo
     ret
 "#
+);
+
+// The names that the compiler calls. On Linux for ARM they have others: there tests/all.rs tries them beside those of its library.
+#[cfg(all(target_arch = "aarch64", target_os = "none"))]
+core::arch::global_asm!(
+    ".global memmove, memcpy, memset, memcmp, bcmp",
+    ".set memmove, beam_memmove",
+    ".set memcpy, beam_memcpy",
+    ".set memset, beam_memset",
+    ".set memcmp, beam_memcmp",
+    ".set bcmp, beam_memcmp",
 );
 
 /// Pixels as their bytes, on a computer whose lowest byte comes first: blue, green, red and one more.
