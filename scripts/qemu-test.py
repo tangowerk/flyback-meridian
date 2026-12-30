@@ -4538,6 +4538,12 @@ def pads(qmp_path, wait, port):
     says("the controller goes on", r"Bluetooth, there, presses \[0, 0, 0, 0, 1, ")
     by_radio(1, ["=29"])
     says("Escape by radio", "not watched")
+    # An Apple keyboard, German: its key left of 1 calls itself the other one, and means <.
+    press(*typed("echo a>b"), "=28", "@0.3")
+    by_radio(1, [*typed("pads"), "=35", "=05", "=28"])
+    says("the key left of 1", ", watched")
+    by_radio(1, ["=29"])
+    says("and back", "not watched")
     # It goes away with a key held, and that ends: else the next letters would have shift.
     air(b"r", b"\1\0\1\2" + bytes(7))
     air(b"c", b"\1")

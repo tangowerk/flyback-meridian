@@ -101,7 +101,7 @@ impl Bond {
         u32::from_le_bytes([a, b, c, if peer.classic { 0xFE } else { 0xFF }])
     }
 
-    /// A line for a file: address, key, the key's name, identity, and what the device calls itself. Of a classic one maker and product, and the description of its reports in
+    /// A line for a file: address, key, the key's name, identity, and what the device calls itself. Of a classic one maker, product and the country of its keys, and the description of its reports in
     /// place of the third and fourth. The first letter says which kind, large with a code, and `k` is a classic one that typed ours. Older versions leave out lines that they don't know.
     pub fn write(&self) -> String {
         let letter = if self.peer.classic { 'c' } else if self.peer.random { 'r' } else { 'p' };
@@ -111,9 +111,10 @@ impl Bond {
             // Only classic ones.
             Proof::Keys => 'k',
         });
-        let ids = self.classic.as_ref().map(|i| [i.vendor.to_be_bytes(), i.product.to_be_bytes()]);
+        // The country only if there is one: kernels from before it read the others.
+        let ids = self.classic.as_ref().map(|i| [&i.vendor.to_be_bytes()[..], &i.product.to_be_bytes(), &[i.country][..(i.country != 0) as usize]].concat());
         let [third, fourth] = match (&self.classic, &ids) {
-            (Some(input), Some(ids)) => [ids.as_flattened(), &input.description],
+            (Some(input), Some(ids)) => [&ids[..], &input.description],
             _ => [&self.name[..], &self.identity],
         };
         for part in [&self.peer.address[..], &self.key, third, fourth] {
@@ -151,9 +152,10 @@ impl Bond {
         bond.key = hex(words.next()?)?;
         let (third, fourth) = (words.next()?, words.next()?);
         if classic {
-            let [a, b, c, d] = hex(third)?;
+            let ids = bytes(third)?;
+            let (&[a, b, c, d], country @ ([] | [_])) = ids.split_first_chunk()? else { return None };
             let description = bytes(fourth).filter(|d| d.len() <= crate::attributes::MOST)?;
-            bond.classic = Some(Input { vendor: u16::from_be_bytes([a, b]), product: u16::from_be_bytes([c, d]), description, ..Input::default() });
+            bond.classic = Some(Input { vendor: u16::from_be_bytes([a, b]), product: u16::from_be_bytes([c, d]), country: country.first().copied().unwrap_or(0), description, ..Input::default() });
         } else {
             (bond.name, bond.identity) = (hex(third)?, hex(fourth)?);
         }

@@ -305,9 +305,10 @@ impl Radio {
         }
         let [vendor, product] = sdp::maker(&answers[1].bytes);
         let description = sdp::description(&answers[0].bytes).filter(|d| !d.is_empty() && d.len() <= crate::attributes::MOST).map(<[u8]>::to_vec);
-        self.say(format_args!("of the maker {vendor:04x}:{product:04x}, describes itself with {} bytes", description.as_ref().map_or(0, Vec::len)));
+        let country = sdp::country(&answers[0].bytes);
+        self.say(format_args!("of the maker {vendor:04x}:{product:04x}, country {country} (13: ISO, 33: US), describes itself with {} bytes", description.as_ref().map_or(0, Vec::len)));
         let description = description.or(types.then(|| SIMPLE.to_vec())).ok_or(Error::Pairing("it doesn't say what it is"))?;
-        Ok(Input { vendor, product, description, ..Input::default() })
+        Ok(Input { vendor, product, country, description, ..Input::default() })
     }
 
     /// Pairs a new one. The link stays, and its reports come.

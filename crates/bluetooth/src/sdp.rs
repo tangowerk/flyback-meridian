@@ -2,8 +2,8 @@
 
 use alloc::vec::Vec;
 
-/// "I am operated by a person", and its description of the reports.
-pub const INPUT: (u16, [u16; 2]) = (0x1124, [0x0206, 0x0206]);
+/// "I am operated by a person": the country of its keys, and its description of the reports. And two between them that nobody needs.
+pub const INPUT: (u16, [u16; 2]) = (0x1124, [0x0203, 0x0206]);
 /// Who made it: vendor and product.
 pub const MAKER: (u16, [u16; 2]) = (0x1200, [0x0201, 0x0202]);
 
@@ -87,7 +87,7 @@ fn value(answer: &[u8], wanted: u16) -> Option<(u8, &[u8])> {
 /// The description of the reports.
 pub fn description(answer: &[u8]) -> Option<&[u8]> {
     const REPORTS: u8 = 0x22;
-    let (LIST, all) = value(answer, INPUT.1[0])? else { return None };
+    let (LIST, all) = value(answer, INPUT.1[1])? else { return None };
     elements(all).filter(|e| e.0 == LIST).find_map(|(_, one)| {
         let mut parts = elements(one);
         match (parts.next()?, parts.next()?) {
@@ -95,6 +95,11 @@ pub fn description(answer: &[u8]) -> Option<&[u8]> {
             _ => None,
         }
     })
+}
+
+/// The form of its keys, as USB numbers it; 0: it doesn't say.
+pub fn country(answer: &[u8]) -> u8 {
+    if let Some((NUMBER, [country])) = value(answer, INPUT.1[0]) { *country } else { 0 }
 }
 
 /// Vendor and product; 0: it doesn't say.
@@ -120,7 +125,10 @@ mod tests {
     fn finds_the_description() {
         let all = answer(b"\x05\x01\x09\x06");
         assert_eq!(description(&all), Some(&b"\x05\x01\x09\x06"[..]));
-        assert_eq!(maker(&all), [0, 0]);
+        assert_eq!((maker(&all), country(&all)), ([0, 0], 0));
+        assert_eq!(country(&[0x35, 9, 0x35, 7, 0x09, 2, 3, 0x08, 13, 0x28, 1]), 13);
+        // Of another size it is something else.
+        assert_eq!(country(&[0x35, 8, 0x35, 6, 0x09, 2, 3, 0x09, 0, 13]), 0);
         for len in 0..all.len() {
             assert_eq!(description(&all[..len]), None, "{len}");
         }
@@ -130,7 +138,7 @@ mod tests {
     #[test]
     fn puts_the_pieces_together() {
         let mut a = Answer::default();
-        assert_eq!(a.ask(INPUT), [6, 0, 1, 0, 15, 0x35, 3, 0x19, 0x11, 0x24, 2, 88, 0x35, 5, 0x0A, 2, 6, 2, 6, 0]);
+        assert_eq!(a.ask(INPUT), [6, 0, 1, 0, 15, 0x35, 3, 0x19, 0x11, 0x24, 2, 88, 0x35, 5, 0x0A, 2, 3, 2, 6, 0]);
         assert_eq!(a.take(&[7, 0, 1, 0, 8, 0, 3, 1, 2, 3, 2, 8, 9]), Some(true));
         assert_eq!(a.ask(INPUT)[..5], [6, 0, 2, 0, 17]);
         assert_eq!(a.ask(INPUT)[19..], [2, 8, 9]);

@@ -47,6 +47,8 @@ pub struct Input {
     pub name: String,
     pub vendor: u16,
     pub product: u16,
+    /// Which form a keyboard has, as with USB; 0: it doesn't say.
+    pub country: u8,
     /// As with USB.
     pub description: Vec<u8>,
     /// Handle, number of the report, and what for.

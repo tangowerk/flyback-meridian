@@ -139,6 +139,7 @@ impl Front {
             self.large = letters;
             self.home.set_large(letters);
         }
+        keys.us.set(keyboard);
         self.shell.set_layout(if keyboard { Layout::Us } else { Layout::German });
         let (columns, rows) = (self.home.columns(), self.home.rows());
         if facts.address.is_some() {

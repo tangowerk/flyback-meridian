@@ -54,6 +54,7 @@ pub struct Typist {
     pub address: [u8; 6],
     pub class: [u8; 3],
     pub quirk: Quirk,
+    pub country: u8,
     /// It wants to be found, and answers when it is paged.
     pub visible: bool,
     pub connected: bool,
@@ -228,7 +229,7 @@ impl Typist {
             let report = list(&[&[0x08, 0x22, 0x25, map.len() as u8][..], map].concat());
             let ([a, b], [c, d]) = (vendor.to_be_bytes(), product.to_be_bytes());
             self.answer = list(&match service {
-                0x1124 => list(&[&[0x09, 2, 6][..], &list(&report)].concat()),
+                0x1124 => list(&[&[0x09, 2, 3, 0x08, self.country, 0x09, 2, 4, 0x28, 1, 0x09, 2, 6][..], &list(&report)].concat()),
                 0x1200 => list(&[0x09, 2, 1, 0x09, a, b, 0x09, 2, 2, 0x09, c, d]),
                 _ => panic!("service {service:x}"),
             });

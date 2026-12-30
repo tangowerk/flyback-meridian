@@ -75,7 +75,7 @@ mod tests {
     fn asks_for_whole_packets() {
         // 8 buttons with 8 bits each and an id: 9 bytes
         let descriptor = [0x05, 1, 0x09, 5, 0xA1, 1, 0x85, 1, 0x05, 9, 0x19, 1, 0x29, 8, 0x25, 1, 0x75, 8, 0x95, 8, 0x81, 2, 0xC0];
-        let kind = Kind::Hid { protocol: crate::Protocol::Other, boot: false, descriptor: 0 };
+        let kind = Kind::Hid { protocol: crate::Protocol::Other, boot: false, descriptor: 0, country: 0 };
         let reader = Reader::new(kind, &descriptor, (0, 0), 0).unwrap();
         assert_eq!([8, 64, 1000, 0].map(|packet| reader.transfer_len(packet)), [16, 64, 1000, 9]);
         assert_eq!(Reader::new(Kind::Xbox360, &[], (0, 0), 0).unwrap().transfer_len(32), 32);
@@ -84,7 +84,7 @@ mod tests {
     #[test]
     fn no_report_is_too_strange() {
         let mut value = 1u32;
-        let hid = Kind::Hid { protocol: crate::Protocol::Other, boot: false, descriptor: 0 };
+        let hid = Kind::Hid { protocol: crate::Protocol::Other, boot: false, descriptor: 0, country: 0 };
         for (kind, id) in [(Kind::Xbox360, (0, 0)), (Kind::XboxOne, (0x045E, 0x02EA)), (hid, (0x057E, 0x2009))] {
             let mut reader = Reader::new(kind, &[], id, 0).unwrap();
             for round in 0..50_000 {

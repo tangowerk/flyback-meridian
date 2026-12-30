@@ -10,7 +10,7 @@ use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use core::{cell::RefCell, future::Future, pin::Pin, task::{Context, Poll, Waker}};
 use luneo_beam_bluetooth::{Bond, Desk, Kind as Seen, News, Wire, Wish, own_address};
 use luneo_beam_home::{Air, Fault, Near, Paired, Seek};
-use luneo_beam_usb::{Buttons, Decoder, Link, Moved, Reader, Who};
+use luneo_beam_usb::{Buttons, Decoder, Link, Moved, Reader, Swap, Who};
 
 /// The chip's own firmware breaks down over the first encryption. This file comes from its maker and is on the card beside its licence.
 const PATCH: &str = "/firmware/BCM4345C0.hcd";
@@ -51,6 +51,7 @@ struct Device {
     reader: Option<Reader>,
     /// Of a keyboard, a mouse, or both.
     decoder: Option<Decoder>,
+    swap: Swap,
     /// Reports for the log. What is typed never goes there.
     shown: u8,
     who: Who,
@@ -189,7 +190,7 @@ self.state = State::On(luneo_beam_bluetooth::run(Box::new(Line::new()), core::me
         let news = match data.strip_prefix(b"LB-AIR") {
             Some([b'o', n, a, b, c, d, how, len, rest @ ..]) if let Some((name, description)) = rest.split_at_checked(*len as usize) => {
                 let (vendor, product) = (u16::from_le_bytes([*a, *b]), u16::from_le_bytes([*c, *d]));
-                let input = luneo_beam_bluetooth::Input { name: String::from_utf8_lossy(name).into_owned(), vendor, product, description: description.to_vec(), reports: Vec::new() };
+                let input = luneo_beam_bluetooth::Input { name: String::from_utf8_lossy(name).into_owned(), vendor, product, country: 0, description: description.to_vec(), reports: Vec::new() };
                 News::Opened { link: link(*n), who: 7 + u32::from(*n), input, is_new: how & 1 != 0, types: how & 2 != 0 }
             }
             Some([b'r', n, number, data @ ..]) => News::Report { link: link(*n), number: *number, data: data.to_vec() },
@@ -240,7 +241,7 @@ self.state = State::On(luneo_beam_bluetooth::run(Box::new(Line::new()), core::me
                     Some(_) => "mouse",
                 };
                 println!("bluetooth: {what} {:04x}:{:04x}, player {player:?}", id.0, id.1);
-                self.devices.push(Device { link, reader, decoder, shown: 0, who, name, player });
+                self.devices.push(Device { link, reader, decoder, swap: Swap::of(id, input.country), shown: 0, who, name, player });
             }
             News::Report { link, number, data } => {
                 let Some(d) = self.devices.iter_mut().find(|d| d.link == link) else { return };
@@ -299,7 +300,7 @@ fn plug(keys: &Keys, who: Who, name: &str) -> Option<usize> {
 impl Device {
     fn report(&mut self, report: &[u8], keys: &Keys) {
         if let Some(decoder) = &mut self.decoder {
-            let moved = decoder.report(report, |key, down| keys.push(key, down));
+            let moved = decoder.report(report, |key, down| keys.push_of(self.swap, key, down));
             if let Some(m) = moved.filter(|m| *m != Moved::default()) {
                 keys.move_mouse(m.x, m.y, m.wheel);
             }
@@ -318,7 +319,7 @@ impl Device {
 
     fn gone(mut self, keys: &Keys) {
         if let Some(decoder) = &mut self.decoder {
-            decoder.release(|key, down| keys.push(key, down));
+            decoder.release(|key, down| keys.push_of(self.swap, key, down));
         }
         if let Some(player) = self.player {
             keys.unplug_pad(player);

@@ -561,6 +561,16 @@ fn a_bond_comes_back_from_its_line() {
     let line = bond.write();
     assert!(line.starts_with('C') && line.lines().count() == 1 && line.split(' ').count() == 4 + bond.title.split(' ').count());
     assert!(Bond::read(&line) == Some(bond.clone()) && bond.proof == Proof::Code && bond.key == typist::KEY);
+    // With the form of its keys, if it says one.
+    let mut typists = keyboard(Quirk::WantsNoCode);
+    typists[0].country = 13;
+    let mut iso = House::new(vec![], typists);
+    let shown = code(iso.pair());
+    iso.line.0.borrow_mut().press_keys(0, &keys(shown));
+    assert!(matches!((iso.next(), iso.next()), (News::Code(None), News::Bonds)));
+    let with = iso.desk.borrow().bonds[0].write();
+    assert!(with.contains(" 0abc0def0d ") && line.contains(" 0abc0def ") && Bond::read(&with).unwrap().classic.unwrap().country == 13);
+    assert!(Bond::read(&with.replace("0abc0def0d", "0abc0def0d0d")).is_none());
     for end in 0..line.len() - bond.title.len() - 1 {
         assert!(Bond::read(&line[..end]).is_none(), "{end}");
     }
@@ -619,7 +629,7 @@ fn the_log_has_every_step_and_no_secrets() {
     h.next();
     let log = h.log.join("\n");
     println!("{log}");
-    for step in ["connected: 0x0", "a key of the kind 5", "to it: 1, 8 bytes: [02, ", "from it: 1, 12 bytes: [03, ", "of the maker 0abc:0def, describes itself with ", "command 0411", "event 06", "event 08", "from it: 66, 10 bytes: [a1]"] {
+    for step in ["connected: 0x0", "a key of the kind 5", "to it: 1, 8 bytes: [02, ", "from it: 1, 12 bytes: [03, ", "of the maker 0abc:0def, country 0 (13: ISO, 33: US), describes itself with ", "command 0411", "event 06", "event 08", "from it: 66, 10 bytes: [a1]"] {
         assert!(log.contains(step), "{step}");
     }
     let code = CODE.to_le_bytes();
