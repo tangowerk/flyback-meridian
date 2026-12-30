@@ -31,7 +31,7 @@ impl Fit {
         let times = (to.1 / from.1.max(1)).max(1);
         // More lines than a field has: then both have two, and each line stays in its own.
         let whole = if from.1.min(to.1) > FIELD { !1 } else { !0 };
-        let (first, before) = (first & whole, (to.1 - seen * times) / 2 & whole);
+        let (first, before) = (first & whole, ((to.1 - seen * times) / 2) & whole);
         let row = |y: usize| y.checked_sub(before).map(|y| y / times).filter(|y| *y < seen).map_or(BLACK, |y| (first + y) as u16);
         let columns = if from.0 == to.0 { Vec::new() } else { (0..to.0).map(|x| (left + x * wide / to.0) as u16).collect() };
         Self { from, to, wide: false, rows: (0..to.1).map(row).collect(), left: 0, columns }
