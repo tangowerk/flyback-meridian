@@ -482,7 +482,10 @@ def device_tree(trial, built, partition=1, mode=1):
     path = ROOT / f"target/test-{trial}-{built}-{partition}-{mode}.dtb"
     tree = f"""/dts-v1/; / {{ #address-cells = <2>; #size-cells = <1>; compatible = "raspberrypi,4-model-b";
         chosen {{ bootloader {{ partition = <{partition}>; build-timestamp = <{built}>; tryboot = <{trial}>; boot-mode = <{mode}>; }}; }}; }};"""
-    subprocess.run(["dtc", "-q", "-O", "dtb", "-o", path], input=tree.encode(), check=True)
+    # Tests that run at once want the same one: it is there whole or not at all.
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        subprocess.run(["dtc", "-q", "-O", "dtb", "-o", pathlib.Path(tmp, "dtb")], input=tree.encode(), check=True)
+        os.replace(pathlib.Path(tmp, "dtb"), path)
     return ("-dtb", path)
 
 
