@@ -5829,12 +5829,35 @@ HOSTILE = {
     45: "hangs while it is saved", 46: "hangs when somebody looks", 47: "a long folder", 48: "options that change",
     55: "empties the caches on all cores",
 }
-# Longest turn of the main loop, in ms. On a Pi it is a few; here a processor may be away for a while. What waits for a guest takes 1000.
+# Longest turn of the main loop, in ms. On a Pi it is a few. What waits for a guest takes 1000.
 MOST_TURN = 300
 
 
-def turns(wait, ask):
-    """The longest turn of the main loop since the last call, in ms, and the whole answer."""
+class Waits:
+    """How long the computer kept a thread of this QEMU from a processor: for the kernel in it time goes on meanwhile, and on a busy computer that
+    may be half a second. Any thread counts: the one of core 0 may wait for a lock that another one has."""
+
+    def __init__(self, qmp_path):
+        pid = next(qemu.pid for qemu, folder in running.items() if folder == os.path.dirname(qmp_path))
+        self.seen, self.since = [], time.monotonic()
+        self.process = subprocess.Popen([sys.executable, ROOT / "scripts/qemu_waits.py", str(pid)], stdout=subprocess.PIPE, text=True)
+        threading.Thread(target=self.read, daemon=True).start()
+
+    def read(self):
+        for line in self.process.stdout:
+            self.seen.append(tuple(map(float, line.split())))
+        self.process.wait()
+
+    def longest(self):
+        """Of those since the last call, in ms."""
+        time.sleep(0.05)
+        since, self.since = self.since, time.monotonic()
+        return max((ms for at, ms in list(self.seen) if at >= since), default=0)
+
+
+def turns(wait, ask, waits):
+    """The longest turn of the main loop since the last call, in ms, and the whole answer. What the computer may have added to it doesn't count: the
+    longest wait for a processor in that time."""
     all_said = lambda: re.findall(r'WORLD turns\| = Ok\("(\d+) us(.*?)"\)', wait.log())
     before = len(all_said())
     ask("turns|", 'Ok("')
@@ -5844,11 +5867,13 @@ def turns(wait, ask):
         assert time.monotonic() < end, "half a line in the log"
         time.sleep(0.02)
     said = all_said()[before]
-    return int(said[0]) / 1000, f"{said[0]} us{said[1]}"
+    away = waits.longest()
+    return int(said[0]) / 1000 - away, f"{said[0]} us{said[1]}" + (f", QEMU had no processor for {away:.0f} ms" if away else "")
 
 
-def hostile(_, wait, port):
+def hostile(qmp_path, wait, port):
     """However badly a game behaves, the main loop goes on, and so do keys, files and the shell."""
+    waits = Waits(qmp_path)
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     answered, ask = asker(wait, port)
     press = functools.partial(keys.press, "127.0.0.1", port=port)
@@ -5856,12 +5881,12 @@ def hostile(_, wait, port):
     for kind, what in HOSTILE.items():
         ask(f"start|/hurt{kind}.prb", 'Ok("done")')
         press("=40", "@0.2", "=40")
-        turns(wait, ask)
+        turns(wait, ask, waits)
         time.sleep(1.5)
-        playing, all_playing = turns(wait, ask)
+        playing, all_playing = turns(wait, ask, waits)
         ask("count|/probe", "Err(NoGuest)" if kind == 46 else 'Ok("')
         ask("list|/", 'Ok("')
-        looking, all_looking = turns(wait, ask)
+        looking, all_looking = turns(wait, ask, waits)
         # What a person is told.
         if kind == 40:
             assert wait("hurt40 is too slow", 1, 20), "too slow, and nobody says so"
@@ -5874,10 +5899,10 @@ def hostile(_, wait, port):
         press("=2b+e2")
         ask("freeze|", "")  # it may have been stopped
         ask("read|/open/good/video/red", 'Ok("2 \\"32')
-        frozen, all_frozen = turns(wait, ask)
+        frozen, all_frozen = turns(wait, ask, waits)
         ask("start|/good.prb", 'Ok("done")')
         ask("read|/probe/video/red", 'Ok("2 \\"32')
-        switched, all_switched = turns(wait, ask)
+        switched, all_switched = turns(wait, ask, waits)
         seconds = time.monotonic() - begin
         print(f"HOSTILE {kind} {what}: playing {all_playing}; looking {all_looking}; frozen {all_frozen}; switched {all_switched}; {seconds:.1f} s for leaving", flush=True)
         assert max(playing, looking, frozen, switched) < MOST_TURN, f"{kind} {what}: the main loop waited"
@@ -5943,25 +5968,22 @@ def test_whole():
 
 def switching(qmp_path, wait, port):
     """The mode changes while music plays and while a game runs, also in the middle of another change: nothing else stands still."""
+    waits = Waits(qmp_path)
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     answered, ask = asker(wait, port)
     press = functools.partial(keys.press, "127.0.0.1", port=port)
     names = ("240p60", "576i50", "720p50", "240p60-256", "480i60", "288p50", "480p60")
 
     def change(what):
-        # The made-up firmware takes 60 ms for an answer. Here a processor may be away for a while, too, but not each time.
-        for _ in range(3):
-            turns(wait, ask)
-            for name in names:
-                before = wait.log().count(f"\nmode {name} after")
-                ask(f"mode|{name}", 'Ok("asked")')
-                assert wait(f"\nmode {name} after", before + 1), f"no {name}"
-            longest, said = turns(wait, ask)
-            print(f"SWITCHING {what}: {said}", flush=True)
-            if longest < MOST_TURN:
-                break
-        else:
-            raise AssertionError(f"{what}: the main loop waited three times")
+        # The made-up firmware takes 60 ms for an answer.
+        turns(wait, ask, waits)
+        for name in names:
+            before = wait.log().count(f"\nmode {name} after")
+            ask(f"mode|{name}", 'Ok("asked")')
+            assert wait(f"\nmode {name} after", before + 1), f"no {name}"
+        longest, said = turns(wait, ask, waits)
+        print(f"SWITCHING {what}: {said}", flush=True)
+        assert longest < MOST_TURN, f"{what}: the main loop waited"
         # Before the last one is there the next one comes.
         ends = len(re.findall(r"^mode \S+ after", wait.log(), re.M))
         for name in names * 2:
