@@ -1208,6 +1208,8 @@ impl Test {
             "room" => w.room(path).map_ok(|r| format!("{r:?}")),
             "start" => w.start(path).map(small),
             "guest" => Poll::Ready(Ok(format!("{:?} {:?}", w.guest(), w.guest_picture().map(|p| (p.width, p.height))))),
+            // What a TV set has got since the last time, see `play::lace::Seen`.
+            "fields" => Poll::Ready(Ok(w.play.seen.take())),
             "freeze" => Poll::Ready(small(w.freeze())),
             "disks" => Poll::Ready(Ok(format!("{:?}", w.disks()))),
             // `insert|DISK|DRIVE`, a disk that is no number takes it out.

@@ -50,6 +50,13 @@ impl Fit {
         Self { from, to, wide: true, rows: (0..to.1).map(row).collect(), left: (to.0 - width) / 2, columns }
     }
 
+    /// Over SCART without room for the two fields of a picture: the upper one of them, as `lines` has it.
+    pub fn field(from: (usize, usize), to: (usize, usize)) -> Self {
+        let mut fit = Self::lines((from.0, from.1 / 2), to);
+        fit.rows.iter_mut().filter(|y| **y != BLACK).for_each(|y| *y *= 2);
+        Self { from, ..fit }
+    }
+
     pub fn is_for(&self, from: (usize, usize), to: (usize, usize), wide: bool) -> bool {
         (self.from, self.to, self.wide) == (from, to, wide)
     }
@@ -133,6 +140,14 @@ mod tests {
         for (from, to) in [((720, 570), (720, 576)), ((720, 570), (720, 480)), ((720, 570), (720, 570)), ((640, 350), (720, 576)), ((720, 574), (720, 576))] {
             let fit = Fit::lines(from, to);
             assert!((0..to.1).all(|y| fit.rows[y] == BLACK || fit.rows[y] as usize % 2 == y % 2), "{from:?} in {to:?}");
+        }
+    }
+
+    #[test]
+    fn one_field_is_seen_whole() {
+        for to in [(720, 285), (720, 288), (720, 240)] {
+            let (one, both) = (Fit::lines((720, 285), to), Fit::field((720, 570), to));
+            assert!(both.is_for((720, 570), to, false) && one.rows.iter().zip(&both.rows).all(|(a, b)| if *a == BLACK { *b == BLACK } else { 2 * a == *b }));
         }
     }
 

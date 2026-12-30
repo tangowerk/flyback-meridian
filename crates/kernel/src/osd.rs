@@ -446,6 +446,11 @@ impl Osd {
         self.play.is_changing()
     }
 
+    #[cfg(feature = "test-keys")]
+    pub fn look_at_fields(&mut self, vsync: &crate::display::Vsync, display: &mut Display) {
+        self.play.seen.look(vsync, display);
+    }
+
     pub fn picture_of(&self, id: u32) -> Option<Arc<luneo_beam_home::Picture>> {
         self.play.picture_of(id)
     }

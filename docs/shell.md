@@ -95,7 +95,7 @@ What the device starts from can't be changed or removed here.
 | `save 1`, `load 1` | keeps the state of the game in one of eight places, goes back to it |
 | `open`, `go gal`, `stop gal` | what is open, on with one of them, end one. It goes on there next time |
 | `disk 2` | the second disk, when a game asks for it |
-| `option`, `option floppy fast` | what can be set for this game alone, from the next `reset` on (`drive-sound` at once; `as set`: as `set drive-sound` says for all games) |
+| `option`, `option floppy fast` | what can be set for this game alone, from the next `reset` on (`drive-sound` and `interlace` at once; `as set`: as `set drive-sound` says for all games) |
 | `reset` | from the beginning |
 
 `save 1` keeps the game that was used last in place 1 of the menu, `load 1` goes back to it; `load last` and `load before` are the two states that Beam keeps by itself. `save 1 gal` means
