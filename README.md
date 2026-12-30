@@ -1,6 +1,6 @@
 # luneo-beam
 
-**A high-performance, CRT-native bare-metal OS with a progressive UX.**\
+**A high-performance, CRT-native, AI-enabled bare-metal OS with a progressive UX.**\
 One user, one app, every cycle.
 
 luneo-beam turns a Raspberry Pi 4 into a screen in the network for a CRT TV set: pictures arrive over gigabit ethernet and leave as
@@ -219,7 +219,7 @@ written last: the files that were there before stay whole.
 **`format` makes one new, and erases ALL of it.** Alone it lists what is plugged in, with numbers; `format 1` or `format HOLIDAY` begins, `format 1 exfat Holiday` says the file system and the name, too. It shows the
 maker, the size and what is on it, and asks twice: the second time the name of the disk has to be typed, so this needs a keyboard, also from the menu. The SD card isn't in the list, and what
 has a game or an app open is refused. There is one partition afterwards, on whole 4 MB, behind an **MBR**: PCs, TV sets, cameras and the Raspberry Pi's firmware all read that, while many TV sets can't read a GPT. An
-MBR reaches 2 TB; the rest of a larger disk stays unused. **FAT32** (what it takes if nothing is said) is read by everything but has no files over 4 GB, **exFAT** has them.
+MBR reaches 2 TB; the rest of a larger disk stays unused. **FAT32** (what it takes if nothing is said) is read by everything, and a Raspberry Pi can start from it, but it has no files of 4 GB and more; **exFAT** has them.
 
 ### Beam's home on a USB disk
 
@@ -236,14 +236,23 @@ Raspberry Pi, and keeps the kernel, `config.txt`, the settings of the device and
 Nothing is ever merged: states of the card and those of the disk stay apart. `home` alone tells how it is. `home card` goes back to the card as it was; the disk keeps everything, and `home /usb/NAME` takes it again as it
 is, without a copy. To fetch something from the other one: `cp /card/games/c64/new.d64 /games/c64`.
 
+### Everything on the home, to a PC and back
+
+`scripts/disk-copy.py fetch ADDRESS /usb/NAME FOLDER` copies a USB disk to a computer over `sftp`, reads it a second time and compares every file by its checksum, in both directions; `back` does the same the other way,
+onto an empty disk, and `check` only compares. The computer has to be paired. Then `home /usb/NAME` takes the disk as it is. Images of hard disks are known by where they lie, so the script lets Beam note them first (`home note`); without that
+they wouldn't find their states after a copy.
+
 ### Starting without a card
 
 `bootdisk /usb/NAME` copies the system from the SD card to a USB disk or stick: firmware, kernel, settings and apps. It asks before, compares every file, and erases and formats nothing.
 
-- The disk has to be FAT32, `format` makes one. From exFAT a Raspberry Pi can't start. A large disk with exFAT stays the home, and a small stick beside it has the system: leave both plugged in.
+- The disk has to be FAT32, `format` makes one of any size, with clusters of at most 32 KB. From exFAT a Raspberry Pi can't start. **One disk can be both**, Beam's home and what it starts from: `home /usb/NAME` first,
+  then `bootdisk /usb/NAME`. A large disk with exFAT stays the home, and a small stick beside it has the system: leave both plugged in.
 - Then switch off, take the card out, and switch on. Most Raspberry Pis look at the card first, so putting it back is the way back. Some look at USB first and start from the stick also with the card in; there
   pulling the stick out is the way back. `bootdisk` says which one yours is, or that it doesn't start from USB at all. Nothing in its bootloader is changed.
 - While Beam runs from the disk it doesn't touch the card. Settings and updates are those of the disk, an update is tried there and taken back if it fails, as on the card. SSH has to be paired anew.
+- So card and disk may have different versions. With the card in, `home` says whether the disk has a system, too, and whether it is another one.
+- If the disk is the home, too, its games and states are the same either way: with the card as `/usb/NAME` and Beam's home, without it as the only disk there is.
 - Until the disk is found the picture is 480p60, on SCART nothing: about a second longer than with a card.
 
 ### Storage in the network
@@ -274,7 +283,7 @@ An app that wants to use the network asks once at the TV set, and the answer is 
 The app never gets a connection of its own: Beam makes it, only to addresses outside of the home network, and only while the app is the one that is on.
 
 A game's picture is begun as late as possible: just early enough to be drawn before the TV set wants it, so what is pressed until then is already in it. How long pictures take is learned from the
-last few minutes; one that comes too late is seen one picture later, and the next ones begin early again for a while.
+last few minutes; one that comes too late is seen one picture later, and the next ones begin early again for a while. [docs/lag.md](docs/lag.md) has the numbers, and how to measure them.
 
 *Settings* → `run-ahead`, or `option run-ahead 1` in the shell, makes a game of the C64, the Amiga or the NES answer sooner: the picture shown is the one that will be there one or two
 pictures later if nothing changes. Most games of that time show what a button does only after two pictures or more, and so much of it can be taken away; with more than that, figures jump. The sound, states and
