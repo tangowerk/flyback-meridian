@@ -78,7 +78,7 @@ fn several_games_by_name() {
     let open = d.run("open");
     assert!(open.find("Krakout") < open.find("Giana") && open.find("Giana") < open.find("Galaga"), "{open}");
     assert_eq!(d.run("go tetris"), "go: tetris isn't open");
-    assert_eq!(d.run("go g"), "g: 2 open ones start like this");
+    assert_eq!(d.run("go g"), "go: g: 2 open ones start like this");
     d.run("go gal");
     assert_eq!(d.world.guest.as_ref().unwrap().title, "Galaga");
     assert!(d.world.on_screen);

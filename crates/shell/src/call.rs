@@ -1,7 +1,8 @@
 //! `telnet` and `ssh` to other computers: a terminal that has the screen and the keys, and files that come and go over it.
 
 use crate::{
-    commands::usage,
+    parse::Word,
+    table::{self, how_to},
     keys,
     net::{self, PIECE, SECOND, Told, Wire},
     path,
@@ -164,33 +165,31 @@ struct Words {
 }
 
 impl Words {
-    fn of(command: &'static str, words: Vec<String>) -> Res<Self> {
-        let mut all = Self { command, words: words.into(), port: None, kind: None, columns: None, echo: false, user: None };
-        while let Some(option) = all.words.pop_front_if(|w| w.starts_with('-') && w.len() > 1) {
-            let mut value = || all.words.pop_front().ok_or_else(|| format!("{command}: {option} what? {}", usage(command)));
-            match (option.as_str(), command) {
-                ("-e", _) => all.echo = true,
-                ("-p", _) => all.port = Some(net::port(&value()?)?),
-                ("-l", "ssh") => all.user = Some(value()?),
-                ("-t", _) => {
-                    let typed = value()?;
-                    all.kind = Some(match typed.as_str() {
+    fn of(command: &'static str, flags: table::Flags, words: Vec<Word>) -> Res<Self> {
+        let words = words.into_iter().map(|w| w.text).collect();
+        let mut all = Self { command, words, port: None, kind: None, columns: None, echo: false, user: None };
+        for (option, value) in flags {
+            match option {
+                'e' => all.echo = true,
+                'p' => all.port = Some(net::port(&value)?),
+                'l' => all.user = Some(value),
+                't' => {
+                    all.kind = Some(match value.as_str() {
                         "ansi" | "pc" => Kind::Ansi,
                         "petscii" | "c64" => Kind::Petscii,
                         "amiga" => Kind::Amiga,
                         "xterm" | "utf8" => Kind::Xterm,
-                        _ => return Err(format!("{command}: {typed}: ansi, petscii, amiga or xterm")),
+                        _ => return Err(format!("{command}: {value}: ansi, petscii, amiga or xterm")),
                     });
                 }
-                ("-c", _) => all.columns = Some(value()?.parse().ok().filter(|n| (20..=132).contains(n)).ok_or_else(|| format!("{command}: -c takes 20 to 132 columns"))?),
-                _ => return Err(format!("{command}: there is no {option}. {}", usage(command))),
+                _ => all.columns = Some(value.parse().ok().filter(|n| (20..=132).contains(n)).ok_or_else(|| format!("{command}: -c takes 20 to 132 columns"))?),
             }
         }
         Ok(all)
     }
 
     fn target(&mut self, port: u16, kind: Kind) -> Res<Target> {
-        let mut name = self.words.pop_front().ok_or_else(|| format!("{}: which computer? {}", self.command, usage(self.command)))?;
+        let mut name = self.words.pop_front().ok_or_else(|| format!("{}: which computer? {}", self.command, how_to(self.command)))?;
         if let Some((n, p)) = name.rsplit_once(':') {
             self.port = Some(net::port(p)?);
             name = n.into();
@@ -201,6 +200,12 @@ impl Words {
     }
 }
 
+/// The options of a line of the list of `dial`, and the rest of it.
+pub fn taken(command: &str, words: Vec<String>) -> Res<(table::Flags, Vec<Word>)> {
+    let words = words.into_iter().map(|text| Word { text, quoted: false }).collect();
+    table::find(command).ok_or_else(|| format!("{command}: telnet or ssh"))?.take(words)
+}
+
 /// Whether a line of the list of `dial` can be run.
 pub fn check(command: &str, words: Vec<String>) -> Res<()> {
     let (command, port, kind) = match command {
@@ -208,7 +213,8 @@ pub fn check(command: &str, words: Vec<String>) -> Res<()> {
         "ssh" => ("ssh", 22, Kind::Xterm),
         _ => return Err(format!("{command}: telnet or ssh")),
     };
-    let mut words = Words::of(command, words)?;
+    let (flags, words) = taken(command, words)?;
+    let mut words = Words::of(command, flags, words)?;
     words.target(port, kind)?;
     match words.words.pop_front() {
         Some(typed) if command == "telnet" => net::port(&typed).map(|_| ()),
@@ -248,14 +254,14 @@ async fn again(ctx: &Ctx, calls: usize, why: String) -> Res<()> {
 }
 
 /// `dialled`: from the list. Whoever is busy then may be called again until somebody picks up.
-pub async fn telnet(ctx: &Ctx, words: Vec<String>, dialled: bool) -> Res<()> {
-    let mut words = Words::of("telnet", words)?;
+pub async fn telnet(ctx: &Ctx, flags: table::Flags, words: Vec<Word>, dialled: bool) -> Res<()> {
+    let mut words = Words::of("telnet", flags, words)?;
     let mut target = words.target(23, Kind::Ansi)?;
     if let Some(port) = words.words.pop_front() {
         target.port = net::port(&port)?;
     }
     if !words.words.is_empty() {
-        return Err(format!("telnet: too many words. {}", usage("telnet")));
+        return Err(format!("telnet: too many words. {}", how_to("telnet")));
     }
     needs_person(ctx, "telnet")?;
     let fault = |why: String| if why.starts_with(&target.name) { format!("telnet: {why}") } else { format!("telnet: {}: {why}", target.name) };
@@ -278,9 +284,9 @@ pub async fn telnet(ctx: &Ctx, words: Vec<String>, dialled: bool) -> Res<()> {
 }
 
 /// `None`: the words are those of the old command, for whoever comes in. `dialled` as with `telnet`.
-pub async fn ssh(ctx: &Ctx, words: Vec<String>, input: Option<Input>, last: bool, dialled: bool) -> Res<Option<Input>> {
-    let mut words = Words::of("ssh", words)?;
-    if matches!(words.words.front().map(String::as_str), None | Some("pair" | "on" | "off" | "forget" | "hosts" | "key")) && words.words.len() < 4 {
+pub async fn ssh(ctx: &Ctx, flags: table::Flags, words: Vec<Word>, input: Option<Input>, last: bool, dialled: bool) -> Res<Option<Input>> {
+    let mut words = Words::of("ssh", flags, words)?;
+    if matches!(words.words.front().map(String::as_str), None | Some("pair" | "on" | "off" | "remove" | "forget" | "hosts" | "key")) && words.words.len() < 4 {
         return Ok(None);
     }
     let mut target = words.target(22, Kind::Xterm)?;

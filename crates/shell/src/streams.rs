@@ -4,7 +4,7 @@ use crate::{
     path,
     safe::Writer,
     text,
-    work::{Ctx, Found, Out, Res, Target, Thing, pause, says},
+    work::{Ctx, Found, NULL, Out, Res, Target, Thing, pause, says},
 };
 use alloc::{boxed::Box, collections::VecDeque, format, string::String, vec, vec::Vec};
 use core::{future::{Future, poll_fn}, pin::Pin, task::Poll::{Pending, Ready}};
@@ -108,9 +108,13 @@ pub struct Files {
 
 impl Files {
     pub fn of(ctx: &Ctx, files: Vec<Found>) -> Res<Input> {
-        if let Some(f) = files.iter().find(|f| f.is_folder()) {
-            return Err(says(&f.path, &Fault::IsAFolder));
+        let (folders, files): (Vec<_>, Vec<_>) = files.into_iter().partition(Found::is_folder);
+        let mut wrong: Vec<_> = folders.iter().map(|f| says(&f.path, &Fault::IsAFolder)).collect();
+        if files.is_empty() && let Some(last) = wrong.pop() {
+            wrong.into_iter().for_each(|why| ctx.fault(why));
+            return Err(last);
         }
+        wrong.into_iter().for_each(|why| ctx.fault(why));
         let paths: VecDeque<String> = files.into_iter().map(|f| f.path).collect();
         ctx.port.borrow_mut().reads.extend(paths.iter().cloned());
         Ok(Box::new(Self { ctx: ctx.clone(), paths, from: 0 }))
@@ -260,7 +264,7 @@ impl Stream for Lines {
 }
 
 /// The next things of a pipe, bytes as lines.
-async fn things(input: &mut Lines) -> Res<Option<Vec<Thing>>> {
+pub(crate) async fn things(input: &mut Lines) -> Res<Option<Vec<Thing>>> {
     Ok(match input.next().await? {
         Some(Batch::Things(t)) => Some(t),
         _ => None,
@@ -587,6 +591,8 @@ pub enum By {
     #[default]
     Name,
     Number,
+    /// 900, 1.5k, 2M
+    Human,
     Size,
     Time,
 }
@@ -599,6 +605,8 @@ pub struct Order {
     pub only: bool,
     /// Large and small letters are the same, as they always are in names of files.
     pub fold: bool,
+    /// Numbers in a name count as numbers.
+    pub version: bool,
     /// What stands between the fields, and from which to which the key is.
     pub fields: Option<Fields>,
 }
@@ -647,9 +655,10 @@ impl Order {
 
     fn key(&self, thing: &Thing) -> (u64, String) {
         let number = match (thing, self.by) {
-            (t, By::Number) => {
+            (t, By::Number | By::Human) => {
                 let text = t.text();
-                let n = crate::format::number(&self.fields.map_or(text.clone(), |f| f.of(&text))).0;
+                let text = self.fields.map_or(text.clone(), |f| f.of(&text));
+                let n = if self.by == By::Human { human(&text) } else { crate::format::number(&text).0 };
                 // In the order of the numbers: those less than 0 are the other way round.
                 let bits = (n + 0.0).to_bits();
                 if n < 0.0 { !bits } else { bits | 1 << 63 }
@@ -662,20 +671,48 @@ impl Order {
         let text = thing.text();
         let fold = self.fold || matches!(thing, Thing::Entry(_));
         let mut key = match self.fields {
-            _ if self.by == By::Number => String::new(),
+            _ if matches!(self.by, By::Number | By::Human) => String::new(),
             None => text.clone(),
             Some(f) => f.of(&text),
         };
         if fold {
             key = key.chars().map(path::low).collect();
         }
+        if self.version {
+            key = version(&key);
+        }
         // The whole line decides between those with the same key.
-        if !self.only && (fold || self.fields.is_some() || self.by == By::Number) {
+        if !self.only && (fold || self.version || self.fields.is_some() || matches!(self.by, By::Number | By::Human)) {
             key.push('\0');
             key += &text;
         }
         (number, key)
     }
+}
+
+/// `1.5k`, `2M`: as many bytes.
+fn human(text: &str) -> f64 {
+    let (n, end) = crate::format::number(text);
+    let power = text[end..].chars().next().and_then(|c| "KMGTP".find(c.to_ascii_uppercase())).map_or(0, |i| i + 1);
+    n * (1u64 << (10 * power)) as f64
+}
+
+/// Letters that are in order as the numbers in the text are: how long each is stands before it.
+fn version(text: &str) -> String {
+    let (mut out, mut rest) = (String::new(), text);
+    while !rest.is_empty() {
+        let other = rest.find(|c: char| c.is_ascii_digit()).unwrap_or(rest.len());
+        out += &rest[..other];
+        rest = &rest[other..];
+        let end = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+        let number = rest[..end].trim_start_matches('0');
+        if end > 0 {
+            // Still among the digits, so that it stands where numbers stand.
+            out += &format!("0{:05}{number}", number.len().min(99_999));
+        }
+        rest = &rest[end..];
+    }
+    out
 }
 
 impl Sort {
@@ -756,7 +793,40 @@ impl Stream for Sort {
 }
 
 /// How much it was, as one line.
-pub async fn count(mut input: Input, only: &str) -> Res<Line> {
+#[derive(Clone, Copy, Default)]
+pub struct Count {
+    /// Ends of lines, words, letters, bytes.
+    pub text: [usize; 4],
+    /// The last line has no end.
+    open: bool,
+    entries: usize,
+    size: u64,
+}
+
+impl Count {
+    pub fn add(&mut self, other: &Self) {
+        self.text.iter_mut().zip(other.text).for_each(|(a, b)| *a += b);
+    }
+
+    /// The numbers that `wc` was asked for. All, if it wasn't told which.
+    pub fn numbers(&self, only: &str) -> Vec<usize> {
+        let only = if only.is_empty() { "lwc" } else { only };
+        ['l', 'w', 'm', 'c'].iter().zip(self.text).filter(|(c, _)| only.contains(**c)).map(|(_, n)| n).collect()
+    }
+
+    /// For a person.
+    pub fn words(&self) -> String {
+        if self.entries > 0 {
+            let things = if self.entries == 1 { "1 entry".into() } else { format!("{} entries", self.entries) };
+            return format!("{things}  {}", text::size(self.size));
+        }
+        let [lines, words, _, bytes] = self.text;
+        // The last line counts without its end, too.
+        format!("{}  {}  {}", text::count(lines + self.open as usize, "line"), text::count(words, "word"), text::count(bytes, "byte"))
+    }
+}
+
+pub async fn count(mut input: Input) -> Res<Count> {
     let (mut lines, mut words, mut letters, mut bytes, mut entries, mut size) = (0, 0, 0, 0, 0, 0);
     let mut in_word = false;
     let mut open = false;
@@ -772,7 +842,6 @@ pub async fn count(mut input: Input, only: &str) -> Res<Line> {
                     words += (!space && !in_word) as usize;
                     in_word = !space;
                 }
-                // The last line counts without its end, too.
                 open = b.last() != Some(&b'\n');
             }
             Batch::Things(things) => {
@@ -780,7 +849,6 @@ pub async fn count(mut input: Input, only: &str) -> Res<Line> {
                     if let Thing::Entry(f) = &t {
                         entries += 1;
                         size += f.entry.size;
-                        continue;
                     }
                     let text = t.text();
                     lines += 1;
@@ -791,18 +859,7 @@ pub async fn count(mut input: Input, only: &str) -> Res<Line> {
             }
         }
     }
-    if !only.is_empty() {
-        // As numbers, for scripts. Things are lines, too.
-        let all = [('l', lines + entries), ('w', words + entries), ('m', letters), ('c', bytes)];
-        let numbers: Vec<String> = all.iter().filter(|(c, _)| only.contains(*c)).map(|(_, n)| format!("{n}")).collect();
-        return Ok(text::line(Ink::Normal, numbers.join(" ")));
-    }
-    lines += open as usize;
-    if entries > 0 {
-        let things = if entries == 1 { "1 entry".into() } else { format!("{entries} entries") };
-        return Ok(text::line(Ink::Normal, format!("{things}  {}", text::size(size))));
-    }
-    Ok(text::line(Ink::Normal, format!("{}  {}  {}", text::count(lines, "line"), text::count(words, "word"), text::count(bytes, "byte"))))
+    Ok(Count { text: [lines, words, letters, bytes], open, entries, size })
 }
 
 /// Names in one list.
@@ -822,13 +879,18 @@ pub async fn show(ctx: &Ctx, input: Input, nothing: &str) -> Res<()> {
     let mut input = Lines { or_else: Some((ctx.clone(), format!("hex {typed}"))), eager: Some(ctx.clone()), ..Lines::on(input) };
     let mut any = false;
     let mut entries: Vec<Found> = Vec::new();
-    let mut more = 0;
+    let (mut named, mut more) = (0, 0);
+    let say = |rows: &mut Vec<Line>| {
+        if !rows.is_empty() {
+            ctx.out(Out::Lines(core::mem::take(rows)));
+        }
+    };
     while let Some(some) = things(&mut input).await? {
         any |= !some.is_empty();
         let mut rows = Vec::new();
         for t in some {
             match t {
-                Thing::Entry(_) if entries.len() == MOST_ITEMS => more += 1,
+                Thing::Entry(_) if named == MOST_ITEMS => more += 1,
                 Thing::Entry(mut f) => {
                     if f.note.is_none() {
                         f.note = Some(match f.entry.kind {
@@ -838,17 +900,19 @@ pub async fn show(ctx: &Ctx, input: Input, nothing: &str) -> Res<()> {
                             Kind::File | Kind::Game => text::size(f.entry.size),
                         });
                     }
+                    // Each in its place, as `ls -R` has names above them.
+                    say(&mut rows);
                     entries.push(f);
+                    named += 1;
                 }
                 Thing::Setting(name, _) => ctx.out(Out::Slider(name)),
-                Thing::Row(line, _) => rows.push(text::clean(line)),
+                Thing::Row(line, _) => {
+                    show_names(ctx, core::mem::take(&mut entries));
+                    rows.push(text::clean(line));
+                }
             }
         }
-        if !rows.is_empty() {
-            // Names that came before them stand before them.
-            show_names(ctx, core::mem::take(&mut entries));
-            ctx.out(Out::Lines(rows));
-        }
+        say(&mut rows);
         if input.half {
             ctx.port.borrow_mut().open = true;
         }
@@ -873,8 +937,12 @@ fn item(f: Found) -> (Item, Target) {
 const PIECE: usize = 8192;
 
 /// The end of a pipe that is a file.
-pub async fn store(ctx: &Ctx, input: Input, typed: &str, append: bool) -> Res<()> {
+pub async fn store(ctx: &Ctx, mut input: Input, typed: &str, append: bool) -> Res<()> {
     let target = ctx.whole(typed);
+    if target == NULL {
+        while input.next().await?.is_some() {}
+        return Ok(());
+    }
     let found = ctx.look(&target).await?;
     if let Some(f) = found.as_ref().filter(|f| f.is_folder()) {
         return Err(says(&f.path, &Fault::IsAFolder));

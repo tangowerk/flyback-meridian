@@ -1,28 +1,13 @@
 //! How a line could go on: names of commands, settings, files.
 
 use crate::{
-    commands::{COMMANDS, GRAMMAR, GROUPS, is_script},
+    commands::is_script,
     parse::{self, Mark},
     path,
-    script::QUICK,
+    table::{self, PAGES, TABLE},
 };
 use alloc::{format, string::String, vec::Vec};
 use luneo_beam_home::{Entry, Kind};
-
-/// What takes no files, and the words it knows itself.
-const WORDS: &[(&str, &[&str])] = &[
-    ("ssh", &["pair", "on", "off", "forget", "hosts", "key"]),
-    ("dial", &["add", "remove"]),
-    ("allow", &["weather", "radio"]),
-    ("bluetooth", &["on", "off", "pair", "forget"]),
-    ("zone", &["cet", "uk", "utc"]),
-    ("disk", &["none"]),
-    ("save", &["1", "2", "3", "4", "5", "6", "7", "8"]),
-    ("load", &["1", "2", "3", "4", "5", "6", "7", "8", "last", "before"]),
-    ("columns", &["40", "80"]),
-    ("telnet ping traceroute nslookup dig nc", &[]),
-    ("date history seq sleep tr pwd clear open freeze reset option receive usb pads", &[]),
-];
 
 /// So many lines are offered one after the other.
 const MOST: usize = 1000;
@@ -79,6 +64,11 @@ impl Spot {
         matches!(self.command.as_str(), "" | "help" | "set") && !self.text.contains('/')
     }
 
+    /// What a line begins with, or the part behind a pipe.
+    pub fn is_command(&self) -> bool {
+        self.command.is_empty() && !self.text.contains('/')
+    }
+
     /// Apps, songs and pictures may be meant from any folder.
     pub fn wants_apps(&self) -> bool {
         self.command == "run" && !self.text.contains('/')
@@ -130,9 +120,15 @@ impl Spot {
 
     fn candidates(&self, settings: &[&str], entries: &[Entry], most: usize) -> Vec<Candidate> {
         let mut all: Vec<Candidate> = Vec::new();
-        if let Some((_, words)) = WORDS.iter().find(|w| !self.wants_open() && w.0.split(' ').any(|c| c == self.command)) {
-            let fitting = words.iter().filter(|w| self.before == 0 && path::behind(w, &self.text).is_some());
-            all.extend(fitting.map(|w| Candidate { text: (*w).into(), open: false }));
+        let known = table::find(&self.command);
+        if let Some(known) = known.filter(|_| self.text.starts_with('-')) {
+            let names = known.shown().flat_map(|o| o.0.split(' ')).filter(|n| path::behind(n, &self.text).is_some());
+            all.extend(names.chain(["--help"]).filter(|n| n.starts_with('-') && path::behind(n, &self.text).is_some()).map(|n| Candidate { text: n.into(), open: false }));
+            return all;
+        }
+        if let Some(known) = known.filter(|c| !self.wants_open() && !c.takes_files() && self.command != "set") {
+            let fitting = known.words.split(' ').filter(|w| !w.is_empty() && self.before == 0 && path::behind(w, &self.text).is_some());
+            all.extend(fitting.map(|w| Candidate { text: w.into(), open: false }));
             if self.names().is_some() {
                 let names = entries.iter().filter(|e| path::behind(&e.name, &self.text).is_some());
                 all.extend(names.map(|e| Candidate { text: e.name.clone(), open: false }));
@@ -147,9 +143,9 @@ impl Spot {
             if self.before > 0 {
                 return all;
             }
-            let groups = GROUPS.iter().map(|g| g.0).chain(["all"]).filter(|_| self.command == "help");
-            let topics = GRAMMAR.iter().filter(|_| self.command == "help").flat_map(|g| g.0.split(' '));
-            let commands = COMMANDS.iter().chain(QUICK).map(|c| c.0).chain(topics).filter(|_| self.command != "set");
+            let groups = TABLE.iter().map(|g| g.0).chain(["all"]).filter(|_| self.command == "help");
+            let topics = PAGES.iter().filter(|_| self.command == "help").flat_map(|g| g.0.split(' '));
+            let commands = table::all().map(|c| c.name).chain(topics).filter(|_| self.command != "set");
             let fitting = commands.chain(settings.iter().copied()).chain(groups).filter(|c| path::behind(c, &self.text).is_some());
             all.extend(fitting.map(|c| Candidate { text: c.into(), open: false }));
             if !all.is_empty() || !self.command.is_empty() || self.is_empty() {
@@ -177,7 +173,8 @@ impl Spot {
     fn with(&self, line: &str, cursor: usize, c: &Candidate) -> (String, usize) {
         let before: String = line.chars().take(self.start).collect();
         let after: String = line.chars().skip(cursor).collect();
-        let mut new = before + &parse::quote(&c.text, c.open);
+        // Options are none with quotes.
+        let mut new = if self.text.starts_with('-') { before + &c.text } else { before + &parse::quote(&c.text, c.open) };
         if !c.open && !after.starts_with(' ') {
             new.push(' ');
         }
@@ -204,6 +201,10 @@ impl Spot {
 
     /// The rest of the first one, and the whole line with it.
     pub fn hint(&self, line: &str, settings: &[&str], entries: &[Entry]) -> Option<(String, String)> {
+        // Which option is nobody's guess.
+        if self.text == "-" {
+            return None;
+        }
         // Shorter than what is typed is none, and as long only the same with other letters.
         let all = self.candidates(settings, entries, 10);
         let first = all.iter().find(|c| c.text.chars().count() > self.text.chars().count())?;
@@ -240,9 +241,11 @@ mod tests {
         assert_eq!(all("ls ~"), ["ls ~/"]);
         assert_eq!(all("help mkdir"), ["help mkdir "]);
         assert_eq!(all("zone c"), ["zone cet "]);
-        assert_eq!(all("help wh"), ["help while "]);
+        assert_eq!(all("tee -"), ["tee -a ", "tee --help "]);
+        assert_eq!(all("sort --h"), ["sort --help "]);
+        assert_eq!(all("help whil"), ["help while "]);
         for (line, whole) in [
-            ("help vo", "help volume "), ("help fil", "help files "), ("set vo", "set volume "), ("ssh pa", "ssh pair "), ("dial a", "dial add "), ("stop \"my g", "stop \"My Games\" "),
+            ("help vo", "help volume "), ("bluetooth rem", "bluetooth remove "), ("help fil", "help files "), ("set vo", "set volume "), ("ssh pa", "ssh pair "), ("dial a", "dial add "), ("stop \"my g", "stop \"My Games\" "),
         ] {
             assert_eq!(all(line), [whole], "{line}");
         }
@@ -254,7 +257,7 @@ mod tests {
         assert_eq!(all("for f in *; do pw"), ["for f in *; do pwd "]);
         assert_eq!(all("x=$(pw"), ["x=$(pwd "]);
         assert_eq!(all("mirr"), ["mirror.txt "]);
-        assert_eq!(all("he"), ["hex ", "head ", "help "]);
+        assert_eq!(all("he"), ["help ", "head ", "hex "]);
     }
 
     #[test]

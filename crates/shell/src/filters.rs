@@ -6,7 +6,7 @@ use crate::{
     streams::{Batch, Input, Lines, Step, Stream},
     text,
     walk::{MOST_FILES, Walk, Way},
-    work::{Ctx, Found, Res, Thing, pause, says},
+    work::{Ctx, Found, NULL, Res, Thing, pause, says},
 };
 use alloc::{boxed::Box, collections::VecDeque, format, string::String, vec, vec::Vec};
 use core::cmp::Ordering;
@@ -99,36 +99,24 @@ pub struct CutHow {
     only: bool,
 }
 
-/// Takes the options out of the words.
-pub fn cut_how(args: &mut Vec<crate::parse::Word>, usage: &str) -> Res<CutHow> {
+pub fn cut_how(flags: &[(char, String)], usage: &str) -> Res<CutHow> {
     let (mut fields, mut letters, mut by, mut only) = (None, None, '\t', false);
-    let mut rest = Vec::new();
-    let mut words = core::mem::take(args).into_iter();
-    while let Some(w) = words.next() {
-        let mut option = w.text.strip_prefix('-').filter(|o| !o.is_empty()).unwrap_or_default().chars();
-        match option.next() {
-            None => rest.push(w),
-            Some('s') if option.as_str().is_empty() => only = true,
-            Some(c @ ('d' | 'f' | 'c' | 'b')) => {
-                let value = match option.as_str() {
-                    "" => words.next().map(|w| w.text).ok_or_else(|| format!("cut: -{c} what? {usage}"))?,
-                    v => v.into(),
+    for (option, value) in flags {
+        match option {
+            's' => only = true,
+            'd' => {
+                let mut all = value.chars();
+                by = match (all.next(), all.next()) {
+                    (Some(d), None) => d,
+                    _ => return Err("cut: -d takes one letter".into()),
                 };
-                if c == 'd' {
-                    let mut all = value.chars();
-                    by = match (all.next(), all.next()) {
-                        (Some(d), None) => d,
-                        _ => return Err("cut: -d takes one letter".into()),
-                    };
-                    continue;
-                }
-                let all = parts(&value).ok_or_else(|| format!("cut: {value} isn't like 1,3-5"))?;
-                if c == 'f' { fields = Some(all) } else { letters = Some(all) }
             }
-            Some(c) => return Err(format!("cut: there is no -{c}. {usage}")),
+            c => {
+                let all = parts(value).ok_or_else(|| format!("cut: {value} isn't like 1,3-5"))?;
+                if *c == 'f' { fields = Some(all) } else { letters = Some(all) }
+            }
         }
     }
-    *args = rest;
     match (fields, letters) {
         (Some(parts), None) => Ok(CutHow { parts, by: Some(by), only }),
         (None, Some(parts)) => Ok(CutHow { parts, by: None, only }),
@@ -332,7 +320,7 @@ enum Target {
 impl Tee {
     pub async fn on(ctx: &Ctx, input: Input, append: bool, names: &[&str]) -> Res<Input> {
         let mut files: Vec<Target> = Vec::new();
-        for name in names {
+        for name in names.iter().filter(|n| **n != NULL) {
             let whole = ctx.whole(name);
             let found = ctx.look(&whole).await?;
             let path = found.as_ref().map_or(whole, |f| f.path.clone());
@@ -540,18 +528,29 @@ impl Stream for Find {
 }
 
 /// How much is in folders. `each`: also in those in them.
-pub async fn du(ctx: &Ctx, starts: Vec<Found>, each: bool, kilobytes: bool) -> Res<Vec<Thing>> {
+/// What `du` shows.
+pub struct Shows {
+    /// Folders inside each other, 0: only what was named.
+    pub depth: usize,
+    pub files: bool,
+    pub total: bool,
+    pub kilobytes: bool,
+}
+
+pub async fn du(ctx: &Ctx, starts: Vec<Found>, how: Shows) -> Res<Vec<Thing>> {
     struct Open {
         name: String,
         sum: u64,
         folders: VecDeque<Found>,
     }
-    let size = |n: u64| if kilobytes { format!("{}", n.div_ceil(1024)) } else { text::size(n) };
+    let size = |n: u64| if how.kilobytes { format!("{}", n.div_ceil(1024)) } else { text::size(n) };
     let row = |sum: u64, name: &str| Thing::Row(vec![text::span(Ink::Normal, format!("{:>6}  ", size(sum))), text::span(Ink::Normal, name)], None);
     let mut rows = Vec::new();
-    let many = || format!("du: more than {MOST_FILES} folders");
+    let many = || format!("du: more than {MOST_FILES} files and folders");
+    let mut total = 0;
     for start in starts {
         if !start.is_folder() {
+            total += start.entry.size;
             rows.push(row(start.entry.size, &start.entry.name));
             continue;
         }
@@ -561,7 +560,17 @@ pub async fn du(ctx: &Ctx, starts: Vec<Found>, each: bool, kilobytes: bool) -> R
             if let Some(f) = next.take() {
                 let (mut sum, mut folders) = (0, VecDeque::new());
                 for e in ctx.list(&f.path).await? {
-                    if e.kind == Kind::Folder { folders.push_back(below(&f.path, &f.entry.name, e)) } else { sum += e.size }
+                    if e.kind == Kind::Folder {
+                        folders.push_back(below(&f.path, &f.entry.name, e));
+                        continue;
+                    }
+                    sum += e.size;
+                    if how.files && open.len() < how.depth {
+                        if rows.len() == MOST_FILES {
+                            return Err(many());
+                        }
+                        rows.push(row(e.size, &below(&f.path, &f.entry.name, e).entry.name));
+                    }
                 }
                 if open.iter().map(|o| o.folders.len() + 1).sum::<usize>() + folders.len() > MOST_FILES {
                     return Err(many());
@@ -573,17 +582,21 @@ pub async fn du(ctx: &Ctx, starts: Vec<Found>, each: bool, kilobytes: bool) -> R
             if next.is_none()
                 && let Some(done) = open.pop()
             {
-                if each || open.is_empty() {
+                if open.len() <= how.depth {
                     if rows.len() == MOST_FILES {
                         return Err(many());
                     }
                     rows.push(row(done.sum, &done.name));
                 }
-                if let Some(above) = open.last_mut() {
-                    above.sum += done.sum;
+                match open.last_mut() {
+                    Some(above) => above.sum += done.sum,
+                    None => total += done.sum,
                 }
             }
         }
+    }
+    if how.total {
+        rows.push(row(total, "total"));
     }
     Ok(rows)
 }
