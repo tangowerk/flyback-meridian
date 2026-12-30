@@ -6668,7 +6668,8 @@ def others_anew(server, qmp_path, wait, port):
     # Never.
     press("=51", "@0.3", "=51", "@0.3", "=28")
     end = time.monotonic() + 20
-    while not answered("passes|", 'Ok("caller internet no ', timeout=1):
+    # In whatever order they are kept.
+    while not (answered("passes|", 'Ok("', timeout=1) and "caller internet no " in wait.log().rpartition("WORLD passes| = ")[2].splitlines()[0]):
         assert time.monotonic() < end, "the answer isn't kept"
     ask("end|", 'Ok("done")')
     time.sleep(4)
