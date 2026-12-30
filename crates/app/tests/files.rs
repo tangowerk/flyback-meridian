@@ -1,12 +1,12 @@
 //! Files that are whole, damaged, cut off, and made by somebody who means it.
 
-use luneo_beam_app::{App, BLOCK, Behind, CONTRACT, Error, HEAD, Head, KNOWN, LEAST_HEAP, MADE, MOST, NEEDS_OWN, OWN_BLOCK, Parts, PICTURES, Plan, ROOM, SMALL, SMALL_ROOM, contract, write};
+use luneo_beam_app::{ABOUT, App, BLOCK, Behind, CONTRACT, Error, HEAD, Head, KNOWN, LEAST_HEAP, MADE, MOST, NEEDS_OWN, OWN_BLOCK, Parts, PICTURES, Plan, ROOM, SMALL, SMALL_ROOM, contract, write};
 
 const PICTURE: [u8; 4 * 2 * 3] = [7; 24];
 
 fn parts() -> Parts<'static> {
     Parts {
-        name: "RINGLET", title: "Ringlet", version: "0.1.0", build: 1_767_000_000, picture: &PICTURE, picture_size: (4, 2), licence: "GPL-3.0-only\n", code: &[1; 400], constants: &[2; 300],
+        name: "RINGLET", title: "Ringlet", version: "0.1.0", build: 1_767_000_000, picture: &PICTURE, picture_size: (4, 2), licence: "GPL-3.0-only\n", about: "", code: &[1; 400], constants: &[2; 300],
         data: &[3; 50], zeros: 1000, entry: 16, makes_code: false, needs: 0, own: 0,
     }
 }
@@ -225,6 +225,31 @@ fn memory_for_code_of_its_own() {
         file[at] = byte;
         mend(&mut file);
         assert_eq!(App::read(&file), Err(Error::Damaged), "{at}");
+    }
+}
+
+const SAID: &str = "name: ringlet\ntitle: Ringlet\nversion: 0.1.0\nauthor: Somebody\nlicence: MIT\nuses: internet\n";
+
+/// What an app says about itself is in the file once more, and Beam only takes it if both are the same.
+#[test]
+fn an_app_of_somebody_else() {
+    let app = Parts { about: SAID, ..parts() };
+    let file = write(&app).unwrap();
+    assert_eq!(App::read(&file).unwrap().parts, Parts { needs: ABOUT, ..app });
+    assert_eq!(Head::read(&file[..HEAD]).unwrap().size, file.len());
+    let (chip, small) = (format!("{SAID}uses: chip"), format!("{SAID}memory: 32"));
+    let other = [SAID.replace("ringlet", "player"), SAID.replace("Ringlet", "Other"), SAID.replace("0.1", "0.2"), SAID.replace("author", "x"), chip.replace("uses: internet\n", ""), small.clone(), "x".into(), "y: ".repeat(2000)];
+    for about in &other {
+        assert_eq!(write(&Parts { about, ..app }), Err(Error::Damaged), "{about}");
+    }
+    assert!(write(&Parts { about: &small, needs: SMALL, ..app }).is_ok());
+    // One for a later Beam, and one that lies about whether there is something.
+    assert_eq!(write(&Parts { about: &SAID.replace("internet", "wings"), ..app }), Err(Error::Needs(ABOUT)));
+    for file in [file, write(&parts()).unwrap()] {
+        let mut file = file;
+        file[44] ^= ABOUT as u8;
+        mend(&mut file);
+        assert_eq!(App::read(&file), Err(Error::Damaged));
     }
 }
 

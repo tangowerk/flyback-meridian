@@ -7,7 +7,7 @@ fn app(name: &str, build: u64) -> Vec<u8> {
 }
 
 fn app_with(name: &str, build: u64, needs: u32) -> Vec<u8> {
-    write(&Parts { name, title: "Test", version: "1", build, picture: &[], picture_size: (0, 0), licence: "", code: &[0; 64], constants: &[], data: &[], zeros: 0, entry: 0, makes_code: false, needs, own: 0 }).unwrap()
+    write(&Parts { name, title: "Test", version: "1", build, picture: &[], picture_size: (0, 0), licence: "", about: "", code: &[0; 64], constants: &[], data: &[], zeros: 0, entry: 0, makes_code: false, needs, own: 0 }).unwrap()
 }
 
 fn file(name: &str, place: Place, data: &[u8]) -> File {

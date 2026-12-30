@@ -14,8 +14,9 @@
 //!     endings: txt md
 //!     option: letters = small *normal large
 //!     uses: files internet
+//!     memory: 32
 //! ").unwrap();
-//! assert_eq!((about.name, about.options[0].standard), ("notes", 1));
+//! assert_eq!((about.name, about.options[0].standard, about.small), ("notes", 1, true));
 //! ```
 
 use alloc::vec::Vec;
@@ -56,6 +57,8 @@ pub struct About<'a> {
     pub endings: Vec<&'a str>,
     pub options: Vec<Choice<'a>>,
     pub uses: Uses,
+    /// 32 MB of memory are enough for it, with its program: then it also runs on a Pi with 1 GB. Without a word it has 128.
+    pub small: bool,
     /// The first line that this reader doesn't know: it may be for a later Beam, or a slip of the pen. Whoever makes the file refuses it.
     pub unknown: Option<&'a str>,
 }
@@ -77,8 +80,6 @@ pub struct Uses {
     pub internet: bool,
     /// The graphics chip.
     pub chip: bool,
-    /// Memory for code that it makes.
-    pub code: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,7 +101,7 @@ impl fmt::Display for Error<'_> {
             Error::Missing(key) => write!(f, "there is no line \"{key}: ...\""),
             Error::Twice(key) => write!(f, "\"{key}\" is there twice"),
             Error::Line(line) => write!(f, "this line can't be like this: {line}"),
-            Error::Newer(what) => write!(f, "it uses \"{what}\", which this Beam doesn't have"),
+            Error::Newer(what) => write!(f, "it wants \"{what}\", which this Beam doesn't have"),
         }
     }
 }
@@ -186,7 +187,7 @@ impl<'a> About<'a> {
             return Err(Error::TooLong);
         }
         let mut single = [None; SINGLE.len()];
-        let (mut opens, mut options, mut uses, mut unknown) = (None, Vec::<Choice>::new(), None, None);
+        let (mut opens, mut options, mut uses, mut small, mut unknown) = (None, Vec::<Choice>::new(), None, None, None);
         for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
             let wrong = Error::Line(line);
             let (key, value) = line.split_once(':').map(|(k, v)| (k.trim(), v.trim())).ok_or(wrong)?;
@@ -226,11 +227,20 @@ impl<'a> About<'a> {
                             "files" => &mut all.files,
                             "internet" => &mut all.internet,
                             "chip" => &mut all.chip,
-                            "code" => &mut all.code,
                             _ => return Err(Error::Newer(word)),
                         } = true;
                     }
                     if uses.replace(all).is_some() {
+                        return Err(Error::Twice(key));
+                    }
+                }
+                "memory" => {
+                    let is_small = match value {
+                        "32" => true,
+                        "128" => false,
+                        _ => return Err(Error::Newer(value)),
+                    };
+                    if small.replace(is_small).is_some() {
                         return Err(Error::Twice(key));
                     }
                 }
@@ -241,7 +251,7 @@ impl<'a> About<'a> {
         let there = |i: usize, value: Option<&'a str>| value.ok_or(Error::Missing(SINGLE[i]));
         Ok(Self {
             name: there(0, name)?, title: there(1, title)?, version: there(2, version)?, author: there(3, author)?, licence: there(4, licence)?, source: source.unwrap_or_default(),
-            endings: opens.unwrap_or_default(), options, uses: uses.unwrap_or_default(), unknown,
+            endings: opens.unwrap_or_default(), options, uses: uses.unwrap_or_default(), small: small.unwrap_or(false), unknown,
         })
     }
 }

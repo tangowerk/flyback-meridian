@@ -8,7 +8,7 @@
 //! ```text
 //! 0    magic, contract, sizes, entry, what it needs, sum, build (little endian, see `HEAD`)
 //! 128  name 8, title 40, version 16, padded with zeros
-//! 192  picture, licence, code, constants, data, one after the other: the program, all of which is loaded
+//! 192  picture, licence, what it says about itself (see `about`, only with `ABOUT`), code, constants, data, one after the other: the program, all of which is loaded
 //!      zeros up to a multiple of `OWN_BLOCK`, and data of its own to the end of the file, if it has some
 //! ```
 //!
@@ -25,6 +25,8 @@ pub mod choice;
 pub mod elf;
 
 use alloc::vec::Vec;
+
+use about::About;
 use core::fmt;
 use core::ops::Range;
 
@@ -32,7 +34,7 @@ use core::ops::Range;
 /// so that apps that don't use it notice nothing, gets a bit in `KNOWN` instead.
 pub const CONTRACT: u32 = 2;
 /// What an app may need beyond that and this Beam has, one bit each. With one that isn't here it needs a newer Beam.
-pub const KNOWN: u32 = NEEDS_OWN | CHIP | SMALL;
+pub const KNOWN: u32 = NEEDS_OWN | CHIP | SMALL | ABOUT;
 /// Bit of `Parts::needs`: it reads data of its own from its file.
 pub const NEEDS_OWN: u32 = 1;
 /// The same: it draws with the graphics chip itself: `svc #2` (kernel, chip.rs). Only in a large room.
@@ -40,6 +42,8 @@ pub const NEEDS_OWN: u32 = 1;
 pub const CHIP: u32 = 1 << 1;
 /// The same: it also runs in a room of `SMALL_ROOM`, the only ones that a Pi with 1 GB has, and heeds how large its room is.
 pub const SMALL: u32 = 1 << 2;
+/// The same: it says about itself what Beam knows of its own apps. So it needs a Beam that reads that.
+pub const ABOUT: u32 = 1 << 3;
 /// Where the program finds itself: behind all memory and devices that there are.
 pub const BASE: usize = 0x2_0000_0000;
 /// What each app has, with everything in it.
@@ -73,6 +77,8 @@ const NEEDS: usize = 44;
 const SUM: Range<usize> = 48..56;
 const BUILD: Range<usize> = 56..64;
 const OWN: Range<usize> = 64..72;
+/// Bytes of what it says about itself.
+const ABOUT_LEN: Range<usize> = 72..76;
 /// Its own data begins at a multiple of this.
 pub const OWN_BLOCK: usize = 512;
 
@@ -90,6 +96,8 @@ pub struct Parts<'a> {
     pub picture: &'a [u8],
     pub picture_size: (u16, u16),
     pub licence: &'a str,
+    /// What it says about itself: `about::About` can read it, and its name is `name`. Empty: nothing, as Beam's own ones, which Beam knows.
+    pub about: &'a str,
     pub code: &'a [u8],
     pub constants: &'a [u8],
     pub data: &'a [u8],
@@ -99,7 +107,7 @@ pub struct Parts<'a> {
     pub entry: usize,
     /// Whether it makes code of its own.
     pub makes_code: bool,
-    /// Bits of `KNOWN`. `write` adds `NEEDS_OWN` by itself.
+    /// Bits of `KNOWN`. `write` adds `NEEDS_OWN` and `ABOUT` by itself.
     pub needs: u32,
     /// Bytes of its own data, which lie at `Head::own_at` of the file. Whoever writes the file puts them there.
     pub own: u64,
@@ -290,11 +298,11 @@ impl<'a> Head<'a> {
         let head = file.get(..HEAD)?;
         let side = size(head, 36)?;
         let picture = (side & 0xFFFF) * (side >> 16) * 3;
-        // Behind it: code, constants, data, licence.
-        let size = [16, 20, 24, 32].into_iter().try_fold(HEAD + picture, |all, at| all.checked_add(size(head, at)?))?;
+        // Behind it: code, constants, data, licence, about.
+        let size = [16, 20, 24, 32, ABOUT_LEN.start].into_iter().try_fold(HEAD + picture, |all, at| all.checked_add(size(head, at)?))?;
         let own = u64::from_le_bytes(head[OWN].try_into().ok()?);
         let needs = number(head, NEEDS)?;
-        if (own > 0) != (needs & NEEDS_OWN != 0) || own > MOST_OWN {
+        if (own > 0) != (needs & NEEDS_OWN != 0) || own > MOST_OWN || (number(head, ABOUT_LEN.start)? > 0) != (needs & ABOUT != 0) {
             return None;
         }
         let names = &head[NAMES..];
@@ -322,18 +330,29 @@ impl<'a> App<'a> {
         let (head, mut rest) = file.split_at_checked(HEAD)?;
         let Head { name, title, version, build, own, .. } = Head::parts(head)?;
         let size = |at| size(head, at);
-        let [entry, code, constants, data, zeros, licence, side] = [size(12)?, size(16)?, size(20)?, size(24)?, size(28)?, size(32)?, size(36)?];
+        let [entry, code, constants, data, zeros, licence, side, about] = [size(12)?, size(16)?, size(20)?, size(24)?, size(28)?, size(32)?, size(36)?, size(ABOUT_LEN.start)?];
         let (width, height) = (side & 0xFFFF, side >> 16);
         // 0 or 1; files from before this have zeros there.
         let makes_code = number(head, 40)?;
-        if makes_code > 1 || head[OWN.end..NAMES].iter().any(|b| *b != 0) || width.max(height) > MOST_SIDE || (width == 0) != (height == 0) || licence > MOST_LICENCE {
+        if makes_code > 1 || head[ABOUT_LEN.end..NAMES].iter().any(|b| *b != 0) || width.max(height) > MOST_SIDE || (width == 0) != (height == 0) || licence > MOST_LICENCE || about > about::MOST {
             return None;
         }
         let mut take = |n: usize| rest.split_off(..n);
         let parts = Parts {
-            name, title, version, build, picture: take(width * height * 3)?, picture_size: (width as u16, height as u16), licence: core::str::from_utf8(take(licence)?).ok()?,
+            name, title, version, build, picture: take(width * height * 3)?, picture_size: (width as u16, height as u16), licence: core::str::from_utf8(take(licence)?).ok()?, about: core::str::from_utf8(take(about)?).ok()?,
             code: take(code)?, constants: take(constants)?, data: take(data)?, zeros, entry, makes_code: makes_code != 0, needs: number(head, NEEDS)?, own,
         };
+        // Twice the same, or one of them isn't true.
+        let agrees = |it: &About| {
+            let needs = |bit| parts.needs & bit != 0;
+            it.name.eq_ignore_ascii_case(name) && it.title == title && it.version == version && (it.uses.chip, it.small) == (needs(CHIP), needs(SMALL))
+        };
+        match About::read(parts.about) {
+            _ if about == 0 => {}
+            Ok(it) if agrees(&it) => {}
+            Err(about::Error::Newer(_)) => return Some(Err(Error::Needs(ABOUT))),
+            _ => return None,
+        }
         if !rest.is_empty() || !entry.is_multiple_of(4) || entry.checked_add(4)? > code {
             return None;
         }
@@ -351,12 +370,13 @@ pub fn write(parts: &Parts) -> Result<Vec<u8>, Error> {
     if parts.picture.len() != width as usize * height as usize * 3 {
         return Err(Error::Damaged);
     }
-    for n in [CONTRACT, small(parts.entry)?, small(parts.code.len())?, small(parts.constants.len())?, small(parts.data.len())?, small(parts.zeros)?, small(parts.licence.len())?, width as u32 | (height as u32) << 16, parts.makes_code as u32, parts.needs | if parts.own > 0 { NEEDS_OWN } else { 0 }] {
+    for n in [CONTRACT, small(parts.entry)?, small(parts.code.len())?, small(parts.constants.len())?, small(parts.data.len())?, small(parts.zeros)?, small(parts.licence.len())?, width as u32 | (height as u32) << 16, parts.makes_code as u32, parts.needs | if parts.own > 0 { NEEDS_OWN } else { 0 } | if parts.about.is_empty() { 0 } else { ABOUT }] {
         file.extend(n.to_le_bytes());
     }
     file.resize(BUILD.start, 0);
     file.extend(parts.build.to_le_bytes());
     file.extend(parts.own.to_le_bytes());
+    file.extend(small(parts.about.len())?.to_le_bytes());
     file.resize(NAMES, 0);
     for (text, end) in [(parts.name, 8), (parts.title, 48), (parts.version, 64)] {
         file.extend(text.as_bytes());
@@ -366,7 +386,7 @@ pub fn write(parts: &Parts) -> Result<Vec<u8>, Error> {
         }
         file.resize(NAMES + end, 0);
     }
-    for part in [parts.picture, parts.licence.as_bytes(), parts.code, parts.constants, parts.data] {
+    for part in [parts.picture, parts.licence.as_bytes(), parts.about.as_bytes(), parts.code, parts.constants, parts.data] {
         file.extend(part);
     }
     let sum = sum(&file);

@@ -15,7 +15,7 @@ fn says_all_of_it() {
     assert_eq!((a.name, a.title, a.version, a.author, a.licence, a.source), ("notes", "Notes", "1", "Somebody", "MIT", "https://example.org"));
     assert_eq!(a.endings, ["txt", "md"]);
     assert_eq!(a.options.iter().map(|o| (o.name, o.values.len(), o.standard)).collect::<Vec<_>>(), [("letters", 3, 1), ("sound", 2, 0)]);
-    assert_eq!((a.uses, a.unknown), (Uses { files: true, internet: true, chip: false, code: false }, None));
+    assert_eq!((a.uses, a.unknown), (Uses { files: true, internet: true, chip: false }, None));
     let a = About::read(LEAST).unwrap();
     assert!(a.source.is_empty() && a.endings.is_empty() && a.options.is_empty() && a.uses == Uses::default());
 }
