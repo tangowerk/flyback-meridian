@@ -86,6 +86,9 @@ pub struct Moment {
     pub legs: f32,
     /// Where the ship lands, and how many seconds ago it did (before that: less than 0).
     pub dust: Option<(V3, f32)>,
+    /// Fire around the ship, and clouds that rush past the eye: how much, from 0 to 1.
+    pub fire: f32,
+    pub rush: f32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -167,7 +170,7 @@ impl Film {
     /// What the land's maker says about its pictures; `near`: how far the near materials reach, metres.
     pub fn land(&self, near: f32) -> Land {
         let [a, b, c, d, x, z, side, ..] = self.data.land;
-        Land { repeat: [a, b, c, d], near, dark: false, fine: [x, z, side] }
+        Land { repeat: [a, b, c, d], near, dark: false, planet: [0.0; 4], fine: [x, z, side] }
     }
 
     /// The light in which the land was painted: direction to the sun, its colour, that of the sky. `None`: the file doesn't say.
@@ -195,7 +198,9 @@ impl Film {
         let land = Land { dark: moment.mood.night >= 1.0, near: if near && !night { moment.land.near } else { 0.0 }, fine: if has(Texture::Fine) { moment.land.fine } else { [0.0; 3] }, ..moment.land };
         let (slots, rest) = room.split_at_mut(self.plan.pictures);
         let squares = self.plan.squares;
-        let seen = self.ground.see(&moment.camera, heights, &land, slots.get_mut(squares..squares + SQUARES * ground::SLOT)?, self.room + squares as u32, self.indices);
+        let space = land.planet[3] > 0.0;
+        let slots = slots.get_mut(squares..squares + SQUARES * ground::SLOT)?;
+        let seen = if space { ground::Seen::default() } else { self.ground.see(&moment.camera, heights, &land, slots, self.room + squares as u32, self.indices) };
 
         let mut items = Vec::with_capacity(seen.items.len() + 8);
         let mut casts = Vec::new();
@@ -212,7 +217,7 @@ impl Film {
             casts.push(Item { name: Name::Cast, ..item });
         }
         let mut lights = Vec::new();
-        let known = [Texture::Atlas, Texture::Glow, Texture::Facing].into_iter().all(has);
+        let known = [Texture::Atlas, Texture::Glow, Texture::Facing].into_iter().all(has) && !space;
         let things = if known { self.data.things.see(&moment.camera, self.file, moment.mood.lamps > 0.0, self.quad, &mut items, &mut lights) } else { Default::default() };
         items.extend(seen.items.iter().map(|&i| match i.name {
             Name::Far if night => Item { name: Name::Dusk, ..i },
@@ -220,8 +225,12 @@ impl Film {
             Name::FarEdge if night => Item { name: Name::DuskEdge, ..i },
             _ => i,
         }));
-        items.push(Item { corners: self.sea, count: Count::Plain { corners: (SEA_PARTS * SEA_PARTS * 6) as u32, instances: 1 }, in_mirror: false, ..Item::full(Name::Water) });
-        items.push(Item::full(Name::Sky));
+        if space {
+            items.push(Item { in_mirror: false, ..Item::full(Name::Planet) });
+        } else {
+            items.push(Item { corners: self.sea, count: Count::Plain { corners: (SEA_PARTS * SEA_PARTS * 6) as u32, instances: 1 }, in_mirror: false, ..Item::full(Name::Water) });
+            items.push(Item::full(Name::Sky));
+        }
         if moment.mood.stars > 0.0 {
             let count = Count::Plain { corners: 6, instances: night::STARS as u32 };
             items.push(Item { corners: self.quad, instances: self.stars, count, ..Item::full(Name::Star) });
@@ -233,7 +242,14 @@ impl Film {
         let from = self.plan.pictures + which * PICTURE;
         let at = which * PICTURE;
         let mut w = Writer { memory: rest.get_mut(at..at + PICTURE)?, base: self.room + from as u32, at: 0, full: false };
-        let puffs = moment.dust.map_or(Vec::new(), |(place, since)| dust::puffs(place, since, moment.camera.place.at));
+        let eye = &moment.camera.place;
+        let mut puffs = moment.dust.map_or(Vec::new(), |(place, since)| dust::puffs(place, since, eye.at));
+        if let Some(ship) = ship.filter(|_| moment.fire > 0.0) {
+            dust::fire(&mut puffs, &ship, moment.seconds, moment.fire);
+        }
+        if moment.rush > 0.0 {
+            dust::rush(&mut puffs, eye, moment.seconds, moment.rush);
+        }
         let first = w.align(64);
         puffs.iter().for_each(|p| w.bytes(p));
         let count = Count::Plain { corners: 6, instances: puffs.len() as u32 };
@@ -299,7 +315,7 @@ mod tests {
         for i in 0..4 {
             let ship = Place::at(v3(2535.0, 335.0, 4240.0));
             let camera = Camera::looking(v3(2600.0 + i as f32 * 40.0, 330.0, 4300.0), v3(-900.0, 260.0, 0.0), 0.75, 0.5);
-            let (tasks, written, counts) = film.write(&file, &mut room, &Moment { camera, seconds: i as f32, mood, land: Land::default(), ship: Some(ship), legs: 0.0, dust: Some((ship.at, i as f32 - 1.0)) }, page).expect("a picture");
+            let (tasks, written, counts) = film.write(&file, &mut room, &Moment { camera, seconds: i as f32, mood, land: Land::default(), ship: Some(ship), legs: 0.0, dust: Some((ship.at, i as f32 - 1.0)), fire: 0.5, rush: 0.5 }, page).expect("a picture");
             assert_eq!(tasks.len(), 13);
             assert!(counts.missing == 0 && counts.squares > 5 && counts.triangles - counts.things.triangles < 150_000, "{counts:?}");
             assert!(written.iter().all(|(from, len)| from + len <= room.len()) && (i == 0 || counts.made < 20), "{counts:?}");

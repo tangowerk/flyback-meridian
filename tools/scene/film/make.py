@@ -35,6 +35,7 @@ PROGRAMS = {
     "leaves": ("put.glsl thing.vert", "lit.glsl plant.frag", "#define LEAVES\n", "leaves", "3n.w/24", THING),
     "water": ("water.vert", "lit.glsl water.frag", "", "hdr", "2/8", "/0"),
     "sky": ("full.vert", "sky.frag", "", "hdr", "/0", "/0"),
+    "planet": ("full.vert", "planet.frag", "", "hdr", "/0", "/0"),
     "lamp": ("lamp.vert", "lamp.frag", "", "hdr", "2/8", "su/12"),
     "star": ("star.vert", "lamp.frag", "", "hdr", "2/8", "Su/12"),
     "puff": ("puff.vert", "puff.frag", "", "half", "2/8", "4uu/24"),

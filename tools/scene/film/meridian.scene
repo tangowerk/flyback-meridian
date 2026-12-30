@@ -1,6 +1,117 @@
-# Meridian comes home, from the open sea to the port, and the night there. Metres; x east, y up, z south. Cues: the music's cues.json.
+# Meridian comes home: space, the dive, from the open sea to the port, and the night there. Metres; x east, y up, z south. Cues: the music's cues.json.
 # @pad and @lighthouse: counted from there.
 # An original piece: the place, the ship and these shots are our own.
+
+# Darkness, the stars come out. Then light behind the edge of the world, and the sun breaks out with the title.
+shot start+0
+eye start+0 0 0 0
+planet start+0 -5150.8 -3273.4 3219.3
+planet build+0 -4917.2 -3739.9 3073.2
+planet build+4 -4590.6 -4278.4 2869.1
+planet title+0 -4274.4 -4712.0 2671.5
+planet title+1.2 -4193.3 -4812.2 2620.8
+planet title+6 -4099.6 -4923.2 2562.3
+planet space+0 -3966.5 -5072.6 2479.1
+to start+0 -634.3 663.8 396.4
+to build+0 -676.5 603.0 422.8
+to build+4 -722.4 523.8 451.5
+to title+0 -756.7 451.5 472.9
+to title+1.2 -764.2 433.5 477.6
+to title+6 -772.3 412.9 482.7
+to space+0 -783.0 384.1 489.3
+angle start+0 48
+air start+0 0
+stars start+0.3 0
+stars start+6 0.5
+stars build+0 1.3
+stars title+0 1.1
+stars title+2 0.5
+exposure start+0 0.5
+exposure title+0 0.55
+exposure title+3 0.4
+bloom start+0 0.24
+shown start+0 0
+shown start+1.5 1
+
+# The ship lies dark before the lit edge. The sun runs along it, from the nose to the engines; they light up, and it glides away under us.
+shot space+0
+eye space+0 0 0 0
+eye ship_passes+0 2 1 -3
+eye dive+0 3 3 -4
+planet space+0 -3409.2 -5107.6 2130.8
+planet dive+0 -3138.4 -5343.5 1961.5
+to space+0 -46 1 -14
+to ship_passes+0 -44 -1 -12
+to ship_gone+0 -40 -9 4
+to dive+0 -40 -7 10
+ship space+0 -54 -3 -24
+ship ship_passes+0 -45 -4.5 -13
+ship ship_passes+1.6 -30 -6 -4
+ship ship_gone+0 14 -10 14
+ship dive+0 90 -14 40
+heading space+0 170
+heading ship_passes+0 160
+heading ship_passes+2 118
+roll space+0 -8
+roll ship_passes+0 -3
+roll ship_passes+2 14
+dawn space+0 -24
+dawn ship_far+0 -23
+dawn ship_passes-0.4 21
+engine space+0 0
+engine ship_passes-0.1 0
+engine ship_passes+0.5 14
+angle space+0 46
+air space+0 0
+stars space+0 0.8
+exposure space+0 0.5
+bloom space+0 0.24
+
+# Down: the air catches it, then the clouds.
+shot dive+0
+planet dive+0 0 -6420.0 0
+planet dive_2+0 0 -6210.0 0
+planet dive_3+0 0 -6080.0 0
+planet dive_strokes+0 0 -6022.0 0
+planet silence+0 0 -6010.0 0
+eye dive+0 -44 15 22
+eye dive_2+0 -40 10 30
+eye dive_3+0 -34 5 27
+eye silence+0 -30 4 20
+to dive+0 20 -6 -14
+to dive_2+0 16 -4 -9
+to silence+0 14 -3 -8
+ship dive+0 0 0 0
+ship dive_3+0 2 -1 0
+ship silence+0 6 -2 -3
+heading dive+0 58
+roll dive+0 18
+roll dive_2+0 -6
+roll dive_3+0 5
+roll silence+0 -3
+engine dive+0 14
+engine dive_2+0 6
+engine silence+0 3
+fire dive+1.4 0
+fire dive_2+0 0.35
+fire dive_3+0 1
+fire dive_strokes+0 0.7
+fire silence+0 0.1
+rush dive_3-0.6 0
+rush dive_3+2 0.6
+rush dive_strokes+0 1
+angle dive+0 50
+angle dive_3+0 58
+air dive+0 0
+air dive_3+0 0.1
+air dive_strokes+0 0.3
+stars dive+0 0.4
+stars dive_2+0 0
+exposure dive+0 0.42
+bloom dive+0 0.24
+shown silence-0.25 1
+shown silence+0.1 0
+
 
 # In from the open sea at dusk, low over the waves; the lighthouse on its headland ahead. Nobody else is there yet.
 shot land+0

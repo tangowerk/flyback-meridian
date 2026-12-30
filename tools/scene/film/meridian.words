@@ -1,4 +1,18 @@
 # Lettering of "Meridian comes home". The thanks name those whom the original game's own credits name.
+# Four letters on the four notes of the horn, then the title in the light of the rising sun.
+from letter_1+0 until build+0.6 at 26 40 left shines
+huge B
+from letter_2+0 until build+0.6 at 39.5 40 left shines
+huge E
+from letter_3+0 until build+0.6 at 52 40 left shines
+huge A
+from letter_4+0 until build+0.6 at 65.5 40 left shines
+huge M
+from title-0.2 until title_peak+0.6 at 50 30 middle each 0.16 shines
+huge Meridian
+from title+2.6 until title_peak+0.6 at 50 50 middle shines
+small comes home
+
 from night+1.2 until credits-0.6 at 50 17 middle
 title Meridian
 small comes home

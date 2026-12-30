@@ -22,7 +22,7 @@ pub struct Mood {
     pub sea: [f32; 3],
     /// Of the waves: more is calmer.
     pub calm: f32,
-    /// How bright: the ship's lamps, its engines, windows with light (their share, and how bright), all lamps, the stars.
+    /// How bright: the ship's lamps, its engines, up to where the sun has come along the ship (metres from its middle to its tail), windows, all lamps, the stars.
     pub glow: [f32; 4],
     pub lamps: f32,
     pub stars: f32,
@@ -43,6 +43,8 @@ pub struct Land {
     /// 1 / metres of the four near materials; from where they end, metres.
     pub repeat: [f32; 4],
     pub near: f32,
+    /// In space: middle of the world, and its radius; 0: on the ground.
+    pub planet: [f32; 4],
     /// At night: with fewer triangles.
     pub dark: bool,
     /// Corner of the finer picture of the land and its side; 0: there is none.
@@ -189,7 +191,7 @@ fn how(name: Name) -> (Mix, bool, bool, bool) {
     match name {
         Name::Lamp | Name::Star => (Mix::Light, true, false, false),
         Name::Puff | Name::Letter => (Mix::Over, false, false, false),
-        Name::Sky | Name::Water => (Mix::Solid, true, name == Name::Water, false),
+        Name::Sky | Name::Planet | Name::Water => (Mix::Solid, true, name == Name::Water, false),
         Name::Leaves | Name::Cast | Name::Still => (Mix::Solid, true, true, false),
         Name::Down | Name::Up | Name::Streak | Name::Last => (Mix::Solid, false, false, false),
         _ => (Mix::Solid, true, true, true),
@@ -373,6 +375,7 @@ fn numbers(n: &mut Numbers, shot: &Shot, still: &Shade) {
     n.set("sky", &four(m.sky, m.air));
     n.set("zenith", &four(m.zenith, m.cloud));
     n.set("deep", &four(m.sea, m.calm));
+    n.set("planet", &land.planet);
     n.set("glow", &m.glow);
     n.set("burn", &[m.glow[3]]);
     n.set("lamps", &[m.lamps, m.stars]);

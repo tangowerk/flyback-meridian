@@ -1,7 +1,7 @@
 //! The dust that a landing ship blows away over the ground. Nothing is kept from picture to picture: where a puff is follows from the time alone, so every moment can be drawn by
 //! itself.
 
-use crate::math::{V3, v3};
+use crate::math::{Place, V3, v3};
 use alloc::vec::Vec;
 
 /// Bytes of a puff: place and radius (f32), colour and how much it covers, whether it glows, its piece of the noise, nothing (u8).
@@ -47,9 +47,73 @@ pub(super) fn puffs(place: V3, since: f32, eye: V3) -> Vec<[u8; PUFF]> {
     all.into_iter().map(|(_, bytes)| bytes).collect()
 }
 
+/// One puff's bytes.
+fn puff(at: V3, radius: f32, colour: [f32; 3], much: f32, glows: bool, i: usize) -> [u8; PUFF] {
+    let mut bytes = [0; PUFF];
+    for (to, v) in bytes.as_chunks_mut::<4>().0.iter_mut().zip([at.x, at.y, at.z, radius]) {
+        *to = v.to_le_bytes();
+    }
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
+    bytes[16..].copy_from_slice(&[byte(colour[0]), byte(colour[1]), byte(colour[2]), byte(much), if glows { 255 } else { 0 }, byte(chance(i, 5)), byte(chance(i, 6)), 0]);
+    bytes
+}
+
+const FLAMES: usize = 90;
+const CLOUDS: usize = 48;
+
+/// Where one of many is on its way that never ends, from 0 to 1, each with a speed of its own.
+fn way(i: usize, seconds: f32, speed: f32) -> f32 {
+    let t = seconds * speed * (0.8 + 0.4 * chance(i, 8)) + chance(i, 7);
+    t - libm::floorf(t)
+}
+
+/// Air that glows before and under a ship that comes in fast, and is drawn out behind it.
+pub(super) fn fire(all: &mut Vec<[u8; PUFF]>, ship: &Place, seconds: f32, much: f32) {
+    if !seconds.is_finite() {
+        return;
+    }
+    all.extend((0..FLAMES).map(|i| {
+        let age = way(i, seconds, 2.6);
+        let wide = 1.0 + 8.5 * (age * 1.5).min(1.0);
+        let at = v3((chance(i, 1) * 2.0 - 1.0) * wide, -1.0 - 1.4 * chance(i, 2) + 2.0 * age * age, -18.5 + 58.0 * age);
+        let colour = [1.0, 0.62 - 0.32 * age, 0.40 - 0.32 * age];
+        puff(ship.point(at), 0.9 + 3.4 * age, colour, much * 0.30 * (1.0 - age) * (age * 9.0).min(1.0), true, i)
+    }));
+}
+
+/// Clouds that come from before and pass on all sides.
+pub(super) fn rush(all: &mut Vec<[u8; PUFF]>, eye: &Place, seconds: f32, much: f32) {
+    if !seconds.is_finite() {
+        return;
+    }
+    let mut some: Vec<(f32, [u8; PUFF])> = (0..CLOUDS).map(|i| {
+        let age = way(i, seconds, 1.5);
+        let (around, off) = (chance(i, 1) * core::f32::consts::TAU, 6.0 + 60.0 * chance(i, 2));
+        let far = 260.0 * (1.0 - age) + 8.0;
+        let at = v3(libm::cosf(around) * off, libm::sinf(around) * off * 0.7, -far);
+        (far, puff(eye.point(at), 26.0 + 22.0 * chance(i, 3), [0.93, 0.95, 1.0], much * 0.75 * (age * 4.0).min(1.0), false, i))
+    }).collect();
+    some.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+    all.extend(some.into_iter().map(|(_, p)| p));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fire_and_clouds_are_near() {
+        let mut all = Vec::new();
+        let place = Place::at(v3(500.0, 0.0, 0.0));
+        for t in [0.0, 1.37, 100.02, 1e6] {
+            fire(&mut all, &place, t, 1.0);
+            rush(&mut all, &place, t, 1.0);
+        }
+        assert_eq!(all.len(), 4 * (FLAMES + CLOUDS));
+        assert!(all.iter().all(|b| (f32::from_le_bytes(b[..4].try_into().unwrap()) - 500.0).abs() < 80.0));
+        fire(&mut all, &place, f32::NAN, 1.0);
+        assert_eq!(all.len(), 4 * (FLAMES + CLOUDS));
+    }
 
     #[test]
     fn dust_comes_and_goes() {

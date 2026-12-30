@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-/// Bytes of a line in the file: from when to when (seconds of the music); left, upper edge, width and height in the picture, then in the texture, each from 0 to 1; two of nothing. f32.
+/// Bytes of a line in the file: from when to when (seconds of the music); left, upper edge, width and height in the picture, then in the texture, each from 0 to 1; how much they shine; nothing. f32.
 const LINE: usize = 48;
 const MOST: usize = 256;
 /// Seconds they take to come and to go.
@@ -13,6 +13,7 @@ pub(super) struct Line {
     from: f32,
     until: f32,
     places: [f32; 8],
+    shine: f32,
 }
 
 /// `None`: damaged.
@@ -23,13 +24,13 @@ pub(super) fn read(content: &[u8]) -> Option<Vec<Line>> {
         return None;
     }
     lines.as_chunks::<LINE>().0.iter().map(|line| {
-        let mut v = [0.0; 10];
+        let mut v = [0.0; 11];
         for (to, bytes) in v.iter_mut().zip(line.as_chunks::<4>().0) {
             *to = Some(f32::from_le_bytes(*bytes)).filter(|v| v.abs() <= 1e5)?;
         }
-        let places = *v.last_chunk::<8>()?;
+        let places = *v[2..].first_chunk::<8>()?;
         // Beside the picture is allowed, much larger than it isn't.
-        places.iter().all(|p| p.abs() <= 2.0).then_some(Line { from: v[0], until: v[1], places })
+        places.iter().all(|p| p.abs() <= 2.0).then_some(Line { from: v[0], until: v[1], places, shine: v[10].clamp(0.0, 1.0) })
     }).collect()
 }
 
@@ -44,7 +45,7 @@ impl Line {
         let mut out = [0; LINE];
         let mut places = self.places;
         places[1] += down;
-        for (to, v) in out.as_chunks_mut::<4>().0.iter_mut().zip(places.into_iter().chain([much * much * (3.0 - 2.0 * much)])) {
+        for (to, v) in out.as_chunks_mut::<4>().0.iter_mut().zip(places.into_iter().chain([much * much * (3.0 - 2.0 * much), self.shine])) {
             *to = v.to_le_bytes();
         }
         Some(out)

@@ -26,7 +26,7 @@ macro_rules! programs {
 programs! {
     Far "far" FarFine "far_fine" FarEdge "far_edge" Near "near" NearFine "near_fine" NearEdge "near_edge" Ship "ship" Building "building" Plant "plant" Leaves "leaves"
     Water "water" Sky "sky" Lamp "lamp" Star "star" Puff "puff" Cast "cast" Still "still" Down "down" Up "up" Streak "streak" Last "last" Letter "letter"
-    Dusk "dusk" DuskFine "dusk_fine" DuskEdge "dusk_edge"
+    Dusk "dusk" DuskFine "dusk_fine" DuskEdge "dusk_edge" Planet "planet"
 }
 
 /// In the order of tools/scene/film/textures.h.

@@ -12,6 +12,8 @@ use alloc::vec::Vec;
 const MAGIC: &[u8] = b"LBSCENE1";
 const MOST_SHOTS: usize = 64;
 const MOST_KEYS: usize = 256;
+/// Radius of the world as it is seen from space: far smaller than ours, or its places would need more digits than the chip has.
+const WORLD: f32 = 6000.0;
 
 macro_rules! tracks {
     ($($name:ident $text:literal $values:literal)*) => {
@@ -27,7 +29,7 @@ macro_rules! tracks {
 tracks! {
     Eye "eye" 3 To "to" 3 Angle "angle" 1 Tilt "tilt" 1 Ship "ship" 3 Roll "roll" 1 Engine "engine" 1 Air "air" 1 Cloud "cloud" 1 Exposure "exposure" 1 Contrast "contrast" 1
     Saturation "saturation" 1 Bloom "bloom" 1 Tint "tint" 3 Streaks "streaks" 1 Shown "shown" 1 Heading "heading" 1 Legs "legs" 1 Lamps "lamps" 1 Dust "dust" 3 Night "night" 1
-    Stars "stars" 1 Windows "windows" 1
+    Stars "stars" 1 Windows "windows" 1 Planet "planet" 3 Dawn "dawn" 1 Fire "fire" 1 Rush "rush" 1
 }
 
 /// Time and values.
@@ -141,6 +143,7 @@ impl Script {
         mood.air = get(Track::Air, mood.air);
         mood.cloud = get(Track::Cloud, mood.cloud);
         mood.streaks = get(Track::Streaks, mood.streaks);
+        mood.glow[2] = get(Track::Dawn, 1000.0);
         mood.stars = get(Track::Stars, mood.stars).clamp(0.0, 100.0);
         mood.glow[3] = get(Track::Windows, mood.glow[3]).clamp(0.0, 100.0);
         if let Some(moon) = moon {
@@ -157,7 +160,9 @@ impl Script {
         if let Some(tint) = find(Track::Tint) {
             mood.tint = tint.at(seconds);
         }
-        Moment { camera, seconds, mood, land: *land, ship, legs: get(Track::Legs, 0.0).clamp(0.0, 1.0), dust }
+        let planet = place(Track::Planet).map_or([0.0; 4], |p| [p.x, p.y, p.z, WORLD]);
+        let [fire, rush] = [Track::Fire, Track::Rush].map(|t| get(t, 0.0).clamp(0.0, 1.0));
+        Moment { camera, seconds, mood, land: Land { planet, ..*land }, ship, fire, rush, legs: get(Track::Legs, 0.0).clamp(0.0, 1.0), dust }
     }
 }
 
