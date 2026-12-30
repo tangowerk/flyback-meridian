@@ -35,6 +35,9 @@ const LONGEST: u32 = 6000;
 const BREAKS: u32 = 24;
 /// After a failure so many calls pass, each time twice as many, up to the second number.
 const REST: (u32, u32) = (64, 4096);
+/// The same while it waited a moment ago, for the first few failures.
+const DOZE: u32 = 8;
+const TRUST: u32 = 4;
 
 /// All that decides what a program does next, but for the memory.
 #[derive(Clone, PartialEq)]
@@ -140,7 +143,11 @@ impl Patience {
     fn rest_longer(&mut self) {
         let failures = self.rest.1;
         // Once is nothing: an interrupt may have come at a bad moment.
-        let pause = if failures == 0 && self.long_round > 0 { 0 } else { (REST.0 << failures).min(REST.1) };
+        let pause = match failures {
+            0 if self.long_round > 0 => 0,
+            _ if self.long_round > 0 => DOZE,
+            _ => (REST.0 << failures).min(REST.1),
+        };
         self.rest = (pause, (failures + 1).min(6));
     }
 }
@@ -306,8 +313,8 @@ impl<B: Bus> Cpu<B> {
             l.ends.push(End { at, string: string.from.map_or(at, |from| (from - l.from) as u32) });
             let known = self.patience.long_round;
             if l.all > if known > 0 { (8 * known).min(LONGEST) } else { LONGEST } || l.breaks > BREAKS {
-                if self.patience.rest.1 > 0 {
-                    // Not even after a pause: it does something else now.
+                if self.patience.rest.1 >= TRUST {
+                    // Not even after some pauses: it does something else now.
                     self.patience.long_round = 0;
                 }
                 self.patience.rest_longer();
