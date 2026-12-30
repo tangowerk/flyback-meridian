@@ -596,7 +596,7 @@ impl Osd {
             let asked = keys.asked.take();
             let drawn = asked.as_deref().is_some_and(|line| crate::scene::ask(line, &mut self.gpu, display));
             let drawn = drawn || asked.as_deref().is_some_and(|line| self.film.ask(line));
-            self.film.poll(self.play.has_any(), shelf, &mut self.gpu);
+            self.film.poll(self.play.has_any(), shelf, &mut self.gpu, display, audio);
             test.poll(asked.filter(|_| !drawn), &mut self.world(crate::card::User::Test, shelf, audio));
             self.test = test;
         }

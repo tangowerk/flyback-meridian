@@ -97,6 +97,12 @@ impl Framebuffer {
         self.pixels.copy_within(from..from + self.width, to);
     }
 
+    #[cfg(feature = "test-keys")]
+    pub fn copy_line_within(&mut self, page: usize, from: usize, to: usize) {
+        let (from, to) = (self.start(page, from), self.start(page, to));
+        self.pixels.copy_within(from..from + self.width, to);
+    }
+
     /// Before the memory goes back to the firmware: nothing may be written to it from the cache later.
     pub fn flush(&self) {
         mmu::clean_invalidate(self.address(), self.pixels.len() * 4);

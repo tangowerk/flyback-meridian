@@ -596,6 +596,7 @@ dependencies = [
  "luneo-beam-term",
  "luneo-beam-update",
  "luneo-beam-usb",
+ "nanomp3-core",
  "smoltcp",
 ]
 

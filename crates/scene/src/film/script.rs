@@ -198,7 +198,7 @@ mod tests {
     fn mood() -> Mood {
         Mood {
             to_sun: V3::UP, sun: [1.0; 3], night: 0.0, sky: [1.0; 3], air: 0.5, zenith: [0.0; 3], cloud: 1.0, sea: [0.0; 3], calm: 1.0, glow: [1.0; 4], lamps: 0.0, stars: 0.0,
-            grade: [0.5, 0.4, 1.4, 0.2], tint: [1.0; 3], streaks: 0.1, shadows: [0.0; 3], shown: 1.0,
+            grade: [0.5, 0.4, 1.4, 0.2], tint: [1.0; 3], streaks: 0.1, shadows: [0.0; 3], shown: 1.0, six_bits: false,
         }
     }
 

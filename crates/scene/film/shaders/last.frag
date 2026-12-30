@@ -4,6 +4,7 @@ uniform sampler2D scene, soft, bloom, streaks;
 uniform vec4 grade; // exposure, contrast, saturation, bloom
 uniform vec4 tint;  // colour of the light; w: streaks
 uniform vec4 shadows; // colour added where it is dark; w: 0 is black
+uniform vec4 grain;   // brightest value, one step of the screen, and where the noise begins
 void main() {
     vec3 c = texture(scene, uv).rgb;
     vec4 s = texture(soft, uv);
@@ -20,7 +21,7 @@ void main() {
     c = sqrt(c);
     c = mix(c, c * c * (3. - 2. * c), grade.y);
     c = (c + shadows.rgb * (1. - c) * (1. - c)) * shadows.w;
-    // Noise of about one step against bands.
-    c += (fract(52.9829 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)) + eye.w * 7.13)) - .5) / 255.;
+    // Noise of one step against bands.
+    c = c * grain.x + fract(52.9829 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)) + eye.w * 7.13)) * grain.y + grain.z;
     pixel = vec4(c, 1.);
 }
