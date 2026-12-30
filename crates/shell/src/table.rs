@@ -524,15 +524,15 @@ const SCRIPTS: &[Command] = &[
 
 /// What isn't a command: names, and what `help` says about them.
 pub const PAGES: &[(&str, &[&str])] = &[
-    ("script", &["A script is a text whose name ends in .sh, with commands as they are typed here.", "Its name starts it, here or from /programs. $1 $2 are the words behind it.", "help if, for, while, case, fn, values; also: test read sleep set local export"]),
-    ("apps", &["run song.xm: the music player, with all songs of the folder. XM, MOD and SID, best in /music", "run photo.jpg: the same with pictures, best in /pictures", "ls /apps: those that need no file, run starts them", "A file there, like ringlet.app, is a newer one: it counts instead of the one that is built in. rm takes it away again.", "Without typing: F2, Apps"]),
+    ("script", &["A script is a text whose name ends in .sh, with commands as they are typed here.", "Its name starts it: here, and from /home/bin or another folder in $PATH anywhere. $1 $2 are the words behind it.", "A text without that ending is one if it begins with #!/bin/sh. ./name means the one here.", "help if, for, while, case, fn, values; also: test read sleep set local export"]),
+    ("apps", &["run song.xm: the music player, with all songs of the folder. XM, MOD and SID, best in /music", "run photo.jpg: the same with pictures, best in /pictures", "ls /apps: those that need no file. Their names start them, as ringlet does", "A file there, like ringlet.app, is a newer one: it counts instead of the one that is built in. rm takes it away again.", "Without typing: F2, Apps"]),
     ("if then elif else fi", &["if [ -e notes.txt ]; then cat notes.txt; else echo none; fi", "a && b: b only if a went well; a || b: only if not"]),
     ("for do done in", &["for f in *.d64; do echo \"$f\"; done", "for n in $(seq 10); do echo $n; done"]),
     ("while until", &["while [ $n -lt 10 ]; do n=$((n + 1)); done", "ls | while read name; do echo \"$name\"; done"]),
     ("case esac", &["case $x in *.d64|*.crt) run \"$x\" ;; *) echo no ;; esac"]),
     ("fn", &["fn hello(name) { echo \"Hello $name\"; }", "hello you", "As in POSIX, too: hello() { echo \"Hello $1\"; }"]),
     ("<<", &["cat <<END > notes.txt: the lines that follow, up to END. $x counts in them, not with <<'END'."]),
-    ("values", &["x=5  $x  ${x:-3}  ${#x}  ${x%.d64}  ${x##*/}", "$((x * 2 + 1))  $(ls | wc -l)  $1 $# $@ $?", "\"$x\" stays one word"]),
+    ("values", &["x=5  $x  ${x:-3}  ${#x}  ${x%.d64}  ${x##*/}", "$((x * 2 + 1))  $(ls | wc -l)  $1 $# $@ $?", "$PATH: folders with scripts and apps, PATH=$PATH:/usb/STICK/bin adds one", "\"$x\" stays one word"]),
 ];
 
 #[cfg(test)]

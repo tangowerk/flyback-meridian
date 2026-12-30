@@ -380,7 +380,7 @@ fn songs_and_pictures_are_found_from_anywhere() {
     for (path, kind) in [("/apps", Kind::Folder), ("/apps/ringlet", Kind::Game), ("/music", Kind::Folder), ("/music/Amber Waltz.xm", Kind::Game), ("/music/old", Kind::Folder), ("/music/old/bells.mod", Kind::Game), ("/music/notes.txt", Kind::File), ("/pictures", Kind::Folder), ("/pictures/lake.jpg", Kind::Game)] {
         d.world.put(path, kind, b"");
     }
-    for (typed, line) in [("run ring", "run ringlet "), ("run amb", "run \"Amber Waltz.xm\" "), ("run la", "run lake.jpg "), ("run not", "run not"), ("ls lak", "ls lak")] {
+    for (typed, line) in [("ringl", "ringlet "), ("run ring", "run ringlet "), ("run amb", "run \"Amber Waltz.xm\" "), ("run la", "run lake.jpg "), ("run not", "run not"), ("ls lak", "ls lak")] {
         d.shell.text(typed);
         d.press(0x2b);
         d.settle();

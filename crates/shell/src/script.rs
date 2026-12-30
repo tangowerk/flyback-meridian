@@ -10,7 +10,7 @@ use crate::{
     table,
     syntax::{self, Command, Function, LARGEST, List, Pipeline, Redirect, Stage, bare},
     text, tools,
-    work::{Ctx, Out, Port, Res, Thing, pause, says},
+    work::{Ctx, Found, Out, Port, Res, Thing, pause, says},
 };
 use alloc::{
     boxed::Box,
@@ -44,6 +44,10 @@ const LONGEST_ERROR: usize = 500;
 /// Names that one function keeps for itself.
 const MOST_LOCALS: usize = 1000;
 const PROGRAMS: &str = "/programs";
+/// `$PATH` until somebody changes it: own scripts, and the apps.
+const PATH: &str = "/home/bin:/apps";
+/// Folders of it that count.
+const MOST_PLACES: usize = 20;
 const NULL: &str = "/dev/null";
 
 type Value = Rc<Kept<String>>;
@@ -96,6 +100,22 @@ struct Traps {
 }
 
 impl State {
+    /// For the prompt: with what every line may count on.
+    pub fn new() -> Self {
+        let mut s = Self::default();
+        // There is room for it at the start.
+        let _ = s.set("PATH", PATH.into());
+        s.exported.insert("PATH".into());
+        s
+    }
+
+    /// The folders where names of scripts and apps are looked for.
+    pub fn places(&self) -> Vec<String> {
+        let all = self.vars.get("PATH").map_or("", |p| &p.it);
+        // An empty one is the folder one is in, as elsewhere.
+        all.split(':').filter(|_| !all.is_empty()).take(MOST_PLACES).map(|p| path::whole(&self.folder, p)).collect()
+    }
+
     pub fn random(&mut self) -> u32 {
         self.seed = self.seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
         self.seed >> 16 & 0x7FFF
@@ -613,7 +633,7 @@ async fn open(env: &Env, stage: Rc<Stage>, input: Option<Input>, late: &Late) ->
         let known = table::resolve(&mut words, false).ok_or("a command is missing")?;
         let input = input.or_else(|| shared(env, &words[0].text));
         let result = stream(env, words, input, false, false).await;
-        told(env, known).await;
+        Box::pin(told(env, known)).await;
         let input = match result {
             Ok(input) => input,
             Err(why) => {
@@ -1019,7 +1039,7 @@ async fn command(env: &Env, first: &str, mut words: Vec<parse::Word>, input: Opt
     let result = Box::pin(known_command(env, function.take(), words, input, out)).await;
     let Some(known) = known else { return result };
     // It went on with the rest, but not all is well.
-    let faults = told(env, known).await;
+    let faults = Box::pin(told(env, known)).await;
     let flow = result.map_err(|why| blamed(env, known, &name, why))?;
     if faults && env.state.borrow().status == 0 {
         env.status(known.trouble());
@@ -1143,7 +1163,7 @@ async fn known_command(env: &Env, function: Option<Rc<Kept<Rc<Function>>>>, mut 
             Kept::new(Rc::new(list), purse.take(size)?)
         } else {
             let name = &words.get(1).ok_or_else(|| format!(".: which file? {}", table::how_to(".")))?.text;
-            let file = script_file(env, name).await?.ok_or_else(|| says(&env.ctx().whole(name), &Fault::NotFound))?;
+            let file = Box::pin(text_file(env, name)).await.ok_or_else(|| says(&env.ctx().whole(name), &Fault::NotFound))?;
             load(env, &file).await?
         };
         if list.it.is_empty() {
@@ -1174,7 +1194,7 @@ async fn known_command(env: &Env, function: Option<Rc<Kept<Rc<Function>>>>, mut 
         let flags = flags.to_vec();
         return through(own, out, |env| Box::pin(for_each(env, words, flags))).await;
     }
-    if let Some((said, status)) = Box::pin(tells(env, first, flags, &words)).await? {
+    if let Some((said, status)) = Box::pin(tells(env, first, flags, &words, out.is_none() && env.sink.is_none())).await? {
         let said = Fixed::of(said.into_iter().map(|l| Thing::Row(text::line(Ink::Normal, l), None)));
         match out {
             Some((file, append)) => store(env, said, &file, append).await?,
@@ -1199,24 +1219,35 @@ async fn known_command(env: &Env, function: Option<Rc<Kept<Rc<Function>>>>, mut 
         }
         return Ok(flow);
     }
-    if !commands::is_known(first)
-        && !env.state.borrow().settings.iter().any(|s| path::same(s, first))
-        && let Some(file) = script_file(env, first).await?
-    {
-        let args = Args::new(&purse, args(&words))?;
-        let going = |env: Env| script(env, file, None, args);
-        return through(env.with_input(input), out, going).await;
+    let is_known = commands::is_known(first) || env.state.borrow().settings.iter().any(|s| path::same(s, first));
+    if !is_known {
+        match Box::pin(place(env, first, words.len() > 1)).await? {
+            Some(Place::Script(file)) => {
+                let args = Args::new(&purse, args(&words))?;
+                let going = |env: Env| script(env, file, None, args);
+                return through(env.with_input(input), out, going).await;
+            }
+            Some(Place::App(_)) if words.len() > 1 => {
+                env.port.borrow_mut().failure = Some(2);
+                return Err(format!("{first}: is an app and takes no words. Use: {first}"));
+            }
+            Some(Place::App(file)) => {
+                // The command, whatever functions there are.
+                let line = [("command", false), ("run", false), (&file, true)].map(|(text, quoted)| parse::Word { text: text.into(), quoted });
+                return Box::pin(command(env, "command", line.into(), input, out)).await;
+            }
+            None => (),
+        }
     }
     if first == "run"
         && let Some(name) = words.get(1)
-        && let Some(file) = script_file(env, &name.text).await?
+        && let Some(file) = Box::pin(script_file(env, &name.text)).await?
     {
         let args = Args::new(&purse, args(&words[1..]))?;
         return through(env.with_input(input), out, |env| script(env, file, None, args)).await;
     }
     // Nobody here has this name: what another system calls it. One that is there in the folder is meant itself.
-    if !commands::is_known(first)
-        && !env.state.borrow().settings.iter().any(|s| path::same(s, first))
+    if !is_known
         && (words.len() > 1 || env.ctx().look(&env.ctx().whole(first)).await.ok().flatten().is_none())
         && table::resolve(&mut words, true).is_some()
     {
@@ -1235,7 +1266,7 @@ async fn known_command(env: &Env, function: Option<Rc<Kept<Rc<Function>>>>, mut 
     let said = Box::pin(stream(env, words, input, true, screen)).await?;
     let mut faults = false;
     if let Some(known) = known {
-        faults = told(env, known).await;
+        faults = Box::pin(told(env, known)).await;
     }
     match out {
         Some((file, append)) => store(env, said, &file, append).await?,
@@ -1294,6 +1325,81 @@ fn call(env: Env, function: Rc<Kept<Rc<Function>>>, args: Args) -> Going {
     })
 }
 
+/// What a name stands for that is no command.
+enum Place {
+    Script(String),
+    App(String),
+}
+
+/// What a word means as a command: with a stroke in it the file itself, else what is in the folders of `$PATH`. The folder one is in and that of
+/// the programs come behind them. `takes`: there are words behind it.
+async fn place(env: &Env, typed: &str, takes: bool) -> Res<Option<Place>> {
+    let ctx = env.ctx();
+    if typed.contains('/') {
+        // With words behind it it can't be meant to be shown.
+        if takes
+            && let Some(found) = ctx.look(&ctx.whole(typed)).await.ok().flatten()
+            && found.entry.kind == Kind::File
+            && is_for_shell(&ctx, typed, &found, true).await?
+        {
+            return Ok(Some(Place::Script(found.path)));
+        }
+        return Ok(script_file(env, typed).await?.map(Place::Script));
+    }
+    // These are folders everywhere.
+    let folders = if matches!(typed, "" | "." | "..") { Vec::new() } else { env.state.borrow().places() };
+    for folder in folders {
+        for name in [typed.into(), format!("{typed}.sh")] {
+            // A folder that isn't there has nothing in it.
+            let Some(found) = ctx.look(&path::join(&folder, &name)).await.ok().flatten() else { continue };
+            match found.entry.kind {
+                Kind::Game | Kind::State => return Ok(Some(Place::App(found.path))),
+                Kind::File if is_for_shell(&ctx, typed, &found, true).await? => return Ok(Some(Place::Script(found.path))),
+                _ => (),
+            }
+        }
+    }
+    Ok(script_file(env, typed).await?.map(Place::Script))
+}
+
+/// By its ending, or by its first line. `any`: also a text without an ending that doesn't say what it is.
+async fn is_for_shell(ctx: &Ctx, typed: &str, found: &Found, any: bool) -> Res<bool> {
+    let name = path::name(&found.path);
+    if commands::is_script(name) {
+        return Ok(true);
+    }
+    let start = ctx.read(&found.path, 0, 200).await?;
+    if let Some(rest) = start.strip_prefix(b"#!") {
+        let line = text::decode(rest.split(|b| matches!(b, b'\r' | b'\n')).next().unwrap_or_default());
+        let mut words = line.split_whitespace().map(path::name).filter(|w| *w != "env");
+        let by = words.next().unwrap_or("sh");
+        if matches!(by, "sh" | "bash" | "dash" | "ash" | "ksh" | "zsh") {
+            return Ok(true);
+        }
+        ctx.port.borrow_mut().failure = Some(126);
+        return Err(format!("{typed}: is for {by}, which isn't here"));
+    }
+    Ok(any && !name.contains('.') && !start.is_empty() && !streams::is_binary(&start))
+}
+
+/// What `.` reads: any text, from the folders of `$PATH` or from here.
+async fn text_file(env: &Env, typed: &str) -> Option<String> {
+    let ctx = env.ctx();
+    let mut folders = if typed.contains('/') { Vec::new() } else { env.state.borrow().places() };
+    folders.push(ctx.folder.clone());
+    if !typed.contains('/') {
+        folders.push(PROGRAMS.into());
+    }
+    for folder in folders {
+        for name in [typed.into(), format!("{typed}.sh")] {
+            if let Some(found) = ctx.look(&path::whole(&folder, &name)).await.ok().flatten().filter(|f| f.entry.kind == Kind::File) {
+                return Some(found.path);
+            }
+        }
+    }
+    None
+}
+
 /// The script that a word means: a file, also without its ending, here or below the programs.
 async fn script_file(env: &Env, typed: &str) -> Res<Option<String>> {
     let ctx = env.ctx();
@@ -1309,7 +1415,7 @@ async fn script_file(env: &Env, typed: &str) -> Res<Option<String>> {
         }
         // A folder that isn't there has no script in it.
         if let Ok(Some(f)) = ctx.look(place).await {
-            if f.entry.kind == Kind::File && commands::is_script(&f.entry.name) {
+            if f.entry.kind == Kind::File && is_for_shell(&ctx, typed, &f, false).await? {
                 return Ok(Some(f.path));
             }
             // Its name says what it is: a folder, a game.
@@ -1554,16 +1660,20 @@ async fn meaning(env: &Env, name: &str) -> Res<Option<(&'static str, String)>> {
         return Ok(Some(("a word of the shell", same())));
     }
     if matches!(name, ":" | "[") || table::find(name).is_some() {
-        return Ok(Some(("a command", same())));
+        return Ok(Some(("built in", same())));
     }
     if env.state.borrow().settings.iter().any(|s| path::same(s, name)) {
         return Ok(Some(("a setting", same())));
     }
-    Ok(script_file(env, name).await?.map(|path| ("a script", path)))
+    Ok(match Box::pin(place(env, name, true)).await? {
+        Some(Place::Script(path)) => Some(("a script", path)),
+        Some(Place::App(path)) => Some(("an app", path)),
+        None => table::other(name).map(|(means, _)| ("known here", means.into())),
+    })
 }
 
 /// Commands of the shell that say something, and how that went. `None`: it is none of them.
-async fn tells(env: &Env, first: &str, flags: &[(char, String)], words: &[parse::Word]) -> Res<Option<(Vec<String>, i32)>> {
+async fn tells(env: &Env, first: &str, flags: &[(char, String)], words: &[parse::Word], screen: bool) -> Res<Option<(Vec<String>, i32)>> {
     let args: Vec<&str> = words[1..].iter().map(|w| w.text.as_str()).collect();
     let list = |what: &str, names: &BTreeSet<String>| {
         let s = env.state.borrow();
@@ -1577,7 +1687,8 @@ async fn tells(env: &Env, first: &str, flags: &[(char, String)], words: &[parse:
         "realpath" | "readlink" => return Ok(Some((args.iter().map(|n| env.ctx().whole(n)).collect(), 0))),
         "command" if args.is_empty() => return Err(format!("command: which one? {}", table::how_to("command"))),
         "command" => !has('V'),
-        "which" => true,
+        // For a person in words, for a script what it can use.
+        "which" => !screen,
         "type" => false,
         _ => return Ok(None),
     };

@@ -363,7 +363,7 @@ fn endless_ones_stop() {
 #[test]
 #[ignore]
 fn stack() {
-    for size in [1024, 1536, 2048, 2304, 2560, 2816, 3072, 3584, 4096] {
+    for size in (1024..=4096).step_by(128) {
         let me = std::env::current_exe().unwrap();
         let ok = std::process::Command::new(me).args(["--ignored", "--exact", "deepest", "--test-threads", "1"]).env("RUST_MIN_STACK", (size * 1024).to_string()).output().unwrap().status.success();
         println!("{size} KB: {ok}");
@@ -381,6 +381,59 @@ fn deepest() {
     assert!(desk().run("g() { for i in 1; do { ( g > x ); }; done; }; g").contains("too many"));
     assert!(desk().run("echo 'sh ~/r | cat' > ~/r; sh ~/r").contains("too many"));
     assert!(desk().run("export g='sh -c \"$g\"'; sh -c \"$g\"").contains("too many"));
+}
+
+/// Names of scripts and apps are looked for in the folders of `$PATH`, behind the commands.
+#[test]
+fn the_path() {
+    let make = || {
+        let mut d = Desk::new(Fake::new(), "/games", 80);
+        for folder in ["/home/bin", "/home/tools", "/programs"] {
+            d.world.put(folder, Kind::Folder, b"");
+        }
+        for (name, text) in [
+            ("/home/bin/hello.sh", "echo \"hello $1\""), ("/home/bin/plain", "echo plain $#"), ("/home/bin/ls.sh", "echo mine"), ("/home/bin/dir.sh", "echo my dir"), ("/home/bin/snake", "#!/usr/bin/env python3\nprint(1)"),
+            ("/home/bin/env", "#! /usr/bin/env bash\necho bash"), ("/home/bin/notes.txt", "a text"), ("/home/bin/some.data", "echo no"), ("/home/bin/both.sh", "echo first"), ("/home/tools/both.sh", "echo second"), ("/home/tools/tool", "echo tool"),
+            ("/programs/old.sh", "echo old"), ("/games/here.sh", "echo here"), ("/games/marked", "#!/bin/sh\necho marked"), ("/games/README", "read me"), ("/home/values.conf", "x=7"),
+        ] {
+            d.world.put(name, Kind::File, text.as_bytes());
+        }
+        d
+    };
+    for (line, said) in [
+        ("echo $PATH; sh -c 'echo $PATH'", "/home/bin:/apps\n/home/bin:/apps"),
+        ("hello you; plain a b; HELLO", "hello you\nplain 2\nhello"),
+        // Built-in commands go first, names of other systems last.
+        ("ls -d /home; dir", "/home\nmy dir"),
+        ("env", "bash"),
+        ("snake; echo $?", "snake: is for python3, which isn't here\n126"),
+        ("notes.txt", "notes.txt: no such command. help shows them all"),
+        ("old; here; ./here.sh; ./here; ./marked; marked", "old\nhere\nhere\nhere\nmarked\nmarked"),
+        ("./README; README", "read me\nread me"),
+        ("tool; echo $?", "tool: no such command. help shows them all\n127"),
+        ("PATH=$PATH:/home/tools; tool; both; PATH=/home/tools:$PATH; both", "tool\nfirst\nsecond"),
+        ("PATH=/home/tools tool; tool", "tool\ntool: no such command. help shows them all"),
+        ("PATH=; hello; ls -d /home", "hello: no such command. help shows them all\n/home"),
+        ("PATH=/home/tools; sh -c 'tool; hello; echo $PATH'", "tool\nhello: no such command. help shows them all\n/home/tools"),
+        ("hello() { echo function; }; hello; command hello", "function\nhello"),
+        (". /home/values.conf; echo $x; cd /home; . values.conf; . nothing; echo $?", "7\n.: ~/nothing: not found\n1"),
+        ("hello a | cat; hello b | wc -l; echo $(plain)", "hello a\n1\nplain 0"),
+        ("type hello ls if old here volume dir nosuch", "nosuch: not found\nhello is a script: /home/bin/hello.sh\nls is built in\nif is a word of the shell\nold is a script: /programs/old.sh\nhere is a script: /games/here.sh\nvolume is a setting\ndir is a script: /home/bin/dir.sh"),
+        ("which hello ls; which hello ls | cat; command -v ls plain; type del", "hello is a script: /home/bin/hello.sh\nls is built in\n/home/bin/hello.sh\nls\nls\n/home/bin/plain\ndel is known here: rm"),
+        ("for i in 1 2; do hello $i; done", "hello 1\nhello 2"),
+    ] {
+        assert_eq!(make().run(line), said, "{line}");
+    }
+    let mut d = make();
+    d.world.put("/apps", Kind::Folder, b"");
+    d.world.put("/apps/ringlet", Kind::Game, b"");
+    d.run("ringlet");
+    assert_eq!(d.world.guest.take().unwrap().title, "ringlet");
+    d.settle();
+    assert_eq!(d.run("ringlet --help; echo $?"), "ringlet: is an app and takes no words. Use: ringlet\n2");
+    assert_eq!(d.run("which ringlet"), "ringlet is an app: /apps/ringlet");
+    d.run("export PATH=$PATH:/home/tools");
+    assert_eq!(d.run("tool"), "tool", "it stays for the next line");
 }
 
 /// Those in docs/shell.md do what it says.

@@ -120,12 +120,16 @@ states are in `/c64/states`, and `run` starts one from there.
 
 ## Scripts
 
-A text whose name ends in `.sh` holds lines as you would type them, and its name starts it, without the `.sh`. In `/programs` it is found from every folder:
+A text whose name ends in `.sh` holds lines as you would type them, and its name starts it, without the `.sh`. In `/home/bin` it is found from every folder:
 
 ```sh
-mkdir /programs
-edit /programs/evening.sh
+mkdir /home/bin
+edit /home/bin/evening.sh
 ```
+
+What a word at the beginning of a line means is looked for in this order: words of the shell (`if`), your functions and short names (`alias`), the built-in commands, settings (`volume`), and then the
+folders in `$PATH`, one after the other. That is `/home/bin:/apps` at first, so the name of an app starts it, too: `ringlet`. `PATH=$PATH:/usb/STICK/bin` adds a folder. Behind them come the folder you are in
+and `/programs`; `./name` always means the one here. `type name` says what it is and where. A text without `.sh` is a script if it begins with `#!/bin/sh`, and in the folders of `$PATH` also if its name has no ending at all.
 
 It is the language of every Unix shell, so what you find in books mostly works. `x=5` keeps a value and `$x` is it, `$1` is the first word behind the script's name. `help script` has
 the rest on a few lines.
@@ -167,9 +171,9 @@ cp -r /saves "$to" && echo "$(find "$to" -type f | wc -l) files are in $to"
 ```sh
 # any.sh
 cd "/games/${1:-c64}" || exit 1
-set -- *.d64 *.adf
-while [ $# -gt 0 ] && [ ! -e "$1" ]; do shift; done
-[ $# -gt 0 ] || { echo "No disks here"; exit 1; }
+set -- *.d64
+[ -e "$1" ] || set -- *.adf
+[ -e "$1" ] || { echo "No disks here"; exit 1; }
 shift $((RANDOM % $#))
 echo "Today it is ${1%.*}"
 run "$1"
