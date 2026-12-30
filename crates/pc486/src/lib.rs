@@ -365,7 +365,8 @@ impl<B: Bus> Cpu<B> {
 
     /// From block to block, until something has to be looked at.
     fn go<const ONE: bool>(&mut self) {
-        let single = self.shadow || self.flags.trap() || self.near_end();
+        // An interrupt comes between two blocks: only if one waits already, the next instruction has to be alone.
+        let single = self.shadow && self.intr || self.flags.trap() || self.near_end();
         self.shadow = false;
         let trap = self.flags.trap();
         let Some(mut at) = self.find(single) else { return self.no_code() };

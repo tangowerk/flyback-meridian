@@ -233,7 +233,16 @@ impl<B: Bus> Cpu<B> {
         let bytes = 1u32 << size;
         let watched = self.tlb[PLAIN + user / 2 + (linear >> 12 & 0xFF) as usize];
         if linear.wrapping_add(bytes - 1) & !PAGE == watched.page {
-            self.write_plain(linear.wrapping_add(watched.to), size, value);
+            let at = linear.wrapping_add(watched.to);
+            if self.blocks.is_surely_plain(at, bytes) && !self.watching {
+                let _ = match size {
+                    0 => put::<0>(&mut self.mem, at as usize, value),
+                    1 => put::<1>(&mut self.mem, at as usize, value),
+                    _ => put::<2>(&mut self.mem, at as usize, value),
+                };
+            } else {
+                self.write_plain(at, size, value);
+            }
             return Some(());
         }
         if linear & PAGE > 0x1000 - bytes {

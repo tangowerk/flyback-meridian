@@ -359,6 +359,12 @@ impl<B: Bus> Blocks<B> {
         self.pages.get(page as usize).is_some_and(|p| *p != 0)
     }
 
+    /// Nothing was decoded from these bytes, up to 8. False if that isn't easy to tell.
+    #[inline(always)]
+    pub fn is_surely_plain(&self, at: u32, bytes: u32) -> bool {
+        (at & 63) + bytes <= 64 && self.code.get(at as usize >> 6).is_some_and(|w| w >> (at & 63) & ((1 << bytes) - 1) == 0)
+    }
+
     /// Whether something was decoded from one of these bytes, 8 at most.
     #[inline(always)]
     pub fn is_code(&self, at: u32, bytes: u32) -> bool {
@@ -632,7 +638,7 @@ impl<B: Bus> Cpu<B> {
     #[inline(never)]
     pub(crate) fn find(&mut self, single: bool) -> Option<u32> {
         self.back = 0;
-        let cs = self.seg[CS];
+        let cs = &self.seg[CS];
         if self.eip > cs.limit {
             return self.gp(0);
         }
@@ -642,9 +648,10 @@ impl<B: Bus> Cpu<B> {
         if !single && (was.linear, was.kind, was.epoch) == (linear, kind, self.blocks.epoch) && self.blocks.blocks[was.block as usize].key != DEAD {
             return Some(was.block);
         }
+        let limit = cs.limit;
         let at = self.find_block(cs.big(), linear, single)?;
         // Over the end of the segment, or around it. The block may have been made for another one.
-        if single && self.eip as u64 + self.blocks.blocks[at as usize].len as u64 - 1 > cs.limit as u64 {
+        if single && self.eip as u64 + self.blocks.blocks[at as usize].len as u64 - 1 > limit as u64 {
             return self.gp(0);
         }
         if !single {
